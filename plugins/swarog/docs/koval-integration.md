@@ -242,7 +242,8 @@ at run time are not scanned. Only files the job returns are scanned.
     squashfs with `unsquashfs -cat`. The image is trusted. Nothing here comes from
     the guest.
   - When SWARog was applied, the same document is also packed into the artifact as
-    `koval-swarog.json`. A build output file with that name is refused.
+    `koval-swarog.json`. A build output file with
+    that name is refused, also when SWARog was not applied.
   - A cache hit carries the metadata of the original job.
   - A job with `rebuild_failed` is not entered into the cache.
 - **Cache key.** the key has a `swarog` field (since `CACHE_KEY_VERSION` 4): the policy,

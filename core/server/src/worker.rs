@@ -703,6 +703,14 @@ impl From<String> for RunError {
     }
 }
 
+/// When the reader of the returned files did not finish, that says nothing
+/// about the project.
+impl From<crate::isaguard::Failure> for RunError {
+    fn from(f: crate::isaguard::Failure) -> Self {
+        RunError { message: f.message, infrastructure: f.broken }
+    }
+}
+
 impl From<RunError> for String {
     fn from(e: RunError) -> Self {
         e.message
@@ -719,6 +727,11 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     use crate::isaguard;
     use crate::leftout::{self, Verdict};
     use crate::swarog::{self, Enable, OnViolation};
+    let run = |vm_id: &str, with_swarog: bool| {
+        let built = run(vm_id, with_swarog)?;
+        crate::outputs::refuse_reserved(&built.out_dir).inspect_err(|_| built.cleanup())?;
+        Ok::<VmRun, RunError>(built)
+    };
     let plan = match v.swarog {
         Some(p) if p.scan => p,
         // Nothing to scan (`Plan::not_scanned`): the build as before.
@@ -871,7 +884,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
                     Ok(s) => Ok((built, s)),
                     Err(e) => {
                         built.cleanup();
-                        Err(format!("ISA scan failed: {}", e).into())
+                        Err(RunError { message: format!("ISA scan failed: {}", e), infrastructure: e.broken })
                     }
                 }
             })
@@ -1063,10 +1076,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         let tt = time_travel_report(v, &chosen.out_dir)?;
         let ext = ext_link_report(v, &chosen.out_dir)?;
         if meta.applied {
-            let f = chosen.out_dir.join("koval-swarog.json");
-            if f.exists() {
-                return Err("the build produced a file named koval-swarog.json, which Koval reserves for SWARog metadata".to_string());
-            }
+            let f = chosen.out_dir.join(crate::outputs::SWAROG_RECORD);
             let text = serde_json::to_string_pretty(&serde_json::json!({ "schema": 1, "swarog": &meta }))
                 .map_err(|e| e.to_string())?;
             std::fs::write(&f, text).map_err(|e| format!("write SWARog metadata: {}", e))?;
@@ -3216,7 +3226,7 @@ fn main() {
             assert_eq!(String::from_utf8_lossy(&list.stdout).trim(), "xlcheck", "only the program is packed");
             let bin = std::fs::read(x.join("xlcheck")).unwrap();
             assert_eq!(bin.windows(14).any(|w| w == b"project_marker"), name == "own-ldflags", "the Makefile's own LDFLAGS");
-            let sites = crate::extlink_sites::analyze_elf(&bin, &["memcmp", "bcmp", "strcpy"]).unwrap();
+            let sites = crate::extlink_sites::analyze_elf(&swarog_doctor::elf::Elf::parse(&bin).unwrap(), &bin, &["memcmp", "bcmp", "strcpy"]);
             let run = Command::new(x.join("xlcheck")).output().unwrap();
             let stdout = String::from_utf8_lossy(&run.stdout).to_string();
             eprintln!("[{}] program: {}", name, stdout.trim());

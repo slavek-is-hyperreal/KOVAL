@@ -13,6 +13,12 @@
 //! (`server __isa-guard`) with a time limit, an address-space and CPU limit and
 //! a cap on its output: a crash, a hang or a malformed answer means "nothing
 //! proven", never "clean".
+//!
+//! The same child reads everything else the server wants to know of a returned
+//! directory ([`Question`]): the scan, the versions a 32-bit build needs, the
+//! pass's reports, the call sites of link rules. It gets a directory and a
+//! question and prints one JSON answer; what follows from the answer is
+//! decided in the server. No answer is a [`Failure`], never an empty result.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -20,6 +26,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::swarog::{ScanResult, Violation};
@@ -39,6 +46,11 @@ const TOTAL_TIMEOUT: Duration = Duration::from_secs(900);
 const MAX_OUTPUT: u64 = 1 << 20;
 const ADDRESS_SPACE: u64 = 8 << 30;
 const CPU_SECONDS: u64 = 600;
+/// Largest answer to a [`Question`]; also the limit of what one build can put
+/// into its record through the scan and the call sites.
+const MAX_ANSWER: u64 = 32 << 20;
+/// First argument after [`SUBCOMMAND`] when a [`Question`] follows.
+const OUTPUTS: &str = "--outputs";
 /// Unproven sites, warnings and listed tests per file.
 const LIST_MAX: usize = 20;
 const TEXT_MAX: usize = 200;
@@ -183,8 +195,94 @@ fn archive_proof(path: &Path, flags: &[String]) -> Result<Proof, String> {
     })
 }
 
+/// What the server asks about a directory of returned files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Question {
+    /// `swarog::scan_files`.
+    Scan { flags: Vec<String> },
+    /// `ctarget::check_files`.
+    Needs { target: String },
+    /// `swarog::read_report_files`.
+    Reports,
+    /// `extlink::examine`.
+    Link(crate::extlink::Question),
+}
+
+/// Why a question has no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub message: String,
+    /// The reader itself did not finish (time, memory, answer too large). The
+    /// files were not checked; `false`: they were, and refused.
+    pub broken: bool,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<Failure> for String {
+    fn from(f: Failure) -> String {
+        f.message
+    }
+}
+
+impl Failure {
+    fn broken(why: String) -> Failure {
+        Failure { message: format!("the returned files could not be checked: {why}"), broken: true }
+    }
+}
+
+/// The child's side: the JSON of `Result<answer, reason>`.
+fn answer(dir: &Path, question: Question) -> Result<String, String> {
+    fn json<T: Serialize>(r: Result<T, String>) -> Result<String, String> {
+        serde_json::to_string(&r).map_err(|e| e.to_string())
+    }
+    match question {
+        Question::Scan { flags } => json(crate::swarog::scan_files(dir, &flags)),
+        Question::Needs { target } => json(crate::ctarget::check_files(&target, dir)),
+        Question::Reports => json(Ok(crate::swarog::read_report_files(dir))),
+        Question::Link(q) => json(crate::extlink::examine(dir, &q)),
+    }
+}
+
+/// Asks the child process about the files in `dir`. (Unit tests have no server
+/// binary to start: there the answer takes the same way through JSON.)
+pub fn ask<T: DeserializeOwned>(dir: &Path, question: &Question) -> Result<T, Failure> {
+    let text = serde_json::to_string(question).map_err(|e| Failure::broken(e.to_string()))?;
+    let answered: Result<Result<T, String>, String> = if cfg!(test) {
+        let asked = serde_json::from_str(&text).map_err(|e| e.to_string());
+        asked.and_then(|q| answer(dir, q)).and_then(|a| serde_json::from_str(&a).map_err(|e| e.to_string()))
+    } else {
+        let args = [OUTPUTS.to_string(), dir.to_string_lossy().to_string(), text];
+        run_child(&child_command(&args, Memory::Data), TOTAL_TIMEOUT, MAX_ANSWER)
+    };
+    answered.map_err(Failure::broken)?.map_err(|message| Failure { message, broken: false })
+}
+
 /// `server __isa-guard <file> <flag,flag,...>`: prints the proof as JSON.
+/// `server __isa-guard --outputs <dir> <question>`: prints the answer.
 pub fn child_main(args: &[String]) -> i32 {
+    // When memory runs out, this process ends and not the server.
+    std::fs::write("/proc/self/oom_score_adj", "500").ok();
+    if let [first, dir, question] = args {
+        if first == OUTPUTS {
+            let question = serde_json::from_str(question).map_err(|e| e.to_string());
+            return match question.and_then(|q| answer(Path::new(dir), q)) {
+                Ok(j) => {
+                    println!("{}", j);
+                    0
+                }
+                Err(e) => {
+                    eprintln!("{}", e);
+                    1
+                }
+            };
+        }
+    }
     let [path, flags] = args else {
         eprintln!("usage: {} <file> <flags>", SUBCOMMAND);
         return 2;
@@ -227,6 +325,12 @@ pub fn judge_main(args: &[String]) -> i32 {
 /// time-out, a failing status, too much output or anything that does not
 /// parse is an error.
 pub fn run_command(command: &[String], timeout: Duration) -> Result<Proof, String> {
+    run_child(command, timeout, MAX_OUTPUT)
+}
+
+/// [`run_command`] for any answer of at most `max` bytes. A cancelled job ends
+/// the child too.
+fn run_child<T: DeserializeOwned>(command: &[String], timeout: Duration, max: u64) -> Result<T, String> {
     let (program, args) = command.split_first().ok_or("empty command")?;
     let mut child = Command::new(program)
         .args(args)
@@ -239,13 +343,19 @@ pub fn run_command(command: &[String], timeout: Duration) -> Result<Proof, Strin
     let out = child.stdout.take().ok_or("no output pipe")?;
     let reader = std::thread::spawn(move || {
         let mut v = Vec::new();
-        let _ = out.take(MAX_OUTPUT + 1).read_to_end(&mut v);
+        let _ = out.take(max + 1).read_to_end(&mut v);
         v
     });
+    let cancel = crate::live::current().map(|l| l.cancel_flag());
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
+            Ok(None) if cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("the job was cancelled".to_string());
+            }
             Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(20)),
             Ok(None) => {
                 let _ = child.kill();
@@ -259,7 +369,7 @@ pub fn run_command(command: &[String], timeout: Duration) -> Result<Proof, Strin
         }
     };
     let out = reader.join().map_err(|_| "the analysis output was lost".to_string())?;
-    if out.len() as u64 > MAX_OUTPUT {
+    if out.len() as u64 > max {
         return Err("the analysis printed too much".to_string());
     }
     if !status.success() {
@@ -270,17 +380,28 @@ pub fn run_command(command: &[String], timeout: Duration) -> Result<Proof, Strin
 
 /// The command of a child analysis: this server's own binary (still found
 /// after an upgrade replaced the file), under `prlimit` where there is one.
-fn child_command(path: &Path, flags: &[String]) -> Vec<String> {
+fn child_command(args: &[String], memory: Memory) -> Vec<String> {
     let mut c = Vec::new();
-    let prlimit = "/usr/bin/prlimit";
-    if Path::new(prlimit).is_file() {
-        c.extend([prlimit.to_string(), format!("--as={}", ADDRESS_SPACE), format!("--cpu={}", CPU_SECONDS), "--core=0".to_string(), "--".to_string()]);
+    let [prlimit, _, data, core, end] = crate::room::prlimit(&crate::room::Limits { bytes: 0, files: 0, reserve: 0 });
+    if Path::new(&prlimit).is_file() {
+        let (memory, cpu) = match memory {
+            Memory::Data => (data, TOTAL_TIMEOUT.as_secs()),
+            Memory::AddressSpace => (format!("--as={}", ADDRESS_SPACE), CPU_SECONDS),
+        };
+        c.extend([prlimit, memory, format!("--cpu={}", cpu), core, end]);
     }
     c.push(format!("/proc/{}/exe", std::process::id()));
     c.push(SUBCOMMAND.to_string());
-    c.push(path.to_string_lossy().to_string());
-    c.push(flags.join(","));
+    c.extend(args.iter().cloned());
     c
+}
+
+/// The memory limit of a child.
+enum Memory {
+    /// `room::MEMORY`.
+    Data,
+    /// [`ADDRESS_SPACE`]: a proof keeps more than the scan does.
+    AddressSpace,
 }
 
 /// How one file is analysed.
@@ -292,7 +413,7 @@ pub fn default_prover(path: &Path, flags: &[String], timeout: Duration) -> Resul
     if cfg!(test) {
         analyze_file(path, flags)
     } else {
-        run_command(&child_command(path, flags), timeout)
+        run_command(&child_command(&[path.to_string_lossy().to_string(), flags.join(",")], Memory::AddressSpace), timeout)
     }
 }
 
@@ -664,6 +785,38 @@ mod tests {
         assert!(sh("echo '{\"outside\":0,\"extra\":1}'").is_err());
         assert!(sh("head -c 2000000 /dev/zero").unwrap_err().contains("too much"));
         assert!(run_command(&["/nonexistent".to_string()], Duration::from_secs(1)).is_err());
+    }
+
+    /// No answer is told apart from "looked at and refused".
+    #[test]
+    fn a_reader_that_does_not_finish_is_not_a_refusal() {
+        let sh = |s: &str, max| run_child::<Result<u32, String>>(&["/bin/sh".to_string(), "-c".to_string(), s.to_string()], Duration::from_secs(2), max);
+        assert_eq!(sh("echo '{\"Ok\":7}'", 100), Ok(Ok(7)));
+        assert_eq!(sh("echo '{\"Err\":\"why\"}'", 100), Ok(Err("why".to_string())));
+        assert!(sh("echo '{\"Ok\":7}'", 5).unwrap_err().contains("too much"));
+        assert!(sh("exec sleep 30", 100).unwrap_err().contains("did not finish"));
+
+        let d = dir("answers");
+        std::fs::write(d.join("p"), b"\x7fELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x02\0\x3e\0").unwrap();
+        let e = crate::swarog::scan_outputs(&d, &[]).unwrap_err();
+        assert!(!e.broken && e.message.contains("cannot be scanned"), "{e:?}");
+        // An answer of another form.
+        let e = ask::<u32>(&d, &Question::Reports).unwrap_err();
+        assert!(e.broken && e.message.contains("could not be checked"), "{e:?}");
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    /// What the metadata does not show still comes back from the child.
+    #[test]
+    fn the_scan_keeps_the_origin_of_a_finding() {
+        let d = dir("origin");
+        std::fs::write(d.join("a.c"), library_source("").replace("add_avx2", "_ZN4main3add17h0123456789abcdefE")).unwrap();
+        tool(&d, "cc", &["-O2", "-fPIC", "-shared", "-o", "liba.so", "a.c"]);
+        std::fs::remove_file(d.join("a.c")).unwrap();
+        let (scans, _) = crate::swarog::scan_outputs(&d, &ivy()).unwrap();
+        let v = &scans[0].violations[0];
+        assert_eq!((v.origin, v.count), (crate::swarog_hint::Origin::Rust, 1), "{v:?}");
+        std::fs::remove_dir_all(d).ok();
     }
 
     /// Code loaded from address 0: the scan reads it in full.

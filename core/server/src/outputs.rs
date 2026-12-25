@@ -19,10 +19,14 @@ pub const TREE_DIRS: [&str; 4] = ["include", "lib", "lib64", "share"];
 pub const LINKS_FILE: &str = ".koval-links";
 /// Names of this form at the top are Koval's own, never part of an artifact.
 const RESERVED_PREFIX: &str = ".koval";
+/// The SWARog record the server itself puts into a result built with SWARog.
+pub const SWAROG_RECORD: &str = "koval-swarog.json";
 
 const MAX_DEPTH: usize = 32;
 const MAX_LINKS: usize = 4096;
 const MAX_LINKS_BYTES: u64 = 1 << 20;
+/// Links between a link and the file it ends at.
+const MAX_HOPS: usize = 8;
 
 /// Every regular file of the artifact, as sorted paths relative to `dir`.
 pub fn files(dir: &Path) -> Result<Vec<String>, String> {
@@ -57,6 +61,16 @@ fn walk(dir: &Path, prefix: &str, depth: usize, out: &mut Vec<String>) -> Result
     Ok(())
 }
 
+/// Refuses a result that holds a file of the server's own name: nobody could
+/// tell the two apart in the artifact. Asked before the server writes its own.
+pub fn refuse_reserved(dir: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(dir.join(SWAROG_RECORD)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Failed to read build outputs: {}", e)),
+        Ok(_) => Err(format!("the build produced a file named {SWAROG_RECORD}, which Koval reserves for SWARog metadata")),
+    }
+}
+
 /// Removes files from the outputs, and the listed links that end at them.
 pub fn drop_files(dir: &Path, files: &[String]) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("cannot leave a file out of the result: {}", e);
@@ -70,21 +84,28 @@ pub fn drop_files(dir: &Path, files: &[String]) -> Result<(), String> {
     let text = std::fs::read_to_string(&manifest).map_err(fail)?;
     let words: Vec<&str> = text.split_terminator('\0').collect();
     let (pairs, _) = words.as_chunks::<2>();
-    let sibling = |path: &str, target: &str| format!("{}/{}", path.rsplit_once('/').map_or("", |p| p.0), target);
-    let mut gone: BTreeSet<String> = files.iter().cloned().collect();
-    // A link to a link to a removed file goes too.
-    loop {
-        let more: Vec<String> = pairs
-            .iter()
-            .filter(|p| !gone.contains(p[0]) && gone.contains(&sibling(p[0], p[1])))
-            .map(|p| p[0].to_string())
-            .collect();
-        if more.is_empty() {
-            break;
-        }
-        gone.extend(more);
+    if pairs.len() > MAX_LINKS {
+        // Refused by `add_links`.
+        return Ok(());
     }
-    let kept: String = pairs.iter().filter(|p| !gone.contains(p[0])).flat_map(|p| [p[0], "\0", p[1], "\0"]).collect();
+    let sibling = |path: &str, target: &str| format!("{}/{}", path.rsplit_once('/').map_or("", |p| p.0), target);
+    let removed: BTreeSet<&str> = files.iter().map(String::as_str).collect();
+    let links: BTreeMap<String, String> = pairs.iter().map(|p| (p[0].to_string(), sibling(p[0], p[1]))).collect();
+    // A link to a link to a removed file goes too.
+    let gone = |path: &str| {
+        let mut at = path;
+        for _ in 0..=MAX_HOPS + 1 {
+            if removed.contains(at) {
+                return true;
+            }
+            match links.get(at) {
+                Some(next) => at = next,
+                None => return false,
+            }
+        }
+        false
+    };
+    let kept: String = pairs.iter().filter(|p| !gone(p[0])).flat_map(|p| [p[0], "\0", p[1], "\0"]).collect();
     std::fs::write(&manifest, kept).map_err(fail)
 }
 
@@ -131,7 +152,7 @@ pub fn add_links(dir: &Path, files: &[String]) -> Result<Vec<String>, String> {
         let mut hops = 0;
         while let Some(next) = links.get(&at) {
             hops += 1;
-            if hops > 8 {
+            if hops > MAX_HOPS {
                 return Err(bad(format!("{:?} does not end at a file", path)));
             }
             at = sibling(&at, next);

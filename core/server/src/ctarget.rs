@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use schema::HardwareProfile;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const X86_64: &str = "x86_64-unknown-linux-gnu";
 pub const I686: &str = "i686-unknown-linux-gnu";
@@ -134,15 +134,15 @@ pub const NOTE_32_BIT: &str = "This is a 32-bit (i686) build: Koval proves CPUID
 
 /// What the returned binaries of a 32-bit build need from the system they run
 /// on; part of the job's build metadata and read by the installer.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Requirements {
     pub target: String,
     /// Highest `GLIBC_x` version needed by any file; `None`: no file needs one.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glibc_required: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glibcxx_required: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cxxabi_required: Option<String>,
 }
 
@@ -153,11 +153,18 @@ fn version_key(v: &str) -> Vec<u64> {
 /// Checks the returned files of a 32-bit build before anything else looks at
 /// them: every ELF file and every member of a static library is 32-bit x86
 /// (a hard-coded compiler or a prebuilt 64-bit object does not pass), and no
-/// file needs a library version newer than the target system has.
-pub fn check_outputs(target: &CTarget, dir: &Path) -> Result<Option<Requirements>, String> {
+/// file needs a library version newer than the target system has. The files
+/// are read in a child process (`isaguard::ask`).
+pub fn check_outputs(target: &CTarget, dir: &Path) -> Result<Option<Requirements>, crate::isaguard::Failure> {
     if !target.is_32_bit() {
         return Ok(None);
     }
+    crate::isaguard::ask(dir, &crate::isaguard::Question::Needs { target: target.triple.to_string() }).map(Some)
+}
+
+/// The check itself (runs in the child process).
+pub fn check_files(triple: &str, dir: &Path) -> Result<Requirements, String> {
+    let target = get(Some(triple))?;
     let mut needs = Requirements { target: target.triple.to_string(), ..Default::default() };
     for name in crate::outputs::files(dir)? {
         let path = dir.join(&name);
@@ -191,7 +198,7 @@ pub fn check_outputs(target: &CTarget, dir: &Path) -> Result<Option<Requirements
             }
         }
     }
-    Ok(Some(needs))
+    Ok(needs)
 }
 
 fn check_machine(target: &CTarget, name: &str, data: &[u8]) -> Result<(), String> {
@@ -246,8 +253,10 @@ fn note(target: &CTarget, file: &str, v: &str, needs: &mut Requirements) -> Resu
 }
 
 const SHT_GNU_VERNEED: u32 = 0x6fff_fffe;
-/// More than any real file has.
+/// In all tables of a file: more than any real file has.
 const MAX_VERSIONS: usize = 4096;
+/// A linker writes one table.
+const MAX_TABLES: usize = 16;
 
 /// Where the dynamic loader finds the needed versions: file offsets of the table and of its strings, from the
 /// dynamic segment. The section headers say the same, but nothing needs them to run a program.
@@ -283,7 +292,7 @@ fn verneed_of_the_loader(e: &swarog_doctor::elf::Elf, bytes: &[u8]) -> Result<Op
 }
 
 /// Every loaded section but the notes has lost its contents.
-fn only_debug_information(e: &swarog_doctor::elf::Elf) -> bool {
+pub(crate) fn only_debug_information(e: &swarog_doctor::elf::Elf) -> bool {
     const SHT_NOTE: u32 = 7;
     const SHT_NOBITS: u32 = 8;
     const SHF_ALLOC: u64 = 2;
@@ -309,10 +318,13 @@ pub fn needed_versions(bytes: &[u8]) -> Result<Vec<String>, String> {
         if !tables.contains(&table) {
             tables.push(table);
         }
+        if tables.len() > MAX_TABLES {
+            return Err(bad());
+        }
     }
+    let mut left = MAX_VERSIONS;
     for (table, strings) in tables {
         let mut need = table;
-        let mut left = MAX_VERSIONS;
         loop {
             let count = u16at(need + 2).ok_or_else(bad)?;
             let mut aux = need + u32at(need + 8).ok_or_else(bad)? as usize;
@@ -500,6 +512,11 @@ mod tests {
         };
         assert_eq!(needed_versions(&file(2)).unwrap().first().map(String::as_str), Some("GLIBC_2.5"));
         assert!(needed_versions(&file(50)).is_err());
+        // Few tables, many versions in each.
+        let mut many = file(10);
+        let aux = 64 + 16 * 10;
+        many[aux + 12..aux + 16].fill(0);
+        assert_eq!(needed_versions(&many).unwrap().len(), 10);
     }
 
     /// The test program itself is 64-bit and needs glibc versions.

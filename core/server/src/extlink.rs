@@ -13,14 +13,19 @@
 //!   reference.
 //! - A `detect` rule changes nothing; its call sites are listed.
 //! - After the build the host lists, in every returned binary, the calls
-//!   that reach Y and those that still reach X (`extlink_sites`), and checks
-//!   that the Y in the binary is the code the oracle tested. Calls inside
+//!   that reach Y and those that still reach X (`extlink_sites`), and compares
+//!   the Y in the binary with the Y in the oracle's driver. Calls inside
 //!   shared libraries are never redirected; the guest lists which of the
 //!   libraries import X (a claim).
 //!
-//! Trust: the binaries are judged on the host. The oracle's output and the
-//! library list come from the VM that also ran the project's build, so they
-//! are claims, like the time-travel results.
+//! Trust: the call sites are the host's own analysis. The oracle's output,
+//! its driver and the library list come from the VM that also ran the
+//! project's build, so they are claims, like the time-travel results: the
+//! comparison finds a build that linked other code by mistake, not one that
+//! also changed the driver. The record says so ([`Basis`]), and names what was
+//! not compared (stripped files) and not examined (libraries, objects).
+//!
+//! The files are read in a child process (`isaguard::ask`, [`examine`]).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -28,7 +33,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::extlink_sites::{self, FileSites, Site};
+use crate::extlink_sites::{self, Code, FileSites, ReplacementCode, Site};
+use crate::isaguard::{self, Failure};
 
 /// The oracle failed or gave no verdict.
 pub const CODE_ORACLE: &str = "KV-B0009";
@@ -55,6 +61,8 @@ const MAX_RULES: usize = 16;
 const MAX_RESULT_BYTES: u64 = 1 << 20;
 const MAX_LIBS_BYTES: u64 = 256 << 10;
 const MAX_BINARY_BYTES: u64 = 512 << 20;
+/// Files named as not examined, or in one warning; all are counted.
+const MAX_NAMED: usize = 100;
 
 // ---- rule files --------------------------------------------------------------
 
@@ -374,6 +382,11 @@ pub fn plan(policy: Policy, all: &[LinkRule], languages: &[&str], target: Option
 }
 
 impl Plan {
+    /// Every oracle check: the rule's index, the rule, its oracle, the check.
+    fn checks(&self) -> impl Iterator<Item = (usize, &LinkRule, &Oracle, &Check)> {
+        self.rules.iter().enumerate().flat_map(|(i, r)| r.oracle.iter().flat_map(move |o| o.checks.iter().map(move |c| (i, r, o, c))))
+    }
+
     fn replacing(&self) -> impl Iterator<Item = (usize, &LinkRule)> {
         self.rules.iter().enumerate().filter(|(_, r)| r.action == Action::Replace)
     }
@@ -565,9 +578,12 @@ pub struct BinarySites {
     /// Shared libraries of the binary that call a symbol of the rule
     /// themselves (guest claim): those calls are never redirected.
     pub libraries: Vec<LibraryUse>,
+    /// Why the file could not be read in full: the list may lack calls.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibraryUse {
     pub library: String,
     pub symbol: String,
@@ -592,11 +608,35 @@ pub struct RuleReport {
     pub sites_not_redirected: usize,
 }
 
+/// Who says what the record says: `server`, or the VM that ran the
+/// project's build (`build_vm`), whose word nobody has checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Basis {
+    pub oracle: &'static str,
+    pub libraries: &'static str,
+    /// What `replacement_code` was compared with.
+    pub replacement_code: &'static str,
+    pub call_sites: &'static str,
+}
+
+const BASIS: Basis = Basis { oracle: "build_vm", libraries: "build_vm", replacement_code: "driver_from_build_vm", call_sites: "server" };
+
+/// A returned file with x86 code in which no call was looked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotExamined {
+    pub file: String,
+    pub reason: String,
+}
+
 /// `build_metadata.swarog_ext`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Report {
     pub policy: Policy,
+    pub basis: Basis,
     pub rules: Vec<RuleReport>,
+    /// At most [`MAX_NAMED`]; `not_examined_total` counts all.
+    pub not_examined: Vec<NotExamined>,
+    pub not_examined_total: u64,
     pub warnings: Vec<String>,
 }
 
@@ -626,55 +666,202 @@ fn site_text(s: &Site) -> String {
     format!("{} in {} ({})", s.address, s.function.as_deref().unwrap_or("?"), s.via)
 }
 
-/// The oracle results of rule `i` and the replacement code each driver ran.
-type OracleRun = (Vec<OracleResult>, BTreeMap<String, Vec<u8>>);
+// ---- the returned files (read in the child process) ----------------------------
 
-/// Judges the oracle outputs of one rule: the driver's output against the
-/// server's reference, and the driver itself. `Err` when a check did not pass.
-fn judge_oracles(i: usize, r: &LinkRule, res: &Path, cases: &[Case], cases_sha: &str) -> Result<OracleRun, String> {
-    let mut results = Vec::new();
-    let mut tested_code: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    for (o, c) in r.oracle.iter().flat_map(|o| o.checks.iter().map(move |c| (o, c))) {
-        let stem = format!("oracle-{}-{}", i, c.symbol);
-        let status = read_small(&res.join(format!("{}.status", stem)), 64).unwrap_or_default();
-        let (verdict, detail) = if status.trim() != "0" {
-            ("no_verdict".to_string(), Some(format!("the driver did not run to the end (status {:?}); see the job log", status.trim().chars().take(32).collect::<String>())))
-        } else {
-            match read_small(&res.join(format!("{}.txt", stem)), MAX_RESULT_BYTES) {
-                Some(t) => judge_cmp3(cases, c.compare, &t),
-                None => ("no_verdict".to_string(), Some("no results".to_string())),
-            }
-        };
-        // The driver must call the library's function and the replacement.
-        let drv = std::fs::read(res.join(format!("driver-{}-{}", i, c.symbol))).ok();
-        let drv = drv.as_deref().and_then(|b| extlink_sites::analyze_elf(b, &[c.symbol.as_str()]));
-        let (verdict, detail) = match drv {
-            Some(d) if verdict == "pass" => {
-                let s = &d.symbols[0];
-                if !(s.imported && s.original > 0 && s.redirected > 0) {
-                    ("no_verdict".to_string(), Some(format!("the driver does not call both {} of the C library and __wrap_{}", c.symbol, c.symbol)))
-                } else {
-                    tested_code.insert(c.symbol.clone(), d.wrapper_code.get(&c.symbol).cloned().unwrap_or_default());
-                    (verdict, detail)
+/// What the child is asked: the oracle checks and, after a build, the returned
+/// binaries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Question {
+    checks: Vec<Asked>,
+    /// Symbols to look for in the returned binaries; `None`: the build did
+    /// not start.
+    symbols: Option<Vec<String>>,
+}
+
+/// One oracle check: the rule's index, as in the names of its files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Asked {
+    rule: usize,
+    symbol: String,
+    compare: Compare,
+}
+
+/// The child's answer.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Answer {
+    /// In the order of the checks.
+    oracles: Vec<Tested>,
+    /// The guest's list, or why it is refused; `None`: there is none.
+    libs: Option<Result<Vec<(String, LibraryUse)>, String>>,
+    /// The binaries a rule may have to do with.
+    binaries: Vec<(String, FileSites)>,
+    not_examined: Vec<NotExamined>,
+    not_examined_total: u64,
+}
+
+/// One oracle as the guest's files show it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Tested {
+    verdict: String,
+    detail: Option<String>,
+    /// The replacement in the driver.
+    code: Option<Code>,
+}
+
+/// Reads the guest's results and binaries (runs in the child process).
+pub fn examine(dir: &Path, q: &Question) -> Result<Answer, String> {
+    let res = dir.join(RESULTS_DIR);
+    let cases = cmp3_cases();
+    let mut out = Answer { oracles: q.checks.iter().map(|c| test_of(c, &res, &cases)).collect(), ..Default::default() };
+    let Some(symbols) = &q.symbols else { return Ok(out) };
+    out.libs = read_small(&res.join("libs"), MAX_LIBS_BYTES).map(|t| parse_libs(&t, symbols));
+    let symbols: Vec<&str> = symbols.iter().map(String::as_str).collect();
+    for name in crate::outputs::files(dir)? {
+        match sites_of(&dir.join(&name), &symbols)? {
+            Examined::NoCode => {}
+            Examined::Sites(f) => {
+                if f.stripped || !f.problems.is_empty() || !f.wrapper_code.is_empty() || f.symbols.iter().any(|s| s.used()) {
+                    out.binaries.push((name, f));
                 }
             }
-            None if verdict == "pass" => ("no_verdict".to_string(), Some("the driver program is missing or not an x86-64 ELF file".to_string())),
-            _ => (verdict, detail),
-        };
-        if verdict != "pass" {
+            Examined::Not(reason) => {
+                out.not_examined_total += 1;
+                if out.not_examined.len() < MAX_NAMED {
+                    out.not_examined.push(NotExamined { file: name, reason: reason.to_string() });
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// One returned file.
+enum Examined {
+    /// No x86 code.
+    NoCode,
+    Sites(FileSites),
+    /// Code in which calls cannot be told from the file alone.
+    Not(&'static str),
+}
+
+fn sites_of(path: &Path, symbols: &[&str]) -> Result<Examined, String> {
+    use std::io::Read;
+    use swarog_doctor::elf;
+    let show = |e: std::io::Error| format!("Failed to read build outputs: {}", e);
+    let file = std::fs::File::open(path).map_err(show)?;
+    let size = file.metadata().map_err(show)?.len();
+    let mut b = Vec::new();
+    (&file).take(64).read_to_end(&mut b).map_err(show)?;
+    if b.starts_with(b"!<arch>\n") || b.starts_with(b"!<thin>\n") {
+        return Ok(Examined::Not("static library, not linked"));
+    }
+    if elf::ident(&b).is_none_or(|(machine, _)| machine != elf::EM_X86_64) {
+        return Ok(Examined::NoCode);
+    }
+    let unread = |why: &str| Examined::Sites(FileSites {
+        problems: vec![why.to_string()],
+        symbols: symbols.iter().map(|s| extlink_sites::SymbolSites { symbol: s.to_string(), ..Default::default() }).collect(),
+        ..Default::default()
+    });
+    if size > MAX_BINARY_BYTES {
+        return Ok(unread("too large to read"));
+    }
+    (&file).take(MAX_BINARY_BYTES).read_to_end(&mut b).map_err(show)?;
+    let Some(e) = elf::Elf::parse(&b) else { return Ok(unread("not an ELF file that can be read")) };
+    if e.etype == elf::ET_REL {
+        return Ok(Examined::Not("object file, not linked"));
+    }
+    if crate::ctarget::only_debug_information(&e) {
+        return Ok(Examined::Not("debug information without code"));
+    }
+    Ok(Examined::Sites(extlink_sites::analyze_elf(&e, &b, symbols)))
+}
+
+/// Judges one oracle: the driver's output against the server's reference, and
+/// the driver itself.
+fn test_of(c: &Asked, res: &Path, cases: &[Case]) -> Tested {
+    let stem = format!("oracle-{}-{}", c.rule, c.symbol);
+    let no_verdict = |detail: String| Tested { verdict: "no_verdict".to_string(), detail: Some(detail), code: None };
+    let status = read_small(&res.join(format!("{}.status", stem)), 64).unwrap_or_default();
+    if status.trim() != "0" {
+        return no_verdict(format!("the driver did not run to the end (status {:?}); see the job log", status.trim().chars().take(32).collect::<String>()));
+    }
+    let Some(text) = read_small(&res.join(format!("{}.txt", stem)), MAX_RESULT_BYTES) else { return no_verdict("no results".to_string()) };
+    let (verdict, detail) = judge_cmp3(cases, c.compare, &text);
+    if verdict != "pass" {
+        return Tested { verdict, detail, code: None };
+    }
+    // The driver must call the library's function and the replacement.
+    let driver = res.join(format!("driver-{}-{}", c.rule, c.symbol));
+    let regular = std::fs::symlink_metadata(&driver).is_ok_and(|m| m.is_file());
+    let Some(Examined::Sites(d)) = regular.then(|| sites_of(&driver, &[c.symbol.as_str()]).ok()).flatten() else {
+        return no_verdict("the driver program is missing or not an x86-64 ELF file".to_string());
+    };
+    let s = &d.symbols[0];
+    if !(s.imported && s.original > 0 && s.redirected > 0) {
+        return no_verdict(format!("the driver does not call both {} of the C library and __wrap_{}", c.symbol, c.symbol));
+    }
+    let mut codes = d.wrapper_code.get(&c.symbol).into_iter().flatten();
+    match (codes.next(), codes.next()) {
+        (Some(code), None) if code.size > 0 => Tested { verdict, detail, code: Some(code.clone()) },
+        _ => no_verdict(format!("the driver does not hold one readable __wrap_{}", c.symbol)),
+    }
+}
+
+/// Asks the child about the results in `out_dir`.
+fn ask(plan: &Plan, out_dir: &Path, symbols: Option<Vec<String>>) -> Result<Answer, Failure> {
+    let checks = plan.checks().map(|(rule, _, _, c)| Asked { rule, symbol: c.symbol.clone(), compare: c.compare }).collect();
+    let answer: Answer = isaguard::ask(out_dir, &isaguard::Question::Link(Question { checks, symbols }))?;
+    if answer.oracles.len() != plan.checks().count() {
+        return Err(Failure { message: "the oracle results could not be checked: an answer is missing".to_string(), broken: true });
+    }
+    Ok(answer)
+}
+
+/// The oracle results by rule index, and the replacement each driver holds.
+type OracleRun = (BTreeMap<usize, Vec<OracleResult>>, BTreeMap<String, Code>);
+
+/// `Err` when a check did not pass.
+fn judge_oracles(plan: &Plan, tested: Vec<Tested>) -> Result<OracleRun, String> {
+    let cases = cmp3_cases();
+    let cases_sha256 = sha256_hex(&cmp3_encode(&cases));
+    let (mut results, mut code): OracleRun = Default::default();
+    for ((i, r, o, c), t) in plan.checks().zip(tested) {
+        if t.verdict != "pass" {
             return Err(format!(
                 "rule {}: the oracle of {} ({:?}, {} cases) {}: {}",
                 r.id,
                 c.symbol,
                 c.compare,
                 cases.len(),
-                if verdict == "mismatch" { "found a difference" } else { "gave no verdict" },
-                detail.unwrap_or_default()
+                if t.verdict == "mismatch" { "found a difference" } else { "gave no verdict" },
+                t.detail.unwrap_or_default()
             ));
         }
-        results.push(OracleResult { rule: r.id.clone(), symbol: c.symbol.clone(), driver: o.driver.clone(), compare: c.compare, cases: cases.len(), cases_sha256: cases_sha.to_string(), verdict, detail });
+        code.extend(t.code.map(|h| (c.symbol.clone(), h)));
+        results.entry(i).or_default().push(OracleResult {
+            rule: r.id.clone(),
+            symbol: c.symbol.clone(),
+            driver: o.driver.clone(),
+            compare: c.compare,
+            cases: cases.len(),
+            cases_sha256: cases_sha256.clone(),
+            verdict: t.verdict,
+            detail: t.detail,
+        });
     }
-    Ok((results, tested_code))
+    Ok((results, code))
+}
+
+/// `a, b, c and 5 more`.
+fn named(files: &[&str], total: u64) -> String {
+    let list = files[..files.len().min(5)].join(", ");
+    match total - files.len().min(5) as u64 {
+        0 => list,
+        more => format!("{list} and {more} more"),
+    }
 }
 
 /// The job's error when the guest exit status is `ORACLE_EXIT`: names the
@@ -682,11 +869,10 @@ fn judge_oracles(i: usize, r: &LinkRule, res: &Path, cases: &[Case], cases_sha: 
 /// project's own build can end with the same status, and the job then fails
 /// with its build log as any failed build does.
 pub fn stopped_before_build(plan: &Plan, out_dir: &Path) -> Option<String> {
-    let res = out_dir.join(RESULTS_DIR);
-    let cases = cmp3_cases();
-    let cases_sha = sha256_hex(&cmp3_encode(&cases));
-    plan.replacing()
-        .find_map(|(i, r)| judge_oracles(i, r, &res, &cases, &cases_sha).err())
+    ask(plan, out_dir, None)
+        .map_err(String::from)
+        .and_then(|a| judge_oracles(plan, a.oracles))
+        .err()
         .map(|why| format!("{}: SWARog Ext link rules: stopped before the build: {}", CODE_ORACLE, why))
 }
 
@@ -700,30 +886,35 @@ pub fn replacement_failed(guest_exit: Option<i32>, guest_log: &str) -> Option<St
 /// Reads the guest's results from a returned output directory, analyses
 /// the returned binaries and decides. `Err` is the job's error message.
 pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String> {
-    let res = out_dir.join(RESULTS_DIR);
     let fail = |code: &str, m: String| format!("{}: SWARog Ext link rules: {}", code, m);
-    let cases = cmp3_cases();
-    let cases_sha = sha256_hex(&cmp3_encode(&cases));
     let all_symbols: Vec<String> = plan.rules.iter().flat_map(|r| r.symbols.iter().cloned()).collect();
-    let libs = match read_small(&res.join("libs"), MAX_LIBS_BYTES) {
-        Some(t) => parse_libs(&t, &all_symbols).map_err(|e| fail(CODE_ORACLE, format!("library list rejected: {}", e)))?,
+    let answer = ask(plan, out_dir, Some(all_symbols)).map_err(|e| fail(CODE_ORACLE, e.message))?;
+    let libs = match answer.libs {
+        Some(l) => l.map_err(|e| fail(CODE_ORACLE, format!("library list rejected: {}", e)))?,
         None => return Err(fail(CODE_ORACLE, "the guest reported no library list (see the job log)".into())),
     };
-    // The returned binaries and libraries (the files that are packed).
-    let mut binaries: Vec<(String, FileSites)> = Vec::new();
-    let sym_refs: Vec<&str> = all_symbols.iter().map(|s| s.as_str()).collect();
-    for name in crate::outputs::files(out_dir)? {
-        let p = out_dir.join(&name);
-        let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
-        if !m.is_file() || m.len() > MAX_BINARY_BYTES {
-            continue;
-        }
-        let b = std::fs::read(&p).map_err(|e| e.to_string())?;
-        if let Some(fs) = extlink_sites::analyze_elf(&b, &sym_refs) {
-            binaries.push((name, fs));
-        }
+    let mut claimed: BTreeMap<String, Vec<LibraryUse>> = BTreeMap::new();
+    for (program, library) in libs {
+        claimed.entry(program).or_default().push(library);
     }
-    let mut report = Report { policy: plan.policy.clone(), rules: Vec::new(), warnings: Vec::new() };
+    let (mut oracles, tested_code) = judge_oracles(plan, answer.oracles).map_err(|m| fail(CODE_ORACLE, m))?;
+    let binaries = answer.binaries;
+    let mut report = Report {
+        policy: plan.policy.clone(),
+        basis: BASIS,
+        rules: Vec::new(),
+        not_examined: answer.not_examined,
+        not_examined_total: answer.not_examined_total,
+        warnings: Vec::new(),
+    };
+    if report.not_examined_total > 0 {
+        let files: Vec<&str> = report.not_examined.iter().map(|f| f.file.as_str()).collect();
+        report.warnings.push(format!(
+            "calls were not looked for in {} returned file(s) that are not linked programs or libraries: {} (see swarog_ext.link.not_examined)",
+            report.not_examined_total,
+            named(&files, report.not_examined_total)
+        ));
+    }
     let mut not_redirected: Vec<String> = Vec::new();
     for (i, r) in plan.rules.iter().enumerate() {
         let mut rr = RuleReport {
@@ -733,27 +924,38 @@ pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String
             files: r.source.iter().chain(r.oracle.as_ref().map(|o| &o.source)).cloned().collect(),
             cflags: r.cflags.clone().unwrap_or_default(),
             ldflags: r.ldflags.clone().unwrap_or_default(),
-            oracle: Vec::new(),
+            oracle: oracles.remove(&i).unwrap_or_default(),
             binaries: Vec::new(),
             sites: 0,
             sites_not_redirected: 0,
         };
-        let (results, tested_code) = judge_oracles(i, r, &res, &cases, &cases_sha).map_err(|m| fail(CODE_ORACLE, m))?;
-        rr.oracle = results;
         // Sites in the returned binaries.
+        let mut without_names: Vec<&str> = Vec::new();
         for (file, fs) in &binaries {
-            let syms: Vec<_> = fs.symbols.iter().filter(|s| r.symbols.contains(&s.symbol)).cloned().collect();
-            let uses = |s: &extlink_sites::SymbolSites| s.redirected + s.original > 0 || s.imported || s.defined;
-            if !syms.iter().any(uses) {
+            let mut syms: Vec<_> = fs.symbols.iter().filter(|s| r.symbols.contains(&s.symbol)).cloned().collect();
+            let replaces = r.action == Action::Replace;
+            if replaces && fs.stripped && fs.problems.is_empty() {
+                without_names.push(file);
+            }
+            if !fs.problems.is_empty() {
+                let list = if replaces { &mut not_redirected } else { &mut report.warnings };
+                list.push(format!(
+                    "rule {}: {}: the file cannot be read in full, so calls of {} may be missing here: {}",
+                    r.id, file, r.symbols.join(", "), fs.problems.join("; ")
+                ));
+            }
+            // Without a symbol table nobody knows whether the replacement is there.
+            if !(syms.iter().any(|s| s.used() || fs.wrapper_code.contains_key(&s.symbol)) || !fs.problems.is_empty() || (replaces && fs.stripped)) {
                 continue;
             }
-            for s in syms.iter().filter(|_| r.action == Action::Replace) {
-                // The replacement in the binary must be the code the oracle ran.
-                if let (Some(bin), Some(tested)) = (fs.wrapper_code.get(&s.symbol), tested_code.get(&s.symbol)) {
-                    if bin != tested {
-                        return Err(fail(CODE_ORACLE, format!("rule {}: {}: __wrap_{} is not the code the oracle tested", r.id, file, s.symbol)));
-                    }
-                }
+            for s in syms.iter_mut().filter(|_| replaces) {
+                // The replacement in the binary must be the code in the driver.
+                s.replacement_code = Some(match (fs.wrapper_code.get(&s.symbol), tested_code.get(&s.symbol)) {
+                    (Some(bin), Some(tested)) if bin.len() == 1 && bin.contains(tested) => ReplacementCode::SameAsDriver,
+                    (Some(_), _) => return Err(fail(CODE_ORACLE, format!("rule {}: {}: __wrap_{} is not the code the oracle tested", r.id, file, s.symbol))),
+                    (None, _) if fs.stripped || !fs.problems.is_empty() => ReplacementCode::NotCompared,
+                    (None, _) => ReplacementCode::NotInFile,
+                });
                 rr.sites += s.redirected;
                 let n = s.original + usize::from(s.original == 0 && s.imported && fs.stripped);
                 rr.sites_not_redirected += n;
@@ -772,13 +974,22 @@ pub fn report_from_outputs(plan: &Plan, out_dir: &Path) -> Result<Report, String
                     }
                 }
             }
-            let libraries: Vec<LibraryUse> = libs.iter().filter(|(p, l)| p == file && r.symbols.contains(&l.symbol)).map(|(_, l)| l.clone()).collect();
+            let libraries: Vec<LibraryUse> = claimed.get(file).into_iter().flatten().filter(|l| r.symbols.contains(&l.symbol)).cloned().collect();
             if r.action == Action::Replace {
                 for l in &libraries {
                     report.warnings.push(format!("rule {}: {}: the shared library {} calls {} itself; those calls are not redirected (guest claim)", r.id, file, l.library, l.symbol));
                 }
             }
-            rr.binaries.push(BinarySites { file: file.clone(), stripped: fs.stripped, symbols: syms, libraries });
+            rr.binaries.push(BinarySites { file: file.clone(), stripped: fs.stripped, symbols: syms, libraries, problems: fs.problems.clone() });
+        }
+        if !without_names.is_empty() {
+            report.warnings.push(format!(
+                "rule {}: not checked in {} returned file(s) without a symbol table: whether the replacement is there, whether it is the tested code, \
+                 and the calls that reach it: {}",
+                r.id,
+                without_names.len(),
+                named(&without_names, without_names.len() as u64)
+            ));
         }
         if r.action == Action::Replace && rr.sites == 0 {
             report.warnings.push(format!("rule {}: no call in the returned binaries reaches the replacement", r.id));
@@ -1170,7 +1381,7 @@ mod tests {
         cc(&d, &[("m.c", CALLS)], &[".koval-w.o", "-Wl,--wrap=memcmp", "-s", "-o", "stripped"]).unwrap();
         let r = record(&d, "error").unwrap();
         assert_eq!(memcmp_of(&r, "prog")["replacement_code"], "same_as_driver", "{r}");
-        assert_eq!(memcmp_of(&r, "stripped")["replacement_code"], "no_symbol_table", "{r}");
+        assert_eq!(memcmp_of(&r, "stripped")["replacement_code"], "not_compared", "{r}");
         assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("stripped") && w.as_str().unwrap().contains("not checked")), "{r}");
         // The driver and its output come from the VM that ran the build.
         assert_eq!(r["basis"], serde_json::json!({ "oracle": "build_vm", "libraries": "build_vm", "replacement_code": "driver_from_build_vm", "call_sites": "server" }));

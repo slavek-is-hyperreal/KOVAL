@@ -73,3 +73,30 @@ fn a_scan_proves_a_guard_through_the_child_process() {
     assert_eq!(p["unproven"], serde_json::json!([]), "{}", p);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Every question through the real child, and a child that runs out of memory.
+#[test]
+fn a_question_about_returned_files_is_answered_by_a_child() {
+    let dir = std::env::temp_dir().join(format!("koval_isaguard_ask_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join(".koval-swarog")).unwrap();
+    std::fs::copy("/proc/self/exe", dir.join("p")).unwrap();
+    let ask = |limit: &str, question: &str| {
+        Command::new("/usr/bin/prlimit").args([limit, "--core=1:1", "--", env!("CARGO_BIN_EXE_server"), "__isa-guard", "--outputs"]).arg(&dir).arg(question).output().unwrap()
+    };
+    let plenty = "--data=4294967296";
+    for (question, want) in [
+        (r#"{"scan":{"flags":["sse4_2"]}}"#, "/Ok/files/0/0/instructions"),
+        (r#""reports""#, "/Ok/modules"),
+        (r#"{"needs":{"target":"i686-unknown-linux-gnu"}}"#, "/Err"),
+        (r#"{"link":{"checks":[{"rule":0,"symbol":"memcmp","compare":"sign"}],"symbols":["memcmp"]}}"#, "/Ok/oracles/0/verdict"),
+    ] {
+        let o = ask(plenty, question);
+        assert!(o.status.success(), "{question}: {}", String::from_utf8_lossy(&o.stderr));
+        let v: serde_json::Value = serde_json::from_slice(&o.stdout).expect("JSON only on stdout");
+        assert!(v.pointer(want).is_some(), "{question}: {want} in {v}");
+    }
+    let o = ask("--data=8388608", r#"{"scan":{"flags":["sse4_2"]}}"#);
+    assert!(!o.status.success() && o.stdout.is_empty(), "{:?}", o.status);
+    assert_eq!(ask(plenty, "nonsense").status.code(), Some(1));
+    std::fs::remove_dir_all(&dir).ok();
+}
