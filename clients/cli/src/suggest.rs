@@ -11,7 +11,7 @@ pub const PREFIX: &str = "\nKoval suggests";
 
 /// `error_msg` without that paragraph, when this client shows its own.
 pub fn without_server_text<'a>(error: &'a str, suggestions: &Value) -> &'a str {
-    match (block(suggestions), error.rfind(PREFIX)) {
+    match (block(suggestions, "ID"), error.rfind(PREFIX)) {
         (Some(_), Some(at)) => &error[..at],
         _ => error,
     }
