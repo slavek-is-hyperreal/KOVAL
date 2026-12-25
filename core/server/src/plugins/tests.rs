@@ -847,6 +847,22 @@ fn a_revoked_publisher_blocks_every_plugin_of_theirs() {
     assert!(matches!(again, Err(Refused::Package(_))), "a revoked key does not come back: {again:?}");
 }
 
+/// Also what was removed: its results are blocked, and the log says so.
+#[test]
+fn a_revoked_publisher_blocks_the_results_of_what_was_removed() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    let job = w.job("building");
+    w.start(&digest, &job).unwrap();
+    w.end(&job);
+    w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap();
+    assert!(run::blocked_plugins(&locked(&w.conn), &job).unwrap().is_empty());
+    w.act(REMOVE, "koval-project", json!({"do": "revoke_publisher"})).unwrap();
+    assert_eq!(w.state(&digest), Some(State::Removed));
+    assert_eq!(run::blocked_plugins(&locked(&w.conn), &job).unwrap().len(), 1);
+    assert_eq!(w.notes().last().unwrap(), &("plugin.blocked".to_string(), Some(1), Some("doctor 0.1.0".to_string())));
+}
+
 /// A key can also be revoked by the publisher's own new file.
 #[test]
 fn a_new_publisher_file_that_leaves_a_key_out_blocks_too() {
@@ -874,6 +890,11 @@ fn the_policy_names_only_what_is_enabled_and_fits() {
     // Stopping is never refused for the policy.
     acts::disable(&locked(&w.conn), &doctor, ADMIN, NOW).unwrap();
     assert!(tables::policy(&locked(&w.conn)).unwrap().names("doctor"));
+    // And no way round the policy.
+    assert_eq!(w.act(REMOVE, &doctor, json!({"do": "remove"})).unwrap_err(), Refused::Required);
+    // With another version in use the old one may go.
+    w.enabled("doctor", "0.1.1");
+    w.act(REMOVE, &doctor, json!({"do": "remove"})).unwrap();
 }
 
 #[test]
@@ -932,7 +953,6 @@ fn every_change_leaves_its_line() {
             note("plugin.removed", 7, &swarog),
             note("plugin.policy", 1, &None),
             note("publisher.gone", 1, &publisher),
-            note("plugin.blocked", 1, &doctor),
         ]
     );
     let masker = koval_log::mask::Masker::new();

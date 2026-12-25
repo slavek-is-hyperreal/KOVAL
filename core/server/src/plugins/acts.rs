@@ -140,8 +140,9 @@ pub fn state(tx: &Connection, act: &Act) -> Result<Value, Refused> {
             if matches!(row.state, State::Waiting | State::Removed) {
                 return Err(Refused::State(row.state));
             }
-            // Another enabled version would still answer to the name.
-            if row.state == State::Enabled && tables::policy(tx)?.names(&row.id) {
+            // Unless another version answers to the name.
+            let last = tables::in_use(tx, &row.id)?.is_none_or(|r| r.digest == *digest);
+            if last && tables::policy(tx)?.names(&row.id) {
                 return Err(Refused::Required);
             }
             match run::jobs_now(tx, digest)? {
