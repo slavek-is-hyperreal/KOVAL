@@ -289,7 +289,9 @@ pub fn log_triggers(conn: &Connection) -> Result<(), rusqlite::Error> {
     };
     let plugin = "NEW.id || ' ' || NEW.version";
     trigger("log_plugin_came", "INSERT ON plugins", "'plugin.waiting'", "NEW", plugin, "NEW.digest")?;
-    trigger("log_plugin_state", "UPDATE OF state ON plugins WHEN NEW.state <> OLD.state AND NEW.state <> 'enabled'", "'plugin.' || NEW.state", "NEW", plugin, "NEW.digest")?;
+    // Good files in place of modified ones are an import, not a switching off.
+    let what = "CASE WHEN OLD.why = 'modified' AND NEW.state = 'disabled' THEN 'plugin.waiting' ELSE 'plugin.' || NEW.state END";
+    trigger("log_plugin_state", "UPDATE OF state ON plugins WHEN (NEW.state <> OLD.state OR NEW.why IS NOT OLD.why) AND NEW.state <> 'enabled'", what, "NEW", plugin, "NEW.digest")?;
     trigger("log_plugin_consent", "UPDATE OF consents ON plugins WHEN NEW.consents <> OLD.consents", "'plugin.enabled'", "NEW", plugin, "NEW.digest")?;
     trigger("log_plugin_thrown_away", "DELETE ON plugins", "'plugin.removed'", "OLD", "OLD.id || ' ' || OLD.version", "OLD.digest")?;
     trigger("log_publisher_came", "INSERT ON plugin_publisher_list", "'publisher.known'", "NEW", "NEW.id", "NULL")?;
@@ -333,9 +335,10 @@ pub fn log_object(digest: &str) -> Option<Ident> {
     Ident::new(digest.get(..39)?)
 }
 
-/// After a crash: whether switching off, blocking or removing the plugin that
-/// [`log_object`] named has happened. `None`: the name is of no plugin.
-pub fn is_stopped(conn: &Connection, object: &str) -> Option<bool> {
+/// After a crash in the middle of switching off: whether the plugin that
+/// [`log_object`] named is off. It proves no block and no removal: the plugin
+/// may have been off before. `None`: the name is of no plugin.
+pub fn is_off(conn: &Connection, object: &str) -> Option<bool> {
     let state: String = conn.query_row("SELECT state FROM plugins WHERE substr(digest, 1, 39) = ?1", [object], |r| r.get(0)).optional().ok()??;
     Some(state != State::Enabled.word())
 }

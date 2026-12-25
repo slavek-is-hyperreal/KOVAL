@@ -1,0 +1,846 @@
+//! Row 6 of the plan, and attacks on it: real packages with real signatures,
+//! a real store on the disk, a database in memory (or in a file, where the
+//! process dies).
+
+use super::store::{Ask, Store};
+use super::tables::{self, why, Policy};
+use super::*;
+use koval_plugin_format::package;
+use koval_plugin_format::publisher::PublisherData;
+use koval_provenance::keys::{Algorithm, SecretKey, Signer};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha384};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+const NOW: i64 = 1_800_000_000;
+const ADMIN: By = By::Person(1);
+
+struct Pair {
+    ml: SecretKey,
+    slh: SecretKey,
+}
+
+impl Pair {
+    fn new() -> Pair {
+        let key = |a| SecretKey::generate(a).unwrap();
+        Pair { ml: key(Algorithm::MlDsa87), slh: key(Algorithm::SlhDsaSha2_256s) }
+    }
+
+    fn file(&self, id: &str, counter: u64, status: &str) -> String {
+        let data = PublisherData { id: id.into(), name: "A publisher".into(), counter, keys: vec![self.ml.public_key(status, None), self.slh.public_key(status, None)] };
+        serde_json::to_string(&data).unwrap()
+    }
+}
+
+/// Ours and a foreign one, made once: SLH-DSA is slow.
+fn pairs() -> &'static [Pair; 2] {
+    static PAIRS: OnceLock<[Pair; 2]> = OnceLock::new();
+    PAIRS.get_or_init(|| [Pair::new(), Pair::new()])
+}
+
+fn sha(data: &[u8]) -> String {
+    koval_provenance::hex(&Sha384::digest(data))
+}
+
+/// One of the examples of the format as a real package.
+fn package_with(name: &str, version: &str, pair: &Pair, change: impl FnOnce(&mut Value)) -> (Vec<u8>, String) {
+    let examples: Value = serde_json::from_str(include_str!("../../../../formats/plugin/tests/samples/examples.json")).unwrap();
+    let mut m = examples["manifests"][name].clone();
+    m["version"] = json!(version);
+    m["signers"] = json!([{"alg": "ML-DSA-87", "keyid": pair.ml.keyid()}, {"alg": "SLH-DSA-SHA2-256s", "keyid": pair.slh.keyid()}]);
+    change(&mut m);
+    let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for f in m["files"].as_array_mut().unwrap() {
+        let path = f["path"].as_str().unwrap().to_string();
+        let data = match path.as_str() {
+            "lang/pl.po" => "msgid \"\"\nmsgstr \"Language: pl\\n\"\n\nmsgid \"Name\"\nmsgstr \"Nazwa\"\n".into(),
+            p if p.ends_with(".md") => "# Plugin\n\nText.\n".into(),
+            p => format!("content of {p}\n").into_bytes(),
+        };
+        f["bytes"] = json!(data.len());
+        f["sha384"] = json!(sha(&data));
+        files.insert(path, data);
+    }
+    let manifest = koval_provenance::jcs::canonicalize(&m).unwrap();
+    let signers: [&dyn Signer; 2] = [&pair.ml, &pair.slh];
+    let signatures = package::sign(&manifest, &signers).unwrap();
+    let mut out = Vec::new();
+    package::write(&mut out, &manifest, &signatures, |p| Ok(&files[p][..])).unwrap();
+    (out, format!("sha384:{}", sha(&manifest)))
+}
+
+fn package(name: &str, version: &str) -> (Vec<u8>, String) {
+    package_with(name, version, &pairs()[0], |_| {})
+}
+
+struct World {
+    conn: Mutex<Connection>,
+    store: Store,
+    dir: PathBuf,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn folder() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("koval-plugins-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn world_in(dir: PathBuf, database: &str) -> World {
+    let conn = crate::db::init_db(database).unwrap();
+    crate::logbook::for_plugin_tests(&conn);
+    conn.execute("INSERT OR IGNORE INTO tokens (id, token_hash, name, created_at, is_active) VALUES (1, 'x', 'admin', '', 1)", []).unwrap();
+    let store = Store::open_here(&dir, 0).unwrap();
+    World { conn: Mutex::new(conn), store, dir }
+}
+
+/// A server that knows our publisher.
+fn world() -> World {
+    let w = world_in(folder(), ":memory:");
+    w.publisher("add_publisher", &pairs()[0].file("koval-project", 1, "active")).unwrap();
+    w
+}
+
+impl World {
+    fn put(&self, name: &str, data: &[u8]) {
+        std::fs::write(self.dir.join("import").join(name), data).unwrap();
+    }
+
+    fn import(&self, name: &str) -> Result<String, Refused> {
+        self.store.import(&self.conn, name, ADMIN, NOW).map(|i| i.digest)
+    }
+
+    #[track_caller]
+    fn waiting(&self, plugin: &str, version: &str) -> String {
+        let (data, digest) = package(plugin, version);
+        let name = format!("{plugin}-{version}.kovalplugin");
+        self.put(&name, &data);
+        assert_eq!(self.import(&name).unwrap(), digest);
+        digest
+    }
+
+    #[track_caller]
+    fn enabled(&self, plugin: &str, version: &str) -> String {
+        let digest = self.waiting(plugin, version);
+        self.act("plugin.authorize", &digest, json!({"do": "plugin", "grants": {}})).unwrap();
+        digest
+    }
+
+    /// What the approval of acts does: look, then do in one transaction.
+    fn act(&self, action: &str, object: &str, values: Value) -> Result<acts::After, Refused> {
+        let act = acts::form(action, object, &values)?;
+        let seen = self.look(&act)?;
+        self.apply(&act, &seen)
+    }
+
+    fn look(&self, act: &acts::Act) -> Result<Value, Refused> {
+        let conn = locked(&self.conn);
+        let seen = acts::state(&conn, act)?;
+        for t in acts::text(&seen) {
+            let said = Said::from(t);
+            assert!(!said.en.contains('{') && !said.pl.contains('{'), "{said:?}");
+            assert_ne!(said.en, said.pl);
+        }
+        Ok(seen)
+    }
+
+    fn apply(&self, act: &acts::Act, seen: &Value) -> Result<acts::After, Refused> {
+        let conn = locked(&self.conn);
+        let tx = begin(&conn).unwrap();
+        let after = acts::apply(&tx, act, seen, ADMIN, NOW + 1)?;
+        tx.commit().unwrap();
+        Ok(after)
+    }
+
+    fn publisher(&self, what: &str, file: &str) -> Result<acts::After, Refused> {
+        self.act("plugin.authorize", "koval-project", json!({"do": what, "file": file}))
+    }
+
+    #[track_caller]
+    fn row(&self, digest: &str) -> tables::Row {
+        tables::find(&locked(&self.conn), digest).unwrap().unwrap()
+    }
+
+    fn state(&self, digest: &str) -> Option<State> {
+        tables::find(&locked(&self.conn), digest).unwrap().map(|r| r.state)
+    }
+
+    fn job(&self, status: &str) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        let sql = "INSERT INTO jobs (id, token_id, project, git_ref, hardware_json, status, queued_at) VALUES (?1, 1, 'p', 'r', '{}', ?2, '')";
+        locked(&self.conn).execute(sql, [&id, status]).unwrap();
+        id
+    }
+
+    fn end(&self, job: &str) {
+        locked(&self.conn).execute("UPDATE jobs SET status = 'done' WHERE id = ?1", [job]).unwrap();
+    }
+
+    fn start(&self, digest: &str, job: &str) -> Result<run::Ready, Refused> {
+        run::Ready::start(&self.conn, digest, job)
+    }
+
+    /// Everything in the store but its lock file.
+    fn stored(&self) -> Vec<String> {
+        let mut all: Vec<String> = std::fs::read_dir(self.dir.join("store")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|n| n != ".lock").collect();
+        all.sort();
+        all
+    }
+
+    fn files(&self, digest: &str) -> PathBuf {
+        self.dir.join("store").join(&digest[7..])
+    }
+
+    /// (kind, person, what) of every note for the event log.
+    fn notes(&self) -> Vec<(String, Option<i64>, Option<String>)> {
+        let conn = locked(&self.conn);
+        let mut q = conn.prepare("SELECT kind, person, what FROM log_notes WHERE kind NOT LIKE 'job%' ORDER BY seq").unwrap();
+        let all = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<Result<_, _>>().unwrap();
+        all
+    }
+}
+
+const PLUGIN: &str = "plugin.authorize";
+const REMOVE: &str = "plugin.remove";
+
+fn consent() -> Value {
+    json!({"do": "plugin", "grants": {}})
+}
+
+fn block() -> Value {
+    json!({"do": "block", "reason": "stolen key"})
+}
+
+// ---------------------------------------------------------------- the row
+
+#[test]
+fn from_the_file_to_a_job() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    let job = w.job("building");
+    let ready = w.start(&digest, &job).unwrap();
+    assert_eq!(ready.manifest().id, "doctor");
+    for (i, f) in ready.manifest().files.iter().enumerate() {
+        let to = w.dir.join(format!("copy{i}"));
+        ready.copy(&w.conn, &w.store, i, &to, NOW).unwrap();
+        assert_eq!(sha(&std::fs::read(to).unwrap()), f.sha384);
+    }
+    assert_eq!(w.stored(), [digest[7..].to_string()]);
+}
+
+#[test]
+fn one_changed_byte_switches_it_off() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    let ready = w.start(&digest, &w.job("building")).unwrap();
+    let file = w.files(&digest).join("3");
+    let good = std::fs::read(&file).unwrap();
+    let mut bad = good.clone();
+    bad[4] ^= 1;
+    let longer = [good.clone(), vec![0]].concat();
+    for wrong in [bad, longer, good[1..].to_vec()] {
+        std::fs::write(&file, wrong).unwrap();
+        let to = w.dir.join("copy");
+        assert_eq!(ready.copy(&w.conn, &w.store, 3, &to, NOW), Err(Refused::Modified));
+        assert!(!to.exists(), "no wrong copy stays");
+        let row = w.row(&digest);
+        assert_eq!((row.state, row.why.as_deref()), (State::Disabled, Some(why::MODIFIED)));
+        assert_eq!(w.start(&digest, &w.job("building")).unwrap_err(), Refused::State(State::Disabled));
+        assert_eq!(w.act(PLUGIN, &digest, consent()).unwrap_err(), Refused::Modified, "a consent does not mend files");
+        // The same package again: good files, still off until somebody agrees.
+        assert_eq!(w.import("doctor-0.1.0.kovalplugin").unwrap(), digest);
+        assert_eq!((w.row(&digest).state, w.row(&digest).why), (State::Disabled, None));
+        w.act(PLUGIN, &digest, consent()).unwrap();
+        w.start(&digest, &w.job("building")).unwrap().copy(&w.conn, &w.store, 3, &to, NOW).unwrap();
+        std::fs::remove_file(to).unwrap();
+    }
+    assert_eq!(w.stored().len(), 1);
+}
+
+#[test]
+fn a_link_or_a_missing_file_in_the_store_switches_it_off() {
+    for link in [true, false] {
+        let w = world();
+        let digest = w.enabled("doctor", "0.1.0");
+        let ready = w.start(&digest, &w.job("building")).unwrap();
+        let file = w.files(&digest).join("3");
+        let aside = w.dir.join("aside");
+        std::fs::rename(&file, &aside).unwrap();
+        if link {
+            std::os::unix::fs::symlink(&aside, &file).unwrap();
+        }
+        assert_eq!(ready.copy(&w.conn, &w.store, 3, &w.dir.join("copy"), NOW), Err(Refused::Modified));
+        assert!(w.row(&digest).is_modified());
+    }
+}
+
+#[test]
+fn another_permission_list_is_a_conflict() {
+    let w = world();
+    let digest = w.waiting("doctor", "0.1.0");
+    let act = |role: &str| acts::form(PLUGIN, &digest, &json!({"do": "plugin", "grants": {"doctor.report.read": [role]}})).unwrap();
+    let seen = w.look(&act("koval-read")).unwrap();
+    let refused = w.apply(&act("koval-build"), &seen).unwrap_err();
+    assert_eq!((refused.clone(), refused.status()), (Refused::Changed, 409));
+    // And a list of permissions that is not the package's.
+    let mut other = seen.clone();
+    other["permissions"][0]["name"] = json!("source.read");
+    assert_eq!(w.apply(&act("koval-read"), &other), Err(Refused::Changed));
+    assert_eq!(w.state(&digest), Some(State::Waiting));
+    w.apply(&act("koval-read"), &seen).unwrap();
+    assert_eq!(w.row(&digest).grants["doctor.report.read"].iter().collect::<Vec<_>>(), ["koval-read"]);
+    // Done once: the same approval does nothing a second time.
+    assert!(w.apply(&act("koval-read"), &seen).is_err());
+}
+
+#[test]
+fn only_what_is_enabled_runs() {
+    let w = world();
+    let digest = w.waiting("doctor", "0.1.0");
+    let refused = |state| assert_eq!(w.start(&digest, &w.job("building")).unwrap_err(), Refused::State(state));
+    refused(State::Waiting);
+    w.act(PLUGIN, &digest, consent()).unwrap();
+    w.start(&digest, &w.job("done")).unwrap();
+    acts::disable(&locked(&w.conn), &digest, ADMIN, NOW).unwrap();
+    refused(State::Disabled);
+    w.act(REMOVE, &digest, block()).unwrap();
+    refused(State::Blocked);
+    w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap();
+    refused(State::Removed);
+    let n: i64 = locked(&w.conn).query_row("SELECT COUNT(*) FROM job_plugins", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 1, "a refused start is no use");
+}
+
+#[test]
+fn a_plugin_that_sends_is_refused() {
+    let w = world();
+    let (data, _) = package_with("chat-notifier", "0.1.0", &pairs()[0], |m| m["publisher"] = json!("koval-project"));
+    w.put("chat-notifier-0.1.0.kovalplugin", &data);
+    assert_eq!(w.import("chat-notifier-0.1.0.kovalplugin"), Err(Refused::Sends));
+    assert!(w.stored().is_empty());
+}
+
+#[test]
+fn the_package_over_the_limit_is_refused() {
+    let w = world();
+    let first = w.waiting("doctor", "0.1.0");
+    for v in ["0.1.1", "0.1.2", "0.1.3"] {
+        w.waiting("doctor", v);
+    }
+    let (data, _) = package("doctor", "0.1.4");
+    w.put("doctor-0.1.4.kovalplugin", &data);
+    assert_eq!(w.import("doctor-0.1.4.kovalplugin"), Err(Refused::TooManyWaiting));
+    assert_eq!(w.stored().len(), 4);
+    w.store.throw_away(&w.conn, &first, ADMIN, NOW).unwrap();
+    assert_eq!((w.state(&first), w.stored().len()), (None, 3));
+    w.import("doctor-0.1.4.kovalplugin").unwrap();
+    // What is in use cannot be thrown away.
+    let used = w.row(&w.import("doctor-0.1.4.kovalplugin").err().map(|_| package("doctor", "0.1.4").1).unwrap()).digest;
+    w.act(PLUGIN, &used, consent()).unwrap();
+    assert_eq!(w.store.throw_away(&w.conn, &used, ADMIN, NOW), Err(Refused::State(State::Enabled)));
+}
+
+#[test]
+fn too_many_bytes_may_not_wait() {
+    let w = world();
+    let digest = w.waiting("doctor", "0.1.0");
+    locked(&w.conn).execute("UPDATE plugins SET bytes = ?2 WHERE digest = ?1", rusqlite::params![digest, MAX_WAITING_BYTES - 5]).unwrap();
+    w.put("doctor-0.1.1.kovalplugin", &package("doctor", "0.1.1").0);
+    assert_eq!(w.import("doctor-0.1.1.kovalplugin"), Err(Refused::TooMuchWaiting));
+    assert_eq!(w.stored().len(), 1);
+}
+
+#[test]
+fn an_older_server_refuses_a_newer_database() {
+    let dir = folder();
+    let file = dir.join("koval.db");
+    let version = |c: &Connection| c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap();
+    let conn = crate::db::init_db(&file).unwrap();
+    assert_eq!(version(&conn), tables::DATABASE_VERSION);
+    conn.execute_batch("DROP TABLE job_plugins; PRAGMA user_version = 99;").unwrap();
+    drop(conn);
+    let e = crate::db::init_db(&file).unwrap_err().to_string();
+    assert!(e.contains("newer") && e.contains("nowszego"), "{e}");
+    let conn = Connection::open(&file).unwrap();
+    let tables: i64 = conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'job_plugins'", [], |r| r.get(0)).unwrap();
+    assert_eq!((version(&conn), tables), (99, 0), "nothing was changed");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_key_retired_while_it_waits_is_refused() {
+    let w = world();
+    let old = w.enabled("doctor", "0.1.0");
+    let new = w.waiting("doctor", "0.1.1");
+    let act = acts::form(PLUGIN, &new, &consent()).unwrap();
+    let seen = w.look(&act).unwrap();
+    // The keys retire, and new ones come.
+    let mut data: Value = serde_json::from_str(&pairs()[0].file("koval-project", 2, "retired")).unwrap();
+    let fresh: Value = serde_json::from_str(&pairs()[1].file("koval-project", 2, "active")).unwrap();
+    data["keys"].as_array_mut().unwrap().extend(fresh["keys"].as_array().unwrap().iter().cloned());
+    w.publisher("replace_publisher", &data.to_string()).unwrap();
+    assert_eq!(w.apply(&act, &seen), Err(Refused::Key));
+    assert_eq!(w.look(&act), Err(Refused::Key));
+    assert_eq!(w.state(&new), Some(State::Waiting));
+    // What was authorized goes on, also after a pause.
+    w.start(&old, &w.job("building")).unwrap();
+    acts::disable(&locked(&w.conn), &old, ADMIN, NOW).unwrap();
+    w.act(PLUGIN, &old, consent()).unwrap();
+    // And no new package of the old keys.
+    w.put("doctor-0.1.2.kovalplugin", &package("doctor", "0.1.2").0);
+    assert!(matches!(w.import("doctor-0.1.2.kovalplugin"), Err(Refused::Package(_))));
+}
+
+#[test]
+fn a_program_of_a_blocked_plugin_needs_a_word() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    let (with, without) = (w.job("building"), w.job("building"));
+    w.start(&digest, &with).unwrap();
+    w.end(&with);
+    w.end(&without);
+    let blocked = |job: &str| run::blocked_plugins(&locked(&w.conn), job).unwrap().len();
+    let cached = |job: &str| run::cache_may_serve(&locked(&w.conn), job).unwrap();
+    assert_eq!((blocked(&with), cached(&with)), (0, true));
+    acts::disable(&locked(&w.conn), &digest, ADMIN, NOW).unwrap();
+    assert_eq!((blocked(&with), cached(&with)), (0, false), "off: not from the cache, but one's own result stays");
+    w.act(REMOVE, &digest, block()).unwrap();
+    assert_eq!((blocked(&with), cached(&with)), (1, false));
+    assert_eq!((blocked(&without), cached(&without)), (0, true));
+    // Removing the plugin does not make its results good.
+    w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap();
+    assert_eq!(blocked(&with), 1);
+    w.import("doctor-0.1.0.kovalplugin").unwrap();
+    assert_eq!(blocked(&with), 1);
+    w.act(PLUGIN, &digest, consent()).unwrap();
+    assert_eq!(blocked(&with), 0, "a consent takes the block back");
+}
+
+// ------------------------------------------------------------------ crash
+
+/// Runs the import of [`dies_during_an_import`] in a process that ends at `at`.
+fn die(dir: &Path, at: &str, what: &str) {
+    let o = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "plugins::tests::dies_here", "--ignored"])
+        .envs([("KOVAL_TEST_DIE_AT", at), ("KOVAL_TEST_DIE_IN", dir.to_str().unwrap()), ("KOVAL_TEST_DIE_DOING", what)])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(77), "{at}: {}", String::from_utf8_lossy(&o.stdout));
+}
+
+#[test]
+#[ignore = "the other half of the tests that kill"]
+fn dies_here() {
+    let Some(dir) = std::env::var_os("KOVAL_TEST_DIE_IN").map(PathBuf::from) else { return };
+    let w = std::mem::ManuallyDrop::new(world_in(dir.clone(), dir.join("koval.db").to_str().unwrap()));
+    let digest = std::fs::read_to_string(dir.join("digest")).unwrap();
+    match std::env::var("KOVAL_TEST_DIE_DOING").unwrap().as_str() {
+        "import" => drop(w.import("doctor-0.1.0.kovalplugin")),
+        "throw_away" => drop(w.store.throw_away(&w.conn, &digest, ADMIN, NOW)),
+        _ => unreachable!(),
+    }
+}
+
+/// A world on the disk, so that another process can go on with it.
+fn lasting() -> (World, String) {
+    let dir = folder();
+    let w = world_in(dir.clone(), dir.join("koval.db").to_str().unwrap());
+    w.publisher("add_publisher", &pairs()[0].file("koval-project", 1, "active")).unwrap();
+    let (data, digest) = package("doctor", "0.1.0");
+    w.put("doctor-0.1.0.kovalplugin", &data);
+    std::fs::write(dir.join("digest"), &digest).unwrap();
+    (w, digest)
+}
+
+#[test]
+fn killed_at_each_step_of_an_import() {
+    for at in ["locked", "read", "renamed", "recorded"] {
+        let (w, digest) = lasting();
+        die(&w.dir, at, "import");
+        let there = w.state(&digest);
+        assert_eq!(there, (at == "recorded").then_some(State::Waiting), "{at}");
+        w.store.clean(&w.conn).unwrap();
+        assert_eq!(w.stored().len(), usize::from(there.is_some()), "{at}: nothing is left over");
+        match there {
+            None => assert_eq!(w.import("doctor-0.1.0.kovalplugin").unwrap(), digest, "{at}"),
+            Some(s) => assert_eq!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Known(s))),
+        }
+        w.act(PLUGIN, &digest, consent()).unwrap();
+        assert!(w.start(&digest, &w.job("building")).unwrap().copy(&w.conn, &w.store, 3, &w.dir.join("c"), NOW).is_ok(), "{at}");
+        assert_eq!(w.stored(), [digest[7..].to_string()]);
+    }
+}
+
+#[test]
+fn killed_while_good_files_replace_modified_ones() {
+    for at in ["locked", "read", "aside", "renamed", "recorded"] {
+        let (w, digest) = lasting();
+        w.import("doctor-0.1.0.kovalplugin").unwrap();
+        w.act(PLUGIN, &digest, consent()).unwrap();
+        std::fs::write(w.files(&digest).join("3"), "x").unwrap();
+        w.start(&digest, &w.job("building")).unwrap().copy(&w.conn, &w.store, 3, &w.dir.join("c"), NOW).unwrap_err();
+        die(&w.dir, at, "import");
+        assert_eq!(w.state(&digest), Some(State::Disabled), "{at}: a crash enables nothing");
+        if w.row(&digest).is_modified() {
+            w.import("doctor-0.1.0.kovalplugin").unwrap();
+        }
+        w.store.clean(&w.conn).unwrap();
+        w.act(PLUGIN, &digest, consent()).unwrap();
+        w.start(&digest, &w.job("building")).unwrap().copy(&w.conn, &w.store, 3, &w.dir.join("c"), NOW).unwrap();
+        assert_eq!(w.stored(), [digest[7..].to_string()], "{at}");
+    }
+}
+
+#[test]
+fn killed_while_a_package_is_thrown_away() {
+    let (w, digest) = lasting();
+    w.import("doctor-0.1.0.kovalplugin").unwrap();
+    die(&w.dir, "thrown_away", "throw_away");
+    assert_eq!((w.state(&digest), w.stored().len()), (None, 1));
+    w.store.clean(&w.conn).unwrap();
+    assert!(w.stored().is_empty());
+}
+
+/// The server is gone, its reading child still writes: nobody cleans or
+/// imports until the child has ended.
+#[test]
+fn a_child_that_outlives_the_server_keeps_the_store_locked() {
+    let w = world();
+    let lock = w.store.lock().unwrap();
+    let mut command = std::process::Command::new("sleep");
+    store::hold_in(&mut command, &lock);
+    let mut child = command.arg("60").spawn().unwrap();
+    drop(lock);
+    w.put("doctor-0.1.0.kovalplugin", &package("doctor", "0.1.0").0);
+    assert_eq!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Busy));
+    assert_eq!(w.store.clean(&w.conn), Err(Refused::Busy));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    w.import("doctor-0.1.0.kovalplugin").unwrap();
+}
+
+// ---------------------------------------------------------------- attacks
+
+#[test]
+fn hostile_names_reach_no_other_file() {
+    let w = world();
+    let (data, _) = package("doctor", "0.1.0");
+    std::fs::write(w.dir.join("doctor-0.1.0.kovalplugin"), &data).unwrap();
+    let absolute = w.dir.join("doctor-0.1.0.kovalplugin").to_str().unwrap().to_string();
+    let long = format!("{}.kovalplugin", "a".repeat(5000));
+    for name in ["../doctor-0.1.0.kovalplugin", &absolute, "", ".", "..", "a/b.kovalplugin", "x\0.kovalplugin", "doctor-0.1.0.kovalplugin\n", "\u{202e}.kovalplugin", ".kovalplugin", &long] {
+        assert!(w.import(name).is_err(), "{name:?}");
+    }
+    assert_eq!(w.import("nobody-1.0.0.kovalplugin"), Err(Refused::NoFile));
+    assert!(w.stored().is_empty());
+}
+
+#[test]
+fn links_pipes_and_folders_are_not_opened() {
+    let w = world();
+    let import = w.dir.join("import");
+    let (data, _) = package("doctor", "0.1.0");
+    std::fs::write(w.dir.join("elsewhere"), &data).unwrap();
+    std::os::unix::fs::symlink(w.dir.join("elsewhere"), import.join("doctor-0.1.0.kovalplugin")).unwrap();
+    std::fs::create_dir(import.join("doctor-0.1.1.kovalplugin")).unwrap();
+    let pipe = std::ffi::CString::new(import.join("doctor-0.1.2.kovalplugin").to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    for v in 0..3 {
+        assert_eq!(w.import(&format!("doctor-0.1.{v}.kovalplugin")), Err(Refused::NoFile));
+    }
+    // The race: a plain file when it was looked at, a link when it is opened.
+    let read = store::read_package(&Ask { looked_at: true, ..w.store.ask_for_tests(&w.conn, "doctor-0.1.0.kovalplugin") });
+    assert!(read.is_err());
+    assert!(w.stored().is_empty());
+}
+
+#[test]
+fn a_store_that_is_a_link_is_refused() {
+    let dir = folder();
+    std::fs::create_dir(dir.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join("store")).unwrap();
+    assert!(Store::open_here(&dir, 0).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Whoever changes the file while it is read changes a digest or nothing.
+#[test]
+fn a_file_that_changes_while_it_is_read() {
+    let w = world();
+    let (good, digest) = package("doctor", "0.1.0");
+    let name = "doctor-0.1.0.kovalplugin";
+    let path = w.dir.join("import").join(name);
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            use std::os::unix::fs::FileExt;
+            let mut n = 0u8;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                std::fs::write(&path, &good).unwrap();
+                let f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+                n = n.wrapping_add(1);
+                f.write_at(&[n], good.len() as u64 - 700).unwrap();
+            }
+        });
+        for _ in 0..40 {
+            if w.import(name).is_ok() {
+                let job = w.job("building");
+                w.act(PLUGIN, &digest, consent()).unwrap();
+                let ready = w.start(&digest, &job).unwrap();
+                for i in 0..4 {
+                    ready.copy(&w.conn, &w.store, i, &w.dir.join(format!("c{i}")), NOW).unwrap();
+                }
+                break;
+            }
+            assert!(w.stored().is_empty());
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+}
+
+#[test]
+fn a_full_disk_keeps_nothing() {
+    let mut w = world();
+    w.put("doctor-0.1.0.kovalplugin", &package("doctor", "0.1.0").0);
+    w.store.reserve = u64::MAX;
+    let refused = w.import("doctor-0.1.0.kovalplugin").unwrap_err();
+    assert_eq!((refused.clone(), refused.status()), (Refused::NoRoom, 503));
+    assert!(w.stored().is_empty());
+}
+
+#[test]
+fn two_imports_at_once() {
+    let w = world();
+    w.put("doctor-0.1.0.kovalplugin", &package("doctor", "0.1.0").0);
+    let results: Vec<_> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|_| s.spawn(|| w.import("doctor-0.1.0.kovalplugin"))).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1, "{results:?}");
+    assert!(results.iter().all(|r| matches!(r, Ok(_) | Err(Refused::Busy | Refused::Known(State::Waiting)))), "{results:?}");
+    assert_eq!(w.stored().len(), 1);
+}
+
+#[test]
+fn unknown_publishers_and_foreign_ids_are_refused() {
+    let w = world();
+    let foreign = &pairs()[1];
+    let (data, digest) = package_with("doctor", "0.2.0", foreign, |m| m["publisher"] = json!("somebody"));
+    w.put("doctor-0.2.0.kovalplugin", &data);
+    assert!(matches!(w.import("doctor-0.2.0.kovalplugin"), Err(Refused::Package(_))));
+    w.enabled("doctor", "0.1.0");
+    w.act(PLUGIN, "somebody", json!({"do": "add_publisher", "file": foreign.file("somebody", 1, "active")})).unwrap();
+    assert_eq!(w.import("doctor-0.2.0.kovalplugin"), Err(Refused::OtherPublisher("koval-project".into())));
+    assert_eq!((w.state(&digest), w.stored().len()), (None, 1));
+}
+
+#[test]
+fn what_the_store_does_not_know_goes_and_nothing_else() {
+    let w = world();
+    let digest = w.waiting("doctor", "0.1.0");
+    let store = w.dir.join("store");
+    let outside = w.dir.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("f"), "keep").unwrap();
+    for left in [".new-1", ".old-1", &"a".repeat(96)] {
+        std::fs::create_dir(store.join(left)).unwrap();
+        std::fs::write(store.join(left).join("0"), "x").unwrap();
+    }
+    std::os::unix::fs::symlink(&outside, store.join(".new-2")).unwrap();
+    std::fs::write(store.join("notes of the administrator"), "keep").unwrap();
+    w.store.clean(&w.conn).unwrap();
+    assert_eq!(w.stored(), [digest[7..].to_string(), "notes of the administrator".into()].into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>());
+    assert!(outside.join("f").exists());
+}
+
+// -------------------------------------------------------------- lifecycle
+
+#[test]
+fn an_update_replaces_the_version_in_use() {
+    let w = world();
+    let old = w.enabled("doctor", "0.1.9");
+    let job = w.job("building");
+    let ready = w.start(&old, &job).unwrap();
+    let new = w.waiting("doctor", "0.1.10");
+    let seen = w.look(&acts::form(PLUGIN, &new, &consent()).unwrap()).unwrap();
+    assert_eq!((&seen["in_use"]["version"], &seen["difference"]["older"]), (&json!("0.1.9"), &json!(false)));
+    w.act(PLUGIN, &new, consent()).unwrap();
+    assert_eq!((w.state(&old), w.state(&new)), (Some(State::Disabled), Some(State::Enabled)));
+    // The running job ends with what it began with.
+    ready.copy(&w.conn, &w.store, 0, &w.dir.join("c"), NOW).unwrap();
+    // Back to the old one: said to be older.
+    let seen = w.look(&acts::form(PLUGIN, &old, &consent()).unwrap()).unwrap();
+    assert_eq!(seen["difference"]["older"], json!(true));
+}
+
+#[test]
+fn what_is_new_is_shown() {
+    let w = world();
+    w.enabled("swarog", "0.1.0");
+    let (data, digest) = package_with("swarog", "0.1.1", &pairs()[0], |m| {
+        m["permissions"].as_array_mut().unwrap().retain(|p| p["name"] != "hardware.read");
+        m.as_object_mut().unwrap().remove("hardware_profile_versions");
+        m["summary"] = json!("Another summary.");
+    });
+    w.put("swarog-0.1.1.kovalplugin", &data);
+    w.import("swarog-0.1.1.kovalplugin").unwrap();
+    let seen = w.look(&acts::form(PLUGIN, &digest, &consent()).unwrap()).unwrap();
+    let d = &seen["difference"];
+    assert_eq!((&d["permissions_gone"], &d["permissions_new"]), (&json!(["hardware.read"]), &json!([])));
+    assert!(d["other"].as_array().unwrap().contains(&json!("summary")), "{d}");
+}
+
+#[test]
+fn a_block_stops_running_jobs_at_once() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    let (running, other) = (w.job("building"), w.job("building"));
+    let ready = w.start(&digest, &running).unwrap();
+    assert_eq!(w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap_err(), Refused::InUse(1));
+    let after = w.act(REMOVE, &digest, block()).unwrap();
+    assert_eq!(after.at_once, std::slice::from_ref(&running));
+    assert_eq!(ready.copy(&w.conn, &w.store, 0, &w.dir.join("c"), NOW), Err(Refused::State(State::Blocked)));
+    acts::stop_jobs(&locked(&w.conn), &after.at_once).unwrap();
+    let status = |job: &str| crate::db::get_job_status(&locked(&w.conn), job).unwrap().unwrap().status;
+    assert_eq!((status(&running), status(&other)), ("cancelled".to_string(), "building".to_string()));
+}
+
+#[test]
+fn removing_takes_the_files_and_keeps_the_papers() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    let after = w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap();
+    assert_eq!(w.stored().len(), 1, "files go after the commit");
+    acts::later(&w.conn, &w.store, &after.later.unwrap()).unwrap();
+    assert!(w.stored().is_empty());
+    assert_eq!(w.state(&digest), Some(State::Removed));
+    let (manifest, _) = tables::papers(&locked(&w.conn), &digest).unwrap();
+    assert_eq!(format!("sha384:{}", sha(&manifest)), digest);
+    // Imported again it waits like a new one, and work left from the removal
+    // does not touch it.
+    w.import("doctor-0.1.0.kovalplugin").unwrap();
+    acts::later(&w.conn, &w.store, &json!({"remove": digest})).unwrap();
+    assert_eq!((w.state(&digest), w.stored().len()), (Some(State::Waiting), 1));
+    // Thrown away, its record stays: old statements name it.
+    w.store.throw_away(&w.conn, &digest, ADMIN, NOW).unwrap();
+    assert_eq!((w.state(&digest), w.stored().len()), (Some(State::Removed), 0));
+}
+
+#[test]
+fn a_revoked_publisher_blocks_every_plugin_of_theirs() {
+    let w = world();
+    let (used, waits) = (w.enabled("doctor", "0.1.0"), w.waiting("swarog", "0.1.0"));
+    let job = w.job("building");
+    w.start(&used, &job).unwrap();
+    let after = w.act(REMOVE, "koval-project", json!({"do": "revoke_publisher"})).unwrap();
+    assert_eq!(after.at_once, [job]);
+    for d in [&used, &waits] {
+        assert_eq!((w.row(d).state, w.row(d).why.as_deref()), (State::Blocked, Some(why::PUBLISHER)));
+        assert_eq!(w.act(PLUGIN, d, consent()).unwrap_err(), Refused::Key);
+    }
+    assert_eq!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Package(match w.import("doctor-0.1.0.kovalplugin") { Err(Refused::Package(s)) => s, r => panic!("{r:?}") })));
+    let again = w.publisher("add_publisher", &pairs()[0].file("koval-project", 5, "active"));
+    assert!(matches!(again, Err(Refused::Package(_))), "a revoked key does not come back: {again:?}");
+}
+
+/// A key can also be revoked by the publisher's own new file.
+#[test]
+fn a_new_publisher_file_that_leaves_a_key_out_blocks_too() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    let file = pairs()[1].file("koval-project", 2, "active");
+    let seen = w.look(&acts::form(PLUGIN, "koval-project", &json!({"do": "replace_publisher", "file": file})).unwrap()).unwrap();
+    assert_eq!(seen["blocks"][0]["digest"], json!(digest));
+    w.publisher("replace_publisher", &file).unwrap();
+    assert_eq!(w.state(&digest), Some(State::Blocked));
+}
+
+#[test]
+fn the_policy_names_only_what_is_enabled_and_fits() {
+    let w = world();
+    let doctor = w.enabled("doctor", "0.1.0");
+    w.enabled("c", "0.1.0");
+    let set = |languages: &[&str], scanners: &[&str]| w.act("policy.write", "policy", json!({"policy": {"languages": languages, "scanners": scanners, "every_file_scanned": true}}));
+    for (l, s) in [(&["doctor"][..], &[][..]), (&["c", "c"], &[]), (&[], &["c"]), (&["nobody"], &[])] {
+        assert!(matches!(set(l, s), Err(Refused::Policy(_))), "{l:?} {s:?}");
+    }
+    assert_eq!(tables::policy(&locked(&w.conn)).unwrap(), Policy::default());
+    set(&["c"], &["doctor"]).unwrap();
+    assert_eq!(w.act(REMOVE, &doctor, json!({"do": "remove"})).unwrap_err(), Refused::Required);
+    // Stopping is never refused for the policy.
+    acts::disable(&locked(&w.conn), &doctor, ADMIN, NOW).unwrap();
+    assert!(tables::policy(&locked(&w.conn)).unwrap().names("doctor"));
+}
+
+#[test]
+fn requests_of_a_wrong_form_are_refused_without_looking() {
+    let digest = format!("sha384:{}", "0".repeat(96));
+    for (action, object, values) in [
+        (PLUGIN, "sha384:00", consent()),
+        (PLUGIN, &digest, json!({"do": "plugin"})),
+        (PLUGIN, &digest, json!({"do": "plugin", "grants": {}, "more": 1})),
+        (PLUGIN, &digest, json!({"do": "block", "reason": "x"})),
+        (REMOVE, &digest, consent()),
+        (REMOVE, &digest, json!({"do": "block", "reason": " "})),
+        (REMOVE, &digest, json!({"do": "block", "reason": "a\u{202e}b"})),
+        (REMOVE, &digest, json!({"do": "block", "reason": "x".repeat(5000)})),
+        (PLUGIN, "somebody-else", json!({"do": "add_publisher", "file": pairs()[0].file("koval-project", 1, "active")})),
+        ("policy.write", "other", json!({"policy": {}})),
+        ("key.revoke", &digest, json!({})),
+    ] {
+        let refused = acts::form(action, object, &values).unwrap_err();
+        assert_eq!(refused.status() / 100, 4, "{action} {values}");
+    }
+    let w = world();
+    let digest = w.waiting("doctor", "0.1.0");
+    for grants in [json!({"job.read": ["koval-read"]}), json!({"doctor.report.read": ["koval-root"]}), json!({"doctor.report.read": []})] {
+        assert!(matches!(w.act(PLUGIN, &digest, json!({"do": "plugin", "grants": grants})), Err(Refused::Grant(_))));
+    }
+}
+
+#[test]
+fn every_change_leaves_its_line() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    acts::disable(&locked(&w.conn), &digest, By::Root, NOW).unwrap();
+    w.act(REMOVE, &digest, block()).unwrap();
+    w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap();
+    let thrown = w.waiting("swarog", "0.1.0");
+    locked(&w.conn).execute("UPDATE plugins SET changed_by = 1 WHERE digest = ?1", [&thrown]).unwrap();
+    w.store.throw_away(&w.conn, &thrown, By::Person(7), NOW).unwrap();
+    w.act("policy.write", "policy", json!({"policy": {"every_file_scanned": true}})).unwrap();
+    w.act(REMOVE, "koval-project", json!({"do": "revoke_publisher"})).unwrap();
+    let doctor = Some("doctor 0.1.0".to_string());
+    let swarog = Some("swarog 0.1.0".to_string());
+    let publisher = Some("koval-project".to_string());
+    let note = |k: &str, p, w: &Option<String>| (k.to_string(), Some(p), w.clone());
+    let notes = w.notes();
+    assert_eq!(
+        notes,
+        [
+            note("publisher.known", 1, &publisher),
+            note("plugin.waiting", 1, &doctor),
+            note("plugin.enabled", 1, &doctor),
+            note("plugin.disabled", 0, &doctor),
+            note("plugin.blocked", 1, &doctor),
+            note("plugin.removed", 1, &doctor),
+            note("plugin.waiting", 1, &swarog),
+            note("plugin.removed", 7, &swarog),
+            note("plugin.policy", 1, &None),
+            note("publisher.gone", 1, &publisher),
+            note("plugin.blocked", 1, &doctor),
+        ]
+    );
+    let masker = koval_log::mask::Masker::new();
+    for (kind, by, what) in &notes {
+        let (entry, _) = tables::log_line(&masker, kind, *by, what.as_deref(), Some(&digest)).unwrap();
+        assert_eq!(entry.plugin.is_some(), what.as_ref().is_some_and(|w| w.contains(' ')), "{kind}");
+    }
+}

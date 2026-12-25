@@ -25,8 +25,6 @@ pub mod difference;
 pub mod run;
 pub mod store;
 pub mod tables;
-#[cfg(test)]
-mod tests;
 
 use koval_lang::{text, Lang, Text};
 use koval_plugin_format::text::clean_line;
@@ -119,6 +117,10 @@ impl From<Text> for Said {
 pub enum Refused {
     /// No plugin with this digest, no publisher with this id.
     NotFound,
+    /// No plain file with this name in the import folder.
+    NoFile,
+    /// This package is here already, in this state.
+    Known(State),
     /// What was shown is not what is there now.
     Changed,
     /// Not possible for a plugin in this state.
@@ -173,6 +175,9 @@ impl From<std::io::Error> for Refused {
 
 impl From<koval_plugin_format::Error> for Refused {
     fn from(e: koval_plugin_format::Error) -> Refused {
+        if e.kind == koval_plugin_format::Kind::Io {
+            return Refused::Failed(format!("plugin package: {}", e.text.english()));
+        }
         Refused::Package(e.text.into())
     }
 }
@@ -182,6 +187,8 @@ impl Refused {
     pub fn word(&self) -> &'static str {
         match self {
             Refused::NotFound => "not_found",
+            Refused::NoFile => "no_file",
+            Refused::Known(_) => "known",
             Refused::Changed => "changed",
             Refused::State(_) => "state",
             Refused::Busy => "busy",
@@ -207,7 +214,7 @@ impl Refused {
     /// The HTTP status: 409 when the state of the server is the reason.
     pub fn status(&self) -> u16 {
         match self {
-            Refused::NotFound => 404,
+            Refused::NotFound | Refused::NoFile => 404,
             Refused::Package(_) | Refused::Sends | Refused::Reader => 422,
             Refused::Grant(_) | Refused::Policy(_) | Refused::Reason | Refused::Form => 400,
             Refused::NoRoom => 503,
@@ -220,6 +227,8 @@ impl Refused {
         let text = match self {
             Refused::Package(said) => return said.clone(),
             Refused::NotFound => text!("There is no such plugin or publisher."),
+            Refused::NoFile => text!("There is no plain file with this name in the import folder of the server."),
+            Refused::Known(state) => text!("This package is on the server already. Its state: {state}", state = state.word()),
             Refused::Changed => text!("Something changed since this was shown. Nothing was done; look at it again."),
             Refused::State(State::Waiting) => text!("This plugin still waits for consent."),
             Refused::State(State::Enabled) => text!("This plugin is enabled."),
@@ -256,3 +265,6 @@ pub(crate) fn step(_name: &str) {
         unsafe { libc::_exit(77) }
     }
 }
+
+#[cfg(test)]
+mod tests;
