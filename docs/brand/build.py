@@ -321,6 +321,13 @@ def state_rows(lang):
     return '<ul class="row p-light">%s</ul>\n<ul class="row p-night">%s</ul>' % (row("one"), row("reversed"))
 
 
+def every_paper(lang):
+    """The same figure on all nine papers; on the two dark ones it brings its own sheet."""
+    use = json.loads(read("src", "uses.%s.json" % lang))
+    return '<ul class="row every">%s</ul>' % "".join('<li><div class="paper">%s%s</div><small>%s</small></li>' % (
+        sheet_behind(p), inline(read("mascot", "missing%s.svg" % ("-sheet" if p in ("steel", "ink") else ""))), use["paper-name-" + p]) for p in T["paper"])
+
+
 def paper_cards(lang):
     use = json.loads(read("src", "uses.%s.json" % lang))
     out = []
@@ -383,7 +390,7 @@ def label(lang, en, pl):
 
 BOOK = {
     "cut": lambda lang, a: headline(a), "sheet": lambda lang, a: sheet_behind(a), "grain": lambda lang, a: sheet_behind(a, True),
-    "states": lambda lang, a: state_cards(lang), "state-rows": lambda lang, a: state_rows(lang), "papers": lambda lang, a: paper_cards(lang),
+    "states": lambda lang, a: state_cards(lang), "state-rows": lambda lang, a: state_rows(lang), "every-paper": lambda lang, a: every_paper(lang), "papers": lambda lang, a: paper_cards(lang),
     "logo-on": lambda lang, a: logo_cards(lang), "scissors": lambda lang, a: scissor_cards(lang), "poster": lambda lang, a: poster(lang),
     "crowded": lambda lang, a: poster(lang, True), "motion": lambda lang, a: motion(), "alphabet": lambda lang, a: inline(read("parts", "alphabet.svg")),
     "pic": lambda lang, a: inline(read("mascot", a + ".svg")), "part": lambda lang, a: inline(read("parts", a + ".svg")),

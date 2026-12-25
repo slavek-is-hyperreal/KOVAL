@@ -50,6 +50,8 @@
 <h3>W jednym kolorze, na jasnym i na ciemnym</h3>
 {{state-rows}}
 <p>Postać jest czarna, więc na ciemną stronę przynosi własną kartkę: kolorową albo jasną, z której jest wycięta. Nigdy nie rysujemy jej na biało, bo oko zmieniłoby się w dziurę.</p>
+<h3>Na każdym papierze</h3>
+{{every-paper}}
 <h3>W małym rozmiarze</h3>
 <div class="sizes p-yellow">{{real:missing,96}}{{real:missing-one,64}}{{real:head,48}}{{real:head,32}}{{real:head-32,32}}{{real:head-16,16}}</div>
 <p>Cała postać od 64 px. Poniżej sama głowa, od 32 px. Dokładnie na 32 i 16 px są dwa rysunki w całych pikselach. Ikoną karty zostaje logo.</p>
@@ -58,7 +60,7 @@
 <li>Nie jest klaunem przy błędzie, który kosztował kogoś pracę. Przy błędzie patrzy na to, co się zepsuło. I tyle.</li>
 <li>Nie mówi w ostrzeżeniach o bezpieczeństwie. Twarz jest znakiem, a słowa są spokojne i pochodzą od KOVAL Guard.</li>
 <li>Nigdy nie mówi „ja”, nie macha, nie tańczy i nie prosi o ocenę. Słowa są słowami programu, a nie stworka.</li>
-<li>Najwyżej jeden na ekranie. Nigdy w wierszach tabeli, w logu, w <code>--json</code>.</li>
+<li>Najwyżej jeden na ekranie. Nigdy w wierszach tabeli, w logu, w <code class="nb">--json</code>.</li>
 <li>Nie dostaje rąk, drugiego oka, pełnego garnituru zębów, ubrania, flagi ani innego koloru.</li>
 <li>Nie śmieje się ze starego procesora. Sam nim jest.</li>
 </ul>
@@ -84,7 +86,7 @@
 <ul>
 <li>Głośny papier jest wtedy, gdy nikt nic nie stracił: robota trwa, szczerbę da się wypełnić, adres był zły. Błąd, odmowa i ostrzeżenie dostają kremowy. Czerwony należy do SWARoga. Czerwony papier nigdy nie znaczy „błąd”.</li>
 <li>Czarna postać nie stoi na stalowym ani na tuszu bez własnej kartki.</li>
-<li>Papiery są do obrazków i dużych płaszczyzn. Stany, przyciski i linki mają swoje kolory, spisane na końcu.</li>
+<li>Papiery są do obrazków i dużych płaszczyzn. Stany, przyciski i linki mają swoje kolory, spisane w części <a href="#tables">Tabele</a>.</li>
 </ul>
 
 <h2 id="letters">{{cut:Litery cięte i litery ciche}}</h2>
@@ -102,7 +104,7 @@
 <ul>
 <li>Żadna strona nie pobiera czcionki z sieci. Z czcionką systemu też wygląda dobrze.</li>
 <li>Dwie grubości: zwykła do tekstu, gruba do tytułów i przycisków.</li>
-<li>Tekst ma 17 px i odstęp wierszy 1,6; wiersz ma najwyżej około 75 znaków. Tytuły mają 36, 23 i 19 px, na telefonie trochę mniej.</li>
+<li>Tekst ma 17 px i odstęp wierszy 1,6; wiersz ma najwyżej około 75 znaków. Ciche tytuły w panelu i na stronie mają 36, 23 i 19 px, na telefonie trochę mniej.</li>
 <li>Polecenia, nazwy plików, wersje i zmierzone liczby mają stałą szerokość, żeby kolumny stały równo.</li>
 </ul>
 
@@ -200,7 +202,8 @@
 <div class="grid pair"><pre class="term">{{terminal:missing}}</pre><pre class="term">{{terminal:replaced}}</pre><pre class="term">{{terminal:building}}</pre><pre class="term">{{terminal:asleep}}</pre></div>
 <ul>
 <li>Zwykłe znaki, 6 wierszy wysokości, 13 kolumn szerokości, bez koloru. Słowa stoją obok i wystarczą bez obrazka.</li>
-<li>Tylko dla człowieka przy terminalu, raz w poleceniu. Nigdy w potoku, z <code>--json</code> ani <code>--quiet</code>, w logu ani w oknie mniejszym niż 60 kolumn lub 24 wiersze.</li>
+<li>Tylko dla człowieka przy terminalu, raz w poleceniu. Nigdy w potoku, z <code class="nb">--json</code> ani <code class="nb">--quiet</code>, w logu ani w oknie mniejszym niż 60 kolumn lub 24 wiersze.</li>
+<li>Kolor mają tylko słowa stanu: kody dla 256 i 16 kolorów są w części <a href="#tables">Tabele</a>. Przy <code class="nb">NO_COLOR</code> nie ma go wcale.</li>
 <li>Siedem stanów. Błąd, odmowa i ostrzeżenie nie mają postaci: tylko słowa.</li>
 <li>To propozycja; program <code>koval</code> jeszcze tego nie pokazuje.</li>
 </ul>
@@ -310,6 +313,7 @@
 <p>Najmniej to WCAG AA: 4,5:1 dla tekstu, 3:1 dla brzegów pól i ramki klawiatury. Liczby są policzone z pliku ze zmiennymi. <code>build.py --check</code> zgłasza błąd, gdy któraś spadnie poniżej progu.</p>
 <div class="scroll" tabindex="0" role="region" aria-label="Kontrast"><table><thead><tr><th>Para</th><th>Ciemny</th><th>Jasny</th><th>Próg</th></tr></thead><tbody>{{contrast}}</tbody></table></div>
 </details>
+<p class="print-only">Pełne tabele kolorów są w wersji HTML tej księgi.</p>
 
 <h2 id="open">{{cut:Do decyzji}}</h2>
 <p>Nic z tej części nie jest jeszcze używane. Decyduje właściciel.</p>

@@ -50,6 +50,8 @@
 <h3>In one colour, on light and on dark</h3>
 {{state-rows}}
 <p>The figure is black, so on a dark page it brings its own sheet of paper: a coloured one, or a light one that it is cut out of. It is never drawn in white: its eye would turn into a hole.</p>
+<h3>On every paper</h3>
+{{every-paper}}
 <h3>Small</h3>
 <div class="sizes p-yellow">{{real:missing,96}}{{real:missing-one,64}}{{real:head,48}}{{real:head,32}}{{real:head-32,32}}{{real:head-16,16}}</div>
 <p>Whole figure from 64 px. Below that only the head, from 32 px. For exactly 32 and 16 px there are two drawings on whole pixels. The tab icon stays the logo.</p>
@@ -58,7 +60,7 @@
 <li>It is not a clown in an error that cost somebody work. In an error it looks at what broke. That is all.</li>
 <li>It does not speak in security warnings. The face is a sign, the words are calm and come from KOVAL Guard.</li>
 <li>It never says “I”, never waves, dances or asks for a rating. The words are the program's, not the creature's.</li>
-<li>One on a screen, at most. Never in rows of a table, in a log, in <code>--json</code>.</li>
+<li>One on a screen, at most. Never in rows of a table, in a log, in <code class="nb">--json</code>.</li>
 <li>It does not get arms, a second eye, a mouth full of teeth, clothes, a flag or another colour.</li>
 <li>It does not mock an old processor. It is one.</li>
 </ul>
@@ -84,7 +86,7 @@
 <ul>
 <li>Loud paper is for when nobody lost anything: work that goes on, a gap that can be filled, a wrong address. An error, a refusal and a warning get cream. Red belongs to SWARog. Red paper never means “error”.</li>
 <li>Black figures do not stand on steel or on ink without a sheet of their own.</li>
-<li>Papers are for pictures and large areas. States, buttons and links keep their own colours, listed at the end.</li>
+<li>Papers are for pictures and large areas. States, buttons and links keep their own colours, listed under <a href="#tables">Tables</a>.</li>
 </ul>
 
 <h2 id="letters">{{cut:Cut letters and quiet letters}}</h2>
@@ -102,7 +104,7 @@
 <ul>
 <li>No page loads a font from the network. A page looks right with the system’s font too.</li>
 <li>Two weights: regular for text, bold for titles and buttons.</li>
-<li>Text is 17 px with a line of 1.6, at most about 75 characters wide. Titles are 36, 23 and 19 px, a little smaller on a phone.</li>
+<li>Text is 17 px with a line of 1.6, at most about 75 characters wide. Quiet titles in the panel and on the site are 36, 23 and 19 px, a little smaller on a phone.</li>
 <li>Commands, file names, versions and measured numbers are monospace, so that columns line up.</li>
 </ul>
 
@@ -140,7 +142,7 @@
 <li>At most one joke on a page, and never in an error, a refusal, a warning or anything about money.</li>
 <li>Laugh at the situation, at the smith or at the machine. Never at the person or at their computer.</li>
 <li>“Consider it sorted” is said only when it is. When there is no replacement, KOVAL says so.</li>
-<li>Short sentences, common words, no exclamation marks. A button says what will happen: “Stop the build”, not “OK”.</li>
+<li>Short sentences, common words, no exclamation marks. A button says what will happen: “Cancel build”, not “OK”.</li>
 <li>Polish by craft and wit: no flags, eagles or folk patterns. No “made with love”, no rockets.</li>
 <li>Write <b>KOVAL</b> and <b>SWARog</b>. The command is <code>koval</code>, in small letters, because that is what people type.</li>
 </ul>
@@ -199,7 +201,8 @@
 <div class="grid pair"><pre class="term">{{terminal:missing}}</pre><pre class="term">{{terminal:replaced}}</pre><pre class="term">{{terminal:building}}</pre><pre class="term">{{terminal:asleep}}</pre></div>
 <ul>
 <li>Plain characters, 6 lines high, 13 wide, no colour needed. The words stand beside it and are enough without it.</li>
-<li>Only for a person at a terminal, once in a command. Never in a pipe, with <code>--json</code> or <code>--quiet</code>, in a log, or when the window is under 60 columns or 24 lines.</li>
+<li>Only for a person at a terminal, once in a command. Never in a pipe, with <code class="nb">--json</code> or <code class="nb">--quiet</code>, in a log, or when the window is under 60 columns or 24 lines.</li>
+<li>Colour only for the words of a state: codes for 256 and for 16 colours are under <a href="#tables">Tables</a>. With <code class="nb">NO_COLOR</code> there is none.</li>
 <li>Seven states. An error, a refusal and a warning have no figure: only words.</li>
 <li>This is a proposal; the <code>koval</code> program does not show it yet.</li>
 </ul>
@@ -309,6 +312,7 @@
 <p>The floor is WCAG AA: 4.5:1 for text, 3:1 for the edges of fields and for the focus ring. The numbers are computed from the tokens; <code>build.py --check</code> fails when one falls below its floor.</p>
 <div class="scroll" tabindex="0" role="region" aria-label="Contrast"><table><thead><tr><th>Pair</th><th>Dark</th><th>Light</th><th>Floor</th></tr></thead><tbody>{{contrast}}</tbody></table></div>
 </details>
+<p class="print-only">The full colour tables are in the HTML version of this book.</p>
 
 <h2 id="open">{{cut:To decide}}</h2>
 <p>Nothing in this part is in use. The owner decides.</p>

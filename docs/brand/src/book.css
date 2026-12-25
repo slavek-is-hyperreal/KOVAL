@@ -74,7 +74,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--koval-
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cut { display: block; margin-left: -.05em; line-height: 1; }
 .cut svg { display: inline-block; width: auto; height: 1.36em; margin: 0 -.02em 0 0; vertical-align: baseline; max-width: none; }
-li code { white-space: nowrap; }
+li code { overflow-wrap: anywhere; } .nb { white-space: nowrap; }
 h1, h2 { position: relative; }
 .p-light { background: var(--koval-paper-light); } .p-white { background: var(--koval-paper-white); } .p-cream { background: var(--koval-paper-cream); }
 .p-yellow { background: var(--koval-paper-yellow); } .p-orange { background: var(--koval-paper-orange); } .p-red { background: var(--koval-paper-red); }
@@ -101,6 +101,8 @@ html[lang="pl"] q { quotes: "„" "”"; } html[lang="en"] q { quotes: "“" "�
 .row { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: 1rem .75rem; max-width: none; margin: 0; padding: 1.25rem; list-style: none; }
 .row li { margin: 0; text-align: center; } .row svg { display: block; width: auto; height: 5rem; margin: 0 auto .35rem; color: #141414; }
 .row small { display: block; line-height: 1.25; color: #4a5360; } .row.p-night small { color: #8492a3; } .row + .row { margin-bottom: 1rem; }
+.row.every { padding: 0; margin: 1rem 0; } .every .paper { display: flex; justify-content: center; padding: 14% 10%; } .every .paper > svg:not(.sheet) { width: 100%; height: auto; margin: 0; } .every .paper > .sheet { width: 100%; height: 100%; margin: 0; } .every small { padding-top: .35rem; color: var(--koval-dim); }
+.print-only { display: none; }
 .sizes { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1.5rem; margin: 1rem 0; padding: 1.5rem; } .sizes svg { flex: none; }
 .wide-pic { margin: 1rem 0; padding: 2.5rem 12%; } .wide-pic > svg:not(.sheet) { max-width: 34rem; margin: 0 auto; }
 .cuts .paper { padding: 1.25rem; }
@@ -137,5 +139,5 @@ h4 { margin: 1.5rem 0 .4rem; font-size: 1rem; }
   .grid, .grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); } .grid.pair, .grid:not(:has(> :nth-child(3))) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .states { grid-template-columns: repeat(4, minmax(0, 1fr)); } .posters { max-width: 32rem; }
   .scroll { overflow: visible; } .note { break-inside: avoid; }
-  details::details-content { content-visibility: visible; display: block; } summary, h2#tables, h2#tables + details { display: none; }
+  details::details-content { content-visibility: visible; display: block; } summary, h2#tables, h2#tables + details, li:has(> a[href="#tables"]) { display: none; } .print-only { display: block; }
 }
