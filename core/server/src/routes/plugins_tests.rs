@@ -47,7 +47,7 @@ fn world() -> World {
     let conn = Arc::new(Mutex::new(conn));
     let (queue, _) = JobQueue::new(1);
     let state = AppState { conn: conn.clone(), queue: Arc::new(queue), artifacts_dir: dir.clone(), rate_limit_limit: 9, auth: Default::default(), streams: Default::default(), plans: Default::default() };
-    let caller = Caller { id: 1, name: String::new(), kind: crate::rights::Kind::Person, rights: Default::default(), others: false, until: None, pass: None };
+    let caller = Caller { id: 1, name: String::new(), kind: crate::rights::Kind::Person, client: String::new(), rights: Default::default(), others: false, until: None, pass: None };
     let app = Router::new()
         .route("/plugins", get(enabled_handler))
         .route("/admin/plugins", get(list_handler))
