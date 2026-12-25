@@ -967,11 +967,10 @@ The script runs on Linux where `uname -m` says `x86_64`, `aarch64`, `i686` or `a
 All values are validated before rendering and rejected with **400 Bad Request** otherwise, and are emitted into the script as single-quoted shell literals:
 - **project**: 1-2048 chars from `[A-Za-z0-9._~:/@+-]`, and the rules of [Source addresses](#source-addresses).
 - **ref**: same rules as git refs for builds (`[A-Za-z0-9._/-]`, max 256, no leading `-`, no `..`).
-- **token**: up to 512 chars from `[A-Za-z0-9._~+/=-]`.
-- **Host header**: `host[:port]` (`[A-Za-z0-9.:\[\]-]`, max 255). If the server environment variable `KOVAL_PUBLIC_URL` (e.g. `https://koval.example.com`) is set, it is used as the server URL instead of the Host header.
+- **Host header**: `host[:port]` (a name of `[A-Za-z0-9.-]`, an IPv4 address or an IPv6 one in brackets; max 255). The script names the server with `https`, and with `http` only for this computer (`localhost`, `127.0.0.1`, `[::1]`). If the server environment variable `KOVAL_PUBLIC_URL` (e.g. `https://koval.example.com`) is set, it is used as the server URL instead of the Host header.
 
 ##### Response Schema
-- **200 OK**: Returns shell installer script as `text/x-shellscript`.
+- **200 OK**: Returns shell installer script as `text/x-shellscript`. It is made for the `Host` of the request, so caches must not keep it (`Cache-Control: no-store`, `Vary: Host`).
 
 ##### What the script checks
 - **Checksum.** The SHA-256 of the downloaded archive is compared with the one the server states, computed by `sha256sum`, `shasum`, `openssl` or `busybox`. Without any of them the script stops before it measures or builds. It also stops when the server states none. `KOVAL_ALLOW_NO_CHECKSUM=1` accepts such an unchecked download; it never accepts a checksum that differs. An equal checksum finds transfer damage, not who made the file.

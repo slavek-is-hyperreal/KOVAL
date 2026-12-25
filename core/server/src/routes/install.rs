@@ -73,18 +73,29 @@ pub fn validate_install_project(project: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Validate a `host[:port]` string (also bracketed IPv6 literals).
-pub fn validate_host(host: &str) -> Result<(), &'static str> {
-    if host.is_empty() || host.len() > 255 {
+/// Reads `host[:port]`, where an IPv6 address stands in brackets. Returns the
+/// host alone, with its brackets.
+pub fn validate_host(value: &str) -> Result<&str, &'static str> {
+    if value.is_empty() || value.len() > 255 {
         return Err("Invalid host: length");
     }
-    if !host
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
-    {
+    let (host, rest) = match value.find(']') {
+        Some(end) if value.starts_with('[') => {
+            value[1..end].parse::<std::net::Ipv6Addr>().map_err(|_| "Invalid host: not an IPv6 address")?;
+            value.split_at(end + 1)
+        }
+        _ => value.split_at(value.find(':').unwrap_or(value.len())),
+    };
+    if !host.starts_with('[') && (host.is_empty() || !host.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))) {
         return Err("Invalid host: character not allowed");
     }
-    Ok(())
+    if !rest.is_empty() {
+        let port = rest.strip_prefix(':').filter(|p| p.bytes().all(|c| c.is_ascii_digit())).and_then(|p| p.parse::<u16>().ok());
+        if port.is_none_or(|p| p == 0) {
+            return Err("Invalid host: port");
+        }
+    }
+    Ok(host)
 }
 
 /// Determine the base URL used inside the script. A configured public URL
@@ -100,9 +111,7 @@ pub fn resolve_server_url(host_header: Option<&str>, public_url: Option<&str>) -
         return Ok(u.to_string());
     }
     let host = host_header.unwrap_or("localhost:8090");
-    validate_host(host)?;
-    let name = host.rsplit_once(':').map_or(host, |(n, _)| n);
-    let scheme = if matches!(name, "localhost" | "127.0.0.1" | "0.0.0.0") {
+    let scheme = if matches!(validate_host(host)?, "localhost" | "127.0.0.1" | "0.0.0.0" | "[::1]") {
         "http"
     } else {
         "https"
@@ -207,6 +216,9 @@ pub async fn install_script_handler(
         [
             (axum::http::header::CONTENT_TYPE, "text/x-shellscript"),
             (axum::http::header::CONTENT_DISPOSITION, "attachment; filename=\"install.sh\""),
+            // The script names the server by the Host of this one request.
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+            (axum::http::header::VARY, "Host"),
         ],
         rendered,
     )
@@ -622,6 +634,25 @@ mod tests {
         for (host, scheme) in [("localhost:8090", "http"), ("127.0.0.1", "http"), ("[::1]:8090", "http"), ("127.0.0.1.example.org", "https"), ("localhost.example.org:80", "https")] {
             assert!(resolve_server_url(Some(host), None).unwrap().starts_with(&format!("{scheme}://")), "{host}");
         }
+    }
+
+    #[test]
+    fn a_host_is_a_name_or_an_address_and_a_port() {
+        for (value, host) in [("k.example.org", "k.example.org"), ("k.example.org:8443", "k.example.org"), ("10.0.0.1:80", "10.0.0.1"), ("[2001:db8::1]:80", "[2001:db8::1]"), ("[::1]", "[::1]")] {
+            assert_eq!(validate_host(value), Ok(host));
+        }
+        for bad in ["", ":80", "k:", "k:0", "k:65536", "k:notaport", "k:+80", "a:b:c", "::1", "[::1", "::1]", "[::1]x", "[::1]80", "[k]", "[]", "k]:80", "a@b", "a/b"] {
+            assert!(validate_host(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_script_is_rendered_for_one_host_only() {
+        let (app, _rx) = build_test_router();
+        let req = Request::builder().uri("/install/p").header(header::HOST, "k.example.org").body(Body::empty()).unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!((res.headers()["vary"].to_str(), res.headers()["cache-control"].to_str()), (Ok("Host"), Ok("no-store")));
+        assert_eq!(get_install("/install/p", "k.example.org:notaport").await.0, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
