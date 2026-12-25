@@ -13,7 +13,7 @@ import os, re, resource, sys, tarfile
 LIMITS = (
     (resource.RLIMIT_AS, 512 * 1024 * 1024),
     (resource.RLIMIT_CPU, 300),
-    (resource.RLIMIT_FSIZE, 1 << 30),
+    (resource.RLIMIT_FSIZE, 512 * 1024 * 1024),
     (resource.RLIMIT_CORE, 0),
 )
 MAX_TOTAL = 512 * 1024 * 1024      # total regular-file bytes under koval-out/
@@ -36,7 +36,7 @@ class Reject(Exception):
     pass
 
 def check_name(name):
-    if not name or len(name) > MAX_PATH:
+    if not name or len(os.fsencode(name)) > MAX_PATH:
         raise Reject("bad name length: %r" % name[:80])
     if name.startswith("/"):
         raise Reject("absolute path: %r" % name)
@@ -46,7 +46,7 @@ def check_name(name):
     for p in parts:
         if p in ("", ".", ".."):
             raise Reject("bad path component in %r" % name)
-        if len(p) > MAX_NAME:
+        if len(os.fsencode(p)) > MAX_NAME:
             raise Reject("component too long")
     return parts
 
@@ -73,6 +73,8 @@ def pax_path(data):
             raise Reject("malformed extended header")
         if head[2] == b"path":
             path = os.fsdecode(data[head.end():end - 1])
+            if not path:
+                raise Reject("empty path in an extended header")
         elif head[2] not in PAX_IGNORED:
             raise Reject("extended header not allowed: %r" % head[2])
         pos = end
@@ -81,6 +83,8 @@ def pax_path(data):
 def members(f):
     """The files and directories of the tar, header by header. Leaves f anywhere."""
     longname, extended = None, 0
+    end = f.seek(0, os.SEEK_END)
+    f.seek(0)
     for _ in range(MAX_HEADERS):
         block = f.read(tarfile.BLOCKSIZE)
         if not block or block.count(0) == len(block):
@@ -94,6 +98,8 @@ def members(f):
         if m.size < 0:
             raise Reject("negative size: %r" % m.name)
         data = f.tell()
+        if data + m.size > end:
+            raise Reject("truncated member %r" % m.name)
         after = data + (m.size + tarfile.BLOCKSIZE - 1) // tarfile.BLOCKSIZE * tarfile.BLOCKSIZE
         if m.type in (tarfile.XHDTYPE, tarfile.GNUTYPE_LONGNAME):
             extended += m.size
@@ -118,7 +124,8 @@ def members(f):
     raise Reject("too many headers")
 
 def validate(f):
-    plan, seen, parents, total, names = [], set(), set(), 0, 0
+    # seen: name -> is it a directory; parents: directories that only names imply.
+    plan, seen, parents, total, names = [], {}, set(), 0, 0
     def count(key):
         nonlocal names
         names += len(key)
@@ -131,7 +138,9 @@ def validate(f):
         key = "/".join(parts)
         if key in seen:
             raise Reject("duplicate member: %r" % m.name)
-        seen.add(key)
+        if not m.isdir and (key in parents or m.name.endswith("/")):
+            raise Reject("a directory's name for a file: %r" % m.name)
+        seen[key] = m.isdir
         parents.discard(key)
         count(key)
         up = key.rpartition("/")[0]
@@ -139,6 +148,8 @@ def validate(f):
             parents.add(up)
             count(up)
             up = up.rpartition("/")[0]
+        if not seen.get(up, True):
+            raise Reject("a file where a directory must be: %r" % up)
         if parts[0] == "koval-out":
             m.kind = "out"
             if not m.isdir:
@@ -216,7 +227,7 @@ def main():
         files = 0
         for m in plan:
             if m.kind == "meta":
-                (write_log if m.name == "log" else write_all)(f, m, mfd, m.parts[0]); continue
+                (write_log if m.parts[0] == "log" else write_all)(f, m, mfd, m.parts[0]); continue
             rel = m.parts[1:]
             if not rel:      # the koval-out directory itself
                 continue

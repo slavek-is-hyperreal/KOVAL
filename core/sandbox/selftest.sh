@@ -115,6 +115,7 @@ if wait_for both; then
         && ok "two runs of one job id at once: two users" || bad "users of two runs of one job id: $uids"
     [ "$(cat "$CGROUPS"/*$S/cgroup.procs | wc -l)" = 2 ] && [ "$(ls -d "$CHROOT_BASE"/firecracker/*$S | wc -l)" = 2 ] \
         && ok "and two jails and cgroups" || bad "jails or cgroups are shared"
+    [ "$(cat "$CGROUPS/memory.max")" != max ] && ok "all VMs together have a memory limit" || bad "no memory limit for all VMs together"
     [ "$(cat "$CGROUPS"/*$S/memory.swap.max | sort -u)" = 0 ] && ok "a VM does not swap" || bad "a VM may swap"
     [ "$(stat -c '%u %a' "$CHROOT_BASE"/firecracker/*$S/root/{vmlinux,rootfs.squashfs,ctl.img,vm.json} | sort -u)" = "0 444" ] \
         && ok "the read-only files belong to root" || bad "read-only files of the jail"
@@ -158,6 +159,8 @@ sleeper 100
 jail run $S 60 1 256 > "$TMP/a" & run=$!
 wait_for vms $S; as_svc touch "$J2/cancel"; wait $run
 [ "$(cat "$TMP/a")" = 12 ] && [ -z "$(left $S)" ] && ok "the stop file ends the VM" || bad "stop file: $(cat "$TMP/a") $(left $S)"
+sleeper 1; as_svc rm -f "$J2/vmlinux"; printf 'no kernel' | as_svc tee "$J2/vmlinux" > /dev/null
+[ "$(jail run $S 60 1 256)" = 13 ] && [ -z "$(left $S)" ] && ok "a VM that cannot start is an error" || bad "a VM that cannot start"
 rm -r --one-file-system -- "$J2" "$TMP"
 
 echo "job files kept for inspection: $J and $W"

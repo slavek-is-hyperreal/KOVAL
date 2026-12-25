@@ -16,7 +16,7 @@ user may run that helper, and only that helper, through sudo.
 | Identity | its own numeric uid/gid from 400000–400999, one per slot. A slot is free again when no process of it is left |
 | Processes | new PID, IPC and UTS namespaces; the VM ends with the helper, also when the helper is killed |
 | Network | empty network namespace for the VMM, and no NIC in the guest |
-| Resources | cgroup v2 `koval/s<slot>-<job>`: `cpu.max`, `memory.max`, no swap (`memory.swap.max=0`, where the kernel counts swap), `pids.max=64`; `fsize` and `no-file` rlimits; wall-clock timeout |
+| Resources | cgroup v2 `koval/s<slot>-<job>`: `cpu.max`, `memory.max`, no swap (`memory.swap.max=0`, where the kernel counts swap), `pids.max=64`; one memory limit for all VMs together (`koval/memory.max`) and a number of runs at the same time, see [Limits for all runs](#limits-for-all-runs); `fsize` and `no-file` rlimits; wall-clock timeout |
 | Data out | one raw output disk. The host extracts it strictly: regular files and directories only, size caps, no links or absolute paths |
 | Live log | the guest's serial port (no network device): Firecracker's stdout, passed through the helper's stdout to the server, read as untrusted text (cleaned, capped at 16 MiB per job) |
 | Cancel | the service user cannot signal the root helper, so the server creates the file `cancel` in the job directory; the helper's supervisor loop checks for it every 0.5 s (existence only), kills the VM and runs the same cleanup as on a timeout (exit 12) |
@@ -92,6 +92,23 @@ were your own login account, every process running as you could reach that
 root entry point: build scripts of untrusted projects, other agents, the
 browser. A bug in the helper would then become root without a password.
 `setup-host.sh` accepts another user name only for special cases.
+
+### Limits for all runs
+
+Two settings in `/etc/koval/jail.conf` (`NAME=number`, one per line) hold for
+all VMs together. `setup-host.sh` keeps them when it runs again.
+
+| Setting | Without it | Meaning |
+|---|---|---|
+| `MAX_RUNS` | one per CPU, at least 4 | VMs at the same time; one more is refused. Not below `KOVAL_MAX_CONCURRENT_BUILDS` of the server |
+| `MAX_TOTAL_MEM_MIB` | three quarters of the memory | memory that all VMs use together, at least 128 |
+
+The memory limit does not keep a VM from starting. When the VMs reach it, the
+kernel ends one of them and that build fails with code 137 in its message. On a
+small machine choose `KOVAL_FC_MEM_MIB` at least 256 MiB below the limit. A new
+value holds from the next build on; a value below what running VMs use ends
+some of them. The file is part of the cache key, so the next build of each
+project runs again.
 
 ## Running the server as a service
 
