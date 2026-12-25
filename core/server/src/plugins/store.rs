@@ -85,7 +85,7 @@ pub struct Imported {
     pub digest: String,
     pub id: String,
     pub version: String,
-    /// Good files for a plugin that was here; it stays switched off.
+    /// Good files for a plugin that was here; it stays off or blocked.
     pub mended: bool,
 }
 
@@ -280,7 +280,11 @@ impl Store {
         let imported = |mended| Imported { digest: found.digest.clone(), id: m.id.clone(), version: m.version.clone(), mended };
         let known = tables::find(&tx, &found.digest)?;
         if known.as_ref().is_some_and(can_be_mended) {
-            tables::set_state(&tx, &found.digest, State::Disabled, None, None, by, now)?;
+            // Off or blocked it stays.
+            tx.execute(
+                "UPDATE plugins SET files = 'good', why = CASE why WHEN 'modified' THEN NULL ELSE why END, changed_by = ?2, changed_at = ?3 WHERE digest = ?1",
+                params![found.digest, by.number(), now],
+            )?;
             tx.commit()?;
             step("recorded");
             return Ok(imported(true));
@@ -293,7 +297,7 @@ impl Store {
         room_to_wait(super::MAX_WAITING.saturating_sub(packages), super::MAX_WAITING_BYTES.saturating_sub(waiting), bytes)?;
         if known.is_some() {
             tx.execute(
-                "UPDATE plugins SET state = 'waiting', why = NULL, grants = '{}', imported_at = ?2, changed_at = ?2, changed_by = ?3 WHERE digest = ?1",
+                "UPDATE plugins SET state = 'waiting', why = NULL, files = 'good', grants = '{}', imported_at = ?2, changed_at = ?2, changed_by = ?3 WHERE digest = ?1",
                 params![found.digest, now, by.number()],
             )?;
         } else {
@@ -309,7 +313,8 @@ impl Store {
     }
 
     /// Throws a package away that waits. One that was authorized before keeps
-    /// its record, because old statements name it.
+    /// its record, because old statements name it, and so does one that was
+    /// ever blocked: importing it anew must not wash that off.
     pub fn throw_away(&self, conn: &Mutex<Connection>, digest: &str, by: By, now: i64) -> Result<(), Refused> {
         let lock = self.lock()?;
         {
@@ -319,8 +324,9 @@ impl Store {
             if row.state != State::Waiting {
                 return Err(Refused::State(row.state));
             }
-            if row.consents > 0 {
-                tables::set_state(&tx, digest, State::Removed, row.why.as_deref(), row.reason.as_deref(), by, now)?;
+            if row.consents > 0 || row.blocked_at.is_some() {
+                tables::set_state(&tx, digest, State::Removed, Some(tables::why::PERSON), row.reason.as_deref(), by, now)?;
+                tables::set_files(&tx, digest, tables::GONE)?;
             } else {
                 // The line of the log names who throws it away.
                 tx.execute("UPDATE plugins SET changed_by = ?2 WHERE digest = ?1", params![digest, by.number()])?;
@@ -333,10 +339,10 @@ impl Store {
     }
 }
 
-/// Off because its files were not the right ones: the same package again puts
-/// good files there.
+/// Its files were not the right ones: the same package again puts good files
+/// there.
 fn can_be_mended(row: &Row) -> bool {
-    row.state == State::Disabled && row.is_modified()
+    matches!(row.state, State::Disabled | State::Blocked) && row.is_modified()
 }
 
 fn room_to_wait(packages: u64, bytes: u64, needed: u64) -> Result<(), Refused> {

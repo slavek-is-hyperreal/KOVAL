@@ -775,8 +775,12 @@ msgid "It sends nothing to other servers."
 msgstr "Niczego nie wysyła na inne serwery."
 
 #: core/server/src/plugins/acts.rs
-msgid "For its builds KOVAL itself fetches dependencies with: {fetch}"
-msgstr "Do jej budowań KOVAL sam pobiera zależności przez: {fetch}"
+msgid "For its builds KOVAL itself fetches dependencies, with {fetch}, from: {server}"
+msgstr "Do jej budowań KOVAL sam pobiera zależności, przez {fetch}, z: {server}"
+
+#: core/server/src/plugins/acts.rs
+msgid "Its reports may contain anything it has read, also parts of a program."
+msgstr "Jej raporty mogą zawierać wszystko, co przeczytała, także części programu."
 
 #: core/server/src/plugins/acts.rs
 msgid "The roles {roles} may use {name} ON THINGS OF ALL PEOPLE. The plugin says: {says}"
@@ -885,6 +889,10 @@ msgstr "Cofnięcie: unieważnij wydawcę."
 #: core/server/src/plugins/acts.rs
 msgid "Builds that stop now: {jobs}"
 msgstr "Budowania, które teraz się przerwą: {jobs}"
+
+#: core/server/src/plugins/acts.rs
+msgid "Finished programs that are then given out only to whoever insists: {results}"
+msgstr "Gotowe programy, które potem dostanie tylko ten, kto się uprze: {results}"
 
 #: core/server/src/plugins/mod.rs
 msgid "There is no such plugin or publisher."

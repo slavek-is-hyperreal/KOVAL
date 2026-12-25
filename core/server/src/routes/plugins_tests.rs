@@ -54,6 +54,7 @@ fn world() -> World {
         .route("/admin/plugins/import", post(import_handler))
         .route("/admin/plugins/:digest", get(show_handler).delete(throw_away_handler))
         .route("/admin/plugins/:digest/disable", post(disable_handler))
+        .route("/build/:id/status", get(crate::routes::status::status_handler))
         .route("/build/:id/binary", get(crate::routes::binary::binary_handler))
         .layer(Extension(caller))
         .layer(Extension(Arc::new(Store::open(&dir).unwrap())))
@@ -78,6 +79,8 @@ async fn a_program_of_a_blocked_plugin_is_given_only_on_request() {
     w.conn.lock().unwrap().execute("UPDATE plugins SET state = 'blocked', blocked_at = 1, reason = 'stolen key'", []).unwrap();
     let (status, body) = w.ask("GET", "/build/with/binary", "").await;
     assert_eq!((status, &body["reason"], &body["plugins"][0]["reason"]), (409, &json!("blocked_plugin"), &json!("stolen key")));
+    assert_eq!(w.ask("GET", "/build/with/status", "").await.1["blocked_plugins"][0]["id"], json!("doctor"));
+    assert!(w.ask("GET", "/build/without/status", "").await.1.get("blocked_plugins").is_none());
     assert_eq!(w.ask("GET", "/build/with/binary?accept_blocked=1", "").await.0, 409);
     assert_eq!(w.ask("GET", "/build/with/binary?accept_blocked=true", "").await.0, 200);
     assert_eq!(w.ask("GET", "/build/without/binary", "").await.0, 200);

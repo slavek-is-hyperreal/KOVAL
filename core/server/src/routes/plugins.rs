@@ -17,7 +17,7 @@ use koval_plugin_format::manifest::Manifest;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::plugins::{acts, difference, locked, store::Store, tables, By, Refused, State as PluginState};
+use crate::plugins::{acts, difference, locked, run, store::Store, tables, By, Refused, State as PluginState};
 use crate::rights::Caller;
 use crate::routes::AppState;
 
@@ -77,7 +77,8 @@ pub async fn show_handler(State(state): State<AppState>, Path(digest): Path<Stri
                 Some(difference::difference(&old, &m))
             }
         };
-        Ok(json!({"schema": 1, "plugin": row, "manifest": &*m, "in_use": old.map(|r| r.digest), "difference": new}))
+        let jobs: Vec<Value> = run::jobs_of(&conn, &digest, 200)?.into_iter().map(|(id, status)| json!({"id": id, "status": status})).collect();
+        Ok(json!({"schema": 1, "plugin": row, "manifest": &*m, "in_use": old.map(|r| r.digest), "difference": new, "jobs": jobs}))
     };
     answer(show())
 }
@@ -135,19 +136,24 @@ pub async fn disable_handler(State(state): State<AppState>, Extension(caller): E
     }
 }
 
+/// The blocked plugins that took part in `job`, for its status and its download.
+pub fn blocked_in(state: &AppState, job: &str) -> Result<Vec<Value>, rusqlite::Error> {
+    let blocked = run::blocked_plugins(&locked(&state.conn), job)?;
+    Ok(blocked.iter().map(|r| json!({"id": r.id, "version": r.version, "digest": r.digest, "reason": r.reason})).collect())
+}
+
 /// Before the program of `job` is given out. `accepted`: the person wrote
 /// `accept_blocked=true` for this one job. Both answers get their line.
 #[allow(clippy::result_large_err)]
 pub fn may_give_out(state: &AppState, caller: &Caller, job: &str, accepted: bool) -> Result<(), Response> {
-    let blocked = crate::plugins::run::blocked_plugins(&locked(&state.conn), job).map_err(|e| refusal(&e.into()))?;
-    if blocked.is_empty() {
+    let plugins = blocked_in(state, job).map_err(|e| refusal(&e.into()))?;
+    if plugins.is_empty() {
         return Ok(());
     }
     state.auth.signin.log.blocked_result(caller.id, caller.others, job, accepted);
     if accepted {
         return Ok(());
     }
-    let plugins: Vec<Value> = blocked.iter().map(|r| json!({"id": r.id, "version": r.version, "digest": r.digest, "reason": r.reason})).collect();
     let said = crate::plugins::Said::from(koval_lang::text!("An administrator blocked a plugin that took part in this build. Take the program only if you know why; then ask for it with accept_blocked=true."));
     let body = json!({"schema": 1, "code": "KV-U0004", "message": said.en, "reason": "blocked_plugin", "text": said, "plugins": plugins});
     Err((StatusCode::CONFLICT, Json(body)).into_response())

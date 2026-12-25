@@ -24,7 +24,7 @@ use super::{begin, By, Refused, State};
 use crate::rolemap::Bundle;
 use koval_lang::{text, Text};
 use koval_log::event::{Digest, Ident, Plugin as LogPlugin};
-use koval_plugin_format::manifest::{is_id, Manifest, PluginKind};
+use koval_plugin_format::manifest::{is_id, Answer, Manifest, PluginKind};
 use koval_plugin_format::package::check_stored;
 use koval_plugin_format::publisher::{Publisher, Publishers};
 use koval_plugin_format::text::is_plain_line;
@@ -129,7 +129,7 @@ pub fn state(tx: &Connection, act: &Act) -> Result<Value, Refused> {
         Act::Authorize { digest, grants } => authorize_state(tx, digest, grants),
         Act::Block { digest, reason } => {
             let row = find(tx, digest)?;
-            if row.state == State::Blocked {
+            if row.is_blocked() {
                 return Err(Refused::State(State::Blocked));
             }
             let required = tables::policy(tx)?.names(&row.id);
@@ -167,7 +167,7 @@ fn authorize_state(tx: &Connection, digest: &str, grants: &Grants) -> Result<Val
     match row.state {
         State::Removed => return Err(Refused::State(State::Removed)),
         State::Enabled if row.grants == *grants => return Err(Refused::State(State::Enabled)),
-        _ if row.is_modified() => return Err(Refused::Modified),
+        _ if row.files != tables::GOOD => return Err(Refused::Modified),
         _ => {}
     }
     let publishers = tables::publishers(tx)?;
@@ -213,6 +213,7 @@ fn authorize_state(tx: &Connection, digest: &str, grants: &Grants) -> Result<Val
         "publisher": m.publisher, "publisher_name": publisher, "signers": m.signers, "key_retired": key == KeyState::Retired,
         "from": row.state, "consented_before": row.consents > 0, "blocked_before": row.blocked_at.is_some(), "reason": row.reason,
         "permissions": m.permissions, "sends_to": m.sends_to, "fetch": m.language.as_ref().map(|l| &l.fetch),
+        "reports": m.permission("findings.write") || m.api.routes.iter().any(|r| r.answer != Answer::File),
         "actions": m.api.actions, "grants_before": row.grants, "grants": grants,
         "in_use": in_use.map(|r| json!({"digest": r.digest, "version": r.version, "grants": r.grants})), "difference": difference,
     }))
@@ -248,7 +249,7 @@ fn publishers_after(set: &Publishers, act: &Act) -> Result<Publishers, Refused> 
 /// can revoke a key, not only a revocation.
 fn blocked_by(tx: &Connection, set: &Publishers) -> Result<Vec<Row>, Refused> {
     let mut rows = tables::list(tx)?;
-    rows.retain(|r| r.state != State::Blocked);
+    rows.retain(|r| !r.is_blocked());
     let mut blocked = Vec::new();
     for row in rows {
         let manifest = Manifest::parse(&tables::papers(tx, &row.digest)?.0)?;
@@ -364,7 +365,12 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
     }
     out.push(text!("It sends nothing to other servers."));
     if let Some(fetch) = state["fetch"].as_str().filter(|f| *f != "none") {
-        out.push(text!("For its builds KOVAL itself fetches dependencies with: {fetch}", fetch));
+        // The one server that `crate::fetch` allows.
+        let server = if fetch == "cargo" { "crates.io" } else { "?" };
+        out.push(text!("For its builds KOVAL itself fetches dependencies, with {fetch}, from: {server}", fetch, server));
+    }
+    if state["reports"] == true {
+        out.push(text!("Its reports may contain anything it has read, also parts of a program."));
     }
     let grants = state["grants"].as_object();
     for a in items(state, "actions") {
@@ -444,15 +450,23 @@ fn publisher_text(state: &Value, out: &mut Vec<Text>) {
     }
 }
 
-/// How many builds stop now. Shown beside the text and no part of the state:
+/// How many builds and results stop now. Shown beside the text and no part of the state:
 /// it changes by itself.
 pub fn moment(tx: &Connection, state: &Value) -> Result<Vec<Text>, Refused> {
-    let mut jobs = 0;
+    let (mut jobs, mut results) = (0, 0);
     let own = (word(state, "do") == "block").then_some(state);
     for plugin in own.into_iter().chain(items(state, "blocks")) {
         jobs += run::jobs_now(tx, word(plugin, "digest"))?;
+        results += run::results_of(tx, word(plugin, "digest"))?;
     }
-    Ok(if jobs == 0 { Vec::new() } else { vec![text!("Builds that stop now: {jobs}", jobs)] })
+    let mut out = Vec::new();
+    if jobs > 0 {
+        out.push(text!("Builds that stop now: {jobs}", jobs));
+    }
+    if results > 0 {
+        out.push(text!("Finished programs that are then given out only to whoever insists: {results}", results));
+    }
+    Ok(out)
 }
 
 /// `doctor 0.1.0`, the id of a publisher, or `policy`: plain letters.
@@ -513,13 +527,14 @@ pub fn apply(tx: &Connection, act: &Act, seen: &Value, by: By, now: i64) -> Resu
             )?;
         }
         Act::Block { digest, reason } => {
-            tables::set_state(tx, digest, State::Blocked, Some(why::PERSON), Some(reason), by, now)?;
+            tables::set_blocked(tx, digest, why::PERSON, Some(reason), by, now)?;
             after.at_once = run::end_jobs(tx, digest, BLOCKED)?;
         }
         Act::Remove { digest } => {
             // Why it was blocked is still asked for by its old results.
             let row = find(tx, digest)?;
             tables::set_state(tx, digest, State::Removed, Some(why::PERSON), row.reason.as_deref(), by, now)?;
+            tables::set_files(tx, digest, tables::GONE)?;
             after.later = Some(json!({"remove": digest}));
         }
         Act::SetPolicy { policy } => tables::store_policy(tx, policy, by, now)?,
@@ -528,7 +543,7 @@ pub fn apply(tx: &Connection, act: &Act, seen: &Value, by: By, now: i64) -> Resu
             let blocked = blocked_by(tx, &set)?;
             tables::store_publishers(tx, &set, id, by, now)?;
             for row in blocked {
-                tables::set_state(tx, &row.digest, State::Blocked, Some(why::PUBLISHER), None, by, now)?;
+                tables::set_blocked(tx, &row.digest, why::PUBLISHER, None, by, now)?;
                 after.at_once.extend(run::end_jobs(tx, &row.digest, BLOCKED)?);
             }
             after.at_once.sort();

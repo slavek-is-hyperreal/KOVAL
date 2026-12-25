@@ -800,6 +800,7 @@ fn a_block_stops_running_jobs_at_once() {
     assert_eq!(w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap_err(), Refused::InUse(1));
     let seen = w.look(&acts::form(REMOVE, &digest, &block()).unwrap()).unwrap();
     assert_eq!(acts::moment(&locked(&w.conn), &seen).unwrap()[0].english(), "Builds that stop now: 1");
+    assert_eq!(run::jobs_of(&locked(&w.conn), &digest, 9).unwrap(), [(running.clone(), "building".to_string())]);
     let after = w.act(REMOVE, &digest, block()).unwrap();
     assert_eq!(after.at_once, std::slice::from_ref(&running));
     assert_eq!(ready.copy(&w.conn, &w.store, 0, &w.dir.join("c"), NOW), Err(Refused::State(State::Blocked)));

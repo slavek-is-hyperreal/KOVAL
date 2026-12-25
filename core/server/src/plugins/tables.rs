@@ -43,6 +43,7 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             bytes INTEGER NOT NULL,
             state TEXT NOT NULL CHECK (state IN ('waiting', 'enabled', 'disabled', 'blocked', 'removed')),
             why TEXT,
+            files TEXT NOT NULL DEFAULT 'good' CHECK (files IN ('good', 'modified', 'gone')),
             reason TEXT,
             grants TEXT NOT NULL DEFAULT '{}',
             imported_at INTEGER NOT NULL,
@@ -106,6 +107,9 @@ pub struct Row {
     pub bytes: u64,
     pub state: State,
     pub why: Option<String>,
+    /// `good`, `modified` or `gone`: what is known of its files in the store,
+    /// apart from the state, so that no act on the state forgets it.
+    pub files: String,
     pub reason: Option<String>,
     pub grants: Grants,
     pub imported_at: i64,
@@ -120,11 +124,20 @@ pub struct Row {
 
 impl Row {
     pub fn is_modified(&self) -> bool {
-        self.why.as_deref() == Some(why::MODIFIED)
+        self.files == MODIFIED
+    }
+
+    /// Blocked, or removed and its results are blocked all the same.
+    pub fn is_blocked(&self) -> bool {
+        self.state == State::Blocked || (self.state == State::Removed && self.blocked_at.is_some())
     }
 }
 
-const COLUMNS: &str = "digest, id, version, kind, publisher, bytes, state, why, reason, grants, imported_at, changed_at, changed_by, consents, authorized_at, blocked_at";
+pub const GOOD: &str = "good";
+pub const MODIFIED: &str = "modified";
+pub const GONE: &str = "gone";
+
+const COLUMNS: &str = "digest, id, version, kind, publisher, bytes, state, why, reason, grants, imported_at, changed_at, changed_by, consents, authorized_at, blocked_at, files";
 
 fn broken(column: usize, what: &str) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, what.to_string().into())
@@ -149,6 +162,7 @@ fn row(r: &rusqlite::Row) -> Result<Row, rusqlite::Error> {
         consents: r.get(13)?,
         authorized_at: r.get(14)?,
         blocked_at: r.get(15)?,
+        files: r.get(16)?,
     })
 }
 
@@ -184,12 +198,26 @@ pub fn kind_word(kind: PluginKind) -> &'static str {
     }
 }
 
+/// Notes what is known of the files.
+pub(super) fn set_files(conn: &Connection, digest: &str, files: &str) -> Result<(), rusqlite::Error> {
+    conn.execute("UPDATE plugins SET files = ?2 WHERE digest = ?1", [digest, files]).map(drop)
+}
+
+/// Blocks a plugin; one that was removed stays removed, and its results are
+/// blocked.
+pub(super) fn set_blocked(conn: &Connection, digest: &str, why: &str, reason: Option<&str>, by: By, now: i64) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "UPDATE plugins SET state = CASE state WHEN 'removed' THEN state ELSE 'blocked' END, why = ?2, reason = IFNULL(?3, reason),
+            blocked_at = IFNULL(blocked_at, ?5), changed_by = ?4, changed_at = ?5 WHERE digest = ?1",
+        params![digest, why, reason, by.number(), now],
+    )
+    .map(drop)
+}
+
 /// Moves a plugin into a state. The triggers of the log see it.
 pub(super) fn set_state(conn: &Connection, digest: &str, to: State, why: Option<&str>, reason: Option<&str>, by: By, now: i64) -> Result<(), rusqlite::Error> {
     conn.execute(
-        "UPDATE plugins SET state = ?2, why = ?3, reason = ?4, changed_by = ?5, changed_at = ?6,
-            blocked_at = CASE WHEN ?2 = 'blocked' THEN IFNULL(blocked_at, ?6) ELSE blocked_at END
-         WHERE digest = ?1",
+        "UPDATE plugins SET state = ?2, why = ?3, reason = ?4, changed_by = ?5, changed_at = ?6 WHERE digest = ?1",
         params![digest, to.word(), why, reason, by.number(), now],
     )
     .map(drop)
@@ -289,9 +317,12 @@ pub fn log_triggers(conn: &Connection) -> Result<(), rusqlite::Error> {
     };
     let plugin = "NEW.id || ' ' || NEW.version";
     trigger("log_plugin_came", "INSERT ON plugins", "'plugin.waiting'", "NEW", plugin, "NEW.digest")?;
-    // Good files in place of modified ones are an import, not a switching off.
-    let what = "CASE WHEN OLD.why = 'modified' AND NEW.state = 'disabled' THEN 'plugin.waiting' ELSE 'plugin.' || NEW.state END";
-    trigger("log_plugin_state", "UPDATE OF state ON plugins WHEN (NEW.state <> OLD.state OR NEW.why IS NOT OLD.why) AND NEW.state <> 'enabled'", what, "NEW", plugin, "NEW.digest")?;
+    let state = "UPDATE ON plugins WHEN NEW.state NOT IN ('enabled', 'blocked') AND (NEW.state <> OLD.state OR (NEW.files = 'modified' AND OLD.files = 'good'))";
+    trigger("log_plugin_state", state, "'plugin.' || NEW.state", "NEW", plugin, "NEW.digest")?;
+    let blocked = "UPDATE ON plugins WHEN (NEW.state = 'blocked' AND OLD.state <> 'blocked') OR (NEW.blocked_at IS NOT NULL AND OLD.blocked_at IS NULL)";
+    trigger("log_plugin_blocked", blocked, "'plugin.blocked'", "NEW", plugin, "NEW.digest")?;
+    // Good files in place of modified ones are an import.
+    trigger("log_plugin_mended", "UPDATE ON plugins WHEN NEW.files = 'good' AND OLD.files = 'modified'", "'plugin.waiting'", "NEW", plugin, "NEW.digest")?;
     trigger("log_plugin_consent", "UPDATE OF consents ON plugins WHEN NEW.consents <> OLD.consents", "'plugin.enabled'", "NEW", plugin, "NEW.digest")?;
     trigger("log_plugin_thrown_away", "DELETE ON plugins", "'plugin.removed'", "OLD", "OLD.id || ' ' || OLD.version", "OLD.digest")?;
     trigger("log_publisher_came", "INSERT ON plugin_publisher_list", "'publisher.known'", "NEW", "NEW.id", "NULL")?;

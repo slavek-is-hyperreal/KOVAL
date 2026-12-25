@@ -115,8 +115,14 @@ fn copy_checked(from: &Path, out: &mut impl Write, bytes: u64, sha384: &str) -> 
 fn modified(conn: &Connection, digest: &str, now: i64) -> Result<(), Refused> {
     let tx = begin(conn)?;
     let row = tables::find(&tx, digest)?.ok_or(Refused::NotFound)?;
-    if matches!(row.state, State::Enabled | State::Disabled) && !row.is_modified() {
-        tables::set_state(&tx, digest, State::Disabled, Some(why::MODIFIED), None, By::Core, now)?;
+    if row.files == tables::GOOD {
+        // One update, so that the log gets one line.
+        let off = matches!(row.state, State::Enabled | State::Disabled);
+        tx.execute(
+            "UPDATE plugins SET files = 'modified', state = CASE ?2 WHEN 1 THEN 'disabled' ELSE state END, why = CASE ?2 WHEN 1 THEN ?3 ELSE why END,
+                changed_by = ?4, changed_at = ?5 WHERE digest = ?1",
+            params![digest, off, why::MODIFIED, By::Core.number(), now],
+        )?;
     }
     Ok(tx.commit()?)
 }
@@ -166,7 +172,26 @@ pub fn cache_may_serve(conn: &Connection, job: &str) -> Result<bool, rusqlite::E
     )
 }
 
-/// `job` is answered with what the cache of `owner` holds under `key`.
-pub fn take_from_cache(_conn: &Connection, _owner: i64, _key: &str, _job: &str) -> Result<(), rusqlite::Error> {
-    Ok(())
+/// `job` is answered with what the cache of `owner` holds under `key`: it is
+/// then a result of the same plugins. Call it under the lock that looked into
+/// the cache, so that a block comes before or stops the job.
+pub fn take_from_cache(conn: &Connection, owner: i64, key: &str, job: &str) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "INSERT OR IGNORE INTO job_plugins (job_id, digest)
+         SELECT ?3, p.digest FROM job_plugins p JOIN user_cache c ON c.job_id = p.job_id WHERE c.token_id = ?1 AND c.cache_key = ?2",
+        params![owner, key, job],
+    )
+    .map(drop)
+}
+
+/// Finished jobs whose program the plugin took part in.
+pub(super) fn results_of(conn: &Connection, digest: &str) -> Result<u64, rusqlite::Error> {
+    conn.query_row("SELECT COUNT(*) FROM job_plugins p JOIN jobs j ON j.id = p.job_id WHERE p.digest = ?1 AND j.status = 'done'", [digest], |r| r.get(0))
+}
+
+/// The newest jobs that the plugin took part in, (id, status), at most `most`.
+pub fn jobs_of(conn: &Connection, digest: &str, most: u32) -> Result<Vec<(String, String)>, rusqlite::Error> {
+    conn.prepare("SELECT j.id, j.status FROM job_plugins p JOIN jobs j ON j.id = p.job_id WHERE p.digest = ?1 ORDER BY j.queued_at DESC, j.id LIMIT ?2")?
+        .query_map(params![digest, most], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect()
 }
