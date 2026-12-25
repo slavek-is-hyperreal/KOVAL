@@ -47,6 +47,7 @@ pub mod provenance;
 pub mod live;
 pub mod apierr;
 pub mod clock;
+pub mod advisories;
 #[cfg(test)]
 mod oidc_tests;
 #[cfg(test)]
