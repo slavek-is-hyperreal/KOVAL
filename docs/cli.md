@@ -92,6 +92,20 @@ koval token restore 2   # unblock
 
 ---
 
+## 3b. Installing on Another Computer
+
+```bash
+koval install-code https://github.com/you/my-project --ref main
+```
+prints a one-time code (10 minutes, one use), the line to type on the other computer (`curl -fsS '…/install/…' | sh`, which holds no secret) and a warning. The installer there asks for the code. You must be signed in with your own account and may build ([api.md](api.md#installing-on-another-computer)).
+
+```bash
+koval install-code --list          # waiting, in use, just ended, with the reason
+koval install-code --withdraw 4    # ends it, and the build it made
+```
+
+---
+
 ## 3a. Starting a Build and Downloading It
 
 ```bash
@@ -501,6 +515,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `config show` | *(none)* | Displays the config file path, server URL, masked token state and OIDC issuer with its source. |
 | `login` | `--accept-new-issuer` | Device-flow sign-in at the identity provider; issuer from env, config or the server (`/auth/config`). |
 | `logout` | *(none)* | Revokes and deletes the stored login. |
+| `install-code` | `<project> [--ref <ref>]`, `--list`, `--withdraw <id>` | A one-time code for the installer on another computer. |
 | `token list` | *(none)* | Lists the users and service accounts, blocked ones too, and a live break-glass token (admin). |
 | `token restore` | `<id>` | Unblocks an account blocked by `token delete` (admin). |
 | `token delete` | `<id>` | Blocks an account, or ends a break-glass token (admin). |

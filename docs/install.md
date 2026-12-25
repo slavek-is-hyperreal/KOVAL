@@ -67,6 +67,12 @@ What the two scripts need is written at their top (a Debian keyring, `mmdebstrap
 Put the files in one directory outside your home and give it to the wizard. If the wizard already installed
 without them, run `deploy/setup.sh` again and name the directory.
 
+## Installing a program on another computer
+
+On a computer that is signed in: `koval install-code <project>` (or the panel). On the other one, run the line it
+prints and type the code. It needs `curl`; with `wget` alone it works, and BusyBox `wget` shows the pass to other
+users of that computer while it runs (`ps`). [api.md](api.md#installing-on-another-computer).
+
 ## Where it listens
 
 The server listens on `127.0.0.1:8090` and Keycloak on `127.0.0.1:8180`. From another computer:
