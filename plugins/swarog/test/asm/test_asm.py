@@ -249,7 +249,7 @@ class Asm(unittest.TestCase):
         with open(self.d + "/large.s", "wb") as f:
             f.truncate(300 << 20)
         env = {"SWAROG_AS": self.fake, "SWAROG_REPORT": self.d}
-        self.assertEqual(subprocess.run([BIN, "-o", "x.o", self.d + "/large.s"], env=env, cwd=self.d, stderr=subprocess.PIPE).returncode, 7)
+        self.assertEqual(subprocess.run([BIN, "-o", "x.o", self.d + "/large.s"], env=env, cwd=self.d, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE).returncode, 7)
         with open(self.d + "/large.s", "rb") as f:
             r = subprocess.run([BIN, "-o", "x.o", "-"], env=env, cwd=self.d, stdin=f, stderr=subprocess.PIPE)
         self.assertEqual(r.returncode, 1)
