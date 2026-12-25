@@ -67,7 +67,7 @@ pub struct Ask {
     reserve: u64,
     /// Tests: as if the name had been a plain file a moment ago.
     #[serde(default)]
-    pub(super) looked_at: bool,
+    looked_at: bool,
 }
 
 /// What the child found: a package whose signatures and files are right, its
@@ -219,9 +219,10 @@ impl Store {
         })
     }
 
+    /// As if the name had been a plain file when it was looked at.
     #[cfg(test)]
-    pub(super) fn ask_for_tests(&self, conn: &Mutex<Connection>, name: &str) -> Ask {
-        self.ask(conn, name).unwrap()
+    pub(super) fn ask_too_late(&self, conn: &Mutex<Connection>, name: &str) -> Ask {
+        Ask { looked_at: true, ..self.ask(conn, name).unwrap() }
     }
 
     /// Takes the package `name` of the import folder into `waiting`. Takes

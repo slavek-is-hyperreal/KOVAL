@@ -2,7 +2,7 @@
 //! a real store on the disk, a database in memory (or in a file, where the
 //! process dies).
 
-use super::store::{Ask, Store};
+use super::store::Store;
 use super::tables::{self, why, Policy};
 use super::*;
 use koval_plugin_format::package;
@@ -573,7 +573,7 @@ fn links_pipes_and_folders_are_not_opened() {
         assert_eq!(w.import(&format!("doctor-0.1.{v}.kovalplugin")), Err(Refused::NoFile));
     }
     // The race: a plain file when it was looked at, a link when it is opened.
-    let read = store::read_package(&Ask { looked_at: true, ..w.store.ask_for_tests(&w.conn, "doctor-0.1.0.kovalplugin") });
+    let read = store::read_package(&w.store.ask_too_late(&w.conn, "doctor-0.1.0.kovalplugin"));
     assert!(read.is_err());
     assert!(w.stored().is_empty());
 }

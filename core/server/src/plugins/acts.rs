@@ -69,7 +69,8 @@ enum Authorize {
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 enum Remove {
     Block { reason: String },
-    Remove {},
+    #[serde(rename = "remove")]
+    Files {},
     RevokePublisher {},
 }
 
@@ -107,7 +108,7 @@ pub fn form(action: &str, object: &str, values: &Value) -> Result<Act, Refused> 
                 }
                 Act::Block { digest: digest()?, reason }
             }
-            Remove::Remove {} => Act::Remove { digest: digest()? },
+            Remove::Files {} => Act::Remove { digest: digest()? },
             Remove::RevokePublisher {} => Act::RevokePublisher { id: id()? },
         },
         "policy.write" if object == "policy" => Act::SetPolicy { policy: read::<SetPolicy>(values)?.policy },
