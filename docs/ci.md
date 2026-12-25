@@ -15,7 +15,7 @@ GitHub Actions workflows live in `.github/workflows/`. All except `promote`, `sw
 | `promote.yml` | `promote` | After a push to `test`: moves `main` to the commit when every required workflow passed ([branches-and-releases.md](branches-and-releases.md)). Has `contents: write`. |
 | `docs.yml` | `links` | `scripts/check-md-links.py`: offline check of relative Markdown links; `docs/brand/build.py --check`: the generated brand files are current; `scripts/check-image-names.py`: the image builders, `server.env.example`, `setup.sh` and `docs/install.md` name the guest images alike (`scripts/test-check-image-names.py` checks that it does fail); `deploy/test-setup.py`: the wizard and `install-service.sh` against made-up systems (no root, network, Docker or VM). |
 | `kvm-probe.yml` | `probe` | Reports in the job summary whether `/dev/kvm` exists on the hosted runner. No Firecracker tests run. |
-| `vm-tests.yml` | `keys`, `kernel`, `boot`, `image-c`, `image-rust`, `vm` (4 groups), `jailer`, `amd`, `amd-missing`, `amd-again`, `amd-verdict`, `verdict` | On a push to `test` (and, for the first trials, `dev`): builds the guest kernel from the tree and boots it in Firecracker; builds both guest images, runs the server's VM tests and the jailer's self-test; repeats chosen tests on an AMD processor. Also every third day on `main`, to keep the caches. Does not decide about `main` yet. |
+| `vm-tests.yml` | `keys`, `kernel`, `boot`, `image-c`, `image-rust`, `vm` (4 groups), `jailer`, `amd`, `amd-missing`, `amd-again`, `amd-verdict`, `binaries`, `live`, `verdict` | On a push to `test` (and, for the first trials, `dev`): builds the guest kernel from the tree and boots it in Firecracker; builds both guest images, runs the server's VM tests and the jailer's self-test; repeats chosen tests on an AMD processor; installs KOVAL on a clean runner and uses it. Also every third day on `main`, to keep the caches. Does not decide about `main` yet. |
 
 ## Known state
 
@@ -37,6 +37,7 @@ The workflow has not yet run on GitHub: disk space during the image builds and F
 - **Images** are built by the scripts in `plugins/c` and `plugins/rust`; their key is a digest of that folder, SWARog, the test fixtures, the helper script and the ISO week, so Debian's security updates arrive at least weekly.
 - **Nothing is skipped quietly.** A VM test that prints `skipped:` fails its job; so do a wrong number of tests and a gated test that is in no group (`python3 -I scripts/ci-vm-tests.py check`).
 - **AMD.** GitHub does not let a workflow choose a processor. Each part starts 3 times, then up to 6 more; with no AMD the run fails and says so: run all jobs again (not only the failed ones).
+- **Live.** The job adds the provenance signing keys as a step of its own, because `deploy/setup.sh` does not make them. It runs on Ubuntu 26.04 and signs in with a break-glass token; the sign-in of a person and the one-time code are not covered.
 - **What stays local:** `deploy/test-two-machines.sh`, measurements, anything that touches a running server.
 
 ## Local equivalents
