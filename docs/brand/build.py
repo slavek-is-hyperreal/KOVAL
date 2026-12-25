@@ -494,6 +494,7 @@ SITE_CSS = """body { max-width: none; padding: 0; }
 header .logo svg { display: block; width: 143px; height: auto; }
 main nav ol { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: .1rem 1.5rem; max-width: none; padding: 1rem 0; margin: 1.5rem 0 0; list-style: none; border-block: 1px solid var(--line); }
 main nav a { display: block; padding: .35rem 0; }
+header summary { color: var(--text); font-weight: 400; }
 .k-flow h2 { margin: 5.5rem 0 1.5rem; }
 .k-flow > h1 { margin-bottom: 1.5rem; }
 .cover { margin: 0 0 2rem; }

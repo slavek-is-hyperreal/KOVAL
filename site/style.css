@@ -160,6 +160,7 @@ main > section:not(.k-band) { padding: 3.5rem 0 0; }
 h4 { margin: 1.25rem 0 .3rem; font-size: 1rem; }
 .k-jump a { display: inline-block; min-height: 44px; margin-right: 1.4rem; padding: .5rem 0; }
 .k-names { max-width: 60rem; }
+.k-names td { white-space: nowrap; }
 main > section > h2:first-child { margin-top: 0; }
 
 /* cut letters: a word is as wide as it is, the lines break between words */
@@ -192,7 +193,7 @@ h1:has(.cut), h2:has(.cut) { max-width: none; }
 
 /* home */
 .k-hero h1 .cut { font-size: 5rem; font-size: clamp(2.3rem, 13.8vw, 10.6rem); }
-html[lang="en"] .k-hero h1 .cut { font-size: clamp(2.3rem, 11.1vw, 8.4rem); }
+html[lang="en"] .k-hero h1 .cut { font-size: clamp(2.3rem, 10.6vw, 8.4rem); }
 .k-hero h1 { margin-bottom: 1.5rem; }
 .k-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 3.5rem; }
 .k-split p { margin-top: 0; }
@@ -385,7 +386,8 @@ footer .others { margin-bottom: 1rem; }
   header nav, header .first, .menu, .skip, footer ul, .k-go { display: none !important; }
   .k-band, .k-red { color: #000; --link: #000; padding-top: 0; padding-bottom: 1rem; }
   .k-band::before { display: none; }
-  .k-poster, .k-with { grid-template-columns: 2fr 1fr; }
+  .k-poster, .k-with { grid-template-columns: 2fr 1fr; gap: 2rem; }
+  .k-poster > div { order: 0; padding-top: 0; } footer p:not(:last-child) { display: none; }
   .k-poster img { width: 100%; margin: 0; } .k-with img { width: 100%; }
   h1 .cut, .k-hero h1 .cut, html[lang="en"] .k-hero h1 .cut, .k-poster h2 .cut, h2 .cut { font-size: 2.6rem; }
   .k-poster { margin-top: 1rem !important; overflow: visible; }

@@ -3,7 +3,8 @@
 """What every page of the site shares: head, menu, footer, cut headlines, and the release (used by all generators).
 
 RELEASE is the one place that knows about the release. Empty: there is none yet. When it is out write its number
-here, such as "0.1.0", and run `python3 -I site/pages/build.py`: every text that depends on it changes.
+here, such as "0.1.0", and run `python3 -I site/pages/build.py`: every text that depends on it changes. The roadmap's own
+list (roadmap.py) is news, not a state: whoever makes the release brings it up to date as before.
 """
 import os
 import re
@@ -79,6 +80,14 @@ def footer(l):
        "KOVAL and SWARog, MIT licence. No cookies, no trackers." if en else "KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.")
 
 
+def released(text):
+    """What was "in the development branch" is in the version once there is one."""
+    if RELEASE:
+        for old, new in (("n the development branch", "n version "), (" gałęzi roboczej", " wersji ")):
+            text = text.replace(old, new + RELEASE)
+    return text
+
+
 def page(l, path, title, desc, main, other=None, extra="", kind="website", style='<link rel="stylesheet" href="/style.css">', index=True):
     """One whole page. path is its address without /pl; title is finished, with the name of the site in it."""
     here = ORIGIN + PREFIX[l] + path
@@ -118,7 +127,7 @@ def page(l, path, title, desc, main, other=None, extra="", kind="website", style
 </main>
 %s""" % (LANG[l], title, attr(desc), links, feed, PREFIX[l], feed, PREFIX[l], kind, ("en_GB", "pl_PL")[l], attr(title), attr(desc), here,
          ORIGIN, LANG[l], ("KOVAL: for the computer you have", "KOVAL: na komputer, który masz")[l], style, extra,
-         menu(l, path, other or PREFIX[1 - l] + path), main, footer(l))
+         menu(l, path, other or PREFIX[1 - l] + path), released(main), footer(l))
 
 
 def edge(seed, points=7, depth=11):

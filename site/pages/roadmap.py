@@ -20,7 +20,7 @@ DATE = ("25 December 2026", "25 grudnia 2026", "2026-12-25")
 STATES = {
     "released": (("released", "wydane"), ("In version %s." % F.RELEASE, "W wersji %s." % F.RELEASE) if F.RELEASE else ("In a version with a number. There is none yet.", "W wersji z numerem. Jeszcze żadnej nie ma.")),
     "done": (("on the author\'s server", "na serwerze autora"), ("Works there today, tested.", "Działa tam dziś, sprawdzone.")),
-    "branch": (("in the development branch", "w gałęzi roboczej"), ("Works and is tested there. Comes with v0.1.0.", "Działa tam i jest sprawdzone. Wejdzie z v0.1.0.")),
+    "branch": (("in the development branch", "w gałęzi roboczej"), ("Works and is tested there." + ("" if F.RELEASE else " Comes with v0.1.0."), "Działa tam i jest sprawdzone." + ("" if F.RELEASE else " Wejdzie z v0.1.0."))),
     "now": (("in progress", "w toku"), ("Being written or connected. Nobody can use it yet, so it does not count as done.", "Powstaje albo jest podłączane. Nikt nie może tego jeszcze użyć, więc nie liczy się jako gotowe.")),
     "next": (("planned", "zaplanowane"), ("Decided, not written.", "Zdecydowane, nienapisane.")),
 }
@@ -48,7 +48,7 @@ G = [
         ("The server watches itself", "Serwer pilnuje samego siebie", "Guard compares also what KOVAL itself runs on, and shows who has access and has not used it for a long time.", "Guard porównuje też to, na czym działa sam KOVAL, i pokazuje, kto ma dostęp, choć dawno go nie używał."),
         ("The 20 projects again", "Jeszcze raz 20 projektów", "Built before the release and published with the reason for each. Today\'s result is on the <a href=\"/compat/#projects\">page “Will it work?”</a>.", "Zbudowane przed wydaniem i opublikowane z powodem przy każdym. Dzisiejszy wynik jest na stronie <a href=\"/pl/compat/#projects\">Czy zadziała?</a>."),
     ]),
-    ("branch", ("Ready for v0.1.0", "Gotowe na v0.1.0"), ("Works in the development branch and is tested there.", "Działa w gałęzi roboczej i jest tam sprawdzone."), [
+    ("branch", ("New in v%s" % F.RELEASE, "Nowe w v%s" % F.RELEASE) if F.RELEASE else ("Ready for v0.1.0", "Gotowe na v0.1.0"), ("Works in the development branch and is tested there.", "Działa w gałęzi roboczej i jest tam sprawdzone."), [
         ("Your own identity provider", "Własny dostawca tożsamości", "Any that speaks OpenID Connect, Google and Microsoft too. A file on the server says who may do what, with roles of your own.", "Każdy zgodny z OpenID Connect, także Google i Microsoft. Plik na serwerze mówi, komu co wolno, także z własnymi rolami."),
         ("Requests for access, on the server", "Prośby o dostęp, po stronie serwera", "Somebody without a role enters an invitation password, and the administrators are told. The field for it in the panel and in <code>koval</code> is still missing.", "Ktoś bez roli podaje hasło zaproszenia, a administratorzy dostają wiadomość. Pola na to w panelu i w <code>koval</code> jeszcze nie ma."),
         ("Installer with a one-time code", "Instalator z jednorazowym kodem", "The new computer asks for a code that you make on another device. Then it builds and installs.", "Nowy komputer prosi o kod, który tworzysz na innym urządzeniu. Potem buduje i instaluje."),
@@ -94,8 +94,8 @@ def pages():
     for l, p in enumerate(F.PREFIX):
         t = lambda en, pl: (en, pl)[l]
         title = t("Roadmap", "Roadmapa")
-        desc = t("What in KOVAL and SWARog works, what is being built, and what comes before the first release.",
-                 "Co w KOVAL‑u i SWARogu działa, co powstaje i co jeszcze przed pierwszym wydaniem.")
+        desc = t("What in KOVAL and SWARog works, what is being built, and what comes next." if F.RELEASE else "What in KOVAL and SWARog works, what is being built, and what comes before the first release.",
+                 "Co w KOVAL‑u i SWARogu działa, co powstaje i co będzie dalej." if F.RELEASE else "Co w KOVAL‑u i SWARogu działa, co powstaje i co jeszcze przed pierwszym wydaniem.")
         out = ['<section class="k-title">', "<h1>%s</h1>" % F.cut(title), '<p class="lead">%s</p>' % desc, '<p class="dim">%s</p>' % t(
             'As of <time datetime="%s">%s</time>. The order may change, and there are no dates.' % (DATE[2], DATE[0]),
             'Stan na <time datetime="%s">%s</time>. Kolejność może się zmienić, terminów nie podajemy.' % (DATE[2], DATE[1])),
