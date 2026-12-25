@@ -843,3 +843,15 @@ async fn a_pass_is_limited_for_itself() {
     let polls = r.call("GET", "/build/x/status", Some(&pass), None).await.status;
     assert_eq!(polls, 404, "status polls are counted apart");
 }
+
+/// Whoever is signed in sends no more than the route can need either.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_and_a_profile_have_bodies_of_their_size() {
+    let r = rig().await;
+    let long = |n: usize| json!({"project": PROJECT, "ref": "m".repeat(n)}).to_string();
+    assert_eq!(r.make(&r.builder(), PROJECT, &"m".repeat(200)).await.status, 201);
+    assert_eq!(r.call("POST", "/install-codes", Some(&r.builder()), Some(long(5000))).await.status, 413);
+    let pass = r.pass(&r.builder()).await;
+    assert_eq!(r.build(&pass, &format!("{HARDWARE}{}", " ".repeat(1024 * 1024))).await.status, 413);
+    assert_eq!(r.build(&pass, &format!("{HARDWARE}{}", " ".repeat(512 * 1024))).await.status, 200);
+}
