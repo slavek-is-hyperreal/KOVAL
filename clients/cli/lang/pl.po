@@ -389,6 +389,14 @@ msgid "'{path}' is not a hardware profile: {e}"
 msgstr "„{path}” nie jest profilem sprzętu: {e}"
 
 #: clients/cli/src/main.rs
+msgid "cannot read the recipe '{path}': {e}"
+msgstr "nie można odczytać przepisu „{path}”: {e}"
+
+#: clients/cli/src/main.rs
+msgid "the recipe '{path}' is larger than 64 KiB"
+msgstr "przepis „{path}” ma ponad 64 KiB"
+
+#: clients/cli/src/main.rs
 msgid "directory '{dir}' does not exist or is not a directory"
 msgstr "„{dir}” nie istnieje albo nie jest katalogiem"
 
@@ -483,6 +491,14 @@ msgstr "Zlecenie mogło już trafić do kolejki: zanim wyślesz je drugi raz, sp
 #: clients/cli/src/main.rs
 msgid "the server answered with a bad job id: {message}"
 msgstr "serwer podał zły numer zlecenia: {message}"
+
+#: clients/cli/src/main.rs
+msgid "the server did not take the recipe: job {job} is built without it"
+msgstr "serwer nie przyjął przepisu: zlecenie {job} buduje się bez niego"
+
+#: clients/cli/src/main.rs
+msgid "The server is older than this program. Stop the build: koval job cancel {job}. The same can be said with options (--make-arg, --cmake-arg ...)."
+msgstr "Serwer jest starszy niż ten program. Zatrzymaj budowanie: koval job cancel {job}. To samo można podać opcjami (--make-arg, --cmake-arg ...)."
 
 #: clients/cli/src/main.rs
 msgid "Build queued: job {job}"
@@ -603,6 +619,14 @@ msgstr "Wysyłam pliki .profraw: {count}..."
 #: clients/cli/src/main.rs
 msgid "The server has no plan endpoint; it is older than this CLI."
 msgstr "Ten serwer nie zna polecenia plan; jest starszy niż ten program."
+
+#: clients/cli/src/main.rs
+msgid "the server did not take the recipe: its plan is made without it"
+msgstr "serwer nie przyjął przepisu: ten plan go nie uwzględnia"
+
+#: clients/cli/src/main.rs
+msgid "The server is older than this program. The same can be said with options (--make-arg, --cmake-arg ...)."
+msgstr "Serwer jest starszy niż ten program. To samo można podać opcjami (--make-arg, --cmake-arg ...)."
 
 #: clients/cli/src/meta.rs
 msgid "unknown output type '{t}'"
@@ -847,6 +871,26 @@ msgstr "Obraz:"
 #: clients/cli/src/render.rs
 msgid "Sandbox:"
 msgstr "Piaskownica:"
+
+#: clients/cli/src/render.rs
+msgid "Recipe:"
+msgstr "Przepis:"
+
+#: clients/cli/src/render.rs
+msgid "options"
+msgstr "opcje"
+
+#: clients/cli/src/render.rs
+msgid "recipe"
+msgstr "przepis"
+
+#: clients/cli/src/render.rs
+msgid "Settings:"
+msgstr "Ustawienia:"
+
+#: clients/cli/src/render.rs
+msgid "[{table}] from: {files}"
+msgstr "[{table}] skąd: {files}"
 
 #: clients/cli/src/render.rs
 msgid "Epoch:"
@@ -1285,6 +1329,10 @@ msgstr "  W kolejce: {x}\n"
 #: clients/cli/src/render.rs
 msgid "  Error:     {title}\n"
 msgstr "  Błąd:      {title}\n"
+
+#: clients/cli/src/render.rs
+msgid "  Recipe:    sha384 {x}\n"
+msgstr "  Przepis:   sha384 {x}\n"
 
 #: clients/cli/src/render.rs
 msgid "  SHA-256:   {x}\n"
@@ -2267,6 +2315,10 @@ msgstr "Zmienna albo cel make, np. TARGET=SANDYBRIDGE (można powtarzać)"
 #: koval --help
 msgid "The directory of a C/C++ project inside the repository (default: what koval.toml says, else the root)"
 msgstr "Katalog projektu C/C++ w repozytorium (domyślnie: jak w koval.toml, a bez tego katalog główny)"
+
+#: koval --help
+msgid "A recipe: a koval.toml of your own for a project that has none, or in place of tables of the project's. The other options win over it"
+msgstr "Przepis, czyli własny koval.toml: dla projektu, który go nie ma, albo zamiast wybranych tabel z pliku projektu. Pozostałe opcje mają pierwszeństwo"
 
 #: koval --help
 msgid "Fetch git submodules, or not (default: what koval.toml says)"
