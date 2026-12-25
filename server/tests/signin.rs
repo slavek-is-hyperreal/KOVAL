@@ -89,13 +89,19 @@ impl Drop for Dir {
 struct Server {
     child: Child,
     port: u16,
+    _one: std::sync::MutexGuard<'static, ()>,
 }
+
+/// One server at a time: between finding a free port and binding it, another test's server could take it, and this
+/// test would talk to that one.
+static ONE_SERVER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Server {
     fn start(dir: &Dir) -> Server {
+        let one = ONE_SERVER.lock().unwrap_or_else(|e| e.into_inner());
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let child = dir.command(port).env("KOVAL_OIDC_ISSUER", ISSUER).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-        let mut s = Server { child, port };
+        let mut s = Server { child, port, _one: one };
         let end = Instant::now() + Duration::from_secs(60);
         while TcpStream::connect(("127.0.0.1", s.port)).is_err() {
             assert!(s.child.try_wait().unwrap().is_none(), "the server ended at start");
