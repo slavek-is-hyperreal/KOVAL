@@ -138,11 +138,13 @@ fn tool_of(line: &str) -> Option<&'static str> {
         let bare = word.trim_matches(quote);
         let name = bare.rsplit('/').next().unwrap_or("");
         let next = words.get(i + 1).copied().unwrap_or("");
-        let option = next.starts_with(['-', '$']) || next.contains("://");
+        // A lone `-` is a minus sign.
+        let option = next.len() > 1 && next.starts_with(['-', '$']) || next.contains("://");
         let argument = match name {
             // `nc` is also a name of variables: a port or an option goes with it.
             "nc" | "ncat" | "netcat" => option || words.get(i + 2).is_some_and(|w| w.starts_with('$') || w.parse::<u16>().is_ok()),
-            _ => option || next.starts_with(['"', '\'']) || is_host(&next.to_ascii_lowercase()),
+            // `"curl", "wget"` is a list of words.
+            _ => option || !quoted && next.starts_with(['"', '\'']) || is_host(&next.to_ascii_lowercase()),
         };
         let tool = match name {
             "curl" => "curl",
@@ -390,7 +392,7 @@ mod tests {
         for yes in ["curl https://a.example.org", "  /usr/bin/wget -q \"$U\"", "x=$(curl -s $u)", "nc host.example.org 80", "git -C x clone y", "exec 3<>/dev/tcp/h/80", "run([\"curl\", url])"] {
             assert!(tool_of(yes).is_some(), "{yes}");
         }
-        for no in ["nc = entry.callcount", "if nc != self.nc:", "KEYWORDS = (\"cumsum\", \"curl\", \"wget\")", "echo please install curl or wget", "command -v curl >/dev/null", "have_wget=yes", "apt-get install curl", "git commit -m x"] {
+        for no in ["cc = nc - entry.reccallcount", "Name.Class: \"#a6e22e\", # class: 'nc' - to be revised", "nc = entry.callcount", "if nc != self.nc:", "KEYWORDS = (\"cumsum\", \"curl\", \"wget\")", "echo please install curl or wget", "command -v curl >/dev/null", "have_wget=yes", "apt-get install curl", "git commit -m x"] {
             assert_eq!(tool_of(no), None, "{no}");
         }
     }
