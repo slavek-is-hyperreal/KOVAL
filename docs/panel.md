@@ -119,8 +119,10 @@ Needs an OxiTerm with the `<table>` element (OxiUI stage U.Table, December 2026)
 - No build can be started from the panel yet; no personas; the only administrator screens are Accounts and Event log.
   An administrator, too, sees only their own builds here; those of others: `koval job list --all`.
 - A webhook or account list shows at most 200 rows (`koval webhook list`, `koval token list` show all).
-- The screens of the event log, the webhooks and the accounts are checked by tests against a fake KOVAL and fake OxiTerm, and the page by
+- The webhook and account screens are checked by tests against a fake KOVAL and fake OxiTerm, and the page by
   `oxiterm-cli check`; not yet by eye in a terminal or a browser, nor against a real KOVAL.
+- The screens of the event log were checked by eye in a browser and in an 80x24 SSH terminal with the keyboard alone, against a real KOVAL
+  server with a stand-in identity provider.
 - The other screens were checked by eye in a browser (OxiTerm web client) and in an 80x24 SSH terminal, with a sample API and
   with a real KOVAL server building in Firecracker (live log, cancel, a rebuild with SWARog); not yet
   with a login at an identity provider.
