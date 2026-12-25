@@ -118,7 +118,7 @@ fn a_macro_switch_is_passed_through_a_variable_the_makefile_leaves_open() {
 
 #[test]
 fn configure_that_wants_a_configuration_gets_the_best_one_for_the_cpu() {
-    let root = tree(&[("configure", "#!/bin/sh\n"), ("registry", "# list\nsandybridge: sandybridge\nhaswell: haswell\n")]);
+    let root = tree(&[("configure", "#!/bin/sh\n"), ("registry", "# list\nsandybridge: sandybridge\nhaswell: haswell\npenryn: penryn\n")]);
     let log = "configure: *** No configuration given! ***\nconfigure: Please re-run 'configure' and specify one\n\
                configure:   haswell (haswell)\nconfigure:   sandybridge (sandybridge)\nconfigure:   penryn (penryn)\nconfigure:   zen (zen)\n";
     let s = ask(&root, &job(IVY), &[], "C/C++ build failed", log);
@@ -140,6 +140,12 @@ fn a_processor_chosen_by_the_build_machine_is_not_passed_over_in_silence() {
     let doc: serde_json::Value = serde_json::from_str(&done).unwrap();
     assert_eq!(doc["suggestions"]["request"]["cmake_args"], serde_json::json!(["-DTARGET=NEHALEM"]), "{doc}");
     assert_eq!(doc["swarog"]["warnings"].as_array().unwrap().len(), 1);
+    // A list of processors beside the build files knows more names.
+    let few = CHOOSES.replace("NEHALEM", "PENRYN");
+    for (list, best) in [("", "PENRYN"), ("Intel:\nPENRYN\nNEHALEM\nHASWELL\n", "NEHALEM"), ("nehalem\nhaswell\nzen\n", "PENRYN")] {
+        let s = ask(&tree(&[("CMakeLists.txt", &few), ("Targets.txt", list)]), &job(WESTMERE), &["avx"], REFUSED, "");
+        assert_eq!(values(&s), [format!("cmake_args -DTARGET={best}")]);
+    }
     // The same kind of CPU: the metadata stays as it was.
     let same = finished(Some("{}".into()), &job(IVY), &root, Note::default(), set(IVY));
     assert_eq!(same.as_deref(), Some("{}"));

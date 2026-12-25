@@ -508,6 +508,19 @@ fn cpu_variable(files: &[Source], cmake: bool) -> Option<CpuVariable> {
             }
         }
     }
+    // A file at the root that lists processors one per line knows more names
+    // than the build files compare with.
+    let lists: Vec<BTreeSet<String>> = files
+        .iter()
+        .filter(|s| s.depth == 0)
+        .map(|s| s.text.lines().map(str::trim).filter(|l| cpu(l).is_some()).map(str::to_string).collect::<BTreeSet<_>>())
+        .filter(|names| names.len() >= 3)
+        .collect();
+    for v in found.values_mut() {
+        for names in lists.iter().filter(|names| names.iter().any(|n| v.offered.contains(n))) {
+            v.offered.extend(names.iter().cloned());
+        }
+    }
     found
         .into_values()
         .filter(|v| v.offered.iter().filter_map(|n| cpu(n)).collect::<BTreeSet<_>>().len() >= 3 && from_outside.contains(&v.name))
@@ -854,8 +867,11 @@ fn of_the_toolchain(library: &str) -> bool {
     SYSTEM.iter().any(|s| library.starts_with(s))
 }
 
+/// `(file, soname, needed)` of one ELF file.
+type Dynamic = (String, Option<String>, Vec<String>);
+
 /// Libraries the returned files need and the result does not hold.
-fn missing_libraries(dynamic: &[(String, Option<String>, Vec<String>)]) -> Vec<(String, String)> {
+fn missing_libraries(dynamic: &[Dynamic]) -> Vec<(String, String)> {
     let base = |f: &str| f.rsplit('/').next().unwrap_or(f).to_string();
     let held: BTreeSet<String> = dynamic.iter().flat_map(|(f, soname, _)| [Some(base(f)), soname.clone()]).flatten().collect();
     let mut out: Vec<(String, String)> = Vec::new();
@@ -872,7 +888,7 @@ fn missing_libraries(dynamic: &[(String, Option<String>, Vec<String>)]) -> Vec<(
 /// Looks at the returned files (in the child process, as the scan does).
 pub fn note_outputs(meta_dir: &Path, out_dir: &Path) {
     let question = crate::isaguard::Question::Dynamic;
-    match crate::isaguard::ask::<Vec<(String, Option<String>, Vec<String>)>>(out_dir, &question) {
+    match crate::isaguard::ask::<Vec<Dynamic>>(out_dir, &question) {
         Ok(dynamic) => {
             let mut note = read_note(meta_dir);
             note.missing = missing_libraries(&dynamic);
@@ -882,9 +898,9 @@ pub fn note_outputs(meta_dir: &Path, out_dir: &Path) {
     }
 }
 
-/// `(file, soname, needed)` of every returned x86 ELF file (runs in the child
+/// What every returned x86 ELF file links with (runs in the child
 /// process).
-pub fn dynamic_of(dir: &Path) -> Result<Vec<(String, Option<String>, Vec<String>)>, String> {
+pub fn dynamic_of(dir: &Path) -> Result<Vec<Dynamic>, String> {
     let mut out = Vec::new();
     for name in crate::outputs::files(dir)? {
         let path = dir.join(&name);

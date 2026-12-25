@@ -3,6 +3,7 @@
 //! Both are made here from the fields; no line of the server's is run or shown
 //! as a command, and every value is quoted.
 
+use koval_client::tr;
 use serde_json::Value;
 
 /// How the server's English paragraph at the end of `error_msg` starts.
