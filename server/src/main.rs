@@ -64,6 +64,8 @@ mod plan_tests;
 mod pgo_tests;
 #[cfg(test)]
 mod revoke_tests;
+#[cfg(test)]
+mod rights_tests;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 mod install_pass_tests;
 
