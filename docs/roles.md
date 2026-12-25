@@ -83,8 +83,8 @@ sudo systemctl reload koval.service
 sudo journalctl -u koval -n 40
 ```
 
-The log says what changed, or why the file was not taken; then **the roles of before stay in force**. `--kill-whom=main`
-(`--kill-who=main` before systemd 252) matters: without it the signal also ends the builds under way. A server that was started without a role file says so and
+The log says what changed, or why the file was not taken; then **the roles of before stay in force**. Under
+another service manager send SIGHUP to the server's own process only: `git` and `cargo` that it has started would end. A server that was started without a role file says so and
 needs a restart. A dedicated command that also shows the answer is planned.
 
 What a new file changes counts from the next request:
