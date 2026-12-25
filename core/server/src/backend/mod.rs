@@ -101,6 +101,13 @@ impl Detection {
     }
 }
 
+/// Whether options of CMake, `configure` or `make` can change the build of this
+/// checkout. Also for one that no backend builds: its project may lie below
+/// the root.
+pub fn takes_build_options(src: &Path) -> bool {
+    !src.join("Cargo.toml").exists()
+}
+
 /// Picks the backend for a checkout: the first language whose `detect` list
 /// names a file that is there, Rust (`Cargo.toml`) before C/C++. A refusal of
 /// one language counts only when no language builds. A tree nobody knows is an
