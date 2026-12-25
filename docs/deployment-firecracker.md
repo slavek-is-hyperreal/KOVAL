@@ -123,6 +123,10 @@ configured": the installer warns about such a line.
   procfs mount that the bwrap fetch sandbox needs. The service reaches the root helper through sudo, the
   helper creates per-job cgroups in the service's mount namespace, and VMs
   need `/dev/kvm`.
+- On Ubuntu, AppArmor can refuse `bwrap` its user namespace:
+  [install.md](install.md#ubuntu-bwrap-and-apparmor).
+- Build results are signed only when the server has keys:
+  [install.md](install.md#signing-keys).
 
 ### Updating the server
 
