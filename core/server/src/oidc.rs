@@ -240,8 +240,21 @@ pub struct OidcVerifier {
     cfg: OidcConfig,
     active: RwLock<Arc<Active>>,
     clock: Clock,
-    /// The minute of the last line about tokens without a list of roles.
-    said: std::sync::atomic::AtomicU64,
+    /// The last lines in the log about refused tokens and tokens without a
+    /// list of roles: anybody with an account at the provider can send them.
+    refused: Seldom,
+    no_roles: Seldom,
+}
+
+/// At most once a minute.
+#[derive(Default)]
+struct Seldom(std::sync::atomic::AtomicU64);
+
+impl Seldom {
+    fn now(&self, seconds: u64) -> bool {
+        let minute = seconds / 60;
+        self.0.swap(minute, std::sync::atomic::Ordering::Relaxed) != minute
+    }
 }
 
 impl KeySource {
@@ -332,7 +345,7 @@ impl OidcVerifier {
     pub fn with_clock(cfg: OidcConfig, clock: Clock) -> Self {
         let map = cfg.role_file.as_ref().map(|f| f.1.clone()).unwrap_or_else(|| built_in(&cfg));
         let source = KeySource::new(&map);
-        OidcVerifier { cfg, active: RwLock::new(Arc::new(Active { map: Arc::new(map), source })), clock, said: Default::default() }
+        OidcVerifier { cfg, active: RwLock::new(Arc::new(Active { map: Arc::new(map), source })), clock, refused: Default::default(), no_roles: Default::default() }
     }
 
     /// The settings of the start; the mapping may be another one since.
@@ -429,14 +442,6 @@ impl OidcVerifier {
         }
     }
 
-    /// At most one line a minute, whoever sends such tokens.
-    fn say_roles_missing(&self, now: u64) {
-        let minute = now / 60;
-        if self.said.swap(minute, std::sync::atomic::Ordering::Relaxed) != minute {
-            eprintln!("oidc: a good token had no list of roles where \"roles_at\" of the role file says");
-        }
-    }
-
     /// Validates `token` against the cached keys and the mapping in force.
     /// Pure and synchronous.
     pub fn read(&self, token: &str) -> Result<Verified, OidcError> {
@@ -464,11 +469,13 @@ impl OidcVerifier {
         // Issuer, audience, program and person: the mapping.
         let claims = Value::Object(claims);
         let decision = map.decide(&claims, header.typ.as_deref(), self.cfg.public_url.as_deref(), &Default::default()).map_err(|refused| {
-            eprintln!("oidc: token refused: {refused}");
+            if self.refused.now(now) {
+                eprintln!("oidc: token refused: {refused} (told once a minute)");
+            }
             OidcError::Invalid(refused.reason())
         })?;
-        if self.cfg.role_file.is_some() && decision.roles_missing() && map.reads_roles() {
-            self.say_roles_missing(now);
+        if self.cfg.role_file.is_some() && decision.roles_missing() && map.reads_roles() && self.no_roles.now(now) {
+            eprintln!("oidc: a good token had no list of roles where \"roles_at\" of the role file says (told once a minute)");
         }
         let claims = claims.as_object().expect("made above");
         let email = text_of(claims, "email");

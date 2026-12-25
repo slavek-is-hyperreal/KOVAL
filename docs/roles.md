@@ -15,6 +15,8 @@ Both are files that the server's tests read. Copy one, change it, then:
 ```bash
 sudo install -o root -g koval -m 0640 roles.json /etc/koval/roles.json
 # in /etc/koval/server.env:  KOVAL_ROLE_MAP=/etc/koval/roles.json
+# Would the server start with its settings now?
+sudo systemd-run --pipe --wait --uid=koval --property=EnvironmentFile=/etc/koval/server.env /usr/local/lib/koval/koval-server --check-config
 sudo systemctl restart koval
 ```
 
@@ -66,10 +68,11 @@ yet with a real tenant.
 ## Check, then load
 
 ```bash
-sudo -u koval env KOVAL_ROLE_MAP=/etc/koval/roles.json /usr/local/lib/koval/koval-server admin roles check roles.json
+sudo systemd-run --pipe --wait --uid=koval --property=EnvironmentFile=/etc/koval/server.env \
+  /usr/local/lib/koval/koval-server admin roles check /path/to/the/draft.json
 ```
 
-shows what the draft changes compared with the file the server is set to (lines that give more are red and begin with
+runs with the settings of the server (a file it can read is needed) and shows what the draft changes compared with the file the server is set to (lines that give more are red and begin with
 `!`), then the rights of each line with the role each comes from. The exit code is 0 for a good file, 1 for a refused
 one. Roles that the provider adds in a token are not known there.
 
@@ -81,8 +84,8 @@ sudo journalctl -u koval -n 40
 ```
 
 The log says what changed, or why the file was not taken; then **the roles of before stay in force**. `--kill-whom=main`
-matters: without it the signal also ends the builds under way. Without a role file the server does not know this signal
-and ends. A dedicated command that also shows the answer is planned.
+(`--kill-who=main` before systemd 252) matters: without it the signal also ends the builds under way. A server that was started without a role file says so and
+needs a restart. A dedicated command that also shows the answer is planned.
 
 What a new file changes counts from the next request:
 
@@ -92,7 +95,8 @@ What a new file changes counts from the next request:
 - Install codes, passes and invitations of a person end when they next come and the role is gone. Somebody who never
   comes back keeps an open invitation for up to 7 days; it gives no right. To end everything at once, block the account.
 - With another `issuer` or `subject_at` nobody is who they were: all open codes and invitations of the people of before end
-  at once. Their jobs stay, and only administrators see them.
+  at once. Their jobs stay, and only administrators see them. After a *restart* the server sees only that the issuer is
+  another one: change `subject_at` in a running server, or withdraw open codes and invitations first.
 
 ## When the server does not start
 

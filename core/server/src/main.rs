@@ -253,15 +253,21 @@ async fn main() {
         oidc: Arc::new(oidc::OidcVerifier::new(oidc_cfg)),
         signin: Arc::new(signin::SignIn::with_mailer(mailer.clone())),
     };
-    // SIGHUP: read the role file again. Without one the signal ends the
-    // program, as before.
-    if let Some(path) = role_file {
-        println!("Role file: {}", path.display());
+    // SIGHUP: read the role file again. Taken also without one, because the
+    // signal would end the program, and systemd takes that for a wanted end.
+    {
+        if let Some(path) = &role_file {
+            println!("Role file: {}", path.display());
+        }
         let mut told = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).expect("SIGHUP cannot be received");
         let (oidc, conn) = (auth.oidc.clone(), shared_conn.clone());
         tokio::spawn(async move {
             while told.recv().await.is_some() {
-                let (path, oidc, conn) = (path.clone(), oidc.clone(), conn.clone());
+                let Some(path) = role_file.clone() else {
+                    eprintln!("{}", rolefile::both(&rolefile::not_set()));
+                    continue;
+                };
+                let (oidc, conn) = (oidc.clone(), conn.clone());
                 let read = tokio::task::spawn_blocking(move || {
                     let issuer = std::env::var("KOVAL_OIDC_ISSUER").ok();
                     match rolefile::reload(&path, rolefile::ROOT, issuer.as_deref(), &oidc, &conn) {

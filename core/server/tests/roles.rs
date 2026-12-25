@@ -95,7 +95,7 @@ fn a_file_that_is_not_roots_stops_the_start() {
     assert!(!d.0.join("db/koval.db").exists(), "nothing was touched");
 }
 
-/// The server under `unshare`, with everything it says.
+/// The server (with a role file: under `unshare`) and everything it says.
 struct Running {
     child: std::process::Child,
     lines: mpsc::Receiver<String>,
@@ -103,9 +103,16 @@ struct Running {
 
 impl Running {
     fn start(d: &Dir) -> Running {
+        Running::start_with(d, true)
+    }
+
+    fn start_with(d: &Dir, role_file: bool) -> Running {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let mut c = program(true);
+        let mut c = program(role_file);
         d.settings(&mut c, port);
+        if !role_file {
+            c.env_remove("KOVAL_ROLE_MAP").env("KOVAL_OIDC_ISSUER", ISSUER);
+        }
         let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let (sender, lines) = mpsc::channel();
         for out in [Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>, Box::new(child.stderr.take().unwrap())] {
@@ -158,6 +165,17 @@ fn the_running_server_reads_the_file_again_when_told() {
     d.write("koval-admin", "");
     tell(&server.child, "-HUP");
     server.says("person eve: removed");
+    assert!(server.child.try_wait().unwrap().is_none());
+}
+
+/// The signal would end a program that does not take it, and systemd would not
+/// start the server again.
+#[test]
+fn a_server_without_a_role_file_survives_the_signal() {
+    let d = Dir::new();
+    let mut server = Running::start_with(&d, false);
+    tell(&server.child, "-HUP");
+    server.says("started without one");
     assert!(server.child.try_wait().unwrap().is_none());
 }
 

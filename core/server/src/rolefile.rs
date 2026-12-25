@@ -40,6 +40,11 @@ pub fn configured(get: &dyn Fn(&str) -> Option<String>) -> Result<Option<PathBuf
     Ok(Some(path))
 }
 
+/// The answer to the signal when there is nothing to read again.
+pub fn not_set() -> Text {
+    text!("told to read the role file again, but this server was started without one: set {setting} and restart it", setting = SETTING)
+}
+
 fn failed(path: &Path, why: Text) -> Text {
     text!("the role file {path} cannot be used: {why}", path = path.display(), why = why)
 }
@@ -100,6 +105,7 @@ pub fn reload(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &OidcVeri
     // comes back as themselves, so nobody would be seen to have lost a role.
     let (moved, renumbered) = (old.issuer() != new.issuer(), old.subject_at() != new.subject_at());
     let issuer = new.issuer().to_string();
+    let warnings: String = new.warnings().iter().map(|w| "\n".to_string() + &both(w)).collect();
     oidc.set_map(new);
     if moved || renumbered {
         if let Err(e) = crate::auth::end_grants_of_others(&conn, (!renumbered).then_some(issuer.as_str())) {
@@ -108,7 +114,7 @@ pub fn reload(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &OidcVeri
     }
     let polish = Lang::find("pl").unwrap_or(Lang::ENGLISH);
     let of = |lang| text!("the role file was read again and is in force.").show(lang) + "\n" + changes.show_changes(lang).trim_end();
-    Ok(format!("koval-server: {}\nkoval-server: {}", of(Lang::ENGLISH), of(polish)))
+    Ok(format!("koval-server: {}\nkoval-server: {}{warnings}", of(Lang::ENGLISH), of(polish)))
 }
 
 /// What a file is compared with, and what to say about it.
@@ -168,7 +174,12 @@ pub fn check_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out:
     if let Err(why) = owned {
         report += &format!("! {}\n", text!("As it lies here the server would refuse it: {why}.", why = why).show(lang));
     }
-    report += &(text!("The file is good. The server reads it at its start, or when it is told to:\n  {command}\nThen look into its log: it says what changed, or why it kept the roles of before.", command = SIGNAL).show(lang) + "\n");
+    let next = if get(SETTING).is_some_and(|s| !s.trim().is_empty()) {
+        text!("The file is good. The server reads its role file at its start, or when it is told to:\n  {command}\nThen look into its log: it says what changed, or why it kept the roles of before.", command = SIGNAL)
+    } else {
+        text!("The file is good. To use it, name it in {setting} in the settings of the server and restart it.", setting = SETTING)
+    };
+    report += &(next.show(lang) + "\n");
     for line in report.lines() {
         let line = if red && line.starts_with('!') { format!("\x1b[31m{line}\x1b[0m") } else { line.to_string() };
         if writeln!(out, "{line}").is_err() {

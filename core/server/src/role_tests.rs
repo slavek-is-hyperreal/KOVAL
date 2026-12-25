@@ -416,10 +416,17 @@ async fn a_changed_file_counts_from_the_next_request_and_keeps_the_keys() {
     assert_eq!(get(&app, "/tokens", &ada).await.status, 200, "nothing changes before the server is told");
     let said = file.reload(&auth.oidc, &conn).unwrap();
     assert!(said.contains("person ada: changed, no more rights") && said.contains("! person eve: new") && said.contains("osoba"), "{said}");
+    // What is only worth a warning is said again.
+    assert!(!said.contains("koval-cli is not in"), "{said}");
     assert!(inside.rights.allows("account.read", Scope::All));
     assert_eq!(get(&app, "/tokens", &ada).await.status, 403);
     assert_eq!(get(&app, "/jobs", &ada).await.status, 200);
     assert_eq!(idp.jwks_hits(), 1, "the same provider is not asked again");
+    let mut without_cli = local(&idp.issuer, "ES384", json!([]));
+    without_cli["providers"][0]["clients"].as_object_mut().unwrap().remove("koval-cli");
+    file.write(&without_cli);
+    let said = file.reload(&auth.oidc, &conn).unwrap();
+    assert!(said.contains("koval-cli is not in") && said.contains("nie ma koval-cli"), "{said}");
 }
 
 #[tokio::test]
@@ -759,12 +766,15 @@ fn roles_check_says_what_a_file_would_do() {
     assert!(out.contains("\x1b[31m! sign_in_algs: ES384 becomes RS256\x1b[0m") && out.contains("\x1b[31m! person ada: new"), "{out}");
     assert!(out.contains("job.create:own from koval-build") && out.contains("The service ops / s-ops may do more than build"), "{out}");
     assert!(out.contains("--signal=HUP") && !out.contains("No change"), "{out}");
+    assert!(!out.contains("restart it"), "{out}");
     if draft.owner() != 0 {
         assert!(out.contains("As it lies here the server would refuse it"), "{out}");
     }
     // Against the server without a file.
     let (code, out) = run(&["check", draft_at], &[("KOVAL_OIDC_ISSUER", issuer)]);
     assert!(code == 0 && out.contains("without a role file") && out.contains("program gui: new"), "{out}");
+    // A server that runs without a file cannot be told to read one.
+    assert!(out.contains("name it in KOVAL_ROLE_MAP") && !out.contains("HUP"), "{out}");
     // Nothing to compare with is said, and never "no change".
     let copy = File::new(&json!({}));
     copy.write_text(&std::fs::read_to_string(&now.path).unwrap());

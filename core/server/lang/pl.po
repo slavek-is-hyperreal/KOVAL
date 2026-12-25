@@ -177,6 +177,10 @@ msgid "{setting} must be a path from the root folder: {path}"
 msgstr "{setting} musi być pełną ścieżką, od katalogu głównego: {path}"
 
 #: core/server/src/rolefile.rs
+msgid "told to read the role file again, but this server was started without one: set {setting} and restart it"
+msgstr "polecenie ponownego przeczytania pliku ról, ale ten serwer wystartował bez niego: ustaw {setting} i uruchom go ponownie"
+
+#: core/server/src/rolefile.rs
 msgid "the role file {path} cannot be used: {why}"
 msgstr "pliku ról {path} nie da się użyć: {why}"
 
@@ -222,13 +226,17 @@ msgstr "W tym miejscu serwer by go odrzucił: {why}."
 
 #: core/server/src/rolefile.rs
 msgid ""
-"The file is good. The server reads it at its start, or when it is told to:\n"
+"The file is good. The server reads its role file at its start, or when it is told to:\n"
 "  {command}\n"
 "Then look into its log: it says what changed, or why it kept the roles of before."
 msgstr ""
-"Plik jest dobry. Serwer czyta go przy starcie albo na polecenie:\n"
+"Plik jest dobry. Serwer czyta swój plik ról przy starcie albo na polecenie:\n"
 "  {command}\n"
 "Potem zajrzyj do jego dziennika: jest tam, co się zmieniło albo dlaczego zostały dotychczasowe role."
+
+#: core/server/src/rolefile.rs
+msgid "The file is good. To use it, name it in {setting} in the settings of the server and restart it."
+msgstr "Plik jest dobry. Aby go użyć, wpisz go jako {setting} w ustawieniach serwera i uruchom serwer ponownie."
 
 #: core/server/src/assets/install.sh
 msgid " Starting Koval Smart Installer for %s (%s)"
