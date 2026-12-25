@@ -25,6 +25,9 @@ pub const PREFIX: &str = "Koval suggests";
 const NOTE: &str = "suggest.json";
 const MAX_ITEMS: usize = 24;
 const NAME_MAX: usize = 64;
+/// Different names of switches that are looked at in one project.
+const MAX_SWITCHES: usize = 2000;
+const MAX_REFUSED: usize = 8;
 
 /// What is read of one checkout.
 struct Limits {
@@ -44,8 +47,8 @@ pub struct Item {
     /// `make_args` or `source_dir`.
     pub field: String,
     pub value: String,
-    /// `feature_switch`, `dispatch_switch`, `cpu_variable`,
-    /// `configuration_name`, `build_file_below_root`, `library_not_returned`.
+    /// `feature_switch`, `dispatch_switch`, `cpu_variable`, `wrong_cpu`
+    /// (takes the place of the request's own value), `configuration_name`, `build_file_below_root`, `library_not_returned`.
     pub reason: String,
     /// The file and line of the checkout the name was read from.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -68,6 +71,14 @@ pub struct Request {
     pub target: Option<String>,
 }
 
+/// Something the scan refused, as evidence. The names come from the build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refused {
+    pub file: String,
+    pub function: String,
+    pub needs: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Suggestions {
     /// Always `false`: only a build with the request proves it.
@@ -76,6 +87,9 @@ pub struct Suggestions {
     pub git_ref: String,
     pub items: Vec<Item>,
     pub request: Request,
+    /// Some of the code the scan refused in the plain build.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<Refused>,
     /// The search stopped at a limit: there may be more.
     pub incomplete: bool,
 }
@@ -86,6 +100,8 @@ struct Note {
     /// The scan refused something, and these features were missing.
     #[serde(default)]
     needs: BTreeSet<String>,
+    #[serde(default)]
+    refused: Vec<Refused>,
     /// `(program, library)`: needed, not returned, not of the C toolchain.
     #[serde(default)]
     missing: Vec<(String, String)>,
@@ -291,15 +307,25 @@ fn cmake_options(files: &[Source]) -> Vec<(String, String, u32)> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     for f in files.iter().filter(|f| is_cmake(&f.path)) {
+        let all: Vec<&str> = f.text.lines().collect();
         for (n, line) in lines(f) {
             let l = line.trim_start();
             let Some((command, args)) = l.split_once('(') else { continue };
             if !command.trim_end().to_ascii_lowercase().ends_with("option") {
                 continue;
             }
-            let words = cmake_words(args);
+            // The arguments may go on for some lines.
+            let mut args = args.to_string();
+            for next in all.iter().skip(n as usize).take(4) {
+                if args.contains(')') {
+                    break;
+                }
+                args.push('\n');
+                args.push_str(next);
+            }
+            let words = cmake_words(&args);
             let (Some(name), Some(default)) = (words.first(), words.get(2)) else { continue };
-            if name_ok(name) && ["on", "true", "1", "yes"].contains(&default.to_ascii_lowercase().as_str()) && seen.insert(name.clone()) {
+            if out.len() < MAX_SWITCHES && name_ok(name) && ["on", "true", "1", "yes"].contains(&default.to_ascii_lowercase().as_str()) && seen.insert(name.clone()) {
                 out.push((name.clone(), f.path.clone(), n));
             }
         }
@@ -341,45 +367,59 @@ fn cmake_words(args: &str) -> Vec<String> {
     out
 }
 
-/// A switch in the sources a build may set: `#ifndef X`, tested with `#if X`,
-/// about a feature the CPU lacks. `(name, value that leaves the code out,
-/// uses, file, line)`, the best first.
-fn macro_switches(files: &[Source], have: &BTreeSet<String>) -> Vec<(String, u8, usize, String, u32)> {
-    let mut declared: BTreeMap<String, (u8, String, u32)> = BTreeMap::new();
+/// A switch in the sources a build may set.
+struct MacroSwitch {
+    name: String,
+    /// The value that leaves the code out.
+    value: u8,
+    uses: usize,
+    file: String,
+    line: u32,
+}
+
+/// Names declared with `#ifndef X`, tested with `#if X` and about a feature
+/// the CPU lacks. The best first: a feature the scan missed, then a switch of
+/// the choice at run time, then the most used.
+fn macro_switches(files: &[Source], have: &BTreeSet<String>, needs: &BTreeSet<String>) -> Vec<MacroSwitch> {
     let directive = |line: &str| line.trim_start().strip_prefix('#').map(|l| l.trim().to_string());
+    let mut declared: BTreeMap<String, MacroSwitch> = BTreeMap::new();
     for f in files.iter().filter(|f| is_code(&f.path)) {
         for (n, line) in lines(f) {
             let Some(d) = directive(line) else { continue };
             let Some(name) = d.strip_prefix("ifndef ").or_else(|| d.strip_prefix("if !defined(").map(|r| r.split(')').next().unwrap_or(""))) else { continue };
             let name = name.split_whitespace().next().unwrap_or("");
-            if !name_ok(name) || feature_of(name).is_none_or(|feature| have.contains(&feature)) {
+            if declared.len() >= MAX_SWITCHES || !name_ok(name) || feature_of(name).is_none_or(|feature| have.contains(&feature)) {
                 continue;
             }
-            let value = if has_part(name, &["DYNAMIC", "DISPATCH", "RUNTIME", "MULTIVERSION", "ENABLE", "USE", "HAVE", "WITH"]) {
-                0
-            } else if has_part(name, &["DISABLE", "NO"]) {
+            let value = if has_part(name, &["DISABLE", "NO"]) {
                 1
+            } else if has_part(name, &["DYNAMIC", "DISPATCH", "RUNTIME", "MULTIVERSION", "ENABLE", "USE", "HAVE", "WITH"]) {
+                0
             } else {
                 continue;
             };
-            declared.entry(name.to_string()).or_insert((value, f.path.clone(), n));
+            declared.entry(name.to_string()).or_insert_with(|| MacroSwitch { name: name.to_string(), value, uses: 0, file: f.path.clone(), line: n });
         }
     }
-    let mut out: Vec<(String, u8, usize, String, u32)> = declared
-        .into_iter()
-        .filter_map(|(name, (value, file, line))| {
-            let uses = files
-                .iter()
-                .filter(|f| is_code(&f.path))
-                .flat_map(|f| f.text.lines())
-                .filter_map(directive)
-                .filter(|d| (d.starts_with("if ") || d.starts_with("elif ")) && d.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == name))
-                .count();
-            (uses > 0).then_some((name, value, uses, file, line))
-        })
-        .collect();
-    let dispatch = |n: &str| has_part(n, &["DYNAMIC", "DISPATCH", "RUNTIME", "MULTIVERSION"]);
-    out.sort_by_key(|m| (!dispatch(&m.0), usize::MAX - m.2, m.0.clone()));
+    if declared.is_empty() {
+        return Vec::new();
+    }
+    // One pass over the sources, however many names there are.
+    for line in files.iter().filter(|f| is_code(&f.path)).flat_map(|f| f.text.lines()) {
+        let Some(d) = directive(line).filter(|d| d.starts_with("if ") || d.starts_with("elif ")) else { continue };
+        let words: BTreeSet<&str> = d.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).collect();
+        for w in words {
+            if let Some(m) = declared.get_mut(w) {
+                m.uses += 1;
+            }
+        }
+    }
+    let mut out: Vec<MacroSwitch> = declared.into_values().filter(|m| m.uses > 0).collect();
+    out.sort_by_key(|m| {
+        let missed = feature_of(&m.name).is_some_and(|f| needs.contains(&f));
+        let dispatch = has_part(&m.name, &["DYNAMIC", "DISPATCH", "RUNTIME", "MULTIVERSION"]);
+        (!missed, !dispatch, usize::MAX - m.uses, m.name.clone())
+    });
     out
 }
 
@@ -523,6 +563,19 @@ fn configuration_names(log: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// A file at the root that lists processors as `name:` (a registry of
+/// configurations), with the line of each.
+fn registry(files: &[Source]) -> Option<(&Source, BTreeMap<String, u32>)> {
+    files.iter().filter(|s| s.depth == 0).find_map(|s| {
+        let names: BTreeMap<String, u32> = lines(s)
+            .filter_map(|(n, l)| Some((l.split_once(':')?.0.trim(), n)))
+            .filter(|(name, _)| cpu(name).is_some())
+            .map(|(name, n)| (name.to_string(), n))
+            .collect();
+        (names.len() >= 3).then_some((s, names))
+    })
+}
+
 // ---------------------------------------------------------------------------
 // From facts to suggestions
 // ---------------------------------------------------------------------------
@@ -575,9 +628,10 @@ fn work_out(f: &Facts) -> Option<Suggestions> {
         if wrong {
             if let Some(best) = best_cpu(v.offered.iter(), &have) {
                 let at = Some((v.file.as_str(), v.line));
+                let reason = if chosen.is_some() { "wrong_cpu" } else { "cpu_variable" };
                 items.push(match cmake {
-                    true => item("cmake_args", format!("-D{}={best}", v.name), "cpu_variable", at),
-                    false => item("make_args", format!("{}={best}", v.name), "cpu_variable", at),
+                    true => item("cmake_args", format!("-D{}={best}", v.name), reason, at),
+                    false => item("make_args", format!("{}={best}", v.name), reason, at),
                 });
                 cpu_named = true;
             }
@@ -598,24 +652,34 @@ fn work_out(f: &Facts) -> Option<Suggestions> {
                     items.push(item("cmake_args", format!("-D{}=OFF", o.0), "feature_switch", Some((&o.1, o.2))));
                 }
             }
-        } else if let (Some(m), Some(variable)) = (macro_switches(&files, &have).first(), flag_variable(&files)) {
+        } else if let (Some(m), Some(variable)) = (macro_switches(&files, &have, &f.note.needs).first(), flag_variable(&files)) {
             // One variable carries one definition (a value has no spaces).
-            items.push(item("make_args", format!("{variable}=-D{}={}", m.0, m.1), "feature_switch", Some((&m.3, m.4))));
+            items.push(item("make_args", format!("{variable}=-D{}={}", m.name, m.value), "feature_switch", Some((&m.file, m.line))));
         }
     }
 
-    // ./configure wants to be told what to build.
-    if let Some((_, log)) = f.failed {
-        let has_word = f.job.options.configure_args.iter().chain(&c.configure_args).any(|a| !a.starts_with('-'));
-        if configure && !has_word {
-            let names = configuration_names(log);
-            if names.len() >= 3 {
-                if let Some(best) = best_cpu(names.iter(), &have) {
-                    let at = files.iter().filter(|s| s.depth == 0).find_map(|s| {
-                        lines(s).find(|(_, l)| l.split_once(':').is_some_and(|(n, _)| n.trim() == best)).map(|(n, _)| (s.path.as_str(), n))
-                    });
-                    items.push(item("configure_args", best.clone(), "configuration_name", at));
-                }
+    // ./configure wants to be told what to build, or was told wrong.
+    if configure {
+        let word = f.job.options.configure_args.iter().chain(&c.configure_args).find(|a| !a.starts_with('-'));
+        let listed = registry(&files);
+        let line_of = |name: &String| listed.as_ref().and_then(|(s, names)| Some((s.path.as_str(), *names.get(name)?)));
+        let (names, reason): (BTreeSet<String>, _) = match (word, f.failed) {
+            (None, Some((_, log))) => (configuration_names(log), "configuration_name"),
+            (Some(w), _) => {
+                let names: BTreeSet<String> = listed.iter().flat_map(|(_, n)| n.keys().cloned()).collect();
+                let wrong = match cpu(w) {
+                    Some(i) => !requirements(i).iter().all(|r| have.contains(*r)),
+                    // The name by which build systems ask the build machine.
+                    None => w == "auto" && !f.builder.is_empty() && best_cpu(names.iter(), &f.builder) != best_cpu(names.iter(), &have),
+                };
+                (if wrong { names } else { BTreeSet::new() }, "wrong_cpu")
+            }
+            _ => Default::default(),
+        };
+        if names.len() >= 3 {
+            if let Some(best) = best_cpu(names.iter(), &have) {
+                items.retain(|i| i.reason != "feature_switch");
+                items.push(item("configure_args", best.clone(), reason, line_of(best)));
             }
         }
     }
@@ -650,6 +714,7 @@ fn work_out(f: &Facts) -> Option<Suggestions> {
         git_ref: f.job.git_ref.clone(),
         items,
         request,
+        refused: f.note.refused.clone(),
         incomplete,
     })
 }
@@ -673,6 +738,14 @@ fn request_with(job: &Job, c: &crate::options::CTable, items: Vec<Item>) -> Opti
             break;
         }
         let mut next = request.clone();
+        if i.reason == "wrong_cpu" {
+            // In the place of the person's own value. One of koval.toml stays:
+            // a request cannot change it.
+            let same = |a: &String| name_of(a) == name_of(&i.value) || (i.field == "configure_args" && (cpu(a).is_some() || a == "auto"));
+            next.cmake_args.retain(|a| i.field != "cmake_args" || !same(a));
+            next.options.make_args.retain(|a| i.field != "make_args" || !same(a));
+            next.options.configure_args.retain(|a| i.field != "configure_args" || !same(a));
+        }
         let taken = |a: &[String], b: &[String]| a.iter().chain(b).any(|x| name_of(x) == name_of(&i.value));
         let ok = match i.field.as_str() {
             "cmake_args" if !taken(&next.cmake_args, &c.cmake_args) => {
@@ -683,7 +756,7 @@ fn request_with(job: &Job, c: &crate::options::CTable, items: Vec<Item>) -> Opti
                 next.options.make_args.push(i.value.clone());
                 true
             }
-            "configure_args" => {
+            "configure_args" if c.configure_args.iter().all(|a| a.starts_with('-')) => {
                 next.options.configure_args.push(i.value.clone());
                 true
             }
@@ -733,12 +806,45 @@ fn write_note(meta_dir: &Path, note: &Note) {
     }
 }
 
-/// What the first scan found that nothing accepted.
+/// Keeps what the first scan found and nothing accepted.
 pub fn note_scan(meta_dir: &Path, remaining: &[ScanResult]) {
-    let needs: BTreeSet<String> = remaining.iter().filter(|r| r.outside > 0).flat_map(|r| r.by_needs.keys()).flat_map(|k| k.split('+')).map(norm).collect();
     let mut note = read_note(meta_dir);
-    note.needs = needs;
+    let bad = || remaining.iter().filter(|r| r.outside > 0);
+    note.needs = bad().flat_map(|r| r.by_needs.keys()).flat_map(|k| k.split('+')).map(norm).collect();
+    note.refused.clear();
+    for (r, v) in bad().flat_map(|r| r.violations.iter().map(move |v| (r, v))) {
+        let one = Refused { file: shown(&r.file), function: shown(v.function.as_deref().unwrap_or("?")), needs: v.needs.join("+") };
+        if note.refused.len() < MAX_REFUSED && !note.refused.contains(&one) {
+            note.refused.push(one);
+        }
+    }
     write_note(meta_dir, &note);
+}
+
+/// The suggestions after the refused first build, as lines for the log of a
+/// job that goes on with a rebuild (which can take long and may still pass).
+pub fn before_rebuild(job: &Job, checkout: &Path, meta_dir: &Path) -> Vec<String> {
+    if !is_c(checkout) {
+        return Vec::new();
+    }
+    let facts = Facts { job, root: checkout, note: read_note(meta_dir), failed: Some(("", "")), builder: builder_features(), limits: &LIMITS };
+    let Some(s) = work_out(&facts) else { return Vec::new() };
+    let mut lines = vec!["the plain build has instructions the target CPU cannot execute; Koval now builds again with SWARog. If that does not pass, these options may help (not proven until a build with them passes)".to_string()];
+    lines.extend(s.items.iter().map(|i| format!("  {} {}", i.field, i.value)));
+    lines
+}
+
+/// The metadata of a cached build for another job: the request to repeat is
+/// this job's (its address and ref may be written otherwise).
+pub fn for_job(metadata: Option<String>, job: &Job) -> Option<String> {
+    let metadata = metadata?;
+    let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(&metadata) else { return Some(metadata) };
+    if !doc["suggestions"].is_object() {
+        return Some(metadata);
+    }
+    doc["suggestions"]["project"] = job.project.as_str().into();
+    doc["suggestions"]["git_ref"] = job.git_ref.as_str().into();
+    Some(doc.to_string())
 }
 
 /// The C toolchain's own run-time libraries, which every Linux system with a
@@ -833,8 +939,8 @@ fn finished(metadata: Option<String>, job: &Job, checkout: &Path, note: Note, bu
         .iter()
         .map(|(file, library)| format!("{file} needs {library}, which is not in the result: it runs only where that library is installed"))
         .collect();
-    if found.as_ref().is_some_and(|s| s.items.iter().any(|i| i.reason == "cpu_variable")) {
-        warnings.push("the project chooses its code by processor name, and the build machine's CPU is of another kind than the target's: see suggestions".to_string());
+    if found.as_ref().is_some_and(|s| s.items.iter().any(|i| ["cpu_variable", "wrong_cpu"].contains(&i.reason.as_str()))) {
+        warnings.push("the project can choose its code by processor name, and the name was left to the build machine or does not fit: its CPU is of another kind than the target's (see suggestions)".to_string());
     }
     if let Some(list) = doc["swarog"]["warnings"].as_array_mut() {
         list.extend(warnings.iter().map(|w| w.as_str().into()));

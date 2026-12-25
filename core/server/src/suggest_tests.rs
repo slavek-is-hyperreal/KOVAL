@@ -46,7 +46,7 @@ fn set(flags: &str) -> BTreeSet<String> {
 }
 
 fn ask(root: &Path, job: &Job, needs: &[&str], error: &str, log: &str) -> Option<Suggestions> {
-    let note = Note { needs: needs.iter().map(|s| s.to_string()).collect(), missing: vec![] };
+    let note = Note { needs: needs.iter().map(|s| s.to_string()).collect(), ..Default::default() };
     work_out(&Facts { job, root, note, failed: Some((error, log)), builder: set(IVY), limits: &LIMITS })
 }
 
@@ -143,10 +143,64 @@ fn a_processor_chosen_by_the_build_machine_is_not_passed_over_in_silence() {
     // The same kind of CPU: the metadata stays as it was.
     let same = finished(Some("{}".into()), &job(IVY), &root, Note::default(), set(IVY));
     assert_eq!(same.as_deref(), Some("{}"));
-    // A name the target cannot run, given by the person.
+}
+
+#[test]
+fn a_wrong_processor_in_the_request_is_replaced() {
+    let root = tree(&[("CMakeLists.txt", CHOOSES)]);
     let mut wrong = job(IVY);
-    wrong.cmake_args = Some(vec!["-DTARGET=HASWELL".into()]);
-    assert!(ask(&root, &wrong, &["avx2"], REFUSED, "").is_none(), "the person's name is not replaced in the request");
+    wrong.cmake_args = Some(vec!["-DTARGET=HASWELL".into(), "-DKEEP=1".into()]);
+    let s = ask(&root, &wrong, &["avx2"], REFUSED, "").unwrap();
+    assert_eq!(s.request.cmake_args, ["-DKEEP=1", "-DTARGET=SANDYBRIDGE"]);
+    assert_eq!(s.items[0].reason, "wrong_cpu");
+    // One that the target can run is the person's choice.
+    wrong.cmake_args = Some(vec!["-DTARGET=NEHALEM".into()]);
+    assert!(ask(&root, &wrong, &["avx2"], REFUSED, "").is_none());
+
+    // A word of ./configure; `auto` asks the build machine.
+    let files = [("configure", "#!/bin/sh\n"), ("registry", "haswell: haswell\nsandybridge: sandybridge\npenryn: penryn\n")];
+    let root = tree(&files);
+    let words = |flags: &str, word: &str| {
+        let mut j = job(flags);
+        j.options.configure_args = vec!["--enable-x".into(), word.into()];
+        ask(&root, &j, &["avx"], REFUSED, "").map(|s| s.request.options.configure_args)
+    };
+    assert_eq!(words(IVY, "haswell").unwrap(), ["--enable-x", "sandybridge"]);
+    assert_eq!(words(WESTMERE, "auto").unwrap(), ["--enable-x", "penryn"]);
+    assert!(words(IVY, "auto").is_none() && words(IVY, "penryn").is_none());
+    // A value of koval.toml cannot be changed by a request: no such command.
+    let filed = tree(&[files[0], files[1], ("koval.toml", "[c]\nconfigure_args = [\"haswell\"]\n")]);
+    assert!(ask(&filed, &job(IVY), &["avx2"], REFUSED, "").is_none());
+}
+
+#[test]
+fn a_cached_build_repeats_the_request_of_the_job_that_asks() {
+    let mut other = job(IVY);
+    other.git_ref = "v2".into();
+    let doc = for_job(Some(r#"{"suggestions":{"project":"https://first.invalid/x","git_ref":"v1","items":[]}}"#.into()), &other).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&doc).unwrap();
+    assert_eq!((doc["suggestions"]["project"].as_str(), doc["suggestions"]["git_ref"].as_str()), (Some("https://example.invalid/made-up"), Some("v2")));
+    assert_eq!(for_job(Some("{ }".into()), &other).as_deref(), Some("{ }"));
+}
+
+#[test]
+fn the_first_scan_leaves_bounded_evidence_and_a_text_before_the_rebuild() {
+    let root = tree(&[("CMakeLists.txt", "project(x)\noption(\n  X_AVX2\n  \"avx2 code\"\n  ON)\n")]);
+    let meta = tree(&[("keep", "")]);
+    let v = |f: String| crate::swarog::Violation {
+        address: "0x1".into(), instruction: "vpaddd".into(), needs: vec!["avx2".into()], function: Some(f), guard: None, reason: None, origin: Default::default(), count: 1,
+    };
+    let scan = ScanResult {
+        file: "lib/x\u{1b}[2J.a".into(), outside: 100, by_needs: [("avx2+fma".to_string(), 100)].into(),
+        violations: (0..100).map(|i| v(format!("f{i}{}", "y".repeat(4000)))).collect(), ..Default::default()
+    };
+    note_scan(&meta, &[scan]);
+    let note = read_note(&meta);
+    assert_eq!(note.needs, ["avx2", "fma"].map(String::from).into());
+    assert_eq!(note.refused.len(), MAX_REFUSED);
+    assert!(note.refused.iter().all(|r| r.function.len() <= 200 && !r.file.contains('\u{1b}')));
+    let lines = before_rebuild(&job(IVY), &root, &meta);
+    assert!(lines[0].contains("not proven") && lines[1] == "  cmake_args -DX_AVX2=OFF", "{lines:?}");
 }
 
 #[test]
@@ -157,7 +211,7 @@ fn a_program_without_its_library_is_warned_about_and_built_in() {
     let dynamic = vec![("vidpack".to_string(), None, vec!["libc.so.6".to_string(), "libvidpack.so.9".to_string()])];
     let missing = missing_libraries(&dynamic);
     assert_eq!(missing, [("vidpack".to_string(), "libvidpack.so.9".to_string())]);
-    let done = finished(None, &job(IVY), &root, Note { needs: Default::default(), missing }, set(IVY)).unwrap();
+    let done = finished(None, &job(IVY), &root, Note { missing, ..Default::default() }, set(IVY)).unwrap();
     let doc: serde_json::Value = serde_json::from_str(&done).unwrap();
     assert!(doc["warnings"][0].as_str().unwrap().contains("libvidpack.so.9"), "{doc}");
     assert_eq!(doc["suggestions"]["request"]["cmake_args"], serde_json::json!(["-DENABLE_SHARED=OFF"]));
@@ -181,6 +235,12 @@ fn a_hostile_project_gets_no_more_than_names_that_pass_a_request() {
     assert!(s.items.iter().all(|i| i.value.len() < 80 && i.value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_=".contains(&b))), "{:?}", s.items);
     assert!(s.items.iter().all(|i| !i.value.contains("CMAKE_") && !i.file.as_deref().unwrap_or("").contains('\u{202e}')));
     assert!(s.request.options.swarog.is_none() && crate::options::validate(&s.request.options, None).is_ok());
+    // Many names of macros cost one pass, not one each.
+    let names: String = (0..60_000).map(|i| format!("#ifndef USE_AVX2_{i}\n#endif\n#if USE_AVX2_{i}\n#endif\n")).collect();
+    let many = tree(&[("Makefile", "CFLAGS += $(MOREFLAGS)\n"), ("a.h", &names[..1_000_000]), ("b.h", &names[1_000_000..2_000_000])]);
+    let start = std::time::Instant::now();
+    assert_eq!(values(&ask(&many, &job(IVY), &["avx2"], REFUSED, "")).len(), 1);
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     // A limit that was reached is said.
     let small = Limits { entries: 1, ..LIMITS };
     let (_, cut) = read_tree(&root, &small);

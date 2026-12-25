@@ -527,6 +527,7 @@ fn metadata_human(m: &Value, p: Painter) -> String {
     // left out. A verdict this client does not know keeps the server's words.
     let hint = swarog_hint(&sw["hint"]);
     warnings.extend(texts(&sw["warnings"]).into_iter().filter(|w| hint.is_none() || !w.starts_with("SWARog hint: ")));
+    warnings.extend(texts(&m["warnings"]));
     let tt = &m["time_travel"];
     if let Some(verdict) = tt["verdict"].as_str() {
         line(word!("Time test:"), tr!("{verdict} (real time and {count} other instant(s))", verdict = verdict_word(verdict), count = count(&tt["instants"])));

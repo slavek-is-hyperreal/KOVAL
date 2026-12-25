@@ -318,6 +318,7 @@ fn run_job(
             lookup_cached_artifact(&conn, job.token_id, &cache_key)
         };
         if let Some((cached_path, cached_sha, cached_meta)) = cached {
+            let cached_meta = crate::suggest::for_job(cached_meta, &job);
             // Serve a copy under this job's own id: every request has its own
             // job and archive. The build metadata goes with it.
             let archive_path = artifacts_dir.join(format!("{}.tar.gz", job.id));
@@ -882,6 +883,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         // auto: one rebuild with SWARog when it can be applied.
         let text = remaining_text(&judged1) + &unread_text(&unread1);
         let pgo = v.job.job_type != "standard";
+        log_warnings(v, crate::suggest::before_rebuild(v.job, v.build_dir, v.meta_dir).iter());
         let attempt: Result<(VmRun, swarog::Scanned), RunError> = if pgo {
             Err(RunError::from("PGO jobs are not rebuilt with SWARog under enable = \"auto\" (set enable = true)".to_string()))
         } else {
@@ -932,11 +934,15 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
             }
             // The programs of the plain build pass on their own.
             (other, Verdict::LeaveOut(l)) if fails => {
-                if let Ok((run, ..)) = other {
-                    run.cleanup();
-                }
+                let refused = match other {
+                    Ok((run, ..)) => {
+                        run.cleanup();
+                        None
+                    }
+                    Err(e) => Some(e).filter(|e| e.starts_with(crate::sandbox::REFUSED_OUTPUT)),
+                };
                 left_out = l;
-                meta.decision = match &meta.rebuild_failed {
+                meta.decision = match meta.rebuild_failed.as_ref().or(refused.as_ref()) {
                     Some(why) => format!("auto: the rebuild with SWARog did not happen: {}", why),
                     None => "auto: only static libraries had instructions outside the target; SWARog not applied".to_string(),
                 };

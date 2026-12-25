@@ -94,6 +94,7 @@ pub fn block(s: &Value) -> Option<Vec<(usize, String)>> {
             "feature_switch" => tr!("leaves out code for instructions the target CPU lacks"),
             "dispatch_switch" => tr!("turns off the choice of code while the program runs"),
             "cpu_variable" => tr!("names the target's processor, so that the build machine does not choose"),
+            "wrong_cpu" => tr!("the target cannot run code for the processor named now, or the build machine chose it"),
             "configuration_name" => tr!("./configure wants a configuration named"),
             "build_file_below_root" => tr!("the project is in this directory, not at the root"),
             "library_not_returned" => tr!("puts the library into the program, which did not come with it"),
@@ -131,6 +132,26 @@ mod tests {
         assert_eq!(command(&s).unwrap(), "koval build https://example.invalid/p --ref=v1 --source-dir=source --cmake-arg=-DX_AVX2=OFF");
         assert_eq!(toml(&s), ["[c]", "source_dir = \"source\"", "cmake_args = [\"-DX_AVX2=OFF\"]"]);
         assert!(block(&s).unwrap().iter().any(|(_, l)| l.contains("CMakeLists.txt:3")));
+    }
+
+    #[test]
+    fn the_command_is_read_back_as_the_same_request() {
+        use clap::Parser;
+        let request = json!({"cmake_args": ["-DA=OFF", "-DB=x,y"], "configure_args": ["--enable-x", "sandybridge"], "make_args": ["MORE=-DZ=0"],
+                             "source_dir": "source", "binaries": ["a", "b"], "submodules": false, "swarog": {"enable": "auto"}});
+        let line = command(&doc("https://example.invalid/p", request.clone())).unwrap();
+        // None of these needs quoting, so words are what spaces separate.
+        let crate::Commands::Build { request: args, .. } = crate::Cli::try_parse_from(line.split(' ')).unwrap().command else { panic!("{line}") };
+        let hardware = serde_json::from_value(json!({
+            "cpu": {"flags": [], "cache_topology": "", "core_count": 1},
+            "memory": {"total_bytes": 1, "available_bytes": 1, "bandwidth_mbs": 1.0},
+            "storage": {"io_uring": true, "o_direct": true, "read_speed_mbs": 1.0, "write_speed_mbs": 1.0},
+            "gpu": {"devices": []}
+        }));
+        let body = serde_json::to_value(args.into_request(hardware.unwrap())).unwrap();
+        for (member, value) in request.as_object().unwrap() {
+            assert_eq!(&body[member], value, "{member} of {line}");
+        }
     }
 
     #[test]
