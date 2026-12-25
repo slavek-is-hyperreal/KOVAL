@@ -85,9 +85,9 @@ impl Facts {
 
     fn write(&self, conn: &Connection) -> Result<(), rusqlite::Error> {
         let tx = begin(conn)?;
-        let values = [&self.issuer, &self.subject_at, &self.address, self.tunnel.as_ref().map_or("", |t| t), &self.key_file, &self.key];
+        let values = [self.issuer.as_str(), &self.subject_at, &self.address, self.tunnel.as_deref().unwrap_or(""), &self.key_file, &self.key];
         for (name, value) in FACTS.iter().zip(values) {
-            tx.execute("INSERT OR REPLACE INTO server_facts (name, value) VALUES (?1, ?2)", [name, value])?;
+            tx.execute("INSERT OR REPLACE INTO server_facts (name, value) VALUES (?1, ?2)", [*name, value])?;
         }
         tx.commit()
     }

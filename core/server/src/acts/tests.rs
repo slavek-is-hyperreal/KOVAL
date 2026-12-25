@@ -649,18 +649,18 @@ fn refusing_needs_a_factor_and_disowning_ends_one_program() {
     no!(refuse(&n, None, KOVAL, false), No::Proof(NoProof::NoFactor));
     no!(refuse(&n, None, KOVAL, true), No::Proof(NoProof::NoFactor));
     assert_eq!(w.stored(&n), Status::Waiting);
-    assert_eq!(refuse(&n, None, PANEL_OPEN, false).unwrap(), 1);
+    assert_eq!(refuse(&n, None, PANEL_OPEN, false).unwrap(), Ended { wishes: 1, stopped: false });
     assert_eq!(w.stored(&n), Status::Refused);
 
     let (a, b, c, d) = (ask(&gui), ask(&gui), ask(&other), ask(&koval(admin)));
-    assert_eq!(refuse(&a, Some(&w.code(admin)), KOVAL, true).unwrap(), 2);
+    assert_eq!(refuse(&a, Some(&w.code(admin)), KOVAL, true).unwrap(), Ended { wishes: 2, stopped: true });
     assert_eq!([&a, &b, &c, &d].map(|n| w.stored(n)), [Status::Refused, Status::Refused, Status::Waiting, Status::Waiting]);
     no!(w.ask(&gui, "policy.write", "x"), No::Stopped);
     ask(&other);
     let l = w.lines("act.disowned");
     assert_eq!((l.len(), l[0].count), (1, Some(2)));
     // The proven koval is not stopped; who only uses its name is.
-    assert_eq!(refuse(&d, None, PANEL_OPEN, true).unwrap(), 1);
+    assert_eq!(refuse(&d, None, PANEL_OPEN, true).unwrap(), Ended { wishes: 1, stopped: false });
     ask(&koval(admin));
     let false_koval = who(admin, "koval-cli", BARE);
     let e = ask(&false_koval);

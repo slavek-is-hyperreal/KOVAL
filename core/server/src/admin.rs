@@ -119,6 +119,7 @@ pub(crate) fn open_existing(path: &str) -> Result<rusqlite::Connection, Box<dyn 
 /// check, 2 usage.
 pub fn log_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out: &mut dyn std::io::Write) -> i32 {
     use koval_lang::text;
+    use koval_log::report;
     let lang = koval_lang::current();
     let usage = || {
         eprintln!("usage: server admin log check [FOLDER] [--head CLASS:SEQ:DIGEST]...");
@@ -131,7 +132,7 @@ pub fn log_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out: &
     let (mut folder, mut known) = (None, Vec::new());
     while let Some(a) = args.next() {
         if a == "--head" {
-            let Some(head) = args.next().and_then(|v| parse_head(v)) else { return usage() };
+            let Some(head) = args.next().and_then(|v| report::parse_head(v)) else { return usage() };
             known.push(head);
         } else if folder.replace(PathBuf::from(a)).is_some() {
             return usage();
@@ -147,62 +148,20 @@ pub fn log_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out: &
             }
         },
     };
-    // A name in a folder somebody else wrote may hold anything.
-    let shown = |p: &Path| p.display().to_string().escape_debug().to_string();
-    let at = shown(&folder);
     let report = match koval_log::check::check(&folder, &known) {
         Ok(r) => r,
         Err(e) => {
-            let why = koval_lang::io(&e);
+            let (at, why) = (report::shown(&folder), koval_lang::io(&e));
             eprintln!("{}", text!("{at} cannot be read: {why}", at = at, why = why).show(lang));
             return 1;
         }
     };
-    let mut lines = 0;
-    let mut said = Vec::new();
-    for (class, chain) in koval_log::Class::ALL.into_iter().zip(&report.chains) {
-        lines += chain.lines;
-        let (name, count, anchored) = (class.name(), chain.lines, chain.anchored);
-        let last = chain.head.as_ref().map_or(0, |h| h.seq);
-        said.push(text!("{name}: {count} lines up to number {last}, confirmed by another record up to {anchored}", name = name, count = count, last = last, anchored = anchored).show(lang));
-        if let Some(head) = &chain.head {
-            said.push(format!("  --head {name}:{}:{}", head.seq, head.digest));
-        }
-        if let Some(by) = chain.start_recorded_by {
-            said.push(text!("{name}: older lines were deleted, says line {by} of lasting", name = name, by = by).show(lang));
-        }
-    }
-    for path in &report.unfinished {
-        let file = shown(path);
-        said.push(text!("{file} ends in half a line (normal while the server writes)", file = file).show(lang));
-    }
-    for b in &report.broken {
-        let file = b.file.as_ref().map_or_else(String::new, |f| shown(f));
-        let (class, problem, seq, line) = (b.class.map_or("?", |c| c.name()), format!("{:?}", b.problem), b.seq, b.line);
-        said.push(text!("BROKEN: {class}, {problem}, expected number {seq}: {file} line {line}", class = class, problem = problem, seq = seq, file = file, line = line).show(lang));
-    }
-    let (code, verdict) = if !report.is_whole() {
-        (1, text!("The log in {at} is NOT whole.", at = at))
-    } else if lines == 0 {
-        (1, text!("{at} holds no line of the event log: nothing was checked.", at = at))
-    } else {
-        (0, text!("The chains in {at} are whole. A change or a cut of the very last lines of a class shows only against another record.", at = at))
-    };
-    said.push(verdict.show(lang));
-    for line in said {
-        if writeln!(out, "{line}").is_err() {
+    for line in report::said(&folder, &report) {
+        if writeln!(out, "{}", line.show(lang)).is_err() {
             return 1;
         }
     }
-    code
-}
-
-/// `lasting:12:sha384:…`
-fn parse_head(s: &str) -> Option<(koval_log::Class, koval_log::record::Head)> {
-    let (class, rest) = s.split_once(':')?;
-    let (seq, digest) = rest.split_once(':')?;
-    koval_log::event::Digest::parse(digest)?;
-    Some((koval_log::Class::of_name(class)?, koval_log::record::Head { seq: seq.parse().ok()?, digest: digest.to_string() }))
+    i32::from(report::Verdict::of(&report) != report::Verdict::Whole)
 }
 
 /// Entry point for `server admin <args>`; returns the process exit code.
