@@ -28,8 +28,8 @@
   "sha256": "950e5145b5c3a52ac943c5cef3220269a712036ba3cecac9ca4df44e5a6ec5b5"
  },
  "known-mismatches-llvm18.json": {
-  "measured": "2026-12-22",
-  "sha256": "1d73f004325a2d41274f3159a6426d1760fd82d17968a04c7ced4cdca384eac7"
+  "measured": "2026-12-25",
+  "sha256": "4557239e0848dbaf9a23e702489d57b5495089e70be4bca28eebf85b717ed2ce"
  },
  "rust-llvm23.json": {
   "measured": "2026-12-24",
@@ -44,8 +44,8 @@
   "sha256": "230692d3b1a987db7a922cf230fc236798c9b52b2af95abd8468843179f4d381"
  },
  "tested-llvm18.json, core2": {
-  "measured": "2026-12-22",
-  "sha256": "046a75bed136c90dee9d6887176a6b26407f9f515c97fd8ff30e6e9cbaba7e4c"
+  "measured": "2026-12-25",
+  "sha256": "ce63ab67157af60b2dbddd9506e71eeda40c7809c58d763ebe22b398cc96e014"
  },
  "tested-llvm18.json, ivybridge": {
   "measured": "2026-12-22",
