@@ -8,7 +8,7 @@ import pathlib, shutil, subprocess, sys, tempfile
 REPO = pathlib.Path(__file__).resolve().parents[1]
 CHECKER = REPO / "scripts/check-image-names.py"
 TEMPLATE, WIZARD, GUIDE = "deploy/systemd/server.env.example", "deploy/setup.sh", "docs/install.md"
-RUST, C = "deploy/images/build-rust-image.sh", "deploy/images/build-c-image.sh"
+RUST, C = "plugins/rust/build-rust-image.sh", "plugins/c/build-c-image.sh"
 FILES = (TEMPLATE, WIZARD, GUIDE, RUST, C)
 
 # title, file, old, new (None: remove the file), text the output must hold

@@ -28,7 +28,7 @@ SESSION=${KOVAL_OIDC_SESSION:-$(dirname "$CONFIG")/oidc-session.json}
 LIBK=/usr/local/lib/koval
 FC_VERSION=v1.18.0
 FC_URL=https://github.com/firecracker-microvm/firecracker/releases/download/$FC_VERSION/firecracker-$FC_VERSION-x86_64.tgz
-RUST_VERSION=$(sed -n 's/^RUST_VERSION=\${RUST_VERSION:-\(.*\)}$/\1/p' deploy/images/build-rust-image.sh)
+RUST_VERSION=$(sed -n 's/^RUST_VERSION=\${RUST_VERSION:-\(.*\)}$/\1/p' plugins/rust/build-rust-image.sh)
 KC_IMAGE=$(sed -n 's/^ *image: *//p' deploy/keycloak/compose.yaml)
 
 case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in pl*|PL*) PL=1 ;; *) PL=0 ;; esac
@@ -596,7 +596,7 @@ s_marker() {
 s_host() {   # runs twice (plan, then for real): it must not change what it decides from
     local dir=$FC_DIR
     [ -n "$dir" ] || { fetch_firecracker; dir=$HOME/.cache/koval-setup/release-$FC_VERSION-x86_64; }
-    root env "KOVAL_DATA_DIR=$DATA" "$REPO/deploy/firecracker/setup-host.sh" "$dir"
+    root env "KOVAL_DATA_DIR=$DATA" "$REPO/core/sandbox/setup-host.sh" "$dir"
 }
 s_sysroot() {
     local src=$SYSROOT_SRC
@@ -710,7 +710,7 @@ s_start() {   # one that does not come up may be a new server program still set 
 }
 s_selftest() {
     note "one small job in the build sandbox (a virtual machine that says hello)" "jedno małe zadanie w piaskownicy (maszyna wirtualna mówi hello)"
-    root "$REPO/deploy/firecracker/selftest.sh" "$R$IMAGES/$(basename "$KERNEL")" "$R$IMAGES/$(basename "$ROOTFS")"
+    root "$REPO/core/sandbox/selftest.sh" "$R$IMAGES/$(basename "$KERNEL")" "$R$IMAGES/$(basename "$ROOTFS")"
     if [ $PHASE = run ]; then mkdir -p "$STATE_DIR"; echo "$(basename "$KERNEL") $(basename "$ROOTFS")" > "$STATE_DIR/selftest-ok"; fi
 }
 s_cli() {

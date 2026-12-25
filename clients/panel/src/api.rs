@@ -1,0 +1,166 @@
+//! The panel's calls: KOVAL's HTTP API with the user's own token, and state
+//! pushes into OxiTerm sessions.
+
+use koval_client::{ErrorCode, KovalError};
+use serde::de::DeserializeOwned;
+use std::time::Duration;
+
+use crate::view::Patch;
+
+pub struct Koval {
+    http: reqwest::Client,
+    base: String,
+}
+
+fn net(e: reqwest::Error) -> KovalError {
+    // without_url: the message may be shown to the user
+    KovalError::new(if e.is_timeout() { ErrorCode::Timeout } else { ErrorCode::Network }, format!("KOVAL does not answer: {}", e.without_url()))
+}
+
+async fn check(resp: reqwest::Response) -> Result<reqwest::Response, KovalError> {
+    if resp.status().is_success() {
+        return Ok(resp);
+    }
+    let retry = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+    let status = resp.status().as_u16();
+    Err(KovalError::from_http(status, &resp.text().await.unwrap_or_default(), retry))
+}
+
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+impl Koval {
+    pub fn new(base: &str) -> Result<Self, KovalError> {
+        // no redirects: the bearer token goes to the configured server only
+        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(TIMEOUT).build().map_err(net)?;
+        Ok(Koval { http, base: base.trim_end_matches('/').to_string() })
+    }
+
+    /// The configured server, for koval-client's client.
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    pub async fn get<T: DeserializeOwned>(&self, path: &str, token: Option<&str>) -> Result<T, KovalError> {
+        let mut r = self.http.get(format!("{}{path}", self.base)).timeout(TIMEOUT);
+        if let Some(t) = token {
+            r = r.bearer_auth(t);
+        }
+        check(r.send().await.map_err(net)?).await?.json().await.map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("unexpected answer: {}", e.without_url())))
+    }
+
+    pub async fn cancel(&self, job: &str, token: &str) -> Result<(), KovalError> {
+        check(self.http.post(format!("{}/build/{job}/cancel", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await.map(|_| ())
+    }
+
+    /// The log so far, as text. No log yet is an empty one.
+    pub async fn log(&self, job: &str, token: &str) -> Result<String, KovalError> {
+        match check(self.http.get(format!("{}/build/{job}/log", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await {
+            Ok(r) => r.text().await.map_err(net),
+            Err(e) if e.code == ErrorCode::NotFound => Ok(String::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The live log (`text/event-stream`), open until the job ends.
+    pub async fn log_stream(&self, job: &str, token: &str) -> Result<EventStream, KovalError> {
+        let r = self.http.get(format!("{}/build/{job}/log/stream", self.base)).bearer_auth(token).header("accept", "text/event-stream");
+        Ok(EventStream { resp: check(r.send().await.map_err(net)?).await?, buf: Vec::new() })
+    }
+}
+
+/// One server-sent event.
+#[derive(Debug, PartialEq)]
+pub struct Event {
+    pub name: String,
+    pub data: String,
+}
+
+pub struct EventStream {
+    resp: reqwest::Response,
+    buf: Vec<u8>,
+}
+
+/// Larger than any event KOVAL sends; a stream without event ends is refused.
+const MAX_EVENT: usize = 1024 * 1024;
+/// KOVAL sends a comment at least every 15 s.
+const SILENCE: Duration = Duration::from_secs(60);
+
+impl EventStream {
+    /// The next event, or `None` when the server closed the stream.
+    pub async fn next(&mut self) -> Result<Option<Event>, KovalError> {
+        loop {
+            if let Some(end) = self.buf.windows(2).position(|w| w == b"\n\n") {
+                let block: Vec<u8> = self.buf.drain(..end + 2).collect();
+                if let Some(e) = parse_event(&String::from_utf8_lossy(&block)) {
+                    return Ok(Some(e));
+                }
+                continue;
+            }
+            if self.buf.len() > MAX_EVENT {
+                return Err(KovalError::new(ErrorCode::BadResponse, "log stream: event too large"));
+            }
+            match tokio::time::timeout(SILENCE, self.resp.chunk()).await {
+                Ok(Ok(Some(c))) => self.buf.extend(c.iter().filter(|b| **b != b'\r')),
+                Ok(Ok(None)) => return Ok(None),
+                Ok(Err(e)) => return Err(net(e)),
+                Err(_) => return Err(KovalError::new(ErrorCode::Timeout, "log stream: no sign of life")),
+            }
+        }
+    }
+}
+
+/// `None` for a block that is only a comment (keep-alive).
+fn parse_event(block: &str) -> Option<Event> {
+    let (mut name, mut data) = ("message", Vec::new());
+    for line in block.lines() {
+        match line.split_once(':') {
+            Some(("event", v)) => name = v.strip_prefix(' ').unwrap_or(v),
+            Some(("data", v)) => data.push(v.strip_prefix(' ').unwrap_or(v)),
+            _ => {}
+        }
+    }
+    (!data.is_empty()).then(|| Event { name: name.into(), data: data.join("\n") })
+}
+
+/// Pushes into OxiTerm sessions (`POST /sessions/{id}/patch`).
+pub struct Oxiterm {
+    http: reqwest::Client,
+    base: String,
+    token: String,
+}
+
+impl Oxiterm {
+    pub fn new(base: &str, token: &str) -> Result<Self, KovalError> {
+        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(TIMEOUT).build().map_err(net)?;
+        Ok(Oxiterm { http, base: base.trim_end_matches('/').to_string(), token: token.to_string() })
+    }
+
+    /// False when the session is gone: the caller drops its tokens. A network
+    /// problem is not an answer about the session, so it counts as alive.
+    pub async fn push(&self, session: u64, patch: &Patch) -> bool {
+        let r = self.http.post(format!("{}/sessions/{session}/patch", self.base)).bearer_auth(&self.token).json(patch).send().await;
+        match r {
+            Ok(r) if r.status().as_u16() == 404 => false,
+            Ok(r) if !r.status().is_success() => {
+                log!("koval-panel: OxiTerm refused a patch: HTTP {}", r.status().as_u16());
+                true
+            }
+            Ok(_) => true,
+            Err(e) => {
+                log!("koval-panel: OxiTerm does not answer: {}", e.without_url());
+                true
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_and_comments() {
+        assert_eq!(parse_event(": keep-alive\n\n"), None);
+        assert_eq!(parse_event("id: 7\nevent: log\ndata: {\"a\":\ndata: 1}\n\n"), Some(Event { name: "log".into(), data: "{\"a\":\n1}".into() }));
+    }
+}

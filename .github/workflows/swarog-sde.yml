@@ -88,7 +88,7 @@ jobs:
           $DECOMPRESS "$RUNNER_TEMP/llvm.tar" | tar -x -f - -C "$RUNNER_TEMP/llvm" --strip-components=1
           rm "$RUNNER_TEMP/llvm.tar"
           echo "LLVM_DIR=$RUNNER_TEMP/llvm/lib/cmake/llvm" >> "$GITHUB_ENV"
-      - name: Rust release on the same LLVM major (bitcode helpers, swarog/docs/helpers.md)
+      - name: Rust release on the same LLVM major (bitcode helpers, plugins/swarog/docs/helpers.md)
         env:
           RUST: ${{ matrix.rust }}
         run: |
@@ -96,8 +96,8 @@ jobs:
           echo "HELPER_RUSTC=$(rustup which --toolchain "$RUST" rustc)" >> "$GITHUB_ENV"
       - name: Configure and build the plugin
         run: |
-          cmake -S swarog -B swarog/build -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR="$LLVM_DIR" -DSWAROG_HELPER_RUSTC="$HELPER_RUSTC"
-          cmake --build swarog/build -j"$(nproc)"
+          cmake -S plugins/swarog -B plugins/swarog/build -DCMAKE_BUILD_TYPE=Release -DLLVM_DIR="$LLVM_DIR" -DSWAROG_HELPER_RUSTC="$HELPER_RUSTC"
+          cmake --build plugins/swarog/build -j"$(nproc)"
       - name: Intel SDE (cached)
         id: sde
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -116,19 +116,19 @@ jobs:
           sudo sysctl -w kernel.yama.ptrace_scope=0
       - name: The processor decides how the 32-bit programs run
         run: |
-          grep -q GenuineIntel /proc/cpuinfo || echo "SDE32=$PWD/swarog/test/sde32-native.sh" >> "$GITHUB_ENV"
+          grep -q GenuineIntel /proc/cpuinfo || echo "SDE32=$PWD/plugins/swarog/test/sde32-native.sh" >> "$GITHUB_ENV"
           grep -qw avx512f /proc/cpuinfo && echo "this machine has AVX-512: the oracles also run on it" || true
       - name: Test groups with SDE, side by side
         env:
           LLVM_MAJOR: ${{ matrix.llvm }}
           TEST_GROUPS: ${{ matrix.groups }}
         run: |
-          export PLUGIN=$PWD/swarog/build/SWARogLower-llvm$LLVM_MAJOR.so LLVM_BIN=${LLVM_DIR%/lib/cmake/llvm}/bin
+          export PLUGIN=$PWD/plugins/swarog/build/SWARogLower-llvm$LLVM_MAJOR.so LLVM_BIN=${LLVM_DIR%/lib/cmake/llvm}/bin
           [ -n "$TEST_GROUPS" ] || { echo "no test groups for this part"; exit 1; }
           mkdir -p "$RUNNER_TEMP/t"; export T=$RUNNER_TEMP/t
           # shellcheck disable=SC2016
           printf '%s\n' $TEST_GROUPS | xargs -P "$(nproc)" -I{} bash -c '
-            mkdir -p "$T/{}"; TMPDIR=$T/{} WORK=$T/{}/work GROUPS_RUN={} swarog/test/run-tests.sh > "$T/{}.out" 2>&1; rc=$?
+            mkdir -p "$T/{}"; TMPDIR=$T/{} WORK=$T/{}/work GROUPS_RUN={} plugins/swarog/test/run-tests.sh > "$T/{}.out" 2>&1; rc=$?
             echo "{} rc=$rc $(grep ^checks: "$T/{}.out")" | tee "$T/{}.res"; [ $rc = 0 ]' || failed=1
           {
             echo "### Test groups"; echo

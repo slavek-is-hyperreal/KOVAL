@@ -7,7 +7,7 @@
 | Status | Normative description of the existing format |
 | Date | 2026-12-03 |
 | Authority | This repository (Koval) is the authoritative source of the format. Other projects that read or write hardware profiles (for example OxiScript) follow this document and do not define their own variant. |
-| Implementation described | `schema/src/hardware.rs` (`HardwareProfile` and the types it contains) and the collectors in `probe/src/`; first written at commit `e6a669b`, revised 2026-12-18 for the extended GPU members and the `browser` member (Annex C) |
+| Implementation described | `formats/schema/src/hardware.rs` (`HardwareProfile` and the types it contains) and the collectors in `clients/probe/src/`; first written at commit `e6a669b`, revised 2026-12-18 for the extended GPU members and the `browser` member (Annex C) |
 
 ## 1. Scope
 
@@ -239,7 +239,7 @@ A conforming consumer:
 
 ### 9.1 Who changes the format, and how
 
-- This document, `schema/src/hardware.rs` and `schema/hardware-profile.v0.schema.json` change together, in the same commit, in this repository. A change to one without the other is a defect.
+- This document, `formats/schema/src/hardware.rs` and `formats/schema/hardware-profile.v0.schema.json` change together, in the same commit, in this repository. A change to one without the other is a defect.
 - **Additive change** (a new optional member, a new member of an object with a documented default): allowed in a minor update; old consumers ignore it (8.2), old producers omit it (consumers treat it as unknown).
 - **Breaking change** (renaming or removing a member, changing a type, a unit or a measurement method, making an optional member required): only together with the version field of 9.2 and a new major version; the server MUST keep accepting the previous major version for at least one release.
 - Every change adds a line to the change history (Annex C) with the date and the commit.
@@ -296,20 +296,20 @@ A profile of a 2008 netbook (32-bit x86, single core, integrated graphics withou
 }
 ```
 
-A machine-readable JSON Schema of format version 0 is in `schema/hardware-profile.v0.schema.json`.
+A machine-readable JSON Schema of format version 0 is in `formats/schema/hardware-profile.v0.schema.json`.
 
 ## Annex B (informative): known deviations of the implementation
 
 These are properties of the current implementation that this document describes as they are, so that consumers can interpret the values correctly. Each is a candidate for the next breaking revision (9.2).
 
 - **B.1 to B.3 (fixed 2026-12-22).** Probes built before used the x86 number of `O_DIRECT` on ARM, tested `/tmp` (often RAM), and reported the minimum frequency as the base frequency. Profiles of such probes may still arrive.
-- **B.4 `cache_topology` is text.** Sizes are the kernel's strings (`32K`); the unit suffix is the kernel's (K = KiB). Only one CPU is described; differences between kinds of core are in `probe.core_kinds`. The unit tests in `schema/src/lib.rs` use a different spelling (`L1:32KB`); those strings are test data, not producer output.
+- **B.4 `cache_topology` is text.** Sizes are the kernel's strings (`32K`); the unit suffix is the kernel's (K = KiB). Only one CPU is described; differences between kinds of core are in `probe.core_kinds`. The unit tests in `formats/schema/src/lib.rs` use a different spelling (`L1:32KB`); those strings are test data, not producer output.
 - **B.5 Latency names.** `latency_ns_l1` and the others measured 32 KiB, 256 KiB, 8 MiB and 256 MiB working sets, whatever the actual cache sizes were, in probes built before 2026-12-22.
 - **B.6 Privacy (fixed 2026-12-22).** Older probes send the whole first line of `/proc/version`, with the kernel builder's user and host name.
 - **B.7 PCIe mapping.** For Vulkan devices `pcie_info` is looked up by PCI vendor and device id, so two identical cards report the same link, and a PCI device that is not the one Vulkan enumerated can match only if it has the same ids. 
 - **B.8 Integrated GPUs.** `vram_bytes` of an integrated GPU is usually a share of system memory.
 - **B.9 Flags across architectures.** The same capability has different names on x86 and ARM, and some ARM kernels list features per CPU differently; rules that test `flags` must name the architecture's own spelling.
-- **B.10 Extended GPU members (fixed 2026-12-22).** The server used to refuse a device with only `name`, `vram_bytes` and `pcie_info`. The Rust types and the JSON Schema (`schema/hardware-profile.v0.schema.json`) now require only `name` (6.4).
+- **B.10 Extended GPU members (fixed 2026-12-22).** The server used to refuse a device with only `name`, `vram_bytes` and `pcie_info`. The Rust types and the JSON Schema (`formats/schema/hardware-profile.v0.schema.json`) now require only `name` (6.4).
 - **B.11 `visible_vram_bytes`.** It is the size of a whole heap, not the size of the CPU-visible window; see 6.4.
 
 ## Annex C: change history

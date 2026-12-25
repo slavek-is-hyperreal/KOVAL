@@ -5,7 +5,7 @@ webpki-roots (Mozilla root CA certificates as data), via rustls/reqwest
   Source: https://github.com/rustls/webpki-roots
 
 BearSSL (carry-less multiply by integer multiplies on operands with holes), adapted in
-swarog/helpers/src/clmul.rs from src/hash/ghash_ctmul64.c and ghash_ctmul.c
+plugins/swarog/helpers/src/clmul.rs from src/hash/ghash_ctmul64.c and ghash_ctmul.c
   Licence: MIT.
   Source: https://www.bearssl.org/
   Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
@@ -62,27 +62,27 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-Intel X86 Encoder Decoder (XED): derived data in swarog/matrix/x86/inventory.json (instruction
+Intel X86 Encoder Decoder (XED): derived data in plugins/swarog/matrix/x86/inventory.json (instruction
 class, ISA set, extension, category, CPUID bit and chip names, read from the data files by
-swarog/tools/x86matrix/xed_inventory.py). No XED source code is in this repository.
+plugins/swarog/tools/x86matrix/xed_inventory.py). No XED source code is in this repository.
   Licence: Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
   Source: https://github.com/intelxed/xed, tag v2026.11.29,
   commit 65b44abb914477fa25fbe78f0dcc6abd4d6586f1
   Copyright (c) Intel Corporation
 
-LLVM / clang headers: derived facts in swarog/matrix/x86/intrinsics-llvm*.json (intrinsic names,
+LLVM / clang headers: derived facts in plugins/swarog/matrix/x86/intrinsics-llvm*.json (intrinsic names,
 parameter types, required target features, accepted immediate values, called llvm.x86.* names),
 obtained by compiling against the headers. No header source or documentation text is stored.
   Licence: Apache License 2.0 with LLVM Exceptions.
   Source: https://github.com/llvm/llvm-project
 
 Rust standard library (stdarch): function names of core::arch::x86 and x86_64 in
-swarog/matrix/x86/rust-names.json. No source code is stored.
+plugins/swarog/matrix/x86/rust-names.json. No source code is stored.
   Licence: MIT OR Apache-2.0.
   Source: https://github.com/rust-lang/stdarch
 
 Intel reference implementations of VRCP14 and VRSQRT14 (recip14.c): the algorithm and the two coefficient
-tables, written anew in swarog/lib/lower/float512.inc (compiled into the SWARog plugin and, as tables and code,
+tables, written anew in plugins/swarog/lib/lower/float512.inc (compiled into the SWARog plugin and, as tables and code,
 into programs that use these instructions on CPUs without them).
   Licence: BSD 3-Clause.
   Source: https://www.intel.com/content/dam/develop/external/us/en/documents/recip14.c

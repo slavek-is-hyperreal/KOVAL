@@ -1,0 +1,11 @@
+[package]
+name = "koval-swarog-rustc"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "RUSTC_WRAPPER of Koval's Rust guest image: loads the SWARog pass plugin for target crates"
+
+# No dependencies: the image build compiles src/main.rs with the image's own
+# rustc (plugins/rust/build-rust-image.sh).
+[dependencies]
