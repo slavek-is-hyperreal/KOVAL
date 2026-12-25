@@ -857,3 +857,63 @@ async fn a_slow_provider_holds_up_one_request_and_a_hang_up_loses_no_keys() {
     assert_eq!(check(&v, &token(&old)).await, Err(OidcError::Invalid("unknown key")));
     assert_eq!(idp.jwks_hits(), 2);
 }
+
+impl TestKey {
+    /// A token with exactly these bytes as header and claims, signed well (P-384 only).
+    fn mint_raw(&self, header: &str, claims: &str) -> String {
+        let rng = SystemRandom::new();
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, &self.pkcs8, &rng).unwrap();
+        let signed = format!("{}.{}", B64.encode(header), B64.encode(claims));
+        let signature = pair.sign(&rng, signed.as_bytes()).unwrap();
+        format!("{signed}.{}", B64.encode(signature.as_ref()))
+    }
+}
+
+/// What the form of a token must be, whoever signed it.
+#[tokio::test]
+async fn a_token_is_read_strictly() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let v = OidcVerifier::new(idp.cfg());
+    let claims = idp.claims(&["koval-read"]).to_string();
+    let plain = r#"{"alg":"ES384","kid":"k1","typ":"JWT"}"#;
+    let good = k.mint_raw(plain, &claims);
+    assert!(check(&v, &good).await.is_ok());
+    // Marks that Microsoft and others put there change nothing, a key brought along is not looked at.
+    for more in [r#""x5t":"abc""#, r#""jku":"https://evil.example/keys""#, r#""jwk":{"kty":"EC"}"#, r#""x5u":"https://evil.example/c""#] {
+        let token = k.mint_raw(&format!(r#"{{"alg":"ES384","kid":"k1",{more}}}"#), &claims);
+        assert!(check(&v, &token).await.is_ok(), "{more}");
+    }
+    let parts: Vec<&str> = good.split('.').collect();
+    let mut bad = vec![
+        ("four parts", format!("{good}.")),
+        ("two parts", format!("{}.{}", parts[0], parts[1])),
+        ("no signature", format!("{}.{}.", parts[0], parts[1])),
+        ("padding", format!("{}.{}.{}=", parts[0], parts[1], parts[2])),
+        ("a blank", format!("{} .{}.{}", parts[0], parts[1], parts[2])),
+        ("a longer signature", format!("{}.{}.{}", parts[0], parts[1], B64.encode([&B64.decode(parts[2]).unwrap()[..], &[0]].concat()))),
+        ("a shorter signature", format!("{}.{}.{}", parts[0], parts[1], B64.encode(&B64.decode(parts[2]).unwrap()[..95]))),
+        ("a signature of zeros", format!("{}.{}.{}", parts[0], parts[1], B64.encode([0u8; 96]))),
+        ("other claims", format!("{}.{}.{}", parts[0], B64.encode(claims.replace("koval-read", "koval-admin")), parts[2])),
+    ];
+    // RFC 7515, 4.1.11: what must be understood and is not, ends it.
+    for header in [
+        r#"{"alg":"ES384","kid":"k1","crit":["exp"],"exp":1}"#,
+        r#"{"alg":"ES384","kid":"k1","crit":[]}"#,
+        r#"{"alg":"ES384","kid":"k1","crit":null}"#,
+        r#"{"alg":"ES384","alg":"ES384","kid":"k1"}"#,
+        r#"{"alg":"ES384","kid":"k0","kid":"k1"}"#,
+        r#"{"alg":["ES384"],"kid":"k1"}"#,
+        r#"{"alg":"es384","kid":"k1"}"#,
+        r#"{"alg":"ES384","kid":1}"#,
+    ] {
+        bad.push((header, k.mint_raw(header, &claims)));
+    }
+    for (name, second) in [("sub", "\"user-2\""), ("aud", "\"koval-api\""), ("exp", "9999999999"), ("resource_access", "{}")] {
+        bad.push((name, k.mint_raw(plain, &claims.replacen('{', &format!("{{\"{name}\":{second},"), 1))));
+    }
+    bad.push(("a list", k.mint_raw(plain, &format!("[{claims}]"))));
+    let accepted: Vec<_> = futures_util::future::join_all(bad.iter().map(|(name, t)| async { (check(&v, t).await.is_ok(), *name) })).await;
+    let accepted: Vec<&str> = accepted.into_iter().filter(|a| a.0).map(|a| a.1).collect();
+    assert!(accepted.is_empty(), "accepted: {accepted:#?}");
+}
