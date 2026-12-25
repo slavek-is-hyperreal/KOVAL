@@ -57,6 +57,9 @@ pub mod clock;
 pub mod advisories;
 #[allow(dead_code, unused_imports)]
 mod rolemap;
+// Not wired yet (task 6d): drop the allow with the first caller.
+#[allow(dead_code)]
+pub mod event_log;
 #[cfg(test)]
 mod oidc_tests;
 #[cfg(test)]

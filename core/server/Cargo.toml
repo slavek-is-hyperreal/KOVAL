@@ -8,6 +8,8 @@ license = "MIT"
 koval-lang = { path = "../../formats/lang" }
 schema = { path = "../../formats/schema" }
 koval-provenance = { path = "../../formats/provenance" }
+koval-log = { path = "../../formats/log" }
+libc = "0.2"
 zeroize = "1"
 # Free disk space (statvfs, only in src/room.rs).
 libc = "0.2"
