@@ -20,8 +20,8 @@ pub struct Elf<'a> {
     pub machine: u16,
     /// Entries of the section table.
     pub sections: usize,
-    /// What the loader makes executable; a file without program headers (an
-    /// object file) by its sections. Never more bytes than the file has.
+    /// What the loader makes executable and, read apart, what the sections
+    /// call executable. Never more than twice the bytes of the file.
     pub code: Vec<Code<'a>>,
     pub symbols: Vec<Symbol<'a>>,
     /// The string table of the dynamic section: libraries and versions.
@@ -114,29 +114,39 @@ pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
     }
     elf.sections = sections.len();
 
-    // The loader reads the program headers and no section.
+    // The loader reads the program headers and no section: what it makes
+    // executable is read whole. The executable sections are read a second
+    // time on their own, because a straight reading can lose its step in what
+    // stands before them; a section can only add to what is seen.
     let loads: Vec<&Segment> = segments.iter().filter(|s| s.kind == 1).collect();
-    let mut executable: Vec<(u64, u64, u64)> = loads.iter().filter(|s| s.flags & 1 != 0).map(|s| (s.offset, s.size, s.address)).collect();
     elf.writable_code = loads.iter().any(|s| s.flags & 3 == 3);
-    if segments.is_empty() {
-        // SHF_EXECINSTR, not SHT_NOBITS
-        executable = sections.iter().filter(|s| s.flags & 4 != 0 && s.kind != 8).map(|s| (s.offset, s.size, s.address)).collect();
+    let headers = phoff.saturating_add(phnum.min(4096) * phsize).max(if wide { 64 } else { 52 });
+    let mut loaded = Vec::new();
+    for s in loads.iter().filter(|s| s.flags & 1 != 0) {
+        // Code among the headers is code too, read apart from the rest.
+        let cut = headers.saturating_sub(s.offset).min(s.size);
+        loaded.push((s.offset, cut, s.address));
+        loaded.push((s.offset.saturating_add(cut), s.size - cut, s.address.saturating_add(cut)));
     }
-    executable.sort_unstable();
-    let mut end = 0;
-    for (offset, size, address) in executable {
-        if size == 0 {
-            continue;
+    // SHF_EXECINSTR, not SHT_NOBITS
+    let named: Vec<(u64, u64, u64)> = sections.iter().filter(|s| s.flags & 4 != 0 && s.kind != 8).map(|s| (s.offset, s.size, s.address)).collect();
+    for mut reading in [loaded, named] {
+        reading.sort_unstable();
+        let mut end = 0;
+        for (offset, size, address) in reading {
+            if size == 0 {
+                continue;
+            }
+            if offset < end {
+                elf.unclear = Some("overlap");
+                continue;
+            }
+            match bytes(data, offset, size) {
+                Some(b) => elf.code.push(Code { address, bytes: b }),
+                None => elf.unclear = Some("overlap"),
+            }
+            end = offset.saturating_add(size);
         }
-        if offset < end {
-            elf.unclear = Some("overlap");
-            continue;
-        }
-        match bytes(data, offset, size) {
-            Some(b) => elf.code.push(Code { address, bytes: b }),
-            None => elf.unclear = Some("overlap"),
-        }
-        end = offset.saturating_add(size);
     }
 
     // SHT_DYNSYM, one only.
@@ -233,7 +243,7 @@ mod tests {
             v.extend(header);
         }
         let elf = parse(&v).unwrap();
-        assert!(elf.code.iter().map(|c| c.bytes.len()).sum::<usize>() <= v.len());
+        assert!(elf.code.iter().map(|c| c.bytes.len()).sum::<usize>() <= 2 * v.len());
         assert_eq!(elf.unclear, Some("overlap"));
     }
 }

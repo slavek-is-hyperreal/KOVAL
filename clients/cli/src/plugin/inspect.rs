@@ -276,21 +276,31 @@ fn syscalls(code: &elf::Code, bits: u32, mut found: impl FnMut(u64, Option<u32>,
     let mut decoder = Decoder::with_ip(bits, code.bytes, code.address, DecoderOptions::NONE);
     let (mut eax, mut pushed): (Option<u32>, Option<u32>) = (None, None);
     let mut i = iced_x86::Instruction::default();
-    // Where the instructions of this reading begin, and where jumps go.
+    let at = |ip: u64| usize::try_from(ip.wrapping_sub(code.address)).ok().filter(|o| *o < code.bytes.len());
+    let branches = |i: &iced_x86::Instruction| i.op_count() > 0 && matches!(i.op0_kind(), OpKind::NearBranch16 | OpKind::NearBranch32 | OpKind::NearBranch64);
+    // Where jumps arrive, from a reading of its own.
+    let mut arrives = vec![false; code.bytes.len()];
+    let mut first = Decoder::with_ip(bits, code.bytes, code.address, DecoderOptions::NONE);
+    while first.can_decode() {
+        first.decode_out(&mut i);
+        if branches(&i) {
+            if let Some(o) = at(i.near_branch_target()) {
+                arrives[o] = true;
+            }
+        }
+    }
+    // Where the instructions of this reading begin.
     let mut starts = vec![false; code.bytes.len()];
-    let mut targets = Vec::new();
     while decoder.can_decode() {
         decoder.decode_out(&mut i);
-        let at = |ip: u64| usize::try_from(ip.wrapping_sub(code.address)).ok().filter(|o| *o < code.bytes.len());
         if let Some(o) = at(i.ip()) {
             starts[o] = true;
+            // What was set on the straight way may not be what arrives.
+            if arrives[o] {
+                eax = None;
+            }
         }
-        if matches!(i.op0_kind(), OpKind::NearBranch16 | OpKind::NearBranch32 | OpKind::NearBranch64) && i.op_count() > 0 {
-            targets.extend(at(i.near_branch_target()));
-            // A number set before a branch may not be the one that arrives.
-            eax = None;
-        }
-        if matches!(i.mnemonic(), Mnemonic::Xchg | Mnemonic::Xadd | Mnemonic::Cmpxchg | Mnemonic::Cmpxchg8b) {
+        if branches(&i) || matches!(i.mnemonic(), Mnemonic::Xchg | Mnemonic::Xadd | Mnemonic::Cmpxchg | Mnemonic::Cmpxchg8b) {
             eax = None;
         }
         let first = if i.op_count() > 0 && i.op0_kind() == OpKind::Register { i.op0_register() } else { Register::None };
@@ -323,7 +333,7 @@ fn syscalls(code: &elf::Code, bits: u32, mut found: impl FnMut(u64, Option<u32>,
     // A jump into the middle of an instruction: the processor reads other
     // instructions than these, and among them may be a call.
     let call = code.bytes.windows(2).any(|w| matches!(w, [0x0f, 0x05 | 0x34] | [0xcd, 0x80]));
-    if call && targets.iter().any(|t| !starts[*t]) {
+    if call && arrives.iter().zip(&starts).any(|(a, s)| *a && !*s) {
         found(code.address, None, bits == 64);
     }
 }
@@ -378,9 +388,11 @@ fn program(data: &[u8], elf: &Elf, seen: &mut Vec<Seen>) {
     let library = ["socket", "connect", "syscall", "__libc_start_main"].iter().all(|n| defined(n));
     let bits = if elf.machine == 62 { elf.bits } else { 32 };
     let (mut unknown, mut calls) = (false, 0);
+    // The two readings find the same call twice.
+    let mut found = std::collections::HashSet::new();
     for code in &elf.code {
         syscalls(code, bits, |address, number, wide| match number {
-            Some(number) if network(number, wide) => {
+            Some(number) if network(number, wide) && found.insert(address) => {
                 if library {
                     calls = 1;
                 } else {

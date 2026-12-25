@@ -359,8 +359,12 @@ fn line(out: &mut String, head: &str, body: &str) {
                 fresh = false;
                 break;
             }
-            if fresh {
-                // A word longer than a line is cut.
+            if fresh || (length > WIDTH - MARK.len() && width + 2 < WIDTH) {
+                // A word longer than a line is cut, and begins where it can.
+                if !fresh {
+                    current.push(' ');
+                    width += 1;
+                }
                 let mut used = width;
                 let cut = rest.char_indices().find(|(_, c)| {
                     used += columns(*c);

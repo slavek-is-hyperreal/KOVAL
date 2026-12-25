@@ -1603,6 +1603,10 @@ msgid "this file is signed already: sign what `koval plugin pack` wrote"
 msgstr "ten plik jest już podpisany: podpisz to, co zapisał `koval plugin pack`"
 
 #: clients/cli/src/plugin/check.rs
+msgid "it is not signed, and a publisher file was given"
+msgstr "nie jest podpisana, a podano plik wydawcy"
+
+#: clients/cli/src/plugin/check.rs
 msgid "the file given with --against is not a package that can be read"
 msgstr "pliku podanego w --against nie da się odczytać jako paczki"
 
@@ -2175,6 +2179,10 @@ msgstr "Webhooki: powiadomienia o zleceniach pod wskazany adres"
 #: koval --help
 msgid "Register a new webhook target endpoint with HMAC signing secret"
 msgstr "Dodaj webhook z sekretem do podpisu HMAC"
+
+#: koval --help
+msgid "File that holds the signing secret (one line, at least 32 bytes); - reads it from standard input"
+msgstr "Plik z sekretem do podpisu (jedna linia, co najmniej 32 bajty); - czyta go ze standardowego wejścia"
 
 #: koval --help
 msgid "List registered webhooks for the active token"

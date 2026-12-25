@@ -491,7 +491,10 @@ fn examine(path: &Path, publishers: Option<&Publishers>, temp: &Path, older: Opt
                     "not_checked"
                 }
                 // A publisher was named: what it did not sign is refused.
-                (_, Some(Err(e))) => {
+                (signed, Some(Err(e))) => {
+                    // The format's sentence for an empty signature part is
+                    // about lengths.
+                    let e = if signed { e } else { koval_plugin_format::Error::new(e.kind, text!("it is not signed, and a publisher file was given")) };
                     findings.add(refusal(e));
                     "refused"
                 }
