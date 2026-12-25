@@ -12,7 +12,6 @@ koval-log = { path = "../../formats/log" }
 libc = "0.2"
 zeroize = "1"
 # Free disk space (statvfs, only in src/room.rs).
-libc = "0.2"
 tokio = { version = "1.38", features = ["full"] }
 axum = { version = "0.7", features = ["multipart"] }
 # fallible_uint: usize/u64 conversions (checked), as rusqlite 0.31 had by default.
