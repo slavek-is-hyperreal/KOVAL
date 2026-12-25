@@ -650,6 +650,9 @@ submodule_depth = 2      # default 1: only the project's own submodules
   link. `update = ...` of anything but `checkout` (in particular `!command`)
   is refused, as is a submodule without a `.gitmodules` entry. All of these
   fail the job with `KV-B0005` (`submodule_refused`) before any build starts.
+- The project, its submodules and its crates share one limit of size and time
+  (`KV-B0011`, `source_limit`; the server's settings are in
+  [development.md](development.md)).
 - Each submodule's path, URL and commit is recorded in
   `build_metadata.source.submodules` and in the cache key.
 

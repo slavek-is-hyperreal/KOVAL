@@ -1581,6 +1581,7 @@ dependencies = [
  "jsonwebtoken",
  "koval-lang",
  "koval-provenance",
+ "libc",
  "reqwest",
  "ring",
  "rusqlite",

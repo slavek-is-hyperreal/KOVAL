@@ -204,7 +204,7 @@ mod tests {
     /// The first argument of every call that starts a program.
     fn started(code: &str) -> Vec<String> {
         let mut found = Vec::new();
-        for call in ["Command::new(", "run_with_timeout(", "run_with_timeout_ex(", "run_ok(", "system_tool("] {
+        for call in ["Command::new(", "run_with_timeout(", "run_with_timeout_ex(", "run_watched(", "start_command(", "run_ok(", "system_tool("] {
             for (at, _) in code.match_indices(call) {
                 if code[..at].ends_with("fn ") {
                     continue;
@@ -238,11 +238,10 @@ mod tests {
             (r#"backend/rust.rs"#, r#"tool"#, r#"`rustc -vV` / `cargo -vV`: the toolchain field"#),
             (r#"backend/rust.rs"#, r#""tar""#, r#"packs a build without a VM; the files in the archive do not depend on it"#),
             (r#"worker.rs"#, r#""tar""#, r#"packs; the files in the archive do not depend on it"#),
-            (r#"worker.rs"#, r#""git""#, r#"reads the commit, which is in the key"#),
             (r#"worker.rs"#, r#""kill""#, r#"stops a build"#),
             (r#"worker.rs"#, r#"program"#, r#"the runner behind `run_with_timeout`: its callers are listed"#),
-            (r#"submodules.rs"#, r#""git""#, r#"fetches the pinned commits, which are in the key"#),
-            (r#"source.rs"#, r#""git""#, r#"`git --version`: decides whether a source is fetched, not what is built from it"#),
+            (r#"hostgit.rs"#, r#"program"#, r#"git, through `prlimit` when the host has it: fetches the commits, which are in the key"#),
+            (r#"hostgit.rs"#, r#""git""#, r#"`git --version`: decides whether a source is fetched, not what is built from it"#),
             (r#"fetch.rs"#, r#""rustc""#, r#"finds the toolchain whose cargo is hashed"#),
             (r#"fetch.rs"#, r#""bwrap""#, r#"isolates the vendoring cargo, which is hashed"#),
             (r#"pgo.rs"#, r#""rustc""#, r#"finds llvm-profdata; the merged profile is hashed"#),

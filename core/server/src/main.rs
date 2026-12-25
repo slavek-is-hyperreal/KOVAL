@@ -42,6 +42,8 @@ pub mod timetravel;
 pub mod extlink;
 pub mod extlink_sites;
 pub mod fetch;
+pub mod hostgit;
+pub mod room;
 pub mod oidc;
 pub mod admin;
 pub mod passes;
@@ -60,6 +62,8 @@ mod stream_tests;
 mod plan_tests;
 #[cfg(test)]
 mod pgo_tests;
+#[cfg(test)]
+mod hostgit_tests;
 #[cfg(test)]
 mod revoke_tests;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
