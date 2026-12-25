@@ -295,7 +295,6 @@ struct Wish {
     status: Status,
     asked_at: i64,
     asked_ms: i64,
-    until_ms: i64,
     shown_ms: Option<i64>,
     digest: Option<String>,
     word: Option<String>,
@@ -303,7 +302,7 @@ struct Wish {
     pl: Option<String>,
 }
 
-const WISH: &str = "id, number, client, place, address, act, object, values_json, status, asked_at, asked_ms, until_ms, shown_ms, digest, word, en, pl";
+const WISH: &str = "id, number, client, place, address, act, object, values_json, status, asked_at, asked_ms, shown_ms, digest, word, en, pl";
 
 fn wish_of(r: &rusqlite::Row) -> Result<Wish, rusqlite::Error> {
     Ok(Wish {
@@ -318,12 +317,11 @@ fn wish_of(r: &rusqlite::Row) -> Result<Wish, rusqlite::Error> {
         status: Status::of(&r.get::<_, String>(8)?),
         asked_at: r.get(9)?,
         asked_ms: r.get(10)?,
-        until_ms: r.get(11)?,
-        shown_ms: r.get(12)?,
-        digest: r.get(13)?,
-        word: r.get(14)?,
-        en: r.get(15)?,
-        pl: r.get(16)?,
+        shown_ms: r.get(11)?,
+        digest: r.get(12)?,
+        word: r.get(13)?,
+        en: r.get(14)?,
+        pl: r.get(15)?,
     })
 }
 
@@ -370,12 +368,6 @@ fn word(name: &str, digest: &[u8; 48]) -> String {
 fn same_word(typed: &str, word: &str) -> bool {
     let typed: Vec<&str> = typed.split_whitespace().collect();
     typed.join(" ").eq_ignore_ascii_case(word)
-}
-
-/// What a proven factor did for one call.
-enum Opened {
-    Yes(Option<Used>),
-    No(NoProof),
 }
 
 impl Engine {
@@ -498,6 +490,7 @@ impl Engine {
 
     /// Keeps a wish. Nothing is looked up that the asker does not own: the
     /// answer is the same whether the object exists or not.
+    #[allow(clippy::too_many_arguments)]
     pub fn ask(&self, conn: &Connection, who: &Who, action: &str, object: &str, values: &Value, address: &str, log: &Logbook) -> Result<Answer, No> {
         let act = self.act(action)?;
         let values_json = values.to_string();
@@ -625,14 +618,11 @@ impl Engine {
     }
 
     /// With the administrator's part open, or a factor for this one thing.
-    fn open(&self, tx: &Connection, who: &Who, number: &str, purpose: Purpose, proof: Option<&Proof>) -> Result<Opened, rusqlite::Error> {
+    fn open(&self, tx: &Connection, who: &Who, number: &str, purpose: Purpose, proof: Option<&Proof>) -> Result<Result<(), NoProof>, rusqlite::Error> {
         Ok(match proof {
-            None if who.standing.part_open => Opened::Yes(None),
-            None => Opened::No(NoProof::NoFactor),
-            Some(p) => match self.confirm(tx, who, number, purpose, p)? {
-                Ok(used) => Opened::Yes(Some(used)),
-                Err(no) => Opened::No(no),
-            },
+            None if who.standing.part_open => Ok(()),
+            None => Err(NoProof::NoFactor),
+            Some(p) => self.confirm(tx, who, number, purpose, p)?.map(drop),
         })
     }
 
@@ -696,8 +686,8 @@ impl Engine {
                     return Err(No::Right(act.action()));
                 }
                 match self.open(&tx, who, number, Purpose::Show, proof)? {
-                    Opened::No(no) => Err(No::Proof(no)),
-                    Opened::Yes(_) => self.show_now(&tx, who, act, &wish).map_err(stopped),
+                    Err(no) => Err(No::Proof(no)),
+                    Ok(()) => self.show_now(&tx, who, act, &wish).map_err(stopped),
                 }
             }
         };
@@ -718,8 +708,8 @@ impl Engine {
         let answer = match self.waiting(&tx, who, number)? {
             Err(no) => Err(no),
             Ok(wish) => match self.open(&tx, who, number, if disown { Purpose::Disown } else { Purpose::Refuse }, proof)? {
-                Opened::No(no) => Err(No::Proof(no)),
-                Opened::Yes(_) if disown => {
+                Err(no) => Err(No::Proof(no)),
+                Ok(()) if disown => {
                     let n = tx.execute(
                         "UPDATE acts SET status = 'refused', disowned = 1, ended_at = ?4, values_json = '{}'
                          WHERE person = ?1 AND client = ?2 AND place = ?3 AND status = 'waiting'",
@@ -730,7 +720,7 @@ impl Engine {
                     }
                     Ok((n, wish))
                 }
-                Opened::Yes(_) => end(&tx, wish.id, Status::Refused, now).map(|()| Ok((1, wish)))?,
+                Ok(()) => end(&tx, wish.id, Status::Refused, now).map(|()| Ok((1, wish)))?,
             },
         };
         tx.commit()?;
