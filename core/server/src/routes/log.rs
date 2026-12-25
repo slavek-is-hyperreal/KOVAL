@@ -4,16 +4,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::{
-    extract::{Path, State},
+    extract::{Extension, Path, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::sse::{Event, KeepAlive, Sse},
     response::{IntoResponse, Response},
 };
-use schema::Token;
-
 use crate::auth;
 use crate::db;
 use crate::live::{JobLive, LineSplitter, StreamSlot};
+use crate::rights::Caller;
 use crate::routes::AppState;
 
 /// Job ids are UUIDs; anything else never reaches the filesystem.
@@ -25,20 +24,14 @@ pub fn is_job_id(s: &str) -> bool {
         })
 }
 
-/// Authenticates the request (`need`), then applies the access rule of
-/// status, binary and log: the owning principal or an administrator. Any
-/// other caller gets the same 404 as for a missing job (`not_found`).
-pub fn authorize_job(state: &AppState, headers: &HeaderMap, job_id: &str, need: auth::Need, not_found: &str) -> Result<Token, Response> {
-    let token_str = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "))
-        .ok_or_else(|| crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"))?;
+/// The access rule of one job's routes: the owner, or a request that reaches
+/// others' jobs with the action of its route. Any other caller gets the same
+/// 404 as for a missing job (`not_found`).
+#[allow(clippy::result_large_err)]
+pub fn authorize_job(state: &AppState, caller: &Caller, job_id: &str, not_found: &str) -> Result<(), Response> {
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
-    let token = auth::authenticate_request(&state.auth, &conn, token_str, crate::clock::now(), state.rate_limit_limit, need)
-        .map_err(|e| auth::error_response(&e))?;
-    match db::job_accessible_to(&conn, job_id, token.id) {
-        Ok(true) => Ok(token),
+    match db::job_accessible_to(&conn, job_id, caller.id, caller.others) {
+        Ok(true) => Ok(()),
         Ok(false) => Err(crate::apierr::err(StatusCode::NOT_FOUND, not_found)),
         Err(_) => Err(crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, "Database error")),
     }
@@ -46,14 +39,11 @@ pub fn authorize_job(state: &AppState, headers: &HeaderMap, job_id: &str, need: 
 
 /// `GET /build/:id/log`: the full build log of a sandboxed job (text/plain).
 /// Same access rule as status and binary: owner or admin, else 404.
-pub async fn log_handler(State(state): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
-    if headers.get(header::AUTHORIZATION).is_none() {
-        return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header");
-    }
+pub async fn log_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Path(job_id): Path<String>) -> Response {
     if !is_job_id(&job_id) {
         return crate::apierr::err(StatusCode::NOT_FOUND, "Build log not found");
     }
-    if let Err(r) = authorize_job(&state, &headers, &job_id, auth::Need::Read, "Build log not found") {
+    if let Err(r) = authorize_job(&state, &caller, &job_id, "Build log not found") {
         return r;
     }
     let path = crate::worker::job_log_path(&state.artifacts_dir, &job_id);
@@ -107,18 +97,19 @@ pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
 ///
 /// `Last-Event-ID` resumes after that line; ids are `n`, or `2-n` once the
 /// log has two builds.
-pub async fn log_stream_handler(State(state): State<AppState>, headers: HeaderMap, Path(job_id): Path<String>) -> Response {
-    if headers.get(header::AUTHORIZATION).is_none() {
-        return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header");
-    }
+pub async fn log_stream_handler(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(job_id): Path<String>,
+) -> Response {
     if !is_job_id(&job_id) {
         return crate::apierr::err(StatusCode::NOT_FOUND, "Job not found");
     }
-    let token = match authorize_job(&state, &headers, &job_id, auth::Need::Read, "Job not found") {
-        Ok(t) => t,
-        Err(r) => return r,
-    };
-    let slot = match state.streams.acquire(token.id) {
+    if let Err(r) = authorize_job(&state, &caller, &job_id, "Job not found") {
+        return r;
+    }
+    let slot = match state.streams.acquire(caller.id) {
         Some(s) => s,
         None => {
             return crate::apierr::err_retry(StatusCode::TOO_MANY_REQUESTS, "Too many open log streams", auth::RETRY_AFTER_S);
@@ -138,7 +129,8 @@ pub async fn log_stream_handler(State(state): State<AppState>, headers: HeaderMa
         _slot: slot,
         mode: Mode::Watch,
         last_status: None,
-        principal: token.id,
+        principal: caller.id,
+        others: caller.others,
         checked: tokio::time::Instant::now(),
         out: VecDeque::new(),
         done: false,
@@ -182,6 +174,8 @@ struct Stream {
     mode: Mode,
     last_status: Option<(String, Option<&'static str>)>,
     principal: i64,
+    /// Whether the opening request reached others' jobs; not looked at again.
+    others: bool,
     /// When the caller's access was last checked.
     checked: tokio::time::Instant,
     out: VecDeque<Event>,
@@ -238,7 +232,7 @@ impl Stream {
         self.checked = tokio::time::Instant::now();
         let conn = self.state.conn.lock().unwrap_or_else(|e| e.into_inner());
         db::principal_is_active(&conn, self.principal, crate::clock::now()).unwrap_or(false)
-            && db::job_accessible_to(&conn, &self.job_id, self.principal).unwrap_or(false)
+            && db::job_accessible_to(&conn, &self.job_id, self.principal, self.others).unwrap_or(false)
     }
 
     /// Starts the line numbers again; a client that already has lines is told.

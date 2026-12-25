@@ -61,11 +61,64 @@ pub fn migrate_tokens_table(conn: &Connection) -> Result<(), rusqlite::Error> {
     if !column_exists(conn, "tokens", "restored_at")? {
         conn.execute("ALTER TABLE tokens ADD COLUMN restored_at TEXT;", [])?;
     }
+    // Who a row is: its written kind, and for a person or service of the
+    // identity provider the pair issuer and subject.
+    if !column_exists(conn, "tokens", "issuer")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN issuer TEXT;", [])?;
+    }
+    if !column_exists(conn, "tokens", "kind")? {
+        // Only here, once, is a kind concluded from the other columns.
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("ALTER TABLE tokens ADD COLUMN kind TEXT;", [])?;
+        tx.execute(
+            "UPDATE tokens SET kind = CASE WHEN subject IS NOT NULL THEN ?1 WHEN expires_at IS NOT NULL THEN ?2 ELSE ?3 END",
+            params![KIND_PERSON, KIND_BREAK_GLASS, KIND_API_TOKEN],
+        )?;
+        tx.commit()?;
+    }
+    // One row per issuer and subject: the same `sub` of another provider is another person.
+    conn.execute("DROP INDEX IF EXISTS idx_tokens_subject;", [])?;
     conn.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_subject ON tokens(subject) WHERE subject IS NOT NULL;",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_person ON tokens(issuer, subject) WHERE subject IS NOT NULL;",
         [],
     )?;
     Ok(())
+}
+
+/// The kinds of rows. A service's row says so from its first sign-in.
+pub const KIND_PERSON: &str = "person";
+pub const KIND_SERVICE: &str = "service";
+pub const KIND_BREAK_GLASS: &str = "break_glass";
+/// An API token of an earlier version: it never signs in.
+pub const KIND_API_TOKEN: &str = "api_token";
+/// Tests only: a user that signs in with a chosen string.
+#[cfg(test)]
+pub const KIND_TEST: &str = "test";
+
+/// The unique `token_hash` of a row of the identity provider. No secret: the
+/// row can never be presented as a token.
+fn person_hash(issuer: &str, subject: &str) -> String {
+    format!("oidc${}", crate::auth::sha256_hex(&format!("{}:{issuer}{subject}", issuer.len())))
+}
+
+/// Binds the rows of earlier versions, which hold a subject alone, to the
+/// configured issuer. Once: a bound row is never bound again. Call before the
+/// server answers anything.
+pub fn bind_issuer(conn: &Connection, issuer: &str) -> Result<usize, rusqlite::Error> {
+    let rows: Vec<(i64, String)> = conn
+        .prepare("SELECT id, subject FROM tokens WHERE issuer IS NULL AND subject IS NOT NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let tx = conn.unchecked_transaction()?;
+    let mut bound = 0;
+    for (id, subject) in rows {
+        bound += tx.execute(
+            "UPDATE OR IGNORE tokens SET issuer = ?2, token_hash = ?3 WHERE id = ?1 AND issuer IS NULL",
+            params![id, issuer, person_hash(issuer, &subject)],
+        )?;
+    }
+    tx.commit()?;
+    Ok(bound)
 }
 
 /// Job statuses. `cancelled` is final, like `done` and `failed`.
@@ -412,8 +465,8 @@ pub fn get_active_tokens_by_prefix(conn: &Connection, prefix: &str) -> Result<Ve
 /// rows, jobs, caches and provenance stay. Returns how many were switched off.
 pub fn deactivate_api_tokens(conn: &Connection) -> Result<usize, rusqlite::Error> {
     let ids: Vec<i64> = conn
-        .prepare("SELECT id FROM tokens WHERE is_active = 1 AND subject IS NULL AND expires_at IS NULL")?
-        .query_map([], |r| r.get(0))?
+        .prepare("SELECT id FROM tokens WHERE is_active = 1 AND subject IS NULL AND IFNULL(kind, ?1) = ?1")?
+        .query_map([KIND_API_TOKEN], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
     for id in &ids {
         revoke_token(conn, *id)?;
@@ -421,7 +474,9 @@ pub fn deactivate_api_tokens(conn: &Connection) -> Result<usize, rusqlite::Error
     Ok(ids.len())
 }
 
-/// Returns true if the token row exists, is active and carries the admin flag.
+/// Tests only: the admin columns of a row. They are no source of rights: what
+/// a request may do is computed from the request itself (`rights`).
+#[cfg(test)]
 pub fn is_token_admin(conn: &Connection, id: i64) -> Result<bool, rusqlite::Error> {
     let v: Option<i64> = conn
         .query_row(
@@ -437,42 +492,43 @@ pub fn is_token_admin(conn: &Connection, id: i64) -> Result<bool, rusqlite::Erro
 /// these rows can never be matched by a presented legacy token.
 pub const OIDC_ROW_PREFIX: &str = "oidc";
 
-/// Finds or creates the principal row for a Keycloak `sub` and refreshes its
-/// display name and admin flag. Returns the row as a `Token` (`is_active`
-/// reflects an administrator having revoked the principal).
-pub fn upsert_oidc_principal(
+/// Finds or creates the row of `subject` at `issuer` and refreshes its display
+/// name and written kind. Returns the row as a `Token` (`is_active` reflects an
+/// administrator having revoked the principal). The row gives no rights.
+pub fn upsert_principal(
     conn: &Connection,
-    sub: &str,
-    hash: &str,
+    issuer: &str,
+    subject: &str,
+    kind: &str,
     name: &str,
     created_at: &str,
-    admin: bool,
 ) -> Result<Token, rusqlite::Error> {
     conn.execute(
-        "INSERT OR IGNORE INTO tokens (token_hash, name, created_at, is_active, is_admin, token_prefix, subject, oidc_admin)
-         VALUES (?1, ?2, ?3, 1, 0, ?4, ?5, ?6)",
-        params![hash, name, created_at, OIDC_ROW_PREFIX, sub, admin as i64],
+        "INSERT OR IGNORE INTO tokens (token_hash, name, created_at, is_active, is_admin, token_prefix, issuer, subject, kind)
+         VALUES (?1, ?2, ?3, 1, 0, ?4, ?5, ?6, ?7)",
+        params![person_hash(issuer, subject), name, created_at, OIDC_ROW_PREFIX, issuer, subject, kind],
     )?;
     conn.execute(
-        "UPDATE tokens SET oidc_admin = ?1, name = ?2 WHERE subject = ?3",
-        params![admin as i64, name, sub],
+        "UPDATE tokens SET name = ?3, kind = ?4 WHERE issuer = ?1 AND subject = ?2",
+        params![issuer, subject, name, kind],
     )?;
     conn.query_row(
-        "SELECT id, token_hash, name, created_at, is_active FROM tokens WHERE subject = ?1",
-        params![sub],
-        |row| {
-            let active: i32 = row.get(4)?;
-            Ok(Token { id: row.get(0)?, token_hash: row.get(1)?, name: row.get(2)?, created_at: row.get(3)?, is_active: active == 1 })
-        },
+        "SELECT id, token_hash, name, created_at, is_active FROM tokens WHERE issuer = ?1 AND subject = ?2",
+        params![issuer, subject],
+        |r| Ok(Token { id: r.get(0)?, token_hash: r.get(1)?, name: r.get(2)?, created_at: r.get(3)?, is_active: r.get(4)? }),
     )
 }
 
-pub fn note_build_role(conn: &Connection, sub: &str, can: bool) -> Result<(), rusqlite::Error> {
-    conn.execute("UPDATE tokens SET can_build = ?2 WHERE subject = ?1 AND can_build != ?2", params![sub, can as i64]).map(drop)
+/// Tests only: a person's row without a sign-in.
+#[cfg(test)]
+pub fn upsert_oidc_principal(conn: &Connection, sub: &str, _hash: &str, name: &str, created_at: &str, _admin: bool) -> Result<Token, rusqlite::Error> {
+    upsert_principal(conn, "", sub, KIND_PERSON, name, created_at)
 }
 
-/// Name of break-glass token rows.
-pub const BREAK_GLASS_NAME: &str = "break-glass";
+/// The written kind of a row.
+pub fn token_kind(conn: &Connection, id: i64) -> Result<Option<String>, rusqlite::Error> {
+    conn.query_row("SELECT kind FROM tokens WHERE id = ?1", params![id], |r| r.get(0))
+}
 
 /// Inserts a break-glass token: admin (through `oidc_admin`, so it never
 /// counts as a bootstrap admin) and expiring. Earlier break-glass tokens are
@@ -480,9 +536,9 @@ pub const BREAK_GLASS_NAME: &str = "break-glass";
 pub fn insert_break_glass(conn: &Connection, hash: &str, prefix: &str, created_at: &str, expires_at: &str) -> Result<i64, rusqlite::Error> {
     conn.execute("UPDATE tokens SET is_active = 0 WHERE name = ?1", params![BREAK_GLASS_NAME])?;
     conn.execute(
-        "INSERT INTO tokens (token_hash, name, created_at, is_active, is_admin, token_prefix, oidc_admin, expires_at)
-         VALUES (?1, ?2, ?3, 1, 0, ?4, 1, ?5)",
-        params![hash, BREAK_GLASS_NAME, created_at, prefix, expires_at],
+        "INSERT INTO tokens (token_hash, name, created_at, is_active, is_admin, token_prefix, oidc_admin, expires_at, kind)
+         VALUES (?1, ?2, ?3, 1, 0, ?4, 1, ?5, ?6)",
+        params![hash, BREAK_GLASS_NAME, created_at, prefix, expires_at, KIND_BREAK_GLASS],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -767,16 +823,17 @@ pub fn get_job_details(conn: &Connection, id: &str) -> Result<Option<JobDetails>
     .optional()
 }
 
-/// True if the job exists and the caller owns it, or the caller is an admin.
-/// A missing job and a foreign job are indistinguishable to the caller.
-pub fn job_accessible_to(conn: &Connection, job_id: &str, token_id: i64) -> Result<bool, rusqlite::Error> {
+/// True if the job exists and the caller owns it, or the request reaches the
+/// jobs of others (`others`). A missing job and a foreign job are
+/// indistinguishable to the caller.
+pub fn job_accessible_to(conn: &Connection, job_id: &str, token_id: i64, others: bool) -> Result<bool, rusqlite::Error> {
     let owner: Option<i64> = conn
         .query_row("SELECT token_id FROM jobs WHERE id = ?1", params![job_id], |row| row.get(0))
         .optional()?;
     match owner {
         None => Ok(false),
         Some(o) if o == token_id => Ok(true),
-        Some(_) => is_token_admin(conn, token_id),
+        Some(_) => Ok(others),
     }
 }
 

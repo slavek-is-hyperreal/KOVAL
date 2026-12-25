@@ -457,7 +457,7 @@ fn server(root: &Path, sandbox: Option<crate::sandbox::Config>, timeout: Duratio
         streams: Default::default(),
         plans: Arc::new(PlanSettings { slots: Arc::new(StreamSlots::new(1, 2)), timeout, dir: plans.clone(), sandbox }),
     };
-    let app = Router::new().route("/plan", post(crate::routes::plan::plan_handler)).with_state(state.clone());
+    let app = crate::router(state.clone());
     Server { app, state, plans, token }
 }
 

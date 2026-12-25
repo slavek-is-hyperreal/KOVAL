@@ -34,14 +34,7 @@ fn app(rate: usize) -> Router {
             streams: Default::default(),
             plans: Default::default(),
     };
-    Router::new()
-        .route("/build", post(routes::build::build_handler))
-        .route("/build/:id/status", get(routes::status::status_handler))
-        .route("/jobs", get(routes::jobs::list_jobs_handler))
-        .route("/tokens", axum::routing::get(routes::tokens::list_tokens_handler))
-        .route("/tokens/:id", delete(routes::tokens::delete_token_handler))
-        .fallback(crate::apierr::not_found_fallback)
-        .with_state(state)
+    crate::router(state)
 }
 
 async fn call(app: &Router, method: &str, uri: &str, bearer: Option<&str>, body: &str) -> (StatusCode, Option<String>, Value) {
@@ -181,7 +174,7 @@ async fn forced_db_error_does_not_leak_internal_text() {
             streams: Default::default(),
             plans: Default::default(),
     };
-    let app = Router::new().route("/jobs", get(routes::jobs::list_jobs_handler)).with_state(state);
+    let app = crate::router(state);
     let (s, _, v) = call(&app, "GET", "/jobs", Some("alice_bearer"), "").await;
     assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
     assert_err(&v, "KV-I0001");

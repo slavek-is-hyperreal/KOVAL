@@ -125,8 +125,10 @@ impl From<std::io::Error> for Refused {
     }
 }
 
-/// The maker must be active and, as far as the server has seen, allowed to build.
-const MAKER_MAY_BUILD: &str = "EXISTS (SELECT 1 FROM tokens t WHERE t.id = install_grants.token_id AND t.is_active = 1 AND t.can_build = 1)";
+/// The maker's account must still be active. Their rights were asked for when
+/// the code was made; a role to build that is later seen to be gone ends the
+/// grant ([`end_for_lost_role`]).
+const MAKER_ACTIVE: &str = "EXISTS (SELECT 1 FROM tokens t WHERE t.id = install_grants.token_id AND t.is_active = 1)";
 
 pub struct Made {
     pub id: i64,
@@ -202,7 +204,7 @@ pub fn exchange(conn: &Connection, code: &str, project: &str, git_ref: &str, fro
             &format!(
                 "UPDATE install_grants SET used_at = ?4, used_from = ?5, pass_hash = ?6, pass_expires = ?7
                  WHERE code_hash = ?1 AND project = ?2 AND git_ref = ?3 AND used_at IS NULL AND ended_at IS NULL
-                   AND code_expires > ?4 AND {MAKER_MAY_BUILD}
+                   AND code_expires > ?4 AND {MAKER_ACTIVE}
                    AND (SELECT COUNT(*) FROM install_grants o WHERE o.token_id = install_grants.token_id AND o.used_at > ?4 - 3600) < {PASSES_PER_HOUR}
                  RETURNING id, token_id"
             ),
@@ -255,6 +257,7 @@ fn why_not(conn: &Connection, hash: &str, project: &str, git_ref: &str, from: &s
 }
 
 /// A pass as a handler sees it.
+#[derive(Debug, Clone)]
 pub struct Pass {
     pub id: i64,
     pub owner: i64,
@@ -269,7 +272,7 @@ pub fn find(conn: &Connection, raw: &str, now: i64) -> Result<Pass, Refused> {
     conn.query_row(
         &format!(
             "SELECT id, token_id, project, git_ref, job_id, request_hash FROM install_grants
-             WHERE pass_hash = ?1 AND ended_at IS NULL AND pass_expires > ?2 AND {MAKER_MAY_BUILD}"
+             WHERE pass_hash = ?1 AND ended_at IS NULL AND pass_expires > ?2 AND {MAKER_ACTIVE}"
         ),
         params![pass_hash(raw), now],
         |r| Ok(Pass { id: r.get(0)?, owner: r.get(1)?, project: r.get(2)?, git_ref: r.get(3)?, job_id: r.get(4)?, request_hash: r.get(5)? }),
@@ -293,6 +296,18 @@ pub fn end_all_of(conn: &Connection, owner: i64, now: i64) -> Result<(), rusqlit
     conn.execute(
         "UPDATE install_grants SET ended_at = ?2, note = 'the account was blocked' WHERE token_id = ?1 AND ended_at IS NULL",
         params![owner, now],
+    )
+    .map(drop)
+}
+
+/// A sign-in of the maker without the role to build ends what they had open.
+/// Only a token issued after the code was made counts (`issued_before` is its
+/// time plus the allowed clock skew), so an old token takes nothing away.
+pub fn end_for_lost_role(conn: &Connection, owner: i64, issued_before: i64, now: i64) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "UPDATE install_grants SET ended_at = ?3, note = 'the role to build was taken away'
+         WHERE token_id = ?1 AND ended_at IS NULL AND created_at <= ?2",
+        params![owner, issued_before, now],
     )
     .map(drop)
 }

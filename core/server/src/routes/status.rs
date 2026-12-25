@@ -1,20 +1,20 @@
 use axum::{
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    extract::{Extension, Path, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
 
-use crate::auth;
+use crate::rights::Caller;
 use crate::db;
 use crate::routes::AppState;
 
 pub async fn status_handler(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(caller): Extension<Caller>,
     Path(job_id): Path<String>,
 ) -> Response {
-    let pass = match crate::routes::passes::may_read_job(&state, &headers, &job_id, auth::Need::Poll, "Job not found") {
+    let pass = match crate::routes::passes::may_read_job(&state, &caller, &job_id, "Job not found") {
         Ok(p) => p,
         Err(r) => return r,
     };

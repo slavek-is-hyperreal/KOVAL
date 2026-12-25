@@ -50,6 +50,9 @@ pub mod live;
 pub mod apierr;
 pub mod clock;
 pub mod advisories;
+#[allow(dead_code, unused_imports)]
+mod rolemap;
+pub mod rights;
 #[cfg(test)]
 mod oidc_tests;
 #[cfg(test)]
@@ -62,6 +65,8 @@ mod plan_tests;
 mod pgo_tests;
 #[cfg(test)]
 mod revoke_tests;
+#[cfg(test)]
+mod rights_tests;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 mod install_pass_tests;
 
@@ -90,36 +95,10 @@ fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io::Result<()
     f.sync_all()
 }
 
-/// Every route of the server, with what stands in front of them.
+/// Every route of the server (`routes::table`), with what stands in front of
+/// them all.
 fn router(state: AppState) -> Router {
-    let routes = Router::new()
-        .route("/build", post(routes::build::build_handler))
-        .route("/plan", post(routes::plan::plan_handler))
-        .route("/build/:id/status", get(routes::status::status_handler))
-        .route("/build/:id/binary", get(routes::binary::binary_handler))
-        .route("/build/:id/log", get(routes::log::log_handler))
-        .route("/build/:id/log/stream", get(routes::log::log_stream_handler))
-        .route("/build/:id/cancel", post(routes::cancel::cancel_handler))
-        .route("/build/:id/provenance", get(routes::provenance::bundle_handler))
-        .route("/keys", get(routes::provenance::keys_handler))
-        .route("/log/checkpoint", get(routes::provenance::checkpoint_handler))
-        .route("/webhooks", post(routes::webhooks::register_webhook_handler).get(routes::webhooks::list_webhooks_handler))
-        .route("/webhooks/:id", axum::routing::delete(routes::webhooks::delete_webhook_handler))
-        .route("/tokens", get(routes::tokens::list_tokens_handler))
-        .route("/tokens/:id", axum::routing::delete(routes::tokens::delete_token_handler))
-        .route("/tokens/:id/restore", post(routes::tokens::restore_token_handler))
-        .route("/install-codes", post(routes::passes::make_handler).get(routes::passes::list_handler))
-        .route("/install-codes/:id", axum::routing::delete(routes::passes::withdraw_handler))
-        .route("/install-pass", post(routes::passes::exchange_handler).layer(axum::extract::DefaultBodyLimit::max(4096)))
-        .route("/auth/config", get(routes::auth_config::auth_config_handler))
-        .route("/", get(|| async { "KOVAL server. The panel is the program koval-panel, the command line is koval.\n" }))
-        .route("/jobs", get(routes::jobs::list_jobs_handler))
-        .route("/whoami", get(routes::whoami::whoami_handler))
-        .route("/install/:project", get(routes::install::install_script_handler))
-        .route("/probe/static/:arch", get(routes::install::static_probe_handler))
-        .route("/forge/install", post(routes::install::forge_install_handler))
-        .route("/pgo/profiles/:instrument_job_id", post(routes::pgo::upload_profiles_handler))
-        .route("/pgo/profiles/:instrument_job_id/merged.profdata", get(routes::pgo::get_merged_profile_handler));
+    let routes = routes::table::router(&state);
     signin::guard(routes, &state)
         .fallback(apierr::not_found_fallback)
         .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
@@ -198,6 +177,10 @@ async fn main() {
     
     // Codes made before the restart cannot be matched any more.
     passes::end_open_codes(&conn, clock::unix_now()).expect("Failed to end old install codes");
+
+    // Rows of earlier versions hold a subject alone: they are people of the
+    // issuer configured now.
+    db::bind_issuer(&conn, &oidc_cfg.issuer).expect("Failed to bind the accounts to the issuer");
 
     // 3. API tokens of earlier versions stop working, before their waiting
     // jobs could be put back into the queue.
@@ -306,17 +289,7 @@ mod tests {
             plans: Default::default(),
         };
 
-        let app = Router::new()
-            .route("/build", post(routes::build::build_handler))
-            .route("/build/:id/status", get(routes::status::status_handler))
-            .route("/build/:id/log", get(routes::log::log_handler))
-            .route("/install/:project", get(routes::install::install_script_handler))
-            .route("/probe/static/:arch", get(routes::install::static_probe_handler))
-            .route("/forge/install", post(routes::install::forge_install_handler))
-            .route("/pgo/profiles/:instrument_job_id", post(routes::pgo::upload_profiles_handler))
-            .route("/pgo/profiles/:instrument_job_id/merged.profdata", get(routes::pgo::get_merged_profile_handler))
-            .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
-            .with_state(state);
+        let app = crate::router(state);
 
         (app, shared_conn, shared_queue, rx)
     }
@@ -1450,12 +1423,7 @@ mod tests {
             streams: Default::default(),
             plans: Default::default(),
         };
-        Router::new()
-            .route("/tokens", get(routes::tokens::list_tokens_handler))
-            .route("/tokens/:id", axum::routing::delete(routes::tokens::delete_token_handler))
-            .route("/tokens/:id/restore", post(routes::tokens::restore_token_handler))
-            .route("/whoami", get(routes::whoami::whoami_handler))
-            .with_state(state)
+        crate::router(state)
     }
 
     #[tokio::test]
@@ -1598,11 +1566,7 @@ mod tests {
             streams: Default::default(),
             plans: Default::default(),
         };
-        let app = Router::new()
-            .route("/build/:id/status", get(routes::status::status_handler))
-            .route("/build/:id/binary", get(routes::binary::binary_handler))
-            .route("/build/:id/log", get(routes::log::log_handler))
-            .with_state(state);
+        let app = crate::router(state);
 
         // Foreign token: indistinguishable from a missing job.
         assert_eq!(get_status(&app, "/build/job-own-1/status", "other_bearer").await, StatusCode::NOT_FOUND);
@@ -1630,7 +1594,7 @@ mod tests {
         std::fs::write(crate::provenance::bundle_path(&dir, JOB), b"{}").unwrap();
         let (queue, _rx) = JobQueue::new(5);
         let state = AppState { conn: Arc::new(Mutex::new(conn)), queue: Arc::new(queue), artifacts_dir: dir, rate_limit_limit: 100, auth: Default::default(), streams: Default::default(), plans: Default::default() };
-        let app = Router::new().route("/build/:id/provenance", get(routes::provenance::bundle_handler)).with_state(state);
+        let app = crate::router(state);
         let uri = format!("/build/{JOB}/provenance");
         assert_eq!(get_status(&app, &uri, "other_bearer").await, StatusCode::NOT_FOUND);
         assert_eq!(get_status(&app, &uri, "unknown").await, StatusCode::UNAUTHORIZED);
