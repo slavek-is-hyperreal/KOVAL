@@ -441,6 +441,10 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
 
     // 2. Input disk: src/, vendor/, meta/ with headroom for target/.
     let input = work.join("in");
+    // The copy, the input disk with its headroom and the output disk: the
+    // guest may fill both disks.
+    let needed = (dir_size(b.src) + b.vendor.map_or(0, dir_size)) * 3 + 7 * 1024 * 1024 * 1024;
+    crate::room::Limits::from_env().room(&cfg.jobs_dir, needed).map_err(|e| format!("{}: {}", crate::room::CODE_SERVER, e))?;
     copy_tree(b.src, &input.join("src"), work)?;
     if let Some(v) = b.vendor {
         copy_tree(v, &input.join("vendor"), work)?;

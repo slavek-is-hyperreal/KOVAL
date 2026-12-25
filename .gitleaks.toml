@@ -62,3 +62,21 @@ regexTarget = "secret"
 regexes = ['''^koval_0123456789abcdef_0123456789abcdef0123456789abcdef$''']
 paths = ['''^docs/(api|cli)\.md$''']
 condition = "AND"
+
+# The public fingerprint of the key that signs Linux releases (kernel.org/signature.html), not a secret.
+[[allowlists]]
+description = "public OpenPGP fingerprint of the kernel's signer"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^core/sandbox/kernel/build\.sh$''']
+regexes = ['''^647F28654894E3BD457199BE38DBBDC86092693E$''']
+
+# Tests of the search for private keys in plugin packages: only the frame of a key, its body is a format placeholder.
+[[allowlists]]
+description = "frames of keys without a key, in the tests of koval plugin check"
+targetRules = ["private-key"]
+condition = "AND"
+regexTarget = "match"
+paths = ['''^clients/cli/(src/plugin/inspect|tests/plugin)\.rs$''']
+regexes = ['''-----\\n(Proc-Type: 4\\n\\n)?\{\}''']

@@ -1,6 +1,6 @@
 # Continuous integration
 
-GitHub Actions workflows live in `.github/workflows/`. All except `promote`, `swarog-sde` and `rust-latest` run on push to `dev` and `test` and on pull requests to `main` (`cacheparams` and `doctor-action` on pull requests only when their paths change), use `permissions: contents: read` and need no secrets. All pin every third-party action by full commit SHA (the version is in a trailing comment). Downloaded tools (LLVM tarballs, gitleaks, Intel SDE) are verified against a pinned sha256.
+GitHub Actions workflows live in `.github/workflows/`. All except `promote`, `swarog-sde`, `rust-latest` and `vm-tests` run on push to `dev` and `test` and on pull requests to `main` (`cacheparams` and `doctor-action` on pull requests only when their paths change), use `permissions: contents: read` and need no secrets. All pin every third-party action by full commit SHA (the version is in a trailing comment). Downloaded tools (LLVM tarballs, gitleaks, Intel SDE) are verified against a pinned sha256.
 
 | Workflow | Jobs | What it does |
 |---|---|---|
@@ -15,6 +15,7 @@ GitHub Actions workflows live in `.github/workflows/`. All except `promote`, `sw
 | `promote.yml` | `promote` | After a push to `test`: moves `main` to the commit when every required workflow passed ([branches-and-releases.md](branches-and-releases.md)). Has `contents: write`. |
 | `docs.yml` | `links` | `scripts/check-md-links.py`: offline check of relative Markdown links; `docs/brand/build.py --check`: the generated brand files are current; `scripts/check-image-names.py`: the image builders, `server.env.example`, `setup.sh` and `docs/install.md` name the guest images alike (`scripts/test-check-image-names.py` checks that it does fail); `deploy/test-setup.py`: the wizard and `install-service.sh` against made-up systems (no root, network, Docker or VM). |
 | `kvm-probe.yml` | `probe` | Reports in the job summary whether `/dev/kvm` exists on the hosted runner. No Firecracker tests run. |
+| `vm-tests.yml` | `keys`, `kernel`, `boot`, `image-c`, `image-rust`, `vm` (4 groups), `jailer`, `amd`, `amd-missing`, `amd-again`, `amd-verdict`, `binaries`, `live`, `verdict` | On a push to `test` (and, for the first trials, `dev`): builds the guest kernel from the tree and boots it in Firecracker; builds both guest images, runs the server's VM tests and the jailer's self-test; repeats chosen tests on an AMD processor; installs KOVAL on a clean runner and uses it. Also every third day on `main`, to keep the caches. Does not decide about `main` yet. |
 
 ## Known state
 
@@ -26,6 +27,18 @@ GitHub Actions workflows live in `.github/workflows/`. All except `promote`, `sw
 - `deny.toml` allows MIT, Apache-2.0 (also `WITH LLVM-exception`), BSD-2/3-Clause, ISC, Zlib, NCSA, UPL-1.0, Unicode-3.0 and Unicode-DFS-2016, plus known per-crate exceptions with a reason (currently `webpki-roots`, CDLA-Permissive-2.0). Ignored advisories are listed in `deny.toml` with a reason and a review date.
 - gitleaks reads `.gitleaks.toml`: default rules plus narrow allowlists (by commit and file) for reviewed documentation examples. Never put a secret value in that file.
 - The workspace crates declare `license = "MIT"` (matching `LICENSE`) so that cargo-deny can classify them.
+
+## Virtual machine tests (`vm-tests.yml`)
+
+The workflow has not yet run on GitHub: disk space during the image builds and Firecracker on a hosted runner are unproven.
+
+- **The kernel** is built by `core/sandbox/kernel/build.sh` from the pinned kernel.org tarball (sha256 and signature checked) with the committed `config`; the script fails when `olddefconfig` would change that file.
+- **Caches.** Kernel: digest of `core/sandbox/kernel` and `scripts/ci-vm-images.sh`. A run on `test` reads caches of `test` and `main` only. Cache entries are not signed: the digest passed between jobs detects damage, not forgery; protection against that is GitHub's branch scoping.
+- **Images** are built by the scripts in `plugins/c` and `plugins/rust`; their key is a digest of that folder, SWARog, the test fixtures, the helper script and the ISO week, so Debian's security updates arrive at least weekly.
+- **Nothing is skipped quietly.** A VM test that prints `skipped:` fails its job; so do a wrong number of tests and a gated test that is in no group (`python3 -I scripts/ci-vm-tests.py check`).
+- **AMD.** GitHub does not let a workflow choose a processor. Each part starts 3 times, then up to 6 more; with no AMD the run fails and says so: run all jobs again (not only the failed ones).
+- **Live.** The job adds the provenance signing keys as a step of its own, because `deploy/setup.sh` does not make them. It runs on Ubuntu 26.04 and signs in with a break-glass token; the sign-in of a person and the one-time code are not covered.
+- **What stays local:** `deploy/test-two-machines.sh`, measurements, anything that touches a running server.
 
 ## Local equivalents
 

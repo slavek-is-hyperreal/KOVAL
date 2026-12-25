@@ -347,3 +347,327 @@ msgstr "Żeby ją sprawdzić: po porównaniu z operatorem zapisz klucze serwera 
 #: core/server/src/assets/install.sh
 msgid "The SHA-256 of the archive installed here: %s"
 msgstr "SHA-256 zainstalowanego tu archiwum: %s"
+
+#: core/server/src/rolemap/decide.rs
+msgid "the token has no usable text at {place}"
+msgstr "w tokenie nie ma użytecznego tekstu w miejscu {place}"
+
+#: core/server/src/rolemap/decide.rs
+msgid "the token holds no claims"
+msgstr "token nie zawiera żadnych oświadczeń (claims)"
+
+#: core/server/src/rolemap/decide.rs
+msgid "not an access token"
+msgstr "to nie jest token dostępu"
+
+#: core/server/src/rolemap/decide.rs
+msgid "the header says the token is of another type"
+msgstr "według nagłówka to token innego typu"
+
+#: core/server/src/rolemap/decide.rs
+msgid "wrong issuer"
+msgstr "inny wystawca"
+
+#: core/server/src/rolemap/decide.rs
+msgid "the token is of another tenant"
+msgstr "token pochodzi z innej dzierżawy (tenant)"
+
+#: core/server/src/rolemap/decide.rs
+msgid "wrong audience"
+msgstr "token wystawiono dla innego odbiorcy"
+
+#: core/server/src/rolemap/decide.rs
+msgid "a person's token through the program of a service"
+msgstr "token człowieka przyszedł przez program usługi"
+
+#: core/server/src/rolemap/decide.rs
+msgid "\"azp\" names another program than the audience"
+msgstr "„azp” wskazuje inny program niż odbiorca tokenu"
+
+#: core/server/src/rolemap/decide.rs
+msgid "the marks \"idtyp\" and \"scp\" do not fit a person or a service"
+msgstr "znaczniki „idtyp” i „scp” nie pasują ani do człowieka, ani do usługi"
+
+#: core/server/src/rolemap/decide.rs
+msgid "the program named at {place} is not in the mapping"
+msgstr "programu z miejsca {place} nie ma w pliku ról"
+
+#: core/server/src/rolemap/diff.rs
+msgid "No change of rights."
+msgstr "Prawa się nie zmieniają."
+
+#: core/server/src/rolemap/diff.rs
+msgid "Changes:"
+msgstr "Zmiany:"
+
+#: core/server/src/rolemap/diff.rs
+msgid "Rights of each line of the new mapping, before the ceiling of a program:"
+msgstr "Prawa z każdego wiersza nowego pliku, przed sufitem programu:"
+
+#: core/server/src/rolemap/diff.rs
+msgid "person {key}"
+msgstr "osoba {key}"
+
+#: core/server/src/rolemap/diff.rs
+msgid "service {key}, ceiling {ceiling}"
+msgstr "usługa {key}, sufit {ceiling}"
+
+#: core/server/src/rolemap/diff.rs
+msgid "role of the provider {key}"
+msgstr "rola u dostawcy {key}"
+
+#: core/server/src/rolemap/diff.rs
+msgid "{right} from {roles}"
+msgstr "{right} z roli {roles}"
+
+#: core/server/src/rolemap/diff.rs
+msgid "{name}: {from} becomes {to}"
+msgstr "{name}: {from} zmienia się na {to}"
+
+#: core/server/src/rolemap/diff.rs
+msgid "person {name}"
+msgstr "osoba {name}"
+
+#: core/server/src/rolemap/diff.rs
+msgid "service {name}"
+msgstr "usługa {name}"
+
+#: core/server/src/rolemap/diff.rs
+msgid "role of the provider {name}"
+msgstr "rola u dostawcy {name}"
+
+#: core/server/src/rolemap/diff.rs
+msgid "{line}: new"
+msgstr "{line}: nowy wpis"
+
+#: core/server/src/rolemap/diff.rs
+msgid "{line}: removed"
+msgstr "{line}: usunięty wpis"
+
+#: core/server/src/rolemap/diff.rs
+msgid "{line}: gets more rights"
+msgstr "{line}: dostaje więcej praw"
+
+#: core/server/src/rolemap/diff.rs
+msgid "{line}: changed, no more rights"
+msgstr "{line}: zmiana, praw nie przybywa"
+
+#: core/server/src/rolemap/diff.rs
+msgid "program {name}: new, ceiling {ceiling}"
+msgstr "program {name}: nowy, sufit {ceiling}"
+
+#: core/server/src/rolemap/diff.rs
+msgid "program {name}: removed"
+msgstr "program {name}: usunięty"
+
+#: core/server/src/rolemap/diff.rs
+msgid "program {name}: now called {id} at the provider, ceiling {ceiling}, protected place {protected}"
+msgstr "program {name}: u dostawcy nazywa się teraz {id}, sufit {ceiling}, miejsce chronione {protected}"
+
+#: core/server/src/rolemap/diff.rs
+msgid "Note: roles that the provider adds in a token are not known here."
+msgstr "Uwaga: ról, które dostawca dopisuje w tokenie, tutaj nie znamy."
+
+#: core/server/src/rolemap/diff.rs
+msgid "! The service {name} may do more than build and has no own factor: whoever runs the provider can use it."
+msgstr "! Usługa {name} może więcej niż budować i nie ma własnego składnika: może z niej skorzystać ten, kto prowadzi dostawcę."
+
+#: core/server/src/rolemap/file.rs
+msgid "the file is larger than {limit} bytes"
+msgstr "plik jest większy niż {limit} bajtów"
+
+#: core/server/src/rolemap/file.rs
+msgid "the file is not UTF-8"
+msgstr "plik nie jest w UTF-8"
+
+#: core/server/src/rolemap/file.rs
+msgid "unknown field"
+msgstr "nieznane pole"
+
+#: core/server/src/rolemap/file.rs
+msgid "an object is needed here"
+msgstr "tu musi być obiekt"
+
+#: core/server/src/rolemap/file.rs
+msgid "too many entries"
+msgstr "za dużo wpisów"
+
+#: core/server/src/rolemap/file.rs
+msgid "a list is needed here"
+msgstr "tu musi być lista"
+
+#: core/server/src/rolemap/file.rs
+msgid "a text is needed here"
+msgstr "tu musi być tekst"
+
+#: core/server/src/rolemap/file.rs
+msgid "the text is empty"
+msgstr "tekst jest pusty"
+
+#: core/server/src/rolemap/file.rs
+msgid "the text is too long"
+msgstr "tekst jest za długi"
+
+#: core/server/src/rolemap/file.rs
+msgid "control or direction characters are not allowed"
+msgstr "znaki sterujące i zmieniające kierunek pisma są niedozwolone"
+
+#: core/server/src/rolemap/file.rs
+msgid "true or false is needed here"
+msgstr "tu musi być true albo false"
+
+#: core/server/src/rolemap/file.rs
+msgid "the field is missing"
+msgstr "brakuje tego pola"
+
+#: core/server/src/rolemap/file.rs
+msgid "a list of 1 to 5 names is needed, one name per step"
+msgstr "potrzebna jest lista od 1 do 5 nazw, po jednej na każdy krok"
+
+#: core/server/src/rolemap/file.rs
+msgid "the list of roles is empty"
+msgstr "lista ról jest pusta"
+
+#: core/server/src/rolemap/file.rs
+msgid "unknown KOVAL role {name}"
+msgstr "nieznana rola KOVAL: {name}"
+
+#: core/server/src/rolemap/file.rs
+msgid "the role {name} stands twice"
+msgstr "rola {name} stoi dwa razy"
+
+#: core/server/src/rolemap/file.rs
+msgid "a ceiling names only koval-read, koval-build and koval-admin"
+msgstr "sufit może wymieniać tylko koval-read, koval-build i koval-admin"
+
+#: core/server/src/rolemap/file.rs
+msgid "koval-admin means no limit and stands alone"
+msgstr "koval-admin oznacza brak ograniczenia i stoi sam"
+
+#: core/server/src/rolemap/file.rs
+msgid "{action}: this action does not have that scope; write :own or :all where it has both"
+msgstr "{action}: ta czynność nie ma takiego zakresu; tam, gdzie ma oba, napisz :own albo :all"
+
+#: core/server/src/rolemap/file.rs
+msgid "unknown action {action}"
+msgstr "nieznana czynność: {action}"
+
+#: core/server/src/rolemap/file.rs
+msgid "line {line}: {action} is an action of no installed plugin; it gives nothing"
+msgstr "wiersz {line}: {action} nie jest czynnością żadnej zainstalowanej wtyczki; niczego nie daje"
+
+#: core/server/src/rolemap/file.rs
+msgid "a built-in role cannot be defined again"
+msgstr "roli wbudowanej nie można zdefiniować od nowa"
+
+#: core/server/src/rolemap/file.rs
+msgid "the name of a role is made of a-z, 0-9 and -"
+msgstr "nazwa roli składa się z a-z, 0-9 i -"
+
+#: core/server/src/rolemap/file.rs
+msgid "{action} stands twice"
+msgstr "{action} stoi dwa razy"
+
+#: core/server/src/rolemap/file.rs
+msgid "Microsoft's issuer is only https://login.microsoftonline.com/TENANT-GUID/v2.0 of your own tenant"
+msgstr "wystawca Microsoftu to tylko https://login.microsoftonline.com/GUID-DZIERŻAWY/v2.0 twojej własnej dzierżawy"
+
+#: core/server/src/rolemap/file.rs
+msgid "the issuer must be https (plain http only for loopback)"
+msgstr "adres wystawcy musi być https (zwykłe http tylko na tym komputerze)"
+
+#: core/server/src/rolemap/file.rs
+msgid "KOVAL_OIDC_ISSUER names another issuer; remove the setting or make them equal"
+msgstr "KOVAL_OIDC_ISSUER wskazuje innego wystawcę; usuń to ustawienie albo zrównaj adresy"
+
+#: core/server/src/rolemap/file.rs
+msgid "the token is \"access\" or \"id\""
+msgstr "token to „access” albo „id”"
+
+#: core/server/src/rolemap/file.rs
+msgid "with \"token\": \"id\" this field cannot stand: the audience is the client"
+msgstr "przy \"token\": \"id\" tego pola być nie może: odbiorcą tokenu jest sam program"
+
+#: core/server/src/rolemap/file.rs
+msgid "one of ES384 and RS256, one per provider"
+msgstr "ES384 albo RS256, jeden na dostawcę"
+
+#: core/server/src/rolemap/file.rs
+msgid "at Microsoft \"subject_at\": [\"oid\"] is required"
+msgstr "u Microsoftu wymagane jest \"subject_at\": [\"oid\"]"
+
+#: core/server/src/rolemap/file.rs
+msgid "this role of the provider has a line already"
+msgstr "ta rola u dostawcy ma już swój wiersz"
+
+#: core/server/src/rolemap/file.rs
+msgid "this person has an entry already"
+msgstr "ta osoba ma już wpis"
+
+#: core/server/src/rolemap/file.rs
+msgid "only koval-cli and koval-panel may have another name at the provider"
+msgstr "inną nazwę u dostawcy mogą mieć tylko koval-cli i koval-panel"
+
+#: core/server/src/rolemap/file.rs
+msgid "a protected place and a ceiling above koval-build are only for koval-cli and koval-panel (not in this version)"
+msgstr "miejsce chronione i sufit wyższy niż koval-build są tylko dla koval-cli i koval-panel (nie w tej wersji)"
+
+#: core/server/src/rolemap/file.rs
+msgid "two programs have the name {name} at the provider"
+msgstr "dwa programy mają u dostawcy nazwę {name}"
+
+#: core/server/src/rolemap/file.rs
+msgid "{name} is a program of people and cannot be a service"
+msgstr "{name} to program ludzi i nie może być usługą"
+
+#: core/server/src/rolemap/file.rs
+msgid "this service has an entry already"
+msgstr "ta usługa ma już wpis"
+
+#: core/server/src/rolemap/file.rs
+msgid "{name} stands in \"people\" and in \"services\""
+msgstr "{name} stoi i w „people”, i w „services”"
+
+#: core/server/src/rolemap/file.rs
+msgid "the audience is the name of a program: an ID token made for it would pass"
+msgstr "odbiorca (audience) to nazwa programu: przeszedłby token ID wystawiony dla niego"
+
+#: core/server/src/rolemap/file.rs
+msgid "this version reads \"schema\": 1"
+msgstr "ta wersja czyta \"schema\": 1"
+
+#: core/server/src/rolemap/file.rs
+msgid "the same issuer stands twice"
+msgstr "ten sam wystawca stoi dwa razy"
+
+#: core/server/src/rolemap/file.rs
+msgid "several providers: not in this version"
+msgstr "kilku dostawców: nie w tej wersji"
+
+#: core/server/src/rolemap/file.rs
+msgid "no provider is listed"
+msgstr "nie wymieniono żadnego dostawcy"
+
+#: core/server/src/rolemap/file.rs
+msgid "no line of \"map\" or \"people\" leads to koval-admin; give --allow-no-admin if this is meant"
+msgstr "żaden wiersz „map” ani „people” nie daje koval-admin; jeśli tak ma być, podaj --allow-no-admin"
+
+#: core/server/src/rolemap/file.rs
+msgid "sign-in tokens are signed with RS256: a weaker signature than ES384"
+msgstr "tokeny logowania są podpisywane RS256: to słabszy podpis niż ES384"
+
+#: core/server/src/rolemap/json.rs
+msgid "role file, line {line}, field {field}: {why}"
+msgstr "plik ról, wiersz {line}, pole {field}: {why}"
+
+#: core/server/src/rolemap/json.rs
+msgid "this is not JSON"
+msgstr "to nie jest JSON"
+
+#: core/server/src/rolemap/json.rs
+msgid "too deeply nested"
+msgstr "za głębokie zagnieżdżenie"
+
+#: core/server/src/rolemap/json.rs
+msgid "the name stands twice"
+msgstr "ta nazwa stoi dwa razy"

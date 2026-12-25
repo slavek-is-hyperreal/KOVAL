@@ -8,6 +8,8 @@
                                    can KOVAL use this identity provider? discovery, keys, device flow
   helper.py token-admin <session file> <issuer> <audience> <cli client>
                                    is the login koval has stored one the server takes as an administrator?
+  helper.py keys-state             the server's GET /keys on standard input -> none | ok | off (keys, but no
+                                   active pair) | unknown
   helper.py config-set <file> <key>  value read from standard input into koval's config.json
 
 The kc- commands read KOVAL_DATA_DIR and KC_URL, as first-account.sh does; how they reach Keycloak is
@@ -105,6 +107,16 @@ def token_admin(session, issuer, audience, cli_client):
     print("ok")
 
 
+def keys_state():
+    try:
+        keys = json.load(sys.stdin)["keys"]
+        active = {k.get("alg") for k in keys if k.get("status", "active") == "active"}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        print("unknown")
+        return
+    print("none" if not keys else "ok" if {"ML-DSA-87", "SLH-DSA-SHA2-256s"} <= active else "off")
+
+
 def config_set(path, key):
     value = sys.stdin.read().strip()
     if not value:
@@ -125,7 +137,7 @@ def config_set(path, key):
 if __name__ == "__main__":
     command, rest = sys.argv[1], sys.argv[2:]
     try:
-        {"kc-state": state, "kc-backup": backup, "kc-theme": theme, "config-set": config_set,
+        {"kc-state": state, "kc-backup": backup, "kc-theme": theme, "config-set": config_set, "keys-state": keys_state,
          "provider-check": provider_check, "token-admin": token_admin}[command](*rest)
     except Exception as e:  # one line for the wizard, which says what to do about it
         sys.exit("koval: %s: %s" % (command, e))

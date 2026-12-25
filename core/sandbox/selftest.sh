@@ -1,18 +1,23 @@
 #!/bin/bash
 # Post-install self-test for koval-jail. Run as root right after setup-host.sh:
 #   sudo core/sandbox/selftest.sh <vmlinux> <rootfs.squashfs> [service-user]
-# It checks that bad input is refused and that one hello-world job runs and
-# returns its output through the single output disk.
+# It checks that bad input is refused, that one hello-world job runs and
+# returns its output through the single output disk, and that every run has a
+# user, a jail and a cgroup of its own and leaves nothing, also when the helper
+# is killed. It stops only its own jobs. (test-jail.sh tests the same helper
+# without root, with a stand-in for the jailer.)
 set -uo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run with sudo" >&2; exit 1; }
 [ $# -ge 2 ] || { echo "usage: sudo $0 <vmlinux> <rootfs.squashfs> [service-user]" >&2; exit 1; }
 KERNEL=$(realpath -e "$1"); ROOTFS=$(realpath -e "$2"); SVC=${3:-koval}
 HERE=$(cd "$(dirname "$0")" && pwd)
 HELPER=/usr/local/libexec/koval/koval-jail
-JOBS_BASE=/srv/koval/jobs; CHROOT_BASE=/srv/koval/jail
+JOBS_BASE=/srv/koval/jobs; CHROOT_BASE=/srv/koval/jail; UID_BASE=400000
+CGROUPS=/sys/fs/cgroup/koval; LOCKS=/run/koval-jail
 # shellcheck disable=SC1091
 [ -f /etc/koval/jail.conf ] && . /etc/koval/jail.conf
 JOBS=$JOBS_BASE
+TMP=$(mktemp -d) # root's, 0700
 pass=0; fail=0
 ok()  { echo "PASS: $*"; pass=$((pass + 1)); }
 bad() { echo "FAIL: $*"; fail=$((fail + 1)); }
@@ -20,6 +25,11 @@ as_svc() { runuser -u "$SVC" -- "$@"; }
 # The checkout is often in a home directory the service user cannot enter: root reads, the service user writes.
 give() { as_svc tee "$2" < "$1" > /dev/null && as_svc chmod 0755 "$2"; }
 jail() { as_svc sudo -n "$HELPER" "$@" >/dev/null 2>&1; echo $?; }
+# What is left of a job id; other jobs may run at the same time.
+left() { find "$CHROOT_BASE" "$CGROUPS" -mindepth 1 -maxdepth 2 -name "*$1*"; }
+vms() { pgrep -f "firecracker .*$1"; } # the VM processes of a job id
+uid_of() { awk '/^Uid:/ { print $2 }' "/proc/$1/status" 2>/dev/null; }
+wait_for() { for _ in $(seq 100); do "$@" > /dev/null && return 0; sleep 0.1; done; return 1; }
 
 # 1. Refusals.
 [ "$(jail run not-a-uuid 10 1 128)" = 2 ] && ok "bad uuid refused" || bad "bad uuid"
@@ -79,9 +89,80 @@ out_size=$(stat -c %s "$J/out.img"); out_used=$(du -k "$J/out.img" | cut -f1)
 [ "$out_size" = $((2 * 1024 * 1024 * 1024)) ] && [ "$out_used" -lt 262144 ] \
     && ok "output disk returned sparse with exact size ($out_used KiB used)" \
     || bad "output disk size $out_size, $out_used KiB used"
-[ -z "$(ls "$CHROOT_BASE/firecracker" 2>/dev/null)" ] && [ -z "$(ls "$CHROOT_BASE/staging" 2>/dev/null)" ] \
-    && ok "jail and staging cleaned up" || bad "jail or staging left behind"
-[ ! -d /sys/fs/cgroup/koval/$H ] && ok "cgroup cleaned up" || bad "cgroup left behind"
+[ -z "$(left $H)" ] && ok "jail and cgroup cleaned up" || bad "left behind: $(left $H)"
+
+# 4. What keeps runs apart. A small job that sleeps for the given time.
+S=33333333-4444-5555-6666-777777777777
+J2=$JOBS/$S
+[ -d "$J2" ] && [ ! -L "$J2" ] && rm -r --one-file-system -- "$J2"
+as_svc mkdir -m 0700 "$J2"
+give "$KERNEL" "$J2/vmlinux"; give "$ROOTFS" "$J2/rootfs.squashfs"
+as_svc truncate -s 64M "$J2/in.img"; as_svc mkfs.ext4 -q -F -O ^has_journal -d "$W/in" "$J2/in.img"
+as_svc truncate -s 16M "$J2/out.img"
+sleeper() {
+    printf 'sleep %s' "$1" | as_svc tee "$W/ctl/cmd" > /dev/null
+    as_svc rm -f "$J2/ctl.img" "$J2/cancel"
+    as_svc truncate -s 16M "$J2/ctl.img"; as_svc mkfs.ext4 -q -F -O ^has_journal -d "$W/ctl" "$J2/ctl.img"
+}
+both() { [ "$(vms $S | wc -l)" = 2 ]; }
+
+sleeper 6
+jail run $S 60 1 256 > "$TMP/a" & jail run $S 60 1 256 > "$TMP/b" &
+if wait_for both; then
+    sleep 1 # past the change of user
+    uids=$(for p in $(vms $S); do uid_of "$p"; done | sort -u)
+    [ "$(wc -l <<< "$uids")" = 2 ] && [ "$(sort -n <<< "$uids" | head -1)" -ge "$UID_BASE" ] \
+        && ok "two runs of one job id at once: two users" || bad "users of two runs of one job id: $uids"
+    [ "$(cat "$CGROUPS"/*$S/cgroup.procs | wc -l)" = 2 ] && [ "$(ls -d "$CHROOT_BASE"/firecracker/*$S | wc -l)" = 2 ] \
+        && ok "and two jails and cgroups" || bad "jails or cgroups are shared"
+    [ "$(cat "$CGROUPS/memory.max")" != max ] && ok "all VMs together have a memory limit" || bad "no memory limit for all VMs together"
+    [ "$(cat "$CGROUPS"/*$S/memory.swap.max | sort -u)" = 0 ] && ok "a VM does not swap" || bad "a VM may swap"
+    [ "$(stat -c '%u %a' "$CHROOT_BASE"/firecracker/*$S/root/{vmlinux,rootfs.squashfs,ctl.img,vm.json} | sort -u)" = "0 444" ] \
+        && ok "the read-only files belong to root" || bad "read-only files of the jail"
+    for p in $(vms $S); do ls -l "/proc/$p/fd"; done | grep -q "$LOCKS" && bad "a VM holds a slot's lock" || ok "no VM holds a slot's lock"
+else
+    bad "two runs of one job id at once: $(vms $S | wc -l) of 2 VMs run"
+fi
+wait
+[ "$(cat "$TMP/a" "$TMP/b")" = $'0\n0' ] && [ -z "$(left $S)" ] && ok "both end with 0 and leave nothing" || bad "two runs: $(cat "$TMP/a" "$TMP/b") $(left $S)"
+
+sleeper 100
+jail run $S 60 1 256 > /dev/null &
+wait_for vms $S && sleep 1
+pkill -KILL -f "^/bin/bash .*$HELPER run $S" || bad "no helper to kill"
+wait
+gone() { ! vms $S; }
+wait_for gone && ok "a killed helper takes its VM with it" || { bad "the VM outlives its helper"; pkill -KILL -f "firecracker .*$S"; }
+sleep 1
+sleeper 1
+[ "$(jail run $S 60 1 256)" = 0 ] && [ -z "$(left $S)" ] && ok "the next run sweeps what was left" || bad "after a killed helper: $(left $S)"
+
+# A process with the user id of the first free slot.
+free=""
+for n in $(seq 0 99); do flock -n "$LOCKS/slot-$n.lock" true && { free=$((UID_BASE + n)); break; }; done
+setpriv --reuid "$free" --regid "$free" --clear-groups sleep 30 & other=$!
+sleeper 3
+jail run $S 60 1 256 > "$TMP/a" &
+run=$!
+wait_for vms $S; sleep 1; got=$(uid_of "$(vms $S | head -1)")
+wait $run
+[ "$(cat "$TMP/a")" = 0 ] && [ "${got:-0}" -ge "$UID_BASE" ] && [ "$got" != "$free" ] && ok "a user id in use is passed over" || bad "user id $free is in use, the VM got '$got'"
+kill $other; wait $other 2>/dev/null
+
+touch "$TMP/there" # in a directory that only root can enter
+for x in there missing; do
+    sleeper 3; as_svc ln -s "$TMP/$x" "$J2/cancel"
+    jail run $S 60 1 256 > "$TMP/rc.$x"
+done
+cmp -s "$TMP/rc.there" "$TMP/rc.missing" && ok "a link as stop file says nothing about its target" || bad "stop file: the answer depends on a link's target"
+sleeper 100
+jail run $S 60 1 256 > "$TMP/a" & run=$!
+wait_for vms $S; as_svc touch "$J2/cancel"; wait $run
+[ "$(cat "$TMP/a")" = 12 ] && [ -z "$(left $S)" ] && ok "the stop file ends the VM" || bad "stop file: $(cat "$TMP/a") $(left $S)"
+sleeper 1; as_svc rm -f "$J2/vmlinux"; printf 'no kernel' | as_svc tee "$J2/vmlinux" > /dev/null
+[ "$(jail run $S 60 1 256)" = 13 ] && [ -z "$(left $S)" ] && ok "a VM that cannot start is an error" || bad "a VM that cannot start"
+rm -r --one-file-system -- "$J2" "$TMP"
+
 echo "job files kept for inspection: $J and $W"
 echo "PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ]

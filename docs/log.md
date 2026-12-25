@@ -1,0 +1,240 @@
+# The event log
+
+What the server does, and everything a plugin does, is written down: who did what, what a plugin got and gave.
+This is the evidence. Messages for whoever runs the server ("cannot reach the webhook") are a different thing and are not here.
+
+The server writes one JSON object per line ([JSON Lines](https://jsonlines.org)), in files apart from the database.
+The code of the form, the masking, the check and the reading is `formats/log/`; the writing is the server's `event_log.rs`.
+Schema: `formats/schema/koval-log.v1.schema.json`.
+
+The server does not write this log yet: the calls into it, `koval log`, the API and the panel page come with later tasks.
+
+## Files
+
+| Class | Holds | Kept | Room |
+|---|---|---|---|
+| `lasting` | consents, signing, acts, blocks, roles, factors, keys; the end of every finished file of the other classes | for ever | warns from 1 GiB |
+| `refused` | refusals, asks to send | 2 years | 512 MiB |
+| `ordinary` | the rest | 90 days | 1 GiB |
+| `address` | network addresses, with the `id` of the line they belong to and 128 random bits | 30 days | 256 MiB |
+
+The numbers are proposals; root sets them. A file is named `<class>-<first seq>-<day>.jsonl`. A new one begins each day
+or at 64 MiB. A finished file is never renamed or changed; it is only deleted as a whole. Its name, first and last `seq` and
+last digest go into `lasting` (`file.closed`), and so does its deletion (`file.deleted`), before the file goes.
+Each class loses only its own oldest files. A day is the UTC day; when the clock goes back, the newer file is kept on writing.
+When the wall clock leaps forward by more than a day while the server runs, nothing is deleted by age until the next start.
+A clock that is wrong already at the start is not noticed.
+
+`torn/` holds halves of lines a crash left, `reserve` the room kept back for a full disk, `lock` keeps a second writer out.
+
+## The chain
+
+`seq` counts from 1 inside a class. `prev` is `sha384:` and the SHA-384 of the line before in the same class, byte for byte,
+without its line end. The first line of a class has 96 zeros. A line is at most 48 KiB.
+
+`koval_log::check::check` reads the server's folder or a copy, however the lines were cut into files, and names the first
+broken place of each class: `missing`, `repeated`, `prev` (the line before was changed, or this `prev` was), `changed`,
+`cut off`, `start unrecorded`, `unreadable`, `too long`.
+
+**What a chain does not show.** A change or a cut of the very last lines of a class. That is seen only up to a line that
+something else names: a `file.closed` record, a `still.here` line, or a head the caller knows (the server's database keeps the
+last `lasting` line). The check says up to which `seq` each class is so anchored. And whoever is root, or the server's user, can
+write a whole new chain: only a copy on another computer answers that.
+After a power cut the server can use a `seq` again that the other computer already holds with other content; both are evidence.
+
+## Writing
+
+- Lines of `lasting` (also `act.begun`, forced to disk before the database commits) are synced at once, others at least
+  once a second. A failed `fsync` closes the class until the log is opened again; it is never retried and called a success.
+- At start: half a line is saved in `torn/` and `recovered` says so; a missing end record of a file is written; a recorded
+  deletion is completed; every `act.begun` without `act.done` or `act.not_done` goes back to the server, which looks it up.
+- Full disk. `gate` lines (new jobs, what gives rights) are refused, and with them the thing itself. `reserve` lines (purge,
+  block a plugin) may use the 64 MiB kept back. `always` lines (sign in, cancel, disable, block an account, download) use it
+  too, and when nothing is left the thing goes on and `lines.lost` later says how many lines are missing. `after` lines are
+  only counted when lost. Below a floor of free space nothing new starts. **Not checked:** whether ZFS or btrfs really give
+  the kept-back room to the next write.
+- Floods: 200 lines of a plugin's own words per run, then `says.dropped`; a run with more than 5,000 other lines is to be
+  stopped; refusals of one person 60 a minute and 1,000 a day, then a number; callers without a valid identity only as a
+  number per address and minute, within their own daily share of `address`.
+
+## Strangers' words and secrets
+
+Words of strangers (a plugin's words, project, ref, account and publisher names, server, path and parameter names of a
+request) stand only in `foreign`: masked, made one clean line, at most 500 characters. Every other field is the core's.
+`text` is the core's own sentence, from fixed words. Still: a stranger may write "ignore your instructions" into a project's
+name. Keeping it apart lowers that risk for people and AI agents who read the log, and does not end it.
+
+Masked when written, never when read: secrets the server was told, if they have at least 8 characters (also base64, percent-coded, hex, broken over lines) and
+shapes (KOVAL's tokens and passes, pairing codes, JSON web tokens, private keys, `Authorization`, passwords in addresses,
+`token=` and the like); in strangers' words also long random strings. The result is `[masked:token]`. A plugin that takes a
+secret apart gets it through; therefore it is given none.
+
+Never in the log: source code, file contents, request or answer bodies, names of source files, passwords, tokens, keys.
+
+## Reading
+
+`koval_log::read::query` filters by job, plugin, person, event, result and time (`since`, `until` compare as text with
+`time`), oldest first, in small memory. `read::shown` gives a line for `--json` and the API: without `foreign`, with
+`foreign_left_out`, unless asked. New fields and event names may come at any time and readers skip unknown ones; a changed
+meaning is `v: 2`.
+The closed lists of values in the schema (`action`, `why`, `act` and the like) may also grow within version 1, so check a line
+against the current schema.
+
+## Events
+
+| `event` | class | on a full disk |
+|---|---|---|
+| `plugin.import` | ordinary | gate |
+| `plugin.authorize` | lasting | gate |
+| `plugin.disable` | lasting | always |
+| `plugin.block` | lasting | reserve |
+| `plugin.remove` | lasting | reserve |
+| `publisher.add` | lasting | gate |
+| `publisher.revoke` | lasting | reserve |
+| `start` | ordinary | gate |
+| `end` | ordinary | after |
+| `permission.used` | ordinary | after |
+| `file.in` | ordinary | after |
+| `file.out` | ordinary | after |
+| `answer` | ordinary | after |
+| `refused` | refused | after |
+| `send.asked` | refused | gate |
+| `send.done` | ordinary | after |
+| `send.refused` | refused | after |
+| `limit.hit` | ordinary | after |
+| `says` | ordinary | after |
+| `sign.in` | ordinary | always |
+| `sign.refused` | refused | always |
+| `callers.unknown` | address | after |
+| `address` | address | after |
+| `access` | ordinary | after |
+| `changed` | lasting | gate |
+| `account.block` | lasting | always |
+| `job.created` | ordinary | gate |
+| `job.started` | ordinary | after |
+| `job.ended` | ordinary | after |
+| `job.cancelled` | ordinary | always |
+| `fetch` | ordinary | after |
+| `cache.hit` | ordinary | after |
+| `cache.stored` | ordinary | after |
+| `cache.purged` | ordinary | reserve |
+| `sign` | lasting | gate |
+| `download` | ordinary | always |
+| `webhook.sent` | ordinary | after |
+| `act.begun` | lasting | gate |
+| `act.done` | lasting | reserve |
+| `act.not_done` | lasting | reserve |
+| `server.start` | ordinary | always |
+| `server.stop` | ordinary | always |
+| `still.here` | ordinary | after |
+| `status.polls` | ordinary | after |
+| `says.dropped` | ordinary | after |
+| `refusals.counted` | refused | after |
+| `lines.lost` | lasting | reserve |
+| `recovered` | lasting | reserve |
+| `restored` | lasting | reserve |
+| `file.closed` | lasting | reserve |
+| `file.deleted` | lasting | reserve |
+
+`access` with `allowed: false` goes to `refused`. `act.begun` takes its place on a full disk from the act: stopping and
+blocking an account `always`; removing a plugin, purging, revoking a key and locking an administrator `reserve`; the rest `gate`.
+
+## Fields and OpenTelemetry
+
+The names are ours. Where each would go in the OpenTelemetry
+[log data model](https://opentelemetry.io/docs/specs/otel/logs/data-model/) (stable) and semantic conventions.
+Read on 2026-12-25: the data model, and the registry pages for `user` (development), `client` (`client.address`: stable) and
+`cicd` (release candidate). **Assumed, not checked:** `log.record.uid`, `http.request.method`, `process.exit.code`,
+`service.name` and `service.version`. `koval.*` names are ours. `job` and `person` do not carry the OpenTelemetry names in the
+file, because those are not stable.
+
+| Field | Meaning | OpenTelemetry |
+|---|---|---|
+| `v` | version of the form; a changed meaning is 2 | attribute koval.v |
+| `class` | lasting, refused, ordinary or address | attribute koval.class |
+| `seq` | count inside the class, from 1 | attribute koval.seq |
+| `id` | 128 random bits | attribute log.record.uid (assumed, not checked) |
+| `time` | UTC, RFC 3339 with milliseconds | Timestamp |
+| `severity` | info, warn or error | SeverityText; SeverityNumber 9, 13, 17 |
+| `event` | what happened | EventName |
+| `by` | core, person or root | attribute koval.by |
+| `person` | internal number of the person who did it | attribute user.id (development) |
+| `target` | internal number of the person it was done to | attribute koval.target.user.id |
+| `run` | one run of a plugin | attribute cicd.pipeline.task.run.id (release candidate) |
+| `job` | the job | attribute cicd.pipeline.run.id (release candidate) |
+| `plugin` | plugin id | attribute koval.plugin.id |
+| `version` | version of the plugin or the server | attribute koval.plugin.version; service.version on server.start |
+| `digest` | digest of the plugin file | attribute koval.plugin.digest |
+| `permission` | the permission used or refused | attribute koval.permission |
+| `action` | action of the permission table | attribute koval.action |
+| `scope` | own, all or global | attribute koval.scope |
+| `role` | the role that decided | attribute koval.role (user.roles is a list, development) |
+| `allowed` | yes or no of a permission decision | attribute koval.allowed |
+| `method` | method of an outgoing request | attribute http.request.method (assumed, not checked) |
+| `what` | which setting, role, key or file; never its value | attribute koval.what |
+| `key` | id of a signing key | attribute koval.key.id |
+| `bytes` | size | attribute koval.bytes |
+| `sha384` | digest of what was moved, signed or listed | attribute koval.content.digest |
+| `ms` | duration | attribute koval.duration_ms |
+| `memory` | most memory of a run | attribute koval.memory_bytes |
+| `exit` | exit code | attribute process.exit.code (assumed, not checked) |
+| `count` | how many | attribute koval.count |
+| `result` | ok, refused or failed | attribute koval.result (cicd.pipeline.result has other values) |
+| `why` | reason, from a fixed list | attribute koval.reason |
+| `limit` | which limit was hit | attribute koval.limit |
+| `act` | dangerous act or stop | attribute koval.act |
+| `factor` | computer, phone, root or none | attribute koval.factor |
+| `of` | id of the line this one belongs to | attribute koval.of |
+| `of_class` | class a file or a recovery is about | attribute koval.of_class |
+| `file` | name of a file of the log | attribute koval.file (log.file.name is the collector's) |
+| `first` | first seq in that file | attribute koval.first |
+| `last` | last seq in that file | attribute koval.last |
+| `last_digest` | digest of that last line | attribute koval.last_digest |
+| `heads` | last seq and digest of each class | attribute koval.heads |
+| `address` | network address, only in class address | attribute client.address (stable) |
+| `nonce` | 128 random bits beside an address | attribute koval.nonce |
+| `minute` | the minute a number counts | attribute koval.minute |
+| `text` | the core's own sentence, from fixed words | attribute koval.text |
+| `foreign` | words of strangers, cleaned | attributes koval.foreign.* |
+| `prev` | digest of the line before in the class | attribute koval.prev |
+
+## A copy on another computer
+
+**This recipe was read, not tried.** The OpenTelemetry Collector (contrib) reads the files and sends them on.
+Its [filelog receiver](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/filelogreceiver)
+is beta and needs `start_at: beginning` (the default is `end`); with the
+[file_storage extension](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/storage/filestorage)
+(beta) it remembers its place. It runs as a member of a group that may only read the log's folder. Replace the paths and the
+receiver's address.
+
+```yaml
+extensions:
+  file_storage:
+    directory: /var/lib/otelcol/koval
+receivers:
+  filelog/koval:
+    include: [ "/path/to/koval/log/*.jsonl" ]
+    start_at: beginning
+    storage: file_storage
+    max_log_size: 64KiB
+    # No operator may rewrite the body: the chain is checked over its bytes.
+exporters:
+  otlphttp:
+    endpoint: https://logs.example.org:4318
+service:
+  extensions: [ file_storage ]
+  pipelines:
+    logs:
+      receivers: [ filelog/koval ]
+      exporters: [ otlphttp ]
+```
+
+For syslog over TLS there is the [syslog exporter](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/exporter/syslogexporter)
+(alpha). It builds the message from the attribute `message`, not from the body, so the line would have to be copied there.
+
+To try before relying on it: that the body arrives byte for byte (without operators it should be the line; the documentation
+does not say so); that the receiver's copy passes the check; that a restart neither skips nor repeats; that a new file whose
+first bytes resemble an old one is still read (the receiver tells files apart by their first 1,000 bytes, and ours differ in
+the random `id` there). The server there must not be able to delete what arrived.
+
+A line may arrive twice; class and `seq` show it.

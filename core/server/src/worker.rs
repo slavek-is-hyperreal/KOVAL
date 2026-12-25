@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::Receiver;
@@ -1365,7 +1366,9 @@ pub fn run_with_timeout(
     run_with_timeout_ex(program, args, envs, dir, timeout_secs, None, None)
 }
 
-/// Runs a command with a time limit. With `stdout_sink`, stdout is passed
+/// Runs a command with a time limit. Of stdout the first 16 MiB are returned,
+/// of a longer stderr the first and the last 8 MiB; the rest is read and
+/// dropped. With `stdout_sink`, stdout is passed
 /// to the sink as it arrives (and drained to the end, so the child never
 /// blocks on a full pipe); the returned `stdout` is then empty.
 ///
@@ -1386,8 +1389,72 @@ pub fn run_with_timeout_ex(
     stdout_sink: Option<StdoutSink>,
     on_stop: Option<StopHook>,
 ) -> Result<std::process::Output, std::io::Error> {
+    start_command(program, args, envs, dir, timeout_secs, Watching { stdout_sink, on_stop, stop: None })
+}
+
+/// [`run_with_timeout`], and a flag of the caller that ends the command like
+/// the timeout does; the error then has the kind of a timeout.
+pub(crate) fn run_watched(
+    program: &str,
+    args: &[&str],
+    envs: &HashMap<String, String>,
+    dir: &std::path::Path,
+    timeout_secs: u64,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<std::process::Output, std::io::Error> {
+    start_command(program, args, envs, dir, timeout_secs, Watching { stdout_sink: None, on_stop: None, stop })
+}
+
+/// Who looks at a command while it runs.
+struct Watching<'a> {
+    stdout_sink: Option<StdoutSink>,
+    on_stop: Option<StopHook>,
+    stop: Option<&'a std::sync::atomic::AtomicBool>,
+}
+
+/// Most of one output stream of a command that is kept.
+const KEPT_OUTPUT: usize = 16 << 20;
+
+/// Reads a pipe to its end and keeps at most [`KEPT_OUTPUT`] bytes: the
+/// start, or with `ends` the start and the end with a line between them.
+async fn read_kept(mut pipe: impl tokio::io::AsyncRead + Unpin, ends: bool) -> Vec<u8> {
+    use tokio::io::AsyncReadExt;
+    const CUT: &[u8] = b"\n[... output cut ...]\n";
+    let half = KEPT_OUTPUT / 2;
+    let (head_size, tail_size) = if ends { (half, half - CUT.len()) } else { (KEPT_OUTPUT, 0) };
+    let (mut head, mut tail, mut cut) = (Vec::new(), std::collections::VecDeque::<u8>::new(), false);
+    let mut chunk = vec![0u8; 16 * 1024];
+    loop {
+        let n = match pipe.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        let (first, rest) = chunk[..n].split_at(n.min(head_size - head.len()));
+        head.extend_from_slice(first);
+        tail.extend(rest);
+        if tail.len() > tail_size {
+            tail.drain(..tail.len() - tail_size);
+            cut = true;
+        }
+    }
+    if cut && ends {
+        head.extend_from_slice(CUT);
+    }
+    head.extend(tail);
+    head
+}
+
+fn start_command(
+    program: &str,
+    args: &[&str],
+    envs: &HashMap<String, String>,
+    dir: &std::path::Path,
+    timeout_secs: u64,
+    watching: Watching,
+) -> Result<std::process::Output, std::io::Error> {
     use tokio::io::AsyncReadExt;
 
+    let Watching { stdout_sink, on_stop, stop } = watching;
     let cancel = crate::live::current().map(|l| l.cancel_flag());
     if cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst)) {
         return Err(std::io::Error::new(CANCELLED_KIND, "job cancelled"));
@@ -1416,13 +1483,10 @@ pub fn run_with_timeout_ex(
         // Drain both pipes while waiting; otherwise a child that writes more
         // than a pipe buffer blocks forever.
         let mut stdout = child.stdout.take().expect("stdout is piped");
-        let mut stderr = child.stderr.take().expect("stderr is piped");
+        let stderr = child.stderr.take().expect("stderr is piped");
         let stdout_task = tokio::spawn(async move {
-            let mut buf = Vec::new();
             match stdout_sink {
-                None => {
-                    let _ = stdout.read_to_end(&mut buf).await;
-                }
+                None => read_kept(stdout, false).await,
                 Some(mut sink) => {
                     let mut chunk = vec![0u8; 16 * 1024];
                     loop {
@@ -1431,15 +1495,11 @@ pub fn run_with_timeout_ex(
                             Ok(n) => sink(&chunk[..n]),
                         }
                     }
+                    Vec::new()
                 }
             }
-            buf
         });
-        let stderr_task = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            let _ = stderr.read_to_end(&mut buf).await;
-            buf
-        });
+        let stderr_task = tokio::spawn(read_kept(stderr, true));
 
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
         let cancelled = || cancel.as_ref().is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst));
@@ -1449,6 +1509,7 @@ pub fn run_with_timeout_ex(
             match tokio::time::timeout_at(step.min(deadline), child.wait()).await {
                 Ok(r) => break Ok(r),
                 Err(_) if tokio::time::Instant::now() >= deadline => break Err(()),
+                Err(_) if stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst)) => break Err(()),
                 Err(_) if cancelled() => {
                     was_cancelled = true;
                     if let Some(stop) = &on_stop {
@@ -1614,37 +1675,30 @@ pub fn fetch_source(url: &str, git_ref: &str, dest: &Path) -> Result<String, Str
         },
     };
     let url = url.as_str();
-    let timeout = fetch_timeout_secs();
-    let dest_str = dest.to_string_lossy().to_string();
-    let mut env = HashMap::new();
-    env.insert("GIT_TERMINAL_PROMPT".to_string(), "0".to_string());
-    env.insert("GIT_ALLOW_PROTOCOL".to_string(), protocol.to_string());
-    // For `source::is_redirect`.
-    env.insert("LC_ALL".to_string(), "C".to_string());
-    let run = |args: &[&str]| {
-        let mut full: Vec<&str> = vec!["-c", "protocol.ext.allow=never", "-C", &dest_str];
-        full.extend(options.iter().map(String::as_str));
-        full.extend_from_slice(args);
-        run_with_timeout("git", &full, &env, dest, timeout).ok()
-    };
-    let git = |args: &[&str]| run(args).is_some_and(|o| o.status.success());
+    // The first step of the job's fetch: its time starts here.
+    let clock = crate::room::Clock::start(dest, fetch_timeout_secs());
+    let git = crate::hostgit::Git::new(dest, protocol, &clock);
 
     std::fs::create_dir_all(dest)
         .map_err(|e| format!("Failed to create build directory: {}", e))?;
 
-    if !git(&["init", "-q"]) {
+    if !git.write(dest, &crate::hostgit::INIT)?.status.success() {
         return Err("Failed to initialise build repository".to_string());
     }
-    match run(&["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", url, git_ref]) {
-        Some(o) if o.status.success() => {}
-        Some(o) if crate::source::is_redirect(&o.stderr) => return Err(crate::source::REDIRECTS.to_string()),
-        _ => return Err(format!("Failed to fetch git ref: {}", git_ref)),
+    let mut fetch: Vec<&str> = options.iter().map(String::as_str).collect();
+    fetch.extend(["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", url, git_ref]);
+    let fetched = git.write(dest, &fetch)?;
+    if !fetched.status.success() {
+        if crate::source::is_redirect(&fetched.stderr) {
+            return Err(crate::source::REDIRECTS.to_string());
+        }
+        return Err(format!("Failed to fetch git ref: {}", git_ref));
     }
-    if !git(&["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "FETCH_HEAD"]) {
+    if !git.write(dest, &["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "FETCH_HEAD"])?.status.success() {
         return Err(format!("Failed to checkout git ref: {}", git_ref));
     }
 
-    resolve_head(dest)
+    resolve_head(&git, dest)
 }
 
 /// Test builds only: lets a test serve an `https://` project URL from a local
@@ -1691,15 +1745,8 @@ pub(crate) fn resolve_cmake_args(detection: &Detection, build_dir: &Path, reques
 
 /// Committer time of HEAD in seconds since the epoch (`git log -1 --format=%ct`).
 pub(crate) fn commit_epoch(dest: &Path) -> Result<String, String> {
-    let dest_str = dest.to_string_lossy().to_string();
-    let out = run_with_timeout(
-        "git",
-        &["-c", "protocol.ext.allow=never", "-C", &dest_str, "log", "-1", "--format=%ct", "HEAD"],
-        &HashMap::new(),
-        dest,
-        fetch_timeout_secs(),
-    )
-    .map_err(|e| format!("Failed to run git log: {}", e))?;
+    let clock = crate::room::Clock::go_on(dest, fetch_timeout_secs());
+    let out = crate::hostgit::Git::new(dest, "", &clock).run(dest, &["log", "-1", "--format=%ct", "HEAD"])?;
     if !out.status.success() {
         return Err("Failed to read the commit time of the checked-out commit".to_string());
     }
@@ -1710,13 +1757,8 @@ pub(crate) fn commit_epoch(dest: &Path) -> Result<String, String> {
     Ok(t)
 }
 
-fn resolve_head(dest: &Path) -> Result<String, String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dest)
-        .args(["rev-parse", "--verify", "HEAD^{commit}"])
-        .output()
-        .map_err(|e| format!("Failed to run git rev-parse: {}", e))?;
+fn resolve_head(git: &crate::hostgit::Git, dest: &Path) -> Result<String, String> {
+    let output = git.run(dest, &["rev-parse", "--verify", "HEAD^{commit}"])?;
     if !output.status.success() {
         return Err("Failed to resolve checked-out commit".to_string());
     }

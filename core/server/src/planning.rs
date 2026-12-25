@@ -61,7 +61,7 @@ pub fn checkout(job: &Job, build_dir: &Path) -> Result<Checkout, PlanError> {
     let resolved_sha = fetch_source(&job.project, &job.git_ref, build_dir).map_err(|e| {
         if e == crate::source::NOT_PUBLIC {
             Request(e)
-        } else if e == crate::source::REDIRECTS || e.starts_with("Failed to fetch git ref") || e.starts_with("Failed to checkout git ref") {
+        } else if e == crate::source::REDIRECTS || e.starts_with(crate::room::CODE_LIMIT) || e.starts_with("Failed to fetch git ref") || e.starts_with("Failed to checkout git ref") {
             Project(e)
         } else {
             Server(e)
@@ -77,7 +77,7 @@ pub fn checkout(job: &Job, build_dir: &Path) -> Result<Checkout, PlanError> {
         // The request's choice wins over `koval.toml`; the depth stays the file's.
         cfg.submodules = job.options.submodules.unwrap_or(cfg.submodules);
         crate::submodules::fetch_submodules(build_dir, &cfg, fetch_timeout_secs(), &crate::submodules::Opts::production())
-            .map_err(Project)?
+            .map_err(|e| if e.starts_with(crate::room::CODE_SERVER) { Server(e) } else { Project(e) })?
     };
 
     // The commit's committer time, for reproducible timestamps in the build.
