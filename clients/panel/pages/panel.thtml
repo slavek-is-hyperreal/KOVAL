@@ -252,7 +252,7 @@ tr:hover  { background-color: #263445; }
         <input type="text" name="Search the event log" bind-value="ev_filter" placeholder="person=7 result=refused since=2h event=sign.in, then Enter" event-htmx="ev_find"
                style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
       </box>
-      <text class="err" bind-show="ev_warn" bind-state="ev_warn"> </text>
+      <text class="bad" bind-show="ev_warn" bind-state="ev_warn"> </text>
       <table rows="ev_rows" row-action="ev_pick" max-col="60" style="width: 78; height: 11; overflow-y: auto;">
         <tr><th width="15">UTC</th><th width="17">KTO / WHO</th><th width="45">CO / WHAT</th></tr>
       </table>
