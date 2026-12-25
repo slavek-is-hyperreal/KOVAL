@@ -39,7 +39,7 @@ pub fn keys() -> &'static Pair {
 }
 
 pub fn examples() -> Value {
-    serde_json::from_str::<Value>(include_str!("../data/examples.json")).unwrap()["manifests"].clone()
+    serde_json::from_str::<Value>(include_str!("../samples/examples.json")).unwrap()["manifests"].clone()
 }
 
 pub fn canonical(v: &Value) -> Vec<u8> {
