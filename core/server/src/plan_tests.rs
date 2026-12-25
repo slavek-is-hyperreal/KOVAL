@@ -1426,9 +1426,12 @@ fn record(root: &Path, case: &str, files: &[(String, Vec<u8>)], v: &Variant) -> 
         crate::planning::plan(&j, checkout, &ctx, move || Ok(s))
     });
     let mut key = String::new();
+    // Without a VM the key holds this machine's `rustc -vV`.
+    let mut toolchain = None;
     match planned {
         Ok(p) => {
             key = p.cache_key.clone().unwrap_or_default();
+            toolchain = p.tool_versions.clone().filter(|_| !p.in_vm);
             out.push(format!(
                 "plan target={:?} c_flags={:?} rustflags={:?} rootfs={:?} cacheable={} scan_image={:?}",
                 p.target,
@@ -1464,6 +1467,11 @@ fn record(root: &Path, case: &str, files: &[(String, Vec<u8>)], v: &Variant) -> 
     let mut text = out.join("\n");
     if !key.is_empty() {
         text = text.replace(&key, "<key>");
+    }
+    if let Some(t) = toolchain {
+        // As it stands in the JSON of the plan and in the key's `Debug` form.
+        let quoted = format!("{t:?}");
+        text = text.replace(&quoted[1..quoted.len() - 1], "<toolchain>");
     }
     // The guest scripts and SWARog's rule files are other packages' own: an
     // edit there changes keys, not the core's decisions.
