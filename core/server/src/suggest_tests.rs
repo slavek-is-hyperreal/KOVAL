@@ -460,6 +460,11 @@ fn a_download_is_read_in_the_project_s_own_words() {
     assert_eq!(downloads_of(&traced("ExternalProject_Add", &["lib", "URL", "https://example.com/a.tgz", "URL_HASH", &hash]))[0].problem.as_deref(), Some("external_project"));
     let direct = traced("FetchContent_Populate", &["lib", "URL", "https://example.com/a.tgz", "URL_HASH", &hash]);
     assert_eq!(downloads_of(&direct)[0].problem.as_deref(), Some("external_project"));
+    assert_eq!(problem(&["lib", "URL", "https://example.com/one.h", "URL_HASH", &hash, "DOWNLOAD_NO_EXTRACT", "TRUE"]), "no_extract");
+    assert_eq!(problem(&["lib", "URL", "https://example.com/a.tgz", "URL_HASH", &hash, "DOWNLOAD_NO_EXTRACT", "OFF"]), "none");
+    // An address is never shortened on its way into the table.
+    let long = format!("https://example.com/{}/a.tgz", "long/".repeat(80));
+    assert_eq!(declared(&["lib", "URL", &long, "URL_HASH", &hash])[0].url, long);
     // Secrets and escape codes of a project are not repeated.
     let d = &declared(&["lib", "URL", "https://u:hunter@example.com/a?token=s\u{1b}[2J"])[0];
     assert!(!d.url.contains("hunter") && !d.url.contains("token") && !d.url.contains('\u{1b}'), "{d:?}");

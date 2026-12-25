@@ -144,6 +144,7 @@ pub struct Download {
     pub git_ref: Option<String>,
     /// Why no complete entry can be written: `no_digest`, `no_commit` (the
     /// person's computer can work these out), `address`, `zip`,
+    /// `no_extract` (a single file, `DOWNLOAD_NO_EXTRACT`),
     /// `external_project` (`ExternalProject_Add`, or `FetchContent_Populate`
     /// with an address: the build would not look where Koval puts it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -787,8 +788,11 @@ fn download_of(t: &Traced, external_project: bool) -> Option<Download> {
         let digest = after("URL_HASH").and_then(|h| h.split_once('=')).and_then(|(a, d)| crate::fetched::digest_of(&a.to_ascii_lowercase(), d));
         (url.to_string(), false, digest, None)
     };
+    let no_extract = after("DOWNLOAD_NO_EXTRACT").is_some_and(|v| truthy(v));
     let problem = if external_project {
         Some("external_project")
+    } else if no_extract {
+        Some("no_extract")
     } else if crate::fetched::check_address(&url).is_err() {
         Some("address")
     } else if !git && url.to_ascii_lowercase().ends_with(".zip") {
@@ -804,7 +808,8 @@ fn download_of(t: &Traced, external_project: bool) -> Option<Download> {
     let file = t.file.split_once("/in/src/").map(|(_, f)| shown(f));
     Some(Download {
         name,
-        url: shown(&koval_provenance::statement::without_credentials(url.split(['?', '#']).next().unwrap_or(""))),
+        // An address that can stand in the table is kept to the letter; another one is only shown.
+        url: if crate::fetched::check_address(&url).is_ok() { url.clone() } else { shown(&koval_provenance::statement::without_credentials(url.split(['?', '#']).next().unwrap_or(""))) },
         git,
         digest,
         git_ref,

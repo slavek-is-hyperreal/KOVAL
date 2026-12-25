@@ -149,6 +149,7 @@ fn fetch_block(s: &Value, job: &str) -> Option<(Vec<(usize, String)>, bool)> {
             Some("no_commit") => tr!("the project names no commit, only {git_ref}", git_ref = text("git_ref").unwrap_or_else(|| "?".to_string())),
             Some("address") => tr!("the server cannot fetch from this address (https only, without a user name or a query): find another one of the same source"),
             Some("zip") => tr!("a zip archive: the server unpacks tar archives only; name the tar archive, or git and commit"),
+            Some("no_extract") => tr!("a single file that is not unpacked (DOWNLOAD_NO_EXTRACT): the server hands over unpacked archives and git repositories only"),
             Some("external_project") => tr!("ExternalProject_Add, or FetchContent_Populate with an address: Koval cannot hand it over; only when the project has an option for a source on the disk, name it in [[fetch]] and give that option /run/in/fetched/NAME"),
             Some(other) => other.to_string(),
         };
@@ -325,7 +326,7 @@ mod tests {
         assert_eq!((got["fetch"].as_array().unwrap().len(), got["fetch"][0]["name"].as_str(), got["cache"]["defines"].as_bool()), (1, Some("a"), Some(true)), "{text}");
         assert_eq!(line, "koval build https://example.invalid/p --ref=v1 --recipe=r.toml");
         // What only the person's computer can work out, and what nobody can.
-        s["downloads"][0] = json!({"name": "b", "url": "https://example.com/b", "git": true, "git_ref": "v1\u001b[2J", "problem": "no_commit"});
+        s["downloads"][0] = json!({"name": "b", "url": "https://example.com/b", "git": true, "git_ref": "v1\u{1b}[2J", "problem": "no_commit"});
         assert_eq!(incomplete(&s).as_deref(), Some("b"));
         assert!(!shown(&s).contains('\u{1b}'));
         s["downloads"][0]["problem"] = json!("external_project");

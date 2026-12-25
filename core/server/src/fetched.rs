@@ -381,6 +381,9 @@ fn unpack_apart(archive: &Path, into: &Path, limits: &Limits, clock: &Clock, sto
     }
     let left = clock.left().map_err(Stop)?;
     let exe = std::env::current_exe().map_err(|e| Stop(format!("{}: {e}", crate::room::CODE_SERVER)))?;
+    if !exe.is_file() {
+        return Err(Stop(format!("{}: the server's program was replaced while it runs; its administrator has to restart the server", crate::room::CODE_SERVER)));
+    }
     let args = sandbox_args(&exe, archive, into, limits, left);
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let o = crate::worker::run_watched("bwrap", &refs, &Default::default(), Path::new("/"), left, Some(stop)).map_err(|e| {
@@ -467,7 +470,7 @@ fn unpack(archive: &Path, into: &Path, bytes: u64, entries: u64) -> Result<(), S
     let cannot = |e: std::io::Error| format!("it cannot be read ({e})");
     let mut file = std::fs::File::open(archive).map_err(cannot)?;
     let mut start = Vec::new();
-    file.by_ref().take(8).read_to_end(&mut start).map_err(cannot)?;
+    Read::by_ref(&mut file).take(8).read_to_end(&mut start).map_err(cannot)?;
     std::io::Seek::rewind(&mut file).map_err(cannot)?;
     let limits = tar::Limits { bytes, entries };
     let read = |from: &mut dyn Read| -> Result<(), String> {

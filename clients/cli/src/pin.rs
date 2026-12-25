@@ -14,7 +14,7 @@ use koval_client::text;
 use reqwest::blocking::Client;
 use reqwest::Url;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384, Sha512};
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::path::Path;
@@ -69,9 +69,18 @@ fn client(url: &Url, addresses: &[SocketAddr]) -> Result<Client, Text> {
     b.build().map_err(|_| text!("the download cannot be started"))
 }
 
+/// The digests of one download, by their keys in `[[fetch]]`.
+struct Digests([(&'static str, String); 3]);
+
+impl Digests {
+    fn of(&self, algorithm: &str) -> &str {
+        self.0.iter().find(|d| d.0 == algorithm).map_or("", |d| &d.1)
+    }
+}
+
 /// Downloads `url`, into `keep` when given, and returns the final address with
-/// the SHA-256.
-fn archive(url: &str, rules: &Rules, mut keep: Option<&mut std::fs::File>) -> Result<(String, String), Text> {
+/// the digests.
+fn archive(url: &str, rules: &Rules, mut keep: Option<&mut std::fs::File>) -> Result<(String, Digests), Text> {
     let start = Instant::now();
     let mut at = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
@@ -89,7 +98,8 @@ fn archive(url: &str, rules: &Rules, mut keep: Option<&mut std::fs::File>) -> Re
         if at.contains(['?', '#']) {
             return Err(text!("the download is redirected to a temporary address, which cannot be named; name the source with git and commit, or another address of it"));
         }
-        let (mut hash, mut total, mut chunk) = (Sha256::new(), 0u64, vec![0u8; 64 * 1024]);
+        let (mut sha256, mut sha384, mut sha512) = (Sha256::new(), Sha384::new(), Sha512::new());
+        let (mut total, mut chunk) = (0u64, vec![0u8; 64 * 1024]);
         let mut first = Vec::new();
         loop {
             let n = answer.read(&mut chunk).map_err(|_| text!("the connection failed"))?;
@@ -103,7 +113,9 @@ fn archive(url: &str, rules: &Rules, mut keep: Option<&mut std::fs::File>) -> Re
             if first.len() < 16 {
                 first.extend_from_slice(&chunk[..n.min(16)]);
             }
-            hash.update(&chunk[..n]);
+            sha256.update(&chunk[..n]);
+            sha384.update(&chunk[..n]);
+            sha512.update(&chunk[..n]);
             if let Some(file) = &mut keep {
                 file.write_all(&chunk[..n]).map_err(|e| text!("the archive cannot be kept: {e}", e = lang::io(&e)))?;
             }
@@ -114,13 +126,14 @@ fn archive(url: &str, rules: &Rules, mut keep: Option<&mut std::fs::File>) -> Re
         if first.starts_with(b"<") || first.is_empty() {
             return Err(text!("the address gives a web page or nothing, not an archive"));
         }
-        return Ok((at, format!("{:x}", hash.finalize())));
+        let digests = [("sha256", format!("{:x}", sha256.finalize())), ("sha384", format!("{:x}", sha384.finalize())), ("sha512", format!("{:x}", sha512.finalize()))];
+        return Ok((at, Digests(digests)));
     }
     Err(text!("the server redirects too often"))
 }
 
 /// [`archive`], kept in `dir` as `<name>-<sha256>` when it is given.
-fn kept_archive(name: &str, url: &str, rules: &Rules, dir: Option<&Path>) -> Result<(String, String), Text> {
+fn kept_archive(name: &str, url: &str, rules: &Rules, dir: Option<&Path>) -> Result<(String, Digests), Text> {
     let Some(dir) = dir else { return archive(url, rules, None) };
     let io = |e: std::io::Error| text!("the archive cannot be kept: {e}", e = lang::io(&e));
     if name.starts_with('.') || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.+-".contains(&b)) {
@@ -129,9 +142,9 @@ fn kept_archive(name: &str, url: &str, rules: &Rules, dir: Option<&Path>) -> Res
     std::fs::create_dir_all(dir).map_err(io)?;
     let part = dir.join(format!("{name}.{}.part", std::process::id()));
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part).map_err(io)?;
-    let done = archive(url, rules, Some(&mut file)).and_then(|(at, sha256)| {
-        std::fs::rename(&part, dir.join(format!("{name}-{sha256}"))).map_err(io)?;
-        Ok((at, sha256))
+    let done = archive(url, rules, Some(&mut file)).and_then(|(at, digests)| {
+        std::fs::rename(&part, dir.join(format!("{name}-{}", digests.of("sha256")))).map_err(io)?;
+        Ok((at, digests))
     });
     if done.is_err() {
         std::fs::remove_file(&part).ok();
@@ -215,16 +228,18 @@ pub fn entries(downloads: &[Value], known: &[Value], rules: &Rules, dir: Option<
             let id = commit(url, d["git_ref"].as_str().unwrap_or(""), rules).map_err(|why| refused(name, why))?;
             json!({ "name": name, "git": url, "commit": id })
         } else {
-            let (at, sha256) = kept_archive(name, url, rules, dir).map_err(|why| refused(name, why))?;
+            let (at, digests) = kept_archive(name, url, rules, dir).map_err(|why| refused(name, why))?;
             // What the project says stays the measure; only the address may be another.
             let mut kept = known.iter().find(|k| k["name"] == d["name"]).cloned();
             if let Some(k) = &mut kept {
-                if k["sha256"].as_str().is_some_and(|s| s != sha256) {
+                // Held against the digest the project names, of whatever kind.
+                let same = ["sha256", "sha384", "sha512"].iter().filter_map(|a| Some((a, k[*a].as_str()?))).all(|(a, want)| digests.of(a) == want);
+                if !same {
                     return Err(refused(name, text!("the server at the address sends another content than the digest in the project says")));
                 }
                 k["url"] = at.as_str().into();
             }
-            kept.unwrap_or_else(|| json!({ "name": name, "url": at, "sha256": sha256 }))
+            kept.unwrap_or_else(|| json!({ "name": name, "url": at, "sha256": digests.of("sha256") }))
         };
         out.retain(|k| k["name"] != d["name"]);
         out.push(entry);
@@ -283,6 +298,11 @@ mod tests {
         let known = |s: &str| [json!({ "name": "lib", "url": format!("{at}/to/a.tgz"), "sha256": s })];
         assert_eq!(one(complete.clone(), &known(&sha)).unwrap(), [json!({ "name": "lib", "url": format!("{at}/a.tgz"), "sha256": sha })]);
         assert!(one(complete.clone(), &known(&"0".repeat(64))).is_err());
+        for (algorithm, right) in [("sha384", format!("{:x}", Sha384::digest(b"\x1f\x8b some archive"))), ("sha512", format!("{:x}", Sha512::digest(b"\x1f\x8b some archive")))] {
+            let known = |s: &str| [json!({ "name": "lib", "url": format!("{at}/to/a.tgz"), algorithm: s })];
+            assert_eq!(one(complete.clone(), &known(&right)).unwrap(), [json!({ "name": "lib", "url": format!("{at}/a.tgz"), algorithm: right })]);
+            assert!(one(complete.clone(), &known(&"0".repeat(right.len()))).is_err(), "{algorithm}");
+        }
         // Kept only where a person says, and nothing half finished.
         let dir = std::env::temp_dir().join(format!("koval_pin_dir_{}", std::process::id()));
         entries(&[d("/a.tgz")], &[], &LOCAL, Some(&dir), &mut |_| ()).unwrap();

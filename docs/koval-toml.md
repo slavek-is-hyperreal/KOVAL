@@ -834,7 +834,7 @@ there: `make_args = ["LIB_DIR=/run/in/fetched/lib"]`.
 
 **Not covered.** `ExternalProject_Add`, and `FetchContent_Populate` with an address in
 the call itself, have no setting for a source from outside: they work only when the project has an option for a source on the disk. The same
-holds for `file(DOWNLOAD)` and for `curl` or `git clone` in a script.
+holds for a single file (`DOWNLOAD_NO_EXTRACT`), `file(DOWNLOAD)` and for `curl` or `git clone` in a script.
 
 #### When a build fails because it wanted to download
 
