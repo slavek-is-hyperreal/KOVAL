@@ -23,6 +23,7 @@ mod mode;
 mod plugin;
 mod probecmd;
 mod render;
+mod suggest;
 mod words;
 
 use mode::{ColorArg, EnvSnapshot, Mode};
@@ -556,6 +557,19 @@ fn job_failed(named: Named, error_msg: Option<&str>) -> KovalError {
     ref_hint(failed)
 }
 
+/// [`job_failed`], with what the server suggests to build again with.
+fn with_suggestions(named: Named, error_msg: Option<&str>, metadata: Option<&serde_json::Value>) -> KovalError {
+    let none = serde_json::Value::Null;
+    let suggested = metadata.map_or(&none, |m| &m["suggestions"]);
+    let mut failed = job_failed(named, error_msg.map(|e| suggest::without_server_text(e, suggested)));
+    if let Some(lines) = suggest::block(suggested) {
+        let lines: String = lines.into_iter().map(|(indent, line)| format!("\n{:indent$}{line}", "")).collect();
+        failed = failed.with_hint(text!("Read the log: koval job log {job}{lines}", job = named.typed(), lines));
+        failed.details = Some(serde_json::json!({ "suggestions": suggested }));
+    }
+    failed
+}
+
 /// How long to stay away after a `429`.
 fn rate_limit_pause(e: &KovalError, otherwise: u64) -> Duration {
     Duration::from_secs(e.retry_after_s.unwrap_or(otherwise).clamp(1, 60))
@@ -662,7 +676,7 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, n
             }
             "failed" => {
                 finish(&spinner);
-                return Err(job_failed(named, view.status.error_msg.as_deref()));
+                return Err(with_suggestions(named, view.status.error_msg.as_deref(), view.build_metadata.as_ref()));
             }
             "cancelled" => {
                 finish(&spinner);

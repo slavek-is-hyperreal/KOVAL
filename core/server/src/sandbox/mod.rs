@@ -42,6 +42,10 @@ pub fn guest_c_script_sha256() -> String {
 
 const EXTRACTOR: &str = include_str!("../../../sandbox/extract-output.py");
 
+/// How the error of a build starts when the server's extractor refused what
+/// the build returned (`extract-output.py`): the same request is refused again.
+pub const REFUSED_OUTPUT: &str = "build output rejected: REJECTED:";
+
 /// Kernel command line. Must stay identical to the one in `koval-jail`.
 /// The serial port is enabled (no `8250.nr_uarts=0`) for the live log: the
 /// guest mirrors its build log to `/dev/ttyS0`, which Firecracker writes to

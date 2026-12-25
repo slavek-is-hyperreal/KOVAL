@@ -64,7 +64,8 @@ pub fn of(conn: &Arc<Mutex<Connection>>) -> Arc<Guard> {
 #[cfg(test)]
 pub mod test_guards {
     use super::*;
-    static ALL: Mutex<Vec<(std::sync::Weak<Mutex<Connection>>, Arc<Guard>)>> = Mutex::new(Vec::new());
+    type Owned = (std::sync::Weak<Mutex<Connection>>, Arc<Guard>);
+    static ALL: Mutex<Vec<Owned>> = Mutex::new(Vec::new());
 
     pub fn set(conn: &Arc<Mutex<Connection>>, settings: Settings) -> Arc<Guard> {
         let guard = Arc::new(Guard::open(settings));
@@ -220,6 +221,14 @@ pub fn judge_plan(conn: &Arc<Mutex<Connection>>, job: &Job, parts: &Parts) -> Re
     judge(&guard, job, parts, &allowed).map(|(report, _)| report)
 }
 
+/// What refuses about one part.
+#[derive(Default)]
+struct Refused<'a> {
+    ids: Vec<&'a str>,
+    update_to: Option<&'a str>,
+    malicious: bool,
+}
+
 /// The `error_msg` of a job that Guard refuses.
 fn refusal(r: &GuardReport) -> Option<String> {
     let code = r.code.as_deref().filter(|_| r.refused)?;
@@ -238,15 +247,16 @@ fn refusal(r: &GuardReport) -> Option<String> {
         return Some(format!("{code}: KOVAL Guard could not check the program and the policy is {}: {}", r.policy, why.join("; ")));
     }
     let refusing: Vec<&GuardFinding> = r.findings.iter().filter(|f| f.refuses).collect();
-    let mut parts: BTreeMap<(&str, &str), (Vec<&str>, Option<&str>, bool)> = BTreeMap::new();
+    let mut parts: BTreeMap<(&str, &str), Refused> = BTreeMap::new();
     for f in &refusing {
         let p = parts.entry((&f.component, f.version.as_deref().unwrap_or(""))).or_default();
-        p.0.push(&f.id);
-        p.1 = p.1.or(f.update_to.as_deref());
-        p.2 |= f.kind == "malicious";
+        p.ids.push(&f.id);
+        p.update_to = p.update_to.or(f.update_to.as_deref());
+        p.malicious |= f.kind == "malicious";
     }
-    let one = |((name, version), (ids, to, malicious)): (&(&str, &str), &(Vec<&str>, Option<&str>, bool))| {
-        let what = match (malicious, to) {
+    let one = |(&(name, version), p): (&(&str, &str), &Refused)| {
+        let ids = &p.ids;
+        let what = match (p.malicious, p.update_to) {
             (true, _) => "listed as MALICIOUS: remove it; it cannot be allowed, and a machine that ran it should be examined".to_string(),
             (_, Some(to)) => format!("update it to {to} or newer"),
             _ => "no fixed version yet".to_string(),

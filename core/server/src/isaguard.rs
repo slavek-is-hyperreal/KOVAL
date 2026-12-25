@@ -205,6 +205,8 @@ pub enum Question {
     Needs { target: String },
     /// `swarog::read_report_files`.
     Reports,
+    /// `suggest::dynamic_of`.
+    Dynamic,
     /// `extlink::examine`.
     Link(crate::extlink::Question),
 }
@@ -245,6 +247,7 @@ fn answer(dir: &Path, question: Question) -> Result<String, String> {
         Question::Scan { flags } => json(crate::swarog::scan_files(dir, &flags)),
         Question::Needs { target } => json(crate::ctarget::check_files(&target, dir)),
         Question::Reports => json(Ok(crate::swarog::read_report_files(dir))),
+        Question::Dynamic => json(crate::suggest::dynamic_of(dir)),
         Question::Link(q) => json(crate::extlink::examine(dir, &q)),
     }
 }

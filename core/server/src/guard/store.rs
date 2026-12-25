@@ -54,8 +54,11 @@ pub fn put(conn: &Connection, job: &str, program: &GuardProgram, report: &GuardR
     tx.commit()
 }
 
+/// Today's verdict and when it was made.
+type Today = Option<(GuardReport, String)>;
+
 /// The verdict of the job's own time, and today's when it is another one.
-pub fn reports(conn: &Connection, job: &str) -> Result<Option<(GuardReport, Option<(GuardReport, String)>)>, rusqlite::Error> {
+pub fn reports(conn: &Connection, job: &str) -> Result<Option<(GuardReport, Today)>, rusqlite::Error> {
     let row: Option<(String, Option<String>, Option<String>)> =
         conn.query_row("SELECT report, now_report, now_at FROM guard_jobs WHERE job_id = ?1", [job], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
     let Some((report, now, at)) = row else { return Ok(None) };

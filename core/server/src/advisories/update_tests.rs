@@ -301,7 +301,7 @@ fn a_source_cannot_empty_the_data_without_a_word() {
     assert_eq!(code(run(&d, &f, 1)), "shrunk");
     // Most are withdrawn, or say nothing any more.
     for text in [r#""withdrawn":"2026-12-24T01:00:00Z","#, ""] {
-        for (id, _) in whole.iter() {
+        for id in whole.keys() {
             f.set(id, "2026-12-24T01:00:00Z", text);
             if text.is_empty() {
                 let empty = format!(r#"{{"id":"{id}","modified":"2026-12-24T01:00:00Z","affected":[{{"package":{{"ecosystem":"crates.io","name":"x"}}}}]}}"#);
