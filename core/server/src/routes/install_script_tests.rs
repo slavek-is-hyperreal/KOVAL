@@ -1024,7 +1024,9 @@ fn installer_goes_on_after_a_measurement_that_was_cut_short() {
     let mut left = Vec::new();
     for shell in shells_and_bash() {
         let client = if matches!(shell, Shell::Dash | Shell::Bash) { "curl" } else { "busybox wget" };
-        let probe = format!("#!/bin/sh\ntrap 'echo \"{{}}\"; exit 0' INT\n: > \"$HOME/measuring\"\n'{}' 20\nexit 1\n", program("sleep").unwrap().display());
+        // Like the real one, it goes on with the quick measurements for a moment.
+        let sleep = program("sleep").unwrap().display().to_string();
+        let probe = format!("#!/bin/sh\ntrap \"'{sleep}' 1; echo '{{}}'; exit 0\" INT\n: > \"$HOME/measuring\"\n'{sleep}' 20\nexit 1\n");
         let mut w = Waiting::start(shell, client, &[("KOVAL_PROBE_LEVEL", "standard")], Some(probe), |s| in_the_loop(s, &forgetful()));
         reached(&mut w, "measuring");
         w.signal("INT");
