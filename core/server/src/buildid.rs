@@ -171,6 +171,7 @@ mod tests {
                 ("guest-init.sh", Embedded),
                 ("guest-time-travel.sh", Embedded),
                 ("koval-jail", Hashed),
+                ("kernel", NoPartInABuild),
                 ("selftest.sh", NoPartInABuild),
                 ("setup-host.sh", NoPartInABuild),
                 ("test-extractor.sh", NoPartInABuild),
