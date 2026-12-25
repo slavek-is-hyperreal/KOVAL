@@ -457,20 +457,40 @@ msgid "Install for all users to /usr/local/bin (needs sudo)? [y/N]: "
 msgstr "Zainstalować dla wszystkich użytkowników w /usr/local/bin (wymaga sudo)? [t/N]: "
 
 #: core/server/src/assets/install.sh
-msgid "Error: %s is a directory, a program cannot be put there. Nothing was installed."
-msgstr "Błąd: %s to katalog, nie da się tam umieścić programu. Niczego nie zainstalowano."
+msgid "Error: %s is not a directory, but files belong into it. Nothing was installed."
+msgstr "Błąd: %s nie jest katalogiem, a mają się w nim znaleźć pliki. Niczego nie zainstalowano."
+
+#: core/server/src/assets/install.sh
+msgid "Error: %s is a directory, a file cannot be put there. Nothing was installed."
+msgstr "Błąd: %s to katalog, nie da się tam umieścić pliku. Niczego nie zainstalowano."
 
 #: core/server/src/assets/install.sh
 msgid "This computer already has commands with the names of these programs:"
 msgstr "Ten komputer ma już polecenia o nazwach tych programów:"
 
 #: core/server/src/assets/install.sh
+msgid "The system has libraries with these names; all programs of this computer may load the new ones instead:"
+msgstr "System ma już biblioteki o tych nazwach; wszystkie programy na tym komputerze mogą zamiast nich ładować nowe:"
+
+#: core/server/src/assets/install.sh
+msgid "The desktop or the system (systemd, D-Bus, udev) starts or loads each of these by itself:"
+msgstr "Pulpit albo system (systemd, D-Bus, udev) sam uruchamia lub ładuje każdy z tych plików:"
+
+#: core/server/src/assets/install.sh
+msgid "These files are in %s already, and this installer did not put them there for this project. They are replaced:"
+msgstr "Te pliki już są w %s i to nie ten instalator umieścił je tam dla tego projektu. Zostaną zastąpione:"
+
+#: core/server/src/assets/install.sh
+msgid "  ... and %s more"
+msgstr "  ... i jeszcze %s"
+
+#: core/server/src/assets/install.sh
 msgid "In %s the new ones replace them, or can be started instead of them, also by other programs."
 msgstr "W %s nowe programy je zastąpią albo mogą być uruchamiane zamiast nich, także przez inne programy."
 
 #: core/server/src/assets/install.sh
-msgid "Install under all these names? [y/N]: "
-msgstr "Zainstalować pod wszystkimi tymi nazwami? [t/N]: "
+msgid "Install all the same? [y/N, l = the whole list]: "
+msgstr "Zainstalować mimo to? [t/N, l = cała lista]: "
 
 #: core/server/src/assets/install.sh
 msgid "Nothing was installed."
@@ -481,12 +501,12 @@ msgid "Error: there is no terminal to ask at, so nothing was installed."
 msgstr "Błąd: nie ma terminala, na którym można zapytać, więc niczego nie zainstalowano."
 
 #: core/server/src/assets/install.sh
-msgid "Names with other characters than A-Z a-z 0-9 . _ + - can be accepted only in a terminal."
-msgstr "Na nazwy ze znakami innymi niż A-Z a-z 0-9 . _ + - można się zgodzić tylko w terminalu."
+msgid "Without a program that computes SHA-256 this can be accepted only in a terminal."
+msgstr "Bez programu, który liczy SHA-256, można się na to zgodzić tylko w terminalu."
 
 #: core/server/src/assets/install.sh
-msgid "To accept exactly these names, start the installer again like this:"
-msgstr "Aby zgodzić się na dokładnie te nazwy, uruchom instalator jeszcze raz w ten sposób:"
+msgid "To accept exactly this, start the installer again like this:"
+msgstr "Aby zgodzić się dokładnie na to, uruchom instalator jeszcze raz w ten sposób:"
 
 #: core/server/src/assets/install.sh
 msgid "Error: the installer needs the program %s from another directory than %s. Nothing was installed."
