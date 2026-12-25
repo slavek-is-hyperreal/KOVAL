@@ -239,7 +239,7 @@ fn what(r: &Record) -> Text {
         "refusals.counted" => text!("{count} more refusals, only counted", count = n(r.count)),
         "callers.unknown" => text!("{count} requests without a valid identity from {address}", count = n(r.count), address = id(&r.address)),
         "address" => text!("address {address} of the line {of}", address = id(&r.address), of = id(&r.of)),
-        "lines.lost" => text!("{count} LINES WERE LOST: the disk was full", count = n(r.count)),
+        "lines.lost" => text!("{count} LINES WERE LOST: they could not be written", count = n(r.count)),
         "recovered" => text!("half a line set aside after a crash, in {file}", file = id(&r.file)),
         "restored" => text!("server restored from a backup"),
         "file.closed" => text!("file of the log finished: {file}", file = id(&r.file)),

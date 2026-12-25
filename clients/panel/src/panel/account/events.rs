@@ -377,8 +377,8 @@ impl Panel {
             }
             (l.next, l.picked) = (page.next, None);
             let warn = match (page.damaged, page.writable) {
-                (true, true) => l.say(text!("THE LOG IS DAMAGED: something in it is not a line of the log. On the server: server admin log check.")),
-                (_, false) => l.say(text!("THE LOG CANNOT BE WRITTEN: no build starts and no right is given until the server is repaired.")),
+                (true, true) => l.say(text!("THE LOG IS DAMAGED. On the server: server admin log check")),
+                (_, false) => l.say(text!("THE LOG CANNOT BE WRITTEN: no new build and no new right until repaired.")),
                 _ => String::new(),
             };
             let mut p = view::cleared();

@@ -445,8 +445,8 @@ msgid "address {address} of the line {of}"
 msgstr "adres {address} do wiersza {of}"
 
 #: formats/log/src/tell.rs
-msgid "{count} LINES WERE LOST: the disk was full"
-msgstr "UTRACONE WIERSZE: {count}, dysk był pełny"
+msgid "{count} LINES WERE LOST: they could not be written"
+msgstr "UTRACONE WIERSZE: {count}, nie dało się ich zapisać"
 
 #: formats/log/src/tell.rs
 msgid "half a line set aside after a crash, in {file}"

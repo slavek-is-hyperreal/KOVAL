@@ -252,7 +252,7 @@ tr:hover  { background-color: #263445; }
                style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
       </box>
       <text class="err" bind-show="ev_warn" bind-state="ev_warn"> </text>
-      <table rows="ev_rows" row-action="ev_pick" max-col="60" style="width: 78; height: 12; overflow-y: auto;">
+      <table rows="ev_rows" row-action="ev_pick" max-col="60" style="width: 78; height: 11; overflow-y: auto;">
         <tr><th width="15">UTC</th><th width="17">KTO / WHO</th><th width="45">CO / WHAT</th></tr>
       </table>
       <text class="dim" bind-state="ev_note" style="wrap: word;"> </text>

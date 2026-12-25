@@ -113,9 +113,9 @@ msgid "The log could not be loaded. Press Refresh."
 msgstr "Nie udało się wczytać dziennika. Naciśnij Odśwież."
 
 #: clients/panel/src/panel/account/events.rs
-msgid "THE LOG IS DAMAGED: something in it is not a line of the log. On the server: server admin log check."
-msgstr "DZIENNIK JEST USZKODZONY: coś w nim nie jest wierszem dziennika. Na serwerze: server admin log check."
+msgid "THE LOG IS DAMAGED. On the server: server admin log check"
+msgstr "DZIENNIK JEST USZKODZONY. Na serwerze: server admin log check"
 
 #: clients/panel/src/panel/account/events.rs
-msgid "THE LOG CANNOT BE WRITTEN: no build starts and no right is given until the server is repaired."
-msgstr "DZIENNIKA NIE DA SIĘ PISAĆ: do naprawy serwera nie rusza żadne budowanie i nikt nie dostaje praw."
+msgid "THE LOG CANNOT BE WRITTEN: no new build and no new right until repaired."
+msgstr "DZIENNIKA NIE DA SIĘ PISAĆ: do naprawy żadnych nowych budowań ani praw."
