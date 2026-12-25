@@ -96,7 +96,7 @@ pub fn load(path: &Path, owner: u32, env_issuer: Option<&str>) -> Result<(RoleMa
 
 /// Reads the file again and puts it in force: `Ok` with what changed, `Err`
 /// with the reason why the mapping of before stays, both for the server's log.
-/// All of it happens under the database's lock, under which every request is
+/// It is put in force under the database's lock, under which every request is
 /// signed in: a request sees the old mapping or the new one, whole, and keeps
 /// the rights it was let in with.
 pub fn reload(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &OidcVerifier, conn: &Mutex<Connection>) -> Result<String, String> {

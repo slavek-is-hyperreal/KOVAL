@@ -12,6 +12,7 @@ use axum::routing::{on, MethodFilter, MethodRouter};
 use axum::Router;
 
 use super::*;
+use super::Refusal;
 use crate::auth;
 use crate::passes::PASS_PREFIX;
 use crate::rights::{Caller, Kind, Rights, AS_TODAY};
@@ -294,7 +295,8 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     // What the handler itself refused has its line too.
     if response.status() == StatusCode::FORBIDDEN {
         if let Needs(needs) = row.access {
-            log.access(by, needs[0].0, if needs[0].1 == ALL { LogScope::All } else { LogScope::Own }, false, job.as_deref());
+            let (name, scope) = response.extensions().get::<Refusal>().map_or(needs[0], |r| (r.0, r.1));
+            log.access(by, name, if scope == ALL { LogScope::All } else { LogScope::Own }, false, job.as_deref());
         }
     }
     if row.path.ends_with("/binary") && response.status().is_success() {

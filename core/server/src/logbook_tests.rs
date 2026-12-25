@@ -550,7 +550,8 @@ async fn every_refusal_has_its_line() {
     let (status, ..) = w.ask("GET", "/jobs?all=true", USER, "").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let all = w.lines();
-    assert!(named(&all, "access").iter().any(|r| r.allowed == Some(false)), "no line of the refusal");
+    let refused: Vec<_> = named(&all, "access").iter().filter(|r| r.allowed == Some(false)).map(|r| (r.action.clone().unwrap(), r.scope.clone().unwrap())).collect();
+    assert_eq!(refused, [("job.read".to_string(), "all".to_string())]);
 }
 
 #[test]
@@ -617,10 +618,29 @@ fn webhooks_sent_just_before_the_stop_are_written_and_nothing_after_it() {
     let conn = Mutex::new(conn);
     let job = uuid::Uuid::new_v4().to_string();
     crate::webhook::note_sent(&job, true, 42);
+    log.poll();
     log.stop(&conn);
     assert!(!log.record(&Entry::default(), Event::RolesRefused {}));
     assert!(!log.may_give());
     let all = lines(&dir);
     assert!(all.iter().any(|r| r.event == "webhook.sent" && r.job.as_deref() == Some(&job)), "{:?}", all.iter().map(|r| &r.event).collect::<Vec<_>>());
     assert_eq!(all.iter().rfind(|r| r.class == "ordinary").unwrap().event, "server.stop");
+}
+
+#[test]
+fn a_start_without_a_log_keeps_the_marks_of_acts() {
+    let conn = crate::db::init_db(":memory:").unwrap();
+    let who = crate::auth::store_token(&conn, ADMIN, "Root", &crate::clock::now_stored(), true).unwrap();
+    let dir = folder("marks");
+    let log = Logbook::open(config(&dir), &conn).unwrap();
+    let begun = log.begun(who, Act::AccountBlock, who).unwrap();
+    expect(&conn, &begun).unwrap();
+    crate::db::revoke_token(&conn, who).unwrap();
+    drop(log);
+    let not_a_folder = dir.join("file");
+    std::fs::write(&not_a_folder, "").unwrap();
+    drop(Logbook::open(config(&not_a_folder), &conn).unwrap());
+    drop(Logbook::open(config(&dir), &conn).unwrap());
+    let all = lines(&dir);
+    assert_eq!((named(&all, "act.done").len(), named(&all, "act.not_done").len()), (1, 0));
 }

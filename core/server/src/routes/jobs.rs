@@ -17,7 +17,8 @@ pub async fn list_jobs_handler(
 ) -> Response {
     let all = q.get("all").map(|v| v == "true").unwrap_or(false);
     if all && !caller.others {
-        return crate::apierr::err(StatusCode::FORBIDDEN, "Access denied: Admin privileges required for all=true");
+        let refusal = crate::apierr::err(StatusCode::FORBIDDEN, "Access denied: Admin privileges required for all=true");
+        return crate::routes::refused_as(refusal, "job.read", crate::rolemap::Scope::All);
     }
     let conn = state.conn.lock().unwrap();
     let list = if all { db::get_recent_jobs_all(&conn, 50) } else { db::get_recent_jobs(&conn, caller.id, 50) };

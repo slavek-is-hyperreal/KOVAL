@@ -59,9 +59,6 @@ impl BuildWorker {
                         None => break,
                     },
                 };
-                while !self.log.may_give() {
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                }
                 // A job cancelled while it waited in the queue never starts
                 // and does not wait for a build slot.
                 let still_queued = {
@@ -77,6 +74,10 @@ impl BuildWorker {
                     Ok(p) => p,
                     Err(_) => break,
                 };
+                // Asked when the slot is there, however long that took.
+                while !self.log.may_give() {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
                 let conn_clone = self.conn.clone();
                 let artifacts_dir_clone = self.artifacts_dir.clone();
 

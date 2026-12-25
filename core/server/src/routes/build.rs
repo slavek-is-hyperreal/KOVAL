@@ -32,7 +32,7 @@ pub async fn build_handler(
     // An instrumented program writes profiles, which is a right of its own.
     if job_type == "pgo_instrument" {
         if let Err(r) = caller.require("pgo.write") {
-            return r;
+            return crate::routes::refused_as(r, "pgo.write", crate::rolemap::Scope::Own);
         }
     }
 

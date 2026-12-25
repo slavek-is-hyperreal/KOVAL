@@ -113,9 +113,13 @@ fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 }
 
 /// The tables and triggers, also where no server has run yet.
+/// One transaction: a server running beside this commits before or after,
+/// never between a trigger's end and its new beginning.
 pub fn prepare(conn: &Connection) -> Result<(), rusqlite::Error> {
-    migrate(conn)?;
-    triggers(conn)
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    migrate(&tx)?;
+    triggers(&tx)?;
+    tx.commit()
 }
 
 /// Inside the transaction that makes the change of an act: the change and
@@ -213,8 +217,7 @@ impl Logbook {
     /// folder that cannot be written is not an error: the server starts, and
     /// starts nothing that needs a line.
     pub fn open(config: Config, conn: &Connection) -> Result<Logbook, String> {
-        migrate(conn).map_err(|e| e.to_string())?;
-        triggers(conn).map_err(|e| e.to_string())?;
+        prepare(conn).map_err(|e| e.to_string())?;
         let dir = config.dir.clone();
         let (log, begun) = match EventLog::open(config, Masker::new()) {
             Ok((log, begun)) => (Some(log), begun),
@@ -237,7 +240,8 @@ impl Logbook {
             all &= book.resolve(conn, act);
         }
         // What has its ending needs no mark any more.
-        if all {
+        // Without a log no act was looked at, and every mark is still needed.
+        if all && book.log().is_some() {
             let _ = conn.execute_batch("DELETE FROM log_pending; DELETE FROM log_marks;");
         }
         book.learn_secrets();
@@ -492,10 +496,7 @@ impl Logbook {
         let Some(log) = self.log() else { return };
         self.webhooks(conn);
         self.drain(conn);
-        if let Some(version) = Ident::new(env!("CARGO_PKG_VERSION")) {
-            self.record(&Entry::default(), Event::ServerStop { version });
-        }
-        log.close();
+        log.close_with(Ident::new(env!("CARGO_PKG_VERSION")).map(|version| Event::ServerStop { version }));
     }
 
     /// The last line of `class`, for tests and the database.

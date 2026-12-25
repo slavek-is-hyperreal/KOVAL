@@ -430,6 +430,8 @@ impl EventLog {
             closed: false,
             started,
         };
+        // Half made by a process that died.
+        let _ = fs::remove_file(inner.reserve_path().with_extension("new"));
         inner.reserve_held = inner.lay_reserve();
 
         let mut torn_now = Vec::new();
@@ -665,10 +667,18 @@ impl EventLog {
     /// At a clean stop: the counts still held, then everything to disk.
     /// Nothing is added afterwards, so the end of the process cuts no line.
     pub fn close(&self) {
+        self.close_with(None);
+    }
+
+    /// [`EventLog::close`] with the line that is to be the last one.
+    pub fn close_with(&self, last: Option<Event>) {
         let mut inner = self.lock();
         inner.flush_minute();
         inner.flush_persons(true);
         inner.say_lost();
+        if let Some(event) = last {
+            let _ = inner.record(&Entry::default(), &event);
+        }
         for class in Class::ALL {
             inner.sync(class);
         }

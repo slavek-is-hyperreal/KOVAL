@@ -28,6 +28,15 @@ pub async fn delete_token_handler(
     Extension(caller): Extension<Caller>,
     Path(id): Path<i64>,
 ) -> Response {
+    to_the_end(block(state, caller, id)).await
+}
+
+/// An act once begun is carried out also when whoever asked hangs up.
+async fn to_the_end(act: impl std::future::Future<Output = Response> + Send + 'static) -> Response {
+    tokio::spawn(act).await.unwrap_or_else(|e| crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("the act failed: {e}")))
+}
+
+async fn block(state: AppState, caller: Caller, id: i64) -> Response {
     let locked = || state.conn.lock().unwrap_or_else(|e| e.into_inner());
     let database = |e: rusqlite::Error| crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e));
     match db::token_exists(&locked(), id) {
@@ -95,6 +104,10 @@ pub async fn restore_token_handler(
     Extension(caller): Extension<Caller>,
     Path(id): Path<i64>,
 ) -> Response {
+    to_the_end(restore(state, caller, id)).await
+}
+
+async fn restore(state: AppState, caller: Caller, id: i64) -> Response {
     let (now, admin_id) = (crate::clock::now(), caller.id);
     let locked = || state.conn.lock().unwrap_or_else(|e| e.into_inner());
     let by = db::principal_subject(&locked(), admin_id).unwrap_or_else(|_| format!("legacy:{admin_id}"));
