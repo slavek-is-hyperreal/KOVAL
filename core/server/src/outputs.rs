@@ -193,6 +193,23 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
+    /// A chain listed from its end, as long as the list may be.
+    #[test]
+    fn a_long_list_of_links_is_read_in_a_moment() {
+        let d = tree(&["lib/z", "prog"]);
+        let n = 60_000;
+        let list: String = (0..n).rev().map(|i| format!("lib/{}\0{}\0", i, if i == 0 { "z".to_string() } else { (i - 1).to_string() })).collect();
+        // In the order that finds one link per look at the list.
+        std::fs::write(d.join(LINKS_FILE), list).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dir = d.clone();
+        std::thread::spawn(move || tx.send(drop_files(&dir, &["lib/z".to_string()])));
+        let done = rx.recv_timeout(std::time::Duration::from_secs(20));
+        assert!(done.is_ok(), "still busy");
+        assert!(add_links(&d, &files(&d).unwrap()).is_err());
+        std::fs::remove_dir_all(&d).ok();
+    }
+
     #[test]
     fn links_are_made_only_inside_their_directory() {
         let d = tree(&["lib/libz.so.1.3", "lib64/x", "prog"]);

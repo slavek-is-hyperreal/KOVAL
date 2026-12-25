@@ -1826,6 +1826,29 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
     }
 
+    #[test]
+    fn reports_name_a_bounded_number_of_values() {
+        let d = std::env::temp_dir().join(format!("koval_rep_many_{}", uuid::Uuid::new_v4()));
+        let r = d.join(REPORT_SUBDIR);
+        std::fs::create_dir_all(&r).unwrap();
+        let allow: Vec<String> = (0..100_000).map(|i| format!("\"value-{i}\"")).collect();
+        let one = |cpu: usize, allow: &str| {
+            format!(r#"{{"schema":1,"swarog":"0.5","commit":"{cpu}","llvm":"{cpu}","source":"k.c","target_cpu":"{cpu}","target_features":"","allow":[{allow}],"functions":[]}}"#)
+        };
+        std::fs::write(r.join("a.json"), one(0, &allow.join(","))).unwrap();
+        for i in 1..200 {
+            std::fs::write(r.join(format!("{i}.json")), one(i, "")).unwrap();
+        }
+        let s = read_reports(&d);
+        std::fs::remove_dir_all(&d).ok();
+        assert_eq!(s.modules, 200);
+        for list in [&s.reported_allow, &s.reported_swarog, &s.reported_llvm, &s.reported_target] {
+            assert_eq!(list.len(), 64);
+        }
+        // Said in the record, not cut in silence.
+        assert_eq!(serde_json::to_value(&s).unwrap()["cut"], true);
+    }
+
     // ---- [[swarog.exception]] ----
 
     fn ex(extra: &str) -> String {

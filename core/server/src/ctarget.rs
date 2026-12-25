@@ -471,6 +471,37 @@ mod tests {
         assert_eq!(needed_versions(&bytes).unwrap(), Vec::<String>::new());
     }
 
+    /// The limit is one for the file, however many tables name versions.
+    #[test]
+    fn versions_are_counted_over_all_tables() {
+        let file = |tables: usize| {
+            let (needs, aux) = (64, 64 + 16 * tables);
+            let strings = aux + 16 * 100;
+            let headers = strings + 16;
+            let mut b = vec![0u8; headers + 64 * (tables + 1)];
+            b[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+            (b[16], b[18], b[58], b[60]) = (3, 62, 64, tables as u8 + 1);
+            b[40..48].copy_from_slice(&(headers as u64).to_le_bytes());
+            b[strings..strings + 9].copy_from_slice(b"GLIBC_2.5");
+            for i in 0..tables {
+                let need = needs + 16 * i;
+                b[need + 2] = 100;
+                b[need + 8..need + 12].copy_from_slice(&((aux - need) as u32).to_le_bytes());
+                let h = headers + 64 * (i + 1);
+                b[h + 4..h + 8].copy_from_slice(&SHT_GNU_VERNEED.to_le_bytes());
+                b[h + 24..h + 32].copy_from_slice(&(need as u64).to_le_bytes());
+            }
+            // The string table is section 0, at offset `strings`.
+            b[headers + 24..headers + 32].copy_from_slice(&(strings as u64).to_le_bytes());
+            for i in 0..99 {
+                b[aux + 16 * i + 12] = 16;
+            }
+            b
+        };
+        assert_eq!(needed_versions(&file(2)).unwrap().first().map(String::as_str), Some("GLIBC_2.5"));
+        assert!(needed_versions(&file(50)).is_err());
+    }
+
     /// The test program itself is 64-bit and needs glibc versions.
     #[test]
     fn reads_the_versions_of_a_real_binary_and_refuses_its_class() {

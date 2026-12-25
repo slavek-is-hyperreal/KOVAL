@@ -17,6 +17,39 @@ fn the_server_binary_analyses_a_file_and_exits() {
     assert!(out.stdout.is_empty());
 }
 
+/// The server itself reads no returned program: a large one stays in a child.
+#[test]
+fn a_large_file_is_not_read_by_the_server_process() {
+    let dir = std::env::temp_dir().join(format!("koval_isaguard_mem_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // An x86-64 header and nothing behind it: too odd to scan.
+    let mut head = b"\x7fELF\x02\x01\x01".to_vec();
+    head.resize(64, 0);
+    (head[16], head[18]) = (2, 62);
+    std::fs::write(dir.join("p"), &head).unwrap();
+    std::fs::OpenOptions::new().write(true).open(dir.join("p")).unwrap().set_len(400 << 20).unwrap();
+    let mut server = Command::new(env!("CARGO_BIN_EXE_server"))
+        .arg("__isa-judge")
+        .arg(&dir)
+        .arg("sse4_2")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut peak = 0;
+    while server.try_wait().unwrap().is_none() {
+        let status = std::fs::read_to_string(format!("/proc/{}/status", server.id())).unwrap_or_default();
+        let kib = status.lines().find_map(|l| l.strip_prefix("VmHWM:")?.split_whitespace().next()?.parse::<u64>().ok());
+        peak = peak.max(kib.unwrap_or(0));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let said = server.wait_with_output().unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+    let text = String::from_utf8_lossy(&said.stderr).into_owned();
+    assert!(!said.status.success() && text.contains("cannot be scanned"), "{text}");
+    assert!(peak > 0 && peak < 200 << 10, "the server process held {peak} KiB");
+}
+
 /// The path of a build job: scan, then one child analysis per file, started by
 /// the server itself (`prlimit`, `/proc/<pid>/exe`).
 #[test]

@@ -1117,6 +1117,111 @@ mod tests {
         assert!(e.starts_with(CODE_ORACLE) && e.contains("is not the code the oracle tested"), "{}", e);
     }
 
+    /// A returned directory as the build VM leaves it, made with this
+    /// machine's cc: `w.o` with the replacements, passing oracles with their
+    /// drivers, no library uses. `None` without a compiler.
+    fn returned(name: &str) -> Option<std::path::PathBuf> {
+        let d = std::env::temp_dir().join(format!("koval_xl_{}_{}", name, uuid::Uuid::new_v4()));
+        let res = d.join(RESULTS_DIR);
+        std::fs::create_dir_all(&res).unwrap();
+        let wrap = |c: &str| format!("int __wrap_{c}(const void *a, const void *b, unsigned long n) {{ return n == 99 ? *(const char *)a : 0; }}\n");
+        cc(&d, &[("w.c", &["memcmp", "bcmp", "__memcmpeq"].map(wrap).concat())], &["-c", "-o", ".koval-w.o"])?;
+        let good: String = cmp3_cases().iter().map(|c| format!("{} {}\n", cmp3_reference(c), cmp3_reference(c))).collect();
+        for c in ["memcmp", "bcmp", "__memcmpeq"] {
+            let src = format!("int {c}(const void *, const void *, unsigned long), __wrap_{c}(const void *, const void *, unsigned long);\nvolatile unsigned long n = 1;\nint main(void) {{ return {c}(\"a\", \"b\", n) + __wrap_{c}(\"a\", \"b\", n); }}\n");
+            cc(&d, &[("drv.c", &src)], &[".koval-w.o", "-o", &format!("{RESULTS_DIR}/driver-0-{c}")])?;
+            std::fs::write(res.join(format!("oracle-0-{c}.status")), "0\n").unwrap();
+            std::fs::write(res.join(format!("oracle-0-{c}.txt")), &good).unwrap();
+        }
+        std::fs::write(res.join("libs"), "").unwrap();
+        Some(d)
+    }
+
+    /// Compiles `files` in `d` and removes them again.
+    fn cc(d: &Path, files: &[(&str, &str)], args: &[&str]) -> Option<()> {
+        for (n, text) in files {
+            std::fs::write(d.join(n), text).unwrap();
+        }
+        let st = std::process::Command::new("cc").current_dir(d).args(["-O1", "-fno-builtin"]).args(files.iter().map(|f| f.0)).args(args).status().ok()?;
+        files.iter().for_each(|(n, _)| std::fs::remove_file(d.join(n)).unwrap());
+        assert!(st.success());
+        Some(())
+    }
+
+    const CALLS: &str = "int memcmp(const void *, const void *, unsigned long);\nint main(int c, char **v) { return memcmp(v[0], v[0] + c, 3); }\n";
+
+    /// The record of `ct-memcmp` for the directory, as JSON.
+    fn record(d: &Path, on_unredirected: &str) -> Result<serde_json::Value, String> {
+        let toml = format!("[swarog_ext]\nlink = [\"ct-memcmp\"]\non_unredirected = \"{on_unredirected}\"\n");
+        let pl = plan(parse_policy(&toml, &rules()).unwrap().unwrap(), &rules(), C, None, true).unwrap();
+        report_from_outputs(&pl, d).map(|r| serde_json::to_value(r).unwrap())
+    }
+
+    fn memcmp_of<'a>(r: &'a serde_json::Value, file: &str) -> &'a serde_json::Value {
+        let b = r["rules"][0]["binaries"].as_array().unwrap().iter().find(|b| b["file"] == file).unwrap_or_else(|| panic!("{file} is not in {r}"));
+        b["symbols"].as_array().unwrap().iter().find(|s| s["symbol"] == "memcmp").unwrap()
+    }
+
+    /// The record says what was compared with what, and what was not.
+    #[test]
+    fn the_record_says_what_was_compared() {
+        let Some(d) = returned("said") else { return };
+        cc(&d, &[("m.c", CALLS)], &[".koval-w.o", "-Wl,--wrap=memcmp", "-o", "prog"]).unwrap();
+        cc(&d, &[("m.c", CALLS)], &[".koval-w.o", "-Wl,--wrap=memcmp", "-s", "-o", "stripped"]).unwrap();
+        let r = record(&d, "error").unwrap();
+        assert_eq!(memcmp_of(&r, "prog")["replacement_code"], "same_as_driver", "{r}");
+        assert_eq!(memcmp_of(&r, "stripped")["replacement_code"], "no_symbol_table", "{r}");
+        assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("stripped") && w.as_str().unwrap().contains("not checked")), "{r}");
+        // The driver and its output come from the VM that ran the build.
+        assert_eq!(r["basis"], serde_json::json!({ "oracle": "build_vm", "libraries": "build_vm", "replacement_code": "driver_from_build_vm", "call_sites": "server" }));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// Two functions of the replacement's name, one of them other code.
+    #[test]
+    fn every_function_of_the_replacements_name_is_compared() {
+        let Some(d) = returned("twice") else { return };
+        let other = "static __attribute__((noinline)) int __wrap_memcmp(const char *a) { return a[1] + 77; }\nint other(const char *a) { return __wrap_memcmp(a); }\n";
+        for order in [["m.c", "other.c"], ["other.c", "m.c"]] {
+            let files: Vec<(&str, &str)> = order.iter().map(|n| (*n, if *n == "m.c" { CALLS } else { other })).collect();
+            cc(&d, &files, &[".koval-w.o", "-Wl,--wrap=memcmp", "-o", "prog"]).unwrap();
+            let e = record(&d, "warn").unwrap_err();
+            assert!(e.starts_with(CODE_ORACLE) && e.contains("__wrap_memcmp is not the code"), "{e}");
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// A program whose sections do not describe it: the list of its calls
+    /// would not be complete.
+    #[test]
+    fn a_program_that_cannot_be_read_in_full_is_not_passed_over() {
+        let Some(d) = returned("odd") else { return };
+        cc(&d, &[("m.c", CALLS)], &["-o", "prog"]).unwrap();
+        let mut b = std::fs::read(d.join("prog")).unwrap();
+        b[0x28..0x30].fill(0); // e_shoff
+        b[0x3a..0x40].fill(0); // e_shentsize, e_shnum, e_shstrndx
+        std::fs::write(d.join("prog"), &b).unwrap();
+        let e = record(&d, "error").unwrap_err();
+        assert!(e.starts_with(CODE_NOT_REDIRECTED) && e.contains("prog"), "{e}");
+        let r = record(&d, "warn").unwrap();
+        assert!(r["warnings"].to_string().contains("prog"), "{r}");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
+    /// Files without linked code have no call sites to list: they are named.
+    #[test]
+    fn libraries_and_objects_are_named_as_not_examined() {
+        let Some(d) = returned("named") else { return };
+        cc(&d, &[("m.c", CALLS)], &[".koval-w.o", "-Wl,--wrap=memcmp", "-o", "prog"]).unwrap();
+        cc(&d, &[("m.c", CALLS)], &["-c", "-o", "part.o"]).unwrap();
+        std::fs::create_dir_all(d.join("lib")).unwrap();
+        assert!(std::process::Command::new("ar").current_dir(&d).args(["crs", "lib/liba.a", "part.o"]).status().unwrap().success());
+        let r = record(&d, "error").unwrap();
+        let named: Vec<&str> = r["not_examined"].as_array().unwrap_or_else(|| panic!("{r}")).iter().map(|f| f["file"].as_str().unwrap()).collect();
+        assert_eq!(named, ["lib/liba.a", "part.o"], "{r}");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
     /// The guest's comparison (awk) and the server's `judge_cmp3` agree on
     /// which outputs pass.
     #[test]

@@ -3750,6 +3750,19 @@ fn main() {
         assert!(log.is_empty(), "{log}");
     }
 
+    /// The server writes a file of this name into a result built with SWARog;
+    /// whoever reads it must not have to ask who wrote it.
+    #[test]
+    fn a_name_of_the_servers_own_file_is_refused_in_every_build() {
+        let own = file("koval-swarog.json", b"{\"schema\":1,\"swarog\":{\"applied\":true}}", 0o644);
+        for policy in ["", "[swarog]\nenable = false\n", "[swarog]\nenable = \"scan\"\n", "[swarog]\nenable = true\n"] {
+            let (res, runs, _) = checked_with(&crate::isaguard::fixtures::ivy(), policy, Some(CLEAN), Ok(CLEAN), &|_| vec![own.clone()]);
+            let e = res.map(|m| m.decision).expect_err(policy);
+            assert!(e.contains("koval-swarog.json") && e.contains("reserves"), "{policy}: {e}");
+            assert_eq!(runs, 1, "{policy}");
+        }
+    }
+
     #[test]
     fn a_result_of_scripts_only_is_not_run_and_names_them() {
         let (doc, _) = returns(None, &[file("run.py", b"#!/usr/bin/env python3\n", 0o644)]);
