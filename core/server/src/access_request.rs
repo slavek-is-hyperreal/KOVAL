@@ -793,6 +793,24 @@ mod tests {
     }
 
     #[test]
+    fn the_role_file_takes_the_entry_only_after_root_filled_it() {
+        let c = db();
+        let code = invite(&c, 1, "", NOW).unwrap().code;
+        ask(&c, &who("000000000000000000009"), &code, NOW, None).unwrap();
+        let entry = requests(&c).unwrap().remove(0).role_entry;
+        let example = include_str!("rolemap/testdata/role-mapping.google.example.json");
+        let plugins = crate::rolemap::PluginActions::new();
+        let load = |entry: &str| {
+            let file = example.replacen("\"people\": [", &format!("\"people\": [\n{entry},"), 1);
+            assert!(file.contains(entry));
+            let checks = crate::rolemap::Checks { env_issuer: None, allow_no_admin: false, plugins: &plugins };
+            crate::rolemap::read(file.as_bytes()).unwrap().check(&checks).map(drop)
+        };
+        assert!(load(&entry).is_err(), "an empty list of roles");
+        load(&entry.replace("[]", "[\"koval-build\"]")).unwrap();
+    }
+
+    #[test]
     fn request_and_letters_are_stored_together() {
         let c = db();
         let vars = [("KOVAL_SMTP_HOST", "mail.example.org"), ("KOVAL_MAIL_FROM", "koval@example.org"), ("KOVAL_MAIL_TO", "a@example.org,b@example.org")];
