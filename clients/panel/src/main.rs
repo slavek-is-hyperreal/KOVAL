@@ -70,7 +70,7 @@ async fn serve() -> Result<(), String> {
         "" => None,
         f => Some(koval_client::oidc::read_secret_file(f).map_err(|e| e.to_string())?),
     };
-    let cfg = Config { client_id: env("KOVAL_PANEL_CLIENT_ID", "koval-panel"), client_secret: secret };
+    let cfg = Config::new(&env("KOVAL_PANEL_CLIENT_ID", "koval-panel"), secret, &env("KOVAL_OIDC_ISSUER", ""))?;
     let koval = api::Koval::new(&env("KOVAL_URL", "http://127.0.0.1:8090")).map_err(|e| e.to_string())?;
     let oxiterm = api::Oxiterm::new(&env("OXITERM_URL", "http://127.0.0.1:8081"), &token).map_err(|e| e.to_string())?;
     let listen = env("KOVAL_PANEL_LISTEN", "127.0.0.1:8092");

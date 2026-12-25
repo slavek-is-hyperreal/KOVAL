@@ -35,6 +35,16 @@ struct World {
     demoted: Mutex<bool>,
     /// OxiTerm refuses every push, which the panel logs.
     refuse_push: Mutex<bool>,
+    /// The provider's login page and the address with the code, when not its own.
+    pages: Mutex<Option<(String, Option<String>)>>,
+    /// Requests to the identity provider.
+    provider: Mutex<Vec<String>>,
+    /// Access tokens have ended when they arrive, so every call needs a refresh.
+    short_tokens: Mutex<bool>,
+    /// A refresh takes this long.
+    slow_refresh_ms: Mutex<u64>,
+    /// Refreshes so far; the provider takes each refresh token once.
+    refreshes: Mutex<u32>,
 }
 
 type W = State<Arc<World>>;
@@ -152,22 +162,50 @@ fn provider_routes(base: String) -> Router<Arc<World>> {
         "device_authorization_endpoint": format!("{base}/device"), "revocation_endpoint": format!("{base}/revoke")});
     let page = format!("{base}/verify");
     Router::new()
-        .route("/.well-known/openid-configuration", get(move || async move { Json(doc) }))
+        .route("/.well-known/openid-configuration", get(move |State(w): W| async move {
+            w.provider.lock().unwrap().push("document".into());
+            Json(doc)
+        }))
         .route("/device", post(move |State(w): W| async move {
+            w.provider.lock().unwrap().push("device".into());
             let who = w.who.lock().unwrap().clone();
-            Json(json!({"device_code": who, "user_code": "ABCD", "verification_uri": page, "expires_in": 600, "interval": 1}))
+            let (page, complete) = w.pages.lock().unwrap().clone().unwrap_or((page, None));
+            Json(json!({"device_code": who, "user_code": "ABCD", "verification_uri": page, "verification_uri_complete": complete, "expires_in": 600, "interval": 1}))
         }))
-        .route("/token", post(|body: String| async move {
-            let who = body.split('&').find_map(|kv| kv.strip_prefix("device_code=")).unwrap_or_default().to_string();
-            Json(json!({"access_token": format!("secret-{who}"), "refresh_token": "rt", "expires_in": 3600}))
+        .route("/token", post(|State(w): W, body: String| async move {
+            let field = |name: &str| body.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == name)).map(|(_, v)| v.to_string());
+            let expires = if *w.short_tokens.lock().unwrap() { 0 } else { 3600 };
+            let answer = |who: &str, n: u32| Json(json!({"access_token": format!("secret-{who}"), "refresh_token": format!("rt{n}-{who}"), "expires_in": expires})).into_response();
+            let Some(token) = field("refresh_token") else { return answer(&field("device_code").unwrap_or_default(), 0) };
+            let ms = *w.slow_refresh_ms.lock().unwrap();
+            // taken at once, answered later
+            let n = {
+                let mut n = w.refreshes.lock().unwrap();
+                if !token.starts_with(&format!("rt{n}-")) {
+                    return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"}))).into_response();
+                }
+                *n += 1;
+                *n
+            };
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            answer(token.split_once('-').unwrap().1, n)
         }))
-        .route("/revoke", post(|| async { StatusCode::OK }))
+        .route("/revoke", post(|State(w): W, body: String| async move {
+            w.provider.lock().unwrap().push(format!("revoke {body}"));
+            StatusCode::OK
+        }))
 }
 
 async fn rig(has_stream: bool) -> Rig {
+    rig_with(has_stream, |_| Config::new("koval-panel", None, "").unwrap()).await
+}
+
+/// `config` gets the address of the identity provider.
+async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig {
     let world = Arc::new(World { status: Mutex::new("building".into()), has_stream, ..World::default() });
     let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let issuer = format!("http://{}", provider.local_addr().unwrap());
+    let cfg = config(&issuer);
     let routes = provider_routes(issuer.clone()).with_state(world.clone());
     tokio::spawn(async move { axum::serve(provider, routes).await.unwrap() });
     let koval = Router::new()
@@ -209,7 +247,6 @@ async fn rig(has_stream: bool) -> Rig {
             StatusCode::OK
         }))
         .with_state(world.clone());
-    let cfg = Config { client_id: "koval-panel".into(), client_secret: None };
     let panel = Panel::new(cfg, api::Koval::new(&listen(koval).await).unwrap(), api::Oxiterm::new(&listen(oxi).await, APP_TOKEN).unwrap());
     let events = listen(router(panel, APP_TOKEN.into())).await;
     Rig { world, events, http: reqwest::Client::new() }
@@ -546,4 +583,99 @@ async fn codes_are_listed_and_withdrawn_after_a_confirmation() {
     assert_eq!(r.calls("DELETE"), 0, "the first click only asks");
     let s = r.go(1, "ic_withdraw_yes").await;
     assert_eq!((r.calls("DELETE /install-codes/4"), &s["ic_info"]), (1, &json!("Withdrawn.")));
+}
+
+#[test]
+fn a_client_secret_needs_the_provider_in_the_settings() {
+    let secret = || Some("client-secret".to_string());
+    for issuer in ["", " ", "http://idp.example/realms/koval", "idp.example"] {
+        let e = Config::new("koval-panel", secret(), issuer).err().unwrap_or_else(|| panic!("accepted: {issuer:?}"));
+        assert!(e.contains("KOVAL_OIDC_ISSUER") && !e.contains("client-secret"), "{e}");
+    }
+    assert!(Config::new("koval-panel", None, "http://idp.example/realms/koval").is_err());
+    assert_eq!(Config::new("koval-panel", None, "").unwrap().issuer, None);
+    let c = Config::new("koval-panel", secret(), " https://idp.example/realms/koval/ ").unwrap();
+    assert_eq!(c.issuer.as_deref(), Some("https://idp.example/realms/koval"));
+}
+
+#[tokio::test]
+async fn login_works_with_the_provider_of_the_settings() {
+    let r = rig_with(true, |issuer| Config::new("koval-panel", Some("client-secret".into()), &format!("{issuer}/")).unwrap()).await;
+    r.login(1, "secret-alice").await;
+}
+
+#[tokio::test]
+async fn login_goes_to_the_provider_of_the_settings_only() {
+    // another provider, and another realm of the same one
+    let others: [fn(&str) -> String; 2] = [|_| "https://idp.example/realms/koval".into(), |issuer| format!("{issuer}/realms/other")];
+    for other in others {
+        let r = rig_with(true, |issuer| Config::new("koval-panel", Some("client-secret".into()), &other(issuer)).unwrap()).await;
+        let s = r.click(1, "login", json!({})).await;
+        assert!(s.get("stage") != Some(&json!("device")) && s["error"].as_str().unwrap().contains("identity provider"), "{s:?}");
+        assert_eq!(*r.world.provider.lock().unwrap(), Vec::<String>::new());
+    }
+}
+
+#[tokio::test]
+async fn the_login_page_opens_on_the_site_that_is_shown() {
+    let r = rig(true).await;
+    for (page, complete, opens) in [
+        ("https://idp.example/device", Some("https://idp.example/device?user_code=ABCD"), Some("https://idp.example/device?user_code=ABCD")),
+        ("https://www.google.com/device", None, Some("https://www.google.com/device")),
+        ("https://idp.example", Some("https://idp.example.other.test/?user_code=ABCD"), None),
+        ("https://idp.example", Some("https://idp.example@other.test/?user_code=ABCD"), None),
+        ("https://idp.example", Some("https://idp.example:8443/?user_code=ABCD"), None),
+        ("http://idp.example/device", None, None),
+    ] {
+        *r.world.pages.lock().unwrap() = Some((page.into(), complete.map(Into::into)));
+        r.world.screens.lock().unwrap().clear();
+        // nobody approves: the provider's answer is only looked at
+        let s = r.click(1, "login", json!({})).await;
+        match opens {
+            Some(url) => {
+                assert_eq!(s["stage"], "device", "{page} {complete:?}");
+                assert_eq!(r.click(1, "open_login", json!({})).await["open_url"], url);
+            }
+            None => assert!(s.get("stage") != Some(&json!("device")) && s["error"].as_str().is_some_and(|e| e.contains("KV-I0003")), "{page} {complete:?}: {s:?}"),
+        }
+        r.click(1, "login_stop", json!({})).await;
+    }
+}
+
+/// The provider takes a refresh token once: its answer is kept also when the
+/// one who asked is gone.
+#[tokio::test]
+async fn a_refresh_is_kept_when_the_click_is_given_up() {
+    let r = rig(true).await;
+    *r.world.short_tokens.lock().unwrap() = true;
+    r.login(1, "secret-alice").await;
+    *r.world.slow_refresh_ms.lock().unwrap() = 2500;
+    let before = *r.world.refreshes.lock().unwrap();
+    let click = r.http.post(format!("{}/events", r.events)).bearer_auth(APP_TOKEN).json(&json!({"action": "refresh", "session_id": 1}));
+    assert!(click.timeout(Duration::from_millis(1200)).send().await.is_err(), "the click was answered in time");
+    assert_eq!(*r.world.refreshes.lock().unwrap(), before + 1, "the refresh had begun");
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    *r.world.slow_refresh_ms.lock().unwrap() = 0;
+    let s = r.click(1, "refresh", json!({})).await;
+    assert_eq!((&s["authed"], &s["error"]), (&json!(true), &json!("")));
+}
+
+/// A sign-out during a refresh ends also the login that the refresh brings.
+#[tokio::test]
+async fn a_logout_during_a_refresh_ends_the_new_login() {
+    let r = rig(true).await;
+    *r.world.short_tokens.lock().unwrap() = true;
+    r.login(1, "secret-alice").await;
+    *r.world.slow_refresh_ms.lock().unwrap() = 2500;
+    let click = r.http.post(format!("{}/events", r.events)).bearer_auth(APP_TOKEN).json(&json!({"action": "refresh", "session_id": 1}));
+    assert!(click.timeout(Duration::from_millis(1200)).send().await.is_err(), "the click was answered in time");
+    let last = *r.world.refreshes.lock().unwrap();
+    assert_eq!(r.click(1, "logout", json!({})).await["authed"], false);
+    for _ in 0..100 {
+        if r.world.provider.lock().unwrap().iter().any(|p| p.starts_with("revoke") && p.contains(&format!("token=rt{last}-alice"))) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the new login was not ended: {:?}", r.world.provider.lock().unwrap());
 }
