@@ -238,13 +238,14 @@ fn the_settings_can_be_checked_without_a_start() {
     let good = [("KOVAL_OIDC_ISSUER", ISSUER), ("KOVAL_TRUSTED_PROXY", "::ffff:127.0.0.1")];
     let out = check(&good);
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
-    let refused: [&[(&str, &str)]; 6] = [
+    let refused: [&[(&str, &str)]; 7] = [
         &[],
         &[("KOVAL_OIDC_ISSUER", "http://idp.example.org/realms/koval")],
         &[("KOVAL_OIDC_ISSUER", ISSUER), ("KOVAL_OIDC_ALGS", "ES256")],
         &[("KOVAL_OIDC_ISSUER", ISSUER), ("KOVAL_AUTH_MODE", "both")],
         &[("KOVAL_OIDC_ISSUER", ISSUER), ("KOVAL_TRUSTED_PROXY", "localhost")],
         &[("KOVAL_OIDC_ISSUER", ISSUER), ("KOVAL_BIND", "everywhere")],
+        &[("KOVAL_OIDC_ISSUER", ISSUER), ("KOVAL_SMTP_HOST", "smtp.example.org")],
     ];
     for env in refused {
         let (checked, started) = (check(env), run_to_end(&d, env));

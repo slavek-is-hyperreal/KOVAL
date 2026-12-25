@@ -144,6 +144,19 @@ that keeps the whole request also ends the jobs that were waiting at that moment
 record all of it. An install script that is asking for the status while the server is down asks up to 60
 times in all, 2 seconds apart, then stops with an error; run it again. Details: [architecture.md](architecture.md#what-a-restart-does).
 
+Before a server program is replaced, `install-service.sh` (and the wizard) asks the new one, as the service user,
+whether it starts with the settings (`koval-server --check-config`). If not, it says why and nothing is changed.
+
+After an update look at these (`deploy/setup.sh --check` prints them too):
+
+- `KOVAL_TRUSTED_PROXY` is one plain IP address, else the server does not start.
+- `KOVAL_PUBLIC_URL` is `http(s)://host[:port]`; else the installer of programs answers 400.
+- An identity provider of your own answers over https (plain http only on the same computer) without redirects.
+- A panel with a client secret needs `KOVAL_OIDC_ISSUER` ([panel.md](panel.md)).
+- A build in a VM wants about 8 GiB free (7 GiB and three times its source).
+- `MAX_RUNS` and `MAX_TOTAL_MEM_MIB` of `/etc/koval/jail.conf` limit all VMs together
+  ([deployment-firecracker.md](deployment-firecracker.md)); they come with the jail helper (`setup-host.sh`).
+
 ## By hand
 
 The wizard runs these; you can too. First build the kernel and the images ([above](#guest-kernel-and-images)):

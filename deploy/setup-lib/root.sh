@@ -8,6 +8,9 @@
 #   root.sh backup <data dir> <stamp>                      settings and database, before a change
 #   root.sh copy-toolchain <dir> <destination>             Rust toolchain the service user can read
 #   root.sh copy-images <destination> <file> ...           guest kernel and root filesystems
+#   root.sh check-config <binary> --file <settings file>   would this NEW server program start with these settings?
+#   root.sh check-config <binary> --data <dir> [key=value ...]   the template, server.env and these, in that order
+#                                                          asked as the service user; nothing is changed
 #   root.sh keys <data dir>                                keys that sign build results, made by the server's own
 #                                                          command as the service user; existing ones stay
 #   root.sh apparmor-bwrap                                 the distribution's AppArmor profile for bwrap, loaded;
@@ -114,6 +117,54 @@ copy-images)
         if [ -e "$to" ]; then echo "$(basename "$f") is already there"; continue; fi
         cp -- "$f" "$to.partial"; chmod 0644 "$to.partial"; mv -f -- "$to.partial" "$to"
     done
+    ;;
+check-config)
+    new=$2; shift 2
+    [ -f "$new" ] || { echo "no server program at $new" >&2; exit 1; }
+    # Only a program that knows the word is asked: an older one takes it for a start. These words are in it
+    # exactly when it does (core/server/src/admin.rs).
+    if ! grep -qaF "The settings are good." "$new"; then
+        say "cannot check the settings beforehand: this server program is too old for --check-config" \
+            "nie mogę zawczasu sprawdzić ustawień: ten program serwera jest za stary na --check-config"
+        exit 0
+    fi
+    files=(); extra=()
+    case ${1:-} in
+        --file) files=("$2") ;;
+        --data) data=$2; shift 2
+            template=$(mktemp); sed -e "s|@DATA@|$data|g" -e '/@[A-Z]*@/d' "$(dirname "$0")/../systemd/server.env.example" > "$template"
+            files=("$template" "$ETC/server.env"); extra=("$@") ;;
+        *) echo "usage: root.sh check-config <binary> --file F | --data DIR [key=value ...]" >&2; exit 2 ;;
+    esac
+    # a copy in a directory of root's: the service user may not be able to read where it was built
+    install -d -m 0755 "$R/usr/local/lib/koval"
+    tmp=$(mktemp -d "$R/usr/local/lib/koval/.check.XXXXXX")
+    trap 'rm -r -- "$tmp"; [ -z "${template:-}" ] || rm -f -- "$template"' EXIT
+    chmod 0755 "$tmp"; install -m 0755 "$new" "$tmp/koval-server"
+    as=(); [ "$(id -u)" -ne 0 ] || as=(runuser -u koval --)
+    rc=0
+    (
+        for k in $(compgen -e); do [[ $k != KOVAL_* ]] || unset "$k"; done   # only what the service will have
+        set_one() {   # KEY=VALUE, as systemd reads a line of an EnvironmentFile (quotes around the value dropped)
+            local k=${1%%=*} v=${1#*=}
+            [[ $1 == *=* && $k =~ ^[A-Za-z_][A-Za-z0-9_]*$ && $k != PATH ]] || return 0
+            v=${v%"${v##*[![:space:]]}"}
+            case $v in \"*\") v=${v#\"}; v=${v%\"} ;; \'*\') v=${v#\'}; v=${v%\'} ;; esac
+            export "$k=$v"
+        }
+        for f in "${files[@]}"; do
+            [ -f "$f" ] || continue
+            while IFS= read -r line || [ -n "$line" ]; do set_one "$line"; done < "$f"
+        done
+        for kv in ${extra[@]+"${extra[@]}"}; do set_one "$kv"; done
+        cd /
+        exec timeout 60 "${as[@]}" "$tmp/koval-server" --check-config
+    ) || rc=$?
+    if [ $rc != 0 ]; then
+        say "koval: the new server program does not take these settings (above; exit status $rc): nothing was changed." \
+            "koval: nowy program serwera nie przyjmuje tych ustawień (wyżej; kod wyjścia $rc): nic nie zmieniłem." >&2
+        exit 1
+    fi
     ;;
 keys)
     data=$2

@@ -42,7 +42,7 @@ fn optional_file(p: &Path) -> Result<String, String> {
 
 /// Who builds a job: the server executable and the files outside it that take
 /// part in this kind of build. Part of the cache key.
-pub fn identity(cfg: &crate::sandbox::Config, in_vm: bool, is_c: bool) -> Result<String, String> {
+pub fn identity(cfg: &crate::sandbox::Config, in_vm: bool, no_vendoring: bool) -> Result<String, String> {
     let mut id = format!("server={}", server()?);
     // The jail helper starts the VM with its own copy of the boot arguments.
     if in_vm && cfg.mode == crate::sandbox::Mode::Jail {
@@ -50,7 +50,7 @@ pub fn identity(cfg: &crate::sandbox::Config, in_vm: bool, is_c: bool) -> Result
         id.push_str(&format!(" jail={helper} conf={}", optional_file(Path::new(JAIL_CONF))?));
     }
     // In a VM a Rust project's dependencies are vendored on the host first.
-    if in_vm && !is_c {
+    if in_vm && !no_vendoring {
         let cargo = if cfg!(test) { "test-cargo".to_string() } else { vendoring_cargo() };
         id.push_str(&format!(" cargo={cargo}"));
     }

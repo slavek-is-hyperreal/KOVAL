@@ -443,13 +443,10 @@ fn letter(r: &Request, lang: Lang) -> Letter {
     }
 }
 
-/// Characters that are not seen, or change how their neighbours are shown.
+/// The common list of `passes.rs`, and what has no fixed look: the blank
+/// Braille sign, private use and everything after the last language plane.
 fn is_invisible(c: char) -> bool {
-    matches!(c,
-        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
-        | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
-        | '\u{e000}'..='\u{f8ff}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{ffff}'
-        | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{10ffff}')
+    crate::passes::invisible(c) || matches!(c, '\u{2800}' | '\u{e000}'..='\u{f8ff}' | '\u{fff0}'..='\u{ffff}' | '\u{e0000}'..='\u{10ffff}')
 }
 
 /// Punctuation that is not part of a name but of an address, a tag or a command,
@@ -466,9 +463,12 @@ fn clean(raw: &str, max: usize) -> Option<String> {
     let mut out = String::new();
     let mut count = 0;
     let mut gap = false;
-    for c in raw.chars().filter(|c| !is_invisible(*c)) {
+    for c in raw.chars() {
         if c.is_whitespace() || c.is_control() || is_sign(c) {
             gap = true;
+            continue;
+        }
+        if is_invisible(c) {
             continue;
         }
         let blank = !out.is_empty() && (gap || (out.ends_with('.') && c != '.'));
@@ -503,22 +503,19 @@ mod tests {
     const NOW: i64 = 1_782_000_000;
     const ISSUER: &str = "https://id.example.org/realms/koval";
 
-    fn tables(conn: &Connection) {
+    /// The server's own tables, with two administrators.
+    fn made(path: &std::path::Path) -> Connection {
+        let conn = crate::db::init_db(path).unwrap();
+        migrate(&conn).unwrap(); // idempotent
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS tokens (id INTEGER PRIMARY KEY, name TEXT NOT NULL, is_active INTEGER NOT NULL, can_build INTEGER NOT NULL DEFAULT 1);
-             INSERT OR IGNORE INTO tokens (id, name, is_active) VALUES (1, 'oidc:anna', 1), (2, 'oidc:jan', 1);",
+            "INSERT INTO tokens (id, token_hash, name, created_at, is_active) VALUES (1, 'a', 'oidc:anna', '', 1), (2, 'b', 'oidc:jan', '', 1);",
         )
         .unwrap();
-        passes::migrate(conn).unwrap();
-        mail::migrate(conn).unwrap();
-        migrate(conn).unwrap();
-        migrate(conn).unwrap(); // idempotent
+        conn
     }
 
     fn db() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        tables(&conn);
-        conn
+        made(std::path::Path::new(":memory:"))
     }
 
     /// A database file, removed at the end.
@@ -526,7 +523,7 @@ mod tests {
     impl File {
         fn new() -> File {
             let f = File(std::env::temp_dir().join(format!("koval_access_{}.db", uuid::Uuid::new_v4())));
-            tables(&f.open());
+            made(&f.0);
             f
         }
         fn open(&self) -> Connection {

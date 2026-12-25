@@ -1241,3 +1241,363 @@ fn a_project_that_fails_to_rebuild_is_cached() {
     assert!(sw.get("rebuild_failed").is_none(), "{sw}");
     assert!(sw["decision"].as_str().unwrap().contains("SWARog not applied: "), "{sw}");
 }
+
+// ---- pinned: what every fixture plans, keys and hands to the guest ----------
+
+/// What planning and the build hand on, recorded by the hooks in `planning`
+/// (the input of the cache key) and `sandbox::run_build` (the guest's).
+pub(crate) mod capture {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static SEEN: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    }
+
+    pub fn start() {
+        SEEN.with(|s| *s.borrow_mut() = Some(Vec::new()));
+    }
+
+    pub fn active() -> bool {
+        SEEN.with(|s| s.borrow().is_some())
+    }
+
+    pub fn take() -> Vec<String> {
+        SEEN.with(|s| s.borrow_mut().take()).unwrap_or_default()
+    }
+
+    pub fn key(builder: &str, input: &crate::cache::CacheKeyInput) {
+        SEEN.with(|s| {
+            if let Some(v) = s.borrow_mut().as_mut() {
+                v.push(format!("key builder={builder}\n{input:#?}"));
+            }
+        });
+    }
+
+    /// True: the run was recorded and the VM is not to be started.
+    pub fn guest(b: &crate::sandbox::VmBuild) -> bool {
+        SEEN.with(|s| {
+            let mut s = s.borrow_mut();
+            let Some(v) = s.as_mut() else { return false };
+            let mut env: Vec<String> = b.env.iter().map(|(k, val)| format!("{k}={val}")).collect();
+            env.sort();
+            v.push(format!(
+                "guest {:?} job={} src={} vendor={} meta={:?}\nenv={env:#?}\nargs={:#?}\ncollect={:?} target={:?} timeout={}\ntime_travel={:?}\next_link={:?}",
+                b.guest,
+                b.job_id,
+                b.src.display(),
+                b.vendor.is_some(),
+                b.meta_files.iter().map(|(n, p)| (n, p.display().to_string())).collect::<Vec<_>>(),
+                b.cargo_args,
+                b.collect,
+                b.target,
+                b.timeout_secs,
+                b.time_travel.map(|t| t.cache_string()),
+                b.ext_link.map(|x| &x.policy.link),
+            ));
+            true
+        })
+    }
+}
+
+/// A repository with exactly these files and a fixed commit, under a fixed URL.
+fn pinned_remote(root: &Path, case: &str, files: &[(String, Vec<u8>)]) -> String {
+    let repo = root.join(format!("repo-{case}"));
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    for (name, content) in files {
+        let p = repo.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, content).unwrap();
+    }
+    git(&repo, &["-c", "core.fileMode=false", "add", "-A"]);
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "c"])
+        .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let url = format!("https://pinned.invalid/{case}");
+    crate::worker::test_remotes::serve(&url, &repo);
+    url
+}
+
+fn fixture(name: &str) -> Vec<(String, Vec<u8>)> {
+    fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.file_name().unwrap() == "target" {
+                continue;
+            }
+            if p.is_dir() {
+                walk(base, &p, out);
+            } else {
+                out.push((p.strip_prefix(base).unwrap().to_string_lossy().into_owned(), std::fs::read(&p).unwrap()));
+            }
+        }
+    }
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+    let mut out = Vec::new();
+    walk(&base, &base, &mut out);
+    out.sort();
+    out
+}
+
+/// `files` with `name` set to `content`.
+fn with_file(mut files: Vec<(String, Vec<u8>)>, name: &str, content: &str) -> Vec<(String, Vec<u8>)> {
+    files.retain(|(n, _)| n != name);
+    files.push((name.to_string(), content.as_bytes().to_vec()));
+    files
+}
+
+/// The files of a repository: name and content.
+type Files = Vec<(String, Vec<u8>)>;
+
+#[derive(Default, Clone)]
+struct Variant {
+    profile32: bool,
+    job_type: &'static str,
+    target: Option<&'static str>,
+    cmake_args: &'static [&'static str],
+    options: &'static str,
+    binary: Option<&'static str>,
+    package: Option<&'static str>,
+    /// `None`: the VM sandbox with all images.
+    sandbox: &'static str,
+}
+
+/// Everything one case decides, as text with the temporary names masked.
+fn record(root: &Path, case: &str, files: &[(String, Vec<u8>)], v: &Variant) -> String {
+    let url = pinned_remote(root, case, files);
+    let sandbox = match v.sandbox {
+        "host" => host_sandbox(),
+        "no-rootfs-c" => {
+            let mut c = vm_sandbox(root);
+            c.rootfs_c = None;
+            c
+        }
+        "no-plugin" => vm_sandbox(root),
+        _ => {
+            let c = vm_sandbox(root);
+            let plugin = swarog::PluginIdentity { swarog_version: "t".into(), commit: "t".into(), ..Default::default() };
+            swarog::test_images::serve(&c.rootfs, plugin.clone());
+            swarog::test_images::serve(c.rootfs_c.as_deref().unwrap(), plugin);
+            c
+        }
+    };
+    let mut j = job(&url);
+    j.id = "00000000-0000-4000-8000-000000000001".to_string();
+    j.binary = v.binary.map(str::to_string);
+    j.package = v.package.map(str::to_string);
+    j.target = v.target.map(str::to_string);
+    if !v.job_type.is_empty() {
+        j.job_type = v.job_type.to_string();
+    }
+    if !v.cmake_args.is_empty() {
+        j.cmake_args = Some(v.cmake_args.iter().map(|s| s.to_string()).collect());
+    }
+    if !v.options.is_empty() {
+        j.options = serde_json::from_str(v.options).unwrap();
+    }
+    j.hardware.cpu.flags = if v.profile32 {
+        ["fpu", "sse", "sse2", "ssse3"].iter().map(|s| s.to_string()).collect()
+    } else {
+        HW_FLAGS.iter().chain(&["fpu", "avx2", "fma"]).map(|s| s.to_string()).collect()
+    };
+    let artifacts = root.join("artifacts");
+    let build = root.join(format!("build-{case}"));
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let conn = Arc::new(Mutex::new(db::init_db(":memory:").unwrap()));
+    {
+        let c = conn.lock().unwrap();
+        db::insert_token(&c, "h", "t", "t").unwrap();
+        if v.job_type == "pgo_optimize" {
+            let merged = root.join("merged.profdata");
+            std::fs::write(&merged, "profile").unwrap();
+            db::insert_job(&c, "src", 1, &j.project, &j.git_ref, &j.hardware, "t", "pgo_instrument", None).unwrap();
+            db::insert_pgo_profile(&c, "src", "d", "t").unwrap();
+            db::update_pgo_merged_path(&c, "src", &merged.to_string_lossy()).unwrap();
+            j.pgo_source_job_id = Some("src".to_string());
+        }
+        db::insert_job(&c, &j.id, 1, &j.project, &j.git_ref, &j.hardware, "t", &j.job_type, None).unwrap();
+    }
+
+    let mut out = Vec::new();
+    // The plan, as `POST /plan` makes it.
+    capture::start();
+    let planned = crate::planning::checkout(&j, &build).and_then(|checkout| {
+        let ctx = crate::planning::Context { conn: &conn, build_dir: &build, artifacts_dir: &artifacts, run_project_toolchain: false };
+        let s = sandbox.clone();
+        crate::planning::plan(&j, checkout, &ctx, move || Ok(s))
+    });
+    let mut key = String::new();
+    // Without a VM the key holds this machine's `rustc -vV`.
+    let mut toolchain = None;
+    match planned {
+        Ok(p) => {
+            key = p.cache_key.clone().unwrap_or_default();
+            toolchain = p.tool_versions.clone().filter(|_| !p.in_vm);
+            out.push(format!(
+                "plan target={:?} c_flags={:?} rustflags={:?} rootfs={:?} cacheable={} scan_image={:?}",
+                p.target,
+                p.c_flags,
+                p.rustflags,
+                p.vm_cfg.rootfs.file_name(),
+                p.cacheable,
+                p.scan_image
+            ));
+            let cache = schema::plan::PlanCache { status: "miss".to_string(), key: p.cache_key.clone(), reason: String::new() };
+            let described = crate::plan_report::describe(&j, &p, &build, cache);
+            out.push(match described {
+                Ok(d) => serde_json::to_string_pretty(&d).unwrap(),
+                Err(e) => format!("describe failed: {e}"),
+            });
+        }
+        Err(e) => out.push(format!("plan failed: {e:?}")),
+    }
+    out.extend(capture::take());
+
+    // The job itself, up to the start of its first VM. On the host it would
+    // really build, so only the plan counts there.
+    if v.sandbox != "host" {
+        capture::start();
+        let id = j.id.clone();
+        let s = sandbox.clone();
+        crate::worker::process_job_with(&conn, j, &artifacts, move || Ok(s)).unwrap();
+        let status = db::get_job_status(&conn.lock().unwrap(), &id).unwrap().unwrap();
+        out.push(format!("job {} {:?}", status.status, status.error_msg));
+        out.extend(capture::take().into_iter().filter(|r| !r.starts_with("key ")));
+    }
+
+    let mut text = out.join("\n");
+    if !key.is_empty() {
+        text = text.replace(&key, "<key>");
+    }
+    if let Some(t) = toolchain {
+        // As it stands in the JSON of the plan and in the key's `Debug` form.
+        let quoted = format!("{t:?}");
+        text = text.replace(&quoted[1..quoted.len() - 1], "<toolchain>");
+    }
+    // The guest scripts and SWARog's rule files are other packages' own: an
+    // edit there changes keys, not the core's decisions.
+    text = text.replace(&crate::sandbox::guest_c_script_sha256(), "<guest-c>");
+    for rule in crate::extlink::builtin() {
+        let one = crate::extlink::parse_policy(&format!("[swarog_ext]\nlink = [{:?}]\n", rule.id), &crate::extlink::builtin());
+        if let Some(plan) = one.ok().flatten().and_then(|p| crate::extlink::plan(p, &crate::extlink::builtin(), &["c", "c++"], None, true).ok()) {
+            let cache = format!("{:?}", plan.cache_string());
+            text = text.replace(&cache[1..cache.len() - 1], "<ext>");
+        }
+    }
+    text = mask_digests(&text);
+    text = text.replace(&root.to_string_lossy().into_owned(), "<root>");
+    text.replace(std::env::temp_dir().to_string_lossy().trim_end_matches('/'), "<tmp>")
+}
+
+/// The digests inside a `swarog_ext` key text depend on SWARog's rule files.
+fn mask_digests(text: &str) -> String {
+    text.lines()
+        .map(|l| if l.trim_start().starts_with("swarog_ext: \"") && l.len() > 40 { "    swarog_ext: <ext>," } else { l })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn pinned_cases(root: &Path) -> Vec<(String, String)> {
+    let v = Variant::default;
+    let p32 = || Variant { profile32: true, ..v() };
+    let mut cases: Vec<(String, Files, Variant)> = Vec::new();
+    let mut add = |name: &str, files: Vec<(String, Vec<u8>)>, variant: Variant| cases.push((name.to_string(), files, variant));
+
+    for f in ["cmake-avx2", "cmake-simd", "i686-asm64", "i686-autotools", "i686-cmake", "i686-dispatch", "i686-make", "make-cache", "make-cpp", "make-extlink", "make-y2038"] {
+        add(&format!("{f}-64"), fixture(&format!("c/{f}")), v());
+        add(&format!("{f}-32"), fixture(&format!("c/{f}")), p32());
+    }
+    let rust = || fixture("rust/avx2-demo");
+    add("rust-64", rust(), v());
+    add("rust-32", rust(), p32());
+    add("rust-musl32", rust(), Variant { target: Some("i686-unknown-linux-musl"), ..p32() });
+    add("rust-wasm", rust(), Variant { target: Some("wasm32-wasip1"), ..v() });
+    add("rust-host", rust(), Variant { sandbox: "host", ..v() });
+
+    let cache = "[cache]\ndefines = true\n";
+    let swarog = |m: &str| format!("[swarog]\nenable = {m}\n");
+    let make = || fixture("c/make-cache");
+    let cmake = || fixture("c/cmake-simd");
+    let auto = || fixture("c/i686-autotools");
+    add("make-cache-defines", with_file(make(), "koval.toml", cache), v());
+    add("rust-cache-defines", with_file(rust(), "koval.toml", cache), v());
+    for (name, files) in [("make", make()), ("rust", rust())] {
+        add(&format!("{name}-pgo-instrument"), files.clone(), Variant { job_type: "pgo_instrument", ..v() });
+        add(&format!("{name}-pgo-optimize"), files.clone(), Variant { job_type: "pgo_optimize", ..v() });
+        add(&format!("{name}-pgo-defines"), with_file(files.clone(), "koval.toml", cache), Variant { job_type: "pgo_instrument", ..v() });
+        for (m, value) in [("on", "true"), ("off", "false"), ("scan", "\"scan\""), ("auto", "\"auto\""), ("bad", "3")] {
+            add(&format!("{name}-swarog-{m}"), with_file(files.clone(), "koval.toml", &swarog(value)), v());
+        }
+        add(&format!("{name}-time-travel"), with_file(files.clone(), "koval.toml", "[time_travel]\nat = [\"2040-01-01T00:00:00Z\"]\nrun = [\"prog\"]\n"), v());
+        add(&format!("{name}-time-travel-host"), with_file(files.clone(), "koval.toml", "[time_travel]\nat = [\"2040-01-01T00:00:00Z\"]\nrun = [\"prog\"]\n"), Variant { sandbox: "host", ..v() });
+        add(&format!("{name}-ext-link"), with_file(files.clone(), "koval.toml", "[swarog_ext]\nlink = [\"ct-memcmp\"]\n"), v());
+    }
+    let rules = "[[rules]]\ncpu_flags = [\"avx\"]\ncflags = [\"-O3\"]\ncxxflags = [\"-fno-plt\"]\nldflags = [\"-s\"]\nrustflags = [\"-C\", \"opt-level=3\"]\nfeatures = [\"x\"]\nenv = { FOO = \"1\", CC = \"tcc\", PATH = \"/x\" }\n";
+    add("make-rules", with_file(make(), "koval.toml", rules), v());
+    add("make-rules-32", with_file(make(), "koval.toml", rules), p32());
+    add("rust-rules", with_file(rust(), "koval.toml", rules), v());
+    add("make-no-defaults", with_file(make(), "koval.toml", "[defaults]\nhardware = false\n"), v());
+    add("cmake-args", with_file(cmake(), "koval.toml", "[c]\ncmake_args = [\"-DA=1\"]\n"), Variant { cmake_args: &["-DB=2"], ..v() });
+    add("cmake-args-make", make(), Variant { cmake_args: &["-DB=2"], ..v() });
+    add("cmake-args-rust", rust(), Variant { cmake_args: &["-DB=2"], ..v() });
+    add("configure-args", auto(), Variant { options: r#"{"configure_args":["--disable-x"],"make_args":["V=1"]}"#, ..v() });
+    add("make-args", make(), Variant { options: r#"{"make_args":["V=1"],"binaries":["cachedemo"]}"#, ..v() });
+    add("make-binary", make(), Variant { binary: Some("cachedemo"), ..v() });
+    add("make-bad-binary", make(), Variant { binary: Some("../x"), ..v() });
+    add("make-package", make(), Variant { package: Some("cachedemo"), ..v() });
+    add("rust-binaries", rust(), Variant { options: r#"{"binaries":["avx2-demo"]}"#, ..v() });
+    add("rust-package", rust(), Variant { package: Some("avx2-demo"), ..v() });
+    add("rust-options-c", rust(), Variant { options: r#"{"make_args":["V=1"]}"#, ..v() });
+    for (name, files) in [("make", make()), ("rust", rust())] {
+        add(&format!("{name}-no-plugin"), files, Variant { sandbox: "no-plugin", ..v() });
+    }
+    add("make-host", make(), Variant { sandbox: "host", ..v() });
+    add("make-no-image", make(), Variant { sandbox: "no-rootfs-c", ..v() });
+    add("rust-no-image-c", rust(), Variant { sandbox: "no-rootfs-c", ..v() });
+    add("make-bad-target", make(), Variant { target: Some("wasm32-wasip1"), ..v() });
+    add("make-musl", make(), Variant { target: Some("i686-unknown-linux-musl"), ..v() });
+
+    let tree = |names: &[&str]| -> Vec<(String, Vec<u8>)> {
+        names.iter().map(|n| (n.to_string(), if *n == "Cargo.toml" { RUST_MANIFEST.into() } else { b"x\n".to_vec() })).collect()
+    };
+    for (name, files) in [
+        ("meson", tree(&["meson.build"])),
+        ("meson-make", tree(&["meson.build", "Makefile"])),
+        ("meson-cargo", tree(&["meson.build", "Cargo.toml"])),
+        ("meson-cmake", tree(&["meson.build", "CMakeLists.txt"])),
+        ("configure-make", tree(&["configure", "Makefile"])),
+        ("lower-makefile", tree(&["makefile"])),
+        ("gnu-makefile", tree(&["GNUmakefile"])),
+        ("nothing", tree(&["README"])),
+        ("bad-cargo", vec![("Cargo.toml".to_string(), b"nonsense [".to_vec()), ("Makefile".to_string(), b"all:\n".to_vec())]),
+        ("cargo-make", tree(&["Cargo.toml", "Makefile"])),
+    ] {
+        add(name, files, v());
+    }
+    cases.iter().map(|(name, files, variant)| (name.clone(), record(root, name, files, variant))).collect()
+}
+
+/// Cache keys (their inputs), plans and guest inputs of all fixtures, as they
+/// were before the languages described themselves. One line of `PINNED` per
+/// case: its name and the SHA-256 of its record. `KOVAL_PINNED_DUMP=DIR`
+/// writes the records, to compare two trees. A changed line is a changed
+/// decision: find out why before you record the new one.
+#[test]
+fn every_fixture_plans_keys_and_guest_inputs_as_pinned() {
+    let d = Dir::new();
+    let got = pinned_cases(&d.0);
+    if let Ok(dir) = std::env::var("KOVAL_PINNED_DUMP") {
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, text) in &got {
+            std::fs::write(Path::new(&dir).join(name), text).unwrap();
+        }
+    }
+    let lines: String = got.iter().map(|(name, text)| format!("{name} {}\n", sha(text))).collect();
+    assert_eq!(lines, include_str!("plan_pinned.txt"));
+}

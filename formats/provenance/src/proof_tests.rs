@@ -11,6 +11,16 @@ fn request() -> Request<'static> {
     Request { method: "POST", path: "/admin/x?a=1&b=2", body: sha384(b"{}"), token: sha384(b"token"), server: SERVER }
 }
 
+const ANNA: Person = Person { issuer: "https://id.example/realms/koval", subject: "1c9d" };
+
+fn approve() -> Act<'static> {
+    Act::Approve { wish: "482913", person: ANNA, snapshot: sha384(b"snapshot"), en: "Authorize doctor 0.1.0", pl: "Dopuść doctor 0.1.0" }
+}
+
+fn confirm(k: &FactorKey, text: &str, act: &Act, now: i64) -> Result<KeyId, Refusal> {
+    ActProof::read(text)?.verify(k.public_key(), act, SERVER, now, &memory())
+}
+
 /// A memory of a server that has run for long.
 struct Old(Memory);
 impl OneTime for Old {
@@ -22,8 +32,8 @@ fn memory() -> Old {
     Old(Memory::new(NOW - 9999))
 }
 
-fn check(k: &FactorKey, text: &str, r: &Request, now: i64) -> Result<Proven, Refusal> {
-    RequestProof::read(text)?.verify(k.public_key(), r, now, &memory())
+fn check(k: &FactorKey, text: &str, r: &Request, now: i64) -> Result<KeyId, Refusal> {
+    RequestProof::read(text)?.verify(k.public_key(), Level::Full, r, now, &memory())
 }
 
 #[test]
@@ -35,8 +45,8 @@ fn a_request_proof_holds_once_for_its_request() {
         assert!(text.bytes().all(|b| b.is_ascii_graphic()));
         let p = RequestProof::read(&text).unwrap();
         assert_eq!(p.key_id(), k.id());
-        assert_eq!(p.verify(k.public_key(), &request(), NOW, &used), Ok(Proven { key: k.id(), level }));
-        assert_eq!(p.verify(k.public_key(), &request(), NOW, &used), Err(Refusal::Used));
+        assert_eq!(p.verify(k.public_key(), level, &request(), NOW, &used), Ok(k.id()));
+        assert_eq!(p.verify(k.public_key(), level, &request(), NOW, &used), Err(Refusal::Used));
     }
     // The same request again needs a new proof, and gets one.
     let (a, b) = (k.sign_request(&request(), Level::Full, NOW).unwrap(), k.sign_request(&request(), Level::Full, NOW).unwrap());
@@ -59,7 +69,7 @@ fn a_proof_for_another_request_is_refused() {
         Request { body: sha384(b""), ..r },
         Request { token: sha384(b"other"), ..r },
         Request { body: r.token, token: r.body, ..r },
-        Request { server: "https://koval.example/", ..r },
+        Request { server: "https://koval.example:8443", ..r },
         Request { server: "https://other.example", ..r },
     ] {
         assert_eq!(check(&k, &text, &other, NOW), Err(Refusal::Signature), "{other:?}");
@@ -67,15 +77,46 @@ fn a_proof_for_another_request_is_refused() {
     assert_eq!(check(&key(2), &text, &request(), NOW), Err(Refusal::OtherKey));
 }
 
-/// A helper that was opened for reading signs nothing else.
+/// What is left in a helper is another key than the lasting one, of one level.
 #[test]
-fn a_request_signer_keeps_its_level() {
+fn an_opened_part_has_its_own_key() {
     let k = key(1);
     for level in [Level::Full, Level::ReadOnly] {
-        let helper = key(1).into_request_signer(level);
-        assert_eq!((helper.id(), helper.level()), (k.id(), level));
+        let (helper, proof) = key(1).open_part(ANNA, level, SERVER, NOW).unwrap();
+        assert_ne!(helper.id(), k.id());
+        assert_eq!((helper.id(), helper.level()), (KeyId::of(helper.public_key()), level));
         let text = helper.sign(&request(), NOW).unwrap();
-        assert_eq!(check(&k, &text, &request(), NOW), Ok(Proven { key: k.id(), level }));
+        let p = RequestProof::read(&text).unwrap();
+        assert_eq!(p.verify(helper.public_key(), level, &request(), NOW, &memory()), Ok(helper.id()));
+        assert_eq!(check(&k, &text, &request(), NOW), Err(Refusal::OtherKey));
+
+        // The lasting key says for whom, for which key and which level.
+        let open = |person, level, session| confirm(&k, &proof, &Act::OpenPart { person, level, session }, NOW);
+        assert_eq!(open(ANNA, level, helper.id()), Ok(k.id()));
+        let other = if level == Level::Full { Level::ReadOnly } else { Level::Full };
+        assert_eq!(open(ANNA, other, helper.id()), Err(Refusal::Signature));
+        assert_eq!(open(ANNA, level, key(3).id()), Err(Refusal::Signature));
+        assert_eq!(open(Person { subject: "other", ..ANNA }, level, helper.id()), Err(Refusal::Signature));
+    }
+    let id = || key(1).open_part(ANNA, Level::Full, SERVER, NOW).unwrap().0.id();
+    assert_ne!(id(), id());
+}
+
+/// Whoever steals the key of a part can write any level. The level the part
+/// was opened with counts.
+#[test]
+fn a_stolen_key_of_a_part_cannot_change_its_level() {
+    for (opened, claimed) in [(Level::ReadOnly, Level::Full), (Level::Full, Level::ReadOnly)] {
+        let (helper, _) = key(1).open_part(ANNA, opened, SERVER, NOW).unwrap();
+        let verify = |level| {
+            let text = helper.signing.request(&request(), level, NOW).unwrap();
+            RequestProof::read(&text).unwrap().verify(helper.public_key(), opened, &request(), NOW, &memory())
+        };
+        assert_eq!(verify(claimed), Err(Refusal::OtherLevel));
+        assert_eq!(verify(opened), Ok(helper.id()));
+        // Another level written over a real proof does not hold either.
+        let text = helper.sign(&request(), NOW).unwrap().replace(&format!(".{}.", opened.id()), &format!(".{}.", claimed.id()));
+        assert_eq!(RequestProof::read(&text).unwrap().verify(helper.public_key(), claimed, &request(), NOW, &memory()), Err(Refusal::Signature));
     }
 }
 
@@ -94,7 +135,9 @@ fn moved_borders_give_other_bytes() {
 fn nothing_is_signed_or_accepted_for_a_request_that_is_no_request() {
     let (k, r) = (key(1), request());
     let good = k.sign_request(&r, Level::Full, NOW).unwrap();
-    let long = "x".repeat(MAX_SERVER + 1);
+    let long = format!("https://{}", "x".repeat(MAX_SERVER - 7));
+    let long_path = format!("/{}", "a".repeat(MAX_PATH));
+    assert!(k.sign_request(&Request { path: &long_path[1..].replacen('a', "/", 1), ..r }, Level::Full, NOW).is_ok());
     for bad in [
         Request { method: "", ..r },
         Request { method: "post", ..r },
@@ -108,21 +151,21 @@ fn nothing_is_signed_or_accepted_for_a_request_that_is_no_request() {
         Request { server: "", ..r },
         Request { server: "https://koval.example ", ..r },
         Request { server: &long, ..r },
+        Request { path: &long_path, ..r },
     ] {
         assert!(k.sign_request(&bad, Level::Full, NOW).is_err(), "{bad:?}");
         assert_eq!(check(&k, &good, &bad, NOW), Err(Refusal::Malformed), "{bad:?}");
     }
     assert!(k.sign_request(&r, Level::Full, -1).is_err());
-    assert!(k.sign_act(&[0; 48], "", NOW).is_err());
+    assert!(k.sign_act(&approve(), "", NOW).is_err());
 }
 
 /// Every single changed character is refused, by the reader or by the check.
 #[test]
 fn every_changed_character_is_refused() {
     let k = key(1);
-    let act = sha384(b"record");
-    let texts = [k.sign_request(&request(), Level::Full, NOW).unwrap(), k.sign_act(&act, SERVER, NOW).unwrap()];
-    let holds = |t: &str| check(&k, t, &request(), NOW).is_ok() || ActProof::read(t).and_then(|p| p.verify(k.public_key(), &act, SERVER, NOW)).is_ok();
+    let texts = [k.sign_request(&request(), Level::Full, NOW).unwrap(), k.sign_act(&approve(), SERVER, NOW).unwrap()];
+    let holds = |t: &str| check(&k, t, &request(), NOW).is_ok() || confirm(&k, t, &approve(), NOW).is_ok();
     for text in texts {
         assert!(holds(&text));
         for i in 0..text.len() {
@@ -191,16 +234,16 @@ fn hostile_sizes_are_refused_unread() {
 #[test]
 fn the_kinds_never_mix() {
     let k = key(1);
-    let record = sha384(b"record");
     let request_text = k.sign_request(&request(), Level::Full, NOW).unwrap();
-    let act_text = k.sign_act(&record, SERVER, NOW).unwrap();
+    let act_text = k.sign_act(&approve(), SERVER, NOW).unwrap();
     assert_eq!(ActProof::read(&request_text).err(), Some(Refusal::Malformed));
     assert_eq!(RequestProof::read(&act_text).err(), Some(Refusal::Malformed));
 
-    let bytes = act_message(&k.id(), &record, NOW, SERVER);
+    let act_nonce = [8; NONCE_LEN];
+    let bytes = approve().message(&k.id(), NOW, &act_nonce, SERVER);
     let verify = |context: &[u8]| {
         let sig = k.signing.raw(&bytes, context).unwrap();
-        ActProof { key: k.id(), time: NOW, sig }.verify(k.public_key(), &record, SERVER, NOW)
+        ActProof { key: k.id(), time: NOW, nonce: act_nonce, sig }.verify(k.public_key(), &approve(), SERVER, NOW, &memory())
     };
     assert!(verify(ACT_CONTEXT).is_ok());
     for other in [REQUEST_CONTEXT, crate::keys::CONTEXT, b""] {
@@ -210,7 +253,7 @@ fn the_kinds_never_mix() {
     let bytes = request().message(&k.id(), Level::Full, NOW, &nonce);
     let verify = |context: &[u8]| {
         let sig = k.signing.raw(&bytes, context).unwrap();
-        RequestProof { key: k.id(), level: Level::Full, time: NOW, nonce, sig }.verify(k.public_key(), &request(), NOW, &memory())
+        RequestProof { key: k.id(), level: Level::Full, time: NOW, nonce, sig }.verify(k.public_key(), Level::Full, &request(), NOW, &memory())
     };
     assert!(verify(REQUEST_CONTEXT).is_ok());
     for other in [ACT_CONTEXT, crate::keys::CONTEXT, b""] {
@@ -222,31 +265,107 @@ fn the_kinds_never_mix() {
 }
 
 #[test]
-fn an_act_proof_is_for_one_record_and_server() {
+fn an_act_proof_is_for_one_act_and_server() {
     let k = key(1);
-    let record = sha384(b"record");
-    let p = ActProof::read(&k.sign_act(&record, SERVER, NOW).unwrap()).unwrap();
+    let text = k.sign_act(&approve(), SERVER, NOW).unwrap();
+    let p = ActProof::read(&text).unwrap();
     assert_eq!(p.key_id(), k.id());
-    assert_eq!(p.verify(k.public_key(), &record, SERVER, NOW), Ok(k.id()));
-    assert_eq!(p.verify(k.public_key(), &sha384(b"other"), SERVER, NOW), Err(Refusal::Signature));
-    assert_eq!(p.verify(k.public_key(), &record, "https://other.example", NOW), Err(Refusal::Signature));
-    assert_eq!(p.verify(key(2).public_key(), &record, SERVER, NOW), Err(Refusal::OtherKey));
+    assert_eq!(confirm(&k, &text, &approve(), NOW), Ok(k.id()));
+    let Act::Approve { wish, person, snapshot, en, pl } = approve() else { unreachable!() };
+    for (what, other) in [
+        ("wish", Act::Approve { wish: "482914", person, snapshot, en, pl }),
+        ("issuer", Act::Approve { wish, person: Person { issuer: "https://other.example", ..person }, snapshot, en, pl }),
+        ("subject", Act::Approve { wish, person: Person { subject: "1c9e", ..person }, snapshot, en, pl }),
+        ("snapshot", Act::Approve { wish, person, snapshot: sha384(b"other"), en, pl }),
+        ("English text", Act::Approve { wish, person, snapshot, en: "Authorize doctor 0.1.1", pl }),
+        ("Polish text", Act::Approve { wish, person, snapshot, en, pl: "Dopuść doctor 0.1.1" }),
+        ("texts changed round", Act::Approve { wish, person, snapshot, en: pl, pl: en }),
+        ("show", Act::ShowText { wish, person }),
+        ("open", Act::OpenPart { person, level: Level::Full, session: k.id() }),
+    ] {
+        assert_eq!(confirm(&k, &text, &other, NOW), Err(Refusal::Signature), "{what}");
+        assert_eq!(p.signed_at(k.public_key(), &other, SERVER), Err(Refusal::Signature), "{what}");
+    }
+    let used = memory();
+    assert_eq!(p.verify(k.public_key(), &approve(), "https://other.example", NOW, &used), Err(Refusal::Signature));
+    assert_eq!(p.verify(key(2).public_key(), &approve(), SERVER, NOW, &used), Err(Refusal::OtherKey));
+    // What opened the text never approves.
+    let show = k.sign_act(&Act::ShowText { wish, person }, SERVER, NOW).unwrap();
+    assert_eq!(confirm(&k, &show, &Act::ShowText { wish, person }, NOW), Ok(k.id()));
+    assert_eq!(confirm(&k, &show, &approve(), NOW), Err(Refusal::Signature));
     // Too late to be accepted, still evidence.
     let late = NOW + 1_000_000;
-    assert_eq!(p.verify(k.public_key(), &record, SERVER, late), Err(Refusal::Clock { ahead: -1_000_000 }));
-    assert_eq!(p.signed_at(k.public_key(), &record, SERVER), Ok(NOW));
-    assert_eq!(p.signed_at(k.public_key(), &sha384(b"other"), SERVER), Err(Refusal::Signature));
+    assert_eq!(p.verify(k.public_key(), &approve(), SERVER, late, &used), Err(Refusal::Clock { ahead: -1_000_000 }));
+    assert_eq!(p.signed_at(k.public_key(), &approve(), SERVER), Ok(NOW));
+}
+
+/// Kinds with the very same fields: the kind alone keeps them apart.
+#[test]
+fn the_kind_of_an_act_is_signed() {
+    let k = key(1).id();
+    let show = Act::ShowText { wish: "1", person: ANNA }.message(&k, NOW, &[0; NONCE_LEN], SERVER);
+    let detail = sha384(&fields(&[b"1", ANNA.issuer.as_bytes(), ANNA.subject.as_bytes()]));
+    let with = |kind: &[u8]| fields(&[&k.0, kind, &detail, &NOW.to_be_bytes(), &[0; NONCE_LEN], SERVER.as_bytes()]);
+    assert_eq!(show, with(b"show"));
+    let open = Act::OpenPart { person: ANNA, level: Level::Full, session: k }.message(&k, NOW, &[0; NONCE_LEN], SERVER);
+    let approve = approve().message(&k, NOW, &[0; NONCE_LEN], SERVER);
+    let has = |m: &[u8], kind: &[u8]| m[52..].starts_with(&fields(&[kind]));
+    assert!(has(&open, b"open") && has(&approve, b"approve") && has(&show, b"show"));
+}
+
+#[test]
+fn an_act_proof_works_once() {
+    let (k, used) = (key(1), memory());
+    let p = ActProof::read(&k.sign_act(&approve(), SERVER, NOW).unwrap()).unwrap();
+    // A refused try uses nothing up.
+    assert!(p.verify(k.public_key(), &Act::ShowText { wish: "482913", person: ANNA }, SERVER, NOW, &used).is_err());
+    assert_eq!(p.verify(k.public_key(), &approve(), SERVER, NOW, &used), Ok(k.id()));
+    assert_eq!(p.verify(k.public_key(), &approve(), SERVER, NOW + 5, &used), Err(Refusal::Used));
+}
+
+#[test]
+fn no_proof_of_an_act_that_is_no_act() {
+    let k = key(1);
+    let text = k.sign_act(&approve(), SERVER, NOW).unwrap();
+    let Act::Approve { wish, person, snapshot, en, pl } = approve() else { unreachable!() };
+    let long = "x".repeat(MAX_SHOWN + 1);
+    for bad in [
+        Act::Approve { wish: "", person, snapshot, en, pl },
+        Act::Approve { wish, person, snapshot, en: "", pl },
+        Act::Approve { wish, person, snapshot, en, pl: "" },
+        Act::Approve { wish, person, snapshot, en: &long, pl },
+        Act::ShowText { wish, person: Person { subject: "", ..person } },
+        Act::OpenPart { person: Person { issuer: "", ..person }, level: Level::Full, session: k.id() },
+    ] {
+        assert!(k.sign_act(&bad, SERVER, NOW).is_err());
+        assert_eq!(confirm(&k, &text, &bad, NOW), Err(Refusal::Malformed));
+    }
+}
+
+#[test]
+fn a_server_has_one_spelling() {
+    for good in ["https://koval.example", "https://koval.example:8443", "https://xn--gsk-loa.example", "http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000", "https://[2001:db8::1]", "https://10.0.0.5", "https://koval:80"] {
+        assert!(server_is_sound(good), "{good}");
+    }
+    for bad in [
+        "", "https://", "http://koval.example", "http://10.0.0.5", "http://localhost.example", "https://koval.example/", "https://koval.example/koval",
+        "https://koval.example?x=1", "https://koval.example#a", "https://KOVAL.example", "HTTPS://koval.example", "https://koval.example:443", "http://localhost:80",
+        "https://koval.example:", "https://koval.example:0", "https://koval.example:08443", "https://koval.example:+8443", "https://koval.example:65536", "https://a:1:2",
+        "https://me@koval.example", "https://koval.example.", "https://.koval.example", "https://koval..example", "https://gęś.example", "https://koval.example ", "koval.example",
+        "https://[2001:DB8::1]", "https://[2001:db8:0::1]", "https://[::1", "https://::1", "https://[koval]", "https://[::1]x",
+    ] {
+        assert!(!server_is_sound(bad), "{bad}");
+    }
 }
 
 #[test]
 fn the_clock_at_its_edges() {
     let k = key(1);
-    let record = sha384(b"r");
     let r = k.sign_request(&request(), Level::Full, NOW).unwrap();
-    let a = ActProof::read(&k.sign_act(&record, SERVER, NOW).unwrap()).unwrap();
+    let a = k.sign_act(&approve(), SERVER, NOW).unwrap();
     for (server_clock, fine) in [(NOW, true), (NOW + 60, true), (NOW + 61, false), (NOW - 10, true), (NOW - 11, false), (0, false), (i64::MAX, false), (i64::MIN, false)] {
         assert_eq!(check(&k, &r, &request(), server_clock).is_ok(), fine, "{server_clock}");
-        assert_eq!(a.verify(k.public_key(), &record, SERVER, server_clock).is_ok(), fine, "{server_clock}");
+        assert_eq!(confirm(&k, &a, &approve(), server_clock).is_ok(), fine, "{server_clock}");
     }
     assert_eq!(check(&k, &r, &request(), NOW + 61), Err(Refusal::Clock { ahead: -61 }));
 }
@@ -334,8 +453,22 @@ fn a_restart_opens_no_gap() {
     let m = Memory::new(NOW);
     let s = Duration::from_secs;
     // Anything the process before could have accepted.
-    assert_eq!(m.take_at(s(0), &id, &[1; NONCE_LEN], NOW + MAX_AHEAD_S, NOW), Err(Refusal::JustStarted { wait: 11 }));
-    assert_eq!(m.take_at(s(70), &id, &[1; NONCE_LEN], NOW + MAX_AHEAD_S, NOW + 70), Err(Refusal::JustStarted { wait: 1 }));
+    let edge = NOW + MAX_AHEAD_S;
+    assert_eq!(m.take_at(s(0), &id, &[1; NONCE_LEN], NOW, NOW), Err(Refusal::JustStarted { wait: 11 }));
+    assert_eq!(m.take_at(s(0), &id, &[1; NONCE_LEN], edge, NOW), Err(Refusal::JustStarted { wait: 1 }));
+    // The last second in which such a proof is fresh. The check took a while, or
+    // the server's clock runs slower than the other one.
+    assert!(within_time(edge, NOW + 70).is_ok());
+    for running in [70_000, 71_001, 75_000, 299_999] {
+        let r = m.take_at(Duration::from_millis(running), &id, &[1; NONCE_LEN], edge, NOW + 70);
+        assert_eq!(r, Err(Refusal::JustStarted { wait: 1 }), "{running}");
+    }
+    // A server that started with a wrong clock: nobody waits longer than the guard.
+    for (start, wait) in [(NOW + 1_000_000, 300), (i64::MAX, 300)] {
+        let m = Memory::new(start);
+        assert_eq!(m.take_at(s(1), &id, &[1; NONCE_LEN], NOW, NOW), Err(Refusal::JustStarted { wait }));
+        assert_eq!(m.take_at(s(300), &id, &[1; NONCE_LEN], NOW, NOW), Ok(()));
+    }
     // A computer whose clock is right waits eleven seconds.
     assert_eq!(m.take_at(s(11), &id, &[1; NONCE_LEN], NOW + 11, NOW + 11), Ok(()));
     // The real clock of the process is used.
@@ -369,7 +502,7 @@ fn of_many_at_once_one_gets_through() {
             .map(|_| {
                 s.spawn(|| {
                     start.wait();
-                    usize::from(p.verify(k.public_key(), &request(), NOW, &used).is_ok())
+                    usize::from(p.verify(k.public_key(), Level::Full, &request(), NOW, &used).is_ok())
                 })
             })
             .collect();
@@ -383,9 +516,9 @@ fn of_many_at_once_one_gets_through() {
 fn only_a_right_proof_uses_its_value() {
     let (k, used) = (key(1), memory());
     let p = RequestProof::read(&k.sign_request(&request(), Level::Full, NOW).unwrap()).unwrap();
-    assert!(p.verify(k.public_key(), &Request { method: "GET", ..request() }, NOW, &used).is_err());
-    assert!(p.verify(k.public_key(), &request(), NOW + 100, &used).is_err());
-    assert!(p.verify(k.public_key(), &request(), NOW, &used).is_ok());
+    assert!(p.verify(k.public_key(), Level::Full, &Request { method: "GET", ..request() }, NOW, &used).is_err());
+    assert!(p.verify(k.public_key(), Level::Full, &request(), NOW + 100, &used).is_err());
+    assert!(p.verify(k.public_key(), Level::Full, &request(), NOW, &used).is_ok());
 }
 
 /// Proofs made by OpenSSL, bytes put together by a separate program.
@@ -400,8 +533,18 @@ fn proofs_of_another_implementation_hold() {
     let (method, path, server) = (s(&r["method"]), s(&r["path"]), s(&r["server"]));
     let request = Request { method: &method, path: &path, body: sha384(s(&r["body"]).as_bytes()), token: sha384(s(&r["token"]).as_bytes()), server: &server };
     let now = r["time"].as_i64().unwrap();
-    assert_eq!(check(&k, &s(&r["proof"]), &request, now), Ok(Proven { key: k.id(), level: Level::ReadOnly }));
-    let a = &v["act"];
-    let p = ActProof::read(&s(&a["proof"])).unwrap();
-    assert_eq!(p.verify(k.public_key(), &sha384(s(&a["record"]).as_bytes()), &server, now), Ok(k.id()));
+    let p = RequestProof::read(&s(&r["proof"])).unwrap();
+    assert_eq!(p.verify(k.public_key(), Level::ReadOnly, &request, now, &memory()), Ok(k.id()));
+    let a = &v["acts"];
+    let person = Person { issuer: &s(&a["issuer"]), subject: &s(&a["subject"]) };
+    let session = KeyId(crate::unhex(&s(&a["session"])).unwrap().try_into().unwrap());
+    let (wish, en, pl) = (s(&a["wish"]), s(&a["en"]), s(&a["pl"]));
+    for (name, act) in [
+        ("approve", Act::Approve { wish: &wish, person, snapshot: sha384(s(&a["snapshot"]).as_bytes()), en: &en, pl: &pl }),
+        ("show", Act::ShowText { wish: &wish, person }),
+        ("open", Act::OpenPart { person, level: Level::ReadOnly, session }),
+    ] {
+        let p = ActProof::read(&s(&a[name])).unwrap();
+        assert_eq!(p.verify(k.public_key(), &act, &server, now, &memory()), Ok(k.id()), "{name}");
+    }
 }

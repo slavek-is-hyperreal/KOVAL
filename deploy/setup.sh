@@ -312,6 +312,25 @@ bwrap_row() {   # bwrap_row <row status for what stops a new installation>
         unsure) row NOTE "$item" "$(say "cannot tell from this terminal (AppArmor: $BWRAP_LABEL); as the service: sudo systemd-run --wait --pipe --uid=koval ${BWRAP_TRY[*]}" "z tego terminala nie da się sprawdzić (AppArmor: $BWRAP_LABEL); tak jak usługa: sudo systemd-run --wait --pipe --uid=koval ${BWRAP_TRY[*]}")" ;;
     esac
 }
+# ---- what an administrator must know: settings the server refuses, or limits that stop a build -------------
+admin_notes() {
+    head1 "Good to know (settings in /etc/koval)" "Warto wiedzieć (ustawienia w /etc/koval)"
+    out "- KOVAL_TRUSTED_PROXY: one plain IP address (no port, no network), else the server does not start.
+- KOVAL_PUBLIC_URL: http(s)://host[:port], nothing more; else the installer of your programs answers 400.
+- Your own identity provider: https (plain http only on this computer), and it must answer without a redirect.
+- A panel with a client secret needs KOVAL_OIDC_ISSUER set for the panel.
+- A build in a VM wants about 8 GiB free (7 GiB and three times the source), or it is refused.
+- jail.conf: MAX_RUNS (VMs at once, not below KOVAL_MAX_CONCURRENT_BUILDS) and MAX_TOTAL_MEM_MIB (their memory
+  together). They come with the jail helper: core/sandbox/setup-host.sh (docs/deployment-firecracker.md)." \
+"- KOVAL_TRUSTED_PROXY: jeden adres IP (bez portu i sieci), inaczej serwer nie wystartuje.
+- KOVAL_PUBLIC_URL: http(s)://host[:port] i nic więcej; inaczej instalator Twoich programów odpowiada 400.
+- Własny dostawca tożsamości: https (zwykłe http tylko na tym komputerze), bez przekierowań (redirect).
+- Panel z sekretem klienta wymaga ustawionego KOVAL_OIDC_ISSUER.
+- Budowanie w maszynie wirtualnej chce ok. 8 GiB wolnego (7 GiB i trzy razy źródło), inaczej jest odmowa.
+- jail.conf: MAX_RUNS (maszyny naraz, nie mniej niż KOVAL_MAX_CONCURRENT_BUILDS) i MAX_TOTAL_MEM_MIB (ich pamięć
+  razem). Przychodzą z pomocnikiem więzienia: core/sandbox/setup-host.sh (docs/deployment-firecracker.md)."
+}
+
 # ---- the keys that sign build results (docs/provenance.md) -------------------------------------------------
 # What the running server says of its public keys: none | ok | off | unknown. No root needed.
 find_keys() {
@@ -759,6 +778,13 @@ server_settings() {
     # always written, empty without a C/C++ image, so that a file name taken from the template does not stay
     SETTINGS+=("KOVAL_FC_ROOTFS_C=${ROOTFS_C:+$IMAGES/$(basename "$ROOTFS_C")}")
 }
+# the program about to be installed says whether it takes what is about to be written
+s_check_config() {
+    server_settings
+    note "the new server program reads the settings first; if it refuses them, nothing is changed" \
+        "nowy program serwera najpierw czyta ustawienia; jeśli ich nie przyjmie, nic się nie zmienia"
+    root "$REPO/deploy/setup-lib/root.sh" check-config "$SERVER_BIN" --data "$DATA" "${SETTINGS[@]}"
+}
 s_settings() { server_settings; root "$REPO/deploy/setup-lib/root.sh" env-set --replace "${SETTINGS[@]}"; }
 s_service() {
     root env "KOVAL_DATA_DIR=$DATA" "KOVAL_IMAGES_DIR=$IMAGES" "KOVAL_FETCH_SYSROOT=$LIBK/rust-$RUST_VERSION" \
@@ -871,6 +897,7 @@ build_steps() {
         [ -x "$R$LIBK/rust-$RUST_VERSION/bin/cargo" ] || step "Copy Rust for builds" "Skopiowanie Rusta do budowania" s_sysroot
         if images_ready && images_to_copy; then step "Copy kernel and images" "Skopiowanie jądra i obrazów" s_images; fi
         if ! server_up || [ "$STATUS" != in-progress ]; then
+            step "Check the settings with the new server program" "Sprawdzenie ustawień nowym programem serwera" s_check_config
             step "Server settings" "Ustawienia serwera" s_settings
             step "Install and start the server" "Instalacja i start serwera" s_service
         fi
@@ -1094,6 +1121,7 @@ head1 "What is here" "Co tu jest"
 look
 print_table
 if [ $MODE = check ]; then
+    admin_notes
     if [ $BLOCKERS = 0 ]; then out $'\nNothing stands in the way. Nothing was changed.' $'\nNic nie stoi na przeszkodzie. Niczego nie zmieniłem.'; exit 0; fi
     out $'\nSolve the lines marked STOPS first. Nothing was changed.' $'\nNajpierw rozwiąż wiersze oznaczone STOP. Niczego nie zmieniłem.'; exit 1
 fi
@@ -1154,5 +1182,6 @@ if [ "$INSTALL" != existing ]; then
     STEP_TITLE=$(say "marking the installation complete" "oznaczenie instalacji jako skończonej")
     s_complete
 fi
+[ "$INSTALL" != existing ] || admin_notes
 finish
 [ -z "$BACKUP_NOTE" ] || out "Saved before the change: $BACKUP_NOTE" "Kopia sprzed zmiany: $BACKUP_NOTE"

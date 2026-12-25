@@ -28,12 +28,9 @@ state() { sudo sha256sum /etc/koval/server.env /usr/local/lib/koval/koval-server
 before=$(state); deploy/setup.sh --yes --answers "$W/answers" > "$W/second.log"
 [ "$before" = "$(state)" ] || { echo "the second run changed the installation"; exit 1; }
 
-say "3. signing keys (EXTRA STEP: the wizard does not make them, so without this every build is unsigned)"
+say "3. the wizard made the signing keys"
 admin() { sudo -u koval env KOVAL_DB=/srv/koval/db/koval.db /usr/local/lib/koval/koval-server admin "$@"; }
-( cd / && admin provenance-keys generate )
-sudo systemctl restart koval.service
-curl -fsS --retry 30 --retry-delay 2 --retry-all-errors "$URL/auth/config" > /dev/null
-
+curl -fsS "$URL/keys" | json '{k["alg"] for k in d["keys"] if k["status"] == "active"} >= {"ML-DSA-87", "SLH-DSA-SHA2-256s"}' | grep -qx True
 say "4. build of the fixture, signature"
 ( cd / && admin break-glass --ttl 1h > /dev/null )
 KOVAL_TOKEN=$(sudo cat /srv/koval/db/break_glass_token); echo "::add-mask::$KOVAL_TOKEN"

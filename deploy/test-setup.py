@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 failed = 0
 REAL = ("bash sh sed awk grep cat date id dirname basename mkdir chmod cp mv rm install head ls sleep env "
-        "mktemp tr cut sort touch tail").split()
+        "mktemp tr cut sort touch tail timeout").split()
 
 
 def check(name, ok, detail=""):
@@ -85,6 +85,12 @@ esac
 
 # a fake koval-server: only the command for the provenance keys, as core/server/src/provenance.rs behaves
 SERVER = r'''#!/bin/bash
+# --check-config says "The settings are good." and 0, or a reason and 1 (core/server/src/admin.rs)
+if [ "$1" = --check-config ]; then
+    env | grep '^KOVAL_' | sort > "$FAKE/checked.env"
+    [ ! -e "$FAKE/bad_config" ] || { printf 'koval-server: KOVAL_TRUSTED_PROXY is not an IP address.\nkoval-server: KOVAL_TRUSTED_PROXY nie jest adresem IP.\n' >&2; exit 1; }
+    echo "The settings are good."; exit 0
+fi
 [ "$1 $2" = "admin provenance-keys" ] || exit 0
 d=${KOVAL_PROVENANCE_KEYS_DIR:-$(dirname "$KOVAL_DB")/provenance-keys}
 case $3 in
@@ -154,6 +160,7 @@ ROOTBIN = {
     "install": 'a=(); while [ $# -gt 0 ]; do case $1 in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done; exec REAL_INSTALL "${a[@]}"',
     "systemctl": "exit 0",
     "sleep": "exit 0",
+    "runuser": 'echo "$2" >> "$FAKE/runuser.log"; shift 3; exec "$@"',
 }
 
 
@@ -952,6 +959,91 @@ s = restricted()
 rc, out = s.run(stdin="\n\n\nnone\n\ny\nn\n")
 check("asked on a terminal, and Enter means no", "== AppArmor and bwrap ==" in out and "Not allowed" in out
       and "apparmor-bwrap" not in out and not s.sudo(), out)
+
+# ---- the new program is asked about the settings before anything is replaced -------------------------------------
+GOOD_ENV = ("KOVAL_PORT=8090\nKOVAL_DB=/srv/koval/db/koval.db\nKOVAL_AUTH_MODE=oidc\n"
+            'KOVAL_OIDC_ISSUER="http://127.0.0.1:1/realms/koval"\n# mine\nMY=1\n')
+check("the words the scripts look for are still in the server", "The settings are good." in
+      open(REPO + "/core/server/src/admin.rs").read())
+
+
+def upgrade_with(program, bad=False, lang="C.UTF-8"):
+    s = System()
+    s.existing("oidc")
+    s.put("etc/koval/server.env", GOOD_ENV)
+    write(s.fake + "/new", program)
+    if bad:
+        s.set("bad_config", "1")
+    env = {"PATH": s.fake + "/rootbin:" + s.fake + "/bin", "HOME": s.home, "FAKE": s.fake, "LANG": lang,
+           "KOVAL_SETUP_TEST_ROOT": s.root, "TMPDIR": s.dir, "KOVAL_TRUSTED_PROXY": "from-the-shell"}
+    p = subprocess.run([shutil.which("bash"), REPO + "/deploy/systemd/install-service.sh", s.fake + "/new"], env=env,
+                       cwd=s.dir, capture_output=True, text=True, timeout=60)
+    return s, p.returncode, p.stdout + p.stderr
+
+
+def untouched(s):
+    return (s.get("usr/local/lib/koval/koval-server", True) == "the old server"
+            and s.get("etc/koval/server.env", True) == GOOD_ENV
+            and s.get("etc/systemd/system/koval.service", True) == "[Unit]\n"
+            and os.listdir(s.root + "/usr/local/lib/koval") == ["koval-server"])
+
+
+s, rc, out = upgrade_with(SERVER, bad=True)
+check("refused settings: the reason in both languages, nothing changed", rc != 0 and "not an IP address" in out
+      and "nie jest adresem IP" in out and "nothing was changed" in out and untouched(s), out)
+s, rc, out = upgrade_with(SERVER, bad=True, lang="pl_PL.UTF-8")
+check("... in Polish", "nic nie zmieniłem" in out and untouched(s), out)
+s, rc, out = upgrade_with(SERVER)
+seen = s.get("checked.env")
+check("good settings: the new program is installed", rc == 0 and s.get("usr/local/lib/koval/koval-server", True) == SERVER, out)
+check("... checked as user koval, with the file's values and the lines added from the template",
+      s.get("runuser.log").strip() == "koval" and "KOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval\n" in seen
+      and "KOVAL_BIND=127.0.0.1" in seen and "from-the-shell" not in seen, (seen, out))
+check("... and nothing of the check is left behind", os.listdir(s.root + "/usr/local/lib/koval") == ["koval-server"])
+s, rc, out = upgrade_with('#!/bin/bash\n: > "$FAKE/started"\n')
+check("a program without --check-config is never started with it, and that is said", rc == 0
+      and not os.path.exists(s.fake + "/started") and "cannot check" in out, out)
+
+s = System()
+s.set("bad_config", "1")
+rc, out = s.run("--yes")
+check("the wizard: refused settings stop it before server.env is written", rc == 1 and "not an IP address" in out
+      and not s.get("etc/koval/server.env", True) and not any("env-set" in l or "install-service" in l for l in s.sudo()), out)
+s = System()
+rc, out = s.run("--yes")
+seen = s.get("checked.env")
+check("the wizard checks what it is about to write", rc == 0 and any("root.sh check-config" in l for l in s.sudo())
+      and "KOVAL_PORT=8090" in seen and "KOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval" in seen
+      and "KOVAL_ARTIFACTS_DIR=/srv/koval/artifacts" in seen, (seen, out))
+
+# ---- what an administrator must know ----------------------------------------------------------------------------
+NOTES = ("KOVAL_TRUSTED_PROXY", "KOVAL_PUBLIC_URL", "https", "redirect", "KOVAL_OIDC_ISSUER", "8 GiB", "MAX_RUNS",
+         "MAX_TOTAL_MEM_MIB")
+rc, out = s.run("--check")
+check("--check says what an administrator must know", all(n in out for n in NOTES), out)
+rc, out = s.run("--check", lang="pl_PL.UTF-8")
+check("... in Polish", "Warto wiedzieć" in out and all(n in out for n in NOTES), out)
+rc, out = s.run("--yes")
+check("... and so does a run over an existing installation", rc == 0 and all(n in out for n in NOTES), out)
+
+# ---- a disabled administrator is none ---------------------------------------------------------------------------
+KC_STATE = r'''
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("h", sys.argv[1]); h = importlib.util.module_from_spec(spec); spec.loader.exec_module(h)
+class FA: API_CLIENT = "koval-api"; ROLE = "koval-admin"; FLOW = "f"; ADMIN_STEP = "s"
+class KC:
+    def admin(self, method, path):
+        if path.startswith("/clients?"): return [{"id": "c"}]
+        if path.endswith("/roles/koval-admin/users"): return [{"id": "on", "enabled": True}, {"id": "off", "enabled": False}]
+        if path == "": return {"browserFlow": "f"}
+        if path.endswith("/executions"): return [{"displayName": "s", "requirement": "CONDITIONAL"}]
+        return [{"type": "otp"}] if "/users/off/" in path else []
+h.keycloak = lambda: (FA, KC()); h.state()
+'''
+p = subprocess.run([sys.executable, "-I", "-c", KC_STATE, REPO + "/deploy/setup-lib/helper.py"], capture_output=True,
+                   text=True, timeout=60)
+check("kc-state counts only enabled administrators", p.stdout.strip() == "admins=1 second_factor=yes enrolled=0",
+      p.stdout + p.stderr)
 
 check("nothing ever ran docker or systemctl outside sudo", not s.get("bad"), s.get("bad"))
 print("failed: %d" % failed)

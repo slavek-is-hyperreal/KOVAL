@@ -62,6 +62,10 @@ pub fn read_settings(get: &dyn Fn(&str) -> Option<String>) -> Result<(crate::oid
     if get("KOVAL_ARTIFACTS_DIR").is_some_and(|d| d.is_empty()) {
         return Err("koval-server: KOVAL_ARTIFACTS_DIR must not be empty\nkoval-server: KOVAL_ARTIFACTS_DIR nie może być puste".into());
     }
+    crate::mail::Settings::from_lookup(get).map_err(|e| {
+        let english = koval_lang::Lang::ENGLISH;
+        format!("koval-server: {}\nkoval-server: {}", e.show(english), e.show(koval_lang::Lang::find("pl").unwrap_or(english)))
+    })?;
     let mut warnings = Vec::new();
     if let Err(e) = crate::routes::install::resolve_server_url(None, get("KOVAL_PUBLIC_URL").as_deref()) {
         warnings.push(format!(
