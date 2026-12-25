@@ -60,6 +60,7 @@ The buttons at the bottom of each screen lead to the others, so a keyboard is en
 ```bash
 koval-panel pages /srv/koval-panel             # writes panel.thtml
 export OXITERM_APP_TOKEN=$(openssl rand -hex 32)
+export KOVAL_OIDC_ISSUER=https://id.example.com/realms/koval KOVAL_PANEL_CLIENT_SECRET_FILE=/etc/koval/panel-secret
 KOVAL_URL=http://127.0.0.1:8090 OXITERM_URL=http://127.0.0.1:8081 koval-panel serve   # listens on 127.0.0.1:8092
 OXITERM_APP_SERVER=http://127.0.0.1:8092/events oxiterm-cli serve /srv/koval-panel/panel.thtml --web-port 8081
 ```
@@ -72,6 +73,14 @@ OXITERM_APP_SERVER=http://127.0.0.1:8092/events oxiterm-cli serve /srv/koval-pan
 | `KOVAL_PANEL_LISTEN` | `127.0.0.1:8092` | address of `/events` |
 | `KOVAL_PANEL_CLIENT_ID` | `koval-panel` | the panel's client at the identity provider (device flow) |
 | `KOVAL_PANEL_CLIENT_SECRET_FILE` | none | secret of that client, when it is confidential |
+| `KOVAL_OIDC_ISSUER` | none; **required with a client secret** | address of the identity provider, the same value as the server's. The panel signs in only there |
+
+Since December 2026 a panel with a client secret does not start without `KOVAL_OIDC_ISSUER`; the client of the
+shipped Keycloak realm has a secret, so add the line when you update. If KOVAL names another provider than this
+setting, nobody can sign in to the panel until the two agree (`KV-A0015`). Without a client secret the setting is
+optional, and the panel uses the provider that KOVAL names. The login page may be on another host than the issuer,
+but it must be `https`, and the button in the browser opens only an address on the same site (scheme, host and
+port) as the one shown.
 
 Needs an OxiTerm with the `<table>` element (OxiUI stage U.Table, December 2026).
 

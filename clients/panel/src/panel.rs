@@ -29,6 +29,21 @@ const MAX_SESSIONS: usize = 256;
 pub struct Config {
     pub client_id: String,
     pub client_secret: Option<String>,
+    /// The only identity provider the panel talks to. `None`: the one that
+    /// KOVAL names, which is possible only without a client secret.
+    pub issuer: Option<String>,
+}
+
+impl Config {
+    /// `issuer` is `KOVAL_OIDC_ISSUER`; empty means that it is not set.
+    pub fn new(client_id: &str, client_secret: Option<String>, issuer: &str) -> Result<Self, String> {
+        let issuer = match issuer.trim() {
+            "" if client_secret.is_some() => return Err("set KOVAL_OIDC_ISSUER to the address of the identity provider: with a client secret the panel signs in only there (docs/panel.md)".into()),
+            "" => None,
+            i => Some(koval_client::issuer::validate_issuer(i, "KOVAL_OIDC_ISSUER").map_err(|e| e.to_string())?),
+        };
+        Ok(Config { client_id: client_id.into(), client_secret, issuer })
+    }
 }
 
 pub struct Panel {
@@ -71,10 +86,10 @@ struct Inner {
 
 struct Session {
     id: u64,
-    inner: Mutex<Inner>,
-    /// Serialises token refreshes: Keycloak rotates refresh tokens, so two
-    /// refreshes with the same one would end the login.
-    refresh: tokio::sync::Mutex<()>,
+    inner: Arc<Mutex<Inner>>,
+    /// Serialises token refreshes: a provider may take each refresh token
+    /// only once, so two refreshes with the same one would end the login.
+    refresh: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Deserialize)]
@@ -94,6 +109,13 @@ fn now() -> i64 {
 /// Runs a blocking call of koval-client's login code.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
     tokio::task::spawn_blocking(f).await.unwrap_or_else(|_| Err(KovalError::new(ErrorCode::Infra, "internal error")))
+}
+
+/// Ends a login at the provider; a failure is only logged.
+async fn revoke(set: OidcSettings, sess: StoredSession) {
+    if let Err(e) = blocking(move || oidc::revoke_session(&oidc::http_client()?, &set, &sess)).await {
+        log!("koval-panel: {e}");
+    }
 }
 
 fn error_patch(e: &KovalError) -> Patch {
@@ -138,7 +160,7 @@ impl Panel {
             return None;
         }
         let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), task: Task::default() };
-        let s = Arc::new(Session { id, inner: Mutex::new(inner), refresh: Default::default() });
+        let s = Arc::new(Session { id, inner: Arc::new(Mutex::new(inner)), refresh: Default::default() });
         all.insert(id, s.clone());
         Some(s)
     }
@@ -216,6 +238,10 @@ impl Panel {
         if !schema::issuer_url_is_acceptable(&issuer) {
             return Err(KovalError::new(ErrorCode::BadResponse, "the server names an identity provider without https"));
         }
+        // the whole address: another realm is another provider
+        if self.cfg.issuer.as_deref().is_some_and(|ours| ours != issuer.trim_end_matches('/')) {
+            return Err(KovalError::new(ErrorCode::IssuerChanged, "KOVAL names another identity provider than the panel's KOVAL_OIDC_ISSUER"));
+        }
         let set = OidcSettings { client_id: self.cfg.client_id.clone(), client_secret: self.cfg.client_secret.clone(), ..OidcSettings::for_issuer(&issuer) };
         let set2 = set.clone();
         let (device, endpoint) = blocking(move || {
@@ -223,10 +249,8 @@ impl Panel {
             Ok((oidc::start_device_authorization(&http, &set2)?, oidc::discover(&http, &set2.issuer)?.token_endpoint))
         })
         .await?;
+        // koval-client has checked both addresses and that they are of one site
         let url = device.verification_uri_complete.clone().unwrap_or_else(|| device.verification_uri.clone());
-        if !schema::issuer_url_is_acceptable(device.verification_uri.split('?').next().unwrap_or("")) || !url.starts_with(&device.verification_uri) {
-            return Err(KovalError::new(ErrorCode::BadResponse, "the identity provider sent an unsafe login address"));
-        }
         let p = patch! {
             "stage" => "device", "user_code" => view::clean(&device.user_code, 20), "login_url" => view::clean(&device.verification_uri, 74),
             "error" => "",
@@ -292,17 +316,15 @@ impl Panel {
         let mut i = s.inner.lock().unwrap();
         i.task = Task::default();
         if let Login::Account(set, sess) = std::mem::replace(&mut i.login, Login::Out) {
-            tokio::spawn(async move {
-                if let Err(e) = blocking(move || oidc::revoke_session(&oidc::http_client()?, &set, &sess)).await {
-                    log!("koval-panel: {e}");
-                }
-            });
+            tokio::spawn(revoke(set, sess));
         }
     }
 
-    /// The session's access token, refreshed when it is about to expire.
+    /// The session's access token, refreshed when it is about to expire. A
+    /// refresh runs to its end and is kept also when the caller goes away
+    /// (the user leaves the screen): the old refresh token may be used up.
     async fn token(&self, s: &Session) -> Res<String> {
-        let _one = s.refresh.lock().await;
+        let one = s.refresh.clone().lock_owned().await;
         let (set, old) = match &s.inner.lock().unwrap().login {
             Login::Out => return Err(KovalError::new(ErrorCode::LoginRequired, "not logged in")),
             Login::Account(set, sess) => match oidc::fresh_access_token(sess) {
@@ -310,16 +332,24 @@ impl Panel {
                 None => (set.clone(), sess.clone()),
             },
         };
-        let set2 = set.clone();
-        let new = blocking(move || oidc::refresh_session(&oidc::http_client()?, &set2, &old)).await?;
-        let token = new.access_token.clone().unwrap_or_default();
-        let mut i = s.inner.lock().unwrap();
-        // a logout during the refresh wins
-        if matches!(i.login, Login::Out) {
-            return Err(KovalError::new(ErrorCode::LoginRequired, "not logged in"));
-        }
-        i.login = Login::Account(set, new);
-        Ok(token)
+        let inner = s.inner.clone();
+        let refresh = tokio::spawn(async move {
+            let _one = one;
+            let set2 = set.clone();
+            let new = blocking(move || oidc::refresh_session(&oidc::http_client()?, &set2, &old)).await?;
+            let token = new.access_token.clone().unwrap_or_default();
+            {
+                let mut i = inner.lock().unwrap();
+                if !matches!(i.login, Login::Out) {
+                    i.login = Login::Account(set, new);
+                    return Ok(token);
+                }
+            }
+            // a logout during the refresh wins
+            revoke(set, new).await;
+            Err(KovalError::new(ErrorCode::LoginRequired, "not logged in"))
+        });
+        refresh.await.unwrap_or_else(|_| Err(KovalError::new(ErrorCode::Infra, "internal error")))
     }
 
     // ---- screens ----
