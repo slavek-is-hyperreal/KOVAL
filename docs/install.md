@@ -60,11 +60,12 @@ them yourself. Without them the server installs and runs, but no build works.
 
 | File | What | Size | How |
 |---|---|---|---|
-| `vmlinux*` | guest kernel | | Linux 6.18 from kernel.org with Firecracker's microVM configuration, no modules ([details](deployment-firecracker.md#guest-images)). **The script for it is not in the repository yet.** |
+| `vmlinux*` | guest kernel | | `core/sandbox/kernel/build.sh OUTDIR`: Linux 6.18 from kernel.org, based on Firecracker's microVM configuration, no modules ([details](deployment-firecracker.md#guest-images)). Its result is `OUTDIR/vmlinux`; give it a name with the version, `vmlinux-6.18.71-koval` |
 | `koval-rust-*.squashfs` | Rust builds | about 0.9 GB | `plugins/rust/build-rust-image.sh KEYRING MMDEBSTRAP` |
 | `koval-c-*.squashfs` | C/C++ builds (optional) | about 0.4 GB | `plugins/c/build-c-image.sh KEYRING MMDEBSTRAP` |
 
-What the two scripts need is written at their top (a Debian keyring, `mmdebstrap`, `uidmap`, network).
+What the scripts need is written at their top (network, and gcc 13 for the kernel; a Debian keyring, `mmdebstrap`
+and `uidmap` for the images).
 Put the files in one directory outside your home and give it to the wizard. If the wizard already installed
 without them, run `deploy/setup.sh` again and name the directory.
 
@@ -173,10 +174,10 @@ In the block below put the path of your kernel; without a C/C++ image leave out 
 
 ```bash
 cargo build --release --locked -p server -p koval-cli
-sudo core/sandbox/setup-host.sh /path/to/firecracker-release-v1.18.0-x86_64
+sudo core/sandbox/setup-host.sh /path/to/release-v1.19.0-x86_64
 
 # your three files: the kernel (its name must start with vmlinux) and the images, one of each
-KERNEL=/path/to/vmlinux-6.18.68-koval
+KERNEL=/path/to/vmlinux-6.18.71-koval
 RUST_IMAGE=$(ls -t build/rust-image/koval-rust-*.squashfs | head -n 1)   # the newest one
 C_IMAGE=$(ls -t build/c-image/koval-c-*.squashfs | head -n 1)
 IMAGES=/usr/local/lib/koval/images              # where the server looks for them

@@ -166,9 +166,21 @@ pub fn plan(
     // (C/C++ get -D flags below). Part of the env, so part of the cache key.
     let cache_defines = crate::cachedefs::parse_enabled(&read_toml(build_dir)?).map_err(Project)?;
 
-    // Detect the project and determine build mode.
+    // Detect the project and determine build mode, in `source_dir` when the
+    // request or `koval.toml` (always the root's) names one.
+    let source_dir = crate::options::source_dir(&read_toml(build_dir)?, &job.options).map_err(Project)?;
+    let project_dir = match &source_dir {
+        Some(dir) => dir.in_checkout(build_dir).map_err(Project)?,
+        None => build_dir.to_path_buf(),
+    };
     let (backend, mut detection) =
-        crate::backend::select(build_dir, job.binary.as_deref(), job.package.as_deref()).map_err(Project)?;
+        crate::backend::select(&project_dir, job.binary.as_deref(), job.package.as_deref()).map_err(|e| match &source_dir {
+            Some(dir) => Project(format!("source_dir {:?}: {}", dir.path, e.replace("project repository root", "that directory"))),
+            None => Project(e),
+        })?;
+    if let (Some(dir), None) = (&source_dir, detection.system()) {
+        return Err(Project(format!("source_dir {:?}: only supported for C/C++ projects, not for this project", dir.path)));
+    }
     if !job.options.binaries.is_empty() {
         detection.select_binaries(&job.options.binaries, job.package.as_deref());
     }
@@ -248,10 +260,14 @@ pub fn plan(
     // `configure` and `make` arguments: koval.toml `[c]`, then the request's.
     let arguments = crate::options::arguments(detection.system(), &raw, &job.options).map_err(Project)?;
     // Only what changes the build and is not in another field of the key.
-    let mut options_cache = if arguments.configure.is_empty() && arguments.make.is_empty() && job.options.binaries.is_empty() {
+    let mut options_cache = if arguments.configure.is_empty() && arguments.make.is_empty() && job.options.binaries.is_empty() && source_dir.is_none() {
         String::new()
     } else {
-        serde_json::json!({ "configure": arguments.configure, "make": arguments.make, "binaries": job.options.binaries }).to_string()
+        let mut changes = serde_json::json!({ "configure": arguments.configure, "make": arguments.make, "binaries": job.options.binaries });
+        if let Some(dir) = &source_dir {
+            changes["source_dir"] = serde_json::json!(dir.path);
+        }
+        changes.to_string()
     };
     if job.package.is_some() {
         options_cache.push_str(backend.package_key_suffix());

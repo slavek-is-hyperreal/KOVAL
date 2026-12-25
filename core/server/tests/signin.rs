@@ -4,10 +4,11 @@
 
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const ISSUER: &str = "http://127.0.0.1:1/realms/koval";
@@ -89,27 +90,29 @@ impl Drop for Dir {
 struct Server {
     child: Child,
     port: u16,
-    _one: std::sync::MutexGuard<'static, ()>,
 }
-
-/// One server at a time: between finding a free port and binding it, another test's server could take it, and this
-/// test would talk to that one.
-static ONE_SERVER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Server {
     fn start(dir: &Dir) -> Server {
-        let one = ONE_SERVER.lock().unwrap_or_else(|e| e.into_inner());
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let child = dir.command(port).env("KOVAL_OIDC_ISSUER", ISSUER).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-        let mut s = Server { child, port, _one: one };
-        let end = Instant::now() + Duration::from_secs(60);
-        while TcpStream::connect(("127.0.0.1", s.port)).is_err() {
-            assert!(s.child.try_wait().unwrap().is_none(), "the server ended at start");
-            assert!(Instant::now() < end, "the server did not start");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        s
+        let mut child = dir.command(0).env("KOVAL_OIDC_ISSUER", ISSUER).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let port = port_of(&mut child);
+        Server { child, port }
     }
+}
+
+/// The port the server got (it was started with port 0), from its own words:
+/// a port chosen here could be taken by another program before the server binds it.
+fn port_of(child: &mut Child) -> u16 {
+    let out = BufReader::new(child.stdout.take().unwrap());
+    let (sender, port) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in out.lines().map_while(Result::ok) {
+            if let Some((_, rest)) = line.split_once("listening on http://127.0.0.1:") {
+                sender.send(rest.trim_end_matches('.').parse::<u16>().unwrap()).ok();
+            }
+        }
+    });
+    port.recv_timeout(Duration::from_secs(60)).expect("the server did not start")
 }
 
 impl Drop for Server {

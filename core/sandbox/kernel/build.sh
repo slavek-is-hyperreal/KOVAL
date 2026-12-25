@@ -4,8 +4,8 @@
 # Output: OUTDIR/vmlinux, OUTDIR/vmlinux.sha256
 set -euo pipefail
 ulimit -c 0
-VERSION=6.18.68   # raise it together with SHA256 and, if olddefconfig says so, config
-SHA256=9d7f704852de64d324b3583de3c639762895dfb4a00ef788a7109ac6591e340b   # of linux-$VERSION.tar.xz
+VERSION=6.18.71   # raise it together with SHA256 and, if olddefconfig says so, config
+SHA256=d11c81147c62c5e79497a5b21c53e157cc76ffca768b677f52d8433664896536   # of linux-$VERSION.tar.xz
 KEY_FPR=647F28654894E3BD457199BE38DBBDC86092693E   # Greg Kroah-Hartman, RSA-4096; public key: gregkh.asc
 GCC_MAJOR=13
 HERE=$(cd "$(dirname "$0")" && pwd)

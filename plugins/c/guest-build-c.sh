@@ -11,7 +11,8 @@
 #                     host validates all of them)
 #   /run/ctl/collect  mode\0name\0...  mode "single" (installed bin/<name>, or
 #                     several names joined with commas) or "multi"
-# The project is at /run/in/src (read-write copy), server files at /run/in/meta.
+# The checkout is at /run/in/src (read-write copy), the project in its root or
+# in KOVAL_SOURCE_DIR (set and checked by the host), server files at /run/in/meta.
 # The build tree is /run/in/build, the install staging tree /run/in/stage.
 # There is no network and no fetch phase: dependencies must be in the source.
 # Copied to $OUT: the executables of <stage>/usr/bin (at the top of $OUT), and
@@ -47,10 +48,16 @@ done
 mode=${COLLECT[0]:-}
 name=${COLLECT[1]:-}
 
-SRC=/run/in/src
+SRC=/run/in/src${KOVAL_SOURCE_DIR:+/$KOVAL_SOURCE_DIR}
 BUILD=/run/in/build
 STAGE=/run/in/stage
 PREFIX=/usr
+# The files keep the owner they had on the host, and the build runs as root: git
+# would refuse the repository (a project that asks git for its version gets
+# none). The machine holds this project only, so there is nobody to protect from
+# its settings. A file, not GIT_CONFIG_COUNT: git drops that for submodules.
+export GIT_CONFIG_GLOBAL=/run/in/.koval-gitconfig
+printf '[safe]\n\tdirectory = *\n' > "$GIT_CONFIG_GLOBAL"
 export CC=${CC:-gcc} CXX=${CXX:-g++}
 JOBS=$(nproc)
 mkdir -p "$BUILD" "$STAGE"
@@ -86,9 +93,15 @@ cmake)
     # Koval's own definitions come first; the validated extra ones are passed
     # as separate words and never contain CMAKE_* variables.
     # Libraries go to <prefix>/lib (not Debian's multiarch directory), and
-    # installed programs look for their own libraries next to themselves.
-    "${ARCH_RUN[@]}" cmake "${CMAKE_TARGET[@]}" -S "$SRC" -B "$BUILD" -G "$gen" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
-        -DCMAKE_INSTALL_LIBDIR=lib '-DCMAKE_INSTALL_RPATH=$ORIGIN/../lib;$ORIGIN/lib' "${CONFIG[@]}"
+    # installed programs look for their own libraries next to themselves: in
+    # lib/ of the unpacked archive, then in ../lib of a prefix. A project that
+    # sets its own run path overrides CMAKE_INSTALL_RPATH; the linker flags
+    # stay in front of it, also when CMake replaces the build tree's part of
+    # the run path at installation. LDFLAGS is where CMake takes its linker
+    # flags from; the backslash is for the shell of the generated build.
+    LDFLAGS='-Wl,-rpath,\$ORIGIN/lib:\$ORIGIN/../lib'"${LDFLAGS:+ $LDFLAGS}" \
+        "${ARCH_RUN[@]}" cmake "${CMAKE_TARGET[@]}" -S "$SRC" -B "$BUILD" -G "$gen" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+        -DCMAKE_INSTALL_LIBDIR=lib '-DCMAKE_INSTALL_RPATH=$ORIGIN/lib;$ORIGIN/../lib' "${CONFIG[@]}"
     "${ARCH_RUN[@]}" cmake --build "$BUILD" --parallel "$JOBS"
     DESTDIR="$STAGE" "${ARCH_RUN[@]}" cmake --install "$BUILD"
     ;;

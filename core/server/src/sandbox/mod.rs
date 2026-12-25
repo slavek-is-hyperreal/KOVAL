@@ -31,7 +31,7 @@ fn flush_console() {
 /// Guest init (PID 1) and the extractor are shared with the deploy scripts.
 const GUEST_INIT: &str = include_str!("../../../sandbox/guest-init.sh");
 const GUEST_BUILD_RUST: &str = include_str!("../../../../plugins/rust/guest-build-rust.sh");
-const GUEST_BUILD_C: &str = include_str!("../../../../plugins/c/guest-build-c.sh");
+pub(crate) const GUEST_BUILD_C: &str = include_str!("../../../../plugins/c/guest-build-c.sh");
 const GUEST_TIME_TRAVEL: &str = include_str!("../../../sandbox/guest-time-travel.sh");
 const GUEST_EXT_LINK: &str = include_str!("../../../sandbox/guest-ext-link.sh");
 /// SHA-256 of the C/C++ guest script (part of the cache key of C/C++ jobs).

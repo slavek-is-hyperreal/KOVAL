@@ -1,11 +1,12 @@
 //! What the server says about sources, with a stand-in `git` on its PATH:
 //! the version it needs, and an address that answers with a redirect.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const SHA: &str = "0123456789012345678901234567890123456789";
@@ -50,8 +51,7 @@ impl Server {
         let script = STAND_IN.replace("@LOG@", log.to_str().unwrap()).replace("@VERSION@", version).replace("@SHA@", SHA);
         std::fs::write(&git, script).unwrap();
         std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let child = Command::new(env!("CARGO_BIN_EXE_server"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_server"))
             .env_clear()
             .env("PATH", format!("{}:/usr/bin:/bin", dir.join("bin").display()))
             .env("TMPDIR", dir.join("tmp"))
@@ -59,18 +59,14 @@ impl Server {
             .env("KOVAL_ARTIFACTS_DIR", dir.join("artifacts"))
             .env("KOVAL_FC_JOBS_DIR", dir.join("jobs"))
             .env("KOVAL_BIND", "127.0.0.1")
-            .env("KOVAL_PORT", port.to_string())
+            .env("KOVAL_PORT", "0")
             .env("KOVAL_OIDC_ISSUER", "http://127.0.0.1:1/realms/koval")
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(std::fs::File::create(dir.join("server.err")).unwrap())
             .spawn()
             .unwrap();
+        let port = port_of(&mut child);
         let mut s = Server { child, dir, port, admin: String::new() };
-        let end = Instant::now() + Duration::from_secs(60);
-        while TcpStream::connect(("127.0.0.1", s.port)).is_err() {
-            assert!(Instant::now() < end, "the server did not start");
-            std::thread::sleep(Duration::from_millis(50));
-        }
         let glass = Command::new(env!("CARGO_BIN_EXE_server"))
             .env_clear()
             .env("KOVAL_DB", s.dir.join("db/koval.db"))
@@ -121,6 +117,21 @@ impl Server {
             std::thread::sleep(Duration::from_millis(100));
         }
     }
+}
+
+/// The port the server got (it was started with port 0), from its own words:
+/// a port chosen here could be taken by another program before the server binds it.
+fn port_of(child: &mut Child) -> u16 {
+    let out = BufReader::new(child.stdout.take().unwrap());
+    let (sender, port) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in out.lines().map_while(Result::ok) {
+            if let Some((_, rest)) = line.split_once("listening on http://127.0.0.1:") {
+                sender.send(rest.trim_end_matches('.').parse::<u16>().unwrap()).ok();
+            }
+        }
+    });
+    port.recv_timeout(Duration::from_secs(60)).expect("the server did not start")
 }
 
 impl Drop for Server {

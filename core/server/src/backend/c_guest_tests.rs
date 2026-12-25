@@ -1,0 +1,255 @@
+//! `guest-build-c.sh` without a VM, with this machine's cmake, make, cc and git.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use crate::sandbox::GUEST_BUILD_C as SCRIPT;
+
+fn have(tools: &[&str]) -> bool {
+    let missing: Vec<_> = tools.iter().filter(|t| !Command::new(t).arg("--version").output().is_ok_and(|o| o.status.success())).collect();
+    if !missing.is_empty() {
+        eprintln!("skipped: no {missing:?}");
+    }
+    missing.is_empty()
+}
+
+/// A `/run` of the guest: `in/src` with the project, `ctl` with the inputs.
+struct Guest {
+    root: PathBuf,
+}
+
+impl Guest {
+    fn new(files: &[(&str, &str)]) -> Guest {
+        let root = std::env::temp_dir().join(format!("koval_guest_c_{}", uuid::Uuid::new_v4()));
+        for d in ["ctl", "in/src", "out"] {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+        }
+        // As git and the script see it, whatever the temporary directory is.
+        let g = Guest { root: root.canonicalize().unwrap() };
+        for (name, text) in files {
+            let path = g.src().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        g
+    }
+
+    fn src(&self) -> PathBuf {
+        self.root.join("in/src")
+    }
+
+    fn out(&self) -> PathBuf {
+        self.root.join("out")
+    }
+
+    /// `env`: `KEY=VALUE` of the control disk; `args`: the build system first.
+    fn build(&self, env: &[&str], args: &[&str]) -> (bool, String) {
+        let words = |list: &[&str]| list.iter().flat_map(|w| [w, "\0"]).collect::<String>();
+        let ctl = self.root.join("ctl");
+        std::fs::write(ctl.join("env"), words(env)).unwrap();
+        std::fs::write(ctl.join("args"), words(args)).unwrap();
+        std::fs::write(ctl.join("collect"), "multi\0\0").unwrap();
+        let script = SCRIPT.replace("/run/", &format!("{}/", self.root.display())).replace("/etc/profile.d/", "/nonexistent/");
+        std::fs::write(self.root.join("build.sh"), script).unwrap();
+        let o = Command::new("bash").arg(self.root.join("build.sh")).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", self.root.join("in")).env("OUT", self.out()).output().unwrap();
+        (o.status.success(), text(&o))
+    }
+}
+
+impl Drop for Guest {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.root).ok();
+    }
+}
+
+fn text(o: &Output) -> String {
+    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+}
+
+fn run_path(file: &Path) -> String {
+    let o = Command::new("readelf").arg("-d").arg(file).env("LC_ALL", "C").output().unwrap();
+    let dynamic = text(&o);
+    let line = dynamic.lines().find(|l| l.contains("(RUNPATH)") || l.contains("(RPATH)")).unwrap_or_default();
+    line.split_once('[').map_or(String::new(), |(_, r)| r.trim_end_matches(']').to_string())
+}
+
+/// Programs find the libraries that came with them, whatever run path the
+/// project sets for itself, and keep that run path.
+#[test]
+fn cmake_programs_find_the_libraries_that_came_with_them() {
+    if !have(&["cmake", "make", "gcc", "readelf"]) {
+        return;
+    }
+    let cmake = "cmake_minimum_required(VERSION 3.13)
+project(t C)
+add_library(foo SHARED foo.c)
+add_executable(plain main.c)
+target_link_libraries(plain foo)
+set(CMAKE_INSTALL_RPATH /usr/lib)
+add_library(bar SHARED bar.c)
+target_link_libraries(bar foo)
+add_executable(absolute main.c)
+target_link_libraries(absolute bar)
+set(CMAKE_INSTALL_RPATH \"\")
+add_executable(empty main.c)
+target_link_libraries(empty bar)
+add_executable(own main.c)
+target_link_libraries(own bar)
+set_target_properties(own PROPERTIES INSTALL_RPATH \"$ORIGIN/../plugins:/opt/x\")
+install(TARGETS foo bar plain absolute empty own RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
+";
+    let g = Guest::new(&[
+        ("CMakeLists.txt", cmake),
+        ("foo.c", "int bar(void) { return 7; } int foo(void) { return 7; }\n"),
+        ("bar.c", "int foo(void); int bar(void) { return foo(); }\n"),
+        ("main.c", "int bar(void); int main(void) { return bar() != 7; }\n"),
+    ]);
+    // The rules' own link flags stay.
+    let (ok, log) = g.build(&["CC=gcc", "LDFLAGS=-Wl,--defsym=koval_marker=0x42"], &["cmake"]);
+    assert!(ok, "{log}");
+    for (program, keeps) in [("absolute", "/usr/lib"), ("plain", ""), ("empty", ""), ("own", "$ORIGIN/../plugins:/opt/x")] {
+        let file = g.out().join(program);
+        let path = run_path(&file);
+        assert!(path.starts_with("$ORIGIN/lib:"), "{program}: {path:?}");
+        assert!(path.ends_with(keeps), "{program}: {path:?}");
+        // The dynamic loader's own words: whose library it would load.
+        let o = Command::new(&file).env_clear().env("LD_TRACE_LOADED_OBJECTS", "1").output().unwrap();
+        let list = text(&o);
+        assert!(list.contains(&format!("libfoo.so => {}/lib/", g.out().display())), "{program}: {list}");
+        assert!(Command::new(&file).env_clear().status().unwrap().success(), "{program}");
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(bytes.windows(12).any(|w| w == b"koval_marker"), "{program}");
+    }
+}
+
+/// `KOVAL_SOURCE_DIR`: the project is in a directory of the checkout, and the
+/// rest of the checkout is there too.
+#[test]
+fn the_build_starts_in_the_source_dir() {
+    let main = ("shared/main.c", "int main(void) { return 0; }\n");
+    let make = "prog: ../shared/main.c\n\t$(CC) -o $@ ../shared/main.c\n";
+    let cmake = "cmake_minimum_required(VERSION 3.13)\nproject(t C)\nadd_executable(prog ../../shared/main.c)\ninstall(TARGETS prog DESTINATION bin)\n";
+    let configure = "#!/bin/sh\ns=$(dirname \"$0\")\nprintf 'prog:\\n\\t$(CC) -o prog %s/../shared/main.c\\ninstall:\\n\\tmkdir -p $(DESTDIR)/usr/bin && cp prog $(DESTDIR)/usr/bin/\\n' \"$s\" > Makefile\n";
+    for (system, dir, file, content) in [("make", "code", "Makefile", make), ("cmake", "code/c", "CMakeLists.txt", cmake), ("autotools", "code", "configure", configure)] {
+        if !have(&["make", "gcc"]) || system == "cmake" && !have(&["cmake"]) {
+            continue;
+        }
+        let name = format!("{dir}/{file}");
+        let g = Guest::new(&[main, (&name, content)]);
+        if system == "autotools" {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(g.src().join(&name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let (ok, log) = g.build(&["CC=gcc", &format!("KOVAL_SOURCE_DIR={dir}")], &[system]);
+        assert!(ok, "{system}: {log}");
+        assert!(Command::new(g.out().join("prog")).status().unwrap().success(), "{system}");
+    }
+}
+
+/// The checkout belongs to another user than the one that builds: git still
+/// reads it, and a repository inside it (a submodule).
+#[test]
+fn git_reads_the_checkout_of_another_owner() {
+    if !have(&["git", "make"]) {
+        return;
+    }
+    let make = "all:\n\tgit rev-parse HEAD > main.txt\n\tgit -C sub rev-parse HEAD > sub.txt\n\tprintf '#!/bin/sh\\n' > prog && chmod +x prog\n";
+    let g = Guest::new(&[("Makefile", make), ("sub/a", "a")]);
+    let mut heads = Vec::new();
+    for dir in [g.src().join("sub"), g.src()] {
+        let git = |args: &[&str]| {
+            let o = Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+            assert!(o.status.success(), "{args:?}: {}", text(&o));
+            String::from_utf8(o.stdout).unwrap()
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "c"]);
+        heads.push(git(&["rev-parse", "HEAD"]));
+    }
+    // git's own switch for its tests: every repository belongs to somebody else.
+    let (ok, log) = g.build(&["CC=gcc", "GIT_TEST_ASSUME_DIFFERENT_OWNER=1"], &["make"]);
+    assert!(ok, "{log}");
+    for (file, head) in ["sub.txt", "main.txt"].iter().zip(&heads) {
+        assert_eq!(&std::fs::read_to_string(g.src().join(file)).unwrap(), head, "{file}: {log}");
+    }
+}
+
+/// The three together in a real microVM (`KOVAL_TEST_FC=1`): the project is in
+/// `source_dir`, sets a run path of its own and asks git for its commit in a
+/// checkout that belongs to another user than the guest's root.
+#[test]
+fn a_project_in_a_directory_with_its_own_run_path_in_vm() {
+    if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+        eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+        return;
+    }
+    use super::BuildBackend;
+    let lookup = |k: &str| match k {
+        "KOVAL_SANDBOX" => Some("direct-dev".to_string()),
+        "KOVAL_FC_ROOTFS" => std::env::var(k).or_else(|_| std::env::var("KOVAL_FC_ROOTFS_C")).ok(),
+        _ => std::env::var(k).ok(),
+    };
+    let mut cfg = crate::sandbox::Config::from_lookup(lookup).unwrap().for_backend("c").unwrap();
+    let cmake = "cmake_minimum_required(VERSION 3.13)
+project(t C)
+set(CMAKE_INSTALL_RPATH /usr/lib)
+execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} OUTPUT_VARIABLE head OUTPUT_STRIP_TRAILING_WHITESPACE)
+add_library(foo SHARED ../foo.c)
+target_compile_definitions(foo PRIVATE HEAD=\"${head}\")
+add_executable(prog main.c)
+target_link_libraries(prog foo)
+install(TARGETS foo prog RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
+";
+    let g = Guest::new(&[
+        ("code/CMakeLists.txt", cmake),
+        ("code/main.c", "#include <stdio.h>\nconst char *foo(void); int main(void) { puts(foo()); return 0; }\n"),
+        ("foo.c", "const char *foo(void) { return HEAD; }\n"),
+    ]);
+    let git = |args: &[&str]| text(&Command::new("git").arg("-C").arg(g.src()).args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]).args(args).output().unwrap());
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "c"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    cfg.jobs_dir = g.root.join("jobs");
+    let options = schema::BuildOptions { source_dir: Some("code".into()), ..Default::default() };
+    let arguments = crate::options::arguments(Some(super::CBuildSystem::CMake), "", &options).unwrap();
+    let job = crate::queue::Job {
+        id: uuid::Uuid::new_v4().to_string(),
+        token_id: 1,
+        project: "https://example.invalid/c".into(),
+        git_ref: "main".into(),
+        hardware: Default::default(),
+        binary: None,
+        package: None,
+        target: None,
+        job_type: "standard".into(),
+        pgo_source_job_id: None,
+        cmake_args: None,
+        options,
+    };
+    let v = crate::worker::VmJob {
+        job: &job,
+        build_dir: &g.src(),
+        meta_dir: &g.root.join("meta"),
+        detection: &super::CDetection { system: super::CBuildSystem::CMake, binary: None }.into(),
+        build_config: &Default::default(),
+        rustflags: "",
+        c_flags: &Default::default(),
+        swarog: None,
+        cmake_args: &[],
+        arguments: &arguments,
+        source_date_epoch: "1234567890",
+        pgo_merged: None,
+        hardware_json: Some("{}"),
+        archive: g.root.join("a.tar.gz"),
+        timeout_secs: 900,
+        time_travel: None,
+        ext_link: None,
+        rootfs: Path::new("/nonexistent"),
+    };
+    let run = super::CBackend.run_in_vm(&cfg, &v, None, &job.id, false).unwrap_or_else(|e| panic!("{}", String::from(e)));
+    let program = run.out_dir.join("prog");
+    assert_eq!(run_path(&program), "$ORIGIN/lib:$ORIGIN/../lib:/usr/lib");
+    let o = Command::new(program).env_clear().output().unwrap();
+    assert_eq!(text(&o), head);
+}

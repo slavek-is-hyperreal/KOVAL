@@ -84,7 +84,7 @@ For operational safety, the build engine ignores (with a warning in the log) any
 - Toolchain selection and flags: `RUSTC`, `RUSTDOC`, `RUSTFLAGS`, `RUSTDOCFLAGS`, every `RUSTC_*` and `RUSTDOC_*` (including `RUSTC_BOOTSTRAP` and `RUSTC_WRAPPER`), and every `CARGO_*` except `CARGO_BUILD_JOBS` and `CARGO_PROFILE_*` profile settings (per-profile `*_RUSTFLAGS` stay blocked). Compiler flags come from `[[rules]]` `rustflags` and the hardware defaults.
 - Server settings and secrets: `KOVAL_DB`, `KOVAL_OIDC_ISSUER`, `KOVAL_PORT`, `KOVAL_BIND`, `KOVAL_PUBLIC_URL`, `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_MAX_CONCURRENT_BUILDS`, `KOVAL_MAX_CONCURRENT_PLANS`, `KOVAL_PLAN_TIMEOUT_SECS`, `KOVAL_BUILD_TIMEOUT_SECS`, `KOVAL_FETCH_TIMEOUT_SECS`, `KOVAL_ARTIFACTS_DIR`, `KOVAL_SANDBOX`, `KOVAL_JAIL_HELPER`, `KOVAL_AUTH_MODE`, `KOVAL_FETCH_SYSROOT`, `KOVAL_LLVM_PROFDATA`, `KOVAL_DATA_DIR`, and every name starting with `KOVAL_WEBHOOK_`, `KOVAL_OIDC_`, `KOVAL_FC_` or `KOVAL_TEST_`.
 - SWARog's settings: every `SWAROG_*` name (target, opt-ins, report) and `KOVAL_SWAROG`. Opt-ins come only from the `[swarog]` table below.
-- `KOVAL_HARDWARE_JSON`, which the server provides (below), and `KOVAL_LDFLAGS`, `KOVAL_C_TARGET` and `KOVAL_CC_FLAGS`, which it uses for C/C++ builds.
+- `KOVAL_HARDWARE_JSON`, which the server provides (below), and `KOVAL_LDFLAGS`, `KOVAL_C_TARGET`, `KOVAL_CC_FLAGS` and `KOVAL_SOURCE_DIR`, which it uses for C/C++ builds.
 
 Other `KOVAL_*` names are free for projects to use (for example `KOVAL_AVX2=1`).
 
@@ -398,6 +398,28 @@ them it passes:
 `DYNAMIC_BMI2=0` also leaves out the assembly unless the compiler itself targets
 BMI2; a target with BMI2 still gets it, through `-mbmi2`.
 
+### A project in a directory: `[c] source_dir`
+
+The build system is looked for in the root of the repository. When a C/C++
+project is in a directory of it, name the directory:
+
+```toml
+[c]
+source_dir = "source"
+```
+
+- A relative path of at most 256 bytes, with `A-Z a-z 0-9 . _ + , / = @ -`; no
+  `..`, no `.git`. Every part of it must be a real directory of the
+  repository, not a symbolic link; otherwise the job fails before the VM starts.
+- `koval.toml` itself, submodules and everything else stay relative to the root,
+  and the build sees the whole repository.
+- Only C/C++ projects take it. A Rust project in a directory is not built so.
+- It is part of the build cache key. In the signed statement the request's
+  value is among the options; the file's value belongs to the commit it names.
+
+`git` works in the build (a project may ask it for its commit), but the checkout
+has one commit and no tags, so `git describe --tags` finds nothing.
+
 ### What a build request can set, and who wins
 
 A project without a `koval.toml` (most upstream projects) gets the same
@@ -408,6 +430,7 @@ settings from the request body of `POST /build` (`api.md`):
 | `cmake_args` | `[c] cmake_args` | joined, the file's first; a variable given twice is refused |
 | `configure_args` | `[c] configure_args` | joined, the file's first; a name given twice is refused |
 | `make_args` | `[c] make_args` | joined, the file's first; a name given twice is refused |
+| `source_dir` | `[c] source_dir` | the request wins |
 | `submodules` | `[source] submodules` | the request wins (`true` or `false`); the depth stays the file's |
 | `swarog.enable` | `[swarog] enable` | the request wins, but it can only ask for more checking: `true` or `"auto"` (`"auto"` does not weaken the file's `true`) |
 | `swarog.allow` | `[swarog] allow` | the request's list replaces the file's |

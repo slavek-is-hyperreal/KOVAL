@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha384};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub const PUBLISHER_FILE: &str = "publisher.json";
@@ -85,7 +85,11 @@ pub fn keygen(id: &str, name: &str, dir: &Path) -> Result<Done, KovalError> {
 
 /// The signing keys of `dir` for the key ids of a manifest.
 fn secrets(dir: &Path, publisher: &Publisher, manifest: &Manifest) -> Result<Vec<SecretKey>, KovalError> {
-    let meta = std::fs::metadata(dir).map_err(|e| io_error(dir, &e))?;
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| io_error(dir, &e))?;
+    // SAFETY: geteuid cannot fail.
+    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } {
+        return Err(usage(text!("'{path}' is not a folder of your own", path = shown(&dir.display().to_string()))));
+    }
     let open = |mode: u32, path: &Path| {
         usage(text!("'{path}' is open to other users (mode {mode}): it must be for its owner only", path = shown(&path.display().to_string()), mode = format!("{:o}", mode & 0o777)))
     };
@@ -141,7 +145,7 @@ fn files_of(dir: &Path) -> Result<BTreeSet<String>, KovalError> {
 }
 
 /// The SHA-384 and size of a file, and whether it holds a private key.
-fn measure(path: &Path, name: &str) -> Result<(u64, String), KovalError> {
+fn measure(path: &Path, name: &str, publisher: &Publisher) -> Result<(u64, String), KovalError> {
     let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).map_err(|e| io_error(path, &e))?;
     let mut f = f.take(MAX_ZIP + 1);
     let mut sha = Sha384::new();
@@ -157,7 +161,15 @@ fn measure(path: &Path, name: &str) -> Result<(u64, String), KovalError> {
         keys.feed(&buf[..n]);
         size += n as u64;
     }
-    if keys.found() {
+    // KOVAL's own secret keys are short binary files without a header.
+    let own = Algorithm::ALL.iter().any(|alg| {
+        size == alg.secret_len() as u64
+            && read_plain(path, size).is_ok_and(|(data, _)| {
+                SecretKey::from_secret(*alg, &zeroize::Zeroizing::new(data)).is_ok_and(|k| publisher.keys.iter().any(|p| p.keyid == k.keyid()))
+            })
+    });
+    let named = Algorithm::ALL.iter().any(|alg| size == alg.secret_len() as u64 && name.ends_with(".key") && name.rsplit('/').next().is_some_and(|n| n.starts_with(alg.short())));
+    if own || named || keys.found() {
         return Err(usage(text!("'{name}' holds a private key: a plugin is published, so take it out", name = shown(name))));
     }
     Ok((size, koval_provenance::hex(&sha.finalize())))
@@ -218,7 +230,7 @@ fn manifest_of(dir: &Path, publisher: &Publisher) -> Result<Source, KovalError> 
             entry.entry("lang").or_insert_with(|| lang.into());
         }
         let file = dir.join(&path);
-        let (bytes, sha384) = measure(&file, &path)?;
+        let (bytes, sha384) = measure(&file, &path, publisher)?;
         entry.insert("bytes".into(), bytes.into());
         entry.insert("sha384".into(), sha384.into());
         paths.insert(path, file);
@@ -239,11 +251,15 @@ fn replace(target: &Path, write: impl FnOnce(&mut std::fs::File) -> Result<(), K
     let done = write(&mut f)
         .and_then(|()| f.sync_all().map_err(|e| io_error(&part, &e)))
         .and_then(|()| check(&part))
-        .and_then(|()| std::fs::rename(&part, target).map_err(|e| io_error(target, &e)));
-    if done.is_err() {
-        // Only the file made above.
-        let _ = std::fs::remove_file(&part);
-    }
+        // A link never replaces what is there.
+        .and_then(|()| {
+            std::fs::hard_link(&part, target).map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => usage(text!("'{path}' already exists: remove it or choose another --output", path = shown(&target.display().to_string()))),
+                _ => io_error(target, &e),
+            })
+        });
+    // Only the file made above.
+    let _ = std::fs::remove_file(&part);
     done?;
     std::fs::metadata(target).map(|m| m.len()).map_err(|e| io_error(target, &e))
 }
