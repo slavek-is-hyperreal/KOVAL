@@ -2265,6 +2265,10 @@ msgid "Variable or goal of make, such as TARGET=SANDYBRIDGE (repeatable)"
 msgstr "Zmienna albo cel make, np. TARGET=SANDYBRIDGE (można powtarzać)"
 
 #: koval --help
+msgid "The directory of a C/C++ project inside the repository (default: what koval.toml says, else the root)"
+msgstr "Katalog projektu C/C++ w repozytorium (domyślnie: jak w koval.toml, a bez tego katalog główny)"
+
+#: koval --help
 msgid "Fetch git submodules, or not (default: what koval.toml says)"
 msgstr "Czy pobierać podmoduły gita (domyślnie: jak w koval.toml)"
 

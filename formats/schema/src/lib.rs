@@ -38,6 +38,10 @@ pub struct BuildOptions {
     /// Variables and goals of `make`, after `koval.toml` `[c] make_args`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub make_args: Vec<String>,
+    /// The directory of a C/C++ project inside the repository, instead of
+    /// `koval.toml` `[c] source_dir`; without either, the repository's root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_dir: Option<String>,
     /// Fetch git submodules (or not), whatever `koval.toml` says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submodules: Option<bool>,
@@ -816,12 +820,13 @@ mod tests {
     fn test_build_options_are_top_level_members_of_the_request() {
         let options = BuildOptions {
             make_args: vec!["TARGET=X".to_string()],
+            source_dir: Some("source".to_string()),
             submodules: Some(false),
             swarog: Some(SwarogRequest { enable: Some(SwarogEnable::Bool(true)), allow: None }),
             ..Default::default()
         };
         let body = serde_json::to_value(&options).unwrap();
-        assert_eq!(body, serde_json::json!({ "make_args": ["TARGET=X"], "submodules": false, "swarog": { "enable": true } }));
+        assert_eq!(body, serde_json::json!({ "make_args": ["TARGET=X"], "source_dir": "source", "submodules": false, "swarog": { "enable": true } }));
         assert_eq!(serde_json::from_value::<BuildOptions>(body).unwrap(), options);
         assert_eq!(serde_json::to_string(&BuildOptions::default()).unwrap(), "{}");
     }

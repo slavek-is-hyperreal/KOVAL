@@ -185,6 +185,9 @@ struct RequestArgs {
     /// Variable or goal of make, such as TARGET=SANDYBRIDGE (repeatable)
     #[arg(long = "make-arg", value_name = "VAR=VALUE")]
     make_args: Vec<String>,
+    /// The directory of a C/C++ project inside the repository (default: what koval.toml says, else the root)
+    #[arg(long, value_name = "DIR")]
+    source_dir: Option<String>,
     /// Fetch git submodules, or not (default: what koval.toml says)
     #[arg(long)]
     submodules: Option<bool>,
@@ -216,6 +219,7 @@ impl RequestArgs {
             options: schema::BuildOptions {
                 configure_args: self.configure_args,
                 make_args: self.make_args,
+                source_dir: self.source_dir,
                 submodules: self.submodules,
                 binaries: self.binaries,
                 swarog: swarog_request(self.swarog, self.swarog_allow),
