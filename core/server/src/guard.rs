@@ -7,7 +7,7 @@
 //! - [`exceptions`]: what is accepted for a time, and by whom;
 //! - [`alerts`]: known advisories in what was already built.
 
-use crate::advisories::check::{self, Basis, DbState, Finding, Kind, Policy, Report, Rules, Settings, Verdict};
+use crate::advisories::check::{self, Basis, DbState, Finding, Kind, Policy, Report, Rules, Settings, Verdict, Why};
 use crate::advisories::components::{own_packages, Component, Inventory, Source};
 use crate::advisories::database::{clean, Database, DbError, Limits, Severity, MANIFEST};
 use crate::advisories::version::{self, Scheme};
@@ -16,7 +16,7 @@ use crate::queue::Job;
 use rusqlite::Connection;
 use schema::guard::{GuardAllowed, GuardDatabase, GuardFinding, GuardPart, GuardReport, GuardUpdate, GUARD_SCHEMA};
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
@@ -39,6 +39,22 @@ pub struct Guard {
     seen: Mutex<Option<Seen>>,
     /// What the stored builds were last compared with, and when.
     compared: Mutex<Option<(String, String)>>,
+}
+
+/// A verdict with nothing cut off.
+pub(crate) struct Whole {
+    pub report: GuardReport,
+    /// Names of parts about which the data here could not say yes or no.
+    pub undecided: BTreeSet<String>,
+}
+
+/// Not compared because of the data, and not because the part itself is of a
+/// kind that nobody compares (a directory, another registry).
+fn lacks_data(why: Why) -> bool {
+    matches!(
+        why,
+        Why::NoDataForEcosystem | Why::ReleaseNotInData | Why::NoDataForRepository | Why::CommitHistoryNeeded | Why::UnreadableVersion | Why::UnreadableRange | Why::UnreadableEntry
+    )
 }
 
 static SHARED: OnceLock<Arc<Guard>> = OnceLock::new();
@@ -117,10 +133,18 @@ impl Guard {
 
     /// The verdict on a list of parts.
     pub(crate) fn check(&self, inventory: &Inventory, policy: Policy, allowed: &[Exception], now_unix: i64) -> GuardReport {
+        let mut report = self.check_whole(inventory, policy, allowed, now_unix).report;
+        report.findings.truncate(MAX_FINDINGS);
+        report
+    }
+
+    /// [`Guard::check`] with every finding, and what could not be decided.
+    pub(crate) fn check_whole(&self, inventory: &Inventory, policy: Policy, allowed: &[Exception], now_unix: i64) -> Whole {
         let rules = Rules { policy, max_age_days: self.settings.max_age_days, now_unix, allowed, only_admins: self.settings.floor == Policy::Deny };
         let loaded = self.database();
         let report = check::check_by(inventory, loaded.as_ref().as_ref(), &rules, &check::NoHistory);
-        said(&report, allowed, loaded.as_ref().as_ref().ok())
+        let undecided = report.not_compared.iter().filter(|n| lacks_data(n.why)).map(|n| n.component.name.clone()).collect();
+        Whole { report: said(&report, allowed, loaded.as_ref().as_ref().ok()), undecided }
     }
 
     /// The state of the data, as `koval guard status` shows it.
@@ -353,7 +377,7 @@ fn said(r: &Report, allowed: &[Exception], db: Option<&Database>) -> GuardReport
         not_compared_count: r.not_compared.len(),
         not_compared: r.not_compared.iter().take(MAX_PARTS).map(|n| GuardPart { component: n.component.name.clone(), version: n.component.version.clone(), why: word(n.why) }).collect(),
         findings_count: r.findings.len(),
-        findings: findings.iter().take(MAX_FINDINGS).map(shown).collect(),
+        findings: findings.iter().map(shown).collect(),
         problems: r.failed.iter().map(|f| f.why.clone()).collect(),
         not_examined: r.not_examined.clone(),
     }

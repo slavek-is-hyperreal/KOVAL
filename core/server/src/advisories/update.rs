@@ -437,6 +437,12 @@ impl Updater<'_> {
                 }
             }
         }
+        // What the copy in use has is never left out of the next one: better an
+        // older copy than one that says nothing about a source.
+        let in_use = self.old().map(|(_, m)| m.ecosystems).unwrap_or_default();
+        if let Some(p) = failed.iter().find(|(eco, _)| in_use.contains_key(*eco) && !manifest.ecosystems.contains_key(*eco)).map(|(_, p)| p.clone()) {
+            return Err(p);
+        }
         // The date of the whole is that of its oldest part.
         manifest.fetched_at = manifest.ecosystems.values().map(|p| p.checked_at.clone()).min().unwrap_or_default();
         if manifest.ecosystems.is_empty() {

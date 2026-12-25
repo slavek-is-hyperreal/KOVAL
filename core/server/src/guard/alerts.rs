@@ -6,7 +6,7 @@
 //! while the newest build for any machine and target has the part, and closes
 //! by a build without it, by an exception, or when the advisory is taken back.
 
-use super::{exceptions, store, Guard};
+use super::{exceptions, store, Guard, Whole, MAX_FINDINGS};
 use crate::advisories::check::Policy;
 use crate::advisories::components::Inventory;
 use crate::clock;
@@ -173,7 +173,7 @@ pub struct Message {
 fn compare(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>, rusqlite::Error> {
     let all = finished(&locked(conn))?;
     // The same parts in the same program are compared once.
-    let mut reports: HashMap<(Whose, String), GuardReport> = HashMap::new();
+    let mut reports: HashMap<(Whose, String), Whole> = HashMap::new();
     let mut newest: BTreeMap<Whose, BTreeMap<(String, Option<String>), usize>> = BTreeMap::new();
     for (i, b) in all.iter().enumerate() {
         let whose = (b.owner, b.program.clone());
@@ -188,14 +188,14 @@ fn compare(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>,
             let Ok(components) = store::components(&conn, &b.list) else { continue };
             (components, exceptions::for_program(&conn, b.owner, &b.program)?)
         };
-        let report = guard.check(&Inventory { components, failed: Vec::new() }, Policy::Warn, &allowed, clock::unix_now());
+        let report = guard.check_whole(&Inventory { components, failed: Vec::new() }, Policy::Warn, &allowed, clock::unix_now());
         reports.insert(key, report);
     }
     let conn = locked(conn);
     let tx = conn.unchecked_transaction()?;
     for b in &all {
-        if let Some(report) = reports.get(&((b.owner, b.program.clone()), b.list.clone())) {
-            note_today(&tx, &b.build.job, report)?;
+        if let Some(whole) = reports.get(&((b.owner, b.program.clone()), b.list.clone())) {
+            note_today(&tx, &b.build.job, whole)?;
         }
     }
     let mut opened: BTreeMap<i64, Vec<GuardAlert>> = BTreeMap::new();
@@ -207,8 +207,16 @@ fn compare(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>,
     for (whose, builds) in &newest {
         // The problems of the newest builds, each with the builds that have it.
         let mut problems: Vec<(GuardFinding, Vec<GuardBuild>)> = Vec::new();
+        // An alert is over only when somebody looked: not when a list or the
+        // data about its part could not be read.
+        let mut unread = false;
+        let mut undecided: BTreeSet<&str> = BTreeSet::new();
         for b in builds.values().map(|&i| &all[i]) {
-            let Some(report) = reports.get(&(whose.clone(), b.list.clone())) else { continue };
+            let Some(Whole { report, undecided: names }) = reports.get(&(whose.clone(), b.list.clone())) else {
+                unread = true;
+                continue;
+            };
+            undecided.extend(names.iter().map(String::as_str));
             for f in report.findings.iter().filter(|f| alarming(f)) {
                 match problems.iter_mut().find(|(p, _)| same_problem(p, f)) {
                     Some((p, list)) => {
@@ -254,6 +262,9 @@ fn compare(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>,
             opened.entry(*owner).or_default().push(GuardAlert { id, state: "open".into(), program: program.clone(), finding, opened_at: now, closed_at: None, closed_why: None, builds: list });
         }
         for r in known.iter().filter(|r| r.open && !seen.contains(&(*owner, r.alert.id.clone()))) {
+            if unread || undecided.contains(r.alert.finding.component.as_str()) {
+                continue;
+            }
             // The same builds, and yet nothing: the data changed, not the program.
             let jobs: BTreeSet<&str> = builds.values().map(|&i| all[i].build.job.as_str()).collect();
             let same = r.alert.builds.iter().all(|b| jobs.contains(b.job.as_str()));
@@ -282,13 +293,20 @@ fn close(conn: &Connection, owner: i64, id: &str, why: &str) -> Result<(), rusql
 }
 
 /// Keeps today's verdict on a build when it is not the one of its own time.
-fn note_today(conn: &Connection, job: &str, now: &GuardReport) -> Result<(), rusqlite::Error> {
+fn note_today(conn: &Connection, job: &str, Whole { report: now, undecided }: &Whole) -> Result<(), rusqlite::Error> {
     let Some((then, today)) = store::reports(conn, job)? else { return Ok(()) };
     let what = |r: &GuardReport| {
         let names: Vec<(&str, &str, bool)> = r.findings.iter().map(|f| (f.component.as_str(), f.id.as_str(), f.allowed.is_some())).collect();
         serde_json::json!([names, r.findings_count, r.not_compared_count]).to_string()
     };
     let shown = today.as_ref().map_or(&then, |t| &t.0);
+    // Fewer findings, because less could be looked at: the last answer stays.
+    if !undecided.is_empty() && now.findings_count < shown.findings_count {
+        return Ok(());
+    }
+    let mut now = now.clone();
+    now.findings.truncate(MAX_FINDINGS);
+    let now = &now;
     let verdict = if now.refused { "found" } else { &now.verdict };
     if what(shown) == what(now) && shown.verdict == verdict {
         return Ok(());

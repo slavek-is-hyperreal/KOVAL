@@ -387,12 +387,48 @@ async fn only_a_whole_administrator_allows_for_everybody() {
     let c = case(Policy::Deny, KNOWN);
     let all = |names: &[&str]| crate::rights::Rights::for_test(names);
     let ask = |rights| {
-        let caller = crate::rights::Caller { id: c.server.token, name: String::new(), kind: crate::rights::Kind::Person, rights, others: true, until: None, pass: None };
+        let caller = crate::rights::Caller { id: c.server.token, name: String::new(), kind: crate::rights::Kind::Person, rights, others: true, until: None, pass: None, client: Default::default() };
         let body = allow("https://example.org/a/b", in_days(1)).to_string();
         crate::routes::guard::allow_handler(axum::extract::State(c.server.state.clone()), axum::extract::Extension(caller), body.into())
     };
     assert_eq!(ask(all(&["job.cancel", "job.read"])).await.status(), StatusCode::FORBIDDEN);
     assert_eq!(ask(crate::rights::Rights::of_bundle(crate::rolemap::Bundle::Admin)).await.status(), StatusCode::CREATED);
+}
+
+/// Not compared is not "over": an alert ends only when somebody looked.
+#[test]
+fn an_alert_stays_open_while_its_part_is_not_compared() {
+    let c = case(Policy::Warn, KNOWN);
+    c.built(&project(&c.dir.0, &[VULNERABLE], ""));
+    c.tick();
+    let open = [("RUSTSEC-2026-0707".to_string(), None)];
+    assert_eq!(c.alerts(), open);
+    // A copy without the crates of Rust.
+    let other = copy(&c.dir.0, &[], 0);
+    std::fs::remove_dir(other.join("crates.io")).unwrap();
+    std::fs::create_dir(other.join("GIT")).unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/advisories/testdata/db/GIT/OSV-2099-7.json"), other.join("GIT/OSV-2099-7.json")).unwrap();
+    let manifest = |eco: &str, n: usize| json!({ "schema": 1, "fetched_at": format!("{}Z", &crate::clock::now_stored()[..19]), "ecosystems": { eco: { "files": n } } }).to_string();
+    std::fs::write(other.join(MANIFEST), manifest("GIT", 1)).unwrap();
+    publish(&c.dir.0, &other);
+    c.tick();
+    assert_eq!(c.alerts(), open, "the source is missing");
+    // The advisory is there and cannot be read.
+    let broken = copy(&c.dir.0, &["RUSTSEC-2099-0001", "RUSTSEC-2099-0002", "RUSTSEC-2099-0003", "RUSTSEC-2026-0707"], 0);
+    let text = r#"{"id":"RUSTSEC-2026-0707","modified":"2026-12-25T00:00:00Z","aliases":3,"affected":[{"package":{"ecosystem":"crates.io","name":"fips204"},"versions":["0.5.1"]}]}"#;
+    std::fs::write(broken.join("crates.io/RUSTSEC-2026-0707.json"), text).unwrap();
+    publish(&c.dir.0, &broken);
+    assert!(c.tick().is_empty());
+    assert_eq!(c.guard.database().as_ref().as_ref().unwrap().unreadable, 1);
+    assert_eq!(c.alerts(), open, "its entry cannot be read");
+    // Nothing is opened or told a second time.
+    publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));
+    assert!(c.tick().is_empty());
+    // A list that cannot be read says nothing either.
+    c.server.state.conn.lock().unwrap().execute("UPDATE guard_lists SET components = 'x'", []).unwrap();
+    publish(&c.dir.0, &copy(&c.dir.0, NOT_YET, 0));
+    c.tick();
+    assert_eq!(c.alerts(), open, "its list cannot be read");
 }
 
 /// A recipe may be a stranger's: it makes Guard stricter, never softer, and

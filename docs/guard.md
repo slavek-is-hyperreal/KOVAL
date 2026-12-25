@@ -52,8 +52,9 @@ koval guard disallow 7       # end it
 
 The server keeps the list of parts of every build and compares all lists again after each change of the data (it notices a new
 copy within 20 seconds, without a restart), after each finished build and after each change of an exception. An **alert** is one
-advisory in one program. It closes when the newest build for every machine and target no longer has the part, when the advisory
-is accepted, or when it is withdrawn. A new build does not change copies that are already installed.
+advisory in one program. It stays open while the data about its part are missing or cannot be read. It closes when the newest build for every machine and target no longer has the part, when the advisory
+is accepted, or when it is withdrawn. A crate that you replace by your own fork or directory also closes it: such a part is not
+compared, and the build says so. A new build does not change copies that are already installed.
 
 Your webhooks get `guard.alert`, once for each comparison that opened alerts ([api.md](api.md#guard)). Builds from before Guard have
 no list; `koval guard status` counts them.

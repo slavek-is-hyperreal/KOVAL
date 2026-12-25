@@ -419,6 +419,58 @@ fn entries_that_could_not_be_had_are_counted() {
     assert!(last_outcome(&d.0.join(CURRENT)).unwrap().waiting.is_empty());
 }
 
+/// Two sources: `crates.io` cannot be reached, `Debian` can.
+struct Half<'a>(&'a Fake);
+
+impl Origin for Half<'_> {
+    fn get(&self, path: &str, etag: Option<&str>, max: u64) -> Result<Answer, String> {
+        match path.strip_prefix("Debian/") {
+            Some(rest) => self.0.get(&format!("crates.io/{rest}"), etag, max),
+            None => Err("no route".to_string()),
+        }
+    }
+}
+
+struct Two<'a>(&'a Fake);
+
+impl Origin for Two<'_> {
+    fn get(&self, path: &str, etag: Option<&str>, max: u64) -> Result<Answer, String> {
+        self.0.get(&format!("crates.io/{}", path.split_once('/').unwrap().1), etag, max)
+    }
+}
+
+fn run_two(dir: &Dir, origin: &dyn Origin, hour: i64) -> Result<bool, Vec<Problem>> {
+    Updater { root: dir.0.clone(), origin, now: at(hour), accept_smaller: false, ecosystems: &["crates.io", "Debian"], least: &[] }.run()
+}
+
+/// The copy that the server reads never loses a source, whatever else is broken.
+#[test]
+fn a_source_that_fails_is_never_left_out_of_the_copy() {
+    // One entry of the other source is damaged: that alone leads to a new start.
+    let (d, f) = (Dir::new(), Fake::with(30));
+    run_two(&d, &Two(&f), 0).unwrap();
+    std::fs::remove_file(d.0.join("current/Debian/T-2.json")).unwrap();
+    f.set("T-3", "2026-12-24T01:00:00Z", "");
+    assert!(run_two(&d, &Half(&f), 1).is_err());
+    let manifest = |d: &Dir| -> serde_json::Value { serde_json::from_slice(&std::fs::read(d.0.join("current").join(MANIFEST)).unwrap()).unwrap() };
+    assert_eq!(manifest(&d)["ecosystems"]["crates.io"]["files"], 30, "{}", manifest(&d));
+    // Cured as soon as both can be reached.
+    assert_eq!(run_two(&d, &Two(&f), 2), Ok(true));
+    assert_eq!(load(&d).ecosystems.len(), 2);
+}
+
+#[test]
+fn a_copy_with_an_unreadable_index_keeps_all_its_sources() {
+    let (d, f) = (Dir::new(), Fake::with(30));
+    run_two(&d, &Two(&f), 0).unwrap();
+    std::fs::write(d.0.join("current/crates.io.index"), "nonsense\n").unwrap();
+    assert!(run_two(&d, &Half(&f), 1).is_err());
+    let db = load(&d);
+    assert_eq!((db.ecosystems.len(), db.fetched_at.as_str()), (2, "2026-12-24T00:00:00Z"));
+    assert_eq!(run_two(&d, &Two(&f), 2), Ok(true));
+    assert_eq!(load(&d).ecosystems.len(), 2);
+}
+
 /// A real HTTP answer of each kind, over plain http on this computer.
 #[test]
 fn https_only_no_redirects_and_a_limit_on_size_and_time() {
