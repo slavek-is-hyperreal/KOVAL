@@ -993,3 +993,69 @@ fn a_start_without_a_log_in_between_loses_no_ending() {
         clean(w);
     }
 }
+
+/// Every column of the wish as one text.
+fn whole_row(w: &World, number: &str) -> String {
+    locked(&w.conn)
+        .query_row("SELECT * FROM acts WHERE number = ?1", [number], |r| {
+            (0..r.as_ref().column_count()).map(|i| r.get_ref(i).map(|v| format!("{v:?} {}\n", v.as_str().unwrap_or_default()))).collect::<Result<String, _>>()
+        })
+        .unwrap()
+}
+
+#[test]
+fn an_address_is_kept_thirty_days_also_of_what_was_done() {
+    let w = World::new();
+    let admin = w.admin("anna");
+    let n = w.wish(admin, "policy.write", "new");
+    let shown = w.text(admin, &n);
+    w.yes(admin, &n, &shown).unwrap();
+    assert!(whole_row(&w, &n).contains("192.0.2.7"));
+    w.pass(31 * 86_400);
+    w.engine.tick(&w.conn).unwrap();
+    assert_eq!(w.stored(&n), Status::Approved);
+    let row = whole_row(&w, &n);
+    assert!(!row.contains("192.0.2.7"), "{row}");
+}
+
+/// Whoever is to be blocked signs in again and again, each time under another
+/// name and with other roles beside.
+#[test]
+fn the_one_who_is_locked_cannot_put_it_off() {
+    let w = World::new();
+    let (admin, target, third) = (w.admin("anna"), w.admin("eva"), w.admin("ola"));
+    let n = w.wish(admin, "admin.lock", &target.to_string());
+    let shown = w.text(admin, &n);
+    for text in [&shown.text.en, &shown.text.pl] {
+        assert!(text.contains("eva") && text.contains("ola"), "the person reads the names: {text}");
+    }
+    {
+        let conn = locked(&w.conn);
+        for id in [target, third] {
+            conn.execute("UPDATE tokens SET name = 'oidc:another' WHERE id = ?1", [id]).unwrap();
+            note_person(&conn, id, true, "job.read:all").unwrap();
+        }
+    }
+    w.yes(admin, &n, &shown).unwrap();
+    assert!(!w.active(target));
+    clean(w);
+}
+
+/// The signature of a computer stays as evidence; a phone code never does.
+#[test]
+fn a_signed_yes_is_kept() {
+    let w = World::new();
+    let admin = w.admin("anna");
+    let kept = |n: &str| -> Option<String> { locked(&w.conn).query_row("SELECT proof FROM acts WHERE number = ?1", [n], |r| r.get(0)).unwrap() };
+    let n = w.wish(admin, "policy.write", "new");
+    let shown = w.text(admin, &n);
+    let signature = signed(admin, &n, &shown.digest, &shown.text.en, &shown.text.pl, 1);
+    w.approve(&koval(admin), &n, &shown, Proof::Computer(signature.clone())).unwrap();
+    assert_eq!(kept(&n), Some(signature));
+    let m = w.wish(admin, "policy.write", "newer");
+    let shown = w.text(admin, &m);
+    w.approve(&koval(admin), &m, &shown, Proof::Phone(Zeroizing::new(format!("{admin}-778899")))).unwrap();
+    assert_eq!(kept(&m), None);
+    assert!(!whole_row(&w, &m).contains("778899"));
+    clean(w);
+}
