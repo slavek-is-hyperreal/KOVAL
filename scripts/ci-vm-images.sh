@@ -46,8 +46,12 @@ host() {
     sudo apt-get update -q
     sudo apt-get install -y -q --no-install-recommends squashfs-tools bubblewrap uidmap mmdebstrap zstd xz-utils gpg \
         flex bison bc libelf-dev libssl-dev busybox-static gcc-multilib g++-multilib
-    # documented way of Firecracker (docs/getting-started.md, v1.18.0); the runner has root:kvm 0660
-    sudo setfacl -m "u:$USER:rw" /dev/kvm
+    # A rule of udev, not setfacl as in Firecracker's guide: KVM sends an event whenever a VM starts or ends, udev then
+    # sets the owner and mode of its rules again, and an ACL given by hand is gone before the second VM.
+    echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-koval-ci-kvm.rules
+    sudo udevadm control --reload-rules
+    sudo udevadm trigger --name-match=kvm
+    sudo udevadm settle
     [ -r /dev/kvm ] && [ -w /dev/kvm ] || die "no access to /dev/kvm"
     sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
     grep -q "^$USER:" /etc/subuid || sudo usermod --add-subuids 200000-265535 --add-subgids 200000-265535 "$USER"
