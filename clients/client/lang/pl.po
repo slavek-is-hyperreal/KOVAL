@@ -472,6 +472,14 @@ msgstr "{what} (HTTP {status})"
 msgid "{what} The server says: {body}"
 msgstr "{what} Odpowiedź serwera: {body}"
 
+#: clients/client/src/events.rs
+msgid "the server has no event log to read"
+msgstr "serwer nie ma dziennika zdarzeń do czytania"
+
+#: clients/client/src/events.rs
+msgid "The server is older than this program; update it."
+msgstr "Serwer jest starszy niż ten program; zaktualizuj go."
+
 #: clients/client/src/issuer.rs
 msgid "OIDC issuer from {from} is not acceptable: '{v}' (must be https, or http on loopback)"
 msgstr "adres serwera logowania „{v}” jest niedopuszczalny (źródło: {from}); musi być https albo http na tym samym komputerze"
