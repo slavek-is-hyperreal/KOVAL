@@ -76,6 +76,15 @@ public:
         CHReg = R;
       if (N == "CL")
         CLReg = R;
+      unsigned X;
+      if (N.starts_with("XMM") && !N.drop_front(3).getAsInteger(10, X) && X < 16)
+        Xmms[X] = R, XmmNum[R] = X;
+      static const char *Bytes[] = {"AL", "CL", "DL", "BL", "SPL", "BPL", "SIL", "DIL", "AH", "CH", "DH", "BH"};
+      for (int I = 0; I < 12; ++I)
+        if (N == Bytes[I])
+          ByteNum[R] = I < 8 ? I : I - 8, I < 4 ? void(LowByte[I] = R) : void();
+      if (N.size() > 2 && N[0] == 'R' && N.back() == 'B' && !N.drop_front(1).drop_back(1).getAsInteger(10, X) && X < 16)
+        ByteNum[R] = X;
       if (N == "RIP" || N == "EIP")
         PC.insert(R);
       for (int I = 0; I < 8; ++I) {
@@ -103,6 +112,16 @@ public:
     auto I = Num.find(Reg);
     return I == Num.end() ? int(NoGPR) : I->second;
   }
+  /// xmm0 to xmm15; -1 for any other register.
+  int xmm(unsigned Reg) const {
+    auto I = XmmNum.find(Reg);
+    return I == XmmNum.end() ? -1 : I->second;
+  }
+  unsigned xmmReg(int X) const { return Xmms[X]; }
+  /// Byte registers: the number of the register a byte is part of, and al, cl, dl, bl.
+  bool isByte(unsigned Reg) const { return ByteNum.count(Reg); }
+  int byteOf(unsigned Reg) const { return ByteNum.find(Reg)->second; }
+  unsigned byte(int G) const { return LowByte[G]; }
   bool isPC(unsigned Reg) const { return PC.count(Reg); }
   const MCInstrInfo &MII;
   unsigned CHReg = 0, CLReg = 0;
@@ -111,7 +130,8 @@ private:
   void set(unsigned R, int G, int S) { Regs[G][S] = R; Num[R] = G; }
   StringMap<unsigned> Ops;
   unsigned Regs[16][3] = {};
-  DenseMap<unsigned, int> Num;
+  DenseMap<unsigned, int> Num, XmmNum, ByteNum;
+  unsigned Xmms[16] = {}, LowByte[4] = {};
   DenseSet<unsigned> PC;
 };
 
@@ -318,6 +338,14 @@ private:
   bool split(const MCExpr *E, SmallVectorImpl<const MCSymbol *> &Syms, int64_t &K, unsigned Depth);
   Site classify(const MCInst &I);
   void need(const MCInst &I, Site &S) const;
+  StringRef mnemonic(const MCInst &I) const {
+#if LLVM_VERSION_MAJOR >= 20
+    const char *Printed = C.Printer.getMnemonic(I).first;
+#else
+    const char *Printed = C.Printer.getMnemonic(&I).first;
+#endif
+    return Printed ? StringRef(Printed).take_while([](char X) { return isAlnum(X); }) : StringRef();
+  }
   void readRun(const Run &R);
   /// Every feature of "a+b" is there.
   bool has(StringRef Features) const {
@@ -376,6 +404,28 @@ private:
   struct Source { bool Mem = false; int Reg = NoGPR; Ops M; };
   bool operands(const MCInst &I, unsigned From, Source &S) const;
   bool expand(const MCInst &I, const Site &S, bool Dry, std::string &Why);
+  // The same for xmm registers (Xmm.inc).
+  struct XOperand {
+    enum { Xmm, Gpr, Byte, Mem, Imm } Kind = Imm;
+    int Reg = NoGPR;
+    unsigned Value = 0;
+    Ops M;
+  };
+  struct XPlan {
+    SmallVector<int, 8> X, G; // registers of its own
+    unsigned Data = 0;        // 16-byte places for values
+    bool Flags = false;       // changes the flags
+    bool frameless() const { return X.empty() && G.empty() && !Data && !Flags; }
+  };
+  bool xmmOperands(const MCInst &I, SmallVectorImpl<XOperand> &Out) const;
+  bool expandXmm(const MCInst &I, const Site &S, bool Dry, std::string &Why);
+  void xBegin(const XPlan &P);
+  void xEnd();
+  MCOperand x(int X) const { return MCOperand::createReg(N.xmmReg(X)); }
+  static bool isXmmRule(const Rule &R) { return StringRef(R.Feature).starts_with("s"); } // sse3, ssse3, sse4.x
+  bool rewrite(const MCInst &I, const Site &S, bool Dry, std::string &Why) {
+    return isXmmRule(*S.R) ? expandXmm(I, S, Dry, Why) : expand(I, S, Dry, Why);
+  }
   void begin(ArrayRef<int> Scratch, ArrayRef<int> Dst, bool ExtraSlot);
   void end();
   void read(unsigned Bits, int To, const Source &S);
@@ -429,6 +479,7 @@ private:
   SMLoc At;
   int64_t Depth = 0;
   int64_t Frame = 0;
+  XPlan XP;
   bool Captured = false; // captureFlags left a word below the stack pointer
   SmallVector<std::pair<int, int>, 8> Saved;
 };
@@ -476,14 +527,9 @@ inline bool Rewriter::split(const MCExpr *E, SmallVectorImpl<const MCSymbol *> &
 
 /// An instruction without a rule: is it one the target lacks?
 inline void Rewriter::need(const MCInst &I, Site &S) const {
-#if LLVM_VERSION_MAJOR >= 20
-  const char *Printed = C.Printer.getMnemonic(I).first;
-#else
-  const char *Printed = C.Printer.getMnemonic(&I).first;
-#endif
-  if (!Printed)
+  StringRef M = mnemonic(I);
+  if (M.empty())
     return;
-  StringRef M = StringRef(Printed).take_while([](char X) { return isAlnum(X); });
   auto [Lo, Hi] = std::equal_range(C.Needs.begin(), C.Needs.end(), Need{M.data(), 0, 0, nullptr},
                                    [&](const Need &A, const Need &B) {
                                      // the searched name is not terminated where it ends
@@ -565,8 +611,20 @@ inline Site Rewriter::classify(const MCInst &I) {
   StringRef Form = Name.drop_front(Base.size());
   std::string Low = Base.lower();
   for (const Rule &R : C.Rules)
-    if (Low == R.Mnemonic && !Form.empty() && isDigit(Form[0]))
+    if (!isXmmRule(R) && Low == R.Mnemonic && !Form.empty() && isDigit(Form[0]))
       S.R = &R;
+  // Opcode names of vector instructions differ between versions of LLVM: by the mnemonic, and
+  // not for MMX registers. The register form of pextrw is SSE2.
+  if (!S.R && !Name.starts_with("MMX_")) {
+    StringRef M = mnemonic(I);
+    for (const Rule &R : C.Rules)
+      if (isXmmRule(R) && M == R.Mnemonic && !(M == "pextrw" && I.getNumOperands() < 5))
+        S.R = &R;
+    if (S.R) {
+      Low = M.str();
+      Form = Name.take_back(Name.size() - Name.find_last_not_of("0123456789") - 1);
+    }
+  }
   if (S.R) {
     if (!C.All && C.Target.checkFeatures(std::string("+") + S.R->Feature)) {
       S.R = nullptr; // the target has it
@@ -596,7 +654,7 @@ inline void Rewriter::emitInstruction(const MCInst &I, const MCSubtargetInfo &ST
       return MCELFStreamer::emitInstruction(I, ST);
     Own = true;
     std::string Why;
-    if (!expand(I, F->second, false, Why))
+    if (!rewrite(I, F->second, false, Why))
       report_fatal_error("swarog-as: planned but not replaced: " + Twine(Why));
     Own = false;
     return;
@@ -660,10 +718,9 @@ inline void Rewriter::emitInstruction(const MCInst &I, const MCSubtargetInfo &ST
         Why = "the bytes before it may be a prefix of it";
       else if (I.getFlags())
         Why = "it has a prefix";
-      else if (hasUnfinishedDwarfFrameInfo() && cfa().second)
+      else if (XP = XPlan(), rewrite(I, S, true, Why);
+               Why.empty() && !(isXmmRule(*S.R) && XP.frameless()) && hasUnfinishedDwarfFrameInfo() && cfa().second)
         Why = "the unwind information is written as raw bytes (.cfi_escape)";
-      else
-        expand(I, S, true, Why);
       S.Refused = Why;
     }
     if (C.Outer)
@@ -730,3 +787,4 @@ inline void Rewriter::finishPlan() {
 } // namespace swarog_asm
 
 #include "Sequences.inc"
+#include "Xmm.inc"
