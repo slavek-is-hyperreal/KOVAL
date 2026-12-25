@@ -220,3 +220,12 @@ fn repeated_failures_are_limited_but_break_glass_is_served() {
     let (code, answer) = get(server.port, "/whoami", &token);
     assert_eq!(code, 200, "{answer}");
 }
+
+/// In an emergency a mistyped or missing KOVAL_DB must not look like success.
+#[test]
+fn break_glass_for_a_database_that_is_not_there_is_an_error() {
+    let d = Dir::new();
+    let out = d.command(0).args(["admin", "break-glass"]).env("KOVAL_DB", d.0.join("tmp/other.db")).output().unwrap();
+    assert!(!out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+    assert!(!d.0.join("tmp/other.db").exists());
+}
