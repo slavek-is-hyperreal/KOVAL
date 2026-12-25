@@ -345,6 +345,45 @@ async fn while_the_log_is_down_the_routes_refuse_new_things() {
     assert_eq!(status, StatusCode::OK, "reading goes on");
 }
 
+/// Every unblocking is announced in the log first, also while somebody else
+/// blocks the same account again and again.
+#[tokio::test]
+async fn no_account_is_restored_without_its_line() {
+    let w = world("restore");
+    w.conn.lock().unwrap().execute_batch(&format!(
+        "UPDATE tokens SET subject = 'somebody' WHERE id = {};
+         CREATE TABLE unannounced (n INTEGER);
+         CREATE TRIGGER watch BEFORE UPDATE OF restored_by ON tokens
+           WHEN NOT EXISTS (SELECT 1 FROM log_pending WHERE target = NEW.id AND act = 'rights.grant')
+           BEGIN INSERT INTO unannounced VALUES (1); END;",
+        w.user
+    )).unwrap();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let others = {
+        let (conn, stop, user) = (w.conn.clone(), stop.clone(), w.user);
+        std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                conn.lock().unwrap().execute("UPDATE tokens SET is_active = 1 - is_active WHERE id = ?1", [user]).unwrap();
+                std::thread::yield_now();
+            }
+        })
+    };
+    let mut wrong = Vec::new();
+    for _ in 0..400 {
+        let (status, _, body) = w.ask("POST", &format!("/admin/tokens/{}/restore", w.user), ADMIN, "").await;
+        if status != StatusCode::NO_CONTENT {
+            wrong.push(body);
+        }
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    others.join().unwrap();
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let count = |sql: &str| w.conn.lock().unwrap().query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM unannounced"), 0);
+    let restored = count("SELECT COUNT(*) FROM tokens WHERE restored_by IS NOT NULL");
+    assert!(restored == 1 && !named(&w.lines(), "act.begun").is_empty(), "nothing was restored");
+}
+
 #[test]
 fn keys_are_noticed_once() {
     let conn = crate::db::init_db(":memory:").unwrap();

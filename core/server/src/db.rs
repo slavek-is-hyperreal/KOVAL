@@ -1218,16 +1218,25 @@ pub fn restore_principal(conn: &Connection, id: i64, by: &str, at: &str) -> Resu
     Ok(outcome)
 }
 
-/// [`restore_principal`] inside the caller's transaction.
-pub fn restore_in(tx: &Connection, id: i64, by: &str, at: &str) -> Result<RestoreOutcome, rusqlite::Error> {
-    let row: Option<(Option<String>, i64)> = tx
+/// Whether there is something to restore: `None` for a blocked principal, else
+/// what [`restore_principal`] answers without a change.
+pub fn restorable(conn: &Connection, id: i64) -> Result<Option<RestoreOutcome>, rusqlite::Error> {
+    let row: Option<(Option<String>, i64)> = conn
         .query_row("SELECT subject, is_active FROM tokens WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    match row {
-        None => Ok(RestoreOutcome::NotFound),
-        Some((None, _)) => Ok(RestoreOutcome::NotAPrincipal),
-        Some((Some(_), 1)) => Ok(RestoreOutcome::AlreadyActive),
-        Some((Some(_), _)) => {
+    Ok(match row {
+        None => Some(RestoreOutcome::NotFound),
+        Some((None, _)) => Some(RestoreOutcome::NotAPrincipal),
+        Some((Some(_), 1)) => Some(RestoreOutcome::AlreadyActive),
+        Some((Some(_), _)) => None,
+    })
+}
+
+/// [`restore_principal`] inside the caller's transaction.
+pub fn restore_in(tx: &Connection, id: i64, by: &str, at: &str) -> Result<RestoreOutcome, rusqlite::Error> {
+    match restorable(tx, id)? {
+        Some(as_it_is) => Ok(as_it_is),
+        None => {
             end_work_of(tx, id)?;
             tx.execute(
                 "UPDATE tokens SET is_active = 1, restored_by = ?1, restored_at = ?2 WHERE id = ?3 AND subject IS NOT NULL",

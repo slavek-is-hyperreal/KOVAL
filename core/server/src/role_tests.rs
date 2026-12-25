@@ -673,6 +673,10 @@ async fn a_request_for_access_from_the_invitation_to_the_role() {
     no_store(&wrong);
     assert_eq!((wrong.status, &wrong.body["reason"], &wrong.body["code"]), (403, &json!("wrong_password"), &json!("KV-A0003")));
     assert_eq!(ask(&app, "POST", "/access/request", &ola, json!({"code": "x"})).await.status, 422);
+    for body in [json!("marker-7315"), json!({"password": 7315})] {
+        let a = ask(&app, "POST", "/access/request", &ola, body).await;
+        assert_eq!((a.status, a.body.to_string().contains("7315")), (422, false), "{}", a.body);
+    }
     assert_eq!(ask(&app, "POST", "/access/request", &ola, json!({"password": "x".repeat(5000)})).await.status, 413);
     let asked = ask(&app, "POST", "/access/request", &ola, json!({"password": password})).await;
     assert_eq!((asked.status, &asked.body["number"]), (201, &json!("2002")));
