@@ -34,15 +34,15 @@ import projects  # noqa: E402
 import x86count  # noqa: E402
 import x86desc  # noqa: E402
 import x86map  # noqa: E402
-import x86why  # noqa: E402
+import x86reason  # noqa: E402
 
 SITE = F.SITE
 DATA = os.environ.get("X86_MATRIX") or x86map.REPO_DATA
 RECORD = os.path.join(HERE, "compat-data.json")
 SOURCES = ("cpp-llvm19.json", "instructions-llvm19.json", "intrinsics-llvm18.json", "intrinsics-llvm19.json", "intrinsics-llvm23.json",
-           "inventory.json", "known-mismatches-llvm18.json", "rust-llvm23.json", "states-llvm19.json", "states-rust-llvm23.json",
-           "tested-llvm18.json", "../../rust-matrix/results.csv")
-TESTED = "tested-llvm18.json"
+           "inventory.json", "known-mismatches-llvm18.json", "rust-llvm23.json", "states-llvm18.json", "states-llvm19.json", "states-rust-llvm23.json",
+           "tested-llvm18.json", "tested-rust-llvm23.json")
+TESTED = ("tested-llvm18.json", "tested-rust-llvm23.json")  # C and C++, Rust
 REPO = F.REPO
 MONTHS = ("January February March April May June July August September October November December".split(),
           "stycznia lutego marca kwietnia maja czerwca lipca sierpnia września października listopada grudnia".split())
@@ -215,18 +215,43 @@ def extension_rows(language, l, p, cpus, tag):
     return "\n".join(out) + "</div>"
 
 
-def missing_reasons(language, i, l, p):
-    """What does not work on processor i, grouped by reason, with the extensions concerned."""
-    total, why = x86why.missing(language.functions, language.functions, i)
+def by_reason(language, i, level, l, p):
+    """The functions of one level on processor i, grouped by reason, with the extensions concerned.
+    The groups must add up to the number that the bar shows."""
     where = {n: (name[l], address) for _, name, address, names in language.extensions() for n in names}
+    why = collections.defaultdict(list)
+    for n, x in language.functions.items():
+        if x86count.LEVEL.get(x[1][i]) == level:
+            why[x[3][i]].append(n)
+    assert None not in why and sum(map(len, why.values())) == language.counts[i][0].n[x86count.LEVELS.index(level)]
     out = []
-    for key, names in sorted(why, key=lambda x: -len(x[1])):
+    for key, names in sorted(why.items(), key=lambda x: (-len(x[1]), x[0])):
         ext = collections.Counter(where[n] for n in names)
         links = ", ".join('<a href="%s">%s</a>' % (list_link(p, language, a), t) for (t, a), _ in ext.most_common(5))
         more = len(ext) - 5
-        out.append("<li><b>%s</b> %s. <small>%s%s</small></li>" % (
-            x86map.number(len(names), l), x86why.title(key, l), links, (" and %d more", " i jeszcze %d")[l] % more if more > 0 else ""))
+        out.append("<li><b>%s</b> %s <small>%s%s</small></li>" % (
+            x86map.number(len(names), l), x86reason.text(key, l), links, (" and %d more", " i jeszcze %d")[l] % more if more > 0 else ""))
     return '<ul class="reasons">%s</ul>' % "".join(out)
+
+
+def sure_parts(language, i, l):
+    """What the sure part consists of."""
+    n = language.counts[i][3]["cells"]
+    own_tests = ("compared in %s itself" % language.title, "porównane w samym %s" % {"Rust": "Ruście", "C": "C", "C++": "C"}[language.title])[l]
+    parts_ = [(n["own"], ("instructions that the processor has", "instrukcje, które procesor ma sam")[l]), (n["ok"], own_tests if language.slug != "cpp" else ("compared in C", "porównane w C")[l]),
+              (n["okc"], ("compared in C, and Rust makes the same calls", "porównane w C, a Rust robi te same wywołania")[l])]
+    return ("The sure ones: %s.", "Pewne to: %s.")[l] % "; ".join("%s %s" % (x86map.number(k, l), what) for k, what in parts_ if k)
+
+
+def reason_data(language):
+    """The reasons as data: one line per function, one letter per processor ("." needs none)."""
+    keys = sorted({k for x in language.functions.values() for k in x[3] if k})
+    sign = {k: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"[i] for i, k in enumerate(keys)}
+    out = ["{", ' "processors": %s,' % json.dumps([r for r, _ in x86map.RUNGS]),
+           ' "reasons": {%s},' % ", ".join("%s: %s" % (json.dumps(sign[k]), json.dumps({"key": k, "en": x86reason.text(k, 0), "pl": x86reason.text(k, 1)}, ensure_ascii=False)) for k in keys),
+           ' "functions": {']
+    out.append(",\n".join('  "%s": "%s"' % (n, "".join(sign[k] if k else "." for k in x[3])) for n, x in sorted(language.functions.items()) if any(x[3])))
+    return "\n".join(out) + "\n }\n}\n"
 
 
 # ---- the whole site ------------------------------------------------------------------------------
@@ -242,6 +267,8 @@ class Pages:
         """What the generator itself must never write: scripts, styles the site forbids, links to nowhere."""
         ids = {k: set(re.findall(r' id="([^"]+)"', v)) for k, v in self.files.items()}
         for k, text in self.files.items():
+            if k.endswith(".json"):
+                continue
             if re.search(r"<script| style=|\son\w+=", text):
                 yield "%s: a script or a style attribute; the site's policy blocks both" % k
             for href in set(re.findall(r'href="([^"]*)"', text)):
@@ -347,26 +374,13 @@ def overview(pages, languages, dates, source, l, p):
 def evidence(language, l):
     """How a result counts as compared, in the words of each language."""
     if language.slug == "rust":
-        return ("<b>What the evidence for Rust is.</b> The tests that compare results are written in C. A Rust function gets “sure” from them only when it becomes exactly the same processor-specific calls as the tested C function. All others say “builds”, also when they are probably right. So a large hatched part means “not proven”, not “wrong”. The tests ran with LLVM 18; this Rust uses LLVM 23.",
-                "<b>Skąd wiadomo o Ruście.</b> Testy, które porównują wyniki, są napisane w C. Funkcja w Ruście dostaje z nich „pewne” tylko wtedy, gdy zamienia się w dokładnie te same wywołania zależne od procesora co sprawdzona funkcja w C. Wszystkie inne mają „buduje się”, także gdy pewnie są dobre. Duża kreskowana część znaczy więc „nieudowodnione”, a nie „złe”. Testy szły w LLVM 18, a ten Rust używa LLVM 23.")[l]
+        return ("<b>What the evidence for Rust is.</b> The best is a test in Rust itself: the function is built with the replacement, as the server builds it, and compared bit for bit with the real instruction. Where that has not run yet, a result of C counts only if the Rust function becomes exactly the same calls, and the lists say “as in C”. Everything else says “builds”, with the reason beside it.",
+                "<b>Skąd wiadomo o Ruście.</b> Najlepszy jest test w samym Ruście: funkcję budujemy z zamiennikiem, tak jak robi to serwer, i porównujemy bit po bicie z prawdziwą instrukcją. Gdzie jeszcze nie poszedł, wynik z C liczy się tylko wtedy, gdy funkcja w Ruście zamienia się w dokładnie te same wywołania, a lista mówi „jak w C”. Wszystko inne ma „buduje się” i obok powód.")[l]
     if language.slug == "cpp":
         return ("<b>What the evidence for C++ is.</b> C++ uses the same functions as C. We compiled every call as C and as C++ and compared what the compiler makes of it; where it is the same, the result of C holds.",
                 "<b>Skąd wiadomo o C++.</b> C++ używa tych samych funkcji co C. Każde wywołanie skompilowaliśmy jako C i jako C++ i porównaliśmy, co robi z niego kompilator; gdzie to samo, tam obowiązuje wynik C.")[l]
     return ("<b>What the evidence for C is.</b> For each function a small program was built with the replacement and compared, bit for bit, with the real instruction: on the processor itself or in Intel's emulator. The inputs are samples and edge cases, not every possible value. The tests ran with LLVM 18; the server compiles C with LLVM 19.",
             "<b>Skąd wiadomo o C.</b> Dla każdej funkcji mały program zbudowany z zamiennikiem porównano bit po bicie z prawdziwą instrukcją: na samym procesorze albo w emulatorze Intela. Dane to próbki i przypadki brzegowe, a nie wszystkie możliwe wartości. Testy szły w LLVM 18, a serwer kompiluje C w LLVM 19.")[l]
-
-
-def elsewhere(language, i, l):
-    if language.slug == "rust":
-        direct = x86map.rust_direct()[x86map.RUNGS[i][0]]
-        n = sum(x[1][i] in ("far", "unt") for name, x in language.functions.items() if name in direct)
-        return ("An older test of 18 December 2026, written in Rust itself, did compare %s of the hatched functions on this processor, and they were the same. It used few inputs and an older Rust (1.81), so we do not call them sure." % x86map.number(n, l),
-                "Starszy test z 18 grudnia 2026, napisany w samym Ruście, porównał na tym procesorze %s z kreskowanych funkcji i wyniki były takie same. Miał mało danych i starszego Rusta (1.81), więc nie nazywamy ich pewnymi." % x86map.number(n, l))[l]
-    far = language.counts[i][3]["cells"]["far"]
-    if not far:
-        return ""
-    return ("Of the functions in the hatched part, %s were compared on another processor, but not on this one." % x86map.number(far, l),
-            "Z funkcji w kreskowanej części %s porównano na innym procesorze, ale nie na tym." % x86map.number(far, l))[l]
 
 
 def left_out(language, i, l):
@@ -418,9 +432,9 @@ def cpu_page(pages, x, i, languages, data, l, p):
     t = lambda en, pl: (en, pl)[l]
     rung, name = x86map.RUNGS[i]
     built = day(data["states-rust-llvm23.json" if x.slug == "rust" else "states-llvm19.json"]["measured"], l)
-    tested = data.get("%s, %s" % (TESTED, rung))
+    tested = [data[k]["measured"] for k in ("%s, %s" % (f, rung) for f in (reversed(TESTED) if x.slug == "rust" else TESTED[:1])) if k in data]
     dates = '<p class="dim">%s</p>' % (t("What builds: measured on %s. ", "Co się buduje: zmierzone %s. ") % built + (
-        t("Results compared on this processor: %s.", "Wyniki porównane na tym procesorze: %s.") % day(tested["measured"], l) if tested else
+        t("Results compared on this processor: %s.", "Wyniki porównane na tym procesorze: %s.") % " – ".join(day(d, l) for d in sorted(set(tested))) if tested else
         t("No results have been compared on this processor yet; what is sure here are its own instructions.", "Na tym procesorze nie porównano jeszcze żadnych wyników; pewne są tu tylko jego własne instrukcje."))
         + release(l))
     title = t("%s on %s" % (x.title, name[0]), "%s na %s" % (x.title, name[1]))
@@ -434,9 +448,12 @@ def cpu_page(pages, x, i, languages, data, l, p):
         "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc,
         "<p>%s: %s</p>" % (t("Another processor", "Inny procesor"), others), dates, blocks,
         "<p>%s</p>" % evidence(x, l),
-        '<p class="dim">%s</p>' % " ".join(s for s in (elsewhere(x, i, l), left_out(x, i, l)) if s),
+        '<p class="dim">%s</p>' % left_out(x, i, l),
         '<p><a href="%s/compat/#sure">%s</a></p>' % (p, t("What the four parts mean", "Co znaczą cztery części")),
-        "<h2>%s</h2>" % t("What does not work, and why", "Co nie działa i dlaczego"), missing_reasons(x, i, l, p),
+        "<h2>%s</h2>" % t("Why not everything is sure", "Dlaczego nie wszystko jest pewne"), "<p>%s</p>" % sure_parts(x, i, l),
+        *(y for level, head in (("almost", t("Almost: %s", "Prawie: %s")), ("builds", t("Builds, not surely compared: %s", "Buduje się, bez pewnego porównania: %s")),
+                                ("missing", t("Does not work: %s", "Nie działa: %s"))) if x.counts[i][0].n[x86count.LEVELS.index(level)]
+          for y in ("<h3>%s</h3>" % head % x86map.number(x.counts[i][0].n[x86count.LEVELS.index(level)], l), by_reason(x, i, level, l, p))),
         "<h2>%s</h2>" % t("By extension, with every function", "Według rozszerzeń, z każdą funkcją"),
         extension_rows(x, l, p, [i], "h3")])
 
@@ -455,14 +472,18 @@ def list_pages(pages, x, sharers, dates, l, p):
                     "%s %s" % (cpus[i], x86map.STATES[c][1 + l]) for i, c in enumerate(y.functions[n][1]))))
 
     def rows(names):
+        seen = collections.Counter(k for n in names for k in x.functions[n][3] if k)
+        sign = {k: chr(97 + i) for i, (k, _) in enumerate(sorted(seen.items(), key=lambda q: (-q[1], q[0])))}
+        assert len(sign) <= 26
+        why = "".join("<li><b>%s</b> %s</li>" % (a, x86reason.text(k, l)) for k, a in sign.items())
         out, last = ['<div class="x86map"><div class="list"><p class="cpus"><span></span>%s</p>' % "".join("<span>%s</span>" % c for c in cpus)], None
         for c, n in sorted((order.index(x86desc.category(n)), n) for n in names):
             if c != last:
                 out.append("<h2>%s</h2>" % x86desc.CATEGORIES[order[c]][l])
                 last = c
             feats, cells, entry, _ = x.functions[n]
-            out.append(x86map.function_row(DATA, x.lang, n, feats, entry, cells, l, note.get(n, ())))
-        return "\n".join(out) + "</div></div>"
+            out.append(x86map.function_row(DATA, x.lang, n, feats, entry, cells, l, note.get(n, ()), [sign.get(k, "") for k in x.functions[n][3]]))
+        return "\n".join(["<h2>%s</h2>" % t("Why not sure", "Dlaczego nie „pewne”"), '<ul class="reasons">%s</ul>' % why] * bool(why) + out) + "</div></div>"
 
     def head(names, title, desc, more):
         shares = "".join('<li><b>%s</b>%s<span class="nums"><b>%d%%</b> %s, <b>%s</b> %s</span></li>' % (
@@ -470,8 +491,7 @@ def list_pages(pages, x, sharers, dates, l, p):
             if s.total else "<li><b>%s</b><span class=\"nums\">–</span></li>" % cpus[i]
             for i, s in ((i, x.share(names, i)) for i in range(len(cpus))))
         return [HATCH, crumbs(p, l, [", ".join('<a href="%s/compat/%s/">%s</a>' % (p, y.slug, y.title) for y in [x] + sharers)] + more, [], x, shared=True),
-                "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc, dates, '<ul class="pick pick-small">%s</ul>' % shares,
-                x86why.functions_note("all", names, x.functions, cpus, l)]
+                "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc, dates, '<ul class="pick pick-small">%s</ul>' % shares]
 
     legend = '<details class="legend"><summary>%s</summary><ul>%s</ul></details>' % (
         t("What the marks mean", "Co znaczą oznaczenia"), "".join("<li>%s</li>" % s[l] for s in x86map.LEGEND))
@@ -508,12 +528,13 @@ def list_pages(pages, x, sharers, dates, l, p):
 def digests():
     out = {}
     for name in SOURCES:
+        if name in TESTED:  # every processor was tested on a day of its own
+            for rung, rows in (x86map.read(DATA, name) or {"rungs": {}})["rungs"].items():
+                out["%s, %s" % (name, rung)] = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+            continue
         path = os.path.join(DATA, name)
         with open(path if os.path.exists(path) else os.path.join(x86map.REPO_DATA, name), "rb") as f:
             out[name] = hashlib.sha256(f.read()).hexdigest()
-    del out[TESTED]  # every processor was tested on a day of its own
-    for rung, rows in x86map.need(DATA, TESTED)["rungs"].items():
-        out["%s, %s" % (TESTED, rung)] = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
     return out
 
 
@@ -537,7 +558,16 @@ def record(date):
 
 def build(data):
     pages, counter = Pages(), x86count.Counter(DATA)
-    languages = [Language(x, x["load"](DATA), counter) for x in x86map.LANGUAGES]
+    try:
+        languages = [Language(x, x["load"](DATA), counter) for x in x86map.LANGUAGES]
+    except x86reason.Unknown as e:
+        sys.exit("no words in x86reason.py for: %s" % e)
+    for x in languages:
+        for n, (_, cells, _, keys) in x.functions.items():
+            for i, (cell, key) in enumerate(zip(cells, keys)):
+                if (key is None) != (cell in x86reason.LONE):
+                    sys.exit("%s in %s on %s is %r and has %s reason" % (n, x.title, x86map.RUNGS[i][0], cell, "no" if key is None else "a"))
+        pages.files["compat/reasons-%s.json" % x.slug] = reason_data(x)
     if not all(x.functions for x in languages):
         sys.exit("a language has no data")
     for l, p in enumerate(("", "/pl")):

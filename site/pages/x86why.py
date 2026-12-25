@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Koval contributors
-"""Why a processor has not 100%: the notes of the function lists and of the result pages (imported by x86map.py).
+"""Why a processor has not 100%: the notes of the function lists and of the result pages (imported by x86reason.py).
 
 The reasons of the states files are compiler messages; here they become a few plain words.
 """
-import html
 import re
 
 # key -> (English, Polish); the order is the order in the note
@@ -48,7 +47,6 @@ OPT_INS = {
     "fma-unfused": ("results then differ, with two roundings", "wyniki wtedy się różnią, bo są dwa zaokrąglenia"),
 }
 SYSTEM = re.compile(r"CET shadow|XSAVE state|FS/GS|privileged|MSR|Processor Trace|protection keys|user interrupts|TSX|direct store|ENQCMD|WAITPKG|MONITORX|MWAITX|CLZERO|SERIALIZE|RDPRU|RDPID")
-SHOWN = 8
 # what an operation without a replacement needs, by its name in the compiler
 TODO = (
     (re.compile(r"avx512fp16|v\d+f16|\.v?\d*f16"), "fp16"), (re.compile(r"bf16|vbcstnesh|vcvtnee|vcvtneo"), "bf16"),
@@ -85,50 +83,4 @@ def title(key, l):
                "Tylko na życzenie (<code>[swarog] allow = [\"%s\"]</code> w koval.toml)")[l] % name
         return ask + ("; " + note if note else "")
     return REASONS[key][l]
-
-
-def missing(names, functions, i):
-    """(how many exist and were checked, [(reason key, names)]) for processor i."""
-    total, why = 0, {}
-    for n in names:
-        cell, key = functions[n][1][i], functions[n][3][i]
-        if cell in ("na", "unk"):
-            continue
-        total += 1
-        if cell in ("no", "never", "opt", "bad"):
-            why.setdefault("bad" if cell == "bad" else key or "todo", []).append(n)
-    order = sorted(why, key=lambda k: (ORDER.index(k) if k in ORDER else len(ORDER), k))
-    return total, tuple((k, tuple(sorted(why[k]))) for k in order)
-
-
-def block(prefix, cpus, l, content):
-    """The nested <details> with one paragraph per group of processors that share a content.
-    `content(i)` is the text for processor i, or None where nothing is missing there."""
-    same = {}
-    for i in range(len(cpus)):
-        text = content(i)
-        if text:
-            same.setdefault(text, []).append(i)
-    if not same:
-        return ""
-    paragraphs = "".join("<p>%s<b>%s</b>: %s</p>" % (
-        "".join('<span id="w-%s-%d"></span>' % (prefix, i) for i in at), ", ".join(cpus[i] for i in at), text)
-        for text, at in same.items())
-    return '<details class="gap"><summary>%s</summary>%s</details>' % (("What is missing and why", "Czego brakuje i dlaczego")[l], paragraphs)
-
-
-def functions_note(prefix, names, functions, cpus, l):
-    def content(i):
-        total, why = missing(names, functions, i)
-        if not why:
-            return None
-        lack = sum(len(n) for _, n in why)
-        out = [("usable %d of %d.", "można użyć %d z %d.")[l] % (total - lack, total)]
-        for key, got in why:
-            shown = ", ".join("<code>%s</code>" % html.escape(n) for n in got[:SHOWN])
-            if len(got) > SHOWN:
-                shown += (" and %d more, marked in the list below", " i jeszcze %d, oznaczone na liście niżej")[l] % (len(got) - SHOWN)
-            out.append("%s (%d): %s." % (title(key, l), len(got), shown))
-        return " ".join(out)
-    return block(prefix, cpus, l, content)
 

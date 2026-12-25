@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.join(x86map.REPO_DATA, "..", "..", "tools", "x86matri
 import fullmatrix  # noqa: E402
 
 LEVELS = ("sure", "almost", "builds", "missing")
-LEVEL = {"own": "sure", "ok": "sure", "diff": "almost", "far": "builds", "unt": "builds",
+LEVEL = {"own": "sure", "ok": "sure", "okc": "sure", "diff": "almost", "far": "builds", "unt": "builds",
          "no": "missing", "never": "missing", "opt": "missing", "bad": "missing"}  # "na" and "unk" are not counted
 
 

@@ -8,7 +8,6 @@ lacks is read from the repository): states say what happens when the function is
 says on which processor its result was compared with the real instruction (hardware or Intel SDE).
 """
 import collections
-import csv
 import functools
 import html
 import json
@@ -16,11 +15,11 @@ import os
 import re
 
 import x86desc
+import x86reason
 import x86why
 
 REPO_DATA = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "plugins", "swarog", "matrix", "x86"))
 
-RUST_RUN = os.path.join(REPO_DATA, "..", "..", "rust-matrix", "results.csv")
 RUNGS = [("pentium-m-m32", ("Pentium M",) * 2), ("x86-64", ("any x86-64", "każdy x86-64")), ("core2", ("Core 2",) * 2),
          ("ivybridge", ("Ivy Bridge",) * 2), ("haswell", ("Haswell",) * 2)]
 
@@ -60,6 +59,7 @@ MMX_SSE2 = {"PADDQ", "PSUBQ", "PMULUDQ", "CVTPD2PI", "CVTTPD2PI", "CVTPI2PD"}
 STATES = {
     "own": ("own", "✓ built in", "✓ wbudowana"),
     "ok": ("ok", "✓ works", "✓ działa"),
+    "okc": ("ok", "✓ as in C", "✓ jak w C"),  # Rust: the C function with the same calls was compared
     "diff": ("part", "≈ almost", "≈ prawie"),
     "far": ("part", "~ builds", "~ buduje się"),  # compared, but on another processor only
     "unt": ("part", "~ builds", "~ buduje się"),
@@ -70,7 +70,7 @@ STATES = {
     "na": ("own", "–", "–"),
     "unk": ("own", "? not checked", "? nie sprawdzono"),
 }
-WORKS = ("own", "ok", "diff", "far", "unt")
+WORKS = ("own", "ok", "okc", "diff", "far", "unt")
 
 INTEL = "https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text="
 RUSTDOC = "https://doc.rust-lang.org/core/arch/x86_64/fn.%s.html"
@@ -134,67 +134,65 @@ def feature_of(name, feats, entry):
 
 
 class Tests:
-    """What the generated tests found, per processor: a result counts for the processor it was measured on."""
+    """What the generated tests found, per processor: a result counts for the processor it was measured on.
+    `file` holds the tests of one language, tested-llvm18.json (C) or tested-rust-llvm23.json."""
 
-    def __init__(self, data):
-        self.rungs = need(data, "tested-llvm18.json")["rungs"]
+    def __init__(self, data, file="tested-llvm18.json"):
+        self.rungs = (need(data, file) if file == "tested-llvm18.json" else read(data, file) or {"rungs": {}})["rungs"]
         self.known = need(data, "known-mismatches-llvm18.json")["mismatches"]
 
-    def explained(self, name, row, rung):
-        """A difference that touches only unusual settings or not-a-number values, or is on the list of known limits."""
-        if row["r"] == "mismatch-mxcsr" or row.get("case", {}).get("nan_only"):
-            return True
-        return any(rung in k["rungs"] and row["r"] in k["results"] and (k.get("name") == name or "match" in k and re.search(k["match"], name))
-                   and not k.get("nan_only") for k in self.known)
+    def ran(self, name, rung):
+        return name in self.rungs.get(rung, {})
 
-    def verdict(self, name, rung):
+    def verdict(self, name, rung, feats):
+        """(cell, key of the reason or None) of a replaced function."""
         row = self.rungs.get(rung, {}).get(name)
         if row is not None:
             if row["r"] == "ok":
-                return "ok"
-            if row["r"] in ("mismatch", "mismatch-mxcsr"):
-                return "diff" if self.explained(name, row, rung) else "bad"
-            if row["r"] == "crash":
-                return "bad"
-            return "unt"
-        others = [(r, t[name]) for r, t in self.rungs.items() if name in t]
-        if any(x["r"] == "mismatch" and not self.explained(name, x, r) for r, x in others):
-            return "bad"
-        return "far" if any(x["r"] in ("ok", "mismatch", "mismatch-mxcsr") for _, x in others) else "unt"
+                return "ok", None
+            key = x86reason.of_result(name, row, self.known)
+            if row["r"] in ("mismatch", "mismatch-mxcsr", "crash"):
+                return ("bad" if key in ("wrong", "nocode") else "diff"), key
+            return "unt", key
+        others = [t[name] for t in self.rungs.values() if name in t]
+        keys = [x86reason.of_result(name, x, self.known) for x in others if x["r"] != "ok"]
+        if "wrong" in keys or "nocode" in keys:
+            return "bad", "wrong"
+        if any(x["r"] in ("ok", "mismatch", "mismatch-mxcsr") for x in others):
+            return "far", "elsewhere"
+        if keys:
+            return "unt", keys[0]
+        return "unt", "fp16late" if "avx512fp16" in feats else "never"
 
 
-def kinds_of(states, name, verdict):
-    """The five cells of a function from a states file; "unk" for what the file does not have.
-    `verdict(rung)` says what is known about the result where a replacement is used."""
+def cells_of(states, name, verdict):
+    """(five cells, five keys of reasons) of a function. `verdict(rung)` says what is known about the
+    result where a replacement is used."""
     if states is None or name not in states["intrinsics"]:
-        return ["unk"] * len(RUNGS)
-    rungs = [r["name"] for r in states["rungs"]]
-    row = states["intrinsics"][name]
-    s = row["s"]
-    if reserved_mode_only(states, row):
-        s = s.replace("R", "L")
-    kind = {"N": "own", "O": "opt", ".": "na", "R": "never", "?": "unk"}
-    return ["unk" if r not in rungs else verdict(r) if s[rungs.index(r)] in "LHG" else kind.get(s[rungs.index(r)], "no")
-            for r, _ in RUNGS]
+        return ["unk"] * len(RUNGS), ["unmeasured"] * len(RUNGS)
+    rungs, row = [r["name"] for r in states["rungs"]], states["intrinsics"][name]
+    messages, cells, keys = [states["reasons"][k] for k in row.get("why", [])], [], []
+    for rung, _ in RUNGS:
+        code = row["s"][rungs.index(rung)]
+        if code == "R" and reserved_mode_only(states, row):
+            code = "L"
+        if code in "LHG":
+            cell, key = verdict(rung)
+        elif code in "N.":
+            cell, key = {"N": "own", ".": "na"}[code], None
+        elif code == "?":
+            cell, key = "unk", "inline"
+        else:
+            cell, key = {"O": "opt", "R": "never"}.get(code, "no"), x86reason.of_state(name, code, messages)
+        cells.append(cell)
+        keys.append(key)
+    return cells, keys
 
 
 def reserved_mode_only(states, row):
     """Refused only for a mode number with the bit that Intel reserves: every defined mode works."""
     texts = [states["reasons"][k] for k in row.get("why", [])]
     return bool(texts) and all("is reserved" in t for t in texts)
-
-
-def reasons_of(states, name):
-    """Why the function is missing, per processor: a key of x86why, or None."""
-    if states is None or name not in states["intrinsics"]:
-        return [None] * len(RUNGS)
-    rungs = [r["name"] for r in states["rungs"]]
-    row = states["intrinsics"][name]
-    texts = [states["reasons"][k] for k in row.get("why", [])]
-    if reserved_mode_only(states, row):
-        return [None] * len(RUNGS)
-    return [x86why.reason(row["s"][rungs.index(r)], texts) if r in rungs and row["s"][rungs.index(r)] in "-ROX" else None
-            for r, _ in RUNGS]
 
 
 def current_rounding_only(name, entry):
@@ -210,54 +208,63 @@ def public(names):
 
 
 def load_c(data):
-    """{name: (features, cells, catalogue entry, reasons)}"""
+    """{name: (features, cells, catalogue entry, keys of the reasons)}"""
     states, tests = need(data, "states-llvm19.json"), Tests(data)
-    cat = need(data, "intrinsics-llvm19.json")["intrinsics"]
-    return {n: (cat[n]["features"], kinds_of(states, n, functools.partial(tests.verdict, n)), cat[n], reasons_of(states, n))
-            for n in public(cat)}
+    cat, c18 = need(data, "intrinsics-llvm19.json")["intrinsics"], need(data, "intrinsics-llvm18.json")["intrinsics"]
+    s18 = need(data, "states-llvm18.json")
+    rungs18, out = [r["name"] for r in s18["rungs"]], {}
+    for n in public(cat):
+        def verdict(rung, n=n):
+            if n not in c18:
+                return "unt", "newer"
+            row = s18["intrinsics"][n]
+            if row["s"][rungs18.index(rung)] not in "LHG" and not reserved_mode_only(s18, row):
+                return "unt", "newer"
+            return tests.verdict(n, rung, cat[n]["features"])
+        cells, keys = cells_of(states, n, verdict)
+        out[n] = (cat[n]["features"], cells, cat[n], keys)
+    return out
 
 
 def load_cpp(data):
     """The C states, but only for what the C++ comparison (cpp_check.py) found to be the same."""
-    out, cmp = load_c(data), read(data, "cpp-llvm19.json")
-    for name, (feats, cells, entry, why) in out.items():
-        if cmp is None:
-            out[name] = (feats, ["unk"] * len(RUNGS), entry, why)
-            continue
+    out, cmp = load_c(data), need(data, "cpp-llvm19.json")
+    for name, (_, cells, _, keys) in out.items():
         for i, (rung, _) in enumerate(RUNGS):
             r = cmp["bits"]["32" if rung.endswith("m32") else "64"]
             if name in r["cpp_only_fails"]:
-                cells[i] = "na"
+                cells[i], keys[i] = "na", None
             elif name in r["calls_differ"] or name in r["c_only_fails"]:
-                cells[i] = "unk"
+                cells[i], keys[i] = "unk", "cppdiffers"
     return out
 
 
 def load_rust(data):
-    cat = read(data, "rust-llvm23.json")
-    if cat is None:
-        return {}
-    cat, states = cat["intrinsics"], read(data, "states-rust-llvm23.json")
+    """Rust's own tests decide. Where they have not run, the result of the C function with the same calls
+    stands in for them, under its own name."""
+    cat, states = need(data, "rust-llvm23.json")["intrinsics"], need(data, "states-rust-llvm23.json")
     c, c18 = need(data, "intrinsics-llvm19.json")["intrinsics"], need(data, "intrinsics-llvm18.json")["intrinsics"]
-    tests = Tests(data)
-    out = {}
+    tests, in_c, out = Tests(data, "tested-rust-llvm23.json"), Tests(data), {}
     for n in public(cat):
-        # a C test result counts only for the same llvm.x86.* calls; no calls on both sides is no evidence
-        same = cat[n]["llvm"] and n in c18 and sorted(cat[n]["llvm"]) == sorted(c18[n]["llvm"])
-        feats = c[n]["features"] if n in c else cat[n]["features"]
-        out[n] = (feats, kinds_of(states, n, functools.partial(tests.verdict, n) if same else lambda rung: "unt"), c.get(n, {}), reasons_of(states, n))
-    return out
+        feats, calls = c[n]["features"] if n in c else cat[n]["features"], cat[n]["llvm"]
 
-
-@functools.lru_cache(maxsize=None)
-def rust_direct():
-    """{processor: functions that an older run compared in Rust itself (plugins/swarog/rust-matrix/)}, for the replaced
-    ones. Three sets of inputs, default rounding only, Rust 1.81: too little to call a function sure."""
-    out = collections.defaultdict(set)
-    with open(RUST_RUN, encoding="utf-8", newline="") as f:
-        for row in csv.DictReader(f):
-            if row["status"] == "OK":
-                out[{"pentium-m": "pentium-m-m32"}.get(row["target"], row["target"])].add(row["intrinsic"])
+        def verdict(rung, n=n, feats=feats, calls=calls):
+            cell, key = tests.verdict(n, rung, feats)
+            if tests.ran(n, rung) or cell == "bad":
+                return cell, key
+            # a C test result counts only for the same llvm.x86.* calls; no calls on both sides is no evidence
+            if calls and n in c18 and sorted(calls) == sorted(c18[n]["llvm"]) and key == "never":
+                other, why = in_c.verdict(n, rung, feats)
+                return ("okc", None) if other == "ok" else (other, why if why in ("never", "fp16late") else "c+" + why)
+            if key != "never":
+                return cell, key
+            if n not in c18:
+                return "unt", "rustonly"
+            return ("unt", "never") if not any(n in t for t in in_c.rungs.values()) else ("unt", "othercalls" if calls or c18[n]["llvm"] else "nocalls")
+        cells, keys = cells_of(states, n, verdict)
+        if cat[n].get("outside"):
+            keys = ["outside" if k == "inline" else k for k in keys]
+        out[n] = (feats, cells, c.get(n, {}), keys)
     return out
 
 
@@ -288,6 +295,8 @@ LEGEND = [
     ("<b>✓ Built in</b>: the CPU has the instruction.", "<b>✓ Wbudowana</b>: procesor sam zna tę instrukcję."),
     ("<b>✓ Works</b>: SWARog or the compiler replaces it, and the tested results equal those of the real instruction.",
      "<b>✓ Działa</b>: zamienia ją SWARog albo kompilator, a sprawdzone wyniki są takie same jak z prawdziwej instrukcji."),
+    ("<b>✓ As in C</b>: not compared in Rust itself yet, but the C function that turns into exactly the same calls was, with the same result as the real instruction.",
+     "<b>✓ Jak w C</b>: w samym Ruście jeszcze nie porównana, ale porównano funkcję z C, która zamienia się w dokładnie te same wywołania, i wynik był taki jak z prawdziwej instrukcji."),
     ("<b>≈ Almost</b>: it works, but the result can differ with unusual floating-point settings or with values that are not numbers (NaN).",
      "<b>≈ Prawie</b>: działa, ale wynik może się różnić przy nietypowych ustawieniach liczb zmiennoprzecinkowych albo dla wartości, które nie są liczbami (NaN)."),
     ("<b>~ Builds</b>: the program builds, but on this processor the result has not been compared reliably yet.",
@@ -370,7 +379,7 @@ def number(n, l):
     return "{:,}".format(n) if l == 0 else str(n) if n < 10000 else "{:,}".format(n).replace(",", "\u00a0")
 
 
-def function_row(data, lang, name, feats, entry, vector, l, notes=()):
+def function_row(data, lang, name, feats, entry, vector, l, notes=(), letters=("",) * len(RUNGS)):
     text = x86desc.describe(name)
     links = list(notes)
     intel = intel_link(data, name, feats)
@@ -387,5 +396,6 @@ def function_row(data, lang, name, feats, entry, vector, l, notes=()):
     if lang["docs"] and name in rust_unstable(data):
         links.insert(0, "<em>%s</em>" % ("Nightly Rust only.", "Tylko Rust nightly.")[l])
     about = " ".join(([html.escape(text[l])] if text else []) + links)
-    marks = "".join('<b class="mark-%s">%s</b>' % (STATES[x][0], re.sub(r"^(\S) (.*)", r"\1 <i>\2</i>", STATES[x][1 + l])) for x in vector)
+    marks = "".join('<b class="mark-%s">%s%s</b>' % (STATES[x][0], re.sub(r"^(\S) (.*)", r"\1 <i>\2</i>", STATES[x][1 + l]), "<sup>%s</sup>" % a if a else "")
+                    for x, a in zip(vector, letters))
     return "<p><span><code>%s</code>%s</span>%s</p>" % (html.escape(name), "<small>%s</small>" % about if about else "", marks)

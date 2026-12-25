@@ -121,6 +121,9 @@ def parse(stdarch):
                 params = [p.split(":", 1)[1].strip() for p in split_top(text[m.end():end]) if ":" in p]
                 open_ = text.index("{", end)
                 body = text[open_:balanced(text, open_, "{", "}")]
+                ret = re.search(r"->\s*(.+?)\s*(?:where\b.*)?$", text[end + 1:open_].strip(), re.S)
+                ret = " ".join(ret.group(1).split()) if ret else None
+                params = [" ".join(p.split()) for p in params]
                 consts = []
                 for g in split_top((generics or "<>")[1:-1]):
                     c = re.match(r"const (\w+)\s*:\s*(\w+)", g)
@@ -131,7 +134,8 @@ def parse(stdarch):
                 u = re.search(r'#\[unstable\(feature = "(\w+)"', attrs)
                 out[name] = {"module": mod, "rust_features": feats,
                              "features": [LLVM_FEATURE.get(f, f) for f in feats],
-                             "params": ["ptr" if p.startswith("*") else "val" for p in params],
+                             "params": ["ptr" if p.startswith("*") else "val" for p in params], "types": params,
+                             "ret": ret,
                              "consts": consts, "asm": bool(re.search(r"\basm!\s*\(", body)),
                              "unstable": u.group(1) if u else None}
     for n, e in out.items():
@@ -307,7 +311,7 @@ def front(a):
         json.dump({str(k): v for k, v in meta.items()}, f)
     with open(a.output, "w") as f:
         f.write(common.dump_lines({"format": "swarog-rust-intrinsics", "version": 0, "rustc": release["release"],
-                                   "llvm": int(release["LLVM version"].split(".")[0]), "intrinsics": cat},
+                                   "llvm": int(release["LLVM version"].split(".")[0]), "gates": sorted(gates), "intrinsics": cat},
                                   "intrinsics"))
     print("functions", len(cat), "not on 64", len(meta[64]["missing"]), "not on 32", len(meta[32]["missing"]),
           "not inlined", len(outside), sorted(outside)[:20])
