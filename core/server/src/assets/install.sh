@@ -729,6 +729,9 @@ why_refused() {
         link)
             translate "a link does not end at a file in its own directory"
             ;;
+        soname)
+            translate "a library in it has a path where its name (soname) should be"
+            ;;
         closed)
             translate "it has a directory that its owner cannot read, write and enter"
             ;;
@@ -894,6 +897,15 @@ paths_of() { sed 's/^[^ ]* [^ ]* [^ ]* //' "$1"; }
 LC_ALL=C awk 'FILENAME == ARGV[1] { known[$0] = 1; next } $0 in known' "${TMP_DIR}/notes" "${TMP_DIR}/there" > "${TMP_DIR}/own-lines"
 paths_of "${TMP_DIR}/own-lines" > "${TMP_DIR}/own"
 is_own() { grep -qxF -e "$1" "${TMP_DIR}/own"; }
+# The same for a link that ldconfig made: it leads to a file beside it that was installed for this project.
+leads_to_own() {
+    [ -L "$PREFIX_DIR/$1" ] || return 1
+    beside=$(readlink "$PREFIX_DIR/$1")
+    case "$beside" in ''|*/*) return 1 ;; esac
+    beside="${1%/*}/$beside"
+    ID=$(identity "$PREFIX_DIR/$beside") || return 1
+    grep -qxF -e "$ID $SERVER_URL $PROJECT $beside" "${TMP_DIR}/notes"
+}
 
 # What a person has to agree to, in TAKEN: the kind, the name and what is shown, with tabs between them.
 TAB=$(printf '\t')
@@ -916,8 +928,16 @@ library_names() {
     for d in lib lib64; do
         [ ! -d "$EXTRACT_DIR/$d" ] || find "$EXTRACT_DIR/$d" -type d -exec "$LDCONFIG" -nNXv {} + 2>/dev/null
     done | LC_ALL=C tr -c ' -~\t\n' '?' | BASE="$EXTRACT_DIR/" LC_ALL=C awk '
-        /^\// { dir = substr($0, length(ENVIRON["BASE"]) + 1); sub(/:( \([^()]*\))?$/, "", dir); next }
-        /^\t/ && (at = index($0, " -> ")) {
+        index($0, ENVIRON["BASE"]) == 1 {
+            dir = substr($0, length(ENVIRON["BASE"]) + 1)
+            sub(/:( \([^()]*\))?$/, "", dir)
+            next
+        }
+        /^$/ { next }
+        # A name can hold anything, also a path or a new line: nothing but plain names is taken.
+        !/^\t[^\/]* -> [^\/]*$/ { print "/\t/"; exit }
+        {
+            at = index($0, " -> ")
             file = substr($0, at + 4)
             sub(/ .*/, "", file)
             print substr($0, 2, at - 2) "\t" dir "/" file
@@ -925,7 +945,6 @@ library_names() {
     '
 }
 system_library() {
-    case "$1" in */*) return 0 ;; esac
     NAME="$1" BASE="$PREFIX_DIR/" LC_ALL=C awk '
         $1 == ENVIRON["NAME"] && (at = index($0, " => ")) {
             path = substr($0, at + 4)
@@ -943,7 +962,14 @@ if [ "$USE_SUDO" = "true" ]; then
     { "$LDCONFIG" -p 2>/dev/null || true; } | { grep ' => ' || true; } > "${TMP_DIR}/cache"
     library_names | LC_ALL=C sort -u > "${TMP_DIR}/libraries"
     while IFS="$TAB" read -r name p; do
-        if is_own "${p%/*}/$name"; then continue; fi
+        # ldconfig would make or change a link at such a path, wherever that is.
+        [ "$name" != "/" ] || why_refused soname
+        link="${p%/*}/$name"
+        if is_own "$link" || leads_to_own "$link"; then continue; fi
+        # ldconfig leads the link with the name of a library to the newest file.
+        if [ -L "$PREFIX_DIR/$link" ] && ! grep -qxF -e "$link" "$ITEMS"; then
+            printf 'file\t%s\t%s\n' "$link" "$link" >> "$TAKEN"
+        fi
         there=$(system_library "$name")
         [ -z "$there" ] || printf 'library\t%s\t%s  (%s; %s)\n' "$name" "$name" "$p" "$there" >> "$TAKEN"
     done < "${TMP_DIR}/libraries"
@@ -954,7 +980,7 @@ LC_ALL=C awk '
     $0 in own { next }
     /^(lib|lib64|share)\/systemd\// || /(^|\/)autostart\// ||
     /^share\/(applications|dbus-1|polkit-1)\// ||
-    /^lib\/(udev|modules-load\.d|sysctl\.d|binfmt\.d|environment\.d)\// { print "start\t" $0 "\t" $0 }
+    /^lib\/(udev|tmpfiles\.d|sysusers\.d|modules-load\.d|sysctl\.d|binfmt\.d|environment\.d)\// { print "start\t" $0 "\t" $0 }
 ' "${TMP_DIR}/own" "$ITEMS" > "${TMP_DIR}/starts"
 if [ "$USE_SUDO" = "true" ]; then cat "${TMP_DIR}/starts" >> "$TAKEN"; fi
 # 4. Other files that are there and are not ours.
@@ -962,6 +988,8 @@ paths_of "${TMP_DIR}/there" | LC_ALL=C awk '
     FILENAME == ARGV[1] { own[$0] = 1; next }
     !($0 in own) && !/^bin\// { print "file\t" $0 "\t" $0 }
 ' "${TMP_DIR}/own" - >> "$TAKEN"
+LC_ALL=C sort -u "$TAKEN" > "${TMP_DIR}/sorted"
+cat "${TMP_DIR}/sorted" > "$TAKEN"
 
 # show_taken FILE MOST: what stands in such a list, of every kind at most so many names, and how many more there are.
 show_taken() {
@@ -1153,8 +1181,9 @@ if [ "$SIGNATURE" != "verified" ]; then
     fi
 fi
 
-# Last, because programs can load the new libraries as soon as the system knows them.
-if [ -n "$HAS_LIBS" ] && [ "$USE_SUDO" = "true" ] && { [ -x /sbin/ldconfig ] || [ -x /usr/sbin/ldconfig ]; }; then
+# Last, because programs can load the new libraries as soon as the system knows them. Only where the names in the
+# libraries were looked at above; the ldconfig of Alpine does nothing without a directory.
+if [ -n "$HAS_LIBS" ] && [ "$USE_SUDO" = "true" ] && [ -s "${TMP_DIR}/cache" ]; then
     as_owner ldconfig || true
 fi
 }

@@ -433,6 +433,10 @@ msgid "a link does not end at a file in its own directory"
 msgstr "dowiązanie nie kończy się na pliku w swoim katalogu"
 
 #: core/server/src/assets/install.sh
+msgid "a library in it has a path where its name (soname) should be"
+msgstr "biblioteka ma w nim ścieżkę zamiast swojej nazwy (soname)"
+
+#: core/server/src/assets/install.sh
 msgid "it has a directory that its owner cannot read, write and enter"
 msgstr "ma katalog, którego właściciel nie może czytać, zapisywać i do niego wejść"
 
