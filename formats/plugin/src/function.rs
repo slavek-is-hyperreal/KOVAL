@@ -5,7 +5,7 @@
 //! (show as text, do not offer the action) are for a GUI that reads a newer
 //! vocabulary than it knows, not for the import.
 
-use crate::manifest::{bad, is_name, require, shown, unique, words, Api};
+use crate::manifest::{bad, is_name, require, shown, unique, words, Api, Route};
 use crate::Result;
 use koval_lang::text;
 use serde::{Deserialize, Serialize};
@@ -209,6 +209,14 @@ impl Function {
         Ok(())
     }
 
+    /// What asks a route about a job asks for the job.
+    fn job_input(&self, route: Option<&Route>, inputs: &Option<BTreeMap<String, Input>>) -> Result<()> {
+        let Some(job) = route.and_then(|r| r.job_access.as_ref()) else { return Ok(()) };
+        let asked = inputs.as_ref().and_then(|i| i.get(&job.param));
+        let asks = asked.is_some_and(|i| i.kind == Type::Ref && i.to.as_deref() == Some("koval:job") && i.required == Some(true));
+        require(asks, || text!("a route about a job needs the required input {value}, a ref to koval:job", value = shown(&job.param)))
+    }
+
     fn then(&self, then: &Option<Vec<String>>) -> Result<()> {
         let Some(then) = then else { return Ok(()) };
         size(then.len())?;
@@ -251,6 +259,12 @@ impl Function {
             words(&q.name, 100)?;
             let route = api.routes.iter().find(|r| r.id == q.route);
             require(route.is_some_and(|r| r.method == "GET"), || text!("a question asks a GET route: {value}", value = shown(&q.route)))?;
+            self.job_input(route, &q.inputs)?;
+            let filters = q.filter.iter().flatten();
+            for f in filters {
+                let two = q.inputs.as_ref().is_some_and(|i| i.contains_key(f));
+                require(!two, || text!("an input and a filter have the same name: {value}", value = shown(f)))?;
+            }
             let thing = self.things.get(&q.thing).ok_or_else(|| bad(text!("there is no thing {value}", value = shown(&q.thing))))?;
             self.inputs(&q.inputs)?;
             for list in [&q.filter, &q.required_filter, &q.search, &q.sort].into_iter().flatten() {
@@ -268,7 +282,9 @@ impl Function {
         for a in self.actions.values() {
             words(&a.name, 100)?;
             words(&a.effect.text, 300)?;
-            require(api.routes.iter().any(|r| r.id == a.route), || text!("there is no route {value}", value = shown(&a.route)))?;
+            let route = api.routes.iter().find(|r| r.id == a.route);
+            require(route.is_some(), || text!("there is no route {value}", value = shown(&a.route)))?;
+            self.job_input(route, &a.inputs)?;
             self.inputs(&a.inputs)?;
             require(a.gives.is_some() == a.thing.is_some(), || text!("gives and thing come together"))?;
             require(a.thing.as_ref().is_none_or(|t| self.things.contains_key(t)), || text!("an action gives a thing that does not exist"))?;

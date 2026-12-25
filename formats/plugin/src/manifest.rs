@@ -12,7 +12,7 @@ use koval_provenance::jcs;
 use koval_provenance::keys::Algorithm;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 pub const FORMAT: u16 = 1;
 pub const PROTOCOL: u64 = 0;
@@ -23,13 +23,29 @@ pub const MAX_ZIP: u64 = 2 << 30;
 /// The largest documentation or translation file; they are read into memory.
 pub const MAX_TEXT_FILE: u64 = 1 << 20;
 
-/// Ids that no plugin may have: built-in commands of `koval` (today's and
-/// planned ones), parts of KOVAL, and the first words of core actions.
-pub const RESERVED_IDS: &[&str] = &[
-    "admin", "api", "audit", "auth", "build", "cache", "completions", "computer", "config", "core", "data", "events", "explain", "guard", "help", "job",
-    "key", "keycloak", "keys", "koval", "koval-cli", "koval-panel", "lock", "login", "logout", "people", "pgo", "plan", "plugin", "plugins", "policy",
-    "probe", "rights", "schema", "self", "server", "token", "tokens", "unlock", "user", "users", "verify", "version", "webhook", "whoami",
+/// Every action of the core. The first word of each is no plugin's id, so no
+/// plugin can declare an action of the core. The core compares its table of
+/// routes with this list: a new action of the core is added here.
+pub const CORE_ACTIONS: &[&str] = &[
+    "account.block", "account.read", "admin.lock", "admin.open", "artifact.read", "audit.read", "cache.purge", "computer.add", "computer.read",
+    "computer.remove", "data.purge", "factor.enrol", "factor.read", "factor.remove", "invite.write", "job.cancel", "job.create", "job.plan",
+    "job.read", "key.revoke", "notice.lower", "notice.write", "pair.create", "pair.revoke", "pgo.read", "pgo.write", "plugin.authorize",
+    "plugin.import", "plugin.read", "plugin.remove", "plugin.stop", "policy.write", "rights.grant", "self.read", "webhook.create", "webhook.delete",
+    "webhook.read",
 ];
+
+/// Further ids that no plugin may have: built-in commands of `koval` (today's
+/// and planned ones) and parts of KOVAL.
+pub const RESERVED_IDS: &[&str] = &[
+    "admin", "api", "auth", "build", "completions", "config", "core", "events", "explain", "guard", "help", "keycloak", "keys", "koval", "koval-cli",
+    "koval-panel", "lock", "login", "logout", "people", "plan", "plugins", "probe", "schema", "server", "token", "tokens", "unlock", "user", "users",
+    "verify", "version", "whoami",
+];
+
+/// Whether `id` is kept from plugins.
+pub fn is_reserved(id: &str) -> bool {
+    RESERVED_IDS.contains(&id) || CORE_ACTIONS.iter().any(|a| a.split_once('.').is_some_and(|(first, _)| first == id))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -42,7 +58,7 @@ pub enum PluginKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Manifest {
+pub struct ManifestData {
     pub format: u64,
     pub protocol: u64,
     pub id: String,
@@ -371,15 +387,27 @@ fn is_version(s: &str, parts: std::ops::RangeInclusive<usize>) -> bool {
     parts.contains(&s.split('.').count()) && s.split('.').all(number)
 }
 
-/// RFC 3339 in UTC, to the second: `2026-12-24T00:00:00Z`.
-fn is_time(s: &str) -> bool {
+/// RFC 3339 in UTC, to the second, on a day of the calendar:
+/// `2026-12-24T00:00:00Z`.
+pub(crate) fn is_time(s: &str) -> bool {
     let b = s.as_bytes();
     if b.len() != 20 {
         return false;
     }
     let shape = b"0000-00-00T00:00:00Z".iter().zip(b).all(|(p, c)| if *p == b'0' { c.is_ascii_digit() } else { p == c });
     let n = |at: usize| u32::from(b[at] - b'0') * 10 + u32::from(b[at + 1] - b'0');
-    shape && (1..=12).contains(&n(5)) && (1..=31).contains(&n(8)) && n(11) < 24 && n(14) < 60 && n(17) < 60
+    if !shape {
+        return false;
+    }
+    let year = n(0) * 100 + n(2);
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match n(5) {
+        2 => 28 + u32::from(leap),
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return false,
+    };
+    (1..=days).contains(&n(8)) && n(11) < 24 && n(14) < 60 && n(17) < 60
 }
 
 /// A DNS name with a top level of letters: no address in any notation, no
@@ -393,6 +421,14 @@ fn is_host(s: &str) -> bool {
     s.len() <= 253 && labels.len() >= 2 && labels.iter().all(|l| label(l)) && top
 }
 
+/// `https://`, a host and a plain path: no user, port, query or fragment, so
+/// that the address shows its real server.
+fn is_address(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix("https://") else { return false };
+    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    s.len() <= 300 && is_host(host) && (path.is_empty() || is_path_prefix(path))
+}
+
 fn is_path_prefix(s: &str) -> bool {
     let Some(rest) = s.strip_prefix('/') else { return false };
     let segment = |p: &str| p != "." && p != ".." && !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~-".contains(&b));
@@ -401,7 +437,10 @@ fn is_path_prefix(s: &str) -> bool {
 }
 
 fn walk(v: &Value) -> Result<()> {
-    let line = |s: &str| require(text::is_line(s), || text!("a control, direction or invisible character in: {value}", value = shown(s)));
+    let line = |s: &str| {
+        require(text::is_line(s), || text!("a control, direction or invisible character in: {value}", value = shown(s)))?;
+        require(text::is_plain_line(s), || text!("a text with another space than U+0020, two spaces in a row or a pile of marks: {value}", value = shown(s)))
+    };
     match v {
         Value::Null => Err(bad(text!("null is not a value of the manifest"))),
         Value::String(s) => line(s),
@@ -411,6 +450,22 @@ fn walk(v: &Value) -> Result<()> {
             walk(v)
         }),
         Value::Bool(_) | Value::Number(_) => Ok(()),
+    }
+}
+
+/// A manifest that passed every rule. It comes only from
+/// [`Manifest::parse`] and [`ManifestData::to_checked`], and reads like its
+/// data; nothing can change it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Manifest {
+    data: ManifestData,
+}
+
+impl std::ops::Deref for Manifest {
+    type Target = ManifestData;
+
+    fn deref(&self) -> &ManifestData {
+        &self.data
     }
 }
 
@@ -425,13 +480,20 @@ impl Manifest {
         // Also refuses a name twice in an object, and numbers that are not
         // whole or are above 2^53.
         require(jcs::canonicalize(&value).is_ok_and(|c| c == bytes), || text!("the manifest is not canonical JSON"))?;
-        let m: Manifest = serde_json::from_value(value.clone()).map_err(why)?;
+        let data: ManifestData = serde_json::from_value(value.clone()).map_err(why)?;
         // serde also reads a list where an object stands; one form only.
-        require(serde_json::to_value(&m).is_ok_and(|v| v == value), || text!("the manifest is not in the expected form"))?;
-        m.check()?;
-        Ok(m)
+        require(serde_json::to_value(&data).is_ok_and(|v| v == value), || text!("the manifest is not in the expected form"))?;
+        data.check()?;
+        Ok(Manifest { data })
     }
 
+    /// The identity of a plugin: `sha384:<hex>` of the manifest bytes.
+    pub fn digest(bytes: &[u8]) -> String {
+        format!("sha384:{}", koval_provenance::hex(&sha384(bytes)))
+    }
+}
+
+impl ManifestData {
     /// The canonical bytes, after all rules.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         let bytes = jcs::to_canonical(self).map_err(|_| bad(text!("the manifest is not canonical JSON")))?;
@@ -439,9 +501,9 @@ impl Manifest {
         Ok(bytes)
     }
 
-    /// The identity of a plugin: `sha384:<hex>` of the manifest bytes.
-    pub fn digest(bytes: &[u8]) -> String {
-        format!("sha384:{}", koval_provenance::hex(&sha384(bytes)))
+    /// This data as a checked manifest.
+    pub fn to_checked(&self) -> Result<Manifest> {
+        Manifest::parse(&self.to_bytes()?)
     }
 
     /// The length of the one zip this file list allows.
@@ -457,7 +519,7 @@ impl Manifest {
         require(self.format == u64::from(FORMAT), || text!("this version of KOVAL reads format 1 only"))?;
         require(self.protocol == PROTOCOL, || text!("this version of KOVAL speaks protocol 0 only"))?;
         require(is_id(&self.id), || text!("the id of the plugin is not a plain name: {value}", value = shown(&self.id)))?;
-        require(!RESERVED_IDS.contains(&self.id.as_str()), || text!("the id {value} is reserved", value = shown(&self.id)))?;
+        require(!is_reserved(&self.id), || text!("the id {value} is reserved", value = shown(&self.id)))?;
         require(is_version(&self.version, 3..=3), || text!("the version is not three numbers such as 1.2.3"))?;
         words(&self.name, 64)?;
         words(&self.summary, 200)?;
@@ -499,7 +561,8 @@ impl Manifest {
             let fits = match f.role {
                 Role::Docs => lang.is_some_and(|l| is_lang(l) && f.path == format!("docs/{l}.md")),
                 Role::Texts => lang.is_some_and(|l| is_lang(l) && l != "en" && f.path == format!("lang/{l}.po")),
-                _ => lang.is_none(),
+                // Below docs/ and lang/ everything is a checked text.
+                _ => lang.is_none() && !f.path.starts_with("docs/") && !f.path.starts_with("lang/"),
             };
             require(fits, || text!("documentation is docs/<lang>.md, a translation lang/<lang>.po, and no other file names a language: {value}", value = shown(&f.path)))?;
             if matches!(f.role, Role::Docs | Role::Texts) {
@@ -594,6 +657,8 @@ impl Manifest {
             require(fits, || text!("this kind of plugin may not ask for the permission {value}", value = shown(n)))?;
             words(&p.why, 300)?;
         }
+        let changes = self.permissions.iter().any(|p| p.name.starts_with("change.build:"));
+        require(changes || self.kind != CompilerPass, || text!("a compiler pass says which builds it changes"))?;
         match &self.hardware_profile_versions {
             Some(v) => {
                 require(self.permission("hardware.read") && !v.is_empty(), || text!("hardware_profile_versions belongs to the permission hardware.read"))?;
@@ -608,7 +673,18 @@ impl Manifest {
         require(self.sends_to.is_empty() || self.permission("send"), || text!("servers are listed without the permission send"))?;
         require(self.sends_to.len() <= 32, || text!("a list is longer than {max} entries", max = 32))?;
         let setting = |key: &str, kind| self.settings.as_ref().and_then(|s| s.get(key)).is_some_and(|s| s.kind == kind);
+        let server = |d: &Destination| (d.host.clone(), d.host_from_setting.clone(), d.port);
+        let mut described = HashSet::new();
+        let mut secrets = BTreeMap::new();
         for d in &self.sends_to {
+            for m in &d.methods {
+                let place = (server(d), m.clone(), d.path_prefix.trim_end_matches('/').to_string());
+                require(described.insert(place), || text!("a server, method and path are described twice"))?;
+            }
+            if let Some(h) = &d.secret_header {
+                let first = secrets.entry(h.setting.as_str()).or_insert_with(|| server(d));
+                require(*first == server(d), || text!("the secret {value} is for two servers", value = shown(&h.setting)))?;
+            }
             match (&d.host, &d.host_from_setting) {
                 (Some(h), None) => require(is_host(h), || text!("not an exact server name: {value}", value = shown(h)))?,
                 (None, Some(s)) => require(setting(s, SettingType::Host), || text!("there is no host setting {value}", value = shown(s)))?,
@@ -646,13 +722,19 @@ impl Manifest {
             words(&a.text, 200)?;
         }
         list(self.api.routes.iter().map(|r| r.id.as_str()), 64)?;
-        let mut places = BTreeSet::new();
+        let mut places: Vec<(&str, Vec<&str>)> = Vec::new();
         for r in &self.api.routes {
             name(&r.id)?;
             self.check_route(r)?;
             // Two names of a parameter would still be one place.
             let shape: Vec<&str> = r.path.split('/').map(|s| if s.starts_with('{') { "{}" } else { s }).collect();
-            require(places.insert((r.method.as_str(), shape.join("/"))), || text!("two routes have the same method and path: {value}", value = shown(&r.path)))?;
+            for (method, other) in &places {
+                // Two routes that one request fits have the same shape and
+                // two methods.
+                let fits = other.len() == shape.len() && other.iter().zip(&shape).all(|(a, b)| a == b || *a == "{}" || *b == "{}");
+                require(!fits || (other == &shape && *method != r.method), || text!("two routes fit the same request: {value}", value = shown(&r.path)))?;
+            }
+            places.push((&r.method, shape));
         }
         Ok(())
     }
@@ -727,8 +809,7 @@ impl Manifest {
         for r in renderers {
             require(is_id(&r.id) && is_id(&r.plugin.id), || text!("not a plain name: {value}", value = shown(&r.id)))?;
             require(is_version(&r.min_version, 2..=3) && is_version(&r.plugin.version, 2..=3), || text!("the version of a renderer is not numbers such as 1.2"))?;
-            let url = r.plugin.at.len() <= 300 && r.plugin.at.strip_prefix("https://").is_some_and(|u| !u.is_empty() && u.bytes().all(|b| b.is_ascii_graphic()));
-            require(url, || text!("where a renderer comes from is an https address"))?;
+            require(is_address(&r.plugin.at), || text!("where a renderer comes from is https://, a server name and a plain path"))?;
         }
         Ok(())
     }
