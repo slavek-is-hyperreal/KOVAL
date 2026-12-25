@@ -223,6 +223,8 @@ pub struct SignedIn {
     pub kind: Kind,
     /// Of this request alone.
     pub rights: Rights,
+    /// The `exp` of the provider's token; a break-glass row is looked up again instead.
+    pub until: Option<u64>,
 }
 
 /// Single entry point for request authentication.
@@ -242,7 +244,7 @@ pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str,
     if !oidc::looks_like_jwt(raw_token) {
         let (token, rights) = authenticate_break_glass(conn, raw_token, now)?;
         rate_limit_check(conn, token.id, now, limit, poll)?;
-        return Ok(SignedIn { token, kind: Kind::BreakGlass, rights });
+        return Ok(SignedIn { token, kind: Kind::BreakGlass, rights, until: None });
     }
     let refuse = |e| match e {
         OidcError::Invalid(r) => AuthError::Oidc(r),
@@ -273,7 +275,7 @@ pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str,
         return Err(AuthError::InactiveToken);
     }
     rate_limit_check(conn, token.id, now, limit, poll)?;
-    Ok(SignedIn { token, kind, rights: Rights::of_decision(decision) })
+    Ok(SignedIn { token, kind, rights: Rights::of_decision(decision), until: id.exp })
 }
 
 /// Tests only: [`authenticate`] and one bundle's check.

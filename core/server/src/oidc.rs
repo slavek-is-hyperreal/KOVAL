@@ -143,6 +143,8 @@ pub struct Identity {
     pub azp: String,
     /// The roles the token carries, before any ceiling of its program.
     pub roles: Roles,
+    /// Until when the token holds.
+    pub exp: Option<u64>,
     /// Who this is and what this request may do (`crate::rolemap`).
     pub decision: Decision,
 }
@@ -189,8 +191,8 @@ struct ClientRoles {
 struct Claims {
     sub: String,
     // A time claim that is present must be a whole number.
-    #[serde(default, rename = "exp", deserialize_with = "whole_number")]
-    _exp: Option<u64>,
+    #[serde(default, deserialize_with = "whole_number")]
+    exp: Option<u64>,
     #[serde(default, rename = "nbf", deserialize_with = "whole_number")]
     _nbf: Option<u64>,
     #[serde(default, deserialize_with = "whole_number")]
@@ -481,7 +483,7 @@ impl OidcVerifier {
             eprintln!("oidc: token refused: {refused}");
             OidcError::Invalid("invalid token")
         })?;
-        let identity = Identity { sub: c.sub.clone(), preferred_username: c.preferred_username, azp, roles, decision };
+        let identity = Identity { sub: c.sub.clone(), preferred_username: c.preferred_username, azp, roles, exp: c.exp, decision };
         Ok(Verified { sub: c.sub, iat: c.iat, identity: Ok(identity) })
     }
 }

@@ -69,6 +69,8 @@ pub struct Caller {
     /// This route shows or changes things of others to this request: the
     /// route's row in the table says so and the request has the scope `all`.
     pub others: bool,
+    /// Until when the presented token holds.
+    pub until: Option<u64>,
     pub pass: Option<crate::passes::Pass>,
 }
 
@@ -81,6 +83,12 @@ impl Caller {
         }
         Err(refused(action, Scope::Own))
     }
+}
+
+/// Whether something long-running that reached others' things still may at
+/// `now`: not past the end of the token it was opened with.
+pub fn others_until(others: bool, until: Option<u64>, now: i64) -> bool {
+    others && until.is_none_or(|end| i64::try_from(end.saturating_add(crate::oidc::CLOCK_SKEW_S)).map_or(true, |end| now < end))
 }
 
 /// The 403 for a missing right, naming the built-in role that has it.

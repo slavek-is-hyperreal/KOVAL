@@ -78,8 +78,6 @@ pub(super) struct Client {
     pub id: String,
     pub ceiling: BTreeSet<Bundle>,
     pub protected: bool,
-    /// The one address of the program's way back after an approval.
-    pub return_to: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -136,10 +134,6 @@ impl RoleMap {
     pub fn cli_client(&self) -> Option<&str> {
         self.provider.clients.iter().find(|c| c.name == "koval-cli").map(|c| c.id.as_str())
     }
-    /// The address root wrote for this program's way back; never one from a request.
-    pub fn return_to(&self, client: &str) -> Option<&str> {
-        self.provider.clients.iter().find(|c| c.name == client)?.return_to.as_deref()
-    }
     pub fn warnings(&self) -> &[Text] {
         &self.warnings
     }
@@ -165,7 +159,6 @@ impl RoleMap {
                 id: id.into(),
                 ceiling: BTreeSet::from([if ours { Bundle::Admin } else { Bundle::Build }]),
                 protected: ours,
-                return_to: None,
             });
         }
         let services = today
@@ -403,7 +396,7 @@ fn own_roles(at: At, plugins: &PluginActions, warnings: &mut Vec<Text>) -> Resul
 /// checks of tenant, `oid` and the service marks.
 fn microsoft(at: &At, issuer: &str) -> Result<Option<String>, Refusal> {
     let host = issuer.split_once("://").map_or("", |x| x.1).split(['/', ':']).next().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
-    let theirs = ["microsoftonline.com", "microsoftonline.us", "windows.net", "microsoft.com", "partner.microsoftonline.cn"];
+    let theirs = ["microsoftonline.com", "microsoftonline.us", "windows.net", "microsoft.com", "microsoftonline.cn", "chinacloudapi.cn", "ciamlogin.com", "b2clogin.com"];
     if !theirs.iter().any(|d| host == *d || host.ends_with(&format!(".{d}"))) {
         return Ok(None);
     }
@@ -426,8 +419,8 @@ fn provider(at: At, own: &BTreeMap<String, Vec<Allow>>, checks: &Checks) -> Resu
         return issuer_at.no(text!("the issuer must be https (plain http only for loopback)"));
     }
     // The setting loses its last slash today, the file is taken as written.
-    let env = checks.env_issuer.map(|e| e.trim().trim_end_matches('/')).filter(|e| !e.is_empty());
-    if env.is_some_and(|e| e != issuer) {
+    let env = checks.env_issuer.map(str::trim).filter(|e| !e.is_empty());
+    if env.is_some_and(|e| e != issuer && e.trim_end_matches('/') != issuer) {
         return issuer_at.no(text!("KOVAL_OIDC_ISSUER names another issuer; remove the setting or make them equal"));
     }
     let microsoft_tenant = microsoft(&issuer_at, issuer)?;
@@ -505,7 +498,7 @@ fn provider(at: At, own: &BTreeMap<String, Vec<Allow>>, checks: &Checks) -> Resu
     let mut clients = Vec::new();
     for (name, c) in f.need("clients")?.entries()? {
         c.safe(name, MAX_TEXT)?;
-        let e = c.object(&["id", "ceiling", "protected_place", "return_to"])?;
+        let e = c.object(&["id", "ceiling", "protected_place"])?;
         let ours = name == "koval-cli" || name == "koval-panel";
         let id = match e.get("id") {
             Some(id) if !ours => return id.no(text!("only koval-cli and koval-panel may have another name at the provider")),
@@ -520,20 +513,8 @@ fn provider(at: At, own: &BTreeMap<String, Vec<Allow>>, checks: &Checks) -> Resu
         if !ids.insert(id.clone()) {
             return c.no(text!("two programs have the name {name} at the provider", name = shown(&id)));
         }
-        let return_to = match e.get("return_to") {
-            None => None,
-            Some(r) => {
-                let address = r.string()?;
-                // The rules of an issuer's address are these too: https or
-                // loopback, no query, no fragment, no user in the address.
-                if !schema::issuer_url_is_acceptable(address) || address.contains(['*', '\\']) {
-                    return r.no(text!("the way back is one https address (plain http only on this computer), without query or wildcard"));
-                }
-                Some(address.to_string())
-            }
-        };
         names.insert(name.clone());
-        clients.push(Client { name: name.clone(), id, ceiling, protected, return_to });
+        clients.push(Client { name: name.clone(), id, ceiling, protected });
     }
 
     let mut services: Vec<Service> = Vec::new();

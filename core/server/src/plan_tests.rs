@@ -426,7 +426,7 @@ fn real_c_job_in_vm_mode_uses_this_key() {
 use crate::live::StreamSlots;
 use crate::routes::plan::PlanSettings;
 use crate::routes::AppState;
-use axum::{body::Body, http::header, http::Request, http::StatusCode, routing::post, Router};
+use axum::{body::Body, http::header, http::Request, http::StatusCode, Router};
 use schema::plan::BuildPlan;
 use serde_json::{json, Value};
 use std::time::Duration;

@@ -2,12 +2,11 @@
 //! token revocation of unknown ids and `GET /jobs?all=true`.
 
 use crate::queue::JobQueue;
-use crate::routes::{self, AppState};
+use crate::routes::AppState;
 use crate::{auth, db};
 use axum::{
     body::Body,
     http::{header, Request, StatusCode},
-    routing::{delete, get, post},
     Router,
 };
 use serde_json::Value;

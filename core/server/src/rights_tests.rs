@@ -85,6 +85,26 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("DELETE", "/install-codes/{code}",                "missing", [401, 401, 403, 404, 404, 404, 403, 403, 404, 403, 403]),
 ];
 
+/// Where the server now answers otherwise than [`MATRIX`], on purpose: without
+/// a role file every program but `koval-cli` and `koval-panel` has the build
+/// ceiling at most (design, permissions: "No file configured").
+const CEILING: [&str; 2] = ["svc-admin", "gui-admin"];
+#[rustfmt::skip]
+const DELIBERATE: &[(&str, &str, &str, u16)] = &[
+    ("GET",    "/jobs?all=true",          "",        403),
+    ("GET",    "/build/{job}/status",     "other",   404),
+    ("GET",    "/build/{job}/binary",     "other",   404),
+    ("GET",    "/build/{job}/provenance", "other",   404),
+    ("GET",    "/build/{job}/log",        "other",   404),
+    ("GET",    "/build/{job}/log/stream", "other",   404),
+    ("POST",   "/build/{job}/cancel",     "other",   404),
+    ("GET",    "/tokens",                 "",        403),
+    ("DELETE", "/tokens/{id}",            "other",   403),
+    ("DELETE", "/tokens/{id}",            "missing", 403),
+    ("POST",   "/tokens/{id}/restore",    "other",   403),
+    ("POST",   "/tokens/{id}/restore",    "missing", 403),
+];
+
 struct Shared {
     idp: Idp,
     key: TestKey,
@@ -294,7 +314,7 @@ async fn cell(shared: &Shared, method: &str, path: &str, object: &str, caller: &
 
     let json_type = "application/json";
     let build = |phase: Value| {
-        json!({"project": PROJECT, "ref": "main", "hardware": schema::HardwareProfile::default(), "pgo_phase": phase}).to_string()
+        json!({"project": PROJECT, "git_ref": "main", "hardware": schema::HardwareProfile::default(), "pgo_phase": phase}).to_string()
     };
     let (kind, body) = match (method, path) {
         ("POST", "/build") => (json_type, build(Value::Null)),
@@ -318,14 +338,25 @@ async fn cell(shared: &Shared, method: &str, path: &str, object: &str, caller: &
 async fn every_route_answers_every_caller_as_written() {
     let shared = shared().await;
     let mut wrong = Vec::new();
+    let mut used = 0;
     for (method, path, object, expected) in MATRIX {
-        for (caller, want) in CALLERS.iter().zip(expected) {
+        for (caller, before) in CALLERS.iter().zip(expected) {
+            let changed = DELIBERATE.iter().find(|d| (d.0, d.1, d.2) == (*method, *path, *object) && CEILING.contains(caller));
+            let want = match changed {
+                Some(d) => {
+                    assert_ne!(d.3, *before, "{method} {path} {caller}: listed as changed and is not");
+                    used += 1;
+                    &d.3
+                }
+                None => before,
+            };
             let got = cell(&shared, method, path, object, caller).await;
             if got.status != *want {
                 wrong.push(format!("{method} {path} [{object}] {caller}: {} instead of {want}: {}", got.status, got.body.chars().take(120).collect::<String>()));
             }
         }
     }
+    assert_eq!(used, DELIBERATE.len() * CEILING.len(), "an entry of DELIBERATE that names no row");
     assert!(wrong.is_empty(), "{} cells differ:\n{}", wrong.len(), wrong.join("\n"));
 }
 
@@ -397,10 +428,10 @@ fn a_row_without_an_action_or_with_a_wrong_one_is_refused() {
 async fn a_request_holds_the_actions_of_its_bundle_and_no_more() {
     let shared = shared().await;
     let w = world(&shared);
+    let tokens = Bundle::ALL.map(|b| (b, shared.jwt("someone", "koval-cli", &[b.role()])));
+    w.state.auth.oidc.prepare(&tokens[0].1).await;
     let conn = w.state.conn.lock().unwrap();
-    for bundle in Bundle::ALL {
-        let t = shared.jwt("someone", "koval-cli", &[bundle.role()]);
-        w.state.auth.oidc.prepare(&t).await;
+    for (bundle, t) in tokens {
         let who = crate::auth::authenticate(&w.state.auth, &conn, &t, crate::clock::now(), 100, false).unwrap();
         for a in ACTIONS {
             for &scope in a.scopes {
@@ -586,4 +617,15 @@ async fn no_method_gets_past_the_gate() {
     for (method, status) in [("HEAD", 401), ("OPTIONS", 405), ("PUT", 405)] {
         assert_eq!(send(&w, method, "/whoami", None, "", String::new()).await.status, status, "{method}");
     }
+}
+
+/// A live log of somebody else's job does not outlive the token that opened it.
+#[test]
+fn others_things_end_with_the_token() {
+    use crate::rights::others_until;
+    let skew = crate::oidc::CLOCK_SKEW_S as i64;
+    assert!(others_until(true, Some(1000), 1000 + skew - 1));
+    assert!(!others_until(true, Some(1000), 1000 + skew));
+    assert!(others_until(true, None, i64::MAX), "break-glass: its row is looked up again");
+    assert!(!others_until(false, None, 0));
 }

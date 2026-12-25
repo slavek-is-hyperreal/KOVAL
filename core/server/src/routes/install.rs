@@ -435,7 +435,6 @@ mod tests {
     use axum::{
         body::Body,
         http::{header, Request, StatusCode},
-        routing::{get, post},
         Router,
     };
     use tower::util::ServiceExt;
