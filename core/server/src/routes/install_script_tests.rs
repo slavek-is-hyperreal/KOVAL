@@ -1539,3 +1539,55 @@ fn installer_takes_no_library_whose_name_is_a_path_at_home() {
         assert!(!r.ok && r.out.contains("(soname)") && !m.installed("bin"), "{shell:?}: {}", r.out);
     }
 }
+
+/// Languages run some files at every start: Python (module `site`), Perl (perlrun), fish (configuration files).
+#[test]
+fn installer_asks_about_files_that_a_language_runs_at_every_start() {
+    let started = [
+        "lib/python3.12/site-packages/x.pth",
+        // read by the Python 3.11.2 of Debian 12, skipped by newer ones
+        "lib/python3.11/dist-packages/.hidden.pth",
+        "lib64/python3.15t/site-packages/x.start",
+        "lib/app/venv/lib/python3.12/site-packages/x.pth",
+        "lib/python3.12/site-packages/sitecustomize.py",
+        "lib/python3.12/usercustomize/__init__.py",
+        "lib/python3.12/lib-dynload/sitecustomize.cpython-312-x86_64-linux-gnu.so",
+        "lib/pypy3.10/site-packages/usercustomize.pyc",
+        "share/perl/5.38.2/sitecustomize.pl",
+        "share/fish/vendor_conf.d/x.fish",
+    ];
+    let version = |n: &str| {
+        let mut all = vec![file("prog")];
+        all.extend(started.iter().map(|p| entry(p, b'0', "", 0o644, n.as_bytes())));
+        all
+    };
+    let others = [
+        "lib/python3.12/site-packages/foo/x.pth",
+        "lib/python3.12/site-packages/foo/sitecustomize.py",
+        "lib/python3.12/site-packages/sitecustomize_notes.py",
+        "lib/python3.12/site-packages/foo.py",
+        "lib/python3.12/x.pth",
+        "share/doc/sitecustomize.py",
+        "share/doc/x.pth",
+        "share/fish/vendor_completions.d/x.fish",
+    ];
+    for shell in shells_and_bash() {
+        let m = Machine::new(shell);
+        let at_home = m.run(Served::of(&version("one")), &[]);
+        let for_all = m.for_all_users(&version("one"), "y\nn\n");
+        assert!(!m.installed("bin") && !m.root.join("sudo-called").exists(), "{shell:?}");
+        for r in [at_home, for_all] {
+            assert!(!r.ok && r.out.contains("such as Python"), "{shell:?}: {}", r.out);
+            let missing: Vec<_> = started.iter().filter(|p| !r.out.lines().any(|l| l.trim_end() == format!("  {p}"))).collect();
+            assert!(missing.is_empty(), "{shell:?}: not named: {missing:?}\n{}", r.out);
+        }
+        let m = asked_once_at_home(shell, &[], [&version("one"), &version("two")], &format!("  {}\n", started[0]));
+        assert_eq!(m.text(started[0]), "two", "{shell:?}");
+        // Files beside them that nothing runs by itself.
+        let mut harmless = vec![file("prog")];
+        harmless.extend(others.iter().map(|p| entry(p, b'0', "", 0o644, b"x")));
+        let m = Machine::new(shell);
+        let r = m.run(Served::of(&harmless), &[]);
+        assert!(r.ok && others.iter().all(|p| m.installed(p)), "{shell:?}: {}", r.out);
+    }
+}
