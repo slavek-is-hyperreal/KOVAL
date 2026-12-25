@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 
 /// The most an image may unpack to.
 const MAX_BYTES: u64 = 32 << 30;
-const MAX_INODES: u64 = 4_000_000;
+const MAX_INODES: u32 = 4_000_000;
+/// Free inodes that are always left.
+const INODE_RESERVE: u64 = 100_000;
 /// Free space that is always left on the temporary folder's file system.
 const RESERVE: u64 = 1 << 30;
 const TIMEOUT: Duration = Duration::from_secs(900);
@@ -31,7 +33,8 @@ fn tool(name: &str) -> Option<PathBuf> {
     ["/usr/bin", "/bin", "/usr/sbin", "/usr/local/bin"].iter().map(|d| Path::new(d).join(name)).find(|p| p.is_file())
 }
 
-/// Bytes and inodes that are free where `path` stands.
+/// Bytes and inodes that are free where `path` stands. ZFS derives the second
+/// from the first, so what one image takes of it says nothing.
 fn free(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
@@ -56,10 +59,14 @@ pub fn open_up(dir: &Path) {
 
 /// Unpacks `image` into `work/root`. `Ok(Some(..))`: only in part.
 pub fn unpack(image: &Path, work: &Path) -> Result<Option<Unread>, Unread> {
-    let mut magic = [0u8; 4];
-    let squashfs = std::fs::File::open(image).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic)).is_ok() && &magic == b"hsqs";
-    if !squashfs {
+    // The superblock begins with the magic and the number of inodes.
+    let mut head = [0u8; 8];
+    let read = std::fs::File::open(image).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head));
+    if read.is_err() || &head[..4] != b"hsqs" {
         return Err(Unread::NotSquashfs);
+    }
+    if u32::from_le_bytes([head[4], head[5], head[6], head[7]]) > MAX_INODES {
+        return Err(Unread::TooLarge);
     }
     let (Some(bwrap), Some(unsquashfs)) = (tool("bwrap"), tool("unsquashfs")) else { return Err(Unread::NoTools) };
     let mut sandbox = Command::new(&bwrap);
@@ -92,14 +99,14 @@ pub fn unpack(image: &Path, work: &Path) -> Result<Option<Unread>, Unread> {
             Ok(())
         });
     }
-    let before = free(work).ok_or(Unread::Failed)?;
+    let before = free(work).ok_or(Unread::Failed)?.0;
     let mut child = sandbox.spawn().map_err(|_| Unread::NoSandbox)?;
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|_| Unread::Failed)? {
             break status;
         }
-        let over = free(work).is_none_or(|now| now.0 < RESERVE || before.0.saturating_sub(now.0) > MAX_BYTES || before.1.saturating_sub(now.1) > MAX_INODES);
+        let over = free(work).is_none_or(|now| now.0 < RESERVE || before.saturating_sub(now.0) > MAX_BYTES || now.1 < INODE_RESERVE);
         if over || started.elapsed() > TIMEOUT {
             let _ = child.kill();
             let _ = child.wait();

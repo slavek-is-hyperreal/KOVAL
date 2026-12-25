@@ -484,7 +484,7 @@ The CLI has two renderers over the same typed data (`koval-client`): human outpu
 | 1 | build_failed | no | The build of the project failed |
 | 2 | usage | no | Bad flags, server not configured, bad request, local I/O, not yet implemented |
 | 3, 4 | - | - | Reserved (used by OxiScript) |
-| 5 | policy | no | Refused by policy |
+| 5 | policy | no | Refused by policy; `plugin check`: warnings |
 | 6 | auth | no | No token, unauthorized (401), forbidden (403), login expired or denied |
 | 7 | not_found | no | Job, artifact or profile does not exist |
 | 10 | infra | yes | Server error, network error, unparsable response |
@@ -492,7 +492,7 @@ The CLI has two renderers over the same typed data (`koval-client`): human outpu
 | 12 | timeout | yes | Client timeout elapsed; the job may still run. For `plan`: the server's deadline passed, nothing runs |
 | 13 | pending | yes | Not finished yet (`job download`) |
 | 14 | cancelled | no | The job was cancelled (`build --wait`, `job wait`, `job log --follow`) |
-| 20 | verify_failed | no | Signature or digest verification failed, or the signed statement is not for what was required |
+| 20 | verify_failed | no | Signature or digest verification failed, or the signed statement is not for what was required; `plugin check`: errors |
 | 130 | interrupted | no | Interrupted by the user |
 
 `KV-A0010` (a token source that cannot be used in agent mode) is reported with exit 2, although it is an `KV-A` code. The error codes (`KV-U....` usage, `KV-A....` auth, `KV-P....` policy, `KV-N....` not found, `KV-B....` build, `KV-I....` infrastructure, `KV-R....` rate limit, `KV-C....` cancelled, `KV-V....` verification) are listed by `koval schema --errors`; `koval explain <code>` says what to do about one. Codes that no other section names:

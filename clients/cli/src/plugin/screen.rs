@@ -42,10 +42,10 @@ impl Finding {
 /// The kinds that are shown one by one, errors first; all others are counted.
 const SINGLE: &[&str] = &[
     "refused", "private_key", "entry_missing", "no_pass_hook", "wrong_llvm", "other_plugin", "publisher_changed", "not_read", "older_version", "new_keys",
-    "script_address", "raw_syscall", "packed", "fetch_script", "eval_decoded", "unknown_llvm", "new_permission", "new_destination", "new_action", "new_route",
+    "script_address", "raw_syscall", "packed", "fetch_script", "eval_decoded", "unknown_llvm", "new_permission", "new_destination", "new_action", "new_route", "changed_field", "removed_file",
     "c_library",
 ];
-const COUNTED: &[&str] = &["network_imports", "dlopen", "ptrace", "mount", "unknown_syscall", "other_machine", "setid", "fetcher", "unpackaged", "address", "changed_file"];
+const COUNTED: &[&str] = &["network_imports", "dlopen", "ptrace", "mount", "unknown_syscall", "other_machine", "setid", "fetcher", "unpackaged", "address", "omitted", "changed_file"];
 
 #[derive(Debug, Clone)]
 pub struct Report {
@@ -54,14 +54,14 @@ pub struct Report {
     sends_to: Vec<String>,
     digest: Option<String>,
     signature: &'static str,
-    against: Option<(String, String)>,
+    against: Option<(String, String, &'static str)>,
     findings: Vec<Finding>,
     totals: BTreeMap<&'static str, usize>,
     all: bool,
 }
 
 impl Report {
-    pub fn new(manifest: Option<&Manifest>, digest: Option<String>, signature: &'static str, against: Option<(String, String)>, findings: Vec<Finding>, totals: BTreeMap<&'static str, usize>, all: bool) -> Report {
+    pub fn new(manifest: Option<&Manifest>, digest: Option<String>, signature: &'static str, against: Option<(String, String, &'static str)>, findings: Vec<Finding>, totals: BTreeMap<&'static str, usize>, all: bool) -> Report {
         let kind = |k| match k {
             PluginKind::Language => "language",
             PluginKind::CompilerPass => "compiler-pass",
@@ -87,7 +87,7 @@ impl Report {
     pub fn result(&self) -> &'static str {
         if self.findings.iter().any(|f| f.level == Level::Error) {
             "error"
-        } else if self.findings.iter().any(|f| f.code != "changed_file") {
+        } else if !self.findings.is_empty() {
             "warning"
         } else {
             "nothing_found"
@@ -103,12 +103,22 @@ impl Report {
                     "value": f.value, "new": f.new, "in_package_list": f.package})
             })
             .collect();
+        // Per kind, how many are not in `findings`: only the first are kept.
+        let truncated: BTreeMap<&str, usize> = self
+            .totals
+            .iter()
+            .filter_map(|(code, total)| {
+                let listed = self.findings.iter().filter(|f| f.code == *code).count();
+                (*total > listed).then(|| (*code, total - listed))
+            })
+            .collect();
         json!({
             "result": self.result(),
             "plugin": self.plugin.as_ref().map(|(id, version, kind, publisher)| json!({"id": id, "version": version, "kind": kind, "publisher": publisher,
                 "digest": self.digest, "permissions": self.asks, "sends_to": self.sends_to})),
             "signature": self.signature,
-            "against": self.against.as_ref().map(|(version, digest)| json!({"version": version, "digest": digest})),
+            "against": self.against.as_ref().map(|(version, digest, signature)| json!({"version": version, "digest": digest, "signature": signature})),
+            "truncated": truncated,
             "totals": self.totals,
             "findings": findings,
         })
@@ -134,8 +144,13 @@ impl Report {
                 _ => word!("Signatures: REFUSED."),
             },
         );
-        if let Some((version, _)) = &self.against {
-            line(&mut out, "", &tr!("Compared with version {version}.", version = quoted(version)));
+        if let Some((version, _, signature)) = &self.against {
+            let mut said = tr!("Compared with version {version}.", version = quoted(version));
+            if *signature != "verified" {
+                said.push(' ');
+                said += word!("The signatures of that older file are NOT verified.");
+            }
+            line(&mut out, "", &said);
         }
         // Errors, then what is new, then the rest. The signature line has said
         // what `unsigned` and `signer_not_checked` say.
@@ -194,8 +209,12 @@ impl Report {
                 }
                 line(out, head, &said);
             }
-            if of.len() > quota {
-                line(out, head, &tr!("... and {count} more of the kind {kind} (--all lists them)", count = of.len() - quota, kind));
+            // Also those that were counted and not kept.
+            let kept = self.findings.iter().filter(|f| f.code == *kind).count();
+            let unlisted = self.totals.get(kind).map_or(0, |total| total.saturating_sub(kept));
+            let more = of.len().saturating_sub(quota) + unlisted;
+            if more > 0 {
+                line(out, head, &tr!("... and {count} more of the kind {kind} (--all lists them)", count = more, kind));
             }
         }
     }
@@ -223,6 +242,7 @@ impl Report {
                 "fetcher" => tr!("programs in the image that fetch from the network (curl, git ...): {count}", count),
                 "unpackaged" => tr!("programs and scripts in no distribution package: {count}", count),
                 "changed_file" => tr!("new or changed files of the package: {count}", count),
+                "omitted" => tr!("files with more network calls or addresses than are listed: {count}", count),
                 _ => {
                     let mut hosts: Vec<&str> = of.iter().map(|f| f.value.as_str()).collect();
                     hosts.sort_unstable();
@@ -352,6 +372,9 @@ fn sentence(f: &Finding) -> String {
         "new_destination" => tr!("sends to a new or wider place: {value}", value),
         "new_action" => tr!("a new or wider action: {value}", value),
         "new_route" => tr!("a new or changed route: {value}", value),
+        "changed_field" => tr!("the manifest changed in: {value}", value),
+        "removed_file" => tr!("a file of the older version is gone: {value}", value),
+        "omitted" => tr!("more than are listed ({value}) in {file}", value, file),
         "network_imports" => tr!("imports network functions: {file}", file),
         "dlopen" => tr!("loads code while running: {file}", file),
         "ptrace" => tr!("can trace other programs: {file}", file),

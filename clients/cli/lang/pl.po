@@ -1627,6 +1627,10 @@ msgid "Compared with version {version}."
 msgstr "Porównano z wersją {version}."
 
 #: clients/cli/src/plugin/screen.rs
+msgid "The signatures of that older file are NOT verified."
+msgstr "Podpisy tego starszego pliku NIE są sprawdzone."
+
+#: clients/cli/src/plugin/screen.rs
 msgid "ERROR"
 msgstr "BŁĄD"
 
@@ -1709,6 +1713,10 @@ msgstr "programy i skrypty spoza pakietów dystrybucji: {count}"
 #: clients/cli/src/plugin/screen.rs
 msgid "new or changed files of the package: {count}"
 msgstr "nowe lub zmienione pliki paczki: {count}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "files with more network calls or addresses than are listed: {count}"
+msgstr "pliki z większą liczbą wywołań sieciowych lub adresów, niż wypisano: {count}"
 
 #: clients/cli/src/plugin/screen.rs
 msgid "servers not in sends_to whose addresses stand in programs and files: {count}"
@@ -1833,6 +1841,18 @@ msgstr "nowa lub szersza akcja: {value}"
 #: clients/cli/src/plugin/screen.rs
 msgid "a new or changed route: {value}"
 msgstr "nowa lub zmieniona trasa: {value}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "the manifest changed in: {value}"
+msgstr "manifest zmienił się w polu: {value}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "a file of the older version is gone: {value}"
+msgstr "zniknął plik starszej wersji: {value}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "more than are listed ({value}) in {file}"
+msgstr "więcej, niż wypisano ({value}), w {file}"
 
 #: clients/cli/src/plugin/screen.rs
 msgid "imports network functions: {file}"

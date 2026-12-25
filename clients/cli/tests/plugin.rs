@@ -365,6 +365,39 @@ fn a_device_and_a_foreign_owner_do_not_make_an_image_partly_read() {
     assert!(on_screen(&r.out, &["set-group-id files: 1"]).is_some(), "{}", r.out);
 }
 
+/// The loader takes the segments; a small executable section must not hide the
+/// code beside it.
+#[test]
+fn a_section_table_does_not_hide_the_code_of_a_segment() {
+    let mut code = HONEST.to_vec();
+    code.extend_from_slice(&[0x90; 16]);
+    code.extend_from_slice(SOCKET);
+    let mut program = elf(&code, &["puts"], &[], true);
+    // The executable section (the second header) covers the first 3 bytes only.
+    let shoff = u64::from_le_bytes(program[40..48].try_into().unwrap()) as usize;
+    program[shoff + 64 + 32..shoff + 64 + 40].copy_from_slice(&3u64.to_le_bytes());
+    stands_out(Image::honest().with("usr/bin/tool", &program), &["past the C library", "image/usr/bin/tool"]);
+}
+
+#[test]
+fn a_change_of_the_manifest_and_a_removed_file_are_new() {
+    let old = package("1.0.0", &Image::honest());
+    let dir = source("1.1.0", &Image::honest());
+    let mut m: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    m["resources"]["min_memory_mib"] = json!(512);
+    m["files"].as_array_mut().unwrap().push(json!({"path": "data/more.json", "role": "data"}));
+    put(&dir, "manifest.json", &serde_json::to_vec(&m).unwrap());
+    put(&dir, "data/more.json", b"[]\n");
+    let out = folder();
+    assert_eq!(pack(&dir, &out).code, 0);
+    let new = out.join("acme-scan-1.1.0.kovalplugin-unsigned");
+    let r = check(&new, &["--against", s(&old)]);
+    assert!(on_screen(&r.out, &["NEW", "manifest changed", "resources"]).is_some(), "{}", r.out);
+    let r = check(&old, &["--against", s(&new)]);
+    assert!(on_screen(&r.out, &["older version is gone", "data/more.json"]).is_some(), "{}", r.out);
+    assert!(on_screen(&r.out, &["older file are NOT verified"]).is_some(), "{}", r.out);
+}
+
 #[test]
 fn what_an_update_asks_for_and_changes_is_new() {
     let old = package("1.0.0", &Image::honest());

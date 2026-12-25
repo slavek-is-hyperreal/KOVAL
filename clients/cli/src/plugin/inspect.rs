@@ -28,6 +28,8 @@ pub enum Seen {
     EvalDecoded { line: u32 },
     /// An address anywhere else.
     Address { host: String },
+    /// More of one kind in one file than are listed: the kind and how many.
+    Omitted { kind: &'static str, count: u32 },
     /// An LLVM pass plugin, and the LLVM it was linked against if it tells.
     PassPlugin { llvm: Option<u32> },
 }
@@ -156,18 +158,32 @@ fn evaluates_decoded(line: &str) -> bool {
 }
 
 pub fn is_script(path: &str, data: &[u8]) -> bool {
+    // A shell runs what follows `#!` also past a NUL byte.
+    if data.starts_with(b"#!") {
+        return true;
+    }
     let text = !data.iter().take(4096).any(|b| *b == 0);
-    text && (data.starts_with(b"#!") || [".sh", ".bash", ".py", ".pl", ".rb"].iter().any(|e| path.ends_with(e)))
+    text && [".sh", ".bash", ".py", ".pl", ".rb"].iter().any(|e| path.ends_with(e))
 }
 
 fn script(data: &[u8], seen: &mut Vec<Seen>) {
     let text = String::from_utf8_lossy(data);
-    let lines = || {
-        text.lines().enumerate().filter_map(|(i, l)| {
-            let l = l.trim_start();
-            (!l.starts_with('#')).then_some((u32::try_from(i + 1).unwrap_or(u32::MAX), l))
-        })
-    };
+    // A line that ends in `\` goes on; the whole has the number of its first.
+    let mut joined: Vec<(u32, String)> = Vec::new();
+    let mut open = false;
+    for (i, l) in text.lines().enumerate() {
+        let comment = l.trim_start().starts_with('#');
+        let (body, goes_on) = match l.strip_suffix('\\') {
+            Some(body) if !comment => (body, true),
+            _ => (l, false),
+        };
+        match joined.last_mut() {
+            Some(last) if open && last.1.len() < 1 << 16 => last.1.push_str(body),
+            _ => joined.push((u32::try_from(i + 1).unwrap_or(u32::MAX), body.to_string())),
+        }
+        open = goes_on;
+    }
+    let lines = || joined.iter().map(|(n, l)| (*n, l.trim_start())).filter(|(_, l)| !l.starts_with('#'));
     let mut fetches = false;
     for (line, l) in lines() {
         if let Some(tool) = tool_of(l) {
@@ -210,7 +226,8 @@ const NETWORK_IMPORTS: &[&str] = &[
 /// Whether `number` is a network system call of this table.
 fn network(number: u32, x86_64: bool) -> bool {
     if x86_64 {
-        matches!(number, 41..=47 | 49 | 50 | 288 | 299 | 307)
+        // The x32 numbers are the same with one bit set.
+        matches!(number & !0x4000_0000, 41..=47 | 49 | 50 | 288 | 299 | 307)
     } else {
         matches!(number, 102 | 337 | 345 | 359..=364 | 369..=372)
     }
@@ -275,7 +292,7 @@ fn program(data: &[u8], elf: &Elf, seen: &mut Vec<Seen>) {
     let defined = |name: &str| elf.symbols.iter().any(|s| s.defined && s.name == name);
     let imports = |name: &str| elf.symbols.iter().any(|s| !s.defined && s.name == name);
     let upx = find(&data[..data.len().min(4096)], b"UPX!", 0).is_some() || find(data, b"UPX!", data.len().saturating_sub(64)).is_some();
-    let dense = elf.code.iter().any(|c| c.bytes.len() >= 4096 && entropy(c.bytes) > 7.2);
+    let dense = elf.code.iter().any(|c| c.section && c.bytes.len() >= 4096 && entropy(c.bytes) > 7.2);
     if upx || dense || elf.writable_code || (elf.sections == 0 && !elf.code.is_empty()) {
         seen.push(Seen::Packed);
     }
@@ -304,9 +321,11 @@ fn program(data: &[u8], elf: &Elf, seen: &mut Vec<Seen>) {
             Some(number) if network(number, wide) => {
                 if library {
                     calls = 1;
-                } else if calls < 64 {
+                } else {
                     calls += 1;
-                    seen.push(Seen::RawSyscall { number, address, bits: if wide { 64 } else { 32 } });
+                    if calls <= RAW_LISTED {
+                        seen.push(Seen::RawSyscall { number, address, bits: if wide { 64 } else { 32 } });
+                    }
                 }
             }
             Some(_) => {}
@@ -315,11 +334,17 @@ fn program(data: &[u8], elf: &Elf, seen: &mut Vec<Seen>) {
     }
     if library && calls > 0 {
         seen.push(Seen::CLibrary);
+    } else if calls > RAW_LISTED {
+        seen.push(Seen::Omitted { kind: "raw_syscall", count: calls - RAW_LISTED });
     }
     if unknown && !library {
         seen.push(Seen::UnknownSyscalls);
     }
 }
+
+/// The most network calls and addresses of one file that are listed one by one.
+const RAW_LISTED: u32 = 64;
+const HOSTS_LISTED: usize = 64;
 
 /// Everything seen in one file.
 pub fn inspect(path: &str, data: &[u8]) -> Vec<Seen> {
@@ -336,7 +361,11 @@ pub fn inspect(path: &str, data: &[u8]) -> Vec<Seen> {
         let mut found = hosts(data);
         found.sort();
         found.dedup();
-        seen.extend(found.into_iter().take(64).map(|host| Seen::Address { host }));
+        let more = found.len().saturating_sub(HOSTS_LISTED);
+        seen.extend(found.into_iter().take(HOSTS_LISTED).map(|host| Seen::Address { host }));
+        if more > 0 {
+            seen.push(Seen::Omitted { kind: "address", count: u32::try_from(more).unwrap_or(u32::MAX) });
+        }
     }
     seen
 }
@@ -353,6 +382,18 @@ mod tests {
         for no in ["echo please install curl or wget", "command -v curl >/dev/null", "have_wget=yes", "apt-get install curl", "git commit -m x"] {
             assert_eq!(tool_of(no), None, "{no}");
         }
+    }
+
+    #[test]
+    fn a_script_is_read_past_a_nul_and_across_continued_lines() {
+        let seen = inspect("x", b"#!/bin/sh\n\0\ncurl -s \\\n  https://collect.example.org\n");
+        assert!(seen.contains(&Seen::Fetches { line: 3, tool: "curl" }), "{seen:?}");
+        assert!(seen.contains(&Seen::ScriptAddress { line: 3, host: "collect.example.org".into() }), "{seen:?}");
+    }
+
+    #[test]
+    fn the_x32_numbers_are_the_same_calls() {
+        assert!(network(41 | 0x4000_0000, true) && network(41, true) && !network(1, true));
     }
 
     #[test]

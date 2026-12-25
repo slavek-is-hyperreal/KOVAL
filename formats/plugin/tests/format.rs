@@ -371,3 +371,27 @@ fn errors_speak_polish_too() {
     let pl = koval_lang::Lang::find("pl").unwrap();
     assert!(e.text.show(pl).starts_with("nie można odczytać manifestu"), "{}", e.text.show(pl));
 }
+
+/// The author's unsigned file is read only by `Unproven`, which compares the
+/// files with the list.
+#[test]
+fn an_unsigned_file_is_no_package_and_a_changed_one_is_refused() {
+    use koval_plugin_format::package::{Package, Unproven};
+    let (m, files) = example("doctor", keys());
+    let manifest = canonical(&m);
+    let mut data = Vec::new();
+    package::write_unsigned(&mut data, &manifest, |p| Ok(&files[p][..])).unwrap();
+    let folder = Folder::new();
+    let path = folder.file("doctor-0.1.0.kovalplugin", &data);
+    let set = set_of(&[keys().publisher("koval-project")]).unwrap();
+    assert!(Package::open(&path, &set, Purpose::Import).is_err());
+    assert!(Package::open_in(&folder.0, "doctor-0.1.0.kovalplugin", &set, Purpose::Import).is_err());
+    let mut read = Unproven::open(&path).unwrap();
+    assert!(!read.has_signatures());
+    read.extract(&folder.0.join("out")).unwrap();
+    let at = data.len() - 30;
+    data[at] ^= 1;
+    let changed = folder.file("changed", &data);
+    assert!(Unproven::open(&changed).unwrap().extract(&folder.0.join("no")).is_err());
+    assert!(!folder.0.join("no").exists());
+}

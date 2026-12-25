@@ -7,7 +7,7 @@ use super::screen::{Finding, Level, Report};
 use super::{author, io_error, refused, Done, TempDir};
 use koval_client::error::{ErrorCode, KovalError};
 use koval_client::text;
-use koval_plugin_format::manifest::{Manifest, PluginKind, Role};
+use koval_plugin_format::manifest::{Manifest, ManifestData, PluginKind, Role};
 use koval_plugin_format::package::{Package, Unproven};
 use koval_plugin_format::publisher::{Publishers, Purpose};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -207,6 +207,7 @@ impl Look<'_> {
                     }
                 }
                 Seen::PassPlugin { llvm } => self.hooks.push((name.to_string(), llvm)),
+                Seen::Omitted { kind, count } => add(warning("omitted", name, format!("{kind}: {count}"))),
             }
         }
     }
@@ -418,9 +419,27 @@ fn changes(new: &Manifest, old: &Manifest, findings: &mut Findings) {
         }
     }
     for r in &new.api.routes {
-        if !old.api.routes.iter().any(|o| (&o.method, &o.path, o.answer, &o.needs, &o.job_access, &o.file) == (&r.method, &r.path, r.answer, &r.needs, &r.job_access, &r.file)) {
+        let same = |o: &&koval_plugin_format::manifest::Route| {
+            (&o.method, &o.path, o.answer, &o.needs, &o.job_access, &o.file, &o.select, &o.limits)
+                == (&r.method, &r.path, r.answer, &r.needs, &r.job_access, &r.file, &r.select, &r.limits)
+        };
+        if !old.api.routes.iter().any(|o| same(&o)) {
             add(Level::Warning, "new_route", &format!("{} {}", r.method, r.path));
         }
+    }
+    // Every other part of the manifest that decides what the plugin is or does.
+    let field = |m: &Manifest, name: &str| {
+        let data: &ManifestData = m;
+        serde_json::to_value(data).ok().and_then(|v| v.get(name).cloned())
+    };
+    for name in ["kind", "entry", "commands", "resources", "language", "provides", "scanner", "settings", "hardware_profile_versions", "renderers"] {
+        if field(new, name) != field(old, name) {
+            add(Level::Warning, "changed_field", name);
+        }
+    }
+    let paths: BTreeSet<&str> = new.files.iter().map(|f| f.path.as_str()).collect();
+    for f in old.files.iter().filter(|f| !paths.contains(f.path.as_str())) {
+        add(Level::Warning, "removed_file", &f.path);
     }
     let digests: BTreeSet<(&str, &str)> = old.files.iter().map(|f| (f.path.as_str(), f.sha384.as_str())).collect();
     for f in &new.files {
@@ -456,7 +475,7 @@ pub fn run(file: &Path, publisher: Option<&Path>, against: Option<&Path>, all: b
         let Some(before) = &old.manifest else {
             return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the file given with --against is not a package that can be read")));
         };
-        older = Some((before.version.clone(), old.digest.clone().unwrap_or_default()));
+        older = Some((before.version.clone(), old.digest.clone().unwrap_or_default(), old.signature));
         let known: HashSet<_> = old.findings.list.iter().map(key).collect();
         for f in &mut findings.list {
             f.new = Some(!known.contains(&key(f)));

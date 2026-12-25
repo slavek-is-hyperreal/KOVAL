@@ -41,7 +41,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("plugin_keys", "plugin keygen", &["publisher", "publisher_file", "keys"]),
     ("plugin_packed", "plugin pack", &["file", "bytes", "id", "version", "digest"]),
     ("plugin_signed", "plugin sign", &["file", "bytes", "id", "version", "digest", "publisher"]),
-    ("plugin_check", "plugin check (exit 0 nothing found, 5 warnings, 20 errors)", &["result", "plugin", "signature", "against", "totals", "findings"]),
+    ("plugin_check", "plugin check (exit 0 nothing found, 5 warnings, 20 errors)", &["result", "plugin", "signature", "against", "totals", "truncated", "findings"]),
     ("hardware_profile", "probe", &["profile"]),
     ("build_plan", "plan", &["project", "git_ref", "commit", "submodules", "backend", "build_system", "job_type", "target", "sandbox", "image", "toolchain", "source_date_epoch", "flags", "cache_defines", "swarog", "link_rules", "time_travel", "cache", "warnings"]),
     ("verified", "verify", &["verified", "artifact", "bundle", "keys", "revocations", "checks", "skipped_keys", "statement"]),

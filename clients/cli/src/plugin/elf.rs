@@ -5,6 +5,8 @@
 pub struct Code<'a> {
     pub address: u64,
     pub bytes: &'a [u8],
+    /// Named by a section; else only the loader's table makes it executable.
+    pub section: bool,
 }
 
 pub struct Symbol<'a> {
@@ -81,7 +83,7 @@ pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
         if kind == 1 && flags & 1 != 0 {
             elf.writable_code |= flags & 2 != 0;
             if let Some(b) = bytes(data, offset, size) {
-                segments.push(Code { address, bytes: b });
+                segments.push(Code { address, bytes: b, section: false });
             }
         }
     }
@@ -105,7 +107,7 @@ pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
         // SHF_EXECINSTR, not SHT_NOBITS
         if flags & 4 != 0 && kind != 8 {
             if let Some(b) = bytes(data, offset, size) {
-                elf.code.push(Code { address, bytes: b });
+                elf.code.push(Code { address, bytes: b, section: true });
             }
         }
         // SHT_DYNSYM
@@ -123,8 +125,32 @@ pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
             }
         }
     }
-    if elf.code.is_empty() {
-        elf.code = segments;
+    // The loader reads the segments and nothing else, so what a segment makes
+    // executable is read too where no executable section speaks of it.
+    for segment in segments {
+        for (address, bytes) in uncovered(&segment, &elf.code) {
+            elf.code.push(Code { address, bytes, section: false });
+        }
     }
     Some(elf)
+}
+
+/// The parts of `segment` that no executable section covers.
+fn uncovered<'a>(segment: &Code<'a>, sections: &[Code<'a>]) -> Vec<(u64, &'a [u8])> {
+    let start = segment.address;
+    let end = start.saturating_add(segment.bytes.len() as u64);
+    let mut covered: Vec<(u64, u64)> = sections.iter().filter(|c| c.section).map(|c| (c.address, c.address.saturating_add(c.bytes.len() as u64))).collect();
+    covered.sort_unstable();
+    covered.push((end, end));
+    let mut at = start;
+    let mut out = Vec::new();
+    for (from, to) in covered {
+        let until = from.min(end);
+        // Padding between sections is shorter than a call with its number.
+        if until.saturating_sub(at) >= 7 {
+            out.push((at, &segment.bytes[(at - start) as usize..(until - start) as usize]));
+        }
+        at = at.max(to.min(end));
+    }
+    out
 }
