@@ -236,19 +236,27 @@ Trials of 2026-12-21 to 23 for an Ivy Bridge CPU, on a test server with the curr
 
 ```
 koval/
-├── probe/        runs on the target device, collects the hardware profile
-├── schema/       shared types between probe and server, and the profile JSON Schema
-├── server/       HTTP API, queue, worker, sandbox, auth, SQLite
-├── core/         koval-client: typed client, token sources, renderers
-├── lang/         texts for people in more than one language
-├── cli/          the koval command-line tool
-├── provenance/   statements, post-quantum signatures, transparency log proofs
-├── panel/        koval-panel, the App Server of the OxiUI panel
-├── plugins/doctor/       swarog doctor
-├── plugins/swarog/       SIMD laddering LLVM pass, its rules and tests
+├── core/         what everybody must trust
+│   ├── server/   HTTP API, queue, worker, sandbox, auth, SQLite
+│   └── sandbox/  Firecracker jail helper and guest scripts
+├── formats/      what both sides speak
+│   ├── plugin/       the plugin file: its format and checks
+│   ├── schema/       shared types between probe and server, and the profile JSON Schema
+│   ├── provenance/   statements, post-quantum signatures, transparency log proofs
+│   └── lang/         texts for people in more than one language
+├── clients/      speak only through the API
+│   ├── client/   koval-client: typed client, token sources, renderers
+│   ├── cli/      the koval command-line tool
+│   ├── panel/    koval-panel, the App Server of the OxiUI panel
+│   └── probe/    runs on the target device, collects the hardware profile
+├── plugins/
+│   ├── c/        C and C++ guest image and build script
+│   ├── rust/     Rust guest image and build script
+│   ├── doctor/   swarog doctor
+│   └── swarog/   SIMD laddering LLVM pass, its rules and tests
 ├── cacheparams/  cache-parameters convention (CPC-1, Draft 2) and reference code
 ├── action/       GitHub Action built on swarog doctor
-├── deploy/       firecracker helper, guest image scripts, systemd, keycloak
+├── deploy/       installer, systemd, keycloak
 ├── scripts/      repository checks used by CI
 ├── site/         the project's static website
 ├── docs/         documentation

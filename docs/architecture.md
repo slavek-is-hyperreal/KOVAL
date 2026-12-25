@@ -25,6 +25,49 @@ provenance). And asking costs time, so the parts must not be too small. Of every
 of this table does it stand? The question "is it C?", still spread over the server, is the main place that does not
 follow the principle yet; P1 removes it.
 
+## Map of the folders
+
+```text
+core/     server/  sandbox/                        what everybody must trust
+formats/  plugin/  schema/  provenance/  lang/     what both sides speak; small, versioned
+clients/  client/  cli/  panel/  probe/            speak only through the API
+plugins/  c/  rust/  swarog/  doctor/              everything about one language or one tool
+deploy/  action/  cacheparams/                     around the parts: installing, the GitHub action, cache sizes
+docs/  site/  scripts/  ideas/  archive/           texts and tools of the repository itself
+```
+
+**Who may use whom.** "Use" means to depend on a crate, to compile a file in, or to read it from a script or a test.
+
+| From | May use |
+|---|---|
+| `formats/` | `formats/` |
+| `core/` | `core/`, `formats/` |
+| `clients/` | `clients/`, `formats/` |
+| `plugins/<id>/` | its own folder, `formats/` |
+| `deploy/`, `action/`, `cacheparams/` | anything but a plugin |
+
+Nobody uses a plugin, and no plugin uses another: one signed plugin file is built from its own folder and `formats/`
+alone, plus inputs from outside pinned by digest. The four parts also do not read `docs/`, `scripts/` or the files of
+the root; those folders may read everything, for their job is to check the rest. The server carries the finished
+static probes in its own `src/assets/`; `scripts/check-probes.py` compares them with `clients/probe/`.
+
+[`scripts/check-layers.py`](../scripts/check-layers.py) checks this in CI (`--list` shows every use between parts).
+Some uses break the rules today: they are listed one by one at the top of the script, each with the task that ends it.
+An entry that is no longer needed turns CI red, so the list only gets shorter. A new entry needs a reason that a
+reviewer accepts. The script does not see paths put together while a program runs, `cargo -p <name>`, or workflows.
+
+### Adding a plugin (planned)
+
+Loading a plugin from a file is not there yet; today `c`, `rust`, `swarog` and `doctor` are folders of this
+repository that the server and the images still reach into (the list above). The shape a plugin takes:
+
+1. One folder `plugins/<id>/` with `manifest.json`, its code or `image/`, `tests/`, `docs/`, `lang/` and `build.sh`.
+2. Crates in it depend only on crates of `formats/` and of the same folder. A rule file or a script that two sides
+   need goes to `formats/`, or is a copy that CI compares.
+3. `build.sh` works in a copy that holds only this folder and `formats/`.
+4. Nothing outside names the folder: the server learns about the plugin from its manifest.
+5. Add its crates to `members` in the root `Cargo.toml` and run `python3 -I scripts/check-layers.py`.
+
 ## The Whole System on One Page
 
 ```text
@@ -85,7 +128,7 @@ Koval is a Cargo workspace:
 - **doctor** (`swarog` binary and library, crate `swarog-doctor`): finds instructions a target CPU lacks; its feature table and guard proofs are also used by the server's scan (`swarog-doctor.md`).
 - **cacheparams/rust**, **plugins/swarog/helpers**, **plugins/swarog/rustc-wrapper**: the cache-parameters reference crate, SWARog's bitcode helpers and the `RUSTC_WRAPPER` of the Rust guest image.
 
-Also in the repository: `deploy/` (Firecracker helper and guest image scripts, systemd unit, Keycloak deployment) and `plugins/swarog/` (a separate LLVM tool, see below).
+Also in the repository: `core/sandbox/` (Firecracker helper and guest start scripts), `plugins/c/` and `plugins/rust/` (guest images and build scripts), `deploy/` (installer, systemd unit, Keycloak deployment) and `plugins/swarog/` (a separate LLVM tool, see below).
 
 ---
 
