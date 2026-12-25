@@ -750,3 +750,33 @@ async fn a_removed_key_is_dropped_although_its_successor_is_known() {
     assert!(check(&v, &token(&new)).await.is_ok());
     assert_eq!(check(&v, &token(&old)).await, Err(OidcError::Invalid("unknown key")), "an hour after the key was removed");
 }
+
+/// A provider that answers `/jwks` with whatever the test says.
+async fn provider_answering(keys: axum::response::Response<String>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let issuer = base.clone();
+    let app = Router::new()
+        .route("/.well-known/openid-configuration", get(move || async move { Json(json!({ "issuer": issuer, "jwks_uri": format!("{issuer}/jwks") })) }))
+        .route("/jwks", get(move || async move { keys }));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    base
+}
+
+/// Keys count only in a plain, whole answer of a sane size.
+#[tokio::test]
+async fn keys_in_a_redirect_an_error_or_a_huge_answer_do_not_count() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let set = json!({ "keys": [k.jwk()] }).to_string();
+    let answer = |status: u16, body: String| axum::http::Response::builder().status(status).header("location", "/elsewhere").body(body).unwrap();
+    for (status, body, good) in [(200, set.clone(), true), (307, set.clone(), false), (203, set.clone(), false), (500, set.clone(), false), (200, format!("{set}{}", " ".repeat(600 * 1024)), false)] {
+        let size = body.len();
+        let base = provider_answering(answer(status, body)).await;
+        let mut cfg = idp.cfg();
+        cfg.issuer = base.clone();
+        let v = OidcVerifier::new(cfg);
+        let r = check(&v, &k.mint(&with(&idp.claims(&["koval-read"]), "iss", json!(base)))).await;
+        assert_eq!(r.is_ok(), good, "{status}, {size} bytes: {r:?}");
+    }
+}
