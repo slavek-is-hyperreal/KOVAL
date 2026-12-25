@@ -1,3 +1,4 @@
 #!/bin/sh
 # KOVAL i686 toolchain: the assembler makes 32-bit objects.
-exec /usr/bin/as --32 "$@"
+# In a SWARog build KOVAL_AS is swarog-as (guest-build-c.sh).
+exec "${KOVAL_AS:-/usr/bin/as}" --32 "$@"

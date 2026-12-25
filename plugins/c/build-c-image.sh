@@ -110,7 +110,8 @@ for t in cc c++; do
 # KOVAL: clang 19 with the SWARog pass plugin. Target, opt-ins and report come from the
 # environment set by the server (SWAROG_TARGET_CPU, SWAROG_TARGET_FEATURES, SWAROG_ALLOW,
 # SWAROG_REPORT). -Wno-unused-command-line-argument: the plugin flag is unused when linking.
-exec /usr/bin/$drv -fpass-plugin=/usr/lib/koval/swarog/SWARogLower-llvm19.so -Wno-unused-command-line-argument "\$@"
+# swarog-cc: .s and .S files go through swarog-as (plugins/swarog/docs/assembly.md).
+exec /usr/lib/koval/swarog/bin/swarog-cc /usr/bin/$drv -fpass-plugin=/usr/lib/koval/swarog/SWARogLower-llvm19.so -Wno-unused-command-line-argument "\$@"
 WRAP
   chmod 755 "$STAGE/usr/lib/koval/swarog/bin/$t"
 done
@@ -130,7 +131,7 @@ for t in cc c++; do
   cat > "$I686/swarog/$t" <<WRAP
 #!/bin/sh
 # KOVAL: the SWARog compiler of a 32-bit build (see /usr/lib/koval/swarog/bin and ../bin/compiler).
-exec /usr/bin/$drv --target=i686-linux-gnu --sysroot=/usr/lib/koval/i686/sysroot \\
+exec /usr/lib/koval/swarog/bin/swarog-cc /usr/bin/$drv --target=i686-linux-gnu --sysroot=/usr/lib/koval/i686/sysroot \\
   -fpass-plugin=/usr/lib/koval/swarog/SWARogLower-llvm19.so -Wno-unused-command-line-argument \$KOVAL_CC_FLAGS "\$@"
 WRAP
   chmod 755 "$I686/swarog/$t"
@@ -192,6 +193,12 @@ chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp TMPDIR=/tmp sh -euc '
         -DSWAROG_HELPER_RUSTC=/usr/bin/rustc -DSWAROG_COMMIT=$COMMIT > cmake.log
   cmake --build build -j2 > build.log
   install -D -m 644 build/SWARogLower-llvm19.so /usr/lib/koval/swarog/SWARogLower-llvm19.so
+  # the assembler: as/ is put first on PATH in a SWARog build, and named to clang by swarog-cc
+  install -D -m 755 build/swarog-as /usr/lib/koval/swarog/bin/swarog-as
+  install -m 755 swarog/asm/swarog-cc /usr/lib/koval/swarog/bin/swarog-cc
+  mkdir -p /usr/lib/koval/swarog/as
+  for n in as x86_64-linux-gnu-as; do ln -s ../bin/swarog-as /usr/lib/koval/swarog/as/\$n; done
+  bash swarog/test/asm/image-smoke.sh /usr/lib/koval/swarog
   # smoke test: the AVX2 fixture kernel through the wrapper for Ivy Bridge, -O0 and -O2
   for o in O0 O2; do
     mkdir -p rep.\$o
@@ -249,11 +256,12 @@ chroot "\$R" env -i PATH=$CHROOT_PATH dpkg --audit > "\$R/tmp/swb/audit.txt"
 [ ! -e "\$R/usr/bin/rustc" ] && [ ! -e "\$R/usr/lib/rustlib" ] || { echo "rustc is still in the image" >&2; exit 1; }
 v=\$(chroot "\$R" /usr/bin/clang-19 --version | sed -n "s/.*clang version \\([0-9.]*\\).*/\\1/p" | head -1)
 sha=\$(sha256sum "\$R/usr/lib/koval/swarog/SWARogLower-llvm19.so" | cut -d" " -f1)
+as_sha=\$(cat "\$R/usr/lib/koval/swarog/bin/swarog-as" "\$R/usr/lib/koval/swarog/bin/swarog-cc" | sha256sum | cut -d" " -f1)
 smoke="cmake-avx2 kernel for ivybridge at -O0 and -O2: 0 instructions outside ivb (check-isa.sh); i686: gcc, clang and SWARog builds run on the Debian 12 sysroot, kernel for pentium-m clean"
 [ "$SWAROG_CTEST" = 1 ] && smoke="\$smoke; ctest without SDE (no mutation test): \$(tail -3 "\$R/tmp/swb/ctest.log" | grep -o "[0-9]*% tests passed.*" || true)"
 ver=\$(sed -n 's/^#define SWAROG_VERSION "\\(.*\\)"/\\1/p' "\$R/tmp/swb/swarog/lib/SWARogLower.cpp")
-printf '{\n  "swarog_version": "%s",\n  "commit": "%s",\n  "source_sha256": "%s",\n  "llvm_version": "%s",\n  "llvm_package": "%s",\n  "helper_compiler": "%s",\n  "plugin_path": "/usr/lib/koval/swarog/SWARogLower-llvm19.so",\n  "plugin_sha256": "%s",\n  "smoke_test": "%s"\n}\n' \
-  "\$ver" "$COMMIT" "$SRC_SHA" "\$v" "$LLVM_PKG_VERSION" "\$helper" "\$sha" "\$smoke" > "\$R/etc/koval/swarog.json"
+printf '{\n  "swarog_version": "%s",\n  "commit": "%s",\n  "source_sha256": "%s",\n  "llvm_version": "%s",\n  "llvm_package": "%s",\n  "helper_compiler": "%s",\n  "plugin_path": "/usr/lib/koval/swarog/SWARogLower-llvm19.so",\n  "plugin_sha256": "%s",\n  "assembler_sha256": "%s",\n  "smoke_test": "%s"\n}\n' \
+  "\$ver" "$COMMIT" "$SRC_SHA" "\$v" "$LLVM_PKG_VERSION" "\$helper" "\$sha" "\$as_sha" "\$smoke" > "\$R/etc/koval/swarog.json"
 rm -r "\$R/tmp/swb" "\$R/tmp/swarog-src.tar" "\$R/tmp/fixture.tar"
 HOOK
 chmod 755 "$STAGE/hook-swarog.sh"

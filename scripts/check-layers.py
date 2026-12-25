@@ -46,7 +46,7 @@ _except("11", "the server links the doctor", "core/server/Cargo.toml", "plugins/
 _except("11", "the doctor compiles SWARog's rules in; its test counts the folder", "plugins/doctor/src/rules.rs",
         "plugins/swarog/rules",
         *(f"plugins/swarog/rules/{n}.automagicon" for n in (
-            "amx avx avx512 bf16 bmi crypto float512 fma intext mem512 sse sse3avx system wide512").split()))
+            "amx asm avx avx512 bf16 bmi crypto float512 fma intext mem512 sse sse3avx system wide512").split()))
 _except("12", "the server compiles SWARog's link rules in and tests them with its tools", _S + "extlink.rs",
         *("plugins/swarog/rules/link" + p for p in ("", "/libc.automagicon", "/src/ct_memcmp.c", "/oracle/cmp3.c")),
         "plugins/swarog/tools/automagicon/automagicon.py")
