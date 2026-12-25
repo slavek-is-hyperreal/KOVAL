@@ -12,7 +12,7 @@ stays. The host's scan of the finished binary decides as before; nothing here re
 | LZCNT, POPCNT, MOVBE | `lzcnt popcnt movbe` | replaced |
 | ADX | `adcx adox` | replaced |
 | SSE3 to AVX-512, AES, SHA and others with vector registers | | stay, listed in the report with what they need |
-| the same instructions in inline assembly (`asm` in C and C++, `asm!` in Rust) | | not reached |
+| the same instructions in inline assembly (`asm` in C and C++, `asm!` in Rust) | | not reached (one exception below) |
 
 ## Which files it reads
 
@@ -22,6 +22,12 @@ C and C++ builds with SWARog (`[swarog]` in `koval.toml`). The build image has
 language `ASM`, `gcc` called by name, and `as` in a rule of a Makefile; for 64-bit and 32-bit
 targets. Not reached: an assembler called by its full path, `nasm` and `yasm` (`.asm` files), and
 the assembly of Rust projects.
+
+Two calls send more than assembly files through `swarog-as`: `gcc` called by name, because gcc
+always uses `as`, and a clang call that names a C file and an assembly file together. What the
+compiler wrote for the C files, inline assembly included, is then treated like a file, and the
+report names the line of the `asm` where the compiler marks it (gcc does). Nothing should rely on this: inline assembly
+is a stage of its own in the [roadmap](../../../docs/roadmap.md#assembly-automatic-replacement).
 
 With clang, a file goes through `swarog-as` first. If nothing was replaced, clang assembles the
 file itself, so the object is what it was before.
