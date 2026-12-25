@@ -8,6 +8,8 @@
 #   LLVM_BIN  bin dir of the LLVM to test with (see llvm-env.sh; ctest sets it)
 #   PLUGIN  path to the plugin          (default: <swarog>/build/SWARogLower-llvm<major>.so)
 #   SDE     path to the sde64 binary    (unset/missing: SDE-dependent tests are SKIPPED)
+#   CPUINFO file read for the processor's flags instead of /proc/cpuinfo, in the checks that say so
+#           (tzcnt/lzcnt controls, fmaspecial on the processor): for testing them
 #   WORK    scratch directory           (default: $TMPDIR/swarog-test-$$-work)
 #   CLANG OPT LLC TBLGEN LLVM_CONFIG  single-tool overrides (default: from LLVM_BIN, else *-18)
 #   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 badactor matrix
@@ -580,6 +582,41 @@ run_feat() {
 }
 
 # ---------------------------------------------------------------- tzcnt group
+# The controls run hand-written tzcnt/lzcnt on an SDE chip that lacks it and want BSF/BSR. SDE 10.17 hands these
+# bytes to the processor when the processor has the instruction, whatever chip it plays; only the processor's own
+# flags (bmi1 for tzcnt, abm for lzcnt) may excuse that. CPUINFO stands in for /proc/cpuinfo in a self-test.
+# control_verdict <output> <host flag> <regex: native result> <regex: BSF/BSR result>: prints pass, skip or fail
+control_verdict() {
+  if grep -q -E -- "$3" <<<"$1"; then
+    if grep -m1 '^flags' "${CPUINFO:-/proc/cpuinfo}" | grep -q -w -- "$2"; then echo skip; else echo fail; fi
+  elif grep -q -E -- "$4" <<<"$1"; then echo pass
+  else echo fail; fi
+}
+# sde_control <name> <chip> <binary> <host flag> <native regex> <BSF/BSR regex>
+sde_control() {
+  local out rc
+  out=$("$SDE" "$2" -- "$3" 2>&1); rc=$?
+  [ $rc = 0 ] || { bad "$1" "exit status $rc: $(head -c 200 <<<"$out")"; return; }
+  case $(control_verdict "$out" "$4" "$5" "$6") in
+    pass) ok "$1" ;;
+    skip) skip "$1" "could not be made: this processor has $4 and SDE $2 runs the instruction on it" ;;
+    *) bad "$1" "processor flag $4 does not explain: $(head -c 200 <<<"$out")" ;;
+  esac
+}
+TZ_NATIVE='^my_tzcnt\(0\)=32 my_tzcnt\(8\)=3$' TZ_BSF='^my_tzcnt\(0\)=[0-9]+ my_tzcnt\(8\)=3$'
+LZ_NATIVE='^my_lzcnt\(8\)=28 my_lzcnt\(0\)=32$' LZ_BSR='^my_lzcnt\(8\)=3 my_lzcnt\(0\)=other$'
+# the verdict itself, with made-up processors: needs no SDE
+control_selftest() {
+  printf 'flags\t\t: fpu sse2 abm bmi1\n' > "$1/with.cpuinfo"; printf 'flags\t\t: fpu sse2\n' > "$1/without.cpuinfo"
+  local t cpu out want
+  for t in "without|my_lzcnt(8)=28 my_lzcnt(0)=32|fail" "with|my_lzcnt(8)=28 my_lzcnt(0)=32|skip" \
+    "without|my_lzcnt(8)=3 my_lzcnt(0)=other|pass" "with|my_lzcnt(8)=3 my_lzcnt(0)=other|pass" "with||fail" \
+    "with|my_lzcnt(8)=7 my_lzcnt(0)=other|fail"; do
+    IFS='|' read -r cpu out want <<<"$t"
+    [ "$(CPUINFO=$1/$cpu.cpuinfo control_verdict "$out" abm "$LZ_NATIVE" "$LZ_BSR")" = "$want" ] || return 1
+  done
+}
+
 run_tzcnt() {
   echo "== tzcnt: BMI1-less targets and the F3 0F BC encoding"
   local B="$WORK/tzcnt"; mkdir -p "$B"
@@ -594,12 +631,11 @@ run_tzcnt() {
   done
   # 1b. control (the gate can fail): a HAND-WRITTEN tzcnt(0) is 32 on Haswell but not on
   # Merom, where F3 0F BC executes as BSF (destination undefined for a zero input)
+  check "tzcnt/control: only the processor's flags excuse a native result (made-up processors)" control_selftest "$B"
   if [ $HAVE_SDE = 1 ]; then
     $CLANG -O2 "$HERE/asm_tzcnt.c" "$HERE/tzcnt_hand_main.c" -o "$B/hand.bin"
     check "tzcnt/control: hand-written tzcnt(0)=32 on SDE Haswell" bash -c "'$SDE' -hsw -- $B/hand.bin | grep -q 'my_tzcnt(0)=32 '"
-    # on some machines SDE hands tzcnt and lzcnt to the processor, whatever chip it plays
-    if "$SDE" -mrm -- "$B/hand.bin" | grep -q 'my_tzcnt(0)=32 '; then skip "tzcnt/control on SDE Merom" "SDE executes tzcnt on this processor"
-    else check "tzcnt/control: hand-written tzcnt(0)!=32 on SDE Merom (executes as bsf)" bash -c "'$SDE' -mrm -- $B/hand.bin | grep -q 'my_tzcnt(0)='"; fi
+    sde_control "tzcnt/control: hand-written tzcnt(0)!=32 on SDE Merom (executes as bsf)" -mrm "$B/hand.bin" bmi1 "$TZ_NATIVE" "$TZ_BSF"
   fi
   # ---- stage 3: the same questions for LZCNT (F3 0F BD executes as BSR on a CPU without LZCNT)
   for cpu in core2 x86-64; do
@@ -626,8 +662,7 @@ run_tzcnt() {
     $CLANG -O2 "$HERE/asm_lzcnt.c" "$HERE/lzcnt_hand_main.c" -o "$B/lzhand.bin"
     check "lzcnt/control: hand-written lzcnt on SDE Haswell: lzcnt(8)=28 lzcnt(0)=32" bash -c "'$SDE' -hsw -- $B/lzhand.bin | grep -q 'my_lzcnt(8)=28 my_lzcnt(0)=32'"
     for chip in -mrm -p4p -ivb; do
-      if "$SDE" $chip -- "$B/lzhand.bin" | grep -q 'my_lzcnt(8)=28 my_lzcnt(0)=32'; then skip "lzcnt/control on SDE $chip" "SDE executes lzcnt on this processor"; continue; fi
-      check "lzcnt/control: hand-written lzcnt on SDE $chip executes as BSR: lzcnt(8)=3" bash -c "'$SDE' $chip -- $B/lzhand.bin | grep -q 'my_lzcnt(8)=3 my_lzcnt(0)=other'"
+      sde_control "lzcnt/control: hand-written lzcnt on SDE $chip executes as BSR: lzcnt(8)=3" $chip "$B/lzhand.bin" abm "$LZ_NATIVE" "$LZ_BSR"
     done
   fi
   # policy: unlike tzcnt there is NO NOTE tier: LLVM never emits lzcnt for a target without it,
