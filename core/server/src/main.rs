@@ -49,6 +49,11 @@ pub mod room;
 pub mod oidc;
 pub mod admin;
 pub mod passes;
+// The routes come with the coordinator's merge; then this allow goes.
+#[allow(dead_code)]
+pub mod access_request;
+#[allow(dead_code)]
+pub mod mail;
 pub mod provenance;
 pub mod live;
 pub mod apierr;
@@ -176,6 +181,15 @@ async fn main() {
         eprintln!("{warning}");
     }
 
+    let mailer = match mail::Settings::from_env() {
+        Ok(settings) => settings.map(|s| Arc::new(mail::Mailer::new(s))),
+        Err(e) => {
+            eprintln!("{}", e.show(koval_lang::Lang::ENGLISH));
+            eprintln!("{}", e.show(koval_lang::Lang::find("pl").unwrap_or(koval_lang::Lang::ENGLISH)));
+            std::process::exit(1);
+        }
+    };
+
     // One server per database: the queue and the running builds live in the
     // memory of one process. Held until the process ends.
     let _database_lock = match recovery::lock_database(std::path::Path::new(&db_path)) {
@@ -255,6 +269,10 @@ async fn main() {
     let worker = BuildWorker::new(shared_conn.clone(), receiver, artifacts_dir.clone());
     worker.start(recovered.backlog);
     println!("Background build worker pipeline started successfully.");
+
+    if let Some(m) = &mailer {
+        tokio::spawn(m.clone().run(shared_conn.clone()));
+    }
 
     // 8. Build App State and Axum Router
     let state = AppState {
