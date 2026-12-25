@@ -95,7 +95,7 @@ Also in the repository: `deploy/` (Firecracker helper and guest image scripts, s
  Target device                      Koval server (host)                          Sandbox
  -------------                      -------------------                          -------
  probe -> profile JSON
-        --- POST /build ------>  1. authenticate (KOVAL token or Keycloak JWT)
+        --- POST /build ------>  1. authenticate (JWT of the provider, or break-glass)
                                   2. rate limit (per principal), validate request
                                   3. save job "queued" in SQLite, push to bounded queue
                                   4. worker pops the job (up to KOVAL_MAX_CONCURRENT_BUILDS)
@@ -138,10 +138,12 @@ The guest images are our own: a Linux 6.18 kernel from kernel.org sources (signa
 
 ## Authentication, Authorization and Rate Limiting
 
-Two token types are accepted, selected by `KOVAL_AUTH_MODE` (`legacy` default, `both`, `oidc`):
+There is one way in, an OpenID Connect identity provider, and one exception:
 
-- **KOVAL API tokens.** A random 128-bit secret; the database keeps an indexed lookup id and a SHA-256 hash, so verification is one constant-time comparison (tokens created before this change carry a bcrypt hash and are migrated on first use). The first start bootstraps an admin token (from `KOVAL_ADMIN_TOKEN`, or written once to a 0600 file; never printed). Admin is a database flag. `server admin break-glass` creates a short-lived admin token on the host.
-- **Keycloak JWTs.** The server is an OIDC resource server: JWKS is fetched from the issuer's discovery document and cached, signature (ES384 only by default; `KOVAL_OIDC_ALGS` cannot enable 256-bit curves, `none` or `HS*`), `iss`, `aud`, `azp`, `exp` and `nbf` are checked, and Keycloak client roles `koval-read`, `koval-build`, `koval-admin` map to permissions. Each Keycloak `sub` is a row in `tokens` (hidden from `GET /tokens` by default), so jobs, webhooks and rate limits keep one integer owner key per user. See `auth-keycloak.md`.
+- **Access tokens (JWT).** The server is an OIDC resource server: JWKS is fetched from the issuer's discovery document and cached, signature (ES384 only; `KOVAL_OIDC_ALGS` cannot enable 256-bit curves, `none` or `HS*`), `iss`, `aud`, `azp`, `exp` and `nbf` are checked, and the client roles `koval-read`, `koval-build`, `koval-admin` (Keycloak's `resource_access` claim) map to permissions. Each `sub` is a row in `tokens`, so jobs, webhooks and rate limits keep one integer owner key per user. See `auth-keycloak.md`.
+- **Break-glass.** `server admin break-glass`, run on the host, creates an expiring admin token that needs no provider. The database keeps an indexed lookup id and a SHA-256 hash.
+
+The server does not start without an issuer. API tokens of earlier versions are switched off at start.
 
 Jobs are owned by their principal; another principal's job returns 404 unless the caller is an admin. A sliding-window rate limiter in SQLite (60 s window) answers `429` when exceeded.
 
@@ -151,7 +153,7 @@ Jobs are owned by their principal; another principal's job returns 404 unless th
 
 An embedded SQLite database (`KOVAL_DB`):
 
-1. **tokens**: KOVAL tokens and OIDC principals (`subject`, `oidc_admin`), active/revoked state, admin flag.
+1. **tokens**: principals of the identity provider and break-glass rows (and the switched-off API tokens of earlier versions) (`subject`, `oidc_admin`), active/revoked state, admin flag.
 2. **jobs**: every request: project, ref, the serialized hardware profile, status (`queued`, `building`, `done`, `failed`, `cancelled`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), `cmake_args`, the other build options of the request, `binary`, `package` and target (`request_json`, written last), the commit the worker built (`resolved_commit`), error text, artifact path.
 3. **pgo_profiles**: the instrumented job, the directory of its uploads and the merged `.profdata` of the last successful one.
 4. **artifacts**: checksums, sizes and paths of packages.

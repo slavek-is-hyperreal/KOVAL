@@ -115,8 +115,8 @@ configured": the installer warns about such a line.
 - It listens on `127.0.0.1:8090` (`KOVAL_BIND`, `KOVAL_PORT`). The template gives each VM 2 vCPUs and 4096 MiB (`KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB`; the server's own default is 2048 MiB). Put a
   TLS-terminating reverse proxy with hybrid post-quantum key exchange in
   front of it before exposing it to other machines.
-- The admin token is written once to `<data dir>/db/admin_token`. Read
-  it, store it, then delete the file.
+- Nobody signs in without the identity provider of `KOVAL_OIDC_ISSUER`
+  ([auth-keycloak.md](auth-keycloak.md)).
 - `NoNewPrivileges`, `ProtectKernelTunables`, `ProtectControlGroups` and
   `PrivateDevices` are not set, on purpose. `ProtectKernelTunables`
   overmounts parts of `/proc`, after which the kernel refuses the fresh

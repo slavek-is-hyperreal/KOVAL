@@ -1,4 +1,8 @@
-# Authentication and authorization with Keycloak
+# Authentication and authorization: the identity provider
+
+KOVAL lets people and machines in only through an OpenID Connect identity provider. There are no API tokens and no
+mode without accounts. `deploy/setup.sh` installs Keycloak for who has no provider; this page describes that setup, and
+[below](#a-provider-of-your-own) what another provider has to offer.
 
 Status: server verifier, CLI device flow, service accounts, break-glass,
 issuer discovery and the Keycloak deployment files are implemented (2026-12).
@@ -15,8 +19,7 @@ Keycloak; the panel is per user; the main panel is an OxiUI client.
 - One identity source for the CLI, the panel and agents.
 - Roles managed in Keycloak, not in KOVAL's SQLite.
 - Agents and CI authenticate without prompts.
-- Nothing breaks before Keycloak is deployed: existing KOVAL API tokens keep
-  working behind a flag during migration.
+- One way in. The one exception is local break-glass, for when the provider is broken.
 
 ## Components
 
@@ -33,9 +36,10 @@ Keycloak; the panel is per user; the main panel is an OxiUI client.
 
 ### KOVAL server = OIDC resource server
 
-- Configuration (env): `KOVAL_OIDC_ISSUER` (realm URL), `KOVAL_OIDC_AUDIENCE`
-  (client id of the KOVAL API), `KOVAL_AUTH_MODE` = `legacy` | `oidc` | `both`
-  (default `legacy` until Keycloak exists; `both` during migration).
+- Configuration (env): `KOVAL_OIDC_ISSUER` (the issuer address; required, the server does not start without it),
+  `KOVAL_OIDC_AUDIENCE` (client id of the KOVAL API). `KOVAL_AUTH_MODE` is empty or `oidc`; the values `legacy` and
+  `both` of earlier versions stop the server with a sentence that says what to set. The provider is not asked at
+  start, so the server runs, and break-glass works, while the provider is down.
 - JWKS fetched from the issuer's discovery document, cached, refreshed on
   unknown `kid` (rate-limited, so a flood of bogus `kid`s cannot make KOVAL
   hammer Keycloak).
@@ -58,7 +62,7 @@ Keycloak client roles on the `koval-api` client (read from the token's
 |-----------------|--------------------------------------------------------------------|
 | `koval-read`    | read own builds, logs, artifacts, job list, webhook list           |
 | `koval-build`   | submit builds, create webhooks, upload PGO profiles (implies read) |
-| `koval-admin`   | read any job by id, list all jobs, cancel any job, manage tokens and blocked users (implies build) |
+| `koval-admin`   | read any job by id, list all jobs, cancel any job, list, block and restore accounts (implies build) |
 
 Planned for `koval-admin`: users' quotas, sandbox health, images, cache
 management (not implemented yet).
@@ -78,7 +82,7 @@ human: it fails with a clear code unless a non-interactive source is set.
 #### Issuer discovery
 
 The server publishes `GET /auth/config` (unauthenticated, no secrets):
-`{"schema":1,"mode":"legacy|both|oidc","issuer":<string|null>,"audience":"koval-api","cli_client_id":"koval-cli"}`.
+`{"schema":1,"mode":"oidc","issuer":<string>,"audience":"koval-api","cli_client_id":"koval-cli"}`.
 When `KOVAL_OIDC_ISSUER` is not set, the CLI uses a manually stored issuer
 (`koval config set-issuer`) and otherwise this endpoint, caching the result in
 its config file. Rules: the issuer must be https (http only on loopback), the
@@ -95,8 +99,8 @@ needs. CLI reads `KOVAL_OIDC_CLIENT_ID` and the secret from
 leak into process listings or child environments). Short-lived access tokens
 are fetched automatically; zero prompts.
 
-In the CLI all sources sit behind one `TokenSource` interface (env token,
-config file, device flow, service account); the lookup order is in
+In the CLI all sources sit behind one `TokenSource` interface (`KOVAL_TOKEN`,
+service account, device flow); the lookup order is in
 [cli.md](cli.md#7-authentication-token-sources-and-keycloak-login).
 
 ### Panel (OxiUI App Server)
@@ -174,11 +178,12 @@ Server environment:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `KOVAL_AUTH_MODE` | `legacy` | `legacy`, `both` or `oidc` |
-| `KOVAL_OIDC_ISSUER` | none | realm URL; https, or http on loopback only |
+| `KOVAL_AUTH_MODE` | empty | empty or `oidc`; anything else stops the server |
+| `KOVAL_OIDC_ISSUER` | none (required) | issuer address (a Keycloak realm URL); https, or http on loopback only |
 | `KOVAL_OIDC_AUDIENCE` | `koval-api` | required `aud` |
 | `KOVAL_OIDC_ALGS` | `ES384` | allow-list; only ES384 is supported |
-| `KOVAL_OIDC_CLIENTS` | `koval-cli,koval-panel` | allowed `azp` |
+| `KOVAL_OIDC_CLI_CLIENT` | `koval-cli` | the CLI's client id at the provider, announced by `GET /auth/config` |
+| `KOVAL_OIDC_CLIENTS` | the CLI client and `koval-panel` | allowed `azp` |
 | `KOVAL_OIDC_SERVICE_CLIENTS` | empty | extra `azp` values for service-account clients |
 | `KOVAL_OIDC_ROLE_CLIENT` | `koval-api` | client whose `resource_access` roles are read |
 
@@ -193,40 +198,62 @@ CLI environment: `KOVAL_OIDC_ISSUER`, `KOVAL_OIDC_CLIENT_ID` and
 `KOVAL_OIDC_CLIENT_SECRET_FILE` (service account), `KOVAL_OIDC_SESSION` (path of
 the stored login; default `oidc-session.json` next to the config file).
 
-Break-glass: `server admin break-glass [--ttl 1h] [--print]` (the `server`
-binary with the `admin` subcommand) runs on the server host and opens the
-database directly (`KOVAL_DB`); there is no HTTP route. It
-creates one expiring admin token (default 1 h, maximum 24 h) that is the only
-legacy-style token accepted in `oidc` mode, revokes any earlier break-glass
-token, and writes the secret to `break_glass_token` in the data directory with
-mode 0600. The token is printed only with `--print`. It is admin through
-`oidc_admin`, so it never counts as a bootstrap admin.
+## Break-glass: when the identity provider is broken
+
+Nobody can sign in while the provider is down or misconfigured. On the server host, somebody with access to the
+database makes a short-lived administrator token; no HTTP route does this and the provider is not asked:
+
+```bash
+sudo -u koval env KOVAL_DB=/srv/koval/db/koval.db /usr/local/lib/koval/koval-server admin break-glass --ttl 1h
+export KOVAL_TOKEN=$(sudo cat /srv/koval/db/break_glass_token)   # then use koval as usual
+```
+
+The default lifetime is 1 h, the maximum 24 h. A new one revokes the earlier one. The secret is written to
+`break_glass_token` in the database directory with mode 0600 and printed only with `--print`. The panel does not
+take it.
 
 - JWKS is fetched lazily from the discovery document and refetched on an
   unknown `kid`, at most once per 30 s for the whole process. Tokens with a
   disallowed `alg` or no `kid` never cause a fetch.
 - Each `sub` is a row in `tokens` (new nullable `subject` column and
   `oidc_admin`, additive migration), so jobs, webhooks and rate limits keep
-  their integer owner key. These rows are hidden from `GET /tokens` unless
-  `?include_oidc=true`; revoking one (`DELETE /tokens/:id`) blocks the user
+  their integer owner key. `GET /tokens` lists them; revoking one (`DELETE /tokens/:id`) blocks the user
   and `POST /tokens/:id/restore` unblocks them (see [api.md](api.md#d-restore-a-keycloak-principal)).
   Blocking also cancels the user's jobs and deactivates their webhooks; unblocking
   brings neither back (see [api.md](api.md#c-revoke-a-bearer-token)).
-  `koval-admin` sets `oidc_admin` per request; it never counts as a
-  bootstrap admin. `GET /whoami` returns `sub` (`legacy:<id>` for tokens).
+  `koval-admin` sets `oidc_admin` per request. `GET /whoami` returns `sub` (`legacy:<id>` for break-glass).
 - Which routes need which role is listed in [api.md](api.md#authentication).
   A valid token without enough role gets 403 `KV-A0003`.
 - CLI: `koval login` / `koval logout`, service account via
   `KOVAL_OIDC_CLIENT_ID` and `KOVAL_OIDC_CLIENT_SECRET_FILE`, with the
   settings and token order described in [cli.md](cli.md#7-authentication-token-sources-and-keycloak-login).
 
-## Migration
+## Upgrading an installation that used API tokens
 
-1. `KOVAL_AUTH_MODE=legacy` (default): KOVAL API tokens only.
-2. `both`: JWTs accepted; legacy tokens still work, mapped to a synthetic
-   `sub` (`legacy:<token id>`) with their current admin flag.
-3. `oidc`: legacy tokens rejected; admin can still create break-glass tokens
-   only via a local command on the server host (`server admin break-glass`).
+Run `deploy/setup.sh` of the new version **before** replacing the server program
+(`deploy/systemd/install-service.sh` refuses to replace it over settings the new server would not start with). The
+wizard installs Keycloak or takes your provider, and switches the server only after an administrator has really set up
+a second factor; until then the old sign-in stays.
+
+At its first start the new server switches off every API token in the database: their waiting jobs end `cancelled` and
+their webhooks are deactivated. Nothing is deleted. Jobs, logs, results and provenance of those owners (`legacy:<id>`)
+stay readable for an administrator (`koval job list --all`). A person starts with an empty cache of their own and
+registers webhooks again. A file `admin_token` in the database directory is dead and can be deleted.
+
+## A provider of your own
+
+The server takes any OpenID Connect provider that offers all of this:
+
+- an issuer address (https, or http on loopback) with a discovery document and JWKS;
+- access tokens that are JWTs signed with **ES384** (P-384): no other algorithm is accepted;
+- the device authorization grant, for `koval login` and the panel;
+- a public client for the CLI (`KOVAL_OIDC_CLI_CLIENT`, default `koval-cli`) and, for the panel, one for it;
+- in the access token: `aud` with KOVAL's audience, `azp` with the client id, and the roles where Keycloak puts them,
+  `resource_access.koval-api.roles`.
+
+The last point is the limit today. A provider that does not send that claim can sign people in, but **nobody gets any
+role** (every request answers 403), the administrator included; administration is then only break-glass. A mapping of
+other providers' claims is planned and does not exist.
 
 ## Tests
 
