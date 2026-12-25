@@ -134,10 +134,18 @@ pub struct Identity {
     pub azp: String,
     /// The roles the token carries, before any ceiling of its program.
     pub roles: Roles,
-    /// When the provider says it issued the token.
-    pub iat: Option<u64>,
     /// Who this is and what this request may do (`crate::rolemap`).
     pub decision: Decision,
+}
+
+/// A token of the provider that is good in itself, whatever it allows.
+#[derive(Debug)]
+pub struct Verified {
+    pub sub: String,
+    /// When the provider says it issued the token.
+    pub iat: Option<u64>,
+    /// `NoRole` when the token is good and carries no KOVAL role.
+    pub identity: Result<Identity, OidcError>,
 }
 
 /// The mapping while no role file is configured. Task 4 reads the file here.
@@ -320,8 +328,14 @@ impl OidcVerifier {
         Ok(set.keys.iter().filter_map(key_from_jwk).collect())
     }
 
-    /// Validates `token` against the cached keys. Pure and synchronous.
+    /// Tests only: who a token lets in.
+    #[cfg(test)]
     pub fn verify(&self, token: &str) -> Result<Identity, OidcError> {
+        self.read(token)?.identity
+    }
+
+    /// Validates `token` against the cached keys. Pure and synchronous.
+    pub fn read(&self, token: &str) -> Result<Verified, OidcError> {
         let header = decode_header(token).map_err(|_| OidcError::Invalid("malformed token"))?;
         // Allow-list first: this is the check that keeps `none`/HS* out even if
         // the library or a future key type would accept them.
@@ -371,7 +385,7 @@ impl OidcVerifier {
             .map(|r| Roles::from_names(r.roles.iter().map(|s| s.as_str())))
             .unwrap_or_default();
         if !roles.any() {
-            return Err(OidcError::NoRole);
+            return Ok(Verified { sub: c.sub, iat: c.iat, identity: Err(OidcError::NoRole) });
         }
         // Built at the first sign-in: tests change the lists of the clients
         // before that, never after.
@@ -380,7 +394,8 @@ impl OidcVerifier {
             eprintln!("oidc: token refused: {refused}");
             OidcError::Invalid("invalid token")
         })?;
-        Ok(Identity { sub: c.sub, preferred_username: c.preferred_username, azp, roles, iat: c.iat, decision })
+        let identity = Identity { sub: c.sub.clone(), preferred_username: c.preferred_username, azp, roles, decision };
+        Ok(Verified { sub: c.sub, iat: c.iat, identity: Ok(identity) })
     }
 }
 

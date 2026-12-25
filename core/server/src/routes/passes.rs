@@ -22,6 +22,7 @@ pub fn refusal(e: Refused) -> Response {
     match e {
         Refused::Code => crate::apierr::err(StatusCode::FORBIDDEN, "The code is not valid. Make a new one on the device where you are signed in."),
         Refused::Pass => crate::apierr::err(StatusCode::FORBIDDEN, "The install pass is not valid any more."),
+        Refused::Role => crate::apierr::err(StatusCode::FORBIDDEN, "role koval-build is required: a newer sign-in of yours came without it; sign in again"),
         Refused::TooMany(why) => crate::apierr::err_retry(StatusCode::TOO_MANY_REQUESTS, why, 60),
         Refused::Failed(m) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {m}")),
     }

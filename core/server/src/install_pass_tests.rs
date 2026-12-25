@@ -810,3 +810,23 @@ async fn an_installer_script_is_not_kept_by_caches() {
     assert_eq!(a.status, 200);
     assert_eq!(a.headers.get("cache-control").and_then(|v| v.to_str().ok()), Some("no-store"));
 }
+
+/// An access token lives a few minutes; a code made with it would live longer.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_token_makes_no_code_after_the_roles_are_gone() {
+    let r = rig().await;
+    let now = crate::clock::unix_now();
+    let token = |roles: &[&str], age: i64| r.key.mint(&with(&with(&with(&r.idp.claims(roles), "sub", json!("alice")), "iat", json!(now - age)), "exp", json!(now + 300 - age)));
+    let old = token(&["koval-build"], 60);
+    r.code(&old).await;
+    for (gone, status) in [(&["koval-read"][..], 200), (&[][..], 403)] {
+        assert_eq!(r.call("GET", "/whoami", Some(&token(gone, 30)), None).await.status, status);
+        let a = r.make(&old, PROJECT, "main").await;
+        assert_eq!(a.status, 403, "{}", a.body);
+        assert_eq!(r.count("SELECT COUNT(*) FROM install_grants WHERE ended_at IS NULL"), 0);
+    }
+    assert_eq!(r.make(&token(&["koval-build"], 0), PROJECT, "main").await.status, 201, "the role was given back");
+    // Somebody KOVAL never let in gets no row.
+    assert_eq!(r.call("GET", "/whoami", Some(&r.person("nobody", &[])), None).await.status, 403);
+    assert_eq!(r.count("SELECT COUNT(*) FROM tokens WHERE subject = 'nobody'"), 0);
+}

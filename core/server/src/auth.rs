@@ -244,10 +244,20 @@ pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str,
         rate_limit_check(conn, token.id, now, limit, poll)?;
         return Ok(SignedIn { token, kind: Kind::BreakGlass, rights });
     }
-    let id = match settings.oidc.verify(raw_token) {
+    let refuse = |e| match e {
+        OidcError::Invalid(r) => AuthError::Oidc(r),
+        OidcError::NoRole => AuthError::Forbidden("token carries no KOVAL role"),
+    };
+    let known = settings.oidc.read(raw_token).map_err(refuse)?;
+    let id = match known.identity {
         Ok(id) => id,
-        Err(OidcError::Invalid(r)) => return Err(AuthError::Oidc(r)),
-        Err(OidcError::NoRole) => return Err(AuthError::Forbidden("token carries no KOVAL role")),
+        Err(e) => {
+            // A person KOVAL knows has lost every role; nobody gets a row for this.
+            if let Some(row) = db::principal_row(conn, &settings.oidc.config().issuer, &known.sub)? {
+                crate::passes::note_build_role(conn, row, false, known.iat, crate::clock::unix_now())?;
+            }
+            return Err(refuse(e));
+        }
     };
     let decision = &id.decision;
     let (kind, written) = match decision.kind() {
@@ -258,10 +268,7 @@ pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str,
     let token = db::upsert_principal(conn, decision.issuer(), decision.subject(), written, &name, &crate::clock::stored(now))?;
     // What a person loses with the role ends at once. Looked at before the
     // ceiling of the program: a program that may only read takes nothing away.
-    if !id.roles.build {
-        let issued_before = id.iat.map_or(i64::MAX, |t| t.saturating_add(oidc::CLOCK_SKEW_S).min(i64::MAX as u64) as i64);
-        crate::passes::end_for_lost_role(conn, token.id, issued_before, crate::clock::unix_now())?;
-    }
+    crate::passes::note_build_role(conn, token.id, id.roles.build, known.iat, crate::clock::unix_now())?;
     if !token.is_active {
         return Err(AuthError::InactiveToken);
     }
