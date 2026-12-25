@@ -83,7 +83,8 @@ Programs go to `~/.local/bin`, or with `sudo` to `/usr/local/bin`; libraries, he
 - installs a library that programs would load instead of one of the system's (in your home: once `~/.local/lib` is in
   `LD_LIBRARY_PATH`),
 - installs a file that the desktop or the system starts by itself (systemd, D-Bus, udev, autostart) or that a language
-  runs at every start (such as Python's `*.pth`), or an entry of the menu that takes the place of one the system has. With `sudo` it asks about every entry of the menu.
+  runs at every start (such as Python's `*.pth`), or an entry of the menu that takes the place of one the system has. With
+  `sudo` it asks about every entry of the menu.
 
 Without a terminal it stops instead, installs nothing and shows the line that accepts exactly that list
 (`curl ... | KOVAL_INSTALL_REPLACE='...' sh`). Its own files are updated without a question.
