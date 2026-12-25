@@ -595,6 +595,10 @@ msgid "{count} entries"
 msgstr "wpisów: {count}"
 
 #: clients/cli/src/guard.rs
+msgid "{name}: {count} changed entries were listed but could not be fetched yet"
+msgstr ""
+
+#: clients/cli/src/guard.rs
 msgid "Update:"
 msgstr "Aktualizacja:"
 
