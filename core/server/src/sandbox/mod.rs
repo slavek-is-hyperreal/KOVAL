@@ -562,11 +562,25 @@ fn launch_direct(cfg: &Config, job_dir: &Path, timeout: u64) -> Result<(), Strin
     std::fs::write(&cfg_path, vm.to_string()).map_err(|e| e.to_string())?;
     let fc = cfg.firecracker.to_string_lossy().to_string();
     let cp = cfg_path.to_string_lossy().to_string();
-    let run = run_with_timeout_ex(&fc, &["--no-api", "--config-file", &cp, "--level", "Error"], &HashMap::new(), job_dir, timeout, Some(console_sink()), None);
+    // Its own messages come on the same stream as the console: the end is kept for the error.
+    let end = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (mut console, kept) = (console_sink(), end.clone());
+    let sink: StdoutSink = Box::new(move |b: &[u8]| {
+        let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+        kept.extend_from_slice(b);
+        let more = kept.len().saturating_sub(1000);
+        kept.drain(..more);
+        console(b)
+    });
+    let run = run_with_timeout_ex(&fc, &["--no-api", "--config-file", &cp, "--level", "Error"], &HashMap::new(), job_dir, timeout, Some(sink), None);
     flush_console();
     match run {
         Ok(out) if out.status.success() => Ok(()),
-        Ok(out) => Err(format!("firecracker exited with {}", out.status)),
+        Ok(out) => {
+            let said = [&out.stderr[..], &end.lock().unwrap_or_else(|e| e.into_inner())[..]].concat();
+            let said: String = String::from_utf8_lossy(&said).chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+            Err(format!("firecracker exited with {}: {}", out.status, said.trim()))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Err(format!("build timed out after {} s", timeout)),
         Err(e) if e.kind() == crate::worker::CANCELLED_KIND => Err("build cancelled".to_string()),
         Err(e) => Err(format!("firecracker: {}", e)),
