@@ -106,8 +106,8 @@ impl Reads {
         let nonce = Nonce::try_assume_unique_for_key(&sealed).ok()?;
         let body = self.key.open_in_place(nonce, Aad::from(of), &mut body).ok()?;
         let (kind, rest) = body.split_first()?;
-        let numbers: Vec<u64> = rest.chunks_exact(8).map(|c| u64::from_be_bytes(c.try_into().expect("8 bytes"))).collect();
-        let four = |from: usize| -> Option<[At; 4]> { numbers.get(from..from + 8)?.chunks_exact(2).map(|c| At { file: c[0], byte: c[1] }).collect::<Vec<_>>().try_into().ok() };
+        let numbers: Vec<u64> = rest.as_chunks::<8>().0.iter().map(|c| u64::from_be_bytes(*c)).collect();
+        let four = |from: usize| -> Option<[At; 4]> { numbers.get(from..from + 8)?.as_chunks::<2>().0.iter().map(|c| At { file: c[0], byte: c[1] }).collect::<Vec<_>>().try_into().ok() };
         match kind {
             0 => Some(Place::Back(four(0)?)),
             1 => Some(Place::Forward(four(0)?, four(8)?)),

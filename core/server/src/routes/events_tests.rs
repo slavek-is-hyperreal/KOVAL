@@ -81,13 +81,10 @@ impl World {
         serde_json::from_str::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string()
     }
 
-    #[track_caller]
-    fn get<'a>(&'a self, uri: &'a str, bearer: &'a str) -> impl std::future::Future<Output = Value> + 'a {
-        async move {
-            let (status, _, body) = self.ask("GET", uri, bearer, String::new()).await;
-            assert_eq!(status, 200, "{uri}: {body}");
-            serde_json::from_str(&body).unwrap()
-        }
+    async fn get(&self, uri: &str, bearer: &str) -> Value {
+        let (status, _, body) = self.ask("GET", uri, bearer, String::new()).await;
+        assert_eq!(status, 200, "{uri}: {body}");
+        serde_json::from_str(&body).unwrap()
     }
 
     async fn status(&self, uri: &str, bearer: &str) -> u16 {
