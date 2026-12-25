@@ -2581,10 +2581,6 @@ msgid "List every finding, not only the first screen"
 msgstr "Wypisz wszystkie znaleziska, nie tylko pierwszy ekran"
 
 #: koval --help
-msgid "Print CLI and output-contract versions"
-msgstr "Pokaż wersję programu i formatu wyników"
-
-#: koval --help
 msgid "Read the server's event log: what you did and what happened to your builds, or everybody's (administrators)"
 msgstr "Dziennik zdarzeń serwera: co robisz i co dzieje się z Twoimi zadaniami, albo zdarzenia wszystkich (administratorzy)"
 
@@ -2639,3 +2635,7 @@ msgstr "Folder z plikami .jsonl"
 #: koval --help
 msgid "The last line of a class as noted elsewhere: shows a cut or rewritten end (repeatable)"
 msgstr "Ostatni wiersz klasy zanotowany gdzie indziej: pokazuje ucięty albo przepisany koniec (można powtórzyć)"
+
+#: koval --help
+msgid "Print CLI and output-contract versions"
+msgstr "Pokaż wersję programu i formatu wyników"
