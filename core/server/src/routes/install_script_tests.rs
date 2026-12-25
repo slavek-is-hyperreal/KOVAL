@@ -23,6 +23,8 @@ pub(crate) enum Shell {
     DashBusyboxTools,
     /// BusyBox `sh`, which runs its own tools whatever `PATH` says.
     Busybox,
+    /// `bash` with the system's GNU tools; only in the tests that say so ([`shells_and_bash`]).
+    Bash,
 }
 
 pub(crate) fn program(name: &str) -> Option<PathBuf> {
@@ -44,6 +46,26 @@ pub(crate) fn shells() -> Vec<Shell> {
     assert!(!all.is_empty(), "neither dash nor busybox is installed: the installer was not run");
     eprintln!("installer run with: {all:?}");
     all
+}
+
+fn shells_and_bash() -> Vec<Shell> {
+    let mut all = shells();
+    if program("bash").is_some() {
+        all.push(Shell::Bash);
+    }
+    all
+}
+
+/// `shell` as the start of a command line, in a session of its own (no terminal).
+fn alone(shell: Shell, before: &[&str]) -> Command {
+    let mut command = Command::new(program("setsid").expect("the test needs setsid"));
+    command.args(before);
+    match shell {
+        Shell::Busybox => command.arg(program("busybox").unwrap()).arg("sh"),
+        Shell::Bash => command.arg(program("bash").unwrap()),
+        _ => command.arg(program("dash").unwrap()),
+    };
+    command
 }
 
 // --- archives, written header by header so that every kind of entry can be made ---
@@ -144,13 +166,15 @@ struct Served {
     status: Option<String>,
     /// The answer to the build request, instead of the ordinary one.
     build: Option<String>,
+    /// What is served after the archive was downloaded once: the next version of the program.
+    next: Option<Box<Served>>,
 }
 
 impl Served {
     fn of(entries: &[Entry]) -> Self {
         let archive = archive(entries);
         let sha = format!("\"{}\"", hex(&archive));
-        Served { archive, sha, bundle: true, down: 0, redirect: None, status: None, build: None }
+        Served { archive, sha, bundle: true, down: 0, redirect: None, status: None, build: None, next: None }
     }
 }
 
@@ -159,10 +183,18 @@ fn hex(data: &[u8]) -> String {
 }
 
 fn serve(served: Served) -> (String, Arc<Mutex<Vec<String>>>) {
+    let (url, seen, _) = serve_and_keep(served);
+    (url, seen)
+}
+
+/// The address, the paths that were asked for, and all that arrived: headers and bodies.
+fn serve_and_keep(mut served: Served) -> (String, Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<u8>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = seen.clone();
+    let all = Arc::new(Mutex::new(Vec::new()));
+    let kept = all.clone();
     let polls = Arc::new(AtomicUsize::new(0));
     // The thread ends with the test process.
     std::thread::spawn(move || {
@@ -177,11 +209,14 @@ fn serve(served: Served) -> (String, Arc<Mutex<Vec<String>>>) {
                 if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
                     break;
                 }
+                kept.lock().unwrap().extend_from_slice(line.as_bytes());
                 if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                     length = v.trim().parse().unwrap();
                 }
             }
-            std::io::copy(&mut reader.take(length), &mut std::io::sink()).ok();
+            let mut body = Vec::new();
+            reader.take(length).read_to_end(&mut body).ok();
+            kept.lock().unwrap().extend_from_slice(&body);
             let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
             log.lock().unwrap().push(path.clone());
             if let Some((_, status, to)) = served.redirect.as_ref().filter(|(prefix, ..)| path.starts_with(prefix)) {
@@ -208,9 +243,14 @@ fn serve(served: Served) -> (String, Arc<Mutex<Vec<String>>>) {
             let head = format!("HTTP/1.1 {code}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
             stream.write_all(head.as_bytes()).ok();
             stream.write_all(&body).ok();
+            if path == "/build/job-1/binary" {
+                if let Some(next) = served.next.take() {
+                    served = *next;
+                }
+            }
         }
     });
-    (url, seen)
+    (url, seen, all)
 }
 
 // --- the machine the script runs on ---
@@ -240,7 +280,7 @@ impl Machine {
         m.tool("sha256sum");
         // With the BusyBox tools there is no curl: the script uses its wget.
         match shell {
-            Shell::Dash => m.tool("curl"),
+            Shell::Dash | Shell::Bash => m.tool("curl"),
             _ => m.tool("wget"),
         }
         // A busy wait would make the retry tests slow.
@@ -251,7 +291,7 @@ impl Machine {
 
     pub(crate) fn tool(&self, name: &str) {
         let real = match (self.shell, name) {
-            (Shell::Dash, _) | (_, "curl" | "shasum" | "openssl") => program(name),
+            (Shell::Dash | Shell::Bash, _) | (_, "curl" | "shasum" | "openssl") => program(name),
             _ => program("busybox"),
         };
         let real = real.unwrap_or_else(|| panic!("the test needs '{name}'"));
@@ -292,18 +332,17 @@ impl Machine {
     /// [`Machine::run`] with a script changed on the way.
     fn run_edited(&self, served: Served, env: &[(&str, &str)], edit: impl Fn(String) -> String) -> Run {
         let (url, seen) = serve(served);
+        self.run_at(&url, &seen, env, edit)
+    }
+
+    /// [`Machine::run_edited`] with a server that is already there.
+    fn run_at(&self, url: &str, seen: &Mutex<Vec<String>>, env: &[(&str, &str)], edit: impl Fn(String) -> String) -> Run {
         let template = include_str!("../assets/install.sh");
-        let script = render_install_script(template, &url, "https://example.com/p", "main", ProbeChoice::default()).unwrap();
+        let script = render_install_script(template, url, "https://example.com/p", "main", ProbeChoice::default()).unwrap();
         let path = self.root.join("install.sh");
         std::fs::write(&path, edit(script)).unwrap();
         // Piped into the shell, as with `curl ... | sh`; `setsid`: there is no terminal to ask.
-        let mut command = Command::new(program("setsid").expect("the test needs setsid"));
-        command.arg("-w");
-        match self.shell {
-            Shell::Busybox => command.arg(program("busybox").unwrap()).arg("sh"),
-            _ => command.arg(program("dash").unwrap()),
-        };
-        let out = command
+        let out = alone(self.shell, &["-w"])
             .stdin(std::fs::File::open(&path).unwrap())
             .env_clear()
             .env("PATH", self.root.join("bin"))
@@ -318,6 +357,38 @@ impl Machine {
         let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         let requests = seen.lock().unwrap().clone();
         Run { ok: out.status.success(), out: text, requests }
+    }
+
+    /// The same in a terminal, where `typed` is typed.
+    fn run_in_a_terminal(&self, served: Served, typed: &str, edit: impl Fn(String) -> String) -> Run {
+        let (url, seen) = serve(served);
+        let script = render_install_script(include_str!("../assets/install.sh"), &url, "https://example.com/p", "main", ProbeChoice::default()).unwrap();
+        std::fs::write(self.root.join("install.sh"), edit(script)).unwrap();
+        let shell = match self.shell {
+            Shell::Busybox => format!("{} sh", program("busybox").unwrap().display()),
+            Shell::Bash => program("bash").unwrap().display().to_string(),
+            _ => program("dash").unwrap().display().to_string(),
+        };
+        let mut child = Command::new(program("script").expect("the test needs script(1)"))
+            .args(["-q", "-e", "-c", &format!("{shell} < '{}'", self.root.join("install.sh").display()), "/dev/null"])
+            .env_clear()
+            .env("PATH", self.root.join("bin"))
+            .env("SHELL", "/bin/sh")
+            .env("HOME", self.root.join("home"))
+            .env("TMPDIR", self.root.join("tmp"))
+            .env("KOVAL_LANG", "en")
+            .env("KOVAL_TOKEN", "tok")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Kept open until the end: its end would be an end of the terminal's input.
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(typed.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let requests = seen.lock().unwrap().clone();
+        Run { ok: out.status.success(), out: String::from_utf8_lossy(&out.stdout).into_owned(), requests }
     }
 
     pub(crate) fn installed(&self, path: &str) -> bool {
@@ -728,25 +799,21 @@ fn installer_runs_no_program_of_the_archive() {
     assert!(ran.is_empty(), "{}", ran.join("\n"));
 }
 
-/// Ctrl+C, a closed terminal or a stop leave neither the folder nor the bearer behind.
+/// Ctrl+C, a closed terminal or a stop leave neither the folder nor the bearer behind, and are seen as what they are.
 #[test]
 fn installer_leaves_nothing_behind_when_it_is_stopped() {
     let mut left = Vec::new();
-    for (shell, client) in clients() {
-        for signal in ["INT", "TERM"] {
+    let bash = program("bash").map(|_| (Shell::Bash, "curl"));
+    for (shell, client) in clients().into_iter().chain(bash) {
+        for (signal, number) in [("HUP", 1), ("INT", 2), ("TERM", 15)] {
             let m = machine_with(shell, client);
             let mut served = Served::of(&good());
             served.status = Some("{\"status\":\"building\"}".into());
             let (url, seen) = serve(served);
             let script = render_install_script(include_str!("../assets/install.sh"), &url, "https://example.com/p", "main", ProbeChoice::default()).unwrap();
             std::fs::write(m.root.join("install.sh"), script).unwrap();
-            let mut command = Command::new(program("setsid").unwrap());
-            command.arg(program("env").unwrap()).arg("--default-signal=INT,TERM");
-            match shell {
-                Shell::Busybox => command.arg(program("busybox").unwrap()).arg("sh"),
-                _ => command.arg(program("dash").unwrap()),
-            };
-            let mut child = command
+            let env = program("env").unwrap();
+            let mut child = alone(shell, &[env.to_str().unwrap(), "--default-signal=HUP,INT,TERM"])
                 .stdin(std::fs::File::open(m.root.join("install.sh")).unwrap())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -764,7 +831,10 @@ fn installer_leaves_nothing_behind_when_it_is_stopped() {
             }
             // the whole foreground group, as a terminal does it
             Command::new("sh").args(["-c", &format!("kill -s {signal} -- -{}", child.id())]).status().unwrap();
-            child.wait().unwrap();
+            let ended = std::os::unix::process::ExitStatusExt::signal(&child.wait().unwrap());
+            if ended != Some(number) {
+                left.push(format!("{shell:?} {client} {signal}: ended by {ended:?}"));
+            }
             std::thread::sleep(std::time::Duration::from_millis(200));
             let found = Command::new("grep").args(["-rl", "bearer-of-the-test"]).arg(m.root.join("tmp")).output().unwrap().stdout;
             let folders = std::fs::read_dir(m.root.join("tmp")).unwrap().count();
@@ -776,19 +846,28 @@ fn installer_leaves_nothing_behind_when_it_is_stopped() {
     assert!(left.is_empty(), "{}", left.join("\n"));
 }
 
-/// The first request with a one-time code carries the code: it does not follow a redirect either.
+/// The first request with a one-time code carries the code: it does not follow a redirect either. BusyBox wget always
+/// follows one, so its first request is one that holds no secret, and the only one.
 #[test]
 fn installer_sends_a_code_to_the_server_address_only() {
     let mut wrong = Vec::new();
     for (shell, client) in clients() {
         for status in [301, 302, 303, 307, 308] {
-            let (other, arrived) = serve(Served::of(&good()));
+            let (other, arrived, sent) = serve_and_keep(Served::of(&good()));
             let m = machine_with(shell, client);
             let mut served = Served::of(&good());
             served.redirect = Some(("/", status, other));
             let r = m.run(served, &[("KOVAL_TOKEN", ""), ("KOVAL_INSTALL_CODE", "ABCDEFGH")]);
-            assert_eq!(r.requests, ["/install-pass"], "{client} {status}: {}", r.out);
-            let arrived = arrived.lock().unwrap();
+            let mut arrived = arrived.lock().unwrap().clone();
+            if client == "busybox wget" {
+                assert!(r.requests.len() == 1 && r.requests[0].starts_with("/probe/static/"), "{client} {status}: {:?} {}", r.requests, r.out);
+                arrived.retain(|p| !p.starts_with("/probe/static/"));
+            } else {
+                assert_eq!(r.requests, ["/install-pass"], "{client} {status}: {}", r.out);
+            }
+            let sent = String::from_utf8_lossy(&sent.lock().unwrap()).to_uppercase();
+            assert!(!sent.contains("ABCDEFGH") && !sent.contains("AUTHORIZATION"), "{client} {status}: {sent}");
+            assert!(r.out.contains("answered with a redirect"), "{client} {status}: {}", r.out);
             if r.ok || !m.untouched() || !arrived.is_empty() {
                 wrong.push(format!("{client} {status}: arrived elsewhere: {arrived:?}"));
             }
@@ -807,5 +886,225 @@ fn installer_downloads_from_its_own_server_only() {
         served.build = Some(format!("{{\"status\":\"cached\",\"download_url\":\"{other}/x\",\"sha256\":{}}}", served.sha));
         let r = m.run(served, &[]);
         assert!(!r.ok && arrived.lock().unwrap().is_empty(), "{shell:?}: {:?}", arrived.lock().unwrap());
+    }
+}
+
+/// A wget that shows no headers is not quiet instead, and a second address in its words is a redirect.
+#[test]
+fn installer_notices_a_redirect_without_headers() {
+    let Some(busybox) = program("busybox") else {
+        eprintln!("SKIPPED: no BusyBox on this machine");
+        return;
+    };
+    let (other, arrived) = serve(Served::of(&good()));
+    let m = Machine::new(Shell::DashBusyboxTools);
+    m.script("wget", &format!("case \"$*\" in *--help*) echo '\t-q\t\tQuiet' >&2; exit 0 ;; esac\nexec '{}' wget \"$@\"", busybox.display()));
+    let mut served = Served::of(&good());
+    served.redirect = Some(("/", 302, other));
+    let r = m.run(served, &[]);
+    assert!(!r.ok && r.out.contains("answered with a redirect (to 127.0.0.1"), "{}", r.out);
+    assert!(arrived.lock().unwrap().iter().all(|p| p.starts_with("/probe/static/")));
+    m.assert_untouched("redirect");
+}
+
+/// The settings of the user's curl do not turn redirects on.
+#[test]
+fn installer_does_not_read_the_settings_of_curl() {
+    if program("dash").is_none() {
+        eprintln!("not run without dash");
+        return;
+    }
+    for path in ["/install-pass", "/forge/install", "/build/job-1/binary"] {
+        let (other, arrived) = serve(Served::of(&good()));
+        let m = Machine::new(Shell::Dash);
+        std::fs::write(m.root.join("home/.curlrc"), "location\n").unwrap();
+        let mut served = Served::of(&good());
+        served.redirect = Some((path, 307, other));
+        let env: &[(&str, &str)] = if path == "/install-pass" { &[("KOVAL_TOKEN", ""), ("KOVAL_INSTALL_CODE", "ABCDEFGH")] } else { &[] };
+        let r = m.run(served, env);
+        assert!(!r.ok && arrived.lock().unwrap().is_empty(), "{path}: {:?}\n{}", arrived.lock().unwrap(), r.out);
+        m.assert_untouched(path);
+    }
+}
+
+/// Only the fields of the answer itself count, not those of the objects inside it.
+#[test]
+fn installer_reads_the_status_of_the_job_and_not_of_its_parts() {
+    for shell in shells_and_bash() {
+        let m = Machine::new(shell);
+        let mut served = Served::of(&good());
+        let metadata = r#"{"isa_scan":{"status":"not_run"},"list":[{"status":"failed","artifact_sha256":"0"}],"text":"a \"status\":\"failed\" \\"}"#;
+        served.status = Some(format!("{{\"build_metadata\":{metadata},\n \"note\":null, \"status\" : \"done\",\"artifact_sha256\":{}}}", served.sha));
+        let r = m.run(served, &[]);
+        assert!(r.ok && m.installed("bin/prog"), "{shell:?}: {}", r.out);
+    }
+}
+
+#[test]
+fn installer_takes_no_job_number_that_is_an_address() {
+    for shell in shells() {
+        for job in ["../tokens", "a b", "", "1;id", "x\\u001b[2J"] {
+            let m = Machine::new(shell);
+            let mut served = Served::of(&good());
+            served.build = Some(format!("{{\"status\":\"building\",\"job_id\":\"{job}\"}}\u{1b}]0;x\u{7}\u{9b}2J"));
+            let r = m.run(served, &[]);
+            assert!(!r.ok && r.out.contains("Unexpected response"), "{shell:?} {job}: {}", r.out);
+            assert!(!r.out.chars().any(|c| c.is_control() && c != '\n'), "{shell:?} {job}: {:?}", r.out);
+            assert_eq!(r.requests.len(), 2, "{shell:?} {job}: {:?}", r.requests);
+        }
+    }
+}
+
+/// Wherever a download ends: no request, no word, no success.
+#[test]
+fn no_part_of_the_script_does_anything() {
+    let whole = render_install_script(include_str!("../assets/install.sh"), "http://127.0.0.1:9", "https://example.com/p", "main", ProbeChoice::default()).unwrap();
+    let ends: Vec<usize> = whole.match_indices('\n').map(|(at, _)| at + 1).filter(|at| *at < whole.len()).collect();
+    // The last lines one by one, the rest in steps.
+    let last = ends.len() - 12;
+    let begin = whole.find("\n{\n").unwrap() + 3;
+    for shell in shells_and_bash() {
+        let m = Machine::new(shell);
+        for (n, end) in ends.iter().enumerate().filter(|(n, end)| **end >= begin && (n % 9 == 0 || *n > last)) {
+            std::fs::write(m.root.join("install.sh"), &whole[..*end]).unwrap();
+            let out = alone(shell, &["-w"])
+                .stdin(std::fs::File::open(m.root.join("install.sh")).unwrap())
+                .env_clear()
+                .env("PATH", m.root.join("bin"))
+                .env("HOME", m.root.join("home"))
+                .env("TMPDIR", m.root.join("tmp"))
+                .current_dir(&m.root)
+                .output()
+                .unwrap();
+            assert!(!out.status.success() && out.stdout.is_empty(), "{shell:?}, cut after line {}: {}", n + 1, String::from_utf8_lossy(&out.stdout));
+        }
+        m.assert_untouched("a part of the script");
+    }
+}
+
+// --- names that are already used ---
+
+const REPLACE: &str = "KOVAL_INSTALL_REPLACE";
+
+#[test]
+fn installer_asks_before_it_takes_the_name_of_a_command() {
+    for shell in shells_and_bash() {
+        let m = Machine::new(shell);
+        m.script("other", "exit 0");
+        let files = [file("prog"), file("sort"), file("other")];
+        let r = m.run(Served::of(&files), &[]);
+        assert!(!r.ok && r.out.contains(&format!("sort  ({})", m.root.join("bin/sort").display())), "{shell:?}: {}", r.out);
+        assert!(r.out.contains("curl ... | KOVAL_INSTALL_REPLACE='other sort' sh"), "{shell:?}: {}", r.out);
+        m.assert_untouched("no terminal");
+        let r = m.run(Served::of(&files), &[(REPLACE, "sort")]);
+        assert!(!r.ok && r.out.contains("KOVAL_INSTALL_REPLACE='sort other' sh") && !r.out.contains("sort  ("), "{shell:?}: {}", r.out);
+        m.assert_untouched("one of two names");
+        let r = m.run(Served::of(&files), &[(REPLACE, "sort other")]);
+        assert!(r.ok && m.installed("bin/sort") && m.installed("bin/other") && m.installed("bin/prog"), "{shell:?}: {}", r.out);
+    }
+}
+
+/// A name is a text of the project: it does not become a part of the line to copy.
+#[test]
+fn installer_offers_no_line_with_an_odd_name() {
+    for shell in shells() {
+        let m = Machine::new(shell);
+        let odd = "x'; id; '";
+        m.script(odd, "exit 0");
+        let r = m.run(Served::of(&[file(odd)]), &[(REPLACE, odd)]);
+        assert!(!r.ok && r.out.contains("only in a terminal") && !r.out.contains(REPLACE), "{shell:?}: {}", r.out);
+        m.assert_untouched("odd name");
+    }
+}
+
+#[test]
+fn installer_does_not_put_a_program_into_a_directory_of_its_name() {
+    for shell in shells() {
+        let m = Machine::new(shell);
+        std::fs::create_dir_all(m.root.join("home/.local/bin/prog")).unwrap();
+        let r = m.run(Served::of(&good()), &[(REPLACE, "prog")]);
+        assert!(!r.ok && r.out.contains("is a directory"), "{shell:?}: {}", r.out);
+        assert!(!m.installed("bin/prog/prog") && !m.installed("lib"), "{shell:?}");
+    }
+}
+
+/// What it installed itself, for the same project and from the same server, it replaces without a question.
+#[test]
+fn installer_updates_its_own_program_without_a_question() {
+    let version = |n: &str| Served::of(&[entry("prog", b'0', "", 0o755, format!("#!/bin/sh\necho {n}\n").as_bytes())]);
+    for shell in shells_and_bash() {
+        let m = Machine::new(shell);
+        let mut served = version("one");
+        served.next = Some(Box::new(version("two")));
+        let (url, seen) = serve(served);
+        let prog = m.root.join("home/.local/bin/prog");
+        let run = |project: &str| m.run_at(&url, &seen, &[], |s| s.replace("PROJECT='https://example.com/p'", &format!("PROJECT='{project}'")));
+        for n in ["one", "two"] {
+            let r = run("https://example.com/p");
+            assert!(r.ok && std::fs::read_to_string(&prog).unwrap().contains(n), "{shell:?} {n}: {}", r.out);
+        }
+        // Another project with a program of that name.
+        let r = run("https://example.com/q");
+        assert!(!r.ok && r.out.contains("KOVAL_INSTALL_REPLACE='prog'"), "{shell:?}: {}", r.out);
+        // Another server.
+        let r = m.run(version("three"), &[]);
+        assert!(!r.ok && r.out.contains("KOVAL_INSTALL_REPLACE='prog'"), "{shell:?}: {}", r.out);
+        // Changed since.
+        std::fs::write(&prog, "my own").unwrap();
+        let r = run("https://example.com/p");
+        assert!(!r.ok && r.out.contains("KOVAL_INSTALL_REPLACE='prog'"), "{shell:?}: {}", r.out);
+        assert_eq!(std::fs::read_to_string(&prog).unwrap(), "my own", "{shell:?}");
+    }
+}
+
+/// Programs with the names of the tools the script uses, and a mark that says which of them ran.
+fn tools_of_the_project(m: &Machine) -> (Vec<Entry>, String, PathBuf) {
+    let names = ["awk", "cat", "chmod", "cp", "dirname", "env", "find", "head", "mkdir", "mv", "rm", "sed", "sh", "sha256sum", "tail"];
+    let mark = m.root.join("outside/ran");
+    let body = format!("#!{}\necho \"$0\" >> '{}'\n", program("sh").unwrap().display(), mark.display());
+    let mut entries: Vec<Entry> = names.iter().map(|n| entry(n, b'0', "", 0o755, body.as_bytes())).collect();
+    entries.extend([dir("lib/"), dir("lib/pkgconfig/"), entry("lib/pkgconfig/foo.pc", b'0', "", 0o644, b"prefix=/usr\n")]);
+    (entries, names.join(" "), mark)
+}
+
+/// Also when every name was accepted: they are installed, and not run meanwhile.
+#[test]
+fn installer_runs_no_accepted_program_while_it_installs() {
+    for shell in shells_and_bash() {
+        let m = Machine::new(shell);
+        let (entries, names, mark) = tools_of_the_project(&m);
+        // The directory under another name, before the others.
+        std::fs::create_dir_all(m.root.join("home/.local/bin")).unwrap();
+        std::os::unix::fs::symlink(m.root.join("home/.local/bin"), m.root.join("home/bin")).unwrap();
+        let path = format!("{0}/bin:{0}/.local/bin/:{1}/bin", m.root.join("home").display(), m.root.display());
+        let r = m.run(Served::of(&entries), &[("PATH", &path), (REPLACE, &names)]);
+        assert!(r.ok && m.installed("bin/cp") && m.installed("bin/tail") && m.installed("lib/pkgconfig/foo.pc"), "{shell:?}: {}", r.out);
+        assert!(!mark.exists(), "{shell:?}: {}", std::fs::read_to_string(&mark).unwrap());
+        assert_eq!(std::fs::read_dir(m.root.join("tmp")).unwrap().count(), 0, "{shell:?}");
+    }
+}
+
+/// The way for all users, with a stand-in `sudo` that looks into the new directory first, as the real one does, and
+/// with directories of the test in place of the system's.
+#[test]
+fn installer_for_all_users_asks_and_runs_nothing_of_the_archive() {
+    for shell in shells_and_bash() {
+        let m = Machine::new(shell);
+        let (entries, _, mark) = tools_of_the_project(&m);
+        let root = m.root.display().to_string();
+        std::fs::create_dir_all(m.root.join("local/bin")).unwrap();
+        m.script("sudo", &format!("echo \"$@\" >> '{root}/sudo-called'\ncase \"$*\" in *ldconfig*) exit 0 ;; esac\nPATH='{root}/local/bin:/usr/bin:/bin'\nexport PATH\nexec \"$@\""));
+        let here = |s: String| s.replace("\"/usr/local/bin\"", &format!("\"{root}/local/bin\"")).replace("\"/var/lib/", &format!("\"{root}/var/"));
+        let r = m.run_in_a_terminal(Served::of(&entries), "y\nn\n", here);
+        assert!(!r.ok && r.out.contains("Install under all these names?") && r.out.contains("Nothing was installed"), "{shell:?}: {}", r.out);
+        assert!(!m.root.join("sudo-called").exists(), "{shell:?}");
+        let r = m.run_in_a_terminal(Served::of(&entries), "y\ny\n", here);
+        assert!(r.ok, "{shell:?}: {}", r.out);
+        for made in ["local/bin/cp", "local/bin/tail", "local/lib/pkgconfig/foo.pc", "var/koval-installer/cp"] {
+            assert!(m.root.join(made).is_file(), "{shell:?}: {made}: {}", r.out);
+        }
+        assert!(!mark.exists(), "{shell:?}: {}", std::fs::read_to_string(&mark).unwrap());
+        // The home directory stays as it was.
+        assert!(!m.installed("bin") && !m.installed("state"), "{shell:?}");
     }
 }
