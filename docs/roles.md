@@ -79,7 +79,7 @@ one. Roles that the provider adds in a token are not known there.
 The server reads the file at its start, or when it is told to:
 
 ```bash
-sudo systemctl kill --kill-whom=main --signal=HUP koval.service
+sudo systemctl reload koval.service
 sudo journalctl -u koval -n 40
 ```
 

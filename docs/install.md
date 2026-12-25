@@ -136,6 +136,13 @@ ssh -L 8090:127.0.0.1:8090 -L 8180:127.0.0.1:8180 you@the-build-machine
 A public address needs your own TLS proxy, which the wizard does not set up; accounts work only on the
 machine itself or through such a tunnel.
 
+## Roles and mail
+
+`KOVAL_ROLE_MAP` in `/etc/koval/server.env` names a file with the identity provider and the roles of people and programs
+([roles.md](roles.md), with examples for Keycloak and Google). Without it the server works with the `KOVAL_OIDC_*`
+settings. After a change of the file: `systemctl reload koval`; a file with a mistake changes nothing.
+The `KOVAL_SMTP_*` settings in the same place switch on mail to administrators about requests for access.
+
 ## Restarts and updates
 
 `sudo systemctl restart koval.service` is safe at any time, but it ends the builds that are running: they are

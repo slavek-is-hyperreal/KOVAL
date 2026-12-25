@@ -23,7 +23,7 @@ pub const ROOT: u32 = 0;
 
 /// How the running server is told. Only the server itself, not the git and
 /// cargo it has started: they would end.
-pub const SIGNAL: &str = "systemctl kill --kill-whom=main --signal=HUP koval.service";
+pub const SIGNAL: &str = "systemctl reload koval.service";
 
 /// English and Polish, as the server writes at start.
 pub fn both(text: &Text) -> String {
