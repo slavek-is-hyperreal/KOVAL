@@ -317,7 +317,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
   - With `[swarog_ext] link` rules (C/C++), `build_metadata` also has `swarog_ext.link`: `policy` (`link`, `on_unredirected`), `rules` (per rule `id`, `action`, `symbols`, `files` (`path`, `sha256`), `cflags`, `ldflags`, `oracle` (per symbol `symbol`, `driver`, `compare`, `cases`, `cases_sha256`, `verdict`), `binaries` (per returned program `file`, `stripped`, `symbols` with `redirected`/`original` counts and sites `{address, function, via}`, `imported`, `defined`, `wrapper_defined`, and `libraries` that call a symbol themselves), `sites`, `sites_not_redirected`) and `warnings`. A job whose oracle fails has no metadata; `error_msg` starts with `KV-B0009`, or `KV-B0010` for calls that were not redirected. Oracle output and library uses are claims from the build VM; the sites come from the server's disassembly. See `koval-toml.md`.
   - When the project opted into submodules, `build_metadata` also has `source.submodules`: a list of `{path, url, commit, level}`; the document then exists for Rust builds too.
 
-    See `swarog/docs/koval-integration.md`. A job served from the cache carries the metadata of the original build.
+    See `plugins/swarog/docs/koval-integration.md`. A job served from the cache carries the metadata of the original build.
   ```json
   {
     "status": "done",

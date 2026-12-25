@@ -1,18 +1,18 @@
 [workspace]
 resolver = "2"
-members = ["lang", 
-    "schema",
-    "probe",
-    "core",
-    "provenance",
-    "server",
-    "cli",
-    "doctor",
-    "panel",
-    "swarog/helpers",
+members = ["formats/lang", 
+    "formats/schema",
+    "clients/probe",
+    "clients/client",
+    "formats/provenance",
+    "core/server",
+    "clients/cli",
+    "plugins/doctor",
+    "clients/panel",
+    "plugins/swarog/helpers",
     "cacheparams/rust",
     "formats/plugin",
-    "swarog/rustc-wrapper",
+    "plugins/swarog/rustc-wrapper",
 ]
 
 # The post-quantum signature crates and their hash functions are far too slow

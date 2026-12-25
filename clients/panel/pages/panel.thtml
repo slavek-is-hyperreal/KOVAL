@@ -1,0 +1,233 @@
+<!-- KOVAL panel; `koval-panel pages <dir>` writes it for OxiTerm (needs OxiTerm with <table>, U.Table).
+     Every value comes from the App Server (clients/panel/src/view.rs); the page decides nothing. -->
+<style>
+.bar      { bg: #1b2430; flex-direction: row; justify-content: space-between; height: 1; padding-left: 1; padding-right: 1; }
+.brand    { fg: #ffb454; height: 1; font-weight: bold; }
+.txt      { fg: #d7dde5; height: 1; }
+.dim      { fg: #8492a3; height: 1; }
+.err      { fg: #ff7b72; wrap: word; }
+.logt     { fg: #d7dde5; }
+.ok       { fg: #7ee787; height: 1; }
+.done     { fg: #7ee787; wrap: word; }
+.run      { fg: #79c0ff; height: 1; }
+.wait     { fg: #e3b341; height: 1; }
+.bad      { fg: #ff7b72; height: 1; }
+th        { color: #8492a3; }
+td        { color: #d7dde5; }
+tr:hover  { background-color: #263445; }
+.s-done   { color: #7ee787; }
+.s-building { color: #79c0ff; }
+.s-queued { color: #e3b341; }
+.s-failed { color: #ff7b72; }
+.s-cancelled { color: #8492a3; }
+.c-dim    { color: #8492a3; }
+.btn      { border-style: rounded; border-color: #3d5166; height: 3; padding-left: 1; padding-right: 1; margin-right: 1; }
+.btn:hover { border-color: #ffb454; }
+.btn-main { border-style: rounded; border-color: #ffb454; height: 3; padding-left: 1; padding-right: 1; margin-right: 1; }
+.btn-main:hover { bg: #3a2c14; }
+.btn-bad  { border-style: rounded; border-color: #ff7b72; height: 3; padding-left: 1; padding-right: 1; margin-right: 1; }
+.btn-bad:hover { bg: #3b1d1d; }
+</style>
+<box style="flex-direction: column; width: 80; height: 24; bg: #0f151d;">
+
+  <box class="bar">
+    <box style="flex-direction: row;">
+      <text class="brand">KOVAL</text>
+      <text class="dim" bind-show="screen=build" bind-state="d_title" style="margin-left: 2;"> </text>
+      <text class="dim" bind-show="screen=builds" bind-state="title" style="margin-left: 2;"> </text>
+      <text class="dim" bind-show="screen=webhooks" style="margin-left: 2;">webhooks</text>
+      <text class="dim" bind-show="screen=tokens" style="margin-left: 2;">Accounts</text>
+      <text class="dim" bind-show="screen=install" style="margin-left: 2;">install on another computer</text>
+      <text class="dim" bind-show="authed=false" style="margin-left: 2;">hardware-aware builds</text>
+    </box>
+    <text class="dim" bind-state="who"> </text>
+  </box>
+
+  <!-- ==== not logged in: also the first paint, before any state exists ==== -->
+  <box bind-show="authed=false" style="flex-direction: column; padding-left: 2; padding-right: 2; padding-top: 1;">
+
+    <box bind-show="stage=false" style="flex-direction: column;">
+      <text class="txt">See your builds, follow a running one, and cancel it.</text>
+      <box style="flex-direction: row; margin-top: 1;">
+        <box class="btn-main" event-htmx="login"><text class="txt">Log in</text></box>
+      </box>
+    </box>
+
+    <box bind-show="stage=device" style="flex-direction: column;">
+      <text class="txt">1. Open this address on any device:</text>
+      <text class="run" bind-state="login_url" style="margin-top: 1; margin-left: 3;"> </text>
+      <text class="txt" style="margin-top: 1;">2. Check that it shows this code, then approve:</text>
+      <text class="brand" bind-state="user_code" style="margin-top: 1; margin-left: 3;"> </text>
+      <text class="dim" style="margin-top: 1;">This screen continues by itself after the approval.</text>
+      <box style="flex-direction: row; margin-top: 1;">
+        <box class="btn-main" bind-show="_is_web=true" event-htmx="open_login"><text class="txt">Open the login page</text></box>
+        <box class="btn" event-htmx="login_stop"><text class="txt">Back</text></box>
+      </box>
+    </box>
+
+    <text class="err" bind-show="error" bind-state="error" style="margin-top: 1;"> </text>
+  </box>
+
+  <!-- ==== list of builds ==== -->
+  <box bind-show="screen=builds" style="flex-direction: column; height: 20; padding-top: 1; padding-left: 1; padding-right: 1;">
+    <text class="dim" bind-show="no_jobs" style="margin-top: 1;">No builds yet. Start one with: koval build</text>
+    <table rows="builds" row-action="open_build" max-col="36" style="width: 78; height: 18; overflow-y: auto;">
+      <tr><th width="11">STATUS</th><th>PROJECT</th><th>VERSION</th><th>WHEN</th></tr>
+    </table>
+    <text class="err" bind-show="error" bind-state="error" style="margin-top: 1;"> </text>
+  </box>
+  <box bind-show="screen=builds" style="flex-direction: row; height: 3; padding-left: 1;">
+    <box class="btn" event-htmx="refresh"><text class="txt">Refresh</text></box>
+    <box class="btn" event-htmx="webhooks"><text class="txt">Webhooks</text></box>
+    <box class="btn" event-htmx="install"><text class="txt">Install codes</text></box>
+    <box class="btn" bind-show="is_admin" event-htmx="tokens"><text class="txt">Accounts</text></box>
+    <box class="btn" event-htmx="logout"><text class="txt">Log out</text></box>
+  </box>
+
+  <!-- ==== one build ==== -->
+  <box bind-show="screen=build" style="flex-direction: column; height: 20; padding-left: 1; padding-right: 1; padding-top: 1;">
+    <box style="flex-direction: row; height: 1;">
+      <text class="ok" bind-show="d_st=done" style="margin-right: 2;">done</text>
+      <text class="run" bind-show="d_st=building" style="margin-right: 2;">building</text>
+      <text class="wait" bind-show="d_st=queued" style="margin-right: 2;">queued</text>
+      <text class="bad" bind-show="d_st=failed" style="margin-right: 2;">failed</text>
+      <text class="dim" bind-show="d_st=cancelled" style="margin-right: 2;">cancelled</text>
+      <text class="txt" bind-state="d_proj" style="margin-right: 2;"> </text>
+      <text class="dim" bind-state="d_ref"> </text>
+    </box>
+    <text class="dim" bind-state="d_info"> </text>
+    <text class="err" bind-show="error" bind-state="error"> </text>
+    <text class="err" bind-show="d_error" bind-state="d_error"> </text>
+    <box style="flex: 1; flex-direction: column; overflow-y: scroll; scroll-anchor: end; border-style: rounded; border-color: #3d5166; padding-left: 1;">
+      <text class="dim" bind-show="log_note" bind-state="log_note"> </text>
+      <text class="logt mono" bind-state="log_text" style="wrap: word;"> </text>
+    </box>
+  </box>
+  <box bind-show="screen=build" style="flex-direction: row; height: 3; padding-left: 1;">
+    <box class="btn" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
+    <box class="btn-bad" bind-show="cancel=ask" event-htmx="cancel"><text class="txt">Cancel build</text></box>
+    <box class="btn" bind-show="cancel=ask" event-htmx="ic_here"><text class="txt">Install on another computer</text></box>
+    <box class="btn" bind-show="d_st=done" event-htmx="ic_here"><text class="txt">Install on another computer</text></box>
+    <box class="btn" bind-show="cancel=sure" event-htmx="cancel_no"><text class="txt">Keep building</text></box>
+    <box class="btn-bad" bind-show="cancel=sure" event-htmx="cancel_yes"><text class="txt">Yes, cancel it</text></box>
+  </box>
+
+  <!-- ==== webhooks ==== -->
+  <box bind-show="screen=webhooks" style="flex-direction: column; height: 20; padding-top: 1; padding-left: 1; padding-right: 1;">
+    <box bind-show="wh_view=list" style="flex-direction: column;">
+      <text class="ok" bind-show="wh_info" bind-state="wh_info"> </text>
+      <text class="dim" bind-state="wh_note"> </text>
+      <table rows="webhooks" row-action="wh_pick" max-col="62" style="width: 78; height: 14; overflow-y: auto; margin-top: 1;">
+        <tr><th width="64">ADDRESS</th><th>ADDED</th></tr>
+      </table>
+    </box>
+    <box bind-show="wh_view=add" style="flex-direction: column;">
+      <text class="txt">Address KOVAL calls when a build of yours ends:</text>
+      <input type="text" name="Webhook address" bind-value="wh_url" placeholder="https://"
+             style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
+      <text class="txt" style="margin-top: 1;">Secret that signs the calls (32 characters or more):</text>
+      <input type="password" name="Webhook secret" bind-value="wh_secret" placeholder="type it and press Enter" event-htmx="wh_add"
+             style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
+      <text class="dim" style="margin-top: 1;">Keep your own copy: the secret is never shown again.</text>
+    </box>
+    <box bind-show="wh_view=one" style="flex-direction: column;">
+      <text class="txt">Webhook</text>
+      <text class="run" bind-state="wh_sel" style="margin-top: 1; wrap: word;"> </text>
+    </box>
+    <box bind-show="wh_view=sure" style="flex-direction: column;">
+      <text class="bad">Delete this webhook? KOVAL will stop calling it.</text>
+      <text class="run" bind-state="wh_sel" style="margin-top: 1; wrap: word;"> </text>
+    </box>
+    <text class="err" bind-show="error" bind-state="error" style="margin-top: 1;"> </text>
+  </box>
+  <box bind-show="screen=webhooks" style="flex-direction: row; height: 3; padding-left: 1;">
+    <box class="btn" bind-show="wh_view=list" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
+    <box class="btn-main" bind-show="wh_view=list" event-htmx="wh_new"><text class="txt">Add webhook</text></box>
+    <box class="btn" bind-show="wh_view=list" event-htmx="webhooks"><text class="txt">Refresh</text></box>
+    <box bind-show="wh_view=list" style="flex-direction: row; width: 11;">
+      <box class="btn" bind-show="is_admin" event-htmx="tokens"><text class="txt">Accounts</text></box>
+    </box>
+    <box class="btn-main" bind-show="wh_view=add" event-htmx="wh_add"><text class="txt">Add</text></box>
+    <box class="btn" bind-show="wh_view=add" event-htmx="wh_back"><text class="txt">Back</text></box>
+    <box class="btn-bad" bind-show="wh_view=one" event-htmx="wh_delete"><text class="txt">Delete</text></box>
+    <box class="btn" bind-show="wh_view=one" event-htmx="wh_back"><text class="txt">Back</text></box>
+    <box class="btn" bind-show="wh_view=sure" event-htmx="wh_back"><text class="txt">Keep it</text></box>
+    <box class="btn-bad" bind-show="wh_view=sure" event-htmx="wh_delete_yes"><text class="txt">Yes, delete it</text></box>
+  </box>
+
+  <!-- ==== install on another computer ==== -->
+  <box bind-show="screen=install" style="flex-direction: column; height: 20; padding-left: 1; padding-right: 1;">
+    <box bind-show="ic_view=list" style="flex-direction: column;">
+      <text class="done" bind-show="ic_info" bind-state="ic_info"> </text>
+      <text class="txt">A one-time code for the installer on another computer:</text>
+      <input type="text" name="Project address" bind-value="ic_project" placeholder="https://"
+             style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
+      <input type="text" name="Branch or tag" bind-value="ic_ref" placeholder="branch or tag (empty: the default branch), then Enter" event-htmx="ic_make"
+             style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
+      <text class="dim" bind-state="ic_note"> </text>
+      <table rows="codes" row-action="ic_pick" max-col="26" style="width: 78; height: 9; overflow-y: auto;">
+        <tr><th width="7">STATE</th><th width="26">PROJECT</th><th width="11">REF</th><th width="5">MIN</th><th>NOTE</th></tr>
+      </table>
+    </box>
+    <box bind-show="ic_view=code" style="flex-direction: column;">
+      <text class="txt" bind-state="ic_what" style="wrap: word;"> </text>
+      <text class="brand" bind-state="ic_code" style="margin-top: 1; margin-left: 3;"> </text>
+      <text class="dim" bind-state="ic_left"> </text>
+      <text class="txt" style="margin-top: 1;">On the other computer:</text>
+      <text class="run" bind-state="ic_command" style="wrap: word;"> </text>
+      <text class="dim" bind-state="ic_server" style="wrap: word;"> </text>
+      <text class="wait" bind-state="ic_warn" style="wrap: word; margin-top: 1;"> </text>
+      <text class="wait" bind-state="ic_warn_pl" style="wrap: word;"> </text>
+    </box>
+    <box bind-show="ic_view=one" style="flex-direction: column;">
+      <text class="txt" bind-state="ic_sel" style="wrap: word;"> </text>
+    </box>
+    <box bind-show="ic_view=sure" style="flex-direction: column;">
+      <text class="bad">Withdraw it? A build it has started is stopped.</text>
+      <text class="txt" bind-state="ic_sel" style="wrap: word; margin-top: 1;"> </text>
+    </box>
+    <text class="err" bind-show="error" bind-state="error"> </text>
+  </box>
+  <box bind-show="screen=install" style="flex-direction: row; height: 3; padding-left: 1;">
+    <box class="btn" bind-show="ic_view=list" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
+    <box class="btn-main" bind-show="ic_view=list" event-htmx="ic_make"><text class="txt">Make a code</text></box>
+    <box class="btn" bind-show="ic_view=list" event-htmx="install"><text class="txt">Refresh</text></box>
+    <box class="btn-main" bind-show="ic_view=code" event-htmx="ic_back"><text class="txt">Done</text></box>
+    <box class="btn-bad" bind-show="ic_can=withdraw" event-htmx="ic_withdraw"><text class="txt">Withdraw</text></box>
+    <box class="btn" bind-show="ic_view=one" event-htmx="ic_back"><text class="txt">Back</text></box>
+    <box class="btn" bind-show="ic_view=sure" event-htmx="ic_back"><text class="txt">Keep it</text></box>
+    <box class="btn-bad" bind-show="ic_view=sure" event-htmx="ic_withdraw_yes"><text class="txt">Yes, withdraw it</text></box>
+  </box>
+
+  <!-- ==== Accounts (administrators) ==== -->
+  <box bind-show="screen=tokens" style="flex-direction: column; height: 20; padding-top: 1; padding-left: 1; padding-right: 1;">
+    <box bind-show="tk_view=list" style="flex-direction: column;">
+      <text class="done" bind-show="tk_info" bind-state="tk_info"> </text>
+      <text class="dim" bind-state="tk_note"> </text>
+      <table rows="tokens" row-action="tk_pick" max-col="40" style="width: 78; height: 13; overflow-y: auto; margin-top: 1;">
+        <tr><th width="42">NAME</th><th width="11">TYPE</th><th width="10">STATE</th><th>CREATED</th></tr>
+      </table>
+    </box>
+    <box bind-show="tk_view=one" style="flex-direction: column;">
+      <text class="txt" bind-state="tk_sel"> </text>
+      <text class="dim" bind-state="tk_warn" style="margin-top: 1;"> </text>
+    </box>
+    <box bind-show="tk_view=sure" style="flex-direction: column;">
+      <text class="bad">Revoke it?</text>
+      <text class="txt" bind-state="tk_sel" style="margin-top: 1;"> </text>
+      <text class="wait" bind-state="tk_warn" style="margin-top: 1;"> </text>
+    </box>
+    <text class="err" bind-show="error" bind-state="error" style="margin-top: 1;"> </text>
+  </box>
+  <box bind-show="screen=tokens" style="flex-direction: row; height: 3; padding-left: 1;">
+    <box class="btn" bind-show="tk_view=list" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
+    <box class="btn" bind-show="tk_view=list" event-htmx="tokens"><text class="txt">Refresh</text></box>
+    <box class="btn" bind-show="tk_view=list" event-htmx="webhooks"><text class="txt">Webhooks</text></box>
+    <box class="btn-bad" bind-show="tk_can=revoke" event-htmx="tk_revoke"><text class="txt">Revoke</text></box>
+    <box class="btn-main" bind-show="tk_can=restore" event-htmx="tk_restore"><text class="txt">Restore</text></box>
+    <box class="btn" bind-show="tk_view=one" event-htmx="tk_back"><text class="txt">Back</text></box>
+    <box class="btn" bind-show="tk_view=sure" event-htmx="tk_back"><text class="txt">Keep it</text></box>
+    <box class="btn-bad" bind-show="tk_view=sure" event-htmx="tk_revoke_yes"><text class="txt">Yes, revoke it</text></box>
+    <box class="btn" bind-show="tk_view=denied" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
+  </box>
+</box>
