@@ -365,7 +365,7 @@ def poster(lang, crowded=False):
         shapes += K.move(K.scissors(), 90, 380, 20, .4) + K.move(K.seal(), 330, 420, 0, .7) + K.move(K.hammer(1), 250, 830)
         shapes += K.lines(label(lang, "Fast! Safe!|Modern! Yours!", "Szybko! Pewnie!|Nowocześnie!"), 58, "red", x=40, y=110)
         return '<svg viewBox="0 0 %d %d" aria-hidden="true">%s</svg>' % (w, h, K.paths(shapes))
-    shapes = K.move(M.replaced(), 462, 150, -3, .56)
+    shapes = K.move(M.replaced(), 486, 158, -3, .56)
     words = K.lines(label(lang, "Consider|it sorted", "Załatwi|się"), label(lang, 80, 92), "light", x=52, y=label(lang, 720, 706), gap=1.42)
     mark = read("logo", "koval-white.svg").strip().replace('width="888" height="248"', 'x="490" y="900" width="152" height="42.5"')
     return ('<svg viewBox="0 0 %d %d" role="img"><title>%s</title><defs><clipPath id="sheet"><path d="M0 0H%dV%dH0Z"/></clipPath></defs><path fill="%s" d="M0 0H%dV%dH0Z"/><g clip-path="url(#sheet)">%s</g>%s</svg>'
