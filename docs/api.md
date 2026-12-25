@@ -388,10 +388,12 @@ lib/cmake/...                 CMake package files (lib64/ likewise)
   rewrite them (the install script does). `pkg-config --define-prefix` helps
   only for files that write their directories as `${prefix}/...`; some (for
   example OpenBLAS's) name `/usr/lib` directly.
-- CMake builds install libraries into `lib/` and give installed programs the
-  run path `$ORIGIN/../lib:$ORIGIN/lib`, so they find their libraries both in
-  an unpacked archive and under a prefix. Makefile and autotools programs may
-  need `LD_LIBRARY_PATH`.
+- CMake builds install libraries into `lib/`, and their programs and libraries
+  get a run path that starts with `$ORIGIN/lib:$ORIGIN/../lib`, so they find
+  their libraries both in an unpacked archive and under a prefix. A run path
+  the project sets itself (`INSTALL_RPATH`) stays, after these two. A project
+  that replaces CMake's linker flags (`CMAKE_EXE_LINKER_FLAGS`) and sets its own
+  run path, and Makefile and autotools programs, may need `LD_LIBRARY_PATH`.
 - Symbolic links are only the library and header links described above, each to
   a name in its own directory. The server checks every one; the build cannot
   send links itself.

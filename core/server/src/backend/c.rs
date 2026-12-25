@@ -589,6 +589,10 @@ fn run_in_vm(cfg: &Config, v: &VmJob, c: &CDetection, vm_id: &str, with_swarog: 
 }
 
 #[cfg(test)]
+#[path = "c_guest_tests.rs"]
+mod guest_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -86,9 +86,15 @@ cmake)
     # Koval's own definitions come first; the validated extra ones are passed
     # as separate words and never contain CMAKE_* variables.
     # Libraries go to <prefix>/lib (not Debian's multiarch directory), and
-    # installed programs look for their own libraries next to themselves.
-    "${ARCH_RUN[@]}" cmake "${CMAKE_TARGET[@]}" -S "$SRC" -B "$BUILD" -G "$gen" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
-        -DCMAKE_INSTALL_LIBDIR=lib '-DCMAKE_INSTALL_RPATH=$ORIGIN/../lib;$ORIGIN/lib' "${CONFIG[@]}"
+    # installed programs look for their own libraries next to themselves: in
+    # lib/ of the unpacked archive, then in ../lib of a prefix. A project that
+    # sets its own run path overrides CMAKE_INSTALL_RPATH; the linker flags
+    # stay in front of it, also when CMake replaces the build tree's part of
+    # the run path at installation. LDFLAGS is where CMake takes its linker
+    # flags from; the backslash is for the shell of the generated build.
+    LDFLAGS='-Wl,-rpath,\$ORIGIN/lib:\$ORIGIN/../lib'"${LDFLAGS:+ $LDFLAGS}" \
+        "${ARCH_RUN[@]}" cmake "${CMAKE_TARGET[@]}" -S "$SRC" -B "$BUILD" -G "$gen" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+        -DCMAKE_INSTALL_LIBDIR=lib '-DCMAKE_INSTALL_RPATH=$ORIGIN/lib;$ORIGIN/../lib' "${CONFIG[@]}"
     "${ARCH_RUN[@]}" cmake --build "$BUILD" --parallel "$JOBS"
     DESTDIR="$STAGE" "${ARCH_RUN[@]}" cmake --install "$BUILD"
     ;;
