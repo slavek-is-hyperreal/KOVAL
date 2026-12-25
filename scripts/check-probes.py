@@ -11,15 +11,15 @@ dependencies, so neither file times nor unrelated commits matter.
 import hashlib, json, pathlib, subprocess, sys, tomllib
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-ASSETS = REPO / "server/src/assets"
+ASSETS = REPO / "core/server/src/assets"
 MANIFEST = ASSETS / "probes.json"
 NAMES = ["aarch64", "armv6", "i686", "x86_64"]
 
 
 def source_files():
-    fixed = ["probe/Cargo.toml", "lang/Cargo.toml", "lang/src/lib.rs", "schema/Cargo.toml", "schema/src/hardware.rs", "scripts/build-probes.sh"]
-    return sorted(fixed + [str(p.relative_to(REPO)) for p in (REPO / "probe/src").rglob("*.rs")]
-                  + [str(p.relative_to(REPO)) for part in ("probe", "lang") for p in (REPO / part / "lang").glob("*.po")])
+    fixed = ["clients/probe/Cargo.toml", "formats/lang/Cargo.toml", "formats/lang/src/lib.rs", "formats/schema/Cargo.toml", "formats/schema/src/hardware.rs", "scripts/build-probes.sh"]
+    return sorted(fixed + [str(p.relative_to(REPO)) for p in (REPO / "clients/probe/src").rglob("*.rs")]
+                  + [str(p.relative_to(REPO)) for part in ("clients/probe", "formats/lang") for p in (REPO / part / "lang").glob("*.po")])
 
 
 def locked_dependencies():
@@ -91,7 +91,7 @@ def main(argv):
     for p in problems:
         print(p, file=sys.stderr)
     if problems:
-        print("run scripts/build-probes.sh and commit server/src/assets", file=sys.stderr)
+        print("run scripts/build-probes.sh and commit core/server/src/assets", file=sys.stderr)
     return 1 if problems else 0
 
 
