@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/bash -p
 # koval-jail: run one KOVAL build job in a Firecracker microVM via the jailer.
 #
 # Installed root-owned at /usr/local/libexec/koval/koval-jail and allowed for
@@ -8,8 +8,12 @@
 #     bounded numeric limits;
 #   - it generates the Firecracker configuration itself (no caller-supplied
 #     JSON, no network interfaces);
-#   - each job gets its own uid/gid from a fixed range, its own chroot, its
-#     own cgroup, a new PID namespace and an empty network namespace.
+#   - each run gets a slot, and with it its own uid/gid from a fixed range, its
+#     own chroot, its own cgroup, a new PID namespace and an empty network
+#     namespace. A slot belongs to the process that holds its lock, and so does
+#     every jail and cgroup whose name starts with it (s<slot>-<job-uuid>);
+#   - the job directory belongs to the service user. Root never opens anything
+#     there: only the small program COPY does, with that user's rights.
 #
 # Usage: koval-jail run <job-uuid> <timeout-secs> <vcpus> <mem-mib>
 #   Input files are read from $JOBS_BASE/<job-uuid>/ (owned by the service
@@ -25,6 +29,7 @@ set -euo pipefail
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export LC_ALL=C
+cd /
 
 readonly CONF=/etc/koval/jail.conf
 # Defaults; jail.conf (root-owned) may override these variables only.
@@ -46,6 +51,8 @@ fi
 readonly FIRECRACKER="$FC_DIR/firecracker"
 readonly JAILER="$FC_DIR/jailer"
 readonly SLOT_DIR=/run/koval-jail
+readonly JAILS="$CHROOT_BASE/firecracker" # the jailer adds the name of the program
+readonly CGROUPS=/sys/fs/cgroup/koval
 
 die() { echo "koval-jail: $*" >&2; exit 13; }
 usage() { echo "usage: koval-jail run <job-uuid> <timeout-secs> <vcpus> <mem-mib>" >&2; exit 2; }
@@ -62,97 +69,165 @@ is_uint_in "$TIMEOUT" 1 "$MAX_TIMEOUT" || usage
 is_uint_in "$VCPUS" 1 "$MAX_VCPUS" || usage
 is_uint_in "$MEM" 128 "$MAX_MEM_MIB" || usage
 
-SVC_UID=$(id -u "$SERVICE_USER")
 JOB_DIR="$JOBS_BASE/$JOB_ID"
-[ -d "$JOB_DIR" ] && [ ! -L "$JOB_DIR" ] || die "job directory missing"
-[ "$(realpath -e "$JOB_DIR")" = "$JOB_DIR" ] || die "job directory path is not canonical"
-[ "$(stat -c %u "$JOB_DIR")" = "$SVC_UID" ] || die "job directory not owned by $SERVICE_USER"
 
-# Files in the job directory are controlled by the service user. Root never
-# opens them by path: every read and write there runs as the service user, so
-# a swapped-in symlink can only reach what that user can already access.
-FILES=(vmlinux rootfs.squashfs ctl.img in.img out.img)
-as_service() { runuser -u "$SERVICE_USER" -- "$@"; }
-for f in "${FILES[@]}"; do
-    as_service test -f "$JOB_DIR/$f" || die "$f missing"
-done
+# COPY <in|out> <file>...: copies between the job directory and the jail.
+# The job directory and its files are opened as the service user and never
+# through a link; the jail's side is opened as root. The bytes are moved with
+# the service user's rights again, so its limits on the disk hold. Its real
+# user id stays root's, so the service user cannot trace or signal it. Holes
+# stay holes: gigabytes of empty disk take no time.
+read -r -d '' COPY <<'PY' || true
+import os, pwd, stat, sys
+service, jobs, job, jail = sys.argv[1:5]
+uid, limit = int(sys.argv[5]), int(sys.argv[6])
+into, names = sys.argv[7] == "in", sys.argv[8:]
+SAFE = os.O_NOFOLLOW | os.O_NONBLOCK
+BLOCK = 1 << 18
+user = pwd.getpwnam(service)
 
-STAGE="$CHROOT_BASE/staging/$JOB_ID"
+def as_root():
+    os.seteuid(0); os.setegid(0); os.setgroups([])
 
-# Allocate a per-job uid slot; the lock is held for the lifetime of this process.
+def as_service():
+    as_root(); os.initgroups(service, user.pw_gid); os.setegid(user.pw_gid); os.seteuid(user.pw_uid)
+
+def next_data(fd, pos, size):
+    try:
+        start = os.lseek(fd, pos, os.SEEK_DATA)
+        return start, min(os.lseek(fd, start, os.SEEK_HOLE), size)
+    except OSError:  # nothing but a hole up to the end
+        return size, size
+
+def copy(src, dst):
+    size = os.fstat(src).st_size
+    if size > limit:
+        sys.exit("koval-jail: %s is too large" % name)
+    os.ftruncate(dst, 0); os.ftruncate(dst, size)
+    pos, end = next_data(src, 0, size)
+    while pos < size:
+        block = os.pread(src, min(BLOCK, end - pos), pos)
+        if not block:
+            break
+        done = 0
+        while block.count(0) != len(block) and done < len(block):
+            done += os.pwrite(dst, block[done:], pos + done)
+        pos += len(block)
+        if pos >= end:
+            pos, end = next_data(src, pos, size)
+
+name = job
+try:
+    inside = os.open(jail, os.O_RDONLY | os.O_DIRECTORY | SAFE)
+    as_service()
+    outside = os.open(jobs, os.O_RDONLY | os.O_DIRECTORY | SAFE)
+    outside = os.open(job, os.O_RDONLY | os.O_DIRECTORY | SAFE, dir_fd=outside)
+    if os.fstat(outside).st_uid != user.pw_uid:
+        sys.exit("koval-jail: job directory not owned by " + service)
+    for name in names:
+        as_service()
+        theirs = os.open(name, (os.O_RDONLY if into else os.O_WRONLY | os.O_CREAT) | SAFE, 0o600, dir_fd=outside)
+        as_root()
+        ours = os.open(name, (os.O_WRONLY | os.O_CREAT | os.O_EXCL if into else os.O_RDONLY) | SAFE, 0o600, dir_fd=inside)
+        if not all(stat.S_ISREG(os.fstat(fd).st_mode) for fd in (theirs, ours)):
+            sys.exit("koval-jail: %s is not a regular file" % name)
+        if into and name in ("in.img", "out.img"):
+            os.fchown(ours, uid, uid)
+        elif into:
+            os.fchmod(ours, 0o444)
+        as_service()
+        copy(*((theirs, ours) if into else (ours, theirs)))
+        os.close(theirs); os.close(ours)
+except OSError as e:
+    sys.exit("koval-jail: %s %s: %s" % ("job directory missing," if name == job else "cannot copy", name, e.strerror))
+PY
+readonly COPY
+copy_files() { python3 -I -c "$COPY" "$SERVICE_USER" "$JOBS_BASE" "$JOB_ID" "$JAIL_ROOT" "$JUID" "$MAX_IMAGE_BYTES" "$@"; }
+
+# --- slots ---
+# The lock is held as long as this process or a root process it started lives.
+# (The jailer closes every inherited descriptor, so the VM does not hold it.)
 mkdir -p "$SLOT_DIR"; chmod 700 "$SLOT_DIR"
-SLOT=""
-for ((i = 0; i < UID_COUNT; i++)); do
-    exec {LOCKFD}>"$SLOT_DIR/slot-$i.lock"
-    if flock -n "$LOCKFD"; then SLOT=$i; break; fi
-    exec {LOCKFD}>&-
-    LOCKFD=""
-done
-[ -n "$SLOT" ] || die "no free uid slot"
-JUID=$((UID_BASE + SLOT)); JGID=$JUID
+lock_slot() {
+    exec {LOCKFD}>"$SLOT_DIR/slot-$1.lock"
+    flock -n "$LOCKFD" || { unlock_slot; return 1; }
+}
+unlock_slot() { exec {LOCKFD}>&-; }
 
-# The jailer places the chroot at <base>/<exec-file name>/<id>/root.
-JAIL_ROOT="$CHROOT_BASE/firecracker/$JOB_ID/root"
-# Stops the whole VM. Killing the supervisor is not enough: the jailer drops its
-# privileges before it starts Firecracker, which clears the parent-death signal
-# of unshare --kill-child, so Firecracker would keep running (and its uid slot
-# would be reused while it runs). cgroup.kill stops every process of the job's
-# cgroup; we wait until it is empty.
+# The three functions below are for the holder of the slot's lock.
+slot_is_quiet() { # no process in its cgroups or with its user id
+    local cg rc=0
+    for cg in "$CGROUPS/s$1-"*; do
+        [ ! -d "$cg" ] || grep -qx 'populated 0' "$cg/cgroup.events" || return 1
+    done
+    pgrep -U "$((UID_BASE + $1))" >/dev/null || rc=$?
+    [ "$rc" = 1 ] # 0: found some, others: pgrep failed
+}
+# Stops the processes of a slot's cgroups and waits until they are gone.
+stop_slot() {
+    local cg wait=0
+    for cg in "$CGROUPS/s$1-"*; do
+        if [ -d "$cg" ]; then wait=100; echo 1 > "$cg/cgroup.kill" || true; fi
+    done
+    until slot_is_quiet "$1"; do
+        [ "$((wait--))" -gt 0 ] || return 1
+        sleep 0.1
+    done
+}
+# Makes a slot ready for its next run, or fails: then nobody may use it.
+clear_slot() {
+    local dir
+    stop_slot "$1" || return 1
+    for dir in "$CGROUPS/s$1-"*; do [ ! -d "$dir" ] || rmdir -- "$dir" || return 1; done
+    for dir in "$JAILS/s$1-"*; do [ ! -d "$dir" ] || rm -r --one-file-system -- "$dir" || return 1; done
+}
+
+# A helper that was killed could not clean up. Whoever comes next does it, for
+# every slot that nobody holds.
+declare -A STUCK=()
+for dir in "$CGROUPS"/s[0-9]* "$JAILS"/s[0-9]*; do
+    n=${dir##*/s}; n=${n%%-*}
+    [[ "$n" =~ ^[0-9]{1,6}$ ]] && [ -d "$dir" ] && [ -z "${STUCK[$n]:-}" ] && lock_slot "$n" || continue
+    clear_slot "$n" || STUCK[$n]=1
+    unlock_slot
+done
+
+SLOT=""
+for ((n = 0; n < UID_COUNT; n++)); do
+    [ -z "${STUCK[$n]:-}" ] && lock_slot "$n" || continue
+    if clear_slot "$n"; then SLOT=$n; break; fi
+    STUCK[$n]=1
+    unlock_slot
+done
+[ "${#STUCK[@]}" = 0 ] || echo "koval-jail: not used, processes or files are left: slot ${!STUCK[*]}" >&2
+[ -n "$SLOT" ] || die "no free slot"
+JUID=$((UID_BASE + SLOT))
+RUN_ID="s$SLOT-$JOB_ID"
+JAIL_ROOT="$JAILS/$RUN_ID/root"
+
+VM_PID=""
 stop_vm() {
-    local cg="/sys/fs/cgroup/koval/$JOB_ID"
-    if [ -n "${VM_PID:-}" ]; then kill -KILL "$VM_PID" 2>/dev/null || true; fi
-    if [ -d "$cg" ] && [ ! -L "$cg" ]; then
-        echo 1 > "$cg/cgroup.kill" 2>/dev/null || true
-        for _ in $(seq 100); do
-            [ -s "$cg/cgroup.procs" ] || break
-            sleep 0.1
-        done
-        [ ! -s "$cg/cgroup.procs" ] || echo "koval-jail: processes of $JOB_ID survive cgroup.kill" >&2
+    if [ -n "$VM_PID" ]; then
+        kill -KILL "$VM_PID" 2>/dev/null || true
+        wait "$VM_PID" 2>/dev/null || true
     fi
+    stop_slot "$SLOT"
 }
 cleanup() {
     rc=$?
-    stop_vm
-    if [ -d "$CHROOT_BASE/firecracker/$JOB_ID" ] && [ ! -L "$CHROOT_BASE/firecracker/$JOB_ID" ]; then
-        rm -r --one-file-system -- "$CHROOT_BASE/firecracker/$JOB_ID" || true
-    fi
-    if [ -d "/sys/fs/cgroup/koval/$JOB_ID" ]; then rmdir "/sys/fs/cgroup/koval/$JOB_ID" 2>/dev/null || true; fi
-    if [ -d "$STAGE" ] && [ ! -L "$STAGE" ]; then rm -r --one-file-system -- "$STAGE" || true; fi
+    stop_vm && clear_slot "$SLOT" || echo "koval-jail: cannot clean up $RUN_ID" >&2
     exit "$rc"
 }
 trap cleanup EXIT
 # A signal (service stop, administrator) also runs the cleanup above.
 trap 'exit 143' TERM INT HUP
-[ ! -e "$CHROOT_BASE/firecracker/$JOB_ID" ] || die "jail for this job already exists"
-# Every level must be traversable by the job uid after the jailer drops privileges.
-install -d -o root -g root -m 0711 "$CHROOT_BASE/firecracker" "$CHROOT_BASE/firecracker/$JOB_ID"
-install -d -o "$JUID" -g "$JGID" -m 0700 "$JAIL_ROOT"
-# Fast, sparse-aware staging:
-#  1. root creates an empty staging dir owned by the service user;
-#  2. the service user copies its files in with cp --sparse=always
-#     (SEEK_HOLE: gigabytes of empty disk take no time);
-#  3. root takes the dir back (root:root 0700), so its entries can no longer
-#     change, then checks each entry (regular file, not a symlink, one link,
-#     bounded size) and renames it into the jail (same filesystem).
-# Hard links to other users' files cannot be planted: fs.protected_hardlinks
-# must be 1, checked below.
-[ "$(cat /proc/sys/fs/protected_hardlinks)" = 1 ] || die "fs.protected_hardlinks must be 1"
-[ ! -e "$STAGE" ] || die "staging dir for this job already exists"
-install -d -o root -g root -m 0711 "$CHROOT_BASE/staging"
-install -d -o "$SERVICE_USER" -g root -m 0700 "$STAGE"
-for f in "${FILES[@]}"; do
-    as_service cp --sparse=always --no-preserve=all -- "$JOB_DIR/$f" "$STAGE/$f" || die "cannot copy $f"
-done
-chown root:root "$STAGE"; chmod 0700 "$STAGE"
-for f in "${FILES[@]}"; do
-    src="$STAGE/$f"
-    [ -f "$src" ] && [ ! -L "$src" ] || die "$f is not a regular file"
-    [ "$(stat -c %h -- "$src")" = 1 ] || die "$f must not be hard-linked"
-    [ "$(stat -c %s -- "$src")" -le "$MAX_IMAGE_BYTES" ] || die "$f too large"
-    chown "$JUID:$JGID" -- "$src"; chmod 0600 -- "$src"
-    mv -T -- "$src" "$JAIL_ROOT/$f"
-done
-chmod 0400 "$JAIL_ROOT/vmlinux" "$JAIL_ROOT/rootfs.squashfs" "$JAIL_ROOT/ctl.img"
+
+# The job's user must be able to pass through the levels above its jail. The
+# jail itself stays root's until the jailer hands it over.
+install -d -o root -g root -m 0711 "$JAILS"
+mkdir -m 0711 "$JAILS/$RUN_ID"
+mkdir -m 0700 "$JAIL_ROOT"
+copy_files in vmlinux rootfs.squashfs ctl.img in.img out.img || exit 13
 
 # Fixed VM configuration. Paths are relative to the jail root. No network.
 BOOT_ARGS='reboot=k panic=1 pci=off ro root=/dev/vda rootfstype=squashfs init=/bin/sh -- -c "mount -t proc proc /proc; mount -t tmpfs tmpfs /run; mkdir /run/ctl /run/in /run/meta; mount -t ext4 -o ro,noload /dev/vdb /run/ctl; exec /bin/bash /run/ctl/init.sh"'
@@ -172,37 +247,45 @@ cfg = {
 with open(path, "w") as fh:
     json.dump(cfg, fh)
 PY
-chown "$JUID:$JGID" "$JAIL_ROOT/vm.json"; chmod 0400 "$JAIL_ROOT/vm.json"
+chmod 0444 "$JAIL_ROOT/vm.json"
 
 # cgroup v2 limits: CPU proportional to vCPUs, memory = guest RAM + 256 MiB VMM overhead.
 CPU_MAX="$((VCPUS * 100000)) 100000"
 MEM_MAX=$(((MEM + 256) * 1024 * 1024))
+LIMITS=(--cgroup "cpu.max=$CPU_MAX" --cgroup "memory.max=$MEM_MAX" --cgroup "pids.max=64")
+# No swap for a VM. The file is missing where the kernel does not count swap.
+if [ -e "$CGROUPS/memory.swap.max" ]; then LIMITS+=(--cgroup "memory.swap.max=0"); fi
 
-# Empty network namespace (only loopback, down) and a new PID namespace.
-# unshare --fork --kill-child keeps one supervising process: killing it kills
-# the jailed Firecracker (PID 1 of the namespace) and everything under it.
+# Empty network namespace (only loopback, down), new IPC, UTS and PID
+# namespaces. The VM ends with this helper, also when the helper is killed:
+# the death signal of the parent ends unshare, that of unshare ends the first
+# process of the PID namespace, and the kernel then ends all others in it.
+# That first process is a shell that stays root, because a change of user, as
+# the jailer makes it, clears the death signal (prctl(2), PR_SET_PDEATHSIG).
 # The jailer's own --new-pid-ns is not used: its parent exits early.
-unshare --net --pid --fork --kill-child --mount-proc -- "$JAILER" \
-    --id "$JOB_ID" \
+setpriv --pdeathsig KILL -- \
+    unshare --net --ipc --uts --pid --fork --kill-child --mount-proc -- \
+    bash -p -c '"$@"; exit $?' koval-init "$JAILER" \
+    --id "$RUN_ID" \
     --exec-file "$FIRECRACKER" \
-    --uid "$JUID" --gid "$JGID" \
+    --uid "$JUID" --gid "$JUID" \
     --chroot-base-dir "$CHROOT_BASE" \
-    --cgroup-version 2 --parent-cgroup koval \
-    --cgroup "cpu.max=$CPU_MAX" --cgroup "memory.max=$MEM_MAX" --cgroup "pids.max=64" \
+    --cgroup-version 2 --parent-cgroup koval "${LIMITS[@]}" \
     --resource-limit "fsize=$MAX_IMAGE_BYTES" --resource-limit "no-file=256" \
-    -- --no-api --config-file vm.json --level Error </dev/null 2>/dev/null {LOCKFD}>&- &
+    -- --no-api --config-file vm.json --level Error </dev/null 2>/dev/null &
 VM_PID=$!
 
 rc=0
 SECONDS=0
 while kill -0 "$VM_PID" 2>/dev/null; do
     if [ "$SECONDS" -ge "$TIMEOUT" ]; then
-        stop_vm
+        stop_vm || true
         rc=11
         break
     fi
-    if [ -e "$JOB_DIR/cancel" ]; then
-        stop_vm
+    # find does not follow a link, neither as the directory nor as the file.
+    if [ -n "$(find -P "$JOB_DIR" -maxdepth 1 -name cancel 2>/dev/null)" ]; then
+        stop_vm || true
         rc=12
         break
     fi
@@ -212,19 +295,8 @@ wait "$VM_PID" 2>/dev/null || true
 VM_PID=""
 [ "$rc" != 12 ] || exit 12 # cancelled: nothing to return, cleanup runs
 
-# Return the output disk (the only data that leaves the VM). Root reads the
-# file inside its own jail; the write into the job directory runs as the
-# service user.
-# Root moves it into the (root-owned) staging dir and hands the file to the
-# service user, who copies it out sparse-aware; root never writes into the
-# job directory.
-OUT="$JAIL_ROOT/out.img"
-if [ -f "$OUT" ] && [ ! -L "$OUT" ] && [ "$(stat -c %s "$OUT")" -le "$MAX_IMAGE_BYTES" ]; then
-    mv -T -- "$OUT" "$STAGE/out.img"
-    chown "$SERVICE_USER:root" -- "$STAGE/out.img"; chmod 0400 -- "$STAGE/out.img"
-    chmod 0711 "$STAGE"
-    as_service cp --sparse=always --no-preserve=all -- "$STAGE/out.img" "$JOB_DIR/out.img" || rc=13
-else
-    rc=13
-fi
+# Return the output disk, the only data that leaves the VM, when nothing of the
+# VM is alive any more.
+stop_slot "$SLOT" || die "processes of $RUN_ID are still alive"
+copy_files out out.img || rc=13
 exit "$rc"
