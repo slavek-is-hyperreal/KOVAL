@@ -839,7 +839,7 @@ pub fn note_scan(meta_dir: &Path, remaining: &[ScanResult]) {
 /// The suggestions after the refused first build, as lines for the log of a
 /// job that goes on with a rebuild (which can take long and may still pass).
 pub fn before_rebuild(job: &Job, checkout: &Path, meta_dir: &Path) -> Vec<String> {
-    if !is_c(checkout) {
+    if !crate::backend::takes_build_options(checkout) {
         return Vec::new();
     }
     let facts = Facts { job, root: checkout, note: read_note(meta_dir), failed: Some(("", "")), builder: builder_features(), limits: &LIMITS };
@@ -924,13 +924,9 @@ fn builder_features() -> BTreeSet<String> {
     text.lines().find(|l| l.starts_with("flags")).and_then(|l| l.split_once(':')).map(|(_, f)| f.split_whitespace().map(norm).collect()).unwrap_or_default()
 }
 
-fn is_c(root: &Path) -> bool {
-    !root.join("Cargo.toml").exists()
-}
-
 /// For a failed job: the suggestions, if there are any.
 pub fn after_failure(job: &Job, checkout: &Path, meta_dir: &Path, artifacts_dir: &Path, error: &str) -> Option<Suggestions> {
-    if !checkout.is_dir() || !is_c(checkout) {
+    if !checkout.is_dir() || !crate::backend::takes_build_options(checkout) {
         return None;
     }
     let log = std::fs::read(crate::worker::job_log_path(artifacts_dir, &job.id)).unwrap_or_default();
@@ -940,7 +936,7 @@ pub fn after_failure(job: &Job, checkout: &Path, meta_dir: &Path, artifacts_dir:
 
 /// For a finished job: warnings and suggestions added to its build metadata.
 pub fn after_success(metadata: Option<String>, job: &Job, checkout: &Path, meta_dir: &Path) -> Option<String> {
-    if !is_c(checkout) {
+    if !crate::backend::takes_build_options(checkout) {
         return metadata;
     }
     finished(metadata, job, checkout, read_note(meta_dir), builder_features())
