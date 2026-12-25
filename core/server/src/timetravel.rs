@@ -5,7 +5,7 @@
 //! `CLOCK_REALTIME` set to that instant, so clock overflows (signed 32-bit
 //! `time_t` on 2038-01-19T03:14:07Z, unsigned 32-bit in 2106, the NTP era in
 //! 2036) show up now. The clock is set inside the microVM by the guest script
-//! (`deploy/firecracker/guest-time-travel.sh`, `date -u -s @N`): the VM clock
+//! (`core/sandbox/guest-time-travel.sh`, `date -u -s @N`): the VM clock
 //! is the right layer, because time namespaces do not offset `CLOCK_REALTIME`
 //! and `LD_PRELOAD` tricks miss static binaries and raw syscalls.
 //!

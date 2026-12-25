@@ -41,7 +41,7 @@ The rule for plugins that are not crates of this repository is in
 ## State
 
 Done: `koval` (the CLI), the errors of `koval-client`, the probe and the program
-installer (`install.sh`, texts in `server/lang/`). The installation wizard
+installer (`install.sh`, texts in `core/server/lang/`). The installation wizard
 (`deploy/setup.sh`) is in Polish and English, but not yet with such files. Next:
 the doctor and the panel.
 Messages the server writes itself (a failed build, the reasons of a plan) are

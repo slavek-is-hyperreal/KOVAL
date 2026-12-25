@@ -11,7 +11,7 @@ dependencies, so neither file times nor unrelated commits matter.
 import hashlib, json, pathlib, subprocess, sys, tomllib
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-ASSETS = REPO / "server/src/assets"
+ASSETS = REPO / "core/server/src/assets"
 MANIFEST = ASSETS / "probes.json"
 NAMES = ["aarch64", "armv6", "i686", "x86_64"]
 
@@ -91,7 +91,7 @@ def main(argv):
     for p in problems:
         print(p, file=sys.stderr)
     if problems:
-        print("run scripts/build-probes.sh and commit server/src/assets", file=sys.stderr)
+        print("run scripts/build-probes.sh and commit core/server/src/assets", file=sys.stderr)
     return 1 if problems else 0
 
 

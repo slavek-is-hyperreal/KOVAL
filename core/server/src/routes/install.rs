@@ -214,7 +214,7 @@ pub async fn install_script_handler(
 }
 
 // WARNING: The static probe binaries embedded here (probe_i686 and probe_armv6) must be pre-compiled
-// and placed in server/src/assets/ before compiling the server crate, as include_bytes! is evaluated at compile time.
+// and placed in core/server/src/assets/ before compiling the server crate, as include_bytes! is evaluated at compile time.
 pub async fn static_probe_handler(
     Path(arch): Path<String>,
 ) -> impl IntoResponse {

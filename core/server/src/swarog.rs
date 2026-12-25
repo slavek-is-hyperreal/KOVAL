@@ -1325,7 +1325,7 @@ mod tests {
 
     #[test]
     fn opt_ins_are_those_of_the_rule_files() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut keys = BTreeSet::new();
         for entry in std::fs::read_dir(repo.join("plugins/swarog/rules")).unwrap() {
             let path = entry.unwrap().path();

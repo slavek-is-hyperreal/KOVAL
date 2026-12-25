@@ -55,7 +55,7 @@ mod tests {
     /// would silently bring the raw one back.
     #[test]
     fn the_server_still_uses_these_texts() {
-        let server = include_str!("../../../server/src/worker.rs");
+        let server = include_str!("../../../core/server/src/worker.rs");
         let here = include_str!("words.rs").split("#[cfg(test)]").next().unwrap().split("pub fn swarog").nth(1).unwrap();
         let mut seen = 0;
         for line in here.lines().map(str::trim) {

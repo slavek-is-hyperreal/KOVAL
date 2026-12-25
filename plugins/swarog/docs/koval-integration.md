@@ -3,7 +3,7 @@
 Dated 2026-12-18. Roadmap step 2 of "SWARog integration" (`docs/roadmap.md`): the
 C/C++ guest image runs SWARog through `clang -fpass-plugin`, the host checks the
 returned binaries against the target profile, and the job's metadata records what
-was lowered. Code: `server/src/swarog.rs`, `server/src/worker.rs` (`run_c_in_vm`),
+was lowered. Code: `core/server/src/swarog.rs`, `core/server/src/worker.rs` (`run_c_in_vm`),
 `plugins/c/guest-build-c.sh`, `plugins/c/build-c-image.sh`,
 `plugins/swarog/lib/SWARogLower.cpp` (report).
 
@@ -194,7 +194,7 @@ therefore comes from the **host**:
 - Violations are counted per mnemonic. The first 20 are listed with their address,
   instruction, the missing feature and the enclosing function (from `.symtab`).
 - Instructions proven to run only after a CPUID test of the feature they need are not
-  violations (`server/src/isaguard.rs`, `docs/swarog-doctor.md`; since 2026-12-22).
+  violations (`core/server/src/isaguard.rs`, `docs/swarog-doctor.md`; since 2026-12-22).
 - Errors start with a stable code (`clients/client/src/error.rs`, `koval explain`):
   - `KV-B0002 isa_violation`: binaries outside the target.
   - `KV-B0003 swarog_failed`: SWARog cannot be applied (no plugin in the image, or
@@ -251,7 +251,7 @@ at run time are not scanned. Only files the job returns are scanned.
 
 ## 6. Tests
 
-- **Unit tests, `server/src/swarog.rs`:** policy parsing and refusals, the Ivy Bridge
+- **Unit tests, `core/server/src/swarog.rs`:** policy parsing and refusals, the Ivy Bridge
   and Haswell feature sets in LLVM spelling, the plan and cache string (every input
   changes the string), and the scanner on handmade ELF files (AVX2 on Ivy Bridge
   with the function named, tzcnt and lzcnt, non-ELF and truncated files). Also report
@@ -308,7 +308,7 @@ is clean.
 
 Dated 2026-12-19. Code: `plugins/swarog/rustc-wrapper/` (the `RUSTC_WRAPPER`),
 `plugins/rust/guest-build-rust.sh`, `plugins/rust/build-rust-image.sh` and
-`swarog-rust-in-image.sh`, `server/src/worker.rs` (`run_rust_in_vm`).
+`swarog-rust-in-image.sh`, `core/server/src/worker.rs` (`run_rust_in_vm`).
 
 ### 8.1 The same policy
 

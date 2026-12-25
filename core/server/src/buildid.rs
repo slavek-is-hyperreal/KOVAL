@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 #[cfg(test)]
 pub(crate) const TEST_SERVER: &str = "test-server";
 
-/// The configuration of the jail helper (`deploy/firecracker/koval-jail`).
+/// The configuration of the jail helper (`core/sandbox/koval-jail`).
 const JAIL_CONF: &str = if cfg!(test) { "/nonexistent/jail.conf" } else { "/etc/koval/jail.conf" };
 
 /// SHA-256 of the executable that is running. `/proc/self/exe` is that very
@@ -76,7 +76,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn repo() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+        Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().to_path_buf()
     }
 
     /// The file without the test modules written in it: from `#[cfg(test)]`
@@ -122,7 +122,7 @@ mod tests {
                 }
             }
         }
-        let root = repo().join("server/src");
+        let root = repo().join("core/server/src");
         let mut out = Vec::new();
         walk(&root, &root, &mut out);
         out
@@ -147,7 +147,7 @@ mod tests {
         assert!(identity(&cfg, true, true).unwrap_err().contains("jail helper"));
     }
 
-    /// Every file of `deploy/firecracker` and of the two language plugins is
+    /// Every file of `core/sandbox` and of the two language plugins is
     /// in the key or takes no part in a build. A new file fails here until
     /// somebody says which.
     #[test]
@@ -165,7 +165,7 @@ mod tests {
         /// The folder, how the server's sources reach it, its files.
         type Folder = (&'static str, &'static str, &'static [(&'static str, How)]);
         let known: [Folder; 3] = [
-            ("deploy/firecracker", "../../../deploy/firecracker", &[
+            ("core/sandbox", "../../../sandbox", &[
                 ("extract-output.py", Embedded),
                 ("guest-ext-link.sh", Embedded),
                 ("guest-init.sh", Embedded),
@@ -175,12 +175,12 @@ mod tests {
                 ("setup-host.sh", NoPartInABuild),
                 ("test-extractor.sh", NoPartInABuild),
             ]),
-            ("plugins/c", "../../../plugins/c", &[
+            ("plugins/c", "../../../../plugins/c", &[
                 ("build-c-image.sh", NoPartInABuild),
                 ("guest-build-c.sh", Embedded),
                 ("i686", NoPartInABuild),
             ]),
-            ("plugins/rust", "../../../plugins/rust", &[
+            ("plugins/rust", "../../../../plugins/rust", &[
                 ("build-rust-image.sh", NoPartInABuild),
                 ("guest-build-rust.sh", Embedded),
                 ("swarog-rust-in-image.sh", NoPartInABuild),

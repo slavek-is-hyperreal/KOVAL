@@ -65,7 +65,7 @@ fn is_32_bit_x86(profile: &HardwareProfile) -> bool {
 
 /// The target of a C/C++ job: what it names, else the one its profile needs.
 /// A 64-bit CPU with a 32-bit userland cannot be seen in the flags: the
-/// installer names the target itself (`server/src/assets/install.sh`).
+/// installer names the target itself (`core/server/src/assets/install.sh`).
 pub fn effective(explicit: Option<&str>, profile: &HardwareProfile) -> Option<String> {
     match explicit {
         Some(t) => Some(t.to_string()),

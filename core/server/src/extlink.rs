@@ -45,10 +45,10 @@ pub const ORACLE_EXIT: i32 = 6;
 pub const EXTRA_TIMEOUT_SECS: u64 = 300;
 
 /// The rule files and their sources, compiled in.
-pub const RULE_FILES: &[(&str, &str)] = &[("libc.automagicon", include_str!("../../plugins/swarog/rules/link/libc.automagicon"))];
+pub const RULE_FILES: &[(&str, &str)] = &[("libc.automagicon", include_str!("../../../plugins/swarog/rules/link/libc.automagicon"))];
 pub const RULE_SOURCES: &[(&str, &str)] = &[
-    ("src/ct_memcmp.c", include_str!("../../plugins/swarog/rules/link/src/ct_memcmp.c")),
-    ("oracle/cmp3.c", include_str!("../../plugins/swarog/rules/link/oracle/cmp3.c")),
+    ("src/ct_memcmp.c", include_str!("../../../plugins/swarog/rules/link/src/ct_memcmp.c")),
+    ("oracle/cmp3.c", include_str!("../../../plugins/swarog/rules/link/oracle/cmp3.c")),
 ];
 
 const MAX_RULES: usize = 16;
@@ -815,7 +815,7 @@ mod tests {
     /// Every file of plugins/swarog/rules/link is compiled in.
     #[test]
     fn test_every_rule_file_is_compiled_in() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/swarog/rules/link");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/swarog/rules/link");
         let mut on_disk = Vec::new();
         for sub in ["", "src", "oracle"] {
             for e in std::fs::read_dir(dir.join(sub)).unwrap().flatten() {
@@ -834,7 +834,7 @@ mod tests {
     /// The server applies the rules exactly as `automagicon.py link` compiles them.
     #[test]
     fn test_same_plan_as_automagicon_py() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let files: Vec<String> = RULE_FILES.iter().map(|(n, _)| root.join("plugins/swarog/rules/link").join(n).to_string_lossy().to_string()).collect();
         let out = std::process::Command::new("python3").arg("-I").arg(root.join("plugins/swarog/tools/automagicon/automagicon.py")).arg("link").args(&files).output().expect("python3");
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -1008,7 +1008,7 @@ mod tests {
                 std::fs::write(ctl.join(n), data).unwrap();
             }
             std::fs::write(ctl.join("env"), b"CC=cc\0").unwrap();
-            let script = include_str!("../../deploy/firecracker/guest-ext-link.sh")
+            let script = include_str!("../../sandbox/guest-ext-link.sh")
                 .replace("/run/ctl/", &format!("{}/", ctl.display()))
                 .replace("OBJ=/run/in/koval-ext", &format!("OBJ={}", obj.display()))
                 .replace("/etc/profile.d/", "/nonexistent/");
@@ -1119,7 +1119,7 @@ mod tests {
     /// which outputs pass.
     #[test]
     fn test_guest_comparison_matches_the_servers() {
-        let script = include_str!("../../deploy/firecracker/guest-ext-link.sh");
+        let script = include_str!("../../sandbox/guest-ext-link.sh");
         let function = &script[script.find("agrees() {").unwrap()..script.find("\ncase \"${1:-}\" in").unwrap()];
         let cases: Vec<Case> = cmp3_cases().into_iter().take(60).collect();
         let dir = std::env::temp_dir().join(format!("koval_xl_awk_{}", uuid::Uuid::new_v4()));

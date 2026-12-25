@@ -360,11 +360,11 @@ mod tests {
     #[test]
     fn documented_and_committed_files_pass_the_c_table_check() {
         use crate::backend::c::toml_cmake_args;
-        let doc = include_str!("../../docs/koval-toml.md");
+        let doc = include_str!("../../../docs/koval-toml.md");
         let mut examples: Vec<&str> = doc.split("```toml\n").skip(1).map(|b| b.split("```").next().unwrap()).collect();
         assert!(examples.iter().filter(|e| e.contains("\n[c]\n") || e.starts_with("[c]\n")).count() >= 2);
         examples.extend([
-            include_str!("../../koval.toml"),
+            include_str!("../../../koval.toml"),
             include_str!("../tests/fixtures/c/make-extlink/koval.toml"),
             include_str!("../tests/fixtures/c/make-y2038/koval.toml"),
         ]);

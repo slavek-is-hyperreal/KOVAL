@@ -974,7 +974,7 @@ The agreed plugin contract in `plugins.md`: `oxi.toml` detection, a pinned guest
 - Reproducible guest rootfs (snapshot.debian.org pin) and a pinned musl cross toolchain for i686.
 - Build Firecracker from its signed source tag instead of trusting the release `SHA256SUMS` alone.
 - A C backend `llvm-profdata` chosen per backend (the merge currently uses the Rust toolchain's LLVM).
-- **Done and deployed (2026-12-22): `chrono` replaced with `jiff` in the server** (`server/src/clock.rs`). The text stored in SQLite has the same form as before (`+00:00`, 0, 3, 6 or 9 fractional digits), so old and new rows compare correctly together; the dated ignore of RUSTSEC-2026-0543 is gone from `deny.toml`.
+- **Done and deployed (2026-12-22): `chrono` replaced with `jiff` in the server** (`core/server/src/clock.rs`). The text stored in SQLite has the same form as before (`+00:00`, 0, 3, 6 or 9 fractional digits), so old and new rows compare correctly together; the dated ignore of RUSTSEC-2026-0543 is gone from `deny.toml`.
 
 ### GitHub Actions integration
 

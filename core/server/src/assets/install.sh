@@ -13,7 +13,7 @@ TOKEN="${KOVAL_TOKEN:-}"
 # not handed on to the programs run below
 unset KOVAL_TOKEN
 
-# Texts for people: English stands here, the translations are in server/lang/ and the server puts them in
+# Texts for people: English stands here, the translations are in core/server/lang/ and the server puts them in
 # (docs/translations.md). The language is that of the system, or KOVAL_LANG.
 KOVAL_L="${KOVAL_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}"
 KOVAL_L="${KOVAL_L%%[_.@-]*}"

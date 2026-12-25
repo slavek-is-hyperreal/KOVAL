@@ -386,7 +386,7 @@ mod tests {
         };
         let mut lowered = BTreeSet::new();
         let mut refused = BTreeSet::new();
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for entry in std::fs::read_dir(repo.join("plugins/swarog/rules")).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|e| e != "automagicon") {

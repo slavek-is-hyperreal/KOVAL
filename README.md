@@ -47,7 +47,7 @@ Details: [docs/plugins.md](docs/plugins.md).
 
 ### Sandbox and guest images
 
-Each job runs in a KVM microVM (2 vCPUs by default) started through Firecracker's jailer: own chroot, PID and network namespaces, its own uid, cgroup v2 limits, wall-clock timeout. Root is limited to one small helper (`deploy/firecracker/koval-jail`) that the dedicated `koval` service user may call through sudo.
+Each job runs in a KVM microVM (2 vCPUs by default) started through Firecracker's jailer: own chroot, PID and network namespaces, its own uid, cgroup v2 limits, wall-clock timeout. Root is limited to one small helper (`core/sandbox/koval-jail`) that the dedicated `koval` service user may call through sudo.
 
 The guest images are our own: a **Debian 13 (trixie)** root filesystem built with `mmdebstrap` from the signed Debian archive, and a **Linux 6.18** guest kernel built from kernel.org sources with a verified signature and Firecracker's minimal microVM configuration (no modules, no network drivers). The Rust image adds a pinned toolchain whose release manifest signature is verified. The server fails closed: if the sandbox is not configured, jobs fail; there is no fallback to building on the host. See [docs/deployment-firecracker.md](docs/deployment-firecracker.md).
 
@@ -143,7 +143,7 @@ The full procedure, including the guest images, is in [docs/deployment-firecrack
 cargo build --release
 
 # 2. One-time host setup (root): installs pinned Firecracker + jailer and the koval-jail helper
-sudo deploy/firecracker/setup-host.sh /path/to/firecracker-release-dir
+sudo core/sandbox/setup-host.sh /path/to/firecracker-release-dir
 
 # 3. Install and start the service (loopback only, user `koval`).
 #    The guest kernel and root filesystems must already be in

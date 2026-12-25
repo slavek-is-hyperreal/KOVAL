@@ -1,6 +1,6 @@
 #!/bin/bash
 # Post-install self-test for koval-jail. Run as root right after setup-host.sh:
-#   sudo deploy/firecracker/selftest.sh <vmlinux> <rootfs.squashfs> [service-user]
+#   sudo core/sandbox/selftest.sh <vmlinux> <rootfs.squashfs> [service-user]
 # It checks that bad input is refused and that one hello-world job runs and
 # returns its output through the single output disk.
 set -uo pipefail

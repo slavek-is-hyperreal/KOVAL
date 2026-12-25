@@ -288,7 +288,7 @@ def check_link_rule(r, base):
 
 
 def compile_link(rules):
-    """The link rules as the server applies them (server/src/extlink.rs does the same)."""
+    """The link rules as the server applies them (core/server/src/extlink.rs does the same)."""
     out = []
     for r in rules:
         if r["layer"] != "link":

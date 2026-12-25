@@ -12,7 +12,7 @@ Koval is structured as a multi-package Cargo workspace. Here are the core develo
 
 * **schema** (`formats/schema/src/lib.rs`): Logicless, shared data contract crate.
 * **probe** (`clients/probe/src/main.rs`): Lightweight targets diagnostic agent.
-* **server** (`server/src/main.rs`): Axum-based HTTP build manager, SQLite manager, and queue processor.
+* **server** (`core/server/src/main.rs`): Axum-based HTTP build manager, SQLite manager, and queue processor.
 * **client** (`clients/client/src/`): `koval-client`, the typed API client, token sources and renderers used by the CLI.
 * **cli** (`clients/cli/src/main.rs`): the `koval` CLI. The full command reference is [cli.md](cli.md).
 * **provenance**, **panel**, **doctor**, **cacheparams/rust**, **plugins/swarog/helpers**, **plugins/swarog/rustc-wrapper**: see [architecture.md](architecture.md#workspace-structure).
@@ -103,7 +103,7 @@ visible to build scripts.
 
 ## 3. Step-by-Step Tutorial: Adding a Hardware Parameter
 
-The code excerpts below are simplified: the real `CpuProfile` and `ForgeRule` have more fields (see `formats/schema/src/hardware.rs` and `server/src/forge.rs`), and a new profile field also needs a format-spec update in [hardware-profile.md](hardware-profile.md). This tutorial demonstrates how to add a new hardware property — `hyperthreading` detection — to the probe collector and propagate it to the orchestrator.
+The code excerpts below are simplified: the real `CpuProfile` and `ForgeRule` have more fields (see `formats/schema/src/hardware.rs` and `core/server/src/forge.rs`), and a new profile field also needs a format-spec update in [hardware-profile.md](hardware-profile.md). This tutorial demonstrates how to add a new hardware property — `hyperthreading` detection — to the probe collector and propagate it to the orchestrator.
 
 ### Step 1: Add Fields to the Shared Crate
 Open `formats/schema/src/hardware.rs` and add the new field to `CpuProfile`. It must have a default: profiles of older probes do not carry it and must still be accepted.
@@ -151,10 +151,10 @@ pub fn collect(cpu: usize, core_count: usize) -> CpuProfile {
 ### Step 3: Extend Optimization Conditions in Server Forge
 Now that the server receives this new hardware parameter inside the JSON `HardwareProfile` payload, you can add a rules compiler matching condition.
 
-Open `server/src/forge.rs` and add the field to `ForgeRule`:
+Open `core/server/src/forge.rs` and add the field to `ForgeRule`:
 
 ```rust
-// server/src/forge.rs
+// core/server/src/forge.rs
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct ForgeRule {
@@ -171,7 +171,7 @@ pub struct ForgeRule {
 Then, add the check inside `rule_matches`:
 
 ```rust
-// Inside rule_matches(...) in server/src/forge.rs
+// Inside rule_matches(...) in core/server/src/forge.rs
 
 // Hyperthreading requirement
 if let Some(req_ht) = rule.hyperthreading_required {
@@ -235,7 +235,7 @@ The full command list is in [cli.md](cli.md#10-complete-command-reference-table)
 
 ## 6. Adding a New Cross-Compilation Target
 
-Koval's supported cross-compilation targets are defined in a single file: `server/src/targets.rs`. Adding a new target takes four steps and touches `targets.rs`, `Dockerfile` and `Dockerfile.test`. Builds in the Firecracker sandbox use the guest image instead, so the target must also be installed there (`RUST_TARGETS` and the linker table in `plugins/rust/build-rust-image.sh`).
+Koval's supported cross-compilation targets are defined in a single file: `core/server/src/targets.rs`. Adding a new target takes four steps and touches `targets.rs`, `Dockerfile` and `Dockerfile.test`. Builds in the Firecracker sandbox use the guest image instead, so the target must also be installed there (`RUST_TARGETS` and the linker table in `plugins/rust/build-rust-image.sh`).
 
 Before starting, verify that:
 - A GCC cross-linker package for the target exists in the Debian/Ubuntu apt repositories.
@@ -243,7 +243,7 @@ Before starting, verify that:
 
 ### Step 1: Add the target triple to `targets.rs`
 
-Open `server/src/targets.rs` and add the triple to `SUPPORTED_TARGETS`:
+Open `core/server/src/targets.rs` and add the triple to `SUPPORTED_TARGETS`:
 
 ```rust
 pub const SUPPORTED_TARGETS: &[&str] = &[

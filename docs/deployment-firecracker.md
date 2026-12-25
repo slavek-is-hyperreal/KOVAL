@@ -3,7 +3,7 @@
 Each build job runs in its own Firecracker microVM, started through the
 Firecracker **jailer**. The jailer needs root: it sets up the chroot, mount
 namespace, cgroups and device nodes, then drops to the job's uid. KOVAL
-keeps root to one small helper, `deploy/firecracker/koval-jail`. The service
+keeps root to one small helper, `core/sandbox/koval-jail`. The service
 user may run that helper, and only that helper, through sudo.
 
 ## Isolation per job
@@ -52,10 +52,10 @@ guest limits the mirror to 8 KiB per 0.25 s. Boot time is unchanged (0.14 to
 
 ## One-time setup (root)
 
-1. Review `deploy/firecracker/koval-jail` and `deploy/firecracker/setup-host.sh`.
+1. Review `core/sandbox/koval-jail` and `core/sandbox/setup-host.sh`.
 2. Run:
    ```bash
-   sudo deploy/firecracker/setup-host.sh /path/to/release-v1.18.0-x86_64 [service-user]
+   sudo core/sandbox/setup-host.sh /path/to/release-v1.18.0-x86_64 [service-user]
    ```
    The script checks the pinned SHA-256 of `firecracker` and `jailer`
    v1.18.0, installs them under `/usr/local/lib/koval/firecracker/`, creates
@@ -63,7 +63,7 @@ guest limits the mirror to 8 KiB per 0.25 s. Boot time is unchanged (0.14 to
    enables `koval-cgroup.service`.
 3. Run the self-test:
    ```bash
-   sudo deploy/firecracker/selftest.sh <guest vmlinux> <guest rootfs.squashfs>
+   sudo core/sandbox/selftest.sh <guest vmlinux> <guest rootfs.squashfs>
    ```
    It checks that malformed arguments, a missing job and a symlinked input
    are refused, and that other users cannot call the helper. It then runs

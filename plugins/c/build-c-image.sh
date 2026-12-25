@@ -76,7 +76,7 @@ done
 mkdir -p "$STAGE/etc/koval" "$STAGE/usr/lib/koval/swarog/bin"
 git archive --format=tar --prefix=swarog/ "$COMMIT:plugins/swarog" > "$STAGE/swarog-src.tar"
 # the fixture used for the smoke test is part of the same commit
-git archive --format=tar --prefix=fixture/ "$COMMIT" server/tests/fixtures/c/cmake-avx2 server/tests/fixtures/c/i686-make > "$STAGE/fixture.tar"
+git archive --format=tar --prefix=fixture/ "$COMMIT" core/server/tests/fixtures/c/cmake-avx2 core/server/tests/fixtures/c/i686-make > "$STAGE/fixture.tar"
 SRC_SHA=$(sha256sum "$STAGE/swarog-src.tar" | cut -d' ' -f1)
 echo "SWARog source: commit $COMMIT, git archive sha256 $SRC_SHA"
 
@@ -196,8 +196,8 @@ chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp TMPDIR=/tmp sh -euc '
   for o in O0 O2; do
     mkdir -p rep.\$o
     SWAROG_TARGET_CPU=ivybridge SWAROG_REPORT=/tmp/swb/rep.\$o /usr/lib/koval/swarog/bin/cc -\$o -mavx2 \
-      -c fixture/server/tests/fixtures/c/cmake-avx2/src/kernel.c -o k.\$o.o
-    /usr/lib/koval/swarog/bin/cc -\$o -mavx fixture/server/tests/fixtures/c/cmake-avx2/src/main.c k.\$o.o -o t.\$o
+      -c fixture/core/server/tests/fixtures/c/cmake-avx2/src/kernel.c -o k.\$o.o
+    /usr/lib/koval/swarog/bin/cc -\$o -mavx fixture/core/server/tests/fixtures/c/cmake-avx2/src/main.c k.\$o.o -o t.\$o
     bash swarog/tools/check-isa.sh k.\$o.o ivb > isa.\$o.txt
     grep -q "outside ivb: 0" isa.\$o.txt
     grep -q "llvm.x86.avx2.permd" rep.\$o/*.json
@@ -205,7 +205,7 @@ chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp TMPDIR=/tmp sh -euc '
   # 32-bit: the fixture with gcc, clang and the SWARog wrapper, -O0 and -O2; the results start with
   # the Debian 12 libraries of the sysroot and need nothing newer; SWARog lowers the AVX2 kernel
   Y=/usr/lib/koval/i686/sysroot
-  F=fixture/server/tests/fixtures/c/i686-make
+  F=fixture/core/server/tests/fixtures/c/i686-make
   export KOVAL_CC_FLAGS="-march=i686 -msse2 -mfpmath=sse -D_FILE_OFFSET_BITS=64"
   /usr/lib/koval/i686/bin/gcc -o gen32 \$F/gen.c
   ./gen32 > table.h
@@ -230,7 +230,7 @@ chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp TMPDIR=/tmp sh -euc '
   [ \$(sort -u sums | wc -l) = 1 ]
   mkdir -p rep32k
   SWAROG_TARGET_CPU=pentium-m SWAROG_REPORT=/tmp/swb/rep32k /usr/lib/koval/i686/swarog/cc -O2 -mavx2 \
-    -c fixture/server/tests/fixtures/c/cmake-avx2/src/kernel.c -o k32.o
+    -c fixture/core/server/tests/fixtures/c/cmake-avx2/src/kernel.c -o k32.o
   bash swarog/tools/check-isa.sh k32.o pentium-m > isa32.txt
   grep -q "outside pentium-m: 0" isa32.txt
   grep -q "llvm.x86.avx2.permd" rep32k/*.json

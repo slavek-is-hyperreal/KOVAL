@@ -29,18 +29,18 @@ fn flush_console() {
 }
 
 /// Guest init (PID 1) and the extractor are shared with the deploy scripts.
-const GUEST_INIT: &str = include_str!("../../../deploy/firecracker/guest-init.sh");
-const GUEST_BUILD_RUST: &str = include_str!("../../../plugins/rust/guest-build-rust.sh");
-const GUEST_BUILD_C: &str = include_str!("../../../plugins/c/guest-build-c.sh");
-const GUEST_TIME_TRAVEL: &str = include_str!("../../../deploy/firecracker/guest-time-travel.sh");
-const GUEST_EXT_LINK: &str = include_str!("../../../deploy/firecracker/guest-ext-link.sh");
+const GUEST_INIT: &str = include_str!("../../../sandbox/guest-init.sh");
+const GUEST_BUILD_RUST: &str = include_str!("../../../../plugins/rust/guest-build-rust.sh");
+const GUEST_BUILD_C: &str = include_str!("../../../../plugins/c/guest-build-c.sh");
+const GUEST_TIME_TRAVEL: &str = include_str!("../../../sandbox/guest-time-travel.sh");
+const GUEST_EXT_LINK: &str = include_str!("../../../sandbox/guest-ext-link.sh");
 /// SHA-256 of the C/C++ guest script (part of the cache key of C/C++ jobs).
 pub fn guest_c_script_sha256() -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(GUEST_BUILD_C.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect()
 }
 
-const EXTRACTOR: &str = include_str!("../../../deploy/firecracker/extract-output.py");
+const EXTRACTOR: &str = include_str!("../../../sandbox/extract-output.py");
 
 /// Kernel command line. Must stay identical to the one in `koval-jail`.
 /// The serial port is enabled (no `8250.nr_uarts=0`) for the live log: the
@@ -820,7 +820,7 @@ printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/seen\"
 
     #[test]
     fn test_launch_timeout_stays_within_the_jail_helper_limit() {
-        let helper = include_str!("../../../deploy/firecracker/koval-jail");
+        let helper = include_str!("../../../sandbox/koval-jail");
         assert!(helper.lines().any(|l| l == format!("MAX_TIMEOUT={}", HELPER_MAX_TIMEOUT)));
         let parse = |t: &str| crate::timetravel::parse_policy(t).unwrap().unwrap();
         let small = parse("[time_travel]\nrun = [\"x\"]\n");
@@ -934,7 +934,7 @@ printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/seen\"
     /// timeout still with 11, a normal end with 0.
     #[test]
     fn test_jail_helper_loop_stops_on_cancel_file() {
-        let helper = include_str!("../../../deploy/firecracker/koval-jail");
+        let helper = include_str!("../../../sandbox/koval-jail");
         let from = helper.find("\nrc=0\nSECONDS=0\n").expect("loop start");
         let to = from + helper[from..].find("\nVM_PID=\"\"\n").expect("loop end");
         let body = &helper[from..to];
@@ -966,7 +966,7 @@ printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/seen\"
 
     #[test]
     fn test_boot_args_match_jail_helper() {
-        let helper = include_str!("../../../deploy/firecracker/koval-jail");
+        let helper = include_str!("../../../sandbox/koval-jail");
         let line = helper
             .lines()
             .find(|l| l.starts_with("BOOT_ARGS="))

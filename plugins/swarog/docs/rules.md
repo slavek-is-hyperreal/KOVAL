@@ -100,7 +100,7 @@ directly on half (`llvm.floor.f16`).
 | Every intrinsic of this LLVM has a rule, every rule decides at least one, feature names exist | `ctest -R swarog-table` |
 | The tests notice a wrong rule (feature spec, argument) | mutations 31 and 32 of `test/run-mutation.sh` |
 | The support matrix is up to date | `ctest -R swarog-rules`, `ctest -R swarog-matrix` (below) |
-| The server's `OPT_INS` and `docs/koval-toml.md` list exactly the opt-in keys | `cargo test` (`server/src/swarog.rs`) |
+| The server's `OPT_INS` and `docs/koval-toml.md` list exactly the opt-in keys | `cargo test` (`core/server/src/swarog.rs`) |
 
 ## Adding a rule
 
@@ -117,7 +117,7 @@ directly on half (`llvm.floor.f16`).
 5. Build and run `ctest` for every supported LLVM major, and update the support
    matrix (below).
 
-A new opt-in key also goes into `OPT_INS` (`server/src/swarog.rs`) and
+A new opt-in key also goes into `OPT_INS` (`core/server/src/swarog.rs`) and
 `docs/koval-toml.md`; `cargo test` fails until it does.
 
 ## AVX-512: ternary logic and shifts by an immediate
@@ -200,7 +200,7 @@ and fails.
 A link rule replaces a linked function X by an implementation Y in a whole C/C++
 program, or only lists where X is called. The files are `rules/link/*.automagicon`;
 the code they name is next to them (`rules/link/src/`, `rules/link/oracle/`). The
-build server compiles them in (`server/src/extlink.rs`) and a project enables them
+build server compiles them in (`core/server/src/extlink.rs`) and a project enables them
 in `koval.toml` (`[swarog_ext] link`, see `docs/koval-toml.md`). They are in a
 directory of their own, so the ir tools (`generate`, `cover`, the matrix, the
 doctor) never see them; those tools also ignore link rules passed to them.
@@ -241,7 +241,7 @@ server with its own reference: X must agree with it (else there is no verdict) a
 so must Y (else the rule is wrong and the job fails). The guest also compares the
 outputs with the reference results the server sends and stops before the build
 when they do not pass. After the build the server
-disassembles the returned programs (`server/src/extlink_sites.rs`): calls of
+disassembles the returned programs (`core/server/src/extlink_sites.rs`): calls of
 `__wrap_X` (redirected), calls of X through its PLT entry or GOT slot or of a
 definition in the program (not redirected), and compares the bytes of each
 `__wrap_X` with those of the driver that passed. Equivalence is shown on the tested

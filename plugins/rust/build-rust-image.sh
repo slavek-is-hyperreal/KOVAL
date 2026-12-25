@@ -50,7 +50,7 @@ EXPECTED_FPR=${RUST_KEY_FPR:-108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE}   # Rust 
 RUST_TARGETS=(x86_64-unknown-linux-gnu x86_64-unknown-linux-musl i686-unknown-linux-gnu i686-unknown-linux-musl
               aarch64-unknown-linux-gnu armv7-unknown-linux-gnueabihf arm-unknown-linux-gnueabihf wasm32-unknown-unknown)
 HOST_TRIPLE=x86_64-unknown-linux-gnu
-FIXTURE=server/tests/fixtures/rust/avx2-demo
+FIXTURE=core/server/tests/fixtures/rust/avx2-demo
 [ -z "$(git -C "$REPO" status --porcelain -- plugins/swarog "$FIXTURE")" ] || { echo "plugins/swarog/ or $FIXTURE has uncommitted changes; commit them first" >&2; exit 2; }
 COMMIT=$(git -C "$REPO" rev-parse HEAD)
 OUT=$WORK/koval-rust-$RUST_VERSION-swarog-${COMMIT:0:12}-trixie
