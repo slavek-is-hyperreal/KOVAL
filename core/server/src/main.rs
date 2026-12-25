@@ -50,6 +50,8 @@ pub mod live;
 pub mod apierr;
 pub mod clock;
 pub mod advisories;
+#[allow(dead_code, unused_imports)]
+mod rolemap;
 #[cfg(test)]
 mod oidc_tests;
 #[cfg(test)]
