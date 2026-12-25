@@ -51,6 +51,7 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 | `POST /admin/tokens/{id}/restore` | `rights.grant:all` | |
 | `/admin/access/invitations`, `/admin/access/requests` | `invite.write:all` | |
 
+- Any program may *ask* for a dangerous act with `POST /acts`, for a person whose roles have it: [frontends.md](frontends.md).
 - `koval-admin` has all of these; a role of your own can have some, such as an auditor with `job.read:all` ([roles.md](roles.md)).
 - Without the right the answer is `403`, the same whether the thing exists or not. An install pass never gets in.
 - One's own jobs are found under `/admin/build/` too.

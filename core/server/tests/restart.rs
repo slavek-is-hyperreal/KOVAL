@@ -239,3 +239,31 @@ fn a_restart_closes_interrupted_jobs_and_runs_the_waiting_ones() {
     expected.sort();
     assert_eq!(got.iter().collect::<Vec<_>>(), expected);
 }
+
+/// Wishes for dangerous acts: the running server ends those whose time is
+/// over, and a start ends all that waited.
+#[test]
+fn a_restart_and_the_time_end_the_acts_that_wait() {
+    let d = Dir::new();
+    let server = Server::start(&d.0);
+    let c = d.db();
+    c.execute("INSERT INTO tokens (token_hash, name, created_at, is_active, subject) VALUES ('oidc$o', 'oidc:o', '2026-01-01T00:00:00Z', 1, 'o')", []).unwrap();
+    let wish = |number: &str, until_ms: i64| {
+        c.execute(
+            "INSERT INTO acts (number, person, client, place, address, act, object, values_json, status, asked_at, asked_ms, until_ms)
+             VALUES (?1, (SELECT id FROM tokens WHERE subject = 'o'), 'gui', 0, '', 'rights.grant', '1', '{}', 'waiting',
+                     CAST(strftime('%s','now') AS INTEGER), 0, ?2)",
+            params![number, until_ms],
+        )
+        .unwrap();
+    };
+    let status = |number: &str| -> String { c.query_row("SELECT status FROM acts WHERE number = ?1", [number], |r| r.get(0)).unwrap() };
+    wish("000001", 0);
+    wish("000002", i64::MAX);
+    wait("the overdue wish to end", || status("000001") == "expired");
+    assert_eq!(status("000002"), "waiting");
+    drop(server);
+    assert_eq!(status("000002"), "waiting");
+    let _server = Server::start(&d.0);
+    assert_eq!(status("000002"), "expired");
+}

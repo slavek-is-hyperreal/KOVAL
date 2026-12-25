@@ -85,7 +85,7 @@ hardware = false
 For operational safety, the build engine ignores (with a warning in the log) any attempt in `env` to set these variables. Names are compared case-insensitively. The build itself runs in a microVM that does not see the server's environment, so this is defence in depth: it keeps a project from redirecting which compiler, linker or libraries the guest toolchain runs.
 - `PATH` and every `LD_*` variable (`LD_PRELOAD`, `LD_LIBRARY_PATH`, `LD_AUDIT`, ...).
 - Toolchain selection and flags: `RUSTC`, `RUSTDOC`, `RUSTFLAGS`, `RUSTDOCFLAGS`, every `RUSTC_*` and `RUSTDOC_*` (including `RUSTC_BOOTSTRAP` and `RUSTC_WRAPPER`), and every `CARGO_*` except `CARGO_BUILD_JOBS` and `CARGO_PROFILE_*` profile settings (per-profile `*_RUSTFLAGS` stay blocked). Compiler flags come from `[[rules]]` `rustflags` and the hardware defaults.
-- Server settings and secrets: `KOVAL_DB`, `KOVAL_OIDC_ISSUER`, `KOVAL_PORT`, `KOVAL_BIND`, `KOVAL_PUBLIC_URL`, `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_MAX_CONCURRENT_BUILDS`, `KOVAL_MAX_CONCURRENT_PLANS`, `KOVAL_PLAN_TIMEOUT_SECS`, `KOVAL_BUILD_TIMEOUT_SECS`, `KOVAL_FETCH_TIMEOUT_SECS`, `KOVAL_ARTIFACTS_DIR`, `KOVAL_SANDBOX`, `KOVAL_JAIL_HELPER`, `KOVAL_AUTH_MODE`, `KOVAL_FETCH_SYSROOT`, `KOVAL_LLVM_PROFDATA`, `KOVAL_DATA_DIR`, and every name starting with `KOVAL_WEBHOOK_`, `KOVAL_OIDC_`, `KOVAL_FC_` or `KOVAL_TEST_`.
+- Server settings and secrets: `KOVAL_DB`, `KOVAL_OIDC_ISSUER`, `KOVAL_PORT`, `KOVAL_BIND`, `KOVAL_PUBLIC_URL`, `KOVAL_PANEL_URL`, `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_MAX_CONCURRENT_BUILDS`, `KOVAL_MAX_CONCURRENT_PLANS`, `KOVAL_PLAN_TIMEOUT_SECS`, `KOVAL_BUILD_TIMEOUT_SECS`, `KOVAL_FETCH_TIMEOUT_SECS`, `KOVAL_ARTIFACTS_DIR`, `KOVAL_SANDBOX`, `KOVAL_JAIL_HELPER`, `KOVAL_AUTH_MODE`, `KOVAL_FETCH_SYSROOT`, `KOVAL_LLVM_PROFDATA`, `KOVAL_DATA_DIR`, and every name starting with `KOVAL_WEBHOOK_`, `KOVAL_OIDC_`, `KOVAL_FC_` or `KOVAL_TEST_`.
 - SWARog's settings: every `SWAROG_*` name (target, opt-ins, report) and `KOVAL_SWAROG`. Opt-ins come only from the `[swarog]` table below.
 - `KOVAL_HARDWARE_JSON`, which the server provides (below), and `KOVAL_LDFLAGS`, `KOVAL_C_TARGET`, `KOVAL_CC_FLAGS` and `KOVAL_SOURCE_DIR`, which it uses for C/C++ builds.
 
@@ -271,7 +271,7 @@ before you use it: they decide what program you get.
 | `[swarog]` | only stricter | `enable = true` or `"auto"`, `allow`, `on_violation = "error"`. Refused: `enable = false`, `enable = "scan"`, `on_violation = "warn"` and `[[swarog.exception]]`, which would let instructions through that your CPU does not have. Only the project's own file can do that. |
 | `[swarog_ext]` | yes | Names of rules that are part of the server. No table names a file today; if one ever does, it means a file of the project, never one beside the recipe. |
 | `[time_travel]` | yes | A test in the build VM; `run` is a program the build returns. It can take the place of the project's test; the plan warns. |
-| `[guard]` | no | It judges what comes from outside. The person who builds asks with `--guard deny`; the project's own `[guard]` always holds. |
+| `[guard]` | only stricter | `policy = "warn"` or `"deny"`. Refused: `"off"`. The strictest of the server, the request, the recipe and the project holds; a recipe accepts no advisory. |
 | any other | no | Refused with its name, so that a new table is not open to recipes before somebody has decided it. |
 
 A recipe is checked before the job is stored: an invalid one is refused with
@@ -534,7 +534,7 @@ when it has that table, else `koval.toml`:
 | `submodules` | `[source] submodules` | the request wins (`true` or `false`); the depth stays the file's |
 | `swarog.enable` | `[swarog] enable` | the request wins, but it can only ask for more checking: `true` or `"auto"` (`"auto"` does not weaken the file's `true`) |
 | `swarog.allow` | `[swarog] allow` | the request's list replaces the file's |
-| `guard.policy` | `[guard] policy` | the strictest of the server, the request and the file |
+| `guard.policy` | `[guard] policy` | the strictest of the server, the request, the recipe and the file |
 | `guard.allow` | none | a project cannot accept an advisory for itself |
 | `binary`, `binaries`, `package`, `target` | none | |
 

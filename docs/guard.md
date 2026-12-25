@@ -23,7 +23,7 @@ signed statement ([provenance.md](provenance.md)). It is not part of the cache k
 | `deny` | refused, `KV-G0001` | refused, `KV-G0001` | refused, `KV-G0002` |
 
 The administrator sets the lowest policy (`KOVAL_GUARD_POLICY` in `/etc/koval/server.env`). A build (`koval build --guard deny`)
-and a project (`koval.toml`) can only be stricter:
+a project (`koval.toml`) and a recipe can only be stricter:
 
 ```toml
 [guard]

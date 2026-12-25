@@ -140,15 +140,16 @@ impl Guard {
     }
 }
 
-/// `[guard]` of `koval.toml`. The project can only make the policy stricter,
-/// and it cannot accept anything: it is the one that is judged.
-pub fn project_policy(raw: &str) -> Result<Option<Policy>, String> {
+/// `[guard]` of `koval.toml` or of a recipe. A file can only make the policy
+/// stricter, and it cannot accept anything: the project is the one that is
+/// judged, and a recipe may be a stranger's.
+pub fn file_policy(raw: &str) -> Result<Option<Policy>, String> {
     let doc: toml::Table = toml::from_str(raw).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
     let Some(guard) = doc.get("guard") else { return Ok(None) };
     let table = guard.as_table().ok_or("koval.toml: [guard] must be a table")?;
     if let Some(key) = table.keys().find(|k| *k != "policy") {
         let key = clean(key, 40);
-        let hint = if key == "allow" { "; an exception is given by the person who builds, never by the project: koval guard allow" } else { "" };
+        let hint = if key == "allow" { "; an exception is given by the person who builds, never by a file: koval guard allow" } else { "" };
         return Err(format!("koval.toml: [guard] has no key {key:?}, only policy{hint}"));
     }
     let Some(value) = table.get("policy") else { return Ok(None) };
@@ -180,7 +181,8 @@ fn inventory(job: &Job, parts: &Parts) -> Inventory {
 fn judge(guard: &Guard, job: &Job, parts: &Parts, allowed: &[Exception]) -> Result<(GuardReport, Vec<Component>), String> {
     let raw = crate::worker::read_project_file(&parts.root.join("koval.toml"))?.unwrap_or_default();
     let asked = job.options.guard.as_ref().and_then(|g| g.policy.as_deref()).map(Policy::parse).transpose()?;
-    let policy = [asked, project_policy(&raw)?].into_iter().flatten().fold(guard.settings.floor, Policy::max);
+    let recipe = file_policy(job.options.recipe.as_deref().unwrap_or_default()).map_err(crate::recipe::of_recipe)?;
+    let policy = [asked, recipe, file_policy(&raw)?].into_iter().flatten().fold(guard.settings.floor, Policy::max);
     let inv = inventory(job, parts);
     let report = guard.check(&inv, policy, allowed, crate::clock::unix_now());
     Ok((report, inv.components))

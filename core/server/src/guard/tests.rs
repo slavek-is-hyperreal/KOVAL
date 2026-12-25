@@ -146,7 +146,7 @@ fn the_project_can_only_make_the_policy_stricter() {
     }
     // The one that is judged accepts nothing for itself.
     let e = of(&warn, "[guard]\nallow = [\"RUSTSEC-2026-0707\"]\n", json!({}));
-    assert!(e.contains("never by the project"), "{e}");
+    assert!(e.contains("never by a file"), "{e}");
     for bad in ["guard = 1\n", "[guard]\npolicy = 3\n", "[guard]\npolicy = \"none\"\n", "[guard]\nPolicy = \"deny\"\n"] {
         assert!(of(&warn, bad, json!({})).contains("koval.toml"), "{bad}");
     }
@@ -395,19 +395,32 @@ async fn only_a_whole_administrator_allows_for_everybody() {
     assert_eq!(ask(crate::rights::Rights::of_bundle(crate::rolemap::Bundle::Admin)).await.status(), StatusCode::CREATED);
 }
 
-/// A recipe comes from a stranger: it neither softens Guard nor replaces the
-/// project's own table.
+/// A recipe may be a stranger's: it makes Guard stricter, never softer, and
+/// never takes the place of the project's own table.
 #[tokio::test]
-async fn a_recipe_does_not_touch_guard() {
+async fn a_recipe_can_only_make_the_policy_stricter() {
     let c = case(Policy::Warn, KNOWN);
-    let url = project(&c.dir.0, &[VULNERABLE], "[guard]\npolicy = \"deny\"\n");
-    let mut r = request(&url);
-    r["recipe"] = json!("[guard]\npolicy = \"off\"\n");
-    let (status, body) = send(&c.server, Some("alice"), r.to_string()).await;
-    assert!(status == StatusCode::BAD_REQUEST && body["message"].as_str().unwrap().contains("--guard deny"), "{status} {body}");
-    r["recipe"] = json!("[defaults]\nhardware = false\n");
-    let (status, plan) = send(&c.server, Some("alice"), r.to_string()).await;
-    assert_eq!((status, plan["guard"]["code"].as_str()), (StatusCode::OK, Some("KV-G0001")), "{plan}");
+    let plan = |url: String, recipe: &str| {
+        let mut r = request(&url);
+        r["recipe"] = json!(recipe);
+        let s = &c.server;
+        async move { send(s, Some("alice"), r.to_string()).await }
+    };
+    let strict = project(&c.dir.0, &[VULNERABLE], "[guard]\npolicy = \"deny\"\n");
+    let open = project(&c.dir.0, &[VULNERABLE], "");
+    for soft in ["[guard]\npolicy = \"warn\"\n", "[guard]\n", "[defaults]\nhardware = false\n"] {
+        let (status, p) = plan(strict.clone(), soft).await;
+        assert_eq!((status, p["guard"]["code"].as_str()), (StatusCode::OK, Some("KV-G0001")), "{soft}: {p}");
+        assert!(!p["warnings"].to_string().contains("replaces the project's [guard]"), "{p}");
+    }
+    let (_, p) = plan(open.clone(), "[guard]\npolicy = \"deny\"\n").await;
+    assert_eq!((p["guard"]["policy"].as_str(), p["guard"]["refused"].as_bool()), (Some("deny"), Some(true)), "{p}");
+    let (_, error) = c.run(&open, json!({ "recipe": "[guard]\npolicy = \"deny\"\n" }));
+    assert!(error.starts_with("KV-G0001"), "{error}");
+    for bad in ["[guard]\nallow = [\"RUSTSEC-2026-0707\"]\n", "[guard]\npolicy = \"none\"\n"] {
+        let (status, p) = plan(open.clone(), bad).await;
+        assert!(status == StatusCode::BAD_REQUEST && p["message"].as_str().unwrap().contains("recipe"), "{bad}: {status} {p}");
+    }
 }
 
 /// A request over the limit is refused as a request, and leaves no job that
