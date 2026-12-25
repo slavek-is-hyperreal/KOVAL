@@ -84,34 +84,6 @@ msgstr "KOVAL: prośba o dostęp nr {id}"
 msgid "{at} cannot be read: {why}"
 msgstr "Nie można odczytać {at}: {why}"
 
-#: core/server/src/admin.rs
-msgid "{name}: {count} lines up to number {last}, confirmed by another record up to {anchored}"
-msgstr "{name}: wierszy {count}, ostatni numer {last}, potwierdzone innym wpisem do {anchored}"
-
-#: core/server/src/admin.rs
-msgid "{name}: older lines were deleted, says line {by} of lasting"
-msgstr "{name}: starsze wiersze usunięto, mówi o tym wiersz {by} klasy lasting"
-
-#: core/server/src/admin.rs
-msgid "{file} ends in half a line (normal while the server writes)"
-msgstr "{file} kończy się połową wiersza (to zwykłe, gdy serwer pisze)"
-
-#: core/server/src/admin.rs
-msgid "BROKEN: {class}, {problem}, expected number {seq}: {file} line {line}"
-msgstr "USZKODZONE: {class}, {problem}, oczekiwany numer {seq}: {file} wiersz {line}"
-
-#: core/server/src/admin.rs
-msgid "The log in {at} is NOT whole."
-msgstr "Dziennik w {at} NIE jest cały."
-
-#: core/server/src/admin.rs
-msgid "{at} holds no line of the event log: nothing was checked."
-msgstr "W {at} nie ma żadnego wiersza dziennika zdarzeń: niczego nie sprawdzono."
-
-#: core/server/src/admin.rs
-msgid "The chains in {at} are whole. A change or a cut of the very last lines of a class shows only against another record."
-msgstr "Łańcuchy w {at} są całe. Zmianę albo ucięcie ostatnich wierszy klasy widać tylko w porównaniu z innym wpisem."
-
 #: core/server/src/mail.rs
 msgid "{name} has a wrong value"
 msgstr "{name} ma złą wartość"
