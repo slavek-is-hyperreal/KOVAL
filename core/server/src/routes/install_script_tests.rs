@@ -834,9 +834,14 @@ fn installer_leaves_nothing_behind_when_it_is_stopped() {
             }
             // the whole foreground group, as a terminal does it
             Command::new("sh").args(["-c", &format!("kill -s {signal} -- -{}", child.id())]).status().unwrap();
-            let ended = std::os::unix::process::ExitStatusExt::signal(&child.wait().unwrap());
-            if ended != Some(number) {
-                left.push(format!("{shell:?} {client} {signal}: ended by {ended:?}"));
+            // By the signal, or with the status a shell gives for it: whoever started it from a shell sees the same.
+            let status = child.wait().unwrap();
+            let by = std::os::unix::process::ExitStatusExt::signal(&status);
+            if by != Some(number) && status.code() != Some(128 + number) {
+                left.push(format!("{shell:?} {client} {signal}: ended with {status:?}"));
+            }
+            if by.is_none() {
+                eprintln!("{shell:?} {client} {signal}: {status:?}");
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
             let found = Command::new("grep").args(["-rl", "bearer-of-the-test"]).arg(m.root.join("tmp")).output().unwrap().stdout;
