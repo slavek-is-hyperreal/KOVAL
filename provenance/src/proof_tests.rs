@@ -256,8 +256,39 @@ fn a_value_is_remembered_as_long_as_its_proof_is_fresh() {
     assert!(m.inner.lock().unwrap().values.is_empty() && m.inner.lock().unwrap().of_key.is_empty());
     // The clock is set back: what was forgotten is still refused.
     assert_eq!(take(time, NOW), Err(Refusal::Used));
-    assert_eq!(m.take_at(LONG, &id, &[2; NONCE_LEN], time - 5, NOW), Err(Refusal::Used));
+    // Whether another value of the same second was used is not known any more.
+    assert_eq!(m.take_at(LONG, &id, &[2; NONCE_LEN], time, NOW), Err(Refusal::Used));
+    // Nothing from five seconds earlier was ever used, so that is safe.
+    assert_eq!(m.take_at(LONG, &id, &[2; NONCE_LEN], time - 5, NOW), Ok(()));
     assert_eq!(take(time + 1, NOW + 1), Ok(()));
+}
+
+/// Whatever was used and forgotten stays refused after any number of jumps, and
+/// the list of spans stays short.
+#[test]
+fn forgotten_times_stay_refused() {
+    let id = KeyId([1; 48]);
+    let m = memory().0;
+    let times: Vec<i64> = (0..60).map(|i| NOW + (i * 7 % 60) * 1000).collect();
+    for t in &times {
+        assert_eq!(m.take_at(LONG, &id, &[1; NONCE_LEN], *t, *t), Ok(()), "{t}");
+        assert_eq!(m.take_at(LONG, &id, &[1; NONCE_LEN], *t, *t + 61), Err(Refusal::Used));
+        assert!(m.inner.lock().unwrap().forgotten.len() <= MAX_SPANS);
+    }
+    for t in &times {
+        assert_eq!(m.take_at(LONG, &id, &[1; NONCE_LEN], *t, *t), Err(Refusal::Used), "{t}");
+    }
+    let mut seen = Seen::default();
+    for t in [100, 300, 200, 160, 240] {
+        seen.forget(t);
+    }
+    assert_eq!(seen.forgotten, [(100, 300)]);
+    let far: Vec<i64> = (0..500).map(|i| (i * 7 % 500) * 1000).collect();
+    for t in &far {
+        seen.forget(*t);
+        assert!(seen.forgotten.len() <= MAX_SPANS);
+    }
+    assert!(far.iter().all(|t| seen.was_forgotten(*t)));
 }
 
 /// The server's clock jumps a year ahead and is put right: nobody is locked out.
@@ -266,8 +297,10 @@ fn a_clock_that_was_ahead_locks_nobody_out() {
     let id = KeyId([1; 48]);
     let m = memory().0;
     m.take_at(LONG, &id, &[1; NONCE_LEN], NOW, NOW).unwrap();
-    m.take_at(LONG, &id, &[2; NONCE_LEN], NOW + 31_536_000, NOW + 31_536_000).unwrap();
-    // That proof came from a computer with the same wrong clock; it is still remembered, not forgotten.
+    // Proofs from a computer with the same wrong clock; the first is forgotten.
+    let ahead = NOW + 31_536_000;
+    m.take_at(LONG, &id, &[2; NONCE_LEN], ahead, ahead).unwrap();
+    m.take_at(LONG, &id, &[3; NONCE_LEN], ahead + 100, ahead + 100).unwrap();
     assert_eq!(m.take_at(LONG, &id, &[3; NONCE_LEN], NOW + 1, NOW + 1), Ok(()));
     let started_wrong = Memory::new(NOW + 31_536_000);
     assert_eq!(started_wrong.take_at(LONG, &id, &[1; NONCE_LEN], NOW, NOW), Ok(()));

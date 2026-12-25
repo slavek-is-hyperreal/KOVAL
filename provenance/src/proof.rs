@@ -475,8 +475,10 @@ pub trait OneTime {
 ///
 /// - Full means refused: nothing is thrown out before its time. One key cannot
 ///   take the room of all others.
-/// - **A clock that is set back** makes old proofs look new again. Nothing at
-///   or before the time of a value that was already forgotten is accepted.
+/// - **A clock that is set back** makes old proofs look new again. Of the
+///   values that were forgotten the times are kept, as a short list of spans,
+///   and nothing from within a span is accepted. So a clock that ran far ahead
+///   for a while and was put right locks nobody out.
 /// - **After a restart** the memory is empty. Proofs that the process before
 ///   may have accepted are refused until they are too old.
 pub struct Memory {
@@ -492,8 +494,37 @@ struct Seen {
     /// Ordered by time, so that the oldest are found first.
     values: BTreeSet<(i64, KeyId, Nonce)>,
     of_key: HashMap<KeyId, usize>,
-    /// The latest time of a proof whose value was forgotten.
-    forgotten: Option<i64>,
+    /// Spans (first, last), in order, that hold the time of every proof whose
+    /// value was forgotten.
+    forgotten: Vec<(i64, i64)>,
+}
+
+/// Forgotten times closer than this become one span.
+const SPAN_GAP_S: i64 = 60;
+const MAX_SPANS: usize = 64;
+
+impl Seen {
+    fn forget(&mut self, time: i64) {
+        let mut span = (time, time);
+        self.forgotten.retain(|s| {
+            let near = s.0.saturating_sub(SPAN_GAP_S) <= time && time <= s.1.saturating_add(SPAN_GAP_S);
+            if near {
+                span = (span.0.min(s.0), span.1.max(s.1));
+            }
+            !near
+        });
+        self.forgotten.push(span);
+        self.forgotten.sort_unstable();
+        if self.forgotten.len() > MAX_SPANS {
+            // The two oldest become one: more is refused, never less.
+            let first = self.forgotten.remove(0);
+            self.forgotten[0].0 = first.0;
+        }
+    }
+
+    fn was_forgotten(&self, time: i64) -> bool {
+        self.forgotten.iter().any(|s| (s.0..=s.1).contains(&time))
+    }
 }
 
 impl Memory {
@@ -517,7 +548,7 @@ impl Memory {
         let mut seen = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         while let Some(old) = seen.values.first().copied().filter(|v| v.0.saturating_add(MAX_AGE_S) < now) {
             seen.values.remove(&old);
-            seen.forgotten = seen.forgotten.max(Some(old.0));
+            seen.forget(old.0);
             if let Some(n) = seen.of_key.get_mut(&old.1) {
                 *n -= 1;
                 if *n == 0 {
@@ -526,7 +557,7 @@ impl Memory {
             }
         }
         let value = (time, *key, *nonce);
-        if seen.values.contains(&value) || seen.forgotten.is_some_and(|f| time <= f) {
+        if seen.values.contains(&value) || seen.was_forgotten(time) {
             return Err(Refusal::Used);
         }
         let of_key = seen.of_key.get(key).copied().unwrap_or(0);
