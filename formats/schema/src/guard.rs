@@ -61,7 +61,10 @@ pub struct GuardDatabase {
     /// Sources that are here and not compared with anything yet.
     #[serde(default)]
     pub held: BTreeMap<String, usize>,
+    /// Entries that could not be read, and the first of them.
     pub unreadable: usize,
+    #[serde(default)]
+    pub unreadable_entries: Vec<String>,
     pub incomplete: Vec<String>,
 }
 

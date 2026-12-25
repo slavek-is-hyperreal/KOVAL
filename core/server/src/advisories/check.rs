@@ -287,45 +287,6 @@ impl Report {
         let finding = |r: &Reason| matches!(r, Reason::Malicious | Reason::VulnerableFixed | Reason::VulnerableUnfixed);
         self.refused.then(|| if self.reasons.iter().any(finding) { CODE_REFUSED } else { CODE_UNCHECKED })
     }
-
-    /// Lines for the job log. Every text in them was cleaned on reading.
-    pub fn log_lines(&self) -> Vec<String> {
-        if self.policy == Policy::Off {
-            return vec!["Guard: not checked (policy off)".to_string()];
-        }
-        let data = match (self.database.state, &self.database.fetched_at) {
-            (DbState::Ok, Some(d)) => format!("data of {d}{}", if self.database.stale { " (old data)" } else { "" }),
-            (DbState::Missing, _) => "no advisory data".to_string(),
-            _ => "advisory data damaged".to_string(),
-        };
-        let counts = match self.database.state {
-            DbState::Ok => format!("{} components compared, {} not identified", self.compared, self.not_compared.len()),
-            _ => "not checked".to_string(),
-        };
-        let mut out = vec![format!("Guard: {data}; {counts}")];
-        for f in &self.findings {
-            let c = &f.component;
-            let fixed = if f.fixed.is_empty() { "no fixed version".to_string() } else { format!("fixed in {}", f.fixed.join(", ")) };
-            let possible = if f.basis == Basis::Exact { "" } else { "possibly " };
-            out.push(format!("Guard: {possible}{} {}: {} ({:?}), {fixed}", c.name, c.version.as_deref().unwrap_or(""), f.id, f.kind));
-        }
-        if self.database.unreadable > 0 {
-            out.push(format!("Guard: {} advisory entries could not be read: {}", self.database.unreadable, self.database.unreadable_entries.join(", ")));
-        }
-        for f in &self.failed {
-            out.push(format!("Guard: {}: {}", f.list, f.why));
-        }
-        if self.findings.is_empty() && self.database.state == DbState::Ok && self.database.incomplete.is_empty() {
-            out.push(match self.compared {
-                0 => "Guard: nothing was identified, so nothing was compared".to_string(),
-                n => format!("Guard: no known advisory for the {n} components that were identified"),
-            });
-        }
-        if let Some(code) = self.code() {
-            out.push(format!("{code}: refused by the Guard policy ({:?})", self.reasons));
-        }
-        out
-    }
 }
 
 // ---- matching ---------------------------------------------------------------

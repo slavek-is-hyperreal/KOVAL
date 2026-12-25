@@ -200,7 +200,8 @@ async fn a_cached_result_is_judged_again() {
         assert_eq!(key(&send(&c.server, Some("alice"), r.to_string()).await.1), key(&plan), "{policy}");
     }
     seed_cache(&c.server.state.conn.lock().unwrap(), &c.dir.0, &key(&plan));
-    let status_of = |id: String| async { c.call("GET", &format!("/build/{id}/status"), "alice", json!({})).await.1 };
+    let cc = &c;
+    let status_of = |id: String| async move { cc.call("GET", &format!("/build/{id}/status"), "alice", json!({})).await.1 };
     let first = status_of(c.run(&url, json!({})).0).await;
     assert_eq!((first["status"].as_str(), first["guard"]["verdict"].as_str()), (Some("done"), Some("none_known")), "{first}");
     publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));

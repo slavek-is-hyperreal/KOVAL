@@ -310,7 +310,7 @@ fn submodules_project_and_unknown_c_code() {
     i.add_submodules(&[crate::submodules::SubmoduleInfo { path: "a/b".into(), url: "https://x@github.com/example/libfoo.git".into(), commit: "1".repeat(40), level: 2 }]);
     i.add_project("https://example.org/me/app", &"a".repeat(40));
     i.add_copied_sources();
-    i.add_shared_libraries(["libz.so.1"]);
+    i.components.push(Component { name: "libz.so.1".into(), version: None, source: Source::SharedLibrary });
     let r = run(&i, Policy::Deny);
     assert_eq!(ids(&r), ["OSV-2099-7"]);
     assert_eq!((r.compared, r.own), (1, 1), "the project's own commit without data is not an unknown part");
@@ -425,8 +425,7 @@ fn a_cut_or_empty_guest_list_and_no_data_are_said() {
     }
     let e = DbError::Missing(String::new());
     let r = check(&inv(vec![krate("itoa", "1.0.11")]), Err(&e), Policy::Warn, 3, now(), &NoHistory);
-    let text = r.log_lines().join("\n");
-    assert!(text.contains("not checked") && !text.contains("0 components"), "{text}");
+    assert_eq!((r.verdict, r.compared), (Verdict::NotChecked, 0));
 }
 
 // ---- damaged data -----------------------------------------------------------
@@ -508,7 +507,6 @@ fn one_unreadable_entry_is_counted_and_named() {
     assert_eq!((r.refused, r.reasons.clone()), (true, vec![Reason::DatabaseDamaged]));
     let r = on(&db, krate("itoa", "1.0.11"), Policy::Deny);
     assert_eq!((r.refused, r.verdict), (false, Verdict::NoneKnown));
-    assert!(r.log_lines().iter().any(|l| l.contains(one)), "{:?}", r.log_lines());
 
     // It names nothing: the whole ecosystem is not fully checked, never "fine",
     // and nobody's build stops.
@@ -718,11 +716,6 @@ fn the_report_serializes_in_one_form() {
     assert_eq!(v["database"]["fetched_at"], FETCHED);
     assert_eq!(v["findings"][0]["kind"], "vulnerability");
     assert_eq!(serde_json::from_value::<Report>(v).unwrap(), r);
-    assert!(r.log_lines().iter().any(|l| l.contains("RUSTSEC-2026-0707") && l.contains("0.5.2")));
-    let none = run(&inv(vec![krate("itoa", "1.0.11")]), Policy::Warn).log_lines().join("\n").to_lowercase();
-    for word in ["safe", "secure", "clean"] {
-        assert!(!none.contains(word), "{none}");
-    }
 }
 
 // ---- a real copy ------------------------------------------------------------
@@ -752,7 +745,7 @@ fn real_copy_report() {
         let start = std::time::Instant::now();
         let r = check(&i, Ok(&db), Policy::Deny, 3, db.fetched_unix, &NoHistory);
         println!("own crates {own:?}; {} entries; checked in {:?}: {:?}, refused {}, reasons {:?}", i.components.len(), start.elapsed(), r.verdict, r.refused, r.reasons);
-        println!("{}", r.log_lines().join("\n"));
+        println!("{}", serde_json::to_string_pretty(&r.findings).unwrap());
         for n in &r.not_compared {
             println!("not compared: {} {:?} {:?}", n.component.name, n.component.version, n.why);
         }

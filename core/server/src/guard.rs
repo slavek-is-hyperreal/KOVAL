@@ -334,6 +334,7 @@ fn said(r: &Report, allowed: &[Exception], db: Option<&Database>) -> GuardReport
             entries: r.database.ecosystems.clone(),
             held: db.map(|d| d.held.clone()).unwrap_or_default(),
             unreadable: r.database.unreadable,
+            unreadable_entries: r.database.unreadable_entries.clone(),
             incomplete: r.database.incomplete.clone(),
         },
         compared: r.compared,
