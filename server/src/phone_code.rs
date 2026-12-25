@@ -48,7 +48,7 @@ impl Secret {
         const A: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
         let mut s = Zeroizing::new(String::with_capacity(32));
         // 5 bytes are 8 characters; 20 bytes need no padding.
-        for five in self.0.chunks_exact(5) {
+        for five in self.0.as_chunks::<5>().0 {
             let n = five.iter().fold(0u64, |n, b| n << 8 | u64::from(*b));
             for i in (0..8).rev() {
                 s.push(char::from(A[(n >> (5 * i) & 31) as usize]));
