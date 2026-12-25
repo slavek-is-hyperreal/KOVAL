@@ -1,5 +1,11 @@
 #!/bin/sh
+# The installer of one program, for any POSIX shell (dash, BusyBox sh, bash): curl -fsS SERVER/install/PROJECT | sh
+# Everything stands in main(), and main() in braces: the shell runs nothing before the last line has arrived.
+{
+main() {
 set -e
+# "cd" must go where it is told.
+unset CDPATH
 
 # Configured variables replaced by the Koval server during serving:
 # Values are rendered as single-quoted shell literals (already validated server-side).
@@ -10,8 +16,9 @@ PROJECT={{PROJECT}}
 REF={{REF}}
 WHAT={{WHAT_JSON}}
 TOKEN="${KOVAL_TOKEN:-}"
+GIVEN="${KOVAL_INSTALL_CODE:-}"
 # not handed on to the programs run below
-unset KOVAL_TOKEN
+unset KOVAL_TOKEN KOVAL_INSTALL_CODE
 
 # Texts for people: English stands here, the translations are in core/server/lang/ and the server puts them in
 # (docs/translations.md). The language is that of the system, or KOVAL_LANG.
@@ -31,6 +38,54 @@ warn() { say "$@" >&2; }
 # A line that replaces itself in a terminal; elsewhere every new state is a line of its own.
 LIVE=""
 [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ] && LIVE="yes"
+
+# What a server, a build or an archive says is printed only through this: the escapes of JSON are resolved, and of
+# the characters only ASCII and the letters U+00C0 to U+017F are let through, the others become "?". So the text
+# can neither move the cursor nor look like a line of this script. At most 2000 bytes, on one line, or with $1
+# (which begins with \n) in place of every line end.
+plain() {
+    od -An -v -tu1 -N 2000 | LC_ALL=C awk -v newline="${1:- }" '
+        function put(b) {
+            if (digits > 0) { digits--; return }
+            if (lead) {
+                if (b >= 128 && b <= 191) { printf "%c%c", lead, b; lead = 0; return }
+                lead = 0
+            }
+            if (escaped) {
+                escaped = 0
+                if (b == 110) b = 10
+                else if (b == 98 || b == 102 || b == 114 || b == 116) b = 32
+                else if (b == 117) { digits = 4; b = 63 }
+            } else if (b == 92) { escaped = 1; return }
+            if (b == 10) printf "%s", newline
+            else if (b == 9) printf " "
+            else if (b >= 32 && b <= 126) printf "%c", b
+            else if (b >= 195 && b <= 197) lead = b
+            else if (b < 128 || b > 191) printf "?"
+        }
+        { for (i = 1; i <= NF; i++) put($i + 0) }
+    '
+}
+# A file with the words of another program or of the server, to standard error.
+show() {
+    [ -s "$1" ] || return 0
+    printf '  | ' >&2
+    plain '\n  | ' < "$1" >&2
+    echo >&2
+}
+# field NAME: the text of this field of a JSON object on standard input, still with its escapes. Only the object
+# itself is looked at: objects inside it (the description of a build) have fields of the same names.
+field() {
+    tr -d '\000' | tr '\n' ' ' | LC_ALL=C grep -oE '"([^"\\]|\\.)*"|[][}{:,]' | LC_ALL=C awk -v name="\"$1\"" '
+        /^[[{]$/ { depth++; next }
+        /^[]}]$/ { depth--; next }
+        depth != 1 { next }
+        /^:$/ { value = 1; next }
+        /^,$/ { value = 0; next }
+        !value { key = $0; next }
+        key == name { printf "%s", substr($0, 2, length($0) - 2); exit }
+    ' || true
+}
 
 echo "======================================================"
 say " Starting Koval Smart Installer for %s (%s)" "${PROJECT}" "${REF}"
@@ -111,21 +166,36 @@ if [ "${KOVAL_ALLOW_NO_CHECKSUM:-}" != "1" ] && ! sha256_of /dev/null >/dev/null
 fi
 
 # Create a secure temp directory
-TMP_DIR=$(mktemp -d -t koval-install-XXXXXX)
+TMP_DIR=""
+HALF=""
 cleanup() {
-    rm -rf "$TMP_DIR"
+    [ -z "$HALF" ] || as_owner rm -f "$HALF" || true
+    [ -z "$TMP_DIR" ] || rm -rf "$TMP_DIR" || true
+}
+# Not every shell runs the EXIT action when a signal ends it. After the cleaning the signal is sent again, so that
+# whoever started this script sees what ended it (128 + the number of the signal, in a shell).
+stopped() {
+    trap '' HUP INT PIPE TERM
+    trap - EXIT
+    cleanup
+    trap - "$1"
+    kill -s "$1" "$$"
+    exit "$2"
 }
 trap cleanup EXIT
-
-say "--> Downloading static hardware probe for %s..." "${TARGET_ARCH}"
-PROBE_PATH="${TMP_DIR}/koval-probe"
+trap 'stopped HUP 129' HUP
+trap 'stopped INT 130' INT
+trap 'exit 131' QUIT
+trap 'stopped PIPE 141' PIPE
+trap 'stopped TERM 143' TERM
+TMP_DIR=$(mktemp -d -t koval-install-XXXXXX)
 
 # The server is asked at its own address only: a redirect ends the installer, so that the token and the
 # program that is run here are those of this server.
 HEADERS="${TMP_DIR}/headers"
 ERRORS="${TMP_DIR}/errors"
 NO_REDIRECT=""
-SHOW_HEADERS=""
+SHOW_HEADERS="-q"
 # Check if curl or wget is available
 if command -v curl >/dev/null 2>&1; then
     CLIENT="curl"
@@ -135,8 +205,13 @@ elif command -v wget >/dev/null 2>&1; then
     case "$WGET_HELP" in
         *--max-redirect*) NO_REDIRECT="--max-redirect=0" ;;
     esac
-    # Not every wget can show the headers of an answer (-S).
-    if printf '%s\n' "$WGET_HELP" | grep -qE '^[[:space:]]+-S([[:space:]]|,)'; then SHOW_HEADERS="-S"; fi
+    # Not every wget can show the headers of an answer (-S). BusyBox names every address it connects to, if it is
+    # not told to be quiet: more than one is a redirect.
+    if printf '%s\n' "$WGET_HELP" | grep -qE '^[[:space:]]+-S([[:space:]]|,)'; then
+        SHOW_HEADERS="-q -S"
+    elif [ -z "$NO_REDIRECT" ]; then
+        SHOW_HEADERS=""
+    fi
 else
     warn "Error: Neither curl nor wget was found. Please install one of them."
     exit 1
@@ -144,9 +219,14 @@ fi
 
 # Stops the installer when the answer whose headers were kept is a redirect.
 refuse_redirect() {
-    grep -qE '^ *HTTP/[0-9.]+ +30[12378]' "$HEADERS" 2>/dev/null || return 0
-    # The origin only: no user name, path or query of the other address.
-    MOVED=$(tr -d '\r' < "$HEADERS" | sed -n 's|^ *[Ll]ocation: *\(https\{0,1\}://\)\([^/?#@ ]*@\)\{0,1\}\([][A-Za-z0-9.:_-]*\).*|\1\3|p' | sed -n 1p)
+    if grep -qE '^ *HTTP/[0-9.]+ +30[12378]' "$HEADERS" 2>/dev/null; then
+        # The origin only: no user name, path or query of the other address.
+        MOVED=$(tr -d '\r' < "$HEADERS" | sed -n 's|^ *[Ll]ocation: *\(https\{0,1\}://\)\([^/?#@ ]*@\)\{0,1\}\([][A-Za-z0-9.:_-]*\).*|\1\3|p' | sed -n 1p)
+    elif [ -z "$SHOW_HEADERS" ] && [ "$(grep -c '^Connecting to ' "$HEADERS")" -gt 1 ]; then
+        MOVED=$(sed -n 's|^Connecting to \([][A-Za-z0-9.:_-]*\).*|\1|p' "$HEADERS" | sed -n 2p)
+    else
+        return 0
+    fi
     warn "Error: the server answered with a redirect (to %s). The installer does not follow redirects, so nothing was installed. If http is sent on to https there, set KOVAL_PUBLIC_URL on the server to the https address and start the installer from that address." "${MOVED:-?}"
     exit 1
 }
@@ -172,6 +252,7 @@ keep_token() {
 }
 
 # ask FILE URL [options of the program]: the answer goes to FILE, what the program says to ERRORS.
+# "curl -q", which must come first: ~/.curlrc is not read, it could turn redirects on.
 ask() {
     OUT=$1
     URL=$2
@@ -180,9 +261,9 @@ ask() {
     ASKED=0
     if [ "$CLIENT" = "curl" ] && [ -n "$WITH_AUTH" ]; then
         printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
-            curl -sSf -D "$HEADERS" -o "$OUT" -K - "$@" "$URL" 2>"$ERRORS" || ASKED=$?
+            curl -q -sSf -D "$HEADERS" -o "$OUT" -K - "$@" "$URL" 2>"$ERRORS" || ASKED=$?
     elif [ "$CLIENT" = "curl" ]; then
-        curl -sSf -D "$HEADERS" -o "$OUT" "$@" "$URL" 2>"$ERRORS" || ASKED=$?
+        curl -q -sSf -D "$HEADERS" -o "$OUT" "$@" "$URL" 2>"$ERRORS" || ASKED=$?
     else
         if [ -n "$WITH_AUTH" ] && [ -n "$WGET_CONFIG" ]; then
             set -- "$@" "--config=$WGET_CONFIG"
@@ -191,7 +272,7 @@ ask() {
         fi
         # The headers of the answer go to standard error.
         # shellcheck disable=SC2086
-        wget -q $SHOW_HEADERS $NO_REDIRECT -O "$OUT" "$@" "$URL" 2>"$HEADERS" || ASKED=$?
+        wget $SHOW_HEADERS $NO_REDIRECT -O "$OUT" "$@" "$URL" 2>"$HEADERS" || ASKED=$?
         grep -v '^ ' "$HEADERS" > "$ERRORS" || true
     fi
     refuse_redirect
@@ -200,7 +281,7 @@ ask() {
 # The same, and a failed request ends the installer.
 fetch() {
     ask "$@" && return 0
-    cat "$ERRORS" >&2
+    show "$ERRORS"
     exit 1
 }
 
@@ -214,7 +295,7 @@ ask_signed() {
 }
 fetch_signed() {
     ask_signed "$@" && return 0
-    cat "$ERRORS" >&2
+    show "$ERRORS"
     pass_over
     exit 1
 }
@@ -229,14 +310,15 @@ pass_over() {
 exchange() {
     BODY="{\"code\":\"${CODE}\",${WHAT}}"
     HTTP=""
+    : > "$HEADERS"
     if [ "$CLIENT" = "curl" ]; then
-        ANSWER=$(printf '%s' "$BODY" | curl -sS -w '\n%{http_code}' -H "Content-Type: application/json" --data-binary @- "${SERVER_URL}/install-pass" 2>"$ERRORS") || { cat "$ERRORS" >&2; exit 1; }
+        ANSWER=$(printf '%s' "$BODY" | curl -q -sS -D "$HEADERS" -w '\n%{http_code}' -H "Content-Type: application/json" --data-binary @- "${SERVER_URL}/install-pass" 2>"$ERRORS") || { show "$ERRORS"; exit 1; }
         HTTP=$(printf '%s\n' "$ANSWER" | tail -n 1)
+        refuse_redirect
     else
         (umask 077; printf '%s' "$BODY" > "${TMP_DIR}/code")
-        : > "$HEADERS"
         # shellcheck disable=SC2086
-        if ANSWER=$(wget -q $SHOW_HEADERS $NO_REDIRECT -O - --post-file="${TMP_DIR}/code" --header="Content-Type: application/json" "${SERVER_URL}/install-pass" 2>"$HEADERS"); then
+        if ANSWER=$(wget $SHOW_HEADERS $NO_REDIRECT -O - --post-file="${TMP_DIR}/code" --header="Content-Type: application/json" "${SERVER_URL}/install-pass" 2>"$HEADERS"); then
             HTTP=200
         else
             HTTP=$(sed -n 's|^ *HTTP/[0-9.]* *\([0-9][0-9][0-9]\).*|\1|p' "$HEADERS" | tail -n 1)
@@ -248,10 +330,13 @@ exchange() {
     BODY=""
     case "$HTTP" in
         200)
-            TOKEN=$(printf '%s' "$ANSWER" | grep -o '"pass":"kip_[0-9a-f]*' | grep -o 'kip_[0-9a-f]*')
-            MAKER=$(printf '%s' "$ANSWER" | grep -o '"maker":"[^"]*' | sed 's/^"maker":"//' | tr -d '\001-\037\177')
+            TOKEN=$(printf '%s' "$ANSWER" | field pass)
+            MAKER=$(printf '%s' "$ANSWER" | field maker | plain)
             ANSWER=""
-            [ -n "$TOKEN" ] && return 0
+            case "$TOKEN" in
+                kip_*[!0-9a-f]*) ;;
+                kip_?*) return 0 ;;
+            esac
             warn "Error: Unexpected answer from the server."
             exit 1
             ;;
@@ -264,6 +349,15 @@ exchange() {
     esac
     return 1
 }
+
+get_probe() {
+    say "--> Downloading static hardware probe for %s..." "${TARGET_ARCH}"
+    fetch "$PROBE_PATH" "${SERVER_URL}/probe/static/${TARGET_ARCH}"
+}
+PROBE_PATH="${TMP_DIR}/koval-probe"
+# A wget that cannot be told to stay at the address (BusyBox) first gets a request that holds no secret: if the
+# server sends it elsewhere, the installer ends before the code or the pass is sent.
+if [ "$CLIENT" = "wget" ] && [ -z "$NO_REDIRECT" ]; then get_probe; fi
 
 PAIRED=""
 if [ -z "$TOKEN" ]; then
@@ -278,8 +372,6 @@ if [ -z "$TOKEN" ]; then
         https://*|http://127.0.0.1|http://127.0.0.1:*|http://localhost|http://localhost:*) ;;
         *) warn "Warning: %s is plain http: others on the network can read what is sent." "${SERVER_URL}" ;;
     esac
-    GIVEN="${KOVAL_INSTALL_CODE:-}"
-    unset KOVAL_INSTALL_CODE
     TTY=""
     if (: < /dev/tty) 2>/dev/null; then TTY="yes"; fi
     if [ -z "$GIVEN" ] && [ -z "$TTY" ]; then
@@ -314,8 +406,7 @@ if [ -z "$TOKEN" ]; then
 fi
 keep_token
 
-fetch "$PROBE_PATH" "${SERVER_URL}/probe/static/${TARGET_ARCH}"
-
+[ -s "$PROBE_PATH" ] || get_probe
 chmod +x "$PROBE_PATH"
 
 # >>> probe level
@@ -370,7 +461,7 @@ if [ "$PROBE_LEVEL" != "quick" ]; then
     trap : INT
 fi
 "$PROBE_PATH" "$@" > "$PROFILE_PATH"
-trap - INT
+trap 'stopped INT 130' INT
 
 # Send the profile to Koval server and get build status
 say "--> Requesting optimal build from Koval Server..."
@@ -380,16 +471,13 @@ if [ "$CLIENT" = "curl" ]; then
 else
     fetch_signed "${TMP_DIR}/response" "$INSTALL_URL" --post-file="$PROFILE_PATH" --header="Content-Type: application/json"
 fi
-RESPONSE=$(cat "${TMP_DIR}/response")
 
-STATUS=$(echo "$RESPONSE" | grep -o '"status":"[^"]*' | grep -o '[^"]*$')
+STATUS=$(field status < "${TMP_DIR}/response")
+JOB_ID=$(field job_id < "${TMP_DIR}/response")
+# It becomes a part of addresses and of commands to copy.
+case "$JOB_ID" in *[!A-Za-z0-9-]*) JOB_ID="" ;; esac
 
-if [ "$STATUS" = "cached" ]; then
-    DOWNLOAD_URL=$(echo "$RESPONSE" | grep -o '"download_url":"[^"]*' | grep -o '[^"]*$')
-    EXPECTED_SHA=$(echo "$RESPONSE" | grep -o '"sha256":"[^"]*' | grep -o '[^"]*$' || true)
-    say "--> Found optimized cached build!"
-elif [ "$STATUS" = "building" ]; then
-    JOB_ID=$(echo "$RESPONSE" | grep -o '"job_id":"[^"]*' | grep -o '[^"]*$')
+if [ "$STATUS" = "building" ] && [ -n "$JOB_ID" ]; then
     say "--> Build not cached. Enqueued build job: %s" "${JOB_ID}"
     say "--> Waiting for compilation to finish..."
     
@@ -406,7 +494,6 @@ elif [ "$STATUS" = "building" ]; then
             ask_signed "${TMP_DIR}/status" "${SERVER_URL}/build/${JOB_ID}/status" -T 30 || ANSWERED=""
         fi
         [ -n "$ANSWERED" ] || pass_over
-        STATUS_RESP=$(cat "${TMP_DIR}/status" 2>/dev/null || true)
         # A server that is restarted does not answer for a while; its jobs stay. busybox wget cannot tell
         # that from a refusal, so every failed request is repeated and the last error is shown.
         if [ -z "$ANSWERED" ]; then
@@ -414,7 +501,7 @@ elif [ "$STATUS" = "building" ]; then
             if [ "$SHOWN" = "live" ]; then printf '\r\033[K'; fi
             SHOWN=""
             if [ "$MISSED" -ge 60 ]; then
-                cat "$ERRORS" >&2
+                show "$ERRORS"
                 warn "Error: the status requests keep failing. The build job %s stays on the server; run the installer again later." "${JOB_ID}"
                 exit 1
             fi
@@ -425,28 +512,28 @@ elif [ "$STATUS" = "building" ]; then
         fi
         MISSED=0
         
-        JOB_STATUS=$(echo "$STATUS_RESP" | grep -o '"status":"[^"]*' | grep -o '[^"]*$' || true)
+        JOB_STATUS=$(field status < "${TMP_DIR}/status")
         case "$JOB_STATUS" in
             queued|building) ;;
             *) if [ "$SHOWN" = "live" ]; then printf '\r\033[K'; fi ;;
         esac
         
         if [ "$JOB_STATUS" = "completed" ] || [ "$JOB_STATUS" = "done" ]; then
-            DOWNLOAD_URL="/build/${JOB_ID}/binary"
             # Get expected SHA from status response
-            EXPECTED_SHA=$(echo "$STATUS_RESP" | grep -o '"artifact_sha256":"[^"]*' | grep -o '[^"]*$' || true)
-            GLIBC_REQUIRED=$(echo "$STATUS_RESP" | grep -o '"glibc_required":"[0-9.]*' | grep -o '[0-9.]*$' || true)
+            EXPECTED_SHA=$(field artifact_sha256 < "${TMP_DIR}/status")
+            GLIBC_REQUIRED=$(grep -o '"glibc_required":"[0-9.]*' "${TMP_DIR}/status" | grep -o '[0-9.]*$' | sed -n 1p || true)
             say "--> Build completed successfully!"
             break
         elif [ "$JOB_STATUS" = "failed" ]; then
             warn "Error: Compilation job failed:"
-            echo "$STATUS_RESP" | grep -o '"error_msg":"\(\\.\|[^"\\]\)*' | sed 's/^"error_msg":"//; s/\\n/ /g' | cut -c1-600 >&2
+            field error_msg < "${TMP_DIR}/status" > "${TMP_DIR}/message"
+            show "${TMP_DIR}/message"
             exit 1
         elif [ "$JOB_STATUS" = "cancelled" ]; then
             warn "Error: The build job %s was cancelled." "${JOB_ID}"
             exit 1
         elif [ -z "$JOB_STATUS" ]; then
-            warn "Error: Unexpected status response from server: %s" "${STATUS_RESP}"
+            warn "Error: Unexpected status response from server: %s" "$(plain < "${TMP_DIR}/status")"
             exit 1
         else
             translate "--> Build in progress"
@@ -454,13 +541,13 @@ elif [ "$STATUS" = "building" ]; then
                 printf '\r\033[K%s... %d:%02d' "$T" $((SPENT / 60)) $((SPENT % 60))
                 SHOWN="live"
             elif [ "$SHOWN" != "$JOB_STATUS" ]; then
-                echo "$T..."
+                printf '%s...\n' "$T"
                 SHOWN="$JOB_STATUS"
             fi
         fi
     done
 else
-    warn "Error: Unexpected response from server: %s" "${RESPONSE}"
+    warn "Error: Unexpected response from server: %s" "$(plain < "${TMP_DIR}/response")"
     exit 1
 fi
 
@@ -479,15 +566,8 @@ if [ -n "${GLIBC_REQUIRED:-}" ]; then
     fi
 fi
 
-# Ensure DOWNLOAD_URL is full URL
-case "$DOWNLOAD_URL" in
-    http://*|https://*)
-        FULL_DOWNLOAD_URL="$DOWNLOAD_URL"
-        ;;
-    *)
-        FULL_DOWNLOAD_URL="${SERVER_URL}${DOWNLOAD_URL}"
-        ;;
-esac
+# Always from this server, whatever address an answer names.
+FULL_DOWNLOAD_URL="${SERVER_URL}/build/${JOB_ID}/binary"
 
 say "--> Downloading optimized binary archive..."
 BIN_PATH="${TMP_DIR}/archive.tar.gz"
@@ -528,18 +608,18 @@ esac
 KEYS_PINNED=""
 if [ -e "$KEYS_FILE" ] || [ -L "$KEYS_FILE" ]; then KEYS_PINNED="yes"; fi
 SIGNATURE=""
-if [ -n "$KEYS_PINNED" ] && command -v koval >/dev/null 2>&1; then
+HAS_KOVAL=""
+if command -v koval >/dev/null 2>&1; then HAS_KOVAL="yes"; fi
+if [ -n "$KEYS_PINNED" ] && [ -n "$HAS_KOVAL" ]; then
     say "--> Checking the signatures of the archive with koval and the keys in %s..." "${KEYS_FILE}"
     BUNDLE_PATH="${TMP_DIR}/provenance.json"
     BUNDLE_URL="${FULL_DOWNLOAD_URL%/binary}/provenance"
     GOT_BUNDLE="yes"
     ask_signed "$BUNDLE_PATH" "$BUNDLE_URL" || GOT_BUNDLE=""
-    if [ -z "$GOT_BUNDLE" ]; then cat "$ERRORS" >&2; fi
+    if [ -z "$GOT_BUNDLE" ]; then show "$ERRORS"; fi
     if [ -z "$GOT_BUNDLE" ]; then
         warn "Error: keys are pinned in %s, but the server gave no signed provenance for this build. Nothing was installed." "${KEYS_FILE}"
-        if [ -n "${JOB_ID:-}" ]; then
-            warn "To download it without that check: koval job download %s --allow-unsigned" "${JOB_ID}"
-        fi
+        warn "To download it without that check: koval job download %s --allow-unsigned" "${JOB_ID}"
         exit 1
     fi
     # Standard input is this script when it is piped into sh: koval must not read it.
@@ -640,10 +720,11 @@ why_refused() {
             translate "it has a directory that its owner cannot read, write and enter"
             ;;
         unpack)
+            show "${TMP_DIR}/tar-errors"
             translate "tar could not unpack it"
             ;;
         *)
-            cat "${TMP_DIR}/tar-errors" >&2 2>/dev/null || true
+            show "${TMP_DIR}/tar-errors"
             translate "tar cannot list it exactly"
             ;;
     esac
@@ -656,7 +737,7 @@ WHY=$(check_listing)
 [ "$WHY" = "ok" ] || why_refused "$WHY"
 EXTRACT_DIR="${TMP_DIR}/extracted"
 mkdir "$EXTRACT_DIR"
-tar -xzf "$BIN_PATH" -C "$EXTRACT_DIR" -o || why_refused unpack
+tar -xzf "$BIN_PATH" -C "$EXTRACT_DIR" -o 2> "${TMP_DIR}/tar-errors" || why_refused unpack
 WHY=$(check_tree)
 [ -z "$WHY" ] || why_refused "$WHY"
 chmod -R u+rwX,go-w "$EXTRACT_DIR"
@@ -682,20 +763,154 @@ if [ "$CONFIRM" = "y" ]; then
     USE_SUDO="true"
 else
     INSTALL_DIR="${HOME}/.local/bin"
-    mkdir -p "$INSTALL_DIR"
 fi
+
+# Every change of the computer goes through this. sudo looks for programs in /usr/local/bin before /usr/bin, so
+# there env, by its full name, gives the directories of the system only.
+SYSTEM_DIRS="/usr/sbin:/usr/bin:/sbin:/bin"
+as_owner() {
+    if [ "$USE_SUDO" = "true" ]; then
+        sudo /usr/bin/env "PATH=$SYSTEM_DIRS" "$@" </dev/null
+    else
+        "$@" </dev/null
+    fi
+}
+
+# without LIST DIR: the directories of a list like PATH, without DIR under any name, and without relative ones.
+without() (
+    set -f
+    IFS=:
+    real=$(cd -P "$2" 2>/dev/null && pwd -P) || real="$2"
+    left=""
+    for d in $1; do
+        case "$d" in /*) ;; *) continue ;; esac
+        [ "$d" != "$2" ] || continue
+        here=$(cd -P "$d" 2>/dev/null && pwd -P) || continue
+        [ "$here" = "$real" ] || left="${left}:${d}"
+    done
+    printf '%s' "${left#:}"
+)
+# The first command of this name in the other directories.
+elsewhere() (
+    set -f
+    IFS=:
+    for d in $OTHER_DIRS; do
+        if [ -f "$d/$1" ] && [ -x "$d/$1" ]; then printf '%s' "$d/$1"; break; fi
+    done
+)
+# The commands of this user; with sudo also those of the system, which other users have.
+if [ "$USE_SUDO" = "true" ]; then
+    OTHER_DIRS=$(without "${PATH}:/usr/local/sbin:${SYSTEM_DIRS}" "$INSTALL_DIR")
+    RECORDS="/var/lib/koval-installer"
+else
+    OTHER_DIRS=$(without "$PATH" "$INSTALL_DIR")
+    RECORDS="${HOME}/.local/state/koval/installed"
+fi
+# For every program installed here a note stays in RECORDS, where no archive can write: its SHA-256, the server and
+# the project. A file that still is what the note says was put there by this installer for the same project.
+from_here() {
+    [ ! -L "$INSTALL_DIR/$1" ] && [ -f "$RECORDS/$1" ] || return 1
+    INSTALLED_SHA=$(sha256_of "$INSTALL_DIR/$1") || return 1
+    [ "$(cat "$RECORDS/$1" 2>/dev/null)" = "$INSTALLED_SHA $SERVER_URL $PROJECT" ]
+}
+
+# A name that this computer already uses is taken only when a person agrees to that very name.
+TAKEN=""
+TO_ACCEPT=""
+ODD_NAMES=""
+for f in "$EXTRACT_DIR"/*; do
+    [ -f "$f" ] || continue
+    fname=${f##*/}
+    there="$INSTALL_DIR/$fname"
+    if [ -d "$there" ] && [ ! -L "$there" ]; then
+        warn "Error: %s is a directory, a program cannot be put there. Nothing was installed." "$there"
+        exit 1
+    fi
+    if from_here "$fname"; then continue; fi
+    # A link is replaced, not written through; it is asked about when it leads to a program.
+    if [ ! -f "$there" ] || { [ -L "$there" ] && [ ! -x "$there" ]; }; then
+        there=$(elsewhere "$fname")
+    fi
+    [ -n "$there" ] || continue
+    case "$fname" in
+        *[!A-Za-z0-9._+-]*) ODD_NAMES="yes" ;;
+        *)
+            case " ${KOVAL_INSTALL_REPLACE:-} " in *" $fname "*) continue ;; esac
+            TO_ACCEPT="${TO_ACCEPT:+$TO_ACCEPT }$fname"
+            ;;
+    esac
+    TAKEN="${TAKEN}  ${fname}  (${there})
+"
+done
+list_taken() {
+    say "This computer already has commands with the names of these programs:"
+    printf '%s' "$TAKEN"
+    say "In %s the new ones replace them, or can be started instead of them, also by other programs." "$INSTALL_DIR"
+}
+if [ -n "$TAKEN" ] && (: < /dev/tty) 2>/dev/null; then
+    list_taken > /dev/tty
+    translate "Install under all these names? [y/N]: "
+    printf '%s' "$T" > /dev/tty
+    read -r CHOICE < /dev/tty || CHOICE=""
+    case "$CHOICE" in
+        [yYtT]*) ;;
+        *)
+            warn "Nothing was installed."
+            exit 1
+            ;;
+    esac
+elif [ -n "$TAKEN" ]; then
+    list_taken >&2
+    warn "Error: there is no terminal to ask at, so nothing was installed."
+    if [ -n "$ODD_NAMES" ]; then
+        warn "Names with other characters than A-Z a-z 0-9 . _ + - can be accepted only in a terminal."
+    else
+        warn "To accept exactly these names, start the installer again like this:"
+        # The names in it were looked at above; what the user had in the variable is cleaned here.
+        printf '%s\n' "  curl ... | KOVAL_INSTALL_REPLACE='${KOVAL_INSTALL_REPLACE:+$KOVAL_INSTALL_REPLACE }$TO_ACCEPT' sh" | tr -cd "A-Za-z0-9._+ |='\n-" >&2
+        [ -z "$PAIRED" ] || warn "Make a new code: koval install-code %s --ref %s" "${PROJECT}" "${REF}"
+    fi
+    exit 1
+fi
+
+# From here on nothing that is being installed is run: the directory is not looked into for programs, nor the
+# one beside it for libraries.
+PREFIX_DIR=$(dirname "$INSTALL_DIR")
+USER_PATH="$PATH"
+PATH=$(without "$PATH" "$INSTALL_DIR")
+unset LD_LIBRARY_PATH
+for tool in cat chmod cp find head mkdir mv rm sed tail; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        # with the old PATH, for the cleaning
+        PATH="$USER_PATH"
+        warn "Error: the installer needs the program %s from another directory than %s. Nothing was installed." "$tool" "$INSTALL_DIR"
+        exit 1
+    fi
+done
+
+# place FROM TO [-P]: a new file under another name first, then under its own. So a link that is there is replaced
+# and not written through, and a copy that was stopped does not stay as a program.
+place() {
+    HALF="$2.koval-new"
+    # shellcheck disable=SC2016
+    as_owner /bin/sh -c 'mkdir -p "${2%/*}" && rm -f "$2.koval-new" && cp $3 "$1" "$2.koval-new" && rm -f "$2" && mv -f "$2.koval-new" "$2"' sh "$1" "$2" "${3:-}"
+    HALF=""
+}
 
 PROGRAMS=""
 for f in "$EXTRACT_DIR"/*; do
     if [ -f "$f" ]; then
-        fname=$(basename "$f")
+        fname=${f##*/}
         chmod +x "$f"
         if [ "$USE_SUDO" = "true" ]; then
             say "--> Installing %s to %s (using sudo)..." "${fname}" "${INSTALL_DIR}"
-            sudo cp "$f" "${INSTALL_DIR}/${fname}"
         else
             say "--> Installing %s to %s..." "${fname}" "${INSTALL_DIR}"
-            cp "$f" "${INSTALL_DIR}/${fname}"
+        fi
+        place "$f" "${INSTALL_DIR}/${fname}"
+        if PLACED_SHA=$(sha256_of "$f"); then
+            printf '%s\n' "$PLACED_SHA $SERVER_URL $PROJECT" > "${TMP_DIR}/record"
+            place "${TMP_DIR}/record" "${RECORDS}/${fname}"
         fi
         PROGRAMS="${PROGRAMS}${fname}
 "
@@ -704,10 +919,6 @@ done
 
 # Libraries, headers and pkg-config files, when the project installs any: they
 # go next to the programs, into lib/, include/ and share/ of the same prefix.
-PREFIX_DIR=$(dirname "$INSTALL_DIR")
-as_user() {
-    if [ "$USE_SUDO" = "true" ]; then sudo "$@"; else "$@"; fi
-}
 HAS_LIBS=""
 for d in lib lib64 include share; do
     [ -d "$EXTRACT_DIR/$d" ] || continue
@@ -718,34 +929,29 @@ for d in lib lib64 include share; do
     find "$EXTRACT_DIR/$d" -type f -path '*/pkgconfig/*.pc' | while IFS= read -r pc; do
         sed "s|=/usr/|=${repl}/|; s|=/usr\$|=${repl}|" "$pc" > "$pc.new" && mv "$pc.new" "$pc"
     done
-    (cd "$EXTRACT_DIR" && find "$d" \( -type f -o -type l \)) | while IFS= read -r f; do
-        as_user mkdir -p "$PREFIX_DIR/$(dirname "$f")"
-        # Remove first: never write through a link that is already there.
-        as_user rm -f "$PREFIX_DIR/$f"
-        as_user cp -P "$EXTRACT_DIR/$f" "$PREFIX_DIR/$f"
-    done
+    (cd "$EXTRACT_DIR" && find "$d" \( -type f -o -type l \)) > "${TMP_DIR}/files"
+    while IFS= read -r f; do
+        place "$EXTRACT_DIR/$f" "$PREFIX_DIR/$f" -P
+    done < "${TMP_DIR}/files"
 done
-if [ -n "$HAS_LIBS" ]; then
-    if [ "$USE_SUDO" = "true" ]; then
-        if command -v ldconfig >/dev/null 2>&1; then sudo ldconfig || true; fi
-    else
-        say "--> Libraries are in %s/lib. A program that does not find them needs:" "${PREFIX_DIR}"
-        echo "  export LD_LIBRARY_PATH=\"${PREFIX_DIR}/lib\""
-        echo "  export PKG_CONFIG_PATH=\"${PREFIX_DIR}/lib/pkgconfig:${PREFIX_DIR}/share/pkgconfig\""
-    fi
+if [ -n "$HAS_LIBS" ] && [ "$USE_SUDO" != "true" ]; then
+    say "--> Libraries are in %s/lib. A program that does not find them needs:" "${PREFIX_DIR}"
+    printf '  export LD_LIBRARY_PATH="%s"\n' "${PREFIX_DIR}/lib"
+    printf '  export PKG_CONFIG_PATH="%s"\n' "${PREFIX_DIR}/lib/pkgconfig:${PREFIX_DIR}/share/pkgconfig"
 fi
 
 # Check if INSTALL_DIR is in PATH
 RUN_PREFIX=""
 if [ "$USE_SUDO" = "false" ]; then
-    case ":${PATH}:" in
+    case ":${USER_PATH}:" in
         *:"${INSTALL_DIR}":*)
             ;;
         *)
             echo ""
             RUN_PREFIX="${INSTALL_DIR}/"
             say "The shell does not look for programs in %s yet. To run them by name, add this to ~/.bashrc or ~/.zshrc:" "${INSTALL_DIR}"
-            echo "  export PATH=\"\$PATH:${INSTALL_DIR}\""
+            # shellcheck disable=SC2016
+            printf '  export PATH="$PATH:%s"\n' "${INSTALL_DIR}"
             ;;
     esac
 fi
@@ -760,7 +966,7 @@ if [ -n "$FIRST" ]; then
         say "Program: %s" "${RUN_PREFIX}${FIRST}"
     fi
     printf '%s' "$PROGRAMS" | tail -n +2 | while IFS= read -r more; do
-        echo "    ${RUN_PREFIX}${more}"
+        printf '    %s\n' "${RUN_PREFIX}${more}"
     done
 else
     say "Installation complete!"
@@ -768,14 +974,23 @@ fi
 
 if [ "$SIGNATURE" != "verified" ]; then
     echo ""
-    if ! command -v koval >/dev/null 2>&1; then
+    if [ -z "$HAS_KOVAL" ]; then
         say "Signature NOT checked: the command koval is not installed here."
     else
         say "Signature NOT checked: no keys are pinned in %s." "${KEYS_FILE}"
     fi
     say "To check it: save the server's keys (%s/keys) as %s after comparing them with the operator, then sign in (koval login) and run:" "${SERVER_URL}" "${KEYS_FILE}"
-    echo "  KOVAL_SERVER=${SERVER_URL} koval job download ${JOB_ID:-JOB_ID} --extract"
+    echo "  KOVAL_SERVER=${SERVER_URL} koval job download ${JOB_ID} --extract"
     if [ -n "$ACTUAL_SHA" ]; then
         say "The SHA-256 of the archive installed here: %s" "${ACTUAL_SHA}"
     fi
 fi
+
+# Last, because programs can load the new libraries as soon as the system knows them.
+if [ -n "$HAS_LIBS" ] && [ "$USE_SUDO" = "true" ] && { [ -x /sbin/ldconfig ] || [ -x /usr/sbin/ldconfig ]; }; then
+    as_owner ldconfig || true
+fi
+}
+
+main "$@"
+}

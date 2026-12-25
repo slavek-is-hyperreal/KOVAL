@@ -21,10 +21,6 @@ msgid "Error: no program here can compute SHA-256 (tried sha256sum, shasum, open
 msgstr "Błąd: żaden program w tym systemie nie liczy SHA-256 (sprawdzone: sha256sum, shasum, openssl i busybox). Zainstaluj któryś albo przyjmij niesprawdzone pobranie: KOVAL_ALLOW_NO_CHECKSUM=1."
 
 #: core/server/src/assets/install.sh
-msgid "--> Downloading static hardware probe for %s..."
-msgstr "--> Pobieram sondę sprzętu dla %s..."
-
-#: core/server/src/assets/install.sh
 msgid "Error: Neither curl nor wget was found. Please install one of them."
 msgstr "Błąd: nie ma ani curl, ani wget. Zainstaluj jeden z nich."
 
@@ -55,6 +51,10 @@ msgstr "Kod jest nieważny."
 #: core/server/src/assets/install.sh
 msgid "Too many tries; wait a minute."
 msgstr "Za dużo prób; poczekaj minutę."
+
+#: core/server/src/assets/install.sh
+msgid "--> Downloading static hardware probe for %s..."
+msgstr "--> Pobieram sondę sprzętu dla %s..."
 
 #: core/server/src/assets/install.sh
 msgid "To install, a one-time code is needed."
@@ -135,10 +135,6 @@ msgstr "    Ctrl+C kończy dłuższe pomiary i zostawia szybkie."
 #: core/server/src/assets/install.sh
 msgid "--> Requesting optimal build from Koval Server..."
 msgstr "--> Proszę serwer Koval o program dla tego komputera..."
-
-#: core/server/src/assets/install.sh
-msgid "--> Found optimized cached build!"
-msgstr "--> Taki program jest już gotowy!"
 
 #: core/server/src/assets/install.sh
 msgid "--> Build not cached. Enqueued build job: %s"
@@ -299,6 +295,42 @@ msgstr "--> Rozpakowuję..."
 #: core/server/src/assets/install.sh
 msgid "Install for all users to /usr/local/bin (needs sudo)? [y/N]: "
 msgstr "Zainstalować dla wszystkich użytkowników w /usr/local/bin (wymaga sudo)? [t/N]: "
+
+#: core/server/src/assets/install.sh
+msgid "Error: %s is a directory, a program cannot be put there. Nothing was installed."
+msgstr "Błąd: %s to katalog, nie da się tam umieścić programu. Niczego nie zainstalowano."
+
+#: core/server/src/assets/install.sh
+msgid "This computer already has commands with the names of these programs:"
+msgstr "Ten komputer ma już polecenia o nazwach tych programów:"
+
+#: core/server/src/assets/install.sh
+msgid "In %s the new ones replace them, or can be started instead of them, also by other programs."
+msgstr "W %s nowe programy je zastąpią albo mogą być uruchamiane zamiast nich, także przez inne programy."
+
+#: core/server/src/assets/install.sh
+msgid "Install under all these names? [y/N]: "
+msgstr "Zainstalować pod wszystkimi tymi nazwami? [t/N]: "
+
+#: core/server/src/assets/install.sh
+msgid "Nothing was installed."
+msgstr "Niczego nie zainstalowano."
+
+#: core/server/src/assets/install.sh
+msgid "Error: there is no terminal to ask at, so nothing was installed."
+msgstr "Błąd: nie ma terminala, na którym można zapytać, więc niczego nie zainstalowano."
+
+#: core/server/src/assets/install.sh
+msgid "Names with other characters than A-Z a-z 0-9 . _ + - can be accepted only in a terminal."
+msgstr "Na nazwy ze znakami innymi niż A-Z a-z 0-9 . _ + - można się zgodzić tylko w terminalu."
+
+#: core/server/src/assets/install.sh
+msgid "To accept exactly these names, start the installer again like this:"
+msgstr "Aby zgodzić się na dokładnie te nazwy, uruchom instalator jeszcze raz w ten sposób:"
+
+#: core/server/src/assets/install.sh
+msgid "Error: the installer needs the program %s from another directory than %s. Nothing was installed."
+msgstr "Błąd: instalator potrzebuje programu %s z innego katalogu niż %s. Niczego nie zainstalowano."
 
 #: core/server/src/assets/install.sh
 msgid "--> Installing %s to %s (using sudo)..."
