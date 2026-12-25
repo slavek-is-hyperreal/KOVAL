@@ -210,6 +210,8 @@ against the current schema.
 | `request.made` | ordinary | after |
 | `request.closed` | ordinary | always |
 | `break_glass.made` | lasting | reserve |
+| `factor.code` | lasting | reserve |
+| `account.unblocked` | lasting | reserve |
 | `roles.loaded` | lasting | gate; `always` when it gives no more than before |
 | `roles.refused` | lasting | always |
 | `key.made` | lasting | gate |

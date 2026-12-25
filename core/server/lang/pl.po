@@ -112,6 +112,66 @@ msgstr "W {at} nie ma żadnego wiersza dziennika zdarzeń: niczego nie sprawdzon
 msgid "The chains in {at} are whole. A change or a cut of the very last lines of a class shows only against another record."
 msgstr "Łańcuchy w {at} są całe. Zmianę albo ucięcie ostatnich wierszy klasy widać tylko w porównaniu z innym wpisem."
 
+#: core/server/src/factors.rs
+msgid "{path}: {why}"
+msgstr "{path}: {why}"
+
+#: core/server/src/factors.rs
+msgid "{path} is damaged: codes and phone codes made with it cannot be checked"
+msgstr "Plik {path} jest uszkodzony: nie da się sprawdzić kodów ani kodów z telefonu, które z nim powstały"
+
+#: core/server/src/factors.rs
+msgid "there is no random source"
+msgstr "brak źródła liczb losowych"
+
+#: core/server/src/factors.rs
+msgid "the database failed: {why}"
+msgstr "błąd bazy danych: {why}"
+
+#: core/server/src/factors.rs
+msgid "--person needs the person's number at the identity provider: one line of at most {most} characters"
+msgstr "--person wymaga numeru osoby u dostawcy tożsamości: jeden wiersz, najwyżej {most} znaków"
+
+#: core/server/src/factors.rs
+msgid "One-time code for the second factor of person {subject} at {issuer}:"
+msgstr "Jednorazowy kod do drugiego składnika osoby {subject} u {issuer}:"
+
+#: core/server/src/factors.rs
+msgid "It works once, for 10 minutes, and only for this person. An earlier code of theirs has ended."
+msgstr "Działa raz, przez 10 minut i tylko dla tej osoby. Jej wcześniejszy kod przestał działać."
+
+#: core/server/src/factors.rs
+msgid "They sign in on their own computer (koval login), then type: koval computer add"
+msgstr "Ta osoba loguje się na swoim komputerze (koval login), a potem wpisuje: koval computer add"
+
+#: core/server/src/factors.rs
+msgid "The server's address there: {address}"
+msgstr "Adres serwera na tym komputerze: {address}"
+
+#: core/server/src/factors.rs
+msgid "From another computer this needs a tunnel, open for as long as it is used: {command}"
+msgstr "Z innego komputera potrzebny jest tunel, otwarty tak długo, jak się z niego korzysta: {command}"
+
+#: core/server/src/factors.rs
+msgid "the number of an account is needed, as the list of accounts shows it"
+msgstr "potrzebny jest numer konta, taki jak na liście kont"
+
+#: core/server/src/factors.rs
+msgid "account {id} is not blocked"
+msgstr "konto {id} nie jest zablokowane"
+
+#: core/server/src/factors.rs
+msgid "{id} is no account of a person or a program: a token that was revoked stays revoked"
+msgstr "{id} to nie jest konto osoby ani programu: unieważniony token pozostaje unieważniony"
+
+#: core/server/src/factors.rs
+msgid "there is no account {id}"
+msgstr "nie ma konta {id}"
+
+#: core/server/src/factors.rs
+msgid "Account {id} (person {who}) can sign in again. Its earlier jobs, webhooks, codes and invitations stay ended."
+msgstr "Konto {id} (osoba {who}) znów może się logować. Jego dawne zadania, webhooki, kody i zaproszenia pozostają zakończone."
+
 #: core/server/src/mail.rs
 msgid "{name} has a wrong value"
 msgstr "{name} ma złą wartość"

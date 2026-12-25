@@ -583,6 +583,17 @@ fn line_of(conn: &Connection, masker: &Masker, note: &Note) -> Option<(Entry, Ev
             entry = Entry { by: By::Root, ..Entry::default() };
             Event::BreakGlass {}
         }
+        "factor.code" => {
+            // Without an administrator it was root.
+            if note.person.is_none() {
+                entry.by = By::Root;
+            }
+            Event::FactorCode { grant }
+        }
+        "account.unblocked" => {
+            entry = Entry { by: By::Root, ..Entry::default() };
+            Event::AccountUnblocked { target: note.person.unwrap_or(0).max(0) as u64 }
+        }
         "cache.stored" => Event::CacheStored { bytes: note.job.as_deref().and_then(|id| ended(conn, id).1), sha384: None },
         "cache.hit" => Event::CacheHit { sha384: digest },
         "fetch" => Event::Fetch { bytes: None },

@@ -243,6 +243,7 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
     crate::access_request::migrate(&conn)?;
     crate::mail::migrate(&conn)?;
     crate::acts::migrate(&conn)?;
+    crate::factors::migrate(&conn)?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS jobs (
