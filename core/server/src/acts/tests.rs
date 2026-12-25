@@ -547,6 +547,15 @@ fn limits_and_a_flood_that_leaves_room() {
     let admin = w.admin("anna");
     // Somebody who only calls itself koval.
     let (false_koval, gui) = (who(admin, "koval-cli", BARE), who(admin, "gui", BARE));
+    // While its three wait, the proven one has its own three places.
+    let other = w.admin("eva");
+    for _ in 0..3 {
+        w.ask(&who(other, "koval-cli", BARE), "policy.write", "x").unwrap();
+    }
+    no!(w.ask(&who(other, "koval-cli", BARE), "policy.write", "x"), No::TooManyWaiting);
+    for _ in 0..3 {
+        w.ask(&koval(other), "policy.write", "x").unwrap();
+    }
     let mut asked = 0;
     for round in 0..7 {
         for _ in 0..3 {
