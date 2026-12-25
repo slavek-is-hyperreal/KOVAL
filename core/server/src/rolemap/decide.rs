@@ -145,6 +145,17 @@ impl Decision {
     pub fn may_ask(&self, action: &str) -> bool {
         self.askable.contains(action)
     }
+    /// The dangerous acts the person may ask for in the scope each needs, when
+    /// a newer token of theirs brought only `newest` ([`Self::brought`]).
+    pub fn asks(&self, newest: Option<&str>) -> BTreeMap<&'static str, Scope> {
+        let of = |line: &str, name: &str| line.split(' ').filter_map(|r| r.rsplit_once(':')).find(|r| r.0 == name).and_then(|r| Scope::from_word(r.1));
+        let scope = |name: &'static str| {
+            let token = self.from_token.get(name).copied();
+            let token = newest.map_or(token, |n| token.min(of(n, name)));
+            token.max(self.from_file.get(name).copied())
+        };
+        self.askable.iter().filter_map(|name| scope(name).map(|s| (*name, s))).collect()
+    }
     /// Nothing that can be read as a list of roles stood at `roles_at`: for the log.
     pub fn roles_missing(&self) -> bool {
         self.roles_missing

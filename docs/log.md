@@ -159,6 +159,9 @@ against the current schema.
 | `act.begun` | lasting | gate |
 | `act.done` | lasting | reserve |
 | `act.not_done` | lasting | reserve |
+| `act.asked` | ordinary | always |
+| `act.refused` | lasting | always |
+| `act.disowned` | lasting | always |
 | `server.start` | ordinary | always |
 | `server.stop` | ordinary | always |
 | `still.here` | ordinary | after |

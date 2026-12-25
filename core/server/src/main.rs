@@ -63,6 +63,9 @@ mod rolemap;
 pub mod event_log;
 pub mod logbook;
 pub mod rights;
+// Not wired in yet: the routes, the start and the factor (tasks 6a, 6e).
+#[allow(dead_code)]
+pub mod acts;
 #[cfg(test)]
 mod oidc_tests;
 #[cfg(test)]

@@ -50,6 +50,8 @@ pub enum NoProof {
     NoFactor,
     /// Wrong or used before.
     Wrong,
+    /// This act takes only the key of a computer.
+    NeedsComputer,
     /// Not now; a new one in so many seconds.
     Wait(u32),
 }

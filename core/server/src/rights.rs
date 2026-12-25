@@ -20,6 +20,9 @@ pub struct Rights {
     held: BTreeMap<&'static str, Scope>,
     /// What the token names, but a newer one of the same person did not.
     outdated: BTreeSet<&'static str>,
+    /// Dangerous acts a person may ask for, through whatever program: asking
+    /// gives nothing. Doing one needs the action itself.
+    asks: BTreeMap<&'static str, Scope>,
 }
 
 impl Rights {
@@ -33,7 +36,7 @@ impl Rights {
     /// not looked at yet: KOVAL's own factor does not exist. `newest`: a newer
     /// token of the same person brought only this ([`Decision::capped`]).
     pub fn of_decision(decision: &Decision, newest: Option<&str>) -> Rights {
-        let mut out = Rights::default();
+        let mut out = Rights { asks: decision.asks(newest), ..Default::default() };
         for (name, r) in decision.rights().iter().filter_map(|r| action(r.action()).map(|a| (a.name, r))) {
             let scope = newest.map_or(Some(r.scope()), |n| decision.capped(r, n));
             if scope != Some(r.scope()) {
@@ -54,6 +57,11 @@ impl Rights {
     /// True if the action is held in this scope or a wider one.
     pub fn allows(&self, action: &str, scope: Scope) -> bool {
         self.held.get(action).is_some_and(|held| *held >= scope)
+    }
+
+    /// True if the person's roles have this dangerous action in the scope.
+    pub fn may_ask(&self, action: &str, scope: Scope) -> bool {
+        self.asks.get(action).is_some_and(|held| *held >= scope)
     }
 
     /// The 403 for a right that is not held.

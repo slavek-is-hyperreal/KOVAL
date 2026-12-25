@@ -208,9 +208,18 @@ impl Logbook {
         let active = begun.target.and_then(|t| {
             conn.query_row("SELECT is_active FROM tokens WHERE id = ?1", [t as i64], |r| r.get::<_, bool>(0)).optional().ok().flatten()
         });
-        let done = match begun.act {
-            Act::AccountBlock => active == Some(false),
-            Act::RightsGrant => active == Some(true),
+        let done = match (&begun.sha384, begun.act) {
+            // A dangerous act that was approved: its wish says it.
+            (Some(snapshot), _) => match crate::acts::ended(conn, snapshot) {
+                Ok(done) => done,
+                Err(e) => {
+                    // Left without an ending: the next start asks again.
+                    eprintln!("event log: {}: {e}\ndziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
+                    return;
+                }
+            },
+            (None, Act::AccountBlock) => active == Some(false),
+            (None, Act::RightsGrant) => active == Some(true),
             _ => false,
         };
         if let Some(log) = self.log() {
@@ -255,6 +264,20 @@ impl Logbook {
             // Taking rights away goes on even when the log cannot be written.
             Err(_) if act.need() == Need::Always => Ok(None),
             Err(_) => Err(()),
+        }
+    }
+
+    /// The same for an act that a factor approved, with its snapshot. `None`:
+    /// not on disk, or there is no log at all; then it must not happen.
+    pub fn begun_with(&self, entry: &Entry, act: Act, factor: Factor, target: Option<u64>, count: Option<u64>, snapshot: Digest) -> Option<Begun> {
+        self.log()?.begun(entry, act, factor, None, target, Some((count, snapshot))).ok().filter(|b| b.id.is_some())
+    }
+
+    /// Adds words of a stranger, masked. Without a log they are left out.
+    pub fn foreign(&self, to: Foreign, key: ForeignKey, words: &str) -> Foreign {
+        match self.log() {
+            Some(log) => to.add(&log.masker(), key, words),
+            None => to,
         }
     }
 
