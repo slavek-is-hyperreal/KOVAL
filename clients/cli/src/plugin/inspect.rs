@@ -287,9 +287,10 @@ fn syscalls(code: &elf::Code, bits: u32, mut found: impl FnMut(u64, Option<u32>,
         }
         if matches!(i.op0_kind(), OpKind::NearBranch16 | OpKind::NearBranch32 | OpKind::NearBranch64) && i.op_count() > 0 {
             targets.extend(at(i.near_branch_target()));
+            // A number set before a branch may not be the one that arrives.
+            eax = None;
         }
-        // A number set before a branch may not be the one that arrives.
-        if i.is_jcc_short_or_near() || matches!(i.mnemonic(), Mnemonic::Xchg | Mnemonic::Xadd | Mnemonic::Cmpxchg | Mnemonic::Cmpxchg8b) {
+        if matches!(i.mnemonic(), Mnemonic::Xchg | Mnemonic::Xadd | Mnemonic::Cmpxchg | Mnemonic::Cmpxchg8b) {
             eax = None;
         }
         let first = if i.op_count() > 0 && i.op0_kind() == OpKind::Register { i.op0_register() } else { Register::None };
