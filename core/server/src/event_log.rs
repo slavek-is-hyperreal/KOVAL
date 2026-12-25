@@ -1288,6 +1288,9 @@ mod tests {
             let log = next.open();
             log.record(&job("later"), Event::JobCreated {}).unwrap();
             next.sound();
+            drop(log);
+            // One folder per byte adds up.
+            fs::remove_dir_all(&world.dir).unwrap();
         }
     }
 
@@ -1358,6 +1361,7 @@ mod tests {
             saved.sort();
             assert_eq!(recorded, saved, "{k}: {all:?}");
             assert_eq!(saved.iter().filter(|n| n.starts_with("ordinary-")).count(), 1, "{k}");
+            fs::remove_dir_all(&world.dir).unwrap();
         }
     }
 
