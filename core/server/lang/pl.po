@@ -882,6 +882,10 @@ msgstr "Podpis mówi, kto zrobił wtyczkę, a nigdy, że jest dobra. Każda wtyc
 msgid "The way back: revoke the publisher."
 msgstr "Cofnięcie: unieważnij wydawcę."
 
+#: core/server/src/plugins/acts.rs
+msgid "Builds that stop now: {jobs}"
+msgstr "Budowania, które teraz się przerwą: {jobs}"
+
 #: core/server/src/plugins/mod.rs
 msgid "There is no such plugin or publisher."
 msgstr "Nie ma takiej wtyczki ani wydawcy."
@@ -1359,5 +1363,5 @@ msgid "the name stands twice"
 msgstr "ta nazwa stoi dwa razy"
 
 #: core/server/src/routes/plugins.rs
-msgid "An administrator blocked a plugin that took part in this build. Take the program only if you know why: koval job download --accept-blocked"
-msgstr "Administrator zablokował wtyczkę, która brała udział w tym budowaniu. Weź program tylko wtedy, gdy wiesz, dlaczego: koval job download --accept-blocked"
+msgid "An administrator blocked a plugin that took part in this build. Take the program only if you know why; then ask for it with accept_blocked=true."
+msgstr "Administrator zablokował wtyczkę, która brała udział w tym budowaniu. Weź program tylko wtedy, gdy wiesz, dlaczego; wtedy poproś o niego z accept_blocked=true."

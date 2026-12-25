@@ -267,4 +267,4 @@ pub(crate) fn step(_name: &str) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

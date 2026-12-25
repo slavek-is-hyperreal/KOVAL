@@ -33,7 +33,7 @@ pub mod unread;
 pub mod options;
 pub mod outputs;
 pub mod planning;
-// Used by the routes and the worker from the next tasks on.
+// `acts` waits for the approval of acts (6a), `run::Ready` for the worker (8).
 #[allow(dead_code)]
 pub mod plugins;
 pub mod plan_report;
@@ -303,6 +303,23 @@ async fn serve(args: Vec<String>) {
 
     let shared_conn = Arc::new(Mutex::new(conn));
 
+    // The store of plugins, and what a stopped import left in it.
+    let plugin_store = match plugins::store::Store::from_lookup(&|k| std::env::var(k).ok()) {
+        Ok(store) => Arc::new(store),
+        Err(e) => {
+            let why = match e {
+                plugins::Refused::Failed(why) => why,
+                e => e.said().en,
+            };
+            eprintln!("koval-server: the folder of the plugins cannot be used ({}): {why}\nkoval-server: nie można użyć folderu wtyczek ({}): {why}", plugins::store::SETTING, plugins::store::SETTING);
+            std::process::exit(1);
+        }
+    };
+    if let Err(e) = plugin_store.clean(&shared_conn) {
+        let said = e.said();
+        eprintln!("plugin store: {} The next import cleans it.\nmagazyn wtyczek: {} Posprząta następny import.", said.en, said.pl);
+    }
+
     // 4. Initialize Job Dispatcher Queue
     let (queue, receiver) = JobQueue::new(queue_capacity);
     let shared_queue = Arc::new(queue);
@@ -408,7 +425,7 @@ async fn serve(args: Vec<String>) {
         plans: Default::default(),
     };
 
-    let app = router(state);
+    let app = router(state).layer(axum::Extension(plugin_store));
 
     println!("Koval API listening on http://{}...", addr);
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())

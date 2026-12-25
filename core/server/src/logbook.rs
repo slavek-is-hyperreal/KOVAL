@@ -279,9 +279,9 @@ impl Logbook {
     }
 
     /// Somebody asked for a program that a blocked plugin took part in.
-    pub fn blocked_result(&self, by: i64, job: &str, given: bool) {
+    pub fn blocked_result(&self, by: i64, others: bool, job: &str, given: bool) {
         let entry = Entry { job: Uid::parse(job), ..person(by) };
-        self.record(&entry, Event::Access { action: Action::ArtifactRead, scope: Scope::Own, allowed: given, role: None, what: Ident::new("accept-blocked") });
+        self.record(&entry, Event::Access { action: Action::ArtifactRead, scope: if others { Scope::All } else { Scope::Own }, allowed: given, role: None, what: Ident::new("accept-blocked") });
     }
 
     /// The ending of [`Logbook::begun`]. False when the act has no whole record.

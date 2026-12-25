@@ -75,6 +75,23 @@ fn package(name: &str, version: &str) -> (Vec<u8>, String) {
     package_with(name, version, &pairs()[0], |_| {})
 }
 
+/// A plugin with a real manifest in this state, without files.
+pub(crate) fn sample(conn: &Connection, state: State) -> String {
+    static MANIFEST: OnceLock<Vec<u8>> = OnceLock::new();
+    let manifest = MANIFEST.get_or_init(|| {
+        let (data, _) = package("doctor", "0.1.0");
+        let n = u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize;
+        data[32..32 + n].to_vec()
+    });
+    let digest = format!("sha384:{}", sha(manifest));
+    conn.execute(
+        "INSERT INTO plugins (digest, id, version, kind, publisher, manifest, signatures, bytes, state, imported_at, changed_at) VALUES (?1, 'doctor', '0.1.0', 'scanner', 'koval-project', ?2, x'', 1, ?3, 0, 0)",
+        rusqlite::params![digest, manifest, state.word()],
+    )
+    .unwrap();
+    digest
+}
+
 struct World {
     conn: Mutex<Connection>,
     store: Store,
@@ -697,6 +714,23 @@ fn what_is_new_is_shown() {
     assert!(d["other"].as_array().unwrap().contains(&json!("summary")), "{d}");
 }
 
+/// Blocked, off or replaced: the cache of `db` passes the result over.
+#[test]
+fn the_cache_does_not_answer_with_a_plugin_that_is_off() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    let job = w.job("building");
+    w.start(&digest, &job).unwrap();
+    w.end(&job);
+    let entry = || crate::db::get_cache_entry(&locked(&w.conn), 1, "key").unwrap();
+    crate::db::insert_cache_entry(&locked(&w.conn), "key", &job, "").unwrap();
+    assert_eq!(entry(), Some(job.clone()));
+    acts::disable(&locked(&w.conn), &digest, ADMIN, NOW).unwrap();
+    assert_eq!(entry(), None);
+    w.act(PLUGIN, &digest, consent()).unwrap();
+    assert_eq!(entry(), Some(job));
+}
+
 #[test]
 fn a_block_stops_running_jobs_at_once() {
     let w = world();
@@ -704,6 +738,8 @@ fn a_block_stops_running_jobs_at_once() {
     let (running, other) = (w.job("building"), w.job("building"));
     let ready = w.start(&digest, &running).unwrap();
     assert_eq!(w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap_err(), Refused::InUse(1));
+    let seen = w.look(&acts::form(REMOVE, &digest, &block()).unwrap()).unwrap();
+    assert_eq!(acts::moment(&locked(&w.conn), &seen).unwrap()[0].english(), "Builds that stop now: 1");
     let after = w.act(REMOVE, &digest, block()).unwrap();
     assert_eq!(after.at_once, std::slice::from_ref(&running));
     assert_eq!(ready.copy(&w.conn, &w.store, 0, &w.dir.join("c"), NOW), Err(Refused::State(State::Blocked)));

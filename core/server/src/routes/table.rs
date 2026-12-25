@@ -154,6 +154,11 @@ fn small_invite(m: MethodFilter) -> MethodRouter<AppState> {
     on(m, access::invite_handler.layer(DefaultBodyLimit::max(4096)))
 }
 
+/// The name of a file.
+fn small_import(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, plugins::import_handler.layer(DefaultBodyLimit::max(4096)))
+}
+
 /// An ordinary route gives only the caller's own things, also to an
 /// administrator; things of others have their own row under `/admin`, with
 /// the scope `all` ([`check`]).
@@ -210,6 +215,14 @@ pub static ROUTES: &[Route] = &[
     route(DELETE, "/admin/access/invitations/:id", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::withdraw_handler)),
     route(GET, "/admin/access/requests", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::requests_handler)),
     route(DELETE, "/admin/access/requests/:id", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::close_handler)),
+    // Plugins (task 6). Consent, block, removal, publishers and policy are
+    // acts and have no route of their own.
+    route(GET, "/plugins", Needs(&[("plugin.read", Scope::Global)]), NoObject, h!(plugins::enabled_handler)),
+    route(GET, "/admin/plugins", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::list_handler)),
+    route(POST, "/admin/plugins/import", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, small_import),
+    route(GET, "/admin/plugins/:digest", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::show_handler)),
+    route(DELETE, "/admin/plugins/:digest", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::throw_away_handler)),
+    route(POST, "/admin/plugins/:digest/disable", Needs(&[("plugin.stop", ALL)]), NeedsScopeAll, h!(plugins::disable_handler)),
 ];
 
 /// What is wrong with a row, so that the server does not start with it.
@@ -336,10 +349,10 @@ async fn job_of(row: &Route, request: &mut Request) -> Option<String> {
     id
 }
 
-/// Routes whose POST gives a right or starts a job.
+/// Routes whose POST gives a right, starts a job or brings a plugin in.
 fn gives(row: &Route) -> bool {
     let Needs(needs) = row.access else { return false };
-    needs.iter().any(|n| matches!(n.0, "job.create" | "pair.create" | "invite.write" | "rights.grant"))
+    needs.iter().any(|n| matches!(n.0, "job.create" | "pair.create" | "invite.write" | "rights.grant" | "plugin.import"))
 }
 
 /// The answer while the event log cannot be written.

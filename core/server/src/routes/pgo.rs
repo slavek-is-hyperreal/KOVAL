@@ -42,6 +42,13 @@ pub async fn upload_profiles_handler(
         return crate::apierr::err(StatusCode::BAD_REQUEST, "Instrumentation job is not in 'done' state");
     }
 
+    // The profile of a program that a blocked plugin made starts nothing.
+    match crate::plugins::run::blocked_plugins(&state.conn.lock().unwrap(), &instrument_job_id) {
+        Ok(blocked) if blocked.is_empty() => {}
+        Ok(_) => return crate::apierr::err(StatusCode::CONFLICT, "An administrator blocked a plugin that took part in the instrumented build. Start a new instrumented build."),
+        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}")),
+    }
+
     // A job stored by an older server may have an address that is refused now.
     if let Err(e) = crate::source::check_request(&job_details.project) {
         return crate::apierr::err(StatusCode::BAD_REQUEST, e);

@@ -7,7 +7,8 @@
 //! 1. [`form`] reads the request and looks nothing up.
 //! 2. [`state`] is everything the text is made from; `Err` says why the act
 //!    is not possible now. Its digest is the snapshot's.
-//! 3. [`text`] and [`name`] are made from the state alone.
+//! 3. [`text`] and [`name`] are made from the state alone; [`moment`] says
+//!    what changes by itself.
 //! 4. [`apply`] makes the state again. If it is not the one that was shown,
 //!    nothing is done ([`Refused::Changed`], 409).
 //! 5. After the commit: [`stop_jobs`] at once, [`later`] for the files.
@@ -440,6 +441,17 @@ fn publisher_text(state: &Value, out: &mut Vec<Text>) {
         out.push(text!("A signature says who made a plugin, never that it is good. Each plugin still needs a consent of its own."));
         out.push(text!("The way back: revoke the publisher."));
     }
+}
+
+/// How many builds stop now. Shown beside the text and no part of the state:
+/// it changes by itself.
+pub fn moment(tx: &Connection, state: &Value) -> Result<Vec<Text>, Refused> {
+    let mut jobs = 0;
+    let own = (word(state, "do") == "block").then_some(state);
+    for plugin in own.into_iter().chain(items(state, "blocks")) {
+        jobs += run::jobs_now(tx, word(plugin, "digest"))?;
+    }
+    Ok(if jobs == 0 { Vec::new() } else { vec![text!("Builds that stop now: {jobs}", jobs)] })
 }
 
 /// `doctor 0.1.0`, the id of a publisher, or `policy`: plain letters.

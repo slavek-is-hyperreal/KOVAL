@@ -95,10 +95,6 @@ pub async fn import_handler(State(state): State<AppState>, Extension(caller): Ex
         Ok(a) => a,
         Err(r) => return r,
     };
-    // The table asks this only for what gives rights or starts jobs.
-    if !state.auth.signin.log.may_give() {
-        return crate::routes::table::log_down();
-    }
     let conn = state.conn.clone();
     let work = move || store.import(&conn, &asked.file, By::Person(caller.id), crate::clock::unix_now());
     match tokio::task::spawn_blocking(work).await {
@@ -147,12 +143,12 @@ pub fn may_give_out(state: &AppState, caller: &Caller, job: &str, accepted: bool
     if blocked.is_empty() {
         return Ok(());
     }
-    state.auth.signin.log.blocked_result(caller.id, job, accepted);
+    state.auth.signin.log.blocked_result(caller.id, caller.others, job, accepted);
     if accepted {
         return Ok(());
     }
     let plugins: Vec<Value> = blocked.iter().map(|r| json!({"id": r.id, "version": r.version, "digest": r.digest, "reason": r.reason})).collect();
-    let said = crate::plugins::Said::from(koval_lang::text!("An administrator blocked a plugin that took part in this build. Take the program only if you know why: koval job download --accept-blocked"));
+    let said = crate::plugins::Said::from(koval_lang::text!("An administrator blocked a plugin that took part in this build. Take the program only if you know why; then ask for it with accept_blocked=true."));
     let body = json!({"schema": 1, "code": "KV-U0004", "message": said.en, "reason": "blocked_plugin", "text": said, "plugins": plugins});
     Err((StatusCode::CONFLICT, Json(body)).into_response())
 }
