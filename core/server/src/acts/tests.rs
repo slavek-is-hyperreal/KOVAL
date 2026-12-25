@@ -1153,6 +1153,8 @@ fn the_end_of_a_wish_needs_a_factor() {
     no!(w.show(&panel, &n, Some(&wrong())), No::Proof(NoProof::Wrong));
     no!(w.approve(&panel, &n, &shown, wrong()), No::Proof(NoProof::Wrong));
     no!(w.show(&panel, &n, Some(&w.code(admin))), No::Over(Status::Approved));
+    let signature = Proof::Computer(signed(admin, &n, &shown.digest, &shown.text.en, &shown.text.pl, 9));
+    no!(w.approve(&koval(admin), &n, &shown, signature), No::Over(Status::Approved));
     clean(w);
 }
 

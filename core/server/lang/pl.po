@@ -113,12 +113,16 @@ msgid "The chains in {at} are whole. A change or a cut of the very last lines of
 msgstr "Łańcuchy w {at} są całe. Zmianę albo ucięcie ostatnich wierszy klasy widać tylko w porównaniu z innym wpisem."
 
 #: core/server/src/factors.rs
-msgid "{path}: {why}"
-msgstr "{path}: {why}"
+msgid "{path} is not the key this server used before: put the old file back"
+msgstr "{path} to nie ten klucz, którego serwer używał wcześniej: przywróć poprzedni plik"
 
 #: core/server/src/factors.rs
-msgid "{path} is damaged: codes and phone codes made with it cannot be checked"
-msgstr "Plik {path} jest uszkodzony: nie da się sprawdzić kodów ani kodów z telefonu, które z nim powstały"
+msgid "{path} is damaged: put the old file back"
+msgstr "Plik {path} jest uszkodzony: przywróć poprzedni"
+
+#: core/server/src/factors.rs
+msgid "{path} cannot be used: {why}"
+msgstr "Nie można użyć pliku {path}: {why}"
 
 #: core/server/src/factors.rs
 msgid "there is no random source"
@@ -131,6 +135,10 @@ msgstr "błąd bazy danych: {why}"
 #: core/server/src/factors.rs
 msgid "--person needs the person's number at the identity provider: one line of at most {most} characters"
 msgstr "--person wymaga numeru osoby u dostawcy tożsamości: jeden wiersz, najwyżej {most} znaków"
+
+#: core/server/src/factors.rs
+msgid "this version of the server has not run on this database yet: start it once, then ask again"
+msgstr "ta wersja serwera jeszcze nie działała z tą bazą danych: uruchom ją raz, potem spróbuj ponownie"
 
 #: core/server/src/factors.rs
 msgid "One-time code for the second factor of person {subject} at {issuer}:"
@@ -260,6 +268,10 @@ msgstr "Poczta zatrzymała się na wysyłaniu: {why}."
 msgid "The server stopped while it was sending."
 msgstr "Serwer zatrzymał się w trakcie wysyłania."
 
+#: core/server/src/main.rs
+msgid "no code for a second factor can be made or used until this is put right: {why}"
+msgstr "dopóki to nie zostanie naprawione, nie można tworzyć ani używać kodów do drugiego składnika: {why}"
+
 #: core/server/src/oidc.rs
 msgid "KOVAL_PUBLIC_URL is not set: no service of the role file can sign in, because its token must name that address"
 msgstr "Nie ustawiono KOVAL_PUBLIC_URL: żadna usługa z pliku ról nie może się zalogować, bo jej token musi zawierać ten adres"
@@ -369,6 +381,14 @@ msgstr "To konto nie jest zablokowane."
 #: core/server/src/acts/accounts.rs
 msgid "This blocked account can sign in and work again."
 msgstr "To zablokowane konto znów będzie mogło się logować i pracować."
+
+#: core/server/src/acts/accounts.rs
+msgid "This is a PROGRAM without a person: it works with its roles alone, no second factor stands before them."
+msgstr "To jest PROGRAM, za którym nie stoi osoba: działa samymi rolami, bez drugiego składnika."
+
+#: core/server/src/acts/accounts.rs
+msgid "Its roles go beyond building: they reach things of others or the server itself."
+msgstr "Jego role wykraczają poza budowanie: sięgają cudzych rzeczy albo samego serwera."
 
 #: core/server/src/acts/accounts.rs
 msgid "Its last sign-in came with the role of an ADMINISTRATOR."

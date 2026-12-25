@@ -9,13 +9,13 @@
 //! another process than the server.
 
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use koval_lang::{text, Text};
 use koval_provenance::proof::server_is_sound;
 use ring::hmac;
 use ring::rand::{SecureRandom as _, SystemRandom};
-use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension as _, Transaction, TransactionBehavior};
 use zeroize::Zeroizing;
 
 /// How long a code can be typed.
@@ -29,8 +29,11 @@ const KEY_FILE: &str = "factor.key";
 const KEY_LEN: usize = 32;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
+    // `wrong`: codes the person typed that were none; `typed_by`: somebody else
+    // who typed this one.
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS factor_codes (
+        "CREATE TABLE IF NOT EXISTS server_facts (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS factor_codes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             issuer TEXT NOT NULL,
             subject TEXT NOT NULL,
@@ -39,10 +42,79 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             until INTEGER NOT NULL,
             made_by INTEGER REFERENCES tokens(id),
             used_at INTEGER,
-            ended_at INTEGER
+            ended_at INTEGER,
+            wrong INTEGER NOT NULL DEFAULT 0,
+            typed_by INTEGER REFERENCES tokens(id)
         );
         CREATE UNIQUE INDEX IF NOT EXISTS idx_factor_codes_open ON factor_codes(issuer, subject) WHERE used_at IS NULL AND ended_at IS NULL;",
     )
+}
+
+/// What root's commands and the next start have to know about this server.
+/// They are other processes, called with the database and nothing else, so
+/// the server writes it there at each start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Facts {
+    pub issuer: String,
+    /// Where a person's number stands in a token.
+    pub subject_at: String,
+    /// The address that stands in every proof.
+    pub address: String,
+    /// The command that leads there from another computer, when it is needed.
+    pub tunnel: Option<String>,
+    /// The file of [`Key`], and which key it held.
+    pub key_file: String,
+    pub key: String,
+}
+
+const FACTS: [&str; 6] = ["issuer", "subject_at", "address", "tunnel", "key_file", "key"];
+
+impl Facts {
+    /// `None`: no server of this version has run on this database.
+    pub fn read(conn: &Connection) -> Result<Option<Facts>, rusqlite::Error> {
+        let mut all = Vec::new();
+        for name in FACTS {
+            all.push(conn.query_row("SELECT value FROM server_facts WHERE name = ?1", [name], |r| r.get::<_, String>(0)).optional()?);
+        }
+        let mut all = all.into_iter();
+        let mut next = || all.next().flatten();
+        Ok((|| {
+            Some(Facts { issuer: next()?, subject_at: next()?, address: next()?, tunnel: Some(next()?).filter(|t| !t.is_empty()), key_file: next()?, key: next()? })
+        })())
+    }
+
+    fn write(&self, conn: &Connection) -> Result<(), rusqlite::Error> {
+        let tx = begin(conn)?;
+        let values = [&self.issuer, &self.subject_at, &self.address, self.tunnel.as_ref().map_or("", |t| t), &self.key_file, &self.key];
+        for (name, value) in FACTS.iter().zip(values) {
+            tx.execute("INSERT OR REPLACE INTO server_facts (name, value) VALUES (?1, ?2)", [name, value])?;
+        }
+        tx.commit()
+    }
+}
+
+/// The start of the server, once its port is known. The second is the key, or
+/// why there is none: then no code can be made or used, and all else goes on.
+pub fn start(conn: &Connection, keys: &Path, issuer: &str, subject_at: &str, port: u16, get: &dyn Fn(&str) -> Option<String>) -> Result<(Facts, Result<Key, Text>), rusqlite::Error> {
+    let before = Facts::read(conn)?;
+    let path = std::path::absolute(keys.join(KEY_FILE)).unwrap_or_else(|_| keys.join(KEY_FILE));
+    let known = before.map(|f| f.key).filter(|k| !k.is_empty());
+    let key = match known {
+        // Made once; a lost key is never replaced without a word, because
+        // what was made with it could not be checked any more.
+        Some(ref k) => Key::open(&path, k),
+        None => Key::first(&path),
+    };
+    let facts = Facts {
+        issuer: issuer.to_string(),
+        subject_at: subject_at.to_string(),
+        address: address(get, port),
+        tunnel: tunnel(get, port),
+        key_file: path.display().to_string(),
+        key: known.or_else(|| key.as_ref().ok().map(Key::fingerprint)).unwrap_or_default(),
+    };
+    facts.write(conn)?;
+    Ok((facts, key))
 }
 
 /// The address that stands in every proof. It is only a label, equal on both
@@ -50,28 +122,21 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 /// cannot be one (none is set, or plain http over a network), it is this
 /// computer: `koval` then works on the server or through an SSH tunnel, and an
 /// upgrade locks nobody out.
-pub fn address(get: &dyn Fn(&str) -> Option<String>) -> String {
+fn address(get: &dyn Fn(&str) -> Option<String>, port: u16) -> String {
     let public = get("KOVAL_PUBLIC_URL").map(|u| u.trim().trim_end_matches('/').to_string());
-    if let Some(sound) = public.filter(|u| server_is_sound(u)) {
-        return sound;
+    match public.filter(|u| server_is_sound(u)) {
+        Some(sound) => sound,
+        None if port == 80 => "http://127.0.0.1".to_string(),
+        None => format!("http://127.0.0.1:{port}"),
     }
-    match port(get) {
-        80 => "http://127.0.0.1".to_string(),
-        port => format!("http://127.0.0.1:{port}"),
-    }
-}
-
-fn port(get: &dyn Fn(&str) -> Option<String>) -> u16 {
-    get("KOVAL_PORT").and_then(|p| p.parse().ok()).unwrap_or(8080)
 }
 
 /// The command that leads from another computer to [`address`], when that is
 /// this one.
-fn tunnel(get: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    if !address(get).starts_with("http://127.0.0.1") {
+fn tunnel(get: &dyn Fn(&str) -> Option<String>, port: u16) -> Option<String> {
+    if !address(get, port).starts_with("http://127.0.0.1") {
         return None;
     }
-    let port = port(get);
     // Where the server listens, as seen from itself.
     let to = match get("KOVAL_BIND").and_then(|b| b.parse::<std::net::IpAddr>().ok()) {
         Some(ip) if !ip.is_unspecified() => std::net::SocketAddr::new(ip, port).to_string(),
@@ -85,21 +150,35 @@ fn tunnel(get: &dyn Fn(&str) -> Option<String>) -> Option<String> {
 pub struct Key(hmac::Key);
 
 impl Key {
-    /// Reads the key, or makes it when there is none.
-    pub fn open(dir: &Path, database: &Path) -> Result<Key, Text> {
-        let path = dir.join(KEY_FILE);
-        let failed = |path: &Path, e: &std::io::Error| text!("{path}: {why}", path = path.display(), why = koval_lang::io(e));
-        if let Err(e) = std::fs::symlink_metadata(&path) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                return Err(failed(&path, &e));
-            }
-            make_key(dir, &path, database).map_err(|e| failed(&path, &e))?;
+    /// Reads the key and compares it with the one this server has used.
+    fn open(path: &Path, known: &str) -> Result<Key, Text> {
+        let key = Key::read(path)?;
+        if key.fingerprint() != known {
+            return Err(text!("{path} is not the key this server used before: put the old file back", path = path.display()));
         }
-        let bytes = Zeroizing::new(std::fs::read(&path).map_err(|e| failed(&path, &e))?);
+        Ok(key)
+    }
+
+    /// Makes the key, or takes one that is there already.
+    fn first(path: &Path) -> Result<Key, Text> {
+        match std::fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => make_key(path).map_err(|e| unusable(path, &e))?,
+            _ => {}
+        }
+        Key::read(path)
+    }
+
+    fn read(path: &Path) -> Result<Key, Text> {
+        let bytes = Zeroizing::new(std::fs::read(path).map_err(|e| unusable(path, &e))?);
         if bytes.len() != KEY_LEN {
-            return Err(text!("{path} is damaged: codes and phone codes made with it cannot be checked", path = path.display()));
+            return Err(text!("{path} is damaged: put the old file back", path = path.display()));
         }
         Ok(Key(hmac::Key::new(hmac::HMAC_SHA384, &bytes)))
+    }
+
+    /// Which key it is; says nothing about its content.
+    fn fingerprint(&self) -> String {
+        koval_provenance::hex(hmac::sign(&self.0, b"which key").as_ref())
     }
 
     fn of_code(&self, code: &str) -> String {
@@ -108,19 +187,15 @@ impl Key {
     }
 }
 
+fn unusable(path: &Path, e: &std::io::Error) -> Text {
+    text!("{path} cannot be used: {why}", path = path.display(), why = koval_lang::io(e))
+}
+
 /// Complete or not there at all, and never over a key that appeared meanwhile.
-fn make_key(dir: &Path, path: &Path, database: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
-    // Root may run the command; the service has to read the key.
-    let owner = std::fs::metadata(database)?;
-    let give = |p: &Path| match std::fs::metadata(p)?.uid() {
-        uid if uid == owner.uid() => Ok(()),
-        _ => std::os::unix::fs::chown(p, Some(owner.uid()), Some(owner.gid())),
-    };
-    if !dir.exists() {
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-        give(dir)?;
-    }
+fn make_key(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
     let tmp = dir.join(format!(".{KEY_FILE}.{}", uuid::Uuid::new_v4().simple()));
     let written = (|| {
         let mut bytes = Zeroizing::new([0u8; KEY_LEN]);
@@ -128,7 +203,6 @@ fn make_key(dir: &Path, path: &Path, database: &Path) -> std::io::Result<()> {
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
         file.write_all(&bytes[..])?;
         file.sync_all()?;
-        give(&tmp)?;
         match std::fs::hard_link(&tmp, path) {
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e),
             _ => std::fs::File::open(dir)?.sync_all(),
@@ -173,23 +247,25 @@ fn database(e: rusqlite::Error) -> Text {
 }
 
 /// `server admin factor code --person NUMBER`: what root reads.
-pub fn code_by_root(conn: &Connection, keys: &Path, issuer: &str, subject: &str, get: &dyn Fn(&str) -> Option<String>) -> Result<Vec<Text>, Text> {
+pub fn code_by_root(conn: &Connection, subject: &str) -> Result<Vec<Text>, Text> {
     if subject.is_empty() || subject.len() > MAX_SUBJECT || subject.trim() != subject || subject.chars().any(crate::passes::invisible) {
         return Err(text!("--person needs the person's number at the identity provider: one line of at most {most} characters", most = MAX_SUBJECT));
     }
-    let key = Key::open(keys, &PathBuf::from(get("KOVAL_DB").unwrap_or_else(|| "koval.db".to_string())))?;
+    let Some(facts) = Facts::read(conn).map_err(database)? else {
+        return Err(text!("this version of the server has not run on this database yet: start it once, then ask again"));
+    };
+    let key = Key::open(Path::new(&facts.key_file), &facts.key)?;
     let tx = begin(conn).map_err(database)?;
-    let code = make_code_in(&tx, &key, issuer, subject, None, crate::clock::unix_now())?;
+    let code = make_code_in(&tx, &key, &facts.issuer, subject, None, crate::clock::unix_now())?;
     tx.commit().map_err(database)?;
-    let address = address(get);
     let mut said = vec![
-        text!("One-time code for the second factor of person {subject} at {issuer}:", subject, issuer),
+        text!("One-time code for the second factor of person {subject} at {issuer}:", subject, issuer = facts.issuer),
         Text::verbatim(format!("\n    {code}\n")),
         text!("It works once, for 10 minutes, and only for this person. An earlier code of theirs has ended."),
         text!("They sign in on their own computer (koval login), then type: koval computer add"),
-        text!("The server's address there: {address}", address),
+        text!("The server's address there: {address}", address = facts.address),
     ];
-    if let Some(command) = tunnel(get) {
+    if let Some(command) = facts.tunnel {
         said.push(text!("From another computer this needs a tunnel, open for as long as it is used: {command}", command));
     }
     Ok(said)
@@ -219,37 +295,31 @@ mod tests {
 
     #[test]
     fn the_address_in_proofs_is_always_a_sound_one() {
-        let of = |all: &[(&str, &str)]| {
-            let get = |k: &str| all.iter().find(|a| a.0 == k).map(|a| a.1.to_string());
-            (address(&get), tunnel(&get))
-        };
-        for (settings, want, through) in [
-            (&[][..], "http://127.0.0.1:8080", Some("ssh -L 8080:127.0.0.1:8080 SERVER")),
-            (&[("KOVAL_PORT", "80")], "http://127.0.0.1", Some("ssh -L 80:127.0.0.1:80 SERVER")),
-            (&[("KOVAL_PUBLIC_URL", "https://k.example/")], "https://k.example", None),
-            (&[("KOVAL_PUBLIC_URL", "https://K.example")], "http://127.0.0.1:8080", Some("ssh -L 8080:127.0.0.1:8080 SERVER")),
+        for (settings, port, want, through) in [
+            (&[][..], 8080, "http://127.0.0.1:8080", Some("ssh -L 8080:127.0.0.1:8080 SERVER")),
+            (&[], 80, "http://127.0.0.1", Some("ssh -L 80:127.0.0.1:80 SERVER")),
+            (&[("KOVAL_PUBLIC_URL", "https://k.example/")], 8080, "https://k.example", None),
+            (&[("KOVAL_PUBLIC_URL", "https://K.example")], 8080, "http://127.0.0.1:8080", Some("ssh -L 8080:127.0.0.1:8080 SERVER")),
             // As deploy/setup.sh writes it: the server does not listen on 127.0.0.1.
-            (&[("KOVAL_BIND", "192.168.1.5"), ("KOVAL_PORT", "8090"), ("KOVAL_PUBLIC_URL", "http://192.168.1.5:8090")], "http://127.0.0.1:8090", Some("ssh -L 8090:192.168.1.5:8090 SERVER")),
-            (&[("KOVAL_BIND", "::")], "http://127.0.0.1:8080", Some("ssh -L 8080:127.0.0.1:8080 SERVER")),
+            (&[("KOVAL_BIND", "192.168.1.5"), ("KOVAL_PUBLIC_URL", "http://192.168.1.5:8090")], 8090, "http://127.0.0.1:8090", Some("ssh -L 8090:192.168.1.5:8090 SERVER")),
+            (&[("KOVAL_BIND", "::")], 8080, "http://127.0.0.1:8080", Some("ssh -L 8080:127.0.0.1:8080 SERVER")),
         ] {
-            let (address, command) = of(settings);
-            assert_eq!((address.as_str(), command.as_deref()), (want, through), "{settings:?}");
-            assert!(server_is_sound(&address));
+            let get = |k: &str| settings.iter().find(|a| a.0 == k).map(|a| a.1.to_string());
+            assert_eq!((address(&get, port).as_str(), tunnel(&get, port).as_deref()), (want, through), "{settings:?}");
+            assert!(server_is_sound(want));
         }
     }
 
     #[test]
     fn a_damaged_key_is_not_replaced() {
         let dir = std::env::temp_dir().join(format!("koval_factor_key_{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (keys, db) = (dir.join("keys"), dir.join("db"));
-        std::fs::write(&db, "").unwrap();
-        let first = Key::open(&keys, &db).unwrap().of_code("ABCD-EFGH");
-        assert_eq!(Key::open(&keys, &db).unwrap().of_code(" abcd efgh"), first);
-        std::fs::write(keys.join(KEY_FILE), "short").unwrap();
-        assert!(Key::open(&keys, &db).is_err());
-        assert_eq!(std::fs::read(keys.join(KEY_FILE)).unwrap(), b"short");
-        assert_eq!(std::fs::read_dir(&keys).unwrap().count(), 1, "nothing half-written stays");
+        let path = dir.join("keys").join(KEY_FILE);
+        let first = Key::first(&path).unwrap();
+        assert_eq!(Key::open(&path, &first.fingerprint()).unwrap().of_code(" abcd efgh"), first.of_code("ABCD-EFGH"));
+        assert_eq!(std::fs::read_dir(dir.join("keys")).unwrap().count(), 1, "nothing half-written stays");
+        std::fs::write(&path, "short").unwrap();
+        assert!(Key::first(&path).is_err() && Key::open(&path, &first.fingerprint()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"short");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

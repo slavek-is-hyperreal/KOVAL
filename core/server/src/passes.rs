@@ -196,13 +196,20 @@ pub struct Exchanged {
 pub fn invisible(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}'
-            | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
             | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
-/// A name as it is shown on somebody else's terminal.
+/// A name as it is shown on somebody else's terminal: at most 64 characters,
+/// and it says when it was longer.
 pub fn clean_name(name: &str) -> String {
-    name.strip_prefix("oidc:").unwrap_or(name).chars().filter(|c| !invisible(*c) && !matches!(c, '"' | '\\')).take(64).collect()
+    let mut clean = name.strip_prefix("oidc:").unwrap_or(name).chars().filter(|c| !invisible(*c) && !matches!(c, '"' | '\\'));
+    let mut out: String = clean.by_ref().take(64).collect();
+    if clean.next().is_some() {
+        out.pop();
+        out.push('…');
+    }
+    out
 }
 
 /// A text of a build as one printable line, without escape sequences.

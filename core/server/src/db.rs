@@ -670,6 +670,7 @@ fn end_work_of(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
     conn.execute("UPDATE webhooks SET is_active = 0 WHERE token_id = ?1", params![id])?;
     crate::passes::end_all_of(conn, id, crate::clock::unix_now())?;
     crate::access_request::end_all_of(conn, id, crate::clock::unix_now())?;
+    conn.execute("UPDATE acts SET status = 'expired', ended_at = ?2, values_json = '{}' WHERE person = ?1 AND status = 'waiting'", params![id, crate::clock::unix_now()])?;
     Ok(())
 }
 
@@ -1076,14 +1077,15 @@ pub fn prune_rate_limits(conn: &Connection, before_window: &str) -> Result<(), r
     Ok(())
 }
 
-/// Marks `rate_limit.window_start` values of the status-poll bucket.
+/// Marks `rate_limit.window_start` values of the status-poll bucket. A value
+/// is a time of 24 characters (`clock::millis_z`) and then its bucket.
 pub const POLL_BUCKET_SUFFIX: &str = "~poll";
 
-pub fn get_sliding_window_count(conn: &Connection, token_id: i64, since_time: &str, poll: bool) -> Result<usize, rusqlite::Error> {
+pub fn get_sliding_window_count(conn: &Connection, token_id: i64, since_time: &str, bucket: &str) -> Result<usize, rusqlite::Error> {
     let count: usize = conn.query_row(
         "SELECT COALESCE(SUM(request_count), 0) FROM rate_limit
-         WHERE token_id = ?1 AND window_start >= ?2 AND ((window_start LIKE '%~poll') = ?3)",
-        params![token_id, since_time, poll],
+         WHERE token_id = ?1 AND window_start >= ?2 AND substr(window_start, 25) = ?3",
+        params![token_id, since_time, bucket],
         |row| row.get(0),
     )?;
     Ok(count)

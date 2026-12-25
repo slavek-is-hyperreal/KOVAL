@@ -263,11 +263,7 @@ pub fn run(args: &[String]) -> i32 {
             if (what.as_str(), person.as_str()) != ("code", "--person") {
                 return usage();
             }
-            let get = |k: &str| std::env::var(k).ok();
-            by_root(&|conn| {
-                let issuer = crate::oidc::config_from_lookup(&get).map_err(Text::verbatim)?.issuer;
-                crate::factors::code_by_root(conn, &crate::provenance::keys_dir(), &issuer, subject, &get)
-            })
+            by_root(&|conn| crate::factors::code_by_root(conn, subject))
         }
         Some("account") => {
             let [what, id] = &args[1..] else { return usage() };

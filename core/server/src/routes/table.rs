@@ -323,7 +323,9 @@ pub fn router(state: &AppState) -> Router<AppState> {
 async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut request: Request, next: Next) -> Response {
     let log = state.auth.signin.log.clone();
     let from = caller_address(request.headers(), request.extensions());
-    let caller = match admit(&state, row, request.headers()) {
+    // Nobody outside can put this into a request.
+    let proven = request.extensions().get::<crate::acts::factor::Standing>().is_some_and(|s| s.place);
+    let caller = match admit(&state, row, request.headers(), proven) {
         Ok(caller) => caller,
         Err(refusal) => {
             // A valid token without any role is nobody KOVAL knows (401 is
@@ -400,7 +402,7 @@ struct NoRole;
 
 /// Signs the request in and checks its row, before the body is read.
 #[allow(clippy::result_large_err)]
-fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, Response> {
+fn admit(state: &AppState, row: &Route, headers: &HeaderMap, proven: bool) -> Result<Caller, Response> {
     let Needs(needs) = row.access else { return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response()) };
     let raw = headers
         .get(header::AUTHORIZATION)
@@ -412,7 +414,7 @@ fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, R
         let pass = passes::pass_of(state, &conn, raw, row.poll)?;
         Caller { id: pass.owner, name: String::new(), kind: Kind::Pass, client: String::new(), rights: Rights::of_pass(), others: false, until: None, pass: Some(pass) }
     } else {
-        let who = auth::authenticate(&state.auth, &conn, raw, crate::clock::now(), state.rate_limit_limit, row.poll).map_err(|e| {
+        let who = auth::authenticate_from(&state.auth, &conn, raw, crate::clock::now(), state.rate_limit_limit, row.poll, proven).map_err(|e| {
             let mut response = auth::error_response(&e);
             if matches!(e, auth::AuthError::Forbidden(_)) {
                 response.extensions_mut().insert(NoRole);
