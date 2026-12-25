@@ -5,9 +5,9 @@ edition = "2021"
 license = "MIT"
 
 [dependencies]
-koval-lang = { path = "../lang" }
-schema = { path = "../schema" }
-koval-provenance = { path = "../provenance" }
+koval-lang = { path = "../formats/lang" }
+schema = { path = "../formats/schema" }
+koval-provenance = { path = "../formats/provenance" }
 zeroize = "1"
 tokio = { version = "1.38", features = ["full"] }
 axum = { version = "0.7", features = ["multipart"] }

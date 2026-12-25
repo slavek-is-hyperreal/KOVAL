@@ -4,7 +4,7 @@ Everything a person reads in Koval can be translated, and every part and every
 plugin carries its own translations.
 
 - **English stands in the code**, in `text!`, `tr!` and `word!` of the small
-  crate `lang/`. The English text is its own key.
+  crate `formats/lang/`. The English text is its own key.
 - **Each part has its own files**: `<part>/lang/<code>.po`, for example
   `cli/lang/pl.po`. The format is gettext, so Poedit, Weblate or a text editor
   will do. Two parts may translate the same word differently, and a part may

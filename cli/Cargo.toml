@@ -19,7 +19,7 @@ koval-core = { path = "../core" }
 libc = "0.2"
 sha2 = "0.10"
 probe = { path = "../probe" }
-schema = { path = "../schema" }
+schema = { path = "../formats/schema" }
 
 [dev-dependencies]
-koval-provenance = { path = "../provenance" }
+koval-provenance = { path = "../formats/provenance" }

@@ -997,7 +997,7 @@ Keep `target/` between builds of the same ref and use `--incremental`. Needs art
   median), `launch_us` (empty dispatch plus wait, median), `compute_gops` (a fixed integer kernel
   such as a 3x3 box blur, 10^9 simple operations per second), `driver_version` (so that a driver
   update invalidates the measurements), and for the CPU `simd_mibs` (a fixed SIMD kernel on all
-  cores). `docs/hardware-profile.md`, the JSON Schema and `schema/src/lib.rs` change together.
+  cores). `docs/hardware-profile.md`, the JSON Schema and `formats/schema/src/lib.rs` change together.
 - **Non-x86 SWARog rungs** (NEON, SVE, RISC-V V).
 - **`koval-ops`, an operations assistant** (2026-12-18): a small Rust service
   that reads Koval's events and logs through the JSON API, groups failed

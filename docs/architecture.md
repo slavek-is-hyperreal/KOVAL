@@ -49,14 +49,14 @@ follow the principle yet; P1 removes it.
 
 | Part | Directory | Uses | Used by |
 |---|---|---|---|
-| Hardware profile and request types | `schema/` | | probe, core, server, cli, doctor, panel |
+| Hardware profile and request types | `formats/schema/` | | probe, core, server, cli, doctor, panel |
 | Probe | `probe/` | schema | the install script on the target device (its static builds are embedded in the server); `koval probe` |
 | Server (API, queue, worker) | `server/` | schema, provenance, doctor | everything that talks to KOVAL |
 | API client | `core/` | schema, provenance | cli, panel |
-| Texts for people in many languages | `lang/` | | core, cli, probe, server (the install script); every part and plugin keeps its own `lang/<code>.po` ([translations.md](translations.md)) |
+| Texts for people in many languages | `formats/lang/` | | core, cli, probe, server (the install script); every part and plugin keeps its own `lang/<code>.po` ([translations.md](translations.md)) |
 | CLI for people and for agents (`--json`) | `cli/` | core, schema, provenance, probe (`koval probe`) | |
 | **The panel** (GUI) | `panel/` | core, schema; drawn by OxiTerm | |
-| Signatures and transparency log | `provenance/` | | server, core, cli |
+| Signatures and transparency log | `formats/provenance/` | | server, core, cli |
 | `swarog doctor` (what instructions does this file need?) | `plugins/doctor/` | schema | server, as the scan after a build; people and CI (`action/doctor`) |
 | SWARog (replaces missing x86 instructions, LLVM plugin) | `plugins/swarog/` | LLVM | the guest images |
 | CACHEPARAMS (cache sizes at compile time and run time) | `cacheparams/` | | programs that adopt it; the server passes the values as definitions when a project sets `[cache] defines = true` |
@@ -65,7 +65,7 @@ follow the principle yet; P1 removes it.
 | Old files and dated reports; nothing there describes the present | `archive/` | | |
 | Brand book, marks, colours and type (`tokens.json`) | `docs/brand/` | | the Keycloak login theme (`deploy/keycloak/themes/koval`); the site and the panel still keep their own copies |
 
-**Where does a new feature go?** The decision is made in `server/`, its data types in `schema/`, one API route in
+**Where does a new feature go?** The decision is made in `server/`, its data types in `formats/schema/`, one API route in
 `server/src/routes/`, one call in `core/`, and then a screen in `panel/` and a command in `cli/`. The panel and the
 CLI decide nothing themselves.
 

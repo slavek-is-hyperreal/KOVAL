@@ -8,11 +8,11 @@
   scripts/lang.py new CODE PART           an empty file for a new language of a part, such as `new de cli`;
                                           then add the code to languages!(...) in the root of that crate
 
-A part is a directory with src/ and lang/*.po: lang, core, cli, and every later part and plugin; none has to
+A part is a directory with src/ and formats/lang/*.po: lang, core, cli, and every later part and plugin; none has to
 be listed here. A text is the literal in text!(...), tr!(...), word!(...) or known!(...), after say, warn or translate in
 a shell script, and a summary or hint of the
 error catalogue. The help texts of the command line come from the program itself: PATH is a built `koval`
-(default: the debug build). How it works: lang/src/lib.rs.
+(default: the debug build). How it works: formats/lang/src/lib.rs.
 """
 import json, os, re, subprocess, sys
 

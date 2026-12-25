@@ -10,7 +10,7 @@ Welcome, developer! This guide provides everything you need to set up, test, deb
 
 Koval is structured as a multi-package Cargo workspace. Here are the core development targets:
 
-* **schema** (`schema/src/lib.rs`): Logicless, shared data contract crate.
+* **schema** (`formats/schema/src/lib.rs`): Logicless, shared data contract crate.
 * **probe** (`probe/src/main.rs`): Lightweight targets diagnostic agent.
 * **server** (`server/src/main.rs`): Axum-based HTTP build manager, SQLite manager, and queue processor.
 * **core** (`core/src/`): `koval-core`, the typed API client, token sources and renderers used by the CLI.
@@ -103,13 +103,13 @@ visible to build scripts.
 
 ## 3. Step-by-Step Tutorial: Adding a Hardware Parameter
 
-The code excerpts below are simplified: the real `CpuProfile` and `ForgeRule` have more fields (see `schema/src/hardware.rs` and `server/src/forge.rs`), and a new profile field also needs a format-spec update in [hardware-profile.md](hardware-profile.md). This tutorial demonstrates how to add a new hardware property — `hyperthreading` detection — to the probe collector and propagate it to the orchestrator.
+The code excerpts below are simplified: the real `CpuProfile` and `ForgeRule` have more fields (see `formats/schema/src/hardware.rs` and `server/src/forge.rs`), and a new profile field also needs a format-spec update in [hardware-profile.md](hardware-profile.md). This tutorial demonstrates how to add a new hardware property — `hyperthreading` detection — to the probe collector and propagate it to the orchestrator.
 
 ### Step 1: Add Fields to the Shared Crate
-Open `schema/src/hardware.rs` and add the new field to `CpuProfile`. It must have a default: profiles of older probes do not carry it and must still be accepted.
+Open `formats/schema/src/hardware.rs` and add the new field to `CpuProfile`. It must have a default: profiles of older probes do not carry it and must still be accepted.
 
 ```rust
-// schema/src/hardware.rs
+// formats/schema/src/hardware.rs
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct CpuProfile {
@@ -121,7 +121,7 @@ pub struct CpuProfile {
 }
 ```
 
-Update the `CpuProfile` constructor in the unit tests (`test_hardware_profile_roundtrip` in `schema/src/lib.rs`) to avoid compiler errors.
+Update the `CpuProfile` constructor in the unit tests (`test_hardware_profile_roundtrip` in `formats/schema/src/lib.rs`) to avoid compiler errors.
 
 ### Step 2: Implement Hyperthreading Detection in Probe
 Open [probe/src/cpu.rs](../probe/src/cpu.rs) and implement the hardware inspection routine (e.g. by comparing CPU core topologies in `/sys` or checking processor capabilities). 
@@ -186,7 +186,7 @@ Save all files, verify compilation, and run tests locally:
 cargo test --workspace
 ```
 
-The server hands out prebuilt probes. After a change of the probe or of `schema/src/hardware.rs` commit it, run
+The server hands out prebuilt probes. After a change of the probe or of `formats/schema/src/hardware.rs` commit it, run
 `scripts/build-probes.sh` and commit the new binaries; the CI (`scripts/check-probes.py`) fails until then.
 
 ---

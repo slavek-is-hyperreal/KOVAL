@@ -7,7 +7,7 @@ description = "KOVAL's panel: an OxiTerm App Server that shows one user's builds
 
 [dependencies]
 koval-core = { path = "../core" }
-schema = { path = "../schema" }
+schema = { path = "../formats/schema" }
 axum = "0.7"
 tokio = { version = "1.38", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

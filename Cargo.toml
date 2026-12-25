@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["lang", 
-    "schema",
+members = ["formats/lang", 
+    "formats/schema",
     "probe",
     "core",
-    "provenance",
+    "formats/provenance",
     "server",
     "cli",
     "plugins/doctor",
