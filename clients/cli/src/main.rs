@@ -1207,10 +1207,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
         Commands::Explain { code } => meta::explain(&code)?,
         Commands::Login { accept_new_issuer } => login(agent, &mut config, accept_new_issuer)?,
         Commands::Logout => {
-            let resolved = resolve_issuer(&mut config, Use::Cached, false)?
-                .ok_or_else(|| KovalError::new(ErrorCode::UsageGeneric, text!("KOVAL_OIDC_ISSUER is not set and the server announces no issuer")))?;
-            let settings = OidcSettings::for_issuer(&resolved.issuer).client(config.cli_client_id());
-            let had = oidc::logout(&oidc::http_client()?, &settings, &oidc::session_path())?;
+            let had = oidc::logout(&oidc::http_client()?, &oidc::session_path())?;
             Output::LoggedOut { had_session: had }
         }
         Commands::Version => Output::Version { cli: env!("CARGO_PKG_VERSION") },

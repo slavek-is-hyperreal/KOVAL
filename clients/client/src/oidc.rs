@@ -4,17 +4,21 @@
 //! This module never prints and never prompts. The front end shows
 //! `verification_uri_complete` and `user_code` from [`DeviceAuthorization`].
 
+use crate::endpoints;
 use crate::error::{ErrorCode, KovalError};
 use crate::lang::{self, Text};
 use crate::redirect::{self, Setting};
+use crate::session::SessionLock;
 use crate::text;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
 use reqwest::blocking::Client;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
+
+pub use crate::session::{load_session, save_session, session_path, StoredSession};
 
 /// Public client used by the CLI; it requires PKCE.
 pub const CLI_CLIENT_ID: &str = "koval-cli";
@@ -95,15 +99,23 @@ pub struct Discovery {
     pub revocation_endpoint: Option<String>,
 }
 
+/// The provider's document. Its addresses are checked, so that tokens and
+/// secrets travel encrypted.
 pub fn discover(http: &Client, issuer: &str) -> Result<Discovery, KovalError> {
     let url = format!("{issuer}/.well-known/openid-configuration");
     let resp = redirect::refuse(http.get(&url).send().map_err(net)?, Setting::Issuer)?;
     if !resp.status().is_success() {
         return Err(err(ErrorCode::Network, text!("OIDC discovery failed: HTTP {status}", status = resp.status().as_u16())));
     }
-    let d: Discovery = resp.json().map_err(|e| err(ErrorCode::BadResponse, text!("bad discovery document: {e}", e)))?;
+    let d: Discovery = serde_json::from_slice(&endpoints::body(resp)?).map_err(|e| err(ErrorCode::BadResponse, text!("bad discovery document: {e}", e)))?;
     if d.issuer != issuer {
         return Err(err(ErrorCode::BadResponse, text!("discovery issuer does not match KOVAL_OIDC_ISSUER")));
+    }
+    endpoints::check(issuer, "token_endpoint", &d.token_endpoint)?;
+    for (name, url) in [("device_authorization_endpoint", &d.device_authorization_endpoint), ("revocation_endpoint", &d.revocation_endpoint)] {
+        if let Some(url) = url {
+            endpoints::check(issuer, name, url)?;
+        }
     }
     Ok(d)
 }
@@ -119,60 +131,6 @@ pub fn pkce_verifier() -> Result<String, KovalError> {
     let mut b = [0u8; 32];
     getrandom::getrandom(&mut b).map_err(|e| err(ErrorCode::LocalIo, text!("no system randomness: {e}", e)))?;
     Ok(B64.encode(b))
-}
-
-// ---- stored session ----
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct StoredSession {
-    pub issuer: String,
-    pub client_id: String,
-    pub refresh_token: String,
-    #[serde(default)]
-    pub access_token: Option<String>,
-    /// Unix seconds.
-    #[serde(default)]
-    pub access_expires_at: u64,
-}
-
-/// `$KOVAL_OIDC_SESSION` else `oidc-session.json` next to the config file.
-pub fn session_path() -> PathBuf {
-    if let Ok(p) = std::env::var("KOVAL_OIDC_SESSION") {
-        if !p.is_empty() {
-            return PathBuf::from(p);
-        }
-    }
-    crate::Config::file_path().with_file_name("oidc-session.json")
-}
-
-pub fn load_session(path: &Path) -> Option<StoredSession> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
-}
-
-/// Writes the session with mode 0600 from the first byte (no chmod race),
-/// through a temporary file and an atomic rename.
-pub fn save_session(path: &Path, s: &StoredSession) -> Result<(), KovalError> {
-    let io = |what: Text| err(ErrorCode::LocalIo, what);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| io(text!("cannot create config directory: {io}", io = lang::io(&e))))?;
-    }
-    let tmp = path.with_extension("tmp");
-    let _ = std::fs::remove_file(&tmp);
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let json = serde_json::to_string_pretty(s).map_err(|e| err(ErrorCode::LocalIo, e.to_string()))?;
-    {
-        use std::io::Write;
-        let mut f = opts.open(&tmp).map_err(|e| io(text!("cannot write session file: {io}", io = lang::io(&e))))?;
-        f.write_all(json.as_bytes()).map_err(|e| io(text!("cannot write session file: {io}", io = lang::io(&e))))?;
-        f.sync_all().map_err(|e| io(text!("cannot write session file: {io}", io = lang::io(&e))))?;
-    }
-    std::fs::rename(&tmp, path).map_err(|e| io(text!("cannot store session file: {io}", io = lang::io(&e))))
 }
 
 fn now_unix() -> u64 {
@@ -214,12 +172,12 @@ fn post_form(http: &Client, s: &OidcSettings, url: &str, form: &[(&str, &str)]) 
     let resp = http.post(url).form(&[form, &client_fields(s)].concat()).send().map_err(net)?;
     let resp = redirect::refuse(resp, Setting::Issuer)?;
     let status = resp.status();
-    let body = resp.text().map_err(net)?;
+    let body = endpoints::body(resp)?;
     if status.is_success() {
-        let t: TokenResponse = serde_json::from_str(&body).map_err(|e| err(ErrorCode::BadResponse, text!("bad token response: {e}", e)))?;
+        let t: TokenResponse = serde_json::from_slice(&body).map_err(|e| err(ErrorCode::BadResponse, text!("bad token response: {e}", e)))?;
         return Ok(TokenReply::Ok(t));
     }
-    match serde_json::from_str::<OAuthError>(&body) {
+    match serde_json::from_slice::<OAuthError>(&body) {
         Ok(e) => Ok(TokenReply::Err(e)),
         Err(_) => Err(err(ErrorCode::Infra, text!("identity provider returned HTTP {status}", status = status.as_u16()))),
     }
@@ -271,12 +229,19 @@ pub fn start_device_authorization(http: &Client, s: &OidcSettings) -> Result<Dev
         .map_err(net)?;
     let resp = redirect::refuse(resp, Setting::Issuer)?;
     let status = resp.status();
-    let body = resp.text().map_err(net)?;
+    let body = endpoints::body(resp)?;
     if !status.is_success() {
-        let detail = serde_json::from_str::<OAuthError>(&body).map(|e| describe(&e)).unwrap_or_else(|_| format!("HTTP {}", status.as_u16()));
+        let detail = serde_json::from_slice::<OAuthError>(&body).map(|e| describe(&e)).unwrap_or_else(|_| format!("HTTP {}", status.as_u16()));
         return Err(err(ErrorCode::AccessDenied, text!("device authorization refused: {detail}", detail)));
     }
-    let r: DeviceReply = serde_json::from_str(&body).map_err(|e| err(ErrorCode::BadResponse, text!("bad device authorization response: {e}", e)))?;
+    let r: DeviceReply = serde_json::from_slice(&body).map_err(|e| err(ErrorCode::BadResponse, text!("bad device authorization response: {e}", e)))?;
+    // A person will open these.
+    let page = endpoints::check(&s.issuer, "verification_uri", &r.verification_uri)?;
+    if let Some(complete) = &r.verification_uri_complete {
+        if endpoints::check(&s.issuer, "verification_uri_complete", complete)?.origin() != page.origin() {
+            return Err(err(ErrorCode::BadResponse, text!("the identity provider names two login pages on different sites: '{page}' and '{complete}'", page = r.verification_uri, complete)));
+        }
+    }
     Ok(DeviceAuthorization {
         device_code: r.device_code,
         user_code: r.user_code,
@@ -356,19 +321,24 @@ fn session_from(s: &OidcSettings, t: TokenResponse, old_refresh: Option<&str>) -
 }
 
 /// Returns a valid access token from the stored session, refreshing and
-/// persisting it (including a rotated refresh token) when needed. Never starts
-/// a login: without a session for this issuer and client it returns `None`, and
-/// a rejected refresh yields `KV-A0011`.
+/// persisting it (including a rotated refresh token) when needed. Of several
+/// callers at once one refreshes, and the others wait and use its result.
+/// Never starts a login: without a session for this issuer and client it
+/// returns `None`, and a rejected refresh yields `KV-A0011`.
 pub fn access_token_from_session(http: &Client, s: &OidcSettings, path: &Path) -> Result<Option<String>, KovalError> {
-    let Some(mut sess) = load_session(path) else { return Ok(None) };
-    if sess.issuer != s.issuer || sess.client_id != s.client_id {
-        return Ok(None);
-    }
+    let ours = |sess: Option<StoredSession>| sess.filter(|x| x.issuer == s.issuer && x.client_id == s.client_id);
+    let Some(sess) = ours(load_session(path)) else { return Ok(None) };
     if let Some(t) = fresh_access_token(&sess) {
         return Ok(Some(t.to_string()));
     }
-    sess = refresh_session(http, s, &sess)?;
-    save_session(path, &sess)?;
+    let lock = SessionLock::take(path)?;
+    // Another process may have refreshed it, or ended it, in the meantime.
+    let Some(sess) = ours(lock.load()) else { return Ok(None) };
+    if let Some(t) = fresh_access_token(&sess) {
+        return Ok(Some(t.to_string()));
+    }
+    let sess = refresh_session(http, s, &sess)?;
+    lock.save(&sess)?;
     Ok(sess.access_token)
 }
 
@@ -408,13 +378,19 @@ pub fn revoke_session(http: &Client, s: &OidcSettings, sess: &StoredSession) -> 
     }
 }
 
-/// Revokes the stored refresh token at the provider and deletes the session
-/// file. Returns whether a session existed. The file is removed even when the
-/// provider cannot be reached; that case is reported as an error afterwards.
-pub fn logout(http: &Client, s: &OidcSettings, path: &Path) -> Result<bool, KovalError> {
-    let Some(sess) = load_session(path) else { return Ok(false) };
-    let revoke = revoke_session(http, s, &sess);
-    std::fs::remove_file(path).map_err(|e| err(ErrorCode::LocalIo, text!("cannot delete session file: {e}", e = lang::io(&e))))?;
+/// Revokes the stored refresh token at the provider that issued it, whatever
+/// the settings name by now, and deletes the session file. Returns whether a
+/// session existed. The file is removed even when the provider cannot be
+/// reached; that case is reported as an error afterwards.
+pub fn logout(http: &Client, path: &Path) -> Result<bool, KovalError> {
+    if load_session(path).is_none() {
+        return Ok(false);
+    }
+    let lock = SessionLock::take(path)?;
+    let Some(sess) = lock.load() else { return Ok(false) };
+    let revoke = crate::issuer::validate_issuer(&sess.issuer, text!("the stored login"))
+        .and_then(|issuer| revoke_session(http, &OidcSettings::for_issuer(&issuer).client(sess.client_id.clone()), &sess));
+    lock.delete().map_err(|e| err(ErrorCode::LocalIo, text!("cannot delete session file: {e}", e = lang::io(&e))))?;
     revoke.map(|_| true).map_err(|e| KovalError::new(e.code, text!("local session removed, but the server-side revoke failed: {message_text}", message_text = e.message_text())))
 }
 
@@ -456,6 +432,7 @@ mod tests {
     use crate::token::{DeviceFlow, ServiceAccount, TokenSource};
     use std::io::{Read, Write};
     use std::net::TcpListener;
+    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
     type Handler = dyn Fn(&str, &str, &str, usize) -> (u16, String) + Send + Sync;
@@ -682,19 +659,18 @@ mod tests {
         let path = dir.join("oidc-session.json");
         let sess = StoredSession { issuer: s.issuer.clone(), client_id: s.client_id.clone(), refresh_token: "rt9".into(), access_token: None, access_expires_at: 0 };
         save_session(&path, &sess).unwrap();
-        assert!(logout(&http_client().unwrap(), &s, &path).unwrap());
+        assert!(logout(&http_client().unwrap(), &path).unwrap());
         assert_eq!(form(&m.hits("/revoke")[0], "token").as_deref(), Some("rt9"));
         assert_eq!(form(&m.hits("/revoke")[0], "token_type_hint").as_deref(), Some("refresh_token"));
         assert!(!path.exists());
-        assert!(!logout(&http_client().unwrap(), &s, &path).unwrap(), "nothing to log out");
+        assert!(!logout(&http_client().unwrap(), &path).unwrap(), "nothing to log out");
 
         let m2 = Mock::start(Box::new(|base, path, _b, _n| match path {
             "/.well-known/openid-configuration" => (200, disc(base)),
             _ => (500, "{}".into()),
         }));
-        let s2 = settings(&m2);
-        save_session(&path, &sess).unwrap();
-        let e = logout(&http_client().unwrap(), &s2, &path).unwrap_err();
+        save_session(&path, &StoredSession { issuer: m2.base.clone(), ..sess }).unwrap();
+        let e = logout(&http_client().unwrap(), &path).unwrap_err();
         assert_eq!(e.code, ErrorCode::Infra);
         assert!(!path.exists(), "local session is removed regardless");
     }
@@ -761,5 +737,207 @@ mod tests {
             assert_eq!(form(b, "client_id").as_deref(), Some("koval-panel"), "{path}");
             assert_eq!(form(b, refresh.0).as_deref(), Some(refresh.1), "{path}");
         }
+    }
+
+    /// A provider whose document names `value` as `key`.
+    fn provider_naming(key: &'static str, value: &'static str) -> Mock {
+        Mock::start(Box::new(move |base, _p, _b, _n| {
+            let mut doc: serde_json::Value = serde_json::from_str(&disc(base)).unwrap();
+            doc[key] = value.into();
+            (200, doc.to_string())
+        }))
+    }
+
+    /// Providers keep their endpoints on hosts of their own, and an endpoint
+    /// may have a query (OpenID Connect Discovery 1.0, section 3).
+    #[test]
+    fn endpoints_may_live_on_other_hosts_than_the_issuer() {
+        for (key, value) in [
+            ("token_endpoint", "https://oauth2.googleapis.com/token"),
+            ("device_authorization_endpoint", "https://oauth2.googleapis.com/device/code"),
+            ("revocation_endpoint", "https://oauth2.googleapis.com/revoke"),
+            ("token_endpoint", "https://login.microsoftonline.com/common/oauth2/v2.0/token"),
+            ("device_authorization_endpoint", "https://login.microsoftonline.com/common/oauth2/v2.0/devicecode"),
+            ("token_endpoint", "https://idp.example:8443/token?policy=a"),
+            ("token_endpoint", "http://localhost:8180/token"),
+            ("token_endpoint", "http://[::1]:8180/token"),
+        ] {
+            let m = provider_naming(key, value);
+            assert!(discover(&http_client().unwrap(), &m.base).is_ok(), "{key} {value}");
+        }
+    }
+
+    #[test]
+    fn every_endpoint_needs_https_or_loopback() {
+        for key in ["token_endpoint", "device_authorization_endpoint", "revocation_endpoint"] {
+            for value in [
+                "http://idp.example/token", "http://127.0.0.1.idp.example/token", "http://127.0.0.1@idp.example/token", "https://user@idp.example/token",
+                "https://user:pw@idp.example/token", "https://idp.example/token#x", "ftp://idp.example/token", "/token", "", "https://idp.example/a b", "https://idp.exa\tmple/token",
+            ] {
+                let m = provider_naming(key, value);
+                match discover(&http_client().unwrap(), &m.base) {
+                    Err(e) => assert_eq!(e.code, ErrorCode::BadResponse, "{key} {value:?}"),
+                    Ok(_) => panic!("accepted: {key} {value:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_answer_of_the_provider_has_a_largest_size() {
+        let filler = " ".repeat(3 << 20);
+        let big = filler.clone();
+        let m = Mock::start(Box::new(move |base, _p, _b, _n| (200, disc(base) + &big)));
+        assert_eq!(discover(&http_client().unwrap(), &m.base).map(drop).map_err(|e| e.code), Err(ErrorCode::BadResponse));
+
+        for status in [200, 400] {
+            let big = filler.clone();
+            let m = Mock::start(Box::new(move |base, path, _b, _n| match path {
+                "/.well-known/openid-configuration" => (200, disc(base)),
+                _ => (status, r#"{"error":"invalid_grant","access_token":"at","device_code":"d","user_code":"u","verification_uri":"https://idp.example/d","expires_in":9}"#.to_string() + &big),
+            }));
+            let (s, http) = (settings(&m), http_client().unwrap());
+            let sess = StoredSession { issuer: s.issuer.clone(), client_id: s.client_id.clone(), refresh_token: "rt".into(), access_token: None, access_expires_at: 0 };
+            assert_eq!(refresh_session(&http, &s, &sess).map(drop).map_err(|e| e.code), Err(ErrorCode::BadResponse), "token, {status}");
+            assert_eq!(start_device_authorization(&http, &s).map(drop).map_err(|e| e.code), Err(ErrorCode::BadResponse), "device, {status}");
+        }
+    }
+
+    fn login_at(uri: &'static str, complete: Option<&'static str>) -> Result<DeviceAuthorization, KovalError> {
+        let m = Mock::start(Box::new(move |base, path, _b, _n| match path {
+            "/.well-known/openid-configuration" => (200, disc(base)),
+            _ => (200, serde_json::json!({"device_code": "dc", "user_code": "U", "verification_uri": uri, "verification_uri_complete": complete, "expires_in": 600}).to_string()),
+        }));
+        start_device_authorization(&http_client().unwrap(), &settings(&m))
+    }
+
+    #[test]
+    fn the_address_with_the_code_is_on_the_site_of_the_login_page() {
+        for (uri, complete) in [
+            ("https://www.google.com/device", None),
+            ("https://microsoft.com/devicelogin", None),
+            ("https://idp.example/realms/k/device", Some("https://idp.example/realms/k/device?user_code=U")),
+            ("https://idp.example/device", Some("https://idp.example:443/other/U")),
+            ("http://127.0.0.1:8180/device", Some("http://127.0.0.1:8180/device?user_code=U")),
+        ] {
+            assert!(login_at(uri, complete).is_ok(), "{uri} {complete:?}");
+        }
+        for (uri, complete) in [
+            ("http://idp.example/device", None),
+            ("https://idp.example/a\nb", None),
+            ("https://idp.example", Some("https://idp.example.other.test/?user_code=U")),
+            ("https://idp.example", Some("https://idp.example@other.test/?user_code=U")),
+            ("https://idp.example", Some("https://idp.example:8443/?user_code=U")),
+            ("https://idp.example/device", Some("http://idp.example/device?user_code=U")),
+            ("https://idp.example/device", Some("https://idp.example/device?user_code=U\u{7}")),
+        ] {
+            assert_eq!(login_at(uri, complete).map(drop).map_err(|e| e.code), Err(ErrorCode::BadResponse), "{uri} {complete:?}");
+        }
+    }
+
+    /// A provider that takes each refresh token once, slowly.
+    fn single_use_provider(first: u32) -> Mock {
+        let current = Mutex::new(first);
+        Mock::start(Box::new(move |base, path, body, _n| match path {
+            "/.well-known/openid-configuration" => (200, disc(base)),
+            "/token" => {
+                std::thread::sleep(Duration::from_millis(200));
+                let mut n = current.lock().unwrap();
+                if form(body, "refresh_token") != Some(format!("rt{n}")) {
+                    return (400, r#"{"error":"invalid_grant"}"#.into());
+                }
+                *n += 1;
+                (200, format!(r#"{{"access_token":"at{n}","refresh_token":"rt{n}","expires_in":300}}"#))
+            }
+            "/revoke" => (200, "{}".into()),
+            _ => (404, "{}".into()),
+        }))
+    }
+
+    /// The names in the directory of the session file.
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn many_at_once_refresh_the_login_once() {
+        let m = single_use_provider(1);
+        let s = settings(&m);
+        let dir = tmpdir("together");
+        let path = dir.join("oidc-session.json");
+        save_session(&path, &StoredSession { issuer: s.issuer.clone(), client_id: s.client_id.clone(), refresh_token: "rt1".into(), access_token: None, access_expires_at: 0 }).unwrap();
+        let start = Arc::new(std::sync::Barrier::new(6));
+        let threads: Vec<_> = (0..6)
+            .map(|_| {
+                let (s, path, start) = (s.clone(), path.clone(), start.clone());
+                std::thread::spawn(move || {
+                    let http = http_client().unwrap();
+                    start.wait();
+                    access_token_from_session(&http, &s, &path)
+                })
+            })
+            .collect();
+        for t in threads {
+            assert_eq!(t.join().unwrap().unwrap().as_deref(), Some("at2"));
+        }
+        assert_eq!(m.hits("/token").len(), 1);
+        assert_eq!(load_session(&path).unwrap().refresh_token, "rt2");
+        assert_eq!(names(&dir), ["oidc-session.json", "oidc-session.json.lock"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn many_at_once_write_a_whole_session_file() {
+        let dir = tmpdir("writers");
+        let path = dir.join("oidc-session.json");
+        let threads: Vec<_> = (0..8)
+            .map(|n| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..20 {
+                        save_session(&path, &StoredSession { issuer: "https://idp.example".into(), client_id: "c".into(), refresh_token: format!("rt{n}").repeat(500), access_token: None, access_expires_at: 0 })?;
+                        load_session(&path).expect("a whole file");
+                    }
+                    Ok::<(), KovalError>(())
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap().unwrap();
+        }
+        assert_eq!(names(&dir), ["oidc-session.json", "oidc-session.json.lock"]);
+        #[cfg(unix)]
+        for name in names(&dir) {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(dir.join(&name)).unwrap().permissions().mode() & 0o777, 0o600, "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A sign-out during a refresh ends the login that the refresh brought.
+    #[test]
+    fn a_sign_out_waits_for_a_refresh() {
+        let m = single_use_provider(1);
+        let s = settings(&m);
+        let dir = tmpdir("out-refresh");
+        let path = dir.join("oidc-session.json");
+        save_session(&path, &StoredSession { issuer: s.issuer.clone(), client_id: s.client_id.clone(), refresh_token: "rt1".into(), access_token: None, access_expires_at: 0 }).unwrap();
+        let refresh = {
+            let (s, path) = (s.clone(), path.clone());
+            std::thread::spawn(move || access_token_from_session(&http_client().unwrap(), &s, &path))
+        };
+        // the discovery of the refresh was answered: it holds the session
+        let begun = std::time::Instant::now();
+        while m.hits("/.well-known/openid-configuration").is_empty() {
+            assert!(begun.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(logout(&http_client().unwrap(), &path).unwrap());
+        assert_eq!(refresh.join().unwrap().unwrap().as_deref(), Some("at2"));
+        assert!(!path.exists(), "the refresh brought the login back");
+        assert_eq!(form(&m.hits("/revoke")[0], "token").as_deref(), Some("rt2"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

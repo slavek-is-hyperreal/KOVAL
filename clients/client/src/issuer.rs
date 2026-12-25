@@ -64,7 +64,7 @@ pub fn fetch_auth_config(server_url: &str) -> Result<AuthConfigResponse, KovalEr
     if !resp.status().is_success() {
         return Err(KovalError::from_http(resp.status().as_u16(), "", None));
     }
-    resp.json::<AuthConfigResponse>()
+    serde_json::from_slice::<AuthConfigResponse>(&crate::endpoints::body(resp)?)
         .map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("bad /auth/config document: {e}", e)))
 }
 
