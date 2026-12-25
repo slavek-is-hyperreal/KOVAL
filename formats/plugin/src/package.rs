@@ -69,7 +69,9 @@ struct Header {
 }
 
 impl Header {
-    fn parse(h: &[u8; HEADER_LEN]) -> Result<Header> {
+    /// `unsigned` lets the signature part be empty: the author's file of
+    /// [`write_unsigned`], which only [`Unproven`] reads.
+    fn parse(h: &[u8; HEADER_LEN], unsigned: bool) -> Result<Header> {
         let le = |at: usize, n: usize| h[at..at + n].iter().rev().fold(0u64, |v, b| v << 8 | u64::from(*b));
         if h[..8] != MAGIC {
             return Err(format_error(text!("not a plugin package")));
@@ -78,7 +80,7 @@ impl Header {
             return Err(format_error(text!("a format or a flag that this version of KOVAL does not know")));
         }
         let (m, s, p) = (le(12, 4), le(16, 4), le(24, 8));
-        if m == 0 || m > MAX_MANIFEST as u64 || s == 0 || s > MAX_SIGNATURES as u64 || p > MAX_ZIP {
+        if m == 0 || m > MAX_MANIFEST as u64 || (s == 0 && !unsigned) || s > MAX_SIGNATURES as u64 || p > MAX_ZIP {
             return Err(format_error(text!("a part of the package is empty or larger than allowed")));
         }
         Ok(Header { manifest: m as usize, signatures: s as usize, zip: p })
@@ -153,6 +155,82 @@ pub fn check_stored(manifest: &[u8], signatures: &[u8], publishers: &Publishers,
         return Err(format_error(text!("a part of the package is empty or larger than allowed")));
     }
     check_signed(manifest, signatures, publishers, Purpose::Authorized(authorized_digest)).map(|(m, _)| m)
+}
+
+/// Opens one plain file and reads the header, the manifest and the signature
+/// part, unchecked.
+fn read_head(path: &Path, unsigned: bool) -> Result<(File, u64, Header, Vec<u8>, Vec<u8>)> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| Error::io(&e))?;
+    let meta = file.metadata().map_err(|e| Error::io(&e))?;
+    if !meta.is_file() {
+        return Err(format_error(text!("not a plain file")));
+    }
+    if meta.len() < HEADER_LEN as u64 {
+        return Err(format_error(text!("not a plugin package")));
+    }
+    let mut h = [0u8; HEADER_LEN];
+    file.read_exact(&mut h).map_err(|e| Error::io(&e))?;
+    let header = Header::parse(&h, unsigned)?;
+    // Every part is bounded above, so the sum cannot overflow.
+    let zip_at = (HEADER_LEN + header.manifest + header.signatures) as u64;
+    if meta.len() != zip_at + header.zip {
+        return Err(format_error(text!("the length of the file is not what its header says")));
+    }
+    let manifest_bytes = read_part(&mut file, header.manifest)?;
+    let signature_bytes = read_part(&mut file, header.signatures)?;
+    Ok((file, zip_at, header, manifest_bytes, signature_bytes))
+}
+
+/// A file whose form and manifest were read and **whose signatures were not
+/// looked at**: the author's unsigned file of [`write_unsigned`], or a package
+/// of a publisher nobody has added. It can be read to be signed or examined.
+/// There is no way from it to a [`Package`] or a [`VerifiedPackage`].
+#[derive(Debug)]
+pub struct Unproven {
+    file: File,
+    zip_at: u64,
+    manifest: Manifest,
+    manifest_bytes: Vec<u8>,
+    signed: bool,
+}
+
+impl Unproven {
+    pub fn open(path: &Path) -> Result<Unproven> {
+        let (file, zip_at, header, manifest_bytes, signature_bytes) = read_head(path, true)?;
+        if !signature_bytes.is_empty() {
+            read_signatures(&signature_bytes)?;
+        }
+        let manifest = Manifest::parse(&manifest_bytes)?;
+        if header.zip != manifest.zip_length() {
+            return Err(zip_error(text!("the zip does not have the length that the file list gives")));
+        }
+        Ok(Unproven { file, zip_at, manifest, manifest_bytes, signed: !signature_bytes.is_empty() })
+    }
+
+    /// What the file says. Nothing of it is proven.
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    pub fn manifest_bytes(&self) -> &[u8] {
+        &self.manifest_bytes
+    }
+
+    /// Whether a signature part is there; it was not verified.
+    pub fn has_signatures(&self) -> bool {
+        self.signed
+    }
+
+    /// Writes each file into the new folder `dest`, under its number in the
+    /// file list, and compares it with the list as [`Package::extract`] does.
+    pub fn extract(&mut self, dest: &Path) -> Result<()> {
+        extract_to(&mut self.file, self.zip_at, &self.manifest, dest)
+    }
 }
 
 /// A package whose header, signatures and manifest passed. Its files are not
@@ -241,29 +319,7 @@ impl Package {
     /// Opens one plain file and checks everything but the zip. All later
     /// reading is from this open file.
     pub fn open(path: &Path, publishers: &Publishers, purpose: Purpose) -> Result<Package> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-            .map_err(|e| Error::io(&e))?;
-        let meta = file.metadata().map_err(|e| Error::io(&e))?;
-        if !meta.is_file() {
-            return Err(format_error(text!("not a plain file")));
-        }
-        if meta.len() < HEADER_LEN as u64 {
-            return Err(format_error(text!("not a plugin package")));
-        }
-        let mut h = [0u8; HEADER_LEN];
-        file.read_exact(&mut h).map_err(|e| Error::io(&e))?;
-        let header = Header::parse(&h)?;
-        // Every part is bounded above, so the sum cannot overflow.
-        let zip_at = (HEADER_LEN + header.manifest + header.signatures) as u64;
-        if meta.len() != zip_at + header.zip {
-            return Err(format_error(text!("the length of the file is not what its header says")));
-        }
-        let manifest_bytes = read_part(&mut file, header.manifest)?;
-        let signature_bytes = read_part(&mut file, header.signatures)?;
+        let (file, zip_at, header, manifest_bytes, signature_bytes) = read_head(path, false)?;
         let (manifest, digest) = check_signed(&manifest_bytes, &signature_bytes, publishers, purpose)?;
         if header.zip != manifest.zip_length() {
             return Err(zip_error(text!("the zip does not have the length that the file list gives")));
@@ -296,7 +352,7 @@ impl Package {
 
     /// Goes through the zip and writes nothing.
     pub fn verify_files(&mut self) -> Result<VerifiedPackage> {
-        self.walk(None)?;
+        walk(&mut self.file, self.zip_at, &self.manifest, None)?;
         Ok(self.verified(Vec::new()))
     }
 
@@ -304,74 +360,79 @@ impl Package {
     /// difference the folder is deleted again. The files and the folder are
     /// synced; renaming to the store is the caller's step.
     pub fn extract(&mut self, dest: &Path) -> Result<VerifiedPackage> {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new().mode(0o700).create(dest).map_err(|e| Error::io(&e))?;
-        let done = self.walk(Some(dest)).and_then(|()| File::open(dest).and_then(|d| d.sync_all()).map_err(|e| Error::io(&e)));
-        if let Err(e) = done {
-            // Only the folder made above.
-            let _ = std::fs::remove_dir_all(dest);
-            return Err(e);
-        }
+        extract_to(&mut self.file, self.zip_at, &self.manifest, dest)?;
         Ok(self.verified(self.manifest.files.iter().enumerate().map(|(i, f)| Extracted { stored: i.to_string(), entry: f.clone() }).collect()))
     }
+}
 
-    fn expect(&mut self, wanted: &[u8]) -> Result<()> {
-        let got = read_part(&mut self.file, wanted.len())?;
-        if got != wanted {
+/// [`walk`] into the new folder `dest`, which is deleted again on a failure.
+fn extract_to(file: &mut File, zip_at: u64, manifest: &Manifest, dest: &Path) -> Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(dest).map_err(|e| Error::io(&e))?;
+    let done = walk(file, zip_at, manifest, Some(dest)).and_then(|()| File::open(dest).and_then(|d| d.sync_all()).map_err(|e| Error::io(&e)));
+    if done.is_err() {
+        // Only the folder made above.
+        let _ = std::fs::remove_dir_all(dest);
+    }
+    done
+}
+
+fn expect(file: &mut File, wanted: &[u8]) -> Result<()> {
+    let got = read_part(file, wanted.len())?;
+    if got != wanted {
+        return Err(zip_error(text!("the zip is not the one that the file list allows")));
+    }
+    Ok(())
+}
+
+fn walk(file: &mut File, zip_at: u64, manifest: &Manifest, dest: Option<&Path>) -> Result<()> {
+    use std::io::{Seek, SeekFrom};
+    use std::os::unix::fs::OpenOptionsExt;
+    file.seek(SeekFrom::Start(zip_at)).map_err(|e| Error::io(&e))?;
+    let mut central = Vec::new();
+    let mut offset = 0u64;
+    let count = manifest.files.len();
+    for i in 0..count {
+        let entry = manifest.files[i].clone();
+        // Sizes and offsets are below MAX_ZIP, which fits in 32 bits.
+        let size = entry.bytes as u32;
+        let expected = zip::local_header(&entry.path, size, 0);
+        let header = read_part(file, expected.len())?;
+        let same = |r: std::ops::Range<usize>| header[r.clone()] == expected[r];
+        if !same(0..zip::LOCAL_CRC.start) || !same(zip::LOCAL_CRC.end..expected.len()) {
             return Err(zip_error(text!("the zip is not the one that the file list allows")));
         }
-        Ok(())
-    }
-
-    fn walk(&mut self, dest: Option<&Path>) -> Result<()> {
-        use std::io::{Seek, SeekFrom};
-        use std::os::unix::fs::OpenOptionsExt;
-        self.file.seek(SeekFrom::Start(self.zip_at)).map_err(|e| Error::io(&e))?;
-        let mut central = Vec::new();
-        let mut offset = 0u64;
-        let count = self.manifest.files.len();
-        for i in 0..count {
-            let entry = self.manifest.files[i].clone();
-            // Sizes and offsets are below MAX_ZIP, which fits in 32 bits.
-            let size = entry.bytes as u32;
-            let expected = zip::local_header(&entry.path, size, 0);
-            let header = read_part(&mut self.file, expected.len())?;
-            let same = |r: std::ops::Range<usize>| header[r.clone()] == expected[r];
-            if !same(0..zip::LOCAL_CRC.start) || !same(zip::LOCAL_CRC.end..expected.len()) {
-                return Err(zip_error(text!("the zip is not the one that the file list allows")));
+        let mut out = match dest {
+            Some(d) => Some(std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(d.join(i.to_string())).map_err(|e| Error::io(&e))?),
+            None => None,
+        };
+        let mut text_file = matches!(entry.role, Role::Docs | Role::Texts).then(Vec::new);
+        let crc = copy(file, &entry, |part| {
+            if let Some(t) = &mut text_file {
+                t.extend_from_slice(part);
             }
-            let mut out = match dest {
-                Some(d) => Some(std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(d.join(i.to_string())).map_err(|e| Error::io(&e))?),
-                None => None,
-            };
-            let mut text_file = matches!(entry.role, Role::Docs | Role::Texts).then(Vec::new);
-            let crc = copy(&mut self.file, &entry, |part| {
-                if let Some(t) = &mut text_file {
-                    t.extend_from_slice(part);
-                }
-                out.as_mut().map_or(Ok(()), |f| f.write_all(part))
-            })?;
-            if header[zip::LOCAL_CRC] != crc.to_le_bytes() {
-                return Err(zip_error(text!("a CRC-32 of the zip is wrong")));
-            }
-            if let Some(t) = text_file {
-                check_text(&entry, &t)?;
-            }
-            if let Some(f) = out {
-                f.sync_all().map_err(|e| Error::io(&e))?;
-            }
-            central.extend_from_slice(&zip::central_record(&entry.path, size, crc, offset as u32));
-            offset += header.len() as u64 + entry.bytes;
+            out.as_mut().map_or(Ok(()), |f| f.write_all(part))
+        })?;
+        if header[zip::LOCAL_CRC] != crc.to_le_bytes() {
+            return Err(zip_error(text!("a CRC-32 of the zip is wrong")));
         }
-        let end = zip::end_record(count as u16, central.len() as u32, offset as u32);
-        central.extend_from_slice(&end);
-        self.expect(&central)?;
-        // The file must end here, also if it grew since it was opened.
-        if self.file.read(&mut [0]).map_err(|e| Error::io(&e))? != 0 {
-            return Err(format_error(text!("the length of the file is not what its header says")));
+        if let Some(t) = text_file {
+            check_text(&entry, &t)?;
         }
-        Ok(())
+        if let Some(f) = out {
+            f.sync_all().map_err(|e| Error::io(&e))?;
+        }
+        central.extend_from_slice(&zip::central_record(&entry.path, size, crc, offset as u32));
+        offset += header.len() as u64 + entry.bytes;
     }
+    let end = zip::end_record(count as u16, central.len() as u32, offset as u32);
+    central.extend_from_slice(&end);
+    expect(file, &central)?;
+    // The file must end here, also if it grew since it was opened.
+    if file.read(&mut [0]).map_err(|e| Error::io(&e))? != 0 {
+        return Err(format_error(text!("the length of the file is not what its header says")));
+    }
+    Ok(())
 }
 
 /// Reads exactly the bytes of `entry` from `from`, hands them to `sink`,
@@ -439,13 +500,25 @@ pub fn sign(manifest: &[u8], signers: &[&dyn Signer]) -> Result<Vec<u8>> {
 /// called twice for each, first to check it and take its CRC-32. The same
 /// files and signatures give the same bytes. The signature part is checked
 /// for its form only: the reader verifies it.
-pub fn write<R: Read>(mut out: impl Write, manifest: &[u8], signatures: &[u8], mut open: impl FnMut(&str) -> std::io::Result<R>) -> Result<()> {
+pub fn write<R: Read>(out: impl Write, manifest: &[u8], signatures: &[u8], open: impl FnMut(&str) -> std::io::Result<R>) -> Result<()> {
     let m = Manifest::parse(manifest)?;
     let signed = read_signatures(signatures)?;
     let named = m.signers.iter().map(|s| (s.alg.as_str(), s.keyid.as_str()));
     if !named.eq(signed.iter().map(|(a, k, _)| (a.id(), k.as_str()))) || signatures.len() > MAX_SIGNATURES {
         return Err(signature_error(text!("the signatures are not those of the signer list in the manifest")));
     }
+    write_parts(out, &m, manifest, signatures, open)
+}
+
+/// The author's file before it is signed: a package with an empty signature
+/// part. The same manifest and files give the same bytes. [`Package::open`]
+/// refuses it; [`Unproven`] reads it.
+pub fn write_unsigned<R: Read>(out: impl Write, manifest: &[u8], open: impl FnMut(&str) -> std::io::Result<R>) -> Result<()> {
+    let m = Manifest::parse(manifest)?;
+    write_parts(out, &m, manifest, &[], open)
+}
+
+fn write_parts<R: Read>(mut out: impl Write, m: &Manifest, manifest: &[u8], signatures: &[u8], mut open: impl FnMut(&str) -> std::io::Result<R>) -> Result<()> {
     let io = |e: std::io::Error| Error::io(&e);
     let header = Header { manifest: manifest.len(), signatures: signatures.len(), zip: m.zip_length() };
     out.write_all(&header.bytes()).map_err(io)?;
