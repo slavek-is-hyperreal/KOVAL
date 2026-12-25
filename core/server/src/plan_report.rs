@@ -108,7 +108,7 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
             }
         }
         // Added by the guest step of a build that certainly uses SWARog.
-        if plan.swarog.as_ref().is_some_and(|p| p.first_with_swarog) && crate::worker::swarog_needs_fp_guard(c) {
+        if plan.swarog.as_ref().is_some_and(|p| p.first_with_swarog) && crate::backend::c::swarog_needs_fp_guard(c) {
             out.add("cflags", "-ffp-contract=off", "SWARog build: results must not depend on the target's FMA");
         }
         if let Some(x) = &plan.ext_link {

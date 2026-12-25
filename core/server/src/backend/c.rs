@@ -16,7 +16,7 @@ use serde::Deserialize;
 use super::{first_hit, BuildBackend, BuildError, BuildOutput, BuildRequest, Detection, Hit, Language};
 use crate::sandbox::Config;
 use crate::forge::{self, KovalToml};
-use crate::worker::read_project_file;
+use crate::worker::{add_hardware_json, finish_vm_run, read_project_file, RunError, VmJob, VmRun};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CBuildSystem {
@@ -133,6 +133,24 @@ impl BuildBackend for CBackend {
 
     fn build_system(&self, detection: &Detection) -> String {
         detection.system().map(CBuildSystem::guest_name).unwrap_or_default().to_string()
+    }
+
+    fn run_in_vm(
+        &self,
+        cfg: &Config,
+        v: &VmJob,
+        _vendor: Option<&Path>,
+        vm_id: &str,
+        with_swarog: bool,
+    ) -> Result<VmRun, RunError> {
+        // No fetch phase: the guest has no network and the project vendors
+        // its dependencies. The guest script configures, builds and installs
+        // out of tree.
+        let c = match v.detection {
+            Detection::C(c) => c,
+            _ => return Err("C/C++ backend given a non-C detection".to_string().into()),
+        };
+        run_in_vm(cfg, v, c, vm_id, with_swarog)
     }
 
     fn cmake_args(&self, detection: &Detection, raw_toml: &str, request: &[String]) -> Result<Vec<String>, String> {
@@ -482,6 +500,92 @@ pub fn effective_cmake_args(system: CBuildSystem, raw_toml: &str, from_request: 
         ));
     }
     Ok(merged)
+}
+
+/// Whether a SWARog build of C/C++ adds `-ffp-contract=off` to these flags
+/// (also shown by `POST /plan`).
+pub(crate) fn swarog_needs_fp_guard(flags: &crate::backend::c::CFlags) -> bool {
+    !flags.cflags.iter().chain(flags.cxxflags.iter()).any(|x| x.starts_with("-ffp-contract="))
+}
+
+/// One C/C++ build in a microVM, with or without SWARog. `vm_id` names the
+/// VM's job directories (the job id, or a fresh UUID for a rebuild).
+fn run_in_vm(cfg: &Config, v: &VmJob, c: &CDetection, vm_id: &str, with_swarog: bool) -> Result<VmRun, RunError> {
+    use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META};
+
+    let mut flags = v.c_flags.clone();
+    let mut meta_files = Vec::new();
+    if let Some(p) = v.pgo_merged {
+        let host = p.to_string_lossy().to_string();
+        flags = flags.map(|f| f.replace(&host, &format!("{}/merged.profdata", GUEST_META)));
+        meta_files.push(("merged.profdata".to_string(), p.to_path_buf()));
+    }
+    if with_swarog {
+        // clang contracts a*b+c into an FMA by default; keep results
+        // independent of the target's FMA (unless the project chose).
+        // (CXXFLAGS = cflags + cxxflags, so one entry covers both.)
+        if swarog_needs_fp_guard(&flags) {
+            flags.cflags.push("-ffp-contract=off".to_string());
+        }
+    }
+    if let Some(x) = v.ext_link {
+        // The rules' -fno-builtin-* (C and C++) and --wrap with the replacement objects.
+        let (c, l) = x.build_flags();
+        flags.cflags.extend(c);
+        flags.ldflags.extend(l);
+    }
+    let target = crate::ctarget::get(v.job.target.as_deref())?;
+    let mut env = v.build_config.env.clone();
+    add_hardware_json(v, &mut env, &mut meta_files).map_err(RunError::infrastructure)?;
+    let pgo = v.job.job_type == "pgo_instrument" || v.job.job_type == "pgo_optimize";
+    let mut env = guest_env(&env, &flags, pgo)?;
+    // A plain Makefile gets Koval's link flags on make's command line.
+    env.remove("KOVAL_LDFLAGS");
+    if c.system == CBuildSystem::Make && !flags.ldflags.is_empty() {
+        env.insert("KOVAL_LDFLAGS".to_string(), flags.ldflags.join(" "));
+    }
+    if with_swarog {
+        let plan = v.swarog.ok_or_else(|| "SWARog build without a plan".to_string())?;
+        for (k, val) in plan.guest_env() {
+            env.insert(k, val);
+        }
+    }
+    env.extend(target.guest_env(&v.job.hardware));
+    env.insert("SOURCE_DATE_EPOCH".to_string(), v.source_date_epoch.to_string());
+    // `system\0arg1\0arg2...`: the guest passes the arguments to the CMake
+    // configure step only, as separate words.
+    let mut args = vec![c.system.guest_name().to_string()];
+    args.extend(crate::worker::guest_arguments(v.cmake_args, v.arguments));
+    let collect = match &c.binary {
+        Some(n) => Collect::Single(n.clone()),
+        None => Collect::Multi,
+    };
+    let run = crate::sandbox::run_build(
+        cfg,
+        &VmBuild {
+            guest: Guest::C,
+            job_id: vm_id,
+            src: v.build_dir,
+            vendor: None,
+            meta_files,
+            env: &env,
+            cargo_args: &args,
+            collect,
+            target: None,
+            timeout_secs: v.timeout_secs,
+            time_travel: v.time_travel,
+            ext_link: v.ext_link,
+        },
+    );
+    let mut run = finish_vm_run(cfg, v, vm_id, with_swarog, run, "C/C++ build")?;
+    match crate::ctarget::check_outputs(target, &run.out_dir) {
+        Ok(needs) => run.needs = needs,
+        Err(e) => {
+            run.cleanup();
+            return Err(e.into());
+        }
+    }
+    Ok(run)
 }
 
 #[cfg(test)]

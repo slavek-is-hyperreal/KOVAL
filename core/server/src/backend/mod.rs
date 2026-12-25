@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub use koval_plugin_format::manifest::Language;
 
 use crate::sandbox::Config;
+use crate::worker::{RunError, VmJob, VmRun};
 
 pub mod c;
 pub mod rust;
@@ -238,6 +239,17 @@ pub trait BuildBackend: Send + Sync {
     ) -> Result<Option<Detection>, String>;
     /// Toolchain identification for the cache key.
     fn tool_versions(&self, src: &Path) -> String;
+    /// One build in a microVM, with or without SWARog. `vendor` holds the
+    /// dependencies the core fetched (`language.fetch`); `vm_id` names the
+    /// VM's job directories (the job id, or a fresh UUID for a rebuild).
+    fn run_in_vm(
+        &self,
+        cfg: &Config,
+        v: &VmJob,
+        vendor: Option<&Path>,
+        vm_id: &str,
+        with_swarog: bool,
+    ) -> Result<VmRun, RunError>;
     /// Build and package.
     fn build(&self, req: &BuildRequest) -> Result<BuildOutput, BuildError>;
 }

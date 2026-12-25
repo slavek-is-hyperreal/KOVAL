@@ -7,6 +7,8 @@ use std::sync::LazyLock;
 use koval_plugin_format::manifest::{Detect, Hook};
 
 use super::{BuildBackend, BuildError, BuildOutput, BuildRequest, Detection, Language};
+use crate::sandbox::Config;
+use crate::worker::{RunError, VmJob, VmRun};
 use crate::worker::{read_project_file, run_with_timeout, truncate_stderr};
 
 pub struct RustBackend;
@@ -59,6 +61,17 @@ impl BuildBackend for RustBackend {
 
     fn swarog_hint(&self) -> bool {
         true
+    }
+
+    fn run_in_vm(
+        &self,
+        _cfg: &Config,
+        _v: &VmJob,
+        _vendor: Option<&Path>,
+        _vm_id: &str,
+        _with_swarog: bool,
+    ) -> Result<VmRun, RunError> {
+        unimplemented!("moved here by the next commit")
     }
 
     fn build_system(&self, detection: &Detection) -> String {
