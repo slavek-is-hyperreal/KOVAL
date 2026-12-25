@@ -44,6 +44,7 @@ pub mod extlink_sites;
 pub mod fetch;
 pub mod oidc;
 pub mod admin;
+pub mod passes;
 pub mod provenance;
 pub mod live;
 pub mod apierr;
@@ -60,6 +61,8 @@ mod plan_tests;
 mod pgo_tests;
 #[cfg(test)]
 mod revoke_tests;
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod install_pass_tests;
 
 use crate::queue::JobQueue;
 use crate::routes::AppState;
@@ -104,6 +107,9 @@ fn router(state: AppState) -> Router {
         .route("/tokens", get(routes::tokens::list_tokens_handler))
         .route("/tokens/:id", axum::routing::delete(routes::tokens::delete_token_handler))
         .route("/tokens/:id/restore", post(routes::tokens::restore_token_handler))
+        .route("/install-codes", post(routes::passes::make_handler).get(routes::passes::list_handler))
+        .route("/install-codes/:id", axum::routing::delete(routes::passes::withdraw_handler))
+        .route("/install-pass", post(routes::passes::exchange_handler).layer(axum::extract::DefaultBodyLimit::max(4096)))
         .route("/auth/config", get(routes::auth_config::auth_config_handler))
         .route("/", get(|| async { "KOVAL server. The panel is the program koval-panel, the command line is koval.\n" }))
         .route("/jobs", get(routes::jobs::list_jobs_handler))
@@ -189,6 +195,9 @@ async fn main() {
     // 2. Initialize Persistent Database
     let conn = db::init_db(&db_path).expect("Failed to initialize database");
     
+    // Codes made before the restart cannot be matched any more.
+    passes::end_open_codes(&conn, clock::unix_now()).expect("Failed to end old install codes");
+
     // 3. API tokens of earlier versions stop working, before their waiting
     // jobs could be put back into the queue.
     let switched_off = db::deactivate_api_tokens(&conn).expect("Failed to switch off old API tokens");
@@ -864,7 +873,7 @@ mod tests {
 
         let req = Request::builder()
             .method("GET")
-            .uri("/install/myapp?ref=v1.0.0&token=test_bearer")
+            .uri("/install/myapp?ref=v1.0.0")
             .body(Body::empty())
             .unwrap();
 
@@ -876,7 +885,8 @@ mod tests {
         // Values are rendered as single-quoted shell literals.
         assert!(body_str.contains("PROJECT='myapp'"));
         assert!(body_str.contains("REF='v1.0.0'"));
-        assert!(body_str.contains("TOKEN='test_bearer'"));
+        // the script holds no secret
+        assert!(body_str.contains("TOKEN=\"${KOVAL_TOKEN:-}\""));
     }
 
     #[tokio::test]

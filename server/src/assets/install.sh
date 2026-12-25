@@ -3,16 +3,15 @@ set -e
 
 # Configured variables replaced by the Koval server during serving:
 # Values are rendered as single-quoted shell literals (already validated server-side).
-# The token is preferably supplied by the caller via the KOVAL_TOKEN environment
-# variable (curl ... | KOVAL_TOKEN=... sh) so it need not appear in URLs or logs;
-# the value embedded from the ?token= query parameter is only a fallback.
+# The script holds no secret. It asks for a one-time code (KOVAL_INSTALL_CODE without a terminal), or takes
+# KOVAL_TOKEN, for automation: a short-lived access token of a service account.
 SERVER_URL={{SERVER_URL}}
 PROJECT={{PROJECT}}
 REF={{REF}}
+WHAT={{WHAT_JSON}}
 TOKEN="${KOVAL_TOKEN:-}"
-if [ -z "$TOKEN" ]; then
-    TOKEN={{TOKEN}}
-fi
+# not handed on to the programs run below
+unset KOVAL_TOKEN
 
 # Texts for people: English stands here, the translations are in server/lang/ and the server puts them in
 # (docs/translations.md). The language is that of the system, or KOVAL_LANG.
@@ -152,6 +151,26 @@ refuse_redirect() {
     exit 1
 }
 
+# The bearer goes to the program on its standard input (curl) or in a file that only this user can read (GNU
+# wget): never on a command line, where "ps" shows it. BusyBox wget can take it no other way.
+WITH_AUTH=""
+WGET_CONFIG=""
+case "${WGET_HELP:-}" in *--config*) WGET_CONFIG="${TMP_DIR}/auth" ;; esac
+keep_token() {
+    case "$TOKEN" in
+        *[!A-Za-z0-9._~+/=-]*)
+            warn "Error: KOVAL_TOKEN holds characters that no token has."
+            exit 1
+            ;;
+    esac
+    [ "$CLIENT" = "wget" ] || return 0
+    if [ -n "$WGET_CONFIG" ]; then
+        (umask 077; printf 'header = Authorization: Bearer %s\n' "$TOKEN" > "$WGET_CONFIG")
+    else
+        warn "Warning: with this wget other users of this computer can see the pass in the list of processes while the installer runs. With curl they cannot."
+    fi
+}
+
 # ask FILE URL [options of the program]: the answer goes to FILE, what the program says to ERRORS.
 ask() {
     OUT=$1
@@ -159,9 +178,17 @@ ask() {
     shift 2
     : > "$HEADERS"
     ASKED=0
-    if [ "$CLIENT" = "curl" ]; then
+    if [ "$CLIENT" = "curl" ] && [ -n "$WITH_AUTH" ]; then
+        printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
+            curl -sSf -D "$HEADERS" -o "$OUT" -K - "$@" "$URL" 2>"$ERRORS" || ASKED=$?
+    elif [ "$CLIENT" = "curl" ]; then
         curl -sSf -D "$HEADERS" -o "$OUT" "$@" "$URL" 2>"$ERRORS" || ASKED=$?
     else
+        if [ -n "$WITH_AUTH" ] && [ -n "$WGET_CONFIG" ]; then
+            set -- "$@" "--config=$WGET_CONFIG"
+        elif [ -n "$WITH_AUTH" ]; then
+            set -- "$@" "--header=Authorization: Bearer ${TOKEN}"
+        fi
         # The headers of the answer go to standard error.
         # shellcheck disable=SC2086
         wget -q $SHOW_HEADERS $NO_REDIRECT -O "$OUT" "$@" "$URL" 2>"$HEADERS" || ASKED=$?
@@ -176,6 +203,116 @@ fetch() {
     cat "$ERRORS" >&2
     exit 1
 }
+
+# The same two, signed in.
+ask_signed() {
+    WITH_AUTH="yes"
+    SIGNED=0
+    ask "$@" || SIGNED=$?
+    WITH_AUTH=""
+    return "$SIGNED"
+}
+fetch_signed() {
+    ask_signed "$@" && return 0
+    cat "$ERRORS" >&2
+    pass_over
+    exit 1
+}
+# Ends the installer when the server no longer takes the pass. Asking again would not help.
+pass_over() {
+    [ -n "$PAIRED" ] && grep -qE '^ *HTTP/[0-9.]+ +40[13]' "$HEADERS" 2>/dev/null || return 0
+    warn "Error: the install pass is over (it lasts 60 minutes at most, and can be withdrawn). A build that has started goes on. Make a new code and run the installer again."
+    exit 1
+}
+
+# The code is exchanged for a pass: one build of this project, nothing else.
+exchange() {
+    BODY="{\"code\":\"${CODE}\",${WHAT}}"
+    HTTP=""
+    if [ "$CLIENT" = "curl" ]; then
+        ANSWER=$(printf '%s' "$BODY" | curl -sS -w '\n%{http_code}' -H "Content-Type: application/json" --data-binary @- "${SERVER_URL}/install-pass" 2>"$ERRORS") || { cat "$ERRORS" >&2; exit 1; }
+        HTTP=$(printf '%s\n' "$ANSWER" | tail -n 1)
+    else
+        (umask 077; printf '%s' "$BODY" > "${TMP_DIR}/code")
+        : > "$HEADERS"
+        # shellcheck disable=SC2086
+        if ANSWER=$(wget -q $SHOW_HEADERS $NO_REDIRECT -O - --post-file="${TMP_DIR}/code" --header="Content-Type: application/json" "${SERVER_URL}/install-pass" 2>"$HEADERS"); then
+            HTTP=200
+        else
+            HTTP=$(sed -n 's|^ *HTTP/[0-9.]* *\([0-9][0-9][0-9]\).*|\1|p' "$HEADERS" | tail -n 1)
+            [ -n "$HTTP" ] || HTTP=$(grep -o 'HTTP/1\.[01] [0-9][0-9][0-9]' "$HEADERS" | tail -n 1 | cut -d' ' -f2)
+        fi
+        rm -f "${TMP_DIR}/code"
+        refuse_redirect
+    fi
+    BODY=""
+    case "$HTTP" in
+        200)
+            TOKEN=$(printf '%s' "$ANSWER" | grep -o '"pass":"kip_[0-9a-f]*' | grep -o 'kip_[0-9a-f]*')
+            MAKER=$(printf '%s' "$ANSWER" | grep -o '"maker":"[^"]*' | sed 's/^"maker":"//' | tr -d '\001-\037\177')
+            ANSWER=""
+            [ -n "$TOKEN" ] && return 0
+            warn "Error: Unexpected answer from the server."
+            exit 1
+            ;;
+        403) warn "The code is not valid." ;;
+        429) warn "Too many tries; wait a minute." ;;
+        *)
+            warn "Error: Unexpected answer from the server."
+            exit 1
+            ;;
+    esac
+    return 1
+}
+
+PAIRED=""
+if [ -z "$TOKEN" ]; then
+    echo ""
+    say "To install, a one-time code is needed."
+    say "Server:  %s" "${SERVER_URL}"
+    say "Project: %s (%s)" "${PROJECT}" "${REF}"
+    say "Make the code on a device where you are signed in, in the KOVAL panel or with:"
+    echo "  koval install-code ${PROJECT} --ref ${REF}"
+    warn "Type this code only into an installer that you started yourself. Do not tell it to anybody, KOVAL never asks for it by phone or mail."
+    case "$SERVER_URL" in
+        https://*|http://127.0.0.1|http://127.0.0.1:*|http://localhost|http://localhost:*) ;;
+        *) warn "Warning: %s is plain http: others on the network can read what is sent." "${SERVER_URL}" ;;
+    esac
+    GIVEN="${KOVAL_INSTALL_CODE:-}"
+    unset KOVAL_INSTALL_CODE
+    TTY=""
+    if (: < /dev/tty) 2>/dev/null; then TTY="yes"; fi
+    if [ -z "$GIVEN" ] && [ -z "$TTY" ]; then
+        warn "Error: there is no terminal to type the code at. Give it in KOVAL_INSTALL_CODE, or a token in KOVAL_TOKEN."
+        exit 1
+    fi
+    TRIES=0
+    while :; do
+        CODE="$GIVEN"
+        if [ -z "$CODE" ]; then
+            translate "Code: "
+            printf '%s' "$T" > /dev/tty
+            read -r CODE < /dev/tty || exit 1
+        fi
+        CODE=$(printf '%s' "$CODE" | tr -cd 'A-Za-z0-9')
+        if exchange; then break; fi
+        TRIES=$((TRIES + 1))
+        if [ -n "$GIVEN" ] || [ "$TRIES" -ge 3 ]; then
+            say "Make a new code: koval install-code %s --ref %s" "${PROJECT}" "${REF}"
+            exit 1
+        fi
+    done
+    CODE=""
+    PAIRED="yes"
+    say "The code was made by %s. The description of this computer (processor, memory, disks, graphics) goes to that account, and what you install is their build." "${MAKER}"
+    if [ -z "$GIVEN" ]; then
+        translate "Enter to go on, Ctrl+C to stop: "
+        printf '%s' "$T" > /dev/tty
+        read -r CHOICE < /dev/tty || exit 1
+    fi
+    GIVEN=""
+fi
+keep_token
 
 fetch "$PROBE_PATH" "${SERVER_URL}/probe/static/${TARGET_ARCH}"
 
@@ -239,14 +376,9 @@ trap - INT
 say "--> Requesting optimal build from Koval Server..."
 INSTALL_URL="${SERVER_URL}/forge/install?project={{PROJECT_Q}}&ref={{REF_Q}}${TARGET_QUERY}"
 if [ "$CLIENT" = "curl" ]; then
-    fetch "${TMP_DIR}/response" "$INSTALL_URL" -X POST \
-        -H "Content-Type: application/json" \
-        -H "Authorization: Bearer ${TOKEN}" \
-        -d @"$PROFILE_PATH"
+    fetch_signed "${TMP_DIR}/response" "$INSTALL_URL" -X POST -H "Content-Type: application/json" -d @"$PROFILE_PATH"
 else
-    fetch "${TMP_DIR}/response" "$INSTALL_URL" --post-file="$PROFILE_PATH" \
-        --header="Content-Type: application/json" \
-        --header="Authorization: Bearer ${TOKEN}"
+    fetch_signed "${TMP_DIR}/response" "$INSTALL_URL" --post-file="$PROFILE_PATH" --header="Content-Type: application/json"
 fi
 RESPONSE=$(cat "${TMP_DIR}/response")
 
@@ -269,10 +401,11 @@ elif [ "$STATUS" = "building" ]; then
         SPENT=$((SPENT + 2))
         ANSWERED="yes"
         if [ "$CLIENT" = "curl" ]; then
-            ask "${TMP_DIR}/status" "${SERVER_URL}/build/${JOB_ID}/status" --max-time 30 -H "Authorization: Bearer ${TOKEN}" || ANSWERED=""
+            ask_signed "${TMP_DIR}/status" "${SERVER_URL}/build/${JOB_ID}/status" --max-time 30 || ANSWERED=""
         else
-            ask "${TMP_DIR}/status" "${SERVER_URL}/build/${JOB_ID}/status" -T 30 --header="Authorization: Bearer ${TOKEN}" || ANSWERED=""
+            ask_signed "${TMP_DIR}/status" "${SERVER_URL}/build/${JOB_ID}/status" -T 30 || ANSWERED=""
         fi
+        [ -n "$ANSWERED" ] || pass_over
         STATUS_RESP=$(cat "${TMP_DIR}/status" 2>/dev/null || true)
         # A server that is restarted does not answer for a while; its jobs stay. busybox wget cannot tell
         # that from a refusal, so every failed request is repeated and the last error is shown.
@@ -358,11 +491,7 @@ esac
 
 say "--> Downloading optimized binary archive..."
 BIN_PATH="${TMP_DIR}/archive.tar.gz"
-if [ "$CLIENT" = "curl" ]; then
-    fetch "$BIN_PATH" "$FULL_DOWNLOAD_URL" -H "Authorization: Bearer ${TOKEN}"
-else
-    fetch "$BIN_PATH" "$FULL_DOWNLOAD_URL" --header="Authorization: Bearer ${TOKEN}"
-fi
+fetch_signed "$BIN_PATH" "$FULL_DOWNLOAD_URL"
 
 # The archive is compared with the SHA-256 the server states: always, unless the
 # user has said that an unchecked download is acceptable.
@@ -404,11 +533,7 @@ if [ -n "$KEYS_PINNED" ] && command -v koval >/dev/null 2>&1; then
     BUNDLE_PATH="${TMP_DIR}/provenance.json"
     BUNDLE_URL="${FULL_DOWNLOAD_URL%/binary}/provenance"
     GOT_BUNDLE="yes"
-    if [ "$CLIENT" = "curl" ]; then
-        ask "$BUNDLE_PATH" "$BUNDLE_URL" -H "Authorization: Bearer ${TOKEN}" || GOT_BUNDLE=""
-    else
-        ask "$BUNDLE_PATH" "$BUNDLE_URL" --header="Authorization: Bearer ${TOKEN}" || GOT_BUNDLE=""
-    fi
+    ask_signed "$BUNDLE_PATH" "$BUNDLE_URL" || GOT_BUNDLE=""
     if [ -z "$GOT_BUNDLE" ]; then cat "$ERRORS" >&2; fi
     if [ -z "$GOT_BUNDLE" ]; then
         warn "Error: keys are pinned in %s, but the server gave no signed provenance for this build. Nothing was installed." "${KEYS_FILE}"

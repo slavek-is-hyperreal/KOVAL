@@ -134,7 +134,7 @@ pub const POLL_LIMIT_FACTOR: usize = 6;
 
 /// Sliding window rate limit (last 60 seconds) per principal row. `poll`
 /// selects the separate bucket of cheap status polls.
-fn rate_limit_check(conn: &Connection, token_id: i64, now: Timestamp, limit: usize, poll: bool) -> Result<(), AuthError> {
+pub(crate) fn rate_limit_check(conn: &Connection, token_id: i64, now: Timestamp, limit: usize, poll: bool) -> Result<(), AuthError> {
     let limit = if poll { limit.saturating_mul(POLL_LIMIT_FACTOR) } else { limit };
     let window_duration = crate::clock::secs(60);
     let since_time = now - window_duration;
@@ -219,6 +219,10 @@ pub fn authenticate_request(
     limit: usize,
     need: Need,
 ) -> Result<Token, AuthError> {
+    // An install pass is known only to the routes of `routes::passes`.
+    if raw_token.starts_with(crate::passes::PASS_PREFIX) {
+        return Err(AuthError::Forbidden("an install pass reaches only the build it was made for"));
+    }
     if !oidc::looks_like_jwt(raw_token) {
         let t = authenticate_break_glass(conn, raw_token, now)?;
         rate_limit_check(conn, t.id, now, limit, need == Need::Poll)?;
@@ -229,12 +233,15 @@ pub fn authenticate_request(
         Err(OidcError::Invalid(r)) => return Err(AuthError::Oidc(r)),
         Err(OidcError::NoRole) => return Err(AuthError::Forbidden("token carries no KOVAL role")),
     };
+    // What a code or pass of this person may still do follows what was seen last.
+    db::note_build_role(conn, &id.sub, id.roles.build)?;
     if need == Need::Build && !id.roles.build {
         return Err(AuthError::Forbidden("role koval-build is required"));
     }
     let hash = format!("oidc${}", sha256_hex(&id.sub));
     let name = format!("oidc:{}", id.preferred_username.as_deref().unwrap_or(&id.sub));
     let token = db::upsert_oidc_principal(conn, &id.sub, &hash, &name, &crate::clock::stored(now), id.roles.admin)?;
+    db::note_build_role(conn, &id.sub, id.roles.build)?;
     if !token.is_active {
         return Err(AuthError::InactiveToken);
     }

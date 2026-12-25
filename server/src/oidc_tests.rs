@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-struct TestKey {
+pub(crate) struct TestKey {
     kid: String,
     alg: Algorithm,
     pkcs8: Vec<u8>,
@@ -24,7 +24,7 @@ struct TestKey {
 }
 
 impl TestKey {
-    fn new(kid: &str, p384: bool) -> TestKey {
+    pub(crate) fn new(kid: &str, p384: bool) -> TestKey {
         let rng = SystemRandom::new();
         let a = if p384 { &ECDSA_P384_SHA384_FIXED_SIGNING } else { &ECDSA_P256_SHA256_FIXED_SIGNING };
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(a, &rng).unwrap().as_ref().to_vec();
@@ -45,7 +45,7 @@ impl TestKey {
             "x": B64.encode(&self.public[1..1 + n]), "y": B64.encode(&self.public[1 + n..]),
         })
     }
-    fn mint(&self, claims: &Value) -> String {
+    pub(crate) fn mint(&self, claims: &Value) -> String {
         let mut h = Header::new(self.alg);
         h.kid = Some(self.kid.clone());
         jsonwebtoken::encode(&h, claims, &EncodingKey::from_ec_der(&self.pkcs8)).unwrap()
@@ -61,7 +61,7 @@ struct IdpState {
     discovery_issuer: Arc<Mutex<Option<String>>>,
 }
 
-struct Idp {
+pub(crate) struct Idp {
     st: IdpState,
     issuer: String,
 }
@@ -79,7 +79,7 @@ async fn jwks(State(s): State<IdpState>) -> Json<Value> {
 }
 
 impl Idp {
-    async fn start(keys: &[&TestKey]) -> Idp {
+    pub(crate) async fn start(keys: &[&TestKey]) -> Idp {
         let st = IdpState {
             base: Arc::new(Mutex::new(String::new())),
             keys: Arc::new(Mutex::new(keys.iter().map(|k| k.jwk()).collect())),
@@ -103,7 +103,7 @@ impl Idp {
     fn jwks_hits(&self) -> usize {
         self.st.jwks_hits.load(Ordering::SeqCst)
     }
-    fn cfg(&self) -> OidcConfig {
+    pub(crate) fn cfg(&self) -> OidcConfig {
         let issuer = self.issuer.clone();
         config_from_lookup(&|k| match k {
             "KOVAL_OIDC_ISSUER" => Some(issuer.clone()),
@@ -112,7 +112,7 @@ impl Idp {
         })
         .unwrap()
     }
-    fn claims(&self, roles: &[&str]) -> Value {
+    pub(crate) fn claims(&self, roles: &[&str]) -> Value {
         let now = crate::clock::unix_now();
         json!({
             "iss": self.issuer, "aud": ["koval-api", "account"], "sub": "user-1",
@@ -135,7 +135,7 @@ async fn check(v: &OidcVerifier, token: &str) -> Result<Identity, OidcError> {
     v.verify(token)
 }
 
-fn with(c: &Value, k: &str, val: Value) -> Value {
+pub(crate) fn with(c: &Value, k: &str, val: Value) -> Value {
     let mut c = c.clone();
     c[k] = val;
     c

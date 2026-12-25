@@ -14,6 +14,7 @@ use crate::queue::{Job, QueueError};
 pub struct InstallParams {
     #[serde(rename = "ref")]
     pub git_ref: Option<String>,
+    /// Gone: a secret does not belong in an address. Refused, not ignored.
     pub token: Option<String>,
     /// How long the installer lets the probe measure: `quick`, `standard` or `full`.
     pub probe: Option<String>,
@@ -72,19 +73,6 @@ pub fn validate_install_project(project: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-pub fn validate_install_token(token: &str) -> Result<(), &'static str> {
-    if token.len() > 512 {
-        return Err("Invalid token: too long");
-    }
-    if !token
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | '+' | '/' | '=' | '-'))
-    {
-        return Err("Invalid token: character not allowed");
-    }
-    Ok(())
-}
-
 /// Validate a `host[:port]` string (also bracketed IPv6 literals).
 pub fn validate_host(host: &str) -> Result<(), &'static str> {
     if host.is_empty() || host.len() > 255 {
@@ -113,7 +101,8 @@ pub fn resolve_server_url(host_header: Option<&str>, public_url: Option<&str>) -
     }
     let host = host_header.unwrap_or("localhost:8090");
     validate_host(host)?;
-    let scheme = if host.starts_with("localhost") || host.starts_with("127.0.0.1") || host.starts_with("0.0.0.0") {
+    let name = host.rsplit_once(':').map_or(host, |(n, _)| n);
+    let scheme = if matches!(name, "localhost" | "127.0.0.1" | "0.0.0.0") {
         "http"
     } else {
         "https"
@@ -137,6 +126,12 @@ fn translations(template: &str) -> String {
     out + "    esac"
 }
 
+/// The line a person types on the other computer; it holds no secret.
+pub fn command_line(server_url: &str, project: &str, git_ref: &str) -> String {
+    let url = format!("{server_url}/install/{}?ref={}", percent_encode(project), percent_encode(git_ref));
+    format!("curl -fsS {} | sh", shell_quote(&url))
+}
+
 /// Validate all inputs and render the installer template. Every substituted value
 /// is emitted as a single-quoted shell literal (`{{X}}` placeholders include quotes);
 /// `{{PROJECT_Q}}`/`{{REF_Q}}` are percent-encoded values for use in a query string.
@@ -145,7 +140,6 @@ pub fn render_install_script(
     server_url: &str,
     project: &str,
     git_ref: &str,
-    token: &str,
     probe: ProbeChoice<'_>,
 ) -> Result<String, String> {
     // A strict list: the value ends up in a shell script.
@@ -156,7 +150,6 @@ pub fn render_install_script(
     };
     validate_install_project(project).map_err(String::from)?;
     crate::worker::validate_git_ref(git_ref)?;
-    validate_install_token(token).map_err(String::from)?;
     // server_url is built from validated parts, but re-check the charset defensively.
     let host_part = server_url
         .strip_prefix("https://")
@@ -173,7 +166,8 @@ pub fn render_install_script(
         .replace("{{REF_Q}}", &percent_encode(git_ref))
         .replace("{{PROJECT}}", &shell_quote(project))
         .replace("{{REF}}", &shell_quote(git_ref))
-        .replace("{{TOKEN}}", &shell_quote(token)))
+        // both charsets were checked above: neither needs escaping in JSON
+        .replace("{{WHAT_JSON}}", &shell_quote(&format!("\"project\":\"{project}\",\"ref\":\"{git_ref}\""))))
 }
 
 pub async fn install_script_handler(
@@ -192,17 +186,19 @@ pub async fn install_script_handler(
     if let Err(e) = crate::source::check_request(&project) {
         return crate::apierr::err(StatusCode::BAD_REQUEST, e);
     }
+    if params.token.is_some() {
+        return crate::apierr::err(StatusCode::BAD_REQUEST, "?token= was removed: the installer asks for a one-time code (koval install-code), or takes KOVAL_TOKEN");
+    }
     let template = include_str!("../assets/install.sh");
 
     // Without ?ref=: the project's default branch, whatever its name.
     let git_ref = params.git_ref.unwrap_or_else(|| "HEAD".to_string());
-    let token = params.token.unwrap_or_default();
 
     let choice = ProbeChoice {
         level: params.probe.as_deref(),
         ask: std::env::var("KOVAL_ASK_PROBE_LEVEL").is_ok_and(|v| v == "1"),
     };
-    let rendered = match render_install_script(template, &server_url, &project, &git_ref, &token, choice) {
+    let rendered = match render_install_script(template, &server_url, &project, &git_ref, choice) {
         Ok(r) => r,
         Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, e),
     };
@@ -243,29 +239,46 @@ pub async fn forge_install_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(params): Query<ForgeInstallParams>,
-    Json(hardware): Json<schema::HardwareProfile>,
-) -> impl IntoResponse {
-    // 1. Authenticate and enforce rate-limiting
-    let auth_header = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "));
-
-    let token_str = match auth_header {
-        Some(t) => t,
-        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
+    body: axum::body::Bytes,
+) -> axum::response::Response {
+    // 1. Authenticate and enforce rate-limiting, before the body is looked at.
+    let Some(token_str) = crate::routes::passes::bearer(&headers) else {
+        return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header");
     };
-
     let now = crate::clock::now();
-    
-    // Scoped lock for DB operations
-    let token = {
+    let with_pass = token_str.starts_with(crate::passes::PASS_PREFIX);
+    let owner = {
         let conn = state.conn.lock().unwrap();
-        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build) {
-            Ok(t) => t,
-            Err(e) => return auth::error_response(&e),
+        if with_pass {
+            match crate::routes::passes::pass_of(&state, &conn, token_str, false) {
+                Ok(pass) => pass.owner,
+                Err(r) => return r,
+            }
+        } else {
+            match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build) {
+                Ok(t) => t.id,
+                Err(e) => return auth::error_response(&e),
+            }
         }
     };
+    let hardware: schema::HardwareProfile = match crate::routes::parse_json(&body) {
+        Ok(h) => h,
+        Err(r) => return r,
+    };
+
+    // A pass says what is built; the request says only for what userland.
+    let mut params = params;
+    let request_hash = crate::passes::pass_hash(&format!("{}\n{}", params.target.as_deref().unwrap_or(""), String::from_utf8_lossy(&body)));
+    if with_pass {
+        let pass = {
+            let conn = state.conn.lock().unwrap();
+            match crate::passes::find(&conn, token_str, crate::clock::unix_now()) {
+                Ok(p) => p,
+                Err(e) => return crate::routes::passes::refusal(e),
+            }
+        };
+        (params.project, params.git_ref, params.binary, params.package) = (pass.project, pass.git_ref, None, None);
+    }
 
     if let Err(e) = crate::source::check_request(&params.project) {
         return crate::apierr::err(StatusCode::BAD_REQUEST, e);
@@ -294,7 +307,7 @@ pub async fn forge_install_handler(
     let job_id = Uuid::new_v4().to_string();
     let job = Job {
         id: job_id.clone(),
-        token_id: token.id,
+        token_id: owner,
         project: params.project.clone(),
         git_ref: params.git_ref.clone(),
         hardware,
@@ -307,11 +320,30 @@ pub async fn forge_install_handler(
         options: Default::default(),
     };
 
-    // 4. Save job state in database
+    // 4. Save job state in database. A pass makes one job: looked at and bound
+    // under one lock, so two requests at once make one.
+    let mut bound = None;
     {
         let conn = state.conn.lock().unwrap();
         if let Err(r) = crate::routes::still_active(&conn, job.token_id) {
             return r;
+        }
+        if with_pass {
+            let pass = match crate::passes::find(&conn, token_str, crate::clock::unix_now()) {
+                Ok(p) => p,
+                Err(e) => return crate::routes::passes::refusal(e),
+            };
+            if let Some(made) = pass.job_id {
+                if pass.request_hash.as_deref() == Some(request_hash.as_str()) {
+                    return (StatusCode::OK, Json(serde_json::json!({"status": "building", "job_id": made}))).into_response();
+                }
+                return crate::apierr::err(StatusCode::CONFLICT, "This install pass has made its one build");
+            }
+            if let Err(e) = crate::passes::bind(&conn, pass.id, Some(&job.id), Some(&request_hash)) {
+                return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e));
+            }
+            eprintln!("install pass {}: build {} begun", pass.id, job.id);
+            bound = Some(pass.id);
         }
         if let Err(e) = db::insert_job(
             &conn,
@@ -352,6 +384,10 @@ pub async fn forge_install_handler(
                     Some(&finished_now),
                     Some("Build queue is full. Service temporarily unavailable."),
                 ).ok();
+                // the pass may try again
+                if let Some(id) = bound {
+                    crate::passes::bind(&conn, id, None, None).ok();
+                }
             }
             crate::apierr::err(StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.")
         }
@@ -363,7 +399,7 @@ pub async fn forge_install_handler(
 
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 #[path = "install_script_tests.rs"]
-mod script_tests;
+pub(crate) mod script_tests;
 
 #[cfg(test)]
 mod tests {
@@ -593,10 +629,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn install_script_rejects_hostile_token() {
-        for t in ["%24%28id%29", "%60id%60", "a%3Bid", "a%27b", "a%0Aid", "a%22b", "a%20b"] {
+    async fn a_token_in_the_address_is_refused() {
+        for t in ["abc_123", "%24%28id%29", ""] {
             let (st, _) = get_install(&format!("/install/proj?token={}", t), "localhost:8090").await;
             assert_eq!(st, StatusCode::BAD_REQUEST, "token {}", t);
+        }
+    }
+
+    #[test]
+    fn only_this_computer_is_addressed_over_http() {
+        for (host, scheme) in [("localhost:8090", "http"), ("127.0.0.1", "http"), ("127.0.0.1.example.org", "https"), ("localhost.example.org:80", "https")] {
+            assert!(resolve_server_url(Some(host), None).unwrap().starts_with(&format!("{scheme}://")), "{host}");
         }
     }
 
@@ -611,7 +654,7 @@ mod tests {
     #[tokio::test]
     async fn install_script_renders_valid_values_single_quoted() {
         let (st, body) = get_install(
-            "/install/https%3A%2F%2Fgithub.com%2Fex%2Fp?ref=v1.0&token=abc_123",
+            "/install/https%3A%2F%2Fgithub.com%2Fex%2Fp?ref=v1.0",
             "localhost:8090",
         )
         .await;
@@ -641,11 +684,10 @@ mod tests {
     #[test]
     fn render_rejects_shell_metacharacters() {
         for bad in ["a\"b", "a$(id)", "a`id`", "a;b", "a'b", "a\nb", "a b", "a\\b"] {
-            assert!(render_install_script(TPL, "https://h", bad, "main", "", ProbeChoice::default()).is_err(), "project {:?}", bad);
-            assert!(render_install_script(TPL, "https://h", "p", bad, "", ProbeChoice::default()).is_err(), "ref {:?}", bad);
-            assert!(render_install_script(TPL, "https://h", "p", "main", bad, ProbeChoice::default()).is_err(), "token {:?}", bad);
+            assert!(render_install_script(TPL, "https://h", bad, "main", ProbeChoice::default()).is_err(), "project {:?}", bad);
+            assert!(render_install_script(TPL, "https://h", "p", bad, ProbeChoice::default()).is_err(), "ref {:?}", bad);
         }
-        assert!(render_install_script(TPL, "https://h\";id", "p", "main", "", ProbeChoice::default()).is_err());
+        assert!(render_install_script(TPL, "https://h\";id", "p", "main", ProbeChoice::default()).is_err());
     }
 
     #[test]
@@ -655,7 +697,7 @@ mod tests {
             "https://koval.example.com:8443",
             "https://github.com/ex/p+q.git",
             "release/v1.0",
-            "tok_AbC-1.2~3+/=", ProbeChoice::default())
+            ProbeChoice::default())
         .unwrap();
         assert!(s.contains("PROJECT='https://github.com/ex/p+q.git'"));
         assert!(s.contains("project=https%3A%2F%2Fgithub.com%2Fex%2Fp%2Bq.git"));
@@ -680,7 +722,7 @@ mod tests {
 
     /// Runs the level selection of the rendered script and returns the probe's arguments.
     fn probe_arguments(choice: ProbeChoice<'_>, env: &[(&str, &str)]) -> Result<String, String> {
-        let script = render_install_script(include_str!("../assets/install.sh"), "https://h", "p", "main", "", choice)?;
+        let script = render_install_script(include_str!("../assets/install.sh"), "https://h", "p", "main", choice)?;
         let part = |from: &str, to: &str| &script[script.find(from).unwrap()..script.find(to).unwrap()];
         // The selection speaks through the script's own message functions.
         let texts = part("KOVAL_L=", "# A line that replaces itself");
@@ -717,7 +759,7 @@ mod tests {
     #[test]
     fn the_installer_speaks_polish_and_falls_back_to_english() {
         assert_eq!(crate::LANGUAGES.faults(), Vec::<String>::new());
-        let script = render_install_script(TPL, "https://h", "p", "main", "", ProbeChoice::default()).unwrap();
+        let script = render_install_script(TPL, "https://h", "p", "main", ProbeChoice::default()).unwrap();
         let from = script.find("KOVAL_L=").unwrap();
         let to = script.find("# A line that replaces itself").unwrap();
         let run = |lang: &str, call: &str| {
@@ -743,7 +785,7 @@ mod tests {
     #[test]
     fn the_probe_level_of_the_address_is_one_of_three_words() {
         const TPL: &str = "L={{PROBE_LEVEL}} A={{PROBE_ASK}}";
-        let render = |level, ask| render_install_script(TPL, "https://h", "p", "main", "", ProbeChoice { level, ask });
+        let render = |level, ask| render_install_script(TPL, "https://h", "p", "main", ProbeChoice { level, ask });
         assert_eq!(render(None, false).unwrap(), "L='' A=0");
         assert_eq!(render(Some("standard"), true).unwrap(), "L='standard' A=1");
         for bad in ["", "Full", "quick ", "full';id;'", "$(id)"] {

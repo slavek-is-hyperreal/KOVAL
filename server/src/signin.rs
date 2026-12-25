@@ -26,6 +26,8 @@ const ADDRESSES: usize = 4096;
 /// Shared state of signing in (one per server, held by `AuthSettings`).
 #[derive(Default)]
 pub struct SignIn {
+    /// Wrong pairing codes per address (`passes`).
+    pub codes: crate::passes::Throttle,
     failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
 }
 

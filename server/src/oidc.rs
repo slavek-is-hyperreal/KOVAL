@@ -23,6 +23,8 @@ pub struct OidcConfig {
     /// Client id whose roles are read from `resource_access`.
     pub role_client: String,
     pub algs: Vec<Algorithm>,
+    /// The `azp` values of service accounts (`KOVAL_OIDC_SERVICE_CLIENTS`).
+    pub service_clients: Vec<String>,
     /// Accepted `azp` values (the OAuth client that obtained the token).
     pub allowed_clients: Vec<String>,
     /// The public client `koval login` uses, announced by `GET /auth/config`.
@@ -89,9 +91,10 @@ pub fn config_from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<OidcCo
     }
     let cli_client_id = get("KOVAL_OIDC_CLI_CLIENT").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "koval-cli".into());
     let mut allowed_clients = list(&get("KOVAL_OIDC_CLIENTS").unwrap_or_else(|| format!("{cli_client_id},koval-panel")));
-    allowed_clients.extend(list(&get("KOVAL_OIDC_SERVICE_CLIENTS").unwrap_or_default()));
+    let service_clients = list(&get("KOVAL_OIDC_SERVICE_CLIENTS").unwrap_or_default());
+    allowed_clients.extend(service_clients.clone());
     let role_client = get("KOVAL_OIDC_ROLE_CLIENT").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "koval-api".into());
-    Ok(OidcConfig { issuer, audience, role_client, algs, allowed_clients, cli_client_id })
+    Ok(OidcConfig { issuer, audience, role_client, algs, service_clients, allowed_clients, cli_client_id })
 }
 
 /// What KOVAL permission a token carries (composites are expanded by Keycloak).
