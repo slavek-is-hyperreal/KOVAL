@@ -18,7 +18,7 @@ Authorization: Bearer <token>
 - A missing, invalid, expired or revoked token gets `401`. After many failed sign-ins from one client address, a bearer that is no JWT gets `429` instead (see [Rate Limiting](#rate-limiting)).
 - A valid access token without enough role gets `403` with the code `KV-A0003` in the body. A break-glass token is an administrator's and may do everything.
 - A request body that is not valid JSON for the endpoint gets `422`.
-- Request bodies are limited to 50 MiB, a hardware profile for `POST /forge/install` to 1 MiB, `POST /install-codes` and `POST /install-pass` to 4 KiB. Longer ones get `413`. The bearer is checked before the body is read.
+- Request bodies are limited to 50 MiB, a hardware profile for `POST /forge/install` to 1 MiB, `POST /install-codes` and `POST /install-pass` to 4 KiB. Longer ones get `413` with one line of plain text. The bearer is checked before the body is read.
 - Timestamps the server stores are ISO 8601 in UTC, written with the offset `+00:00` (the examples below use `Z` for brevity).
 
 Required permission per endpoint (role, each role includes the one above it):
@@ -39,7 +39,7 @@ Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP stat
 {"schema": 1, "code": "KV-A0002", "message": "Invalid token"}
 ```
 
-`code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`413`/`415`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. Exceptions: cancelling a finished job is `409` `KV-C0002`; a build that `POST /plan` sees would fail is `422` with its `KV-B` code; the deadline of `POST /plan` is `504` `KV-I0004`, with its own message. Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
+`code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`415`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. Exceptions: cancelling a finished job is `409` `KV-C0002`; a build that `POST /plan` sees would fail is `422` with its `KV-B` code; the deadline of `POST /plan` is `504` `KV-I0004`, with its own message. Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
 
 ### Rate Limiting
 The API enforces a sliding-window rate limit per principal (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`). Every authenticated request counts, with one exception: `GET /build/{id}/status` polls are counted in a separate bucket with six times the limit (default 120 per 60 seconds), so waiting for a job does not use up the budget for other requests.
