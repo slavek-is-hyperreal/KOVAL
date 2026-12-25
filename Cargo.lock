@@ -953,6 +953,18 @@ name = "koval-lang"
 version = "0.1.0"
 
 [[package]]
+name = "koval-log"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "jiff",
+ "koval-plugin-format",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "koval-panel"
 version = "0.1.0"
 dependencies = [
@@ -1580,7 +1592,9 @@ dependencies = [
  "jiff",
  "jsonwebtoken",
  "koval-lang",
+ "koval-log",
  "koval-provenance",
+ "libc",
  "reqwest",
  "ring",
  "rusqlite",
