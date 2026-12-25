@@ -85,8 +85,8 @@ pub struct Imported {
     pub digest: String,
     pub id: String,
     pub version: String,
-    /// Good files for a plugin that was here; it stays off or blocked.
-    pub mended: bool,
+    /// `waiting`, or the state that a plugin keeps which only got good files.
+    pub state: State,
 }
 
 pub struct Store {
@@ -277,7 +277,7 @@ impl Store {
         if let Some(first) = owner.into_iter().next() {
             return Err(Refused::OtherPublisher(first.publisher));
         }
-        let imported = |mended| Imported { digest: found.digest.clone(), id: m.id.clone(), version: m.version.clone(), mended };
+        let imported = |state| Imported { digest: found.digest.clone(), id: m.id.clone(), version: m.version.clone(), state };
         let known = tables::find(&tx, &found.digest)?;
         if known.as_ref().is_some_and(can_be_mended) {
             // Off or blocked it stays.
@@ -287,7 +287,7 @@ impl Store {
             )?;
             tx.commit()?;
             step("recorded");
-            return Ok(imported(true));
+            return Ok(imported(State::Disabled));
         }
         if let Some(row) = known.as_ref().filter(|r| r.state != State::Removed) {
             return Err(Refused::Known(row.state));
@@ -309,7 +309,7 @@ impl Store {
         }
         tx.commit()?;
         step("recorded");
-        Ok(imported(false))
+        Ok(imported(State::Waiting))
     }
 
     /// Throws a package away that waits. One that was authorized before keeps

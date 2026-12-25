@@ -99,7 +99,7 @@ pub async fn import_handler(State(state): State<AppState>, Extension(caller): Ex
     let conn = state.conn.clone();
     let work = move || store.import(&conn, &asked.file, By::Person(caller.id), crate::clock::unix_now());
     match tokio::task::spawn_blocking(work).await {
-        Ok(Ok(i)) => (StatusCode::CREATED, Json(json!({"schema": 1, "digest": i.digest, "id": i.id, "version": i.version, "state": if i.mended { "disabled" } else { "waiting" }}))).into_response(),
+        Ok(Ok(i)) => (StatusCode::CREATED, Json(json!({"schema": 1, "digest": i.digest, "id": i.id, "version": i.version, "state": i.state}))).into_response(),
         Ok(Err(e)) => refusal(&e),
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("plugin import: {e}")),
     }

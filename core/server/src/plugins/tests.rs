@@ -698,8 +698,9 @@ fn a_block_makes_no_good_files() {
         assert!(w.act(PLUGIN, &old, consent()).is_err());
         assert_eq!(w.state(&new), Some(State::Enabled), "the good version goes on");
         // Good files again: the block stays until somebody consents.
-        w.import("doctor-0.1.0.kovalplugin").unwrap();
+        let answer = w.store.import(&w.conn, "doctor-0.1.0.kovalplugin", ADMIN, NOW).unwrap();
         let row = w.row(&old);
+        assert_eq!(answer.state, row.state, "the answer says what is recorded");
         assert_eq!((row.state, row.blocked_at.is_some(), row.reason.as_deref()), (if gone { State::Waiting } else { State::Blocked }, true, Some("stolen key")));
         w.act(PLUGIN, &old, consent()).unwrap();
         w.start(&old, &w.job("done")).unwrap().copy(&w.conn, &w.store, 3, &w.dir.join("c"), NOW).unwrap();
