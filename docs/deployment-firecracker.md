@@ -174,39 +174,50 @@ in `<data dir>/artifacts` and take the same space as before; see
 ### Updating Firecracker and the guest kernel
 
 `deploy/setup.sh` does not do this: it leaves an installed Firecracker and a kernel named in `server.env` as they
-are. By hand, from the new checkout, with no build running (a restart ends running builds):
+are. By hand, in one terminal, from the new checkout, with no build running (a restart ends running builds).
+
+**1. Read the present settings.** Note what is printed. If one of the values is empty, stop here.
 
 ```bash
-DATA=$(sudo sed -n 's/^JOBS_BASE=\(.*\)\/jobs$/\1/p' /etc/koval/jail.conf)       # setup-host.sh needs the same directory again
+DATA=$(sudo sed -n 's/^JOBS_BASE=\(.*\)\/jobs$/\1/p' /etc/koval/jail.conf)
 OLD=$(sudo sed -n 's/^KOVAL_FC_KERNEL=//p' /etc/koval/server.env)
 ROOTFS=$(sudo sed -n 's/^KOVAL_FC_ROOTFS=//p' /etc/koval/server.env)
-IMAGES=$(dirname "$OLD"); echo "data: $DATA  kernel: $OLD  image: $ROOTFS"       # none of them may be empty
-KERNEL=/path/to/vmlinux-6.18.71-koval                                            # a name of its own, not the old one
+KERNEL=/path/to/vmlinux-6.18.71-koval      # the new kernel, under a name of its own
+RELEASE=/path/to/release-v1.19.0-x86_64
+IMAGES=$(dirname "$OLD"); NEW=$IMAGES/$(basename "$KERNEL"); BEFORE=/usr/local/lib/koval/before-$(date +%Y%m%d%H%M%S)
+printf '%s\n' "data: $DATA" "old kernel: $OLD" "new kernel: $NEW" "image: $ROOTFS" "way back: $BEFORE"
+```
 
-sudo systemctl stop koval.service
-BEFORE=/usr/local/lib/koval/before-$(date +%Y%m%d%H%M%S)                          # the way back
-sudo mkdir "$BEFORE" && sudo cp -a /usr/local/lib/koval/firecracker/{firecracker,jailer} /usr/local/libexec/koval/koval-jail "$BEFORE/"
-sudo KOVAL_DATA_DIR="$DATA" core/sandbox/setup-host.sh /path/to/release-v1.19.0-x86_64
-sudo deploy/setup-lib/root.sh copy-images "$IMAGES" "$KERNEL"
-sudo cmp "$KERNEL" "$IMAGES/$(basename "$KERNEL")"      # must say nothing: a file of that name is never replaced
-sudo core/sandbox/selftest.sh "$IMAGES/$(basename "$KERNEL")" "$ROOTFS"                # go on only when it says no FAIL
-sudo deploy/setup-lib/root.sh env-set --replace "KOVAL_FC_KERNEL=$IMAGES/$(basename "$KERNEL")"
+**2. Install and test.** This is one command that ends at the first error. `cmp` is there because `copy-images` never
+replaces a file of the same name. `setup-host.sh` needs the data directory again (without it the helper would point
+to `/srv/koval`) and installs the helper of the checkout too.
+
+```bash
+sudo systemctl stop koval.service && sudo mkdir "$BEFORE" &&
+sudo cp -a /usr/local/lib/koval/firecracker/{firecracker,jailer} /usr/local/libexec/koval/koval-jail "$BEFORE/" &&
+sudo KOVAL_DATA_DIR="${DATA:?}" core/sandbox/setup-host.sh "$RELEASE" &&
+sudo deploy/setup-lib/root.sh copy-images "$IMAGES" "$KERNEL" && sudo cmp "$KERNEL" "$NEW" &&
+sudo core/sandbox/selftest.sh "$NEW" "$ROOTFS" && echo "GOOD: go on with step 3"
+```
+
+**3. Only after `GOOD`:** use the new kernel and start. Otherwise take the way back below.
+
+```bash
+sudo deploy/setup-lib/root.sh env-set --replace "KOVAL_FC_KERNEL=$NEW"
 sudo systemctl start koval.service
 ```
 
-Without `KOVAL_DATA_DIR` `setup-host.sh` would point the helper to `/srv/koval`. It installs the helper of the
-checkout too. Then build one project of each language. The kernel and the helper are part of the cache key, so the
-first build of each project is slower. The kernels 6.18.68 and 6.18.71 start with Firecracker 1.18.0 and 1.19.0 in
-every combination.
+Then build one project of each language. The kernel and the helper are part of the cache key, so the first build of
+each project is slower. The kernels 6.18.68 and 6.18.71 start with Firecracker 1.18.0 and 1.19.0 in every combination.
 
-The way back, also when the self-test fails (then `server.env` still names the old kernel and `env-set` changes
-nothing). The old kernel file stays where it was:
+**The way back**, from any point after the copies were made. The old kernel file stays where it was. In a new terminal
+set `BEFORE` (`ls -d /usr/local/lib/koval/before-*`) and `OLD` (the old kernel of step 1) again.
 
 ```bash
 sudo systemctl stop koval.service
-sudo install -m 0755 "$BEFORE/firecracker" "$BEFORE/jailer" /usr/local/lib/koval/firecracker/
-sudo install -m 0755 "$BEFORE/koval-jail" /usr/local/libexec/koval/koval-jail
-sudo deploy/setup-lib/root.sh env-set --replace "KOVAL_FC_KERNEL=$OLD"
+sudo install -m 0755 "${BEFORE:?}/firecracker" "$BEFORE/jailer" /usr/local/lib/koval/firecracker/ &&
+sudo install -m 0755 "$BEFORE/koval-jail" /usr/local/libexec/koval/koval-jail &&
+sudo deploy/setup-lib/root.sh env-set --replace "KOVAL_FC_KERNEL=${OLD:?}" &&
 sudo systemctl start koval.service
 ```
 
