@@ -1117,7 +1117,8 @@ fn installer_asks_for_the_password_once_when_it_is_refused() {
     for shell in shells_and_bash() {
         let m = Machine::new(shell);
         let root = m.root.display().to_string();
-        // The stand-in of `Machine` writes down the call and fails.
+        // Not with `echo`, which would take "-n" for its own.
+        m.script("sudo", &format!("printf '%s\\n' \"$*\" >> '{root}/sudo-called'; exit 1"));
         let here = |s: String| s.replace("\"/usr/local/bin\"", &format!("\"{root}/local/bin\"")).replace("\"/var/lib/", &format!("\"{root}/var/"));
         let r = m.run_in_a_terminal(Served::of(&[file("prog")]), "y\n", here);
         assert!(!r.ok, "{shell:?}: {}", r.out);
