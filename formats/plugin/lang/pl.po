@@ -1,0 +1,521 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: formats/plugin/src/function.rs formats/plugin/src/manifest.rs
+msgid "a list is longer than {max} entries"
+msgstr "lista ma więcej niż {max} pozycji"
+
+#: formats/plugin/src/function.rs formats/plugin/src/manifest.rs
+msgid "not a plain name: {value}"
+msgstr "to nie jest prosta nazwa: {value}"
+
+#: formats/plugin/src/function.rs
+msgid "a choice has no choices"
+msgstr "wybór nie ma żadnej możliwości"
+
+#: formats/plugin/src/function.rs
+msgid "a ref points to a thing or to koval:job"
+msgstr "odnośnik (ref) wskazuje na rzecz albo na koval:job"
+
+#: formats/plugin/src/function.rs
+msgid "choices belong to the type choice"
+msgstr "choices należy do typu choice"
+
+#: formats/plugin/src/function.rs
+msgid "max_length belongs to a text"
+msgstr "max_length należy do tekstu"
+
+#: formats/plugin/src/function.rs
+msgid "min and max belong to a number"
+msgstr "min i max należą do liczby"
+
+#: formats/plugin/src/function.rs
+msgid "then names a question that does not exist"
+msgstr "then wskazuje pytanie, którego nie ma"
+
+#: formats/plugin/src/function.rs
+msgid "this version of KOVAL knows version 0 of the functional description"
+msgstr "ta wersja KOVAL-a zna wersję 0 opisu funkcji"
+
+#: formats/plugin/src/function.rs
+msgid "the functional description has no question and no action"
+msgstr "opis funkcji nie ma ani pytania, ani działania"
+
+#: formats/plugin/src/function.rs
+msgid "a unit belongs to a number"
+msgstr "jednostka należy do liczby"
+
+#: formats/plugin/src/function.rs
+msgid "states belong to the type state"
+msgstr "states należy do typu state"
+
+#: formats/plugin/src/function.rs
+msgid "a state has no states"
+msgstr "stan nie ma żadnych wartości"
+
+#: formats/plugin/src/function.rs
+msgid "a thing has no key"
+msgstr "rzecz nie ma klucza"
+
+#: formats/plugin/src/function.rs
+msgid "a question asks a GET route: {value}"
+msgstr "pytanie korzysta z trasy GET: {value}"
+
+#: formats/plugin/src/function.rs
+msgid "there is no thing {value}"
+msgstr "nie ma rzeczy {value}"
+
+#: formats/plugin/src/function.rs
+msgid "a required filter is also a filter"
+msgstr "wymagany filtr jest też filtrem"
+
+#: formats/plugin/src/function.rs
+msgid "a default is for a filter or an input: {value}"
+msgstr "wartość domyślna dotyczy filtra albo pola wejściowego: {value}"
+
+#: formats/plugin/src/function.rs
+msgid "there is no route {value}"
+msgstr "nie ma trasy {value}"
+
+#: formats/plugin/src/function.rs
+msgid "gives and thing come together"
+msgstr "gives i thing występują razem"
+
+#: formats/plugin/src/function.rs
+msgid "an action gives a thing that does not exist"
+msgstr "działanie zwraca rzecz, której nie ma"
+
+#: formats/plugin/src/function.rs
+msgid "there is no field {value}"
+msgstr "nie ma pola {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "a text is empty or longer than {max} characters: {value}"
+msgstr "tekst jest pusty albo dłuższy niż {max} znaków: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "listed twice: {value}"
+msgstr "wymienione dwa razy: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "a control, direction or invisible character in: {value}"
+msgstr "znak sterujący, kierunkowy albo niewidoczny w: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "null is not a value of the manifest"
+msgstr "null nie jest wartością w manifeście"
+
+#: formats/plugin/src/manifest.rs
+msgid "the manifest is empty or larger than 1 MiB"
+msgstr "manifest jest pusty albo większy niż 1 MiB"
+
+#: formats/plugin/src/manifest.rs
+msgid "the manifest cannot be read: {why}"
+msgstr "nie można odczytać manifestu: {why}"
+
+#: formats/plugin/src/manifest.rs
+msgid "the manifest is not canonical JSON"
+msgstr "manifest nie jest kanonicznym JSON-em"
+
+#: formats/plugin/src/manifest.rs
+msgid "the manifest is not in the expected form"
+msgstr "manifest nie ma oczekiwanej postaci"
+
+#: formats/plugin/src/manifest.rs
+msgid "this version of KOVAL reads format 1 only"
+msgstr "ta wersja KOVAL-a czyta tylko format 1"
+
+#: formats/plugin/src/manifest.rs
+msgid "this version of KOVAL speaks protocol 0 only"
+msgstr "ta wersja KOVAL-a mówi tylko protokołem 0"
+
+#: formats/plugin/src/manifest.rs
+msgid "the id of the plugin is not a plain name: {value}"
+msgstr "identyfikator wtyczki nie jest prostą nazwą: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "the id {value} is reserved"
+msgstr "identyfikator {value} jest zarezerwowany"
+
+#: formats/plugin/src/manifest.rs
+msgid "the version is not three numbers such as 1.2.3"
+msgstr "wersja to nie trzy liczby, na przykład 1.2.3"
+
+#: formats/plugin/src/manifest.rs formats/plugin/src/publisher.rs
+msgid "the publisher id is not a plain name"
+msgstr "identyfikator wydawcy nie jest prostą nazwą"
+
+#: formats/plugin/src/manifest.rs
+msgid "created is not a time such as 2026-12-24T00:00:00Z"
+msgstr "created to nie czas w postaci 2026-12-24T00:00:00Z"
+
+#: formats/plugin/src/manifest.rs
+msgid "the signers are one ML-DSA-87 key and then one SLH-DSA-SHA2-256s key"
+msgstr "podpisujący to jeden klucz ML-DSA-87, a po nim jeden klucz SLH-DSA-SHA2-256s"
+
+#: formats/plugin/src/manifest.rs
+msgid "a key id of the signers does not fit its algorithm"
+msgstr "identyfikator klucza podpisującego nie pasuje do jego algorytmu"
+
+#: formats/plugin/src/manifest.rs
+msgid "a plugin holds 1 to {max} files"
+msgstr "wtyczka zawiera od 1 do {max} plików"
+
+#: formats/plugin/src/manifest.rs
+msgid "not an allowed file name: {value}"
+msgstr "niedozwolona nazwa pliku: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "the files are not sorted or one is listed twice: {value}"
+msgstr "pliki nie są posortowane albo któryś jest wymieniony dwa razy: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "a file is too large: {value}"
+msgstr "plik jest za duży: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "not a SHA-384 digest: {value}"
+msgstr "to nie jest skrót SHA-384: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "documentation is docs/<lang>.md, a translation lang/<lang>.po, and no other file names a language: {value}"
+msgstr "dokumentacja to docs/<lang>.md, tłumaczenie to lang/<lang>.po, a żaden inny plik nie podaje języka: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "a documentation or translation file is larger than 1 MiB: {value}"
+msgstr "plik dokumentacji albo tłumaczenia jest pusty albo większy niż 1 MiB: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "a file is also the folder of another: {value}"
+msgstr "plik jest zarazem folderem innego: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "the English documentation docs/en.md is missing"
+msgstr "brakuje dokumentacji po angielsku docs/en.md"
+
+#: formats/plugin/src/manifest.rs
+msgid "the files are together larger than 2 GiB"
+msgstr "pliki razem są większe niż 2 GiB"
+
+#: formats/plugin/src/manifest.rs
+msgid "this kind of plugin needs the field {field}"
+msgstr "ten rodzaj wtyczki wymaga pola {field}"
+
+#: formats/plugin/src/manifest.rs
+msgid "this kind of plugin has no field {field}"
+msgstr "ten rodzaj wtyczki nie ma pola {field}"
+
+#: formats/plugin/src/manifest.rs
+msgid "a plugin that runs has exactly one root image, a compiler pass none"
+msgstr "wtyczka, która się uruchamia, ma dokładnie jeden obraz główny, a przebieg kompilatora żadnego"
+
+#: formats/plugin/src/manifest.rs
+msgid "a compiler pass has a drive file, no other kind has one"
+msgstr "przebieg kompilatora ma plik dysku (drive), żaden inny rodzaj go nie ma"
+
+#: formats/plugin/src/manifest.rs
+msgid "entry is not a plain absolute path"
+msgstr "entry nie jest prostą ścieżką bezwzględną"
+
+#: formats/plugin/src/manifest.rs
+msgid "the commands do not fit the kind of the plugin"
+msgstr "polecenia nie pasują do rodzaju wtyczki"
+
+#: formats/plugin/src/manifest.rs
+msgid "the resources are out of range"
+msgstr "zasoby są poza zakresem"
+
+#: formats/plugin/src/manifest.rs
+msgid "provides is empty"
+msgstr "provides jest puste"
+
+#: formats/plugin/src/manifest.rs
+msgid "a scanner names the file types it reads"
+msgstr "skaner podaje typy plików, które czyta"
+
+#: formats/plugin/src/manifest.rs
+msgid "this kind of plugin may not ask for the permission {value}"
+msgstr "ten rodzaj wtyczki nie może prosić o uprawnienie {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "hardware_profile_versions belongs to the permission hardware.read"
+msgstr "hardware_profile_versions należy do uprawnienia hardware.read"
+
+#: formats/plugin/src/manifest.rs
+msgid "a hardware profile version is a number"
+msgstr "wersja profilu sprzętu to liczba"
+
+#: formats/plugin/src/manifest.rs
+msgid "servers are listed without the permission send"
+msgstr "podano serwery bez uprawnienia send"
+
+#: formats/plugin/src/manifest.rs
+msgid "not an exact server name: {value}"
+msgstr "to nie jest dokładna nazwa serwera: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "there is no host setting {value}"
+msgstr "nie ma ustawienia typu host o nazwie {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "a server is named either by host or by host_from_setting"
+msgstr "serwer podaje się przez host albo przez host_from_setting"
+
+#: formats/plugin/src/manifest.rs
+msgid "port 0 is not a port"
+msgstr "port 0 nie jest portem"
+
+#: formats/plugin/src/manifest.rs
+msgid "a server has no methods"
+msgstr "serwer nie ma żadnej metody"
+
+#: formats/plugin/src/manifest.rs
+msgid "an unknown method"
+msgstr "nieznana metoda"
+
+#: formats/plugin/src/manifest.rs
+msgid "not an allowed path prefix: {value}"
+msgstr "niedozwolony początek ścieżki: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "not an allowed header name: {value}"
+msgstr "niedozwolona nazwa nagłówka: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "there is no secret setting {value}"
+msgstr "nie ma ustawienia typu sekret o nazwie {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "the name of an action begins with the id of the plugin: {value}"
+msgstr "nazwa działania zaczyna się od identyfikatora wtyczki: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "an unknown bundle is suggested"
+msgstr "zaproponowano nieznany zestaw uprawnień"
+
+#: formats/plugin/src/manifest.rs
+msgid "two routes have the same method and path: {value}"
+msgstr "dwie trasy mają tę samą metodę i ścieżkę: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "not an allowed path of a route: {value}"
+msgstr "niedozwolona ścieżka trasy: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "route {route}: a parameter of the path is the job of job_access, named once"
+msgstr "trasa {route}: parametrem ścieżki jest zadanie z job_access, nazwane raz"
+
+#: formats/plugin/src/manifest.rs
+msgid "route {route} names no action"
+msgstr "trasa {route} nie podaje żadnego działania"
+
+#: formats/plugin/src/manifest.rs
+msgid "route {route} needs an action that is not declared"
+msgstr "trasa {route} wymaga działania, które nie jest zadeklarowane"
+
+#: formats/plugin/src/manifest.rs
+msgid "route {route}: the scope of its action does not fit"
+msgstr "trasa {route}: zakres jej działania nie pasuje"
+
+#: formats/plugin/src/manifest.rs
+msgid "route {route}: job_access is job.read, or artifact.read for a plugin that has this permission"
+msgstr "trasa {route}: job_access to job.read albo artifact.read dla wtyczki, która ma to uprawnienie"
+
+#: formats/plugin/src/manifest.rs
+msgid "route {route}: a file route names a data file of the package and no job"
+msgstr "trasa {route}: trasa typu file wskazuje plik danych z paczki i żadnego zadania"
+
+#: formats/plugin/src/manifest.rs
+msgid "route {route}: a result route is about a job of a language or scanner"
+msgstr "trasa {route}: trasa typu result dotyczy zadania wtyczki językowej albo skanera"
+
+#: formats/plugin/src/manifest.rs
+msgid "route {route}: run needs the command answer"
+msgstr "trasa {route}: run wymaga polecenia answer"
+
+#: formats/plugin/src/manifest.rs
+msgid "route {route}: an unknown or unfitting method"
+msgstr "trasa {route}: metoda nieznana albo niepasująca"
+
+#: formats/plugin/src/manifest.rs
+msgid "route {route}: select is not a plain JSON pointer"
+msgstr "trasa {route}: select nie jest prostym wskaźnikiem JSON"
+
+#: formats/plugin/src/manifest.rs
+msgid "route {route}: a limit is above the limit of the core"
+msgstr "trasa {route}: limit jest wyższy niż limit rdzenia"
+
+#: formats/plugin/src/manifest.rs
+msgid "the version of a renderer is not numbers such as 1.2"
+msgstr "wersja programu rysującego to nie liczby, na przykład 1.2"
+
+#: formats/plugin/src/manifest.rs
+msgid "where a renderer comes from is an https address"
+msgstr "miejsce pochodzenia programu rysującego to adres https"
+
+#: formats/plugin/src/manifest.rs
+msgid "the only hook is llvm-pass with an LLVM number"
+msgstr "jedynym punktem zaczepienia jest llvm-pass z numerem LLVM"
+
+#: formats/plugin/src/manifest.rs
+msgid "a language says which files show its projects"
+msgstr "wtyczka językowa podaje, po jakich plikach poznać jej projekty"
+
+#: formats/plugin/src/manifest.rs
+msgid "detect names a plain file: {value}"
+msgstr "detect wskazuje zwykły plik: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "a language names its targets"
+msgstr "wtyczka językowa podaje swoje cele"
+
+#: formats/plugin/src/manifest.rs
+msgid "a target is not a target triple"
+msgstr "cel nie jest trójką docelową (target triple)"
+
+#: formats/plugin/src/manifest.rs
+msgid "flags is cflags or rustflags"
+msgstr "flags to cflags albo rustflags"
+
+#: formats/plugin/src/manifest.rs
+msgid "fetch is none or cargo"
+msgstr "fetch to none albo cargo"
+
+#: formats/plugin/src/manifest.rs
+msgid "pass_default is auto, on or off"
+msgstr "pass_default to auto, on albo off"
+
+#: formats/plugin/src/manifest.rs
+msgid "an option is a list of at most 1024 strings"
+msgstr "opcja to lista najwyżej 1024 napisów"
+
+#: formats/plugin/src/package.rs
+msgid "not a plugin package"
+msgstr "to nie jest paczka wtyczki"
+
+#: formats/plugin/src/package.rs
+msgid "a format or a flag that this version of KOVAL does not know"
+msgstr "format albo flaga, których ta wersja KOVAL-a nie zna"
+
+#: formats/plugin/src/package.rs
+msgid "a part of the package is empty or larger than allowed"
+msgstr "część paczki jest pusta albo większa, niż wolno"
+
+#: formats/plugin/src/package.rs
+msgid "the signature part does not hold exactly one ML-DSA-87 and one SLH-DSA-SHA2-256s signature"
+msgstr "część z podpisami nie zawiera dokładnie jednego podpisu ML-DSA-87 i jednego SLH-DSA-SHA2-256s"
+
+#: formats/plugin/src/package.rs
+msgid "the {alg} signature does not verify"
+msgstr "podpis {alg} się nie zgadza"
+
+#: formats/plugin/src/package.rs
+msgid "not a name of a plugin package in the import folder"
+msgstr "to nie jest nazwa paczki wtyczki z folderu importu"
+
+#: formats/plugin/src/package.rs
+msgid "not a plain file"
+msgstr "to nie jest zwykły plik"
+
+#: formats/plugin/src/package.rs
+msgid "the length of the file is not what its header says"
+msgstr "długość pliku nie jest taka, jak mówi nagłówek"
+
+#: formats/plugin/src/package.rs
+msgid "the manifest names another publisher than the keys belong to"
+msgstr "manifest wymienia innego wydawcę niż ten, do którego należą klucze"
+
+#: formats/plugin/src/package.rs
+msgid "the signatures are not those of the signer list in the manifest"
+msgstr "podpisy nie są tymi z listy podpisujących w manifeście"
+
+#: formats/plugin/src/package.rs
+msgid "the zip does not have the length that the file list gives"
+msgstr "zip nie ma długości, która wynika z listy plików"
+
+#: formats/plugin/src/package.rs
+msgid "the zip is not the one that the file list allows"
+msgstr "zip nie jest tym jedynym, na który pozwala lista plików"
+
+#: formats/plugin/src/package.rs
+msgid "a CRC-32 of the zip is wrong"
+msgstr "błędna suma CRC-32 w zipie"
+
+#: formats/plugin/src/package.rs
+msgid "a file differs from the list: {path}"
+msgstr "plik różni się od listy: {path}"
+
+#: formats/plugin/src/package.rs
+msgid "empty, not UTF-8 text, or with control, direction or invisible characters: {path}"
+msgstr "to nie jest tekst UTF-8 albo ma znaki sterujące, kierunkowe lub niewidoczne: {path}"
+
+#: formats/plugin/src/package.rs
+msgid "the signing keys are not those of the signer list in the manifest"
+msgstr "klucze podpisujące nie są tymi z listy podpisujących w manifeście"
+
+#: formats/plugin/src/package.rs formats/plugin/src/publisher.rs
+msgid "signing failed"
+msgstr "podpisanie się nie udało"
+
+#: formats/plugin/src/publisher.rs
+msgid "the publisher file is too large"
+msgstr "plik wydawcy jest za duży"
+
+#: formats/plugin/src/publisher.rs
+msgid "not a publisher file: {why}"
+msgstr "to nie jest plik wydawcy: {why}"
+
+#: formats/plugin/src/publisher.rs
+msgid "the publisher name is empty, too long or has forbidden characters"
+msgstr "nazwa wydawcy jest pusta, za długa albo ma niedozwolone znaki"
+
+#: formats/plugin/src/publisher.rs
+msgid "the counter of the publisher file is too large"
+msgstr "licznik w pliku wydawcy jest za duży"
+
+#: formats/plugin/src/publisher.rs
+msgid "a publisher file holds 1 to {max} keys"
+msgstr "plik wydawcy zawiera od 1 do {max} kluczy"
+
+#: formats/plugin/src/publisher.rs
+msgid "a key of the publisher file is not an ML-DSA-87 or SLH-DSA-SHA2-256s key under its own id"
+msgstr "klucz w pliku wydawcy nie jest kluczem ML-DSA-87 ani SLH-DSA-SHA2-256s pod własnym identyfikatorem"
+
+#: formats/plugin/src/publisher.rs
+msgid "not a signed publisher file"
+msgstr "to nie jest podpisany plik wydawcy"
+
+#: formats/plugin/src/publisher.rs
+msgid "the new publisher file is not signed with both old keys"
+msgstr "nowy plik wydawcy nie jest podpisany oboma starymi kluczami"
+
+#: formats/plugin/src/publisher.rs
+msgid "a renewal keeps the id and has a higher counter"
+msgstr "odnowienie zachowuje identyfikator i ma wyższy licznik"
+
+#: formats/plugin/src/publisher.rs
+msgid "a renewal cannot lift the revocation or retirement of a key"
+msgstr "odnowienie nie może cofnąć unieważnienia ani wycofania klucza"
+
+#: formats/plugin/src/publisher.rs
+msgid "signed with a key of no known publisher"
+msgstr "podpisano kluczem, którego nie ma żaden znany wydawca"
+
+#: formats/plugin/src/publisher.rs
+msgid "signed with a revoked key"
+msgstr "podpisano unieważnionym kluczem"
+
+#: formats/plugin/src/publisher.rs
+msgid "signed with a retired key: no new packages are taken"
+msgstr "podpisano wycofanym kluczem: nowych paczek się nie przyjmuje"
+
+#: formats/plugin/src/publisher.rs
+msgid "the two keys do not belong to one publisher"
+msgstr "te dwa klucze nie należą do jednego wydawcy"
+
+#: formats/plugin/src/publisher.rs
+msgid "two publishers claim the same keys"
+msgstr "dwóch wydawców rości sobie te same klucze"
