@@ -293,10 +293,16 @@ uses the SHA-256 of the image that was actually booted. The image has no
 ninja, so CMake uses the "Unix Makefiles" generator (Ninja is used if a
 future image has it).
 
-**No network, no fetch phase.** Unlike Rust there is nothing to vendor
-automatically: the project must contain its dependencies (vendored sources; git
-submodules are fetched only when `koval.toml` or the request asks, see [koval-toml.md](koval-toml.md#git-submodules-source)). `FetchContent`, `git clone` in a build
-script and package downloads fail inside the VM.
+**No network.** Unlike Rust there is no list of dependencies that KOVAL could
+read. They are in the repository, or they are fetched before the build because
+somebody named them: git submodules when `koval.toml` or the request asks
+([koval-toml.md](koval-toml.md#git-submodules-source)), other sources in
+[`[[fetch]]`](koval-toml.md#sources-the-build-would-download-fetch). The host hashes an archive while it arrives
+and unpacks it in a process of its own (bwrap: no network, only the archive and
+one empty directory); the VM gets the sources as `/run/in/fetched/<name>`. A
+download that nobody named fails inside the VM. When a CMake build fails, the
+guest runs its configure step once more only to list the declared downloads
+(`cmake --trace-expand`, at most 60 s) for KOVAL's suggestions.
 
 **Guest flow** (`guest-build-c.sh`; all inputs are NUL-separated files on
 the control disk, nothing goes through `eval` or shell parsing):
