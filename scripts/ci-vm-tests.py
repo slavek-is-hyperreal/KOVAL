@@ -20,7 +20,7 @@ GROUPS = {
     "rust": ["test_build_in_vm_with_vendored_dependency", "test_default_hardware_rules_emit_avx_not_avx2_in_vm",
              "test_build_rust_swarog_in_vm"],
     "c": ["test_build_c_fixtures_in_vm", "test_build_c_i686_in_vm", "test_cache_defines_reach_c_build_in_vm"],
-    "c-more": ["test_time_travel_c_in_vm", "test_ext_link_c_in_vm", "test_build_c_swarog_in_vm"],
+    "c-more": ["test_time_travel_c_in_vm", "a_project_in_a_directory_with_its_own_run_path_in_vm", "test_ext_link_c_in_vm", "test_build_c_swarog_in_vm"],
 }
 
 
