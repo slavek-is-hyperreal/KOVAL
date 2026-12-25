@@ -73,6 +73,11 @@ On a computer that is signed in: `koval install-code <project>` (or the panel). 
 prints and type the code. It needs `curl`; with `wget` alone it works, and BusyBox `wget` shows the pass to other
 users of that computer while it runs (`ps`). [api.md](api.md#installing-on-another-computer).
 
+Programs go to `~/.local/bin`, or with `sudo` to `/usr/local/bin`. When a program has the name of a command that the
+computer already has, the installer lists such names and asks; without a terminal it stops, and shows the line that
+accepts exactly those names (`curl ... | KOVAL_INSTALL_REPLACE='name1 name2' sh`). A program that the installer put
+there itself, for the same project and from the same server, is updated without a question.
+
 ## Where it listens
 
 The server listens on `127.0.0.1:8090` and Keycloak on `127.0.0.1:8180`. From another computer:
