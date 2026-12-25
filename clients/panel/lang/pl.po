@@ -10,11 +10,11 @@ msgstr "nie rozumiem: {word}. Napisz na przykład: person=7 result=refused since
 
 #: clients/panel/src/panel/account/events.rs
 msgid "< Build"
-msgstr "< Zadanie"
+msgstr "< Zlecenie"
 
 #: clients/panel/src/panel/account/events.rs
 msgid "< Builds"
-msgstr "< Zadania"
+msgstr "< Zlecenia"
 
 #: clients/panel/src/panel/account/events.rs
 msgid "Refresh"
@@ -50,7 +50,7 @@ msgstr "Ta osoba"
 
 #: clients/panel/src/panel/account/events.rs
 msgid "This build"
-msgstr "To zadanie"
+msgstr "To zlecenie"
 
 #: clients/panel/src/panel/account/events.rs
 msgid "This event"
@@ -62,7 +62,7 @@ msgstr "W cudzysłowie stoi to, co napisali inni, nie KOVAL."
 
 #: clients/panel/src/panel/account/events.rs
 msgid "What happened to the build {id} of {project} (times: UTC)"
-msgstr "Co działo się z zadaniem {id}, projekt {project} (czas: UTC)"
+msgstr "Co działo się ze zleceniem {id}, projekt {project} (czas: UTC)"
 
 #: clients/panel/src/panel/account/events.rs
 msgid "What everybody did (times: UTC). Search:"
@@ -90,7 +90,7 @@ msgstr "Wybierz wiersz, aby zobaczyć go w całości."
 
 #: clients/panel/src/panel/account/events.rs
 msgid "Your login may not read the event log of everybody (the right audit.read). What happened to a build of yours stands on its page."
-msgstr "To konto nie może czytać dziennika zdarzeń wszystkich (prawo audit.read). Co działo się z Twoim zadaniem, zobaczysz na jego stronie."
+msgstr "To konto nie może czytać dziennika zdarzeń wszystkich (prawo audit.read). Co działo się z Twoim zleceniem, zobaczysz na jego stronie."
 
 #: clients/panel/src/panel/account/events.rs
 msgid "Loading..."
@@ -102,7 +102,7 @@ msgstr "Serwer ma teraz za dużo pracy. Naciśnij Odśwież za chwilę."
 
 #: clients/panel/src/panel/account/events.rs
 msgid "The server does not know this build, or is too old to show its log."
-msgstr "Serwer nie zna tego zadania albo jest za stary, aby pokazać jego dziennik."
+msgstr "Serwer nie zna tego zlecenia albo jest za stary, aby pokazać jego dziennik."
 
 #: clients/panel/src/panel/account/events.rs
 msgid "The log could not be loaded. Press Refresh."

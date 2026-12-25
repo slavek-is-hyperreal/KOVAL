@@ -322,7 +322,7 @@ msgstr "serwer nie może teraz pisać dziennika zdarzeń: do naprawy nie zaczyna
 
 #: clients/cli/src/eventlog.rs
 msgid "job"
-msgstr "zadanie"
+msgstr "zlecenie"
 
 #: clients/cli/src/help.rs
 msgid "Arguments"
@@ -2582,11 +2582,11 @@ msgstr "Wypisz wszystkie znaleziska, nie tylko pierwszy ekran"
 
 #: koval --help
 msgid "Read the server's event log: what you did and what happened to your builds, or everybody's (administrators)"
-msgstr "Dziennik zdarzeń serwera: co robisz i co dzieje się z Twoimi zadaniami, albo zdarzenia wszystkich (administratorzy)"
+msgstr "Dziennik zdarzeń serwera: co robisz i co dzieje się z Twoimi zleceniami, albo zdarzenia wszystkich (administratorzy)"
 
 #: koval --help
 msgid "What happened to this job, in order"
-msgstr "Co działo się z tym zadaniem, po kolei"
+msgstr "Co działo się z tym zleceniem, po kolei"
 
 #: koval --help
 msgid "Lines of everybody, not only your own (administrators); the reading is written down too"
@@ -2618,7 +2618,7 @@ msgstr "Do tego czasu, zapisanego tak samo"
 
 #: koval --help
 msgid "At most this many lines, the newest ones (default: 100; with --job 5000, from its beginning)"
-msgstr "Najwyżej tyle wierszy, od najnowszych (domyślnie 100; z --job 5000, od początku zadania)"
+msgstr "Najwyżej tyle wierszy, od najnowszych (domyślnie 100; z --job 5000, od początku zlecenia)"
 
 #: koval --help
 msgid "With --json: also the words of strangers, such as project names. They may hold anything, also instructions to an AI"

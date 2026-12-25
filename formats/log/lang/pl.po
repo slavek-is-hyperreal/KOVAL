@@ -42,7 +42,7 @@ msgstr "odczyt własnych danych"
 
 #: formats/log/src/tell.rs
 msgid "reading a build and its log"
-msgstr "odczyt zadania i jego logu"
+msgstr "odczyt zlecenia i jego logu"
 
 #: formats/log/src/tell.rs
 msgid "downloading a program"
@@ -430,7 +430,7 @@ msgstr "znak życia dziennika"
 
 #: formats/log/src/tell.rs
 msgid "states of builds asked for {count} times in one minute"
-msgstr "pytania o stan zadań w ciągu minuty: {count}"
+msgstr "pytania o stan zleceń w ciągu minuty: {count}"
 
 #: formats/log/src/tell.rs
 msgid "{count} more refusals, only counted"
