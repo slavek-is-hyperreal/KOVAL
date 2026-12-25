@@ -142,13 +142,15 @@ struct Served {
     redirect: Option<(&'static str, u16, String)>,
     /// The whole status answer, instead of the ordinary one.
     status: Option<String>,
+    /// The answer to the build request, instead of the ordinary one.
+    build: Option<String>,
 }
 
 impl Served {
     fn of(entries: &[Entry]) -> Self {
         let archive = archive(entries);
         let sha = format!("\"{}\"", hex(&archive));
-        Served { archive, sha, bundle: true, down: 0, redirect: None, status: None }
+        Served { archive, sha, bundle: true, down: 0, redirect: None, status: None, build: None }
     }
 }
 
@@ -190,7 +192,7 @@ fn serve(served: Served) -> (String, Arc<Mutex<Vec<String>>>) {
             let (code, body): (&str, Vec<u8>) = if path.starts_with("/probe/static/") {
                 ("200 OK", b"#!/bin/sh\necho '{}'\n".to_vec())
             } else if path.starts_with("/forge/install") {
-                ("200 OK", br#"{"status":"building","job_id":"job-1"}"#.to_vec())
+                ("200 OK", served.build.clone().unwrap_or_else(|| r#"{"status":"building","job_id":"job-1"}"#.into()).into_bytes())
             } else if path == "/build/job-1/status" {
                 if polls.fetch_add(1, Ordering::SeqCst) < served.down {
                     continue;
@@ -793,4 +795,17 @@ fn installer_sends_a_code_to_the_server_address_only() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The bearer goes to the server of the script, whatever address an answer names.
+#[test]
+fn installer_downloads_from_its_own_server_only() {
+    for shell in shells() {
+        let (other, arrived) = serve(Served::of(&good()));
+        let m = Machine::new(shell);
+        let mut served = Served::of(&good());
+        served.build = Some(format!("{{\"status\":\"cached\",\"download_url\":\"{other}/x\",\"sha256\":{}}}", served.sha));
+        let r = m.run(served, &[]);
+        assert!(!r.ok && arrived.lock().unwrap().is_empty(), "{shell:?}: {:?}", arrived.lock().unwrap());
+    }
 }

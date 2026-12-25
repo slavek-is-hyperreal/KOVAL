@@ -728,3 +728,37 @@ async fn listing_block_restore_and_access_after_restore() {
     assert_eq!(call(&app, "POST", "/tokens/99999/restore", Some(&glass_admin)).await.0, StatusCode::NOT_FOUND);
     let _ = glass_admin_id;
 }
+
+/// The keys come from the address that the issuer names, and from nowhere else.
+#[tokio::test]
+async fn keys_are_not_taken_from_where_a_redirect_points() {
+    let stranger = TestKey::new("stranger", true);
+    let other = Idp::start(&[&stranger]).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (issuer, to) = (base.clone(), format!("{}/jwks", other.issuer));
+    let app = Router::new()
+        .route("/.well-known/openid-configuration", get(move || async move { Json(json!({ "issuer": issuer, "jwks_uri": format!("{issuer}/jwks") })) }))
+        .route("/jwks", get(move || async move { axum::response::Redirect::temporary(&to) }));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut cfg = other.cfg();
+    cfg.issuer = base.clone();
+    let v = OidcVerifier::new(cfg);
+    let r = check(&v, &stranger.mint(&with(&other.claims(&["koval-admin"]), "iss", json!(base)))).await;
+    assert_eq!(r, Err(OidcError::Invalid("unknown key")));
+}
+
+/// A key that left the provider is dropped in time, also while only known keys are used.
+#[tokio::test]
+async fn a_removed_key_is_dropped_although_its_successor_is_known() {
+    let (old, new) = (TestKey::new("old", true), TestKey::new("new", true));
+    let idp = Idp::start(&[&old, &new]).await;
+    let (now, clock) = test_clock();
+    let v = OidcVerifier::with_clock(idp.cfg(), clock);
+    let token = |k: &TestKey| k.mint(&idp.claims(&["koval-read"]));
+    assert!(check(&v, &token(&new)).await.is_ok());
+    idp.set_keys(&[&new]);
+    *now.lock().unwrap() += Duration::from_secs(3600);
+    assert!(check(&v, &token(&new)).await.is_ok());
+    assert_eq!(check(&v, &token(&old)).await, Err(OidcError::Invalid("unknown key")), "an hour after the key was removed");
+}

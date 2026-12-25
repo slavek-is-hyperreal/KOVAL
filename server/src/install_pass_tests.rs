@@ -791,3 +791,22 @@ async fn a_pass_does_not_read_another_job_of_its_maker() {
     }
     assert_eq!(r.call("GET", &format!("/build/{own}/binary"), Some(&alice), None).await.status, 200);
 }
+
+/// Other web pages can send plain text here without asking; that is no try of a code.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exchange_that_is_not_json_does_not_count_as_a_try() {
+    let r = rig().await;
+    let code = r.code(&r.builder()).await;
+    for _ in 0..6 {
+        reqwest::Client::new().post(format!("{}/install-pass", r.url)).header("content-type", "text/plain").body("x").send().await.unwrap();
+    }
+    assert_eq!(r.exchange(&code, PROJECT, "main").await.status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_installer_script_is_not_kept_by_caches() {
+    let r = rig().await;
+    let a = r.call("GET", "/install/https%3A%2F%2Fexample.com%2Facme%2Ftool", None, None).await;
+    assert_eq!(a.status, 200);
+    assert_eq!(a.headers.get("cache-control").and_then(|v| v.to_str().ok()), Some("no-store"));
+}
