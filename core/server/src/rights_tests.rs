@@ -20,7 +20,6 @@ const CALLERS: [&str; 11] = [
 
 const GLASS: &str = "break-glass-test-secret";
 const PROJECT: &str = "https://example.invalid/p";
-const HARDWARE: &str = r#"{"arch":"x86_64","cpu_model":"c","cpu_flags":[],"ram_bytes":1,"os":"linux","kernel_version":"6"}"#;
 const MISSING: &str = "00000000-0000-0000-0000-000000000000";
 
 /// Route, what the path points at, and one status per caller.
@@ -33,7 +32,7 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     //  method  path                                   object     none garb noro read buil admi svcB svcA guiA glas pass
     ("GET",    "/",                                    "",        [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]),
     ("GET",    "/auth/config",                         "",        [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]),
-    ("GET",    "/keys",                                "",        [500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500]),
+    ("GET",    "/keys",                                "",        [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]),
     ("GET",    "/log/checkpoint",                      "",        [404, 404, 404, 404, 404, 404, 404, 404, 404, 404, 404]),
     ("GET",    "/install/p",                           "",        [200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200]),
     ("GET",    "/probe/static/mips",                   "",        [400, 400, 400, 400, 400, 400, 400, 400, 400, 400, 400]),
@@ -295,7 +294,7 @@ async fn cell(shared: &Shared, method: &str, path: &str, object: &str, caller: &
 
     let json_type = "application/json";
     let build = |phase: Value| {
-        json!({"project": PROJECT, "ref": "main", "hardware": serde_json::from_str::<Value>(HARDWARE).unwrap(), "pgo_phase": phase}).to_string()
+        json!({"project": PROJECT, "ref": "main", "hardware": schema::HardwareProfile::default(), "pgo_phase": phase}).to_string()
     };
     let (kind, body) = match (method, path) {
         ("POST", "/build") => (json_type, build(Value::Null)),
@@ -535,7 +534,7 @@ async fn a_route_with_two_actions_starts_nothing_with_one() {
     let w = world(&shared);
     let jobs = || -> i64 { w.state.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0)).unwrap() };
     let grants = || -> i64 { w.state.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM install_grants", [], |r| r.get(0)).unwrap() };
-    let hardware: Value = serde_json::from_str(HARDWARE).unwrap();
+    let hardware: Value = json!(schema::HardwareProfile::default());
     let build = |phase: Value| json!({"project": PROJECT, "ref": "main", "hardware": hardware, "pgo_phase": phase}).to_string();
 
     // pgo.write without job.create: no upload, no job. (`koval-build` is mapped
@@ -577,4 +576,14 @@ fn the_plugin_format_names_the_same_actions() {
     let theirs: std::collections::BTreeSet<&str> = list.split('"').skip(1).step_by(2).collect();
     let ours: std::collections::BTreeSet<&str> = ACTIONS.iter().map(|a| a.name).collect();
     assert_eq!(theirs, ours);
+}
+
+/// The other methods a row's path answers are behind its gate too, or refused.
+#[tokio::test]
+async fn no_method_gets_past_the_gate() {
+    let shared = shared().await;
+    let w = world(&shared);
+    for (method, status) in [("HEAD", 401), ("OPTIONS", 405), ("PUT", 405)] {
+        assert_eq!(send(&w, method, "/whoami", None, "", String::new()).await.status, status, "{method}");
+    }
 }

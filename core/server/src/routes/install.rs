@@ -1,12 +1,12 @@
 use axum::{
-    extract::{Path, Query, State, Json},
+    extract::{Extension, Path, Query, State, Json},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use uuid::Uuid;
 use serde::Deserialize;
 use crate::routes::AppState;
-use crate::auth;
+use crate::rights::Caller;
 use crate::db;
 use crate::queue::{Job, QueueError};
 
@@ -242,6 +242,8 @@ pub async fn forge_install_handler(
     Query(params): Query<ForgeInstallParams>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
+    // The pass itself is looked up again under the lock that stores.
+    let token_str = crate::routes::passes::bearer(&headers).unwrap_or_default();
     let with_pass = caller.pass.is_some();
     let owner = caller.id;
     let now = crate::clock::now();

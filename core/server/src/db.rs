@@ -74,6 +74,16 @@ pub fn migrate_tokens_table(conn: &Connection) -> Result<(), rusqlite::Error> {
             "UPDATE tokens SET kind = CASE WHEN subject IS NOT NULL THEN ?1 WHEN expires_at IS NOT NULL THEN ?2 ELSE ?3 END",
             params![KIND_PERSON, KIND_BREAK_GLASS, KIND_API_TOKEN],
         )?;
+        // Earlier versions kept a lost role to build in `can_build`, which
+        // nothing reads any more: what such a person had open ends now.
+        let grants: bool = tx.query_row("SELECT COUNT(*) > 0 FROM sqlite_master WHERE name = 'install_grants'", [], |r| r.get(0))?;
+        if grants {
+            tx.execute(
+                "UPDATE install_grants SET ended_at = CAST(strftime('%s','now') AS INTEGER), note = 'the role to build was taken away'
+                 WHERE ended_at IS NULL AND token_id IN (SELECT id FROM tokens WHERE can_build = 0)",
+                [],
+            )?;
+        }
         tx.commit()?;
     }
     // One row per issuer and subject: the same `sub` of another provider is another person.
@@ -529,6 +539,9 @@ pub fn upsert_oidc_principal(conn: &Connection, sub: &str, _hash: &str, name: &s
 pub fn token_kind(conn: &Connection, id: i64) -> Result<Option<String>, rusqlite::Error> {
     conn.query_row("SELECT kind FROM tokens WHERE id = ?1", params![id], |r| r.get(0))
 }
+
+/// Name of break-glass token rows.
+pub const BREAK_GLASS_NAME: &str = "break-glass";
 
 /// Inserts a break-glass token: admin (through `oidc_admin`, so it never
 /// counts as a bootstrap admin) and expiring. Earlier break-glass tokens are
