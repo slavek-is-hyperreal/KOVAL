@@ -270,7 +270,7 @@ kc_to_install() {   # a new installation finishes a half-made one even when the 
 # ---- the fetch sandbox: bwrap, and Ubuntu's limit on user namespaces (23.10 and later) ---------------------
 BWRAP_PROFILE=/etc/apparmor.d/bwrap-userns-restrict
 BWRAP_EXTRA=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
-# what the server's fetch of Rust dependencies needs of bwrap (server/src/fetch.rs)
+# what the server's fetch of Rust dependencies needs of bwrap (core/server/src/fetch.rs)
 BWRAP_TRY=(bwrap --unshare-all --die-with-parent --ro-bind / / --proc /proc --dev /dev true)
 userns_restricted() { [ "$(cat "$R/proc/sys/kernel/apparmor_restrict_unprivileged_userns" 2>/dev/null)" = 1 ]; }
 # some AppArmor profile already names this program

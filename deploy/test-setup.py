@@ -84,7 +84,7 @@ case $1 in
 esac
 '''
 
-# a fake koval-server: only the command for the provenance keys, as server/src/provenance.rs behaves
+# a fake koval-server: only the command for the provenance keys, as core/server/src/provenance.rs behaves
 SERVER = r'''#!/bin/bash
 [ "$1 $2" = "admin provenance-keys" ] || exit 0
 d=${KOVAL_PROVENANCE_KEYS_DIR:-$(dirname "$KOVAL_DB")/provenance-keys}
@@ -942,7 +942,8 @@ check("a terminal with its own AppArmor profile proves nothing: said", "cannot t
 
 s = restricted()
 rc, out = s.run(stdin="\n\n\nnone\n\ny\nn\n")
-check("asked on a terminal, and Enter means no", "Allow bwrap" in out and not s.sudo(), out)
+check("asked on a terminal, and Enter means no", "== AppArmor and bwrap ==" in out and "Not allowed" in out
+      and "apparmor-bwrap" not in out and not s.sudo(), out)
 
 check("nothing ever ran docker or systemctl outside sudo", not s.get("bad"), s.get("bad"))
 print("failed: %d" % failed)
