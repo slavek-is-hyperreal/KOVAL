@@ -41,15 +41,17 @@ pub fn checkpoint() {
 }
 
 /// The message while a build or its log is waited for.
-pub fn waiting(job: &str) -> KovalError {
+pub fn waiting(named: crate::Named) -> KovalError {
+    let job = named.id;
     KovalError::new(ErrorCode::Interrupted, text!("interrupted; job {job} goes on on the server", job))
-        .with_hint(text!("To cancel it: koval job cancel {job}. To follow it again: koval job log {job} --follow", job))
+        .with_hint(text!("To cancel it: koval job cancel {job}. To follow it again: koval job log {job} --follow", job = named.typed()))
 }
 
 /// The message during a download.
-pub fn downloading(job: &str) -> KovalError {
+pub fn downloading(named: crate::Named) -> KovalError {
+    let job = named.id;
     KovalError::new(ErrorCode::Interrupted, text!("interrupted; the download of job {job} is not complete", job))
-        .with_hint(text!("Download again with: koval job download {job}", job))
+        .with_hint(text!("Download again with: koval job download {job}", job = named.typed()))
 }
 
 /// A path to remove if Ctrl+C comes before it is complete.

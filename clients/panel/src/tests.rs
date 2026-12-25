@@ -115,8 +115,8 @@ fn account_routes() -> Router<Arc<World>> {
             w.hooks.lock().unwrap().retain(|x| x.0 != id);
             StatusCode::NO_CONTENT.into_response()
         }))
-        .route("/tokens", get(|State(w): W, h: HeaderMap| async move {
-            w.calls.lock().unwrap().push("GET /tokens".into());
+        .route("/admin/tokens", get(|State(w): W, h: HeaderMap| async move {
+            w.calls.lock().unwrap().push("GET /admin/tokens".into());
             if let Err(e) = admin(&w, &h) { return e; }
             Json(json!([
                 {"id": 1, "name": "break-glass", "created_at": "2026-12-01T10:00:00Z"},
@@ -124,16 +124,16 @@ fn account_routes() -> Router<Arc<World>> {
                 {"id": 3, "name": "oidc:carol", "created_at": "2026-12-03T10:00:00Z", "oidc": true, "active": false},
             ])).into_response()
         }))
-        .route("/tokens/:id", axum::routing::delete(|State(w): W, Path(id): Path<i64>, h: HeaderMap| async move {
-            w.calls.lock().unwrap().push(format!("DELETE /tokens/{id}"));
+        .route("/admin/tokens/:id", axum::routing::delete(|State(w): W, Path(id): Path<i64>, h: HeaderMap| async move {
+            w.calls.lock().unwrap().push(format!("DELETE /admin/tokens/{id}"));
             if let Err(e) = admin(&w, &h) { return e; }
             let ms = *w.slow_ms.lock().unwrap();
             tokio::time::sleep(Duration::from_millis(ms)).await;
             if *w.fail_change.lock().unwrap() { return refuse(500, "KV-I0001", "database is locked"); }
             StatusCode::NO_CONTENT.into_response()
         }))
-        .route("/tokens/:id/restore", post(|State(w): W, Path(id): Path<i64>, h: HeaderMap| async move {
-            w.calls.lock().unwrap().push(format!("POST /tokens/{id}/restore"));
+        .route("/admin/tokens/:id/restore", post(|State(w): W, Path(id): Path<i64>, h: HeaderMap| async move {
+            w.calls.lock().unwrap().push(format!("POST /admin/tokens/{id}/restore"));
             if let Err(e) = admin(&w, &h) { return e; }
             let ms = *w.slow_ms.lock().unwrap();
             tokio::time::sleep(Duration::from_millis(ms)).await;
@@ -444,7 +444,7 @@ async fn revoke_needs_the_confirmation_and_restore_only_unblocks() {
     let r = rig(true).await;
     r.login(1, "secret-alice").await;
     let s = r.go(1, "tokens").await;
-    assert_eq!(r.calls("GET /tokens"), 1);
+    assert_eq!(r.calls("GET /admin/tokens"), 1);
     assert_eq!((&s["tokens"][0]["cells"][1], &s["tokens"][2]["cells"][1], &s["tokens"][2]["cells"][2]["t"]), (&json!("break-glass"), &json!("account"), &json!("blocked")));
 
     let s = r.go(1, "tk_pick:1").await;
@@ -458,11 +458,11 @@ async fn revoke_needs_the_confirmation_and_restore_only_unblocks() {
     assert_eq!((&s["tk_view"], &s["tk_can"]), (&json!("sure"), &json!("")));
     assert_eq!(r.calls("DELETE"), 0, "the first click only asks");
     let s = r.go(1, "tk_revoke_yes").await;
-    assert_eq!((r.calls("DELETE /tokens/2"), &s["tk_info"], &s["tk_view"]), (1, &json!("Revoked."), &json!("list")));
+    assert_eq!((r.calls("DELETE /admin/tokens/2"), &s["tk_info"], &s["tk_view"]), (1, &json!("Revoked."), &json!("list")));
 
     assert_eq!(r.go(1, "tk_pick:3").await["tk_can"], "restore");
     let s = r.go(1, "tk_restore").await;
-    assert_eq!(r.calls("POST /tokens/3/restore"), 1);
+    assert_eq!(r.calls("POST /admin/tokens/3/restore"), 1);
     assert!(s["tk_info"].as_str().unwrap().starts_with("Restored"));
 }
 
