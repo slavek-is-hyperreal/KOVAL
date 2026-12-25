@@ -417,6 +417,9 @@ source_dir = "source"
 - It is part of the build cache key. In the signed statement the request's
   value is among the options; the file's value belongs to the commit it names.
 
+`git` works in the build (a project may ask it for its commit), but the checkout
+has one commit and no tags, so `git describe --tags` finds nothing.
+
 ### What a build request can set, and who wins
 
 A project without a `koval.toml` (most upstream projects) gets the same

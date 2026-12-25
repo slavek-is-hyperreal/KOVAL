@@ -52,6 +52,12 @@ SRC=/run/in/src${KOVAL_SOURCE_DIR:+/$KOVAL_SOURCE_DIR}
 BUILD=/run/in/build
 STAGE=/run/in/stage
 PREFIX=/usr
+# The files keep the owner they had on the host, and the build runs as root: git
+# would refuse the repository (a project that asks git for its version gets
+# none). The machine holds this project only, so there is nobody to protect from
+# its settings. A file, not GIT_CONFIG_COUNT: git drops that for submodules.
+export GIT_CONFIG_GLOBAL=/run/in/.koval-gitconfig
+printf '[safe]\n\tdirectory = *\n' > "$GIT_CONFIG_GLOBAL"
 export CC=${CC:-gcc} CXX=${CXX:-g++}
 JOBS=$(nproc)
 mkdir -p "$BUILD" "$STAGE"

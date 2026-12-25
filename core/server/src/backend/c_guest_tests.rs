@@ -145,3 +145,111 @@ fn the_build_starts_in_the_source_dir() {
         assert!(Command::new(g.out().join("prog")).status().unwrap().success(), "{system}");
     }
 }
+
+/// The checkout belongs to another user than the one that builds: git still
+/// reads it, and a repository inside it (a submodule).
+#[test]
+fn git_reads_the_checkout_of_another_owner() {
+    if !have(&["git", "make"]) {
+        return;
+    }
+    let make = "all:\n\tgit rev-parse HEAD > main.txt\n\tgit -C sub rev-parse HEAD > sub.txt\n\tprintf '#!/bin/sh\\n' > prog && chmod +x prog\n";
+    let g = Guest::new(&[("Makefile", make), ("sub/a", "a")]);
+    let mut heads = Vec::new();
+    for dir in [g.src().join("sub"), g.src()] {
+        let git = |args: &[&str]| {
+            let o = Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+            assert!(o.status.success(), "{args:?}: {}", text(&o));
+            String::from_utf8(o.stdout).unwrap()
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "c"]);
+        heads.push(git(&["rev-parse", "HEAD"]));
+    }
+    // git's own switch for its tests: every repository belongs to somebody else.
+    let (ok, log) = g.build(&["CC=gcc", "GIT_TEST_ASSUME_DIFFERENT_OWNER=1"], &["make"]);
+    assert!(ok, "{log}");
+    for (file, head) in ["sub.txt", "main.txt"].iter().zip(&heads) {
+        assert_eq!(&std::fs::read_to_string(g.src().join(file)).unwrap(), head, "{file}: {log}");
+    }
+}
+
+/// The three together in a real microVM (`KOVAL_TEST_FC=1`): the project is in
+/// `source_dir`, sets a run path of its own and asks git for its commit in a
+/// checkout that belongs to another user than the guest's root.
+#[test]
+fn a_project_in_a_directory_with_its_own_run_path_in_vm() {
+    if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+        eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+        return;
+    }
+    use super::BuildBackend;
+    let lookup = |k: &str| match k {
+        "KOVAL_SANDBOX" => Some("direct-dev".to_string()),
+        "KOVAL_FC_ROOTFS" => std::env::var(k).or_else(|_| std::env::var("KOVAL_FC_ROOTFS_C")).ok(),
+        _ => std::env::var(k).ok(),
+    };
+    let mut cfg = crate::sandbox::Config::from_lookup(lookup).unwrap().for_backend("c").unwrap();
+    let cmake = "cmake_minimum_required(VERSION 3.13)
+project(t C)
+set(CMAKE_INSTALL_RPATH /usr/lib)
+execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} OUTPUT_VARIABLE head OUTPUT_STRIP_TRAILING_WHITESPACE)
+add_library(foo SHARED ../foo.c)
+target_compile_definitions(foo PRIVATE HEAD=\"${head}\")
+add_executable(prog main.c)
+target_link_libraries(prog foo)
+install(TARGETS foo prog RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
+";
+    let g = Guest::new(&[
+        ("code/CMakeLists.txt", cmake),
+        ("code/main.c", "#include <stdio.h>\nconst char *foo(void); int main(void) { puts(foo()); return 0; }\n"),
+        ("foo.c", "const char *foo(void) { return HEAD; }\n"),
+    ]);
+    let git = |args: &[&str]| text(&Command::new("git").arg("-C").arg(g.src()).args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]).args(args).output().unwrap());
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "c"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    cfg.jobs_dir = g.root.join("jobs");
+    let options = schema::BuildOptions { source_dir: Some("code".into()), ..Default::default() };
+    let arguments = crate::options::arguments(Some(super::CBuildSystem::CMake), "", &options).unwrap();
+    let job = crate::queue::Job {
+        id: uuid::Uuid::new_v4().to_string(),
+        token_id: 1,
+        project: "https://example.invalid/c".into(),
+        git_ref: "main".into(),
+        hardware: Default::default(),
+        binary: None,
+        package: None,
+        target: None,
+        job_type: "standard".into(),
+        pgo_source_job_id: None,
+        cmake_args: None,
+        options,
+    };
+    let v = crate::worker::VmJob {
+        job: &job,
+        build_dir: &g.src(),
+        meta_dir: &g.root.join("meta"),
+        detection: &super::CDetection { system: super::CBuildSystem::CMake, binary: None }.into(),
+        build_config: &Default::default(),
+        rustflags: "",
+        c_flags: &Default::default(),
+        swarog: None,
+        cmake_args: &[],
+        arguments: &arguments,
+        source_date_epoch: "1234567890",
+        pgo_merged: None,
+        hardware_json: Some("{}"),
+        archive: g.root.join("a.tar.gz"),
+        timeout_secs: 900,
+        time_travel: None,
+        ext_link: None,
+        rootfs: Path::new("/nonexistent"),
+    };
+    let run = super::CBackend.run_in_vm(&cfg, &v, None, &job.id, false).unwrap_or_else(|e| panic!("{}", String::from(e)));
+    let program = run.out_dir.join("prog");
+    assert_eq!(run_path(&program), "$ORIGIN/lib:$ORIGIN/../lib:/usr/lib");
+    let o = Command::new(program).env_clear().output().unwrap();
+    assert_eq!(text(&o), head);
+}
