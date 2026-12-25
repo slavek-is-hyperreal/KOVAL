@@ -4,9 +4,9 @@
 # Accepts ONLY: regular files and directories; names under "koval-out/" (-> output-dir)
 # or the two meta files "exit_code" and "log" (-> meta-dir). Everything else is a rejection.
 # Pass 1 validates every header without writing; pass 2 writes with O_EXCL|O_NOFOLLOW.
-# The headers are read here, one by one, not by tarfile.open: that one reads
-# extended headers of any size and keeps them all. Only the three kinds that
-# GNU tar needs for long names and times are known, each with a limit.
+# The headers are read one by one, each with a limit, and only the kinds that GNU
+# tar needs for files, directories, long names and times are known. tarfile only
+# decodes the 512 bytes of a header.
 import os, re, resource, sys, tarfile
 
 # The script's own limits, set before it opens the disk: (resource, value).

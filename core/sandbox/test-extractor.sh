@@ -144,7 +144,7 @@ case("negative-size", negative() + ok_meta, 3)
 case("root-is-a-file", head("koval-out", R, 1) + pad(b"a") + ok_meta, 3)
 case("most-members", named(b"some/directory/with/files/%06d" % i for i in range(99990)), 0, 400)
 case("too-many-members", many(100001), 3)
-case("too-many-implied", named(b"%d" % i + b"/a" * 1500 for i in range(100)), 3)
+case("too-many-implied", named(b"%d" % i + b"/a" * 300 for i in range(400)), 3)
 # What the guest's own tar writes.
 d = tempfile.mkdtemp(dir=tmp)
 os.makedirs(os.path.join(os.fsencode(d), b"koval-out", os.path.dirname(long)))
