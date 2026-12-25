@@ -298,6 +298,8 @@ async fn serve(args: Vec<String>) {
     let listener = tokio::net::TcpListener::bind(&addr)
         .await
         .unwrap_or_else(|_| panic!("Failed to bind to {}", addr));
+    // With KOVAL_PORT=0 the system chooses the port: say which.
+    let addr = listener.local_addr().unwrap_or(addr);
 
     // 6. What the last run left behind: interrupted jobs end, waiting jobs go
     // back into the queue, their work directories are removed.
