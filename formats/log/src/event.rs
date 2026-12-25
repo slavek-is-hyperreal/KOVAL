@@ -295,7 +295,7 @@ events! {
     CacheHit { sha384: Option<Digest> } => "cache.hit", Ordinary, After;
     CacheStored { bytes: Option<u64>, sha384: Option<Digest> } => "cache.stored", Ordinary, After;
     CachePurged { count: u64, bytes: u64 } => "cache.purged", Ordinary, Reserve;
-    Sign { key: Option<Ident>, sha384: Option<Digest> } => "sign", Lasting, Gate;
+    Sign { key: Option<Ident>, sha384: Option<Digest> } => "sign", Lasting, Reserve;
     Download { bytes: Option<u64>, sha384: Option<Digest> } => "download", Ordinary, Always;
     Webhook { result: Outcome, bytes: u64 } => "webhook.sent", Ordinary, After;
     /// Forced to disk before the database commits.
@@ -325,7 +325,8 @@ events! {
     RequestMade { grant: u64 } => "request.made", Ordinary, After;
     RequestClosed { grant: u64 } => "request.closed", Ordinary, Always;
     BreakGlass {} => "break_glass.made", Lasting, Reserve;
-    RolesLoaded { sha384: Option<Digest> } => "roles.loaded", Lasting, Gate;
+    /// `gives`: the file gives more than the one in force before.
+    RolesLoaded { sha384: Option<Digest>, gives: bool } => "roles.loaded", Lasting, Gate;
     RolesRefused {} => "roles.refused", Lasting, Always;
     KeyMade { key: Ident } => "key.made", Lasting, Gate;
     KeyRevoked { key: Ident } => "key.revoked", Lasting, Reserve;
@@ -368,6 +369,8 @@ impl Event {
     pub fn need(&self) -> Need {
         match self {
             Event::ActBegun { act, .. } => act.need(),
+            // Taking rights away is written down with the last room there is.
+            Event::RolesLoaded { gives: false, .. } => Need::Always,
             _ => self.kind().2,
         }
     }
@@ -507,7 +510,7 @@ impl Event {
             CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
             InvitationMade { grant } | InvitationWithdrawn { grant } | RequestMade { grant } | RequestClosed { grant } => r.grant = Some(*grant),
             PasswordWrong {} | BreakGlass {} | RolesRefused {} => {}
-            RolesLoaded { sha384 } => r.sha384 = sha384.as_ref().and_then(dig),
+            RolesLoaded { sha384, .. } => r.sha384 = sha384.as_ref().and_then(dig),
             KeyMade { key } | KeyRevoked { key } => r.key = text(key),
             ActBegun { act, factor, object, target, count, sha384 } => {
                 (r.act, r.factor, r.target, r.count) = (word(act.word()), word(factor.word()), *target, *count);
@@ -575,7 +578,7 @@ pub fn encode(masker: &Masker, entry: &Entry, event: &Event, at: &Place) -> Stri
     // The last guard over what is not from a closed list. Never over the
     // whole line: a weak secret such as a field's name would spoil the form.
     let words = r.foreign.iter_mut().flat_map(|f| f.values_mut());
-    for s in [&mut r.plugin, &mut r.version, &mut r.permission, &mut r.what, &mut r.key, &mut r.file].into_iter().flatten().chain(words) {
+    for s in [&mut r.plugin, &mut r.version, &mut r.permission, &mut r.what].into_iter().flatten().chain(words) {
         *s = masker.line(s);
     }
     let line = serde_json::to_string(&r).expect("strings and numbers");

@@ -63,7 +63,7 @@ Keycloak client roles on the `koval-api` client (read from the token's
 |-----------------|--------------------------------------------------------------------|
 | `koval-read`    | read own builds, logs, artifacts, job list, webhook list           |
 | `koval-build`   | submit builds, create webhooks, upload PGO profiles (implies read) |
-| `koval-admin`   | read any job by id, list all jobs, cancel any job, list, block and restore accounts (implies build) |
+| `koval-admin`   | read any job by id, list all jobs (under `/admin`, [api.md](api.md#things-of-others-admin)), cancel any job, list, block and restore accounts (implies build) |
 
 Planned for `koval-admin`: users' quotas, sandbox health, images, cache
 management (not implemented yet).
@@ -223,8 +223,8 @@ take it.
 - Each `sub` is a row in `tokens` (new nullable `subject` column and
   `oidc_admin`, additive migration), so jobs, webhooks and rate limits keep
   their integer owner key. One row per issuer and subject, with its written kind; what a request may do is
-  computed from its token alone, the row gives no rights. `GET /tokens` lists them; revoking one (`DELETE /tokens/:id`) blocks the user
-  and `POST /tokens/:id/restore` unblocks them (see [api.md](api.md#d-restore-a-keycloak-principal)).
+  computed from its token alone, the row gives no rights. `GET /admin/tokens` lists them; revoking one (`DELETE /admin/tokens/:id`) blocks the user
+  and `POST /admin/tokens/:id/restore` unblocks them (see [api.md](api.md#d-restore-a-keycloak-principal)).
   Blocking also cancels the user's jobs and deactivates their webhooks; unblocking
   brings neither back (see [api.md](api.md#c-revoke-a-bearer-token)).
   `GET /whoami` returns `sub` (`legacy:<id>` for break-glass).

@@ -39,6 +39,7 @@ pub mod swarog;
 pub mod swarog_hint;
 pub mod isaguard;
 pub mod submodules;
+mod suggest;
 pub mod source;
 pub mod timetravel;
 pub mod extlink;
@@ -113,19 +114,12 @@ fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io::Result<()
 fn write_the_log(log: logbook::Logbook, conn: Arc<Mutex<rusqlite::Connection>>) {
     std::thread::spawn(move || {
         for turn in 0u64..=u64::MAX {
-            {
-                let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
-                for (job, ok, bytes) in webhook::sent() {
-                    let kind = if ok { "webhook.ok" } else { "webhook.failed" };
-                    let _ = conn.execute("INSERT INTO log_notes (kind, job, num) VALUES (?1, ?2, ?3)", rusqlite::params![kind, job, bytes]);
-                }
-            }
             // About every 10 seconds and every 5 minutes.
             if turn % 50 == 0 {
                 log.keys(&conn, &provenance::keys_dir());
             }
             if turn % 1500 == 0 {
-                log.learn_secrets(&conn.lock().unwrap_or_else(|e| e.into_inner()));
+                log.learn_secrets();
                 if turn > 0 {
                     log.still_here();
                 }
@@ -315,7 +309,7 @@ async fn serve(args: Vec<String>) {
         signin: Arc::new(signin::SignIn::with_mailer(mailer.clone()).logged(logbook.clone())),
     };
     if role_file.is_some() {
-        logbook.record(&Default::default(), koval_log::event::Event::RolesLoaded { sha384 });
+        logbook.record(&Default::default(), koval_log::event::Event::RolesLoaded { sha384, gives: false });
     }
     // SIGHUP: read the role file again. Taken also without one, because the
     // signal would end the program, and systemd takes that for a wanted end.
@@ -379,7 +373,7 @@ async fn serve(args: Vec<String>) {
     }
 
     // 7. Spawn background compilation worker loop
-    let worker = BuildWorker::new(shared_conn.clone(), receiver, artifacts_dir.clone());
+    let worker = BuildWorker::new(shared_conn.clone(), receiver, artifacts_dir.clone()).logged(logbook.clone());
     worker.start(recovered.backlog);
     println!("Background build worker pipeline started successfully.");
 
@@ -1605,8 +1599,8 @@ mod tests {
         let app = tokens_test_app(conn);
         let bearer = format!("Bearer {}", user_token);
         for (method, uri, body) in [
-            ("GET", "/tokens", ""),
-            ("DELETE", "/tokens/1", ""),
+            ("GET", "/admin/tokens", ""),
+            ("DELETE", "/admin/tokens/1", ""),
         ] {
             let req = Request::builder()
                 .method(method)
@@ -1656,10 +1650,10 @@ mod tests {
             ("POST", "/webhooks".to_string(), json),
             ("GET", "/webhooks".to_string(), json),
             ("DELETE", "/webhooks/1".to_string(), json),
-            ("GET", "/tokens".to_string(), json),
-            ("DELETE", "/tokens/1".to_string(), json),
-            ("POST", "/tokens/1/restore".to_string(), json),
-            ("GET", "/jobs?all=true".to_string(), json),
+            ("GET", "/admin/tokens".to_string(), json),
+            ("DELETE", "/admin/tokens/1".to_string(), json),
+            ("POST", "/admin/tokens/1/restore".to_string(), json),
+            ("GET", "/admin/jobs".to_string(), json),
             ("GET", "/whoami".to_string(), json),
             // (its body is read before the sign-in, so it has to be a profile)
             ("POST", "/forge/install?project=https://example.com/r&ref=main".to_string(), profile),
@@ -1678,7 +1672,7 @@ mod tests {
             assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{method} {uri}");
         }
         // Making one is gone.
-        let req = Request::builder().method("POST").uri("/tokens").header(header::AUTHORIZATION, format!("Bearer {OLD}")).body(Body::empty()).unwrap();
+        let req = Request::builder().method("POST").uri("/admin/tokens").header(header::AUTHORIZATION, format!("Bearer {OLD}")).body(Body::empty()).unwrap();
         assert_eq!(router(state).oneshot(req).await.unwrap().status(), StatusCode::METHOD_NOT_ALLOWED);
     }
 
@@ -1719,15 +1713,17 @@ mod tests {
         // Foreign token: indistinguishable from a missing job.
         assert_eq!(get_status(&app, "/build/job-own-1/status", "other_bearer").await, StatusCode::NOT_FOUND);
         assert_eq!(get_status(&app, "/build/job-own-1/binary", "other_bearer").await, StatusCode::NOT_FOUND);
-        // Owner and admin keep access.
+        // The owner has access, an administrator under /admin.
         assert_eq!(get_status(&app, "/build/job-own-1/status", "owner_bearer").await, StatusCode::OK);
         assert_eq!(get_status(&app, "/build/job-own-1/binary", "owner_bearer").await, StatusCode::OK);
-        assert_eq!(get_status(&app, "/build/job-own-1/status", "admin_bearer").await, StatusCode::OK);
-        assert_eq!(get_status(&app, "/build/job-own-1/binary", "admin_bearer").await, StatusCode::OK);
+        for what in ["status", "binary"] {
+            assert_eq!(get_status(&app, &format!("/build/job-own-1/{what}"), "admin_bearer").await, StatusCode::NOT_FOUND);
+            assert_eq!(get_status(&app, &format!("/admin/build/job-own-1/{what}"), "admin_bearer").await, StatusCode::OK);
+        }
     }
 
-    /// The bundle follows the rule of status and binary: owner or admin, and
-    /// for anyone else the job looks missing.
+    /// The bundle follows the rule of status and binary: the owner, an
+    /// administrator under /admin, and for anyone else the job looks missing.
     #[tokio::test]
     async fn provenance_bundle_denied_for_other_token() {
         const JOB: &str = "5361e122-9288-48fb-882c-a99b9aff6e5b";
@@ -1747,7 +1743,8 @@ mod tests {
         assert_eq!(get_status(&app, &uri, "other_bearer").await, StatusCode::NOT_FOUND);
         assert_eq!(get_status(&app, &uri, "unknown").await, StatusCode::UNAUTHORIZED);
         assert_eq!(get_status(&app, &uri, "owner_bearer").await, StatusCode::OK);
-        assert_eq!(get_status(&app, &uri, "admin_bearer").await, StatusCode::OK);
+        assert_eq!(get_status(&app, &uri, "admin_bearer").await, StatusCode::NOT_FOUND);
+        assert_eq!(get_status(&app, &format!("/admin{uri}"), "admin_bearer").await, StatusCode::OK);
     }
 
     const PROFILE: &str = r#"{"cpu":{"flags":["avx2"],"cache_topology":"L1:32KB","core_count":4},

@@ -149,3 +149,36 @@ fn a_hostile_text_takes_time_by_its_length() {
         assert!(large < small * 24 + std::time::Duration::from_millis(300), "{piece}: {small:?} -> {large:?}");
     }
 }
+
+#[test]
+fn credentials_as_a_person_may_type_them() {
+    let m = known();
+    for (text, hidden) in [
+        ("bu5du-69tp4-wz5j5-9ujqm", "69tp4"),
+        ("BU5DU69TP4WZ5J59UJQM", "69TP4"),
+        ("BU5DU 69TP4 WZ5J5 9UJQM", "69TP4"),
+        ("type abcd-2345 now", "2345"),
+        ("type ABCD 2345 now", "2345"),
+    ] {
+        let out = m.foreign(text);
+        assert!(out.contains(MASK) && !out.contains(hidden), "{text:?} -> {out:?}");
+    }
+    for (text, hidden) in [
+        (r#"{"password": "alpha beta"}"#, "beta"),
+        ("password = hunter22", "hunter22"),
+        ("{'password': 'hunter22'}", "hunter22"),
+        ("sent Bearer  Zm9vYmFyYmF6MTIz", "Zm9vYmFy"),
+        ("Bearer\tZm9vYmFyYmF6MTIz", "Zm9vYmFy"),
+    ] {
+        let out = m.text(text);
+        assert!(out.contains(MASK) && !out.contains(hidden), "{text:?} -> {out:?}");
+    }
+    let mixed: String = koval_log::hex(SECRET.as_bytes()).chars().enumerate().map(|(i, c)| if i % 2 == 0 { c.to_ascii_uppercase() } else { c }).collect();
+    assert!(m.text(&mixed).contains(MASK), "{mixed}");
+    // ordinary names stay, and the core's own ids
+    for plain in ["test-data", "wave tests here", "rusty-cargo-tests-bench"] {
+        assert_eq!(m.foreign(plain), plain);
+    }
+    assert_eq!(m.text("sha384:0123456789abcdef0123456789abcdef"), "sha384:0123456789abcdef0123456789abcdef");
+    assert!(Ident::new("sha384:0123456789abcdef2345abcd23456789").is_some());
+}

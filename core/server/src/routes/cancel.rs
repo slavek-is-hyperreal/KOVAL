@@ -22,8 +22,8 @@ fn finished(job: &str, status: &str) -> Response {
     crate::apierr::err_code(StatusCode::CONFLICT, CODE_FINISHED, format!("job {job} already finished ({status}); it cannot be cancelled"))
 }
 
-/// `POST /build/:id/cancel` (koval-build; the owner or an administrator,
-/// others get the same 404 as for a missing job).
+/// `POST /build/:id/cancel` (koval-build; the owner, or under
+/// `/admin` an administrator; others get the same 404 as for a missing job).
 ///
 /// - queued: the job never starts; 200 `{"status": "cancelled"}`.
 /// - building: the worker is told to stop (see `run_with_timeout_ex`); 202

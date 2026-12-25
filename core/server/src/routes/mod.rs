@@ -64,6 +64,15 @@ pub async fn oidc_prefetch(
     next.run(req).await
 }
 
+/// What a handler refused, when it is not the first action of its route.
+#[derive(Clone, Copy)]
+pub(crate) struct Refusal(pub &'static str, pub crate::rolemap::Scope);
+
+pub(crate) fn refused_as(mut response: axum::response::Response, action: &'static str, scope: crate::rolemap::Scope) -> axum::response::Response {
+    response.extensions_mut().insert(Refusal(action, scope));
+    response
+}
+
 /// Marks a refusal of somebody whose identity is known.
 #[derive(Clone, Copy)]
 pub(crate) struct KnownCaller;
@@ -92,6 +101,17 @@ pub async fn noted(
         response.headers_mut().insert("koval-log", axum::http::HeaderValue::from_static("not-written"));
     }
     response
+}
+
+/// Asked again under the database's lock, right before something is given or
+/// started: the log may have stopped working since the request came in.
+#[allow(clippy::result_large_err)]
+pub(crate) fn still_written(state: &AppState) -> Result<(), axum::response::Response> {
+    if state.auth.signin.log.may_give() {
+        Ok(())
+    } else {
+        Err(table::log_down())
+    }
 }
 
 /// A request is authenticated before it stores anything, each under its own

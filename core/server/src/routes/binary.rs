@@ -15,8 +15,8 @@ pub async fn binary_handler(
     Extension(caller): Extension<Caller>,
     Path(job_id): Path<String>,
 ) -> Response {
-    // Only the owner (or an admin, or the pass that made it) may see a job;
-    // others get the same 404 as for a missing job.
+    // Only the owner, the pass that made it and a request under /admin may
+    // see a job; others get the same 404 as for a missing job.
     let pass = match crate::routes::passes::may_read_job(&state, &caller, &job_id, "Artifact not found for this build job") {
         Ok(p) => p,
         Err(r) => return r,

@@ -188,7 +188,7 @@ There is one way in, an OpenID Connect identity provider, and one exception:
 
 The server does not start without an issuer. API tokens of earlier versions are switched off at start.
 
-Jobs are owned by their principal; another principal's job returns 404 unless the caller is an admin. A sliding-window rate limiter in SQLite (60 s window) answers `429` when exceeded.
+Jobs are owned by their principal; another principal's job returns 404, also to an administrator. Things of others stand only under `/admin/...` and need the scope `all` of the route's action; the server does not start with a row of its route table that breaks this rule (`core/server/src/routes/table.rs`). A sliding-window rate limiter in SQLite (60 s window) answers `429` when exceeded.
 
 ---
 

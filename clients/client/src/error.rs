@@ -151,7 +151,7 @@ const CATALOG: &[(ErrorCode, CodeInfo)] = &[
     (ErrorCode::PolicyRefused, CodeInfo { code: "KV-P0001", name: "policy_refused", exit: ExitCode::Policy,
         summary: "Refused by policy: disallowed source, blocked flag or unmet signature requirement.", hint: "Adjust the request or the project policy." }),
     (ErrorCode::NotFound, CodeInfo { code: "KV-N0001", name: "not_found", exit: ExitCode::NotFound,
-        summary: "The job, artifact or profile does not exist (HTTP 404).", hint: "List jobs with: koval job list." }),
+        summary: "The job, artifact or profile does not exist (HTTP 404).", hint: "List your jobs with: koval job list. A job of somebody else is found only with --all, by an administrator." }),
     (ErrorCode::NotFinished, CodeInfo { code: "KV-N0002", name: "not_finished", exit: ExitCode::Pending,
         summary: "The job has not finished, so it has no result yet.", hint: "Wait for it: koval job wait <id>." }),
     (ErrorCode::BuildFailed, CodeInfo { code: "KV-B0001", name: "build_failed", exit: ExitCode::BuildFailed,

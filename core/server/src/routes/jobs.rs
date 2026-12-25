@@ -8,19 +8,20 @@ use crate::db;
 use crate::rights::Caller;
 use crate::routes::AppState;
 
-/// Lists the last 50 jobs for the authenticated developer token, or (with
-/// `?all=true`, `job.read` in the scope all) of every token.
+/// `GET /jobs`: the caller's last 50 jobs. `GET /admin/jobs`: everybody's.
+///
+/// `/jobs?all=true` is how older clients asked for everybody's; a list of only
+/// one's own jobs would be a wrong answer to it.
 pub async fn list_jobs_handler(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    let all = q.get("all").map(|v| v == "true").unwrap_or(false);
-    if all && !caller.others {
-        return crate::apierr::err(StatusCode::FORBIDDEN, "Access denied: Admin privileges required for all=true");
+    if !caller.others && q.get("all").is_some_and(|v| v == "true") {
+        return crate::apierr::err(StatusCode::NOT_FOUND, crate::routes::table::moved_text("/jobs?all=true", "/jobs"));
     }
     let conn = state.conn.lock().unwrap();
-    let list = if all { db::get_recent_jobs_all(&conn, 50) } else { db::get_recent_jobs(&conn, caller.id, 50) };
+    let list = if caller.others { db::get_recent_jobs_all(&conn, 50) } else { db::get_recent_jobs(&conn, caller.id, 50) };
     match list {
         Ok(list) => (StatusCode::OK, Json(list)).into_response(),
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),

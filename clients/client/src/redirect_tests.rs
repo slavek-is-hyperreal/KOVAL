@@ -103,7 +103,7 @@ fn api_calls(base: &str) -> Calls {
         ("cancel", api.cancel_job("j").map(drop)),
         ("delete webhook", api.delete_webhook(1)),
         ("upload", api.upload_pgo_profiles("j", vec![("a.profraw".into(), b"data".to_vec())]).map(drop)),
-        ("jobs", api.list_jobs(false).map(drop)),
+        ("jobs", api.list_jobs().map(drop)),
         ("log", api.job_log("j").map(drop)),
         ("log stream", api.log_stream("j", None).map(drop)),
         ("download", api.artifact("j").map(drop)),
@@ -185,7 +185,7 @@ fn an_https_redirect_says_what_to_change() {
     let server = Server::start(|base, _| (301, Some(format!("{}/x?q=private", base.replacen("http", "https", 1))), String::new()));
     let https = server.base.replacen("http", "https", 1);
     let cases = [
-        (client(&server.base).list_jobs(false).unwrap_err(), "KOVAL_SERVER"),
+        (client(&server.base).list_jobs().unwrap_err(), "KOVAL_SERVER"),
         (oidc::discover(&oidc::http_client().unwrap(), &server.base).unwrap_err(), "KOVAL_OIDC_ISSUER"),
     ];
     for (e, setting) in cases {
@@ -203,7 +203,7 @@ fn an_https_redirect_says_what_to_change() {
 fn a_redirect_elsewhere_names_the_origin_only() {
     for (to, origin) in [("http://user:pw@other.example:81/private", "http://other.example:81"), ("/private", "http://127.0.0.1")] {
         let server = Server::redirecting(302, to);
-        let e = client(&server.base).list_jobs(false).unwrap_err();
+        let e = client(&server.base).list_jobs().unwrap_err();
         for text in [&english(&e), &polish(&e)] {
             assert!(text.contains(origin) && text.contains("302"), "{text}");
             assert!(!text.contains("private") && !text.contains("pw") && !text.contains("KOVAL_SERVER"), "{text}");
@@ -219,7 +219,7 @@ fn the_body_of_a_redirect_is_not_an_answer() {
     let device = DeviceAuthorization { device_code: "dc".into(), user_code: "U".into(), verification_uri: "v".into(), verification_uri_complete: None, expires_in: 60, interval: 1, code_verifier: "pkce".into() };
     let e = oidc::poll_device_once(&oidc::http_client().unwrap(), &settings(&p.base), &format!("{}/token", p.base), &device).unwrap_err();
     assert_eq!((e.code, e.http_status), (crate::ErrorCode::BadResponse, Some(307)));
-    let e = client(&p.base).list_jobs(false).unwrap_err();
+    let e = client(&p.base).list_jobs().unwrap_err();
     assert_eq!((e.code, e.http_status), (crate::ErrorCode::BadResponse, Some(307)));
 }
 

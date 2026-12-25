@@ -53,6 +53,9 @@ pub fn err_retry(status: StatusCode, message: impl std::fmt::Display, retry_afte
 }
 
 /// Router fallback: unknown paths get the same JSON shape.
-pub async fn not_found_fallback() -> Response {
-    err(StatusCode::NOT_FOUND, "Not found")
+pub async fn not_found_fallback(uri: axum::http::Uri) -> Response {
+    match crate::routes::table::moved(uri.path()) {
+        Some(where_to) => err(StatusCode::NOT_FOUND, where_to),
+        None => err(StatusCode::NOT_FOUND, "Not found"),
+    }
 }

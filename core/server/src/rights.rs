@@ -106,8 +106,8 @@ pub struct Caller {
     pub name: String,
     pub kind: Kind,
     pub rights: Rights,
-    /// This route shows or changes things of others to this request: the
-    /// route's row in the table says so and the request has the scope `all`.
+    /// This route shows or changes things of others: it stands under `/admin`
+    /// and the request has the scope `all`.
     pub others: bool,
     /// Until when the presented token holds.
     pub until: Option<u64>,

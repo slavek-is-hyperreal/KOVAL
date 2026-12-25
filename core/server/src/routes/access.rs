@@ -123,7 +123,10 @@ pub async fn ask_handler(State(state): State<AppState>, peer: Option<ConnectInfo
         }
         Err(e) => {
             if !matches!(e, Refused::Failed(_) | Refused::Waiting) {
-                state.auth.signin.log.password_wrong(known.name.as_deref(), from);
+                // Past the limit nothing is tried, and nothing more is written.
+                if !matches!(e, Refused::TooManyWrong) {
+                    state.auth.signin.log.password_wrong(known.name.as_deref(), from);
+                }
                 throttle.wrong(from, now);
             }
             refusal(e)
@@ -137,7 +140,7 @@ struct Invite {
     label: String,
 }
 
-/// `POST /access/invitations`: a new password, shown this one time.
+/// `POST /admin/access/invitations`: a new password, shown this one time.
 pub async fn invite_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, body: Bytes) -> Response {
     let asked: Invite = match crate::routes::parse_json(&body) {
         Ok(a) => a,
@@ -145,6 +148,9 @@ pub async fn invite_handler(State(state): State<AppState>, Extension(caller): Ex
     };
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     if let Err(r) = crate::routes::still_active(&conn, caller.id) {
+        return r;
+    }
+    if let Err(r) = crate::routes::still_written(&state) {
         return r;
     }
     match access::invite(&conn, caller.id, &asked.label, crate::clock::unix_now()) {
@@ -156,7 +162,7 @@ pub async fn invite_handler(State(state): State<AppState>, Extension(caller): Ex
     }
 }
 
-/// `GET /access/invitations`: everybody's, without the passwords.
+/// `GET /admin/access/invitations`: everybody's, without the passwords.
 pub async fn invitations_handler(State(state): State<AppState>) -> Response {
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     match access::invitations(&conn, crate::clock::unix_now()) {
@@ -165,7 +171,7 @@ pub async fn invitations_handler(State(state): State<AppState>) -> Response {
     }
 }
 
-/// `DELETE /access/invitations/:id`: whoever made it.
+/// `DELETE /admin/access/invitations/:id`: whoever made it.
 pub async fn withdraw_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Path(id): Path<i64>) -> Response {
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     match access::withdraw(&conn, id, crate::clock::unix_now()) {
@@ -178,7 +184,7 @@ pub async fn withdraw_handler(State(state): State<AppState>, Extension(caller): 
     }
 }
 
-/// `GET /access/requests`: the open ones, and whether mail can be sent.
+/// `GET /admin/access/requests`: the open ones, and whether mail can be sent.
 pub async fn requests_handler(State(state): State<AppState>) -> Response {
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     let mail_server = state.auth.signin.mailer.is_some();
@@ -192,7 +198,7 @@ pub async fn requests_handler(State(state): State<AppState>) -> Response {
     }
 }
 
-/// `DELETE /access/requests/:id`: dealt with. It gives nothing and tells nobody.
+/// `DELETE /admin/access/requests/:id`: dealt with. It gives nothing and tells nobody.
 pub async fn close_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Path(id): Path<i64>) -> Response {
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     match access::close(&conn, id, crate::clock::unix_now()) {
