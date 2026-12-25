@@ -105,6 +105,7 @@ footer { margin-top: 4rem; color: var(--dim); font-size: .9rem; border-top: 1px 
 .pick .bar { margin: .4rem 0 .3rem; }
 .pick-small { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .5rem; margin: 1rem 0; font-size: .95rem; }
 .pick-small li { margin: 0; }
+.key span { white-space: nowrap; margin-right: 1.1rem; font-size: .92rem; }
 .levels, .ways, .reasons, .projects-list { list-style: none; padding: 0; }
 .levels li, .reasons li, .projects-list li { margin: .7rem 0; }
 .levels li { padding-left: 1.6rem; text-indent: -1.6rem; }

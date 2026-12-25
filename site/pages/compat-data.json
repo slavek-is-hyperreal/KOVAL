@@ -43,8 +43,16 @@
   "measured": "2026-12-24",
   "sha256": "230692d3b1a987db7a922cf230fc236798c9b52b2af95abd8468843179f4d381"
  },
- "tested-llvm18.json": {
+ "tested-llvm18.json, core2": {
   "measured": "2026-12-22",
-  "sha256": "4a5b4931dc0cf274194c022a9e27214422068e72692c908fea7e1ff89b9ba976"
+  "sha256": "046a75bed136c90dee9d6887176a6b26407f9f515c97fd8ff30e6e9cbaba7e4c"
+ },
+ "tested-llvm18.json, ivybridge": {
+  "measured": "2026-12-22",
+  "sha256": "b6b059f15a9ac885bc39c1381a61f6382389226251174d2c4fa5fdab63bf6e93"
+ },
+ "tested-llvm18.json, pentium-m-m32": {
+  "measured": "2026-12-22",
+  "sha256": "ff209eacb06a1a1d62c1d7989e6e426828e0120e0d092d6246668c9d8bbb30e1"
  }
 }

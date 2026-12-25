@@ -200,7 +200,7 @@ Works and is tested there; comes with `v0.1.0`.
 - **Folders that show the design:** `core/`, `plugins/`, `clients/`, `formats/`, with a check of what may use what (`architecture.md`).
 - **Any OpenID Connect provider, and roles in a file:** own roles beside the three built-in ones, people listed by number for a provider without roles (`roles.md`).
 - **Requests for access,** the server's part: a signed-in person without a role enters an invitation password, and the administrators are told. The field for it in the panel and in `koval` is missing.
-- **Installer with a one-time code:** the new computer asks for a code that a signed-in person makes elsewhere; no secret in the command. It asks before it replaces programs, libraries and files that start by themselves (`install.md`).
+- **Installer with a one-time code:** the new computer asks for a code that a signed-in person makes on another device (`install.md`).
 - **More C and C++ projects build as they are:** a project in a subfolder (`[c] source_dir`), programs of CMake projects find their own libraries, git works inside the build.
 - **Event log, writing:** the server writes down who did what, with a check of the files (`server admin log check`, `log.md`). There is no way to look at it in the panel or in `koval` yet.
 - **Languages describe themselves:** the core no longer asks "is it C?"; Rust and C go through one interface.

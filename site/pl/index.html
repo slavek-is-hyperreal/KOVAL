@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KOVAL i SWARog: programy budowane pod Twój komputer</title>
-<meta name="description" content="KOVAL buduje programy pod konkretny procesor Twojej maszyny. SWARog sprawia, że kod z AVX2 działa na starszych procesorach, a każda zamieniona instrukcja jest sprawdzona bit w bit.">
+<meta name="description" content="KOVAL buduje programy pod konkretny procesor Twojej maszyny. SWARog sprawia, że kod z AVX2 działa na starszych procesorach, a testy porównują zamienniki z prawdziwymi instrukcjami bit po bicie.">
 <link rel="canonical" href="https://koval.slavekm.pl/pl/">
 <link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/">
 <link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
@@ -25,7 +25,7 @@
 <main>
 <h1>Programy budowane pod komputer, który masz, a nie pod ten, dla którego zrobiono wydanie.</h1>
 <p class="lead"><b>KOVAL</b> to serwer budujący programy. Mały program pomiarowy sprawdza Twoją maszynę: możliwości procesora, pamięć podręczną, pamięć, dysk, kartę graficzną. KOVAL buduje potem program ze źródeł dokładnie pod tę maszynę, w odizolowanej maszynie wirtualnej, i może podpisać wynik.</p>
-<p class="lead"><b>SWARog</b> to jego wtyczka do kompilatora. Gdy kod potrzebuje instrukcji, których Twój procesor nie ma, na przykład AVX2 na starszym Intel Core, SWARog zamienia każdą z nich na kod, który procesor wykona. Testy porównują zamienniki z prawdziwymi instrukcjami bit po bicie, a nieliczne znane różnice są wypisane na stronie <a href="/pl/compat/">Zgodność</a>.</p>
+<p class="lead"><b>SWARog</b> to jego wtyczka do kompilatora. Gdy kod potrzebuje instrukcji, których Twój procesor nie ma, na przykład AVX2 na starszym Intel Core, SWARog zamienia każdą z nich na kod, który procesor wykona. Testy porównują zamienniki z prawdziwymi instrukcjami bit po bicie, a co już porównano i na którym procesorze, pokazuje strona <a href="/pl/compat/">Zgodność</a>.</p>
 
 <div class="cards">
   <div class="card"><b>???? &rarr; 11,3</b><span>Model BitNet Microsoftu na procesorze bez AVX2: zwykła wersja wypisywała znaki zapytania, zbudowana ze SWARogiem odpowiada poprawnie. 11,3 tokenu na sekundę osiąga w szybszym, włączanym ręcznie trybie z podwójnym zaokrąglaniem (<code>fma-unfused</code>), a około 2 przy dokładnych obliczeniach.</span></div>
@@ -36,7 +36,7 @@
 <h2>Skąd wiadomo, że to działa</h2>
 <table>
   <tr><th>Sprawdzenie</th><th>Co dowodzi</th></tr>
-  <tr><td>Intel SDE</td><td>Każda zamiana jest porównywana z prawdziwą instrukcją w emulatorze Intela, na losowych i brzegowych danych, dla LLVM 18, 19 i 23.</td></tr>
+  <tr><td>Intel SDE</td><td>Zamienniki są porównywane z prawdziwą instrukcją w emulatorze Intela, na losowych i brzegowych danych, dla LLVM 18, 19 i 23.</td></tr>
   <tr><td>Testy mutacyjne</td><td>Celowo zepsute zamiany muszą wywrócić testy, więc testy widzą błędny wynik.</td></tr>
   <tr><td>Stały czas</td><td>Zamiany instrukcji używanych w kryptografii (AES, PCLMULQDQ, SHA, tasowanie bajtów) domyślnie nie mają skoków ani adresów zależnych od danych.</td></tr>
   <tr><td>Prawdziwy sprzęt</td><td>Te same programy na starych procesorach, którym tych instrukcji brakuje.</td></tr>

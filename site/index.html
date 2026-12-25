@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KOVAL and SWARog: builds for the machine you have</title>
-<meta name="description" content="KOVAL builds programs for the exact CPU of your machine. SWARog makes AVX2 code run on older CPUs, with every replaced instruction checked bit for bit.">
+<meta name="description" content="KOVAL builds programs for the exact CPU of your machine. SWARog makes AVX2 code run on older CPUs, and tests compare its replacements with the real instructions bit for bit.">
 <link rel="canonical" href="https://koval.slavekm.pl/">
 <link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/">
 <link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
@@ -25,7 +25,7 @@
 <main>
 <h1>Builds for the machine you have, not the one the release was made for.</h1>
 <p class="lead"><b>KOVAL</b> is a build server. A small probe measures your machine: CPU features, caches, memory, storage, GPU. KOVAL then builds the program from source for exactly that machine, in an isolated virtual machine, and can sign the result.</p>
-<p class="lead"><b>SWARog</b> is its compiler plugin. When code needs instructions your CPU does not have, such as AVX2 on an older Intel Core, SWARog replaces each one with code your CPU can run. Tests compare the replacements with the real instructions, bit by bit; the few known differences are listed on the <a href="/compat/">compatibility page</a>.</p>
+<p class="lead"><b>SWARog</b> is its compiler plugin. When code needs instructions your CPU does not have, such as AVX2 on an older Intel Core, SWARog replaces each one with code your CPU can run. Tests compare the replacements with the real instructions, bit by bit; what has been compared so far, and on which processor, is on the <a href="/compat/">compatibility page</a>.</p>
 
 <div class="cards">
   <div class="card"><b>???? &rarr; 11.3</b><span>Microsoft's BitNet model on a CPU without AVX2: the stock build printed question marks; built with SWARog it answers correctly. It reaches 11.3 tokens/s in the faster opt-in mode that rounds twice (<code>fma-unfused</code>), about 2 with exact arithmetic.</span></div>
@@ -36,7 +36,7 @@
 <h2>How you know it is right</h2>
 <table>
   <tr><th>Check</th><th>What it proves</th></tr>
-  <tr><td>Intel SDE</td><td>Every replacement is run against the real instruction in Intel's emulator, on random and edge inputs, for LLVM 18, 19 and 23.</td></tr>
+  <tr><td>Intel SDE</td><td>The replacements are run against the real instruction in Intel's emulator, on random and edge inputs, for LLVM 18, 19 and 23.</td></tr>
   <tr><td>Mutation tests</td><td>Deliberately broken replacements must make the tests fail, so the tests can see a wrong result.</td></tr>
   <tr><td>Constant time</td><td>Replacements for instructions used in cryptography (AES, PCLMULQDQ, SHA, byte shuffles) by default have no branches and no addresses that depend on the data.</td></tr>
   <tr><td>Real hardware</td><td>The same programs on old physical CPUs that lack the instructions.</td></tr>

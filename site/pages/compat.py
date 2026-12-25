@@ -41,6 +41,7 @@ RECORD = os.path.join(HERE, "compat-data.json")
 SOURCES = ("cpp-llvm19.json", "instructions-llvm19.json", "intrinsics-llvm18.json", "intrinsics-llvm19.json", "intrinsics-llvm23.json",
            "inventory.json", "known-mismatches-llvm18.json", "rust-llvm23.json", "states-llvm19.json", "states-rust-llvm23.json",
            "tested-llvm18.json", "../../rust-matrix/results.csv")
+TESTED = "tested-llvm18.json"
 REPO = "https://github.com/slavek-is-hyperreal/KOVAL"
 MONTHS = ("January February March April May June July August September October November December".split(),
           "stycznia lutego marca kwietnia maja czerwca lipca sierpnia września października listopada grudnia".split())
@@ -142,8 +143,8 @@ def measures(l, language):
          ("Of the x86 functions that a %s program can call on this processor." % language,
           "Z funkcji x86, które program w %s może wywołać na tym procesorze." % IN_POLISH[language])[l]),
         (("How many instructions is that?", "Ile to instrukcji?")[l], ("Instructions behind them", "Instrukcje, do których prowadzą")[l],
-         ("Of the instructions those functions become. Many functions share one instruction, in several widths and forms, so there are fewer.",
-          "Z instrukcji, w które te funkcje się zamieniają. Wiele funkcji to jedna instrukcja w kilku szerokościach i odmianach, więc jest ich mniej.")[l]),
+         ("Of the instructions those functions become. Many functions share one instruction, in several widths and forms, so there are fewer. An instruction counts as soon as one of its functions does, at the level of the best one.",
+          "Z instrukcji, w które te funkcje się zamieniają. Wiele funkcji to jedna instrukcja w kilku szerokościach i odmianach, więc jest ich mniej. Instrukcja liczy się, gdy działa choć jedna jej funkcja, i ma poziom najlepszej z nich.")[l]),
         (("How much of all x86 is it?", "Ile to z całego x86?")[l], ("All x86 instructions", "Wszystkie instrukcje x86")[l],
          ("Of every instruction in Intel's catalogue, also those that %s has no function for: for operating systems, for processors that are only announced, or chosen by the compiler alone. This number will never reach 100%%." % language,
           "Z każdej instrukcji w katalogu Intela, także tych, do których %s nie ma funkcji: dla systemów operacyjnych, dla procesorów dopiero zapowiedzianych albo wybieranych przez sam kompilator. Ta liczba nigdy nie dojdzie do 100%%." % language)[l]),
@@ -294,6 +295,7 @@ def overview(pages, languages, dates, source, l, p):
         '<h2 id="choose">%s</h2>' % t("Choose your processor and language", "Wybierz procesor i język"),
         "<p>%s</p>" % t("Each bar shows the functions of one language on one processor. Newer than Haswell? Then look at Haswell: you usually get at least that. Not sure what you have? “Any x86-64” holds for every 64-bit PC.",
                         "Każdy pasek pokazuje funkcje jednego języka na jednym procesorze. Masz nowszy niż Haswell? Patrz na Haswella: zwykle masz co najmniej tyle. Nie wiesz, co masz? „Każdy x86-64” pasuje do każdego 64-bitowego PC."),
+        '<p class="key">%s</p>' % " ".join("<span>%s%s</span>" % (swatch(c), name[l].split(",")[0]) for c, name, _ in LEVELS),
         '<div class="wide chooser">%s</div>' % "".join(chooser),
         '<h2 id="sure">%s</h2>' % t("How sure is it?", "Jak bardzo to pewne?"),
         "<p>%s</p>" % t("“Builds” and “gives the right result” are two different things, so every bar has four parts:", "„Buduje się” i „daje dobry wynik” to dwie różne rzeczy, dlatego każdy pasek ma cztery części:"),
@@ -302,9 +304,9 @@ def overview(pages, languages, dates, source, l, p):
         "<p>%s</p>" % t("How much of x86 works? It depends on what you count. Here for Rust on Core 2:", "Ile z x86 działa? Zależy, co liczyć. Tutaj Rust na Core 2:"),
         '<ol class="ways">%s</ol>' % ways,
         "<p>%s</p>" % t(
-            "<b>Why %d%% and then %d%%?</b> The first two numbers count only what Rust has functions for. The last one is divided by all %s instructions in Intel's catalogue. %s of them do not work in Rust on Core 2: for %s Rust has no function, and %s can be called, but are refused or have no replacement yet. The last group is our real list of gaps."
+            "<b>Why %d%% and then %d%%?</b> The first two numbers count only what Rust has functions for. The last one is divided by all %s instructions in Intel's catalogue. %s of them do not work in Rust on Core 2: for %s we know of no Rust function, and %s can be called, but are refused or have no replacement yet. The last group is our real list of gaps."
             % (f.works_pct, whole.works_pct, n(whole.total), n(whole.n[3]), n(extra["no_function"]), n(whole.n[3] - extra["no_function"])),
-            "<b>Dlaczego raz %d%%, a raz %d%%?</b> Dwie pierwsze liczby obejmują tylko to, do czego Rust ma funkcje. Ostatnią dzielimy przez wszystkie instrukcje w katalogu Intela, a jest ich %s. W Ruście na Core 2 nie działa z nich %s: do %s Rust nie ma funkcji, a %s można wywołać, ale je odrzucamy albo nie mają jeszcze zamiennika. Ta ostatnia grupa to nasza prawdziwa lista braków."
+            "<b>Dlaczego raz %d%%, a raz %d%%?</b> Dwie pierwsze liczby obejmują tylko to, do czego Rust ma funkcje. Ostatnią dzielimy przez wszystkie instrukcje w katalogu Intela, a jest ich %s. W Ruście na Core 2 nie działa z nich %s: do %s nie znamy funkcji w Ruście, a %s można wywołać, ale je odrzucamy albo nie mają jeszcze zamiennika. Ta ostatnia grupa to nasza prawdziwa lista braków."
             % (f.works_pct, whole.works_pct, n(whole.total), n(whole.n[3]), n(extra["no_function"]), n(whole.n[3] - extra["no_function"]))),
         '<p class="dim">%s</p>' % t(
             "The catalogue is the data of Intel XED, version %s, which also knows the sets of AMD. An instruction is counted once by its name, whatever its operand size." % source["tag"].lstrip("v"),
@@ -328,13 +330,13 @@ def overview(pages, languages, dates, source, l, p):
 def evidence(language, l):
     """How a result counts as compared, in the words of each language."""
     if language.slug == "rust":
-        return ("<b>What the evidence for Rust is.</b> The tests that compare results are written in C. A Rust function gets “sure” from them only when it becomes exactly the same processor-specific calls as the tested C function. All others say “builds”, also when they are probably right. So a large hatched part means “not proven”, not “wrong”.",
-                "<b>Skąd wiadomo o Ruście.</b> Testy, które porównują wyniki, są napisane w C. Funkcja w Ruście dostaje z nich „pewne” tylko wtedy, gdy zamienia się w dokładnie te same wywołania zależne od procesora co sprawdzona funkcja w C. Wszystkie inne mają „buduje się”, także gdy pewnie są dobre. Duża kreskowana część znaczy więc „nieudowodnione”, a nie „złe”.")[l]
+        return ("<b>What the evidence for Rust is.</b> The tests that compare results are written in C. A Rust function gets “sure” from them only when it becomes exactly the same processor-specific calls as the tested C function. All others say “builds”, also when they are probably right. So a large hatched part means “not proven”, not “wrong”. The tests ran with LLVM 18; this Rust uses LLVM 23.",
+                "<b>Skąd wiadomo o Ruście.</b> Testy, które porównują wyniki, są napisane w C. Funkcja w Ruście dostaje z nich „pewne” tylko wtedy, gdy zamienia się w dokładnie te same wywołania zależne od procesora co sprawdzona funkcja w C. Wszystkie inne mają „buduje się”, także gdy pewnie są dobre. Duża kreskowana część znaczy więc „nieudowodnione”, a nie „złe”. Testy szły w LLVM 18, a ten Rust używa LLVM 23.")[l]
     if language.slug == "cpp":
         return ("<b>What the evidence for C++ is.</b> C++ uses the same functions as C. We compiled every call as C and as C++ and compared what the compiler makes of it; where it is the same, the result of C holds.",
                 "<b>Skąd wiadomo o C++.</b> C++ używa tych samych funkcji co C. Każde wywołanie skompilowaliśmy jako C i jako C++ i porównaliśmy, co robi z niego kompilator; gdzie to samo, tam obowiązuje wynik C.")[l]
-    return ("<b>What the evidence for C is.</b> For each function a small program was built with the replacement and compared, bit for bit, with the real instruction: on the processor itself or in Intel's emulator. The inputs are samples and edge cases, not every possible value.",
-            "<b>Skąd wiadomo o C.</b> Dla każdej funkcji mały program zbudowany z zamiennikiem porównano bit po bicie z prawdziwą instrukcją: na samym procesorze albo w emulatorze Intela. Dane to próbki i przypadki brzegowe, a nie wszystkie możliwe wartości.")[l]
+    return ("<b>What the evidence for C is.</b> For each function a small program was built with the replacement and compared, bit for bit, with the real instruction: on the processor itself or in Intel's emulator. The inputs are samples and edge cases, not every possible value. The tests ran with LLVM 18; the server compiles C with LLVM 19.",
+            "<b>Skąd wiadomo o C.</b> Dla każdej funkcji mały program zbudowany z zamiennikiem porównano bit po bicie z prawdziwą instrukcją: na samym procesorze albo w emulatorze Intela. Dane to próbki i przypadki brzegowe, a nie wszystkie możliwe wartości. Testy szły w LLVM 18, a serwer kompiluje C w LLVM 19.")[l]
 
 
 def elsewhere(language, i, l):
@@ -486,6 +488,9 @@ def digests():
         path = os.path.join(DATA, name)
         with open(path if os.path.exists(path) else os.path.join(x86map.REPO_DATA, name), "rb") as f:
             out[name] = hashlib.sha256(f.read()).hexdigest()
+    del out[TESTED]  # every processor was tested on a day of its own
+    for rung, rows in x86map.need(DATA, TESTED)["rungs"].items():
+        out["%s, %s" % (TESTED, rung)] = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
     return out
 
 
@@ -513,11 +518,11 @@ def build(data):
     if not all(x.functions for x in languages):
         sys.exit("a language has no data")
     for l, p in enumerate(("", "/pl")):
-        when = lambda *names: day(max(data[n]["measured"] for n in names), l)
+        when = lambda *names: " – ".join(day(d, l) for d in sorted({f(data[n]["measured"] for n in names) for f in (min, max)}))
         dates = '<p class="dim">%s</p>' % (
             "What builds: measured on %s. Results compared: %s. There is no release yet.",
             "Co się buduje: zmierzone %s. Porównanie wyników: %s. Wydania jeszcze nie ma.")[l] % (
-                when("states-llvm19.json", "states-rust-llvm23.json"), when("tested-llvm18.json"))
+                when("states-llvm19.json", "states-rust-llvm23.json"), when(*(n for n in data if n.startswith(TESTED))))
         overview(pages, languages, dates, counter.source, l, p)
         for x in languages:
             language_page(pages, x, languages, dates, l, p)

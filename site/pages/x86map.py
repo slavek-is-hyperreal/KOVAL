@@ -154,7 +154,7 @@ class Tests:
                 return "ok"
             if row["r"] in ("mismatch", "mismatch-mxcsr"):
                 return "diff" if self.explained(name, row) else "bad"
-            if row["r"] in ("crash", "build-failed"):
+            if row["r"] == "crash":
                 return "bad"
             return "unt"
         others = [t[name] for t in self.rungs.values() if name in t]
@@ -295,6 +295,8 @@ LEGEND = [
     ("<b>~ On request</b>: only when the project asks for it.", "<b>~ Na życzenie</b>: tylko gdy projekt o to poprosi."),
     ("<b>✗ Not yet</b> and <b>✗ refused</b>: the build stops with a message that names the function. A dash: the function does not exist for that processor.",
      "<b>✗ Jeszcze nie</b> i <b>✗ odmowa</b>: budowanie zatrzymuje się z komunikatem, który podaje nazwę funkcji. Kreska: funkcja nie istnieje dla tego procesora."),
+    ("<b>✗ Wrong result</b>: the program builds, but a test found another result than that of the real instruction.",
+     "<b>✗ Zły wynik</b>: program się buduje, ale test znalazł inny wynik niż z prawdziwej instrukcji."),
     ("<b>? Not checked</b>: we have not measured it, so we say nothing.", "<b>? Nie sprawdzono</b>: nie zmierzyliśmy tego, więc nic nie twierdzimy."),
 ]
 
