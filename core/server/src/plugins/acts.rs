@@ -200,7 +200,10 @@ fn authorize_state(tx: &Connection, digest: &str, grants: &Grants) -> Result<Val
     let in_use = tables::in_use(tx, &m.id)?.filter(|r| r.digest != digest);
     let difference = match &in_use {
         None => None,
-        Some(r) => Some(difference(&Manifest::parse(&tables::papers(tx, &r.digest)?.0)?, &m)),
+        Some(r) => {
+            let old = Manifest::parse(&tables::papers(tx, &r.digest)?.0)?;
+            Some(difference(&old, &m))
+        }
     };
     let publisher = publishers.list().iter().find(|p| p.id == m.publisher).map(|p| p.name.clone());
     Ok(json!({

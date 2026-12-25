@@ -72,7 +72,10 @@ pub async fn show_handler(State(state): State<AppState>, Path(digest): Path<Stri
         let old = tables::in_use(&conn, &row.id)?.filter(|r| r.digest != digest);
         let new = match &old {
             None => None,
-            Some(r) => Some(difference::difference(&Manifest::parse(&tables::papers(&conn, &r.digest)?.0)?, &m)),
+            Some(r) => {
+                let old = Manifest::parse(&tables::papers(&conn, &r.digest)?.0)?;
+                Some(difference::difference(&old, &m))
+            }
         };
         Ok(json!({"schema": 1, "plugin": row, "manifest": &*m, "in_use": old.map(|r| r.digest), "difference": new}))
     };

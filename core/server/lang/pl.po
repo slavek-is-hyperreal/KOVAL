@@ -682,6 +682,310 @@ msgstr "Żeby ją sprawdzić: po porównaniu z operatorem zapisz klucze serwera 
 msgid "The SHA-256 of the archive installed here: %s"
 msgstr "SHA-256 zainstalowanego tu archiwum: %s"
 
+#: core/server/src/plugins/acts.rs
+msgid "Block the plugin {id} {version}, signed by {publisher}. Digest: {digest}"
+msgstr "Zablokuj wtyczkę {id} {version}, którą podpisał wydawca {publisher}. Suma: {digest}"
+
+#: core/server/src/plugins/acts.rs
+msgid "Your reason: {reason}"
+msgstr "Twój powód: {reason}"
+
+#: core/server/src/plugins/acts.rs
+msgid "Builds that use it now are cancelled. No new one uses it. Programs built with it are not given out any more unless a person insists for one job."
+msgstr "Budowania, które jej teraz używają, zostaną przerwane. Żadne nowe jej nie użyje. Programy zbudowane z jej udziałem nie będą wydawane, chyba że ktoś się przy tym uprze dla jednego zadania."
+
+#: core/server/src/plugins/acts.rs
+msgid "The policy requires this plugin: builds that need it will fail."
+msgstr "Zasady wymagają tej wtyczki: budowania, które jej potrzebują, nie udadzą się."
+
+#: core/server/src/plugins/acts.rs
+msgid "The way back: authorize it again."
+msgstr "Cofnięcie: dopuść ją jeszcze raz."
+
+#: core/server/src/plugins/acts.rs
+msgid "Remove the plugin {id} {version}, signed by {publisher}. Digest: {digest}"
+msgstr "Usuń wtyczkę {id} {version}, którą podpisał wydawca {publisher}. Suma: {digest}"
+
+#: core/server/src/plugins/acts.rs
+msgid "Its files are deleted. Its manifest and signatures are kept, so that old statements can be explained. Stored results of it are not used again."
+msgstr "Jej pliki zostaną skasowane. Manifest i podpisy zostają, żeby dało się wyjaśnić stare poświadczenia. Zapamiętane wyniki z jej udziałem nie będą już używane."
+
+#: core/server/src/plugins/acts.rs
+msgid "The way back: import its package again and authorize it."
+msgstr "Cofnięcie: zaimportuj jej paczkę jeszcze raz i ją dopuść."
+
+#: core/server/src/plugins/acts.rs
+msgid "Authorize the plugin {id} {version}, signed by {publisher}. Digest: {digest}"
+msgstr "Dopuść wtyczkę {id} {version}, którą podpisał wydawca {publisher}. Suma: {digest}"
+
+#: core/server/src/plugins/acts.rs
+msgid "ATTENTION: this package was blocked. The reason then: {reason}. Your consent takes the block back, also for the programs built with it."
+msgstr "UWAGA: ta paczka była zablokowana. Ówczesny powód: {reason}. Twoja zgoda cofa blokadę, także dla programów zbudowanych z jej udziałem."
+
+#: core/server/src/plugins/acts.rs
+msgid "ATTENTION: it is OLDER than the version in use, {version}."
+msgstr "UWAGA: jest STARSZA niż używana wersja {version}."
+
+#: core/server/src/plugins/acts.rs
+msgid "It replaces the version in use, {version}, which is switched off."
+msgstr "Zastępuje używaną wersję {version}, która zostanie wyłączona."
+
+#: core/server/src/plugins/acts.rs
+msgid "NEW, it may also: {what}"
+msgstr "NOWE, wolno jej także: {what}"
+
+#: core/server/src/plugins/acts.rs
+msgid "It no longer asks for: {what}"
+msgstr "Nie prosi już o: {what}"
+
+#: core/server/src/plugins/acts.rs
+msgid "NEW, its interface can also: {what}"
+msgstr "NOWE, jej interfejs umie także: {what}"
+
+#: core/server/src/plugins/acts.rs
+msgid "Its interface no longer has: {what}"
+msgstr "Jej interfejs nie ma już: {what}"
+
+#: core/server/src/plugins/acts.rs
+msgid "These parts of its manifest differ: {what}"
+msgstr "Te części jej manifestu są inne: {what}"
+
+#: core/server/src/plugins/acts.rs
+msgid "Files: {new} new, {changed} changed, {gone} gone."
+msgstr "Pliki: nowe {new}, zmienione {changed}, usunięte {gone}."
+
+#: core/server/src/plugins/acts.rs
+msgid "No other version of it is in use."
+msgstr "Żadna inna jej wersja nie jest używana."
+
+#: core/server/src/plugins/acts.rs
+msgid "The plugin says of itself: {name}. {summary}"
+msgstr "Wtyczka mówi o sobie: {name}. {summary}"
+
+#: core/server/src/plugins/acts.rs
+msgid "It READS AND CHANGES YOUR SOURCE while it is compiled, in builds of {language}. The plugin says why: {why}"
+msgstr "CZYTA I ZMIENIA TWOJE ŹRÓDŁA podczas kompilacji, w budowaniach języka {language}. Wtyczka mówi, po co: {why}"
+
+#: core/server/src/plugins/acts.rs
+msgid "It may: {permission}. The plugin says why: {why}"
+msgstr "Wolno jej: {permission}. Wtyczka mówi, po co: {why}"
+
+#: core/server/src/plugins/acts.rs
+msgid "It sends nothing to other servers."
+msgstr "Niczego nie wysyła na inne serwery."
+
+#: core/server/src/plugins/acts.rs
+msgid "For its builds KOVAL itself fetches dependencies with: {fetch}"
+msgstr "Do jej budowań KOVAL sam pobiera zależności przez: {fetch}"
+
+#: core/server/src/plugins/acts.rs
+msgid "The roles {roles} may use {name} ON THINGS OF ALL PEOPLE. The plugin says: {says}"
+msgstr "Role {roles} mogą używać {name} NA RZECZACH WSZYSTKICH OSÓB. Wtyczka mówi: {says}"
+
+#: core/server/src/plugins/acts.rs
+msgid "The roles {roles} may use {name}. The plugin says: {says}"
+msgstr "Role {roles} mogą używać {name}. Wtyczka mówi: {says}"
+
+#: core/server/src/plugins/acts.rs
+msgid "No role may use its interface."
+msgstr "Żadna rola nie może używać jej interfejsu."
+
+#: core/server/src/plugins/acts.rs
+msgid "Until now these rights were given: {before}"
+msgstr "Dotąd nadane były prawa: {before}"
+
+#: core/server/src/plugins/acts.rs
+msgid "Its publisher has retired the key that signed it."
+msgstr "Jej wydawca wycofał klucz, którym ją podpisano."
+
+#: core/server/src/plugins/acts.rs
+msgid "No check can prove that a plugin is harmless: a bad one can spoil every program it takes part in."
+msgstr "Żadne sprawdzenie nie dowiedzie, że wtyczka jest nieszkodliwa: zła potrafi zepsuć każdy program, w którego budowie bierze udział."
+
+#: core/server/src/plugins/acts.rs
+msgid "The way back: switch it off, then build its programs again."
+msgstr "Cofnięcie: wyłącz ją, potem zbuduj jej programy od nowa."
+
+#: core/server/src/plugins/acts.rs
+msgid "Change what builds must use."
+msgstr "Zmień to, czego budowania muszą używać."
+
+#: core/server/src/plugins/acts.rs
+msgid "Afterwards: languages in this order: {languages}; required scanners: {scanners}"
+msgstr "Potem: języki w tej kolejności: {languages}; wymagane skanery: {scanners}"
+
+#: core/server/src/plugins/acts.rs
+msgid "Until now: languages in this order: {languages}; required scanners: {scanners}"
+msgstr "Dotąd: języki w tej kolejności: {languages}; wymagane skanery: {scanners}"
+
+#: core/server/src/plugins/acts.rs
+msgid "Until now a build may have executable files that no scanner has read."
+msgstr "Dotąd budowanie może mieć pliki wykonywalne, których nie przeczytał żaden skaner."
+
+#: core/server/src/plugins/acts.rs
+msgid "Until now a build fails when no scanner has read an executable file."
+msgstr "Dotąd budowanie się nie udaje, gdy jakiegoś pliku wykonywalnego nie przeczytał żaden skaner."
+
+#: core/server/src/plugins/acts.rs
+msgid "Afterwards a build may have executable files that no scanner has read."
+msgstr "Potem budowanie może mieć pliki wykonywalne, których nie przeczytał żaden skaner."
+
+#: core/server/src/plugins/acts.rs
+msgid "Afterwards a build fails when no scanner has read an executable file."
+msgstr "Potem budowanie się nie uda, gdy jakiegoś pliku wykonywalnego nie przeczyta żaden skaner."
+
+#: core/server/src/plugins/acts.rs
+msgid "The way back: set it as it was."
+msgstr "Cofnięcie: ustaw tak, jak było."
+
+#: core/server/src/plugins/acts.rs
+msgid "Believe a new publisher of plugins: {id}, who calls themselves {name}."
+msgstr "Uznaj nowego wydawcę wtyczek: {id}, który podaje nazwę {name}."
+
+#: core/server/src/plugins/acts.rs
+msgid "Give the publisher {id}, who calls themselves {name}, new keys THAT NO OLD KEY SIGNED."
+msgstr "Daj wydawcy {id}, który podaje nazwę {name}, nowe klucze, KTÓRYCH NIE PODPISAŁ ŻADEN STARY."
+
+#: core/server/src/plugins/acts.rs
+msgid "Take a new file of the publisher {id}, who calls themselves {name}. The old keys signed it."
+msgstr "Przyjmij nowy plik wydawcy {id}, który podaje nazwę {name}. Podpisały go stare klucze."
+
+#: core/server/src/plugins/acts.rs
+msgid "Revoke the publisher {id}, who calls themselves {name}. The keys can never be used again."
+msgstr "Unieważnij wydawcę {id}, który podaje nazwę {name}. Jego kluczy nie będzie można użyć nigdy więcej."
+
+#: core/server/src/plugins/acts.rs
+msgid "Their plugins are blocked: builds that use them now are cancelled."
+msgstr "Jego wtyczki zostaną zablokowane: budowania, które ich teraz używają, zostaną przerwane."
+
+#: core/server/src/plugins/acts.rs
+msgid "Compare these key ids over a second way, not from the place the file came from."
+msgstr "Porównaj te numery kluczy drugą drogą, nie z miejsca, z którego pochodzi plik."
+
+#: core/server/src/plugins/acts.rs
+msgid "Key: {keyid}, state: {status}"
+msgstr "Klucz: {keyid}, stan: {status}"
+
+#: core/server/src/plugins/acts.rs
+msgid "These plugins are blocked by it: {blocks}"
+msgstr "To zablokuje wtyczki: {blocks}"
+
+#: core/server/src/plugins/acts.rs
+msgid "There is no way back: the publisher needs new keys and a new file."
+msgstr "Nie ma cofnięcia: wydawca potrzebuje nowych kluczy i nowego pliku."
+
+#: core/server/src/plugins/acts.rs
+msgid "A signature says who made a plugin, never that it is good. Each plugin still needs a consent of its own."
+msgstr "Podpis mówi, kto zrobił wtyczkę, a nigdy, że jest dobra. Każda wtyczka nadal wymaga osobnej zgody."
+
+#: core/server/src/plugins/acts.rs
+msgid "The way back: revoke the publisher."
+msgstr "Cofnięcie: unieważnij wydawcę."
+
+#: core/server/src/plugins/mod.rs
+msgid "There is no such plugin or publisher."
+msgstr "Nie ma takiej wtyczki ani wydawcy."
+
+#: core/server/src/plugins/mod.rs
+msgid "There is no plain file with this name in the import folder of the server."
+msgstr "W folderze importu na serwerze nie ma zwykłego pliku o tej nazwie."
+
+#: core/server/src/plugins/mod.rs
+msgid "This package is on the server already. Its state: {state}"
+msgstr "Ta paczka jest już na serwerze. Jej stan: {state}"
+
+#: core/server/src/plugins/mod.rs
+msgid "Something changed since this was shown. Nothing was done; look at it again."
+msgstr "Coś się zmieniło od czasu pokazania. Nic nie zrobiono; obejrzyj to jeszcze raz."
+
+#: core/server/src/plugins/mod.rs
+msgid "This plugin still waits for consent."
+msgstr "Ta wtyczka czeka jeszcze na zgodę."
+
+#: core/server/src/plugins/mod.rs
+msgid "This plugin is enabled."
+msgstr "Ta wtyczka jest włączona."
+
+#: core/server/src/plugins/mod.rs
+msgid "This plugin is switched off."
+msgstr "Ta wtyczka jest wyłączona."
+
+#: core/server/src/plugins/mod.rs
+msgid "This plugin is blocked."
+msgstr "Ta wtyczka jest zablokowana."
+
+#: core/server/src/plugins/mod.rs
+msgid "This plugin was removed. Import its file again."
+msgstr "Ta wtyczka została usunięta. Zaimportuj jej plik jeszcze raz."
+
+#: core/server/src/plugins/mod.rs
+msgid "Another package is being imported. Try again when it is done."
+msgstr "Trwa import innej paczki. Spróbuj, gdy się skończy."
+
+#: core/server/src/plugins/mod.rs
+msgid "{count} packages wait for consent already. Authorize one or throw one away first."
+msgstr "Na zgodę czekają już paczki w liczbie {count}. Najpierw dopuść albo wyrzuć jedną z nich."
+
+#: core/server/src/plugins/mod.rs
+msgid "The packages that wait for consent would take more than {gib} GiB. Authorize one or throw one away first."
+msgstr "Paczki czekające na zgodę zajęłyby więcej niż {gib} GiB. Najpierw dopuść albo wyrzuć jedną z nich."
+
+#: core/server/src/plugins/mod.rs
+msgid "The disk of the server has no room for this package. Nothing was kept."
+msgstr "Na dysku serwera nie ma miejsca na tę paczkę. Nic nie zostało."
+
+#: core/server/src/plugins/mod.rs
+msgid "This plugin id belongs to the publisher {owner}. A package of another publisher is no update of it."
+msgstr "Ta nazwa wtyczki należy do wydawcy {owner}. Paczka innego wydawcy nie jest jej aktualizacją."
+
+#: core/server/src/plugins/mod.rs
+msgid "This plugin wants to send something to servers elsewhere. This version of KOVAL cannot supervise that, so it takes no such plugin."
+msgstr "Ta wtyczka chce coś wysyłać na obce serwery. Ta wersja KOVALa nie umie tego dopilnować, więc takich wtyczek nie przyjmuje."
+
+#: core/server/src/plugins/mod.rs
+msgid "The files of this plugin on the server are not the ones that were authorized. It is switched off. Import its package again."
+msgstr "Pliki tej wtyczki na serwerze nie są tymi, które dopuszczono. Jest wyłączona. Zaimportuj jej paczkę jeszcze raz."
+
+#: core/server/src/plugins/mod.rs
+msgid "{count} jobs use this plugin now."
+msgstr "Zadania używające teraz tej wtyczki: {count}."
+
+#: core/server/src/plugins/mod.rs
+msgid "The policy names this plugin. Change the policy first."
+msgstr "Zasady wymieniają tę wtyczkę. Najpierw zmień zasady."
+
+#: core/server/src/plugins/mod.rs
+msgid "A key that signed this package is retired or revoked by now."
+msgstr "Klucz, którym podpisano tę paczkę, został już wycofany lub unieważniony."
+
+#: core/server/src/plugins/mod.rs
+msgid "Not an action of this plugin, or not a role: {what}"
+msgstr "To nie jest czynność tej wtyczki albo nie jest to rola: {what}"
+
+#: core/server/src/plugins/mod.rs
+msgid "The policy names something that is not an enabled plugin of the right kind, or names it twice: {what}"
+msgstr "Zasady wymieniają coś, co nie jest włączoną wtyczką właściwego rodzaju, albo wymieniają to dwa razy: {what}"
+
+#: core/server/src/plugins/mod.rs
+msgid "A block needs a reason: one line, at most {max} characters."
+msgstr "Blokada wymaga powodu: jeden wiersz, najwyżej {max} znaków."
+
+#: core/server/src/plugins/mod.rs
+msgid "The request does not have the right form."
+msgstr "Prośba ma niewłaściwą postać."
+
+#: core/server/src/plugins/mod.rs
+msgid "The package could not be read within the limits of time and memory."
+msgstr "Paczki nie udało się przeczytać w granicach czasu i pamięci."
+
+#: core/server/src/plugins/mod.rs
+msgid "The server could not do this. Its own messages say why."
+msgstr "Serwer nie zdołał tego zrobić. Powód jest w jego komunikatach."
+
+#: core/server/src/plugins/store.rs
+msgid "The id or the version of this plugin looks like a secret, so the event log could not name it."
+msgstr "Nazwa lub wersja tej wtyczki wygląda jak sekret, więc dziennik zdarzeń nie mógłby jej wymienić."
+
 #: core/server/src/rolemap/decide.rs
 msgid "the token has no usable text at {place}"
 msgstr "w tokenie nie ma użytecznego tekstu w miejscu {place}"
@@ -1053,3 +1357,7 @@ msgstr "za głębokie zagnieżdżenie"
 #: core/server/src/rolemap/json.rs
 msgid "the name stands twice"
 msgstr "ta nazwa stoi dwa razy"
+
+#: core/server/src/routes/plugins.rs
+msgid "An administrator blocked a plugin that took part in this build. Take the program only if you know why: koval job download --accept-blocked"
+msgstr "Administrator zablokował wtyczkę, która brała udział w tym budowaniu. Weź program tylko wtedy, gdy wiesz, dlaczego: koval job download --accept-blocked"
