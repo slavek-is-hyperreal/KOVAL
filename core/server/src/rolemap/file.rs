@@ -138,6 +138,10 @@ impl RoleMap {
     pub fn reads_roles(&self) -> bool {
         !self.provider.map.is_empty()
     }
+    /// Whether a service has to name this server's own address as audience.
+    pub fn services_need_address(&self) -> bool {
+        self.provider.token == TokenKind::Id && !self.provider.services.is_empty()
+    }
     /// Where a person's number stands in the token. Another place, other persons.
     pub fn subject_at(&self) -> &[String] {
         &self.provider.subject_at
@@ -252,6 +256,21 @@ impl<'a> At<'a> {
         Ok(s)
     }
 
+    /// A text that is compared letter by letter: a blank at an end is a slip
+    /// that nobody sees.
+    fn exact(&self) -> Result<&'a str, Refusal> {
+        let s = self.string()?;
+        self.no_blank_ends(s)?;
+        Ok(s)
+    }
+
+    fn no_blank_ends(&self, s: &str) -> Result<(), Refusal> {
+        if s.trim() != s {
+            return self.no(text!("a blank at the beginning or the end"));
+        }
+        Ok(())
+    }
+
     fn safe(&self, s: &str, limit: usize) -> Result<(), Refusal> {
         if s.is_empty() {
             return self.no(text!("the text is empty"));
@@ -298,7 +317,7 @@ fn steps(f: &Fields, name: &str, without: &[&str]) -> Result<Vec<String>, Refusa
     if !(1..=5).contains(&list.len()) {
         return at.no(text!("a list of 1 to 5 names is needed, one name per step"));
     }
-    list.iter().map(|x| x.string().map(String::from)).collect()
+    list.iter().map(|x| x.exact().map(String::from)).collect()
 }
 
 /// A list of KOVAL roles: not empty, each known and once.
@@ -418,8 +437,36 @@ fn microsoft(at: &At, issuer: &str) -> Result<Option<String>, Refusal> {
     }
 }
 
+/// Claims that a person or an administrator changes, or that go to somebody
+/// else one day: a row of `people` and everything a person owns would go along.
+const CHANGEABLE: &[&str] = &[
+    "email", "mail", "preferred_username", "username", "user_name", "login", "upn", "unique_name", "name", "nickname", "given_name", "family_name",
+    "phone_number", "verified_primary_email", "verified_secondary_email", "samaccountname", "onprem_sam_account_name",
+];
+
+/// OpenID Connect Core 1.0, 5.7: only `sub` with the issuer is sure to be one
+/// person for ever. For another claim the file has to say so.
+fn subject_is_permanent(f: &Fields, subject_at: &[String], microsoft: bool) -> Result<(), Refusal> {
+    let said = f.get("subject_never_reused");
+    if microsoft || subject_at == ["sub"] {
+        return match said {
+            Some(s) => s.no(text!("this field stands only beside a \"subject_at\" other than the provider's own number")),
+            None => Ok(()),
+        };
+    }
+    let name = subject_at.last().map(String::as_str).unwrap_or_default();
+    let at = f.need("subject_at")?;
+    if CHANGEABLE.contains(&name.to_ascii_lowercase().as_str()) {
+        return at.no(text!("{name} can change or get another owner, and whoever has it then would be this person here; leave \"subject_at\" out and use \"sub\"", name = shown(name)));
+    }
+    match said {
+        Some(s) if s.boolean()? => Ok(()),
+        _ => Err(Refusal::new(at.node.line, join(&f.at.path, "subject_never_reused"), text!("only \"sub\" is sure to be one person for ever. If your provider promises the same for {name}, write \"subject_never_reused\": true", name = shown(name)))),
+    }
+}
+
 fn provider(at: At, own: &BTreeMap<String, Vec<Allow>>, checks: &Checks) -> Result<Provider, Refusal> {
-    let f = at.object(&["issuer", "audience", "sign_in_algs", "token", "roles_at", "client_at", "subject_at", "map", "people", "clients", "services"])?;
+    let f = at.object(&["issuer", "audience", "sign_in_algs", "token", "roles_at", "client_at", "subject_at", "subject_never_reused", "map", "people", "clients", "services"])?;
 
     let issuer_at = f.need("issuer")?;
     let issuer = issuer_at.string()?;
@@ -437,6 +484,7 @@ fn provider(at: At, own: &BTreeMap<String, Vec<Allow>>, checks: &Checks) -> Resu
         None => TokenKind::Access,
         Some(t) => match t.string()? {
             "access" => TokenKind::Access,
+            "id" if microsoft_tenant.is_some() => return t.no(text!("Microsoft's API tokens are access tokens: leave \"token\" out")),
             "id" => TokenKind::Id,
             _ => return t.no(text!("the token is \"access\" or \"id\"")),
         },
@@ -449,7 +497,7 @@ fn provider(at: At, own: &BTreeMap<String, Vec<Allow>>, checks: &Checks) -> Resu
         }
     }
     let audience = match token {
-        TokenKind::Access => Some(f.need("audience")?.string()?.to_string()),
+        TokenKind::Access => Some(f.need("audience")?.exact()?.to_string()),
         TokenKind::Id => None,
     };
 
@@ -475,12 +523,14 @@ fn provider(at: At, own: &BTreeMap<String, Vec<Allow>>, checks: &Checks) -> Resu
         return Err(Refusal::new(at.node.line, join(&f.at.path, "subject_at"), text!("at Microsoft \"subject_at\": [\"oid\"] is required")));
     }
 
+    subject_is_permanent(&f, &subject_at, microsoft_tenant.is_some())?;
+
     let mut map = BTreeMap::new();
     for item in f.get("map").map(|m| m.list()).transpose()?.unwrap_or_default() {
         let e = item.object(&["provider_role", "koval_roles"])?;
         let role_at = e.need("provider_role")?;
         let roles = role_list(&e.need("koval_roles")?, own)?;
-        if map.insert(role_at.string()?.to_string(), roles).is_some() {
+        if map.insert(role_at.exact()?.to_string(), roles).is_some() {
             return role_at.no(text!("this role of the provider has a line already"));
         }
     }
@@ -489,7 +539,7 @@ fn provider(at: At, own: &BTreeMap<String, Vec<Allow>>, checks: &Checks) -> Resu
     for item in f.get("people").map(|m| m.list()).transpose()?.unwrap_or_default() {
         let e = item.object(&["subject", "koval_roles", "note"])?;
         let subject_at = e.need("subject")?;
-        let subject = subject_at.string()?;
+        let subject = subject_at.exact()?;
         subject_at.safe(subject, MAX_SUBJECT)?;
         let roles = role_list(&e.need("koval_roles")?, own)?;
         if let Some(n) = e.get("note") {
@@ -506,11 +556,12 @@ fn provider(at: At, own: &BTreeMap<String, Vec<Allow>>, checks: &Checks) -> Resu
     let mut clients = Vec::new();
     for (name, c) in f.need("clients")?.entries()? {
         c.safe(name, MAX_TEXT)?;
+        c.no_blank_ends(name)?;
         let e = c.object(&["id", "ceiling", "protected_place"])?;
         let ours = name == "koval-cli" || name == "koval-panel";
         let id = match e.get("id") {
             Some(id) if !ours => return id.no(text!("only koval-cli and koval-panel may have another name at the provider")),
-            Some(id) => id.string()?.to_string(),
+            Some(id) => id.exact()?.to_string(),
             None => name.clone(),
         };
         let ceiling = ceiling(&e)?;
@@ -529,9 +580,9 @@ fn provider(at: At, own: &BTreeMap<String, Vec<Allow>>, checks: &Checks) -> Resu
     for item in f.get("services").map(|m| m.list()).transpose()?.unwrap_or_default() {
         let e = item.object(&["client", "subject", "ceiling", "koval_roles"])?;
         let client_at = e.need("client")?;
-        let client = client_at.string()?;
+        let client = client_at.exact()?;
         let who = e.need("subject")?;
-        let subject = who.string()?;
+        let subject = who.exact()?;
         who.safe(subject, MAX_SUBJECT)?;
         if ids.contains(client) || names.contains(client) || client == "koval-cli" || client == "koval-panel" {
             return client_at.no(text!("{name} is a program of people and cannot be a service", name = shown(client)));
@@ -583,9 +634,23 @@ impl Unchecked {
         let Some(provider) = found.pop() else { return providers_at.no(text!("no provider is listed")) };
 
         let admin = Bundle::Admin.role();
-        let leads = provider.map.values().chain(provider.people.values()).any(|r| r.iter().any(|x| x == admin));
+        // Google puts no roles into its tokens.
+        let read_from_token = provider.issuer != "https://accounts.google.com";
+        let leads = provider.map.values().filter(|_| read_from_token).chain(provider.people.values()).any(|r| r.iter().any(|x| x == admin));
         if !leads && !checks.allow_no_admin {
             return providers_at.no(text!("nobody could administer the server: no line of \"map\" or \"people\" gives koval-admin. Add your own number to \"people\" with \"koval_roles\": [\"koval-admin\"], or the role of your administrators to \"map\" (docs/roles.md)"));
+        }
+        if !provider.clients.iter().any(|c| c.ceiling.contains(&Bundle::Admin)) && !checks.allow_no_admin {
+            return providers_at.no(text!("nobody could administer the server: in \"clients\" neither koval-cli nor koval-panel has \"ceiling\": [\"koval-admin\"], and without a ceiling a program may only build"));
+        }
+        if !provider.clients.iter().any(|c| c.protected) {
+            warnings.push(text!("no program in \"clients\" has \"protected_place\": true: nobody can do a dangerous act, such as unblocking an account"));
+        }
+        if provider.microsoft_tenant.is_none() && provider.subject_at != ["sub"] {
+            warnings.push(text!("people are known by {place} instead of \"sub\", because the file says it is never given to another person; if it is, that person gets the roles and the jobs", place = shown(&provider.subject_at.join(" / "))));
+        }
+        for s in provider.services.iter().filter(|s| s.roles.is_empty() && (provider.map.is_empty() || !read_from_token)) {
+            warnings.push(text!("the service {name} has no \"koval_roles\" and its token brings none: it may do nothing", name = shown(&s.client)));
         }
         if provider.algorithm == Algorithm::Rs256 {
             warnings.push(text!("sign-in tokens are signed with RS256: a weaker signature than ES384"));

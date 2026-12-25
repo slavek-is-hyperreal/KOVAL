@@ -993,7 +993,14 @@ LC_ALL=C awk -v sudo="$USE_SUDO" '
     /^share\/applications\/.*\.desktop$/ && !/\/autostart\// && sudo != "true" { next }
     /^(lib|lib64|share)\/systemd\// || /(^|\/)autostart\// ||
     /^share\/(applications|dbus-1|polkit-1)\// ||
-    /^lib\/(udev|tmpfiles\.d|sysusers\.d|modules-load\.d|sysctl\.d|binfmt\.d|environment\.d|confexts|userdb)\// { print "start\t" $0 "\t" $0 }
+    /^lib\/(udev|tmpfiles\.d|sysusers\.d|modules-load\.d|sysctl\.d|binfmt\.d|environment\.d|confexts|userdb)\// ||
+    # Python, module "site": .pth, .start (from 3.15) and two modules, each a file with any ending or a directory.
+    /^lib(64)?\/(.*\/)?(site|dist)-packages\/[^\/]*\.(pth|start)$/ ||
+    /^lib(64)?\/(.*\/)?(site|dist)-packages\/(site|user)customize[.\/]/ ||
+    /^lib(64)?\/(python|pypy)[^\/]*\/(lib-dynload\/)?(site|user)customize[.\/]/ ||
+    # Perl (perlrun), when it was built for that; fish (its configuration files).
+    /^(lib|lib64|share)\/(.*\/)?sitecustomize\.pl$/ ||
+    /^share\/fish\/vendor_conf\.d\// { print "start\t" $0 "\t" $0 }
 ' "${TMP_DIR}/own" "$ITEMS" >> "$TAKEN"
 # The entries of the system, one path on a line. XDG_DATA_DIRS is often not set, over ssh for example.
 menu_entries() (
@@ -1041,7 +1048,7 @@ show_taken() {
                 fi
                 ;;
             start)
-                say "The desktop or the system (systemd, D-Bus, udev) starts or loads each of these by itself:"
+                say "The desktop, the system (systemd, D-Bus, udev) or a language such as Python starts or loads each of these by itself:"
                 ;;
             entry)
                 say "The menu has programs with these names already; the new entries take their place:"

@@ -333,6 +333,14 @@ msgid "Retry with backoff."
 msgstr "Spróbuj ponownie za chwilę."
 
 #: clients/client/src/error.rs
+msgid "The server's event log cannot be written, so the server starts no job and gives no right (HTTP 503)."
+msgstr "Serwer nie może pisać dziennika zdarzeń, więc nie zaczyna zadań i nie nadaje praw (HTTP 503)."
+
+#: clients/client/src/error.rs
+msgid "An administrator of the server finds the reason in the server's own log (docs/log.md)."
+msgstr "Administrator serwera znajdzie przyczynę w jego własnym logu (docs/log.md)."
+
+#: clients/client/src/error.rs
 msgid "The server could not be reached."
 msgstr "Nie udało się połączyć z serwerem."
 

@@ -7,7 +7,7 @@ use crate::rolemap::Algorithm;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
 use ring::signature::{RsaPublicKeyComponents, UnparsedPublicKey, ECDSA_P384_SHA384_FIXED, RSA_PKCS1_2048_8192_SHA256};
-use serde::de::{Deserializer, Error, MapAccess, Visitor};
+use serde::de::{Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -15,34 +15,62 @@ use serde_json::{Map, Value};
 /// bytes, so it would take 2041; and it reads no more than 8192.
 const RSA_BITS: std::ops::RangeInclusive<usize> = 2048..=8192;
 
-/// An object in which no name stands twice (RFC 7519, 4): otherwise two
-/// readers of one token could see two different ones.
-struct Once(Map<String, Value>);
+/// A value in which no object has a name twice, at any depth (RFC 7519, 4):
+/// otherwise two readers of one token could see two different ones.
+struct Once(Value);
 
 impl<'de> Deserialize<'de> for Once {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Once, D::Error> {
-        struct Object;
-        impl<'de> Visitor<'de> for Object {
+        struct Any;
+        impl<'de> Visitor<'de> for Any {
             type Value = Once;
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("an object")
+                f.write_str("a JSON value")
+            }
+            fn visit_unit<E>(self) -> Result<Once, E> {
+                Ok(Once(Value::Null))
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<Once, E> {
+                Ok(Once(v.into()))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<Once, E> {
+                Ok(Once(v.into()))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<Once, E> {
+                Ok(Once(v.into()))
+            }
+            fn visit_f64<E>(self, v: f64) -> Result<Once, E> {
+                Ok(Once(v.into()))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Once, E> {
+                Ok(Once(v.into()))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Once, A::Error> {
+                let mut out = Vec::new();
+                while let Some(Once(v)) = items.next_element()? {
+                    out.push(v);
+                }
+                Ok(Once(out.into()))
             }
             fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<Once, A::Error> {
                 let mut out = Map::new();
-                while let Some((name, value)) = fields.next_entry::<String, Value>()? {
+                while let Some((name, Once(value))) = fields.next_entry::<String, Once>()? {
                     if out.insert(name, value).is_some() {
                         return Err(A::Error::custom("a name stands twice"));
                     }
                 }
-                Ok(Once(out))
+                Ok(Once(out.into()))
             }
         }
-        d.deserialize_map(Object)
+        d.deserialize_any(Any)
     }
 }
 
 fn object(part: &str) -> Option<Map<String, Value>> {
-    serde_json::from_slice::<Once>(&B64.decode(part).ok()?).ok().map(|o| o.0)
+    match serde_json::from_slice(&B64.decode(part).ok()?).ok()? {
+        Once(Value::Object(fields)) => Some(fields),
+        _ => None,
+    }
 }
 
 /// What the header says. Nothing in it is trusted before the signature is checked,
@@ -82,6 +110,8 @@ pub struct Jwk {
     alg: Option<String>,
     #[serde(rename = "use")]
     use_: Option<String>,
+    /// The other way to say what a key is for (RFC 7517, 4.3).
+    key_ops: Option<Vec<String>>,
     crv: Option<String>,
     x: Option<String>,
     y: Option<String>,
@@ -114,6 +144,9 @@ impl Key {
     pub fn from_jwk(j: &Jwk, algorithm: Algorithm) -> Option<(String, Key)> {
         let kid = j.kid.clone()?;
         if j.use_.as_deref().is_some_and(|u| u != "sig") || j.alg.as_deref().is_some_and(|a| a != algorithm.name()) {
+            return None;
+        }
+        if j.key_ops.as_ref().is_some_and(|ops| !ops.iter().any(|o| o == "verify")) {
             return None;
         }
         let key = match algorithm {
@@ -215,6 +248,7 @@ mod tests {
             key(j, Algorithm::Rs256)
         };
         assert!(key(good.clone(), Algorithm::Rs256).is_some());
+        assert!(with("key_ops", json!(["verify"])).is_some());
         // Microsoft's list names no `alg`.
         assert!(with("alg", Value::Null).is_some());
         for (bits, taken) in [(1024, false), (2040, false), (2041, false), (2047, false), (2049, true), (3072, true), (4096, true), (8192, true), (8193, false)] {
@@ -230,6 +264,8 @@ mod tests {
             ("alg", json!("PS256")),
             ("alg", json!("ES384")),
             ("use", json!("enc")),
+            ("key_ops", json!(["encrypt"])),
+            ("key_ops", json!([])),
             ("e", json!("Aw")),
             ("e", json!("AQAA")),
             ("e", json!("")),

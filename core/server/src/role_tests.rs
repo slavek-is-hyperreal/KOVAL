@@ -56,7 +56,7 @@ impl File {
         std::fs::metadata(&self.dir).unwrap().uid()
     }
     fn map(&self) -> RoleMap {
-        rolefile::load(&self.path, self.owner(), None).unwrap()
+        rolefile::load(&self.path, self.owner(), None).unwrap().0
     }
     fn verifier(&self) -> OidcVerifier {
         OidcVerifier::new(self.config())
@@ -350,7 +350,7 @@ async fn a_service_reaches_what_its_ceiling_says_and_never_a_persons_things() {
     let me = get(&app, "/whoami", &ops).await.body;
     assert_eq!((&me["kind"], &me["is_admin"], &me["rights"]["account.block"]), (&json!("service"), &json!(true), &json!("all")));
     assert!(me["rights"].get("rights.grant").is_none(), "{me}");
-    let victim = db::upsert_principal(&conn.lock().unwrap(), &idp.issuer, "victim", db::KIND_PERSON, "oidc:v", "t").unwrap().id;
+    let victim = db::upsert_principal(&conn.lock().unwrap(), &idp.issuer, "victim", db::KIND_PERSON, "oidc:v", "t").unwrap().0.id;
     let restore = format!("/tokens/{victim}/restore");
     for (method, uri, for_ci, for_ops) in [
         ("GET", "/tokens", 403, 200),
@@ -423,7 +423,7 @@ async fn a_changed_file_counts_from_the_next_request_and_keeps_the_keys() {
     assert_eq!(get(&app, "/jobs", &ada).await.status, 200);
     assert_eq!(idp.jwks_hits(), 1, "the same provider is not asked again");
     let mut without_cli = local(&idp.issuer, "ES384", json!([]));
-    without_cli["providers"][0]["clients"].as_object_mut().unwrap().remove("koval-cli");
+    without_cli["providers"][0]["clients"] = json!({"koval-panel": {"ceiling": ["koval-admin"], "protected_place": true}});
     file.write(&without_cli);
     let said = file.reload(&auth.oidc, &conn).unwrap();
     assert!(said.contains("koval-cli is not in") && said.contains("nie ma koval-cli"), "{said}");
@@ -575,7 +575,8 @@ async fn an_older_token_makes_no_invitation_after_the_role_is_gone() {
     assert_eq!(get(&app, "/jobs", &token(&[], now - 50)).await.status, 403);
     assert_eq!(count(&conn, OPEN_INVITATIONS), 0);
     let refused = invite(&app, &old).await;
-    assert_eq!((refused.status, &refused.body["reason"]), (403, &json!("role_lost")));
+    assert_eq!(refused.status, 403);
+    assert!(refused.body["message"].as_str().unwrap().contains("newer sign-in"), "{}", refused.body);
     assert_eq!(invite(&app, &token(&["koval-admin"], now - 40)).await.status, 201, "given back");
 }
 
@@ -780,7 +781,9 @@ fn roles_check_says_what_a_file_would_do() {
     copy.write_text(&std::fs::read_to_string(&now.path).unwrap());
     for (args, env) in [([now_at], vec![("KOVAL_ROLE_MAP", now_at)]), ([copy.path.to_str().unwrap()], vec![("KOVAL_ROLE_MAP", now_at)]), ([draft_at], vec![])] {
         let (code, out) = run(&["check", args[0]], &env);
-        assert!(code == 0 && out.contains("Not compared with anything") && !out.contains("No change"), "{out}");
+        // The file in use must be root's already.
+        let refused = i32::from(args[0] == now_at && now.owner() != 0);
+        assert!(code == refused && out.contains("Not compared with anything") && !out.contains("No change"), "{out}");
         assert!(out.contains("role of the provider koval-admin"), "{out}");
     }
     // Refused: with the line, and nothing on the ordinary output.
@@ -800,7 +803,7 @@ async fn a_database_of_before_gets_the_new_columns() {
     let issuer = "https://id.example.org/realms/koval";
     let row = {
         let conn = db::init_db(&at).unwrap();
-        let row = db::upsert_principal(&conn, issuer, "ada", db::KIND_PERSON, "oidc:ada", "t").unwrap().id;
+        let row = db::upsert_principal(&conn, issuer, "ada", db::KIND_PERSON, "oidc:ada", "t").unwrap().0.id;
         crate::access_request::invite(&conn, row, "", crate::clock::unix_now()).unwrap();
         conn.execute_batch("ALTER TABLE tokens DROP COLUMN invite_iat; ALTER TABLE tokens DROP COLUMN no_invite_iat;").unwrap();
         row
@@ -816,4 +819,158 @@ async fn a_database_of_before_gets_the_new_columns() {
     let open: i64 = conn.query_row(OPEN_INVITATIONS, [], |r| r.get(0)).unwrap();
     assert_eq!(open, 0);
     std::fs::remove_file(&at).unwrap();
+}
+
+// ---- second round -----------------------------------------------------------
+
+/// The rights are those of the newest token the server has seen: one that was
+/// issued before it has at most the same, and its own things to read.
+#[tokio::test]
+async fn an_older_token_has_no_more_than_the_newest_one() {
+    let key = TestKey::new("k1", true);
+    let idp = Idp::start(&[&key]).await;
+    let mut file = local(&idp.issuer, "ES384", json!([person("eve", &["koval-build"])]));
+    file["providers"][0]["map"].as_array_mut().unwrap().push(json!({"provider_role": "audit", "koval_roles": ["auditor"]}));
+    let auth = settings(File::new(&file).verifier());
+    let (app, conn) = auth_app(auth.clone());
+    let now = crate::clock::unix_now();
+    let token = |sub: &str, client: &str, roles: &[&str], iat: i64| {
+        key.mint(&with(&with(&with(&idp.claims(roles), "sub", json!(sub)), "azp", json!(client)), "iat", json!(iat)))
+    };
+    let hook = json!({"url": "https://example.invalid/h", "secret": "0123456789abcdef"});
+    let old = token("ada", "koval-cli", &["koval-admin"], now - 100);
+    assert_eq!(get(&app, "/tokens", &old).await.status, 200);
+    assert_eq!(get(&app, "/whoami", &token("ada", "koval-cli", &[], now - 50)).await.status, 403);
+    for (method, uri) in [("GET", "/tokens"), ("DELETE", "/tokens/999"), ("POST", "/tokens/999/restore"), ("POST", "/webhooks"), ("POST", "/build"), ("GET", "/jobs?all=true"), ("DELETE", "/access/requests/999")] {
+        let a = ask(&app, method, uri, &old, hook.clone()).await;
+        assert_eq!(a.status, 403, "{method} {uri}: {}", a.body);
+        assert!(uri.contains('?') || a.body["message"].as_str().unwrap().contains("newer sign-in"), "{method} {uri}: {}", a.body);
+    }
+    assert_eq!(get(&app, "/jobs", &old).await.status, 200, "one's own things");
+    assert_eq!(get(&app, "/whoami", &old).await.body["is_admin"], json!(false));
+    // The role is given back: a token issued later shows it.
+    assert_eq!(get(&app, "/tokens", &token("ada", "koval-cli", &["koval-admin"], now - 40)).await.status, 200);
+
+    // From administrator to builder: an older token still builds.
+    let bob = token("bob", "koval-cli", &["koval-admin"], now - 100);
+    assert_eq!(get(&app, "/tokens", &bob).await.status, 200);
+    assert_eq!(get(&app, "/jobs", &token("bob", "koval-cli", &["koval-build"], now - 50)).await.status, 200);
+    assert_eq!((get(&app, "/tokens", &bob).await.status, ask(&app, "POST", "/plan", &bob, json!({})).await.status), (403, 422));
+    // Two programs, the same roles: neither stops the other, nor does a ceiling count as a loss.
+    let first = token("kim", "koval-cli", &["koval-admin"], now - 100);
+    assert_eq!(get(&app, "/jobs", &token("kim", "gui", &["koval-admin"], now - 50)).await.status, 200);
+    assert_eq!(get(&app, "/tokens", &first).await.status, 200);
+    // What the file itself gives has no age.
+    let eve = token("eve", "koval-cli", &["koval-admin"], now - 100);
+    assert_eq!(get(&app, "/jobs", &token("eve", "koval-cli", &[], now - 50)).await.status, 200);
+    assert_eq!((get(&app, "/tokens", &eve).await.status, ask(&app, "POST", "/plan", &eve, json!({})).await.status), (403, 422));
+
+    // Also a role of root's own making.
+    let conn = conn.lock().unwrap();
+    let rights = |t: &str| auth::authenticate(&auth, &conn, t, crate::clock::now(), 1000, false).unwrap().rights;
+    let audit = token("ole", "koval-cli", &["koval-read", "audit"], now - 100);
+    assert!(rights(&audit).allows("audit.read", Scope::All));
+    rights(&token("ole", "koval-cli", &["koval-read"], now - 50));
+    assert!(!rights(&audit).allows("audit.read", Scope::All) && rights(&audit).allows("job.read", Scope::Own));
+    // A token that does not say when it was issued is no newer than any.
+    let mut timeless = idp.claims(&["koval-admin"]);
+    timeless.as_object_mut().unwrap().remove("iat");
+    assert!(!rights(&key.mint(&with(&timeless, "sub", json!("ole")))).allows("account.read", Scope::All));
+}
+
+/// Root writes more into the file: it counts for the token somebody has already.
+#[tokio::test]
+async fn a_role_from_the_file_needs_no_new_token() {
+    let key = TestKey::new("k1", true);
+    let idp = Idp::start(&[&key]).await;
+    let of = |roles: &[&str]| local(&idp.issuer, "ES384", json!([person("ada", roles)]));
+    let file = File::new(&of(&["koval-build"]));
+    let auth = settings(file.verifier());
+    let (app, conn) = auth_app(auth.clone());
+    let ada = key.mint(&with(&idp.claims(&[]), "sub", json!("ada")));
+    assert_eq!(invite(&app, &ada).await.status, 403);
+    file.write(&of(&["koval-admin"]));
+    file.reload(&auth.oidc, &conn).unwrap();
+    assert_eq!(invite(&app, &ada).await.status, 201);
+    // And back: what is open ends at the next request, with the same token.
+    file.write(&of(&["koval-build"]));
+    file.reload(&auth.oidc, &conn).unwrap();
+    assert_eq!(get(&app, "/jobs", &ada).await.status, 200);
+    assert_eq!(count(&conn, OPEN_INVITATIONS), 0);
+}
+
+#[tokio::test]
+async fn names_in_the_list_of_accounts_are_one_clean_line() {
+    let key = TestKey::new("k1", true);
+    let idp = Idp::start(&[&key]).await;
+    let (app, conn) = auth_app(settings(File::new(&local(&idp.issuer, "ES384", json!([]))).verifier()));
+    let admin = key.mint(&with(&idp.claims(&["koval-admin"]), "sub", json!("admin")));
+    let named = |name: &str| key.mint(&with(&idp.claims(&["koval-read"]), "preferred_username", json!(name)));
+    let shown = async || {
+        let list = get(&app, "/tokens", &admin).await.body;
+        let row = list.as_array().unwrap().iter().find(|r| r["id"] != json!(1)).unwrap().clone();
+        (row["id"].as_i64().unwrap(), row["name"].as_str().unwrap().to_string())
+    };
+    get(&app, "/whoami", &admin).await;
+    for (name, clean) in [("a\u{1b}[31m\u{202e}\r\nb", "oidc:a[31mb"), ("\u{200b}\n", "oidc:user-1"), (&"x".repeat(5000), &format!("oidc:{}", "x".repeat(64)))] {
+        assert_eq!(get(&app, "/whoami", &named(name)).await.body["name"], json!(clean));
+        assert_eq!(shown().await.1, clean);
+    }
+    // A blocked account changes nothing any more, and an old row is shown clean too.
+    let id = shown().await.0;
+    assert_eq!(ask(&app, "DELETE", &format!("/tokens/{id}"), &admin, Value::Null).await.status, 204);
+    assert_eq!(get(&app, "/whoami", &named("other")).await.status, 401);
+    assert_eq!(shown().await.1, format!("oidc:{}", "x".repeat(64)));
+    conn.lock().unwrap().execute("UPDATE tokens SET name = 'oidc:a' || char(27) || 'b' WHERE id = ?1", [id]).unwrap();
+    assert_eq!(shown().await.1, "oidc:ab");
+}
+
+/// `https://host/` and `https://host` are one server.
+#[test]
+fn the_servers_own_address_is_taken_without_its_last_slash() {
+    let mut f = google(json!([person("1001", &["koval-admin"])]));
+    f["providers"][0]["services"] = json!([{"client": "nightly", "subject": "5005", "koval_roles": ["koval-build"]}]);
+    let file = File::new(&f);
+    let of = |url: Option<&str>| with_role_file(file.path.clone(), file.map(), url.map(String::from), &|_| None);
+    assert_eq!(of(Some("https://builds.example.org/")).public_url.as_deref(), Some("https://builds.example.org"));
+    let hint = |c: OidcConfig| c.warnings.iter().any(|w| w.contains("KOVAL_PUBLIC_URL"));
+    assert!(hint(of(None)) && !hint(of(Some("https://builds.example.org"))));
+}
+
+/// The event log names the file that is in force by the bytes that were read,
+/// and a right refused because of a newer sign-in stands there like any other.
+#[tokio::test]
+async fn the_event_log_has_the_file_and_the_refusals() {
+    use koval_log::read;
+    let key = TestKey::new("k1", true);
+    let idp = Idp::start(&[&key]).await;
+    let file = File::new(&local(&idp.issuer, "ES384", json!([])));
+    let mut config = crate::logbook::Settings::from_lookup(&|_| None).unwrap().config();
+    config.dir = file.dir.join("log");
+    std::fs::create_dir(&config.dir).unwrap();
+    (config.reserve, config.free_floor) = (4096, 0);
+    let dir = config.dir.clone();
+    let log = crate::logbook::Logbook::open(config, &db::init_db(":memory:").unwrap()).unwrap();
+    let auth = AuthSettings { oidc: Arc::new(file.verifier()), signin: Arc::new(crate::signin::SignIn::default().logged(log.clone())) };
+    let (app, conn) = auth_app(auth.clone());
+
+    let bytes = std::fs::read(&file.path).unwrap();
+    rolefile::reload_logged(&file.path, file.owner(), None, &auth.oidc, &conn, &log).unwrap();
+    let now = crate::clock::unix_now();
+    let token = |roles: &[&str], iat: i64| key.mint(&with(&idp.claims(roles), "iat", json!(iat)));
+    let old = token(&["koval-admin"], now - 100);
+    assert_eq!(get(&app, "/tokens", &old).await.status, 200);
+    assert_eq!(get(&app, "/jobs", &token(&["koval-read"], now - 50)).await.status, 200);
+    assert_eq!(get(&app, "/tokens", &old).await.status, 403);
+
+    let lines: Vec<Value> = read::files(&dir)
+        .unwrap()
+        .iter()
+        .flat_map(|p| read::Lines::open(p).unwrap().map(|l| serde_json::from_slice(&l.unwrap().bytes).unwrap()).collect::<Vec<_>>())
+        .collect();
+    let named = |event: &str| lines.iter().filter(|l| l["event"] == json!(event)).collect::<Vec<_>>();
+    let digest = koval_log::event::Digest::of(&bytes);
+    assert!(named("roles.loaded").iter().any(|l| l.to_string().contains(digest.as_str())), "{lines:#?}");
+    let refused: Vec<_> = named("access").into_iter().filter(|l| l["action"] == json!("account.read") && l["allowed"] == json!(false)).collect();
+    assert_eq!(refused.len(), 1, "{lines:#?}");
 }

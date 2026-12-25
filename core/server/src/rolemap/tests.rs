@@ -716,7 +716,10 @@ fn row_token_types() {
 
 #[test]
 fn row_subject_at() {
-    let m = load(&with_provider(|p| p["subject_at"] = json!(["uid"]))).unwrap();
+    let m = load(&with_provider(|p| {
+        p["subject_at"] = json!(["uid"]);
+        p["subject_never_reused"] = json!(true);
+    })).unwrap();
     let mut t = keycloak("koval-cli", &["koval-read"]);
     assert!(ask(&m, &t).unwrap_err().to_string().contains("uid"), "never `sub` instead");
     t["uid"] = json!("u-7");
@@ -934,6 +937,7 @@ fn a_comparison_shows_in_red_what_changes_persons_and_signatures() {
     let old = load(&changed(|_| {})).unwrap();
     let new = load(&with_provider(|p| {
         p["subject_at"] = json!(["uid"]);
+        p["subject_never_reused"] = json!(true);
         p["sign_in_algs"] = json!(["RS256"]);
         p["services"] = json!([{"client": "ci", "subject": "s", "ceiling": ["koval-admin"], "koval_roles": ["koval-admin"]}]);
         p["people"] = json!([{"subject": "n-1", "koval_roles": ["koval-build"]}]);
@@ -958,7 +962,13 @@ fn a_changed_field_of_the_provider_may_give_more() {
         ("subject_at", json!(["uid"])),
         ("sign_in_algs", json!(["RS256"])),
     ] {
-        let new = load(&with_provider(|p| p[field] = value.clone())).unwrap();
+        let new = load(&with_provider(|p| {
+            p[field] = value.clone();
+            if field == "subject_at" {
+                p["subject_never_reused"] = json!(true);
+            }
+        }))
+        .unwrap();
         let c = compare(&old, &new, &no_plugins());
         assert!(c.gives_more() && c.changes().len() == 1 && c.changes()[0].red, "{field}");
     }
@@ -987,4 +997,146 @@ fn a_comparison_speaks_polish_and_every_text_is_translated() {
             assert!(crate::LANGUAGES.lookup(pl, &english).is_some(), "no Polish for: {english}");
         }
     }
+}
+
+// ---- second round ---------------------------------------------------------
+
+/// OpenID Connect Core 1.0, 5.7: only `sub` with `iss` is stable and unique.
+#[test]
+fn a_persons_number_is_one_that_is_never_given_to_another() {
+    let with = |at: Value, promise: Option<Value>| {
+        with_provider(|p| {
+            p["subject_at"] = at;
+            if let Some(v) = promise {
+                p["subject_never_reused"] = v;
+            }
+        })
+    };
+    assert!(load(&with(json!(["sub"]), None)).unwrap().warnings().is_empty());
+    refused(&with(json!(["uid"]), None), "subject_never_reused");
+    refused(&with(json!(["uid"]), Some(json!(false))), "subject_never_reused");
+    refused(&with(json!(["uid"]), Some(json!("yes"))), "subject_never_reused");
+    refused(&with(json!(["sub"]), Some(json!(true))), "subject_never_reused");
+    let promised = load(&with(json!(["uid"]), Some(json!(true)))).unwrap();
+    assert!(promised.warnings().iter().any(|w| w.english().contains("uid")), "said at each start");
+    // Nobody can promise it for what a person or an administrator changes.
+    for name in ["email", "Email", "preferred_username", "upn", "unique_name", "name", "nickname", "given_name", "phone_number", "username", "login", "mail"] {
+        for at in [json!([name]), json!(["user", name])] {
+            refused(&with(at, Some(json!(true))), "subject_at");
+        }
+    }
+    refused(&microsoft_file(|p| p["subject_never_reused"] = json!(true)), "subject_never_reused");
+}
+
+#[test]
+fn an_access_token_and_an_id_token_do_not_stand_for_each_other() {
+    let google = load(GOOGLE).unwrap();
+    let client = "000000000000-cli.apps.googleusercontent.com";
+    let id = json!({"iss": "https://accounts.google.com", "aud": client, "azp": client, "sub": "000000000000000000001", "iat": 1, "exp": 2, "at_hash": "x", "nonce": "n"});
+    let with = |t: &Value, name: &str, v: Value| {
+        let mut t = t.clone();
+        t[name] = v;
+        t
+    };
+    for header in [None, Some("JWT")] {
+        assert!(google.decide(&id, header, None, &no_plugins()).is_ok());
+    }
+    assert!(ask(&google, &with(&id, "typ", json!("ID"))).is_ok(), "as Keycloak marks its ID tokens");
+    for header in ["at+jwt", "application/at+jwt"] {
+        assert!(google.decide(&id, Some(header), None, &no_plugins()).is_err(), "{header}");
+    }
+    assert!(ask(&google, &with(&id, "typ", json!("Bearer"))).is_err());
+
+    let access = load(&changed(|_| {})).unwrap();
+    let t = keycloak("koval-cli", &["koval-read"]);
+    assert!(access.decide(&t, Some("application/at+jwt"), None, &no_plugins()).is_ok(), "RFC 9068, 4");
+    // OpenID Connect Core 1.0, 3.1.3.6 and 3.3.2.11: claims of ID tokens alone.
+    for name in ["at_hash", "c_hash"] {
+        assert!(ask(&access, &with(&t, name, json!("x"))).is_err(), "{name}");
+    }
+    assert!(ask(&access, &with(&t, "nonce", json!("n"))).is_ok(), "Keycloak before 25 put it into both");
+}
+
+/// A program that signs in for itself is no person, whatever list it is in.
+#[test]
+fn a_program_without_a_person_is_no_person() {
+    let m = load(&changed(|_| {})).unwrap();
+    let built_in = RoleMap::built_in(&today());
+    let t = |edit: Value| {
+        let mut t = keycloak("koval-panel", &["koval-admin"]);
+        for (k, v) in edit.as_object().unwrap() {
+            t[k] = v.clone();
+        }
+        t
+    };
+    for mark in [
+        json!({"preferred_username": "service-account-koval-panel"}),
+        json!({"clientHost": "192.0.2.1", "clientAddress": "192.0.2.1"}),
+        json!({"sub": "koval-panel"}),
+        json!({"sub": "koval-panel@clients"}),
+        json!({"gty": "client-credentials"}),
+    ] {
+        for m in [&m, &built_in] {
+            assert!(ask(m, &t(mark.clone())).is_err(), "{mark}");
+        }
+    }
+    // RFC 9068, 2.2: `client_id` stands in every access token.
+    for person in [json!({"client_id": "koval-panel"}), json!({"preferred_username": "service-account-ada"})] {
+        assert_eq!(ask(&m, &t(person)).unwrap().kind(), Kind::Person);
+    }
+    // One that is listed as a service still is one.
+    let mut ci = keycloak("ci-bot", &["koval-build"]);
+    ci["preferred_username"] = json!("service-account-ci-bot");
+    assert_eq!(ask(&built_in, &ci).unwrap().kind(), Kind::Service);
+}
+
+#[test]
+fn a_file_that_lets_no_administrator_through_is_refused() {
+    let only = |clients: Value| with_provider(|p| p["clients"] = clients);
+    for clients in [json!({"koval-cli": {}}), json!({"koval-cli": {"protected_place": true}, "gui": {}}), json!({"koval-panel": {"ceiling": ["koval-read"]}})] {
+        let e = refused(&only(clients.clone()), "clients");
+        assert!(e.to_string().contains("koval-admin"), "{clients}: {e}");
+        assert!(load_with(&only(clients), None, true, &no_plugins()).is_ok());
+    }
+    let open = load(&only(json!({"koval-cli": {"ceiling": ["koval-admin"]}}))).unwrap();
+    assert!(open.warnings().iter().any(|w| w.english().contains("protected_place")));
+    refused(&microsoft_file(|p| {
+        p["token"] = json!("id");
+        p.as_object_mut().unwrap().remove("audience");
+    }), "token");
+    // Google puts no roles into its tokens, so a line of `map` leads nobody anywhere.
+    let google = |edit: &dyn Fn(&mut Value)| {
+        let mut v: Value = serde_json::from_str(GOOGLE).unwrap();
+        edit(&mut v["providers"][0]);
+        serde_json::to_string_pretty(&v).unwrap()
+    };
+    refused(
+        &google(&|p| {
+            p["people"] = json!([]);
+            p["map"] = json!([{"provider_role": "admins", "koval_roles": ["koval-admin"]}]);
+        }),
+        "providers",
+    );
+    let idle = load(&google(&|p| p["services"] = json!([{"client": "nightly", "subject": "5005"}]))).unwrap();
+    assert!(idle.warnings().iter().any(|w| w.english().contains("nightly")), "a service without any role");
+}
+
+#[test]
+fn a_blank_at_the_end_of_a_name_is_refused() {
+    for bad in [" x", "x ", "x\u{a0}"] {
+        for (file, field) in [
+            (with_provider(|p| p["audience"] = json!(bad)), "audience"),
+            (with_provider(|p| p["map"][0]["provider_role"] = json!(bad)), "provider_role"),
+            (with_provider(|p| p["people"] = json!([{"subject": bad, "koval_roles": ["koval-read"]}])), "subject"),
+            (with_provider(|p| p["clients"]["koval-cli"]["id"] = json!(bad)), "id"),
+            (with_provider(|p| p["clients"][bad] = json!({})), "clients"),
+            (with_provider(|p| p["services"] = json!([{"client": "ci", "subject": bad}])), "subject"),
+            (with_provider(|p| p["services"] = json!([{"client": bad, "subject": "s"}])), "client"),
+            (with_provider(|p| p["roles_at"] = json!([bad])), "roles_at"),
+        ] {
+            refused(&file, field);
+        }
+    }
+    // Inside it may stand: some providers have such roles.
+    assert!(load(&with_provider(|p| p["map"][0]["provider_role"] = json!("Koval readers"))).is_ok());
 }

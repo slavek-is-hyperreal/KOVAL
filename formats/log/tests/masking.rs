@@ -73,6 +73,7 @@ fn shapes_without_knowing_the_secret() {
         ("GET /x?token=abcd1234&page=2".into(), "abcd1234"),
         (r#"{"password": "correct-horse"}"#.into(), "correct-horse"),
         ("code=WXYZ2345".into(), "WXYZ2345"),
+        ("it is BU5DU-69TP4-WZ5J5-9UJQM now".into(), "69TP4"),
     ] {
         let out = m.text(&text);
         assert!(out.contains(MASK) && !out.contains(hidden), "{text:?} -> {out:?}");
