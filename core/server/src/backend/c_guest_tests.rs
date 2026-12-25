@@ -47,12 +47,16 @@ impl Guest {
 
     /// `env`: `KEY=VALUE` of the control disk; `args`: the build system first.
     fn build(&self, env: &[&str], args: &[&str]) -> (bool, String) {
+        self.build_with(SCRIPT, env, args)
+    }
+
+    fn build_with(&self, script: &str, env: &[&str], args: &[&str]) -> (bool, String) {
         let words = |list: &[&str]| list.iter().flat_map(|w| [w, "\0"]).collect::<String>();
         let ctl = self.root.join("ctl");
         std::fs::write(ctl.join("env"), words(env)).unwrap();
         std::fs::write(ctl.join("args"), words(args)).unwrap();
         std::fs::write(ctl.join("collect"), "multi\0\0").unwrap();
-        let script = SCRIPT.replace("/run/", &format!("{}/", self.root.display())).replace("/etc/profile.d/", "/nonexistent/");
+        let script = script.replace("/run/", &format!("{}/", self.root.display())).replace("/etc/profile.d/", "/nonexistent/");
         std::fs::write(self.root.join("build.sh"), script).unwrap();
         let o = Command::new("bash").arg(self.root.join("build.sh")).env_clear().env("PATH", PATH).env("HOME", self.root.join("in")).env("OUT", self.out()).output().unwrap();
         (o.status.success(), text(&o))
@@ -334,4 +338,36 @@ fn a_failed_cmake_build_names_its_downloads() {
     let g = Guest::new(&[("CMakeLists.txt", "cmake_minimum_required(VERSION 3.14)\nproject(t C)\nmessage(FATAL_ERROR no)\n")]);
     let (ok, log) = g.build(&[], &["cmake"]);
     assert!(!ok && !log.contains("looking for sources") && !g.out().join(".koval-downloads").exists(), "{log}");
+}
+
+/// A 32-bit build looks for headers in the sysroot, the project and the
+/// fetched sources. (Stand-ins for the image's 32-bit files.)
+#[test]
+fn a_32_bit_cmake_build_finds_files_of_fetched_sources() {
+    if !have(&["cmake", "make", "gcc", "setarch"]) {
+        return;
+    }
+    let g = Guest::new(&[(
+        "CMakeLists.txt",
+        "cmake_minimum_required(VERSION 3.14)\nproject(t NONE)\nfind_path(H only.h PATHS ${WHERE})\nif(NOT H)\n  message(FATAL_ERROR \"only.h not found\")\nendif()\ninstall(FILES ${H}/only.h DESTINATION include)\n",
+    )]);
+    let i686 = g.root.join("i686");
+    for (name, text) in [
+        ("bin/gcc", ""),
+        ("sysroot/usr/include/stdio.h", ""),
+        ("toolchain.cmake", "set(CMAKE_FIND_ROOT_PATH /nonexistent)\nset(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)\n"),
+    ] {
+        let p = i686.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    let lib = g.root.join("in/fetched/lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("only.h"), "").unwrap();
+    let wanted = format!("-DWHERE={}", lib.display());
+    let fetched = format!("KOVAL_FETCHED_DIR={}", g.root.join("in/fetched").display());
+    let script = SCRIPT.replace("/usr/lib/koval/i686", &i686.display().to_string());
+    let (ok, log) = g.build_with(&script, &["KOVAL_C_TARGET=i686-unknown-linux-gnu", &fetched], &["cmake", &wanted]);
+    assert!(ok, "{log}");
+    assert!(g.out().join("include/only.h").is_file(), "{log}");
 }

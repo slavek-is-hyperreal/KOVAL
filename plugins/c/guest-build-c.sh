@@ -78,6 +78,11 @@ if [ "${KOVAL_C_TARGET:-}" = i686-unknown-linux-gnu ]; then
     export PKG_CONFIG_LIBDIR="$I686/sysroot/usr/lib/i386-linux-gnu/pkgconfig:$I686/sysroot/usr/share/pkgconfig"
     ARCH_RUN=(setarch i686)
     CMAKE_TARGET=("-DCMAKE_TOOLCHAIN_FILE=$I686/toolchain.cmake")
+    if [ -n "${KOVAL_FETCHED_DIR:-}" ]; then
+        # The image's file lets CMake look in the sysroot and the project only.
+        printf 'include("%s")\nlist(APPEND CMAKE_FIND_ROOT_PATH "%s")\n' "$I686/toolchain.cmake" "$KOVAL_FETCHED_DIR" > /run/in/.koval-toolchain.cmake
+        CMAKE_TARGET=("-DCMAKE_TOOLCHAIN_FILE=/run/in/.koval-toolchain.cmake")
+    fi
     echo "koval: 32-bit build for $KOVAL_C_TARGET; compiler flags added to every call: ${KOVAL_CC_FLAGS:-}"
     trap 'rc=$?; [ "$rc" = 0 ] || echo "koval: this was a 32-bit (i686) build: x86-64 assembly, -m64 and 64-bit-only code cannot be built for it" >&2' EXIT
 fi
