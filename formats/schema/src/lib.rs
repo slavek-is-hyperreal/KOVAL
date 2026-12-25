@@ -54,6 +54,17 @@ pub struct BuildOptions {
     /// The policy of KOVAL Guard for this build, and what is accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard: Option<guard::GuardRequest>,
+    /// The text of a recipe: a `koval.toml` of the person who builds, between
+    /// the other options and the project's own file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<String>,
+}
+
+/// The recipe a job was asked with, as answers and the statement name it.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct RecipeUsed {
+    /// Of the bytes of the file, in lower-case hex.
+    pub sha384: String,
 }
 
 impl BuildOptions {

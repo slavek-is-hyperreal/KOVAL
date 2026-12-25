@@ -56,6 +56,8 @@ const REPORT_MAX_FILE_BYTES: u64 = 4 << 20;
 const REPORT_MAX_TOTAL_BYTES: u64 = 64 << 20;
 /// Different versions, targets and opt-ins kept of all reports together, of each kind.
 const REPORT_MAX_VALUES: usize = 64;
+/// Places in assembly files kept from the reports.
+const REPORT_MAX_SITES: usize = 2000;
 /// Largest file the scanner reads.
 pub(crate) const SCAN_MAX_FILE_BYTES: u64 = 512 << 20;
 /// Violations listed per binary in errors and metadata.
@@ -473,6 +475,9 @@ pub struct PluginIdentity {
     /// The Rust image's `RUSTC_WRAPPER` (empty in the C/C++ image).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub wrapper_sha256: String,
+    /// `swarog-as` and its compiler wrapper (empty in an image without them).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub assembler_sha256: String,
     #[serde(default)]
     pub smoke_test: String,
 }
@@ -485,6 +490,9 @@ impl PluginIdentity {
         );
         if !self.wrapper_sha256.is_empty() {
             s.push_str(&format!(";wrapper={}", self.wrapper_sha256));
+        }
+        if !self.assembler_sha256.is_empty() {
+            s.push_str(&format!(";assembler={}", self.assembler_sha256));
         }
         s
     }
@@ -608,7 +616,7 @@ impl Plan {
             return Err("the build image has no SWARog plugin (rebuild it with plugins/c/build-c-image.sh or build-rust-image.sh)".to_string());
         }
         if let Some(cc) = &self.compiler_overridden {
-            return Err(format!("koval.toml sets {} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)", cc));
+            return Err(format!("[[rules]] env sets {} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)", cc));
         }
         if let Some(why) = &self.unscannable {
             return Err(why.clone());
@@ -1214,6 +1222,34 @@ struct RawReport {
     target_features: String,
     allow: Vec<String>,
     functions: Vec<RawFunction>,
+    /// Only in the reports of `swarog-as`, one per assembly file.
+    #[serde(default)]
+    assembly: Option<RawAssembly>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAssembly {
+    status: String,
+    #[serde(default)]
+    reason: String,
+    sites_total: u64,
+    sites: Vec<RawSite>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSite {
+    file: String,
+    line: u64,
+    instruction: String,
+    action: String,
+    #[serde(default)]
+    rule: String,
+    #[serde(default)]
+    test: String,
+    #[serde(default)]
+    reason: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1255,6 +1291,96 @@ pub struct ReportSummary {
     /// Why the reports were not read at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_read: Option<String>,
+    /// What `swarog-as` did with assembly files; absent when it had nothing to do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assembly: Option<AssemblySummary>,
+}
+
+/// Instructions in assembly files that the target lacks (guest claims).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssemblySummary {
+    /// Files with at least one replaced instruction.
+    pub files_rewritten: u64,
+    pub replaced: u64,
+    pub refused: u64,
+    /// Every place, replaced or refused, at most `REPORT_MAX_SITES`.
+    pub sites: Vec<AssemblySite>,
+    /// Files `swarog-as` could not read: the ordinary assembler made them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files_not_read: Vec<AssemblyFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct AssemblySite {
+    pub file: String,
+    pub line: u64,
+    pub instruction: String,
+    /// `replaced` or `refused`.
+    pub action: String,
+    /// The rule that replaced it, and the test that compares it with the real instruction.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rule: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub test: String,
+    /// Why it was left as it is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    /// More than 1 when a macro has it several times on this line, or the file was assembled again.
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct AssemblyFile {
+    pub file: String,
+    pub reason: String,
+}
+
+impl AssemblySummary {
+    /// What was left in assembly files, for the error of a failed build. Empty: nothing.
+    pub fn left_text(&self) -> String {
+        const SHOWN: usize = 10;
+        let mut t = String::new();
+        let refused: Vec<_> = self.sites.iter().filter(|s| s.action != "replaced").collect();
+        if self.refused > 0 {
+            t += &format!("left in assembly files ({} instruction(s), as the build reports):\n", self.refused);
+            for s in refused.iter().take(SHOWN) {
+                t += &format!("  {}:{} {}: {}\n", s.file, s.line, s.instruction, s.reason);
+            }
+            if self.refused > SHOWN as u64 {
+                t += "  ...\n";
+            }
+        }
+        for f in self.files_not_read.iter().take(SHOWN) {
+            t += &format!("assembly file {} was not looked at: {}\n", f.file, f.reason);
+        }
+        t
+    }
+
+    /// The scan accepts `tzcnt` on a CPU without it, because compilers write it as `rep bsf`.
+    /// One written by hand is only known here.
+    pub fn warnings(&self) -> Vec<String> {
+        let mut w = Vec::new();
+        let left: Vec<String> = (self.sites.iter())
+            .filter(|s| s.action != "replaced" && s.instruction == "tzcnt")
+            .map(|s| format!("{}:{}", s.file, s.line))
+            .collect();
+        if !left.is_empty() {
+            w.push(format!(
+                "tzcnt written in assembly was not replaced and gives another result for 0 on the target CPU: {}{}",
+                left.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
+                if left.len() > 5 { ", ..." } else { "" }
+            ));
+        }
+        if let Some(f) = self.files_not_read.first() {
+            w.push(format!(
+                "{} assembly file(s) were not looked at by SWARog, the first is {}: {}",
+                self.files_not_read.len(),
+                f.file,
+                f.reason
+            ));
+        }
+        w
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1266,6 +1392,11 @@ pub struct IntrinsicCount {
 
 fn short(s: &str) -> String {
     s.chars().take(200).collect()
+}
+
+/// The same for text that goes into messages for people.
+fn printable(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).take(300).collect()
 }
 
 /// The pass's reports in `<out>/.koval-swarog/`, read in a child process.
@@ -1289,6 +1420,9 @@ pub fn read_report_files(out_dir: &Path) -> ReportSummary {
     };
     let mut agg: BTreeMap<(String, String), u64> = BTreeMap::new();
     let (mut sw, mut ll, mut tg, mut al) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    let mut asm = AssemblySummary::default();
+    let mut sites: BTreeMap<AssemblySite, u64> = BTreeMap::new();
+    let mut not_read = BTreeSet::new();
     let mut total = 0u64;
     for (n, e) in rd.flatten().enumerate() {
         let Ok(m) = e.path().symlink_metadata() else { continue };
@@ -1309,12 +1443,41 @@ pub fn read_report_files(out_dir: &Path) -> ReportSummary {
             sum.rejected_files += 1;
             continue;
         }
-        sum.modules += 1;
+        if r.assembly.is_none() {
+            sum.modules += 1;
+        }
         let mut kept = keep(&mut sw, format!("{} ({})", short(&r.swarog), short(&r.commit)));
         kept &= keep(&mut ll, short(&r.llvm));
         kept &= keep(&mut tg, format!("{} {}", short(&r.target_cpu), short(&r.target_features)));
         for a in r.allow {
             kept &= keep(&mut al, short(&a));
+        }
+        if let Some(a) = r.assembly {
+            asm.files_rewritten += u64::from(a.status == "rewritten");
+            if a.status == "not_read" {
+                let f = AssemblyFile { file: printable(&r.source), reason: printable(&a.reason) };
+                kept &= not_read.contains(&f) || (not_read.len() < REPORT_MAX_SITES && not_read.insert(f));
+            }
+            kept &= a.sites_total <= a.sites.len() as u64;
+            for s in a.sites {
+                let replaced = a.status == "rewritten" && s.action == "replaced";
+                *(if replaced { &mut asm.replaced } else { &mut asm.refused }) += 1;
+                let key = AssemblySite {
+                    file: printable(&s.file),
+                    line: s.line,
+                    instruction: printable(&s.instruction),
+                    action: if replaced { "replaced" } else { "refused" }.to_string(),
+                    rule: printable(&s.rule),
+                    test: printable(&s.test),
+                    reason: printable(&s.reason),
+                    count: 0,
+                };
+                if sites.len() < REPORT_MAX_SITES || sites.contains_key(&key) {
+                    *sites.entry(key).or_insert(0) += 1;
+                } else {
+                    kept = false;
+                }
+            }
         }
         sum.cut |= !kept;
         for f in r.functions {
@@ -1336,6 +1499,11 @@ pub fn read_report_files(out_dir: &Path) -> ReportSummary {
     sum.reported_llvm = ll.into_iter().collect();
     sum.reported_target = tg.into_iter().collect();
     sum.reported_allow = al.into_iter().collect();
+    asm.sites = sites.into_iter().map(|(s, count)| AssemblySite { count, ..s }).collect();
+    asm.files_not_read = not_read.into_iter().collect();
+    if asm != AssemblySummary::default() {
+        sum.assembly = Some(asm);
+    }
     sum
 }
 
@@ -1888,8 +2056,43 @@ mod tests {
         assert_eq!((s.modules, s.rejected_files, s.functions_with_dropped_features), (2, 2, 2));
         assert_eq!(s.intrinsics[1], IntrinsicCount { intrinsic: "llvm.x86.avx2.permd".into(), action: "lowered".into(), count: 4 });
         assert_eq!(s.reported_llvm, ["19.1.7"]);
+        assert_eq!(s.assembly, None);
         assert_eq!(read_reports(&d.join("none")), ReportSummary::default());
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn every_place_in_assembly_is_in_the_record() {
+        let d = std::env::temp_dir().join(format!("koval_rep_asm_{}", uuid::Uuid::new_v4()));
+        let r = d.join(REPORT_SUBDIR);
+        std::fs::create_dir_all(&r).unwrap();
+        let file = |source: &str, assembly: &str| {
+            format!(r#"{{"schema":1,"swarog":"0.5","commit":"abc","llvm":"19.1.7","source":"{source}","target_cpu":"x86-64","target_features":"","allow":[],"functions":[],"assembly":{assembly}}}"#)
+        };
+        let shlx = r#"{"file":"a.S","line":7,"instruction":"shlx","action":"replaced","rule":"asm.shlx","test":"asm/gpr"}"#;
+        let tzcnt = r#"{"file":"a.S","line":9,"instruction":"tzcnt","action":"refused","reason":"it writes\u001b the stack pointer"}"#;
+        std::fs::write(r.join("asm-1-0.json"), file("a.S", &format!(r#"{{"status":"rewritten","sites_total":3,"sites":[{shlx},{shlx},{tzcnt}]}}"#))).unwrap();
+        std::fs::write(r.join("asm-2-0.json"), file("b.S", r#"{"status":"not_read","reason":"line 3: unknown","sites_total":0,"sites":[]}"#)).unwrap();
+        // Unchanged as a whole: nothing in it counts as replaced, whatever it says.
+        std::fs::write(r.join("asm-3-0.json"), file("c.S", &format!(r#"{{"status":"unchanged","sites_total":1,"sites":[{shlx}]}}"#))).unwrap();
+        let s = read_reports(&d);
+        assert_eq!((s.modules, s.rejected_files, s.cut), (0, 0, false));
+        let a = s.assembly.clone().unwrap();
+        assert_eq!((a.files_rewritten, a.replaced, a.refused, a.sites.len()), (1, 2, 2, 3));
+        let j = serde_json::to_value(&a).unwrap();
+        assert_eq!(j["sites"][1], serde_json::json!({"file": "a.S", "line": 7, "instruction": "shlx", "action": "replaced", "rule": "asm.shlx", "test": "asm/gpr", "count": 2}));
+        assert_eq!(a.files_not_read, [AssemblyFile { file: "b.S".into(), reason: "line 3: unknown".into() }]);
+        let w = a.warnings();
+        assert!(w.len() == 2 && w[0].contains("a.S:9") && w[1].contains("b.S"), "{w:?}");
+        let t = a.left_text();
+        assert!(t.contains("a.S:9 tzcnt: it writes the stack pointer") && t.contains("b.S was not looked at"), "{t}");
+        // More places than are kept: said, and the numbers stay whole.
+        let many: Vec<String> = (0..3000).map(|i| shlx.replace("7", &i.to_string())).collect();
+        std::fs::write(r.join("asm-4-0.json"), file("d.S", &format!(r#"{{"status":"rewritten","sites_total":3000,"sites":[{}]}}"#, many.join(",")))).unwrap();
+        let s = read_reports(&d);
+        std::fs::remove_dir_all(&d).ok();
+        let a = s.assembly.unwrap();
+        assert!(s.cut && a.sites.len() == REPORT_MAX_SITES && a.replaced == 3002, "{} {}", a.sites.len(), a.replaced);
     }
 
     #[test]

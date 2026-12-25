@@ -35,7 +35,7 @@ second definition of the format.
 | Field | Meaning |
 |---|---|
 | `id` | Stable, unique over all files. Used in messages and by `-swarog-debug-drop-rule`. |
-| `layer` | `ir`; `link` has its own fields ([below](#layer-link-swarog-ext)). The names `flags` and `source` are reserved: a file with such a rule is refused ("not implemented"), never skipped. |
+| `layer` | `ir`; `asm` is one machine instruction in an assembly file (`match.mnemonics`, one LLVM feature in `requires`, a sequence of `asm/Sequences.inc` in `replace.function`, always `constant_time`; [assembly.md](assembly.md)); `link` has its own fields ([below](#layer-link-swarog-ext)). The names `flags` and `source` are reserved: a file with such a rule is refused ("not implemented"), never skipped. |
 | `match` | `exact`: whole intrinsic names, or `prefix`: name prefixes. Generic intrinsics are named without a type suffix (`llvm.fma`). Three instructions have names in the same style: `llvm.fpext.half` (`fpext` of half), `llvm.fptrunc.half` (`fptrunc` of float to half) and `llvm.fma.half` (fused multiply-add on half). |
 | `llvm` | Optional `min` and `max` LLVM major (inclusive) for which the rule exists. |
 | `requires` | Feature spec that makes the instruction legal: `a`, `a+b` (both), `a+b\|c` (either alternative), `""` (always). LLVM feature names, plus the synthetic `rdtscp`. |

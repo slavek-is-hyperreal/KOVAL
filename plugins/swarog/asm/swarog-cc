@@ -1,0 +1,40 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Koval contributors
+#
+# swarog-cc <clang> <arguments>: runs clang, and when the call assembles a .s or .S file, lets
+# swarog-as do that (docs/assembly.md). If swarog-as replaced nothing, or anything went wrong, the
+# original call runs unchanged, with clang's own assembler. So a call without such a file, or with
+# nothing to replace, gives exactly what it gave before.
+clang=$1
+skip= lang= asm=
+for a in "$@"; do
+    if [ -n "$skip" ]; then
+        [ "$skip" = x ] && lang=$a
+        skip=
+        continue
+    fi
+    case "$a" in
+        -x) skip=x ;;
+        -x*) lang=${a#-x} ;;
+        -o|-I|-D|-U|-L|-include|-imacros|-isystem|-iquote|-idirafter|-MF|-MT|-MQ|-Xclang|-Xlinker|-Xassembler|-Xpreprocessor|-mllvm|-target|-arch) skip=1 ;;
+        # These assemble nothing.
+        -E|-S|-M|-MM|-fsyntax-only|-emit-llvm|-|-\#\#\#) exec "$@" ;;
+        -*) ;;
+        *.s|*.S|*.sx) case "$lang" in ''|none|assembler*) asm=1 ;; esac ;;
+        *) case "$lang" in assembler*) asm=1 ;; esac ;;
+    esac
+done
+[ -n "$asm" ] || exec "$@"
+dir=${0%/*}
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/swarog-cc.XXXXXX") || exec "$@"
+if SWAROG_AS_CLANG=$clang SWAROG_AS_MARK=$tmp/mark "$@" -fno-integrated-as "-B$dir/../as/" > "$tmp/out" 2> "$tmp/err" && [ -e "$tmp/mark" ]; then
+    cat "$tmp/out"
+    cat "$tmp/err" >&2
+    rm -f "$tmp/out" "$tmp/err" "$tmp/mark"
+    rmdir "$tmp"
+    exit 0
+fi
+rm -f "$tmp/out" "$tmp/err" "$tmp/mark"
+rmdir "$tmp"
+exec "$@"

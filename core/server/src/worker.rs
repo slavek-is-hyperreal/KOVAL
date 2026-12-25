@@ -294,7 +294,7 @@ fn run_job(
         binary: job.binary.clone(),
         package: job.package.clone(),
         cmake_args: cmake_args.clone(),
-        options: (!job.options.is_empty()).then(|| serde_json::json!(job.options)),
+        options: crate::recipe::options_for_statement(&job.options, &arguments),
         builder_id: crate::provenance::builder_id(),
         builder_version: env!("CARGO_PKG_VERSION").to_string(),
         tool_versions: if image_digests.is_none() { Some(tool_versions.clone()) } else { None },
@@ -568,6 +568,7 @@ pub(crate) fn swarog_plan(
 ) -> Result<Option<crate::swarog::Plan>, String> {
     use crate::swarog::{self, Enable};
     let mut policy = swarog::parse_policy_or(raw_toml, swarog::enable_of(&backend.language().pass_default))?;
+    crate::recipe::tighten(&mut policy, &job.options)?;
     if let Some(request) = &job.options.swarog {
         swarog::apply_request(&mut policy, request)?;
     }
@@ -753,6 +754,8 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     use crate::isaguard;
     use crate::leftout::{self, Verdict};
     use crate::swarog::{self, Enable, OnViolation};
+    // The places SWARog left in assembly files, read before the build is thrown away.
+    let left_in_assembly = |dir: &Path| swarog::read_reports(dir).assembly.map(|a| a.left_text()).unwrap_or_default();
     let run = |vm_id: &str, with_swarog: bool| {
         let built = run(vm_id, with_swarog)?;
         crate::outputs::refuse_reserved(&built.out_dir).inspect_err(|_| built.cleanup())?;
@@ -847,12 +850,12 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         if let (Verdict::LeaveOut(l), OnViolation::Error) = (&verdict1, plan.policy.on_violation) {
             left_out = l.clone();
         } else if verdict1 != Verdict::Clean {
-            let text = remaining_text(&judged1) + &unread_text(&unread1);
+            let text = remaining_text(&judged1) + &unread_text(&unread1) + &left_in_assembly(&chosen.out_dir);
             if plan.policy.on_violation == OnViolation::Error {
                 chosen.cleanup();
                 return Err(format!(
                     "{}: the binaries built with SWARog still contain instructions the target CPU cannot execute \
-                     (inline assembly, .S files or prebuilt objects are not lowered); set [swarog] on_violation = \"warn\" to accept:\n{}{}",
+                     (vector code in .S files, inline assembly and prebuilt objects are not lowered); set [swarog] on_violation = \"warn\" to accept:\n{}{}",
                     swarog::CODE_ISA, text, note_32_bit(plan)
                 ));
             }
@@ -982,7 +985,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
             (other, _) => {
                 let why = match other {
                     Ok((run, _, judged2, _)) => {
-                        let t = remaining_text(&judged2);
+                        let t = remaining_text(&judged2) + &left_in_assembly(&run.out_dir);
                         run.cleanup();
                         format!("the SWARog build still has instructions outside the target:\n{}", t)
                     }
@@ -1016,6 +1019,9 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         }
     }
     debug_assert!(plan.policy.enable != Enable::Off);
+    if let Some(a) = meta.guest_report.as_ref().and_then(|r| r.assembly.as_ref()) {
+        meta.warnings.extend(a.warnings());
+    }
     // An exception accepts nothing of a file that is not returned.
     let gone: Vec<String> = left_out.iter().map(|l| l.file.clone()).collect();
     let returned: Vec<swarog::ScanResult> = final_judged.remaining.iter().filter(|r| !gone.contains(&r.file)).cloned().collect();
@@ -1794,9 +1800,8 @@ pub(crate) fn fetch_timeout_secs() -> u64 {
 /// Effective CMake arguments of a job (koval.toml, then the request's), or the
 /// reason they are refused: Rust projects and non-CMake C projects take none,
 /// from either source. An empty list asks for nothing.
-pub(crate) fn resolve_cmake_args(detection: &Detection, build_dir: &Path, request_args: &[String]) -> Result<Vec<String>, String> {
-    let raw = read_project_file(&build_dir.join("koval.toml"))?.unwrap_or_default();
-    detection.backend().cmake_args(detection, &raw, request_args)
+pub(crate) fn resolve_cmake_args(detection: &Detection, raw_toml: &str, request_args: &[String]) -> Result<Vec<String>, String> {
+    detection.backend().cmake_args(detection, raw_toml, request_args)
 }
 
 /// Committer time of HEAD in seconds since the epoch (`git log -1 --format=%ct`).
@@ -2035,7 +2040,7 @@ mod tests {
             compiler_overridden: None,
             plugin: Some(PluginIdentity {
                 swarog_version: "t".into(), commit: "t".into(), llvm_version: "19".into(), plugin_path: "/p".into(),
-                plugin_sha256: "00".into(), wrapper_sha256: String::new(), smoke_test: String::new(),
+                plugin_sha256: "00".into(), wrapper_sha256: String::new(), assembler_sha256: String::new(), smoke_test: String::new(),
             }),
         };
         let tt = crate::timetravel::parse_policy("[time_travel]\nrun = [\"prog\"]\n").unwrap().unwrap();
@@ -2797,6 +2802,25 @@ fn main() {
         };
         let sum_line = |text: &str| text.lines().find(|l| l.starts_with("sum=")).expect("sum line").to_string();
 
+        // A measurement, not a test: KOVAL_TEST_C_DIR names a project on this machine; it is built bare for
+        // the CPU without AVX2 and BMI (KOVAL_TEST_KEEP_I686 keeps the result).
+        if let Ok(dir) = std::env::var("KOVAL_TEST_C_DIR") {
+            let (res, log, _) = build("measured", &dir, &ivy, None, &[], "");
+            let (archive, meta, ..) = res.unwrap_or_else(|e| panic!("{dir}: {e}\n{log}"));
+            let meta = meta.expect("metadata");
+            for r in meta.scan_without_swarog.iter().flatten() {
+                eprintln!("[measured] without SWARog: {} outside {} {:?}", r.file, r.outside, r.by_mnemonic);
+            }
+            for r in &meta.scan {
+                eprintln!("[measured] {}: {} outside", r.file, r.outside);
+            }
+            eprintln!("[measured] {}; left out {:?}; warnings {:?}", meta.decision, meta.left_out, meta.warnings);
+            let asm = meta.guest_report.as_ref().and_then(|r| r.assembly.as_ref());
+            eprintln!("[measured] {}", serde_json::to_string(&asm).unwrap());
+            unpack("measured", &archive);
+            return;
+        }
+
         let mut sums = Vec::new();
         for fixture in ["i686-make", "i686-cmake", "i686-autotools"] {
             let (res, log, target) = build(fixture, fixture, &celeron, None, &[], "");
@@ -2842,6 +2866,36 @@ fn main() {
         let out = Command::new(x.join("numbers")).output().unwrap();
         sums.push(sum_line(&String::from_utf8_lossy(&out.stdout)));
         assert!(sums.windows(2).all(|w| w[0] == w[1]), "{:?}", sums);
+
+        // Assembly files with instructions the CPU lacks: through the compiler, gcc and as by name, and
+        // CMake's ASM language. Every place is in the record that goes with the artifact.
+        for (name, fixture, hardware, bits, sites) in [
+            ("asm_make", "asm-make", &ivy, 64, 12),
+            ("asm_cmake", "asm-cmake", &ivy, 64, 4),
+            ("asm_make", "asm-make", &celeron, 32, 12),
+            ("asm_cmake", "asm-cmake", &celeron, 32, 4),
+        ] {
+            let run_name = format!("{fixture}-{bits}");
+            let (res, log, _) = build(&run_name, fixture, hardware, None, &[], "");
+            let (archive, meta, ..) = res.unwrap_or_else(|e| panic!("{run_name}: {e}\n{log}"));
+            let meta = meta.expect("metadata");
+            assert!(meta.applied && meta.scan.iter().all(|r| r.outside == 0), "{run_name}: {meta:?}");
+            let before: u64 = meta.scan_without_swarog.iter().flatten().map(|r| r.outside).sum();
+            let asm = meta.guest_report.as_ref().and_then(|r| r.assembly.as_ref()).expect("assembly in the record");
+            eprintln!("[{run_name}] {before} instructions outside without SWARog; replaced {}, refused {}", asm.replaced, asm.refused);
+            assert!(before > 0);
+            assert_eq!((asm.replaced, asm.refused, asm.files_not_read.len()), (sites, 0, 0), "{run_name}: {asm:?}");
+            assert!(asm.sites.iter().all(|s| s.line > 0 && s.rule.starts_with("asm.") && s.test == "asm/gpr"), "{asm:?}");
+            let x = unpack(&run_name, &archive);
+            let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(x.join("koval-swarog.json")).unwrap()).unwrap();
+            assert_eq!(doc["swarog"]["guest_report"]["assembly"]["replaced"], sites);
+            let out = Command::new(x.join(name)).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), format!("bits={bits} match\n"), "{run_name}: {out:?}");
+        }
+        // What has no replacement is named with its place in the error.
+        let (res, log, _) = build("asm-refused", "asm-refused", &ivy, None, &[], "");
+        let e = res.expect_err("vector code in assembly has no replacement");
+        assert!(e.starts_with("KV-B0002") && e.contains("wide.S:6 vpaddd: it needs avx2"), "{e}\n{log}");
 
         let (res, log, _) = build("asm64", "i686-asm64", &celeron, None, &[], "");
         let e = res.expect_err("x86-64 assembly cannot be built for i686");
@@ -4325,32 +4379,29 @@ fn main() {
     #[test]
     fn test_resolve_cmake_args_per_build_system() {
         use crate::backend::c::{CBuildSystem, CDetection};
-        let dir = std::env::temp_dir().join(format!("koval_cmake_args_{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
         let req = vec!["-DB=1".to_string()];
         let det = |system| Detection::from(CDetection { system, binary: None });
 
         // No koval.toml: the request's arguments pass through for CMake.
-        assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), &dir, &req).unwrap(), req);
+        assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), "", &req).unwrap(), req);
         // koval.toml first, then the request.
-        std::fs::write(dir.join("koval.toml"), "[c]\ncmake_args = [\"-DA=1\"]\n").unwrap();
-        assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), &dir, &req).unwrap(), ["-DA=1", "-DB=1"]);
+        let file = "[c]\ncmake_args = [\"-DA=1\"]\n";
+        assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), file, &req).unwrap(), ["-DA=1", "-DB=1"]);
         // Autotools and make refuse them, whichever source they come from.
         for sys in [CBuildSystem::Autotools, CBuildSystem::Make] {
-            assert!(resolve_cmake_args(&det(sys), &dir, &req).unwrap_err().contains("only supported for CMake"));
-            assert!(resolve_cmake_args(&det(sys), &dir, &[]).is_err()); // from koval.toml
+            assert!(resolve_cmake_args(&det(sys), file, &req).unwrap_err().contains("only supported for CMake"));
+            assert!(resolve_cmake_args(&det(sys), file, &[]).is_err()); // from koval.toml
         }
         // A Rust job with request arguments is refused; without them it is fine.
         let rust = Detection::Rust(crate::backend::rust::BuildMode::Workspace);
-        std::fs::remove_file(dir.join("koval.toml")).unwrap();
-        assert!(resolve_cmake_args(&rust, &dir, &req).unwrap_err().contains("only supported for C/C++"));
-        assert!(resolve_cmake_args(&rust, &dir, &[]).unwrap().is_empty());
+        let none = "";
+        assert!(resolve_cmake_args(&rust, none, &req).unwrap_err().contains("only supported for C/C++"));
+        assert!(resolve_cmake_args(&rust, none, &[]).unwrap().is_empty());
         // The same for its koval.toml; an empty list asks for nothing.
-        std::fs::write(dir.join("koval.toml"), "[c]\ncmake_args = []\n").unwrap();
-        assert!(resolve_cmake_args(&rust, &dir, &[]).unwrap().is_empty());
-        std::fs::write(dir.join("koval.toml"), "[c]\ncmake_args = [\"-DA=1\"]\n").unwrap();
-        assert!(resolve_cmake_args(&rust, &dir, &[]).unwrap_err().contains("only supported for C/C++"));
-        std::fs::remove_dir_all(&dir).ok();
+        let file = "[c]\ncmake_args = []\n";
+        assert!(resolve_cmake_args(&rust, file, &[]).unwrap().is_empty());
+        let file = "[c]\ncmake_args = [\"-DA=1\"]\n";
+        assert!(resolve_cmake_args(&rust, file, &[]).unwrap_err().contains("only supported for C/C++"));
     }
 
     #[test]

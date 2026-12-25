@@ -27,7 +27,9 @@
 # With KOVAL_SWAROG=1 (set by the host, never by koval.toml) CC/CXX are the
 # image's SWARog wrappers; the pass writes one JSON report per module, and
 # the reports are returned in $OUT/.koval-swarog/ (not part of the artifact;
-# the host treats them as claims and scans the binaries itself).
+# the host treats them as claims and scans the binaries itself). An "as" that
+# replaces missing instructions is then first on PATH; gcc, make rules and CMake
+# find it there, and the wrappers name it to clang.
 set -euo pipefail
 
 for f in /etc/profile.d/*.sh; do [ -r "$f" ] && . "$f"; done
@@ -80,6 +82,14 @@ if [ "${KOVAL_SWAROG:-}" = 1 ]; then
     for w in "$CC" "$CXX" /usr/lib/koval/swarog/SWARogLower-llvm19.so; do
         [ -e "$w" ] || { echo "swarog: $w is missing from the build image" >&2; exit 4; }
     done
+    export KOVAL_AS=/usr/lib/koval/swarog/as/as
+    if [ ! -e "$KOVAL_AS" ]; then
+        echo "swarog: this build image has no swarog-as: assembly files are not changed" >&2
+        KOVAL_AS=/usr/bin/as
+    elif [ -z "${I686:-}" ]; then
+        # In a 32-bit build the image's own "as" comes first and runs it with --32.
+        export PATH="${KOVAL_AS%/*}:$PATH"
+    fi
     export SWAROG_REPORT=/run/in/swarog-report
     mkdir -p "$SWAROG_REPORT"
     echo "swarog: building with $CC / $CXX, target ${SWAROG_TARGET_CPU:-} ${SWAROG_TARGET_FEATURES:-}, allow '${SWAROG_ALLOW:-}'"

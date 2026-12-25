@@ -87,7 +87,13 @@ pub fn run(api: ApiClient, command: GuardSubcommands) -> Result<Said, KovalError
         GuardSubcommands::Status => Said::Status(api.guard_status()?),
         GuardSubcommands::Check(args) => {
             let hardware = args.profile.as_deref().map(crate::read_profile).transpose()?.unwrap_or_default();
-            let plan = api.plan(&args.into_request(hardware)).map_err(crate::ref_hint)?;
+            let recipe = args.recipe.as_deref().map(crate::read_recipe).transpose()?;
+            let mut asked = args.into_request(hardware);
+            asked.options.recipe = recipe;
+            let plan = api.plan(&asked).map_err(crate::ref_hint)?;
+            if !crate::recipe_taken(asked.options.recipe.as_deref(), plan.recipe.as_ref()) {
+                return Err(KovalError::new(ErrorCode::BadResponse, text!("the server did not take the recipe: its plan is made without it")));
+            }
             let report = plan.guard.ok_or_else(|| KovalError::new(ErrorCode::BadResponse, text!("the server says nothing about advisories; it is older than KOVAL Guard")))?;
             Said::Check { project: plan.project, git_ref: plan.git_ref, commit: plan.commit, report }
         }

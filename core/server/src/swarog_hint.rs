@@ -394,6 +394,10 @@ mod tests {
             }
             let file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             for rule in file["rules"].as_array().unwrap() {
+                // Rust code goes through the compiler pass only, not through swarog-as.
+                if rule["layer"] == "asm" {
+                    continue;
+                }
                 let requires = rule["requires"].as_str().unwrap_or("");
                 // Only the single features: a combination follows from its parts.
                 if requires.contains(['+', '|']) {

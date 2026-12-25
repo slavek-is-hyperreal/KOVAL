@@ -239,7 +239,7 @@ at start without touching any job.
 
 ## Cache Key and Optimization Mapping
 
-`forge.rs` evaluates the `[[rules]]` of `koval.toml` against the hardware profile (CPU flags, cores, RAM, GPU, io_uring, ...) and collects `rustflags`, `cflags`, `cxxflags`, `ldflags`, `env` and `features`. When a project has no `koval.toml`, `hwdefaults.rs` derives default rules from the profile's CPU features (flags that never change numeric results). For C/C++ builds `-ffp-contract=off` is added with FMA-capable flags.
+`recipe.rs` decides for each table whether the project's `koval.toml` or the recipe of the request is read; every parser gets its text from there. `forge.rs` evaluates the `[[rules]]` of that file against the hardware profile (CPU flags, cores, RAM, GPU, io_uring, ...) and collects `rustflags`, `cflags`, `cxxflags`, `ldflags`, `env` and `features`. When a project has no `koval.toml`, `hwdefaults.rs` derives default rules from the profile's CPU features (flags that never change numeric results). For C/C++ builds `-ffp-contract=off` is added with FMA-capable flags.
 
 The cache key is the SHA-256 of canonical JSON over every input of a build. It is computed in the worker after the source is resolved, and `POST /plan` computes the same one. Instrumented PGO builds are never cached.
 

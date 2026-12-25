@@ -248,7 +248,7 @@ mod tests {
             job_type: "standard".into(),
             pgo_source_job_id: None,
             cmake_args: Some(vec!["-DA=1".into()]),
-            options: schema::BuildOptions { make_args: vec!["A=1".into()], submodules: Some(true), ..Default::default() },
+            options: schema::BuildOptions { make_args: vec!["A=1".into()], submodules: Some(true), recipe: Some("[cache]\n".into()), ..Default::default() },
         }
     }
 

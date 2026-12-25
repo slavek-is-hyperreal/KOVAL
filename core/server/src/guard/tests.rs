@@ -395,6 +395,21 @@ async fn only_a_whole_administrator_allows_for_everybody() {
     assert_eq!(ask(crate::rights::Rights::of_bundle(crate::rolemap::Bundle::Admin)).await.status(), StatusCode::CREATED);
 }
 
+/// A recipe comes from a stranger: it neither softens Guard nor replaces the
+/// project's own table.
+#[tokio::test]
+async fn a_recipe_does_not_touch_guard() {
+    let c = case(Policy::Warn, KNOWN);
+    let url = project(&c.dir.0, &[VULNERABLE], "[guard]\npolicy = \"deny\"\n");
+    let mut r = request(&url);
+    r["recipe"] = json!("[guard]\npolicy = \"off\"\n");
+    let (status, body) = send(&c.server, Some("alice"), r.to_string()).await;
+    assert!(status == StatusCode::BAD_REQUEST && body["message"].as_str().unwrap().contains("--guard deny"), "{status} {body}");
+    r["recipe"] = json!("[defaults]\nhardware = false\n");
+    let (status, plan) = send(&c.server, Some("alice"), r.to_string()).await;
+    assert_eq!((status, plan["guard"]["code"].as_str()), (StatusCode::OK, Some("KV-G0001")), "{plan}");
+}
+
 /// A request over the limit is refused as a request, and leaves no job that
 /// waits for ever.
 #[tokio::test]

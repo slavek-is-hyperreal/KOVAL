@@ -104,7 +104,10 @@ pub async fn build_handler(
     // 6. Enqueue job (applies immediate backpressure if full)
     match state.queue.enqueue(job) {
         Ok(id) => {
-            let response_body = serde_json::json!({ "id": id });
+            let mut response_body = serde_json::json!({ "id": id });
+            if let Some(recipe) = crate::recipe::used(&payload.options) {
+                response_body["recipe"] = serde_json::json!(recipe);
+            }
             (StatusCode::ACCEPTED, Json(response_body)).into_response()
         }
         Err(QueueError::QueueFull) => {
