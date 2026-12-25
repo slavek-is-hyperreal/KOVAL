@@ -28,6 +28,7 @@ jail() { as_svc sudo -n "$HELPER" "$@" >/dev/null 2>&1; echo $?; }
 # What is left of a job id; other jobs may run at the same time.
 left() { find "$CHROOT_BASE" "$CGROUPS" -mindepth 1 -maxdepth 2 -name "*$1*"; }
 vms() { pgrep -f "firecracker .*$1"; } # the VM processes of a job id
+uid_of() { awk '/^Uid:/ { print $2 }' "/proc/$1/status" 2>/dev/null; }
 wait_for() { for _ in $(seq 100); do "$@" > /dev/null && return 0; sleep 0.1; done; return 1; }
 
 # 1. Refusals.
@@ -108,7 +109,8 @@ both() { [ "$(vms $S | wc -l)" = 2 ]; }
 sleeper 6
 jail run $S 60 1 256 > "$TMP/a" & jail run $S 60 1 256 > "$TMP/b" &
 if wait_for both; then
-    uids=$(for p in $(vms $S); do stat -c %u "/proc/$p"; done | sort -u)
+    sleep 1 # past the change of user
+    uids=$(for p in $(vms $S); do uid_of "$p"; done | sort -u)
     [ "$(wc -l <<< "$uids")" = 2 ] && [ "$(sort -n <<< "$uids" | head -1)" -ge "$UID_BASE" ] \
         && ok "two runs of one job id at once: two users" || bad "users of two runs of one job id: $uids"
     [ "$(cat "$CGROUPS"/*$S/cgroup.procs | wc -l)" = 2 ] && [ "$(ls -d "$CHROOT_BASE"/firecracker/*$S | wc -l)" = 2 ] \
@@ -141,9 +143,9 @@ setpriv --reuid "$free" --regid "$free" --clear-groups sleep 30 & other=$!
 sleeper 3
 jail run $S 60 1 256 > "$TMP/a" &
 run=$!
-wait_for vms $S; got=$(stat -c %u "/proc/$(vms $S | head -1)" 2>/dev/null)
+wait_for vms $S; sleep 1; got=$(uid_of "$(vms $S | head -1)")
 wait $run
-[ "$(cat "$TMP/a")" = 0 ] && [ -n "$got" ] && [ "$got" != "$free" ] && ok "a user id in use is passed over" || bad "user id $free is in use, the VM got '$got'"
+[ "$(cat "$TMP/a")" = 0 ] && [ "${got:-0}" -ge "$UID_BASE" ] && [ "$got" != "$free" ] && ok "a user id in use is passed over" || bad "user id $free is in use, the VM got '$got'"
 kill $other; wait $other 2>/dev/null
 
 touch "$TMP/there" # in a directory that only root can enter
