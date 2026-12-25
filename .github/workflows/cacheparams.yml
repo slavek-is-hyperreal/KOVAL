@@ -1,7 +1,7 @@
 name: cacheparams
 on:
   push:
-    branches: [dev, test]
+    branches: [dev, test, ci/arch]
   pull_request:
     branches: [main]
     paths: ['cacheparams/**', '.github/workflows/cacheparams.yml']

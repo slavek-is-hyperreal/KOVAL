@@ -1,7 +1,7 @@
 name: supply-chain
 on:
   push:
-    branches: [dev, test]
+    branches: [dev, test, ci/arch]
   pull_request:
     branches: [main]
 permissions:

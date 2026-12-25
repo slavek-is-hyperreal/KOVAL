@@ -1,7 +1,7 @@
 name: docs
 on:
   push:
-    branches: [dev, test]
+    branches: [dev, test, 'ci/**']   # ci/**: short-lived branches that are only tested
   pull_request:
     branches: [main]
 permissions:
