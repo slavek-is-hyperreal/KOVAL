@@ -17,7 +17,7 @@ use koval_plugin_format::manifest::Manifest;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::plugins::{acts, difference, locked, run, store::Store, tables, By, Refused, State as PluginState};
+use crate::plugins::{acts, begin, difference, locked, run, store::Store, tables, By, Refused, State as PluginState};
 use crate::rights::Caller;
 use crate::routes::AppState;
 
@@ -117,22 +117,30 @@ pub async fn throw_away_handler(State(state): State<AppState>, Extension(caller)
 }
 
 /// `POST /admin/plugins/:digest/disable`: goes on when the log cannot be
-/// written.
+/// written, and to its end when whoever asked hangs up.
 pub async fn disable_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Path(digest): Path<String>) -> Response {
-    let conn = locked(&state.conn);
-    match tables::find(&conn, &digest) {
-        Ok(Some(row)) if row.state == PluginState::Enabled => {}
-        Ok(Some(row)) => return refusal(&Refused::State(row.state)),
-        Ok(None) => return refusal(&Refused::NotFound),
-        Err(e) => return refusal(&e.into()),
-    }
-    let log = &state.auth.signin.log;
-    let begun = log.begun_on(caller.id, LogAct::PluginStop, tables::log_object(&digest)).ok().flatten();
-    let done = acts::disable(&conn, &digest, By::Person(caller.id), crate::clock::unix_now());
-    log.finish(caller.id, begun, done.is_ok());
-    match done {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => refusal(&e),
+    // Beginning and ending wait for the disk: outside the database's lock.
+    let work = move || -> Result<(), Refused> {
+        let row = tables::find(&locked(&state.conn), &digest)?.ok_or(Refused::NotFound)?;
+        if row.state != PluginState::Enabled {
+            return Err(Refused::State(row.state));
+        }
+        let log = &state.auth.signin.log;
+        let begun = log.begun_on(caller.id, LogAct::PluginStop, tables::log_object(&digest)).ok().flatten();
+        let done = (|| {
+            let conn = locked(&state.conn);
+            let tx = begin(&conn)?;
+            acts::disable_in(&tx, &digest, By::Person(caller.id), crate::clock::unix_now())?;
+            crate::logbook::committed(&tx, &begun)?;
+            Ok(tx.commit()?)
+        })();
+        log.finish(caller.id, begun, done.is_ok());
+        done
+    };
+    match tokio::task::spawn_blocking(work).await {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(e)) => refusal(&e),
+        Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("switching a plugin off: {e}")),
     }
 }
 

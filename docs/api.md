@@ -62,14 +62,14 @@ A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)
 |---|---|
 | `GET /plugins` (`plugin.read`) | the enabled plugins: `id`, `version`, `digest`, `kind`, `publisher`, `name`, `summary`, `license` |
 | `GET /admin/plugins` | every plugin with its `state` (`waiting`, `enabled`, `disabled`, `blocked`, `removed`) and `why`; `publishers`; `policy` |
-| `GET /admin/plugins/{digest}` | one, with its `manifest` and the `difference` to the version in use |
+| `GET /admin/plugins/{digest}` | one, with its `manifest`, the `difference` to the version in use and the newest 200 `jobs` it took part in |
 | `POST /admin/plugins/import` `{"file": "doctor-0.1.0.kovalplugin"}` | `201` with the `digest`. `file` is the name of a file that somebody has put into the import folder of the server (`KOVAL_PLUGIN_DIR/import`, by default `plugins/import` beside the database), never a path or an address. One import at a time; at most 4 packages and 4 GiB wait |
 | `DELETE /admin/plugins/{digest}` | `204`: throws away a package that waits |
 | `POST /admin/plugins/{digest}/disable` | `204`: switched off; running jobs end with it, new ones do not get it |
 
 A refusal has two fields more: `reason`, one word for programs (`known`, `busy`, `too_many_waiting`, `no_room`, `package`, `other_publisher`, `state` ...), and `text` with `en` and `pl`. The status is `409` when the state of the server is the reason, `422` when the package is.
 
-The program of a build in which a plugin took part that is blocked now is answered with `409` and `reason` `blocked_plugin`. Whoever wants it all the same asks for that one job with `?accept_blocked=true`; this is written into the event log.
+The program of a build in which a plugin took part that is blocked now is answered with `409` and `reason` `blocked_plugin`. Whoever wants it all the same asks for that one job with `?accept_blocked=true`; this is written into the event log. `GET /build/{id}/status` names such plugins in `blocked_plugins`.
 
 ### Error Bodies
 Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
@@ -697,7 +697,7 @@ Registers a new webhook endpoint with a shared HMAC secret.
 
 ##### Request Schema (JSON)
 - **url** (String, Required): Fully qualified webhook destination URL. Must be `https://` (plain `http://` only if the server sets `KOVAL_WEBHOOK_ALLOW_HTTP=1`), must have no embedded credentials, and must not point at loopback, private, link-local, CGNAT, multicast or other non-public addresses. Hostnames are resolved at delivery time and rejected if any resolved address is non-public; the connection is pinned to the validated address and redirects are not followed. (`KOVAL_WEBHOOK_ALLOW_PRIVATE=1` disables the address check; for development only.)
-- **secret** (String, Required): Secret used for signing deliveries, at least 32 bytes. Generate it randomly (e.g. `openssl rand -hex 32`). Note: the server stores it in plaintext because HMAC requires the key.
+- **secret** (String, Required): Secret used for signing deliveries, 32 to 256 bytes. Generate it randomly (e.g. `openssl rand -hex 32`). Note: the server stores it in plaintext because HMAC requires the key.
 
 At most 10 active webhooks per token.
 
@@ -710,7 +710,7 @@ Needs the `koval-build` role.
     "id": 1
   }
   ```
-- **400 Bad Request**: Invalid URL or destination, secret shorter than 32 bytes, or the per-token webhook limit was reached.
+- **400 Bad Request**: Invalid URL or destination, secret shorter than 32 or longer than 256 bytes, or the per-token webhook limit was reached.
 - **401 Unauthorized**: Missing or invalid authentication token.
 - **403 Forbidden**: Keycloak token without the `koval-build` role.
 

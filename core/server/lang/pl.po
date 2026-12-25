@@ -89,6 +89,14 @@ msgid "{name}: {count} lines up to number {last}, confirmed by another record up
 msgstr "{name}: wierszy {count}, ostatni numer {last}, potwierdzone innym wpisem do {anchored}"
 
 #: core/server/src/admin.rs
+msgid "{name}: older lines were deleted, says line {by} of lasting"
+msgstr "{name}: starsze wiersze usunięto, mówi o tym wiersz {by} klasy lasting"
+
+#: core/server/src/admin.rs
+msgid "{file} ends in half a line (normal while the server writes)"
+msgstr "{file} kończy się połową wiersza (to zwykłe, gdy serwer pisze)"
+
+#: core/server/src/admin.rs
 msgid "BROKEN: {class}, {problem}, expected number {seq}: {file} line {line}"
 msgstr "USZKODZONE: {class}, {problem}, oczekiwany numer {seq}: {file} wiersz {line}"
 

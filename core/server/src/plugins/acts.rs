@@ -574,15 +574,20 @@ pub fn later(conn: &Mutex<Connection>, store: &Store, _work: &Value) -> Result<(
     store.clean(conn)
 }
 
-/// Switches a plugin off at once; not dangerous, never refused for the policy
-/// or for jobs that run: they end with what they began with. Has a
-/// transaction of its own.
-pub fn disable(conn: &Connection, digest: &str, by: By, now: i64) -> Result<(), Refused> {
-    let tx = begin(conn)?;
-    let row = find(&tx, digest)?;
+/// Switches a plugin off at once, inside the caller's transaction; not
+/// dangerous, never refused for the policy or for jobs that run: they end with
+/// what they began with.
+pub fn disable_in(tx: &Connection, digest: &str, by: By, now: i64) -> Result<(), Refused> {
+    let row = find(tx, digest)?;
     if row.state != State::Enabled {
         return Err(Refused::State(row.state));
     }
-    tables::set_state(&tx, digest, State::Disabled, Some(why::PERSON), None, by, now)?;
+    Ok(tables::set_state(tx, digest, State::Disabled, Some(why::PERSON), None, by, now)?)
+}
+
+/// [`disable_in`] in a transaction of its own.
+pub fn disable(conn: &Connection, digest: &str, by: By, now: i64) -> Result<(), Refused> {
+    let tx = begin(conn)?;
+    disable_in(&tx, digest, by, now)?;
     Ok(tx.commit()?)
 }

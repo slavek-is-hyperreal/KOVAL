@@ -365,11 +365,3 @@ pub fn log_line(masker: &Masker, kind: &str, by: Option<i64>, what: Option<&str>
 pub fn log_object(digest: &str) -> Option<Ident> {
     Ident::new(digest.get(..39)?)
 }
-
-/// After a crash in the middle of switching off: whether the plugin that
-/// [`log_object`] named is off. It proves no block and no removal: the plugin
-/// may have been off before. `None`: the name is of no plugin.
-pub fn is_off(conn: &Connection, object: &str) -> Option<bool> {
-    let state: String = conn.query_row("SELECT state FROM plugins WHERE substr(digest, 1, 39) = ?1", [object], |r| r.get(0)).optional().ok()??;
-    Some(state != State::Enabled.word())
-}

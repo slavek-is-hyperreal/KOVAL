@@ -12,7 +12,6 @@
 use crate::event_log::{Begun, Config, EventLog};
 use koval_log::event::*;
 use koval_log::mask::Masker;
-#[cfg(test)]
 use koval_log::Class;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashSet;
@@ -23,6 +22,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Sign-ins remembered at once; above this they are forgotten and noted again.
 const SEEN: usize = 4096;
+const LASTING_WARNS: u64 = 1 << 30;
 /// Notes written in one go.
 const BATCH: i64 = 200;
 
@@ -82,6 +82,8 @@ impl Settings {
         c.room = [None, Some(self.room_mib[0] * MIB), Some(self.room_mib[1] * MIB), Some(self.room_mib[2] * MIB)];
         let days = |i: usize| Some(self.keep_days[i] as i64);
         c.keep_days = [None, days(0), days(1), days(2)];
+        // Unknown callers never take more than a quarter of their class.
+        c.count_bytes_a_day = c.count_bytes_a_day.min(self.room_mib[2] * MIB / 4 / self.keep_days[2].max(1));
         c.reserve = self.reserve_mib * MIB;
         c.free_floor = self.free_mib * MIB;
         c
@@ -104,8 +106,39 @@ fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             what TEXT,
             digest TEXT
         );
-        CREATE TABLE IF NOT EXISTS log_seen (what TEXT PRIMARY KEY, value TEXT NOT NULL);",
+        CREATE TABLE IF NOT EXISTS log_seen (what TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS log_pending (target INTEGER NOT NULL, act TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (target, act));
+        CREATE TABLE IF NOT EXISTS log_marks (id TEXT PRIMARY KEY);",
     )
+}
+
+/// The tables and triggers, also where no server has run yet.
+/// One transaction: a server running beside this commits before or after,
+/// never between a trigger's end and its new beginning.
+pub fn prepare(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    migrate(&tx)?;
+    triggers(&tx)?;
+    tx.commit()
+}
+
+/// Inside the transaction that makes the change of an act: the change and
+/// this mark exist together or not at all.
+pub fn committed(conn: &Connection, begun: &Option<Begun>) -> Result<(), rusqlite::Error> {
+    if let Some(id) = begun.as_ref().and_then(|b| b.id.as_ref()) {
+        conn.execute("INSERT OR IGNORE INTO log_marks (id) VALUES (?1)", [id.as_str()])?;
+    }
+    Ok(())
+}
+
+/// Before an act on an account: its change then marks itself (a trigger).
+pub fn expect(conn: &Connection, begun: &Option<Begun>) -> Result<(), rusqlite::Error> {
+    if let Some(b) = begun {
+        if let (Some(id), Some(target)) = (&b.id, b.target) {
+            conn.execute("INSERT OR REPLACE INTO log_pending (target, act, id) VALUES (?1, ?2, ?3)", params![target as i64, b.act.word(), id.as_str()])?;
+        }
+    }
+    Ok(())
 }
 
 /// The triggers that note changes of state.
@@ -118,6 +151,15 @@ fn triggers(conn: &Connection) -> Result<(), rusqlite::Error> {
              END;"
         ))
     };
+    conn.execute_batch(
+        "DROP TRIGGER IF EXISTS log_act_mark;
+         CREATE TRIGGER log_act_mark AFTER UPDATE OF is_active ON tokens BEGIN
+           INSERT OR IGNORE INTO log_marks (id) SELECT id FROM log_pending
+             WHERE target = NEW.id AND act = CASE NEW.is_active WHEN 1 THEN 'rights.grant' ELSE 'account.block' END;
+           DELETE FROM log_pending
+             WHERE target = NEW.id AND act = CASE NEW.is_active WHEN 1 THEN 'rights.grant' ELSE 'account.block' END;
+         END;",
+    )?;
     trigger("log_job_made", "INSERT ON jobs", "", "'job.created'", "NEW.id", "NEW.token_id", "NULL")?;
     trigger("log_job_status", "UPDATE OF status ON jobs", "WHEN NEW.status <> OLD.status", "'job.' || NEW.status", "NEW.id", "NEW.token_id", "NULL")?;
     trigger("log_code_made", "INSERT ON install_grants", "", "'code.made'", "NULL", "NEW.token_id", "NEW.id")?;
@@ -158,6 +200,7 @@ struct Book {
     /// (principal, end of its token) already written as signed in.
     seen: Mutex<HashSet<(i64, Option<u64>)>>,
     healthy: AtomicBool,
+    warned: AtomicBool,
     /// One writer of the notes at a time: the ticking thread and the stop.
     draining: Mutex<()>,
 }
@@ -182,8 +225,7 @@ impl Logbook {
     /// folder that cannot be written is not an error: the server starts, and
     /// starts nothing that needs a line.
     pub fn open(config: Config, conn: &Connection) -> Result<Logbook, String> {
-        migrate(conn).map_err(|e| e.to_string())?;
-        triggers(conn).map_err(|e| e.to_string())?;
+        prepare(conn).map_err(|e| e.to_string())?;
         let dir = config.dir.clone();
         let (log, begun) = match EventLog::open(config, Masker::new()) {
             Ok((log, begun)) => (Some(log), begun),
@@ -200,31 +242,30 @@ impl Logbook {
                 (None, Vec::new())
             }
         };
-        let book = Logbook(Some(Arc::new(Book { log, seen: Default::default(), healthy: AtomicBool::new(true), draining: Default::default() })));
+        let book = Logbook(Some(Arc::new(Book { log, seen: Default::default(), healthy: AtomicBool::new(true), warned: Default::default(), draining: Default::default() })));
+        let mut all = true;
         for act in begun {
-            book.resolve(conn, act);
+            all &= book.resolve(conn, act);
         }
-        book.learn_secrets(conn);
+        // What has its ending needs no mark any more.
+        // Without a log no act was looked at, and every mark is still needed.
+        if all && book.log().is_some() {
+            let _ = conn.execute_batch("DELETE FROM log_pending; DELETE FROM log_marks;");
+        }
+        book.learn_secrets();
         if let Some(version) = Ident::new(env!("CARGO_PKG_VERSION")) {
             book.record(&Entry::default(), Event::ServerStart { version });
         }
         Ok(book)
     }
 
-    /// An act a crash left without an ending: the database says how it ended.
-    fn resolve(&self, conn: &Connection, begun: Begun) {
-        let active = begun.target.and_then(|t| {
-            conn.query_row("SELECT is_active FROM tokens WHERE id = ?1", [t as i64], |r| r.get::<_, bool>(0)).optional().ok().flatten()
+    /// An act a crash left without an ending: the database says whether the
+    /// change was made.
+    fn resolve(&self, conn: &Connection, begun: Begun) -> bool {
+        let done = begun.id.as_ref().is_some_and(|id| {
+            conn.query_row("SELECT 1 FROM log_marks WHERE id = ?1", [id.as_str()], |_| Ok(())).optional().ok().flatten().is_some()
         });
-        let done = match begun.act {
-            Act::AccountBlock => active == Some(false),
-            Act::RightsGrant => active == Some(true),
-            Act::PluginStop => begun.object.as_deref().and_then(|o| crate::plugins::tables::is_off(conn, o)) == Some(true),
-            _ => false,
-        };
-        if let Some(log) = self.log() {
-            log.finish(&Entry::default(), begun, done);
-        }
+        self.log().is_some_and(|log| log.finish(&Entry::default(), begun, done))
     }
 
     fn book(&self) -> Option<&Book> {
@@ -354,19 +395,27 @@ impl Logbook {
         }
     }
 
-    /// The webhooks' secrets and the mail server's password.
-    pub fn learn_secrets(&self, conn: &Connection) {
-        if self.log().is_none() {
-            return;
-        }
-        let secrets = conn.prepare("SELECT secret FROM webhooks").and_then(|mut s| s.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>());
-        for secret in secrets.unwrap_or_default() {
-            self.learn(&secret);
-        }
+    /// The mail server's password. A person's webhook secrets are masked only
+    /// in lines about that person's things, so that nobody can blank out what
+    /// stands about others.
+    pub fn learn_secrets(&self) {
         if let Some(file) = std::env::var_os("KOVAL_SMTP_PASSWORD_FILE") {
             if let Ok(text) = std::fs::read_to_string(file) {
                 self.learn(text.trim_end_matches(['\n', '\r']));
             }
+        }
+    }
+
+    /// Webhooks sent since the last look become notes.
+    fn webhooks(&self, conn: &Mutex<Connection>) {
+        let sent = crate::webhook::sent();
+        if sent.is_empty() {
+            return;
+        }
+        let conn = locked(conn);
+        for (job, ok, bytes) in sent {
+            let kind = if ok { "webhook.ok" } else { "webhook.failed" };
+            let _ = conn.execute("INSERT INTO log_notes (kind, job, num) VALUES (?1, ?2, ?3)", params![kind, job, bytes]);
         }
     }
 
@@ -396,30 +445,45 @@ impl Logbook {
     }
 
     /// Writes the lines of the notes, oldest first. A note stays until its
-    /// line is written; a crash in between writes the line again.
+    /// line is written; a crash in between writes the line again. A note that
+    /// cannot be written holds back the later ones of its class and kind only:
+    /// never another class, and never a line that may use the reserve behind
+    /// one that may not.
     pub fn drain(&self, conn: &Mutex<Connection>) {
         let Some(book) = self.book() else { return };
         let Some(log) = &book.log else { return };
         let _one = locked(&book.draining);
+        // [class][may use the reserve]
+        let mut stuck = [[false; 2]; 4];
+        let mut after = 0;
         loop {
-            let notes = read_notes(&locked(conn)).unwrap_or_default();
+            let notes = read_notes(&locked(conn), after).unwrap_or_default();
             let full = notes.len() as i64 == BATCH;
-            let mut written = None;
-            let mut stuck = false;
+            let mut written = Vec::new();
             for note in notes {
+                after = note.seq;
                 let line = line_of(&locked(conn), &log.masker(), &note);
                 if let Some((entry, event)) = line {
+                    let class = event.class().index();
+                    let reserve = matches!(event.need(), Need::Reserve | Need::Always);
+                    if stuck[class][usize::from(reserve)] {
+                        continue;
+                    }
                     if log.keep(&entry, &event).is_err() {
-                        stuck = true;
-                        break;
+                        stuck[class][usize::from(reserve)] = true;
+                        // If the reserve could not help, nothing of the class can.
+                        stuck[class][0] = true;
+                        continue;
                     }
                 }
-                written = Some(note.seq);
+                written.push(note.seq.to_string());
             }
             // One commit for them all: requests and builds wait for the same
             // database.
-            let Some(seq) = written else { return };
-            if locked(conn).execute("DELETE FROM log_notes WHERE seq <= ?1", [seq]).is_err() || stuck || !full {
+            if !written.is_empty() && locked(conn).execute(&format!("DELETE FROM log_notes WHERE seq IN ({})", written.join(",")), []).is_err() {
+                return;
+            }
+            if !full {
                 return;
             }
         }
@@ -428,9 +492,13 @@ impl Logbook {
     /// Call several times a second: the notes, then what is due.
     pub fn tick(&self, conn: &Mutex<Connection>) {
         let Some(book) = self.book() else { return };
+        self.webhooks(conn);
         self.drain(conn);
         if let Some(log) = &book.log {
             log.tick();
+            if log.bytes(Class::Lasting) >= LASTING_WARNS && !book.warned.swap(true, Ordering::Relaxed) {
+                eprintln!("event log: the class lasting holds more than 1 GiB and is never deleted (docs/log.md).\ndziennik zdarzeń: klasa lasting ma ponad 1 GiB i nigdy nie jest usuwana (docs/log.md).");
+            }
         }
         let healthy = self.may_give();
         if book.healthy.swap(healthy, Ordering::Relaxed) != healthy {
@@ -451,11 +519,9 @@ impl Logbook {
     /// At a clean stop.
     pub fn stop(&self, conn: &Mutex<Connection>) {
         let Some(log) = self.log() else { return };
+        self.webhooks(conn);
         self.drain(conn);
-        if let Some(version) = Ident::new(env!("CARGO_PKG_VERSION")) {
-            self.record(&Entry::default(), Event::ServerStop { version });
-        }
-        log.close();
+        log.close_with(Ident::new(env!("CARGO_PKG_VERSION")).map(|version| Event::ServerStop { version }));
     }
 
     /// The last line of `class`, for tests and the database.
@@ -469,9 +535,9 @@ fn person(principal: i64) -> Entry {
     Entry { by: By::Person(principal.max(0) as u64), ..Entry::default() }
 }
 
-fn read_notes(conn: &Connection) -> Result<Vec<Note>, rusqlite::Error> {
-    conn.prepare("SELECT seq, kind, job, person, num, what, digest FROM log_notes ORDER BY seq LIMIT ?1")?
-        .query_map([BATCH], |r| Ok(Note { seq: r.get(0)?, kind: r.get(1)?, job: r.get(2)?, person: r.get(3)?, num: r.get(4)?, what: r.get(5)?, digest: r.get(6)? }))?
+fn read_notes(conn: &Connection, after: i64) -> Result<Vec<Note>, rusqlite::Error> {
+    conn.prepare("SELECT seq, kind, job, person, num, what, digest FROM log_notes WHERE seq > ?2 ORDER BY seq LIMIT ?1")?
+        .query_map([BATCH, after], |r| Ok(Note { seq: r.get(0)?, kind: r.get(1)?, job: r.get(2)?, person: r.get(3)?, num: r.get(4)?, what: r.get(5)?, digest: r.get(6)? }))?
         .collect()
 }
 
@@ -489,6 +555,7 @@ fn line_of(conn: &Connection, masker: &Masker, note: &Note) -> Option<(Entry, Ev
                 conn.query_row("SELECT project, git_ref FROM jobs WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten()
             });
             if let Some((project, git_ref)) = asked {
+                let masker = &own_masker(conn, masker, note.person);
                 entry.foreign = Foreign::default().add(masker, ForeignKey::Project, &project).add(masker, ForeignKey::Ref, &git_ref);
             }
             Event::JobCreated {}
@@ -534,6 +601,18 @@ fn line_of(conn: &Connection, masker: &Masker, note: &Note) -> Option<(Entry, Ev
         _ => return None,
     };
     Some((entry, event))
+}
+
+/// The server's secrets and the webhook secrets of one person.
+fn own_masker(conn: &Connection, masker: &Masker, person: Option<i64>) -> Masker {
+    let mut own = masker.clone();
+    let secrets = conn
+        .prepare("SELECT secret FROM webhooks WHERE token_id = ?1 AND is_active = 1")
+        .and_then(|mut s| s.query_map([person], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>());
+    for secret in secrets.unwrap_or_default() {
+        own.learn(&secret);
+    }
+    own
 }
 
 /// (milliseconds from start to end, size of the result).
