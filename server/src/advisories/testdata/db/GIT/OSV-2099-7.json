@@ -1,0 +1,3 @@
+{"id":"OSV-2099-7","summary":"Heap overflow in libfoo",
+ "affected":[{"ranges":[{"type":"GIT","repo":"https://GitHub.com/Example/libfoo.git",
+   "events":[{"introduced":"1111111111111111111111111111111111111111"},{"fixed":"3333333333333333333333333333333333333333"}]}]}]}

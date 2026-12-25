@@ -1,0 +1,2 @@
+{"id":"MAL-2099-0004","summary":"Malicious code in evilcrate",
+ "affected":[{"package":{"ecosystem":"crates.io","name":"evilcrate"},"versions":["0.1.0","0.1.1"]}]}
