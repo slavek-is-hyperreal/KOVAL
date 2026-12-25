@@ -379,6 +379,10 @@ fn issuers_of_microsoft_have_one_form() {
         "https://login.microsoftonline.us/11111111-2222-3333-4444-555555555555/v2.0",
         "https://login.microsoft.com/11111111-2222-3333-4444-555555555555/v2.0",
         "https://sts.windows.net/11111111-2222-3333-4444-555555555555/",
+        "https://made.ciamlogin.com/11111111-2222-3333-4444-555555555555/v2.0",
+        "https://made.b2clogin.com/11111111-2222-3333-4444-555555555555/v2.0/",
+        "https://login.partner.microsoftonline.cn/11111111-2222-3333-4444-555555555555/v2.0",
+        "https://login.chinacloudapi.cn/11111111-2222-3333-4444-555555555555/v2.0",
     ] {
         refused(&microsoft_file(|p| p["issuer"] = json!(bad)), "issuer");
     }
@@ -394,6 +398,8 @@ fn unknown_repeated_and_missing_fields_are_refused_with_line_and_name() {
         (changed(|v| v["extra"] = json!(1)), "extra"),
         (with_provider(|p| p["jwks_uri"] = json!("https://x.example")), "jwks_uri"),
         (with_provider(|p| p["map"][0]["deny"] = json!(true)), "deny"),
+        // Was in a draft of the design for a day: no longer a field.
+        (with_provider(|p| p["clients"]["gui"]["return_to"] = json!("https://gui.example.org/")), "return_to"),
         (with_provider(|p| p["clients"]["gui"]["celing"] = json!([])), "celing"),
         (changed(|v| drop(v.as_object_mut().unwrap().remove("schema"))), "schema"),
         (changed(|v| drop(v.as_object_mut().unwrap().remove("providers"))), "providers"),
@@ -541,6 +547,10 @@ fn row_a_broken_file_is_never_replaced_by_a_default() {
     ] {
         refused(&text, field);
     }
+    // An issuer that ends in a slash, written the same in both places.
+    let slashed = with_provider(|p| p["issuer"] = json!("https://id.example.org/"));
+    assert!(load_with(&slashed, Some("https://id.example.org/"), false, &no_plugins()).is_ok());
+    assert!(load_with(&slashed, Some("https://id.example.org"), false, &no_plugins()).is_err());
     // Another issuer than the one still set in the environment.
     assert!(load_with(KEYCLOAK, Some(ISS), false, &no_plugins()).is_ok());
     assert!(load_with(KEYCLOAK, Some(&format!("{ISS}/")), false, &no_plugins()).is_ok(), "today's setting loses its last slash");
@@ -618,23 +628,6 @@ fn row_protected_place_and_high_ceilings_belong_to_our_two_programs() {
     assert!(may(&d, "job.create").is_none() && may(&d, "job.read") == Some(Scope::Own));
     let d = ask(&low, &keycloak("gui", &["koval-admin"])).unwrap();
     assert!(d.holds_bundle(Bundle::Build) && !d.holds_bundle(Bundle::Admin));
-}
-
-#[test]
-fn row_return_to_is_one_plain_address() {
-    let file = |a: Value| with_provider(|p| p["clients"]["gui"] = json!({"return_to": a}));
-    for good in ["https://gui.example.org/koval", "http://127.0.0.1:8123/back", "http://localhost/back"] {
-        assert_eq!(load(&file(json!(good))).unwrap().return_to("gui"), Some(good));
-    }
-    for bad in [
-        json!("http://gui.example.org/"), json!("https://gui.example.org/?next=x"), json!("https://*.example.org/"), json!("https://gui.example.org/*"),
-        json!("https://user@gui.example.org/"), json!("https://gui.example.org/#x"), json!("javascript:alert(1)"), json!("//gui.example.org"), json!(""), json!(["https://a.example"]),
-    ] {
-        refused(&file(bad), "return_to");
-    }
-    assert_eq!(load(&changed(|_| {})).unwrap().return_to("gui"), None);
-    let c = compare(&load(&changed(|_| {})).unwrap(), &load(&file(json!("https://gui.example.org/koval"))).unwrap(), &no_plugins());
-    assert!(c.changes().iter().any(|c| c.what == What::Client && c.key == "gui" && !c.gives_more));
 }
 
 #[test]
@@ -937,6 +930,23 @@ fn a_comparison_shows_in_red_what_changes_persons_and_signatures() {
     let text = c.show(koval_lang::Lang::ENGLISH);
     assert!(text.contains("no own factor"), "{text}");
     assert!(c.changes().iter().any(|c| c.what == What::Person && c.key == "n-1" && c.gives_more));
+}
+
+#[test]
+fn a_changed_field_of_the_provider_may_give_more() {
+    let old = load(&changed(|_| {})).unwrap();
+    for (field, value) in [
+        ("issuer", json!("https://two.example.org")),
+        ("audience", json!("other-api")),
+        ("roles_at", json!(["groups"])),
+        ("client_at", json!(["client_id"])),
+        ("subject_at", json!(["uid"])),
+        ("sign_in_algs", json!(["RS256"])),
+    ] {
+        let new = load(&with_provider(|p| p[field] = value.clone())).unwrap();
+        let c = compare(&old, &new, &no_plugins());
+        assert!(c.gives_more() && c.changes().len() == 1 && c.changes()[0].red, "{field}");
+    }
 }
 
 #[test]
