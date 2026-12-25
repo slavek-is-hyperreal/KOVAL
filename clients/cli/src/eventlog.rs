@@ -266,7 +266,7 @@ impl Done {
             });
         }
         if e.damaged {
-            warn(tr!("the log is damaged: something in it is not a line of the log. An administrator can check it with `koval log check`."));
+            warn(tr!("the log is damaged: something in it is not a line of the log. On the server: `server admin log check`."));
         }
         if !e.writable {
             warn(tr!("the server cannot write its event log now: it starts no build and gives no right until that is repaired."));

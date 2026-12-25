@@ -317,6 +317,21 @@ async fn pages_go_on_while_the_log_is_written() {
     assert_eq!(story.len(), 32, "31 with the first question, and not the questions after it");
 }
 
+#[tokio::test]
+async fn wishes_are_not_told_to_the_other_programs_of_a_person() {
+    use koval_log::event::{Act, Why};
+    let w = logged();
+    let by = Entry { by: By::Person(w.alice as u64), ..Entry::default() };
+    let act = Act::RightsGrant;
+    for event in [Event::ActAsked { act }, Event::ActDenied { act: Some(act), why: Why::NoFactor }, Event::ActRefused { act }, Event::ActDisowned { act, count: 1 }] {
+        let name = event.name();
+        w.log.record(&by, event);
+        assert!(w.all("/events", ALICE).await.iter().all(|e| e["event"] != name));
+        assert!(w.all(&format!("/events?event={name}"), ALICE).await.is_empty(), "{name}");
+        assert_eq!(w.all(&format!("/admin/events?event={name}"), ADMIN).await.len(), 1);
+    }
+}
+
 /// The fields people see are fields of the log.
 #[test]
 fn own_fields_are_fields() {

@@ -313,8 +313,8 @@ msgid "there are older lines: raise --limit, or end earlier with --until."
 msgstr "są starsze wiersze: zwiększ --limit albo skończ wcześniej z --until."
 
 #: clients/cli/src/eventlog.rs
-msgid "the log is damaged: something in it is not a line of the log. An administrator can check it with `koval log check`."
-msgstr "dziennik jest uszkodzony: coś w nim nie jest wierszem dziennika. Administrator może to sprawdzić przez `koval log check`."
+msgid "the log is damaged: something in it is not a line of the log. On the server: `server admin log check`."
+msgstr "dziennik jest uszkodzony: coś w nim nie jest wierszem dziennika. Na serwerze: `server admin log check`."
 
 #: clients/cli/src/eventlog.rs
 msgid "the server cannot write its event log now: it starts no build and gives no right until that is repaired."
@@ -2239,6 +2239,10 @@ msgid ""
 msgstr ""
 "Podpisał {publisher}: {file} (bajtów: {bytes})\n"
 "Skrót: {digest}\n"
+
+#: koval --help
+msgid "the log is damaged: something in it is not a line of the log. An administrator can check it with `koval log check`."
+msgstr "dziennik jest uszkodzony: coś w nim nie jest wierszem dziennika. Administrator może to sprawdzić przez `koval log check`."
 
 #: koval --help
 msgid "Koval High-Performance Compiler Sandbox CLI"

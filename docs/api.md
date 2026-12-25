@@ -713,6 +713,7 @@ An unknown, doubled or malformed parameter is **400**: nothing is answered that 
   its log (`KV-L0001`); reading goes on.
 - **Your own lines** have no `seq` and `prev`: they count everybody's lines. An administrator who looked at your build, or
   changed it, stands there as a line with the scope `all` and without a number; what other people asked for is not there.
+  Neither are the dangerous acts you asked for or refused: another program of yours would read them ([frontends.md](frontends.md)).
 - One page at a time for a person, two at once for people and two under `/admin`; more is **429** with `Retry-After`. Each page counts as
   a request.
 
