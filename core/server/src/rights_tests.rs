@@ -524,10 +524,10 @@ async fn a_person_is_issuer_and_subject() {
     let conn = w.state.conn.lock().unwrap();
     let rows = |conn: &rusqlite::Connection| -> i64 { conn.query_row("SELECT COUNT(*) FROM tokens WHERE subject = 'sub-1'", [], |r| r.get(0)).unwrap() };
     assert_eq!(rows(&conn), 1, "the old row is this person's");
-    let other = db::upsert_principal(&conn, "https://other.example", "sub-1", db::KIND_PERSON, "oidc:x", "t").unwrap();
+    let other = db::upsert_principal(&conn, "https://other.example", "sub-1", db::KIND_PERSON, "oidc:x", "t").unwrap().0;
     assert_ne!(other.id, old);
     assert_eq!(rows(&conn), 2);
-    assert_eq!(db::upsert_principal(&conn, &issuer, "sub-1", db::KIND_PERSON, "oidc:y", "t").unwrap().id, old);
+    assert_eq!(db::upsert_principal(&conn, &issuer, "sub-1", db::KIND_PERSON, "oidc:y", "t").unwrap().0.id, old);
 }
 
 /// What came in has a written kind; nothing is concluded from an end date.
@@ -672,7 +672,7 @@ fn the_upgrade_ends_what_a_person_without_the_build_role_had_open() {
     let (lost, kept) = {
         let conn = db::init_db(&file).unwrap();
         let grant = |sub: &str| {
-            let row = db::upsert_principal(&conn, "https://id.example", sub, db::KIND_PERSON, sub, "t").unwrap().id;
+            let row = db::upsert_principal(&conn, "https://id.example", sub, db::KIND_PERSON, sub, "t").unwrap().0.id;
             (row, crate::passes::make(&conn, row, PROJECT, "main", "127.0.0.1", crate::clock::unix_now()).unwrap().id)
         };
         let (lost, kept) = (grant("lost"), grant("kept"));
@@ -697,7 +697,7 @@ async fn the_upgrade_remembers_a_lost_role() {
     let now = crate::clock::unix_now();
     let token = |iat: i64| shared.key.mint(&with(&with(&shared.idp.claims(&["koval-build"]), "sub", json!("lost")), "iat", json!(iat)));
     let conn = db::init_db(":memory:").unwrap();
-    let row = db::upsert_principal(&conn, &shared.auth.config().issuer, "lost", db::KIND_PERSON, "oidc:x", "t").unwrap().id;
+    let row = db::upsert_principal(&conn, &shared.auth.config().issuer, "lost", db::KIND_PERSON, "oidc:x", "t").unwrap().0.id;
     conn.execute("UPDATE tokens SET can_build = 0 WHERE id = ?1", [row]).unwrap();
     // As the older version left it.
     for column in ["kind", "build_iat", "no_build_iat", "newest_iat", "newest_rights"] {

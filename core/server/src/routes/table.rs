@@ -14,7 +14,7 @@ use axum::Router;
 use super::*;
 use crate::auth;
 use crate::passes::PASS_PREFIX;
-use crate::rights::{refused, Caller, Kind, Rights, AS_TODAY};
+use crate::rights::{Caller, Kind, Rights, AS_TODAY};
 use crate::rolemap::{action, Scope};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,7 +277,7 @@ fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, R
     };
     for &(name, scope) in needs {
         if !caller.rights.allows(name, scope) {
-            return Err(refused(name, scope));
+            return Err(caller.rights.refused(name, scope));
         }
     }
     if row.people_only && caller.kind != Kind::Person {

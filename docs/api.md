@@ -16,7 +16,7 @@ Authorization: Bearer <token>
 ```
 
 - A missing, invalid, expired or revoked token gets `401`. After many failed sign-ins from one client address, a bearer that is no JWT gets `429` instead (see [Rate Limiting](#rate-limiting)).
-- A valid access token without enough role gets `403` with the code `KV-A0003` in the body. A break-glass token is an administrator's and may do everything.
+- A valid access token without enough role gets `403` with the code `KV-A0003` in the body. So does a token that has the role while a newer one of the same person came without it (see [roles.md](roles.md#check-then-load)). A break-glass token is an administrator's and may do everything.
 - A request body that is not valid JSON for the endpoint gets `422`.
 - Request bodies are limited to 50 MiB, a hardware profile for `POST /forge/install` to 1 MiB, `POST /install-codes`, `POST /install-pass`, `POST /access/request` and `POST /access/invitations` to 4 KiB. Longer ones get `413` with one line of plain text. The bearer is checked before the body is read, except for the 4 KiB of `POST /access/request`.
 - Timestamps the server stores are ISO 8601 in UTC, written with the offset `+00:00` (the examples below use `Z` for brevity).

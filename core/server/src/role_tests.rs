@@ -350,7 +350,7 @@ async fn a_service_reaches_what_its_ceiling_says_and_never_a_persons_things() {
     let me = get(&app, "/whoami", &ops).await.body;
     assert_eq!((&me["kind"], &me["is_admin"], &me["rights"]["account.block"]), (&json!("service"), &json!(true), &json!("all")));
     assert!(me["rights"].get("rights.grant").is_none(), "{me}");
-    let victim = db::upsert_principal(&conn.lock().unwrap(), &idp.issuer, "victim", db::KIND_PERSON, "oidc:v", "t").unwrap().id;
+    let victim = db::upsert_principal(&conn.lock().unwrap(), &idp.issuer, "victim", db::KIND_PERSON, "oidc:v", "t").unwrap().0.id;
     let restore = format!("/tokens/{victim}/restore");
     for (method, uri, for_ci, for_ops) in [
         ("GET", "/tokens", 403, 200),
@@ -575,7 +575,8 @@ async fn an_older_token_makes_no_invitation_after_the_role_is_gone() {
     assert_eq!(get(&app, "/jobs", &token(&[], now - 50)).await.status, 403);
     assert_eq!(count(&conn, OPEN_INVITATIONS), 0);
     let refused = invite(&app, &old).await;
-    assert_eq!((refused.status, &refused.body["reason"]), (403, &json!("role_lost")));
+    assert_eq!(refused.status, 403);
+    assert!(refused.body["message"].as_str().unwrap().contains("newer sign-in"), "{}", refused.body);
     assert_eq!(invite(&app, &token(&["koval-admin"], now - 40)).await.status, 201, "given back");
 }
 
@@ -780,7 +781,9 @@ fn roles_check_says_what_a_file_would_do() {
     copy.write_text(&std::fs::read_to_string(&now.path).unwrap());
     for (args, env) in [([now_at], vec![("KOVAL_ROLE_MAP", now_at)]), ([copy.path.to_str().unwrap()], vec![("KOVAL_ROLE_MAP", now_at)]), ([draft_at], vec![])] {
         let (code, out) = run(&["check", args[0]], &env);
-        assert!(code == 0 && out.contains("Not compared with anything") && !out.contains("No change"), "{out}");
+        // The file in use must be root's already.
+        let refused = i32::from(args[0] == now_at && now.owner() != 0);
+        assert!(code == refused && out.contains("Not compared with anything") && !out.contains("No change"), "{out}");
         assert!(out.contains("role of the provider koval-admin"), "{out}");
     }
     // Refused: with the line, and nothing on the ordinary output.
@@ -800,7 +803,7 @@ async fn a_database_of_before_gets_the_new_columns() {
     let issuer = "https://id.example.org/realms/koval";
     let row = {
         let conn = db::init_db(&at).unwrap();
-        let row = db::upsert_principal(&conn, issuer, "ada", db::KIND_PERSON, "oidc:ada", "t").unwrap().id;
+        let row = db::upsert_principal(&conn, issuer, "ada", db::KIND_PERSON, "oidc:ada", "t").unwrap().0.id;
         crate::access_request::invite(&conn, row, "", crate::clock::unix_now()).unwrap();
         conn.execute_batch("ALTER TABLE tokens DROP COLUMN invite_iat; ALTER TABLE tokens DROP COLUMN no_invite_iat;").unwrap();
         row

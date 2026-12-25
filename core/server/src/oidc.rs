@@ -104,7 +104,7 @@ pub fn config_from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<OidcCo
             &format!("KOVAL_AUTH_MODE={mode} już nie istnieje, usuń to ustawienie"),
         ));
     }
-    let public_url = get("KOVAL_PUBLIC_URL").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let public_url = get("KOVAL_PUBLIC_URL").map(|s| s.trim().trim_end_matches('/').to_string()).filter(|s| !s.is_empty());
     if let Some(path) = rolefile::configured(get)? {
         let map = rolefile::load(&path, rolefile::ROOT, get("KOVAL_OIDC_ISSUER").as_deref()).map_err(|e| rolefile::both(&e))?;
         return Ok(with_role_file(path, map, public_url, get));
@@ -133,7 +133,11 @@ pub fn config_from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<OidcCo
 /// The settings of a server with a role file: the file replaces the lists of
 /// the environment, and a setting that no longer counts is named.
 pub fn with_role_file(path: PathBuf, map: RoleMap, public_url: Option<String>, get: &dyn Fn(&str) -> Option<String>) -> OidcConfig {
+    let public_url = public_url.map(|u| u.trim_end_matches('/').to_string()).filter(|u| !u.is_empty());
     let mut warnings: Vec<String> = map.warnings().iter().map(rolefile::both).collect();
+    if map.services_need_address() && public_url.is_none() {
+        warnings.push(rolefile::both(&text!("KOVAL_PUBLIC_URL is not set: no service of the role file can sign in, because its token must name that address")));
+    }
     for name in ["KOVAL_OIDC_AUDIENCE", "KOVAL_OIDC_ALGS", "KOVAL_OIDC_CLI_CLIENT", "KOVAL_OIDC_CLIENTS", "KOVAL_OIDC_SERVICE_CLIENTS", "KOVAL_OIDC_ROLE_CLIENT"] {
         if get(name).is_some_and(|v| !v.trim().is_empty()) {
             warnings.push(rolefile::both(&text!("{name} is ignored: the role file says it now", name)));
@@ -483,6 +487,8 @@ impl OidcVerifier {
         let name = text_of(claims, "name").or_else(|| text_of(claims, "preferred_username"));
         let shown_name = text_of(claims, "preferred_username")
             .or_else(|| email.clone().filter(|_| email_verified))
+            .map(|n| crate::passes::clean_name(&n).trim().to_string())
+            .filter(|n| !n.is_empty())
             .unwrap_or_else(|| decision.subject().to_string());
         Ok(Verified { decision, iat, exp: Some(exp), shown_name, name, email, email_verified })
     }

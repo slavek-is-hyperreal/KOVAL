@@ -135,7 +135,9 @@ fn mapping_of_before(file: &Path, bytes: &[u8], get: &dyn Fn(&str) -> Option<Str
     Ok((Some(map), text!("Compared with {path}.", path = path.display())))
 }
 
-/// `server admin roles check FILE`: 0 when a server would take it. Touches nothing.
+/// `server admin roles check FILE`: 0 for a good file. A draft need not be
+/// root's yet, which is said; the file the server is set to read must be.
+/// Touches nothing.
 pub fn check_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out: &mut dyn std::io::Write, red: bool) -> i32 {
     let lang = koval_lang::current();
     let [word, file] = args else {
@@ -156,6 +158,8 @@ pub fn check_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out:
         }
     };
     let mut report = String::new();
+    let in_use = configured(get).ok().flatten().is_some_and(|p| p.canonicalize().ok() == file.canonicalize().ok());
+    let code = i32::from(in_use && owned.is_err());
     match mapping_of_before(file, &bytes, get) {
         Ok((old, said)) => {
             report += &(said.show(lang) + "\n");
@@ -186,5 +190,5 @@ pub fn check_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out:
             return 1;
         }
     }
-    0
+    code
 }

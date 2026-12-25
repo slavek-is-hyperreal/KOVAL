@@ -71,8 +71,10 @@ pub struct Decision {
     protected_place: bool,
     koval_roles: Vec<String>,
     rights: Vec<Right>,
-    /// What the roles give before the ceiling of the program.
-    before_ceiling: BTreeMap<String, Scope>,
+    /// What the roles give before the ceiling of the program: those that the
+    /// token brings (`map`), and those the file gives by itself.
+    from_token: BTreeMap<String, Scope>,
+    from_file: BTreeMap<String, Scope>,
     askable: BTreeSet<&'static str>,
     roles_missing: bool,
 }
@@ -114,7 +116,25 @@ impl Decision {
     /// Whether the person has the right at all, through whatever program: what
     /// decides that something they made earlier ends with a role.
     pub fn roles_give(&self, action: &str, scope: Scope) -> bool {
-        self.before_ceiling.get(action).is_some_and(|s| *s >= scope)
+        self.from_token.get(action).is_some_and(|s| *s >= scope) || self.file_gives(action, scope)
+    }
+    /// The same for the roles of `people` and `services` alone. They are as
+    /// new as the file: how old the token is does not matter to them.
+    pub fn file_gives(&self, action: &str, scope: Scope) -> bool {
+        self.from_file.get(action).is_some_and(|s| *s >= scope)
+    }
+    /// What the token itself brings, as one line to keep.
+    pub fn brought(&self) -> String {
+        self.from_token.iter().map(|(name, scope)| format!("{name}:{}", scope.word())).collect::<Vec<_>>().join(" ")
+    }
+    /// What this request may do when a newer token of the same person brought
+    /// only `newest` ([`Self::brought`]): no more than that and what the file
+    /// gives, and in any case one's own things to read. `None`: nothing.
+    pub fn capped(&self, right: &Right, newest: &str) -> Option<Scope> {
+        let brought = newest.split(' ').filter_map(|r| r.rsplit_once(':')).find(|r| r.0 == right.action).and_then(|r| Scope::from_word(r.1));
+        let own = action(&right.action).and_then(|a| a.in_bundle(Bundle::Read));
+        let cap = [brought, self.from_file.get(&right.action).copied(), own].into_iter().flatten().max()?;
+        Some(right.scope.min(cap))
     }
     /// Everything of a bundle that is not dangerous.
     pub fn holds_bundle(&self, bundle: Bundle) -> bool {
@@ -172,6 +192,18 @@ fn one_text<'a>(claims: &'a Value, path: &[String], limit: usize) -> Result<&'a 
         Some(s) if !s.is_empty() && s.len() <= limit && !s.chars().any(unwanted) => Ok(s),
         _ => no(text!("the token has no usable text at {place}", place = shown(&path.join(" / ")))),
     }
+}
+
+/// Whether the provider says that a program stands behind the token and no
+/// person. `client_id` says nothing: every access token of RFC 9068 has it.
+fn signs_in_for_itself(claims: &Value, client: &str) -> bool {
+    let text = |name: &str| claims.get(name).and_then(Value::as_str);
+    // RFC 9068, 2.2: without a person `sub` is the program; Auth0 adds a word.
+    let sub = text("sub").is_some_and(|s| s == client || s.strip_suffix("@clients") == Some(client));
+    // Keycloak: the account of the program, and the marks of its client scope.
+    let account = text("preferred_username").and_then(|n| n.strip_prefix("service-account-")).is_some_and(|n| n.eq_ignore_ascii_case(client));
+    let marks = ["clientHost", "clientAddress"].iter().any(|n| claims.get(n).is_some());
+    sub || account || marks || text("gty") == Some("client-credentials")
 }
 
 /// A list of texts, all of them, or nothing.
@@ -271,10 +303,20 @@ impl RoleMap {
         if !claims.is_object() {
             return no(text!("the token holds no claims"));
         }
-        if claims.get("typ").is_some_and(|t| !t.as_str().is_some_and(|t| t.eq_ignore_ascii_case("Bearer"))) {
-            return told("not an access token", text!("not an access token"));
+        // Each kind has marks of its own (body: Keycloak; header: RFC 9068, 4).
+        let (body, headers): (&str, &[&str]) = match p.token {
+            TokenKind::Access => ("Bearer", &["JWT", "at+jwt", "application/at+jwt"]),
+            TokenKind::Id => ("ID", &["JWT"]),
+        };
+        let other_kind = claims.get("typ").is_some_and(|t| !t.as_str().is_some_and(|t| t.eq_ignore_ascii_case(body)));
+        // OpenID Connect Core 1.0, 3.1.3.6 and 3.3.2.11: only an ID token has these.
+        let of_id_token = ["at_hash", "c_hash"].iter().any(|n| claims.get(n).is_some());
+        match p.token {
+            TokenKind::Access if other_kind || of_id_token => return told("not an access token", text!("not an access token")),
+            TokenKind::Id if other_kind => return told("not an ID token", text!("not an ID token")),
+            _ => {}
         }
-        if header_typ.is_some_and(|t| !t.eq_ignore_ascii_case("JWT") && !t.eq_ignore_ascii_case("at+jwt")) {
+        if header_typ.is_some_and(|t| !headers.iter().any(|h| t.eq_ignore_ascii_case(h))) {
             return no(text!("the header says the token is of another type"));
         }
         // The verifier has checked both; a mistake there must not be enough.
@@ -346,6 +388,9 @@ impl RoleMap {
             }
         }
 
+        if service.is_none() && signs_in_for_itself(claims, client) {
+            return told("client not allowed", text!("the program signed in for itself, without a person, and is not listed in \"services\""));
+        }
         let (kind, ceiling, protected, name) = match service {
             Some(s) => (Kind::Service, &s.ceiling, false, s.client.as_str()),
             None => match p.clients.iter().find(|c| c.id == client) {
@@ -366,10 +411,14 @@ impl RoleMap {
             None => roles.extend(p.people.get(subject).into_iter().flatten().map(|r| Source { role: r.clone(), by: By::People })),
         }
 
-        let before_ceiling: BTreeMap<String, Scope> = self.union(&roles, plugins).into_iter().map(|(name, (scope, _))| (name, scope)).collect();
+        let part = |of_token: bool| -> BTreeMap<String, Scope> {
+            let roles: Vec<Source> = roles.iter().filter(|r| matches!(r.by, By::Map(_)) == of_token).cloned().collect();
+            self.union(&roles, plugins).into_iter().map(|(name, (scope, _))| (name, scope)).collect()
+        };
+        let (from_token, from_file) = (part(true), part(false));
         let askable = match kind {
             Kind::Service => BTreeSet::new(),
-            Kind::Person => before_ceiling.keys().filter_map(|n| action(n)).filter(|a| a.dangerous).map(|a| a.name).collect(),
+            Kind::Person => from_token.keys().chain(from_file.keys()).filter_map(|n| action(n)).filter(|a| a.dangerous).map(|a| a.name).collect(),
         };
         let rights = self.rights_of(&roles, kind, Some(Limit { ceiling, protected }), plugins);
         let koval_roles: BTreeSet<&str> = roles.iter().map(|s| s.role.as_str()).collect();
@@ -381,7 +430,8 @@ impl RoleMap {
             protected_place: protected,
             koval_roles: koval_roles.into_iter().map(String::from).collect(),
             rights,
-            before_ceiling,
+            from_token,
+            from_file,
             askable,
             roles_missing: token_roles.is_none(),
         })

@@ -221,6 +221,11 @@ pub fn note_invite_role(conn: &Connection, owner: i64, invite: bool, iat: Option
     Ok(())
 }
 
+/// As `passes::build_role_from_file`.
+pub fn invite_role_from_file(conn: &Connection, owner: i64) -> Result<(), rusqlite::Error> {
+    conn.execute("UPDATE tokens SET invite_iat = NULL, no_invite_iat = NULL WHERE id = ?1 AND (invite_iat IS NOT NULL OR no_invite_iat IS NOT NULL)", [owner]).map(drop)
+}
+
 /// An invitation in the administrators' list; never with its password.
 #[derive(Debug, Serialize)]
 pub struct Invitation {

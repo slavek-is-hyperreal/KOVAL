@@ -12,6 +12,10 @@ pub enum Scope {
 }
 
 impl Scope {
+    pub fn from_word(word: &str) -> Option<Scope> {
+        [Scope::Global, Scope::Own, Scope::All].into_iter().find(|s| s.word() == word)
+    }
+
     pub fn word(self) -> &'static str {
         match self {
             Scope::Global => "global",
