@@ -175,6 +175,7 @@ mod tests {
                 ("selftest.sh", NoPartInABuild),
                 ("setup-host.sh", NoPartInABuild),
                 ("test-extractor.sh", NoPartInABuild),
+                ("test-jail.sh", NoPartInABuild),
             ]),
             ("plugins/c", "../../../../plugins/c", &[
                 ("build-c-image.sh", NoPartInABuild),
