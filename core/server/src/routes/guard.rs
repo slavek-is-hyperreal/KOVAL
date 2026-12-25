@@ -106,8 +106,21 @@ fn may_allow(state: &AppState, by_admin: bool) -> Result<(), Response> {
     Ok(())
 }
 
-/// Keeps the exceptions of a build request; call it when the job is stored.
-pub fn keep_request(conn: &rusqlite::Connection, job: &crate::queue::Job) -> Result<(), String> {
+/// Keeps the exceptions of a build request, all or none; call it before the
+/// job is stored, so that a refusal leaves no job behind.
+#[allow(clippy::result_large_err)]
+pub fn keep_request(conn: &rusqlite::Connection, job: &crate::queue::Job) -> Result<(), Response> {
+    keep(conn, job).map_err(|e| match e.starts_with("guard:") {
+        true => err(StatusCode::BAD_REQUEST, e),
+        false => err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    })
+}
+
+fn keep(conn: &rusqlite::Connection, job: &crate::queue::Job) -> Result<(), String> {
+    let asked = job.options.guard.as_ref().map_or(0, |g| g.allow.len());
+    if asked > 0 {
+        exceptions::room(conn, job.token_id, asked)?;
+    }
     for a in job.options.guard.iter().flat_map(|g| &g.allow) {
         exceptions::add(conn, job.token_id, &store::program_of(job), &exceptions::checked(a, false)?)?;
     }

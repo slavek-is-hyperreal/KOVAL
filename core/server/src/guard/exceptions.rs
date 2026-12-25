@@ -12,7 +12,7 @@ use schema::guard::{GuardAllow, GuardException, GuardProgram};
 
 const MAX_DAYS: i64 = 90;
 /// Those of one person that are still in force.
-const MAX_ACTIVE: i64 = 500;
+pub const MAX_ACTIVE: i64 = 500;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
@@ -59,15 +59,32 @@ pub fn checked(a: &GuardAllow, by_admin: bool) -> Result<Exception, String> {
     Ok(Exception { advisory: a.advisory.clone(), component: a.component.clone(), version: a.version.clone(), reason: reason.to_string(), until, by_admin })
 }
 
+/// Whether `owner` may have `more` of them.
+pub fn room(conn: &Connection, owner: i64, more: usize) -> Result<(), String> {
+    let active: i64 = conn
+        .query_row("SELECT COUNT(*) FROM guard_exceptions WHERE owner = ?1 AND ended_at IS NULL AND until >= ?2", params![owner, clock::today().to_string()], |r| r.get(0))
+        .map_err(|e| format!("Database error: {e}"))?;
+    if active + more as i64 > MAX_ACTIVE {
+        return Err(format!("guard: at most {MAX_ACTIVE} exceptions at a time"));
+    }
+    Ok(())
+}
+
+/// A line of the event log about an exception, with who did it.
+fn note(conn: &Connection, kind: &str, who: i64, id: i64) {
+    let done = conn.execute("INSERT INTO log_notes (kind, person, what) VALUES (?1, ?2, ?3)", params![kind, who, id.to_string()]);
+    if let Err(e) = done.as_ref().map_err(|e| e.to_string()) {
+        // The tests of other things have no such table.
+        if !e.contains("no such table") {
+            eprintln!("event log: a line could not be noted: {e}\ndziennik zdarzeń: nie udało się zanotować wiersza: {e}");
+        }
+    }
+}
+
 /// Stores one; the same one again only changes its reason and its end.
 pub fn add(conn: &Connection, owner: i64, program: &GuardProgram, e: &Exception) -> Result<i64, String> {
     let internal = |e: rusqlite::Error| format!("Database error: {e}");
-    let active: i64 = conn
-        .query_row("SELECT COUNT(*) FROM guard_exceptions WHERE owner = ?1 AND ended_at IS NULL AND until >= ?2", params![owner, clock::today().to_string()], |r| r.get(0))
-        .map_err(internal)?;
-    if active >= MAX_ACTIVE {
-        return Err(format!("guard: at most {MAX_ACTIVE} exceptions at a time"));
-    }
+    room(conn, owner, 1)?;
     let tx = conn.unchecked_transaction().map_err(internal)?;
     tx.execute(
         "UPDATE guard_exceptions SET ended_at = ?9 WHERE ended_at IS NULL AND owner = ?1 AND project = ?2 AND package IS ?3 AND binary IS ?4 AND advisory = ?5 AND component = ?6 AND version = ?7 AND by_admin = ?8",
@@ -80,7 +97,7 @@ pub fn add(conn: &Connection, owner: i64, program: &GuardProgram, e: &Exception)
     )
     .map_err(internal)?;
     let id = tx.last_insert_rowid();
-    crate::logbook::note(&tx, "guard.allowed", None, Some(&id.to_string()), None);
+    note(&tx, "guard.allowed", owner, id);
     tx.commit().map_err(internal)?;
     Ok(id)
 }
@@ -124,13 +141,13 @@ pub fn list(conn: &Connection, owner: Option<i64>) -> Result<Vec<GuardException>
     .collect()
 }
 
-/// Ends one of `owner`, or of anybody (`others`). False: there is none.
+/// `owner` ends one of their own, or anybody's (`others`). False: there is none.
 pub fn end(conn: &Connection, id: i64, owner: i64, others: bool) -> Result<bool, rusqlite::Error> {
     let of: Option<i64> = conn.query_row("SELECT owner FROM guard_exceptions WHERE id = ?1 AND ended_at IS NULL", [id], |r| r.get(0)).optional()?;
     if of.is_none_or(|o| o != owner && !others) {
         return Ok(false);
     }
     let done = conn.execute("UPDATE guard_exceptions SET ended_at = ?2 WHERE id = ?1 AND ended_at IS NULL", params![id, clock::now_stored()])? == 1;
-    crate::logbook::note(conn, "guard.allow_ended", None, Some(&id.to_string()), None);
+    note(conn, "guard.allow_ended", owner, id);
     Ok(done)
 }

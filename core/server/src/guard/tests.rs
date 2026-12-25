@@ -395,6 +395,39 @@ async fn only_a_whole_administrator_allows_for_everybody() {
     assert_eq!(ask(crate::rights::Rights::of_bundle(crate::rolemap::Bundle::Admin)).await.status(), StatusCode::CREATED);
 }
 
+/// A request over the limit is refused as a request, and leaves no job that
+/// waits for ever.
+#[tokio::test]
+async fn a_build_request_over_the_limit_of_exceptions_leaves_nothing() {
+    let c = case(Policy::Warn, KNOWN);
+    let url = "https://93.184.216.34/app";
+    let program = store::program(url, None, None);
+    for i in 0..exceptions::MAX_ACTIVE {
+        let e = Exception { advisory: "RUSTSEC-2026-0707".into(), component: format!("c{i}"), version: "1.0.0".into(), reason: "not on our target".into(), until: crate::clock::today(), by_admin: false };
+        exceptions::add(&c.server.state.conn.lock().unwrap(), c.server.token, &program, &e).unwrap();
+    }
+    let mut a = allow(url, in_days(1));
+    a.as_object_mut().unwrap().remove("project");
+    let mut r = request(url);
+    r["guard"] = json!({ "allow": [a] });
+    let (status, body) = c.call("POST", "/build", "alice", r).await;
+    let jobs: i64 = c.server.state.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0)).unwrap();
+    assert_eq!((status, jobs), (StatusCode::BAD_REQUEST, 0), "{body}");
+}
+
+/// The event log says who accepted an advisory.
+#[test]
+fn the_log_names_who_allowed() {
+    let c = case(Policy::Warn, KNOWN);
+    let conn = c.server.state.conn.lock().unwrap();
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS log_notes (seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, job TEXT, person INTEGER, num INTEGER, what TEXT, digest TEXT);").unwrap();
+    let e = Exception { advisory: "RUSTSEC-2026-0707".into(), component: "fips204".into(), version: "0.5.1".into(), reason: "not on our target".into(), until: crate::clock::today(), by_admin: false };
+    let id = exceptions::add(&conn, 1, &store::program("https://example.org/a", None, None), &e).unwrap();
+    exceptions::end(&conn, id, 2, true).unwrap();
+    let notes: Vec<(String, Option<i64>)> = conn.prepare("SELECT kind, person FROM log_notes ORDER BY seq").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap();
+    assert_eq!(notes, [("guard.allowed".to_string(), Some(1)), ("guard.allow_ended".to_string(), Some(2))]);
+}
+
 /// Names in a lock file are chosen by strangers.
 #[test]
 fn a_hostile_lock_file_neither_breaks_nor_floods() {
