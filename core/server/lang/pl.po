@@ -4,6 +4,166 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#: core/server/src/access_request.rs
+msgid "This invitation password is not valid. Ask the administrator who gave it to you for a new one."
+msgstr "To hasło zaproszenia jest nieważne. Poproś o nowe administratora, od którego je masz."
+
+#: core/server/src/access_request.rs
+msgid "Too many wrong invitation passwords from this account. Try again tomorrow."
+msgstr "Za dużo błędnych haseł zaproszenia z tego konta. Spróbuj jutro."
+
+#: core/server/src/access_request.rs
+msgid "Your request is already waiting for the administrators."
+msgstr "Twoja prośba już czeka na administratorów."
+
+#: core/server/src/access_request.rs
+msgid "Your number from the identity provider has an unusual form. Tell an administrator."
+msgstr "Twój numer u dostawcy tożsamości ma nietypową postać. Powiedz o tym administratorowi."
+
+#: core/server/src/access_request.rs
+msgid "Twenty invitations of yours are open. Withdraw one first."
+msgstr "Masz dwadzieścia otwartych zaproszeń. Najpierw wycofaj któreś."
+
+#: core/server/src/access_request.rs
+msgid "The request could not be stored. Try again later."
+msgstr "Nie udało się zapisać prośby. Spróbuj później."
+
+#: core/server/src/access_request.rs
+msgid "(none that can be shown)"
+msgstr "(brak takiego, który można pokazać)"
+
+#: core/server/src/access_request.rs
+msgid "{address} (checked by the provider)"
+msgstr "{address} (dostawca go sprawdził)"
+
+#: core/server/src/access_request.rs
+msgid "{address} (NOT checked by the provider)"
+msgstr "{address} (dostawca go NIE sprawdził)"
+
+#: core/server/src/access_request.rs
+msgid "Somebody who is signed in but has no role in KOVAL asks for access."
+msgstr "O dostęp prosi ktoś, kto jest zalogowany, ale nie ma w KOVALu żadnej roli."
+
+#: core/server/src/access_request.rs
+msgid ""
+"Number: {number}\n"
+"Provider: {provider}\n"
+"Name: {name}\n"
+"E-mail: {email}\n"
+"Invitation: no. {invitation} ({label})\n"
+"Time: {time} UTC"
+msgstr ""
+"Numer: {number}\n"
+"Dostawca: {provider}\n"
+"Nazwa: {name}\n"
+"E-mail: {email}\n"
+"Zaproszenie: nr {invitation} ({label})\n"
+"Czas: {time} UTC"
+
+#: core/server/src/access_request.rs
+msgid "Name and e-mail are what the person wrote at the provider. They prove nothing. Ask the person, in a way you trust, whether this number is theirs."
+msgstr "Nazwa i e-mail to tylko to, co ta osoba wpisała u dostawcy. Niczego nie dowodzą. Zapytaj ją drogą, której ufasz, czy to jej numer."
+
+#: core/server/src/access_request.rs
+msgid "Nothing has been granted, and this message cannot grant anything. Access is given only by root on the server: in the role file, add this line to \"people\" and write the roles into the empty list. With an empty list the server refuses the file."
+msgstr "Nic nie zostało przyznane i ta wiadomość niczego przyznać nie może. Dostęp daje tylko root na serwerze: w pliku ról trzeba dopisać ten wiersz do \"people\" i wpisać role w pustą listę. Z pustą listą serwer nie przyjmie pliku."
+
+#: core/server/src/access_request.rs
+msgid "If you do not know this person, do nothing, or close the request in the panel. Open the panel yourself: KOVAL never sends a link to approve something."
+msgstr "Jeśli nie znasz tej osoby, nic nie rób albo zamknij prośbę w panelu. Panel otwórz samodzielnie: KOVAL nigdy nie wysyła linku do zatwierdzania."
+
+#: core/server/src/access_request.rs
+msgid "KOVAL: request for access no. {id}"
+msgstr "KOVAL: prośba o dostęp nr {id}"
+
+#: core/server/src/mail.rs
+msgid "{name} has a wrong value"
+msgstr "{name} ma złą wartość"
+
+#: core/server/src/mail.rs
+msgid "KOVAL_SMTP_PASSWORD is not a setting: write the password into a file and name it in KOVAL_SMTP_PASSWORD_FILE"
+msgstr "KOVAL_SMTP_PASSWORD nie jest ustawieniem: zapisz hasło w pliku i podaj ten plik w KOVAL_SMTP_PASSWORD_FILE"
+
+#: core/server/src/mail.rs
+msgid "{name} is set, but KOVAL_SMTP_HOST is not"
+msgstr "Ustawiono {name}, ale nie KOVAL_SMTP_HOST"
+
+#: core/server/src/mail.rs
+msgid "KOVAL_SMTP_HOST is set, but {name} is not"
+msgstr "Ustawiono KOVAL_SMTP_HOST, ale nie {name}"
+
+#: core/server/src/mail.rs
+msgid "KOVAL_SMTP_SECURITY is \"tls\" or \"starttls\"; mail without encryption is not possible"
+msgstr "KOVAL_SMTP_SECURITY to \"tls\" albo \"starttls\"; poczta bez szyfrowania nie jest możliwa"
+
+#: core/server/src/mail.rs
+msgid "KOVAL_SMTP_USER and KOVAL_SMTP_PASSWORD_FILE belong together"
+msgstr "KOVAL_SMTP_USER i KOVAL_SMTP_PASSWORD_FILE podaje się razem"
+
+#: core/server/src/mail.rs
+msgid "KOVAL_SMTP_CA_FILE: no certificate can be read from {file}"
+msgstr "KOVAL_SMTP_CA_FILE: z pliku {file} nie da się odczytać certyfikatu"
+
+#: core/server/src/mail.rs
+msgid "the encryption for the mail server cannot be set up"
+msgstr "nie da się przygotować szyfrowania do serwera poczty"
+
+#: core/server/src/mail.rs
+msgid "KOVAL_SMTP_PASSWORD_FILE: {file}: {why}"
+msgstr "KOVAL_SMTP_PASSWORD_FILE: {file}: {why}"
+
+#: core/server/src/mail.rs
+msgid "KOVAL_SMTP_PASSWORD_FILE: {file} can be read by everybody or written by its group; set its mode to 0640 or 0600"
+msgstr "KOVAL_SMTP_PASSWORD_FILE: plik {file} może czytać każdy albo zmieniać jego grupa; ustaw mu prawa 0640 albo 0600"
+
+#: core/server/src/mail.rs
+msgid "KOVAL_SMTP_PASSWORD_FILE: {file} does not hold one line with the password"
+msgstr "KOVAL_SMTP_PASSWORD_FILE: w pliku {file} nie ma jednego wiersza z hasłem"
+
+#: core/server/src/mail.rs
+msgid "the mail server did not answer in time"
+msgstr "serwer poczty nie odpowiedział na czas"
+
+#: core/server/src/mail.rs
+msgid "the certificate of the mail server was refused"
+msgstr "certyfikat serwera poczty został odrzucony"
+
+#: core/server/src/mail.rs
+msgid "the mail server does not offer it"
+msgstr "serwer poczty tego nie oferuje"
+
+#: core/server/src/mail.rs
+msgid "the connection broke or could not be made"
+msgstr "połączenie się zerwało albo nie doszło do skutku"
+
+#: core/server/src/mail.rs
+msgid "the mail server answered {number}"
+msgstr "serwer poczty odpowiedział {number}"
+
+#: core/server/src/mail.rs
+msgid "The password file or the certificate file of the mail server cannot be used."
+msgstr "Nie da się użyć pliku z hasłem albo pliku z certyfikatem serwera poczty."
+
+#: core/server/src/mail.rs
+msgid "Mail stopped at connecting: {why}."
+msgstr "Poczta zatrzymała się na łączeniu: {why}."
+
+#: core/server/src/mail.rs
+msgid "Mail stopped at starting encryption: {why}."
+msgstr "Poczta zatrzymała się na włączaniu szyfrowania: {why}."
+
+#: core/server/src/mail.rs
+msgid "Mail stopped at logging in: {why}."
+msgstr "Poczta zatrzymała się na logowaniu: {why}."
+
+#: core/server/src/mail.rs
+msgid "Mail stopped at sending: {why}."
+msgstr "Poczta zatrzymała się na wysyłaniu: {why}."
+
+#: core/server/src/mail.rs
+msgid "The server stopped while it was sending."
+msgstr "Serwer zatrzymał się w trakcie wysyłania."
+
 #: core/server/src/assets/install.sh
 msgid " Starting Koval Smart Installer for %s (%s)"
 msgstr " KOVAL instaluje %s (%s)"
