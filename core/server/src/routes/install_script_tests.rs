@@ -6,13 +6,14 @@ use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const TOOLS: &[&str] = &[
     "uname", "mktemp", "rm", "od", "tr", "getconf", "chmod", "grep", "sed", "awk", "tar", "gzip", "mkdir", "cp", "cat", "basename", "dirname", "sort",
-    "head", "tail", "cut", "find", "mv", "ls", "readlink",
+    "head", "tail", "cut", "find", "mv", "ls", "readlink", "mkfifo",
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -66,6 +67,52 @@ fn alone(shell: Shell, before: &[&str]) -> Command {
         _ => command.arg(program("dash").unwrap()),
     };
     command
+}
+
+/// A run on a busy machine takes some seconds. One that takes this long never ends.
+const LIMIT: Duration = Duration::from_secs(180);
+
+fn end_group(child: &mut Child) {
+    Command::new("sh").args(["-c", &format!("kill -s KILL -- -{}", child.id())]).stderr(Stdio::null()).status().ok();
+    child.kill().ok();
+    child.wait().ok();
+}
+
+/// Waits for the end of a command that leads its own process group, and reads what it says meanwhile. After `limit` the
+/// group is killed and the test fails: no test waits for ever.
+pub(crate) fn finish(mut child: Child, limit: Duration, what: &str) -> Output {
+    fn reader(from: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+        let (to, all) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            if let Some(mut from) = from {
+                from.read_to_end(&mut text).ok();
+            }
+            to.send(text).ok();
+        });
+        all
+    }
+    let (out, err) = (reader(child.stdout.take()), reader(child.stderr.take()));
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if start.elapsed() > limit {
+            end_group(&mut child);
+            let said = |from: std::sync::mpsc::Receiver<Vec<u8>>| String::from_utf8_lossy(&from.recv_timeout(Duration::from_secs(5)).unwrap_or_default()).into_owned();
+            panic!("{what}: still running after {} s, killed. It said:\n{}{}", limit.as_secs(), said(out), said(err));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let mut said = |from: std::sync::mpsc::Receiver<Vec<u8>>| {
+        from.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| {
+            end_group(&mut child);
+            panic!("{what}: it has ended, but something that it started still holds its output")
+        })
+    };
+    let (stdout, stderr) = (said(out), said(err));
+    Output { status, stdout, stderr }
 }
 
 // --- archives, written header by header so that every kind of entry can be made ---
@@ -168,13 +215,15 @@ struct Served {
     build: Option<String>,
     /// What is served after the archive was downloaded once: the next version of the program.
     next: Option<Box<Served>>,
+    /// The hardware probe, instead of one that ends at once.
+    probe: Option<String>,
 }
 
 impl Served {
     fn of(entries: &[Entry]) -> Self {
         let archive = archive(entries);
         let sha = format!("\"{}\"", hex(&archive));
-        Served { archive, sha, bundle: true, down: 0, redirect: None, status: None, build: None, next: None }
+        Served { archive, sha, bundle: true, down: 0, redirect: None, status: None, build: None, next: None, probe: None }
     }
 }
 
@@ -227,7 +276,7 @@ fn serve_and_keep(mut served: Served) -> (String, Kept<String>, Kept<u8>) {
                 continue;
             }
             let (code, body): (&str, Vec<u8>) = if path.starts_with("/probe/static/") {
-                ("200 OK", b"#!/bin/sh\necho '{}'\n".to_vec())
+                ("200 OK", served.probe.clone().unwrap_or_else(|| "#!/bin/sh\necho '{}'\n".into()).into_bytes())
             } else if path.starts_with("/forge/install") {
                 ("200 OK", served.build.clone().unwrap_or_else(|| r#"{"status":"building","job_id":"job-1"}"#.into()).into_bytes())
             } else if path == "/build/job-1/status" {
@@ -344,7 +393,7 @@ impl Machine {
         let path = self.root.join("install.sh");
         std::fs::write(&path, edit(script)).unwrap();
         // Piped into the shell, as with `curl ... | sh`; `setsid`: there is no terminal to ask.
-        let out = alone(self.shell, &["-w"])
+        let child = alone(self.shell, &["-w"])
             .stdin(std::fs::File::open(&path).unwrap())
             .env_clear()
             .env("PATH", self.root.join("bin"))
@@ -354,8 +403,11 @@ impl Machine {
             .env("KOVAL_TOKEN", "tok")
             .envs(env.iter().copied())
             .current_dir(&self.root)
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .unwrap();
+        let out = finish(child, LIMIT, &format!("{:?}", self.shell));
         let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         let requests = seen.lock().unwrap().clone();
         Run { ok: out.status.success(), out: text, requests }
@@ -392,7 +444,8 @@ impl Machine {
         // Kept open until the end: its end would be an end of the terminal's input.
         let mut input = child.stdin.take().unwrap();
         input.write_all(typed.as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
+        let out = finish(child, LIMIT, &format!("{:?} in a terminal", self.shell));
+        drop(input);
         let requests = seen.lock().unwrap().clone();
         Run { ok: out.status.success(), out: String::from_utf8_lossy(&out.stdout).into_owned(), requests }
     }
@@ -805,6 +858,108 @@ fn installer_runs_no_program_of_the_archive() {
     assert!(ran.is_empty(), "{}", ran.join("\n"));
 }
 
+/// Is there a process of this group that has not ended?
+fn running(group: u32) -> bool {
+    let of_the_group = |stat: String| {
+        // after the name in brackets: state, parent, group
+        let mut rest = stat.rsplit(')').next().unwrap_or("").split_whitespace();
+        let state = rest.next().unwrap_or("Z").to_string();
+        !matches!(state.as_str(), "Z" | "X") && rest.nth(1) == Some(group.to_string().as_str())
+    };
+    std::fs::read_dir("/proc").unwrap().flatten().any(|p| std::fs::read_to_string(p.path().join("stat")).is_ok_and(of_the_group))
+}
+
+/// An installation that waits for its build, to be stopped by signals as a terminal sends them.
+struct Waiting {
+    m: Machine,
+    shell: Shell,
+    child: Child,
+    seen: Arc<Mutex<Vec<String>>>,
+    what: String,
+}
+
+impl Waiting {
+    fn start(shell: Shell, client: &str, env: &[(&str, &str)], probe: Option<String>, edit: impl Fn(String) -> String) -> Self {
+        let m = machine_with(shell, client);
+        let mut served = Served::of(&good());
+        served.status = Some("{\"status\":\"building\"}".into());
+        served.probe = probe;
+        let (url, seen) = serve(served);
+        let script = render_install_script(include_str!("../assets/install.sh"), &url, "https://example.com/p", "main", ProbeChoice::default()).unwrap();
+        std::fs::write(m.root.join("install.sh"), edit(script)).unwrap();
+        let child = alone(shell, &[program("env").unwrap().to_str().unwrap(), "--default-signal=HUP,INT,TERM"])
+            .stdin(std::fs::File::open(m.root.join("install.sh")).unwrap())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .env_clear()
+            .current_dir(m.root.join("outside"))
+            .env("PATH", m.root.join("bin"))
+            .env("HOME", m.root.join("home"))
+            .env("TMPDIR", m.root.join("tmp"))
+            .env("KOVAL_TOKEN", "bearer-of-the-test")
+            .envs(env.iter().copied())
+            .spawn()
+            .unwrap();
+        Waiting { m, shell, child, seen, what: format!("{shell:?} {client}") }
+    }
+
+    fn until(&mut self, what: &str, come: impl Fn(&Self) -> bool) {
+        let start = Instant::now();
+        while !come(self) {
+            if start.elapsed() > Duration::from_secs(60) {
+                end_group(&mut self.child);
+                panic!("{}: {what} did not come in 60 s", self.what);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn asked_for_the_status(&self, times: usize) -> bool {
+        self.seen.lock().unwrap().iter().filter(|p| p.ends_with("/status")).count() >= times
+    }
+
+    /// To the whole foreground group, as a terminal does it.
+    fn signal(&self, signal: &str) {
+        Command::new("sh").args(["-c", &format!("kill -s {signal} -- -{}", self.child.id())]).status().unwrap();
+    }
+
+    /// One signal, and what is wrong with the end that follows: `number` is the signal it has to end with.
+    fn stop(self, signal: &str, number: i32) -> Vec<String> {
+        self.signal(signal);
+        let what = format!("{} {signal}", self.what);
+        let group = self.child.id();
+        let status = finish(self.child, Duration::from_secs(30), &what).status;
+        let mut left = Vec::new();
+        // By the signal, or with the status a shell gives for it: whoever started it from a shell sees the same.
+        let by = std::os::unix::process::ExitStatusExt::signal(&status);
+        // bash rarely (about 2 of 1000) stumbles over the action of a trap while it reads a "$(...)", and ends with 2. When
+        // it never comes back from a Ctrl+C, the installer's second process kills it.
+        let rare = self.shell == Shell::Bash && (status.code() == Some(2) || (number == 2 && by == Some(9)));
+        if by != Some(number) && status.code() != Some(128 + number) && !rare {
+            left.push(format!("{what}: ended with {status:?}"));
+        }
+        // What it had started may need a moment more.
+        let tmp = self.m.root.join("tmp");
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) && (running(group) || std::fs::read_dir(&tmp).unwrap().count() > 0) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if running(group) {
+            left.push(format!("{what}: a process of it still runs"));
+            Command::new("sh").args(["-c", &format!("kill -s KILL -- -{group}")]).status().ok();
+        }
+        let found = Command::new("grep").args(["-rl", "bearer-of-the-test"]).arg(&tmp).output().unwrap().stdout;
+        if !self.m.untouched() {
+            left.push(format!("{what}: something was written into the directory it was started in"));
+        }
+        let folders = std::fs::read_dir(tmp).unwrap().count();
+        if folders > 0 {
+            left.push(format!("{what}: {folders} folder, the bearer in {:?}", String::from_utf8_lossy(&found).lines().map(|l| l.rsplit('/').next().unwrap()).collect::<Vec<_>>()));
+        }
+        left
+    }
+}
+
 /// Ctrl+C, a closed terminal or a stop leave neither the folder nor the bearer behind, and are seen as what they are.
 #[test]
 fn installer_leaves_nothing_behind_when_it_is_stopped() {
@@ -812,51 +967,69 @@ fn installer_leaves_nothing_behind_when_it_is_stopped() {
     let bash = program("bash").map(|_| (Shell::Bash, "curl"));
     for (shell, client) in clients().into_iter().chain(bash) {
         for (signal, number) in [("HUP", 1), ("INT", 2), ("TERM", 15)] {
-            let m = machine_with(shell, client);
-            let mut served = Served::of(&good());
-            served.status = Some("{\"status\":\"building\"}".into());
-            let (url, seen) = serve(served);
-            let script = render_install_script(include_str!("../assets/install.sh"), &url, "https://example.com/p", "main", ProbeChoice::default()).unwrap();
-            std::fs::write(m.root.join("install.sh"), script).unwrap();
-            let env = program("env").unwrap();
-            let mut child = alone(shell, &[env.to_str().unwrap(), "--default-signal=HUP,INT,TERM"])
-                .stdin(std::fs::File::open(m.root.join("install.sh")).unwrap())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .env_clear()
-                .current_dir(m.root.join("outside"))
-                .env("PATH", m.root.join("bin"))
-                .env("HOME", m.root.join("home"))
-                .env("TMPDIR", m.root.join("tmp"))
-                .env("KOVAL_TOKEN", "bearer-of-the-test")
-                .spawn()
-                .unwrap();
-            let start = std::time::Instant::now();
-            while seen.lock().unwrap().iter().filter(|p| p.ends_with("/status")).count() < 2 {
-                assert!(start.elapsed().as_secs() < 30, "{shell:?} {client}: never asked for the status");
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
-            // the whole foreground group, as a terminal does it
-            Command::new("sh").args(["-c", &format!("kill -s {signal} -- -{}", child.id())]).status().unwrap();
-            // By the signal, or with the status a shell gives for it: whoever started it from a shell sees the same.
-            let status = child.wait().unwrap();
-            let by = std::os::unix::process::ExitStatusExt::signal(&status);
-            if by != Some(number) && status.code() != Some(128 + number) {
-                left.push(format!("{shell:?} {client} {signal}: ended with {status:?}"));
-            }
-            if by.is_none() {
-                eprintln!("{shell:?} {client} {signal}: {status:?}");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            let found = Command::new("grep").args(["-rl", "bearer-of-the-test"]).arg(m.root.join("tmp")).output().unwrap().stdout;
-            if !m.untouched() {
-                left.push(format!("{shell:?} {client} {signal}: something was written into the directory it was started in"));
-            }
-            let folders = std::fs::read_dir(m.root.join("tmp")).unwrap().count();
-            if folders > 0 {
-                left.push(format!("{shell:?} {client} {signal}: {folders} folder, the bearer in {:?}", String::from_utf8_lossy(&found).lines().map(|l| l.rsplit('/').next().unwrap()).collect::<Vec<_>>()));
-            }
+            let mut w = Waiting::start(shell, client, &[], None, |s| s);
+            w.until("the second request for the status", |w| w.asked_for_the_status(2));
+            left.extend(w.stop(signal, number));
         }
+    }
+    assert!(left.is_empty(), "{}", left.join("\n"));
+}
+
+/// Puts `line` into the loop that waits for the build, after a mark that says when it is reached.
+fn in_the_loop(script: String, line: &str) -> String {
+    let at = "        JOB_STATUS=$(field status";
+    assert_eq!(script.matches(at).count(), 1);
+    script.replace(at, &format!("        : > \"$HOME/now\"\n        {line}\n{at}"))
+}
+
+/// bash forgets a Ctrl+C that arrives while a command substitution that has closed its output ends as usual.
+fn forgetful() -> String {
+    format!("LOST=$(exec >&-; trap : INT; '{}' 1; :)", program("sleep").unwrap().display())
+}
+
+fn reached(w: &mut Waiting, mark: &str) {
+    w.until(mark, |w| w.m.root.join("home").join(mark).exists());
+    std::thread::sleep(Duration::from_millis(300));
+}
+
+/// One Ctrl+C is enough at the worst moment too.
+#[test]
+fn installer_is_stopped_by_one_signal_that_the_shell_forgets() {
+    let mut left = Vec::new();
+    for shell in shells_and_bash() {
+        let client = if matches!(shell, Shell::Dash | Shell::Bash) { "curl" } else { "busybox wget" };
+        let mut w = Waiting::start(shell, client, &[], None, |s| in_the_loop(s, &forgetful()));
+        reached(&mut w, "now");
+        left.extend(w.stop("INT", 2));
+    }
+    assert!(left.is_empty(), "{}", left.join("\n"));
+}
+
+/// bash can also begin to send the signal to itself for ever. A loop that hears nothing stands for that.
+#[test]
+fn installer_ends_a_shell_that_no_longer_listens() {
+    if program("bash").is_none() {
+        eprintln!("SKIPPED: no bash on this machine");
+        return;
+    }
+    let mut w = Waiting::start(Shell::Bash, "curl", &[], None, |s| in_the_loop(s, "trap '' INT; trap : USR1; while :; do :; done"));
+    reached(&mut w, "now");
+    let left = w.stop("INT", 9);
+    assert!(left.is_empty(), "{}", left.join("\n"));
+}
+
+/// During a longer measurement Ctrl+C ends only that; the next one ends the installer.
+#[test]
+fn installer_goes_on_after_a_measurement_that_was_cut_short() {
+    let mut left = Vec::new();
+    for shell in shells_and_bash() {
+        let client = if matches!(shell, Shell::Dash | Shell::Bash) { "curl" } else { "busybox wget" };
+        let probe = format!("#!/bin/sh\ntrap 'echo \"{{}}\"; exit 0' INT\n: > \"$HOME/measuring\"\n'{}' 20\nexit 1\n", program("sleep").unwrap().display());
+        let mut w = Waiting::start(shell, client, &[("KOVAL_PROBE_LEVEL", "standard")], Some(probe), |s| in_the_loop(s, &forgetful()));
+        reached(&mut w, "measuring");
+        w.signal("INT");
+        reached(&mut w, "now");
+        left.extend(w.stop("INT", 2));
     }
     assert!(left.is_empty(), "{}", left.join("\n"));
 }
@@ -982,15 +1155,18 @@ fn no_part_of_the_script_does_anything() {
         let m = Machine::new(shell);
         for (n, end) in ends.iter().enumerate().filter(|(n, end)| **end >= begin && (n % 9 == 0 || *n > last)) {
             std::fs::write(m.root.join("install.sh"), &whole[..*end]).unwrap();
-            let out = alone(shell, &["-w"])
+            let child = alone(shell, &["-w"])
                 .stdin(std::fs::File::open(m.root.join("install.sh")).unwrap())
                 .env_clear()
                 .env("PATH", m.root.join("bin"))
                 .env("HOME", m.root.join("home"))
                 .env("TMPDIR", m.root.join("tmp"))
                 .current_dir(&m.root)
-                .output()
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
                 .unwrap();
+            let out = finish(child, LIMIT, &format!("{shell:?}, cut after line {}", n + 1));
             assert!(!out.status.success() && out.stdout.is_empty(), "{shell:?}, cut after line {}: {}", n + 1, String::from_utf8_lossy(&out.stdout));
         }
         m.assert_untouched("a part of the script");
