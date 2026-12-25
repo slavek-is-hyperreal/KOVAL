@@ -70,9 +70,10 @@ pub fn room(conn: &Connection, owner: i64, more: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// A line of the event log about an exception, with who did it.
-fn note(conn: &Connection, kind: &str, who: i64, id: i64) {
-    let done = conn.execute("INSERT INTO log_notes (kind, person, what) VALUES (?1, ?2, ?3)", params![kind, who, id.to_string()]);
+/// A line of the event log with the person it belongs to: who did it, or whose
+/// program it is about.
+pub(super) fn note(conn: &Connection, kind: &str, who: i64, job: Option<&str>, what: &str) {
+    let done = conn.execute("INSERT INTO log_notes (kind, person, job, what) VALUES (?1, ?2, ?3, ?4)", params![kind, who, job, what]);
     if let Err(e) = done.as_ref().map_err(|e| e.to_string()) {
         // The tests of other things have no such table.
         if !e.contains("no such table") {
@@ -97,7 +98,7 @@ pub fn add(conn: &Connection, owner: i64, program: &GuardProgram, e: &Exception)
     )
     .map_err(internal)?;
     let id = tx.last_insert_rowid();
-    note(&tx, "guard.allowed", owner, id);
+    note(&tx, "guard.allowed", owner, None, &id.to_string());
     tx.commit().map_err(internal)?;
     Ok(id)
 }
@@ -148,6 +149,6 @@ pub fn end(conn: &Connection, id: i64, owner: i64, others: bool) -> Result<bool,
         return Ok(false);
     }
     let done = conn.execute("UPDATE guard_exceptions SET ended_at = ?2 WHERE id = ?1 AND ended_at IS NULL", params![id, clock::now_stored()])? == 1;
-    note(conn, "guard.allow_ended", owner, id);
+    note(conn, "guard.allow_ended", owner, None, &id.to_string());
     Ok(done)
 }

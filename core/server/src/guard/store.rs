@@ -50,7 +50,8 @@ pub fn put(conn: &Connection, job: &str, program: &GuardProgram, report: &GuardR
         "INSERT OR REPLACE INTO guard_jobs (job_id, project, package, binary, list, report, judged_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![job, program.project, program.package, program.binary, digest, report_json, crate::clock::now_stored()],
     )?;
-    crate::logbook::note(&tx, "guard.verdict", Some(job), Some(&report.verdict), None);
+    let owner = tx.query_row("SELECT token_id FROM jobs WHERE id = ?1", [job], |r| r.get(0))?;
+    super::exceptions::note(&tx, "guard.verdict", owner, Some(job), &report.verdict);
     tx.commit()
 }
 

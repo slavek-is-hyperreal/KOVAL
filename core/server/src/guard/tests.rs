@@ -490,6 +490,14 @@ fn the_log_names_who_allowed() {
     exceptions::end(&conn, id, 2, true).unwrap();
     let notes: Vec<(String, Option<i64>)> = conn.prepare("SELECT kind, person FROM log_notes ORDER BY seq").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap();
     assert_eq!(notes, [("guard.allowed".to_string(), Some(1)), ("guard.allow_ended".to_string(), Some(2))]);
+    drop(conn);
+    // A verdict and an alert are about somebody's program: they read it in
+    // their own log.
+    c.built(&project(&c.dir.0, &[VULNERABLE], ""));
+    c.tick();
+    let conn = c.server.state.conn.lock().unwrap();
+    let whose = |kind: &str| conn.query_row("SELECT person FROM log_notes WHERE kind = ?1", [kind], |r| r.get::<_, Option<i64>>(0)).unwrap();
+    assert_eq!((whose("guard.verdict"), whose("guard.alert")), (Some(c.server.token), Some(c.server.token)));
 }
 
 /// Names in a lock file are chosen by strangers.

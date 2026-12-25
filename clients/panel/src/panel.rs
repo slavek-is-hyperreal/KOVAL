@@ -105,7 +105,7 @@ pub struct Event {
 
 type Res<T> = Result<T, KovalError>;
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
@@ -130,7 +130,7 @@ fn error_patch(e: &KovalError) -> Patch {
 }
 
 /// The login screen; also clears everything the user could see before.
-fn logged_out(error: &str) -> Patch {
+pub(crate) fn logged_out(error: &str) -> Patch {
     let mut p = view::cleared();
     p.extend(account::empty());
     p.extend(view::builds(&[], 0));
@@ -219,7 +219,9 @@ impl Panel {
             a if account::is_action(a) => self.account(&s, a, &ev.state).await,
             a => self.open_build(&s, a).await,
         };
-        Some(out.unwrap_or_else(|e| self.failed(&s, &e)))
+        let mut out = out.unwrap_or_else(|e| self.failed(&s, &e));
+        account::tell_unwritten(&s, &mut out);
+        Some(out)
     }
 
     /// An error on screen; a login that KOVAL or the provider refuses is over.
@@ -306,13 +308,16 @@ impl Panel {
             name: String,
             #[serde(default)]
             is_admin: bool,
+            #[serde(default)]
+            rights: HashMap<String, String>,
         }
         s.inner.lock().unwrap().login = login;
         let me: Whoami = self.koval.get("/whoami", Some(&self.token(s).await?)).await?;
-        s.inner.lock().unwrap().account = account::State::new(me.is_admin);
+        let audits = me.rights.get("audit.read").is_some_and(|scope| scope == "all");
+        s.inner.lock().unwrap().account = account::State::new(me.is_admin).auditing(audits);
         let mut p = logged_out("");
         p.extend(self.show_list(s, true).await?);
-        p.extend(patch! { "is_admin" => me.is_admin, "authed" => true, "who" => view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 24) });
+        p.extend(patch! { "is_admin" => me.is_admin, "audits" => audits, "audits_only" => audits && !me.is_admin, "authed" => true, "who" => view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 24) });
         Ok(p)
     }
 
@@ -583,7 +588,9 @@ impl Panel {
 
     async fn cancel(self: &Arc<Self>, s: &Arc<Session>) -> Res<Patch> {
         let Some(job) = s.inner.lock().unwrap().open.clone() else { return Ok(Patch::new()) };
-        self.koval.cancel(&job.id, &self.token(s).await?).await?;
+        if !self.koval.cancel(&job.id, &self.token(s).await?).await? {
+            s.inner.lock().unwrap().account.unwritten = true;
+        }
         let (mut p, _) = self.status_patch(s, &job).await?;
         p.insert("cancel".into(), "".into());
         Ok(p)

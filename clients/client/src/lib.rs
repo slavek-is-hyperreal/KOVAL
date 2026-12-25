@@ -7,6 +7,7 @@ pub mod client;
 pub mod config;
 mod endpoints;
 pub mod error;
+pub mod events;
 pub mod issuer;
 pub mod key;
 pub mod oidc;
@@ -19,6 +20,7 @@ pub mod verify;
 mod redirect_tests;
 
 pub use koval_lang::{self as lang, text, tr, word};
+pub use koval_log;
 
 koval_lang::languages!("pl");
 

@@ -469,6 +469,32 @@ fails with `KV-V0001` (exit 20); each comparison is a `statement.job`,
 
 `koval plugin check` ends with exit 0 (nothing found), 5 (warnings), 20 (errors, also a package that is refused) or 21 (a part was not looked at or cannot be judged); with `--json` it prints one `plugin_check` document whatever the exit code. A file that does not exist is exit 2.
 
+## 8e. The event log
+
+```bash
+koval log                                  # what you did and what is yours, the last 100 lines
+koval log --job 00000000-0000-0000-0000-000000000000       # what happened to this build, in order
+koval log --all --result refused --since 2h                # everybody's (administrators, audit.read)
+koval log check ./copy --head lasting:12:sha384:...        # a copy, without a server
+```
+
+Filters: `--job`, `--event` (names in [log.md](log.md#events)), `--result ok|refused|failed`, `--plugin`, `--since` and `--until`
+(`30m`, `2h`, `7d`, or UTC: `2026-12-25`, `2026-12-25T10:07`), `--limit`; with `--all` also `--person NUMBER` (from
+`koval token list`). Lines come oldest first, in Polish or English. What stands in quotation marks was written by others: a
+project's name may say anything. The same request again and again is one line with a number. `--all` is written into the log too.
+
+`--json` prints one document, `{"type": "events", "count", "events", "more", "damaged", "log_writable"}`; the lines are those of
+[api.md](api.md#3f-the-event-log), and the words of strangers only with `--foreign`. `more` says that `--limit` cut something off. A long log
+is read in several requests; when the server asks to wait, `koval` does.
+
+`koval log check FOLDER` reads a copy of the log's files and says for each class whether its chain is whole. It needs no
+server, no sign-in and no settings. Exit 0: whole; 20: broken, or no line was there to check; 2: the folder cannot be read. `--head` takes a
+line that an earlier check printed, which is what shows a cut or rewritten end. `--json`: `{"type": "events_check", "folder",
+"result": "whole"|"broken"|"empty", "classes", "broken", "unfinished"}`.
+
+When the server did what a command asked and could not write it into its log, `koval` says so on stderr, and with `--json`
+the document has `"event_log": "not-written"`.
+
 ## 8c. Language
 
 `koval` speaks the language of the system (English and Polish so far; `KOVAL_LANG=en` or `pl` chooses). `--json` is the same in every language. More: [translations.md](translations.md).
@@ -553,6 +579,8 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `plugin pack` | `<dir> --publisher <file> [--output <dir>]` | One unsigned file from a folder; the same files give the same bytes. |
 | `plugin sign` | `<file> --keys <dir> [--output <dir>]` | Signs a packed file with both post-quantum keys. |
 | `plugin check` | `<file> [--publisher <file>] [--against <file>] [--all]` | Examines a package before it is trusted; exit 0, 5, 20 or 21. |
+| `log` | `[--job <id>] [--all [--person <n>]] [--event <name>] [--result <r>] [--plugin <id>] [--since <time>] [--until <time>] [--limit <n>] [--foreign]` | Reads the server's event log: your own lines, or everybody's (admin). |
+| `log check` | `<folder> [--head <class:seq:digest>]...` | Checks the chains of a copy, without a server; exit 0 or 20. |
 | `probe` | `[--level quick\|standard\|full] [--cache <file>] [--save <file>] [--read <file>]` | Hardware profile of this machine, or of a saved file. |
 | `plan` | `<project> [--ref <ref>] [--profile <file>] [--target <triple>] [--binary <name>] [--package <name>] [--cmake-arg <def>]... [--configure-arg <arg>]... [--make-arg <arg>]... [--source-dir <dir>] [--recipe <file>] [--submodules <bool>] [--bin <name>]... [--swarog <mode>] [--swarog-allow <key>]... [--guard warn\|deny] [--pgo-instrument]` | Dry run of a build: what it would do, without building. |
 | `guard status` | *(none)* | The advisories on the server, the last update, the policy ([guard.md](guard.md)). |

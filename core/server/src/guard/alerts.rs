@@ -258,7 +258,7 @@ fn compare(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>,
                 "INSERT OR REPLACE INTO guard_alerts (owner, id, project, package, binary, component, finding, builds, opened_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![owner, id, program.project, program.package, program.binary, finding.component, text.0, text.1, now],
             )?;
-            crate::logbook::note(&tx, "guard.alert", None, Some(&id), None);
+            exceptions::note(&tx, "guard.alert", *owner, None, &id);
             opened.entry(*owner).or_default().push(GuardAlert { id, state: "open".into(), program: program.clone(), finding, opened_at: now, closed_at: None, closed_why: None, builds: list });
         }
         for r in known.iter().filter(|r| r.open && !seen.contains(&(*owner, r.alert.id.clone()))) {
@@ -288,7 +288,7 @@ fn compare(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>,
 
 fn close(conn: &Connection, owner: i64, id: &str, why: &str) -> Result<(), rusqlite::Error> {
     conn.execute("UPDATE guard_alerts SET closed_at = ?3, closed_why = ?4 WHERE owner = ?1 AND id = ?2 AND closed_at IS NULL", params![owner, id, clock::now_stored(), why])?;
-    crate::logbook::note(conn, "guard.alert_closed", None, Some(id), None);
+    exceptions::note(conn, "guard.alert_closed", owner, None, id);
     Ok(())
 }
 
