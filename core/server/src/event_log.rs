@@ -728,8 +728,7 @@ impl Inner {
                 }
             }
             // The newest file goes on, unless its end is already recorded.
-            if c.finished.last().is_some_and(|f| !recorded.closed.contains(&f.name) && !recorded.deleted.contains(&f.name)) {
-                let f = c.finished.pop().expect("just seen");
+            if let Some(f) = c.finished.pop_if(|f| !recorded.closed.contains(&f.name) && !recorded.deleted.contains(&f.name)) {
                 let (_, day) = parse_name(class, &f.name).expect("listed by it");
                 (c.name, c.day, c.first, c.bytes, c.until) = (f.name, day, f.first, f.bytes, f.until);
                 c.file = Some(OpenOptions::new().append(true).open(&f.path)?);
