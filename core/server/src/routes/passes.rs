@@ -235,6 +235,11 @@ pub async fn exchange_handler(State(state): State<AppState>, peer: Option<Connec
     if !throttle.allowed(from, now) {
         return refusal(Refused::TooMany("too many wrong codes from this address; wait a minute"));
     }
+    // A pass is a right: none while it cannot be written down.
+    let log = &state.auth.signin.log;
+    if !log.may_give() {
+        return crate::routes::table::log_down();
+    }
     let answer = match serde_json::from_slice::<ExchangeRequest>(&body) {
         Ok(r) => {
             let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -258,6 +263,7 @@ pub async fn exchange_handler(State(state): State<AppState>, peer: Option<Connec
                 });
             }
             if matches!(e, Refused::Code) {
+                log.unknown(from);
                 throttle.wrong(from, now);
             }
             refusal(e)

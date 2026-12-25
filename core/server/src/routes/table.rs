@@ -16,6 +16,7 @@ use crate::auth;
 use crate::passes::PASS_PREFIX;
 use crate::rights::{refused, Caller, Kind, Rights, AS_TODAY};
 use crate::rolemap::{action, Scope};
+use koval_log::event::{Entry, Event, Scope as LogScope, Uid};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
@@ -248,14 +249,63 @@ pub fn router(state: &AppState) -> Router<AppState> {
 }
 
 async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut request: Request, next: Next) -> Response {
-    match admit(&state, row, request.headers()) {
-        Ok(caller) => {
-            request.extensions_mut().insert(caller);
-            next.run(request).await
+    let log = state.auth.signin.log.clone();
+    let from = caller_address(request.headers(), request.extensions());
+    let caller = match admit(&state, row, request.headers()) {
+        Ok(caller) => caller,
+        Err(refusal) => {
+            // A valid token without any role is nobody KOVAL knows (401 is
+            // counted outside, for every route).
+            if refusal.status() == StatusCode::FORBIDDEN && refusal.extensions().get::<NoRole>().is_some() {
+                log.unknown(from);
+            }
+            return refusal;
         }
-        Err(refusal) => refusal,
+    };
+    let job = request.uri().path().strip_prefix("/build/").and_then(|p| p.split('/').next()).map(str::to_string);
+    if caller.kind != Kind::Pass {
+        log.signed_in(caller.id, caller.until, from);
     }
+    if row.poll {
+        log.poll();
+    }
+    // Reading lists and states is not written: the panel does it all day.
+    let changes = row.method != GET;
+    if changes || row.contents {
+        if let Needs(needs) = row.access {
+            for &(name, scope) in needs {
+                let scope = if caller.others || scope == ALL { LogScope::All } else { LogScope::Own };
+                log.access(caller.id, name, scope, true, job.as_deref());
+            }
+        }
+    }
+    if row.method == POST && gives(row) && !log.may_give() {
+        return log_down();
+    }
+    request.extensions_mut().insert(caller);
+    let response = next.run(request).await;
+    if row.path.ends_with("/binary") && response.status().is_success() {
+        let bytes = response.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+        let entry = Entry { job: job.as_deref().and_then(Uid::parse), ..Entry::default() };
+        log.record(&entry, Event::Download { bytes, sha384: None });
+    }
+    response
 }
+
+/// Routes whose POST gives a right or starts a job.
+fn gives(row: &Route) -> bool {
+    let Needs(needs) = row.access else { return false };
+    needs.iter().any(|n| matches!(n.0, "job.create" | "pair.create" | "invite.write" | "rights.grant"))
+}
+
+/// The answer while the event log cannot be written.
+pub(crate) fn log_down() -> Response {
+    crate::apierr::err_code(StatusCode::SERVICE_UNAVAILABLE, "KV-L0001", "the event log cannot be written, so nothing new is started and no right is given; an administrator of the server can see why in its log")
+}
+
+/// Marks the refusal of a token that carries no role.
+#[derive(Clone, Copy)]
+struct NoRole;
 
 /// Signs the request in and checks its row, before the body is read.
 #[allow(clippy::result_large_err)]
@@ -271,12 +321,19 @@ fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, R
         let pass = passes::pass_of(state, &conn, raw, row.poll)?;
         Caller { id: pass.owner, name: String::new(), kind: Kind::Pass, rights: Rights::of_pass(), others: false, until: None, pass: Some(pass) }
     } else {
-        let who = auth::authenticate(&state.auth, &conn, raw, crate::clock::now(), state.rate_limit_limit, row.poll)
-            .map_err(|e| auth::error_response(&e))?;
+        let who = auth::authenticate(&state.auth, &conn, raw, crate::clock::now(), state.rate_limit_limit, row.poll).map_err(|e| {
+            let mut response = auth::error_response(&e);
+            if matches!(e, auth::AuthError::Forbidden(_)) {
+                response.extensions_mut().insert(NoRole);
+            }
+            response
+        })?;
         Caller { id: who.token.id, name: who.token.name, kind: who.kind, rights: who.rights, others: false, until: who.until, pass: None }
     };
     for &(name, scope) in needs {
         if !caller.rights.allows(name, scope) {
+            let scope_word = if scope == ALL { LogScope::All } else { LogScope::Own };
+            state.auth.signin.log.access(caller.id, name, scope_word, false, None);
             return Err(refused(name, scope));
         }
     }

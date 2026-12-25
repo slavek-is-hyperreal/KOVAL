@@ -195,6 +195,22 @@ async fn prepare_client(raw: &str, opts: &WebhookOptions) -> Result<(reqwest::Cl
 
 /// Asynchronously delivers the WebhookPayload to a list of URLs with HMAC signing and retry backoffs.
 /// Fire-and-forget execution (doesn't block the caller). Policy comes from the environment.
+/// (job, delivered, size) of webhooks sent since the last look, for the event
+/// log; the oldest go when nobody looks.
+static SENT: std::sync::Mutex<Vec<(String, bool, u64)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn sent() -> Vec<(String, bool, u64)> {
+    std::mem::take(&mut *SENT.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+fn note_sent(job: &str, delivered: bool, bytes: usize) {
+    let mut sent = SENT.lock().unwrap_or_else(|e| e.into_inner());
+    if sent.len() >= 1000 {
+        sent.remove(0);
+    }
+    sent.push((job.to_string(), delivered, bytes as u64));
+}
+
 pub async fn deliver(payload: WebhookPayload, webhooks: Vec<(String, String)>) {
     deliver_with_opts(payload, webhooks, WebhookOptions::from_env()).await
 }
@@ -214,6 +230,7 @@ pub async fn deliver_with_opts(payload: WebhookPayload, webhooks: Vec<(String, S
 
     for (url, secret) in webhooks {
         let payload_bytes_clone = payload_bytes.clone();
+        let job = payload.job_id.clone();
 
         tokio::spawn(async move {
             let shown = redact_url(&url);
@@ -221,6 +238,7 @@ pub async fn deliver_with_opts(payload: WebhookPayload, webhooks: Vec<(String, S
                 Ok(v) => v,
                 Err(e) => {
                     eprintln!("Webhook delivery to {} refused: {}", shown, e);
+                    note_sent(&job, false, 0);
                     return;
                 }
             };
@@ -250,6 +268,7 @@ pub async fn deliver_with_opts(payload: WebhookPayload, webhooks: Vec<(String, S
                 match req.send().await {
                     // The response body is intentionally never read.
                     Ok(resp) if resp.status().is_success() => {
+                        note_sent(&job, true, payload_bytes_clone.len());
                         return; // Successfully delivered!
                     }
                     Ok(resp) => {
@@ -267,6 +286,7 @@ pub async fn deliver_with_opts(payload: WebhookPayload, webhooks: Vec<(String, S
                 }
             }
             eprintln!("Webhook delivery to {} failed after 3 attempts.", shown);
+            note_sent(&job, false, payload_bytes_clone.len());
         });
     }
 }

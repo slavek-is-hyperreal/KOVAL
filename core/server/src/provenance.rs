@@ -236,7 +236,12 @@ pub fn sign_and_store(conn: &Arc<Mutex<Connection>>, artifacts_dir: &Path, keys_
     let now = crate::clock::now_stored();
     let (idx, leaves) = {
         let c = conn.lock().unwrap();
-        log_append(&c, &leaf, &facts.job_id, &now)?
+        let appended = log_append(&c, &leaf, &facts.job_id, &now)?;
+        // The key id shortened: its algorithm's hash, 32 digits of it.
+        let key = env.signatures.first().and_then(|s| s.keyid.rsplit(':').next()).map(|h| format!("sha384:{}", h.get(..32).unwrap_or(h)));
+        let digest = koval_log::event::Digest::of(&payload);
+        crate::logbook::note(&c, "sign", Some(&facts.job_id), key.as_deref(), Some(digest.as_str()));
+        appended
     };
     let cp = bundle::sign_checkpoint(&builder_id(), &leaves, &signers)?;
     {

@@ -31,6 +31,8 @@ pub struct SignIn {
     pub passes: crate::passes::PassRequests,
     /// Refused requests for access per address (`routes::access`).
     pub access: crate::passes::Throttle,
+    /// The event log; off in most tests.
+    pub log: crate::logbook::Logbook,
     /// The way to the administrators' mailbox, if a mail server is set.
     pub mailer: Option<std::sync::Arc<crate::mail::Mailer>>,
     failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
@@ -42,6 +44,7 @@ impl Default for SignIn {
             codes: crate::passes::Throttle::named("install codes"),
             passes: Default::default(),
             access: crate::passes::Throttle::named("requests for access"),
+            log: Default::default(),
             mailer: None,
             failures: Default::default(),
         }
@@ -51,6 +54,12 @@ impl Default for SignIn {
 impl SignIn {
     pub fn with_mailer(mailer: Option<std::sync::Arc<crate::mail::Mailer>>) -> SignIn {
         SignIn { mailer, ..Default::default() }
+    }
+
+    /// The same, writing into the event log.
+    pub fn logged(mut self, log: crate::logbook::Logbook) -> SignIn {
+        self.log = log;
+        self
     }
 }
 
