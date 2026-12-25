@@ -77,6 +77,8 @@ pub struct ApiClient {
     /// Before the address of a job or of the list: "", or "/admin" for the
     /// jobs of everybody.
     jobs: &'static str,
+    /// The server did something and could not write it into its event log.
+    unwritten: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// A job id as a path and URL segment. In an address `../admin/...` would
@@ -292,7 +294,7 @@ impl ApiClient {
             .timeout(None)
             .build()
             .map_err(|e| KovalError::new(ErrorCode::Network, text!("failed to build HTTP client: {e}", e)))?;
-        Ok(Self { client, stream_client, server_url: server_url.trim_end_matches('/').to_string(), jobs: "" })
+        Ok(Self { client, stream_client, server_url: server_url.trim_end_matches('/').to_string(), jobs: "", unwritten: Default::default() })
     }
 
     /// With `all` the job calls reach the jobs of everybody (`/admin/...`):
@@ -300,6 +302,27 @@ impl ApiClient {
     pub fn of_everybody(mut self, all: bool) -> Self {
         self.jobs = if all { "/admin" } else { "" };
         self
+    }
+
+    /// What tells that something was done and not written into the server's
+    /// event log; one flag may serve several clients.
+    pub fn noting(mut self, unwritten: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
+        self.unwritten = unwritten;
+        self
+    }
+
+    /// Whether a change of this client is missing in the server's event log.
+    pub fn log_not_written(&self) -> bool {
+        self.unwritten.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// [`check`] for a request that changes something.
+    fn changed(&self, resp: Response) -> Result<Response, KovalError> {
+        let resp = check(resp)?;
+        if crate::events::not_written(resp.headers()) {
+            self.unwritten.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(resp)
     }
 
     fn url(&self, path: &str) -> String {
@@ -313,15 +336,15 @@ impl ApiClient {
     }
 
     fn post<T: Serialize, R: DeserializeOwned>(&self, path: &str, body: &T) -> Result<R, KovalError> {
-        parse(check(self.client.post(self.url(path)).json(body).send().map_err(net_err)?)?)
+        parse(self.changed(self.client.post(self.url(path)).json(body).send().map_err(net_err)?)?)
     }
 
-    fn get<R: DeserializeOwned>(&self, path: &str) -> Result<R, KovalError> {
+    pub(crate) fn get<R: DeserializeOwned>(&self, path: &str) -> Result<R, KovalError> {
         parse(check(self.client.get(self.url(path)).send().map_err(net_err)?)?)
     }
 
     fn delete(&self, path: &str) -> Result<(), KovalError> {
-        check(self.client.delete(self.url(path)).send().map_err(net_err)?).map(|_| ())
+        self.changed(self.client.delete(self.url(path)).send().map_err(net_err)?).map(|_| ())
     }
 
     /// Principals of the identity provider (blocked ones too) and the live
@@ -332,7 +355,7 @@ impl ApiClient {
 
     /// Unblocks a blocked principal (admin). Anything else is refused (400).
     pub fn restore_token(&self, id: i64) -> Result<(), KovalError> {
-        check(self.client.post(self.url(&format!("/admin/tokens/{id}/restore"))).send().map_err(net_err)?).map(|_| ())
+        self.changed(self.client.post(self.url(&format!("/admin/tokens/{id}/restore"))).send().map_err(net_err)?).map(|_| ())
     }
 
     pub fn delete_token(&self, id: i64) -> Result<(), KovalError> {
@@ -350,7 +373,7 @@ impl ApiClient {
 
     /// `POST /build/{id}/cancel`.
     pub fn cancel_job(&self, job_id: &str) -> Result<CancelAnswer, KovalError> {
-        parse(check(self.client.post(self.url(&self.job_path(job_id, "cancel")?)).send().map_err(net_err)?)?)
+        parse(self.changed(self.client.post(self.url(&self.job_path(job_id, "cancel")?)).send().map_err(net_err)?)?)
     }
 
     /// `GET /build/{id}/log`: the stored log of a job (text).
@@ -441,7 +464,7 @@ impl ApiClient {
             .multipart(form)
             .send()
             .map_err(net_err)?;
-        parse(check(resp)?)
+        parse(self.changed(resp)?)
     }
 }
 

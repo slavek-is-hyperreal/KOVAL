@@ -1,0 +1,121 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "not understood: {word}. Write for example: person=7 result=refused since=2h event=sign.in job=<id>"
+msgstr "nie rozumiem: {word}. Napisz na przykład: person=7 result=refused since=2h event=sign.in job=<id>"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "< Build"
+msgstr "< Zlecenie"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "< Builds"
+msgstr "< Zlecenia"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "Refresh"
+msgstr "Odśwież"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "Later"
+msgstr "Późniejsze"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "Older"
+msgstr "Starsze"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "Earlier"
+msgstr "Wcześniejsze"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "Newer"
+msgstr "Nowsze"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "Show all"
+msgstr "Wszystko"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "< Back"
+msgstr "< Wróć"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "This person"
+msgstr "Ta osoba"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "This build"
+msgstr "To zlecenie"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "This event"
+msgstr "To zdarzenie"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "Written by others, not by KOVAL, stands in quotation marks."
+msgstr "W cudzysłowie stoi to, co napisali inni, nie KOVAL."
+
+#: clients/panel/src/panel/account/events.rs
+msgid "What happened to the build {id} of {project} (times: UTC)"
+msgstr "Co działo się ze zleceniem {id}, projekt {project} (czas: UTC)"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "What everybody did (UTC). Search, e.g.: person=7 result=refused since=2h"
+msgstr "Co robili wszyscy (UTC). Szukaj, np.: person=7 result=refused since=2h"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "Nothing that fits in this part of the log; it is not searched to the end. Press Older to go on."
+msgstr "W tej części dziennika nic nie pasuje, ale nie jest przeszukany do końca. Naciśnij Starsze, aby szukać dalej."
+
+#: clients/panel/src/panel/account/events.rs
+msgid "Nothing in this part of the log yet; it is not searched to the end. Press Later to go on."
+msgstr "W tej części dziennika jeszcze nic nie ma, ale nie jest przeszukany do końca. Naciśnij Późniejsze, aby szukać dalej."
+
+#: clients/panel/src/panel/account/events.rs
+msgid "No line of the log fits."
+msgstr "Żaden wiersz dziennika nie pasuje."
+
+#: clients/panel/src/panel/account/events.rs
+msgid "The log has no line here."
+msgstr "Dziennik nie ma tu żadnego wiersza."
+
+#: clients/panel/src/panel/account/events.rs
+msgid "Choose a line to see all of it."
+msgstr "Wybierz wiersz, aby zobaczyć go w całości."
+
+#: clients/panel/src/panel/account/events.rs
+msgid "Your login may not read the event log of everybody (the right audit.read). What happened to a build of yours stands on its page."
+msgstr "To konto nie może czytać dziennika zdarzeń wszystkich (prawo audit.read). Co działo się z Twoim zleceniem, zobaczysz na jego stronie."
+
+#: clients/panel/src/panel/account/events.rs
+msgid "Loading..."
+msgstr "Wczytuję..."
+
+#: clients/panel/src/panel/account/events.rs
+msgid "The server has too much to do now. Press Refresh in a moment."
+msgstr "Serwer ma teraz za dużo pracy. Naciśnij Odśwież za chwilę."
+
+#: clients/panel/src/panel/account/events.rs
+msgid "The server does not know this build, or is too old to show its log."
+msgstr "Serwer nie zna tego zlecenia albo jest za stary, aby pokazać jego dziennik."
+
+#: clients/panel/src/panel/account/events.rs
+msgid "The server does not understand this question; change it."
+msgstr "Serwer nie rozumie tego pytania; zmień je."
+
+#: clients/panel/src/panel/account/events.rs
+msgid "The log could not be loaded. Press Refresh."
+msgstr "Nie udało się wczytać dziennika. Naciśnij Odśwież."
+
+#: clients/panel/src/panel/account/events.rs
+msgid "THE LOG IS DAMAGED. On the server: server admin log check"
+msgstr "DZIENNIK JEST USZKODZONY. Na serwerze: server admin log check"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "THE LOG CANNOT BE WRITTEN: no new build and no new right until repaired."
+msgstr "DZIENNIKA NIE DA SIĘ PISAĆ: do naprawy żadnych nowych budowań ani praw."
