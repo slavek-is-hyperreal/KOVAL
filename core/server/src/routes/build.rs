@@ -1,28 +1,23 @@
 use axum::{
-    extract::State,
-    http::{HeaderMap, StatusCode},
+    extract::{Extension, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
 };
 use uuid::Uuid;
 use schema::JobRequest;
 
-use crate::auth;
+use crate::rights::Caller;
 use crate::db;
 use crate::queue::{Job, QueueError};
 use crate::routes::AppState;
 
 pub async fn build_handler(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(caller): Extension<Caller>,
     body: axum::body::Bytes,
 ) -> Response {
-    // 1. Authenticate and enforce rate-limiting
     let now = crate::clock::now();
-    let token = match authenticate_build(&state, &headers, now) {
-        Ok(t) => t,
-        Err(r) => return r,
-    };
 
     let payload: JobRequest = match crate::routes::parse_json(&body) {
         Ok(p) => p,
@@ -34,6 +29,13 @@ pub async fn build_handler(
         Err(r) => return r,
     };
 
+    // An instrumented program writes profiles, which is a right of its own.
+    if job_type == "pgo_instrument" {
+        if let Err(r) = caller.require("pgo.write") {
+            return r;
+        }
+    }
+
     // 2. Gather hardware profile using target probe binary (from target device payload)
     let hardware = payload.hardware.clone();
 
@@ -44,7 +46,7 @@ pub async fn build_handler(
     let job_id = Uuid::new_v4().to_string();
     let job = Job {
         id: job_id.clone(),
-        token_id: token.id,
+        token_id: caller.id,
         project: payload.project.clone(),
         git_ref: payload.git_ref.clone(),
         hardware,
@@ -115,20 +117,6 @@ pub async fn build_handler(
             crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e))
         }
     }
-}
-
-/// The caller of a route that needs the build permission (`POST /build` and
-/// `POST /plan`): bearer token, role and rate limit.
-#[allow(clippy::result_large_err)]
-pub fn authenticate_build(state: &AppState, headers: &HeaderMap, now: crate::clock::Timestamp) -> Result<schema::Token, Response> {
-    let token_str = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "))
-        .ok_or_else(|| crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"))?;
-    let conn = state.conn.lock().unwrap();
-    auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build)
-        .map_err(|e| auth::error_response(&e))
 }
 
 /// Checks a build request: the job type and the validated CMake arguments.

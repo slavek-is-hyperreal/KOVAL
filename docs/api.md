@@ -18,7 +18,7 @@ Authorization: Bearer <token>
 - A missing, invalid, expired or revoked token gets `401`. After many failed sign-ins from one client address, a bearer that is no JWT gets `429` instead (see [Rate Limiting](#rate-limiting)).
 - A valid access token without enough role gets `403` with the code `KV-A0003` in the body. A break-glass token is an administrator's and may do everything.
 - A request body that is not valid JSON for the endpoint gets `422`.
-- Request bodies are limited to 50 MiB.
+- Request bodies are limited to 50 MiB, a hardware profile for `POST /forge/install` to 1 MiB, `POST /install-codes` and `POST /install-pass` to 4 KiB. Longer ones get `413`. The bearer is checked before the body is read.
 - Timestamps the server stores are ISO 8601 in UTC, written with the offset `+00:00` (the examples below use `Z` for brevity).
 
 Required permission per endpoint (role, each role includes the one above it):
@@ -39,10 +39,11 @@ Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP stat
 {"schema": 1, "code": "KV-A0002", "message": "Invalid token"}
 ```
 
-`code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. Exceptions: cancelling a finished job is `409` `KV-C0002`; a build that `POST /plan` sees would fail is `422` with its `KV-B` code; the deadline of `POST /plan` is `504` `KV-I0004`, with its own message. Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
+`code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`413`/`415`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. Exceptions: cancelling a finished job is `409` `KV-C0002`; a build that `POST /plan` sees would fail is `422` with its `KV-B` code; the deadline of `POST /plan` is `504` `KV-I0004`, with its own message. Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
 
 ### Rate Limiting
 The API enforces a sliding-window rate limit per principal (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`). Every authenticated request counts, with one exception: `GET /build/{id}/status` polls are counted in a separate bucket with six times the limit (default 120 per 60 seconds), so waiting for a job does not use up the budget for other requests.
+- **An install pass** has a budget of its own, of the same size: its requests do not count as its maker's, who can always withdraw it.
 - **Exceeding the limit**: the server returns `429 Too Many Requests` (`KV-R0001`) with a `Retry-After` header (seconds).
 - `koval job wait` polls every 4 seconds by default and, on a `429`, waits for `Retry-After` and keeps going.
 - **Failed sign-ins** with a bearer that is no JWT (that is, guesses at a break-glass token) are also limited per client address: after 20 within 60 seconds, further ones get the same `429` with `Retry-After`. A valid token is not refused because of failures of others at its address. The address is that of the connection (an IPv6 one counts by its /64); forwarded headers are not read, so everybody behind one reverse proxy shares one count of failures.
@@ -933,18 +934,18 @@ A computer that holds no login gets one build through a code.
 
 The code is 8 characters of 32 (no `0 1 I O`), shown `XXXX-XXXX`, typed in any letter case, valid 10 minutes, once. A new code for the same project replaces the old one; 5 codes of a person can wait at the same time, and a person gets 10 passes an hour. The server keeps only an HMAC of a code, under a key in its memory: a restart ends waiting codes.
 
-The pass lives 60 minutes at most, and 15 minutes after its result was downloaded or its build failed. It reaches `POST /forge/install` (once; project and ref come from the pass, whatever the request says; the same request again answers the same job, another one `409`) and `GET /build/{id}/status`, `/binary`, `/provenance` of that job. Everything else refuses it. The job is the person's. It ends at once when the pass is withdrawn or the account is blocked (the waiting or running job stops too), and when the server sees a newer token of the person without the build role. A role taken away at the identity provider is otherwise not seen until then.
+The pass lives 60 minutes at most, and 15 minutes after its result was downloaded or its build failed. It reaches `POST /forge/install` (once; project and ref come from the pass, whatever the request says; the same request again answers the same job, another one `409`) and `GET /build/{id}/status`, `/binary`, `/provenance` of that job. The status it gets is short: `status`, and when there is one `error_msg` (one printable line), `artifact_sha256`, `glibc_required`. Everything else refuses it. The job is the person's. It ends at once when the pass is withdrawn or the account is blocked (the waiting or running job stops too), and when the server sees a newer token of the person without the build role, or without any role of KOVAL. Newer means issued later (`iat`): an older token that is still valid makes no code after that, also after a restart of the server; one issued after the role was given back does. A role taken away at the identity provider is otherwise not seen until then.
 
-Wrong codes are limited to 5 a minute per address (IPv6: per /64); there is no limit for the whole server, so that nobody can switch pairing off. Behind a reverse proxy all clients share the proxy's address: set `KOVAL_TRUSTED_PROXY` to that address, and the server counts the last `X-Forwarded-For` entry. The command names `KOVAL_PUBLIC_URL`, else the address the request came to; set the former when the panel reaches the server on another address than other computers do.
+Wrong codes are limited to 5 a minute per address (IPv6: per /64); there is no limit for the whole server, so that nobody can switch pairing off. Behind a reverse proxy all clients share the proxy's address: set `KOVAL_TRUSTED_PROXY` to that address, and the server counts the last `X-Forwarded-For` entry (with or without a port). The command names `KOVAL_PUBLIC_URL`, else the address the request came to; set the former when the panel reaches the server on another address than other computers do.
 
 #### `POST /install-codes`
-Body `{"project": "https://…", "ref": "main"}` (`ref` optional: the default branch). `201` `{"id", "code", "expires_in": 600, "server", "project", "ref", "command"}`; `400` bad project or ref; `403` not a person who may build; `429` five codes waiting.
+Body `{"project": "https://…", "ref": "main"}` (`ref` optional: the default branch). `201` `{"id", "code", "expires_in": 600, "server", "project", "ref", "command"}`; `400` bad project or ref; `403` not a person who may build, or a newer token of theirs came without the build role; `429` five codes waiting.
 
 #### `GET /install-codes`, `DELETE /install-codes/{id}`
 One's own codes and passes of the last hour and the living ones: `{"id", "state": "code"|"pass"|"ended", "project", "ref", "made_at", "made_from", "expires_in", "used_from", "job_id", "note"}`; `note` says why one was refused or ended. `DELETE` answers `204`, `404` for somebody else's.
 
 #### `POST /install-pass` (public)
-Body `{"code", "project", "ref"}`. `200` `{"pass", "maker", "expires_in": 3600}`. A wrong, used, expired or other project's code all get the same `403`; `429` after too many.
+Body `{"code", "project", "ref"}`. `200` `{"pass", "maker", "expires_in": 3600}`. A wrong, used, expired or other project's code all get the same `403`; `429` after too many. `415` for a `Content-Type` other than `application/json`; that is no try.
 
 ---
 
@@ -968,11 +969,10 @@ The script runs on Linux where `uname -m` says `x86_64`, `aarch64`, `i686` or `a
 All values are validated before rendering and rejected with **400 Bad Request** otherwise, and are emitted into the script as single-quoted shell literals:
 - **project**: 1-2048 chars from `[A-Za-z0-9._~:/@+-]`, and the rules of [Source addresses](#source-addresses).
 - **ref**: same rules as git refs for builds (`[A-Za-z0-9._/-]`, max 256, no leading `-`, no `..`).
-- **token**: up to 512 chars from `[A-Za-z0-9._~+/=-]`.
-- **Host header**: `host[:port]` (`[A-Za-z0-9.:\[\]-]`, max 255). If the server environment variable `KOVAL_PUBLIC_URL` (e.g. `https://koval.example.com`) is set, it is used as the server URL instead of the Host header.
+- **Host header**: `host[:port]` (a name of `[A-Za-z0-9.-]`, an IPv4 address or an IPv6 one in brackets; max 255). The script names the server with `https`, and with `http` only for this computer (`localhost`, `127.0.0.1`, `[::1]`). If the server environment variable `KOVAL_PUBLIC_URL` (e.g. `https://koval.example.com`) is set, it is used as the server URL instead of the Host header.
 
 ##### Response Schema
-- **200 OK**: Returns shell installer script as `text/x-shellscript`.
+- **200 OK**: Returns shell installer script as `text/x-shellscript`. It is made for the `Host` of the request, so caches must not keep it (`Cache-Control: no-store`, `Vary: Host`).
 
 ##### What the script checks
 - **Checksum.** The SHA-256 of the downloaded archive is compared with the one the server states, computed by `sha256sum`, `shasum`, `openssl` or `busybox`. Without any of them the script stops before it measures or builds. It also stops when the server states none. `KOVAL_ALLOW_NO_CHECKSUM=1` accepts such an unchecked download; it never accepts a checksum that differs. An equal checksum finds transfer damage, not who made the file.

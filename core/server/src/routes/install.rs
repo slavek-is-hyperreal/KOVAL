@@ -1,12 +1,12 @@
 use axum::{
-    extract::{Path, Query, State, Json},
+    extract::{Extension, Path, Query, State, Json},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use uuid::Uuid;
 use serde::Deserialize;
 use crate::routes::AppState;
-use crate::auth;
+use crate::rights::Caller;
 use crate::db;
 use crate::queue::{Job, QueueError};
 
@@ -73,18 +73,29 @@ pub fn validate_install_project(project: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Validate a `host[:port]` string (also bracketed IPv6 literals).
-pub fn validate_host(host: &str) -> Result<(), &'static str> {
-    if host.is_empty() || host.len() > 255 {
+/// Reads `host[:port]`, where an IPv6 address stands in brackets. Returns the
+/// host alone, with its brackets.
+pub fn validate_host(value: &str) -> Result<&str, &'static str> {
+    if value.is_empty() || value.len() > 255 {
         return Err("Invalid host: length");
     }
-    if !host
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
-    {
+    let (host, rest) = match value.find(']') {
+        Some(end) if value.starts_with('[') => {
+            value[1..end].parse::<std::net::Ipv6Addr>().map_err(|_| "Invalid host: not an IPv6 address")?;
+            value.split_at(end + 1)
+        }
+        _ => value.split_at(value.find(':').unwrap_or(value.len())),
+    };
+    if !host.starts_with('[') && (host.is_empty() || !host.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))) {
         return Err("Invalid host: character not allowed");
     }
-    Ok(())
+    if !rest.is_empty() {
+        let port = rest.strip_prefix(':').filter(|p| p.bytes().all(|c| c.is_ascii_digit())).and_then(|p| p.parse::<u16>().ok());
+        if port.is_none_or(|p| p == 0) {
+            return Err("Invalid host: port");
+        }
+    }
+    Ok(host)
 }
 
 /// Determine the base URL used inside the script. A configured public URL
@@ -100,9 +111,7 @@ pub fn resolve_server_url(host_header: Option<&str>, public_url: Option<&str>) -
         return Ok(u.to_string());
     }
     let host = host_header.unwrap_or("localhost:8090");
-    validate_host(host)?;
-    let name = host.rsplit_once(':').map_or(host, |(n, _)| n);
-    let scheme = if matches!(name, "localhost" | "127.0.0.1" | "0.0.0.0") {
+    let scheme = if matches!(validate_host(host)?, "localhost" | "127.0.0.1" | "0.0.0.0" | "[::1]") {
         "http"
     } else {
         "https"
@@ -207,6 +216,9 @@ pub async fn install_script_handler(
         [
             (axum::http::header::CONTENT_TYPE, "text/x-shellscript"),
             (axum::http::header::CONTENT_DISPOSITION, "attachment; filename=\"install.sh\""),
+            // The script names the server by the Host of this one request.
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+            (axum::http::header::VARY, "Host"),
         ],
         rendered,
     )
@@ -237,30 +249,16 @@ pub async fn static_probe_handler(
 
 pub async fn forge_install_handler(
     State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
     headers: HeaderMap,
     Query(params): Query<ForgeInstallParams>,
     body: axum::body::Bytes,
 ) -> axum::response::Response {
-    // 1. Authenticate and enforce rate-limiting, before the body is looked at.
-    let Some(token_str) = crate::routes::passes::bearer(&headers) else {
-        return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header");
-    };
+    // The pass itself is looked up again under the lock that stores.
+    let token_str = crate::routes::passes::bearer(&headers).unwrap_or_default();
+    let with_pass = caller.pass.is_some();
+    let owner = caller.id;
     let now = crate::clock::now();
-    let with_pass = token_str.starts_with(crate::passes::PASS_PREFIX);
-    let owner = {
-        let conn = state.conn.lock().unwrap();
-        if with_pass {
-            match crate::routes::passes::pass_of(&state, &conn, token_str, false) {
-                Ok(pass) => pass.owner,
-                Err(r) => return r,
-            }
-        } else {
-            match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build) {
-                Ok(t) => t.id,
-                Err(e) => return auth::error_response(&e),
-            }
-        }
-    };
     let hardware: schema::HardwareProfile = match crate::routes::parse_json(&body) {
         Ok(h) => h,
         Err(r) => return r,
@@ -321,13 +319,20 @@ pub async fn forge_install_handler(
     };
 
     // 4. Save job state in database. A pass makes one job: looked at and bound
-    // under one lock, so two requests at once make one.
+    // under one lock, so two requests at once make one. In one transaction with
+    // the job, so that a pass is never spent on a job that does not exist.
     let mut bound = None;
     {
         let conn = state.conn.lock().unwrap();
         if let Err(r) = crate::routes::still_active(&conn, job.token_id) {
             return r;
         }
+        let failed = |e: rusqlite::Error| crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
+        // Whatever returns below without the commit leaves nothing behind.
+        let conn = match conn.unchecked_transaction() {
+            Ok(tx) => tx,
+            Err(e) => return failed(e),
+        };
         if with_pass {
             let pass = match crate::passes::find(&conn, token_str, crate::clock::unix_now()) {
                 Ok(p) => p,
@@ -342,7 +347,6 @@ pub async fn forge_install_handler(
             if let Err(e) = crate::passes::bind(&conn, pass.id, Some(&job.id), Some(&request_hash)) {
                 return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e));
             }
-            eprintln!("install pass {}: build {} begun", pass.id, job.id);
             bound = Some(pass.id);
         }
         if let Err(e) = db::insert_job(
@@ -356,10 +360,13 @@ pub async fn forge_install_handler(
             &job.job_type,
             job.pgo_source_job_id.as_deref(),
         ) {
-            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
+            return failed(e);
         }
-        if let Err(e) = db::set_job_request(&conn, &job) {
-            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
+        if let Err(e) = db::set_job_request(&conn, &job).and_then(|()| conn.commit()) {
+            return failed(e);
+        }
+        if let Some(id) = bound {
+            eprintln!("install pass {id}: build {} begun", job.id);
         }
     }
 
@@ -372,27 +379,20 @@ pub async fn forge_install_handler(
             });
             (StatusCode::OK, Json(response_body)).into_response()
         }
-        Err(QueueError::QueueFull) => {
-            {
-                let conn = state.conn.lock().unwrap();
-                let finished_now = crate::clock::now_stored();
-                db::update_job_status(
-                    &conn,
-                    &job_id,
-                    "failed",
-                    None,
-                    Some(&finished_now),
-                    Some("Build queue is full. Service temporarily unavailable."),
-                ).ok();
-                // the pass may try again
-                if let Some(id) = bound {
-                    crate::passes::bind(&conn, id, None, None).ok();
-                }
+        Err(e) => {
+            let (status, why) = match e {
+                QueueError::QueueFull => (StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.".to_string()),
+                QueueError::SendError(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e)),
+            };
+            let conn = state.conn.lock().unwrap();
+            let finished_now = crate::clock::now_stored();
+            let note = "The build could not be queued. Service temporarily unavailable.";
+            db::update_job_status(&conn, &job_id, "failed", None, Some(&finished_now), Some(note)).ok();
+            // the pass may try again
+            if let Some(id) = bound {
+                crate::passes::bind(&conn, id, None, None).ok();
             }
-            crate::apierr::err(StatusCode::SERVICE_UNAVAILABLE, "Build queue is full. Try again later.")
-        }
-        Err(QueueError::SendError(e)) => {
-            crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Job dispatch failed: {}", e))
+            crate::apierr::err(status, why)
         }
     }
 }
@@ -435,7 +435,6 @@ mod tests {
     use axum::{
         body::Body,
         http::{header, Request, StatusCode},
-        routing::{get, post},
         Router,
     };
     use tower::util::ServiceExt;
@@ -465,12 +464,7 @@ mod tests {
             plans: Default::default(),
         };
 
-        let router = Router::new()
-            .route("/build", post(crate::routes::build::build_handler))
-            .route("/probe/static/:arch", get(super::static_probe_handler))
-            .route("/install/:project", get(super::install_script_handler))
-            .route("/forge/install", post(super::forge_install_handler))
-            .with_state(state);
+        let router = crate::router(state);
 
         (router, rx)
     }
@@ -638,9 +632,28 @@ mod tests {
 
     #[test]
     fn only_this_computer_is_addressed_over_http() {
-        for (host, scheme) in [("localhost:8090", "http"), ("127.0.0.1", "http"), ("127.0.0.1.example.org", "https"), ("localhost.example.org:80", "https")] {
+        for (host, scheme) in [("localhost:8090", "http"), ("127.0.0.1", "http"), ("[::1]:8090", "http"), ("127.0.0.1.example.org", "https"), ("localhost.example.org:80", "https")] {
             assert!(resolve_server_url(Some(host), None).unwrap().starts_with(&format!("{scheme}://")), "{host}");
         }
+    }
+
+    #[test]
+    fn a_host_is_a_name_or_an_address_and_a_port() {
+        for (value, host) in [("k.example.org", "k.example.org"), ("k.example.org:8443", "k.example.org"), ("10.0.0.1:80", "10.0.0.1"), ("[2001:db8::1]:80", "[2001:db8::1]"), ("[::1]", "[::1]")] {
+            assert_eq!(validate_host(value), Ok(host));
+        }
+        for bad in ["", ":80", "k:", "k:0", "k:65536", "k:notaport", "k:+80", "a:b:c", "::1", "[::1", "::1]", "[::1]x", "[::1]80", "[k]", "[]", "k]:80", "a@b", "a/b"] {
+            assert!(validate_host(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_script_is_rendered_for_one_host_only() {
+        let (app, _rx) = build_test_router();
+        let req = Request::builder().uri("/install/p").header(header::HOST, "k.example.org").body(Body::empty()).unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!([&res.headers()["vary"], &res.headers()["cache-control"]], ["Host", "no-store"]);
+        assert_eq!(get_install("/install/p", "k.example.org:notaport").await.0, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

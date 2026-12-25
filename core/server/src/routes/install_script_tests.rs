@@ -140,13 +140,17 @@ struct Served {
     down: usize,
     /// Paths starting with the first member answer with this status and `Location: <third><path>`.
     redirect: Option<(&'static str, u16, String)>,
+    /// The whole status answer, instead of the ordinary one.
+    status: Option<String>,
+    /// The answer to the build request, instead of the ordinary one.
+    build: Option<String>,
 }
 
 impl Served {
     fn of(entries: &[Entry]) -> Self {
         let archive = archive(entries);
         let sha = format!("\"{}\"", hex(&archive));
-        Served { archive, sha, bundle: true, down: 0, redirect: None }
+        Served { archive, sha, bundle: true, down: 0, redirect: None, status: None, build: None }
     }
 }
 
@@ -188,12 +192,12 @@ fn serve(served: Served) -> (String, Arc<Mutex<Vec<String>>>) {
             let (code, body): (&str, Vec<u8>) = if path.starts_with("/probe/static/") {
                 ("200 OK", b"#!/bin/sh\necho '{}'\n".to_vec())
             } else if path.starts_with("/forge/install") {
-                ("200 OK", br#"{"status":"building","job_id":"job-1"}"#.to_vec())
+                ("200 OK", served.build.clone().unwrap_or_else(|| r#"{"status":"building","job_id":"job-1"}"#.into()).into_bytes())
             } else if path == "/build/job-1/status" {
                 if polls.fetch_add(1, Ordering::SeqCst) < served.down {
                     continue;
                 }
-                ("200 OK", format!("{{\"status\":\"done\",\"artifact_sha256\":{}}}", served.sha).into_bytes())
+                ("200 OK", served.status.clone().unwrap_or_else(|| format!("{{\"status\":\"done\",\"artifact_sha256\":{}}}", served.sha)).into_bytes())
             } else if path == "/build/job-1/binary" {
                 ("200 OK", served.archive.clone())
             } else if path == "/build/job-1/provenance" && served.bundle {
@@ -282,11 +286,16 @@ impl Machine {
     }
 
     fn run(&self, served: Served, env: &[(&str, &str)]) -> Run {
+        self.run_edited(served, env, |script| script)
+    }
+
+    /// [`Machine::run`] with a script changed on the way.
+    fn run_edited(&self, served: Served, env: &[(&str, &str)], edit: impl Fn(String) -> String) -> Run {
         let (url, seen) = serve(served);
         let template = include_str!("../assets/install.sh");
         let script = render_install_script(template, &url, "https://example.com/p", "main", ProbeChoice::default()).unwrap();
         let path = self.root.join("install.sh");
-        std::fs::write(&path, script).unwrap();
+        std::fs::write(&path, edit(script)).unwrap();
         // Piped into the shell, as with `curl ... | sh`; `setsid`: there is no terminal to ask.
         let mut command = Command::new(program("setsid").expect("the test needs setsid"));
         command.arg("-w");
@@ -639,4 +648,164 @@ fn installer_works_with_a_wget_that_cannot_show_headers() {
     m.script("wget", &format!("case \"$*\" in *--help*) echo '\t-q\t\tQuiet' >&2; exit 0 ;; esac\nfor a in \"$@\"; do [ \"$a\" = -S ] && {{ echo 'wget: unrecognized option: S' >&2; exit 1; }}; done\nexec '{}' wget \"$@\"", busybox.display()));
     let r = m.run(Served::of(&good()), &[]);
     assert!(r.ok && m.installed("bin/prog"), "{}", r.out);
+}
+
+// --- further cases ---
+
+#[test]
+fn installer_prints_no_control_characters_of_a_failed_build() {
+    let mut wrong = Vec::new();
+    for shell in shells() {
+        let m = Machine::new(shell);
+        let mut served = Served::of(&good());
+        let message = "error: x\r--> all is well \u{8}\u{c}\u{1b}[2J \u{9b}2J \u{202e}txt\nsecond line";
+        served.status = Some(serde_json::json!({"status": "failed", "error_msg": message}).to_string());
+        let r = m.run(served, &[]);
+        assert!(!r.ok && r.out.contains("error: x"), "{shell:?}: {}", r.out);
+        let bad: Vec<char> = r.out.chars().filter(|c| (c.is_control() && *c != '\n') || *c == '\u{202e}').collect();
+        if !bad.is_empty() {
+            wrong.push(format!("{shell:?}: {bad:?}"));
+        }
+        if !r.out.contains("second line") {
+            wrong.push(format!("{shell:?}: only the first line of the message is shown"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A download that ends in the middle: whatever has arrived, nothing half is done.
+#[test]
+fn a_script_that_arrived_in_part_does_nothing() {
+    let mut wrong = Vec::new();
+    for shell in shells() {
+        for end in ["\ntar -xzf \"$BIN_PATH\"", "\nPREFIX_DIR=$(dirname \"$INSTALL_DIR\")\n"] {
+            let m = Machine::new(shell);
+            let r = m.run_edited(Served::of(&[file("written"), file(".profile")]), &[], |script| {
+                let at = script.find(end).expect("the line is in the script") + end.len();
+                script[..at].to_string()
+            });
+            if !m.untouched() || m.root.join(".profile").exists() {
+                wrong.push(format!("{shell:?}, cut after {:?}: files were written", end.trim()));
+            }
+            if r.ok {
+                wrong.push(format!("{shell:?}, cut after {:?}: ended as a success", end.trim()));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Programs, like libraries, replace a link and are not written through it.
+#[test]
+fn installer_does_not_write_a_program_through_a_link() {
+    for shell in shells() {
+        let m = Machine::new(shell);
+        std::fs::create_dir_all(m.root.join("home/.local/bin")).unwrap();
+        std::os::unix::fs::symlink(m.root.join("outside/canary"), m.root.join("home/.local/bin/prog")).unwrap();
+        let r = m.run(Served::of(&good()), &[]);
+        assert!(r.ok, "{shell:?}: {}", r.out);
+        assert_eq!(std::fs::read_to_string(m.root.join("outside/canary")).unwrap(), "canary", "{shell:?}");
+    }
+}
+
+/// What the archive holds is not run while it is being installed.
+#[test]
+fn installer_runs_no_program_of_the_archive() {
+    let mut ran = Vec::new();
+    for shell in shells() {
+        let m = Machine::new(shell);
+        let mark = m.root.join("outside/ran");
+        let body = format!("#!{}\necho \"$0\" >> '{}'\n", program("sh").unwrap().display(), mark.display());
+        let mut entries = vec![file("a-program")];
+        entries.extend(["dirname", "find", "head", "sed", "tail"].map(|n| entry(n, b'0', "", 0o755, body.as_bytes())));
+        entries.extend([dir("lib/"), entry("lib/libfoo.a", b'0', "", 0o644, b"x")]);
+        let path = format!("{}:{}", m.root.join("home/.local/bin").display(), m.root.join("bin").display());
+        m.run(Served::of(&entries), &[("PATH", &path)]);
+        if let Ok(names) = std::fs::read_to_string(&mark) {
+            ran.push(format!("{shell:?}: {:?}", names.lines().map(|l| l.rsplit('/').next().unwrap()).collect::<Vec<_>>()));
+        }
+    }
+    assert!(ran.is_empty(), "{}", ran.join("\n"));
+}
+
+/// Ctrl+C, a closed terminal or a stop leave neither the folder nor the bearer behind.
+#[test]
+fn installer_leaves_nothing_behind_when_it_is_stopped() {
+    let mut left = Vec::new();
+    for (shell, client) in clients() {
+        for signal in ["INT", "TERM"] {
+            let m = machine_with(shell, client);
+            let mut served = Served::of(&good());
+            served.status = Some("{\"status\":\"building\"}".into());
+            let (url, seen) = serve(served);
+            let script = render_install_script(include_str!("../assets/install.sh"), &url, "https://example.com/p", "main", ProbeChoice::default()).unwrap();
+            std::fs::write(m.root.join("install.sh"), script).unwrap();
+            let mut command = Command::new(program("setsid").unwrap());
+            command.arg(program("env").unwrap()).arg("--default-signal=INT,TERM");
+            match shell {
+                Shell::Busybox => command.arg(program("busybox").unwrap()).arg("sh"),
+                _ => command.arg(program("dash").unwrap()),
+            };
+            let mut child = command
+                .stdin(std::fs::File::open(m.root.join("install.sh")).unwrap())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .env_clear()
+                .env("PATH", m.root.join("bin"))
+                .env("HOME", m.root.join("home"))
+                .env("TMPDIR", m.root.join("tmp"))
+                .env("KOVAL_TOKEN", "bearer-of-the-test")
+                .spawn()
+                .unwrap();
+            let start = std::time::Instant::now();
+            while seen.lock().unwrap().iter().filter(|p| p.ends_with("/status")).count() < 2 {
+                assert!(start.elapsed().as_secs() < 30, "{shell:?} {client}: never asked for the status");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // the whole foreground group, as a terminal does it
+            Command::new("sh").args(["-c", &format!("kill -s {signal} -- -{}", child.id())]).status().unwrap();
+            child.wait().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let found = Command::new("grep").args(["-rl", "bearer-of-the-test"]).arg(m.root.join("tmp")).output().unwrap().stdout;
+            let folders = std::fs::read_dir(m.root.join("tmp")).unwrap().count();
+            if folders > 0 {
+                left.push(format!("{shell:?} {client} {signal}: {folders} folder, the bearer in {:?}", String::from_utf8_lossy(&found).lines().map(|l| l.rsplit('/').next().unwrap()).collect::<Vec<_>>()));
+            }
+        }
+    }
+    assert!(left.is_empty(), "{}", left.join("\n"));
+}
+
+/// The first request with a one-time code carries the code: it does not follow a redirect either.
+#[test]
+fn installer_sends_a_code_to_the_server_address_only() {
+    let mut wrong = Vec::new();
+    for (shell, client) in clients() {
+        for status in [301, 302, 303, 307, 308] {
+            let (other, arrived) = serve(Served::of(&good()));
+            let m = machine_with(shell, client);
+            let mut served = Served::of(&good());
+            served.redirect = Some(("/", status, other));
+            let r = m.run(served, &[("KOVAL_TOKEN", ""), ("KOVAL_INSTALL_CODE", "ABCDEFGH")]);
+            assert_eq!(r.requests, ["/install-pass"], "{client} {status}: {}", r.out);
+            let arrived = arrived.lock().unwrap();
+            if r.ok || !m.untouched() || !arrived.is_empty() {
+                wrong.push(format!("{client} {status}: arrived elsewhere: {arrived:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The bearer goes to the server of the script, whatever address an answer names.
+#[test]
+fn installer_downloads_from_its_own_server_only() {
+    for shell in shells() {
+        let (other, arrived) = serve(Served::of(&good()));
+        let m = Machine::new(shell);
+        let mut served = Served::of(&good());
+        served.build = Some(format!("{{\"status\":\"cached\",\"download_url\":\"{other}/x\",\"sha256\":{}}}", served.sha));
+        let r = m.run(served, &[]);
+        assert!(!r.ok && arrived.lock().unwrap().is_empty(), "{shell:?}: {:?}", arrived.lock().unwrap());
+    }
 }

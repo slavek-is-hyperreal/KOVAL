@@ -2,12 +2,11 @@
 //! instrumented job, and which files of which upload are merged.
 
 use crate::queue::{Job, JobQueue};
-use crate::routes::{self, AppState};
+use crate::routes::AppState;
 use crate::{auth, db};
 use axum::{
     body::Body,
     http::{header, Request, StatusCode},
-    routing::post,
     Router,
 };
 use serde_json::{json, Value};
@@ -50,10 +49,7 @@ fn server_on(root: PathBuf, conn: rusqlite::Connection) -> Server {
         streams: Default::default(),
         plans: Default::default(),
     };
-    let app = Router::new()
-        .route("/build", post(routes::build::build_handler))
-        .route("/pgo/profiles/:id", post(routes::pgo::upload_profiles_handler))
-        .with_state(state.clone());
+    let app = crate::router(state.clone());
     Server { app, state, jobs, root }
 }
 

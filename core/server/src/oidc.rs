@@ -6,6 +6,7 @@
 //! before the handlers run (a handler holds a std mutex and cannot await).
 
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
+use crate::rolemap::{Decision, RoleMap, Today};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -13,6 +14,15 @@ use std::time::{Duration, Instant};
 
 /// Minimum time between two JWKS fetches, whatever the cause.
 pub const JWKS_MIN_REFETCH: Duration = Duration::from_secs(30);
+/// Keys older than this are asked for again although they are known: a key the
+/// provider has removed must not stay good.
+pub const JWKS_FRESH: Duration = Duration::from_secs(10 * 60);
+/// While the provider does not answer, the last keys stay good this long after
+/// it gave them (as long as `rotate-keys.sh` keeps an old key); then nobody
+/// signs in with a token until it answers. Break-glass needs no keys.
+pub const JWKS_KEEP: Duration = Duration::from_secs(3600);
+/// The largest discovery document or key set that is read.
+const MAX_DOCUMENT: usize = 512 * 1024;
 /// Allowed clock skew for `exp` and `nbf`.
 pub const CLOCK_SKEW_S: u64 = 60;
 
@@ -131,7 +141,36 @@ pub struct Identity {
     pub sub: String,
     pub preferred_username: Option<String>,
     pub azp: String,
+    /// The roles the token carries, before any ceiling of its program.
     pub roles: Roles,
+    /// Until when the token holds.
+    pub exp: Option<u64>,
+    /// Who this is and what this request may do (`crate::rolemap`).
+    pub decision: Decision,
+}
+
+/// A token of the provider that is good in itself, whatever it allows.
+#[derive(Debug)]
+pub struct Verified {
+    pub sub: String,
+    /// When the provider says it issued the token.
+    pub iat: Option<u64>,
+    /// `NoRole` when the token is good and carries no KOVAL role.
+    pub identity: Result<Identity, OidcError>,
+}
+
+/// The mapping while no role file is configured. Task 4 reads the file here.
+fn built_in(cfg: &OidcConfig) -> RoleMap {
+    let allowed: Vec<&str> = cfg.allowed_clients.iter().map(String::as_str).collect();
+    let services: Vec<&str> = cfg.service_clients.iter().map(String::as_str).collect();
+    RoleMap::built_in(&Today {
+        issuer: &cfg.issuer,
+        audience: &cfg.audience,
+        role_client: &cfg.role_client,
+        cli_client_id: &cfg.cli_client_id,
+        allowed_clients: &allowed,
+        service_clients: &services,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,12 +191,12 @@ struct ClientRoles {
 struct Claims {
     sub: String,
     // A time claim that is present must be a whole number.
-    #[serde(default, rename = "exp", deserialize_with = "whole_number")]
-    _exp: Option<u64>,
+    #[serde(default, deserialize_with = "whole_number")]
+    exp: Option<u64>,
     #[serde(default, rename = "nbf", deserialize_with = "whole_number")]
     _nbf: Option<u64>,
-    #[serde(default, rename = "iat", deserialize_with = "whole_number")]
-    _iat: Option<u64>,
+    #[serde(default, deserialize_with = "whole_number")]
+    iat: Option<u64>,
     azp: Option<String>,
     typ: Option<String>,
     preferred_username: Option<String>,
@@ -212,14 +251,83 @@ fn key_from_jwk(j: &Jwk) -> Option<(String, CachedKey)> {
 
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
+/// Where the provider's keys come from, and the ones it gave.
+struct KeySource {
+    issuer: String,
+    http: reqwest::Client,
+    /// The keys and when the provider gave them (never yet: `None`).
+    keys: RwLock<(HashMap<String, CachedKey>, Option<Instant>)>,
+    jwks_uri: RwLock<Option<String>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Have {
+    Fresh,
+    /// Still good; the provider should be asked again.
+    Old,
+    No,
+}
+
 pub struct OidcVerifier {
     cfg: OidcConfig,
-    http: reqwest::Client,
-    keys: RwLock<HashMap<String, CachedKey>>,
-    jwks_uri: RwLock<Option<String>>,
+    map: std::sync::OnceLock<RoleMap>,
+    source: Arc<KeySource>,
     /// Serializes fetches (single flight) and remembers the last attempt.
-    last_fetch: tokio::sync::Mutex<Option<Instant>>,
+    last_fetch: Arc<tokio::sync::Mutex<Option<Instant>>>,
     clock: Clock,
+}
+
+impl KeySource {
+    async fn fetch(&self) -> Result<HashMap<String, CachedKey>, String> {
+        let known = self.jwks_uri.read().unwrap().clone();
+        let uri = match known {
+            Some(u) => u,
+            None => {
+                let doc: serde_json::Value = self.get(&format!("{}/.well-known/openid-configuration", self.issuer)).await?;
+                if doc.get("issuer").and_then(|v| v.as_str()) != Some(self.issuer.as_str()) {
+                    return Err("discovery issuer does not match KOVAL_OIDC_ISSUER".into());
+                }
+                let u = doc.get("jwks_uri").and_then(|v| v.as_str()).ok_or("discovery has no jwks_uri")?.to_string();
+                if !jwks_uri_is_acceptable(&self.issuer, &u) {
+                    return Err("the jwks_uri of the provider must be https (plain http only for loopback)".into());
+                }
+                *self.jwks_uri.write().unwrap() = Some(u.clone());
+                u
+            }
+        };
+        let set: JwkSet = self.get(&uri).await.inspect_err(|_| {
+            // The provider may have moved it: the next attempt asks again where the keys are.
+            *self.jwks_uri.write().unwrap() = None;
+        })?;
+        Ok(set.keys.iter().filter_map(key_from_jwk).collect())
+    }
+
+    /// A JSON document from exactly this address, of a bounded size.
+    async fn get<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T, String> {
+        let mut r = self.http.get(url).send().await.map_err(|e| e.to_string())?;
+        // Also a redirect is no answer.
+        if r.status() != reqwest::StatusCode::OK {
+            return Err(format!("{url} answered {}", r.status()));
+        }
+        let mut body = Vec::new();
+        while let Some(part) = r.chunk().await.map_err(|e| e.to_string())? {
+            if body.len() + part.len() > MAX_DOCUMENT {
+                return Err(format!("{url} answered more than {MAX_DOCUMENT} bytes"));
+            }
+            body.extend_from_slice(&part);
+        }
+        serde_json::from_slice(&body).map_err(|e| format!("{url}: {e}"))
+    }
+}
+
+/// OpenID Connect Discovery 1.0, section 3: `jwks_uri` is https. As with the
+/// issuer, http is taken for loopback, and only from an issuer that is http itself.
+/// Some providers put a query into it.
+fn jwks_uri_is_acceptable(issuer: &str, uri: &str) -> bool {
+    let address = uri.split('?').next().unwrap_or("");
+    schema::issuer_url_is_acceptable(address)
+        && !uri.contains(|c: char| c.is_whitespace() || c.is_control() || c == '#')
+        && (address.starts_with("https://") || issuer.starts_with("http://"))
 }
 
 impl OidcVerifier {
@@ -228,73 +336,95 @@ impl OidcVerifier {
     }
 
     pub fn with_clock(cfg: OidcConfig, clock: Clock) -> Self {
+        // The keys belong to the issuer only when they come from the address it names (RFC 8725, 3.8).
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("http client");
-        OidcVerifier { cfg, http, keys: RwLock::new(HashMap::new()), jwks_uri: RwLock::new(None), last_fetch: tokio::sync::Mutex::new(None), clock }
+        let source = Arc::new(KeySource { issuer: cfg.issuer.clone(), http, keys: Default::default(), jwks_uri: Default::default() });
+        OidcVerifier { cfg, map: Default::default(), source, last_fetch: Default::default(), clock }
     }
 
     pub fn config(&self) -> &OidcConfig {
         &self.cfg
     }
 
-    /// Makes sure the key for `token`'s `kid` is cached, fetching the JWKS when
-    /// it is unknown. At most one fetch per `JWKS_MIN_REFETCH` for the whole
-    /// process, so a flood of bogus `kid`s cannot hammer Keycloak. Tokens with a
-    /// disallowed algorithm or without `kid` never trigger a fetch.
+    /// Tests only: another mapping than the built-in one, before the first sign-in.
+    #[cfg(test)]
+    pub(crate) fn set_map(&self, map: RoleMap) {
+        assert!(self.map.set(map).is_ok(), "the mapping is in use already");
+    }
+
+    /// Makes sure the key for `token`'s `kid` is cached, asking the provider
+    /// when it is unknown or was given more than `JWKS_FRESH` ago. At most one
+    /// fetch per `JWKS_MIN_REFETCH` for the whole process, whatever the cause
+    /// and also after a failure, so a flood of bogus `kid`s cannot hammer
+    /// Keycloak. Tokens with a disallowed algorithm or without `kid` never
+    /// trigger a fetch.
     pub async fn prepare(&self, token: &str) {
         let Ok(h) = decode_header(token) else { return };
         if !self.cfg.algs.contains(&h.alg) {
             return;
         }
         let Some(kid) = h.kid else { return };
-        if self.keys.read().unwrap().contains_key(&kid) {
-            return;
-        }
-        let mut last = self.last_fetch.lock().await;
+        let mut last = match self.have(&kid) {
+            Have::Fresh => return,
+            // One request asks; the others go on with the key they have, so a
+            // provider that hangs does not hold up everybody.
+            Have::Old => match self.last_fetch.clone().try_lock_owned() {
+                Ok(l) => l,
+                Err(_) => return,
+            },
+            Have::No => self.last_fetch.clone().lock_owned().await,
+        };
         // Another request may have fetched while this one waited for the lock.
-        if self.keys.read().unwrap().contains_key(&kid) {
+        if self.have(&kid) == Have::Fresh {
             return;
         }
         let now = (self.clock)();
-        if let Some(t) = *last {
-            if now.saturating_duration_since(t) < JWKS_MIN_REFETCH {
-                return;
-            }
+        if last.is_some_and(|t| now.saturating_duration_since(t) < JWKS_MIN_REFETCH) {
+            return;
         }
         *last = Some(now);
-        match self.fetch_keys().await {
-            Ok(map) => *self.keys.write().unwrap() = map,
-            Err(e) => eprintln!("oidc: JWKS fetch failed: {e}"),
+        // A task of its own: a client that hangs up does not stop the fetch it
+        // caused, or somebody could keep new keys away from the server.
+        let source = self.source.clone();
+        let fetch = tokio::spawn(async move {
+            match source.fetch().await {
+                Ok(map) => *source.keys.write().unwrap() = (map, Some(now)),
+                Err(e) => eprintln!("oidc: JWKS fetch failed: {e}"),
+            }
+            drop(last);
+        });
+        if let Err(e) = fetch.await {
+            eprintln!("oidc: JWKS fetch failed: {e}");
         }
     }
 
-    async fn fetch_keys(&self) -> Result<HashMap<String, CachedKey>, String> {
-        let known = self.jwks_uri.read().unwrap().clone();
-        let uri = match known {
-            Some(u) => u,
-            None => {
-                let url = format!("{}/.well-known/openid-configuration", self.cfg.issuer);
-                let doc: serde_json::Value = self.http.get(&url).send().await.map_err(|e| e.to_string())?
-                    .error_for_status().map_err(|e| e.to_string())?
-                    .json().await.map_err(|e| e.to_string())?;
-                if doc.get("issuer").and_then(|v| v.as_str()) != Some(self.cfg.issuer.as_str()) {
-                    return Err("discovery issuer does not match KOVAL_OIDC_ISSUER".into());
-                }
-                let u = doc.get("jwks_uri").and_then(|v| v.as_str()).ok_or("discovery has no jwks_uri")?.to_string();
-                *self.jwks_uri.write().unwrap() = Some(u.clone());
-                u
-            }
-        };
-        let set: JwkSet = self.http.get(&uri).send().await.map_err(|e| e.to_string())?
-            .error_for_status().map_err(|e| e.to_string())?
-            .json().await.map_err(|e| e.to_string())?;
-        Ok(set.keys.iter().filter_map(key_from_jwk).collect())
+    /// The key of this `kid`, unless the provider gave it too long ago.
+    fn key(&self, kid: &str) -> Option<(CachedKey, Duration)> {
+        let keys = self.source.keys.read().unwrap();
+        let age = (self.clock)().saturating_duration_since(keys.1?);
+        keys.0.get(kid).filter(|_| age < JWKS_KEEP).map(|k| (k.clone(), age))
+    }
+
+    fn have(&self, kid: &str) -> Have {
+        match self.key(kid) {
+            Some((_, age)) if age < JWKS_FRESH => Have::Fresh,
+            Some(_) => Have::Old,
+            None => Have::No,
+        }
+    }
+
+    /// Tests only: who a token lets in.
+    #[cfg(test)]
+    pub fn verify(&self, token: &str) -> Result<Identity, OidcError> {
+        self.read(token)?.identity
     }
 
     /// Validates `token` against the cached keys. Pure and synchronous.
-    pub fn verify(&self, token: &str) -> Result<Identity, OidcError> {
+    pub fn read(&self, token: &str) -> Result<Verified, OidcError> {
         let header = decode_header(token).map_err(|_| OidcError::Invalid("malformed token"))?;
         // Allow-list first: this is the check that keeps `none`/HS* out even if
         // the library or a future key type would accept them.
@@ -302,7 +432,7 @@ impl OidcVerifier {
             return Err(OidcError::Invalid("algorithm not allowed"));
         }
         let kid = header.kid.ok_or(OidcError::Invalid("missing kid"))?;
-        let ck = self.keys.read().unwrap().get(&kid).cloned().ok_or(OidcError::Invalid("unknown key"))?;
+        let (ck, _) = self.key(&kid).ok_or(OidcError::Invalid("unknown key"))?;
         // Key family must match the header algorithm (no key confusion).
         if ck.alg != header.alg {
             return Err(OidcError::Invalid("algorithm does not match key"));
@@ -315,7 +445,8 @@ impl OidcVerifier {
         v.set_issuer(&[self.cfg.issuer.as_str()]);
         v.set_audience(&[self.cfg.audience.as_str()]);
         v.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
-        let data = decode::<Claims>(token, &ck.key, &v).map_err(|e| {
+        // The claims as they stand, so that the mapping can walk them.
+        let data = decode::<serde_json::Value>(token, &ck.key, &v).map_err(|e| {
             use jsonwebtoken::errors::ErrorKind::*;
             OidcError::Invalid(match e.kind() {
                 ExpiredSignature => "expired",
@@ -326,7 +457,8 @@ impl OidcVerifier {
                 _ => "invalid token",
             })
         })?;
-        let c = data.claims;
+        let claims = data.claims;
+        let c = Claims::deserialize(&claims).map_err(|_| OidcError::Invalid("invalid token"))?;
         if let Some(t) = &c.typ {
             if !t.eq_ignore_ascii_case("Bearer") {
                 return Err(OidcError::Invalid("not an access token"));
@@ -342,9 +474,17 @@ impl OidcVerifier {
             .map(|r| Roles::from_names(r.roles.iter().map(|s| s.as_str())))
             .unwrap_or_default();
         if !roles.any() {
-            return Err(OidcError::NoRole);
+            return Ok(Verified { sub: c.sub, iat: c.iat, identity: Err(OidcError::NoRole) });
         }
-        Ok(Identity { sub: c.sub, preferred_username: c.preferred_username, azp, roles })
+        // Built at the first sign-in: tests change the lists of the clients
+        // before that, never after.
+        let map = self.map.get_or_init(|| built_in(&self.cfg));
+        let decision = map.decide(&claims, header.typ.as_deref(), None, &Default::default()).map_err(|refused| {
+            eprintln!("oidc: token refused: {refused}");
+            OidcError::Invalid("invalid token")
+        })?;
+        let identity = Identity { sub: c.sub.clone(), preferred_username: c.preferred_username, azp, roles, exp: c.exp, decision };
+        Ok(Verified { sub: c.sub, iat: c.iat, identity: Ok(identity) })
     }
 }
 
@@ -359,6 +499,17 @@ mod jwk_tests {
 
     fn jwk(v: serde_json::Value) -> Option<(String, CachedKey)> {
         key_from_jwk(&serde_json::from_value(v).unwrap())
+    }
+
+    #[test]
+    fn the_keys_address_is_https_unless_the_whole_provider_is_local() {
+        let (far, local) = ("https://idp.example/realms/koval", "http://127.0.0.1:8180/realms/koval");
+        for (issuer, uri) in [(far, "https://idp.example/certs"), (far, "https://keys.example/v2/keys?p=policy"), (local, "http://127.0.0.1:8180/certs"), (local, "https://idp.example/certs")] {
+            assert!(jwks_uri_is_acceptable(issuer, uri), "{uri}");
+        }
+        for (issuer, uri) in [(far, "http://idp.example/certs"), (far, "http://127.0.0.1/certs"), (local, "http://idp.example/certs"), (far, "file:///etc/keys"), (far, "https://a@idp.example/certs"), (far, "/certs"), (far, "")] {
+            assert!(!jwks_uri_is_acceptable(issuer, uri), "{uri}");
+        }
     }
 
     #[test]
