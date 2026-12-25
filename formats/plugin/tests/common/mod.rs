@@ -3,7 +3,7 @@
 
 use koval_plugin_format::manifest::Manifest;
 use koval_plugin_format::package::{self, Package};
-use koval_plugin_format::publisher::{Publisher, Purpose};
+use koval_plugin_format::publisher::{Publisher, Publishers, Purpose};
 use koval_provenance::keys::{Algorithm, SecretKey, Signer};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha384};
@@ -13,6 +13,23 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 pub type Files = BTreeMap<String, Vec<u8>>;
+
+/// The content of a publisher file that a test may change.
+pub type Draft = Publisher;
+
+pub fn checked(draft: &Draft) -> koval_plugin_format::Result<Publisher> {
+    draft.check()?;
+    Ok(draft.clone())
+}
+
+/// The set that an administrator gets who adds these files one by one.
+pub fn set_of(drafts: &[Draft]) -> koval_plugin_format::Result<Publishers> {
+    let mut set = Publishers::new();
+    for d in drafts {
+        set.add(checked(d)?)?;
+    }
+    Ok(set)
+}
 
 pub struct Pair {
     pub ml: SecretKey,
@@ -27,8 +44,8 @@ impl Pair {
     pub fn signers(&self) -> [&dyn Signer; 2] {
         [&self.ml, &self.slh]
     }
-    pub fn publisher(&self, id: &str) -> Publisher {
-        Publisher { id: id.into(), name: "A publisher".into(), counter: 1, keys: vec![self.ml.public_key("active", None), self.slh.public_key("active", None)] }
+    pub fn publisher(&self, id: &str) -> Draft {
+        Draft { id: id.into(), name: "A publisher".into(), counter: 1, keys: vec![self.ml.public_key("active", None), self.slh.public_key("active", None)] }
     }
 }
 
@@ -163,6 +180,16 @@ impl Drop for Folder {
     }
 }
 
+/// `Package::open` with the set of these publishers.
+pub fn open(path: &std::path::Path, publishers: &[Draft], purpose: Purpose) -> koval_plugin_format::Result<Package> {
+    Package::open(path, set_of(publishers)?.list(), purpose)
+}
+
+/// `Package::open_in` with the set of these publishers.
+pub fn open_in(folder: &std::path::Path, name: &str, publishers: &[Draft], purpose: Purpose) -> koval_plugin_format::Result<Package> {
+    Package::open_in(folder, name, set_of(publishers)?.list(), purpose)
+}
+
 /// A purpose, or `Purpose::Authorized` alone: the package at hand is then the
 /// authorized one.
 pub trait AsPurpose {
@@ -181,15 +208,15 @@ impl<F: Fn(&'static str) -> Purpose<'static>> AsPurpose for F {
     }
 }
 
-pub fn open_with(folder: &Folder, data: &[u8], publishers: &[Publisher], purpose: impl AsPurpose) -> koval_plugin_format::Result<Package> {
+pub fn open_with(folder: &Folder, data: &[u8], publishers: &[Draft], purpose: impl AsPurpose) -> koval_plugin_format::Result<Package> {
     let p = folder.file("p.kovalplugin", data);
     // A few bytes of a test are kept for good.
     let digest = Box::leak(Manifest::digest(&parts(data).0).into_boxed_str());
-    Package::open(&p, publishers, purpose.purpose(digest))
+    open(&p, publishers, purpose.purpose(digest))
 }
 
 /// Opens and goes through the zip, as an import does.
-pub fn accept(data: &[u8], publishers: &[Publisher]) -> koval_plugin_format::Result<Manifest> {
+pub fn accept(data: &[u8], publishers: &[Draft]) -> koval_plugin_format::Result<Manifest> {
     let folder = Folder::new();
     let mut p = open_with(&folder, data, publishers, Purpose::Import)?;
     Ok(p.verify_files()?.manifest().clone())
