@@ -1359,9 +1359,6 @@ fn installer_names_files_that_start_by_themselves() {
             let entries = [file("prog"), entry(path, b'0', "", 0o644, b"x"), entry("share/doc/readme", b'0', "", 0o644, b"x")];
             let r = m.for_all_users(&entries, "y\n\n");
             assert!(!r.ok && r.out.contains(&format!("  {path}")) && !r.out.contains("share/doc") && !m.root.join("sudo-called").exists(), "{shell:?} {path}: {}", r.out);
-            // In one's own home it is said.
-            let r = m.run(Served::of(&entries), &[]);
-            assert!(r.ok && m.installed(path) && r.out.contains(&format!("  {path}\n")) && r.out.contains("by itself"), "{shell:?} {path}: {}", r.out);
         }
     }
 }
@@ -1427,5 +1424,118 @@ fn installer_takes_no_library_whose_name_is_a_path() {
                 assert_eq!(m.root.join(link).read_link().unwrap(), Path::new("elsewhere"), "{shell:?} {soname:?}");
             }
         }
+    }
+}
+
+// --- the same questions in one's own home ---
+
+/// Without a terminal: refused with a line, installed with that line, and the next version without any question.
+/// `asked` stands in the list; `versions` are two versions of the archive.
+fn asked_once_at_home(shell: Shell, env: &[(&str, &str)], versions: [&[Entry]; 2], asked: &str) -> Machine {
+    let m = Machine::new(shell);
+    let mut accepted = Served::of(versions[0]);
+    accepted.next = Some(Box::new(Served::of(versions[1])));
+    let mut served = Served::of(versions[0]);
+    served.next = Some(Box::new(accepted));
+    let (url, seen) = serve(served);
+    let r = m.run_at(&url, &seen, env, |s| s);
+    assert!(!r.ok && r.out.contains(asked) && !m.installed("bin"), "{shell:?} {asked}: {}", r.out);
+    let line = offered(&r);
+    let mut with_yes = env.to_vec();
+    with_yes.push((REPLACE, &line));
+    let r = m.run_at(&url, &seen, &with_yes, |s| s);
+    assert!(r.ok && m.installed("bin/prog"), "{shell:?} {asked}: {}", r.out);
+    let r = m.run_at(&url, &seen, env, |s| s);
+    assert!(r.ok && !r.out.contains(asked), "{shell:?} {asked}, the next version: {}", r.out);
+    m
+}
+
+#[test]
+fn installer_asks_at_home_about_files_that_start_by_themselves() {
+    for shell in shells_and_bash() {
+        for path in [
+            "share/systemd/user/x.service",
+            "share/dbus-1/services/x.service",
+            "share/gnome/autostart/x.desktop",
+            "share/applications/autostart/x.desktop",
+            "share/applications/mimeapps.list",
+            "lib/systemd/user/x.service",
+            "lib/environment.d/x.conf",
+        ] {
+            let version = |n: &str| [file("prog"), entry(path, b'0', "", 0o644, n.as_bytes()), entry("share/doc/readme", b'0', "", 0o644, b"x")];
+            let m = asked_once_at_home(shell, &[], [&version("one"), &version("two")], &format!("  {path}\n"));
+            assert_eq!(m.text(path), "two", "{shell:?}");
+        }
+        // In a terminal the same question.
+        let m = Machine::new(shell);
+        let entries = [file("prog"), entry("share/systemd/user/x.service", b'0', "", 0o644, b"x")];
+        let r = m.run_in_a_terminal(Served::of(&entries), "\nn\n", |s| s);
+        assert!(!r.ok && r.out.contains("Install all the same?") && !m.installed("bin"), "{shell:?}: {}", r.out);
+        let r = m.run_in_a_terminal(Served::of(&entries), "\ny\n", |s| s);
+        assert!(r.ok && m.installed("share/systemd/user/x.service"), "{shell:?}: {}", r.out);
+    }
+}
+
+/// An entry of the menu starts nothing by itself. It is asked about when it takes the place of one the system has:
+/// `kde/b.desktop` and `kde-b.desktop` are one name (desktop file ID).
+#[test]
+fn installer_asks_at_home_about_menu_entries_of_the_system_only() {
+    for shell in shells_and_bash() {
+        let system = Machine::new(shell);
+        let share = system.root.join("outside");
+        std::fs::create_dir_all(share.join("applications/sub")).unwrap();
+        for name in ["koval-test-a.desktop", "sub/c.desktop"] {
+            std::fs::write(share.join("applications").join(name), "x").unwrap();
+        }
+        // as flatpak has them
+        std::os::unix::fs::symlink("nowhere", share.join("applications/kde-b.desktop")).unwrap();
+        let share = share.display().to_string();
+        let env = [("XDG_DATA_DIRS", share.as_str())];
+        let with = |name: &str, text: &str| [file("prog"), entry(&format!("share/applications/{name}"), b'0', "", 0o644, text.as_bytes())];
+        for (name, theirs) in [("koval-test-a.desktop", "koval-test-a.desktop"), ("kde/b.desktop", "kde-b.desktop"), ("sub-c.desktop", "sub/c.desktop")] {
+            asked_once_at_home(shell, &env, [&with(name, "one"), &with(name, "two")], &format!("  share/applications/{name}  ({share}/applications/{theirs})\n"));
+        }
+        for name in ["koval-test-other.desktop", "koval-test/a2.desktop"] {
+            let m = Machine::new(shell);
+            let r = m.run(Served::of(&with(name, "one")), &env);
+            assert!(r.ok && m.installed(&format!("share/applications/{name}")) && !r.out.contains("by itself"), "{shell:?} {name}: {}", r.out);
+        }
+    }
+}
+
+/// Once ~/.local/lib is in LD_LIBRARY_PATH, a library there goes before the system's.
+#[test]
+fn installer_asks_at_home_about_libraries_of_the_system() {
+    let Some(hidden) = library("libc.so.6") else { return };
+    let Some(harmless) = library("libkovaltest.so.1") else { return };
+    let mut hidden_two = hidden.clone();
+    hidden_two.extend_from_slice(b"two");
+    let with = |path: &str, data: &[u8]| [file("prog"), dir("lib/"), entry(path, b'0', "", 0o755, data)];
+    for shell in shells_and_bash() {
+        for (path, one, two) in [("lib/libc.so.6", &b"one"[..], &b"two"[..]), ("lib/glibc-hwcaps/x86-64-v3/libc.so.6", &b"one"[..], &b"two"[..]), ("lib/libinnocent.so", &hidden[..], &hidden_two[..])] {
+            let m = asked_once_at_home(shell, &[], [&with(path, one), &with(path, two)], "  libc.so.6  (");
+            assert_eq!(std::fs::read(m.root.join("home/.local").join(path)).unwrap(), two, "{shell:?} {path}");
+        }
+        // A library of ours that takes such a name only in its next version.
+        let m = Machine::new(shell);
+        let mut served = Served::of(&with("lib/libinnocent.so", &harmless));
+        served.next = Some(Box::new(Served::of(&with("lib/libinnocent.so", &hidden))));
+        let (url, seen) = serve(served);
+        let r = m.run_at(&url, &seen, &[], |s| s);
+        assert!(r.ok, "{shell:?}: {}", r.out);
+        let r = m.run_at(&url, &seen, &[], |s| s);
+        assert!(!r.ok && r.out.contains("  libc.so.6  (") && r.out.contains("LD_LIBRARY_PATH"), "{shell:?}: {}", r.out);
+        assert_eq!(std::fs::read(m.root.join("home/.local/lib/libinnocent.so")).unwrap(), harmless, "{shell:?}");
+    }
+}
+
+/// A path in place of a library's name is refused at home too: it would hide the names after it.
+#[test]
+fn installer_takes_no_library_whose_name_is_a_path_at_home() {
+    let Some(up) = library("../up.so.1") else { return };
+    for shell in shells_and_bash() {
+        let m = Machine::new(shell);
+        let r = m.run(Served::of(&[file("prog"), dir("lib/"), entry("lib/libup.so", b'0', "", 0o755, &up)]), &[]);
+        assert!(!r.ok && r.out.contains("(soname)") && !m.installed("bin"), "{shell:?}: {}", r.out);
     }
 }
