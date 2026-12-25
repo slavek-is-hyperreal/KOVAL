@@ -327,8 +327,12 @@ enum WebhookSubcommands {
     Create {
         #[arg(long)]
         url: String,
-        #[arg(long)]
-        secret: String,
+        /// File that holds the signing secret (one line, at least 32 bytes); - reads it from standard input
+        #[arg(long, value_name = "FILE", required_unless_present = "secret", conflicts_with = "secret")]
+        secret_file: Option<String>,
+        // Still taken, with a warning: other users of the machine can see it. Hidden like `--cpu`.
+        #[arg(long, hide = true)]
+        secret: Option<String>,
     },
     /// List registered webhooks for the active token
     List,
@@ -953,6 +957,31 @@ fn login(agent: bool, config: &mut Config, accept_new: bool) -> Result<Output, K
     Ok(Output::LoggedIn { source: "device flow", issuer: settings.issuer })
 }
 
+/// The signing secret of a webhook: one line of a file or of standard input.
+/// What it holds is never repeated in a message.
+fn webhook_secret(file: Option<&str>, argument: Option<String>) -> Result<String, KovalError> {
+    use std::io::Read;
+    const LONGEST: u64 = 4096;
+    let Some(file) = file else {
+        eprintln!("{}", tr!("Warning: a secret on the command line can be seen by other users of this computer and stays in the shell's history. Use --secret-file <FILE>, or --secret-file - for standard input."));
+        return Ok(argument.unwrap_or_default());
+    };
+    let mut bytes = Vec::new();
+    let read = match file {
+        "-" => std::io::stdin().lock().take(LONGEST + 1).read_to_end(&mut bytes),
+        path => std::fs::File::open(path).and_then(|f| f.take(LONGEST + 1).read_to_end(&mut bytes)),
+    };
+    read.map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("cannot read the webhook secret from {file}: {io}", file, io = lang::io(&e))))?;
+    let too_long = bytes.len() as u64 > LONGEST;
+    let secret = String::from_utf8(bytes).unwrap_or_default();
+    let secret = secret.strip_suffix('\n').map(|s| s.strip_suffix('\r').unwrap_or(s)).unwrap_or(&secret);
+    if too_long || secret.is_empty() || secret.contains(['\n', '\r']) {
+        return Err(KovalError::new(ErrorCode::LocalIo, text!("{file} does not hold a webhook secret: one line of text, at most {longest} bytes", file, longest = LONGEST))
+            .with_hint(text!("Make one with: openssl rand -hex 32 > secret.txt")));
+    }
+    Ok(secret.to_string())
+}
+
 /// Default pinned key file: `trusted-keys.json` next to the config file.
 fn default_pinned_keys() -> std::path::PathBuf {
     Config::file_path().parent().map(|p| p.join("trusted-keys.json")).unwrap_or_else(|| "trusted-keys.json".into())
@@ -1121,7 +1150,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
         Commands::Webhook(w) => {
             let api = client(&config, &tokens)?;
             match w.command {
-                WebhookSubcommands::Create { url, secret } => Output::WebhookCreated(api.create_webhook(&url, &secret)?),
+                WebhookSubcommands::Create { url, secret_file, secret } => Output::WebhookCreated(api.create_webhook(&url, &webhook_secret(secret_file.as_deref(), secret)?)?),
                 WebhookSubcommands::List => Output::Webhooks(api.list_webhooks()?),
                 WebhookSubcommands::Delete { id } => {
                     api.delete_webhook(id)?;
@@ -1207,10 +1236,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
         Commands::Explain { code } => meta::explain(&code)?,
         Commands::Login { accept_new_issuer } => login(agent, &mut config, accept_new_issuer)?,
         Commands::Logout => {
-            let resolved = resolve_issuer(&mut config, Use::Cached, false)?
-                .ok_or_else(|| KovalError::new(ErrorCode::UsageGeneric, text!("KOVAL_OIDC_ISSUER is not set and the server announces no issuer")))?;
-            let settings = OidcSettings::for_issuer(&resolved.issuer).client(config.cli_client_id());
-            let had = oidc::logout(&oidc::http_client()?, &settings, &oidc::session_path())?;
+            let had = oidc::logout(&oidc::http_client()?, &oidc::session_path())?;
             Output::LoggedOut { had_session: had }
         }
         Commands::Version => Output::Version { cli: env!("CARGO_PKG_VERSION") },

@@ -80,6 +80,26 @@ msgstr "nie udało się utworzyć katalogu ustawień: {io}"
 msgid "failed to serialize config: {e}"
 msgstr "nie udało się przygotować ustawień do zapisu: {e}"
 
+#: clients/client/src/endpoints.rs
+msgid "the identity provider names an address that is not acceptable as {what}: '{url}' (must be https, or http on loopback)"
+msgstr "serwer logowania podaje jako {what} adres, którego nie można przyjąć: „{url}” (musi być https albo http na tym komputerze)"
+
+#: clients/client/src/endpoints.rs
+msgid "The address comes from the identity provider's own settings (with Keycloak: its hostname and proxy options)."
+msgstr "Ten adres pochodzi z ustawień samego serwera logowania (w Keycloak: opcje hostname i proxy)."
+
+#: clients/client/src/endpoints.rs
+msgid "the answer broke off: {e}"
+msgstr "odpowiedź się urwała: {e}"
+
+#: clients/client/src/endpoints.rs
+msgid "the answer is larger than {limit} KiB"
+msgstr "odpowiedź jest większa niż {limit} KiB"
+
+#: clients/client/src/endpoints.rs
+msgid "the answer did not end within {seconds} s"
+msgstr "odpowiedź nie skończyła się w ciągu {seconds} s"
+
 #: clients/client/src/error.rs
 msgid "Invalid flags or arguments."
 msgstr "Złe opcje albo argumenty."
@@ -544,21 +564,9 @@ msgstr "serwer logowania podał złe ustawienia: {e}"
 msgid "discovery issuer does not match KOVAL_OIDC_ISSUER"
 msgstr "serwer logowania podaje inny adres niż KOVAL_OIDC_ISSUER"
 
-#: clients/client/src/oidc.rs
+#: clients/client/src/oidc.rs clients/client/src/session.rs
 msgid "no system randomness: {e}"
 msgstr "system nie dał liczb losowych: {e}"
-
-#: clients/client/src/oidc.rs
-msgid "cannot create config directory: {io}"
-msgstr "nie udało się utworzyć katalogu ustawień: {io}"
-
-#: clients/client/src/oidc.rs
-msgid "cannot write session file: {io}"
-msgstr "nie udało się zapisać logowania: {io}"
-
-#: clients/client/src/oidc.rs
-msgid "cannot store session file: {io}"
-msgstr "nie udało się zachować logowania: {io}"
 
 #: clients/client/src/oidc.rs
 msgid "bad token response: {e}"
@@ -579,6 +587,10 @@ msgstr "serwer logowania nie wydał kodu: {detail}"
 #: clients/client/src/oidc.rs
 msgid "bad device authorization response: {e}"
 msgstr "zła odpowiedź serwera logowania z kodem: {e}"
+
+#: clients/client/src/oidc.rs
+msgid "the identity provider names two login pages on different sites: '{page}' and '{complete}'"
+msgstr "serwer logowania podaje dwie strony logowania w różnych miejscach: „{page}” i „{complete}”"
 
 #: clients/client/src/oidc.rs
 msgid "the login was denied"
@@ -611,6 +623,10 @@ msgstr "serwer logowania nie umie unieważniać logowań"
 #: clients/client/src/oidc.rs
 msgid "revocation failed: HTTP {status}"
 msgstr "unieważnienie się nie udało: HTTP {status}"
+
+#: clients/client/src/oidc.rs
+msgid "the stored login"
+msgstr "zapisane logowanie"
 
 #: clients/client/src/oidc.rs
 msgid "cannot delete session file: {e}"
@@ -655,6 +671,26 @@ msgstr "Zmień http na https w adresie dostawcy tożsamości (KOVAL_OIDC_ISSUER 
 #: clients/client/src/redirect.rs
 msgid "{origin} answered with a redirect (HTTP {status}) to {target}. Redirects are not followed, so that tokens and secrets stay at the configured address."
 msgstr "{origin} odpowiedział przekierowaniem (HTTP {status}) na {target}. Przekierowania nie są wykonywane, aby tokeny i sekrety trafiały tylko pod skonfigurowany adres."
+
+#: clients/client/src/session.rs
+msgid "cannot lock the stored login: {io}"
+msgstr "nie udało się zablokować zapisanego logowania na czas zmiany: {io}"
+
+#: clients/client/src/session.rs
+msgid "cannot create config directory: {io}"
+msgstr "nie udało się utworzyć katalogu ustawień: {io}"
+
+#: clients/client/src/session.rs
+msgid "another koval has been using the stored login for {seconds} s"
+msgstr "inny koval używa zapisanego logowania od {seconds} s"
+
+#: clients/client/src/session.rs
+msgid "Look for a koval that hangs or is stopped (Ctrl+Z), end it and try again."
+msgstr "Poszukaj programu koval, który zawisł albo jest wstrzymany (Ctrl+Z), zakończ go i spróbuj ponownie."
+
+#: clients/client/src/session.rs
+msgid "cannot write session file: {io}"
+msgstr "nie udało się zapisać logowania: {io}"
 
 #: clients/client/src/token.rs
 msgid "no bearer token from {source}"
