@@ -368,6 +368,10 @@ pub fn run_build(cfg: &Config, b: &VmBuild) -> Result<VmResult, String> {
     if cfg.mode == Mode::HostUnsafeDev {
         return Err("run_build called in host mode".to_string());
     }
+    #[cfg(test)]
+    if crate::plan_tests::capture::guest(b) {
+        return Err("recorded, not started".to_string());
+    }
     let job_dir = cfg.jobs_dir.join(b.job_id);
     let work = job_dir.with_extension("work");
     for d in [&job_dir, &work] {

@@ -366,6 +366,8 @@ pub fn plan(
             swarog_ext: ext_link_cache.as_str(),
             options: options_cache.as_str(),
         };
+        #[cfg(test)]
+        crate::plan_tests::capture::key(&builder, &input);
         crate::cache::cache_key_for(&builder, &input)
     });
     let cacheable = crate::cache::is_cacheable_job_type(&job.job_type);
