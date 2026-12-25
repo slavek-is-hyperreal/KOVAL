@@ -675,7 +675,7 @@ plan_downloads() {
             DOWNLOADS+=("Firecracker $FC_VERSION: $FC_URL $(say "(some MB; its checksum is verified before installing)" "(kilka-kilkadziesiąt MB; suma kontrolna sprawdzana przed instalacją)")"); fi
     fi
     if [ $ALLOW_BWRAP = 1 ] && [ ! -e "$R$BWRAP_PROFILE" ] && [ ! -e "$R$BWRAP_EXTRA" ]; then
-        DOWNLOADS+=("$(say "the package apparmor-profiles from your distribution (apt)" "pakiet apparmor-profiles z repozytorium dystrybucji (apt)")"); fi
+        DOWNLOADS+=("$(say "one file (AppArmor's profile for bwrap) out of the package apparmor-profiles of your distribution; the package is not installed" "jeden plik (profil AppArmor dla bwrap) z pakietu apparmor-profiles Twojej dystrybucji; pakietu nie instaluję")"); fi
     if ! no_keycloak_here && ! keycloak_up && ! kc_installed; then
         DOWNLOADS+=("$(say "the Keycloak container image from quay.io (about 475 MB)" "obraz kontenera Keycloaka z quay.io (ok. 475 MB)")"); fi
 }
@@ -693,14 +693,14 @@ step() {   # step <title en> <title pl> <function>
     STEPS+=("$(say "$1" "$2")"$'\t'"$3")
 }
 s_packages() { root apt-get install -y "${MISSING_PKGS[@]}"; }
-s_apparmor_package() { root apt-get install -y apparmor-profiles; }
 s_apparmor() {
     note "the profile for bwrap is loaded, one that is there is never overwritten" "profil dla bwrap zostaje załadowany; istniejącego nie nadpisuję"
     root "$REPO/deploy/setup-lib/root.sh" apparmor-bwrap
 }
 s_bwrap_try() {   # from systemd, not from this terminal: the way the service itself runs it
     root systemd-run --quiet --wait --pipe --uid=koval --gid=koval -p ProtectHome=yes -p PrivateTmp=yes \
-        -p ProtectSystem=full -p ProtectKernelModules=yes "${BWRAP_TRY[@]}"
+        -p ProtectSystem=full -p ProtectKernelModules=yes \
+        -p LockPersonality=yes -p RestrictRealtime=yes "${BWRAP_TRY[@]}"
 }
 s_keys() {
     note "ML-DSA-87 and SLH-DSA keys, readable by the service alone; existing keys are never overwritten" \
@@ -860,8 +860,6 @@ build_steps() {
     local want_kc=1; ! no_keycloak_here || want_kc=0
     [ ${#MISSING_PKGS[@]} -eq 0 ] || [ "$INSTALL" = existing ] || step "Install system programs" "Instalacja programów systemowych" s_packages
     if [ $ALLOW_BWRAP = 1 ]; then
-        [ -e "$R$BWRAP_PROFILE" ] || [ -e "$R$BWRAP_EXTRA" ] ||
-            step "Get AppArmor's extra profiles" "Pobranie dodatkowych profili AppArmor" s_apparmor_package
         step "Allow bwrap, and only bwrap, to make user namespaces" "Pozwolenie dla bwrap, i tylko dla niego, na przestrzenie użytkownika" s_apparmor
     fi
     if [ "$INSTALL" != existing ]; then
@@ -1048,6 +1046,8 @@ finish() {
                   "ALE: nie ma kluczy podpisu: wyniki NIE są podpisywane (deploy/setup.sh; bez obsługi: signing_keys=yes)." ;;
         off) out "BUT: no active pair of signing keys: build results are NOT signed (docs/provenance.md: provenance-keys rotate)." \
                  "ALE: nie ma aktywnej pary kluczy: wyniki NIE są podpisywane (docs/provenance.md: provenance-keys rotate)." ;;
+        unknown) out "Cannot tell whether build results are signed: the server does not show its key list (later: deploy/setup.sh --check)." \
+                     "Nie wiadomo, czy wyniki są podpisywane: serwer nie pokazuje listy kluczy (później: deploy/setup.sh --check)." ;;
     esac
 }
 

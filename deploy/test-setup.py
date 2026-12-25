@@ -57,7 +57,6 @@ case $1 in
     */setup-lib/root.sh) exec "$@" ;;
     systemd-run) [ ! -e "$FAKE/userns_denied" ] || { echo "bwrap: setting up uid map: Permission denied" >&2; exit 1; } ;;
     apt-get) shift 3; for p in "$@"; do case $p in
-        apparmor-profiles) mkdir -p "$R/usr/share/apparmor/extra-profiles"; echo "profile bwrap /usr/bin/bwrap {}" > "$R/usr/share/apparmor/extra-profiles/bwrap-userns-restrict" ;;
         bubblewrap) cp "$FAKE/ok" "$FAKE/bin/bwrap" ;; squashfs-tools) cp "$FAKE/ok" "$FAKE/bin/unsquashfs" ;; esac; done ;;
     */setup-host.sh)
         [ -f "$2/firecracker-v1.18.0-x86_64" ] || { echo "fake: no firecracker in $2" >&2; exit 1; }
@@ -133,7 +132,10 @@ for a in "$@"; do
         token-admin) [ -e "$FAKE/token_admin" ]; exit ;; esac
 done
 exec REAL_PYTHON "$@"''',
-    "apt-get": "exit 1",
+    "apt-get": r'''[ "$1 $2" = "download apparmor-profiles" ] || exit 1
+echo "apt-get $*" >> "$FAKE/user.log"; : > apparmor-profiles_1_all.deb''',
+    "dpkg-deb": r'''mkdir -p "$3/usr/share/apparmor/extra-profiles"
+echo "profile bwrap /usr/bin/bwrap {}" > "$3/usr/share/apparmor/extra-profiles/bwrap-userns-restrict"''',
 }
 # only the Firecracker release is unpacked by the wizard itself
 FAKES["tar"] = r'''while [ $# -gt 0 ]; do [ "$1" != -C ] || to=$2; shift; done
@@ -814,6 +816,10 @@ def keyless(**answers):
 
 
 s = keyless()
+s.set("no_keys_route", "1")
+rc, out = s.run("--yes")
+check("a server that shows no key list: the closing screen says it cannot tell", "Cannot tell whether" in out, out)
+s = keyless()
 before = s.snapshot()
 rc, out = s.run("--check")
 check("--check names a server without keys, without root", rc == 0 and re.search(r"note +signing keys +NONE", out)
@@ -851,6 +857,7 @@ s = keyless()
 os.makedirs(s.root + "/srv/koval", exist_ok=True)
 rc, out = root_sh(s, "keys", "/srv/koval")
 check("root.sh keys makes them for an installation that has none", rc == 0 and keys_of(s), out)
+os.makedirs(os.path.dirname(s.root + "/" + KEYS), exist_ok=True)
 with open(os.path.join(os.path.dirname(s.root + "/" + KEYS), "ml-dsa-87-aa.key"), "w") as f:
     f.write("first")
 rc2, out2 = root_sh(s, "keys", "/srv/koval")
@@ -909,9 +916,10 @@ check("... and the switch for the whole machine is never used", not any("sysctl"
 
 s = restricted(extra=False, apparmor="yes")
 rc, out = s.run("--yes")
-check("no profile here: the package is named as a download and installed", rc == 0 and "apparmor-profiles" in
-      out.split("== The plan ==")[0] and any("apt-get install -y apparmor-profiles" in l for l in s.sudo())
+check("no profile here: that one file is named as a download and taken", rc == 0 and "apparmor-profiles" in
+      out.split("== The plan ==")[0] and "apt-get download apparmor-profiles" in s.get("user.log")
       and s.get(PROFILE, True), out)
+check("... and the package itself is not installed", not any("apt-get install" in l for l in s.sudo()), s.sudo())
 
 s = restricted(apparmor="yes")
 s.put(PROFILE, "# mine\nprofile bwrap /usr/bin/bwrap {}\n")

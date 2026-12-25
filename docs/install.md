@@ -104,10 +104,12 @@ inside it no extra rights; Ubuntu had to withdraw it once from the default set b
 restriction off for the whole machine (`kernel.apparmor_restrict_unprivileged_userns`). By hand:
 
 ```bash
-sudo apt-get install apparmor-profiles
-sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
-sudo apparmor_parser -r -W /etc/apparmor.d/bwrap-userns-restrict
+sudo deploy/setup-lib/root.sh apparmor-bwrap
 ```
+
+It takes the profile from `/usr/share/apparmor/extra-profiles`, or else takes that one file out of the package
+`apparmor-profiles` without installing the package (its other profiles are experimental), puts it into
+`/etc/apparmor.d` and loads it.
 
 To undo: `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict` and remove the file.
 
