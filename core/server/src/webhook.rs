@@ -26,12 +26,18 @@ pub fn generate_signature(secret: &str, timestamp: i64, body: &[u8]) -> String {
     }
 }
 
+/// Longest accepted webhook secret in bytes.
+pub const MAX_SECRET_LEN: usize = 256;
+
 /// Registration-time checks: URL structure, secret length and per-token cap.
 /// `existing` is the number of active webhooks the token already has.
 pub fn validate_registration(url: &str, secret: &str, existing: usize, opts: &WebhookOptions) -> Result<(), String> {
     validate_webhook_url(url, opts)?;
     if secret.len() < MIN_SECRET_LEN {
         return Err(format!("webhook secret must be at least {} bytes", MIN_SECRET_LEN));
+    }
+    if secret.len() > MAX_SECRET_LEN {
+        return Err(format!("webhook secret must be at most {} bytes", MAX_SECRET_LEN));
     }
     if existing >= MAX_WEBHOOKS_PER_TOKEN {
         return Err(format!("at most {} webhooks per token", MAX_WEBHOOKS_PER_TOKEN));
@@ -201,7 +207,7 @@ pub fn sent() -> Vec<(String, bool, u64)> {
     std::mem::take(&mut *SENT.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-fn note_sent(job: &str, delivered: bool, bytes: usize) {
+pub(crate) fn note_sent(job: &str, delivered: bool, bytes: usize) {
     let mut sent = SENT.lock().unwrap_or_else(|e| e.into_inner());
     if sent.len() >= 1000 {
         sent.remove(0);

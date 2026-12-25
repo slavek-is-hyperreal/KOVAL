@@ -10,6 +10,7 @@ use axum::Router;
 use koval_log::check::check;
 use koval_log::read;
 use koval_log::record::Record;
+use std::io::Write as _;
 use tower::util::ServiceExt as _;
 
 struct World {
@@ -262,7 +263,7 @@ async fn no_secret_reaches_the_disk() {
     {
         let conn = w.conn.lock().unwrap();
         crate::db::insert_webhook(&conn, w.user, "https://example.org/h", hook, &crate::clock::now_stored()).unwrap();
-        w.log.learn_secrets(&conn);
+        w.log.learn_secrets();
     }
     let (code, password) = {
         let conn = w.conn.lock().unwrap();
@@ -292,6 +293,7 @@ async fn no_secret_reaches_the_disk() {
 async fn while_the_log_is_down_rights_are_not_given_and_are_still_taken() {
     let w = world("down");
     w.log.drain(&w.conn);
+    assert!(w.log.record(&Entry::default(), Event::RolesRefused {}));
     w.log.stop(&w.conn);
     // A last line that cannot be read closes its class at the next start.
     let file = read::files(&w.dir).unwrap().into_iter().find(|p| p.to_string_lossy().contains("lasting-"));
@@ -337,6 +339,11 @@ async fn while_the_log_is_down_the_routes_refuse_new_things() {
     assert!(body.contains("KV-L0001"), "{body}");
     let (status, ..) = w.ask("POST", &format!("/admin/tokens/{}/restore", w.user), ADMIN, "").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    // Accepting an advisory gives a right as well, for oneself and for all.
+    for (path, who) in [("/guard/exceptions", USER), ("/admin/guard/exceptions", ADMIN)] {
+        let (status, _, body) = w.ask("POST", path, who, "{}").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
+    }
     let (status, headers, _) = w.ask("DELETE", &format!("/admin/tokens/{}", w.user), ADMIN, "").await;
     assert_eq!((status, headers["koval-log"].to_str().unwrap()), (StatusCode::NO_CONTENT, "not-written"));
     let (status, ..) = w.ask("GET", "/jobs", ADMIN, "").await;
@@ -474,6 +481,11 @@ fn logbook_speed() {
             assert!(log.may_give());
         }
         let request = start.elapsed() / N;
+        let start = std::time::Instant::now();
+        for _ in 0..N {
+            log.record(&Entry::default(), Event::RolesRefused {});
+        }
+        println!("speed: a line forced to disk {:?}", start.elapsed() / N);
         std::fs::remove_dir_all(dir).unwrap();
         (jobs, drain, request)
     };
@@ -518,4 +530,174 @@ fn the_fetch_of_a_job_is_noted_with_its_commit() {
     let conn = Mutex::new(conn);
     log.drain(&conn);
     assert_eq!(named(&lines(&dir), "fetch").len(), 1);
+}
+
+/// Somebody's webhook secret hides nothing in other people's lines.
+#[tokio::test]
+async fn a_secret_of_one_person_stays_that_persons() {
+    let w = world("own");
+    let words = "https://github.com/someone/else-entirely-0123456789";
+    {
+        let conn = w.conn.lock().unwrap();
+        crate::db::insert_webhook(&conn, w.admin, "https://example.org/h", words, &crate::clock::now_stored()).unwrap();
+        w.log.learn_secrets();
+        let hardware: schema::HardwareProfile = serde_json::from_str::<schema::JobRequest>(&build("p", "main")).unwrap().hardware;
+        crate::db::insert_job(&conn, "a", w.user, words, "main", &hardware, &crate::clock::now_stored(), "standard", None).unwrap();
+    }
+    let all = w.lines();
+    assert_eq!(named(&all, "job.created")[0].foreign.as_ref().unwrap()["project"], words);
+    let huge = "x".repeat(1 << 20);
+    assert!(crate::webhook::validate_registration("https://example.org/h", &huge, 0, &Default::default()).is_err());
+}
+
+#[tokio::test]
+async fn a_line_that_cannot_be_written_holds_back_no_other_class() {
+    let w = world("drain");
+    w.log.drain(&w.conn);
+    let file = read::files(&w.dir).unwrap().into_iter().find(|p| p.to_string_lossy().contains("ordinary-")).unwrap();
+    let World { conn, log, dir, app, .. } = w;
+    drop(app);
+    log.stop(&conn);
+    drop(log);
+    std::fs::OpenOptions::new().append(true).open(file).unwrap().write_all(b"not a line\n").unwrap();
+    let log = Logbook::open(config(&dir), &conn.lock().unwrap()).unwrap();
+    {
+        let conn = conn.lock().unwrap();
+        note(&conn, "cache.hit", None, None, None);
+        note(&conn, "invitation.withdrawn", None, None, None);
+    }
+    log.drain(&conn);
+    assert!(everything(&dir).contains("invitation.withdrawn"));
+}
+
+#[test]
+fn an_act_that_changed_nothing_is_not_called_done() {
+    let conn = crate::db::init_db(":memory:").unwrap();
+    let active = crate::auth::store_token(&conn, ADMIN, "Root", &crate::clock::now_stored(), true).unwrap();
+    let dir = folder("resolve");
+    let log = Logbook::open(config(&dir), &conn).unwrap();
+    log.begun(active, Act::RightsGrant, active).unwrap();
+    drop(log);
+    // One whose change was made, with its mark, and no ending.
+    let log = Logbook::open(config(&dir), &conn).unwrap();
+    let begun = log.begun(active, Act::AccountBlock, active).unwrap();
+    expect(&conn, &begun).unwrap();
+    crate::db::revoke_token(&conn, active).unwrap();
+    drop(log);
+    drop(Logbook::open(config(&dir), &conn).unwrap());
+    let all = lines(&dir);
+    let endings: Vec<_> = all.iter().filter(|r| r.event.starts_with("act.") && r.event != "act.begun").map(|r| (r.event.as_str(), r.act.as_deref().unwrap())).collect();
+    assert_eq!(endings, [("act.not_done", "rights.grant"), ("act.done", "account.block")]);
+}
+
+#[test]
+fn a_role_file_that_takes_away_is_written_on_a_nearly_full_disk() {
+    let dir = folder("floor");
+    let conn = crate::db::init_db(":memory:").unwrap();
+    let mut c = config(&dir);
+    c.free_floor = u64::MAX;
+    let log = Logbook::open(c, &conn).unwrap();
+    assert!(log.record(&Entry::default(), Event::RolesLoaded { sha384: None, gives: false }));
+    assert!(everything(&dir).contains("roles.loaded"));
+}
+
+#[tokio::test]
+async fn every_refusal_has_its_line() {
+    let w = world("refusals");
+    let (status, ..) = w.ask("GET", "/admin/jobs", USER, "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let all = w.lines();
+    let refused: Vec<_> = named(&all, "access").iter().filter(|r| r.allowed == Some(false)).map(|r| (r.action.clone().unwrap(), r.scope.clone().unwrap())).collect();
+    assert_eq!(refused, [("job.read".to_string(), "all".to_string())]);
+}
+
+#[test]
+fn a_break_glass_before_the_first_start_is_noted() {
+    let dir = folder("early");
+    let db = dir.join("koval.db");
+    drop(crate::db::init_db(db.to_str().unwrap()).unwrap());
+    let conn = crate::admin::open_existing(db.to_str().unwrap()).unwrap();
+    crate::admin::break_glass(&conn, &dir, crate::clock::secs(60), crate::clock::now()).unwrap();
+    let log = Logbook::open(config(&dir.join("log")), &conn).unwrap();
+    let conn = Mutex::new(conn);
+    log.drain(&conn);
+    assert_eq!(named(&lines(&dir.join("log")), "break_glass.made").len(), 1);
+}
+
+#[test]
+fn what_the_check_prints_is_safe_for_a_terminal() {
+    let dir = folder("escape");
+    std::fs::write(dir.join("x\u{1b}[31m\rbad.jsonl"), "bad\n").unwrap();
+    let mut out = Vec::new();
+    crate::admin::log_command(&["check".to_string(), dir.to_str().unwrap().to_string()], &|_| None, &mut out);
+    assert!(!out.contains(&0x1b) && !out.contains(&b'\r'), "{}", String::from_utf8_lossy(&out));
+}
+
+#[test]
+fn the_share_of_the_counts_follows_the_room() {
+    let c = Settings::from_lookup(&|k| (k == "KOVAL_LOG_ADDRESS_MIB").then(|| "16".to_string())).unwrap().config();
+    assert!(c.count_bytes_a_day <= (16 << 20) / 4 / 30, "{}", c.count_bytes_a_day);
+}
+
+#[tokio::test]
+async fn no_job_starts_while_the_log_is_down() {
+    let w = world("waiting");
+    let not_a_folder = w.dir.join("file");
+    std::fs::write(&not_a_folder, "").unwrap();
+    let down = Logbook::open(config(&not_a_folder), &w.conn.lock().unwrap()).unwrap();
+    let hardware: schema::HardwareProfile = serde_json::from_str::<schema::JobRequest>(&build("p", "main")).unwrap().hardware;
+    crate::db::insert_job(&w.conn.lock().unwrap(), "j", w.user, "p", "main", &hardware, &crate::clock::now_stored(), "standard", None).unwrap();
+    let (_send, receiver) = tokio::sync::mpsc::channel(1);
+    let job = crate::queue::Job {
+        id: "j".into(),
+        token_id: w.user,
+        project: "p".into(),
+        git_ref: "main".into(),
+        hardware,
+        binary: None,
+        package: None,
+        target: None,
+        job_type: "standard".into(),
+        pgo_source_job_id: None,
+        cmake_args: None,
+        options: Default::default(),
+    };
+    crate::worker::BuildWorker::new(w.conn.clone(), receiver, w.dir.join("a")).logged(down).start(vec![job]);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(crate::db::get_job_status(&w.conn.lock().unwrap(), "j").unwrap().unwrap().status, "queued");
+}
+
+#[test]
+fn webhooks_sent_just_before_the_stop_are_written_and_nothing_after_it() {
+    let conn = crate::db::init_db(":memory:").unwrap();
+    let dir = folder("stop");
+    let log = Logbook::open(config(&dir), &conn).unwrap();
+    let conn = Mutex::new(conn);
+    let job = uuid::Uuid::new_v4().to_string();
+    crate::webhook::note_sent(&job, true, 42);
+    log.poll();
+    log.stop(&conn);
+    assert!(!log.record(&Entry::default(), Event::RolesRefused {}));
+    assert!(!log.may_give());
+    let all = lines(&dir);
+    assert!(all.iter().any(|r| r.event == "webhook.sent" && r.job.as_deref() == Some(&job)), "{:?}", all.iter().map(|r| &r.event).collect::<Vec<_>>());
+    assert_eq!(all.iter().rfind(|r| r.class == "ordinary").unwrap().event, "server.stop");
+}
+
+#[test]
+fn a_start_without_a_log_keeps_the_marks_of_acts() {
+    let conn = crate::db::init_db(":memory:").unwrap();
+    let who = crate::auth::store_token(&conn, ADMIN, "Root", &crate::clock::now_stored(), true).unwrap();
+    let dir = folder("marks");
+    let log = Logbook::open(config(&dir), &conn).unwrap();
+    let begun = log.begun(who, Act::AccountBlock, who).unwrap();
+    expect(&conn, &begun).unwrap();
+    crate::db::revoke_token(&conn, who).unwrap();
+    drop(log);
+    let not_a_folder = dir.join("file");
+    std::fs::write(&not_a_folder, "").unwrap();
+    drop(Logbook::open(config(&not_a_folder), &conn).unwrap());
+    drop(Logbook::open(config(&dir), &conn).unwrap());
+    let all = lines(&dir);
+    assert_eq!((named(&all, "act.done").len(), named(&all, "act.not_done").len()), (1, 0));
 }

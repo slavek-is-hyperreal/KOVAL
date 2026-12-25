@@ -327,6 +327,9 @@ pub async fn forge_install_handler(
         if let Err(r) = crate::routes::still_active(&conn, job.token_id) {
             return r;
         }
+        if let Err(r) = crate::routes::still_written(&state) {
+            return r;
+        }
         let failed = |e: rusqlite::Error| crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
         // Whatever returns below without the commit leaves nothing behind.
         let conn = match conn.unchecked_transaction() {
