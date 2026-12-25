@@ -264,6 +264,10 @@ msgstr "{message_text}; pobrane dane usunięto, pod tą ścieżką nic nie zapis
 msgid "{message_text} (the checked archive is kept: {target})"
 msgstr "{message_text} (sprawdzone archiwum zostaje: {target})"
 
+#: clients/cli/src/guard.rs clients/cli/src/main.rs
+msgid "the server did not take the recipe: its plan is made without it"
+msgstr "serwer nie przyjął przepisu: ten plan go nie uwzględnia"
+
 #: clients/cli/src/guard.rs
 msgid "the server says nothing about advisories; it is older than KOVAL Guard"
 msgstr "serwer nic nie mówi o ostrzeżeniach; jest starszy niż KOVAL Guard"
@@ -1017,10 +1021,6 @@ msgstr "Wysyłam pliki .profraw: {count}..."
 #: clients/cli/src/main.rs
 msgid "The server has no plan endpoint; it is older than this CLI."
 msgstr "Ten serwer nie zna polecenia plan; jest starszy niż ten program."
-
-#: clients/cli/src/main.rs
-msgid "the server did not take the recipe: its plan is made without it"
-msgstr "serwer nie przyjął przepisu: ten plan go nie uwzględnia"
 
 #: clients/cli/src/main.rs
 msgid "The server is older than this program. The same can be said with options (--make-arg, --cmake-arg ...)."
