@@ -15,7 +15,8 @@ import re, sys
 
 GONE = re.compile(r"(andn|bextr|blsi|blsmsk|blsr|bzhi|mulx|pdep|pext|rorx|sarx|shlx|shrx|lzcnt|tzcnt|popcnt|movbe|adcx|adox)[wlq]?\b")
 STACK = re.compile(r"^(-?0x[0-9a-f]+)?\(%[re]sp\)$")
-cases = [l.split("\t", 1)[1].strip() for l in open(sys.argv[2]) if re.match(r"@P@\d+:", l)]
+lines = open(sys.argv[2]).read().split("\n")
+cases = [lines[i + 1].strip() for i, l in enumerate(lines) if re.match(r"@P@\d+:", l)]
 code, cur = {}, None
 for l in open(sys.argv[1]):
     m = re.match(r"[0-9a-f]+ <R_(\d+)>:", l)
