@@ -187,8 +187,10 @@ fn serve(served: Served) -> (String, Arc<Mutex<Vec<String>>>) {
     (url, seen)
 }
 
+type Kept<T> = Arc<Mutex<Vec<T>>>;
+
 /// The address, the paths that were asked for, and all that arrived: headers and bodies.
-fn serve_and_keep(mut served: Served) -> (String, Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<u8>>>) {
+fn serve_and_keep(mut served: Served) -> (String, Kept<String>, Kept<u8>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let seen = Arc::new(Mutex::new(Vec::new()));
