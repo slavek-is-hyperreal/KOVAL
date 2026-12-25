@@ -494,7 +494,7 @@ Current inputs (2026-12-18):
 | Debian 13 rootfs | archive signing keys RSA-4096 (the Ed25519 release key is not relied on) | `strong` |
 | Rust toolchain in guest image | Rust release key, RSA-4096 | `strong` |
 | Intel SDE (test oracle) | Authenticode, Intel RSA-4096 cert / Sectigo RSA-3072 CA | `strong` |
-| Firecracker / jailer 1.18 | `SHA256SUMS` from the GitHub release only, pinned | `weak` |
+| Firecracker / jailer 1.19 | `SHA256SUMS` from the GitHub release only, pinned | `weak` |
 | LLVM 19–23 (SWARog dev/test only) | Sigstore (P-256) + GitHub API digest; LLVM 22 also Ed25519 OpenPGP; pinned | `pinned` |
 | LLVM 16–18 (SWARog dev/test only) | none (size only), pinned locally | `none` |
 
