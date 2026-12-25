@@ -84,6 +84,22 @@ fn toml(s: &Value) -> Vec<String> {
     lines
 }
 
+/// `build_metadata.notes` in the person's language; nothing when one of them is
+/// of a kind this client does not know (the server's English then stays).
+pub fn notes(v: &Value) -> Option<Vec<String>> {
+    let list = v.as_array().filter(|l| !l.is_empty())?;
+    list.iter()
+        .map(|n| match n["kind"].as_str()? {
+            "library_not_returned" => {
+                let (file, library) = (n["file"].as_str()?, n["library"].as_str()?);
+                Some(tr!("{file} needs {library}, which is not in the result: it runs only where that library is installed", file, library))
+            }
+            "cpu_of_build_machine" => Some(tr!("the project chooses its code by processor name, and the name was left to the build machine or does not fit the target's CPU")),
+            _ => None,
+        })
+        .collect()
+}
+
 /// `(indent, line)`, or nothing for a document this client cannot make a
 /// command from.
 pub fn block(s: &Value) -> Option<Vec<(usize, String)>> {
@@ -153,6 +169,14 @@ mod tests {
         for (member, value) in request.as_object().unwrap() {
             assert_eq!(&body[member], value, "{member} of {line}");
         }
+    }
+
+    #[test]
+    fn notes_are_said_here_only_when_all_are_known() {
+        let known = json!({"kind": "library_not_returned", "file": "prog", "library": "libx.so.1"});
+        assert!(notes(&json!([known])).unwrap()[0].starts_with("prog needs libx.so.1"));
+        assert_eq!(notes(&json!([known, {"kind": "of a newer server"}])), None);
+        assert_eq!((notes(&json!([])), notes(&Value::Null)), (None, None));
     }
 
     #[test]

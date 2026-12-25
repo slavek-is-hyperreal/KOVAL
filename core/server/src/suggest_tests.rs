@@ -86,6 +86,7 @@ fn cmake_switches_for_features_the_cpu_lacks_are_turned_off() {
          tl_option(TL_XOP \"xop\" ON)\n\
          option(TL_F16C \"f16c\" ON)\n\
          option(TL_FMA \"off already\" OFF)\n\
+         option(TL_DYNAMIC_LINK \"not about processors\" ON)\n\
          option(TL_SHARED_TESTS \"not a feature, though it starts like sha\" ON)\n",
     )]);
     let s = ask(&root, &job(IVY), &["avx2"], REFUSED, "");
@@ -286,7 +287,7 @@ fn switches_of_configure_are_read_from_its_text() {
     // One that is on by its help; one that is only named when the scan missed it.
     let s = ask(&root, &job(IVY), &["avx2", "bmi2"], REFUSED, "");
     assert_eq!(values(&s), ["configure_args --disable-avx2", "configure_args --disable-bmi2"]);
-    assert_eq!((s.as_ref().unwrap().items[0].file.as_deref(), s.unwrap().items[0].line), (Some("configure"), Some(3)));
+    assert_eq!((s.as_ref().unwrap().items[0].file.as_deref(), s.as_ref().unwrap().items[0].line), (Some("configure"), Some(3)));
     // A script that is not autoconf's need not know the opposite of a name.
     let s = ask(&tree(&[("configure", help)]), &job(IVY), &["avx2", "bmi2"], REFUSED, "");
     assert_eq!(values(&s), ["configure_args --disable-avx2"]);

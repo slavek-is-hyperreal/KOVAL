@@ -20,6 +20,8 @@ use crate::swarog::ScanResult;
 /// Start of the paragraph added to a failed job's `error_msg`; `koval` leaves
 /// it out and says it itself (`clients/cli/src/render.rs`).
 pub const PREFIX: &str = "Koval suggests";
+/// Start of the English warnings that `build_metadata.notes` holds as data.
+const NOTE_PREFIX: &str = "Result note: ";
 /// What the server writes about the build for this module, beside the other
 /// files of a job (never in the checkout).
 const NOTE: &str = "suggest.json";
@@ -151,6 +153,27 @@ fn feature_of(name: &str) -> Option<String> {
 
 fn has_part(name: &str, any: &[&str]) -> bool {
     parts(name).iter().any(|p| any.contains(&p.as_str()))
+}
+
+/// Whether a switch leaves something out when it is on (`NO_AVX2`). Every kind
+/// of switch asks this one function: the wrong answer turns code on.
+fn says_no(name: &str) -> bool {
+    has_part(name, &["NO", "NOT", "DISABLE", "DISABLED", "WITHOUT", "DEACTIVATE", "SKIP", "EXCLUDE", "OMIT"])
+}
+
+/// Whether a switch chooses code for the processor while the program runs. The
+/// name must be about processors (`X_DYNAMIC_LINK` is not).
+fn chooses_at_run_time(name: &str) -> bool {
+    has_part(name, &["DYNAMIC", "DISPATCH", "RUNTIME", "MULTIVERSION"])
+        && (feature_of(name).is_some() || has_part(name, &["CPU", "ARCH", "SIMD", "ISA", "DETECT", "DETECTION"]))
+}
+
+fn falsy(value: &str) -> bool {
+    ["", "0", "off", "no", "n", "false"].contains(&value.trim().to_ascii_lowercase().as_str())
+}
+
+fn truthy(value: &str) -> bool {
+    ["1", "on", "yes", "y", "true"].contains(&value.trim().to_ascii_lowercase().as_str())
 }
 
 /// Processor names of build systems, oldest first within a vendor, with what
@@ -301,17 +324,26 @@ fn item(field: &str, value: String, reason: &str, at: Option<(&str, u32)>) -> It
     Item { field: field.into(), value, reason: reason.into(), file: at.map(|a| shown(a.0)), line: at.map(|a| a.1) }
 }
 
-/// Switches a CMake project declares that are on by default:
-/// `option()`, `cmake_dependent_option()` and wrappers named `*_option()`.
-fn cmake_options(files: &[Source]) -> Vec<(String, String, u32)> {
+/// A switch of the project, with the value that leaves its code out.
+struct Switch {
+    name: String,
+    value: String,
+    file: String,
+    line: u32,
+}
+
+/// Switches a CMake project declares: `option()`, `cmake_dependent_option()`,
+/// wrappers named `*_option()` and `set(X ON CACHE BOOL ...)`. Those that
+/// already leave their code out by default are not returned.
+fn cmake_switches(files: &[Source]) -> Vec<Switch> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     for f in files.iter().filter(|f| is_cmake(&f.path)) {
         let all: Vec<&str> = f.text.lines().collect();
         for (n, line) in lines(f) {
-            let l = line.trim_start();
-            let Some((command, args)) = l.split_once('(') else { continue };
-            if !command.trim_end().to_ascii_lowercase().ends_with("option") {
+            let Some((command, args)) = line.trim_start().split_once('(') else { continue };
+            let command = command.trim_end().to_ascii_lowercase();
+            if command != "set" && !command.ends_with("option") {
                 continue;
             }
             // The arguments may go on for some lines.
@@ -324,13 +356,116 @@ fn cmake_options(files: &[Source]) -> Vec<(String, String, u32)> {
                 args.push_str(next);
             }
             let words = cmake_words(&args);
-            let (Some(name), Some(default)) = (words.first(), words.get(2)) else { continue };
-            if out.len() < MAX_SWITCHES && name_ok(name) && ["on", "true", "1", "yes"].contains(&default.to_ascii_lowercase().as_str()) && seen.insert(name.clone()) {
-                out.push((name.clone(), f.path.clone(), n));
+            let word = |i: usize| words.get(i).map(String::as_str);
+            let default = match command.as_str() {
+                "set" if word(2) == Some("CACHE") && word(3) == Some("BOOL") => word(1).unwrap_or(""),
+                "set" => continue,
+                _ => word(2).unwrap_or("OFF"),
+            };
+            let Some(name) = words.first().filter(|n| name_ok(n)) else { continue };
+            // A default that is worked out counts as unfavourable.
+            let (left_out, value) = if says_no(name) { (truthy(default), "ON") } else { (falsy(default), "OFF") };
+            if !left_out && out.len() < MAX_SWITCHES && seen.insert(name.clone()) {
+                out.push(Switch { name: name.clone(), value: value.into(), file: f.path.clone(), line: n });
             }
         }
     }
     out
+}
+
+/// Feature switches of `./configure`, read from its text (it is not run here).
+/// `needs`: features the scan missed.
+fn configure_switches(files: &[Source], have: &BTreeSet<String>, needs: &BTreeSet<String>) -> Vec<Switch> {
+    let Some(script) = files.iter().find(|s| s.path == "configure") else { return Vec::new() };
+    // autoconf's scripts take the opposite of every name they know.
+    let any_name = script.text.contains("--disable-*)");
+    let mut found: BTreeMap<String, (bool, u32)> = BTreeMap::new();
+    let mut order = Vec::new();
+    for (n, line) in lines(script) {
+        for (prefix, off) in [("--disable-", true), ("--enable-", false)] {
+            for part in line.split(prefix).skip(1) {
+                let name = part.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).next().unwrap_or("").trim_end_matches('-');
+                if found.len() >= MAX_SWITCHES || !name_ok(&name.replace('-', "_")) || says_no(name) || feature_of(name).is_none_or(|f| have.contains(&f)) {
+                    continue;
+                }
+                let e = found.entry(name.to_string()).or_insert_with(|| {
+                    order.push(name.to_string());
+                    (false, n)
+                });
+                e.0 |= off;
+            }
+        }
+    }
+    // `--disable-x` in a help text means that x is on. `--enable-x` does not
+    // say what the default is: only for what the scan missed.
+    order.retain(|name| found[name].0 || (any_name && feature_of(name).is_some_and(|f| needs.contains(&f))));
+    order.into_iter().map(|name| Switch { value: String::new(), file: script.path.clone(), line: found[&name].1, name }).collect()
+}
+
+/// Feature switches that are make variables. The value that leaves the code
+/// out is the one the Makefile's own test asks for; two tests that ask for
+/// different values, or none that can be read, give no switch.
+fn make_switches(files: &[Source], have: &BTreeSet<String>) -> Vec<Switch> {
+    struct Seen {
+        /// Set to something that is not "off" (or worked out by the build).
+        on: bool,
+        values: BTreeSet<&'static str>,
+        unclear: bool,
+        file: String,
+        line: u32,
+    }
+    let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
+    for f in files.iter().filter(|f| is_make(&f.path)) {
+        for (n, line) in lines(f) {
+            let l = line.trim();
+            let l = l.strip_prefix("else ").unwrap_or(l).trim_start();
+            // (variable, value it is set to) or (variable, value that leaves out).
+            let mut note = |name: &str, set: Option<&str>, value: Option<&'static str>| {
+                if !name_ok(name) || feature_of(name).is_none_or(|x| have.contains(&x)) || (seen.len() >= MAX_SWITCHES && !seen.contains_key(name)) {
+                    return;
+                }
+                let e = seen.entry(name.to_string()).or_insert_with(|| Seen { on: false, values: BTreeSet::new(), unclear: false, file: f.path.clone(), line: n });
+                match (set, value) {
+                    (Some(v), _) => e.on |= !falsy(v),
+                    (None, Some(v)) => {
+                        e.values.insert(v);
+                    }
+                    (None, None) => e.unclear = true,
+                }
+            };
+            if let Some((test, rest)) = l.split_once(' ').filter(|(t, _)| t.starts_with("if")) {
+                let rest = rest.trim();
+                let no = |name: &str| says_no(name);
+                match test {
+                    "ifdef" => note(rest, None, Some(if no(rest) { "1" } else { "" })),
+                    "ifndef" if no(rest) => note(rest, None, Some("1")),
+                    "ifeq" | "ifneq" => {
+                        let Some((left, right)) = rest.strip_prefix('(').and_then(|r| r.strip_suffix(')')).and_then(|r| r.rsplit_once(',')) else { continue };
+                        let Some(name) = left.trim().strip_prefix("$(").and_then(|v| v.strip_suffix(')')) else { continue };
+                        note(name, None, value_against(right.trim(), no(name)));
+                    }
+                    _ => {}
+                }
+            } else if let Some(name) = assigned(line) {
+                let value = line.split_once('=').map_or("", |x| x.1).split('#').next().unwrap_or("");
+                note(name, Some(value), None);
+            }
+        }
+    }
+    seen.into_iter()
+        .filter(|(name, s)| s.on != says_no(name) && !s.unclear && s.values.len() == 1)
+        .map(|(name, s)| Switch { value: s.values.first().unwrap_or(&"").to_string(), name, file: s.file, line: s.line })
+        .collect()
+}
+
+/// The word that leaves the code out, in the language of the word a Makefile
+/// compares with: `1` and `0`, `yes` and `no`. `None`: not a plain switch.
+fn value_against(word: &str, says_no: bool) -> Option<&'static str> {
+    const PAIRS: &[(&str, &str)] = &[("1", "0"), ("yes", "no"), ("y", "n"), ("on", "off"), ("ON", "OFF"), ("true", "false")];
+    if word.is_empty() {
+        return Some(if says_no { "1" } else { "" });
+    }
+    PAIRS.iter().find(|p| p.0 == word || p.1 == word).map(|p| if says_no { p.0 } else { p.1 })
 }
 
 /// The first words of a CMake command's arguments; a quoted string is one.
@@ -357,7 +492,7 @@ fn cmake_words(args: &str) -> Vec<String> {
             }
             c => word.push(c),
         }
-        if out.len() >= 3 {
+        if out.len() >= 4 {
             return out;
         }
     }
@@ -391,9 +526,9 @@ fn macro_switches(files: &[Source], have: &BTreeSet<String>, needs: &BTreeSet<St
             if declared.len() >= MAX_SWITCHES || !name_ok(name) || feature_of(name).is_none_or(|feature| have.contains(&feature)) {
                 continue;
             }
-            let value = if has_part(name, &["DISABLE", "NO"]) {
+            let value = if says_no(name) {
                 1
-            } else if has_part(name, &["DYNAMIC", "DISPATCH", "RUNTIME", "MULTIVERSION", "ENABLE", "USE", "HAVE", "WITH"]) {
+            } else if chooses_at_run_time(name) || has_part(name, &["ENABLE", "USE", "HAVE", "WITH"]) {
                 0
             } else {
                 continue;
@@ -417,8 +552,7 @@ fn macro_switches(files: &[Source], have: &BTreeSet<String>, needs: &BTreeSet<St
     let mut out: Vec<MacroSwitch> = declared.into_values().filter(|m| m.uses > 0).collect();
     out.sort_by_key(|m| {
         let missed = feature_of(&m.name).is_some_and(|f| needs.contains(&f));
-        let dispatch = has_part(&m.name, &["DYNAMIC", "DISPATCH", "RUNTIME", "MULTIVERSION"]);
-        (!missed, !dispatch, usize::MAX - m.uses, m.name.clone())
+        (!missed, !chooses_at_run_time(&m.name), usize::MAX - m.uses, m.name.clone())
     });
     out
 }
@@ -616,7 +750,7 @@ fn work_out(f: &Facts) -> Option<Suggestions> {
         Some(d) => d.in_checkout(f.root).ok()?,
         None => f.root.to_path_buf(),
     };
-    let (files, incomplete) = read_tree(&root, f.limits);
+    let (files, mut incomplete) = read_tree(&root, f.limits);
     let mut items = Vec::new();
 
     let error = f.failed.map(|(e, _)| e);
@@ -656,20 +790,36 @@ fn work_out(f: &Facts) -> Option<Suggestions> {
     // What the scan refused.
     if error.is_some() && !f.note.needs.is_empty() && !cpu_named {
         if cmake {
-            let options = cmake_options(&files);
-            let off: Vec<_> = options.iter().filter(|o| feature_of(&o.0).is_some_and(|x| !have.contains(&x))).collect();
-            if !off.is_empty() {
-                let dispatch = options.iter().filter(|o| has_part(&o.0, &["DISPATCH"]) || (has_part(&o.0, &["RUNTIME"]) && has_part(&o.0, &["CPU"])));
-                for o in dispatch {
-                    items.push(item("cmake_args", format!("-D{}=OFF", o.0), "dispatch_switch", Some((&o.1, o.2))));
-                }
-                for o in off {
-                    items.push(item("cmake_args", format!("-D{}=OFF", o.0), "feature_switch", Some((&o.1, o.2))));
+            let switches = cmake_switches(&files);
+            incomplete |= switches.len() >= MAX_SWITCHES;
+            let of_features: Vec<_> = switches.iter().filter(|o| feature_of(&o.name).is_some_and(|x| !have.contains(&x))).collect();
+            if !of_features.is_empty() {
+                let choosing = switches.iter().filter(|o| feature_of(&o.name).is_none() && chooses_at_run_time(&o.name)).map(|o| ("dispatch_switch", o));
+                for (reason, o) in choosing.chain(of_features.into_iter().map(|o| ("feature_switch", o))) {
+                    items.push(item("cmake_args", format!("-D{}={}", o.name, o.value), reason, Some((&o.file, o.line))));
                 }
             }
-        } else if let (Some(m), Some(variable)) = (macro_switches(&files, &have, &f.note.needs).first(), flag_variable(&files)) {
-            // One variable carries one definition (a value has no spaces).
-            items.push(item("make_args", format!("{variable}=-D{}={}", m.name, m.value), "feature_switch", Some((&m.file, m.line))));
+        } else {
+            let mut answered = BTreeSet::new();
+            if configure {
+                for o in configure_switches(&files, &have, &f.note.needs) {
+                    answered.extend(feature_of(&o.name));
+                    items.push(item("configure_args", format!("--disable-{}", o.name), "feature_switch", Some((&o.file, o.line))));
+                }
+            } else {
+                for o in make_switches(&files, &have) {
+                    answered.extend(feature_of(&o.name));
+                    items.push(item("make_args", format!("{}={}", o.name, o.value), "feature_switch", Some((&o.file, o.line))));
+                }
+            }
+            // No switch of the build is about what the scan missed: one in the
+            // sources, through a variable for flags (which carries one
+            // definition: a value has no spaces).
+            if answered.is_disjoint(&f.note.needs) {
+                if let (Some(m), Some(variable)) = (macro_switches(&files, &have, &f.note.needs).first(), flag_variable(&files)) {
+                    items.push(item("make_args", format!("{variable}=-D{}={}", m.name, m.value), "feature_switch", Some((&m.file, m.line))));
+                }
+            }
         }
     }
 
@@ -711,8 +861,8 @@ fn work_out(f: &Facts) -> Option<Suggestions> {
                     || (command.contains("output_name") && l.split_whitespace().any(|x| x.trim_end_matches(')') == stem))
             });
         if builds_it {
-            for o in cmake_options(&files).iter().filter(|o| has_part(&o.0, &["SHARED"])) {
-                items.push(item("cmake_args", format!("-D{}=OFF", o.0), "library_not_returned", Some((&o.1, o.2))));
+            for o in cmake_switches(&files).iter().filter(|o| has_part(&o.name, &["SHARED"])) {
+                items.push(item("cmake_args", format!("-D{}={}", o.name, o.value), "library_not_returned", Some((&o.file, o.line))));
             }
         }
     }
@@ -723,6 +873,7 @@ fn work_out(f: &Facts) -> Option<Suggestions> {
             i.file = i.file.take().map(|p| format!("{}/{p}", d.path));
         }
     }
+    incomplete |= items.len() > MAX_ITEMS;
     request_with(f.job, &c, items).map(|(items, request)| Suggestions {
         proven: false,
         project: f.job.project.clone(),
@@ -761,6 +912,8 @@ fn request_with(job: &Job, c: &crate::options::CTable, items: Vec<Item>) -> Opti
             next.options.make_args.retain(|a| i.field != "make_args" || !same(a));
             next.options.configure_args.retain(|a| i.field != "configure_args" || !same(a));
         }
+        // `--enable-x` and `--disable-x` are about one x.
+        let feature = |a: &str| ["--enable-", "--disable-"].iter().find_map(|p| a.strip_prefix(p)).map(|n| n.split('=').next().unwrap_or(n).to_string());
         let taken = |a: &[String], b: &[String]| a.iter().chain(b).any(|x| name_of(x) == name_of(&i.value));
         let ok = match i.field.as_str() {
             "cmake_args" if !taken(&next.cmake_args, &c.cmake_args) => {
@@ -771,7 +924,12 @@ fn request_with(job: &Job, c: &crate::options::CTable, items: Vec<Item>) -> Opti
                 next.options.make_args.push(i.value.clone());
                 true
             }
-            "configure_args" if c.configure_args.iter().all(|a| a.starts_with('-')) => {
+            "configure_args"
+                if match feature(&i.value) {
+                    Some(x) => next.options.configure_args.iter().chain(&c.configure_args).all(|a| feature(a).as_ref() != Some(&x)),
+                    None => c.configure_args.iter().all(|a| a.starts_with('-')),
+                } =>
+            {
                 next.options.configure_args.push(i.value.clone());
                 true
             }
@@ -951,10 +1109,16 @@ fn finished(metadata: Option<String>, job: &Job, checkout: &Path, note: Note, bu
     let mut doc: serde_json::Value = metadata.as_deref().and_then(|m| serde_json::from_str(m).ok()).unwrap_or_else(|| serde_json::json!({ "schema": 1 }));
     let mut warnings: Vec<String> = missing
         .iter()
-        .map(|(file, library)| format!("{file} needs {library}, which is not in the result: it runs only where that library is installed"))
+        .map(|(file, library)| format!("{NOTE_PREFIX}{file} needs {library}, which is not in the result: it runs only where that library is installed"))
         .collect();
+    let mut notes: Vec<serde_json::Value> =
+        missing.iter().map(|(file, library)| serde_json::json!({ "kind": "library_not_returned", "file": file, "library": library })).collect();
     if found.as_ref().is_some_and(|s| s.items.iter().any(|i| ["cpu_variable", "wrong_cpu"].contains(&i.reason.as_str()))) {
-        warnings.push("the project can choose its code by processor name, and the name was left to the build machine or does not fit: its CPU is of another kind than the target's (see suggestions)".to_string());
+        notes.push(serde_json::json!({ "kind": "cpu_of_build_machine" }));
+        warnings.push(format!("{NOTE_PREFIX}the project chooses its code by processor name, and the name was left to the build machine, whose CPU is of another kind than the target's, or does not fit the target (see suggestions)"));
+    }
+    if !notes.is_empty() {
+        doc["notes"] = notes.into();
     }
     if let Some(list) = doc["swarog"]["warnings"].as_array_mut() {
         list.extend(warnings.iter().map(|w| w.as_str().into()));
