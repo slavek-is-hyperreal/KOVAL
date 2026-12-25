@@ -7,7 +7,7 @@
 //! Neither is stored: a code as HMAC-SHA-256 under a key that lives only in
 //! this process (40 bits could be found from a plain digest in a stolen
 //! database; a restart ends the open codes, which live ten minutes anyway), a
-//! pass as SHA-384 (244 random bits, so it survives a restart).
+//! pass as SHA-384 (256 random bits; it survives a restart).
 
 use std::collections::HashMap;
 use std::io::Read as _;
@@ -26,7 +26,7 @@ pub const CODE_TTL_S: i64 = 600;
 pub const PASS_TTL_S: i64 = 3600;
 /// What is left of a pass once its job has failed or its result was fetched:
 /// the installer still asks for the signature.
-pub const AFTER_DOWNLOAD_S: i64 = 300;
+pub const AFTER_DOWNLOAD_S: i64 = 900;
 /// Codes of one person that can be typed at the same time.
 pub const OPEN_CODES: i64 = 5;
 /// Passes one person gets within an hour.
@@ -162,6 +162,20 @@ pub fn make(conn: &Connection, owner: i64, project: &str, git_ref: &str, from: &
     Ok(Made { id, code })
 }
 
+/// Why an exchange was refused, for the maker: written after the answer, so
+/// that the answer takes as long for a code that exists as for one that does not.
+pub struct Note {
+    id: i64,
+    text: String,
+}
+
+impl Note {
+    pub fn write(self, conn: &Connection) -> Result<(), rusqlite::Error> {
+        eprintln!("install code {}: {}", self.id, self.text);
+        conn.execute("UPDATE install_grants SET note = ?2 WHERE id = ?1", params![self.id, self.text]).map(drop)
+    }
+}
+
 pub struct Exchanged {
     pub pass: String,
     /// The name of who made the code, cleaned for a terminal.
@@ -180,9 +194,9 @@ pub fn clean_name(name: &str) -> String {
 
 /// Exchanges a code for a pass. One statement turns "unused" into "used", so
 /// of two exchanges at once one gets a pass.
-pub fn exchange(conn: &Connection, code: &str, project: &str, git_ref: &str, from: &str, now: i64) -> Result<Exchanged, Refused> {
+pub fn exchange(conn: &Connection, code: &str, project: &str, git_ref: &str, from: &str, now: i64) -> Result<Exchanged, (Refused, Option<Note>)> {
     let hash = code_hash(code);
-    let pass = format!("{PASS_PREFIX}{}{}", uuid_hex()?, uuid_hex()?);
+    let pass = format!("{PASS_PREFIX}{}{}", uuid_hex().map_err(failed)?, uuid_hex().map_err(failed)?);
     let taken: Option<(i64, i64)> = conn
         .query_row(
             &format!(
@@ -195,12 +209,17 @@ pub fn exchange(conn: &Connection, code: &str, project: &str, git_ref: &str, fro
             params![hash, project, git_ref, now, from, pass_hash(&pass), now + PASS_TTL_S],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
-        .optional()?;
+        .optional()
+        .map_err(failed)?;
     let Some((_, owner)) = taken else {
-        return Err(why_not(conn, &hash, project, git_ref, from, now)?);
+        return Err(why_not(conn, &hash, project, git_ref, from, now).map_err(failed)?);
     };
-    let maker: String = conn.query_row("SELECT name FROM tokens WHERE id = ?1", [owner], |r| r.get(0))?;
+    let maker: String = conn.query_row("SELECT name FROM tokens WHERE id = ?1", [owner], |r| r.get(0)).map_err(failed)?;
     Ok(Exchanged { pass, maker: clean_name(&maker) })
+}
+
+fn failed<E: Into<Refused>>(e: E) -> (Refused, Option<Note>) {
+    (e.into(), None)
 }
 
 fn uuid_hex() -> std::io::Result<String> {
@@ -209,7 +228,7 @@ fn uuid_hex() -> std::io::Result<String> {
 
 /// The answer to a refused exchange is the same for every reason; the reason
 /// goes to the maker (their list) and to the log.
-fn why_not(conn: &Connection, hash: &str, project: &str, git_ref: &str, from: &str, now: i64) -> Result<Refused, Refused> {
+fn why_not(conn: &Connection, hash: &str, project: &str, git_ref: &str, from: &str, now: i64) -> Result<(Refused, Option<Note>), Refused> {
     type Row = (i64, i64, String, String, Option<i64>, Option<i64>, i64);
     let row: Option<Row> = conn
         .query_row(
@@ -218,7 +237,7 @@ fn why_not(conn: &Connection, hash: &str, project: &str, git_ref: &str, from: &s
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
         )
         .optional()?;
-    let Some((id, owner, p, g, used, ended, expires)) = row else { return Ok(Refused::Code) };
+    let Some((id, owner, p, g, used, ended, expires)) = row else { return Ok((Refused::Code, None)) };
     let mut busy = false;
     let note = if used.is_some() {
         format!("this code was used again, from {from}: somebody else may have seen it")
@@ -231,9 +250,8 @@ fn why_not(conn: &Connection, hash: &str, project: &str, git_ref: &str, from: &s
         busy = hour >= PASSES_PER_HOUR;
         format!("refused from {from}")
     };
-    conn.execute("UPDATE install_grants SET note = ?2 WHERE id = ?1", params![id, note])?;
-    eprintln!("install code {id}: {note}");
-    Ok(if busy { Refused::TooMany("ten installations in an hour are the limit; try later") } else { Refused::Code })
+    let refused = if busy { Refused::TooMany("ten installations in an hour are the limit; try later") } else { Refused::Code };
+    Ok((refused, Some(Note { id, text: note })))
 }
 
 /// A pass as a handler sees it.

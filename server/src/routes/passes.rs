@@ -227,14 +227,23 @@ pub async fn exchange_handler(State(state): State<AppState>, peer: Option<Connec
             let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
             passes::exchange(&conn, &r.code, &r.project, &r.git_ref, &from.to_string(), crate::clock::unix_now())
         }
-        Err(_) => Err(Refused::Code),
+        Err(_) => Err((Refused::Code, None)),
     };
     match answer {
         Ok(e) => {
             eprintln!("install pass: given to {from}");
             secret(StatusCode::OK, serde_json::json!({"pass": e.pass, "maker": e.maker, "expires_in": passes::PASS_TTL_S}))
         }
-        Err(e) => {
+        Err((e, note)) => {
+            if let Some(note) = note {
+                let conn = state.conn.clone();
+                tokio::spawn(async move {
+                    let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Err(e) = note.write(&conn) {
+                        eprintln!("install code: {e}");
+                    }
+                });
+            }
             if matches!(e, Refused::Code) {
                 throttle.wrong(from, now);
             }

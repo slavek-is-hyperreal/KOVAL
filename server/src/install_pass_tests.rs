@@ -239,9 +239,11 @@ async fn wrong_used_old_and_foreign_codes_get_one_answer() {
     // each field of its own: ref, letter case, ".git", an escaped slash
     for (project, git_ref) in [(format!("{PROJECT}-other"), "Main"), (format!("{PROJECT}-other.git"), "main"), (format!("{PROJECT}-Other"), "main"), (format!("{PROJECT}-other").replace("acme/", "acme%2F"), "main")] {
         let refused = crate::passes::exchange(&r.state.conn.lock().unwrap(), &other, &project, git_ref, "test", crate::clock::unix_now());
-        assert!(matches!(refused, Err(crate::passes::Refused::Code)), "{project} {git_ref}");
+        assert!(matches!(refused, Err((crate::passes::Refused::Code, _))), "{project} {git_ref}");
     }
     // the maker is told why
+    // (the reason is written after the answer)
+    tokio::time::sleep(Duration::from_millis(200)).await;
     let list = r.call("GET", "/install-codes", Some(&r.builder()), None).await.json();
     let notes: Vec<&str> = list.as_array().unwrap().iter().filter_map(|g| g["note"].as_str()).collect();
     assert!(notes.iter().any(|n| n.contains("used")), "{list}");
@@ -400,7 +402,7 @@ async fn a_pass_ends_with_time_with_the_download_with_a_block_and_when_withdrawn
     let job = r.build(&pass, HARDWARE).await.json()["job_id"].as_str().unwrap().to_string();
     r.done(&job).await;
     assert_eq!(r.call("GET", &format!("/build/{job}/binary"), Some(&pass), None).await.status, 200);
-    assert_eq!(r.count("SELECT COUNT(*) FROM install_grants WHERE pass_expires > CAST(strftime('%s','now') AS INTEGER) + 301 AND job_id IS NOT NULL AND pass_hash IS NOT NULL AND ended_at IS NULL AND job_id = (SELECT id FROM jobs ORDER BY rowid DESC LIMIT 1)"), 0);
+    assert_eq!(r.count("SELECT COUNT(*) FROM install_grants WHERE pass_expires > CAST(strftime('%s','now') AS INTEGER) + 901 AND job_id IS NOT NULL AND pass_hash IS NOT NULL AND ended_at IS NULL AND job_id = (SELECT id FROM jobs ORDER BY rowid DESC LIMIT 1)"), 0);
 
     // Withdrawn: the pass ends and its waiting job with it.
     r.working.store(false, Ordering::SeqCst);

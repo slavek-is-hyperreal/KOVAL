@@ -19,6 +19,19 @@ fn left(seconds: u64) -> String {
     format!("Valid once, for {}:{:02} more", seconds / 60, seconds % 60)
 }
 
+/// A loopback address works on the server's computer only, and the panel reaches KOVAL at one unless
+/// the server is told its address.
+fn server_line(server: &str) -> String {
+    let host = server.split("://").nth(1).unwrap_or(server);
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    let line = format!("The installer must name this server: {}", clean(server, 100));
+    if matches!(name, "127.0.0.1" | "localhost") {
+        format!("{line}. This address works on the server's own computer only: set KOVAL_PUBLIC_URL.")
+    } else {
+        line
+    }
+}
+
 /// These fields of a session without a login, and on leaving the screen.
 pub(super) fn empty() -> Patch {
     patch! { "codes" => NONE, "ic_view" => "", "ic_note" => "" }
@@ -118,7 +131,7 @@ impl Panel {
             "ic_code" => clean(&c.code, 12),
             "ic_left" => left(c.expires_in),
             "ic_command" => clean(&c.command, 400),
-            "ic_server" => format!("The installer must name this server: {}", clean(&c.server, 100)),
+            "ic_server" => server_line(&c.server),
             "ic_warn" => WARNING, "ic_warn_pl" => WARNING_PL,
         }
     }
