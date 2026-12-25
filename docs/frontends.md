@@ -1,0 +1,89 @@
+# Dangerous acts: for whoever writes a frontend
+
+**State: the server's part is written and tested, and not switched on.** Its routes do not answer yet, and without KOVAL's own
+factor (key of a computer, phone code) every act is refused. Today's `restore` route still works as [api.md](api.md) says.
+
+An act is dangerous when it gives rights, takes a protection away, opens a way out for the data of others, or destroys
+something of others. **Any program may ask for it. Only the person approves it, in the panel or with `koval approve`, and the
+server does it.** Your program never sees the text, never handles a factor, and needs no right of its own for asking: only
+the sign-in of a person whose roles have the act.
+
+| Act | Object | Values |
+|---|---|---|
+| `rights.grant` | number of a blocked account: it works again | none |
+| `admin.lock` | number of an administrator's account: it is blocked; never the last one | none |
+
+The acts about plugins, factors, keys, results of others and notices come later.
+
+## Ask
+
+`POST /acts` from **your own server**: KOVAL allows no calls from pages of other addresses (no CORS).
+
+```json
+{"act": "rights.grant", "object": "17", "values": {}}
+```
+
+The answer is `202`: accepted, **not done**.
+
+```json
+{"schema": 1, "act": "rights.grant", "number": "482913", "status": "waiting",
+ "message": "Nothing has happened yet. A person must approve this in KOVAL.",
+ "text": {"en": "…", "pl": "…"}, "link": "https://panel.koval.example/?act=482913",
+ "koval": "koval approve 482913", "until": "2026-12-25T12:10:00+00:00", "interval": 2}
+```
+
+- Show `text` in the person's language, the number, and `link` or `koval`. `link` is `null` when root has not set the panel's
+  address. The wish also stands at the start of the panel, so nobody needs the link.
+- **The answer says nothing about the server.** It is the same whether account 17 exists, is blocked, or not. If the act is not
+  possible, the person reads why; you see `waiting` until the time is over.
+- Never put a secret into `object` or `values`. Never ask for a factor: only the panel and `koval` do that.
+
+## See how it ends
+
+`GET /acts/482913`, at most every 2 seconds, with the same person's sign-in through the same program:
+`{"schema": 1, "act": "rights.grant", "number": "482913", "status": "approved", "message": "…"}`
+
+| `status` | Meaning |
+|---|---|
+| `waiting` | nothing has happened |
+| `approved` | approved **and done** |
+| `refused` | the person said no |
+| `expired` | the time is over: 10 minutes after the asking, or 5 after the text was last shown, 20 at most; or the server was restarted |
+| `failed` | approved, but nothing was changed. It is not tried again: ask anew |
+
+No reasons are given. An hour after its end a wish cannot be read any more. What the act brought you read with the ordinary routes.
+
+## Refusals
+
+Every refusal has `code`, `message` (English) and `reason`, a word for programs.
+
+| Status | `reason` | When |
+|---|---|---|
+| 422 | `form`, `unknown_act` | object or values have not the right form (`text` says it in both languages); no such act |
+| 403 | | the person's roles do not have this act; a service account, break-glass or a pass asks: nobody stands behind them |
+| 403 | `stopped` | the person said "I did not ask for this": your program cannot ask this person again for 24 hours |
+| 404 | `not_found` | not this person's, asked through another program, over for an hour, or never there: one answer for all |
+| 429 | `too_fast` | the status was asked for within 2 seconds; see `Retry-After` |
+| 429 | `too_many_waiting`, `too_many_today` | 3 waiting, or 20 within a day, for one person through one program |
+
+## For the panel and `koval` only
+
+These need a proof by the program's own key; for every other program they answer 403 with `reason` `place`.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /acts` | | what waits for this person: number, act, program, whether it is proven, address, time |
+| `POST /acts/{number}/show` | `{}` with the administrator's part open, else `{"proof": …}` | `number`, `snapshot`, `word`, `text` (`en`, `pl`), `until` |
+| `POST /acts/{number}/approve` | `{"snapshot": …, "word": …, "proof": …}`, and `secrets` where the act takes them | 200 when it is done |
+| `POST /acts/{number}/refuse` | as `show` | this wish ends |
+| `POST /acts/{number}/disown` | as `show` | "I did not ask for this": all wishes of that program end, and it is stopped for a day |
+
+`proof` is `{"phone": "123456"}` or `{"computer": "koval1-act.…"}`.
+
+- **Show `text` whole and add none of your own.** The person types `word`, such as `account 17 7K2M`; then comes a **new** proof.
+  What opened the text, or the administrator's part, never approves.
+- 409 `changed`: something changed since the text was shown. Nothing was done; the answer holds the new text. 409 `impossible`:
+  `text` says why. 409 `over`: `status` says how it ended. 422 `word`: the word does not fit.
+- 403 `no_factor`, `wrong_proof`, `needs_computer`; 429 `wait` with `Retry-After`. After every answer but `needs_computer`,
+  `place` and 404 take the proof for used.
+- 503 `KV-L0001`: the event log cannot be written, so nothing was done; the wish goes on waiting. 500 `failed`: nothing was changed.
