@@ -9,7 +9,7 @@
 <dl class="k-checks">
 <dt>The replacement gives the same result</dt><dd>SWARog’s replacements are run against the real instruction, on random and awkward numbers, on real processors and in Intel’s emulator. Not every one has been compared on every processor; <a href="/compat/#sure">how sure each result is</a> stands beside it.</dd>
 <dt>The tests can fail</dt><dd>We break replacements on purpose. A test that does not notice is a bad test.</dd>
-<dt>Your processor can run it</dt><dd>The finished program is searched for instructions your processor lacks. In C and C++ such a build fails. In Rust you get a warning.</dd>
+<dt>Your processor can run it</dt><dd>The finished program is searched for instructions your processor lacks. In C and C++ such a build fails by default. In Rust you get a warning.</dd>
 <dt>The build is locked in</dt><dd>Every build runs in a virtual machine of its own, without a network and with limits on time and memory. Only the finished files come out.</dd>
 <dt>Secrets keep their time</dt><dd>Replacements for the instructions that encryption uses are written, by default, so that the way they run does not depend on the data.</dd>
 <dt>Where the file comes from</dt><dd>A server that has keys signs every build and writes it into a log that can only grow. <code>koval verify</code> checks both.</dd>

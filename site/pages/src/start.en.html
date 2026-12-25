@@ -15,7 +15,7 @@
 <section>
 <h2>Two computers are involved</h2>
 <div class="k-two">
-<div><h3>The one that builds</h3><ul><li>a 64-bit PC (x86-64)</li><li>Linux with systemd</li><li>a processor that can run virtual machines, switched on in the BIOS (Linux calls it KVM)</li><li>about 8 GB of free disk for each build, and more for the images</li></ul></div>
+<div><h3>The one that builds</h3><ul><li>a 64-bit PC (x86-64)</li><li>Linux with systemd</li><li>a processor that can run virtual machines, switched on in the BIOS (Linux calls it KVM)</li><li>about 8 GB of free disk for each build, and more for the images</li><li><code>rustup</code>, and Docker with its compose plugin, unless you have an identity provider of your own for signing in</li></ul></div>
 <div><h3>The one that runs the program</h3><ul><li>Linux, on a PC of almost any age: <a href="/compat/">will it work on mine?</a></li><li>or ARM, for programs written in Rust</li><li>nothing to install beforehand but <code>curl</code></li></ul></div>
 </div>
 <p>They may be one and the same computer.</p>

@@ -9,7 +9,7 @@
 <dl class="k-checks">
 <dt>Czy zamiennik daje ten sam wynik</dt><dd>Zamienniki SWARoga porównujemy z prawdziwą instrukcją, na liczbach losowych i kłopotliwych, na prawdziwych procesorach i w emulatorze Intela. Nie każdy porównano na każdym procesorze; <a href="/pl/compat/#sure">jak pewny jest wynik</a>, napisano obok niego.</dd>
 <dt>Czy testy umieją nie przejść</dt><dd>Celowo psujemy zamienniki. Test, który tego nie zauważy, jest złym testem.</dd>
-<dt>Czy Twój procesor to wykona</dt><dd>W gotowym programie szukamy instrukcji, których procesor nie ma. W C i C++ takie budowanie kończy się błędem. W Ruście jest ostrzeżenie.</dd>
+<dt>Czy Twój procesor to wykona</dt><dd>W gotowym programie szukamy instrukcji, których procesor nie ma. W C i C++ takie budowanie domyślnie kończy się błędem. W Ruście jest ostrzeżenie.</dd>
 <dt>Czy budowanie siedzi w zamknięciu</dt><dd>Każde odbywa się w osobnej maszynie wirtualnej, bez sieci, z limitem czasu i pamięci. Wychodzą z niej tylko gotowe pliki.</dd>
 <dt>Czy czas nie zdradza tajemnic</dt><dd>Zamienniki instrukcji używanych do szyfrowania są domyślnie napisane tak, żeby ich przebieg nie zależał od danych.</dd>
 <dt>Skąd jest plik</dt><dd>Serwer, który ma klucze, podpisuje każdy zbudowany program i wpisuje go do dziennika, do którego można tylko dopisywać. Jedno i drugie sprawdza <code>koval verify</code>.</dd>
