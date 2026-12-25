@@ -23,6 +23,39 @@ pub struct JobStatusView {
     pub build_metadata: Option<serde_json::Value>,
 }
 
+/// `POST /install-codes`: a one-time code for the installer on another computer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InstallCode {
+    pub id: i64,
+    /// `XXXX-XXXX`; shown once.
+    pub code: String,
+    /// Seconds.
+    pub expires_in: u64,
+    pub server: String,
+    pub project: String,
+    #[serde(rename = "ref")]
+    pub git_ref: String,
+    /// The line to type on the other computer; it holds no secret.
+    pub command: String,
+}
+
+/// A code or install pass in `GET /install-codes`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InstallGrant {
+    pub id: i64,
+    /// `code`, `pass` or `ended`.
+    pub state: String,
+    pub project: String,
+    #[serde(rename = "ref")]
+    pub git_ref: String,
+    pub made_at: i64,
+    pub made_from: String,
+    pub expires_in: u64,
+    pub used_from: Option<String>,
+    pub job_id: Option<String>,
+    pub note: Option<String>,
+}
+
 /// `POST /build` answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobSubmitted {
@@ -327,6 +360,20 @@ impl ApiClient {
 
     pub fn create_webhook(&self, url: &str, secret: &str) -> Result<serde_json::Value, KovalError> {
         self.post("/webhooks", &WebhookRequest { url: url.to_string(), secret: secret.to_string() })
+    }
+
+    /// A code for `project` at `git_ref` (the default branch when `None`).
+    pub fn create_install_code(&self, project: &str, git_ref: Option<&str>) -> Result<InstallCode, KovalError> {
+        self.post("/install-codes", &serde_json::json!({ "project": project, "ref": git_ref }))
+    }
+
+    pub fn list_install_codes(&self) -> Result<Vec<InstallGrant>, KovalError> {
+        self.get("/install-codes")
+    }
+
+    /// Ends a code or pass of one's own; the build it made stops.
+    pub fn withdraw_install_code(&self, id: i64) -> Result<(), KovalError> {
+        self.delete(&format!("/install-codes/{id}"))
     }
 
     pub fn list_webhooks(&self) -> Result<Vec<WebhookRecord>, KovalError> {

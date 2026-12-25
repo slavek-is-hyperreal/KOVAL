@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-struct TestKey {
+pub(crate) struct TestKey {
     kid: String,
     alg: Algorithm,
     pkcs8: Vec<u8>,
@@ -24,7 +24,7 @@ struct TestKey {
 }
 
 impl TestKey {
-    fn new(kid: &str, p384: bool) -> TestKey {
+    pub(crate) fn new(kid: &str, p384: bool) -> TestKey {
         let rng = SystemRandom::new();
         let a = if p384 { &ECDSA_P384_SHA384_FIXED_SIGNING } else { &ECDSA_P256_SHA256_FIXED_SIGNING };
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(a, &rng).unwrap().as_ref().to_vec();
@@ -45,7 +45,7 @@ impl TestKey {
             "x": B64.encode(&self.public[1..1 + n]), "y": B64.encode(&self.public[1 + n..]),
         })
     }
-    fn mint(&self, claims: &Value) -> String {
+    pub(crate) fn mint(&self, claims: &Value) -> String {
         let mut h = Header::new(self.alg);
         h.kid = Some(self.kid.clone());
         jsonwebtoken::encode(&h, claims, &EncodingKey::from_ec_der(&self.pkcs8)).unwrap()
@@ -61,7 +61,7 @@ struct IdpState {
     discovery_issuer: Arc<Mutex<Option<String>>>,
 }
 
-struct Idp {
+pub(crate) struct Idp {
     st: IdpState,
     issuer: String,
 }
@@ -79,7 +79,7 @@ async fn jwks(State(s): State<IdpState>) -> Json<Value> {
 }
 
 impl Idp {
-    async fn start(keys: &[&TestKey]) -> Idp {
+    pub(crate) async fn start(keys: &[&TestKey]) -> Idp {
         let st = IdpState {
             base: Arc::new(Mutex::new(String::new())),
             keys: Arc::new(Mutex::new(keys.iter().map(|k| k.jwk()).collect())),
@@ -103,7 +103,7 @@ impl Idp {
     fn jwks_hits(&self) -> usize {
         self.st.jwks_hits.load(Ordering::SeqCst)
     }
-    fn cfg(&self) -> OidcConfig {
+    pub(crate) fn cfg(&self) -> OidcConfig {
         let issuer = self.issuer.clone();
         config_from_lookup(&|k| match k {
             "KOVAL_OIDC_ISSUER" => Some(issuer.clone()),
@@ -112,7 +112,7 @@ impl Idp {
         })
         .unwrap()
     }
-    fn claims(&self, roles: &[&str]) -> Value {
+    pub(crate) fn claims(&self, roles: &[&str]) -> Value {
         let now = crate::clock::unix_now();
         json!({
             "iss": self.issuer, "aud": ["koval-api", "account"], "sub": "user-1",
@@ -135,7 +135,7 @@ async fn check(v: &OidcVerifier, token: &str) -> Result<Identity, OidcError> {
     v.verify(token)
 }
 
-fn with(c: &Value, k: &str, val: Value) -> Value {
+pub(crate) fn with(c: &Value, k: &str, val: Value) -> Value {
     let mut c = c.clone();
     c[k] = val;
     c
@@ -354,6 +354,29 @@ async fn missing_role_typ_and_azp() {
     let mut no_typ = ok.clone();
     no_typ.as_object_mut().unwrap().remove("typ");
     assert!(check(&v, &k.mint(&no_typ)).await.is_ok());
+}
+
+/// A time claim that is present must be a whole number.
+#[tokio::test]
+async fn a_token_whose_time_claims_are_not_numbers_is_refused() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let v = OidcVerifier::new(idp.cfg());
+    let now = crate::clock::unix_now();
+    let good = with(&with(&idp.claims(&["koval-read"]), "nbf", json!(now - 10)), "iat", json!(now - 10));
+    assert!(check(&v, &k.mint(&good)).await.is_ok());
+    let mut bare = good.clone();
+    bare.as_object_mut().unwrap().retain(|name, _| name != "nbf" && name != "iat");
+    assert!(check(&v, &k.mint(&bare)).await.is_ok(), "nbf and iat may be absent");
+    let mut accepted = Vec::new();
+    for claim in ["exp", "nbf", "iat"] {
+        for bad in [json!("9999999999"), json!(1e300), json!(null), json!([9999999999u64])] {
+            if check(&v, &k.mint(&with(&good, claim, bad.clone()))).await.is_ok() {
+                accepted.push(format!("{claim}: {bad}"));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "accepted: {accepted:?}");
 }
 
 #[test]

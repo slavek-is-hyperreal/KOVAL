@@ -676,3 +676,20 @@ fn a_new_config_file_is_owner_only_under_umask_022() {
     assert!(status.status.success());
     assert_eq!(std::fs::metadata(&cfg).unwrap().permissions().mode() & 0o777, 0o600);
 }
+
+#[test]
+fn an_install_code_is_shown_with_the_command_and_the_warning() {
+    let made = r#"{"id":1,"code":"ABCD-EFGH","expires_in":600,"server":"https://koval.example","project":"https://example.com/p","ref":"main","command":"curl -fsS 'https://koval.example/install/p?ref=main' | sh"}"#;
+    let srv = scripted_server(vec![("201 Created", "", made)]).0;
+    let env = [("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t")];
+    let o = koval(&["install-code", "https://example.com/p", "--ref", "main"], &env);
+    let text = String::from_utf8_lossy(&o.stdout);
+    for part in ["ABCD-EFGH", "10 minutes", "curl -fsS 'https://koval.example/install/p?ref=main' | sh", "https://koval.example", "that you started yourself"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    let o = koval(&["install-code", "https://example.com/p", "--json"], &env);
+    assert_eq!(json(&o)["code"], "ABCD-EFGH");
+    let o = koval(&["install-code", "https://example.com/p"], &[("KOVAL_SERVER", srv.as_str()), ("KOVAL_TOKEN", "t"), ("KOVAL_LANG", "pl_PL.UTF-8")]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("Nie podawaj go nikomu"), "{}", String::from_utf8_lossy(&o.stdout));
+    assert_eq!(koval(&["install-code", "--json"], &env).status.code(), Some(2));
+}

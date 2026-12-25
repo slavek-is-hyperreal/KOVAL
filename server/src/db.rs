@@ -43,6 +43,10 @@ pub fn migrate_tokens_table(conn: &Connection) -> Result<(), rusqlite::Error> {
     if !column_exists(conn, "tokens", "subject")? {
         conn.execute("ALTER TABLE tokens ADD COLUMN subject TEXT;", [])?;
     }
+    // Whether the newest token seen of a principal carried the build role.
+    if !column_exists(conn, "tokens", "can_build")? {
+        conn.execute("ALTER TABLE tokens ADD COLUMN can_build INTEGER NOT NULL DEFAULT 1;", [])?;
+    }
     if !column_exists(conn, "tokens", "oidc_admin")? {
         conn.execute("ALTER TABLE tokens ADD COLUMN oidc_admin INTEGER NOT NULL DEFAULT 0;", [])?;
     }
@@ -144,6 +148,7 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
         [],
     )?;
     migrate_tokens_table(&conn)?;
+    crate::passes::migrate(&conn)?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS jobs (
@@ -462,6 +467,10 @@ pub fn upsert_oidc_principal(
     )
 }
 
+pub fn note_build_role(conn: &Connection, sub: &str, can: bool) -> Result<(), rusqlite::Error> {
+    conn.execute("UPDATE tokens SET can_build = ?2 WHERE subject = ?1 AND can_build != ?2", params![sub, can as i64]).map(drop)
+}
+
 /// Name of break-glass token rows.
 pub const BREAK_GLASS_NAME: &str = "break-glass";
 
@@ -531,6 +540,7 @@ fn end_work_of(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
         params![id, crate::clock::now_stored(), crate::worker::OWNER_REVOKED_MSG],
     )?;
     conn.execute("UPDATE webhooks SET is_active = 0 WHERE token_id = ?1", params![id])?;
+    crate::passes::end_all_of(conn, id, crate::clock::unix_now())?;
     Ok(())
 }
 

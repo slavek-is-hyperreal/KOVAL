@@ -11,6 +11,7 @@ own token** and answers with a state patch. The page decides nothing.
 | Builds | The user's last 50 builds (`GET /jobs`) as an OxiTerm `<table>`, refreshed every 10 s |
 | One build | Status and timing every 3 s, the newest 200 lines of the log live (`GET /build/{id}/log/stream`, [api.md](api.md); a server without it: `GET /build/{id}/log` every 6 s), cancel with a second confirmation (`POST /build/{id}/cancel`) |
 | Webhooks | The user's webhooks (`GET /webhooks`): add an address and secret (`POST /webhooks`, needs the build role), delete with a second confirmation (`DELETE /webhooks/{id}`) |
+| Install on another computer | From a build (its project and ref) or with an address and ref: a one-time code, the time left, the line to type there, the server it must name and a warning (English and Polish). One's own codes and passes with their notes, withdraw with a second confirmation. [api.md](api.md#installing-on-another-computer) |
 | Accounts (administrators) | The users and service accounts that have signed in, and a live break-glass token (`GET /tokens`): block with a second confirmation, restore a blocked account |
 
 Webhooks and accounts are loaded when the screen is opened, after a change and on `Refresh`; they are not
@@ -21,7 +22,8 @@ Rules (from [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server)), and wh
 (`panel/src/tests.rs`, against a fake KOVAL and a fake OxiTerm):
 
 - Tokens live only in `koval-panel`, in a map from OxiTerm session id to login. They never enter a
-  state patch (the tests check every byte sent to OxiTerm). A webhook secret is never sent back.
+  state patch (the tests check every byte sent to OxiTerm). A webhook secret is never sent back. One exception, by
+  design: an install code is shown to the person who made it, and leaves the page on every way off that screen.
 - The panel's log lines carry no token and no secret.
 - An unknown session is logged out; there is no fallback to another session.
 - A `404` from OxiTerm on a push means the session is gone: its login is dropped; a signed-in

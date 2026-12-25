@@ -69,6 +69,7 @@ Server settings:
 | `KOVAL_SOURCE_ALLOW_HOSTS` | unset | Hosts, separated by commas, from which sources may be fetched although their address is not public (a git server of your own). See [api.md](api.md#source-addresses). |
 | `KOVAL_MAX_SUBMODULE_DEPTH` | `3` | Highest `submodule_depth` a project may ask for in `koval.toml` `[source]` (never above 8). Submodules are fetched only for projects that opt in. |
 | `KOVAL_BIND` | all interfaces | Listen address. Use `127.0.0.1` behind a local TLS-terminating proxy (the systemd template does). |
+| `KOVAL_TRUSTED_PROXY` | unset | Address of a reverse proxy in front: requests from it are counted by the last `X-Forwarded-For` entry (wrong pairing codes, [api.md](api.md#installing-on-another-computer)). |
 | `KOVAL_PUBLIC_URL` | unset | Base URL written into install scripts, instead of the request's `Host` header. |
 | `KOVAL_ASK_PROBE_LEVEL` | unset | `1`: the install script asks on a terminal how long the probe may measure, unless `?probe=` sets it. |
 | `KOVAL_WEBHOOK_ALLOW_HTTP`, `KOVAL_WEBHOOK_ALLOW_PRIVATE` | unset | Test-only opt-ins for webhook destinations. Never set them in production. |

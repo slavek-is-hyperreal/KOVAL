@@ -33,6 +33,74 @@ msgid "Error: the server answered with a redirect (to %s). The installer does no
 msgstr "Błąd: serwer odpowiedział przekierowaniem (na %s). Instalator nie wykonuje przekierowań, więc nic nie zainstalowano. Jeśli http jest tam przekierowywane na https, ustaw na serwerze KOVAL_PUBLIC_URL na adres https i uruchom instalator z tego adresu."
 
 #: server/src/assets/install.sh
+msgid "Error: KOVAL_TOKEN holds characters that no token has."
+msgstr "Błąd: KOVAL_TOKEN zawiera znaki, których nie ma w żadnym tokenie."
+
+#: server/src/assets/install.sh
+msgid "Warning: with this wget other users of this computer can see the pass in the list of processes while the installer runs. With curl they cannot."
+msgstr "Uwaga: przy tym wget inni użytkownicy tego komputera mogą zobaczyć przepustkę na liście procesów, dopóki instalator działa. Przy curl nie mogą."
+
+#: server/src/assets/install.sh
+msgid "Error: the install pass is over (it lasts 60 minutes at most, and can be withdrawn). A build that has started goes on. Make a new code and run the installer again."
+msgstr "Błąd: przepustka instalacyjna już nie działa (trwa najwyżej 60 minut i można ją wycofać). Rozpoczęte budowanie trwa dalej. Utwórz nowy kod i uruchom instalator jeszcze raz."
+
+#: server/src/assets/install.sh
+msgid "Error: Unexpected answer from the server."
+msgstr "Błąd: nieoczekiwana odpowiedź serwera."
+
+#: server/src/assets/install.sh
+msgid "The code is not valid."
+msgstr "Kod jest nieważny."
+
+#: server/src/assets/install.sh
+msgid "Too many tries; wait a minute."
+msgstr "Za dużo prób; poczekaj minutę."
+
+#: server/src/assets/install.sh
+msgid "To install, a one-time code is needed."
+msgstr "Do instalacji potrzebny jest jednorazowy kod."
+
+#: server/src/assets/install.sh
+msgid "Server:  %s"
+msgstr "Serwer:  %s"
+
+#: server/src/assets/install.sh
+msgid "Project: %s (%s)"
+msgstr "Projekt: %s (%s)"
+
+#: server/src/assets/install.sh
+msgid "Make the code on a device where you are signed in, in the KOVAL panel or with:"
+msgstr "Utwórz kod na urządzeniu, na którym jesteś zalogowany, w panelu KOVAL-a albo poleceniem:"
+
+#: server/src/assets/install.sh
+msgid "Type this code only into an installer that you started yourself. Do not tell it to anybody, KOVAL never asks for it by phone or mail."
+msgstr "Wpisz ten kod tylko do instalatora, który sam uruchomiłeś. Nie podawaj go nikomu, KOVAL nigdy o niego nie prosi przez telefon ani pocztą."
+
+#: server/src/assets/install.sh
+msgid "Warning: %s is plain http: others on the network can read what is sent."
+msgstr "Uwaga: %s to zwykłe http: inni w sieci mogą przeczytać to, co jest wysyłane."
+
+#: server/src/assets/install.sh
+msgid "Error: there is no terminal to type the code at. Give it in KOVAL_INSTALL_CODE, or a token in KOVAL_TOKEN."
+msgstr "Błąd: nie ma terminala, w którym można wpisać kod. Podaj go w KOVAL_INSTALL_CODE albo token w KOVAL_TOKEN."
+
+#: server/src/assets/install.sh
+msgid "Code: "
+msgstr "Kod: "
+
+#: server/src/assets/install.sh
+msgid "Make a new code: koval install-code %s --ref %s"
+msgstr "Utwórz nowy kod: koval install-code %s --ref %s"
+
+#: server/src/assets/install.sh
+msgid "The code was made by %s. The description of this computer (processor, memory, disks, graphics) goes to that account, and what you install is their build."
+msgstr "Kod utworzył(a): %s. Opis tego komputera (procesor, pamięć, dyski, grafika) trafi na to konto, a instalujesz to, co ta osoba zbudowała."
+
+#: server/src/assets/install.sh
+msgid "Enter to go on, Ctrl+C to stop: "
+msgstr "Enter, żeby iść dalej, Ctrl+C, żeby przerwać: "
+
+#: server/src/assets/install.sh
 msgid "How long may this machine be measured for a better build?"
 msgstr "Jak długo można mierzyć ten komputer, żeby lepiej dopasować program?"
 

@@ -10,6 +10,7 @@ pub mod webhooks;
 pub mod tokens;
 pub mod jobs;
 pub mod install;
+pub mod passes;
 pub mod pgo;
 pub mod plan;
 pub mod whoami;

@@ -61,6 +61,20 @@ fn admin(w: &World, h: &HeaderMap) -> Result<(), axum::response::Response> {
 
 fn account_routes() -> Router<Arc<World>> {
     Router::new()
+        .route("/install-codes", get(|h: HeaderMap| async move {
+            user(&h).map(|_| Json(json!([{"id": 4, "state": "code", "project": "https://example.org/a/widget.git", "ref": "main",
+                "made_at": 0, "made_from": "127.0.0.1", "expires_in": 540, "used_from": null, "job_id": null, "note": null}])))
+        }).post(|State(w): W, h: HeaderMap, Json(b): Json<Value>| async move {
+            user(&h).map(|_| {
+                w.calls.lock().unwrap().push(format!("POST /install-codes {} {}", b["project"].as_str().unwrap(), b["ref"]));
+                (StatusCode::CREATED, Json(json!({"id": 5, "code": "ABCD-EFGH", "expires_in": 600, "server": "https://koval.example",
+                    "project": b["project"], "ref": "main", "command": "curl -fsS 'https://koval.example/install/p?ref=main' | sh"})))
+            })
+        }))
+        .route("/install-codes/:id", axum::routing::delete(|State(w): W, Path(id): Path<i64>| async move {
+            w.calls.lock().unwrap().push(format!("DELETE /install-codes/{id}"));
+            StatusCode::NO_CONTENT
+        }))
         .route("/webhooks", get(|State(w): W, h: HeaderMap| async move {
             user(&h).map(|_| {
                 w.calls.lock().unwrap().push("GET /webhooks".into());
@@ -495,4 +509,41 @@ fn the_first_button_of_a_question_changes_nothing() {
 #[test]
 fn the_form_names_the_length_of_a_secret() {
     assert!(include_str!("../pages/panel.thtml").contains("(32 characters or more)"));
+}
+
+#[tokio::test]
+async fn a_code_is_shown_with_the_warning_and_leaves_the_page_on_every_way_out() {
+    let r = rig(true).await;
+    r.login(1, "secret-alice").await;
+    for way in ["ic_back", "builds", "webhooks", "install", "logout"] {
+        r.go(1, "builds").await;
+        r.click(1, format!("open_build:{ID}"), json!({})).await;
+        let s = r.click(1, "ic_here", json!({})).await;
+        let s = if s.get("ic_code") == Some(&json!("ABCD-EFGH")) { s } else { r.until(1, "the code", |s| s.get("ic_code") == Some(&json!("ABCD-EFGH"))).await };
+        assert_eq!((&s["screen"], &s["ic_view"]), (&json!("install"), &json!("code")), "{way}");
+        assert!(s["ic_command"].as_str().unwrap().starts_with("curl -fsS"));
+        assert!(s["ic_warn"].as_str().unwrap().contains("that you started yourself") && s["ic_warn_pl"].as_str().unwrap().contains("Nie podawaj"));
+        assert!(s["ic_left"].as_str().unwrap().contains("10:00"), "{}", s["ic_left"]);
+        let s = r.go(1, way).await;
+        assert_eq!(s["ic_code"], "", "still in the page after {way}");
+    }
+    assert!(!crate::LOGGED.lock().unwrap().contains("ABCD-EFGH"));
+}
+
+#[tokio::test]
+async fn codes_are_listed_and_withdrawn_after_a_confirmation() {
+    let r = rig(true).await;
+    r.login(1, "secret-alice").await;
+    let s = r.go(1, "install").await;
+    assert_eq!(s["codes"][0]["cells"][0], "code");
+    let s = r.click(1, "ic_make", json!({"ic_project": "https://example.org/a/widget.git", "ic_ref": ""})).await;
+    assert_eq!((&s["ic_view"], r.calls("POST /install-codes https://example.org/a/widget.git null")), (&json!("code"), 1));
+    r.go(1, "ic_back").await;
+    r.go(1, "ic_withdraw_yes").await;
+    assert_eq!(r.calls("DELETE"), 0);
+    r.go(1, "ic_pick:4").await;
+    assert_eq!(r.go(1, "ic_withdraw").await["ic_view"], "sure");
+    assert_eq!(r.calls("DELETE"), 0, "the first click only asks");
+    let s = r.go(1, "ic_withdraw_yes").await;
+    assert_eq!((r.calls("DELETE /install-codes/4"), &s["ic_info"]), (1, &json!("Withdrawn.")));
 }

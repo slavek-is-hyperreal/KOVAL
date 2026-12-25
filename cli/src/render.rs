@@ -33,6 +33,9 @@ pub enum Output {
     LogGap { job: String, from: u64, to: u64 },
     LogReset { job: String, reason: String },
     LogEnd { job: String, status: String },
+    InstallCode(koval_core::InstallCode),
+    InstallCodes(Vec<koval_core::InstallGrant>),
+    InstallWithdrawn { id: i64 },
     WebhookCreated(Value),
     Webhooks(Vec<WebhookRecord>),
     WebhookDeleted { id: i64 },
@@ -229,6 +232,9 @@ impl Output {
             Output::LogGap { .. } => "gap",
             Output::LogReset { .. } => "reset",
             Output::LogEnd { .. } => "log_end",
+            Output::InstallCode(_) => "install_code",
+            Output::InstallCodes(_) => "install_codes",
+            Output::InstallWithdrawn { .. } => "install_code_withdrawn",
             Output::WebhookCreated(_) => "webhook_created",
             Output::Webhooks(_) => "webhooks",
             Output::WebhookDeleted { .. } => "webhook_deleted",
@@ -264,6 +270,9 @@ impl Output {
             Output::LogGap { job, from, to } => json!({ "job": job, "from": from, "to": to }),
             Output::LogReset { job, reason } => json!({ "job": job, "reason": reason }),
             Output::LogEnd { job, status } => json!({ "job": job, "status": status }),
+            Output::InstallCode(c) => json!(c),
+            Output::InstallCodes(v) => json!({ "count": v.len(), "codes": v }),
+            Output::InstallWithdrawn { id } => json!({ "id": id }),
             Output::WebhookCreated(v) => json!({ "webhook": v }),
             Output::Webhooks(v) => json!({ "count": v.len(), "webhooks": v }),
             Output::WebhookDeleted { id } => json!({ "id": id }),
@@ -353,6 +362,17 @@ impl Output {
             Output::LogReset { reason, .. } if reason == "second_build" => p.dim(word!("[koval: the project is built a second time; the log starts again with both builds]\n")),
             Output::LogReset { .. } => p.dim(word!("[koval: the live view was incomplete; the full log follows from line 1]\n")),
             Output::LogEnd { job, status } => p.dim(&tr!("[koval: job {job} ended: {status}]\n", job = one_line(job), status = one_line(words::state(status)))),
+            Output::InstallCode(c) => {
+                let warning = tr!("Type this code only into an installer that you started yourself. Do not tell it to anybody, KOVAL never asks for it by phone or mail.");
+                let http = if c.server.starts_with("http://") { tr!("The server's address is plain http: it works only on this computer, or in a network you trust.\n") } else { String::new() };
+                tr!("\nProject:  {project} ({git_ref})\nCode:     {code}\nValid:    {minutes} minutes, once\n\nOn the other computer:\n  {command}\nThe installer must name this server: {server}\n\n{warning}\n{http}", project = one_line(&c.project), git_ref = one_line(&c.git_ref), code = p.green(&one_line(&c.code)), minutes = c.expires_in / 60, command = one_line(&c.command), server = one_line(&c.server), warning = p.yellow(&warning), http = http)
+            }
+            Output::InstallCodes(v) if v.is_empty() => tr!("No codes or passes.\n"),
+            Output::InstallCodes(v) => {
+                let rows = v.iter().map(|g| vec![g.id.to_string(), g.state.clone(), g.project.clone(), g.git_ref.clone(), (g.expires_in / 60).to_string(), g.used_from.clone().unwrap_or_default(), g.note.clone().unwrap_or_default()]).collect();
+                table(&["ID", word!("STATE"), word!("PROJECT"), "REF", word!("MINUTES"), word!("USED FROM"), word!("NOTE")], rows, &[0, 0, 40, 20, 0, 0, 60], p, |_, c| c.to_string())
+            }
+            Output::InstallWithdrawn { id } => tr!("Withdrawn: {id}. A build it had started is being stopped.\n", id),
             Output::WebhookCreated(_) => tr!("Webhook registered successfully.\n"),
             Output::Webhooks(v) if v.is_empty() => tr!("No webhooks registered.\n"),
             Output::Webhooks(v) => {
@@ -749,6 +769,9 @@ mod tests {
             Output::TokenDeleted { id: 3 },
             Output::TokenRestored { id: 3 },
             Output::Webhooks(vec![]),
+            Output::InstallCode(koval_core::InstallCode { id: 1, code: "ABCD-EFGH".into(), expires_in: 600, server: "http://127.0.0.1:1".into(), project: "p".into(), git_ref: "main".into(), command: "curl".into() }),
+            Output::InstallCodes(vec![]),
+            Output::InstallWithdrawn { id: 1 },
             Output::WebhookDeleted { id: 1 },
             Output::PgoSubmitted { job: "j".into() },
             Output::Version { cli: "0.1.0" },

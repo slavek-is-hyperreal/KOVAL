@@ -25,8 +25,10 @@ Required permission per endpoint (role, each role includes the one above it):
 
 | Permission | Endpoints |
 |---|---|
-| public (no token) | `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /keys`, `GET /log/checkpoint`, `GET /` (one line of text) |
+| public (no token) | `POST /install-pass` (the code is the credential), `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /keys`, `GET /log/checkpoint`, `GET /` (one line of text) |
 | `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
+| `koval-build`, signed in as a person | `POST /install-codes` |
+| `koval-read`, signed in as a person | `GET /install-codes`, `DELETE /install-codes/{id}` |
 | `koval-build` | `POST /build`, `POST /plan`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
 | `koval-admin` | `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore` |
 
@@ -919,6 +921,31 @@ curl -X GET http://localhost:8080/jobs \
 
 Orchestrates the dynamic hardware profiling, build enqueuing, and download pipeline.
 
+### Installing on another computer
+
+A computer that holds no login gets one build through a code.
+
+1. A person signed in with their own account and the build role makes a code for **one project and ref**, in the panel or with `koval install-code` (`POST /install-codes`). Break-glass and service accounts cannot.
+2. On the other computer: `curl -fsS 'SERVER/install/PROJECT?ref=R' | sh`. The script shows the server and the project and asks for the code (without a terminal: `KOVAL_INSTALL_CODE`).
+3. The script exchanges the code (`POST /install-pass`) for an **install pass**, shows who made the code (that account receives the computer's description, and what is installed is their build), and waits for Enter.
+
+The code is 8 characters of 32 (no `0 1 I O`), shown `XXXX-XXXX`, typed in any letter case, valid 10 minutes, once. A new code for the same project replaces the old one; 5 codes of a person can wait at the same time, and a person gets 10 passes an hour. The server keeps only an HMAC of a code, under a key in its memory: a restart ends waiting codes.
+
+The pass lives 60 minutes at most, and 15 minutes after its result was downloaded or its build failed. It reaches `POST /forge/install` (once; project and ref come from the pass, whatever the request says; the same request again answers the same job, another one `409`) and `GET /build/{id}/status`, `/binary`, `/provenance` of that job. Everything else refuses it. The job is the person's. It ends at once when the pass is withdrawn or the account is blocked (the waiting or running job stops too), and when the server sees a newer token of the person without the build role. A role taken away at the identity provider is otherwise not seen until then.
+
+Wrong codes are limited to 5 a minute per address (IPv6: per /64); there is no limit for the whole server, so that nobody can switch pairing off. Behind a reverse proxy all clients share the proxy's address: set `KOVAL_TRUSTED_PROXY` to that address, and the server counts the last `X-Forwarded-For` entry. The command names `KOVAL_PUBLIC_URL`, else the address the request came to; set the former when the panel reaches the server on another address than other computers do.
+
+#### `POST /install-codes`
+Body `{"project": "https://…", "ref": "main"}` (`ref` optional: the default branch). `201` `{"id", "code", "expires_in": 600, "server", "project", "ref", "command"}`; `400` bad project or ref; `403` not a person who may build; `429` five codes waiting.
+
+#### `GET /install-codes`, `DELETE /install-codes/{id}`
+One's own codes and passes of the last hour and the living ones: `{"id", "state": "code"|"pass"|"ended", "project", "ref", "made_at", "made_from", "expires_in", "used_from", "job_id", "note"}`; `note` says why one was refused or ended. `DELETE` answers `204`, `404` for somebody else's.
+
+#### `POST /install-pass` (public)
+Body `{"code", "project", "ref"}`. `200` `{"pass", "maker", "expires_in": 3600}`. A wrong, used, expired or other project's code all get the same `403`; `429` after too many.
+
+---
+
 #### Download Rendered Installer Script
 `GET /install/{project}`
 
@@ -927,12 +954,10 @@ Generates and serves a POSIX-compliant shell script configured specifically for 
 ##### Path Parameters
 - **project** (String, Required): URL-encoded `https://` repository URL (e.g. `https%3A%2F%2Fgithub.com%2Fexample%2Fproject`); a job for any other URL fails. Public endpoint: no token is needed to download the script.
 
-The script uses one bearer for the whole run: submitting, waiting and downloading. There is no long-lived token to give it. An access token of the identity provider lives a few minutes (5 with the shipped Keycloak), so a build that takes longer ends the script with `401`; only a break-glass token outlasts it. Ordinary users build with `koval build`, which renews its token.
+The script holds no secret. Run, it asks for a **one-time code** ([below](#installing-on-another-computer)), or takes `KOVAL_TOKEN` from the environment (automation: a short-lived access token of a service account; a build longer than the token's life ends with `401`). `?token=` was removed and answers `400`.
 
 ##### Query Parameters
 - **ref** (String, Optional): Git branch, tag, or commit reference to compile (default: `"HEAD"`, the project's default branch).
-- **token** (String, Optional): Bearer token embedded in the script as a fallback. Discouraged: URLs end up in proxy/access logs and shell history. Prefer supplying the token on the client side via the `KOVAL_TOKEN` environment variable, which takes precedence over the embedded value.
-
 - **probe** (String, Optional): how long the installer lets the probe measure, exactly `quick`, `standard` or `full` (anything else: **400**). The user's `KOVAL_PROBE_LEVEL` overrides it. Without it the user is asked when the server has `KOVAL_ASK_PROBE_LEVEL=1` (default off) and there is a terminal; else `quick`. The script's messages follow the user's locale, or `KOVAL_LANG`.
 
 The script runs on Linux where `uname -m` says `x86_64`, `aarch64`, `i686` or `armv6l`; elsewhere it stops with "Unsupported architecture".
@@ -955,12 +980,7 @@ All values are validated before rendering and rejected with **400 Bad Request** 
 
 ##### Example Command
 ```bash
-curl -s "http://localhost:8080/install/https%3A%2F%2Fgithub.com%2Fexample%2Fproject?ref=main" | KOVAL_TOKEN="$KOVAL_TOKEN" sh
-```
-
-Legacy form (token in the URL, not recommended):
-```bash
-curl -s "http://localhost:8080/install/https%3A%2F%2Fgithub.com%2Fexample%2Fproject?ref=main&token=$KOVAL_TOKEN" > install.sh
+curl -s "http://localhost:8080/install/https%3A%2F%2Fgithub.com%2Fexample%2Fproject?ref=main" | sh
 ```
 
 ---

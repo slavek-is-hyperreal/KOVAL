@@ -16,7 +16,7 @@ const TOOLS: &[&str] = &[
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Shell {
+pub(crate) enum Shell {
     /// `dash` with the system's GNU tools.
     Dash,
     /// `dash` with the BusyBox tools.
@@ -25,12 +25,12 @@ enum Shell {
     Busybox,
 }
 
-fn program(name: &str) -> Option<PathBuf> {
+pub(crate) fn program(name: &str) -> Option<PathBuf> {
     ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].iter().map(|d| Path::new(d).join(name)).find(|p| p.is_file())
 }
 
 /// The shells to run with. A test that ran nothing must not pass.
-fn shells() -> Vec<Shell> {
+pub(crate) fn shells() -> Vec<Shell> {
     let mut all = Vec::new();
     if program("dash").is_some() {
         all.push(Shell::Dash);
@@ -49,7 +49,7 @@ fn shells() -> Vec<Shell> {
 // --- archives, written header by header so that every kind of entry can be made ---
 
 #[derive(Clone)]
-struct Entry {
+pub(crate) struct Entry {
     name: String,
     kind: u8,
     link: String,
@@ -92,7 +92,7 @@ fn pad(out: &mut Vec<u8>) {
     out.resize(out.len().div_ceil(512) * 512, 0);
 }
 
-fn archive(entries: &[Entry]) -> Vec<u8> {
+pub(crate) fn archive(entries: &[Entry]) -> Vec<u8> {
     let mut tar = Vec::new();
     for e in entries {
         if e.name.len() > 100 {
@@ -114,7 +114,7 @@ fn archive(entries: &[Entry]) -> Vec<u8> {
     out
 }
 
-fn good() -> Vec<Entry> {
+pub(crate) fn good() -> Vec<Entry> {
     vec![
         file("prog"),
         dir("include/"),
@@ -211,19 +211,19 @@ fn serve(served: Served) -> (String, Arc<Mutex<Vec<String>>>) {
 
 // --- the machine the script runs on ---
 
-struct Machine {
-    root: PathBuf,
-    shell: Shell,
+pub(crate) struct Machine {
+    pub(crate) root: PathBuf,
+    pub(crate) shell: Shell,
 }
 
-struct Run {
-    ok: bool,
-    out: String,
+pub(crate) struct Run {
+    pub(crate) ok: bool,
+    pub(crate) out: String,
     requests: Vec<String>,
 }
 
 impl Machine {
-    fn new(shell: Shell) -> Self {
+    pub(crate) fn new(shell: Shell) -> Self {
         let root = std::env::temp_dir().join(format!("koval_installer_{}", uuid::Uuid::new_v4()));
         for d in ["bin", "home", "tmp", "outside"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
@@ -245,7 +245,7 @@ impl Machine {
         m
     }
 
-    fn tool(&self, name: &str) {
+    pub(crate) fn tool(&self, name: &str) {
         let real = match (self.shell, name) {
             (Shell::Dash, _) | (_, "curl" | "shasum" | "openssl") => program(name),
             _ => program("busybox"),
@@ -260,7 +260,7 @@ impl Machine {
         std::fs::remove_file(self.root.join("bin").join(name)).unwrap();
     }
 
-    fn script(&self, name: &str, body: &str) {
+    pub(crate) fn script(&self, name: &str, body: &str) {
         use std::os::unix::fs::PermissionsExt;
         let p = self.root.join("bin").join(name);
         std::fs::remove_file(&p).ok();
@@ -284,7 +284,7 @@ impl Machine {
     fn run(&self, served: Served, env: &[(&str, &str)]) -> Run {
         let (url, seen) = serve(served);
         let template = include_str!("../assets/install.sh");
-        let script = render_install_script(template, &url, "https://example.com/p", "main", "tok", ProbeChoice::default()).unwrap();
+        let script = render_install_script(template, &url, "https://example.com/p", "main", ProbeChoice::default()).unwrap();
         let path = self.root.join("install.sh");
         std::fs::write(&path, script).unwrap();
         // Piped into the shell, as with `curl ... | sh`; `setsid`: there is no terminal to ask.
@@ -301,6 +301,7 @@ impl Machine {
             .env("HOME", self.root.join("home"))
             .env("TMPDIR", self.root.join("tmp"))
             .env("KOVAL_LANG", "en")
+            .env("KOVAL_TOKEN", "tok")
             .envs(env.iter().copied())
             .current_dir(&self.root)
             .output()
@@ -310,7 +311,7 @@ impl Machine {
         Run { ok: out.status.success(), out: text, requests }
     }
 
-    fn installed(&self, path: &str) -> bool {
+    pub(crate) fn installed(&self, path: &str) -> bool {
         self.root.join("home/.local").join(path).symlink_metadata().is_ok()
     }
 

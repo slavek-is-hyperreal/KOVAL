@@ -1045,6 +1045,60 @@ msgid "[koval: job {job} ended: {status}]\n"
 msgstr "[koval: zlecenie {job} skończone: {status}]\n"
 
 #: cli/src/render.rs
+msgid "Type this code only into an installer that you started yourself. Do not tell it to anybody, KOVAL never asks for it by phone or mail."
+msgstr "Wpisz ten kod tylko do instalatora, który sam uruchomiłeś. Nie podawaj go nikomu, KOVAL nigdy o niego nie prosi przez telefon ani pocztą."
+
+#: cli/src/render.rs
+msgid "The server's address is plain http: it works only on this computer, or in a network you trust.\n"
+msgstr "Adres serwera to zwykłe http: działa tylko na tym komputerze albo w sieci, której ufasz.\n"
+
+#: cli/src/render.rs
+msgid ""
+"\n"
+"Project:  {project} ({git_ref})\n"
+"Code:     {code}\n"
+"Valid:    {minutes} minutes, once\n"
+"\n"
+"On the other computer:\n"
+"  {command}\n"
+"The installer must name this server: {server}\n"
+"\n"
+"{warning}\n"
+"{http}"
+msgstr ""
+"\n"
+"Projekt:  {project} ({git_ref})\n"
+"Kod:      {code}\n"
+"Ważny:    {minutes} minut, jeden raz\n"
+"\n"
+"Na drugim komputerze:\n"
+"  {command}\n"
+"Instalator musi wymienić ten serwer: {server}\n"
+"\n"
+"{warning}\n"
+"{http}"
+
+#: cli/src/render.rs
+msgid "No codes or passes.\n"
+msgstr "Nie ma żadnych kodów ani przepustek.\n"
+
+#: cli/src/render.rs
+msgid "MINUTES"
+msgstr "MINUTY"
+
+#: cli/src/render.rs
+msgid "USED FROM"
+msgstr "UŻYTO Z"
+
+#: cli/src/render.rs
+msgid "NOTE"
+msgstr "UWAGA"
+
+#: cli/src/render.rs
+msgid "Withdrawn: {id}. A build it had started is being stopped.\n"
+msgstr "Wycofano: {id}. Zaczęte przez niego budowanie jest zatrzymywane.\n"
+
+#: cli/src/render.rs
 msgid "Webhook registered successfully.\n"
 msgstr "Dodano webhook.\n"
 
@@ -1511,6 +1565,26 @@ msgstr "Zablokuj użytkownika lub konto usługowe albo zakończ token awaryjny (
 #: koval --help
 msgid "Unblock a user or service account that was blocked (Admin only)"
 msgstr "Odblokuj zablokowanego użytkownika lub konto usługowe (tylko administrator)"
+
+#: koval --help
+msgid "Make a one-time code that lets the installer on another computer build one project for it"
+msgstr "Utwórz jednorazowy kod, dzięki któremu instalator na innym komputerze zbuduje dla niego jeden projekt"
+
+#: koval --help
+msgid "The project's https address"
+msgstr "Adres https projektu"
+
+#: koval --help
+msgid "Branch, tag or commit (default: the project's default branch)"
+msgstr "Gałąź, tag albo commit (domyślnie: domyślna gałąź projektu)"
+
+#: koval --help
+msgid "Your codes and passes that are waiting, in use or just ended"
+msgstr "Twoje kody i przepustki: czekające, w użyciu i właśnie zakończone"
+
+#: koval --help
+msgid "End a code or pass of yours, and the build it made"
+msgstr "Zakończ swój kod albo przepustkę i budowanie, które z niej powstało"
 
 #: koval --help
 msgid "Track and inspect compilation job histories"

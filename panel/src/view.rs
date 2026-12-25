@@ -116,6 +116,8 @@ pub fn builds(jobs: &[JobSummary], now: i64) -> Patch {
 pub fn cleared() -> Patch {
     patch! {
         "wh_url" => "", "wh_secret" => "", "wh_sel" => "", "wh_info" => "",
+        "ic_project" => "", "ic_ref" => "", "ic_what" => "", "ic_code" => "", "ic_left" => "", "ic_command" => "", "ic_server" => "",
+        "ic_warn" => "", "ic_warn_pl" => "", "ic_sel" => "", "ic_can" => "", "ic_info" => "",
         "tk_sel" => "", "tk_warn" => "", "tk_can" => "", "tk_info" => "",
         "error" => "",
     }
