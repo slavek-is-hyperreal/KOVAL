@@ -3,9 +3,10 @@
 //! ([`super::engine`]) knows nothing about plugins, accounts or keys.
 
 use crate::rolemap::Scope;
-use koval_lang::Text;
+use koval_lang::{Lang, Text};
 use koval_log::event::{Factor, ForeignKey, Plugin};
 use rusqlite::Connection;
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -43,8 +44,8 @@ pub type Secrets = BTreeMap<String, Zeroizing<String>>;
 /// An approved act, for [`DangerousAct::apply`].
 pub struct Approval<'a> {
     pub asked: &'a Asked,
-    /// The snapshot's state, equal to the one the person has read.
-    pub state: &'a Value,
+    /// The snapshot's facts, equal to those the person has read.
+    pub facts: &'a Value,
     pub factor: Factor,
     pub secrets: &'a Secrets,
 }
@@ -70,15 +71,43 @@ pub struct Named {
     pub plugin: Option<Plugin>,
     /// Words of strangers, such as a publisher's name; masked by the log.
     pub words: Vec<(ForeignKey, String)>,
-    /// How many things: the length of a purge's list.
-    pub count: u64,
+    /// How many things, for a list: the files of a purge.
+    pub count: Option<u64>,
+}
+
+/// One paragraph in both languages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Line {
+    pub en: String,
+    pub pl: String,
+}
+
+impl From<Text> for Line {
+    fn from(t: Text) -> Line {
+        Line { en: t.english(), pl: t.show(Lang::find("pl").unwrap_or(Lang::ENGLISH)) }
+    }
+}
+
+/// What an act finds when it looks at the database.
+pub struct Snapshot {
+    /// Everything the text is made from. Nothing in it may change by itself
+    /// (times, counters of others), or no text would hold.
+    pub facts: Value,
+    /// The name with its version, in letters any keyboard has, the same in
+    /// both languages: `doctor 0.1.0`, `policy`. Never a name a stranger chose
+    /// freely. The engine adds four characters of the digest.
+    pub name: String,
+    /// What will happen, to what, and what cannot be undone. Made from `facts`
+    /// alone; words of strangers go through [`quoted`].
+    pub lines: Vec<Line>,
+    /// Shown too, but no difference when it changes: how many jobs stop now.
+    pub moment: Vec<Line>,
+    pub named: Named,
 }
 
 /// One dangerous action of the table (`rolemap::ACTIONS`).
 ///
-/// The parameters are the rules: [`Self::form`] has no database, so asking
-/// looks nothing up; [`Self::text`] and [`Self::name`] have only the state, so
-/// nothing is shown that is not part of the snapshot's digest.
+/// [`Self::form`] has no database, so asking looks nothing up.
 pub trait DangerousAct: Send + Sync {
     /// Its name in the table of actions, where it is marked dangerous.
     fn action(&self) -> &'static str;
@@ -86,6 +115,11 @@ pub trait DangerousAct: Send + Sync {
     /// The scope of the action the person's roles must have.
     fn scope(&self) -> Scope {
         Scope::All
+    }
+
+    /// Whether a phone code may confirm it; not so for `factor.enrol`.
+    fn by_phone(&self) -> bool {
+        true
     }
 
     /// The fixed sentence a program gets for this kind of act.
@@ -96,21 +130,9 @@ pub trait DangerousAct: Send + Sync {
     /// is typed later ([`Approval::secrets`]).
     fn form(&self, object: &str, values: &Value) -> Result<(), Text>;
 
-    /// Everything the text is made from, read again before the act is done;
-    /// any difference and nothing is done. Nothing in it may change by itself
-    /// (times, counters of others), or no text would hold.
-    fn state(&self, tx: &Connection, asked: &Asked) -> Result<Value, Stop>;
-
-    /// What will happen, to what, and what cannot be undone: one paragraph
-    /// each. Words of strangers go through [`quoted`].
-    fn text(&self, state: &Value) -> Vec<Text>;
-
-    /// The name with its version, in letters any keyboard has, the same in
-    /// both languages: `doctor 0.1.0`, `policy`. Never a name a stranger chose
-    /// freely. The engine adds four characters of the snapshot.
-    fn name(&self, state: &Value) -> String;
-
-    fn named(&self, state: &Value) -> Named;
+    /// The snapshot; made again before the act is done, and on any difference
+    /// but [`Snapshot::moment`] nothing is done.
+    fn look(&self, tx: &Connection, asked: &Asked) -> Result<Snapshot, Stop>;
 
     /// The change itself, inside the engine's transaction: no `BEGIN`, no
     /// `COMMIT`, nothing outside the database. On an error all of it is taken
