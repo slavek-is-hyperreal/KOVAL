@@ -152,6 +152,11 @@ async fn main() {
     });
     println!("Starting Koval Server...");
     println!("Identity provider: {}", oidc_cfg.issuer);
+    match provenance::load_active(&provenance::keys_dir()) {
+        Ok(Some(_)) => {}
+        Ok(None) => eprintln!("WARNING: no signing keys: build results are NOT signed (server admin provenance-keys generate).\nUWAGA: brak kluczy podpisu: wyniki NIE są podpisywane (server admin provenance-keys generate)."),
+        Err(e) => eprintln!("WARNING: the signing keys cannot be used: {e}\nUWAGA: kluczy podpisu nie da się użyć: {e}"),
+    }
     if std::env::var_os("KOVAL_ADMIN_TOKEN").is_some() {
         eprintln!("KOVAL_ADMIN_TOKEN is ignored: there are no API tokens any more.\nKOVAL_ADMIN_TOKEN jest pomijane: tokenów API już nie ma.");
     }

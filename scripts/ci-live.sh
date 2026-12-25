@@ -53,13 +53,13 @@ say "5. a cancelled job"
 slow=$("$K" --json job list | json "[j['id'] for j in d['jobs'] if j['id'] != '$job'][0]")
 # cancel only when the microVM runs: before that there would be nothing to stop
 seen=0
-for _ in $(seq 300); do pgrep -f "firecracker.*$slow" > /dev/null && { seen=1; break; }; sleep 1; done
+for _ in $(seq 300); do pgrep -f "firecracker .*$slow" > /dev/null && { seen=1; break; }; sleep 1; done
 [ $seen = 1 ] || { echo "no microVM appeared for the job to cancel"; exit 1; }
 "$K" job cancel "$slow"
 for _ in $(seq 60); do s=$("$K" --json job status "$slow" | json 'd.get("status") or d["job"]["status"]'); [ "$s" = cancelled ] && break; sleep 2; done
 [ "$s" = cancelled ] || { echo "the job ended $s, not cancelled"; exit 1; }
 sleep 3
-if pgrep -f "firecracker.*$slow"; then echo "a VM process is left"; exit 1; fi
+if pgrep -f "firecracker .*$slow"; then echo "a VM process is left"; exit 1; fi
 if compgen -G "/sys/fs/cgroup/koval/*$slow*" > /dev/null; then echo "a cgroup is left"; exit 1; fi
 
 client() {   # client <user> <VAR=value>: "curl ... | sh" as a user with an empty home and nothing else
