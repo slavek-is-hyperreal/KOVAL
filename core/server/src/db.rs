@@ -149,6 +149,8 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
     )?;
     migrate_tokens_table(&conn)?;
     crate::passes::migrate(&conn)?;
+    crate::access_request::migrate(&conn)?;
+    crate::mail::migrate(&conn)?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS jobs (
@@ -541,6 +543,7 @@ fn end_work_of(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
     )?;
     conn.execute("UPDATE webhooks SET is_active = 0 WHERE token_id = ?1", params![id])?;
     crate::passes::end_all_of(conn, id, crate::clock::unix_now())?;
+    crate::access_request::end_all_of(conn, id, crate::clock::unix_now())?;
     Ok(())
 }
 
