@@ -187,7 +187,7 @@ fn half_a_line_and_endless_lines_stay_small() {
 fn reading_back_by_job_person_time_and_kind() {
     let mut log = Log::default();
     let mut other = entry();
-    other.job = Some(id("job-2"));
+    other.job = Some(uid("job-2"));
     other.by = By::Person(8);
     log.add(&entry(), &Event::JobCreated {});
     log.add(&other, &Event::JobCreated {});
@@ -205,7 +205,7 @@ fn reading_back_by_job_person_time_and_kind() {
         .unwrap();
         got
     };
-    assert_eq!(ask(Filter { job: Some("job-1".into()), ..Filter::default() }), ["job.created", "refused", "job.started"]);
+    assert_eq!(ask(Filter { job: Some(uid("job-1").as_str().into()), ..Filter::default() }), ["job.created", "refused", "job.started"]);
     assert_eq!(ask(Filter { person: Some(7), ..Filter::default() }), ["job.created", "refused", "account.block", "job.started"]);
     assert_eq!(ask(Filter { event: Some("job.created".into()), ..Filter::default() }).len(), 2);
     assert_eq!(ask(Filter { result: Some("refused".into()), ..Filter::default() }), ["refused"]);

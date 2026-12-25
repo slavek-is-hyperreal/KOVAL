@@ -93,7 +93,7 @@ impl From<io::Error> for LogError {
 #[derive(Debug, Default, PartialEq)]
 pub struct Written {
     /// The id of the line; `None` when it was only counted or is lost.
-    pub id: Option<Ident>,
+    pub id: Option<LineId>,
     pub lost: bool,
     /// This run made too many lines: stop it.
     pub stop_run: bool,
@@ -106,7 +106,7 @@ pub struct Written {
 pub struct Begun {
     pub act: Act,
     /// `None`: the disk had no room even for this (only stopping and blocking).
-    pub id: Option<Ident>,
+    pub id: Option<LineId>,
     pub object: Option<String>,
     pub target: Option<u64>,
 }
@@ -345,11 +345,11 @@ impl Recorded {
                 self.recovered.insert(file);
             }
             "act.begun" => {
-                if let (Some(act), Some(id)) = (r.act.as_deref().and_then(Act::of_word), Ident::new(&r.id)) {
+                if let (Some(act), Some(id)) = (r.act.as_deref().and_then(Act::of_word), LineId::parse(&r.id)) {
                     self.begun.push(Begun { act, id: Some(id), object: r.what.clone(), target: r.target });
                 }
             }
-            "act.done" | "act.not_done" => self.begun.retain(|b| b.id.as_ref().map(Ident::as_str) != r.of.as_deref()),
+            "act.done" | "act.not_done" => self.begun.retain(|b| b.id.as_ref().map(LineId::as_str) != r.of.as_deref()),
             _ => {}
         }
         if let (Some(c), Some(seq), Some(digest)) = (r.of_class.as_deref().and_then(Class::of_name), r.last, &r.last_digest) {
@@ -473,14 +473,21 @@ impl EventLog {
     /// A plugin's own words: masked as a whole, cut into lines, at most
     /// [`SAYS_PER_RUN`] per run.
     pub fn says(&self, entry: &Entry, output: &str) -> Result<(), LogError> {
-        let mut inner = self.lock();
         let run = entry.run.as_ref().map(|r| r.as_str().to_string()).unwrap_or_default();
-        let left = SAYS_PER_RUN.saturating_sub(inner.runs.entry(run.clone()).or_default().says);
-        let (lines, more) = Foreign::says(&inner.masker, output, left as usize);
+        let (masker, left) = {
+            let mut inner = self.lock();
+            let said = inner.runs.entry(run.clone()).or_default().says;
+            (inner.masker.clone(), SAYS_PER_RUN.saturating_sub(said))
+        };
+        // Masking a long output takes a while: not while the others wait.
+        let (lines, mut more) = Foreign::says(&masker, output, left as usize);
+        let mut inner = self.lock();
         let state = inner.runs.entry(run).or_default();
-        state.says += lines.len() as u64;
+        let take = lines.len().min(SAYS_PER_RUN.saturating_sub(state.says) as usize);
+        more += (lines.len() - take) as u64;
+        state.says += take as u64;
         state.dropped += more;
-        for foreign in lines {
+        for foreign in lines.into_iter().take(take) {
             inner.record(&Entry { foreign, ..entry.clone() }, &Event::Says {})?;
         }
         Ok(())
@@ -592,6 +599,11 @@ impl Inner {
         let path = self.reserve_path();
         if fs::metadata(&path).is_ok_and(|m| m.len() == self.config.reserve) {
             return true;
+        }
+        // Never on a disk that is nearly full: writing it there would take,
+        // for a while, the very room that was given back.
+        if self.disk.free(&self.config.dir) < self.config.reserve.saturating_add(self.config.free_floor) {
+            return false;
         }
         let made = (|| {
             let mut f = self.disk.create(&path)?;
@@ -881,7 +893,7 @@ impl Inner {
             }
         }
         match result {
-            Ok(id) => written.id = Ident::new(&id),
+            Ok(id) => written.id = LineId::parse(&id),
             Err(e) if matches!(need, Need::Gate | Need::Reserve) => return Err(e.into()),
             Err(_) => {
                 self.lost += 1;
@@ -1181,8 +1193,13 @@ mod tests {
         all.iter().filter(|r| r.event == event).cloned().collect()
     }
 
+    fn uid(n: &str) -> Uid {
+        let h = koval_log::digest(n.as_bytes())[7..].to_string();
+        Uid::parse(&format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])).unwrap()
+    }
+
     fn job(n: &str) -> Entry {
-        Entry { job: Ident::new(n), ..Entry::default() }
+        Entry { job: Some(uid(n)), ..Entry::default() }
     }
 
     fn person(n: u64) -> Entry {
@@ -1210,7 +1227,7 @@ mod tests {
         let all = w.sound();
         assert_eq!(named(&all, "job.created").iter().map(|r| r.seq).max(), Some(4));
         let a = &named(&all, "address")[0];
-        assert_eq!((a.class.as_str(), a.of.as_deref(), a.nonce.as_ref().unwrap().len()), ("address", signed.id.as_ref().map(Ident::as_str), 32));
+        assert_eq!((a.class.as_str(), a.of.as_deref(), a.nonce.as_ref().unwrap().len()), ("address", signed.id.as_ref().map(LineId::as_str), 32));
         assert!(named(&all, "sign.in")[0].address.is_none());
         assert_eq!(named(&all, "still.here")[0].heads.as_ref().unwrap()["lasting"].seq, 2);
     }
@@ -1391,6 +1408,25 @@ mod tests {
     }
 
     #[test]
+    fn a_full_disk_is_not_filled_again_with_the_reserve() {
+        let w = World::new("refill");
+        let log = w.open();
+        w.fault.free.store(50, SeqCst);
+        w.fault.set(0, false);
+        assert!(log.record(&person(1), Event::SignIn { factor: Factor::None }).unwrap().id.is_some());
+        w.fault.set(u64::MAX, false);
+        let before = w.fault.written.load(SeqCst);
+        for _ in 0..5 {
+            log.tick();
+            assert!(!log.may_start(Need::Gate));
+        }
+        assert!(w.fault.written.load(SeqCst) - before < w.config.reserve);
+        assert!(!w.dir.join("reserve").exists());
+        w.fault.free.store(u64::MAX, SeqCst);
+        assert!(log.may_start(Need::Gate));
+    }
+
+    #[test]
     fn little_free_space_stops_new_things_only() {
         let w = World::new("floor");
         let log = w.open();
@@ -1510,7 +1546,7 @@ mod tests {
         assert_eq!(named(&all, "refused").len(), 61);
         assert_eq!(named(&all, "refusals.counted")[0].count, Some(440));
 
-        let run = Entry { run: Ident::new("r1"), ..Entry::default() };
+        let run = Entry { run: Some(uid("r1")), ..Entry::default() };
         log.says(&run, &"line\n".repeat(150)).unwrap();
         log.says(&run, &"line\n".repeat(150)).unwrap();
         let mut stop = 0;
@@ -1533,7 +1569,7 @@ mod tests {
         let mut masker = Masker::new();
         masker.learn(secret);
         let log = w.try_open(masker).unwrap().0;
-        let run = Entry { run: Ident::new("r1"), job: Ident::new("j1"), ..Entry::default() };
+        let run = Entry { run: Some(uid("r1")), job: Some(uid("j1")), ..Entry::default() };
         let b64 = base64::engine::general_purpose::STANDARD.encode(format!("u:{secret}"));
         let url: String = secret.bytes().map(|b| format!("%{b:02X}")).collect();
         let forged = r#"{"v":1,"class":"lasting","seq":2,"event":"act.done"}"#;

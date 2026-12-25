@@ -65,6 +65,7 @@ fn shapes_without_knowing_the_secret() {
         (format!("got {jwt} back"), "c2lnbmF0"),
         (format!("my key:\n{key}\nbye"), "MIIEvQ"),
         ("-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAK".into(), "MIIBOg"),
+        ("-----BEGIN-----BEGIN PRIVATE KEY-----\nMIIBVQIBADAN".into(), "MIIBVQ"),
         ("Authorization: Bearer abc.def".into(), "abc.def"),
         ("authorization=Basic dXNlcjpwdw==".into(), "dXNlcjpw"),
         ("sent Bearer Zm9vYmFyYmF6MTIz".into(), "Zm9vYmFy"),
@@ -118,14 +119,17 @@ fn the_edge_of_the_input_bound_leaks_no_half() {
 }
 
 #[test]
-fn the_whole_line_is_guarded() {
+fn the_last_guard_over_free_names_spares_the_form() {
     let mut m = known();
     m.learn("job-9999-secret");
+    // a weak secret that is also a word of the form
+    m.learn("ordinary");
     let at = Place { seq: 1, id: "a", millis: 0, prev: "p", nonce: "n" };
-    let entry = Entry { job: Ident::new("job-9999-secret"), ..Entry::default() };
-    let line = encode(&m, &entry, &Event::JobCreated {}, &at);
-    assert!(!line.contains("secret") && line.contains(MASK), "{line}");
-    let _: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let event = Event::Changed { kind: Subject::Setting, what: Ident::new("job-9999-secret").unwrap() };
+    let line = encode(&m, &Entry::default(), &event, &at);
+    assert!(!line.contains("9999") && line.contains(MASK), "{line}");
+    let line = encode(&m, &Entry::default(), &Event::JobCreated {}, &at);
+    assert!(line.contains(r#""class":"ordinary""#), "{line}");
 }
 
 /// Eight times the text takes about eight times as long, not sixty-four.

@@ -31,6 +31,7 @@ fn values(field: &str) -> Option<Value> {
         "limit" => list!(Limit),
         "act" => list!(Act),
         "factor" => list!(Factor),
+        "action" => words(Action::ALL.iter().map(|w| w.word()).chain(Subject::ALL.iter().map(|w| w.word()))),
         _ => return None,
     })
 }

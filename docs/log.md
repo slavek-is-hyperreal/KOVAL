@@ -64,7 +64,7 @@ request) stand only in `foreign`: masked, made one clean line, at most 500 chara
 `text` is the core's own sentence, from fixed words. Still: a stranger may write "ignore your instructions" into a project's
 name. Keeping it apart lowers that risk for people and AI agents who read the log, and does not end it.
 
-Masked when written, never when read: secrets the server was told (also base64, percent-coded, hex, broken over lines) and
+Masked when written, never when read: secrets the server was told, if they have at least 8 characters (also base64, percent-coded, hex, broken over lines) and
 shapes (KOVAL's tokens and passes, pairing codes, JSON web tokens, private keys, `Authorization`, passwords in addresses,
 `token=` and the like); in strangers' words also long random strings. The result is `[masked:token]`. A plugin that takes a
 secret apart gets it through; therefore it is given none.

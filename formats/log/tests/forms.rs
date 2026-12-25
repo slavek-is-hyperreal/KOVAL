@@ -15,7 +15,7 @@ fn every_event_kind_goes_round() {
         let r: Record = serde_json::from_str(&line).unwrap();
         assert_eq!(serde_json::to_string(&r).unwrap(), line, "nothing lost, same order");
         assert_eq!((r.v, r.event.as_str(), r.class.as_str()), (1, e.name(), e.class().name()));
-        assert_eq!((r.text.as_str(), r.job.as_deref(), r.person), (e.text().as_str(), Some("job-1"), Some(7)));
+        assert_eq!((r.text.as_str(), r.job.as_deref(), r.person), (e.text().as_str(), Some(uid("job-1").as_str()), Some(7)));
         assert_eq!(r.address.is_some(), r.nonce.is_some(), "{line}");
         if r.address.is_some() {
             assert_eq!(r.class, "address");
@@ -47,6 +47,10 @@ fn a_name_is_not_a_place_for_secrets_or_sentences() {
     }
     assert!(Ident::new("550e8400-e29b-41d4-a716-446655440000").is_some());
     assert_eq!(Digest::parse("sha384:abc"), None);
+    assert!(Uid::parse("550e8400-e29b-41d4-a716-446655440000").is_some());
+    for bad in ["hunter2secret", "main", "550E8400-E29B-41D4-A716-446655440000", "550e8400e29b41d4a716446655440000"] {
+        assert_eq!((Uid::parse(bad), LineId::parse(bad).map(|_| ())), (None, (bad.len() == 32).then_some(())), "{bad}");
+    }
 }
 
 #[test]

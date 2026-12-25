@@ -28,6 +28,40 @@ impl Ident {
     }
 }
 
+/// The id the server gives a job or a run: a UUID in its usual lower-case
+/// form, so that no other text fits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Uid(String);
+
+impl Uid {
+    pub fn parse(s: &str) -> Option<Uid> {
+        let ok = s.len() == 36
+            && s.bytes().enumerate().all(|(i, b)| match i {
+                8 | 13 | 18 | 23 => b == b'-',
+                _ => matches!(b, b'0'..=b'9' | b'a'..=b'f'),
+            });
+        ok.then(|| Uid(s.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The id of a line: 32 hex digits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineId(String);
+
+impl LineId {
+    pub fn parse(s: &str) -> Option<LineId> {
+        (s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then(|| LineId(s.to_string()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// `sha384:` and 96 hex digits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Digest(String);
@@ -86,6 +120,25 @@ words! {
         FactorEnrol => "factor.enrol", KeyRevoke => "key.revoke", DataPurge => "data.purge"
     }
     Subject { Role => "role", Setting => "setting", Policy => "policy", Notice => "notice", Factor => "factor", Key => "key" }
+    FileRole {
+        Source => "source", Artifact => "artifact", Findings => "findings", Profile => "profile",
+        Request => "request", Answer => "answer", BuildLog => "log", Other => "other"
+    }
+    // The actions of the permission table (WZORCE.md section 8). `Plugin`: a
+    // plugin's own action, named in `what`.
+    Action {
+        SelfRead => "self.read", JobRead => "job.read", ArtifactRead => "artifact.read", JobPlan => "job.plan",
+        JobCreate => "job.create", JobCancel => "job.cancel", PgoRead => "pgo.read", PgoWrite => "pgo.write",
+        WebhookCreate => "webhook.create", WebhookRead => "webhook.read", WebhookDelete => "webhook.delete",
+        AccountRead => "account.read", AccountBlock => "account.block", PluginRead => "plugin.read",
+        PluginImport => "plugin.import", PluginStop => "plugin.stop", CachePurge => "cache.purge",
+        PairCreate => "pair.create", PairRevoke => "pair.revoke", FactorRead => "factor.read",
+        FactorRemove => "factor.remove", NoticeWrite => "notice.write", InviteWrite => "invite.write",
+        AuditRead => "audit.read", PluginAuthorize => "plugin.authorize", PluginRemove => "plugin.remove",
+        AdminLock => "admin.lock", NoticeLower => "notice.lower", FactorEnrol => "factor.enrol",
+        PolicyWrite => "policy.write", RightsGrant => "rights.grant", KeyRevoke => "key.revoke",
+        DataPurge => "data.purge", Plugin => "plugin.action"
+    }
     ForeignKey {
         Says => "says", Project => "project", Ref => "ref", Account => "account", Publisher => "publisher",
         Server => "server", Path => "path", Params => "params"
@@ -159,8 +212,8 @@ pub struct Plugin {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entry {
     pub by: By,
-    pub run: Option<Ident>,
-    pub job: Option<Ident>,
+    pub run: Option<Uid>,
+    pub job: Option<Uid>,
     pub plugin: Option<Plugin>,
     pub foreign: Foreign,
 }
@@ -216,8 +269,8 @@ events! {
     Start {} => "start", Ordinary, Gate;
     End { exit: i64, ms: u64, memory: u64, result: Outcome } => "end", Ordinary, After;
     PermissionUsed { permission: Ident } => "permission.used", Ordinary, After;
-    FileIn { role: Ident, bytes: u64, sha384: Digest } => "file.in", Ordinary, After;
-    FileOut { role: Ident, bytes: u64, sha384: Digest } => "file.out", Ordinary, After;
+    FileIn { role: FileRole, bytes: u64, sha384: Digest } => "file.in", Ordinary, After;
+    FileOut { role: FileRole, bytes: u64, sha384: Digest } => "file.out", Ordinary, After;
     Answer { bytes: u64, result: Outcome } => "answer", Ordinary, After;
     Refused { why: Why, permission: Option<Ident> } => "refused", Refused, After;
     SendAsked { method: Method, bytes: u64 } => "send.asked", Refused, Gate;
@@ -230,8 +283,8 @@ events! {
     /// Callers without a valid identity: only a number.
     UnknownCallers { address: Option<IpAddr>, count: u64, minute: Minute } => "callers.unknown", Address, After;
     /// The address that belongs to another line.
-    Address { of: Ident, address: IpAddr } => "address", Address, After;
-    Access { action: Ident, scope: Scope, allowed: bool, role: Option<Role> } => "access", Ordinary, After;
+    Address { of: LineId, address: IpAddr } => "address", Address, After;
+    Access { action: Action, scope: Scope, allowed: bool, role: Option<Role>, what: Option<Ident> } => "access", Ordinary, After;
     Changed { kind: Subject, what: Ident } => "changed", Lasting, Gate;
     AccountBlock { target: u64 } => "account.block", Lasting, Always;
     JobCreated {} => "job.created", Ordinary, Gate;
@@ -247,8 +300,8 @@ events! {
     Webhook { result: Outcome, bytes: u64 } => "webhook.sent", Ordinary, After;
     /// Forced to disk before the database commits.
     ActBegun { act: Act, factor: Factor, object: Option<Ident>, target: Option<u64>, count: Option<u64>, sha384: Option<Digest> } => "act.begun", Lasting, Gate;
-    ActDone { act: Act, of: Ident } => "act.done", Lasting, Reserve;
-    ActNotDone { act: Act, of: Ident } => "act.not_done", Lasting, Reserve;
+    ActDone { act: Act, of: LineId } => "act.done", Lasting, Reserve;
+    ActNotDone { act: Act, of: LineId } => "act.not_done", Lasting, Reserve;
     ServerStart { version: Ident } => "server.start", Ordinary, Always;
     ServerStop { version: Ident } => "server.stop", Ordinary, Always;
     StillHere { heads: BTreeMap<String, Head> } => "still.here", Ordinary, After;
@@ -389,7 +442,7 @@ impl Event {
             }
             PermissionUsed { permission } => r.permission = text(permission),
             FileIn { role, bytes, sha384 } | FileOut { role, bytes, sha384 } => {
-                (r.what, r.bytes, r.sha384) = (text(role), Some(*bytes), dig(sha384));
+                (r.what, r.bytes, r.sha384) = (word(role.word()), Some(*bytes), dig(sha384));
             }
             Answer { bytes, result } | Webhook { result, bytes } => (r.bytes, r.result) = (Some(*bytes), word(result.word())),
             Refused { why, permission } => {
@@ -406,9 +459,10 @@ impl Event {
             UnknownCallers { address, count, minute } => {
                 (r.address, r.count, r.minute) = (address.map(|a| a.to_string()), Some(*count), Some(minute.word()));
             }
-            Address { of, address } => (r.of, r.address) = (text(of), Some(address.to_string())),
-            Access { action, scope, allowed, role } => {
-                (r.action, r.scope, r.allowed) = (text(action), word(scope.word()), Some(*allowed));
+            Address { of, address } => (r.of, r.address) = (word(of.as_str()), Some(address.to_string())),
+            Access { action, scope, allowed, role, what } => {
+                (r.action, r.scope, r.allowed) = (word(action.word()), word(scope.word()), Some(*allowed));
+                r.what = what.as_ref().and_then(text);
                 r.role = role.map(|x| x.word().to_string());
                 r.result = word(if *allowed { "ok" } else { "refused" });
             }
@@ -427,7 +481,7 @@ impl Event {
                 (r.act, r.factor, r.target, r.count) = (word(act.word()), word(factor.word()), *target, *count);
                 (r.what, r.sha384) = (object.as_ref().and_then(text), sha384.as_ref().and_then(dig));
             }
-            ActDone { act, of } | ActNotDone { act, of } => (r.act, r.of) = (word(act.word()), text(of)),
+            ActDone { act, of } | ActNotDone { act, of } => (r.act, r.of) = (word(act.word()), word(of.as_str())),
             ServerStart { version } | ServerStop { version } => r.version = text(version),
             StillHere { heads } => r.heads = Some(heads.clone()),
             StatusPolls { count, minute } => (r.count, r.minute) = (Some(*count), Some(minute.word())),
@@ -486,10 +540,16 @@ pub fn encode(masker: &Masker, entry: &Entry, event: &Event, at: &Place) -> Stri
     if r.address.is_some() {
         r.nonce = Some(at.nonce.to_string());
     }
-    let line = masker.line(&serde_json::to_string(&r).expect("strings and numbers"));
+    // The last guard over what is not from a closed list. Never over the
+    // whole line: a weak secret such as a field's name would spoil the form.
+    let words = r.foreign.iter_mut().flat_map(|f| f.values_mut());
+    for s in [&mut r.plugin, &mut r.version, &mut r.permission, &mut r.what, &mut r.key, &mut r.file].into_iter().flatten().chain(words) {
+        *s = masker.line(s);
+    }
+    let line = serde_json::to_string(&r).expect("strings and numbers");
     if line.len() <= crate::MAX_LINE {
         return line;
     }
     r.foreign = None;
-    masker.line(&serde_json::to_string(&r).expect("strings and numbers"))
+    serde_json::to_string(&r).expect("strings and numbers")
 }

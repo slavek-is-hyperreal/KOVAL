@@ -13,6 +13,16 @@ pub fn id(s: &str) -> Ident {
     Ident::new(s).unwrap()
 }
 
+/// A job's or run's id made from a short name.
+pub fn uid(n: &str) -> Uid {
+    let h = koval_log::digest(n.as_bytes())[7..].to_string();
+    Uid::parse(&format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])).unwrap()
+}
+
+pub fn line_id() -> LineId {
+    LineId::parse("0123456789abcdef0123456789abcdef").unwrap()
+}
+
 pub fn dg(s: &str) -> Digest {
     Digest::of(s.as_bytes())
 }
@@ -33,8 +43,8 @@ pub fn samples() -> Vec<Event> {
         Start {},
         End { exit: -9, ms: 61_000, memory: 1 << 30, result: Outcome::Failed },
         PermissionUsed { permission: id("findings.write") },
-        FileIn { role: id("source"), bytes: 1, sha384: dg("in") },
-        FileOut { role: id("findings"), bytes: 18_233, sha384: dg("out") },
+        FileIn { role: FileRole::Source, bytes: 1, sha384: dg("in") },
+        FileOut { role: FileRole::Findings, bytes: 18_233, sha384: dg("out") },
         Answer { bytes: 0, result: Outcome::Ok },
         Refused { why: Why::NoPermission, permission: Some(id("send")) },
         SendAsked { method: Method::Post, bytes: 10 },
@@ -45,9 +55,9 @@ pub fn samples() -> Vec<Event> {
         SignIn { factor: Factor::Phone },
         SignRefused { why: Why::Expired },
         UnknownCallers { address: Some(ip), count: 100_000, minute: Minute(29_000_000) },
-        Address { of: id("0123abcd"), address: ip },
-        Access { action: id("job.read"), scope: Scope::All, allowed: true, role: Some(Role::Admin) },
-        Access { action: id("job.read"), scope: Scope::Own, allowed: false, role: None },
+        Address { of: line_id(), address: ip },
+        Access { action: Action::JobRead, scope: Scope::All, allowed: true, role: Some(Role::Admin), what: None },
+        Access { action: Action::Plugin, scope: Scope::Own, allowed: false, role: None, what: Some(id("doctor:fix")) },
         Changed { kind: Subject::Setting, what: id("smtp.password") },
         AccountBlock { target: 4 },
         JobCreated {},
@@ -62,8 +72,8 @@ pub fn samples() -> Vec<Event> {
         Download { bytes: 7, sha384: dg("s") },
         Webhook { result: Outcome::Ok, bytes: 300 },
         ActBegun { act: Act::DataPurge, factor: Factor::Computer, object: None, target: Some(2), count: Some(40), sha384: Some(dg("list")) },
-        ActDone { act: Act::DataPurge, of: id("0123abcd") },
-        ActNotDone { act: Act::KeyRevoke, of: id("0123abcd") },
+        ActDone { act: Act::DataPurge, of: line_id() },
+        ActNotDone { act: Act::KeyRevoke, of: line_id() },
         ServerStart { version: id("0.1.0") },
         ServerStop { version: id("0.1.0") },
         StillHere { heads },
@@ -82,8 +92,8 @@ pub fn entry() -> Entry {
     let m = Masker::new();
     Entry {
         by: By::Person(7),
-        run: Some(id("run-1")),
-        job: Some(id("job-1")),
+        run: Some(uid("run-1")),
+        job: Some(uid("job-1")),
         plugin: Some(Plugin { id: id("doctor"), version: id("0.1.0"), digest: dg("plugin") }),
         foreign: Foreign::default().add(&m, ForeignKey::Project, "acme/tool").add(&m, ForeignKey::Ref, "main"),
     }

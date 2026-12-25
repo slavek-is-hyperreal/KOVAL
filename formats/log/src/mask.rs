@@ -142,7 +142,8 @@ fn shapes(t: &[u8], out: &mut Vec<Range<usize>>) {
             out.push(i..end);
             at = end;
         } else {
-            at = head;
+            // Those dashes may begin the next marker.
+            at = head.saturating_sub(5).max(i + 1);
         }
         if at >= t.len() {
             break;
@@ -318,9 +319,6 @@ impl Masker {
             self.exact.push(String::from_utf8_lossy(f).into_owned());
         }
         self.exact.push(secret.to_string());
-        if let Ok(json) = serde_json::to_string(secret) {
-            self.exact.push(json[1..json.len() - 1].to_string());
-        }
         forms.push(squeezed);
         self.needles.extend(forms);
     }
@@ -413,9 +411,9 @@ impl Masker {
         (out, lines.count() as u64)
     }
 
-    /// The last guard over a finished line: known secrets as they are.
-    pub fn line(&self, line: &str) -> String {
-        let mut out = line.to_string();
+    /// The last guard over one value of a line: known secrets as they are.
+    pub fn line(&self, value: &str) -> String {
+        let mut out = value.to_string();
         for e in &self.exact {
             if out.contains(e.as_str()) {
                 out = out.replace(e.as_str(), MASK);
