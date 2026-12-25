@@ -208,7 +208,12 @@ pub fn error_response(e: &AuthError) -> axum::response::Response {
     use axum::http::StatusCode;
     match e {
         AuthError::InvalidToken => crate::apierr::err(StatusCode::UNAUTHORIZED, "Invalid token"),
-        AuthError::InactiveToken => crate::apierr::err(StatusCode::UNAUTHORIZED, "Token is inactive"),
+        // Somebody KOVAL knows: not counted with the callers it does not.
+        AuthError::InactiveToken => {
+            let mut response = crate::apierr::err(StatusCode::UNAUTHORIZED, "Token is inactive");
+            response.extensions_mut().insert(crate::routes::KnownCaller);
+            response
+        }
         AuthError::Oidc(_) => crate::apierr::err(StatusCode::UNAUTHORIZED, e.to_string()),
         AuthError::RateLimitExceeded => crate::apierr::err_retry(StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded", RETRY_AFTER_S),
         AuthError::Forbidden(_) | AuthError::Refused(_) => crate::apierr::err(StatusCode::FORBIDDEN, e.to_string()),
@@ -271,6 +276,7 @@ pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str,
         crate::access_request::settled(conn, decision.issuer(), decision.subject(), crate::clock::unix_now())?;
     }
     if !token.is_active {
+        settings.signin.log.sign_refused(token.id);
         return Err(AuthError::InactiveToken);
     }
     rate_limit_check(conn, token.id, now, limit, poll)?;

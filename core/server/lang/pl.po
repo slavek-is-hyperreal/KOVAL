@@ -973,3 +973,27 @@ msgstr "za głębokie zagnieżdżenie"
 #: core/server/src/rolemap/json.rs
 msgid "the name stands twice"
 msgstr "ta nazwa stoi dwa razy"
+
+msgid "{at} cannot be read: {why}"
+msgstr "Nie można odczytać {at}: {why}"
+
+msgid "{name}: {count} lines up to number {last}, confirmed by another record up to {anchored}"
+msgstr "{name}: wierszy {count}, ostatni numer {last}, potwierdzone innym wpisem do {anchored}"
+
+msgid "BROKEN: {class}, {problem}, expected number {seq}: {file} line {line}"
+msgstr "USZKODZONE: {class}, {problem}, oczekiwany numer {seq}: {file} wiersz {line}"
+
+msgid "The log in {at} is NOT whole."
+msgstr "Dziennik w {at} NIE jest cały."
+
+msgid "{at} holds no line of the event log: nothing was checked."
+msgstr "W {at} nie ma żadnego wiersza dziennika zdarzeń: niczego nie sprawdzono."
+
+msgid "The chains in {at} are whole. A change or a cut of the very last lines of a class shows only against another record."
+msgstr "Łańcuchy w {at} są całe. Zmianę albo ucięcie ostatnich wierszy klasy widać tylko w porównaniu z innym wpisem."
+
+msgid "the role file was NOT taken: it gives more than the one in force, and the event log cannot be written."
+msgstr "plik ról NIE został przyjęty: daje więcej niż obowiązujący, a dziennika zdarzeń nie można pisać."
+
+msgid "The event log could not be written: this change stands in no line of it."
+msgstr "Nie udało się zapisać dziennika zdarzeń: tej zmiany nie ma w żadnym jego wierszu."

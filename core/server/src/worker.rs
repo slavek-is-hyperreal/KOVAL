@@ -327,6 +327,7 @@ fn run_job(
                     return fail_job(CANCELLED_MSG);
                 }
                 live.set_phase("sign");
+                crate::logbook::note(&conn_mutex.lock().unwrap(), "cache.hit", Some(&job.id), None, None);
                 let file_size = archive_path.metadata()?.len();
                 if let Err(e) = attach_provenance(&archive_path, "cache_hit", cached_meta.as_deref()) {
                     return fail_job(&e);

@@ -64,6 +64,36 @@ pub async fn oidc_prefetch(
     next.run(req).await
 }
 
+/// Marks a refusal of somebody whose identity is known.
+#[derive(Clone, Copy)]
+pub(crate) struct KnownCaller;
+
+/// The address of a request, as the limits and the event log count it.
+pub(crate) fn caller_address(headers: &axum::http::HeaderMap, extensions: &axum::http::Extensions) -> std::net::IpAddr {
+    passes::address(headers, extensions.get::<axum::extract::ConnectInfo<std::net::SocketAddr>>())
+}
+
+/// What is written and said about every request: a caller without a valid
+/// identity is counted, and a change made while the log cannot be written says
+/// so in its answer.
+pub async fn noted(
+    axum::extract::State(state): axum::extract::State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let log = state.auth.signin.log.clone();
+    let from = caller_address(req.headers(), req.extensions());
+    let changes = req.method() != axum::http::Method::GET;
+    let mut response = next.run(req).await;
+    if response.status() == axum::http::StatusCode::UNAUTHORIZED && response.extensions().get::<KnownCaller>().is_none() {
+        log.unknown(from);
+    }
+    if changes && response.status().is_success() && !log.may_give() {
+        response.headers_mut().insert("koval-log", axum::http::HeaderValue::from_static("not-written"));
+    }
+    response
+}
+
 /// A request is authenticated before it stores anything, each under its own
 /// database lock. Call this under the lock that stores, so that nothing is
 /// stored for a principal revoked in between.

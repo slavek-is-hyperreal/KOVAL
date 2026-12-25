@@ -123,6 +123,7 @@ pub async fn ask_handler(State(state): State<AppState>, peer: Option<ConnectInfo
         }
         Err(e) => {
             if !matches!(e, Refused::Failed(_) | Refused::Waiting) {
+                state.auth.signin.log.password_wrong(known.name.as_deref(), from);
                 throttle.wrong(from, now);
             }
             refusal(e)

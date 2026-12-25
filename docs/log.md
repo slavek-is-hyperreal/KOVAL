@@ -7,7 +7,42 @@ The server writes one JSON object per line ([JSON Lines](https://jsonlines.org))
 The code of the form, the masking, the check and the reading is `formats/log/`; the writing is the server's `event_log.rs`.
 Schema: `formats/schema/koval-log.v1.schema.json`.
 
-The server does not write this log yet: the calls into it, `koval log`, the API and the panel page come with later tasks.
+## Where, and how it is set
+
+The server writes into `KOVAL_LOG_DIR`, by default `log` beside its database. The settings and their safe defaults stand in
+`deploy/systemd/server.env.example`: `KOVAL_LOG_FILE_MIB` (64), `KOVAL_LOG_REFUSED_MIB` and `_DAYS` (512, 730),
+`KOVAL_LOG_ORDINARY_MIB` and `_DAYS` (1024, 90), `KOVAL_LOG_ADDRESS_MIB` and `_DAYS` (256, 30), `KOVAL_LOG_RESERVE_MIB` (64),
+`KOVAL_LOG_FREE_MIB` (128). A value that cannot be read stops the start. The folder is 0750 and its files 0640.
+
+`server admin log check` checks the chains of the folder of the settings, `server admin log check FOLDER` those of a copy.
+It writes nothing, needs no database and may run while the server writes. 0: whole; 1: broken, or nothing to check.
+
+## What the server writes
+
+Changes of state (jobs, codes, passes, invitations, requests, break-glass, stored results) are noted by triggers of the
+database in the transaction that makes them, and written from these notes within a moment; a line waits while the log
+cannot be written and is not lost. A crash at the wrong moment writes such a line twice. On a line about an object, `person`
+is whose it is; who asked stands on the `access` line. `access` is written for requests that change something or give
+contents (programs, job logs), and for every refusal; lists and states that are only read are not, and status polls are a
+number per minute. The first request with a token is its `sign.in`. Not written yet: plugins, settings, acts that need a
+factor (they do not exist yet), how long a fetch took and what it fetched, and `koval log`, its API and the panel page.
+
+While the log cannot be written: no new job, no code, pass or invitation, no unblocking, and no role file that gives more
+than the one in force (`503` `KV-L0001`). Cancelling, blocking, withdrawing and a role file that only takes away go on; the
+answer then carries the header `koval-log: not-written` and the server's messages say it.
+
+## A class is closed after a damaged last line
+
+A class whose newest file ends in a whole line that is not a line of the log is closed at every start: nothing is added after
+something the server did not write. If it is `lasting` or `ordinary`, no new job starts. To mend it, as root:
+
+1. `server admin log check` names the file and the line.
+2. Stop the server and copy the whole folder away: it is the evidence.
+3. Take that line, and anything after it, out of the file, keeping the line end of the line before. Do not change any
+   other line.
+4. Start the server and run the check again. Say in your own records what was taken out and why.
+
+A half line without a line end needs none of this: the server moves it into `torn/` by itself.
 
 ## Files
 
@@ -135,6 +170,20 @@ against the current schema.
 | `restored` | lasting | reserve |
 | `file.closed` | lasting | reserve |
 | `file.deleted` | lasting | reserve |
+| `code.made` | ordinary | gate |
+| `pass.given` | ordinary | gate |
+| `pass.used` | ordinary | after |
+| `code.withdrawn` | ordinary | always |
+| `invitation.made` | lasting | gate |
+| `invitation.withdrawn` | lasting | always |
+| `password.wrong` | refused | always |
+| `request.made` | ordinary | after |
+| `request.closed` | ordinary | always |
+| `break_glass.made` | lasting | reserve |
+| `roles.loaded` | lasting | gate |
+| `roles.refused` | lasting | always |
+| `key.made` | lasting | gate |
+| `key.revoked` | lasting | reserve |
 
 `access` with `allowed: false` goes to `refused`. `act.begun` takes its place on a full disk from the act: stopping and
 blocking an account `always`; removing a plugin, purging, revoking a key and locking an administrator `reserve`; the rest `gate`.
@@ -188,6 +237,7 @@ file, because those are not stable.
 | `of_class` | class a file or a recovery is about | attribute koval.of_class |
 | `file` | name of a file of the log | attribute koval.file (log.file.name is the collector's) |
 | `first` | first seq in that file | attribute koval.first |
+| `grant` | number of a code, pass, invitation or request | attribute koval.grant |
 | `last` | last seq in that file | attribute koval.last |
 | `last_digest` | digest of that last line | attribute koval.last_digest |
 | `heads` | last seq and digest of each class | attribute koval.heads |

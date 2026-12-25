@@ -31,6 +31,8 @@ pub struct SignIn {
     pub passes: crate::passes::PassRequests,
     /// Refused requests for access per address (`routes::access`).
     pub access: crate::passes::Throttle,
+    /// The event log; off in most tests.
+    pub log: crate::logbook::Logbook,
     /// The way to the administrators' mailbox, if a mail server is set.
     pub mailer: Option<std::sync::Arc<crate::mail::Mailer>>,
     failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
@@ -42,6 +44,7 @@ impl Default for SignIn {
             codes: crate::passes::Throttle::named("install codes"),
             passes: Default::default(),
             access: crate::passes::Throttle::named("requests for access"),
+            log: Default::default(),
             mailer: None,
             failures: Default::default(),
         }
@@ -51,6 +54,12 @@ impl Default for SignIn {
 impl SignIn {
     pub fn with_mailer(mailer: Option<std::sync::Arc<crate::mail::Mailer>>) -> SignIn {
         SignIn { mailer, ..Default::default() }
+    }
+
+    /// The same, writing into the event log.
+    pub fn logged(mut self, log: crate::logbook::Logbook) -> SignIn {
+        self.log = log;
+        self
     }
 }
 
@@ -108,10 +117,13 @@ async fn sign_in(State(state): State<AppState>, req: Request, next: Next) -> Res
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| address_key(c.0.ip()))
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    let from = crate::routes::caller_address(req.headers(), req.extensions());
     let response = next.run(req).await;
     // Only a request that failed is limited here: failures of others at an
     // address never turn a successful answer into a refusal.
     if response.status() == StatusCode::UNAUTHORIZED && state.auth.signin.failed(addr, Instant::now()) {
+        // Still counted: the 401 it stands for is not seen outside.
+        state.auth.signin.log.unknown(from);
         return auth::error_response(&AuthError::RateLimitExceeded);
     }
     response

@@ -59,9 +59,9 @@ pub mod apierr;
 pub mod clock;
 pub mod advisories;
 mod rolemap;
-// Not wired yet (task 6d): drop the allow with the first caller.
 #[allow(dead_code)]
 pub mod event_log;
+pub mod logbook;
 pub mod rights;
 #[cfg(test)]
 mod oidc_tests;
@@ -109,6 +109,53 @@ fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io::Result<()
     f.sync_all()
 }
 
+/// The event log's own thread: the noted lines at once, the rest when due.
+fn write_the_log(log: logbook::Logbook, conn: Arc<Mutex<rusqlite::Connection>>) {
+    std::thread::spawn(move || {
+        for turn in 0u64..=u64::MAX {
+            {
+                let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
+                for (job, ok, bytes) in webhook::sent() {
+                    let kind = if ok { "webhook.ok" } else { "webhook.failed" };
+                    let _ = conn.execute("INSERT INTO log_notes (kind, job, num) VALUES (?1, ?2, ?3)", rusqlite::params![kind, job, bytes]);
+                }
+            }
+            // About every 10 seconds and every 5 minutes.
+            if turn % 50 == 0 {
+                log.keys(&conn, &provenance::keys_dir());
+            }
+            if turn % 1500 == 0 {
+                log.learn_secrets(&conn.lock().unwrap_or_else(|e| e.into_inner()));
+                if turn > 0 {
+                    log.still_here();
+                }
+            }
+            log.tick(&conn);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    });
+}
+
+/// SIGTERM and SIGINT end the server as before, after the log has its last
+/// lines.
+fn stop_on_signal(log: logbook::Logbook, conn: Arc<Mutex<rusqlite::Connection>>) {
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut term = signal(SignalKind::terminate()).expect("SIGTERM cannot be received");
+    let mut int = signal(SignalKind::interrupt()).expect("SIGINT cannot be received");
+    tokio::spawn(async move {
+        let number = tokio::select! {
+            _ = term.recv() => libc::SIGTERM,
+            _ = int.recv() => libc::SIGINT,
+        };
+        let _ = tokio::task::spawn_blocking(move || log.stop(&conn)).await;
+        // SAFETY: the default action of a signal that ends the process.
+        unsafe {
+            libc::signal(number, libc::SIG_DFL);
+            libc::raise(number);
+        }
+    });
+}
+
 /// Every route of the server (`routes::table`), with what stands in front of
 /// them all.
 fn router(state: AppState) -> Router {
@@ -117,6 +164,7 @@ fn router(state: AppState) -> Router {
         .fallback(apierr::not_found_fallback)
         .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
         .layer(axum::middleware::from_fn_with_state(state.clone(), routes::oidc_prefetch))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), routes::noted))
         .with_state(state)
 }
 
@@ -214,6 +262,14 @@ async fn serve(args: Vec<String>) {
     // 2. Initialize Persistent Database
     let conn = db::init_db(&db_path).expect("Failed to initialize database");
     
+    // Before anything below changes a right or a job, so that it is noted.
+    let logbook = logbook::Settings::from_lookup(&|k| std::env::var(k).ok())
+        .and_then(|s| logbook::Logbook::open(s.config(), &conn))
+        .unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(1);
+        });
+
     // Codes made before the restart cannot be matched any more.
     passes::end_open_codes(&conn, clock::unix_now()).expect("Failed to end old install codes");
 
@@ -257,8 +313,12 @@ async fn serve(args: Vec<String>) {
     let role_file = oidc_cfg.role_file.as_ref().map(|f| f.0.clone());
     let auth = auth::AuthSettings {
         oidc: Arc::new(oidc::OidcVerifier::new(oidc_cfg)),
-        signin: Arc::new(signin::SignIn::with_mailer(mailer.clone())),
+        signin: Arc::new(signin::SignIn::with_mailer(mailer.clone()).logged(logbook.clone())),
     };
+    if let Some(path) = &role_file {
+        let sha384 = std::fs::read(path).ok().map(|b| koval_log::event::Digest::of(&b));
+        logbook.record(&Default::default(), koval_log::event::Event::RolesLoaded { sha384 });
+    }
     // SIGHUP: read the role file again. Taken also without one, because the
     // signal would end the program, and systemd takes that for a wanted end.
     {
@@ -266,17 +326,17 @@ async fn serve(args: Vec<String>) {
             println!("Role file: {}", path.display());
         }
         let mut told = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).expect("SIGHUP cannot be received");
-        let (oidc, conn) = (auth.oidc.clone(), shared_conn.clone());
+        let (oidc, conn, log) = (auth.oidc.clone(), shared_conn.clone(), logbook.clone());
         tokio::spawn(async move {
             while told.recv().await.is_some() {
                 let Some(path) = role_file.clone() else {
                     eprintln!("{}", rolefile::both(&rolefile::not_set()));
                     continue;
                 };
-                let (oidc, conn) = (oidc.clone(), conn.clone());
+                let (oidc, conn, log) = (oidc.clone(), conn.clone(), log.clone());
                 let read = tokio::task::spawn_blocking(move || {
                     let issuer = std::env::var("KOVAL_OIDC_ISSUER").ok();
-                    match rolefile::reload(&path, rolefile::ROOT, issuer.as_deref(), &oidc, &conn) {
+                    match rolefile::reload_logged(&path, rolefile::ROOT, issuer.as_deref(), &oidc, &conn, &log) {
                         Ok(said) | Err(said) => eprintln!("{said}"),
                     }
                 });
@@ -328,6 +388,9 @@ async fn serve(args: Vec<String>) {
     if let Some(m) = &mailer {
         tokio::spawn(m.clone().run(shared_conn.clone()));
     }
+
+    write_the_log(logbook.clone(), shared_conn.clone());
+    stop_on_signal(logbook, shared_conn.clone());
 
     // 8. Build App State and Axum Router
     let state = AppState {
