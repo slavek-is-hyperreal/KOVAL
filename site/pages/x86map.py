@@ -3,7 +3,7 @@
 """The expandable instruction maps of the compatibility pages (imported by compat.py).
 
 One map per language (LANGUAGES below: a language is added there and nowhere else). Group ->
-feature -> every function, for five processors. Data in swarog/matrix/x86/ (X86_MATRIX names another
+feature -> every function, for five processors. Data in plugins/swarog/matrix/x86/ (X86_MATRIX names another
 directory, a file it lacks is read from the repository): states say what happens when the function
 is compiled, tested says whether results were compared with real hardware or Intel SDE. Plain
 <details>: the site has no scripts.
@@ -18,7 +18,7 @@ import re
 import x86desc
 import x86why
 
-REPO_DATA = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "swarog", "matrix", "x86"))
+REPO_DATA = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "plugins", "swarog", "matrix", "x86"))
 
 RUNGS = [("pentium-m-m32", ("Pentium M",) * 2), ("x86-64", ("any x86-64", "każdy x86-64")), ("core2", ("Core 2",) * 2),
          ("ivybridge", ("Ivy Bridge",) * 2), ("haswell", ("Haswell",) * 2)]

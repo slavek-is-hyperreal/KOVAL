@@ -1,6 +1,6 @@
 # Idea → decision: SWARog helpers written in Rust, shipped as LLVM bitcode
 
-> Built since: the helper mechanism with a first helper (integer FMA) and the support matrix ([swarog/docs/helpers.md](../swarog/docs/helpers.md), [swarog/docs/support-matrix.md](../swarog/docs/support-matrix.md)).
+> Built since: the helper mechanism with a first helper (integer FMA) and the support matrix ([plugins/swarog/docs/helpers.md](../plugins/swarog/docs/helpers.md), [plugins/swarog/docs/support-matrix.md](../plugins/swarog/docs/support-matrix.md)).
 
 Status: owner decisions 2026-12-18 (see `docs/roadmap.md`, which is binding).
 
@@ -32,7 +32,7 @@ llvm.x86.<intrinsic>(...)            in the program's IR
 
 1. **One helper build per LLVM major, with the Rust release whose LLVM is
    that major.** Bitcode is readable only by the same or a newer LLVM, so the
-   helpers live in a directory per LLVM major (`swarog/helpers/llvm<N>/`
+   helpers live in a directory per LLVM major (`plugins/swarog/helpers/llvm<N>/`
    build outputs; one shared Rust source), built with the newest stable Rust
    on that LLVM major (determined from `rustc -vV`, recorded with the
    toolchain's signature check in the build manifest). This is repetitive

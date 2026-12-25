@@ -257,7 +257,7 @@ other providers' claims is planned and does not exist.
 
 ## Tests
 
-Implemented (`server/src/oidc_tests.rs`): JWT verification against a local
+Implemented (`core/server/src/oidc_tests.rs`): JWT verification against a local
 in-process identity provider with a test JWKS (no Keycloak needed), covering
 valid and invalid tokens, role mapping and the algorithm policy.
 

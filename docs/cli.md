@@ -459,7 +459,7 @@ fails with `KV-V0001` (exit 20); each comparison is a `statement.job`,
 
 ## 9. Agent Mode, Discoverability and Exit Codes
 
-The CLI has two renderers over the same typed data (`koval-core`): human output and agent output.
+The CLI has two renderers over the same typed data (`koval-client`): human output and agent output.
 
 - `--json` (or `KOVAL_OUTPUT=json`): one JSON document on stdout; `build --wait` (and `--output`), `job wait` and `job log --follow` stream NDJSON. Every object has `"schema": 1` and a `"type"`. The CLI uses the `code` of the server's JSON error body when present (`{"schema":1,"code":"KV-…","message":"…"}`), and falls back to the HTTP status for plain-text answers from proxies. Errors are JSON documents too (`"type":"error"`, with a stable `"code"` such as `KV-A0002`).
 - There is no colour when stdout is not a terminal, `NO_COLOR` is set, `TERM=dumb` or `--color never` is given (`--color always` forces it in human output), and no progress line when stdout or stderr is not a terminal. The CLI never prompts (`--no-input` is accepted for script compatibility).

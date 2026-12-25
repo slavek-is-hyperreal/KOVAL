@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the four probe binaries that the server hands out (server/src/assets/probe_*) and records what they
-# were built from in server/src/assets/probes.json. Static musl builds, linked with the linker that comes with
+# Builds the four probe binaries that the server hands out (core/server/src/assets/probe_*) and records what they
+# were built from in core/server/src/assets/probes.json. Static musl builds, linked with the linker that comes with
 # Rust: no C cross compiler, no root, no container. Needs rustup and network access the first time.
 #
 # Environment (all optional):
@@ -16,7 +16,7 @@ WORK=$(cd "$WORK" && pwd)
 export RUSTUP_HOME=${PROBE_RUSTUP_HOME:-$WORK/rustup}
 CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 
-# name in server/src/assets : Rust target
+# name in core/server/src/assets : Rust target
 BUILDS="x86_64:x86_64-unknown-linux-musl i686:i686-unknown-linux-musl
         aarch64:aarch64-unknown-linux-musl armv6:arm-unknown-linux-musleabihf"
 
@@ -37,7 +37,7 @@ for b in $BUILDS; do
     name=${b%%:*} target=${b#*:}
     cargo "+$RUST_VERSION" build --locked --release -p probe --target "$target" \
         --manifest-path "$REPO/Cargo.toml" --target-dir "$WORK/target"
-    install -m 755 "$WORK/target/$target/release/probe" "$REPO/server/src/assets/probe_$name"
+    install -m 755 "$WORK/target/$target/release/probe" "$REPO/core/server/src/assets/probe_$name"
     built+=("$name")
 done
 

@@ -61,8 +61,8 @@ them yourself. Without them the server installs and runs, but no build works.
 | File | What | Size | How |
 |---|---|---|---|
 | `vmlinux*` | guest kernel | | Linux 6.18 from kernel.org with Firecracker's microVM configuration, no modules ([details](deployment-firecracker.md#guest-images)). **The script for it is not in the repository yet.** |
-| `koval-rust-*.squashfs` | Rust builds | about 0.9 GB | `deploy/images/build-rust-image.sh KEYRING MMDEBSTRAP` |
-| `koval-c-*.squashfs` | C/C++ builds (optional) | about 0.4 GB | `deploy/images/build-c-image.sh KEYRING MMDEBSTRAP` |
+| `koval-rust-*.squashfs` | Rust builds | about 0.9 GB | `plugins/rust/build-rust-image.sh KEYRING MMDEBSTRAP` |
+| `koval-c-*.squashfs` | C/C++ builds (optional) | about 0.4 GB | `plugins/c/build-c-image.sh KEYRING MMDEBSTRAP` |
 
 What the two scripts need is written at their top (a Debian keyring, `mmdebstrap`, `uidmap`, network).
 Put the files in one directory outside your home and give it to the wizard. If the wizard already installed
@@ -139,7 +139,7 @@ In the block below put the path of your kernel; without a C/C++ image leave out 
 
 ```bash
 cargo build --release --locked -p server -p koval-cli
-sudo deploy/firecracker/setup-host.sh /path/to/firecracker-release-v1.18.0-x86_64
+sudo core/sandbox/setup-host.sh /path/to/firecracker-release-v1.18.0-x86_64
 
 # your three files: the kernel (its name must start with vmlinux) and the images, one of each
 KERNEL=/path/to/vmlinux-6.18.68-koval
@@ -147,7 +147,7 @@ RUST_IMAGE=$(ls -t build/rust-image/koval-rust-*.squashfs | head -n 1)   # the n
 C_IMAGE=$(ls -t build/c-image/koval-c-*.squashfs | head -n 1)
 IMAGES=/usr/local/lib/koval/images              # where the server looks for them
 sudo deploy/setup-lib/root.sh copy-images "$IMAGES" "$KERNEL" "$RUST_IMAGE" "$C_IMAGE"
-sudo deploy/firecracker/selftest.sh "$IMAGES/$(basename "$KERNEL")" "$IMAGES/$(basename "$RUST_IMAGE")"
+sudo core/sandbox/selftest.sh "$IMAGES/$(basename "$KERNEL")" "$IMAGES/$(basename "$RUST_IMAGE")"
 
 # the toolchain of Rust builds, outside your home: the service cannot read a home directory
 rustup toolchain install 1.101.0 --profile minimal

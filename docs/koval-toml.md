@@ -491,7 +491,7 @@ every instruction with the profile's CPU features. When a build contains
 instructions the target cannot execute (for example an AVX2 kernel compiled
 with `-mavx2`, or a Rust function with `#[target_feature(enable = "avx2")]`,
 for an Ivy Bridge), Koval rebuilds it once with
-[SWARog](../swarog/README.md), which lowers the intrinsics to what the target
+[SWARog](../plugins/swarog/README.md), which lowers the intrinsics to what the target
 has, and returns that build if it is clean.
 
 Every result of a build for x86 is scanned, also for a profile that names
@@ -553,12 +553,12 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
 - Lowerings are exact. The documented exceptions (FMA on `double`, and on
   `float` without SSE2, ignores MXCSR rounding modes and DAZ; exception flags;
   `dpps` NaN payloads) and the opt-ins, which
-  approximate on purpose, are listed in `swarog/README.md`.
+  approximate on purpose, are listed in `plugins/swarog/README.md`.
 - What was lowered, the scan and the plugin version are in the job's
   `build_metadata` (`docs/api.md`) and, when SWARog was applied, in
   `koval-swarog.json` inside the artifact.
 
-Design and details: `swarog/docs/koval-integration.md`.
+Design and details: `plugins/swarog/docs/koval-integration.md`.
 
 #### CPUID-guarded code
 
@@ -620,7 +620,7 @@ an exception for `fma4` (`compiler_builtins` picks that version through a
 function pointer). An intrinsic SWARog cannot lower still fails the SWARog
 build, guarded or not; with `enable = "auto"` a build whose findings are all
 proven or excepted is returned as it is, without a rebuild. See
-`swarog/docs/koval-integration.md`, sections 8.5 and 8.6.
+`plugins/swarog/docs/koval-integration.md`, sections 8.5 and 8.6.
 
 ### Git submodules: `[source]`
 
@@ -715,7 +715,7 @@ failures the program reports; it does not find truncated times by itself.
 Opt-in, C/C++ only, never on by default. A SWARog Ext **link rule** replaces
 a function X of the C library by a vetted implementation Y in the whole
 program, or only lists where X is called. The rules ship with Koval
-(`swarog/rules/link/`, format in `swarog/docs/rules.md`); a project only
+(`plugins/swarog/rules/link/`, format in `plugins/swarog/docs/rules.md`); a project only
 chooses them.
 
 ```toml
