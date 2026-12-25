@@ -295,7 +295,7 @@ pub fn build_config(hardware: &HardwareProfile, config: &KovalToml) -> BuildConf
 pub(crate) fn is_blocked_env(name: &str) -> bool {
     const SERVER: &[&str] = &[
         "KOVAL_DB", "KOVAL_ADMIN_TOKEN", "KOVAL_BCRYPT_COST", "KOVAL_PORT", "KOVAL_BIND",
-        "KOVAL_PUBLIC_URL", "KOVAL_RATE_LIMIT", "KOVAL_QUEUE_CAPACITY",
+        "KOVAL_PUBLIC_URL", "KOVAL_PANEL_URL", "KOVAL_RATE_LIMIT", "KOVAL_QUEUE_CAPACITY",
         "KOVAL_MAX_CONCURRENT_BUILDS", "KOVAL_BUILD_TIMEOUT_SECS", "KOVAL_FETCH_TIMEOUT_SECS",
         "KOVAL_MAX_CONCURRENT_PLANS", "KOVAL_PLAN_TIMEOUT_SECS",
         "KOVAL_ARTIFACTS_DIR", "KOVAL_SANDBOX", "KOVAL_JAIL_HELPER", "KOVAL_AUTH_MODE",
