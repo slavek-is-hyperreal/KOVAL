@@ -297,6 +297,14 @@ msgid "The error lists the sites. Make the build use LDFLAGS, or set [swarog_ext
 msgstr "Błąd wymienia te miejsca. Niech budowanie używa LDFLAGS albo ustaw [swarog_ext] on_unredirected = \"warn\", żeby je przyjąć i zapisać."
 
 #: clients/client/src/error.rs
+msgid "The source with its submodules and dependencies is larger than the server allows, or fetching it took longer than the server allows."
+msgstr "Źródło razem z podmodułami i zależnościami jest większe, niż pozwala serwer, albo pobierało się dłużej, niż pozwala serwer."
+
+#: clients/client/src/error.rs
+msgid "The message names the limit and the setting. Make the source smaller (fewer submodules or crates), or ask the administrator to raise it."
+msgstr "Komunikat podaje limit i nazwę ustawienia. Zmniejsz źródło (mniej podmodułów albo pakietów) lub poproś administratora o większy limit."
+
+#: clients/client/src/error.rs
 msgid "The server reported an infrastructure error (HTTP 5xx or queue full)."
 msgstr "Serwer ma problem u siebie (HTTP 5xx albo pełna kolejka)."
 
@@ -459,6 +467,62 @@ msgstr "serwer podaje teraz serwer logowania „{found}”, a w ustawieniach zap
 #: clients/client/src/issuer.rs
 msgid "Possible server compromise or misconfiguration. If the change is expected, run: koval login --accept-new-issuer"
 msgstr "To może być włamanie na serwer albo błąd w jego ustawieniach. Jeśli zmiana była planowana, uruchom: koval login --accept-new-issuer"
+
+#: clients/client/src/key.rs
+msgid "the key of this computer cannot be opened: the password is wrong or the file is damaged"
+msgstr "nie można otworzyć klucza tego komputera: hasło jest błędne albo plik jest uszkodzony"
+
+#: clients/client/src/key.rs
+msgid "the password is too short: at least {least} characters"
+msgstr "hasło jest za krótkie: potrzeba co najmniej {least} znaków"
+
+#: clients/client/src/key.rs
+msgid "the password is too long: at most {most} bytes"
+msgstr "hasło jest za długie: najwyżej {most} bajtów"
+
+#: clients/client/src/key.rs
+msgid "this computer already has a key for this server"
+msgstr "ten komputer ma już klucz do tego serwera"
+
+#: clients/client/src/key.rs
+msgid "other users of this computer have access to the key file {path}"
+msgstr "inni użytkownicy tego komputera mają dostęp do pliku klucza {path}"
+
+#: clients/client/src/key.rs
+msgid "not enough free memory to open the key"
+msgstr "za mało wolnej pamięci, żeby otworzyć klucz"
+
+#: clients/client/src/key.rs
+msgid "the key file cannot be read or written: {what}"
+msgstr "nie można odczytać lub zapisać pliku klucza: {what}"
+
+#: clients/client/src/key.rs
+msgid "Try the password again. If it is lost, or the file is damaged, nothing can open this key: add this computer again."
+msgstr "Wpisz hasło jeszcze raz. Jeśli przepadło albo plik jest uszkodzony, tego klucza nic już nie otworzy: dodaj ten komputer ponownie."
+
+#: clients/client/src/key.rs
+msgid "Choose another password."
+msgstr "Wybierz inne hasło."
+
+#: clients/client/src/key.rs
+msgid "Change its password, or remove this computer first."
+msgstr "Zmień jego hasło albo najpierw usuń ten komputer."
+
+#: clients/client/src/key.rs
+msgid "Only you may have access: chmod 600. If others could read the file, add this computer again."
+msgstr "Dostęp możesz mieć tylko Ty: chmod 600. Jeśli inni mogli czytać ten plik, dodaj ten komputer ponownie."
+
+#: clients/client/src/key.rs
+msgid "not a plain file"
+msgstr "to nie jest zwykły plik"
+
+#: clients/client/src/key.rs
+msgid "no valid server address"
+msgstr "niepoprawny adres serwera"
+
+#: clients/client/src/key.rs
+msgid "the encryption failed"
+msgstr "szyfrowanie się nie udało"
 
 #: clients/client/src/oidc.rs
 msgid "identity provider request failed: {e}"

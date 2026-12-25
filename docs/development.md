@@ -63,7 +63,9 @@ Server settings:
 | `KOVAL_LOG_STREAMS_PER_USER`, `KOVAL_LOG_STREAMS_TOTAL` | `4`, `64` | Open live-log streams. |
 | `KOVAL_MAX_CONCURRENT_BUILDS` | `1` | Builds that may run at the same time. Queued jobs wait for a free slot. |
 | `KOVAL_BUILD_TIMEOUT_SECS` | `3600` | Wall-clock limit of one build. On timeout the whole process group is killed. In a VM the limit is at least 30 s, and the jail helper accepts at most 7200 s. |
-| `KOVAL_FETCH_TIMEOUT_SECS` | `600` | Limit for each `git` step of fetching the source, and for `cargo vendor`. |
+| `KOVAL_FETCH_TIMEOUT_SECS` | `600` | Time for fetching one source: the project, its submodules and its crates together. |
+| `KOVAL_MAX_SOURCE_MIB` | `4096` | Most disk space of one source on the server: checkout, submodules, `.git` and vendored crates together (while they are vendored, a crate counts up to three times). At most 500,000 files. More is `KV-B0011`. |
+| `KOVAL_DISK_RESERVE_MIB` | `1024` | Space that stays free on the disks of the database, of the temporary files, of the job images and of the PGO profiles. When less would be left, a fetch, a build in a VM or an upload is refused (`KV-I0001`). A build in a VM needs about 7 GiB and three times its source on top. |
 | `KOVAL_MAX_CONCURRENT_PLANS` | `2` | Dry runs (`POST /plan`) that may run at the same time, at most one per user. |
 | `KOVAL_PLAN_TIMEOUT_SECS` | `120` | Deadline of one dry run, fetch included (at most 600). |
 | `KOVAL_SOURCE_ALLOW_HOSTS` | unset | Hosts, separated by commas, from which sources may be fetched although their address is not public (a git server of your own). See [api.md](api.md#source-addresses). |

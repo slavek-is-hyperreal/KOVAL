@@ -19,6 +19,7 @@ pub mod dsse;
 pub mod jcs;
 pub mod keys;
 pub mod merkle;
+pub mod proof;
 pub mod statement;
 pub mod verify;
 

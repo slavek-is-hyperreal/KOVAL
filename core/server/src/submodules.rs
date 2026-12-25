@@ -213,33 +213,15 @@ fn parse_config_list(out: &str) -> Result<Vec<(String, GmSection)>, String> {
     Ok(names.into_iter().filter_map(|n| map.remove(&n).map(|s| (n, s))).collect())
 }
 
-/// Git operations with the fetch phase's environment and timeout.
+/// `git` for this fetch; an error of its own (a limit, a cancel) ends the job.
 struct Git<'a> {
     opts: &'a Opts,
-    timeout: u64,
+    git: crate::hostgit::Git<'a>,
 }
 
 impl Git<'_> {
-    fn run(&self, dir: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-        let dir_s = dir.to_string_lossy().to_string();
-        let mut full: Vec<&str> = vec!["-c", "protocol.ext.allow=never", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
-        if !self.opts.allow_file {
-            full.extend(["-c", "protocol.allow=never", "-c", "protocol.https.allow=always"]);
-        }
-        full.extend(["-C", &dir_s]);
-        full.extend_from_slice(args);
-        let mut env = HashMap::new();
-        env.insert("GIT_TERMINAL_PROMPT".to_string(), "0".to_string());
-        // For `source::is_redirect`.
-        env.insert("LC_ALL".to_string(), "C".to_string());
-        if !self.opts.allow_file {
-            env.insert("GIT_ALLOW_PROTOCOL".to_string(), "https".to_string());
-        }
-        crate::worker::run_with_timeout("git", &full, &env, dir, self.timeout).map_err(|e| format!("git: {}", e))
-    }
-
-    fn ok(&self, dir: &Path, args: &[&str]) -> bool {
-        self.run(dir, args).map(|o| o.status.success()).unwrap_or(false)
+    fn ok(&self, dir: &Path, args: &[&str]) -> Result<bool, String> {
+        self.git.write(dir, args).map(|o| o.status.success())
     }
 }
 
@@ -247,7 +229,7 @@ impl Git<'_> {
 /// `dir`: every `.gitmodules` entry is validated (even without a gitlink),
 /// then paired with the gitlinks of `HEAD`.
 fn read_entries(git: &Git, dir: &Path) -> Result<Vec<Entry>, String> {
-    let ls = git.run(dir, &["ls-tree", "-r", "-z", "--full-tree", "HEAD"])?;
+    let ls = git.git.run(dir, &["ls-tree", "-r", "-z", "--full-tree", "HEAD"])?;
     if !ls.status.success() || ls.stdout.len() > MAX_LISTING_BYTES {
         return Err(refused("cannot list the tree".to_string()));
     }
@@ -268,7 +250,7 @@ fn read_entries(git: &Git, dir: &Path) -> Result<Vec<Entry>, String> {
         }
         return Err(refused(format!("{:?} is a submodule but there is no .gitmodules", links[0].0)));
     }
-    let o = git.run(dir, &["config", "-f", ".gitmodules", "-z", "--list"])?;
+    let o = git.git.run(dir, &["config", "-f", ".gitmodules", "-z", "--list"])?;
     if !o.status.success() || o.stdout.len() > MAX_LISTING_BYTES {
         return Err(refused(".gitmodules cannot be parsed".to_string()));
     }
@@ -337,14 +319,17 @@ impl Opts {
 }
 
 /// Fetches the submodules of the repository checked out in `root`, in order
-/// (parents before their children). `cfg.submodules == false` returns an
+/// (parents before their children). `timeout_secs` is the time for the whole
+/// source, what the fetch of the project took included. `cfg.submodules == false` returns an
 /// empty list without looking at `.gitmodules`.
 pub fn fetch_submodules(root: &Path, cfg: &SourceCfg, timeout_secs: u64, opts: &Opts) -> Result<Vec<SubmoduleInfo>, String> {
     let mut out = Vec::new();
     if !cfg.submodules {
         return Ok(out);
     }
-    let git = Git { opts, timeout: timeout_secs };
+    // The time that is left after the fetch of the project.
+    let clock = crate::room::Clock::go_on(root, timeout_secs);
+    let git = Git { opts, git: crate::hostgit::Git::new(root, if opts.allow_file { "file" } else { "https" }, &clock) };
     walk(&git, root, root, "", 1, cfg.depth, &mut out)?;
     Ok(out)
 }
@@ -373,7 +358,7 @@ fn walk(git: &Git, root: &Path, dir: &Path, prefix: &str, level: u32, max: u32, 
         let dest = root.join(&full);
         std::fs::create_dir_all(&dest).map_err(|err| refused(format!("{:?}: {}", full, err)))?;
         let fail = |what: &str| refused(format!("{:?}: {} {} of {}", full, what, e.commit, e.url));
-        if !git.ok(&dest, &["init", "-q"]) {
+        if !git.ok(&dest, &crate::hostgit::INIT)? {
             return Err(fail("cannot initialise a repository for"));
         }
         // The same resolved and checked addresses as for the project.
@@ -385,16 +370,15 @@ fn walk(git: &Git, root: &Path, dir: &Path, prefix: &str, level: u32, max: u32, 
                 crate::source::Denied::Unresolved => fail("cannot fetch commit"),
             })?
         };
-        // A redirect ends the job at once; any other failure is `false`.
+        // A redirect or a limit ends the job at once; what else git refuses is `false`.
         let fetch = |args: &[&str]| -> Result<bool, String> {
             let mut all: Vec<&str> = options.iter().map(String::as_str).collect();
             all.extend_from_slice(args);
-            match git.run(&dest, &all) {
-                Ok(o) if !o.status.success() && crate::source::is_redirect(&o.stderr) => {
-                    Err(refused(format!("{:?}: {}", full, crate::source::REDIRECTS)))
-                }
-                o => Ok(o.is_ok_and(|o| o.status.success())),
+            let o = git.git.write(&dest, &all)?;
+            if !o.status.success() && crate::source::is_redirect(&o.stderr) {
+                return Err(refused(format!("{:?}: {}", full, crate::source::REDIRECTS)));
             }
+            Ok(o.status.success())
         };
         // The pinned commit, shallow; a server that does not serve a commit
         // by id gets one full fetch of its branches instead.
@@ -403,13 +387,13 @@ fn walk(git: &Git, root: &Path, dir: &Path, prefix: &str, level: u32, max: u32, 
             return Err(fail("cannot fetch commit"));
         }
         let spec = format!("{}^{{commit}}", e.commit);
-        if !git.ok(&dest, &["cat-file", "-e", &spec]) {
+        if !git.git.run(&dest, &["cat-file", "-e", &spec])?.status.success() {
             return Err(fail("the repository does not contain commit"));
         }
-        if !git.ok(&dest, &["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", &e.commit]) {
+        if !git.ok(&dest, &["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", &e.commit])? {
             return Err(fail("cannot check out"));
         }
-        let head = git.run(&dest, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+        let head = git.git.run(&dest, &["rev-parse", "--verify", "HEAD^{commit}"])?;
         if String::from_utf8_lossy(&head.stdout).trim() != e.commit {
             return Err(fail("checked-out commit differs from"));
         }

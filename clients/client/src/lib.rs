@@ -7,6 +7,7 @@ pub mod client;
 pub mod config;
 pub mod error;
 pub mod issuer;
+pub mod key;
 pub mod oidc;
 mod redirect;
 pub mod text;
