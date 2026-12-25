@@ -46,9 +46,9 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 | `GET /admin/tokens` | `account.read:all` | |
 | `DELETE /admin/tokens/{id}` | `account.block:all` | |
 | `POST /admin/tokens/{id}/restore` | `rights.grant:all` | |
-| `/acts`, `/acts/{number}/…` | `self.read:own`; the handler looks at the act | only a person; asking for dangerous acts: [frontends.md](frontends.md) |
 | `/admin/access/invitations`, `/admin/access/requests` | `invite.write:all` | |
 
+- Any program may *ask* for a dangerous act with `POST /acts`, for a person whose roles have it: [frontends.md](frontends.md).
 - `koval-admin` has all of these; a role of your own can have some, such as an auditor with `job.read:all` ([roles.md](roles.md)).
 - Without the right the answer is `403`, the same whether the thing exists or not. An install pass never gets in.
 - One's own jobs are found under `/admin/build/` too.
