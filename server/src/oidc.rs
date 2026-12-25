@@ -6,6 +6,7 @@
 //! before the handlers run (a handler holds a std mutex and cannot await).
 
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
+use crate::rolemap::{Decision, RoleMap, Today};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -131,7 +132,26 @@ pub struct Identity {
     pub sub: String,
     pub preferred_username: Option<String>,
     pub azp: String,
+    /// The roles the token carries, before any ceiling of its program.
     pub roles: Roles,
+    /// When the provider says it issued the token.
+    pub iat: Option<u64>,
+    /// Who this is and what this request may do (`crate::rolemap`).
+    pub decision: Decision,
+}
+
+/// The mapping while no role file is configured. Task 4 reads the file here.
+fn built_in(cfg: &OidcConfig) -> RoleMap {
+    let allowed: Vec<&str> = cfg.allowed_clients.iter().map(String::as_str).collect();
+    let services: Vec<&str> = cfg.service_clients.iter().map(String::as_str).collect();
+    RoleMap::built_in(&Today {
+        issuer: &cfg.issuer,
+        audience: &cfg.audience,
+        role_client: &cfg.role_client,
+        cli_client_id: &cfg.cli_client_id,
+        allowed_clients: &allowed,
+        service_clients: &services,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,8 +176,8 @@ struct Claims {
     _exp: Option<u64>,
     #[serde(default, rename = "nbf", deserialize_with = "whole_number")]
     _nbf: Option<u64>,
-    #[serde(default, rename = "iat", deserialize_with = "whole_number")]
-    _iat: Option<u64>,
+    #[serde(default, deserialize_with = "whole_number")]
+    iat: Option<u64>,
     azp: Option<String>,
     typ: Option<String>,
     preferred_username: Option<String>,
@@ -214,6 +234,7 @@ type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
 pub struct OidcVerifier {
     cfg: OidcConfig,
+    map: std::sync::OnceLock<RoleMap>,
     http: reqwest::Client,
     keys: RwLock<HashMap<String, CachedKey>>,
     jwks_uri: RwLock<Option<String>>,
@@ -232,11 +253,17 @@ impl OidcVerifier {
             .timeout(Duration::from_secs(10))
             .build()
             .expect("http client");
-        OidcVerifier { cfg, http, keys: RwLock::new(HashMap::new()), jwks_uri: RwLock::new(None), last_fetch: tokio::sync::Mutex::new(None), clock }
+        OidcVerifier { cfg, map: Default::default(), http, keys: RwLock::new(HashMap::new()), jwks_uri: RwLock::new(None), last_fetch: tokio::sync::Mutex::new(None), clock }
     }
 
     pub fn config(&self) -> &OidcConfig {
         &self.cfg
+    }
+
+    /// Tests only: another mapping than the built-in one, before the first sign-in.
+    #[cfg(test)]
+    pub(crate) fn set_map(&self, map: RoleMap) {
+        assert!(self.map.set(map).is_ok(), "the mapping is in use already");
     }
 
     /// Makes sure the key for `token`'s `kid` is cached, fetching the JWKS when
@@ -315,7 +342,8 @@ impl OidcVerifier {
         v.set_issuer(&[self.cfg.issuer.as_str()]);
         v.set_audience(&[self.cfg.audience.as_str()]);
         v.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
-        let data = decode::<Claims>(token, &ck.key, &v).map_err(|e| {
+        // The claims as they stand, so that the mapping can walk them.
+        let data = decode::<serde_json::Value>(token, &ck.key, &v).map_err(|e| {
             use jsonwebtoken::errors::ErrorKind::*;
             OidcError::Invalid(match e.kind() {
                 ExpiredSignature => "expired",
@@ -326,7 +354,8 @@ impl OidcVerifier {
                 _ => "invalid token",
             })
         })?;
-        let c = data.claims;
+        let claims = data.claims;
+        let c = Claims::deserialize(&claims).map_err(|_| OidcError::Invalid("invalid token"))?;
         if let Some(t) = &c.typ {
             if !t.eq_ignore_ascii_case("Bearer") {
                 return Err(OidcError::Invalid("not an access token"));
@@ -344,7 +373,14 @@ impl OidcVerifier {
         if !roles.any() {
             return Err(OidcError::NoRole);
         }
-        Ok(Identity { sub: c.sub, preferred_username: c.preferred_username, azp, roles })
+        // Built at the first sign-in: tests change the lists of the clients
+        // before that, never after.
+        let map = self.map.get_or_init(|| built_in(&self.cfg));
+        let decision = map.decide(&claims, header.typ.as_deref(), None, &Default::default()).map_err(|refused| {
+            eprintln!("oidc: token refused: {refused}");
+            OidcError::Invalid("invalid token")
+        })?;
+        Ok(Identity { sub: c.sub, preferred_username: c.preferred_username, azp, roles, iat: c.iat, decision })
     }
 }
 

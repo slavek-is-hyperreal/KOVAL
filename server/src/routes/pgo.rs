@@ -1,41 +1,23 @@
 use axum::{
-    extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    extract::{Extension, Path, State},
+    http::StatusCode,
     response::{IntoResponse, Response},
     Json,
     extract::Multipart,
 };
 use std::path::PathBuf;
 use crate::routes::AppState;
-use crate::auth;
+use crate::rights::Caller;
 use crate::db;
 use crate::queue::{Job, QueueError};
 
 pub async fn upload_profiles_handler(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(caller): Extension<Caller>,
     Path(instrument_job_id): Path<String>,
     mut multipart: Multipart,
 ) -> Response {
-    // 1. Authenticate and enforce rate-limiting
-    let auth_header = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "));
-
-    let token_str = match auth_header {
-        Some(t) => t,
-        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
-    };
-
     let now = crate::clock::now();
-    let token = {
-        let conn = state.conn.lock().unwrap();
-        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Build) {
-            Ok(t) => t,
-            Err(e) => return auth::error_response(&e),
-        }
-    };
 
     // 2. Fetch the instrumentation job details
     let job_details = {
@@ -48,7 +30,7 @@ pub async fn upload_profiles_handler(
     };
 
     // 3. Verify job ownership, type, and state
-    if job_details.token_id != token.id {
+    if job_details.token_id != caller.id {
         return crate::apierr::err(StatusCode::NOT_FOUND, "Job not found");
     }
 
@@ -160,7 +142,7 @@ pub async fn upload_profiles_handler(
     };
     let opt_job = Job {
         id: opt_job_id.clone(),
-        token_id: token.id,
+        token_id: caller.id,
         project: job_details.project.clone(),
         // The commit of the instrumented build, not the branch once more.
         git_ref: commit,
@@ -236,27 +218,9 @@ pub async fn upload_profiles_handler(
 
 pub async fn get_merged_profile_handler(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(caller): Extension<Caller>,
     Path(instrument_job_id): Path<String>,
 ) -> Response {
-    let auth_header = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|s| s.strip_prefix("Bearer "));
-
-    let token_str = match auth_header {
-        Some(t) => t,
-        None => return crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"),
-    };
-
-    let now = crate::clock::now();
-    let token = {
-        let conn = state.conn.lock().unwrap();
-        match auth::authenticate_request(&state.auth, &conn, token_str, now, state.rate_limit_limit, auth::Need::Read) {
-            Ok(t) => t,
-            Err(e) => return auth::error_response(&e),
-        }
-    };
 
     let profile = {
         let conn = state.conn.lock().unwrap();
@@ -274,7 +238,7 @@ pub async fn get_merged_profile_handler(
         }
     };
 
-    if job_details.token_id != token.id {
+    if job_details.token_id != caller.id {
         return crate::apierr::err(StatusCode::NOT_FOUND, "Profile not found");
     }
 

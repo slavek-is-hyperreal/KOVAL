@@ -51,10 +51,7 @@ fn setup() -> T {
         streams: Default::default(),
         plans: Default::default(),
     };
-    let app = Router::new()
-        .route("/tokens/:id", delete(routes::tokens::delete_token_handler))
-        .route("/tokens/:id/restore", post(routes::tokens::restore_token_handler))
-        .with_state(state);
+    let app = crate::router(state);
     T { app, conn, dir, alice, bob }
 }
 

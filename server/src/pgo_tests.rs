@@ -50,10 +50,7 @@ fn server_on(root: PathBuf, conn: rusqlite::Connection) -> Server {
         streams: Default::default(),
         plans: Default::default(),
     };
-    let app = Router::new()
-        .route("/build", post(routes::build::build_handler))
-        .route("/pgo/profiles/:id", post(routes::pgo::upload_profiles_handler))
-        .with_state(state.clone());
+    let app = crate::router(state.clone());
     Server { app, state, jobs, root }
 }
 

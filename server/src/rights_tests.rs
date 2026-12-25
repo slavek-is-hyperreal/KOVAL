@@ -329,3 +329,252 @@ async fn every_route_answers_every_caller_as_written() {
     }
     assert!(wrong.is_empty(), "{} cells differ:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+use crate::rolemap::{Bundle, Scope, ACTIONS};
+use crate::routes::table::{check, Access, Foreign, Route, ROUTES};
+
+/// The table and the matrix name the same routes, so a new route is not served
+/// before somebody writes down who may use it.
+#[test]
+fn the_matrix_holds_every_route_of_the_table() {
+    let word = |m: axum::routing::MethodFilter| {
+        use axum::routing::MethodFilter as F;
+        [(F::GET, "GET"), (F::POST, "POST"), (F::DELETE, "DELETE")].into_iter().find(|(f, _)| *f == m).map(|(_, w)| w).expect("a method of the table")
+    };
+    // `:id` in the table, a filled placeholder or a sample value in the matrix.
+    let shape = |path: &str| -> String {
+        let path = path.split('?').next().unwrap();
+        let path = match path {
+            "/install/p" => "/install/*",
+            "/probe/static/mips" => "/probe/static/*",
+            p => p,
+        };
+        path.split('/').map(|s| if s.starts_with(':') || s.starts_with('{') { "*" } else { s }).collect::<Vec<_>>().join("/")
+    };
+    let table: std::collections::BTreeSet<_> = ROUTES.iter().map(|r| (word(r.method), shape(r.path))).collect();
+    let matrix: std::collections::BTreeSet<_> = MATRIX.iter().map(|(m, p, _, _)| (*m, shape(p))).collect();
+    assert_eq!(table, matrix);
+}
+
+#[test]
+fn every_row_names_actions_the_table_of_actions_has() {
+    for row in ROUTES {
+        check(row).unwrap();
+    }
+    let dangerous: Vec<_> = ROUTES
+        .iter()
+        .filter(|r| matches!(r.access, Access::Needs(n) if n.iter().any(|(a, _)| crate::rolemap::action(a).unwrap().dangerous)))
+        .map(|r| r.path)
+        .collect();
+    assert_eq!(dangerous, ["/tokens/:id/restore"], "another dangerous route needs the approval of acts first");
+    let pass: Vec<_> = ROUTES.iter().filter(|r| r.pass).map(|r| r.path).collect();
+    assert_eq!(pass, ["/build/:id/status", "/build/:id/provenance", "/build/:id/binary", "/forge/install"]);
+    let contents: Vec<_> = ROUTES.iter().filter(|r| r.contents).map(|r| r.path).collect();
+    assert_eq!(contents, ["/build/:id/log", "/build/:id/log/stream", "/build/:id/binary"]);
+    // Ordinary routes that show things of others: task 3 moves them under /admin.
+    let others: Vec<_> = ROUTES.iter().filter(|r| r.foreign == Foreign::WithScopeAll).map(|r| r.path).collect();
+    assert_eq!(others.len(), 7, "{others:?}");
+}
+
+#[test]
+fn a_row_without_an_action_or_with_a_wrong_one_is_refused() {
+    let base = ROUTES.iter().find(|r| r.path == "/whoami").unwrap();
+    let row = |access, foreign| Route { access, foreign, ..base.clone() };
+    for (access, foreign, why) in [
+        (Access::Needs(&[]), Foreign::NoObject, "no action"),
+        (Access::Needs(&[("job.reed", Scope::Own)]), Foreign::NoObject, "is not an action"),
+        (Access::Needs(&[("job.create", Scope::All)]), Foreign::NeedsScopeAll, "has no scope"),
+        (Access::Needs(&[("key.revoke", Scope::All)]), Foreign::NeedsScopeAll, "dangerous"),
+        (Access::Needs(&[("job.create", Scope::Own)]), Foreign::WithScopeAll, "cannot widen"),
+        (Access::Needs(&[("account.read", Scope::All)]), Foreign::NotFound, "nothing of others"),
+    ] {
+        let e = check(&row(access, foreign)).unwrap_err();
+        assert!(e.contains(why), "{e}");
+    }
+}
+
+/// Without a role file a request holds exactly its built-in bundle.
+#[tokio::test]
+async fn a_request_holds_the_actions_of_its_bundle_and_no_more() {
+    let shared = shared().await;
+    let w = world(&shared);
+    let conn = w.state.conn.lock().unwrap();
+    for bundle in Bundle::ALL {
+        let t = shared.jwt("someone", "koval-cli", &[bundle.role()]);
+        w.state.auth.oidc.prepare(&t).await;
+        let who = crate::auth::authenticate(&w.state.auth, &conn, &t, crate::clock::now(), 100, false).unwrap();
+        for a in ACTIONS {
+            for &scope in a.scopes {
+                // A protected place keeps the dangerous ones of the bundle.
+                let expected = a.in_bundle(bundle).is_some_and(|s| s >= scope);
+                assert_eq!(who.rights.allows(a.name, scope), expected, "{} {} {}", bundle.role(), a.name, scope.word());
+            }
+        }
+    }
+}
+
+/// Two sign-ins of one person with different roles, one between the two checks
+/// of the other: neither changes what the other may do.
+#[tokio::test]
+async fn two_tokens_of_one_person_do_not_mix() {
+    let shared = shared().await;
+    let w = world(&shared);
+    let strong = shared.jwt("ada", "koval-cli", &["koval-admin"]);
+    let weak = shared.jwt("ada", "koval-panel", &["koval-read"]);
+    for (token, status) in [(&strong, 200), (&weak, 403), (&strong, 200), (&weak, 403)] {
+        assert_eq!(send(&w, "GET", "/tokens", Some(token), "", String::new()).await.status, status);
+    }
+    // Held at once, as two requests in flight hold them.
+    let conn = w.state.conn.lock().unwrap();
+    let now = crate::clock::now();
+    let a = crate::auth::authenticate(&w.state.auth, &conn, &strong, now, 100, false).unwrap();
+    let b = crate::auth::authenticate(&w.state.auth, &conn, &weak, now, 100, false).unwrap();
+    assert_eq!(a.token.id, b.token.id);
+    assert!(a.rights.allows("job.cancel", Scope::All));
+    assert!(!b.rights.allows("job.create", Scope::Own));
+    // The row is no source: its admin columns are never set.
+    assert!(!db::is_token_admin(&conn, a.token.id).unwrap());
+}
+
+/// A row written by an earlier version is bound once, and the same `sub` of
+/// another issuer is another person.
+#[tokio::test]
+async fn a_person_is_issuer_and_subject() {
+    let shared = shared().await;
+    let w = world(&shared);
+    let issuer = shared.auth.config().issuer.clone();
+    let token = shared.jwt("sub-1", "koval-cli", &["koval-build"]);
+    let old = {
+        let conn = w.state.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO tokens (token_hash, name, created_at, is_active, token_prefix, subject, kind) VALUES ('oidc$old', 'oidc:old', 't', 1, 'oidc', 'sub-1', 'person')",
+            [],
+        )
+        .unwrap();
+        let old = conn.last_insert_rowid();
+        assert_eq!(db::bind_issuer(&conn, &issuer).unwrap(), 1);
+        assert_eq!(db::bind_issuer(&conn, "https://other.example").unwrap(), 0, "bound once");
+        old
+    };
+    assert_eq!(send(&w, "GET", "/whoami", Some(&token), "", String::new()).await.status, 200);
+    let conn = w.state.conn.lock().unwrap();
+    let rows = |conn: &rusqlite::Connection| -> i64 { conn.query_row("SELECT COUNT(*) FROM tokens WHERE subject = 'sub-1'", [], |r| r.get(0)).unwrap() };
+    assert_eq!(rows(&conn), 1, "the old row is this person's");
+    let other = db::upsert_principal(&conn, "https://other.example", "sub-1", db::KIND_PERSON, "oidc:x", "t").unwrap();
+    assert_ne!(other.id, old);
+    assert_eq!(rows(&conn), 2);
+    assert_eq!(db::upsert_principal(&conn, &issuer, "sub-1", db::KIND_PERSON, "oidc:y", "t").unwrap().id, old);
+}
+
+/// What came in has a written kind; nothing is concluded from an end date.
+#[tokio::test]
+async fn break_glass_is_known_by_its_kind() {
+    let shared = shared().await;
+    let w = world(&shared);
+    let ask = || send(&w, "GET", "/tokens", Some(GLASS), "", String::new());
+    assert_eq!(ask().await.status, 200);
+    w.state.conn.lock().unwrap().execute("UPDATE tokens SET kind = 'api_token'", []).unwrap();
+    assert_eq!(ask().await.status, 401, "an end date alone lets nobody in");
+}
+
+/// The kinds of rows of an older database are filled in once.
+#[test]
+fn an_older_database_gets_issuer_and_kind() {
+    let file = std::env::temp_dir().join(format!("koval_kind_{}.db", uuid::Uuid::new_v4()));
+    {
+        let conn = rusqlite::Connection::open(&file).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, token_hash TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+                created_at TEXT NOT NULL, is_active INTEGER NOT NULL, subject TEXT, expires_at TEXT);
+             CREATE UNIQUE INDEX idx_tokens_subject ON tokens(subject) WHERE subject IS NOT NULL;
+             INSERT INTO tokens (token_hash, name, created_at, is_active, subject, expires_at) VALUES
+                ('a', 'person', 't', 1, 's', NULL), ('b', 'glass', 't', 1, NULL, '9999'), ('c', 'api', 't', 1, NULL, NULL);",
+        )
+        .unwrap();
+    }
+    for _ in 0..2 {
+        let conn = db::init_db(&file).unwrap();
+        let kinds: Vec<String> = conn
+            .prepare("SELECT kind FROM tokens ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(kinds, ["person", "break_glass", "api_token"]);
+    }
+    std::fs::remove_file(&file).unwrap();
+}
+
+/// Roles of a root's own making, so that one of two actions can be missing;
+/// the built-in bundles always have both.
+#[tokio::test]
+async fn a_route_with_two_actions_starts_nothing_with_one() {
+    let shared = shared().await;
+    let file = json!({
+        "schema": 1,
+        "roles": {
+            "uploader": {"allow": ["pgo.write"]},
+            "starter": {"allow": ["job.create"]},
+            "pairer": {"allow": ["pair.create"]},
+        },
+        "providers": [{
+            "issuer": shared.auth.config().issuer, "audience": "koval-api",
+            "map": [
+                {"provider_role": "koval-read", "koval_roles": ["koval-read"]},
+                {"provider_role": "koval-build", "koval_roles": ["uploader"]},
+                {"provider_role": "start", "koval_roles": ["starter"]},
+                {"provider_role": "pair", "koval_roles": ["pairer"]},
+            ],
+            "clients": {"koval-cli": {"ceiling": ["koval-admin"]}},
+        }],
+    })
+    .to_string();
+    let checks = crate::rolemap::Checks { env_issuer: None, allow_no_admin: true, plugins: &Default::default() };
+    shared.auth.set_map(crate::rolemap::read(file.as_bytes()).unwrap().check(&checks).unwrap());
+    let w = world(&shared);
+    let jobs = || -> i64 { w.state.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0)).unwrap() };
+    let grants = || -> i64 { w.state.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM install_grants", [], |r| r.get(0)).unwrap() };
+    let hardware: Value = serde_json::from_str(HARDWARE).unwrap();
+    let build = |phase: Value| json!({"project": PROJECT, "ref": "main", "hardware": hardware, "pgo_phase": phase}).to_string();
+
+    // pgo.write without job.create: no upload, no job. (`koval-build` is mapped
+    // to `uploader` alone here; the token needs a KOVAL name to come in at all.)
+    let uploader = shared.jwt("uma", "koval-cli", &["koval-build"]);
+    assert_eq!(send(&w, "GET", "/whoami", Some(&uploader), "", String::new()).await.status, 403, "no built-in role, so no self.read");
+    let uploader = shared.jwt("uma", "koval-cli", &["koval-read", "koval-build"]);
+    assert_eq!(send(&w, "GET", "/whoami", Some(&uploader), "", String::new()).await.status, 200);
+    let me = db::principal_id_for_test(&w.state.conn.lock().unwrap(), "uma");
+    let mine = job(&w, me, "done", "pgo_instrument");
+    let before = jobs();
+    let a = send(&w, "POST", &format!("/pgo/profiles/{mine}"), Some(&uploader), "multipart/form-data; boundary=X", "--X--\r\n".into()).await;
+    assert_eq!(a.status, 403, "{}", a.body);
+    assert!(a.body.contains("koval-build"), "{}", a.body);
+    assert_eq!(jobs(), before);
+    assert!(!w.dir.join("pgo_profiles").exists(), "nothing was written");
+
+    // job.create without pgo.write: an ordinary build, no instrumented one.
+    let starter = shared.jwt("sam", "koval-cli", &["koval-read", "start"]);
+    let a = send(&w, "POST", "/build", Some(&starter), "application/json", build(json!("instrument"))).await;
+    assert_eq!(a.status, 403, "{}", a.body);
+    assert_eq!(jobs(), before);
+    assert_eq!(send(&w, "POST", "/build", Some(&starter), "application/json", build(Value::Null)).await.status, 202);
+
+    // pair.create without job.create: no code, or a pass would start the build.
+    let pairer = shared.jwt("pia", "koval-cli", &["koval-read", "pair"]);
+    let code = json!({"project": PROJECT, "ref": "main"}).to_string();
+    assert_eq!(send(&w, "POST", "/install-codes", Some(&pairer), "application/json", code).await.status, 403);
+    assert_eq!(grants(), 0);
+}
+
+#[test]
+fn the_plugin_format_names_the_same_actions() {
+    // Read as text: the server has no dependency on the format's crate yet.
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = here.ancestors().map(|d| d.join("formats/plugin/src/manifest.rs")).find(|p| p.is_file()).expect("formats/plugin");
+    let text = std::fs::read_to_string(manifest).unwrap();
+    let list = text.split_once("pub const CORE_ACTIONS: &[&str] = &[").expect("CORE_ACTIONS").1.split_once("];").unwrap().0;
+    let theirs: std::collections::BTreeSet<&str> = list.split('"').skip(1).step_by(2).collect();
+    let ours: std::collections::BTreeSet<&str> = ACTIONS.iter().map(|a| a.name).collect();
+    assert_eq!(theirs, ours);
+}

@@ -432,8 +432,8 @@ async fn ownership_follows_sub_and_admin_role() {
     assert_eq!(alice.id, alice2.id);
 
     db::insert_job(&conn, "job-a", alice.id, "https://example.com/r", "main", &schema::HardwareProfile { ..Default::default() }, "2026-01-01T00:00:00Z", "standard", None).unwrap();
-    assert!(db::job_accessible_to(&conn, "job-a", alice.id).unwrap());
-    assert!(!db::job_accessible_to(&conn, "job-a", bob.id).unwrap());
+    assert!(db::job_accessible_to(&conn, "job-a", alice.id, false).unwrap());
+    assert!(!db::job_accessible_to(&conn, "job-a", bob.id, false).unwrap());
 
     // the cache follows the principal: both of alice's tokens reach her entry
     let archive = std::env::temp_dir().join(format!("koval_oidc_cache_{}", uuid::Uuid::new_v4()));
@@ -445,12 +445,14 @@ async fn ownership_follows_sub_and_admin_role() {
     assert!(crate::worker::lookup_cached_artifact(&conn, bob.id, "key").is_none());
     std::fs::remove_file(&archive).unwrap();
 
-    // a koval-admin sees everything, and only while the token says so
-    let boss = authn(&s, &conn, &tok("sub-boss", &["koval-admin"]), Need::Build).await.unwrap();
-    assert!(db::job_accessible_to(&conn, "job-a", boss.id).unwrap());
-    let demoted = authn(&s, &conn, &tok("sub-boss", &["koval-build"]), Need::Build).await.unwrap();
-    assert_eq!(demoted.id, boss.id);
-    assert!(!db::job_accessible_to(&conn, "job-a", boss.id).unwrap());
+    // a koval-admin sees everything, and only the request whose token says so
+    let reaches = |roles: &[&str]| {
+        let who = auth::authenticate(&s, &conn, &tok("sub-boss", roles), crate::clock::now(), 1000, false).unwrap();
+        (who.token.id, who.rights.allows("job.read", crate::rolemap::Scope::All))
+    };
+    let (boss, demoted) = (reaches(&["koval-admin"]), reaches(&["koval-build"]));
+    assert_eq!(boss.0, demoted.0);
+    assert!(boss.1 && !demoted.1);
 
     assert_eq!(db::principal_subject(&conn, alice.id).unwrap(), "sub-alice");
     // a principal row can never be authenticated by its stored hash
@@ -544,14 +546,7 @@ async fn http_routes_return_401_403_and_whoami_sub() {
         streams: Default::default(),
         plans: Default::default(),
     };
-    let app = Router::new()
-        .route("/whoami", get(crate::routes::whoami::whoami_handler))
-        .route("/jobs", get(crate::routes::jobs::list_jobs_handler))
-        .route("/tokens", get(crate::routes::tokens::list_tokens_handler))
-        .route("/build", axum::routing::post(crate::routes::build::build_handler))
-        .route("/plan", axum::routing::post(crate::routes::plan::plan_handler))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::routes::oidc_prefetch))
-        .with_state(state);
+    let app = crate::router(state);
     let get_as = |uri: &str, tok: String| {
         let r = Request::builder().uri(uri).header(header::AUTHORIZATION, format!("Bearer {tok}")).body(Body::empty()).unwrap();
         let app = app.clone();
@@ -626,14 +621,7 @@ fn auth_app(s: AuthSettings) -> (Router, Arc<Mutex<rusqlite::Connection>>) {
         streams: Default::default(),
         plans: Default::default(),
     };
-    let app = Router::new()
-        .route("/auth/config", get(crate::routes::auth_config::auth_config_handler))
-        .route("/whoami", get(crate::routes::whoami::whoami_handler))
-        .route("/tokens", get(crate::routes::tokens::list_tokens_handler))
-        .route("/tokens/:id", axum::routing::delete(crate::routes::tokens::delete_token_handler))
-        .route("/tokens/:id/restore", axum::routing::post(crate::routes::tokens::restore_token_handler))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), crate::routes::oidc_prefetch))
-        .with_state(state);
+    let app = crate::router(state);
     (app, conn)
 }
 
