@@ -679,6 +679,66 @@ fn what_the_store_does_not_know_goes_and_nothing_else() {
 
 // -------------------------------------------------------------- lifecycle
 
+/// A block does not hide that the files are gone or not the right ones.
+#[test]
+fn a_block_makes_no_good_files() {
+    for gone in [true, false] {
+        let w = world();
+        let old = w.enabled("doctor", "0.1.0");
+        if gone {
+            let after = w.act(REMOVE, &old, json!({"do": "remove"})).unwrap();
+            acts::later(&w.conn, &w.store, &after.later.unwrap()).unwrap();
+        } else {
+            std::fs::write(w.files(&old).join("3"), "x").unwrap();
+            w.start(&old, &w.job("done")).unwrap().copy(&w.conn, &w.store, 3, &w.dir.join("c"), NOW).unwrap_err();
+        }
+        w.act(REMOVE, &old, block()).unwrap();
+        assert_eq!(w.act(REMOVE, &old, block()).unwrap_err(), Refused::State(State::Blocked));
+        let new = w.enabled("doctor", "0.1.1");
+        assert!(w.act(PLUGIN, &old, consent()).is_err());
+        assert_eq!(w.state(&new), Some(State::Enabled), "the good version goes on");
+        // Good files again: the block stays until somebody consents.
+        w.import("doctor-0.1.0.kovalplugin").unwrap();
+        let row = w.row(&old);
+        assert_eq!((row.state, row.blocked_at.is_some(), row.reason.as_deref()), (if gone { State::Waiting } else { State::Blocked }, true, Some("stolen key")));
+        w.act(PLUGIN, &old, consent()).unwrap();
+        w.start(&old, &w.job("done")).unwrap().copy(&w.conn, &w.store, 3, &w.dir.join("c"), NOW).unwrap();
+    }
+}
+
+/// Importing and throwing away needs no approval, so it must not wash a block off.
+#[test]
+fn throwing_away_does_not_forget_a_block() {
+    let w = world();
+    let digest = w.waiting("doctor", "0.1.0");
+    w.act(REMOVE, &digest, block()).unwrap();
+    w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap();
+    w.import("doctor-0.1.0.kovalplugin").unwrap();
+    w.store.throw_away(&w.conn, &digest, ADMIN, NOW).unwrap();
+    w.import("doctor-0.1.0.kovalplugin").unwrap();
+    let seen = w.look(&acts::form(PLUGIN, &digest, &consent()).unwrap()).unwrap();
+    assert_eq!((&seen["blocked_before"], &seen["reason"]), (&json!(true), &json!("stolen key")));
+}
+
+/// A result from the cache is a result of the same plugins, also when the
+/// cache then holds the second job.
+#[test]
+fn a_result_from_the_cache_keeps_its_plugins() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    let (first, second) = (w.job("building"), w.job("building"));
+    w.start(&digest, &first).unwrap();
+    w.end(&first);
+    let conn = locked(&w.conn);
+    crate::db::insert_artifact(&conn, &first, "/a", 1, "x").unwrap();
+    crate::db::insert_cache_entry(&conn, "key", &first, "").unwrap();
+    run::take_from_cache(&conn, 1, "key", &second).unwrap();
+    drop(conn);
+    w.end(&second);
+    w.act(REMOVE, &digest, block()).unwrap();
+    assert_eq!(run::blocked_plugins(&locked(&w.conn), &second).unwrap().len(), 1);
+}
+
 #[test]
 fn an_update_replaces_the_version_in_use() {
     let w = world();
