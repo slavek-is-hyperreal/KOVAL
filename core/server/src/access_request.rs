@@ -487,9 +487,12 @@ fn clean(raw: &str, max: usize) -> Option<String> {
     out.chars().any(char::is_alphanumeric).then_some(out)
 }
 
-/// An address in its plain form, or none.
+/// An address in its plain form, or none. Stricter than for our own addresses:
+/// a full domain, and no signs in front of it that belong to a web address.
 fn plain_email(raw: &str) -> Option<String> {
-    mail::is_address(raw).then(|| raw.to_string())
+    let (local, domain) = raw.split_once('@')?;
+    let plain = local.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-'".contains(&b));
+    (plain && domain.contains('.') && mail::is_address(raw)).then(|| raw.to_string())
 }
 
 #[cfg(test)]
@@ -575,11 +578,12 @@ mod tests {
         let used = invite(&c, 1, "", NOW).unwrap().code;
         ask(&c, &who("first"), &used, NOW, None).unwrap();
         let old = invite(&c, 1, "", NOW).unwrap().code;
-        let withdrawn = invite(&c, 1, "", NOW).unwrap();
-        assert!(withdraw(&c, withdrawn.id, NOW).unwrap());
-        assert!(!withdraw(&c, withdrawn.id, NOW).unwrap());
-        let ended = invite(&c, 1, "", NOW).unwrap().code;
-        end_all_of(&c, 1, NOW).unwrap();
+        // The next two would still be young enough when they are tried.
+        let withdrawn = invite(&c, 1, "", NOW + 60).unwrap();
+        assert!(withdraw(&c, withdrawn.id, NOW + 60).unwrap());
+        assert!(!withdraw(&c, withdrawn.id, NOW + 60).unwrap());
+        let ended = invite(&c, 1, "", NOW + 60).unwrap().code;
+        end_all_of(&c, 1, NOW + 60).unwrap();
         let blocked = invite(&c, 2, "", NOW + INVITATION_TTL_S).unwrap().code;
         c.execute("UPDATE tokens SET is_active = 0 WHERE id = 2", []).unwrap();
         let later = NOW + INVITATION_TTL_S;
@@ -746,7 +750,7 @@ mod tests {
         assert_eq!(n(" \u{200b}\n.. "), None);
         assert_eq!(n(&"ą".repeat(500)).unwrap().chars().count(), MAX_NAME);
         assert_eq!(n(&"a.".repeat(500)).unwrap().chars().count(), MAX_NAME);
-        for bad in ["a@b", "a b@example.org", "a@example.org\r\nBcc: x@example.org", "ą@example.org", "<a@example.org>", "a@@example.org", "http://x@example.org", "a@example..org", ""] {
+        for bad in ["a@b", "a b@example.org", "a@example.org\r\nBcc: x@example.org", "ą@example.org", "<a@example.org>", "a@@example.org", "http://x@example.org", "evil.example/x@example.org", "a@example..org", ""] {
             assert_eq!(plain_email(bad), None, "{bad:?}");
         }
         assert_eq!(plain_email("o.la+x@mail.example.org").as_deref(), Some("o.la+x@mail.example.org"));
