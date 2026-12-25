@@ -219,3 +219,90 @@ fn reading_back_by_job_person_time_and_kind() {
     assert!(plain.get("foreign").is_none() && plain["foreign_left_out"] == 2);
     assert_eq!(shown(line, true).unwrap()["foreign"]["project"], "acme/tool");
 }
+
+/// Five lines of `lasting`, one of `address`, and the head of `lasting`.
+fn with_known() -> (Log, [(Class, koval_log::record::Head); 1]) {
+    let mut log = Log::default();
+    for _ in 0..5 {
+        log.add(&entry(), &Event::PluginAuthorize {});
+    }
+    log.add(&entry(), &Event::Address { of: line_id(), address: "192.0.2.1".parse().unwrap() });
+    let known = [(Class::Lasting, log.head(Class::Lasting))];
+    (log, known)
+}
+
+#[test]
+fn only_lasting_says_what_was_deleted_and_never_of_itself() {
+    for gone in [4, 5] {
+        let (mut log, known) = with_known();
+        let l = log.lines[Class::Lasting.index()].clone();
+        let record = Event::FileDeleted {
+            of_class: Class::Lasting,
+            file: id("l.jsonl"),
+            first: 1,
+            last: gone as u64,
+            last_digest: Digest::parse(&koval_log::digest(l[gone - 1].as_bytes())).unwrap(),
+        };
+        // written as a line of another class
+        let mut forged = log.add(&entry(), &record);
+        log.lines[Class::Lasting.index()].pop();
+        forged = forged.replacen("\"class\":\"lasting\"", "\"class\":\"address\"", 1).replacen("\"seq\":6", "\"seq\":2", 1);
+        let prev = koval_log::digest(log.lines[Class::Address.index()][0].as_bytes());
+        let at = forged.find("\"prev\":\"").unwrap() + 8;
+        forged.replace_range(at..at + prev.len(), &prev);
+        log.lines[Class::Address.index()].push(forged);
+        let dir = folder("forged");
+        let mut lasting = l[gone..].to_vec();
+        lasting.retain(|x| !x.is_empty());
+        write(&dir, &[("l.jsonl".into(), lasting), ("a.jsonl".into(), log.lines[Class::Address.index()].clone())]);
+        let r = check(&dir, &known).unwrap();
+        assert!(!r.is_whole(), "{gone} lines of lasting gone and the check says whole");
+    }
+}
+
+#[test]
+fn a_deletion_that_skips_lines_does_not_excuse_them() {
+    let (mut log, _) = with_known();
+    for _ in 0..6 {
+        log.add(&entry(), &Event::JobCreated {});
+    }
+    let o = log.lines[Class::Ordinary.index()].clone();
+    // says lines 4 and 5 were deleted; nothing says where 1 to 3 went
+    log.add(
+        &entry(),
+        &Event::FileDeleted { of_class: Class::Ordinary, file: id("o.jsonl"), first: 4, last: 5, last_digest: Digest::parse(&koval_log::digest(o[4].as_bytes())).unwrap() },
+    );
+    let dir = folder("gap");
+    write(&dir, &[("o.jsonl".into(), o[5..].to_vec()), ("l.jsonl".into(), log.lines[Class::Lasting.index()].clone())]);
+    assert_eq!(check(&dir, &[]).unwrap().broken[0].problem, Problem::StartUnrecorded);
+}
+
+#[test]
+fn two_digests_for_one_number_are_a_break() {
+    let (log, mut known) = with_known();
+    let mut other = log.clone();
+    other.add(&entry(), &Event::PluginBlock {});
+    known[0].1 = koval_log::record::Head { seq: 3, digest: koval_log::digest(b"something else") };
+    let dir = folder("twice");
+    let mut l = other.lines[Class::Lasting.index()].clone();
+    l.truncate(2);
+    write(&dir, &[("l.jsonl".into(), l)]);
+    // line 3 is not there, but two records disagree about it
+    let close = Event::FileClosed { of_class: Class::Ordinary, file: id("o.jsonl"), first: 1, last: 1, last_digest: Digest::of(b"a") };
+    let mut log = Log::default();
+    log.add(&entry(), &close);
+    let close2 = Event::FileClosed { of_class: Class::Ordinary, file: id("o.jsonl"), first: 1, last: 1, last_digest: Digest::of(b"b") };
+    log.add(&entry(), &close2);
+    write(&dir, &[("l.jsonl".into(), log.lines[Class::Lasting.index()].clone())]);
+    let r = check(&dir, &[]).unwrap();
+    assert!(r.broken.iter().any(|b| b.class == Some(Class::Ordinary) && b.problem == Problem::Changed), "{:?}", r.broken);
+}
+
+#[test]
+fn a_link_in_the_folder_is_named_not_followed() {
+    let (_, files) = example();
+    let dir = folder("link");
+    write(&dir, &files);
+    std::os::unix::fs::symlink("/dev/null", dir.join("x.jsonl")).unwrap();
+    assert!(!check(&dir, &[]).unwrap().is_whole());
+}

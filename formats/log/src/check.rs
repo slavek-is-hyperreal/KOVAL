@@ -49,9 +49,13 @@ pub struct Chain {
     pub first: Option<u64>,
     pub head: Option<Head>,
     pub lines: u64,
-    /// Lines up to this `seq` are confirmed by a record outside their own
-    /// successor. Those after it could be cut off or changed at the very end.
+    /// Lines up to this `seq` are confirmed by a `file.closed` record or by a
+    /// head from elsewhere. Those after it could be cut off or changed at the
+    /// very end.
     pub anchored: u64,
+    /// For a class that does not start at 1: the `seq` of the `lasting` line
+    /// that says the lines before it were deleted.
+    pub start_recorded_by: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -72,31 +76,74 @@ impl Report {
 /// How many unreadable lines are named.
 const MOST_UNREADABLE: usize = 10;
 
+struct Deleted {
+    class: usize,
+    first: u64,
+    last: u64,
+    digest: String,
+    /// The `seq` of the `lasting` line that says so.
+    by: u64,
+}
+
+#[derive(Default)]
 struct Anchors {
     /// seq -> digest the line must have.
     at: [BTreeMap<u64, String>; 4],
-    /// (class index, last seq, digest) of deleted files.
-    deleted: Vec<(usize, u64, String)>,
+    deleted: Vec<Deleted>,
+    /// (class, seq) about which two records disagree.
+    disputed: [Option<u64>; 4],
 }
 
 impl Anchors {
+    fn need(&mut self, class: usize, seq: u64, digest: &str) {
+        match self.at[class].get(&seq) {
+            Some(had) if had != digest => {
+                let first = self.disputed[class].map_or(seq, |d| d.min(seq));
+                self.disputed[class] = Some(first);
+            }
+            Some(_) => {}
+            None => {
+                self.at[class].insert(seq, digest.to_string());
+            }
+        }
+    }
+
+    /// Only `lasting` speaks of files, and never of its own; only `ordinary`
+    /// holds `still.here`.
     fn learn(&mut self, r: &Record) {
-        if let (Some(c), Some(last), Some(d)) = (r.of_class.as_deref().and_then(Class::of_name), r.last, &r.last_digest) {
+        let of = r.of_class.as_deref().and_then(Class::of_name).filter(|&c| c != Class::Lasting);
+        if let (true, Some(c), Some(last), Some(d)) = (r.class == Class::Lasting.name(), of, r.last, &r.last_digest) {
             match r.event.as_str() {
-                "file.closed" => {
-                    self.at[c.index()].insert(last, d.clone());
+                "file.closed" => self.need(c.index(), last, d),
+                "file.deleted" => {
+                    self.need(c.index(), last, d);
+                    self.deleted.push(Deleted { class: c.index(), first: r.first.unwrap_or(0), last, digest: d.clone(), by: r.seq });
                 }
-                "file.deleted" => self.deleted.push((c.index(), last, d.clone())),
                 _ => {}
             }
         }
-        if r.event == "still.here" {
+        if r.class == Class::Ordinary.name() && r.event == "still.here" {
             for (name, h) in r.heads.iter().flatten() {
                 if let Some(c) = Class::of_name(name) {
-                    self.at[c.index()].insert(h.seq, h.digest.clone());
+                    self.need(c.index(), h.seq, &h.digest);
                 }
             }
         }
+    }
+
+    /// Whether the recorded deletions cover everything from 1 to the line
+    /// before `seq`, whose digest is `prev`; if so, by which `lasting` line.
+    fn start(&self, class: usize, seq: u64, prev: &str) -> Option<u64> {
+        let before = seq.checked_sub(1)?;
+        let mut ranges: Vec<&Deleted> = self.deleted.iter().filter(|d| d.class == class).collect();
+        ranges.sort_by_key(|d| d.first);
+        let mut covered = 0;
+        for d in &ranges {
+            if d.first >= 1 && d.first <= covered + 1 {
+                covered = covered.max(d.last);
+            }
+        }
+        ranges.iter().find(|d| covered >= before && d.last == before && d.digest == prev).map(|d| d.by)
     }
 }
 
@@ -104,7 +151,7 @@ impl Anchors {
 pub fn check(dir: &Path, known: &[(Class, Head)]) -> io::Result<Report> {
     let mut report = Report::default();
     let files = read::files(dir)?;
-    let mut anchors = Anchors { at: Default::default(), deleted: Vec::new() };
+    let mut anchors = Anchors::default();
     let mut unreadable = 0;
     for path in &files {
         for (line, n) in Lines::open(path)?.zip(1u64..) {
@@ -126,7 +173,25 @@ pub fn check(dir: &Path, known: &[(Class, Head)]) -> io::Result<Report> {
         }
     }
     for (class, h) in known {
-        anchors.at[class.index()].insert(h.seq, h.digest.clone());
+        anchors.need(class.index(), h.seq, &h.digest);
+    }
+    // Which records confirm a line: not `still.here`, which may stand in the
+    // unconfirmed end of its own class.
+    let mut confirmed: [BTreeMap<u64, ()>; 4] = Default::default();
+    for (class, h) in known {
+        confirmed[class.index()].insert(h.seq, ());
+    }
+    for path in &files {
+        for line in Lines::open(path)? {
+            let line = line?;
+            let Some(r) = read::record(&line.bytes).filter(|r| line.ended && r.class == Class::Lasting.name() && r.event == "file.closed") else { continue };
+            if let (Some(c), Some(last)) = (r.of_class.as_deref().and_then(Class::of_name), r.last) {
+                confirmed[c.index()].insert(last, ());
+            }
+        }
+    }
+    for path in read::odd(dir)? {
+        report.broken.push(Broken { class: None, problem: Problem::Unreadable, seq: 0, file: Some(path), line: 0 });
     }
     for (class, files) in Class::ALL.into_iter().zip(read::by_class(&files)?) {
         let i = class.index();
@@ -144,9 +209,10 @@ pub fn check(dir: &Path, known: &[(Class, Head)]) -> io::Result<Report> {
                 match &next {
                     None => {
                         chain.first = Some(r.seq);
-                        let recorded = r.seq == 1 && r.prev == crate::first_prev()
-                            || anchors.deleted.iter().any(|d| d.0 == i && d.1.checked_add(1) == Some(r.seq) && d.2 == r.prev);
-                        if !recorded {
+                        if r.seq > 1 {
+                            chain.start_recorded_by = anchors.start(i, r.seq, &r.prev);
+                        }
+                        if !(r.seq == 1 && r.prev == crate::first_prev() || chain.start_recorded_by.is_some()) {
                             broken = bad(Problem::StartUnrecorded, r.seq);
                             break 'files;
                         }
@@ -163,11 +229,11 @@ pub fn check(dir: &Path, known: &[(Class, Head)]) -> io::Result<Report> {
                     }
                 }
                 let digest = crate::digest(&line.bytes);
-                if let Some(want) = anchors.at[i].get(&r.seq) {
-                    if *want != digest {
-                        broken = bad(Problem::Changed, r.seq);
-                        break 'files;
-                    }
+                if anchors.disputed[i] == Some(r.seq) || anchors.at[i].get(&r.seq).is_some_and(|want| *want != digest) {
+                    broken = bad(Problem::Changed, r.seq);
+                    break 'files;
+                }
+                if confirmed[i].contains_key(&r.seq) {
                     chain.anchored = r.seq;
                 }
                 chain.lines += 1;
@@ -177,8 +243,10 @@ pub fn check(dir: &Path, known: &[(Class, Head)]) -> io::Result<Report> {
         }
         if broken.is_none() {
             let end = chain.head.as_ref().map_or(0, |h| h.seq);
-            let deleted = anchors.deleted.iter().filter(|d| d.0 == i).map(|d| d.1).max().unwrap_or(0);
-            if anchors.at[i].keys().next_back().is_some_and(|&last| last > end.max(deleted)) {
+            let deleted = anchors.deleted.iter().filter(|d| d.class == i).map(|d| d.last).max().unwrap_or(0);
+            if let Some(seq) = anchors.disputed[i] {
+                broken = Some(Broken { class: Some(class), problem: Problem::Changed, seq, file: None, line: 0 });
+            } else if anchors.at[i].keys().next_back().is_some_and(|&last| last > end.max(deleted)) {
                 broken = Some(Broken { class: Some(class), problem: Problem::CutOff, seq: end + 1, file: files.last().cloned(), line: 0 });
             }
         }
