@@ -136,6 +136,7 @@ fn only_owners_and_devices(said: &Path) -> bool {
     let harmless = |l: &str| {
         l.is_empty()
             || l.starts_with("set_attributes: failed to change uid and gids on ")
+            || l.starts_with("create_inode: failed to change uid and gids on ")
             || l.starts_with("create_inode: failed to create character device ")
             || l.starts_with("create_inode: failed to create block device ")
             || l.starts_with("create_inode: could not create character device ")

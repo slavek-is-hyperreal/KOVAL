@@ -1591,8 +1591,8 @@ msgid "'{path}': {e}"
 msgstr "'{path}': {e}"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "Plugin {id} {version}, {kind}, publisher {publisher} (the package's own words)"
-msgstr "Wtyczka {id} {version}, {kind}, wydawca {publisher} (słowa samej paczki)"
+msgid "Plugin {id} {version}, {kind}, publisher {publisher} (its own words)"
+msgstr "Wtyczka {id} {version}, {kind}, wydawca {publisher} (jej słowa)"
 
 #: clients/cli/src/plugin/screen.rs
 msgid "nothing"
@@ -1655,12 +1655,12 @@ msgid "Result: nothing found."
 msgstr "Wynik: nic nie znaleziono."
 
 #: clients/cli/src/plugin/screen.rs
-msgid "This is not a proof that the plugin is safe: what a program decides while running cannot be seen here."
-msgstr "To nie dowód, że wtyczka jest bezpieczna: tego, co program rozstrzyga w trakcie działania, tu nie widać."
+msgid "This is not a proof of safety: choices made while running are not seen."
+msgstr "To nie dowód bezpieczeństwa: decyzji w trakcie działania tu nie widać."
 
 #: clients/cli/src/plugin/screen.rs
-msgid "network system calls in {count} file(s) that export what a C library exports, not examined: {names}"
-msgstr "sieciowe wywołania systemowe w plikach eksportujących to, co biblioteka C (plików: {count}, niezbadane): {names}"
+msgid "system calls of C libraries ({count} files), not examined: {names}"
+msgstr "wywołania systemowe bibliotek C (plików: {count}), niezbadane: {names}"
 
 #: clients/cli/src/plugin/screen.rs
 msgid "(and {count} more places)"
@@ -1671,60 +1671,60 @@ msgid "... and {count} more of the kind {kind} (--all lists them)"
 msgstr "... i jeszcze {count} rodzaju {kind} (--all je wypisze)"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "Counted, not judged (--all lists them):"
-msgstr "Policzone, bez oceny (--all je wypisze):"
+msgid "import network functions"
+msgstr "importują funkcje sieciowe"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "programs that import network functions: {count}"
-msgstr "programy importujące funkcje sieciowe: {count}"
+msgid "load code (dlopen)"
+msgstr "ładują kod (dlopen)"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "programs that load code while running (dlopen): {count}"
-msgstr "programy ładujące kod w trakcie działania (dlopen): {count}"
+msgid "trace programs (ptrace)"
+msgstr "śledzą programy (ptrace)"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "programs that can trace other programs (ptrace): {count}"
-msgstr "programy mogące śledzić inne programy (ptrace): {count}"
+msgid "mount file systems"
+msgstr "montują systemy plików"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "programs that can mount file systems: {count}"
-msgstr "programy mogące montować systemy plików: {count}"
+msgid "unreadable system calls"
+msgstr "nieczytelne wywołania systemowe"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "programs with system calls whose number cannot be read: {count}"
-msgstr "programy z wywołaniami systemowymi o nieczytelnym numerze: {count}"
+msgid "for another processor, not examined"
+msgstr "na inny procesor, niezbadane"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "files with code for another processor, not examined: {count}"
-msgstr "pliki z kodem na inny procesor, niezbadane: {count}"
+msgid "private key text inside a program"
+msgstr "tekst klucza prywatnego w programie"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "set-user-id or set-group-id files: {count}"
-msgstr "pliki set-user-id lub set-group-id: {count}"
+msgid "set-user-id or set-group-id"
+msgstr "set-user-id lub set-group-id"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "programs in the image that fetch from the network (curl, git ...): {count}"
-msgstr "programy w obrazie pobierające z sieci (curl, git ...): {count}"
+msgid "fetch from the network"
+msgstr "pobierają z sieci"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "programs and scripts in no distribution package: {count}"
-msgstr "programy i skrypty spoza pakietów dystrybucji: {count}"
+msgid "in no distribution package"
+msgstr "spoza pakietów dystrybucji"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "new or changed files of the package: {count}"
-msgstr "nowe lub zmienione pliki paczki: {count}"
+msgid "files with more findings than listed"
+msgstr "pliki z większą liczbą znalezisk, niż wypisano"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "files with more network calls or addresses than are listed: {count}"
-msgstr "pliki z większą liczbą wywołań sieciowych lub adresów, niż wypisano: {count}"
+msgid "new or changed files"
+msgstr "nowe lub zmienione pliki"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "servers not in sends_to whose addresses stand in programs and files: {count}"
-msgstr "serwery spoza sends_to, których adresy stoją w programach i plikach: {count}"
+msgid "servers not in sends_to"
+msgstr "serwery spoza sends_to"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "(from distribution packages, says the image: {count})"
-msgstr "(z pakietów dystrybucji, według obrazu: {count})"
+msgid "Counted, not judged; in brackets those of distribution packages, says the image (--all lists them): {counts}"
+msgstr "Policzone, bez oceny; w nawiasie z pakietów dystrybucji, według obrazu (--all je wypisze): {counts}"
 
 #: clients/cli/src/plugin/screen.rs
 msgid "KOVAL does not take this package: {why}"
@@ -1893,6 +1893,10 @@ msgstr "spoza pakietów dystrybucji: {file}"
 #: clients/cli/src/plugin/screen.rs
 msgid "address {value} in {file}"
 msgstr "adres {value} w {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "private key text inside a program: {file}"
+msgstr "tekst klucza prywatnego w programie: {file}"
 
 #: clients/cli/src/plugin/screen.rs
 msgid "new or changed: {file}"

@@ -45,7 +45,7 @@ const SINGLE: &[&str] = &[
     "script_address", "raw_syscall", "packed", "fetch_script", "eval_decoded", "unknown_llvm", "new_permission", "new_destination", "new_action", "new_route", "changed_field", "removed_file",
     "c_library",
 ];
-const COUNTED: &[&str] = &["network_imports", "dlopen", "ptrace", "mount", "unknown_syscall", "other_machine", "setid", "fetcher", "unpackaged", "address", "omitted", "changed_file"];
+const COUNTED: &[&str] = &["network_imports", "dlopen", "ptrace", "mount", "unknown_syscall", "other_machine", "key_in_program", "setid", "fetcher", "unpackaged", "address", "omitted", "changed_file"];
 
 #[derive(Debug, Clone)]
 pub struct Report {
@@ -128,7 +128,7 @@ impl Report {
         let mut out = String::new();
         match &self.plugin {
             Some((id, version, kind, publisher)) => {
-                line(&mut out, "", &tr!("Plugin {id} {version}, {kind}, publisher {publisher} (the package's own words)", id = quoted(id), version = quoted(version), kind, publisher = quoted(publisher)));
+                line(&mut out, "", &tr!("Plugin {id} {version}, {kind}, publisher {publisher} (its own words)", id = quoted(id), version = quoted(version), kind, publisher = quoted(publisher)));
                 let list = |v: &[String]| if v.is_empty() { word!("nothing").to_string() } else { v.iter().map(|s| quoted(s)).collect::<Vec<_>>().join(", ") };
                 line(&mut out, "", &tr!("Asks for: {permissions}. Sends to: {servers}.", permissions = list(&self.asks), servers = list(&self.sends_to)));
             }
@@ -172,7 +172,7 @@ impl Report {
                 _ => word!("Result: nothing found."),
             },
         );
-        line(&mut out, "", word!("This is not a proof that the plugin is safe: what a program decides while running cannot be seen here."));
+        line(&mut out, "", word!("This is not a proof of safety: choices made while running are not seen."));
         out
     }
 
@@ -187,14 +187,16 @@ impl Report {
             if *kind == "c_library" && !self.all {
                 // One line for all the C libraries.
                 let names: Vec<String> = of.iter().take(3).map(|f| quoted(&f.file)).collect();
-                line(out, head, &tr!("network system calls in {count} file(s) that export what a C library exports, not examined: {names}", count = of.len(), names = names.join(", ")));
+                line(out, head, &tr!("system calls of C libraries ({count} files), not examined: {names}", count = of.len(), names = names.join(", ")));
                 continue;
             }
-            // One line for one address, whatever the number of places.
-            let mut places: BTreeMap<&str, usize> = BTreeMap::new();
-            if *kind == "script_address" && !self.all {
+            // One line for one address, and for one program that calls past the
+            // C library, whatever the number of places.
+            let group = |f: &Finding| if *kind == "raw_syscall" { f.file.clone() } else { f.value.clone() };
+            let mut places: BTreeMap<String, usize> = BTreeMap::new();
+            if matches!(*kind, "script_address" | "raw_syscall") && !self.all {
                 of.retain(|f| {
-                    let n = places.entry(f.value.as_str()).or_default();
+                    let n = places.entry(group(f)).or_default();
                     *n += 1;
                     *n == 1
                 });
@@ -202,7 +204,7 @@ impl Report {
             let quota = if self.all { usize::MAX } else { quota };
             for f in of.iter().take(quota) {
                 let mut said = sentence(f);
-                let more = places.get(f.value.as_str()).map_or(0, |n| n - 1);
+                let more = places.get(&group(f)).map_or(0, |n| n - 1);
                 if more > 0 {
                     said.push(' ');
                     said += &tr!("(and {count} more places)", count = more);
@@ -219,47 +221,48 @@ impl Report {
         }
     }
 
+    /// The counted kinds as one paragraph: an honest image has thousands.
     fn counts(&self, out: &mut String) {
-        let mut head = false;
+        let mut parts = Vec::new();
         for kind in COUNTED {
             let of: Vec<&Finding> = self.findings.iter().filter(|f| f.code == *kind).collect();
             if of.is_empty() {
                 continue;
             }
-            if !head {
-                line(out, "", word!("Counted, not judged (--all lists them):"));
-                head = true;
-            }
-            let count = self.totals.get(kind).copied().unwrap_or(0).max(of.len());
-            let mut said = match *kind {
-                "network_imports" => tr!("programs that import network functions: {count}", count),
-                "dlopen" => tr!("programs that load code while running (dlopen): {count}", count),
-                "ptrace" => tr!("programs that can trace other programs (ptrace): {count}", count),
-                "mount" => tr!("programs that can mount file systems: {count}", count),
-                "unknown_syscall" => tr!("programs with system calls whose number cannot be read: {count}", count),
-                "other_machine" => tr!("files with code for another processor, not examined: {count}", count),
-                "setid" => tr!("set-user-id or set-group-id files: {count}", count),
-                "fetcher" => tr!("programs in the image that fetch from the network (curl, git ...): {count}", count),
-                "unpackaged" => tr!("programs and scripts in no distribution package: {count}", count),
-                "changed_file" => tr!("new or changed files of the package: {count}", count),
-                "omitted" => tr!("files with more network calls or addresses than are listed: {count}", count),
-                _ => {
-                    let mut hosts: Vec<&str> = of.iter().map(|f| f.value.as_str()).collect();
-                    hosts.sort_unstable();
-                    hosts.dedup();
-                    tr!("servers not in sends_to whose addresses stand in programs and files: {count}", count = hosts.len())
-                }
+            let count = if *kind == "address" {
+                let mut hosts: Vec<&str> = of.iter().map(|f| f.value.as_str()).collect();
+                hosts.sort_unstable();
+                hosts.dedup();
+                hosts.len()
+            } else {
+                self.totals.get(kind).copied().unwrap_or(0).max(of.len())
+            };
+            let name = match *kind {
+                "network_imports" => word!("import network functions"),
+                "dlopen" => word!("load code (dlopen)"),
+                "ptrace" => word!("trace programs (ptrace)"),
+                "mount" => word!("mount file systems"),
+                "unknown_syscall" => word!("unreadable system calls"),
+                "other_machine" => word!("for another processor, not examined"),
+                "key_in_program" => word!("private key text inside a program"),
+                "setid" => word!("set-user-id or set-group-id"),
+                "fetcher" => word!("fetch from the network"),
+                "unpackaged" => word!("in no distribution package"),
+                "omitted" => word!("files with more findings than listed"),
+                "changed_file" => word!("new or changed files"),
+                _ => word!("servers not in sends_to"),
             };
             let listed = of.iter().filter(|f| f.package == Some(true)).count();
-            if listed > 0 && *kind != "address" {
-                said.push(' ');
-                said += &tr!("(from distribution packages, says the image: {count})", count = listed);
-            }
-            line(out, "  ", &said);
-            if self.all {
-                for f in of {
-                    line(out, "    ", &sentence(f));
-                }
+            let listed = if listed > 0 && *kind != "address" { format!(" ({listed})") } else { String::new() };
+            parts.push(format!("{name}: {count}{listed}"));
+        }
+        if parts.is_empty() {
+            return;
+        }
+        line(out, "", &tr!("Counted, not judged; in brackets those of distribution packages, says the image (--all lists them): {counts}", counts = parts.join(", ")));
+        if self.all {
+            for f in self.findings.iter().filter(|f| COUNTED.contains(&f.code)) {
+                line(out, "  ", &sentence(f));
             }
         }
     }
@@ -385,6 +388,7 @@ fn sentence(f: &Finding) -> String {
         "fetcher" => tr!("fetches from the network: {file}", file),
         "unpackaged" => tr!("in no distribution package: {file}", file),
         "address" => tr!("address {value} in {file}", value, file),
+        "key_in_program" => tr!("private key text inside a program: {file}", file),
         "changed_file" => tr!("new or changed: {file}", file),
         _ => format!("{} {file} {value}", f.code),
     };

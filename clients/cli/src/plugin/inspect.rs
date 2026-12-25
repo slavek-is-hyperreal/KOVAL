@@ -8,6 +8,9 @@ use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Seen {
     PrivateKey,
+    /// The text of a private key among the constants of a compiled program, as
+    /// the self-tests of crypto libraries have them.
+    KeyInProgram,
     /// Packed, or a program without a section table.
     Packed,
     /// A network system call of the program itself: number and address.
@@ -135,7 +138,12 @@ fn tool_of(line: &str) -> Option<&'static str> {
         let bare = word.trim_matches(quote);
         let name = bare.rsplit('/').next().unwrap_or("");
         let next = words.get(i + 1).copied().unwrap_or("");
-        let argument = next.starts_with(['-', '$', '"', '\'']) || next.contains("://") || is_host(&next.to_ascii_lowercase());
+        let option = next.starts_with(['-', '$']) || next.contains("://");
+        let argument = match name {
+            // `nc` is also a name of variables: a port or an option goes with it.
+            "nc" | "ncat" | "netcat" => option || words.get(i + 2).is_some_and(|w| w.starts_with('$') || w.parse::<u16>().is_ok()),
+            _ => option || next.starts_with(['"', '\'']) || is_host(&next.to_ascii_lowercase()),
+        };
         let tool = match name {
             "curl" => "curl",
             "wget" => "wget",
@@ -143,8 +151,11 @@ fn tool_of(line: &str) -> Option<&'static str> {
             "git" if words.get(i + 1..).is_some_and(|w| w.iter().take(3).any(|w| w.trim_matches(quote) == "clone")) => return Some("git clone"),
             _ => continue,
         };
-        // `"curl"` in an argument list of another language counts too.
-        if argument || (quoted && line.contains(['(', '['])) {
+        // `name = ...` of another language starts nothing.
+        let assigned = line.split_once(bare).is_some_and(|(_, after)| after.trim_start().starts_with(['=', '+']));
+        // `["curl", url]` handed to what starts programs counts too.
+        let started = quoted && ["run(", "Popen(", "system(", "call(", "check_output(", "exec", "spawn"].iter().any(|s| line.contains(s));
+        if (argument && !assigned) || started {
             return Some(tool);
         }
     }
@@ -350,7 +361,7 @@ const HOSTS_LISTED: usize = 64;
 pub fn inspect(path: &str, data: &[u8]) -> Vec<Seen> {
     let mut seen = Vec::new();
     if has_private_key(data) {
-        seen.push(Seen::PrivateKey);
+        seen.push(if elf::is_elf(data) { Seen::KeyInProgram } else { Seen::PrivateKey });
     }
     if is_script(path, data) {
         script(data, &mut seen);
@@ -379,7 +390,7 @@ mod tests {
         for yes in ["curl https://a.example.org", "  /usr/bin/wget -q \"$U\"", "x=$(curl -s $u)", "nc host.example.org 80", "git -C x clone y", "exec 3<>/dev/tcp/h/80", "run([\"curl\", url])"] {
             assert!(tool_of(yes).is_some(), "{yes}");
         }
-        for no in ["echo please install curl or wget", "command -v curl >/dev/null", "have_wget=yes", "apt-get install curl", "git commit -m x"] {
+        for no in ["nc = entry.callcount", "if nc != self.nc:", "KEYWORDS = (\"cumsum\", \"curl\", \"wget\")", "echo please install curl or wget", "command -v curl >/dev/null", "have_wget=yes", "apt-get install curl", "git commit -m x"] {
             assert_eq!(tool_of(no), None, "{no}");
         }
     }

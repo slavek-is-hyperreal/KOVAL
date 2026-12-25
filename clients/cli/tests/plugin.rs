@@ -337,7 +337,7 @@ fn counts_are_counted_and_listed_with_all() {
         .with("var/lib/dpkg/info/x.list", b"/usr/bin/a\n");
     let file = package("1.0.0", &image);
     let r = check(&file, &[]);
-    for words in ["network functions: 2", "says the image: 1", "set-group-id files: 1"] {
+    for words in ["import network functions: 2 (1)", "set-group-id: 1"] {
         assert!(on_screen(&r.out, &[words]).is_some(), "{words}:\n{}", r.out);
     }
     assert!(!r.out.contains("image/usr/bin/a"), "{}", r.out);
@@ -362,7 +362,7 @@ fn a_device_and_a_foreign_owner_do_not_make_an_image_partly_read() {
     assert_eq!(pack(&dir, &out).code, 0);
     let r = check(&out.join("acme-scan-1.0.0.kovalplugin-unsigned"), &[]);
     assert!(!r.out.contains("LOOKED AT"), "{}", r.out);
-    assert!(on_screen(&r.out, &["set-group-id files: 1"]).is_some(), "{}", r.out);
+    assert!(on_screen(&r.out, &["set-group-id: 1"]).is_some(), "{}", r.out);
 }
 
 /// The loader takes the segments; a small executable section must not hide the
@@ -460,6 +460,13 @@ fn errors_of_the_content_and_an_image_that_cannot_be_read() {
     // A key inside the image.
     let key = format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", "M".repeat(64));
     let r = check(&package("1.0.0", &Image::honest().with("etc/k.pem", key.as_bytes())), &[]);
+    // Among the constants of a program it is counted: crypto libraries have
+    // the keys of their self-tests there.
+    let mut library = elf(HONEST, &[], &[], true);
+    library.extend_from_slice(key.as_bytes());
+    let in_program = check(&package("1.0.0", &Image::honest().with("usr/lib/tls", &library)), &[]);
+    assert_eq!(in_program.code, 5, "{}", in_program.out);
+    assert!(on_screen(&in_program.out, &["private key text inside a program: 1"]).is_some(), "{}", in_program.out);
     assert_eq!(r.code, 20, "{}", r.out);
     assert!(on_screen(&r.out, &["ERROR", "private key", "image/etc/k.pem"]).is_some(), "{}", r.out);
     // A root image that is not squashfs was not looked at, and that is said.

@@ -103,7 +103,7 @@ What it looks for:
 | a script that uses `curl`, `wget`, `nc`, `git clone` or `/dev/tcp` and an address not in `sends_to`; eval of decoded text | programs that import network functions, `dlopen`, `ptrace`, `mount` |
 | a network system call made by a program itself, past the C library | set-user-id and set-group-id files |
 | packed programs, programs without a section table | programs that fetch (in a language), programs of no distribution package |
-| private keys, a missing `entry`, a pass plugin that is missing or for another LLVM | addresses elsewhere, system calls with an unreadable number |
+| private keys, a missing `entry`, a pass plugin that is missing or for another LLVM | addresses elsewhere, system calls with an unreadable number, private key text among the constants of a program (the self-tests of crypto libraries) |
 
 A C library is known by what it exports, never by its name or by the package
 list of the image (which is the author's word); such files are named on one

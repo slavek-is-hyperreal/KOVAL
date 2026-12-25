@@ -181,6 +181,7 @@ impl Look<'_> {
         for s in seen {
             match s {
                 Seen::PrivateKey => add(finding(Level::Error, "private_key", name, "")),
+                Seen::KeyInProgram => add(warning("key_in_program", name, "")),
                 Seen::Packed => add(warning("packed", name, "")),
                 Seen::RawSyscall { number, address, bits } => add(warning("raw_syscall", name, format!("{number} at {address:#x} ({bits}-bit)"))),
                 Seen::CLibrary => add(warning("c_library", name, "")),
