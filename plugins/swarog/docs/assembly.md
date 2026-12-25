@@ -128,7 +128,8 @@ hand: it is replaced, and one that could not be is a warning.
   results, so that a machine without either still checks the replacements.
 - Intel SDE 10.17 keeps the upper half of the destination of `adcx` and `adox` with 32-bit operands. The
   SDM clears it (volume 1, 3.4.1.1), and so does the replacement. The test accepts exactly this difference
-  under SDE and counts it. It has not yet been compared on a real processor with ADX.
+  under SDE and counts it. On a real processor (AMD EPYC 9004, 25 December 2026) all forms are equal
+  without any exception.
 - `test_asm.py`: what is replaced, refused and reported, hostile files, the compiler wrapper.
 - `unwind.c`: one instruction at a time, a signal handler looks for the caller.
 - Mutations 220 to 259.
