@@ -211,6 +211,16 @@ fn shapes(t: &[u8], out: &mut Vec<Range<usize>>) {
     }
 }
 
+/// Invitation passwords: four groups of five of the same alphabet.
+fn passwords(t: &[u8], out: &mut Vec<Range<usize>>) {
+    let letter = |b: u8| b.is_ascii_uppercase() && !matches!(b, b'I' | b'O') || matches!(b, b'2'..=b'9');
+    for i in 0..t.len().saturating_sub(22) {
+        if t[i..i + 23].iter().enumerate().all(|(n, &b)| if n % 6 == 5 { b == b'-' } else { letter(b) }) {
+            out.push(i..i + 23);
+        }
+    }
+}
+
 /// Pairing codes: `XXXX-XXXX` of the alphabet without look-alikes.
 fn codes(t: &[u8], out: &mut Vec<Range<usize>>) {
     let letter = |b: u8| b.is_ascii_uppercase() && !matches!(b, b'I' | b'O') || matches!(b, b'2'..=b'9');
@@ -345,6 +355,7 @@ impl Masker {
                 }
             } else {
                 shapes(&v.text, &mut found);
+                passwords(&v.text, &mut found);
                 if stranger {
                     codes(&v.text, &mut found);
                     random(&v.text, &mut found);

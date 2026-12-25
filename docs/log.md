@@ -135,6 +135,20 @@ against the current schema.
 | `restored` | lasting | reserve |
 | `file.closed` | lasting | reserve |
 | `file.deleted` | lasting | reserve |
+| `code.made` | ordinary | gate |
+| `pass.given` | ordinary | gate |
+| `pass.used` | ordinary | after |
+| `code.withdrawn` | ordinary | always |
+| `invitation.made` | lasting | gate |
+| `invitation.withdrawn` | lasting | always |
+| `password.wrong` | refused | always |
+| `request.made` | ordinary | after |
+| `request.closed` | ordinary | always |
+| `break_glass.made` | lasting | reserve |
+| `roles.loaded` | lasting | gate |
+| `roles.refused` | lasting | always |
+| `key.made` | lasting | gate |
+| `key.revoked` | lasting | reserve |
 
 `access` with `allowed: false` goes to `refused`. `act.begun` takes its place on a full disk from the act: stopping and
 blocking an account `always`; removing a plugin, purging, revoking a key and locking an administrator `reserve`; the rest `gate`.
@@ -188,6 +202,7 @@ file, because those are not stable.
 | `of_class` | class a file or a recovery is about | attribute koval.of_class |
 | `file` | name of a file of the log | attribute koval.file (log.file.name is the collector's) |
 | `first` | first seq in that file | attribute koval.first |
+| `grant` | number of a code, pass, invitation or request | attribute koval.grant |
 | `last` | last seq in that file | attribute koval.last |
 | `last_digest` | digest of that last line | attribute koval.last_digest |
 | `heads` | last seq and digest of each class | attribute koval.heads |

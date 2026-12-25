@@ -289,14 +289,14 @@ events! {
     AccountBlock { target: u64 } => "account.block", Lasting, Always;
     JobCreated {} => "job.created", Ordinary, Gate;
     JobStarted {} => "job.started", Ordinary, After;
-    JobEnded { result: Outcome, ms: u64, bytes: u64, sha384: Digest } => "job.ended", Ordinary, After;
+    JobEnded { result: Outcome, ms: u64, bytes: Option<u64> } => "job.ended", Ordinary, After;
     JobCancelled { why: Why } => "job.cancelled", Ordinary, Always;
-    Fetch { bytes: u64 } => "fetch", Ordinary, After;
-    CacheHit { sha384: Digest } => "cache.hit", Ordinary, After;
-    CacheStored { bytes: u64, sha384: Digest } => "cache.stored", Ordinary, After;
+    Fetch { bytes: Option<u64> } => "fetch", Ordinary, After;
+    CacheHit { sha384: Option<Digest> } => "cache.hit", Ordinary, After;
+    CacheStored { bytes: Option<u64>, sha384: Option<Digest> } => "cache.stored", Ordinary, After;
     CachePurged { count: u64, bytes: u64 } => "cache.purged", Ordinary, Reserve;
-    Sign { key: Ident, sha384: Digest } => "sign", Lasting, Gate;
-    Download { bytes: u64, sha384: Digest } => "download", Ordinary, Always;
+    Sign { key: Option<Ident>, sha384: Option<Digest> } => "sign", Lasting, Gate;
+    Download { bytes: Option<u64>, sha384: Option<Digest> } => "download", Ordinary, Always;
     Webhook { result: Outcome, bytes: u64 } => "webhook.sent", Ordinary, After;
     /// Forced to disk before the database commits.
     ActBegun { act: Act, factor: Factor, object: Option<Ident>, target: Option<u64>, count: Option<u64>, sha384: Option<Digest> } => "act.begun", Lasting, Gate;
@@ -314,6 +314,21 @@ events! {
     Restored { last: u64 } => "restored", Lasting, Reserve;
     FileClosed { of_class: Class, file: Ident, first: u64, last: u64, last_digest: Digest } => "file.closed", Lasting, Reserve;
     FileDeleted { of_class: Class, file: Ident, first: u64, last: u64, last_digest: Digest } => "file.deleted", Lasting, Reserve;
+    /// Codes, passes, invitations and requests are named by their number in the database, never by their words.
+    CodeMade { grant: u64 } => "code.made", Ordinary, Gate;
+    PassGiven { grant: u64 } => "pass.given", Ordinary, Gate;
+    PassUsed { grant: u64 } => "pass.used", Ordinary, After;
+    GrantWithdrawn { grant: u64 } => "code.withdrawn", Ordinary, Always;
+    InvitationMade { grant: u64 } => "invitation.made", Lasting, Gate;
+    InvitationWithdrawn { grant: u64 } => "invitation.withdrawn", Lasting, Always;
+    PasswordWrong {} => "password.wrong", Refused, Always;
+    RequestMade { grant: u64 } => "request.made", Ordinary, After;
+    RequestClosed { grant: u64 } => "request.closed", Ordinary, Always;
+    BreakGlass {} => "break_glass.made", Lasting, Reserve;
+    RolesLoaded { sha384: Option<Digest> } => "roles.loaded", Lasting, Gate;
+    RolesRefused {} => "roles.refused", Lasting, Always;
+    KeyMade { key: Ident } => "key.made", Lasting, Gate;
+    KeyRevoked { key: Ident } => "key.revoked", Lasting, Reserve;
 }
 
 /// A UTC minute, `2026-12-25T10:07Z`; made from a clock, not from text.
@@ -404,12 +419,12 @@ impl Event {
             JobStarted {} => "a job was started",
             JobEnded { result, ms, .. } => return format!("a job ended {}, {}", duration(*ms), result.word()),
             JobCancelled { why } => return format!("a job was cancelled: {}", why.word()),
-            Fetch { bytes } => return format!("sources were fetched, {}", size(*bytes)),
+            Fetch { .. } => "sources were fetched",
             CacheHit { .. } => "a result was found in the cache",
-            CacheStored { bytes, .. } => return format!("a result was stored in the cache, {}", size(*bytes)),
+            CacheStored { .. } => "a result was stored in the cache",
             CachePurged { .. } => "the cache was purged",
             Sign { .. } => "a result was signed",
-            Download { bytes, .. } => return format!("a result was downloaded, {}", size(*bytes)),
+            Download { .. } => "a result was downloaded",
             Webhook { result, .. } => return format!("a webhook was sent: {}", result.word()),
             ActBegun { act, .. } => return format!("{} begins", act.word()),
             ActDone { act, .. } => return format!("{} was done", act.word()),
@@ -425,6 +440,20 @@ impl Event {
             Restored { .. } => "the server was restored from a backup",
             FileClosed { .. } => "a file of the log is finished",
             FileDeleted { .. } => "an old file of the log is deleted",
+            CodeMade { .. } => "an install code was made",
+            PassGiven { .. } => "an install pass was given for a code",
+            PassUsed { .. } => "an install pass started a job",
+            GrantWithdrawn { .. } => "an install code or pass was withdrawn",
+            InvitationMade { .. } => "an invitation password was made",
+            InvitationWithdrawn { .. } => "an invitation password was withdrawn",
+            PasswordWrong {} => "a wrong invitation password",
+            RequestMade { .. } => "a request for access was made",
+            RequestClosed { .. } => "a request for access was closed",
+            BreakGlass {} => "a break-glass token was made",
+            RolesLoaded { .. } => "the role file was taken",
+            RolesRefused {} => "the role file was not taken",
+            KeyMade { .. } => "a signing key appeared",
+            KeyRevoked { .. } => "a signing key was revoked",
         };
         fixed.to_string()
     }
@@ -468,15 +497,18 @@ impl Event {
             }
             Changed { kind, what } => (r.what, r.action) = (text(what), word(kind.word())),
             AccountBlock { target } => r.target = Some(*target),
-            JobEnded { result, ms, bytes, sha384 } => {
-                (r.result, r.ms, r.bytes, r.sha384) = (word(result.word()), Some(*ms), Some(*bytes), dig(sha384));
-            }
+            JobEnded { result, ms, bytes } => (r.result, r.ms, r.bytes) = (word(result.word()), Some(*ms), *bytes),
             JobCancelled { why } => r.why = word(why.word()),
-            Fetch { bytes } => r.bytes = Some(*bytes),
-            CacheHit { sha384 } => r.sha384 = dig(sha384),
-            CacheStored { bytes, sha384 } | Download { bytes, sha384 } => (r.bytes, r.sha384) = (Some(*bytes), dig(sha384)),
+            Fetch { bytes } => r.bytes = *bytes,
+            CacheHit { sha384 } => r.sha384 = sha384.as_ref().and_then(dig),
+            CacheStored { bytes, sha384 } | Download { bytes, sha384 } => (r.bytes, r.sha384) = (*bytes, sha384.as_ref().and_then(dig)),
             CachePurged { count, bytes } => (r.count, r.bytes) = (Some(*count), Some(*bytes)),
-            Sign { key, sha384 } => (r.key, r.sha384) = (text(key), dig(sha384)),
+            Sign { key, sha384 } => (r.key, r.sha384) = (key.as_ref().and_then(text), sha384.as_ref().and_then(dig)),
+            CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
+            InvitationMade { grant } | InvitationWithdrawn { grant } | RequestMade { grant } | RequestClosed { grant } => r.grant = Some(*grant),
+            PasswordWrong {} | BreakGlass {} | RolesRefused {} => {}
+            RolesLoaded { sha384 } => r.sha384 = sha384.as_ref().and_then(dig),
+            KeyMade { key } | KeyRevoked { key } => r.key = text(key),
             ActBegun { act, factor, object, target, count, sha384 } => {
                 (r.act, r.factor, r.target, r.count) = (word(act.word()), word(factor.word()), *target, *count);
                 (r.what, r.sha384) = (object.as_ref().and_then(text), sha384.as_ref().and_then(dig));
