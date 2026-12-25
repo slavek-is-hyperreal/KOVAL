@@ -20,6 +20,8 @@ getrandom = "0.2"
 argon2 = { version = "0.5.3", default-features = false, features = ["zeroize"] }
 ring = "0.17"
 zeroize = "1"
+# One password however it was typed (NFKC).
+unicode-normalization = { version = "0.1.26", default-features = false }
 # Of the key file: opening without waiting, and whose process this is.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

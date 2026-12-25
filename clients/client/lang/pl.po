@@ -501,6 +501,18 @@ msgid "the password is too long: at most {most} bytes"
 msgstr "hasło jest za długie: najwyżej {most} bajtów"
 
 #: clients/client/src/key.rs
+msgid "the password has a character that other computers may read differently"
+msgstr "w haśle jest znak, który inne komputery mogą odczytać inaczej"
+
+#: clients/client/src/key.rs
+msgid "KOVAL's key does not work over plain http with another computer ({server})"
+msgstr "klucz KOVALa nie działa po zwykłym http z innym komputerem ({server})"
+
+#: clients/client/src/key.rs
+msgid "the server's address cannot be used like this: {server}"
+msgstr "tak zapisanego adresu serwera nie da się użyć: {server}"
+
+#: clients/client/src/key.rs
 msgid "this computer already has a key for this server"
 msgstr "ten komputer ma już klucz do tego serwera"
 
@@ -525,6 +537,14 @@ msgid "Choose another password."
 msgstr "Wybierz inne hasło."
 
 #: clients/client/src/key.rs
+msgid "There are two ways: give the server https, or reach it through an SSH tunnel and use http://127.0.0.1:PORT as its address."
+msgstr "Są dwa sposoby: włącz na serwerze https albo połącz się z nim przez tunel SSH i jako adres podaj http://127.0.0.1:PORT."
+
+#: clients/client/src/key.rs
+msgid "Write it as https://NAME or https://NAME:PORT, in lower case and with nothing behind it."
+msgstr "Napisz go jako https://NAZWA albo https://NAZWA:PORT, małymi literami i bez niczego na końcu."
+
+#: clients/client/src/key.rs
 msgid "Change its password, or remove this computer first."
 msgstr "Zmień jego hasło albo najpierw usuń ten komputer."
 
@@ -535,10 +555,6 @@ msgstr "Dostęp możesz mieć tylko Ty: chmod 600. Jeśli inni mogli czytać ten
 #: clients/client/src/key.rs
 msgid "not a plain file"
 msgstr "to nie jest zwykły plik"
-
-#: clients/client/src/key.rs
-msgid "no valid server address"
-msgstr "niepoprawny adres serwera"
 
 #: clients/client/src/key.rs
 msgid "the encryption failed"
