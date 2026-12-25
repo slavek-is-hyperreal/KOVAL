@@ -16,7 +16,7 @@ use crate::auth;
 use crate::passes::PASS_PREFIX;
 use crate::rights::{Caller, Kind, Rights, AS_TODAY};
 use crate::rolemap::{action, Scope};
-use koval_log::event::{Entry, Event, Scope as LogScope, Uid};
+use koval_log::event::{By, Entry, Event, Scope as LogScope, Uid};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
@@ -153,6 +153,11 @@ fn small_invite(m: MethodFilter) -> MethodRouter<AppState> {
     on(m, access::invite_handler.layer(DefaultBodyLimit::max(4096)))
 }
 
+/// An address and a secret.
+fn small_webhook(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, webhooks::register_webhook_handler.layer(DefaultBodyLimit::max(8192)))
+}
+
 /// Task 3 adds the `/admin` routes here, with [`Foreign::NeedsScopeAll`].
 #[rustfmt::skip]
 pub static ROUTES: &[Route] = &[
@@ -178,7 +183,7 @@ pub static ROUTES: &[Route] = &[
     // Uploading profiles starts the optimized build.
     route(POST, "/pgo/profiles/:instrument_job_id", Needs(&[("pgo.write", OWN), ("job.create", OWN)]), NotFound, h!(pgo::upload_profiles_handler)).again(Again::WhenTheJobStarts),
     route(GET, "/pgo/profiles/:instrument_job_id/merged.profdata", Needs(&[("pgo.read", OWN)]), NotFound, h!(pgo::get_merged_profile_handler)),
-    route(POST, "/webhooks", Needs(&[("webhook.create", OWN)]), NoObject, h!(webhooks::register_webhook_handler)),
+    route(POST, "/webhooks", Needs(&[("webhook.create", OWN)]), NoObject, small_webhook),
     route(GET, "/webhooks", Needs(&[("webhook.read", OWN)]), NoObject, h!(webhooks::list_webhooks_handler)),
     route(DELETE, "/webhooks/:id", Needs(&[("webhook.delete", OWN)]), NotFound, h!(webhooks::delete_webhook_handler)),
     route(GET, "/tokens", Needs(&[("account.read", ALL)]), NeedsScopeAll, h!(tokens::list_tokens_handler)),
@@ -271,7 +276,8 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     }
     // Reading lists and states is not written: the panel does it all day.
     let changes = row.method != GET;
-    if changes || row.contents {
+    // Profiles are what a program did: handing them out is written too.
+    if changes || row.contents || row.path.ends_with("/merged.profdata") {
         if let Needs(needs) = row.access {
             for &(name, scope) in needs {
                 let scope = if caller.others || scope == ALL { LogScope::All } else { LogScope::Own };
@@ -282,11 +288,18 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     if row.method == POST && gives(row) && !log.may_give() {
         return log_down();
     }
+    let by = caller.id;
     request.extensions_mut().insert(caller);
     let response = next.run(request).await;
+    // What the handler itself refused has its line too.
+    if response.status() == StatusCode::FORBIDDEN {
+        if let Needs(needs) = row.access {
+            log.access(by, needs[0].0, if needs[0].1 == ALL { LogScope::All } else { LogScope::Own }, false, job.as_deref());
+        }
+    }
     if row.path.ends_with("/binary") && response.status().is_success() {
         let bytes = response.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
-        let entry = Entry { job: job.as_deref().and_then(Uid::parse), ..Entry::default() };
+        let entry = Entry { by: By::Person(by.max(0) as u64), job: job.as_deref().and_then(Uid::parse), ..Entry::default() };
         log.record(&entry, Event::Download { bytes, sha384: None });
     }
     response
@@ -338,6 +351,7 @@ fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, R
         }
     }
     if row.people_only && caller.kind != Kind::Person {
+        state.auth.signin.log.access(caller.id, needs[0].0, LogScope::Own, false, None);
         return Err(crate::apierr::err(StatusCode::FORBIDDEN, "This is only for a person signed in with their own account"));
     }
     caller.others = matches!(row.foreign, WithScopeAll | NeedsScopeAll) && caller.rights.allows(needs[0].0, ALL);

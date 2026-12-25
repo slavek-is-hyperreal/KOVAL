@@ -65,6 +65,9 @@ pub async fn build_handler(
         if let Err(r) = crate::routes::still_active(&conn, job.token_id) {
             return r;
         }
+        if let Err(r) = crate::routes::still_written(&state) {
+            return r;
+        }
         if let Err(e) = db::insert_job(
             &conn,
             &job.id,

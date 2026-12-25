@@ -153,6 +153,9 @@ pub async fn make_handler(
     if let Err(r) = crate::routes::still_active(&conn, owner) {
         return r;
     }
+    if let Err(r) = crate::routes::still_written(&state) {
+        return r;
+    }
     let made = match passes::make(&conn, owner, &project, &git_ref, &from, crate::clock::unix_now()) {
         Ok(m) => m,
         Err(e) => return refusal(e),
@@ -249,6 +252,9 @@ pub async fn exchange_handler(State(state): State<AppState>, peer: Option<Connec
     let answer = match serde_json::from_slice::<ExchangeRequest>(&body) {
         Ok(r) => {
             let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+            if let Err(r) = crate::routes::still_written(&state) {
+                return r;
+            }
             passes::exchange(&conn, &r.code, &r.project, &r.git_ref, &from.to_string(), crate::clock::unix_now())
         }
         Err(_) => Err((Refused::Code, None)),

@@ -16,6 +16,8 @@ The server writes into `KOVAL_LOG_DIR`, by default `log` beside its database. Th
 
 `server admin log check` checks the chains of the folder of the settings, `server admin log check FOLDER` those of a copy.
 It writes nothing, needs no database and may run while the server writes. 0: whole; 1: broken, or nothing to check.
+For each class it prints the last line as `--head CLASS:SEQ:DIGEST`. Note these somewhere the server cannot write, and give
+them to a later check (`server admin log check FOLDER --head …`): that is what shows a cut or rewritten end.
 
 ## What the server writes
 
@@ -71,18 +73,30 @@ without its line end. The first line of a class has 96 zeros. A line is at most 
 broken place of each class: `missing`, `repeated`, `prev` (the line before was changed, or this `prev` was), `changed`,
 `cut off`, `start unrecorded`, `unreadable`, `too long`.
 
-**What a chain does not show.** A change or a cut of the very last lines of a class. That is seen only up to a line that
-something else names: a `file.closed` record, a `still.here` line, or a head the caller knows (the server's database keeps the
-last `lasting` line). The check says up to which `seq` each class is so anchored. And whoever is root, or the server's user, can
-write a whole new chain: only a copy on another computer answers that.
+**What a check without a known head cannot find.** Somebody who can write the folder can change, remove or add lines at the
+end of a class that no other record names, can rewrite a whole chain and every record that names it, and can append a
+`file.deleted` line that excuses the oldest files of a class (never of `lasting`, which must start at 1). The check trusts
+only what stands in the folder. With a head of `lasting` noted elsewhere, everything in `lasting` up to it is as it was, and
+so are the records of files of the other classes up to it; records after it confirm nothing, and a deletion recorded after
+it is shown with the line that says so, to be judged. `still.here` lines do not count as confirmation: they stand in the end
+of their own class. A head of the other classes fixes them up to that line. The server's database does not keep a head.
+Only a copy on another computer, which the server cannot change, answers all of this.
 After a power cut the server can use a `seq` again that the other computer already holds with other content; both are evidence.
 
 ## Writing
 
 - Lines of `lasting` (also `act.begun`, forced to disk before the database commits) are synced at once, others at least
   once a second. A failed `fsync` closes the class until the log is opened again; it is never retried and called a success.
+- A change of state is noted in the database in the transaction that makes it, and its line is written within a moment
+  (about 200 ms), forced to disk within about a second (`lasting` at once). So a line can be late, and after a power cut the
+  last second of other classes can be missing from the files; it is not forgotten while its note is in the database. A job
+  waits to start while the log cannot be written, and what gives a right is asked again right before it is committed.
+  `sign` is not a gate: it is a line of a job that was let in, noted with the signature's checkpoint.
+- A note that cannot be written holds back later ones of its class and kind only, never another class.
 - At start: half a line is saved in `torn/` and `recovered` says so; a missing end record of a file is written; a recorded
-  deletion is completed; every `act.begun` without `act.done` or `act.not_done` goes back to the server, which looks it up.
+  deletion is completed; every `act.begun` without `act.done` or `act.not_done` is ended as the database says: the change
+  marks itself in the same transaction. A last line that is not a line of this class closes the class.
+- At a stop (SIGTERM, SIGINT) the webhooks' and the notes' lines are written, then `server.stop`; nothing is added after it.
 - Full disk. `gate` lines (new jobs, what gives rights) are refused, and with them the thing itself. `reserve` lines (purge,
   block a plugin) may use the 64 MiB kept back. `always` lines (sign in, cancel, disable, block an account, download) use it
   too, and when nothing is left the thing goes on and `lines.lost` later says how many lines are missing. `after` lines are
@@ -90,7 +104,8 @@ After a power cut the server can use a `seq` again that the other computer alrea
   the kept-back room to the next write.
 - Floods: 200 lines of a plugin's own words per run, then `says.dropped`; a run with more than 5,000 other lines is to be
   stopped; refusals of one person 60 a minute and 1,000 a day, then a number; callers without a valid identity only as a
-  number per address and minute, within their own daily share of `address`.
+  number per address (an IPv6 host by its /64) and minute, within their own daily share of `address`, at most a quarter of
+  its room.
 
 ## Strangers' words and secrets
 
@@ -103,6 +118,10 @@ Masked when written, never when read: secrets the server was told, if they have 
 shapes (KOVAL's tokens and passes, pairing codes, JSON web tokens, private keys, `Authorization`, passwords in addresses,
 `token=` and the like); in strangers' words also long random strings. The result is `[masked:token]`. A plugin that takes a
 secret apart gets it through; therefore it is given none.
+
+A person's webhook secrets are masked only in lines about that person's things, so that nobody can blank out what stands
+about others. Pairing codes and invitation passwords are also found in small letters and with spaces; a code of eight typed
+without any mark is not.
 
 Never in the log: source code, file contents, request or answer bodies, names of source files, passwords, tokens, keys.
 
@@ -153,7 +172,7 @@ against the current schema.
 | `cache.hit` | ordinary | after |
 | `cache.stored` | ordinary | after |
 | `cache.purged` | ordinary | reserve |
-| `sign` | lasting | gate |
+| `sign` | lasting | reserve |
 | `download` | ordinary | always |
 | `webhook.sent` | ordinary | after |
 | `act.begun` | lasting | gate |
@@ -180,7 +199,7 @@ against the current schema.
 | `request.made` | ordinary | after |
 | `request.closed` | ordinary | always |
 | `break_glass.made` | lasting | reserve |
-| `roles.loaded` | lasting | gate |
+| `roles.loaded` | lasting | gate; `always` when it gives no more than before |
 | `roles.refused` | lasting | always |
 | `key.made` | lasting | gate |
 | `key.revoked` | lasting | reserve |

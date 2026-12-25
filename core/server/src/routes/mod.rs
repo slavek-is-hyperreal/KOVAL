@@ -94,6 +94,17 @@ pub async fn noted(
     response
 }
 
+/// Asked again under the database's lock, right before something is given or
+/// started: the log may have stopped working since the request came in.
+#[allow(clippy::result_large_err)]
+pub(crate) fn still_written(state: &AppState) -> Result<(), axum::response::Response> {
+    if state.auth.signin.log.may_give() {
+        Ok(())
+    } else {
+        Err(table::log_down())
+    }
+}
+
 /// A request is authenticated before it stores anything, each under its own
 /// database lock. Call this under the lock that stores, so that nothing is
 /// stored for a principal revoked in between.

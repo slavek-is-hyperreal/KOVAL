@@ -18,6 +18,7 @@ pub struct BuildWorker {
     conn: Arc<Mutex<Connection>>,
     receiver: Receiver<Job>,
     artifacts_dir: PathBuf,
+    log: crate::logbook::Logbook,
 }
 
 impl BuildWorker {
@@ -32,7 +33,14 @@ impl BuildWorker {
             conn,
             receiver,
             artifacts_dir,
+            log: Default::default(),
         }
+    }
+
+    /// No job starts while the event log cannot be written.
+    pub fn logged(mut self, log: crate::logbook::Logbook) -> Self {
+        self.log = log;
+        self
     }
 
     /// Starts the background build processing loop. `backlog` holds the jobs
@@ -51,6 +59,9 @@ impl BuildWorker {
                         None => break,
                     },
                 };
+                while !self.log.may_give() {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
                 // A job cancelled while it waited in the queue never starts
                 // and does not wait for a build slot.
                 let still_queued = {
