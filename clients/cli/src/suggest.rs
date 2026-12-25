@@ -149,7 +149,7 @@ fn fetch_block(s: &Value, job: &str) -> Option<(Vec<(usize, String)>, bool)> {
             Some("no_commit") => tr!("the project names no commit, only {git_ref}", git_ref = text("git_ref").unwrap_or_else(|| "?".to_string())),
             Some("address") => tr!("the server cannot fetch from this address (https only, without a user name or a query): find another one of the same source"),
             Some("zip") => tr!("a zip archive: the server unpacks tar archives only; name the tar archive, or git and commit"),
-            Some("external_project") => tr!("ExternalProject_Add: Koval cannot hand it over; only when the project has an option for a source on the disk, name it in [[fetch]] and give that option /run/in/fetched/NAME"),
+            Some("external_project") => tr!("ExternalProject_Add, or FetchContent_Populate with an address: Koval cannot hand it over; only when the project has an option for a source on the disk, name it in [[fetch]] and give that option /run/in/fetched/NAME"),
             Some(other) => other.to_string(),
         };
         usable |= matches!(d["problem"].as_str(), None | Some("no_digest" | "no_commit"));
@@ -217,7 +217,13 @@ pub fn notes(v: &Value) -> Option<Vec<String>> {
 /// command from.
 /// `job`: as it is typed after `koval job status`.
 pub fn block(s: &Value, job: &str) -> Option<Vec<(usize, String)>> {
-    let (fetch, recipe) = if downloads(s).next().is_some() { fetch_block(s, job)? } else { (Vec::new(), false) };
+    let bare: Vec<(usize, String)> = strings(&s["without_submodules"])
+        .into_iter()
+        .take(32)
+        .map(|name| (2, tr!("The source {name} of [[fetch]] has git submodules, which are not fetched: their directories were empty. That may be why the build failed; an archive that holds them would help.", name = koval_client::text::one_line(name))))
+        .collect();
+    let (mut fetch, recipe) = if downloads(s).next().is_some() { fetch_block(s, job)? } else { (Vec::new(), false) };
+    fetch.splice(0..0, bare);
     let Some(items) = s["items"].as_array().filter(|i| !i.is_empty()) else { return (!fetch.is_empty()).then_some(fetch) };
     if recipe {
         // One recipe holds both; a command with options could not say [[fetch]].
@@ -331,6 +337,10 @@ mod tests {
         s["request"] = json!({"cmake_args": ["-DX_AVX2=OFF"]});
         let t = shown(&s);
         assert!(t.contains(&format!("commit = \"{}\"", "a".repeat(40))) && t.contains("--cmake-arg=-DX_AVX2=OFF") && !t.contains("The recipe also holds"), "{t}");
+        // A failed build whose fetched source has submodules: said, though nothing else is.
+        let only = json!({"project": "https://example.invalid/p", "items": [], "downloads": [], "without_submodules": ["lib"]});
+        assert!(shown(&only).starts_with("The source lib of [[fetch]] has git submodules"), "{}", shown(&only));
+        assert_eq!(without_server_text("KV-X: no\nKoval suggests to look", &only), "KV-X: no");
         // A shape that is no list of tables is never written.
         s["tables"]["fetch"] = json!({"name": "a"});
         assert!(recipe(&s, None, "f").is_none());

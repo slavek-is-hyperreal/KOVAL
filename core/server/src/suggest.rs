@@ -102,6 +102,10 @@ pub struct Suggestions {
     /// The complete ones are in `tables.fetch`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub downloads: Vec<Download>,
+    /// Sources of `[[fetch]]` that have git submodules, which were not fetched:
+    /// a likely reason why this build failed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub without_submodules: Vec<String>,
     /// The search stopped at a limit: there may be more.
     pub incomplete: bool,
 }
@@ -140,7 +144,8 @@ pub struct Download {
     pub git_ref: Option<String>,
     /// Why no complete entry can be written: `no_digest`, `no_commit` (the
     /// person's computer can work these out), `address`, `zip`,
-    /// `external_project` (the build would not look where Koval puts it).
+    /// `external_project` (`ExternalProject_Add`, or `FetchContent_Populate`
+    /// with an address: the build would not look where Koval puts it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
     /// The project changes this source after the download (`PATCH_COMMAND`),
@@ -819,7 +824,10 @@ fn downloads_of(trace: &str) -> Vec<Download> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for t in &all {
-        let external = is(t, "ExternalProject_Add");
+        // With the details in the call itself CMake looks at no setting from outside
+        // (3.31, FetchContent.cmake, `__FetchContent_Populate`: `if(ARGN)`).
+        let direct = is(t, "FetchContent_Populate") && t.args.iter().any(|a| a == "URL" || a == "GIT_REPOSITORY");
+        let external = direct || is(t, "ExternalProject_Add");
         let Some(name) = t.args.first().map(|n| n.to_ascii_lowercase()) else { continue };
         if !(external || (is(t, "FetchContent_Declare") && asked.contains(&name))) || !seen.insert(name) {
             continue;
@@ -1012,12 +1020,14 @@ fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
     let mut named = crate::fetched::parse(config.text("fetch")).unwrap_or_default();
     let mut downloads = if error.is_some() { f.note.downloads.clone() } else { Vec::new() };
     downloads.retain(|d| !named.iter().any(|n| n.name.eq_ignore_ascii_case(&d.name)));
-    if items.is_empty() && downloads.is_empty() {
+    let bare = if error.is_some() { f.note.bare.clone() } else { Vec::new() };
+    let to_say = !downloads.is_empty() || !bare.is_empty();
+    if items.is_empty() && !to_say {
         return None;
     }
     let (items, request) = match request_with(f.job, &c, items) {
         Some(found) => found,
-        None if downloads.is_empty() => return None,
+        None if !to_say => return None,
         None => (Vec::new(), own_request(f.job)),
     };
     let mut tables = crate::recipe::tables_for(&config, &request.cmake_args, &request.options);
@@ -1038,6 +1048,7 @@ fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
         recipe: crate::recipe::used(&f.job.options),
         tables,
         downloads,
+        without_submodules: bare,
         request,
         refused: f.note.refused.clone(),
         incomplete,
@@ -1117,11 +1128,15 @@ impl Suggestions {
     /// fields, in the person's language.
     pub fn text(&self) -> String {
         let mut t = match self.items.is_empty() {
+            true if self.downloads.is_empty() => format!("{PREFIX} to look at a source of [[fetch]]:"),
             true => format!("{PREFIX} to name what the build downloads (the build machine has no network):"),
             false => format!("{PREFIX} to build again with these options (not proven until such a build passes):"),
         };
         for d in &self.downloads {
             t.push_str(&format!("\n  [[fetch]] {} {}  # {}", d.name, d.url, d.digest.as_deref().filter(|_| d.problem.is_none()).or(d.problem.as_deref()).unwrap_or("")));
+        }
+        for name in &self.without_submodules {
+            t.push_str(&format!("\n  {name} has git submodules, which are not fetched: their directories were empty"));
         }
         for i in &self.items {
             t.push_str(&format!("\n  {} {}  # {}", i.field, i.value, i.reason));

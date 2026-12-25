@@ -136,6 +136,21 @@ fn a_redirect_is_not_followed_and_its_end_is_named_only_when_it_could_stand_in_t
     assert!(d.get(&[source(&url, b"x")]).unwrap_err().contains("404"));
 }
 
+/// A name that leads to this computer: refused before a connection, also when
+/// the digest is right. Nothing of the test stands between here and the resolver.
+#[test]
+fn a_name_with_a_private_address_is_never_connected_to() {
+    let d = Dir::new();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    l.set_nonblocking(true).unwrap();
+    let url = format!("https://localhost:{}/a.tar.gz", l.local_addr().unwrap().port());
+    for digest in [format!("sha256:{}", "1".repeat(64)), format!("gitCommit:{}", "1".repeat(40))] {
+        let e = d.get(&[FetchedSource { name: "lib".into(), url: url.clone(), digest: digest.clone(), subdir: None }]).unwrap_err();
+        assert!(e.starts_with(CODE) && e.contains("not public"), "{digest}: {e}");
+        assert!(l.accept().is_err(), "{digest}: connected");
+    }
+}
+
 #[test]
 fn hostile_archives_leave_nothing() {
     let d = Dir::new();

@@ -474,7 +474,7 @@ mod tests {
 
     #[test]
     fn devices_paths_and_sizes_are_refused() {
-        for kind in [b'1', b'3', b'4', b'6', b'S'] {
+        for kind in *b"1346S" {
             assert!(read(&[entry("a", kind, "b", b"")], Links::Inside).1.is_err(), "{kind}");
         }
         for name in ["/a", "../a", "a/../../b"] {

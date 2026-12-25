@@ -87,7 +87,7 @@ For operational safety, the build engine ignores (with a warning in the log) any
 - Toolchain selection and flags: `RUSTC`, `RUSTDOC`, `RUSTFLAGS`, `RUSTDOCFLAGS`, every `RUSTC_*` and `RUSTDOC_*` (including `RUSTC_BOOTSTRAP` and `RUSTC_WRAPPER`), and every `CARGO_*` except `CARGO_BUILD_JOBS` and `CARGO_PROFILE_*` profile settings (per-profile `*_RUSTFLAGS` stay blocked). Compiler flags come from `[[rules]]` `rustflags` and the hardware defaults.
 - Server settings and secrets: `KOVAL_DB`, `KOVAL_OIDC_ISSUER`, `KOVAL_PORT`, `KOVAL_BIND`, `KOVAL_PUBLIC_URL`, `KOVAL_PANEL_URL`, `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_MAX_CONCURRENT_BUILDS`, `KOVAL_MAX_CONCURRENT_PLANS`, `KOVAL_PLAN_TIMEOUT_SECS`, `KOVAL_BUILD_TIMEOUT_SECS`, `KOVAL_FETCH_TIMEOUT_SECS`, `KOVAL_ARTIFACTS_DIR`, `KOVAL_SANDBOX`, `KOVAL_JAIL_HELPER`, `KOVAL_AUTH_MODE`, `KOVAL_FETCH_SYSROOT`, `KOVAL_LLVM_PROFDATA`, `KOVAL_DATA_DIR`, and every name starting with `KOVAL_WEBHOOK_`, `KOVAL_OIDC_`, `KOVAL_FC_` or `KOVAL_TEST_`.
 - SWARog's settings: every `SWAROG_*` name (target, opt-ins, report) and `KOVAL_SWAROG`. Opt-ins come only from the `[swarog]` table below.
-- `KOVAL_HARDWARE_JSON`, which the server provides (below), and `KOVAL_LDFLAGS`, `KOVAL_C_TARGET`, `KOVAL_CC_FLAGS` and `KOVAL_SOURCE_DIR`, which it uses for C/C++ builds.
+- `KOVAL_HARDWARE_JSON`, which the server provides (below), and `KOVAL_LDFLAGS`, `KOVAL_C_TARGET`, `KOVAL_CC_FLAGS`, `KOVAL_SOURCE_DIR` and `KOVAL_FETCHED_DIR`, which it uses for C/C++ builds.
 
 Other `KOVAL_*` names are free for projects to use (for example `KOVAL_AVX2=1`).
 
@@ -832,8 +832,8 @@ CMake leaves out the `PATCH_COMMAND` of a source that is handed over.
 variable `KOVAL_FETCHED_DIR` holds `/run/in/fetched`. A project option can point
 there: `make_args = ["LIB_DIR=/run/in/fetched/lib"]`.
 
-**Not covered.** `ExternalProject_Add` has no setting for a source from outside:
-it works only when the project has an option for a source on the disk. The same
+**Not covered.** `ExternalProject_Add`, and `FetchContent_Populate` with an address in
+the call itself, have no setting for a source from outside: they work only when the project has an option for a source on the disk. The same
 holds for `file(DOWNLOAD)` and for `curl` or `git clone` in a script.
 
 #### When a build fails because it wanted to download
@@ -845,6 +845,9 @@ values CMake works out for its variables, and prints the entries:
 koval job status JOB                                       # what is missing, and why
 koval job status JOB --write-recipe my-recipe.toml --pin   # writes the table
 ```
+
+A build stops at the first source it lacks, so a later build may name further
+ones; then add `--recipe` with the recipe you have.
 
 Address, digest and commit are the project's own words. KOVAL checks their form,
 shows them and fetches nothing by itself. Often a project names only a tag, or no

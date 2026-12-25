@@ -458,6 +458,8 @@ fn a_download_is_read_in_the_project_s_own_words() {
     }
     assert!(declared(&["lib", "GIT_REPOSITORY", "https://e.com/a", "GIT_TAG", COMMIT, "PATCH_COMMAND", "x"])[0].patched);
     assert_eq!(downloads_of(&traced("ExternalProject_Add", &["lib", "URL", "https://example.com/a.tgz", "URL_HASH", &hash]))[0].problem.as_deref(), Some("external_project"));
+    let direct = traced("FetchContent_Populate", &["lib", "URL", "https://example.com/a.tgz", "URL_HASH", &hash]);
+    assert_eq!(downloads_of(&direct)[0].problem.as_deref(), Some("external_project"));
     // Secrets and escape codes of a project are not repeated.
     let d = &declared(&["lib", "URL", "https://u:hunter@example.com/a?token=s\u{1b}[2J"])[0];
     assert!(!d.url.contains("hunter") && !d.url.contains("token") && !d.url.contains('\u{1b}'), "{d:?}");
@@ -498,6 +500,12 @@ fn a_failed_build_gets_the_table_of_its_downloads() {
     crate::recipe::validate(&recipe).unwrap_or_else(|e| panic!("{e}\n{recipe}"));
     assert!(s.text().contains("[[fetch]] tag https://example.com/x  # no_commit"), "{}", s.text());
     assert!(ask(vec![get("had", None, None)], true).is_none(), "named already");
+    // Empty directories of submodules are a likely reason of a failure: said then too.
+    let j = job(IVY);
+    let note = Note { bare: vec!["had".into()], ..Default::default() };
+    let s = work_out(&Facts { job: &j, root: &root, note, failed: Some(("C/C++ build failed", "")), builder: set(IVY), limits: &LIMITS }).unwrap();
+    assert!(s.items.is_empty() && s.text().starts_with(PREFIX) && s.text().contains("had has git submodules, which are not fetched"), "{}", s.text());
+    assert_eq!(serde_json::to_value(&s).unwrap()["without_submodules"], serde_json::json!(["had"]));
     assert!(ask(vec![get("new", Some(&sha), None)], false).is_none(), "the build passed");
     std::fs::remove_dir_all(root).ok();
 }
