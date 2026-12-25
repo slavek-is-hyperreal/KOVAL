@@ -185,6 +185,9 @@ pub fn plan(
     let vm_cfg = sandbox_cfg.for_backend(backend.id()).map_err(Server)?;
     let language = backend.language();
     let cflags = backend.flags() == Flags::CFlags;
+    if cflags {
+        build_config.env.retain(|k, _| !crate::backend::c::FLAG_VARIABLES.contains(&k.as_str()));
+    }
     // From here on `job.target` is the effective target.
     let target = backend.target(job.target.as_deref(), &job.hardware);
     let effective = Job { target, ..job.clone() };

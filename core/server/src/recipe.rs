@@ -197,7 +197,7 @@ fn check(text: &str) -> Result<(), String> {
     }
     files.rules_and_defaults()?;
     let each = |text: &str| -> Result<(), String> {
-        crate::backend::c::rule_flags_by_rule(&Default::default(), &KovalToml::default(), text)?;
+        crate::backend::c::check_rule_flags(text)?;
         crate::options::arguments_of_file(text)?;
         crate::backend::c::merge_cmake_args(&crate::backend::c::toml_cmake_args(text)?, &[])?;
         crate::submodules::parse_source_cfg(text, crate::submodules::max_depth())?;
@@ -263,7 +263,9 @@ pub fn used(options: &BuildOptions) -> Option<RecipeUsed> {
 /// recipe the job had is not repeated but for these tables.
 pub fn tables_for(files: &Files, cmake_args: &[String], options: &BuildOptions) -> serde_json::Value {
     let mut all = serde_json::json!({});
-    let of_file = crate::options::c_table(files.text("c")).unwrap_or_default();
+    // Nothing is made of a table that a build would refuse.
+    let checked = crate::options::arguments_of_file(files.text("c")).and_then(|c| crate::backend::c::validate_cmake_args(&c.cmake_args).map(|_| c));
+    let Ok(of_file) = checked else { return serde_json::Value::Null };
     let mut c = serde_json::json!({});
     if let Some(dir) = options.source_dir.as_ref().or(of_file.source_dir.as_ref()) {
         c["source_dir"] = dir.as_str().into();
