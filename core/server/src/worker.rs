@@ -728,6 +728,8 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     use crate::isaguard;
     use crate::leftout::{self, Verdict};
     use crate::swarog::{self, Enable, OnViolation};
+    // The places SWARog left in assembly files, read before the build is thrown away.
+    let left_in_assembly = |dir: &Path| swarog::read_reports(dir).assembly.map(|a| a.left_text()).unwrap_or_default();
     let run = |vm_id: &str, with_swarog: bool| {
         let built = run(vm_id, with_swarog)?;
         crate::outputs::refuse_reserved(&built.out_dir).inspect_err(|_| built.cleanup())?;
@@ -821,12 +823,12 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         if let (Verdict::LeaveOut(l), OnViolation::Error) = (&verdict1, plan.policy.on_violation) {
             left_out = l.clone();
         } else if verdict1 != Verdict::Clean {
-            let text = remaining_text(&judged1) + &unread_text(&unread1);
+            let text = remaining_text(&judged1) + &unread_text(&unread1) + &left_in_assembly(&chosen.out_dir);
             if plan.policy.on_violation == OnViolation::Error {
                 chosen.cleanup();
                 return Err(format!(
                     "{}: the binaries built with SWARog still contain instructions the target CPU cannot execute \
-                     (inline assembly, .S files or prebuilt objects are not lowered); set [swarog] on_violation = \"warn\" to accept:\n{}{}",
+                     (vector code in .S files, inline assembly and prebuilt objects are not lowered); set [swarog] on_violation = \"warn\" to accept:\n{}{}",
                     swarog::CODE_ISA, text, note_32_bit(plan)
                 ));
             }
@@ -951,7 +953,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
             (other, _) => {
                 let why = match other {
                     Ok((run, _, judged2, _)) => {
-                        let t = remaining_text(&judged2);
+                        let t = remaining_text(&judged2) + &left_in_assembly(&run.out_dir);
                         run.cleanup();
                         format!("the SWARog build still has instructions outside the target:\n{}", t)
                     }
@@ -983,6 +985,9 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         }
     }
     debug_assert!(plan.policy.enable != Enable::Off);
+    if let Some(a) = meta.guest_report.as_ref().and_then(|r| r.assembly.as_ref()) {
+        meta.warnings.extend(a.warnings());
+    }
     // An exception accepts nothing of a file that is not returned.
     let gone: Vec<String> = left_out.iter().map(|l| l.file.clone()).collect();
     let returned: Vec<swarog::ScanResult> = final_judged.remaining.iter().filter(|r| !gone.contains(&r.file)).cloned().collect();
@@ -2000,7 +2005,7 @@ mod tests {
             compiler_overridden: None,
             plugin: Some(PluginIdentity {
                 swarog_version: "t".into(), commit: "t".into(), llvm_version: "19".into(), plugin_path: "/p".into(),
-                plugin_sha256: "00".into(), wrapper_sha256: String::new(), smoke_test: String::new(),
+                plugin_sha256: "00".into(), wrapper_sha256: String::new(), assembler_sha256: String::new(), smoke_test: String::new(),
             }),
         };
         let tt = crate::timetravel::parse_policy("[time_travel]\nrun = [\"prog\"]\n").unwrap().unwrap();
