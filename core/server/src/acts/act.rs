@@ -1,0 +1,132 @@
+//! What a dangerous act has to say about itself, and what the core and the
+//! factor tell it. An act decides nothing about approval; the engine
+//! ([`super::engine`]) knows nothing about plugins, accounts or keys.
+
+use crate::rolemap::Scope;
+use koval_lang::Text;
+use koval_log::event::{Factor, ForeignKey, Plugin};
+use rusqlite::Connection;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use zeroize::Zeroizing;
+
+/// What somebody asked for, as it was asked.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asked {
+    /// The row of the person who asked. Only the same person approves.
+    pub by: i64,
+    pub object: String,
+    pub values: Value,
+}
+
+/// Why no text can be made, or nothing done.
+#[derive(Debug)]
+pub enum Stop {
+    /// The act is not possible now. The person reads why; the program that
+    /// asked learns nothing of it, and the wish goes on waiting.
+    Impossible(Text),
+    /// The database failed.
+    Failed(String),
+}
+
+impl From<rusqlite::Error> for Stop {
+    fn from(e: rusqlite::Error) -> Stop {
+        Stop::Failed(e.to_string())
+    }
+}
+
+/// Secrets the person typed beside the word (a plugin's). Never in a wish, a
+/// snapshot, a text or a log.
+pub type Secrets = BTreeMap<String, Zeroizing<String>>;
+
+/// An approved act, for [`DangerousAct::apply`].
+pub struct Approval<'a> {
+    pub asked: &'a Asked,
+    /// The snapshot's state, equal to the one the person has read.
+    pub state: &'a Value,
+    pub factor: Factor,
+    pub secrets: &'a Secrets,
+}
+
+/// Something done under the same lock of the database, right after the commit.
+/// It is lost with the process: only for what lives in the process.
+pub type AtOnce = Box<dyn FnOnce(&Connection) + Send>;
+
+/// What is left to do after the commit.
+#[derive(Default)]
+pub struct After {
+    pub at_once: Option<AtOnce>,
+    /// Stored in the same transaction and given to [`DangerousAct::later`]
+    /// until that succeeds, also after a restart: the files of a purge.
+    pub later: Option<Value>,
+}
+
+/// How the log names the object of an act.
+#[derive(Debug, Clone, Default)]
+pub struct Named {
+    /// An account or another number of the database.
+    pub target: Option<u64>,
+    pub plugin: Option<Plugin>,
+    /// Words of strangers, such as a publisher's name; masked by the log.
+    pub words: Vec<(ForeignKey, String)>,
+    /// How many things: the length of a purge's list.
+    pub count: u64,
+}
+
+/// One dangerous action of the table (`rolemap::ACTIONS`).
+///
+/// The parameters are the rules: [`Self::form`] has no database, so asking
+/// looks nothing up; [`Self::text`] and [`Self::name`] have only the state, so
+/// nothing is shown that is not part of the snapshot's digest.
+pub trait DangerousAct: Send + Sync {
+    /// Its name in the table of actions, where it is marked dangerous.
+    fn action(&self) -> &'static str;
+
+    /// The scope of the action the person's roles must have.
+    fn scope(&self) -> Scope {
+        Scope::All
+    }
+
+    /// The fixed sentence a program gets for this kind of act.
+    fn sentence(&self) -> Text;
+
+    /// Whether object and values have the right form. Says only what is wrong
+    /// with the form. An act that needs a secret refuses it here by name: it
+    /// is typed later ([`Approval::secrets`]).
+    fn form(&self, object: &str, values: &Value) -> Result<(), Text>;
+
+    /// Everything the text is made from, read again before the act is done;
+    /// any difference and nothing is done. Nothing in it may change by itself
+    /// (times, counters of others), or no text would hold.
+    fn state(&self, tx: &Connection, asked: &Asked) -> Result<Value, Stop>;
+
+    /// What will happen, to what, and what cannot be undone: one paragraph
+    /// each. Words of strangers go through [`quoted`].
+    fn text(&self, state: &Value) -> Vec<Text>;
+
+    /// The name with its version, in letters any keyboard has, the same in
+    /// both languages: `doctor 0.1.0`, `policy`. Never a name a stranger chose
+    /// freely. The engine adds four characters of the snapshot.
+    fn name(&self, state: &Value) -> String;
+
+    fn named(&self, state: &Value) -> Named;
+
+    /// The change itself, inside the engine's transaction: no `BEGIN`, no
+    /// `COMMIT`, nothing outside the database. On an error all of it is taken
+    /// back and the wish is `failed`.
+    fn apply(&self, tx: &Connection, approval: &Approval) -> Result<After, String>;
+
+    /// Finishes [`After::later`]. It may have been done in part, or wholly,
+    /// before; called without the lock, repeated at every start until `Ok`.
+    fn later(&self, _conn: &Mutex<Connection>, _work: &Value) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// A stranger's words for a text: on one line, without characters that hide or
+/// turn others around, in quotation marks. Nothing is cut.
+pub fn quoted(words: &str) -> String {
+    let clean: String = words.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !crate::passes::invisible(*c)).collect();
+    format!("\"{}\"", clean.replace('"', "'"))
+}
