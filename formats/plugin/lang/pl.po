@@ -437,6 +437,18 @@ msgid "the {alg} signature does not verify"
 msgstr "podpis {alg} się nie zgadza"
 
 #: formats/plugin/src/package.rs
+msgid "this is not the package that was authorized"
+msgstr "to nie jest paczka, na którą wyrażono zgodę"
+
+#: formats/plugin/src/package.rs
+msgid "the manifest names another publisher than the keys belong to"
+msgstr "manifest wymienia innego wydawcę niż ten, do którego należą klucze"
+
+#: formats/plugin/src/package.rs
+msgid "the signatures are not those of the signer list in the manifest"
+msgstr "podpisy nie są tymi z listy podpisujących w manifeście"
+
+#: formats/plugin/src/package.rs
 msgid "not a name of a plugin package in the import folder"
 msgstr "to nie jest nazwa paczki wtyczki z folderu importu"
 
@@ -451,18 +463,6 @@ msgstr "to nie jest zwykły plik"
 #: formats/plugin/src/package.rs
 msgid "the length of the file is not what its header says"
 msgstr "długość pliku nie jest taka, jak mówi nagłówek"
-
-#: formats/plugin/src/package.rs
-msgid "this is not the package that was authorized"
-msgstr "to nie jest paczka, na którą wyrażono zgodę"
-
-#: formats/plugin/src/package.rs
-msgid "the manifest names another publisher than the keys belong to"
-msgstr "manifest wymienia innego wydawcę niż ten, do którego należą klucze"
-
-#: formats/plugin/src/package.rs
-msgid "the signatures are not those of the signer list in the manifest"
-msgstr "podpisy nie są tymi z listy podpisujących w manifeście"
 
 #: formats/plugin/src/package.rs
 msgid "the zip does not have the length that the file list gives"
@@ -529,37 +529,53 @@ msgid "the new publisher file is not signed with both active old keys"
 msgstr "nowy plik wydawcy nie jest podpisany oboma aktywnymi starymi kluczami"
 
 #: formats/plugin/src/publisher.rs
-msgid "a renewal keeps the id and has a higher counter"
-msgstr "odnowienie zachowuje identyfikator i ma wyższy licznik"
+msgid "a renewal keeps the id and raises the counter by 1 to {max}"
+msgstr "odnowienie zachowuje identyfikator i podnosi licznik o 1 do {max}"
 
 #: formats/plugin/src/publisher.rs
 msgid "a renewal cannot lift the revocation or retirement of a key"
 msgstr "odnowienie nie może cofnąć unieważnienia ani wycofania klucza"
 
 #: formats/plugin/src/publisher.rs
-msgid "two publisher files have the same id"
-msgstr "dwa pliki wydawców mają ten sam identyfikator"
+msgid "there is no such publisher"
+msgstr "nie ma takiego wydawcy"
 
 #: formats/plugin/src/publisher.rs
 msgid "the file brings a key of another publisher"
 msgstr "plik wnosi klucz innego wydawcy"
 
 #: formats/plugin/src/publisher.rs
-msgid "there is no such publisher"
-msgstr "nie ma takiego wydawcy"
+msgid "the file lifts the revocation or retirement of a key"
+msgstr "plik cofa unieważnienie albo wycofanie klucza"
 
 #: formats/plugin/src/publisher.rs
-msgid "signed with a key of no known publisher"
-msgstr "podpisano kluczem, którego nie ma żaden znany wydawca"
+msgid "two publisher files have the same id"
+msgstr "dwa pliki wydawców mają ten sam identyfikator"
+
+#: formats/plugin/src/publisher.rs
+msgid "the new file needs a higher counter"
+msgstr "nowy plik musi mieć wyższy licznik"
+
+#: formats/plugin/src/publisher.rs
+msgid "not a stored set of publishers"
+msgstr "to nie jest zapisany zbiór wydawców"
+
+#: formats/plugin/src/publisher.rs
+msgid "the set of publishers is too large"
+msgstr "zbiór wydawców jest za duży"
 
 #: formats/plugin/src/publisher.rs
 msgid "signed with a revoked key"
 msgstr "podpisano unieważnionym kluczem"
 
 #: formats/plugin/src/publisher.rs
-msgid "signed with a retired key: no new packages are taken"
-msgstr "podpisano wycofanym kluczem: nowych paczek się nie przyjmuje"
-
-#: formats/plugin/src/publisher.rs
 msgid "the two keys do not belong to a known publisher"
 msgstr "te dwa klucze nie należą do żadnego znanego wydawcy"
+
+#: formats/plugin/src/publisher.rs
+msgid "signed with a key of no known publisher"
+msgstr "podpisano kluczem, którego nie ma żaden znany wydawca"
+
+#: formats/plugin/src/publisher.rs
+msgid "signed with a retired key: no new packages are taken"
+msgstr "podpisano wycofanym kluczem: nowych paczek się nie przyjmuje"
