@@ -687,3 +687,28 @@ fn the_upgrade_ends_what_a_person_without_the_build_role_had_open() {
     assert!(!ended(kept));
     std::fs::remove_file(&file).unwrap();
 }
+
+/// What an older server knew about a lost role to build holds after the
+/// upgrade: a token from before it makes no code and starts nothing.
+#[tokio::test]
+async fn the_upgrade_remembers_a_lost_role() {
+    let shared = shared().await;
+    let w = world(&shared);
+    let now = crate::clock::unix_now();
+    let token = |iat: i64| shared.key.mint(&with(&with(&shared.idp.claims(&["koval-build"]), "sub", json!("lost")), "iat", json!(iat)));
+    let conn = db::init_db(":memory:").unwrap();
+    let row = db::upsert_principal(&conn, &shared.auth.config().issuer, "lost", db::KIND_PERSON, "oidc:x", "t").unwrap().id;
+    conn.execute("UPDATE tokens SET can_build = 0 WHERE id = ?1", [row]).unwrap();
+    // As the older version left it.
+    for column in ["kind", "build_iat", "no_build_iat", "newest_iat", "newest_rights"] {
+        conn.execute(&format!("ALTER TABLE tokens DROP COLUMN {column}"), []).ok();
+    }
+    db::migrate_tokens_table(&conn).unwrap();
+    assert!(matches!(crate::passes::make(&conn, row, PROJECT, "main", "x", now), Err(crate::passes::Refused::Role)));
+    let (before, after) = (token(now - 60), token(now + 5));
+    shared.auth.prepare(&before).await;
+    let rights = |t: &str| crate::auth::authenticate(&w.state.auth, &conn, t, crate::clock::now(), 100, false).unwrap().rights;
+    assert!(!rights(&before).allows("job.create", Scope::Own));
+    assert!(rights(&after).allows("job.create", Scope::Own));
+    crate::passes::make(&conn, row, PROJECT, "main", "x", now).unwrap();
+}

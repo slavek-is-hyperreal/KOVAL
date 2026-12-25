@@ -979,6 +979,10 @@ async fn a_token_is_read_strictly() {
     for (name, second) in [("sub", "\"user-2\""), ("aud", "\"koval-api\""), ("exp", "9999999999"), ("resource_access", "{}")] {
         bad.push((name, k.mint_raw(plain, &claims.replacen('{', &format!("{{\"{name}\":{second},"), 1))));
     }
+    let twice = claims.replacen(r#""roles":["#, r#""roles":["koval-admin"],"roles":["#, 1);
+    assert_ne!(twice, claims);
+    bad.push(("a name twice inside", k.mint_raw(plain, &twice)));
+    bad.push(("a name twice in a list", k.mint_raw(plain, &claims.replacen('{', r#"{"x":[[{"a":1,"a":1}]],"#, 1))));
     bad.push(("a list", k.mint_raw(plain, &format!("[{claims}]"))));
     let accepted: Vec<_> = futures_util::future::join_all(bad.iter().map(|(name, t)| async { (check(&v, t).await.is_ok(), *name) })).await;
     let accepted: Vec<&str> = accepted.into_iter().filter(|a| a.0).map(|a| a.1).collect();

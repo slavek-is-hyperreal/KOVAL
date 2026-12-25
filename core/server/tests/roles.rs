@@ -191,10 +191,31 @@ fn the_running_server_binds_accounts_of_before_only_by_sub() {
     db.execute("INSERT INTO tokens (token_hash, name, created_at, is_active, subject, kind) VALUES ('oidc$old', 'oidc:ada', 't', 1, 'ada', 'person')", []).unwrap();
     let issuer = || db.query_row("SELECT issuer FROM tokens WHERE subject = 'ada'", [], |r| r.get::<_, Option<String>>(0)).unwrap();
     let by_sub = std::fs::read_to_string(d.roles()).unwrap();
-    std::fs::write(d.roles(), by_sub.replace("\"people\"", "\"subject_at\": [\"oid\"], \"people\"")).unwrap();
+    std::fs::write(d.roles(), by_sub.replace("\"people\"", "\"subject_at\": [\"uid\"], \"subject_never_reused\": true, \"people\"")).unwrap();
     drop(Running::start(&d));
     assert_eq!(issuer(), None);
     std::fs::write(d.roles(), by_sub).unwrap();
     drop(Running::start(&d));
     assert_eq!(issuer().as_deref(), Some(ISSUER));
+}
+
+/// Also without a role file: whoever belongs to another issuer than the one of
+/// this start cannot sign in, and what they had open ends.
+#[test]
+fn a_start_with_another_issuer_ends_what_the_people_of_before_had_open() {
+    let d = Dir::new();
+    drop(Running::start_with(&d, false)); // makes the database
+    let db = rusqlite::Connection::open(d.0.join("db/koval.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(30)).unwrap();
+    for (id, issuer) in [(101, ISSUER), (102, "https://before.example.org")] {
+        db.execute("INSERT INTO tokens (id, token_hash, name, created_at, is_active, issuer, subject, kind) VALUES (?1, 'h' || ?1, 'oidc:x', 't', 1, ?2, 's', 'person')", rusqlite::params![id, issuer]).unwrap();
+        db.execute("INSERT INTO access_invitations (made_by, label, created_at, expires_at, code_hash) VALUES (?1, '', 1, 9999999999, 'c' || ?1)", [id]).unwrap();
+        db.execute("INSERT INTO install_grants (token_id, project, git_ref, created_at, made_from, code_expires, used_at, pass_expires) VALUES (?1, 'p', 'r', 1, 'x', 1, 1, 9999999999)", [id]).unwrap();
+    }
+    drop(Running::start_with(&d, false));
+    let open = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    for table in ["access_invitations WHERE made_by", "install_grants WHERE token_id"] {
+        assert_eq!(open(&format!("SELECT COUNT(*) FROM {table} = 102 AND ended_at IS NULL")), 0, "{table}");
+        assert_eq!(open(&format!("SELECT COUNT(*) FROM {table} = 101 AND ended_at IS NULL")), 1, "{table}");
+    }
 }

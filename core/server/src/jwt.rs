@@ -215,6 +215,7 @@ mod tests {
             key(j, Algorithm::Rs256)
         };
         assert!(key(good.clone(), Algorithm::Rs256).is_some());
+        assert!(with("key_ops", json!(["verify"])).is_some());
         // Microsoft's list names no `alg`.
         assert!(with("alg", Value::Null).is_some());
         for (bits, taken) in [(1024, false), (2040, false), (2041, false), (2047, false), (2049, true), (3072, true), (4096, true), (8192, true), (8193, false)] {
@@ -230,6 +231,8 @@ mod tests {
             ("alg", json!("PS256")),
             ("alg", json!("ES384")),
             ("use", json!("enc")),
+            ("key_ops", json!(["encrypt"])),
+            ("key_ops", json!([])),
             ("e", json!("Aw")),
             ("e", json!("AQAA")),
             ("e", json!("")),

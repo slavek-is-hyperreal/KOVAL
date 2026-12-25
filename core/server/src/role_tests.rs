@@ -423,7 +423,7 @@ async fn a_changed_file_counts_from_the_next_request_and_keeps_the_keys() {
     assert_eq!(get(&app, "/jobs", &ada).await.status, 200);
     assert_eq!(idp.jwks_hits(), 1, "the same provider is not asked again");
     let mut without_cli = local(&idp.issuer, "ES384", json!([]));
-    without_cli["providers"][0]["clients"].as_object_mut().unwrap().remove("koval-cli");
+    without_cli["providers"][0]["clients"] = json!({"koval-panel": {"ceiling": ["koval-admin"], "protected_place": true}});
     file.write(&without_cli);
     let said = file.reload(&auth.oidc, &conn).unwrap();
     assert!(said.contains("koval-cli is not in") && said.contains("nie ma koval-cli"), "{said}");
@@ -816,4 +816,120 @@ async fn a_database_of_before_gets_the_new_columns() {
     let open: i64 = conn.query_row(OPEN_INVITATIONS, [], |r| r.get(0)).unwrap();
     assert_eq!(open, 0);
     std::fs::remove_file(&at).unwrap();
+}
+
+// ---- second round -----------------------------------------------------------
+
+/// The rights are those of the newest token the server has seen: one that was
+/// issued before it has at most the same, and its own things to read.
+#[tokio::test]
+async fn an_older_token_has_no_more_than_the_newest_one() {
+    let key = TestKey::new("k1", true);
+    let idp = Idp::start(&[&key]).await;
+    let mut file = local(&idp.issuer, "ES384", json!([person("eve", &["koval-build"])]));
+    file["providers"][0]["map"].as_array_mut().unwrap().push(json!({"provider_role": "audit", "koval_roles": ["auditor"]}));
+    let auth = settings(File::new(&file).verifier());
+    let (app, conn) = auth_app(auth.clone());
+    let now = crate::clock::unix_now();
+    let token = |sub: &str, client: &str, roles: &[&str], iat: i64| {
+        key.mint(&with(&with(&with(&idp.claims(roles), "sub", json!(sub)), "azp", json!(client)), "iat", json!(iat)))
+    };
+    let hook = json!({"url": "https://example.invalid/h", "secret": "0123456789abcdef"});
+    let old = token("ada", "koval-cli", &["koval-admin"], now - 100);
+    assert_eq!(get(&app, "/tokens", &old).await.status, 200);
+    assert_eq!(get(&app, "/whoami", &token("ada", "koval-cli", &[], now - 50)).await.status, 403);
+    for (method, uri) in [("GET", "/tokens"), ("DELETE", "/tokens/999"), ("POST", "/tokens/999/restore"), ("POST", "/webhooks"), ("POST", "/build"), ("GET", "/jobs?all=true"), ("DELETE", "/access/requests/999")] {
+        let a = ask(&app, method, uri, &old, hook.clone()).await;
+        assert_eq!(a.status, 403, "{method} {uri}: {}", a.body);
+        assert!(uri.contains('?') || a.body["message"].as_str().unwrap().contains("newer sign-in"), "{method} {uri}: {}", a.body);
+    }
+    assert_eq!(get(&app, "/jobs", &old).await.status, 200, "one's own things");
+    assert_eq!(get(&app, "/whoami", &old).await.body["is_admin"], json!(false));
+    // The role is given back: a token issued later shows it.
+    assert_eq!(get(&app, "/tokens", &token("ada", "koval-cli", &["koval-admin"], now - 40)).await.status, 200);
+
+    // From administrator to builder: an older token still builds.
+    let bob = token("bob", "koval-cli", &["koval-admin"], now - 100);
+    assert_eq!(get(&app, "/tokens", &bob).await.status, 200);
+    assert_eq!(get(&app, "/jobs", &token("bob", "koval-cli", &["koval-build"], now - 50)).await.status, 200);
+    assert_eq!((get(&app, "/tokens", &bob).await.status, ask(&app, "POST", "/plan", &bob, json!({})).await.status), (403, 422));
+    // Two programs, the same roles: neither stops the other, nor does a ceiling count as a loss.
+    let first = token("kim", "koval-cli", &["koval-admin"], now - 100);
+    assert_eq!(get(&app, "/jobs", &token("kim", "gui", &["koval-admin"], now - 50)).await.status, 200);
+    assert_eq!(get(&app, "/tokens", &first).await.status, 200);
+    // What the file itself gives has no age.
+    let eve = token("eve", "koval-cli", &["koval-admin"], now - 100);
+    assert_eq!(get(&app, "/jobs", &token("eve", "koval-cli", &[], now - 50)).await.status, 200);
+    assert_eq!((get(&app, "/tokens", &eve).await.status, ask(&app, "POST", "/plan", &eve, json!({})).await.status), (403, 422));
+
+    // Also a role of root's own making.
+    let conn = conn.lock().unwrap();
+    let rights = |t: &str| auth::authenticate(&auth, &conn, t, crate::clock::now(), 1000, false).unwrap().rights;
+    let audit = token("ole", "koval-cli", &["koval-read", "audit"], now - 100);
+    assert!(rights(&audit).allows("audit.read", Scope::All));
+    rights(&token("ole", "koval-cli", &["koval-read"], now - 50));
+    assert!(!rights(&audit).allows("audit.read", Scope::All) && rights(&audit).allows("job.read", Scope::Own));
+    // A token that does not say when it was issued is no newer than any.
+    let mut timeless = idp.claims(&["koval-admin"]);
+    timeless.as_object_mut().unwrap().remove("iat");
+    assert!(!rights(&key.mint(&with(&timeless, "sub", json!("ole")))).allows("account.read", Scope::All));
+}
+
+/// Root writes more into the file: it counts for the token somebody has already.
+#[tokio::test]
+async fn a_role_from_the_file_needs_no_new_token() {
+    let key = TestKey::new("k1", true);
+    let idp = Idp::start(&[&key]).await;
+    let of = |roles: &[&str]| local(&idp.issuer, "ES384", json!([person("ada", roles)]));
+    let file = File::new(&of(&["koval-build"]));
+    let auth = settings(file.verifier());
+    let (app, conn) = auth_app(auth.clone());
+    let ada = key.mint(&with(&idp.claims(&[]), "sub", json!("ada")));
+    assert_eq!(invite(&app, &ada).await.status, 403);
+    file.write(&of(&["koval-admin"]));
+    file.reload(&auth.oidc, &conn).unwrap();
+    assert_eq!(invite(&app, &ada).await.status, 201);
+    // And back: what is open ends at the next request, with the same token.
+    file.write(&of(&["koval-build"]));
+    file.reload(&auth.oidc, &conn).unwrap();
+    assert_eq!(get(&app, "/jobs", &ada).await.status, 200);
+    assert_eq!(count(&conn, OPEN_INVITATIONS), 0);
+}
+
+#[tokio::test]
+async fn names_in_the_list_of_accounts_are_one_clean_line() {
+    let key = TestKey::new("k1", true);
+    let idp = Idp::start(&[&key]).await;
+    let (app, conn) = auth_app(settings(File::new(&local(&idp.issuer, "ES384", json!([]))).verifier()));
+    let admin = key.mint(&with(&idp.claims(&["koval-admin"]), "sub", json!("admin")));
+    let named = |name: &str| key.mint(&with(&idp.claims(&["koval-read"]), "preferred_username", json!(name)));
+    let shown = async || {
+        let list = get(&app, "/tokens", &admin).await.body;
+        let row = list.as_array().unwrap().iter().find(|r| r["id"] != json!(1)).unwrap().clone();
+        (row["id"].as_i64().unwrap(), row["name"].as_str().unwrap().to_string())
+    };
+    get(&app, "/whoami", &admin).await;
+    for (name, clean) in [("a\u{1b}[31m\u{202e}\r\nb", "oidc:a[31mb"), ("\u{200b}\n", "oidc:user-1"), (&"x".repeat(5000), &format!("oidc:{}", "x".repeat(64)))] {
+        assert_eq!(get(&app, "/whoami", &named(name)).await.body["name"], json!(clean));
+        assert_eq!(shown().await.1, clean);
+    }
+    // A blocked account changes nothing any more, and an old row is shown clean too.
+    let id = shown().await.0;
+    assert_eq!(ask(&app, "DELETE", &format!("/tokens/{id}"), &admin, Value::Null).await.status, 204);
+    assert_eq!(get(&app, "/whoami", &named("other")).await.status, 401);
+    assert_eq!(shown().await.1, format!("oidc:{}", "x".repeat(64)));
+    conn.lock().unwrap().execute("UPDATE tokens SET name = 'oidc:a' || char(27) || 'b' WHERE id = ?1", [id]).unwrap();
+    assert_eq!(shown().await.1, "oidc:ab");
+}
+
+/// `https://host/` and `https://host` are one server.
+#[test]
+fn the_servers_own_address_is_taken_without_its_last_slash() {
+    let mut f = google(json!([person("1001", &["koval-admin"])]));
+    f["providers"][0]["services"] = json!([{"client": "nightly", "subject": "5005", "koval_roles": ["koval-build"]}]);
+    let file = File::new(&f);
+    let of = |url: Option<&str>| with_role_file(file.path.clone(), file.map(), url.map(String::from), &|_| None);
+    assert_eq!(of(Some("https://builds.example.org/")).public_url.as_deref(), Some("https://builds.example.org"));
+    let hint = |c: OidcConfig| c.warnings.iter().any(|w| w.contains("KOVAL_PUBLIC_URL"));
+    assert!(hint(of(None)) && !hint(of(Some("https://builds.example.org"))));
 }

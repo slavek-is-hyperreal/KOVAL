@@ -64,8 +64,13 @@ pub(super) fn address(headers: &HeaderMap, peer: Option<&ConnectInfo<SocketAddr>
     if proxy != Some(peer) {
         return peer;
     }
+    last_forwarded(headers).unwrap_or(peer)
+}
+
+/// The last address in the last `X-Forwarded-For`: the one the named proxy added.
+fn last_forwarded(headers: &HeaderMap) -> Option<IpAddr> {
     let last = headers.get_all("x-forwarded-for").iter().next_back().and_then(|h| h.to_str().ok());
-    last.and_then(|v| v.rsplit(',').next()).and_then(forwarded).unwrap_or(peer)
+    last.and_then(|v| v.rsplit(',').next()).and_then(forwarded)
 }
 
 /// The living pass of this request. It has the limits of a principal, counted
@@ -279,6 +284,21 @@ mod tests {
         for bad in [&[(kind.clone(), "text/plain")][..], &[(kind.clone(), "")], &[(kind, "text/plain; application/json")], &[(origin, "null")]] {
             assert!(!announces_json(&headers(bad)), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn only_the_last_entry_of_the_proxy_is_read() {
+        let of = |lines: &[&[u8]]| {
+            let mut headers = HeaderMap::new();
+            lines.iter().for_each(|l| drop(headers.append("x-forwarded-for", header::HeaderValue::from_bytes(l).unwrap())));
+            last_forwarded(&headers).map(|ip| ip.to_string())
+        };
+        let client = Some("203.0.113.9".to_string());
+        assert_eq!(of(&[b"192.0.2.1, 203.0.113.9"]), client);
+        assert_eq!(of(&[b"192.0.2.1", b"203.0.113.9"]), client);
+        assert_eq!(of(&[b"\xff, 203.0.113.9"]), client, "whatever stands before it");
+        assert_eq!(of(&[b"203.0.113.9, \xff"]), None);
+        assert_eq!(of(&[]), None);
     }
 
     #[test]
