@@ -349,7 +349,7 @@ fn program(data: &[u8], elf: &Elf, seen: &mut Vec<Seen>) {
     let defined = |name: &str| elf.symbols.iter().any(|s| s.defined && s.name == name);
     let imports = |name: &str| elf.symbols.iter().any(|s| !s.defined && s.name == name);
     let upx = find(&data[..data.len().min(4096)], b"UPX!", 0).is_some() || find(data, b"UPX!", data.len().saturating_sub(64)).is_some();
-    let dense = elf.code.iter().any(|c| c.section && c.bytes.len() >= 4096 && entropy(c.bytes) > 7.2);
+    let dense = elf.code.iter().any(|c| c.bytes.len() >= 4096 && entropy(c.bytes) > 7.2);
     // A table of one empty entry is no section table.
     if upx || dense || elf.writable_code || (elf.sections <= 1 && !elf.code.is_empty()) {
         seen.push(Seen::Packed);

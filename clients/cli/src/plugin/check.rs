@@ -210,6 +210,7 @@ impl Look<'_> {
     fn file(&mut self, name: &str, data: &[u8], mode: u32, package: Option<bool>) {
         let manifest = self.manifest;
         let language = manifest.kind == PluginKind::Language;
+        let network_matters = language || manifest.kind == PluginKind::Scanner;
         let mut add = |mut f: Finding| {
             f.package = package;
             self.findings.add(f);
@@ -223,7 +224,6 @@ impl Look<'_> {
         if network_matters && in_bin && ["curl", "wget", "git", "ftp", "scp", "rsync"].contains(&base) {
             add(warning("fetcher", name, ""));
         }
-        let network_matters = language || manifest.kind == PluginKind::Scanner;
         if secret_key(base, data, self.keys) {
             add(finding(Level::Error, "private_key", name, ""));
         }
