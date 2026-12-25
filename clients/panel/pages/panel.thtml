@@ -21,6 +21,7 @@ tr:hover  { background-color: #263445; }
 .s-failed { color: #ff7b72; }
 .s-cancelled { color: #8492a3; }
 .c-dim    { color: #8492a3; }
+.c-txt    { color: #d7dde5; }
 .btn      { border-style: rounded; border-color: #3d5166; height: 3; padding-left: 1; padding-right: 1; margin-right: 1; }
 .btn:hover { border-color: #ffb454; }
 .btn-main { border-style: rounded; border-color: #ffb454; height: 3; padding-left: 1; padding-right: 1; margin-right: 1; }
@@ -38,6 +39,7 @@ tr:hover  { background-color: #263445; }
       <text class="dim" bind-show="screen=webhooks" style="margin-left: 2;">webhooks</text>
       <text class="dim" bind-show="screen=tokens" style="margin-left: 2;">Accounts</text>
       <text class="dim" bind-show="screen=install" style="margin-left: 2;">install on another computer</text>
+      <text class="dim" bind-show="screen=events" style="margin-left: 2;">event log / dziennik zdarzeń</text>
       <text class="dim" bind-show="authed=false" style="margin-left: 2;">hardware-aware builds</text>
     </box>
     <text class="dim" bind-state="who"> </text>
@@ -74,6 +76,7 @@ tr:hover  { background-color: #263445; }
     <table rows="builds" row-action="open_build" max-col="36" style="width: 78; height: 18; overflow-y: auto;">
       <tr><th width="11">STATUS</th><th>PROJECT</th><th>VERSION</th><th>WHEN</th></tr>
     </table>
+    <text class="wait" bind-show="log_warn" bind-state="log_warn" style="wrap: word;"> </text>
     <text class="err" bind-show="error" bind-state="error" style="margin-top: 1;"> </text>
   </box>
   <box bind-show="screen=builds" style="flex-direction: row; height: 3; padding-left: 1;">
@@ -81,6 +84,7 @@ tr:hover  { background-color: #263445; }
     <box class="btn" event-htmx="webhooks"><text class="txt">Webhooks</text></box>
     <box class="btn" event-htmx="install"><text class="txt">Install codes</text></box>
     <box class="btn" bind-show="is_admin" event-htmx="tokens"><text class="txt">Accounts</text></box>
+    <box class="btn" bind-show="audits_only" event-htmx="evlog"><text class="txt">Event log</text></box>
     <box class="btn" event-htmx="logout"><text class="txt">Log out</text></box>
   </box>
 
@@ -97,6 +101,7 @@ tr:hover  { background-color: #263445; }
     </box>
     <text class="dim" bind-state="d_info"> </text>
     <text class="dim" bind-show="d_recipe" bind-state="d_recipe"> </text>
+    <text class="wait" bind-show="log_warn" bind-state="log_warn" style="wrap: word;"> </text>
     <text class="err" bind-show="error" bind-state="error"> </text>
     <text class="err" bind-show="d_error" bind-state="d_error"> </text>
     <box style="flex: 1; flex-direction: column; overflow-y: scroll; scroll-anchor: end; border-style: rounded; border-color: #3d5166; padding-left: 1;">
@@ -106,6 +111,7 @@ tr:hover  { background-color: #263445; }
   </box>
   <box bind-show="screen=build" style="flex-direction: row; height: 3; padding-left: 1;">
     <box class="btn" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
+    <box class="btn" event-htmx="ev_here"><text class="txt">Events</text></box>
     <box class="btn-bad" bind-show="cancel=ask" event-htmx="cancel"><text class="txt">Cancel build</text></box>
     <box class="btn" bind-show="cancel=ask" event-htmx="ic_here"><text class="txt">Install on another computer</text></box>
     <box class="btn" bind-show="d_st=done" event-htmx="ic_here"><text class="txt">Install on another computer</text></box>
@@ -139,6 +145,7 @@ tr:hover  { background-color: #263445; }
       <text class="bad">Delete this webhook? KOVAL will stop calling it.</text>
       <text class="run" bind-state="wh_sel" style="margin-top: 1; wrap: word;"> </text>
     </box>
+    <text class="wait" bind-show="log_warn" bind-state="log_warn" style="wrap: word;"> </text>
     <text class="err" bind-show="error" bind-state="error" style="margin-top: 1;"> </text>
   </box>
   <box bind-show="screen=webhooks" style="flex-direction: row; height: 3; padding-left: 1;">
@@ -187,6 +194,7 @@ tr:hover  { background-color: #263445; }
       <text class="bad">Withdraw it? A build it has started is stopped.</text>
       <text class="txt" bind-state="ic_sel" style="wrap: word; margin-top: 1;"> </text>
     </box>
+    <text class="wait" bind-show="log_warn" bind-state="log_warn" style="wrap: word;"> </text>
     <text class="err" bind-show="error" bind-state="error"> </text>
   </box>
   <box bind-show="screen=install" style="flex-direction: row; height: 3; padding-left: 1;">
@@ -218,17 +226,63 @@ tr:hover  { background-color: #263445; }
       <text class="txt" bind-state="tk_sel" style="margin-top: 1;"> </text>
       <text class="wait" bind-state="tk_warn" style="margin-top: 1;"> </text>
     </box>
+    <text class="wait" bind-show="log_warn" bind-state="log_warn" style="wrap: word;"> </text>
     <text class="err" bind-show="error" bind-state="error" style="margin-top: 1;"> </text>
   </box>
   <box bind-show="screen=tokens" style="flex-direction: row; height: 3; padding-left: 1;">
     <box class="btn" bind-show="tk_view=list" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
     <box class="btn" bind-show="tk_view=list" event-htmx="tokens"><text class="txt">Refresh</text></box>
     <box class="btn" bind-show="tk_view=list" event-htmx="webhooks"><text class="txt">Webhooks</text></box>
+    <box bind-show="tk_view=list" style="flex-direction: row; width: 14;">
+      <box class="btn" bind-show="audits" event-htmx="evlog"><text class="txt">Event log</text></box>
+    </box>
     <box class="btn-bad" bind-show="tk_can=revoke" event-htmx="tk_revoke"><text class="txt">Revoke</text></box>
     <box class="btn-main" bind-show="tk_can=restore" event-htmx="tk_restore"><text class="txt">Restore</text></box>
     <box class="btn" bind-show="tk_view=one" event-htmx="tk_back"><text class="txt">Back</text></box>
     <box class="btn" bind-show="tk_view=sure" event-htmx="tk_back"><text class="txt">Keep it</text></box>
     <box class="btn-bad" bind-show="tk_view=sure" event-htmx="tk_revoke_yes"><text class="txt">Yes, revoke it</text></box>
     <box class="btn" bind-show="tk_view=denied" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
+  </box>
+
+  <!-- ==== the event log: everybody's (ev_mode=all) or of one build (ev_mode=build) ==== -->
+  <box bind-show="screen=events" style="flex-direction: column; height: 20; padding-left: 1; padding-right: 1;">
+    <box bind-show="ev_view=list" style="flex-direction: column;">
+      <text class="txt" bind-state="ev_head"> </text>
+      <box bind-show="ev_mode=all" style="flex-direction: column; height: 3;">
+        <input type="text" name="Search the event log" bind-value="ev_filter" placeholder="person=7 result=refused since=2h event=sign.in, then Enter" event-htmx="ev_find"
+               style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
+      </box>
+      <text class="bad" bind-show="ev_warn" bind-state="ev_warn"> </text>
+      <table rows="ev_rows" row-action="ev_pick" max-col="60" style="width: 78; height: 11; overflow-y: auto;">
+        <tr><th width="15">UTC</th><th width="17">KTO / WHO</th><th width="45">CO / WHAT</th></tr>
+      </table>
+      <text class="dim" bind-state="ev_note" style="wrap: word;"> </text>
+    </box>
+    <box bind-show="ev_view=one" style="flex-direction: column;">
+      <text class="logt" bind-state="ev_what" style="wrap: word;"> </text>
+      <text class="dim" bind-show="ev_has_words" bind-state="ev_said" style="margin-top: 1;"> </text>
+      <box style="flex-direction: column; height: 14; margin-top: 1; overflow-y: auto;">
+        <text class="logt mono" bind-state="ev_facts" style="wrap: word;"> </text>
+      </box>
+    </box>
+    <text class="wait" bind-show="log_warn" bind-state="log_warn" style="wrap: word;"> </text>
+    <text class="err" bind-show="error" bind-state="error"> </text>
+  </box>
+  <box bind-show="screen=events" style="flex-direction: row; height: 3; padding-left: 1;">
+    <box class="btn" bind-show="ev_view=one" event-htmx="ev_list"><text class="txt" bind-state="ev_l_list"> </text></box>
+    <box class="btn" bind-show="ev_view=list" event-htmx="ev_leave"><text class="txt" bind-state="ev_l_leave"> </text></box>
+    <box class="btn" bind-show="ev_view=denied" event-htmx="ev_leave"><text class="txt" bind-state="ev_l_leave"> </text></box>
+    <box bind-show="ev_view=list" style="flex-direction: row;">
+      <box class="btn" event-htmx="ev_refresh"><text class="txt" bind-state="ev_l_refresh"> </text></box>
+      <box class="btn" bind-show="ev_prev" event-htmx="ev_prev"><text class="txt" bind-state="ev_l_prev"> </text></box>
+      <box class="btn" bind-show="ev_next" event-htmx="ev_next"><text class="txt" bind-state="ev_l_next"> </text></box>
+      <box class="btn" bind-show="ev_filtered" event-htmx="ev_all"><text class="txt" bind-state="ev_l_all"> </text></box>
+    </box>
+    <box bind-show="ev_view=one" style="flex-direction: row;">
+      <box class="btn" bind-show="ev_has_person" event-htmx="ev_person"><text class="txt" bind-state="ev_l_person"> </text></box>
+      <box class="btn" bind-show="ev_has_job" event-htmx="ev_job"><text class="txt" bind-state="ev_l_job"> </text></box>
+      <box class="btn" bind-show="ev_has_kind" event-htmx="ev_kind"><text class="txt" bind-state="ev_l_kind"> </text></box>
+    </box>
+    <box class="btn" event-htmx="ev_lang"><text class="txt" bind-state="ev_l_lang"> </text></box>
   </box>
 </box>

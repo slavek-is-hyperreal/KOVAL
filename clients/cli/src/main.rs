@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 mod archive;
 mod download;
+mod eventlog;
 mod help;
 mod interrupt;
 mod link;
@@ -157,6 +158,8 @@ enum Commands {
     Logout,
     /// Make, sign and examine plugin packages (local files only)
     Plugin(plugin::PluginArgs),
+    /// Read the server's event log: what you did and what happened to your builds, or everybody's (administrators)
+    Log(eventlog::LogArgs),
     /// Print CLI and output-contract versions
     Version,
 }
@@ -516,7 +519,7 @@ fn token_chain(config: &mut Config) -> ChainTokenSource {
 }
 
 fn client(config: &Config, tokens: &dyn TokenSource) -> Result<ApiClient, KovalError> {
-    ApiClient::new(config.effective_server_url(), tokens)
+    Ok(ApiClient::new(config.effective_server_url(), tokens)?.noting(eventlog::UNWRITTEN.clone()))
 }
 
 /// Largest hardware profile file read.
@@ -1213,6 +1216,11 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
         Commands::Plugin(p) => return Ok(Some(Output::Plugin(Box::new(plugin::run(p)?)))),
         other => other,
     };
+    if let Commands::Log(a) = &command {
+        if let Some(done) = a.local() {
+            return done.map(Some);
+        }
+    }
     // These four need nothing from the file, and `explain` is where its error
     // sends the reader. Saving checks the file again, so it stays as it is.
     let mut config = match Config::load() {
@@ -1417,6 +1425,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             let had = oidc::logout(&oidc::http_client()?, &oidc::session_path())?;
             Output::LoggedOut { had_session: had }
         }
+        Commands::Log(a) => eventlog::run(&config, &tokens, r, a)?,
         Commands::Version => Output::Version { cli: env!("CARGO_PKG_VERSION") },
         Commands::Plugin(_) => return Ok(None),
     };
@@ -1454,8 +1463,12 @@ fn main() {
     match result {
         Ok(Some(out)) => {
             renderer.emit(&out);
+            eventlog::warn(&renderer);
             // `plugin check` ends with what it found.
             if let Output::Plugin(done) = &out {
+                std::process::exit(done.exit_code());
+            }
+            if let Output::Log(done) = &out {
                 std::process::exit(done.exit_code());
             }
         }
