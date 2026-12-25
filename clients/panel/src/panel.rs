@@ -102,7 +102,7 @@ pub struct Event {
 
 type Res<T> = Result<T, KovalError>;
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
@@ -127,7 +127,7 @@ fn error_patch(e: &KovalError) -> Patch {
 }
 
 /// The login screen; also clears everything the user could see before.
-fn logged_out(error: &str) -> Patch {
+pub(crate) fn logged_out(error: &str) -> Patch {
     let mut p = view::cleared();
     p.extend(account::empty());
     p.extend(view::builds(&[], 0));

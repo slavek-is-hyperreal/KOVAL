@@ -103,8 +103,8 @@ impl Shown {
         patch! {
             "ev_l_leave" => self.say(if of_a_build { text!("< Build") } else { text!("< Builds") }),
             "ev_l_refresh" => self.say(text!("Refresh")),
-            "ev_l_next" => self.say(if of_a_build { text!("Later") } else { text!("Older") }),
-            "ev_l_prev" => self.say(if of_a_build { text!("Earlier") } else { text!("Newer") }),
+            "ev_l_next" => self.say(if self.in_order() { text!("Later") } else { text!("Older") }),
+            "ev_l_prev" => self.say(if self.in_order() { text!("Earlier") } else { text!("Newer") }),
             "ev_l_all" => self.say(text!("Show all")),
             "ev_l_list" => self.say(text!("< Back")),
             "ev_l_person" => self.say(text!("This person")),
@@ -118,6 +118,11 @@ impl Shown {
                 None => self.say(text!("What everybody did (times: UTC). Search:")),
             },
         }
+    }
+
+    /// The server tells one build from its beginning, everything else from the newest line.
+    fn in_order(&self) -> bool {
+        self.query.job.is_some()
     }
 
     fn view(&self) -> View {
@@ -151,7 +156,7 @@ impl Shown {
 
     /// What the page says beside its lines.
     fn note(&self) -> Text {
-        match (self.lines.is_empty(), self.next.is_some(), self.build.is_some()) {
+        match (self.lines.is_empty(), self.next.is_some(), self.in_order()) {
             (true, true, false) => text!("Nothing that fits in this part of the log; it is not searched to the end. Press Older to go on."),
             (true, true, true) => text!("Nothing in this part of the log yet; it is not searched to the end. Press Later to go on."),
             (true, false, false) if !self.typed.is_empty() => text!("No line of the log fits."),
@@ -360,7 +365,7 @@ impl Panel {
         };
         self.with_log(s, |l| {
             // Told in the order of time, shown in the order of the server.
-            let newest_first = l.query.job.is_none();
+            let newest_first = !l.in_order();
             l.lines = page.events.iter().map(record).collect();
             if newest_first {
                 l.lines.reverse();
