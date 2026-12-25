@@ -5,15 +5,15 @@ mod common;
 
 use common::*;
 use koval_plugin_format::manifest::Manifest;
-use koval_plugin_format::package::{self, Package};
+use koval_plugin_format::package;
 use koval_plugin_format::publisher::{Publisher, Purpose};
 
-fn publishers() -> Vec<Publisher> {
+fn publishers() -> Vec<Draft> {
     vec![keys().publisher("koval-project")]
 }
 
-fn taken(path: &std::path::Path, publishers: &[Publisher]) -> bool {
-    Package::open(path, publishers, Purpose::Import).and_then(|mut p| p.verify_files()).is_ok()
+fn taken(path: &std::path::Path, publishers: &[Draft]) -> bool {
+    open(path, publishers, Purpose::Import).and_then(|mut p| p.verify_files()).is_ok()
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn seeded_damage_is_refused_and_never_panics() {
         if round % 200 == 0 {
             let mut e = renewal.clone();
             r.damage(&mut e);
-            let _ = publishers[0].renewal(&e);
+            let _ = set_of(&publishers).unwrap().renew("koval-project", &e);
         }
     }
     assert!(parsed < 10_000, "most damage is refused: {parsed}");
