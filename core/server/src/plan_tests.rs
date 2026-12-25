@@ -1566,7 +1566,11 @@ fn record(root: &Path, case: &str, files: &[(String, Vec<u8>)], v: &Variant) -> 
             let cache = schema::plan::PlanCache { status: "miss".to_string(), key: p.cache_key.clone(), reason: String::new() };
             let described = crate::plan_report::describe(&j, &p, &build, cache);
             out.push(match described {
-                Ok(d) => serde_json::to_string_pretty(&d).unwrap(),
+                // Where the settings come from decides nothing; `recipe_tests` looks at it.
+                Ok(d) => serde_json::to_string_pretty(&BuildPlan { settings: Vec::new(), ..d })
+                    .unwrap()
+                    .replace("  \"settings\": [],\n", "")
+                    .replace("  \"recipe\": null,\n", ""),
                 Err(e) => format!("describe failed: {e}"),
             });
         }
@@ -1716,3 +1720,6 @@ fn every_fixture_plans_keys_and_guest_inputs_as_pinned() {
     let lines: String = got.iter().map(|(name, text)| format!("{name} {}\n", sha(text))).collect();
     assert_eq!(lines, include_str!("plan_pinned.txt"));
 }
+
+#[path = "recipe_tests.rs"]
+mod recipe;

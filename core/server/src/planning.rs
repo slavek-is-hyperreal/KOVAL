@@ -8,6 +8,7 @@ use crate::backend::{BuildBackend, Detection, Flags};
 use crate::db;
 use crate::forge::{self, KovalToml};
 use crate::queue::Job;
+use crate::recipe::Files;
 pub(crate) use crate::worker::c_default_flags;
 use crate::worker::{
     commit_epoch, ext_link_plan, fetch_source, fetch_timeout_secs, read_project_file,
@@ -45,6 +46,8 @@ pub struct Checkout {
     pub submodules: Vec<crate::submodules::SubmoduleInfo>,
     /// Committer time of the commit (`SOURCE_DATE_EPOCH`).
     pub source_date_epoch: String,
+    /// The project's `koval.toml` and the recipe of the request.
+    pub files: Files,
     pub config: KovalToml,
     /// The effective rule configuration, before `[cache] defines`.
     pub build_config: forge::BuildConfig,
@@ -71,10 +74,11 @@ pub fn checkout(job: &Job, build_dir: &Path) -> Result<Checkout, PlanError> {
     // Git submodules, only with `[source] submodules = true`: fetched here on
     // the host at the commits the parent pins, so the build VM needs no
     // network. Recorded in the job metadata and in the cache key.
+    let project = read_project_file(&build_dir.join("koval.toml")).map_err(Project)?.unwrap_or_default();
+    let files = Files::new(project, job.options.recipe.as_deref()).map_err(Project)?;
     let submodules = {
-        let raw = read_toml(build_dir)?;
-        let mut cfg = crate::submodules::parse_source_cfg(&raw, crate::submodules::max_depth()).map_err(Project)?;
-        // The request's choice wins over `koval.toml`; the depth stays the file's.
+        let mut cfg = files.read("source", |raw| crate::submodules::parse_source_cfg(raw, crate::submodules::max_depth())).map_err(Project)?;
+        // The request's choice wins over the files; the depth stays the file's.
         cfg.submodules = job.options.submodules.unwrap_or(cfg.submodules);
         crate::submodules::fetch_submodules(build_dir, &cfg, fetch_timeout_secs(), &crate::submodules::Opts::production())
             .map_err(|e| if e.starts_with(crate::room::CODE_SERVER) { Server(e) } else { Project(e) })?
@@ -84,18 +88,9 @@ pub fn checkout(job: &Job, build_dir: &Path) -> Result<Checkout, PlanError> {
     // Deterministic per commit, so it is covered by the commit in the cache key.
     let source_date_epoch = commit_epoch(build_dir).map_err(Server)?;
 
-    let config = match read_project_file(&build_dir.join("koval.toml")).map_err(Project)? {
-        Some(content) => toml::from_str::<KovalToml>(&content)
-            .map_err(|e| Project(format!("Failed to parse koval.toml: {}", e.message())))?,
-        None => KovalToml::default(),
-    };
-
+    let config = files.rules_and_defaults().map_err(Project)?;
     let build_config = forge::effective_build_config(&job.hardware, &config, job.target.as_deref());
-    Ok(Checkout { resolved_sha, submodules, source_date_epoch, config, build_config })
-}
-
-fn read_toml(build_dir: &Path) -> Result<String, PlanError> {
-    Ok(read_project_file(&build_dir.join("koval.toml")).map_err(Project)?.unwrap_or_default())
+    Ok(Checkout { resolved_sha, submodules, source_date_epoch, files, config, build_config })
 }
 
 /// What [`plan`] needs besides the job.
@@ -117,6 +112,7 @@ pub struct Plan {
     pub resolved_sha: String,
     pub submodules: Vec<crate::submodules::SubmoduleInfo>,
     pub source_date_epoch: String,
+    pub files: Files,
     pub config: KovalToml,
     pub build_config: forge::BuildConfig,
     pub in_vm: bool,
@@ -153,7 +149,7 @@ pub fn plan(
     ctx: &Context,
     sandbox: impl FnOnce() -> Result<crate::sandbox::Config, String>,
 ) -> Result<Plan, PlanError> {
-    let Checkout { resolved_sha, submodules, source_date_epoch, config, mut build_config } = checkout;
+    let Checkout { resolved_sha, submodules, source_date_epoch, files, config, mut build_config } = checkout;
     let build_dir = ctx.build_dir;
     let submodules_cache = crate::submodules::cache_string(&submodules);
 
@@ -164,11 +160,11 @@ pub fn plan(
 
     // `[cache] defines = true`: cache sizes of the target as env for Rust builds
     // (C/C++ get -D flags below). Part of the env, so part of the cache key.
-    let cache_defines = crate::cachedefs::parse_enabled(&read_toml(build_dir)?).map_err(Project)?;
+    let cache_defines = files.read("cache", crate::cachedefs::parse_enabled).map_err(Project)?;
 
     // Detect the project and determine build mode, in `source_dir` when the
-    // request or `koval.toml` (always the root's) names one.
-    let source_dir = crate::options::source_dir(&read_toml(build_dir)?, &job.options).map_err(Project)?;
+    // request, the recipe or `koval.toml` (always the root's) names one.
+    let source_dir = files.read("c", |raw| crate::options::source_dir(raw, &job.options)).map_err(Project)?;
     let project_dir = match &source_dir {
         Some(dir) => dir.in_checkout(build_dir).map_err(Project)?,
         None => build_dir.to_path_buf(),
@@ -196,7 +192,7 @@ pub fn plan(
     // Time-travel test (`[time_travel]`): validated here, before any VM
     // starts. It needs the VM (the guest clock is set, never the host's) and
     // a target the VM can execute. Instrumented PGO builds are not run.
-    let time_travel = match crate::timetravel::parse_policy(&read_toml(build_dir)?) {
+    let time_travel = match files.read("time_travel", crate::timetravel::parse_policy) {
         Ok(Some(_)) if job.job_type == "pgo_instrument" => None,
         Ok(Some(p)) => {
             if !in_vm {
@@ -226,21 +222,20 @@ pub fn plan(
     // the project's own rules. TODO: move cflags/ldflags into forge.
     let mut c_flags = crate::backend::c::CFlags::default();
     let mut c_flags_rules = String::new();
-    let raw = read_toml(build_dir)?;
-    let swarog = swarog_plan(&raw, job, &build_config.env, backend, in_vm, &vm_cfg.rootfs).map_err(|e| {
+    let swarog = swarog_plan(files.project(), job, &build_config.env, backend, in_vm, &vm_cfg.rootfs).map_err(|e| {
         // Messages of the project's policy start with its file or a KV code;
         // the others come from reading the build image.
-        if e.starts_with("KV-") || e.starts_with("koval.toml") {
+        if e.starts_with("KV-") || e.starts_with("koval.toml") || e.starts_with("recipe") || e.starts_with("swarog.allow") {
             Project(e)
         } else {
             Server(e)
         }
     })?;
     // SWARog Ext link rules (`[swarog_ext] link`): never on by default.
-    let ext_link = ext_link_plan(&raw, backend, job.target.as_deref(), in_vm).map_err(Project)?;
+    let ext_link = files.read("swarog_ext", |raw| ext_link_plan(raw, backend, job.target.as_deref(), in_vm)).map_err(Project)?;
     let ext_link_cache = ext_link.as_ref().map(|p| p.cache_string()).unwrap_or_default();
     if cflags {
-        c_flags = crate::backend::c::rule_flags(&job.hardware, &config, &raw).map_err(Project)?;
+        c_flags = files.read("rules", |raw| crate::backend::c::rule_flags(&job.hardware, &config, raw)).map_err(Project)?;
         let defaults = c_default_flags(&job.hardware, &config, job.target.as_deref());
         c_flags.cflags.splice(0..0, defaults);
         if cache_values {
@@ -255,10 +250,10 @@ pub fn plan(
     // Extra CMake arguments: koval.toml `[c] cmake_args`, then the request's.
     // Refused host-side, before any VM starts, when the project is not built
     // with CMake (Rust, autotools, make).
-    let cmake_args = resolve_cmake_args(&detection, build_dir, job.cmake_args.as_deref().unwrap_or_default()).map_err(Project)?;
+    let cmake_args = files.read("c", |raw| resolve_cmake_args(&detection, raw, job.cmake_args.as_deref().unwrap_or_default())).map_err(Project)?;
 
     // `configure` and `make` arguments: koval.toml `[c]`, then the request's.
-    let arguments = crate::options::arguments(detection.system(), &raw, &job.options).map_err(Project)?;
+    let arguments = files.read("c", |raw| crate::options::arguments(detection.system(), raw, &job.options)).map_err(Project)?;
     // Only what changes the build and is not in another field of the key.
     let mut options_cache = if arguments.configure.is_empty() && arguments.make.is_empty() && job.options.binaries.is_empty() && source_dir.is_none() {
         String::new()
@@ -380,6 +375,7 @@ pub fn plan(
         resolved_sha,
         submodules,
         source_date_epoch,
+        files,
         config,
         build_config,
         in_vm,

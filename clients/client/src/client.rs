@@ -21,6 +21,9 @@ pub struct JobStatusView {
     /// SWARog decision and scan, time test, needed glibc. Kept as sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_metadata: Option<serde_json::Value>,
+    /// The recipe the job was asked with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<schema::RecipeUsed>,
 }
 
 /// `POST /install-codes`: a one-time code for the installer on another computer.
@@ -60,6 +63,9 @@ pub struct InstallGrant {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobSubmitted {
     pub id: String,
+    /// The recipe the server took; absent from a server that knows none.
+    #[serde(default)]
+    pub recipe: Option<schema::RecipeUsed>,
 }
 
 pub struct ApiClient {

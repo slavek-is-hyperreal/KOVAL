@@ -18,6 +18,8 @@ indicatif = "0.17"
 koval-client = { path = "../client" }
 libc = "0.2"
 sha2 = "0.10"
+# Already in the lock file (server): a written recipe is parsed and printed, never pasted together.
+toml = "0.8"
 probe = { path = "../probe" }
 schema = { path = "../../formats/schema" }
 koval-plugin-format = { path = "../../formats/plugin" }
