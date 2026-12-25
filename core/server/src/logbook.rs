@@ -189,6 +189,8 @@ pub fn note(conn: &Connection, kind: &str, job: Option<&str>, what: Option<&str>
 struct Book {
     /// `None`: it could not be opened; nothing that needs a line starts.
     log: Option<EventLog>,
+    /// Its files, for reading; also when it cannot be written.
+    dir: PathBuf,
     /// (principal, end of its token) already written as signed in.
     seen: Mutex<HashSet<(i64, Option<u64>)>>,
     healthy: AtomicBool,
@@ -234,7 +236,7 @@ impl Logbook {
                 (None, Vec::new())
             }
         };
-        let book = Logbook(Some(Arc::new(Book { log, seen: Default::default(), healthy: AtomicBool::new(true), warned: Default::default(), draining: Default::default() })));
+        let book = Logbook(Some(Arc::new(Book { log, dir, seen: Default::default(), healthy: AtomicBool::new(true), warned: Default::default(), draining: Default::default() })));
         let mut all = true;
         for act in begun {
             all &= book.resolve(conn, act);
@@ -257,6 +259,15 @@ impl Logbook {
         let done = begun.id.as_ref().is_some_and(|id| {
             conn.query_row("SELECT 1 FROM log_marks WHERE id = ?1", [id.as_str()], |_| Ok(())).optional().ok().flatten().is_some()
         });
+        // What waited for this act is not tried again.
+        if let (false, Some(snapshot)) = (done, &begun.sha384) {
+            if let Err(e) = crate::acts::not_done(conn, snapshot) {
+                // Left without an ending: the next start asks again.
+                eprintln!("event log: {}: {e}
+dziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
+                return false;
+            }
+        }
         self.log().is_some_and(|log| log.finish(&Entry::default(), begun, done))
     }
 
@@ -266,6 +277,11 @@ impl Logbook {
 
     fn log(&self) -> Option<&EventLog> {
         self.book()?.log.as_ref()
+    }
+
+    /// The folder of the log. Reading it takes no lock ([`koval_log::pages`]).
+    pub fn folder(&self) -> Option<&Path> {
+        self.book().map(|b| b.dir.as_path())
     }
 
     /// Whether something that gives rights, or starts a job, may happen now.
@@ -297,6 +313,20 @@ impl Logbook {
             // Taking rights away goes on even when the log cannot be written.
             Err(_) if act.need() == Need::Always => Ok(None),
             Err(_) => Err(()),
+        }
+    }
+
+    /// The same for an act that a factor approved, with its snapshot. `None`:
+    /// not on disk, or there is no log at all; then it must not happen.
+    pub fn begun_with(&self, entry: &Entry, act: Act, factor: Factor, named: &crate::acts::act::Named, snapshot: Digest) -> Option<Begun> {
+        self.log()?.begun(entry, act, factor, named.object.clone(), named.target, Some((named.count, snapshot))).ok().filter(|b| b.id.is_some())
+    }
+
+    /// Adds words of a stranger, masked. Without a log they are left out.
+    pub fn foreign(&self, to: Foreign, key: ForeignKey, words: &str) -> Foreign {
+        match self.log() {
+            Some(log) => to.add(&log.masker(), key, words),
+            None => to,
         }
     }
 

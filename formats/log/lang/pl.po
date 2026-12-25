@@ -1,0 +1,505 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: formats/log/src/report.rs
+msgid "{name}: {count} lines up to number {last}, confirmed by another record up to {anchored}"
+msgstr "{name}: wierszy {count}, ostatni numer {last}, potwierdzone innym wpisem do {anchored}"
+
+#: formats/log/src/report.rs
+msgid "{name}: older lines were deleted, says line {by} of lasting"
+msgstr "{name}: starsze wiersze usunięto, mówi o tym wiersz {by} klasy lasting"
+
+#: formats/log/src/report.rs
+msgid "{file} ends in half a line (normal while the server writes)"
+msgstr "{file} kończy się połową wiersza (to zwykłe, gdy serwer pisze)"
+
+#: formats/log/src/report.rs
+msgid "BROKEN: {class}, {problem}, expected number {seq}: {file} line {line}"
+msgstr "USZKODZONE: {class}, {problem}, oczekiwany numer {seq}: {file} wiersz {line}"
+
+#: formats/log/src/report.rs
+msgid "The log in {at} is NOT whole."
+msgstr "Dziennik w {at} NIE jest cały."
+
+#: formats/log/src/report.rs
+msgid "{at} holds no line of the event log: nothing was checked."
+msgstr "W {at} nie ma żadnego wiersza dziennika zdarzeń: niczego nie sprawdzono."
+
+#: formats/log/src/report.rs
+msgid "The chains in {at} are whole. A change or a cut of the very last lines of a class shows only against another record."
+msgstr "Łańcuchy w {at} są całe. Zmianę albo ucięcie ostatnich wierszy klasy widać tylko w porównaniu z innym wpisem."
+
+#: formats/log/src/tell.rs
+msgid "{what} ({size})"
+msgstr "{what} ({size})"
+
+#: formats/log/src/tell.rs
+msgid "reading one's own data"
+msgstr "odczyt własnych danych"
+
+#: formats/log/src/tell.rs
+msgid "reading a build and its log"
+msgstr "odczyt zlecenia i jego logu"
+
+#: formats/log/src/tell.rs
+msgid "downloading a program"
+msgstr "pobranie programu"
+
+#: formats/log/src/tell.rs
+msgid "planning a build"
+msgstr "plan budowania"
+
+#: formats/log/src/tell.rs
+msgid "starting a build"
+msgstr "rozpoczęcie budowania"
+
+#: formats/log/src/tell.rs
+msgid "cancelling a build"
+msgstr "anulowanie budowania"
+
+#: formats/log/src/tell.rs
+msgid "reading a profile"
+msgstr "odczyt profilu"
+
+#: formats/log/src/tell.rs
+msgid "sending a profile"
+msgstr "wysłanie profilu"
+
+#: formats/log/src/tell.rs
+msgid "adding a webhook"
+msgstr "dodanie webhooka"
+
+#: formats/log/src/tell.rs
+msgid "reading webhooks"
+msgstr "odczyt webhooków"
+
+#: formats/log/src/tell.rs
+msgid "deleting a webhook"
+msgstr "usunięcie webhooka"
+
+#: formats/log/src/tell.rs
+msgid "reading accounts"
+msgstr "odczyt listy kont"
+
+#: formats/log/src/tell.rs
+msgid "blocking an account"
+msgstr "zablokowanie konta"
+
+#: formats/log/src/tell.rs
+msgid "reading about plugins"
+msgstr "odczyt informacji o wtyczkach"
+
+#: formats/log/src/tell.rs
+msgid "importing a plugin"
+msgstr "wczytanie wtyczki"
+
+#: formats/log/src/tell.rs
+msgid "disabling a plugin"
+msgstr "wyłączenie wtyczki"
+
+#: formats/log/src/tell.rs
+msgid "authorizing a plugin"
+msgstr "dopuszczenie wtyczki"
+
+#: formats/log/src/tell.rs
+msgid "removing a plugin"
+msgstr "usunięcie wtyczki"
+
+#: formats/log/src/tell.rs
+msgid "emptying the cache"
+msgstr "opróżnienie pamięci podręcznej"
+
+#: formats/log/src/tell.rs
+msgid "making an install code"
+msgstr "utworzenie kodu instalacyjnego"
+
+#: formats/log/src/tell.rs
+msgid "withdrawing an install code"
+msgstr "wycofanie kodu instalacyjnego"
+
+#: formats/log/src/tell.rs
+msgid "reading second factors"
+msgstr "odczyt drugich składników logowania"
+
+#: formats/log/src/tell.rs
+msgid "removing a second factor"
+msgstr "usunięcie drugiego składnika logowania"
+
+#: formats/log/src/tell.rs
+msgid "adding a second factor"
+msgstr "dodanie drugiego składnika logowania"
+
+#: formats/log/src/tell.rs
+msgid "changing notices"
+msgstr "zmiana powiadomień"
+
+#: formats/log/src/tell.rs
+msgid "getting fewer notices"
+msgstr "ograniczenie powiadomień"
+
+#: formats/log/src/tell.rs
+msgid "invitations and requests for access"
+msgstr "zaproszenia i prośby o dostęp"
+
+#: formats/log/src/tell.rs
+msgid "reading the event log"
+msgstr "odczyt dziennika zdarzeń"
+
+#: formats/log/src/tell.rs
+msgid "locking an administrator out"
+msgstr "odcięcie administratora"
+
+#: formats/log/src/tell.rs
+msgid "changing the policy"
+msgstr "zmiana zasad"
+
+#: formats/log/src/tell.rs
+msgid "unblocking an account"
+msgstr "odblokowanie konta"
+
+#: formats/log/src/tell.rs
+msgid "revoking a signing key"
+msgstr "unieważnienie klucza podpisu"
+
+#: formats/log/src/tell.rs
+msgid "deleting data of others"
+msgstr "usunięcie danych innych osób"
+
+#: formats/log/src/tell.rs
+msgid "not signed in"
+msgstr "brak zalogowania"
+
+#: formats/log/src/tell.rs
+msgid "wrong role"
+msgstr "niewłaściwa rola"
+
+#: formats/log/src/tell.rs
+msgid "no permission"
+msgstr "brak uprawnienia"
+
+#: formats/log/src/tell.rs
+msgid "not on the list"
+msgstr "spoza listy"
+
+#: formats/log/src/tell.rs
+msgid "bad request"
+msgstr "błędne zapytanie"
+
+#: formats/log/src/tell.rs
+msgid "expired"
+msgstr "po terminie"
+
+#: formats/log/src/tell.rs
+msgid "too large"
+msgstr "za duże"
+
+#: formats/log/src/tell.rs
+msgid "too often"
+msgstr "za często"
+
+#: formats/log/src/tell.rs
+msgid "the account is blocked"
+msgstr "konto jest zablokowane"
+
+#: formats/log/src/tell.rs
+msgid "disabled"
+msgstr "wyłączone"
+
+#: formats/log/src/tell.rs
+msgid "out of time"
+msgstr "przekroczony czas"
+
+#: formats/log/src/tell.rs
+msgid "crashed"
+msgstr "awaria"
+
+#: formats/log/src/tell.rs
+msgid "no second factor"
+msgstr "brak drugiego składnika"
+
+#: formats/log/src/tell.rs
+msgid "wrong proof"
+msgstr "błędne potwierdzenie"
+
+#: formats/log/src/tell.rs
+msgid "by its owner"
+msgstr "przez właściciela"
+
+#: formats/log/src/tell.rs
+msgid "by an administrator"
+msgstr "przez administratora"
+
+#: formats/log/src/tell.rs
+msgid "the log is full"
+msgstr "dziennik jest pełny"
+
+#: formats/log/src/tell.rs
+msgid "another reason"
+msgstr "inny powód"
+
+#: formats/log/src/tell.rs
+msgid "root"
+msgstr "root"
+
+#: formats/log/src/tell.rs
+msgid "belongs to {n}"
+msgstr "należy do {n}"
+
+#: formats/log/src/tell.rs
+msgid "person {n}"
+msgstr "osoba {n}"
+
+#: formats/log/src/tell.rs
+msgid "yours"
+msgstr "Twoje"
+
+#: formats/log/src/tell.rs
+msgid "you"
+msgstr "Ty"
+
+#: formats/log/src/tell.rs
+msgid "an administrator"
+msgstr "administrator"
+
+#: formats/log/src/tell.rs
+msgid "the server"
+msgstr "serwer"
+
+#: formats/log/src/tell.rs
+msgid "{what}, person {target}"
+msgstr "{what}, osoba {target}"
+
+#: formats/log/src/tell.rs
+msgid "signed in"
+msgstr "logowanie"
+
+#: formats/log/src/tell.rs
+msgid "sign-in refused: {why}"
+msgstr "odmowa logowania: {why}"
+
+#: formats/log/src/tell.rs
+msgid "request allowed: {what}"
+msgstr "dozwolono: {what}"
+
+#: formats/log/src/tell.rs
+msgid "request refused: {what}"
+msgstr "odmówiono: {what}"
+
+#: formats/log/src/tell.rs
+msgid "build queued"
+msgstr "budowanie w kolejce"
+
+#: formats/log/src/tell.rs
+msgid "build started"
+msgstr "początek budowania"
+
+#: formats/log/src/tell.rs
+msgid "build done in {time}"
+msgstr "budowanie gotowe, czas {time}"
+
+#: formats/log/src/tell.rs
+msgid "build failed after {time}"
+msgstr "budowanie nieudane, czas {time}"
+
+#: formats/log/src/tell.rs
+msgid "build cancelled"
+msgstr "budowanie anulowane"
+
+#: formats/log/src/tell.rs
+msgid "build cancelled: {why}"
+msgstr "budowanie anulowane: {why}"
+
+#: formats/log/src/tell.rs
+msgid "sources fetched"
+msgstr "źródła pobrane"
+
+#: formats/log/src/tell.rs
+msgid "found in the cache, not built again"
+msgstr "wynik był w pamięci podręcznej, bez ponownego budowania"
+
+#: formats/log/src/tell.rs
+msgid "result kept in the cache"
+msgstr "wynik zachowany w pamięci podręcznej"
+
+#: formats/log/src/tell.rs
+msgid "cache emptied: {count} results, {size}"
+msgstr "pamięć podręczna opróżniona, wyników: {count}, {size}"
+
+#: formats/log/src/tell.rs
+msgid "result signed with the key {key}"
+msgstr "wynik podpisany kluczem {key}"
+
+#: formats/log/src/tell.rs
+msgid "result signed"
+msgstr "wynik podpisany"
+
+#: formats/log/src/tell.rs
+msgid "result downloaded"
+msgstr "wynik pobrany"
+
+#: formats/log/src/tell.rs
+msgid "webhook sent"
+msgstr "webhook wysłany"
+
+#: formats/log/src/tell.rs
+msgid "webhook could not be sent"
+msgstr "webhooka nie udało się wysłać"
+
+#: formats/log/src/tell.rs
+msgid "install code {n} made"
+msgstr "kod instalacyjny {n} utworzony"
+
+#: formats/log/src/tell.rs
+msgid "install code {n} used"
+msgstr "kod instalacyjny {n} użyty"
+
+#: formats/log/src/tell.rs
+msgid "install code {n} started a build"
+msgstr "kod instalacyjny {n} rozpoczął budowanie"
+
+#: formats/log/src/tell.rs
+msgid "install code {n} withdrawn"
+msgstr "kod instalacyjny {n} wycofany"
+
+#: formats/log/src/tell.rs
+msgid "invitation {n} made"
+msgstr "zaproszenie {n} utworzone"
+
+#: formats/log/src/tell.rs
+msgid "invitation {n} withdrawn"
+msgstr "zaproszenie {n} wycofane"
+
+#: formats/log/src/tell.rs
+msgid "request for access {n} came in"
+msgstr "wpłynęła prośba o dostęp {n}"
+
+#: formats/log/src/tell.rs
+msgid "request for access {n} closed"
+msgstr "prośba o dostęp {n} zamknięta"
+
+#: formats/log/src/tell.rs
+msgid "wrong invitation password"
+msgstr "błędne hasło zaproszenia"
+
+#: formats/log/src/tell.rs
+msgid "break-glass token made"
+msgstr "utworzony token awaryjny"
+
+#: formats/log/src/tell.rs
+msgid "role file taken"
+msgstr "plik ról przyjęty"
+
+#: formats/log/src/tell.rs
+msgid "role file refused"
+msgstr "plik ról odrzucony"
+
+#: formats/log/src/tell.rs
+msgid "new signing key {key}"
+msgstr "nowy klucz podpisu {key}"
+
+#: formats/log/src/tell.rs
+msgid "signing key {key} revoked"
+msgstr "klucz podpisu {key} unieważniony"
+
+#: formats/log/src/tell.rs
+msgid "a program asks for: {act}; nothing has happened yet"
+msgstr "program prosi o: {act}; nic się jeszcze nie stało"
+
+#: formats/log/src/tell.rs
+msgid "not approved: {act}: {why}"
+msgstr "niezatwierdzone: {act}: {why}"
+
+#: formats/log/src/tell.rs
+msgid "not approved: {why}"
+msgstr "niezatwierdzone: {why}"
+
+#: formats/log/src/tell.rs
+msgid "the person said no to: {act}"
+msgstr "osoba odmówiła: {act}"
+
+#: formats/log/src/tell.rs
+msgid "\"I did not ask for this\": {act}; {count} requests of that program ended"
+msgstr "„To nie moja prośba”: {act}; zakończone prośby tego programu: {count}"
+
+#: formats/log/src/tell.rs
+msgid "begins: {act}"
+msgstr "początek: {act}"
+
+#: formats/log/src/tell.rs
+msgid "done: {act}"
+msgstr "wykonane: {act}"
+
+#: formats/log/src/tell.rs
+msgid "NOT done: {act}"
+msgstr "NIE wykonane: {act}"
+
+#: formats/log/src/tell.rs
+msgid "account blocked"
+msgstr "konto zablokowane"
+
+#: formats/log/src/tell.rs
+msgid "setting changed: {what}"
+msgstr "zmienione ustawienie: {what}"
+
+#: formats/log/src/tell.rs
+msgid "server started, version {version}"
+msgstr "start serwera, wersja {version}"
+
+#: formats/log/src/tell.rs
+msgid "server stopped, version {version}"
+msgstr "zatrzymanie serwera, wersja {version}"
+
+#: formats/log/src/tell.rs
+msgid "sign of life of the log"
+msgstr "znak życia dziennika"
+
+#: formats/log/src/tell.rs
+msgid "states of builds asked for {count} times in one minute"
+msgstr "pytania o stan zleceń w ciągu minuty: {count}"
+
+#: formats/log/src/tell.rs
+msgid "{count} more refusals, only counted"
+msgstr "kolejne odmowy, tylko policzone: {count}"
+
+#: formats/log/src/tell.rs
+msgid "{count} requests without a valid identity from {address}"
+msgstr "zapytania bez ważnej tożsamości z {address}: {count}"
+
+#: formats/log/src/tell.rs
+msgid "address {address} of the line {of}"
+msgstr "adres {address} do wiersza {of}"
+
+#: formats/log/src/tell.rs
+msgid "{count} LINES WERE LOST: they could not be written"
+msgstr "UTRACONE WIERSZE: {count}, nie dało się ich zapisać"
+
+#: formats/log/src/tell.rs
+msgid "half a line set aside after a crash, in {file}"
+msgstr "połowa wiersza odłożona po awarii, w {file}"
+
+#: formats/log/src/tell.rs
+msgid "server restored from a backup"
+msgstr "serwer odtworzony z kopii zapasowej"
+
+#: formats/log/src/tell.rs
+msgid "file of the log finished: {file}"
+msgstr "zamknięty plik dziennika: {file}"
+
+#: formats/log/src/tell.rs
+msgid "old file of the log deleted: {file}"
+msgstr "usunięty stary plik dziennika: {file}"
+
+#: formats/log/src/tell.rs
+msgid "a line that this version cannot read"
+msgstr "wiersz, którego ta wersja nie umie odczytać"
+
+#: formats/log/src/tell.rs
+msgid "plugin {plugin}: {said}"
+msgstr "wtyczka {plugin}: {said}"
+
+#: formats/log/src/tell.rs
+msgid "{what} ({times} times)"
+msgstr "{what} (razy: {times})"
