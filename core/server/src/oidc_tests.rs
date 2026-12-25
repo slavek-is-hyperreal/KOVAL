@@ -59,6 +59,10 @@ struct IdpState {
     jwks_hits: Arc<AtomicUsize>,
     disc_hits: Arc<AtomicUsize>,
     discovery_issuer: Arc<Mutex<Option<String>>>,
+    /// The key set answers 503 while this is set.
+    broken: Arc<std::sync::atomic::AtomicBool>,
+    /// How long the key set takes, in milliseconds.
+    slow: Arc<AtomicUsize>,
 }
 
 pub(crate) struct Idp {
@@ -73,9 +77,13 @@ async fn discovery(State(s): State<IdpState>) -> Json<Value> {
     Json(json!({ "issuer": iss, "jwks_uri": format!("{base}/jwks") }))
 }
 
-async fn jwks(State(s): State<IdpState>) -> Json<Value> {
+async fn jwks(State(s): State<IdpState>) -> Result<Json<Value>, axum::http::StatusCode> {
     s.jwks_hits.fetch_add(1, Ordering::SeqCst);
-    Json(json!({ "keys": *s.keys.lock().unwrap() }))
+    tokio::time::sleep(Duration::from_millis(s.slow.load(Ordering::SeqCst) as u64)).await;
+    if s.broken.load(Ordering::SeqCst) {
+        return Err(axum::http::StatusCode::SERVICE_UNAVAILABLE);
+    }
+    Ok(Json(json!({ "keys": *s.keys.lock().unwrap() })))
 }
 
 impl Idp {
@@ -86,6 +94,8 @@ impl Idp {
             jwks_hits: Arc::new(AtomicUsize::new(0)),
             disc_hits: Arc::new(AtomicUsize::new(0)),
             discovery_issuer: Arc::new(Mutex::new(None)),
+            broken: Default::default(),
+            slow: Default::default(),
         };
         let app = Router::new()
             .route("/.well-known/openid-configuration", get(discovery))
@@ -758,7 +768,13 @@ async fn provider_answering(keys: axum::response::Response<String>) -> String {
     let issuer = base.clone();
     let app = Router::new()
         .route("/.well-known/openid-configuration", get(move || async move { Json(json!({ "issuer": issuer, "jwks_uri": format!("{issuer}/jwks") })) }))
-        .route("/jwks", get(move || async move { keys }));
+        .route(
+            "/jwks",
+            get(move || {
+                let keys = keys.clone();
+                async move { keys }
+            }),
+        );
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     base
 }
@@ -779,4 +795,65 @@ async fn keys_in_a_redirect_an_error_or_a_huge_answer_do_not_count() {
         let r = check(&v, &k.mint(&with(&idp.claims(&["koval-read"]), "iss", json!(base)))).await;
         assert_eq!(r.is_ok(), good, "{status}, {size} bytes: {r:?}");
     }
+}
+
+/// The provider stops answering: the last keys stay good for an hour after it
+/// gave them, it is asked every 30 seconds at most, and once it is back all is
+/// as before.
+#[tokio::test]
+async fn an_outage_of_the_provider_throws_nobody_out_for_an_hour() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let (now, clock) = test_clock();
+    let v = OidcVerifier::with_clock(idp.cfg(), clock);
+    let token = k.mint(&idp.claims(&["koval-read"]));
+    let pass = |s: u64| *now.lock().unwrap() += Duration::from_secs(s);
+    assert!(check(&v, &token).await.is_ok());
+    pass(599);
+    assert!(check(&v, &token).await.is_ok());
+    assert_eq!(idp.jwks_hits(), 1, "fresh keys are not asked for again");
+    idp.st.broken.store(true, Ordering::SeqCst);
+    pass(61);
+    for _ in 0..20 {
+        assert!(check(&v, &token).await.is_ok(), "11 minutes");
+    }
+    assert_eq!(idp.jwks_hits(), 2, "one attempt in 30 seconds");
+    pass(31);
+    assert!(check(&v, &token).await.is_ok());
+    assert_eq!(idp.jwks_hits(), 3);
+    pass(3600 - 599 - 61 - 31 - 1);
+    assert!(check(&v, &token).await.is_ok(), "just under an hour");
+    pass(31);
+    let hits = idp.jwks_hits();
+    for _ in 0..20 {
+        assert_eq!(check(&v, &token).await, Err(OidcError::Invalid("unknown key")), "more than an hour");
+    }
+    assert_eq!(idp.jwks_hits(), hits + 1);
+    idp.st.broken.store(false, Ordering::SeqCst);
+    pass(31);
+    assert!(check(&v, &token).await.is_ok(), "the provider is back");
+}
+
+/// While one request asks a slow provider, others with a known key do not wait,
+/// and a client that hangs up does not stop the question.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_provider_holds_up_one_request_and_a_hang_up_loses_no_keys() {
+    let (old, new) = (TestKey::new("old", true), TestKey::new("new", true));
+    let idp = Idp::start(&[&old]).await;
+    let (now, clock) = test_clock();
+    let v = Arc::new(OidcVerifier::with_clock(idp.cfg(), clock));
+    let token = |k: &TestKey| k.mint(&idp.claims(&["koval-read"]));
+    assert!(check(&v, &token(&old)).await.is_ok());
+    idp.set_keys(&[&new]);
+    idp.st.slow.store(1500, Ordering::SeqCst);
+    *now.lock().unwrap() += Duration::from_secs(700);
+    // This one asks, and is gone before the answer.
+    assert!(tokio::time::timeout(Duration::from_millis(300), v.prepare(&token(&old))).await.is_err());
+    let start = Instant::now();
+    assert!(check(&v, &token(&old)).await.is_ok());
+    assert!(start.elapsed() < Duration::from_millis(700), "waited {:?}", start.elapsed());
+    // An unknown key waits for the question that is under way.
+    assert!(check(&v, &token(&new)).await.is_ok());
+    assert_eq!(check(&v, &token(&old)).await, Err(OidcError::Invalid("unknown key")));
+    assert_eq!(idp.jwks_hits(), 2);
 }

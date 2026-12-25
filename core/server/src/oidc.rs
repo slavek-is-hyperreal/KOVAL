@@ -14,6 +14,13 @@ use std::time::{Duration, Instant};
 
 /// Minimum time between two JWKS fetches, whatever the cause.
 pub const JWKS_MIN_REFETCH: Duration = Duration::from_secs(30);
+/// Keys older than this are asked for again although they are known: a key the
+/// provider has removed must not stay good.
+pub const JWKS_FRESH: Duration = Duration::from_secs(10 * 60);
+/// While the provider does not answer, the last keys stay good this long after
+/// it gave them (as long as `rotate-keys.sh` keeps an old key); then nobody
+/// signs in with a token until it answers. Break-glass needs no keys.
+pub const JWKS_KEEP: Duration = Duration::from_secs(3600);
 /// The largest discovery document or key set that is read.
 const MAX_DOCUMENT: usize = 512 * 1024;
 /// Allowed clock skew for `exp` and `nbf`.
@@ -251,6 +258,14 @@ struct KeySource {
     jwks_uri: RwLock<Option<String>>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Have {
+    Fresh,
+    /// Still good; the provider should be asked again.
+    Old,
+    No,
+}
+
 pub struct OidcVerifier {
     cfg: OidcConfig,
     map: std::sync::OnceLock<RoleMap>,
@@ -340,22 +355,29 @@ impl OidcVerifier {
     }
 
     /// Makes sure the key for `token`'s `kid` is cached, asking the provider
-    /// when it is unknown. At most one fetch per `JWKS_MIN_REFETCH` for the
-    /// whole process, whatever the cause, so a flood of bogus `kid`s cannot
-    /// hammer Keycloak. Tokens with a disallowed algorithm or without `kid`
-    /// never trigger a fetch.
+    /// when it is unknown or was given more than `JWKS_FRESH` ago. At most one
+    /// fetch per `JWKS_MIN_REFETCH` for the whole process, whatever the cause
+    /// and also after a failure, so a flood of bogus `kid`s cannot hammer
+    /// Keycloak. Tokens with a disallowed algorithm or without `kid` never
+    /// trigger a fetch.
     pub async fn prepare(&self, token: &str) {
         let Ok(h) = decode_header(token) else { return };
         if !self.cfg.algs.contains(&h.alg) {
             return;
         }
         let Some(kid) = h.kid else { return };
-        if self.has_key(&kid) {
-            return;
-        }
-        let mut last = self.last_fetch.clone().lock_owned().await;
+        let mut last = match self.have(&kid) {
+            Have::Fresh => return,
+            // One request asks; the others go on with the key they have, so a
+            // provider that hangs does not hold up everybody.
+            Have::Old => match self.last_fetch.clone().try_lock_owned() {
+                Ok(l) => l,
+                Err(_) => return,
+            },
+            Have::No => self.last_fetch.clone().lock_owned().await,
+        };
         // Another request may have fetched while this one waited for the lock.
-        if self.has_key(&kid) {
+        if self.have(&kid) == Have::Fresh {
             return;
         }
         let now = (self.clock)();
@@ -363,14 +385,34 @@ impl OidcVerifier {
             return;
         }
         *last = Some(now);
-        match self.source.fetch().await {
-            Ok(map) => *self.source.keys.write().unwrap() = (map, Some(now)),
-            Err(e) => eprintln!("oidc: JWKS fetch failed: {e}"),
+        // A task of its own: a client that hangs up does not stop the fetch it
+        // caused, or somebody could keep new keys away from the server.
+        let source = self.source.clone();
+        let fetch = tokio::spawn(async move {
+            match source.fetch().await {
+                Ok(map) => *source.keys.write().unwrap() = (map, Some(now)),
+                Err(e) => eprintln!("oidc: JWKS fetch failed: {e}"),
+            }
+            drop(last);
+        });
+        if let Err(e) = fetch.await {
+            eprintln!("oidc: JWKS fetch failed: {e}");
         }
     }
 
-    fn has_key(&self, kid: &str) -> bool {
-        self.source.keys.read().unwrap().0.contains_key(kid)
+    /// The key of this `kid`, unless the provider gave it too long ago.
+    fn key(&self, kid: &str) -> Option<(CachedKey, Duration)> {
+        let keys = self.source.keys.read().unwrap();
+        let age = (self.clock)().saturating_duration_since(keys.1?);
+        keys.0.get(kid).filter(|_| age < JWKS_KEEP).map(|k| (k.clone(), age))
+    }
+
+    fn have(&self, kid: &str) -> Have {
+        match self.key(kid) {
+            Some((_, age)) if age < JWKS_FRESH => Have::Fresh,
+            Some(_) => Have::Old,
+            None => Have::No,
+        }
     }
 
     /// Tests only: who a token lets in.
@@ -388,7 +430,7 @@ impl OidcVerifier {
             return Err(OidcError::Invalid("algorithm not allowed"));
         }
         let kid = header.kid.ok_or(OidcError::Invalid("missing kid"))?;
-        let ck = self.source.keys.read().unwrap().0.get(&kid).cloned().ok_or(OidcError::Invalid("unknown key"))?;
+        let (ck, _) = self.key(&kid).ok_or(OidcError::Invalid("unknown key"))?;
         // Key family must match the header algorithm (no key confusion).
         if ck.alg != header.alg {
             return Err(OidcError::Invalid("algorithm does not match key"));
