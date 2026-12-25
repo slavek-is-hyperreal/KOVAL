@@ -37,16 +37,35 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers.get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()).and_then(|s| s.strip_prefix("Bearer "))
 }
 
+/// The address in `KOVAL_TRUSTED_PROXY`. The server does not start with a
+/// value that is none: all clients would be counted as one without a word.
+pub fn trusted_proxy(value: Option<&str>) -> Result<Option<IpAddr>, String> {
+    let Some(v) = value.map(str::trim).filter(|v| !v.is_empty()) else { return Ok(None) };
+    v.parse::<IpAddr>().map(|ip| Some(ip.to_canonical())).map_err(|_| {
+        format!(
+            "koval-server: KOVAL_TRUSTED_PROXY={v} is not an IP address (one address, without a port or a network).\n\
+             koval-server: KOVAL_TRUSTED_PROXY={v} nie jest adresem IP (jeden adres, bez portu i bez sieci)."
+        )
+    })
+}
+
+/// One entry of `X-Forwarded-For`: an address, also in brackets, also with a port.
+fn forwarded(entry: &str) -> Option<IpAddr> {
+    let e = entry.trim();
+    let bare = e.strip_prefix('[').and_then(|e| e.strip_suffix(']')).unwrap_or(e);
+    bare.parse::<IpAddr>().or_else(|_| e.parse::<SocketAddr>().map(|a| a.ip())).ok().map(|ip| ip.to_canonical())
+}
+
 /// The address a request came from. Behind the proxy named by
 /// `KOVAL_TRUSTED_PROXY` it is the last address that proxy added.
 fn address(headers: &HeaderMap, peer: Option<&ConnectInfo<SocketAddr>>) -> IpAddr {
     let peer = peer.map(|c| c.0.ip().to_canonical()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
-    let proxy: Option<IpAddr> = std::env::var("KOVAL_TRUSTED_PROXY").ok().and_then(|p| p.trim().parse().ok());
+    let proxy = trusted_proxy(std::env::var("KOVAL_TRUSTED_PROXY").ok().as_deref()).ok().flatten();
     if proxy != Some(peer) {
         return peer;
     }
-    let forwarded = headers.get_all("x-forwarded-for").iter().next_back().and_then(|h| h.to_str().ok());
-    forwarded.and_then(|v| v.rsplit(',').next()).and_then(|v| v.trim().parse().ok()).unwrap_or(peer)
+    let last = headers.get_all("x-forwarded-for").iter().next_back().and_then(|h| h.to_str().ok());
+    last.and_then(|v| v.rsplit(',').next()).and_then(forwarded).unwrap_or(peer)
 }
 
 /// The living pass of this request. It has the limits of a principal, counted
@@ -228,6 +247,27 @@ pub async fn exchange_handler(State(state): State<AppState>, peer: Option<Connec
                 throttle.wrong(from, now);
             }
             refusal(e)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_of_a_proxy_are_read_in_every_spelling() {
+        for (entry, ip) in [(" 192.0.2.1", "192.0.2.1"), ("192.0.2.1:4711", "192.0.2.1"), ("::ffff:192.0.2.1", "192.0.2.1"), ("2001:db8::1", "2001:db8::1"), ("[2001:db8::1]", "2001:db8::1"), ("[2001:db8::1]:80", "2001:db8::1")] {
+            assert_eq!(forwarded(entry), Some(ip.parse().unwrap()), "{entry}");
+        }
+        for entry in ["", "unknown", "_hidden", "192.0.2", "192.0.2.1:x", "[192.0.2.1"] {
+            assert_eq!(forwarded(entry), None, "{entry}");
+        }
+        assert_eq!(trusted_proxy(Some("::ffff:127.0.0.1")), trusted_proxy(Some(" 127.0.0.1 ")));
+        assert_eq!(trusted_proxy(Some(" ")), Ok(None));
+        for bad in ["localhost", "10.0.0.0/8", "127.0.0.1:80", "127.0.0.1,10.0.0.1"] {
+            let e = trusted_proxy(Some(bad)).unwrap_err();
+            assert!(e.contains("is not an IP address") && e.contains("nie jest adresem IP"), "{e}");
         }
     }
 }
