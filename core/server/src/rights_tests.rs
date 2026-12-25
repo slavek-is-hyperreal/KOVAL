@@ -205,7 +205,7 @@ async fn send(w: &World, method: &str, uri: &str, bearer: Option<&str>, kind: &s
     let res = crate::router(w.state.clone()).oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
     let (status, headers) = (res.status().as_u16(), res.headers().clone());
     // A log stream has no end; nothing here reads one.
-    let body = if uri.ends_with("/stream") {
+    let body = if uri.ends_with("/stream") && status == 200 {
         String::new()
     } else {
         String::from_utf8_lossy(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).into_owned()
@@ -494,7 +494,7 @@ async fn a_foreign_thing_and_a_missing_one_are_one_answer() {
             let missing = cell(&shared, method, path, "missing", caller).await;
             assert!(foreign.status == 404 && !admin_route || foreign.status == 403, "{method} {path} {caller}: {}", foreign.status);
             assert_eq!((foreign.status, &foreign.body, &foreign.headers), (missing.status, &missing.body, &missing.headers), "{method} {path} {caller}");
-            assert!(!foreign.body.is_empty() || path.ends_with("/stream"), "{method} {path}");
+            assert!(!foreign.body.is_empty(), "{method} {path}");
             seen += 1;
         }
     }

@@ -269,7 +269,7 @@ fn bundle_of(api: &ApiClient, job: &str) -> Result<Option<Bundle>, KovalError> {
 #[allow(clippy::too_many_arguments)]
 pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, named: crate::Named, asked: Expected, dir: &str, unpack: Unpack, force: bool, allow_unsigned: bool) -> Result<Output, KovalError> {
     let job = named.id;
-    koval_client::client::check_job_id(job)?;
+    crate::check_job_id(job)?;
     let api = connect()?;
     let server = koval_client::config::Config::load()?.effective_server_url().unwrap_or_default();
     let status_sha = require_done(&api, named)?;

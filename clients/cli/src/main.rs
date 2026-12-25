@@ -1,4 +1,5 @@
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use koval_client::client::check_job_id;
 use koval_client::error::{ErrorCode, ExitCode, KovalError};
 use koval_client::issuer::{self, IssuerSource, ResolvedIssuer, Use};
 use koval_client::oidc::{self, OidcSettings};
@@ -896,7 +897,7 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
             _ => e,
         })?
         .id;
-    koval_client::client::check_job_id(&job).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("the server answered with a bad job id: {message}", message = e.message)))?;
+    check_job_id(&job).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("the server answered with a bad job id: {message}", message = e.message)))?;
     // What the signed statement of the result has to name.
     let asked = Expected {
         job: None,
