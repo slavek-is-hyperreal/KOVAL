@@ -476,7 +476,8 @@ fn status_human(job: &str, s: &JobStatusView, p: Painter) -> String {
         out += &tr!("  Position:  {x}\n", x);
     }
     if let Some(x) = &st.error_msg {
-        out += &tr!("  Error:     {title}\n", title = p.red(&plain(x)));
+        let suggested = s.build_metadata.as_ref().map_or(&Value::Null, |m| &m["suggestions"]);
+        out += &tr!("  Error:     {title}\n", title = p.red(&plain(crate::suggest::without_server_text(x, suggested))));
     }
     if let Some(x) = &s.artifact_sha256 {
         out += &tr!("  SHA-256:   {x}\n", x = one_line(x));
@@ -529,7 +530,11 @@ fn metadata_human(m: &Value, p: Painter) -> String {
     // The server's hint in the person's language; its English warning is then
     // left out. A verdict this client does not know keeps the server's words.
     let hint = swarog_hint(&sw["hint"]);
-    warnings.extend(texts(&sw["warnings"]).into_iter().filter(|w| hint.is_none() || !w.starts_with("SWARog hint: ")));
+    // The same for `notes`.
+    let notes = crate::suggest::notes(&m["notes"]);
+    let own = |w: &String| (hint.is_some() && w.starts_with("SWARog hint: ")) || (notes.is_some() && w.starts_with("Result note: "));
+    warnings.extend(texts(&sw["warnings"]).into_iter().chain(texts(&m["warnings"])).filter(|w| !own(w)));
+    warnings.extend(notes.iter().flatten().cloned());
     let tt = &m["time_travel"];
     if let Some(verdict) = tt["verdict"].as_str() {
         line(word!("Time test:"), tr!("{verdict} (real time and {count} other instant(s))", verdict = verdict_word(verdict), count = count(&tt["instants"])));
@@ -545,7 +550,7 @@ fn metadata_human(m: &Value, p: Painter) -> String {
         out.push_str(&format!("  {} {}\n", p.yellow(word!("warning:")), one_line(&w)));
     }
     // One line each, so that the lines of koval.toml can be copied as they are.
-    for (indent, text) in hint.into_iter().flatten() {
+    for (indent, text) in hint.into_iter().chain(crate::suggest::block(&m["suggestions"])).flatten() {
         out.push_str(&format!("{:indent$}{}\n", "", one_line(&text)));
     }
     out
