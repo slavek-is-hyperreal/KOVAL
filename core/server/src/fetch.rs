@@ -442,6 +442,10 @@ fn sandboxed_cargo(job: &Job, phase: Phase, cargo_args: &[&str], failure: &str) 
         let tail: String = err.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
         // `out_dir` lies in the job's own directory, so this names the job.
         eprintln!("cargo {} in {} failed ({}): {}", cargo_args[0], job.out_dir.display(), output.status, tail.trim());
+        // bwrap itself was refused (often by the system's limit on user namespaces): not the project's fault
+        if err.trim_start().starts_with("bwrap:") {
+            return Err("The server cannot make the sandbox that fetches dependencies (bwrap); its administrator: deploy/setup.sh --check".to_string());
+        }
         return Err(failure.to_string());
     }
     Ok(output)
