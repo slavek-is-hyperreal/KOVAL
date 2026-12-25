@@ -1,8 +1,7 @@
 //! Sessions of the panel: one OxiTerm session, one login, one screen.
 //!
 //! Rules (docs/auth-keycloak.md, "Panel"): tokens live only here, keyed by the
-//! session id, and never enter a state patch (the one exception: a token an
-//! administrator has just created is shown once). An unknown session is logged
+//! session id, and never enter a state patch. An unknown session is logged
 //! out; there is no fallback to another session.
 
 mod account;
@@ -41,9 +40,8 @@ pub struct Panel {
 
 enum Login {
     Out,
-    /// Legacy API token.
-    Token(String),
-    Keycloak(OidcSettings, StoredSession),
+    /// Signed in at the identity provider.
+    Account(OidcSettings, StoredSession),
 }
 
 /// Stops the task it holds when replaced or dropped.
@@ -114,7 +112,7 @@ fn logged_out(error: &str) -> Patch {
     p.extend(LogTail::default().patch());
     p.extend(patch! {
         "authed" => false, "screen" => "", "stage" => "", "title" => "hardware-aware builds", "who" => "",
-        "token_input" => "", "user_code" => "", "login_url" => "", "d_proj" => "", "d_ref" => "", "d_info" => "", "d_st" => "", "d_title" => "", "d_error" => "",
+        "user_code" => "", "login_url" => "", "d_proj" => "", "d_ref" => "", "d_info" => "", "d_st" => "", "d_title" => "", "d_error" => "",
         "cancel" => "", "error" => error,
     });
     p
@@ -156,7 +154,7 @@ impl Panel {
                 error_patch(&e)
             }));
         }
-        let known = matches!(ev.action.as_str(), "use_token" | "login_token" | "open_login" | "login_stop" | "logout" | "builds" | "refresh" | "cancel" | "cancel_yes" | "cancel_no")
+        let known = matches!(ev.action.as_str(), "open_login" | "login_stop" | "logout" | "builds" | "refresh" | "cancel" | "cancel_yes" | "cancel_no")
             || ev.action.starts_with("open_build:")
             || account::is_action(&ev.action);
         if !known {
@@ -175,11 +173,6 @@ impl Panel {
             i.nav += 1;
         }
         let out = match ev.action.as_str() {
-            "use_token" => {
-                s.inner.lock().unwrap().task = Task::default();
-                Ok(patch! { "stage" => "token", "error" => "" })
-            }
-            "login_token" => self.login_token(&s, ev.state.get("token_input").map(|t| t.trim()).unwrap_or("")).await,
             "open_login" => Ok(patch! { "open_url" => s.inner.lock().unwrap().login_url }),
             "login_stop" | "logout" => {
                 self.logout(s.id);
@@ -201,7 +194,7 @@ impl Panel {
         Some(out.unwrap_or_else(|e| self.failed(&s, &e)))
     }
 
-    /// An error on screen; a login that KOVAL or Keycloak refuses is over.
+    /// An error on screen; a login that KOVAL or the provider refuses is over.
     fn failed(&self, s: &Session, e: &KovalError) -> Patch {
         if matches!(e.code, ErrorCode::Unauthorized | ErrorCode::LoginRequired) {
             let logged_in = !matches!(s.inner.lock().unwrap().login, Login::Out);
@@ -217,8 +210,8 @@ impl Panel {
 
     async fn begin_login(self: &Arc<Self>, s: &Arc<Session>) -> Res<Patch> {
         let c: AuthConfigResponse = self.koval.get("/auth/config", None).await?;
-        let Some(issuer) = c.issuer.filter(|_| c.mode != "legacy") else {
-            return Ok(patch! { "stage" => "token", "error" => "" });
+        let Some(issuer) = c.issuer else {
+            return Err(KovalError::new(ErrorCode::BadResponse, "the server names no identity provider"));
         };
         if !schema::issuer_url_is_acceptable(&issuer) {
             return Err(KovalError::new(ErrorCode::BadResponse, "the server names an identity provider without https"));
@@ -236,7 +229,7 @@ impl Panel {
         }
         let p = patch! {
             "stage" => "device", "user_code" => view::clean(&device.user_code, 20), "login_url" => view::clean(&device.verification_uri, 74),
-            "can_token" => c.mode == "both", "error" => "",
+            "error" => "",
         };
         let task = tokio::spawn(self.clone().wait_for_approval(s.clone(), set, endpoint, device));
         let mut i = s.inner.lock().unwrap();
@@ -263,7 +256,7 @@ impl Panel {
             }
         };
         let p = match result {
-            Ok(t) => self.enter(&s, Login::Keycloak(set, t)).await,
+            Ok(t) => self.enter(&s, Login::Account(set, t)).await,
             Err(e) => Err(e),
         };
         let p = p.unwrap_or_else(|e| {
@@ -276,21 +269,6 @@ impl Panel {
         }
     }
 
-    async fn login_token(self: &Arc<Self>, s: &Arc<Session>, token: &str) -> Res<Patch> {
-        if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
-            return Ok(patch! { "error" => "Paste an API token first.", "token_input" => "" });
-        }
-        match self.enter(s, Login::Token(token.to_string())).await {
-            Ok(p) => Ok(p),
-            Err(e) => {
-                s.inner.lock().unwrap().login = Login::Out;
-                let mut p = if e.code == ErrorCode::Unauthorized { patch! { "error" => "KOVAL does not know this token." } } else { error_patch(&e) };
-                p.extend(patch! { "token_input" => "" });
-                Ok(p)
-            }
-        }
-    }
-
     /// A login is complete: check it with KOVAL and show the builds.
     async fn enter(self: &Arc<Self>, s: &Arc<Session>, login: Login) -> Res<Patch> {
         #[derive(Deserialize)]
@@ -298,24 +276,22 @@ impl Panel {
             name: String,
             #[serde(default)]
             is_admin: bool,
-            #[serde(default)]
-            sub: String,
         }
         s.inner.lock().unwrap().login = login;
         let me: Whoami = self.koval.get("/whoami", Some(&self.token(s).await?)).await?;
-        s.inner.lock().unwrap().account = account::State::new(me.is_admin, me.sub);
+        s.inner.lock().unwrap().account = account::State::new(me.is_admin);
         let mut p = logged_out("");
         p.extend(self.show_list(s, true).await?);
         p.extend(patch! { "is_admin" => me.is_admin, "authed" => true, "who" => view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 24) });
         Ok(p)
     }
 
-    /// Ends the login here and, for Keycloak, at the provider.
+    /// Ends the login here and at the provider.
     fn logout(&self, id: u64) {
         let Some(s) = self.drop_session(id) else { return };
         let mut i = s.inner.lock().unwrap();
         i.task = Task::default();
-        if let Login::Keycloak(set, sess) = std::mem::replace(&mut i.login, Login::Out) {
+        if let Login::Account(set, sess) = std::mem::replace(&mut i.login, Login::Out) {
             tokio::spawn(async move {
                 if let Err(e) = blocking(move || oidc::revoke_session(&oidc::http_client()?, &set, &sess)).await {
                     log!("koval-panel: {e}");
@@ -329,8 +305,7 @@ impl Panel {
         let _one = s.refresh.lock().await;
         let (set, old) = match &s.inner.lock().unwrap().login {
             Login::Out => return Err(KovalError::new(ErrorCode::LoginRequired, "not logged in")),
-            Login::Token(t) => return Ok(t.clone()),
-            Login::Keycloak(set, sess) => match oidc::fresh_access_token(sess) {
+            Login::Account(set, sess) => match oidc::fresh_access_token(sess) {
                 Some(t) => return Ok(t.to_string()),
                 None => (set.clone(), sess.clone()),
             },
@@ -343,7 +318,7 @@ impl Panel {
         if matches!(i.login, Login::Out) {
             return Err(KovalError::new(ErrorCode::LoginRequired, "not logged in"));
         }
-        i.login = Login::Keycloak(set, new);
+        i.login = Login::Account(set, new);
         Ok(token)
     }
 

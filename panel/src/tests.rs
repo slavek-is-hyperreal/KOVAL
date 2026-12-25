@@ -25,11 +25,10 @@ struct World {
     /// Calls of the webhook and token routes that reached KOVAL.
     calls: Mutex<Vec<String>>,
     hooks: Mutex<Vec<(i64, String)>>,
-    created: Mutex<u32>,
-    /// Creating a token takes this long.
+    /// Who approves the next login at the identity provider.
+    who: Mutex<String>,
+    /// Revoke and restore take this long.
     slow_ms: Mutex<u64>,
-    /// Creating a token answers with something that is not JSON.
-    broken_create: Mutex<bool>,
     /// Revoke and restore fail.
     fail_change: Mutex<bool>,
     /// Alice has lost the admin role since the login.
@@ -58,11 +57,6 @@ fn admin(w: &World, h: &HeaderMap) -> Result<(), axum::response::Response> {
         "alice" if !*w.demoted.lock().unwrap() => Ok(()),
         _ => Err(refuse(403, "KV-A0003", "Admin privileges required")),
     }
-}
-
-/// The new token of the fake KOVAL.
-fn new_token(n: u32) -> String {
-    format!("koval_newtoken_{n:040}")
 }
 
 fn account_routes() -> Router<Arc<World>> {
@@ -97,28 +91,14 @@ fn account_routes() -> Router<Arc<World>> {
             w.hooks.lock().unwrap().retain(|x| x.0 != id);
             StatusCode::NO_CONTENT.into_response()
         }))
-        .route("/tokens", get(|State(w): W, h: HeaderMap, Query(q): Query<HashMap<String, String>>| async move {
-            let oidc = q.contains_key("include_oidc");
-            w.calls.lock().unwrap().push(format!("GET /tokens oidc={oidc}"));
+        .route("/tokens", get(|State(w): W, h: HeaderMap| async move {
+            w.calls.lock().unwrap().push("GET /tokens".into());
             if let Err(e) = admin(&w, &h) { return e; }
-            let mut rows = vec![
-                json!({"id": 1, "name": "alice", "created_at": "2026-12-01T10:00:00Z"}),
-                json!({"id": 2, "name": "ci-server", "created_at": "2026-12-02T10:00:00Z"}),
-            ];
-            if oidc {
-                rows.push(json!({"id": 3, "name": "oidc:carol", "created_at": "2026-12-03T10:00:00Z", "oidc": true, "active": false}));
-            }
-            Json(rows).into_response()
-        }).post(|State(w): W, h: HeaderMap, Json(b): Json<Value>| async move {
-            w.calls.lock().unwrap().push(format!("POST /tokens {}", b["name"].as_str().unwrap()));
-            if let Err(e) = admin(&w, &h) { return e; }
-            let ms = *w.slow_ms.lock().unwrap();
-            tokio::time::sleep(Duration::from_millis(ms)).await;
-            let n = { let mut n = w.created.lock().unwrap(); *n += 1; *n };
-            if *w.broken_create.lock().unwrap() {
-                return (StatusCode::CREATED, "half an ans").into_response();
-            }
-            (StatusCode::CREATED, Json(json!({"id": 10 + n, "name": b["name"], "plaintext_token": new_token(n)}))).into_response()
+            Json(json!([
+                {"id": 1, "name": "break-glass", "created_at": "2026-12-01T10:00:00Z"},
+                {"id": 2, "name": "oidc:ci-server", "created_at": "2026-12-02T10:00:00Z", "oidc": true},
+                {"id": 3, "name": "oidc:carol", "created_at": "2026-12-03T10:00:00Z", "oidc": true, "active": false},
+            ])).into_response()
         }))
         .route("/tokens/:id", axum::routing::delete(|State(w): W, Path(id): Path<i64>, h: HeaderMap| async move {
             w.calls.lock().unwrap().push(format!("DELETE /tokens/{id}"));
@@ -151,12 +131,35 @@ struct Rig {
     http: reqwest::Client,
 }
 
+/// The identity provider: whoever `World::who` names approves the device
+/// login at once, and their access token is `secret-<name>`.
+fn provider_routes(base: String) -> Router<Arc<World>> {
+    let doc = json!({"issuer": base, "token_endpoint": format!("{base}/token"),
+        "device_authorization_endpoint": format!("{base}/device"), "revocation_endpoint": format!("{base}/revoke")});
+    let page = format!("{base}/verify");
+    Router::new()
+        .route("/.well-known/openid-configuration", get(move || async move { Json(doc) }))
+        .route("/device", post(move |State(w): W| async move {
+            let who = w.who.lock().unwrap().clone();
+            Json(json!({"device_code": who, "user_code": "ABCD", "verification_uri": page, "expires_in": 600, "interval": 1}))
+        }))
+        .route("/token", post(|body: String| async move {
+            let who = body.split('&').find_map(|kv| kv.strip_prefix("device_code=")).unwrap_or_default().to_string();
+            Json(json!({"access_token": format!("secret-{who}"), "refresh_token": "rt", "expires_in": 3600}))
+        }))
+        .route("/revoke", post(|| async { StatusCode::OK }))
+}
+
 async fn rig(has_stream: bool) -> Rig {
     let world = Arc::new(World { status: Mutex::new("building".into()), has_stream, ..World::default() });
+    let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuer = format!("http://{}", provider.local_addr().unwrap());
+    let routes = provider_routes(issuer.clone()).with_state(world.clone());
+    tokio::spawn(async move { axum::serve(provider, routes).await.unwrap() });
     let koval = Router::new()
-        .route("/auth/config", get(|| async { Json(json!({"schema": 1, "mode": "legacy", "issuer": null, "audience": "a", "cli_client_id": "c"})) }))
+        .route("/auth/config", get(move || async move { Json(json!({"schema": 1, "mode": "oidc", "issuer": issuer, "audience": "a", "cli_client_id": "c"})) }))
         .route("/whoami", get(|h: HeaderMap| async move {
-            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": if u == "alice" { "legacy:1" } else { "legacy:2" }})))
+            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u})))
         }))
         .route("/jobs", get(|State(w): W, h: HeaderMap| async move {
             user(&h).map(|u| Json(if u == "bob" { json!([]) } else {
@@ -214,9 +217,10 @@ impl Rig {
         s.clone()
     }
 
-    async fn login(&self, session: u64, token: &str) -> Patch {
-        assert_eq!(self.click(session, "login", json!({})).await["stage"], "token");
-        self.click(session, "login_token", json!({"token_input": token})).await
+    async fn login(&self, session: u64, who: &str) -> Patch {
+        *self.world.who.lock().unwrap() = who.strip_prefix("secret-").unwrap_or(who).to_string();
+        assert_eq!(self.click(session, "login", json!({})).await["stage"], "device");
+        self.until(session, "a login", |s| s.get("authed") == Some(&json!(true))).await
     }
 
     async fn until(&self, session: u64, what: &str, ok: impl Fn(&Patch) -> bool) -> Patch {
@@ -236,7 +240,6 @@ async fn login_list_build_cancel_logout() {
     assert_eq!((&s["authed"], &s["screen"], &s["who"]), (&json!(true), &json!("builds"), &json!("alice")));
     assert_eq!((&s["builds"][0]["cells"][1], &s["builds"][0]["cells"][0]["t"]), (&json!("a/widget"), &json!("building")));
     assert_eq!(s["builds"].as_array().unwrap().len(), 1);
-    assert_eq!(s["token_input"], "");
 
     r.click(1, format!("open_build:{ID}"), json!({})).await;
     let s = r.until(1, "streamed log", |s| s.get("log_text") == Some(&json!("streamed line"))).await;
@@ -271,7 +274,11 @@ async fn sessions_do_not_share_anything() {
     for action in ["builds", "open_build:x", "cancel_yes", "refresh"] {
         assert_eq!(r.click(2, action, json!({})).await["authed"], false, "{action} in a session without login");
     }
-    assert_eq!(r.login(3, "wrong").await["error"], "KOVAL does not know this token.");
+    // somebody the provider lets in and KOVAL does not
+    *r.world.who.lock().unwrap() = "mallory".into();
+    r.click(3, "login", json!({})).await;
+    let s = r.until(3, "a refusal", |s| s.get("error").and_then(|e| e.as_str()).is_some_and(|e| e.contains("KV-A0002"))).await;
+    assert_eq!(s["authed"], false);
     assert_eq!(r.click(3, "refresh", json!({})).await["authed"], false);
     let bob = r.login(2, "secret-bob").await;
     assert_eq!((&bob["builds"], &bob["no_jobs"]), (&json!([]), &json!(true)));
@@ -368,59 +375,17 @@ async fn only_an_administrator_has_the_token_screen() {
     assert_eq!(r.login(2, "secret-bob").await["is_admin"], false);
     // the button is not there; a forged click still gets a plain answer and asks KOVAL nothing
     let s = r.go(2, "tokens").await;
-    assert_eq!((&s["tk_view"], &s["error"]), (&json!("denied"), &json!("Only an administrator can manage API tokens.")));
-    for action in ["tk_keycloak", "tk_new", "tk_pick:1", "tk_revoke", "tk_revoke_yes", "tk_restore", "tk_done"] {
+    assert_eq!((&s["tk_view"], &s["error"]), (&json!("denied"), &json!("Only an administrator can manage accounts.")));
+    for action in ["tk_pick:1", "tk_revoke", "tk_revoke_yes", "tk_restore", "tk_back"] {
         assert_eq!(r.go(2, action).await["tk_view"], "denied", "{action}");
     }
-    r.click(2, "tk_create", json!({"tk_name": "x"})).await;
     assert!(r.world.calls.lock().unwrap().is_empty(), "{:?}", r.world.calls.lock().unwrap());
 
     // the role taken away after the login: KOVAL answers 403
     assert_eq!(r.login(1, "secret-alice").await["is_admin"], true);
     *r.world.demoted.lock().unwrap() = true;
     let s = r.go(1, "tokens").await;
-    assert_eq!((&s["tk_view"], &s["is_admin"], &s["error"]), (&json!("denied"), &json!(false), &json!("Only an administrator can manage API tokens.")));
-}
-
-#[tokio::test]
-async fn a_new_token_is_shown_once_and_gone_on_every_way_out() {
-    let r = rig(true).await;
-    r.login(1, "secret-alice").await;
-    for (n, way) in ["tk_done", "builds", "webhooks", "tokens", "logout"].into_iter().enumerate() {
-        assert_eq!(r.go(1, "tokens").await["tokens"].as_array().unwrap().len(), 2);
-        assert_eq!(r.go(1, "tk_new").await["tk_view"], "create");
-        let token = new_token(n as u32 + 1);
-        let s = r.click(1, "tk_create", json!({"tk_name": "laptop"})).await;
-        assert_eq!((&s["tk_view"], &s["tk_new"], &s["tk_name"]), (&json!("new"), &json!(token), &json!("")), "{way}");
-        let s = r.go(1, way).await;
-        assert_eq!(s["tk_new"], "", "still in the page after {way}");
-        assert_eq!(r.sent(&token), 1, "{way}");
-    }
-    assert_eq!(r.click(1, "tk_create", json!({"tk_name": "x"})).await["authed"], false);
-    assert_eq!(r.sent("secret-alice"), 0);
-}
-
-#[tokio::test]
-async fn an_answer_that_comes_too_late_does_not_show_the_token() {
-    let r = rig(true).await;
-    r.login(1, "secret-alice").await;
-    r.go(1, "tokens").await;
-    r.go(1, "tk_new").await;
-    *r.world.slow_ms.lock().unwrap() = 600;
-    let pause = |ms| tokio::time::sleep(Duration::from_millis(ms));
-    let (_, s) = tokio::join!(r.click(1, "tk_create", json!({"tk_name": "slow"})), async {
-        pause(150).await;
-        // a second press while the first is on its way creates nothing
-        r.click(1, "tk_create", json!({"tk_name": "slow"})).await;
-        pause(50).await;
-        r.go(1, "builds").await
-    });
-    assert_eq!(s["screen"], "builds");
-    assert_eq!(r.calls("POST /tokens"), 1);
-    assert_eq!(r.sent(&new_token(1)), 0);
-    let s = r.world.screens.lock().unwrap()[&1].clone();
-    assert!(s["error"].as_str().unwrap().contains("created but not shown"), "{s:?}");
-    assert!(r.go(1, "tokens").await["tk_info"].as_str().unwrap().contains("never shown"));
+    assert_eq!((&s["tk_view"], &s["is_admin"], &s["error"]), (&json!("denied"), &json!(false), &json!("Only an administrator can manage accounts.")));
 }
 
 #[tokio::test]
@@ -428,12 +393,11 @@ async fn revoke_needs_the_confirmation_and_restore_only_unblocks() {
     let r = rig(true).await;
     r.login(1, "secret-alice").await;
     let s = r.go(1, "tokens").await;
-    assert_eq!((&s["tk_toggle"], r.calls("GET /tokens oidc=false")), (&json!("Show Keycloak"), 1));
-    let s = r.go(1, "tk_keycloak").await;
-    assert_eq!((&s["tk_toggle"], &s["tokens"][2]["cells"][1], &s["tokens"][2]["cells"][2]["t"]), (&json!("Hide Keycloak"), &json!("keycloak"), &json!("blocked")));
+    assert_eq!(r.calls("GET /tokens"), 1);
+    assert_eq!((&s["tokens"][0]["cells"][1], &s["tokens"][2]["cells"][1], &s["tokens"][2]["cells"][2]["t"]), (&json!("break-glass"), &json!("account"), &json!("blocked")));
 
     let s = r.go(1, "tk_pick:1").await;
-    assert!(s["tk_warn"].as_str().unwrap().contains("the token you are logged in with"));
+    assert!(s["tk_warn"].as_str().unwrap().contains("break-glass token for good"));
     let s = r.go(1, "tk_pick:2").await;
     assert_eq!((&s["tk_view"], &s["tk_can"]), (&json!("one"), &json!("revoke")));
     r.go(1, "tk_restore").await;
@@ -457,15 +421,13 @@ async fn neither_tokens_nor_secrets_are_logged() {
     r.login(1, "secret-alice").await;
     *r.world.refuse_push.lock().unwrap() = true;
     r.go(1, "tokens").await;
-    r.go(1, "tk_new").await;
-    r.click(1, "tk_create", json!({"tk_name": "laptop"})).await;
     r.go(1, "webhooks").await;
     r.go(1, "wh_new").await;
     r.click(1, "wh_add", json!({"wh_url": HOOK_URL, "wh_secret": HOOK_SECRET})).await;
-    assert_eq!((*r.world.created.lock().unwrap(), r.calls("POST /webhooks")), (1, 1), "no token or secret was in play");
+    assert_eq!(r.calls("POST /webhooks"), 1, "no secret was in play");
     let logged = crate::LOGGED.lock().unwrap().clone();
     assert!(logged.contains("refused a patch"), "nothing was logged: the test proves nothing");
-    for secret in ["secret-alice", HOOK_SECRET, "koval_newtoken_"] {
+    for secret in ["secret-alice", HOOK_SECRET] {
         assert!(!logged.contains(secret), "{secret} was logged");
     }
     // and nothing can be written past the log that is checked above
@@ -474,21 +436,6 @@ async fn neither_tokens_nor_secrets_are_logged() {
             assert!(!source.contains(print), "{print}");
         }
     }
-}
-
-#[tokio::test]
-async fn a_token_that_may_exist_unseen_is_reported() {
-    let r = rig(true).await;
-    r.login(1, "secret-alice").await;
-    r.go(1, "tokens").await;
-    r.go(1, "tk_new").await;
-    *r.world.broken_create.lock().unwrap() = true;
-    let s = r.click(1, "tk_create", json!({"tk_name": "laptop"})).await;
-    // `error` is shown in every view; the view is still the form
-    assert_eq!(s["tk_view"], "create");
-    assert!(s["error"].as_str().unwrap().contains("\"laptop\" is in the token list, revoke it"), "{s:?}");
-    r.go(1, "tk_back").await;
-    assert!(r.go(1, "tokens").await["tk_info"].as_str().unwrap().contains("\"laptop\""));
 }
 
 #[tokio::test]
@@ -515,8 +462,8 @@ async fn a_second_yes_or_leaving_does_not_hide_what_happened() {
     });
     assert_eq!(s["screen"], "builds");
     let s = r.world.screens.lock().unwrap()[&1].clone();
-    assert!(s["error"].as_str().unwrap().starts_with("The token was NOT revoked"), "{s:?}");
-    assert!(r.go(1, "tokens").await["tk_info"].as_str().unwrap().contains("NOT revoked"));
+    assert!(s["error"].as_str().unwrap().starts_with("The account was NOT blocked"), "{s:?}");
+    assert!(r.go(1, "tokens").await["tk_info"].as_str().unwrap().contains("NOT blocked"));
 }
 
 #[tokio::test]
@@ -524,7 +471,6 @@ async fn a_refused_restore_leaves_no_button_behind() {
     let r = rig(true).await;
     r.login(1, "secret-alice").await;
     r.go(1, "tokens").await;
-    r.go(1, "tk_keycloak").await;
     assert_eq!(r.go(1, "tk_pick:3").await["tk_can"], "restore");
     *r.world.demoted.lock().unwrap() = true;
     let s = r.go(1, "tk_restore").await;
