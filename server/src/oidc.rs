@@ -151,11 +151,23 @@ struct ClientRoles {
 #[derive(Deserialize)]
 struct Claims {
     sub: String,
+    // A time claim that is present must be a whole number.
+    #[serde(default, rename = "exp", deserialize_with = "whole_number")]
+    _exp: Option<u64>,
+    #[serde(default, rename = "nbf", deserialize_with = "whole_number")]
+    _nbf: Option<u64>,
+    #[serde(default, rename = "iat", deserialize_with = "whole_number")]
+    _iat: Option<u64>,
     azp: Option<String>,
     typ: Option<String>,
     preferred_username: Option<String>,
     #[serde(default)]
     resource_access: HashMap<String, ClientRoles>,
+}
+
+/// A claim that is there must be a whole number; `null` is not.
+fn whole_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(d).map(Some)
 }
 
 #[derive(Deserialize, Debug)]

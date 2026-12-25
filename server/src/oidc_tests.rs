@@ -356,6 +356,29 @@ async fn missing_role_typ_and_azp() {
     assert!(check(&v, &k.mint(&no_typ)).await.is_ok());
 }
 
+/// A time claim that is present must be a whole number.
+#[tokio::test]
+async fn a_token_whose_time_claims_are_not_numbers_is_refused() {
+    let k = TestKey::new("k1", true);
+    let idp = Idp::start(&[&k]).await;
+    let v = OidcVerifier::new(idp.cfg());
+    let now = crate::clock::unix_now();
+    let good = with(&with(&idp.claims(&["koval-read"]), "nbf", json!(now - 10)), "iat", json!(now - 10));
+    assert!(check(&v, &k.mint(&good)).await.is_ok());
+    let mut bare = good.clone();
+    bare.as_object_mut().unwrap().retain(|name, _| name != "nbf" && name != "iat");
+    assert!(check(&v, &k.mint(&bare)).await.is_ok(), "nbf and iat may be absent");
+    let mut accepted = Vec::new();
+    for claim in ["exp", "nbf", "iat"] {
+        for bad in [json!("9999999999"), json!(1e300), json!(null), json!([9999999999u64])] {
+            if check(&v, &k.mint(&with(&good, claim, bad.clone()))).await.is_ok() {
+                accepted.push(format!("{claim}: {bad}"));
+            }
+        }
+    }
+    assert!(accepted.is_empty(), "accepted: {accepted:?}");
+}
+
 #[test]
 fn config_parsing() {
     let get = |m: &'static [(&'static str, &'static str)]| {
