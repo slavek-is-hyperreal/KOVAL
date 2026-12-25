@@ -5,8 +5,11 @@ use std::process::{Command, Output};
 
 use crate::sandbox::GUEST_BUILD_C as SCRIPT;
 
+/// Where these tests look for tools, and the build they start too.
+const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
 fn have(tools: &[&str]) -> bool {
-    let missing: Vec<_> = tools.iter().filter(|t| !Command::new(t).arg("--version").output().is_ok_and(|o| o.status.success())).collect();
+    let missing: Vec<_> = tools.iter().filter(|t| !Command::new("env").env("PATH", PATH).args([t, "--version"]).output().is_ok_and(|o| o.status.success())).collect();
     if !missing.is_empty() {
         eprintln!("skipped: no {missing:?}");
     }
@@ -51,7 +54,7 @@ impl Guest {
         std::fs::write(ctl.join("collect"), "multi\0\0").unwrap();
         let script = SCRIPT.replace("/run/", &format!("{}/", self.root.display())).replace("/etc/profile.d/", "/nonexistent/");
         std::fs::write(self.root.join("build.sh"), script).unwrap();
-        let o = Command::new("bash").arg(self.root.join("build.sh")).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", self.root.join("in")).env("OUT", self.out()).output().unwrap();
+        let o = Command::new("bash").arg(self.root.join("build.sh")).env_clear().env("PATH", PATH).env("HOME", self.root.join("in")).env("OUT", self.out()).output().unwrap();
         (o.status.success(), text(&o))
     }
 }
