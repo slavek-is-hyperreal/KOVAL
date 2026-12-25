@@ -12,7 +12,7 @@ own token** and answers with a state patch. The page decides nothing.
 | One build | Status and timing every 3 s, the newest 200 lines of the log live (`GET /build/{id}/log/stream`, [api.md](api.md); a server without it: `GET /build/{id}/log` every 6 s), cancel with a second confirmation (`POST /build/{id}/cancel`) |
 | Webhooks | The user's webhooks (`GET /webhooks`): add an address and secret (`POST /webhooks`, needs the build role), delete with a second confirmation (`DELETE /webhooks/{id}`) |
 | Install on another computer | From a build (its project and ref) or with an address and ref: a one-time code, the time left, the line to type there, the server it must name and a warning (English and Polish). One's own codes and passes with their notes, withdraw with a second confirmation. [api.md](api.md#installing-on-another-computer) |
-| Accounts (administrators) | The users and service accounts that have signed in, and a live break-glass token (`GET /tokens`): block with a second confirmation, restore a blocked account |
+| Accounts (administrators) | The users and service accounts that have signed in, and a live break-glass token (`GET /admin/tokens`): block with a second confirmation, restore a blocked account |
 
 Webhooks and accounts are loaded when the screen is opened, after a change and on `Refresh`; they are not
 refreshed by themselves (KOVAL limits requests per minute). The panel calls them through `koval-client`,
@@ -93,6 +93,7 @@ Needs an OxiTerm with the `<table>` element (OxiUI stage U.Table, December 2026)
 - The page of a build does not show its `build_metadata`, the build's warnings included
   (`koval job status --json` has them).
 - No build can be started from the panel yet; no personas; the only administrator screen is Accounts.
+  An administrator, too, sees only their own builds here; those of others: `koval job list --all`.
 - A webhook or account list shows at most 200 rows (`koval webhook list`, `koval token list` show all).
 - The webhook and account screens are checked by tests against a fake KOVAL and fake OxiTerm, and the page by
   `oxiterm-cli check`; not yet by eye in a terminal or a browser, nor against a real KOVAL.

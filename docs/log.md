@@ -24,7 +24,9 @@ database in the transaction that makes them, and written from these notes within
 cannot be written and is not lost. A crash at the wrong moment writes such a line twice. On a line about an object, `person`
 is whose it is; who asked stands on the `access` line. `access` is written for requests that change something or give
 contents (programs, job logs), and for every refusal; lists and states that are only read are not, and status polls are a
-number per minute. The first request with a token is its `sign.in`. Not written yet: plugins, settings, acts that need a
+number per minute. Its `scope` follows the address: `all` under `/admin/`, also when an administrator looks at a job of their
+own there, else `own`. `allowed: true` with `own` says that the caller may do this with their own things; when the job was
+somebody else's or none, the answer was still "not found". The first request with a token is its `sign.in`. Not written yet: plugins, settings, acts that need a
 factor (they do not exist yet), how long a fetch took and what it fetched, and `koval log`, its API and the panel page.
 
 While the log cannot be written: no new job, no code, pass or invitation, no unblocking, and no role file that gives more

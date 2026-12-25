@@ -49,6 +49,10 @@ name that stands twice or an unknown role is an error with its line, never a gue
   repeats at each start that this is your promise.
 - **A role of your own** is a list of actions, `"allow": ["self.read", "job.read:all", "audit.read"]`. `:own` is one's own
   things, `:all` everybody's. `GET /whoami` shows the actions a request really has.
+- **Things of others stand apart.** `:all` counts only at the addresses under `/admin/`
+  ([api.md](api.md#things-of-others-admin)) and in `koval` only with `--all`. Everywhere else an administrator, too, sees
+  and touches only their own things. Someone with the role `auditor` above reads the status and the log of every build,
+  but does not get its programs (`artifact.read:all`) and cannot stop it (`job.cancel:all`).
 - **The ceiling** of a program cuts every role: without one it is `koval-build`. More than that is only for `koval-cli` and
   `koval-panel`, and for a service where root writes it. A service named without a `ceiling` can only build, whatever role
   the provider gives it. A service never does a dangerous act, such as unblocking somebody, and never makes codes or

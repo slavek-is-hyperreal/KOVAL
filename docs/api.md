@@ -18,7 +18,7 @@ Authorization: Bearer <token>
 - A missing, invalid, expired or revoked token gets `401`. After many failed sign-ins from one client address, a bearer that is no JWT gets `429` instead (see [Rate Limiting](#rate-limiting)).
 - A valid access token without enough role gets `403` with the code `KV-A0003` in the body. So does a token that has the role while a newer one of the same person came without it (see [roles.md](roles.md#check-then-load)). A break-glass token is an administrator's and may do everything.
 - A request body that is not valid JSON for the endpoint gets `422`.
-- Request bodies are limited to 50 MiB, a hardware profile for `POST /forge/install` to 1 MiB, `POST /install-codes`, `POST /install-pass`, `POST /access/request` and `POST /access/invitations` to 4 KiB. Longer ones get `413` with one line of plain text. The bearer is checked before the body is read, except for the 4 KiB of `POST /access/request`.
+- Request bodies are limited to 50 MiB, a hardware profile for `POST /forge/install` to 1 MiB, `POST /install-codes`, `POST /install-pass`, `POST /access/request` and `POST /admin/access/invitations` to 4 KiB. Longer ones get `413` with one line of plain text. The bearer is checked before the body is read, except for the 4 KiB of `POST /access/request`.
 - Timestamps the server stores are ISO 8601 in UTC, written with the offset `+00:00` (the examples below use `Z` for brevity).
 
 Required permission per endpoint (role, each role includes the one above it). A server with a [role file](roles.md) can have other roles as well; `GET /whoami` lists what a request may do:
@@ -31,8 +31,27 @@ Required permission per endpoint (role, each role includes the one above it). A 
 | `koval-build`, signed in as a person | `POST /install-codes` |
 | `koval-read`, signed in as a person | `GET /install-codes`, `DELETE /install-codes/{id}` |
 | `koval-build` | `POST /build`, `POST /plan`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
-| `koval-admin` | `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore`, `GET /access/invitations`, `DELETE /access/invitations/{id}`, `GET /access/requests`, `DELETE /access/requests/{id}` |
-| `koval-admin`, signed in as a person | `POST /access/invitations` |
+| `koval-admin` | `GET /admin/jobs`, `GET /admin/build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `POST /admin/build/{id}/cancel`, `GET /admin/tokens`, `DELETE /admin/tokens/{id}`, `POST /admin/tokens/{id}/restore`, `GET /admin/access/invitations`, `DELETE /admin/access/invitations/{id}`, `GET /admin/access/requests`, `DELETE /admin/access/requests/{id}` |
+| `koval-admin`, signed in as a person | `POST /admin/access/invitations` |
+
+### Things of Others: `/admin`
+Every address outside `/admin/` gives only the caller's own things, **also to an administrator**. Somebody else's job, webhook, profile or install code is `404` there, with the same body as one that does not exist. What reaches things of others stands under `/admin/` and needs the scope `all` of its action:
+
+| Address | Action | Like |
+|---|---|---|
+| `GET /admin/jobs` | `job.read:all` | `GET /jobs`, of everybody |
+| `GET /admin/build/{id}/status`, `/log`, `/log/stream`, `/provenance` | `job.read:all` | the same address without `/admin` |
+| `GET /admin/build/{id}/binary` | `artifact.read:all` | the same |
+| `POST /admin/build/{id}/cancel` | `job.cancel:all` | the same |
+| `GET /admin/tokens` | `account.read:all` | |
+| `DELETE /admin/tokens/{id}` | `account.block:all` | |
+| `POST /admin/tokens/{id}/restore` | `rights.grant:all` | |
+| `/admin/access/invitations`, `/admin/access/requests` | `invite.write:all` | |
+
+- `koval-admin` has all of these; a role of your own can have some, such as an auditor with `job.read:all` ([roles.md](roles.md)).
+- Without the right the answer is `403`, the same whether the thing exists or not. An install pass never gets in.
+- One's own jobs are found under `/admin/build/` too.
+- The addresses of before (`/tokens`, `/access/invitations`, `/access/requests`, `/jobs?all=true`) answer `404` with a sentence that names the new one. An older `koval` that asks for somebody else's job gets the plain `404` of a missing job: update it and add `--all`.
 
 ### Error Bodies
 Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
@@ -44,7 +63,7 @@ Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP stat
 `code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`415`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. Exceptions: cancelling a finished job is `409` `KV-C0002`; a build that `POST /plan` sees would fail is `422` with its `KV-B` code; the deadline of `POST /plan` is `504` `KV-I0004`, with its own message. While the event log cannot be written, what starts a job or gives a right is `503` `KV-L0001` (`docs/log.md`). Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
 
 ### Rate Limiting
-The API enforces a sliding-window rate limit per principal (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`). Every authenticated request counts, with one exception: `GET /build/{id}/status` polls are counted in a separate bucket with six times the limit (default 120 per 60 seconds), so waiting for a job does not use up the budget for other requests.
+The API enforces a sliding-window rate limit per principal (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`). Every authenticated request counts, with one exception: `GET /build/{id}/status` (and `/admin/build/{id}/status`) polls are counted in a separate bucket with six times the limit (default 120 per 60 seconds), so waiting for a job does not use up the budget for other requests.
 - **An install pass** has a budget of its own, of the same size: its requests do not count as its maker's, who can always withdraw it.
 - **Exceeding the limit**: the server returns `429 Too Many Requests` (`KV-R0001`) with a `Retry-After` header (seconds).
 - `koval job wait` polls every 4 seconds by default and, on a `429`, waits for `Retry-After` and keeps going.
@@ -341,7 +360,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
   }
   ```
 - **401 Unauthorized**: Missing or invalid authentication token.
-- **404 Not Found**: No such job, or the job belongs to another token (administrators can read every job).
+- **404 Not Found**: No such job, or it is somebody else's: the same answer, also for an administrator (see [Things of others](#things-of-others-admin)).
 
 #### Example Command
 ```bash
@@ -369,7 +388,7 @@ Downloads the final, hardware-optimized binary packaged as a `.tar.gz` archive.
     - `Content-Disposition: attachment; filename="00000000-0000-0000-0000-000000000000.tar.gz"`
     - `x-sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` (SHA-256 integrity checksum).
 - **401 Unauthorized**: Missing or invalid authentication token.
-- **404 Not Found**: No artifact for this job: the job does not exist, belongs to another token (administrators can download every job), is not finished, failed, or the archive is missing from storage.
+- **404 Not Found**: No artifact for this job: the job does not exist, is somebody else's (an administrator uses `/admin/build/{id}/binary`), is not finished, failed, or the archive is missing from storage.
 
 #### What is in the archive
 
@@ -434,7 +453,7 @@ built the file, verify its signed provenance (section 3c): `koval verify`.
 ### 3b. Build Log
 `GET /build/{id}/log`
 
-Returns the build log of a sandboxed job as `text/plain` (at most the last 8 MiB). A log of one build that is longer than 4 MiB is cut in the middle: its first 1 MiB and its last part stay, with a line saying how many bytes were cut. Same access rule as status and binary: the owning token or an administrator, otherwise **404**. A job's error message (`error_msg`) holds only the first 20 and the last 80 lines; this endpoint has everything. **404** also when no log exists.
+Returns the build log of a sandboxed job as `text/plain` (at most the last 8 MiB). A log of one build that is longer than 4 MiB is cut in the middle: its first 1 MiB and its last part stay, with a line saying how many bytes were cut. Same access rule as status and binary: the owner, otherwise **404**; for others `/admin/build/{id}/log`. A job's error message (`error_msg`) holds only the first 20 and the last 80 lines; this endpoint has everything. **404** also when no log exists.
 
 ```bash
 curl http://localhost:8080/build/00000000-0000-0000-0000-000000000000/log \
@@ -476,8 +495,8 @@ both algorithms. Format, canonical JSON and the checks a verifier makes:
 `provenance.md`. The same file is stored as `<job>.provenance.json` next to
 the archive.
 
-- Same access rule as status and binary: the owning token or an
-  administrator, otherwise **404**.
+- Same access rule as status and binary: the owner, otherwise
+  **404**; for others `/admin/build/{id}/provenance`.
 - **404** also when the job is not finished, or finished while the server had
   no signing keys (unsigned; see `server admin provenance-keys` in
   `provenance.md`).
@@ -520,8 +539,9 @@ empty. It holds only a tree size and a root hash, never build data.
 `GET /build/{id}/log/stream`
 
 The build log as it is written, as `text/event-stream`. Scope `koval-read`;
-the same access rule as `GET /build/{id}/log` (the owner or an
-administrator, otherwise **404**, the same answer as for a missing job).
+the same access rule as `GET /build/{id}/log` (the owner,
+otherwise **404**, the same answer as for a missing job; for others
+`/admin/build/{id}/log/stream`).
 Opening a stream counts as **one** request against the rate limit, however
 long it stays open.
 
@@ -619,8 +639,9 @@ curl -N http://localhost:8080/build/00000000-0000-0000-0000-000000000000/log/str
 ### 3e. Cancel a Job
 `POST /build/{id}/cancel`
 
-Scope `koval-build`. The owner or an administrator; anyone else gets
-**404**, as for a missing job. No request body.
+Scope `koval-build`. Only the owner; anyone else gets
+**404**, as for a missing job. An administrator cancels the jobs of others
+with `POST /admin/build/{id}/cancel`. No request body.
 
 | Job status | Answer | What happens |
 |---|---|---|
@@ -800,7 +821,7 @@ Who may come in is decided at the identity provider. These endpoints let an admi
 > The caller must be an administrator: a token with the `koval-admin` role, or a break-glass token.
 
 #### B. List Accounts
-`GET /tokens`
+`GET /admin/tokens`
 
 ##### Request Headers
 - `Authorization: Bearer <token>` (Required)
@@ -818,13 +839,13 @@ Who may come in is decided at the identity provider. These endpoints let an admi
 - **401 / 403**: not authenticated / not an administrator.
 
 ```bash
-curl -X GET http://localhost:8080/tokens -H "Authorization: Bearer $KOVAL_TOKEN"
+curl -X GET http://localhost:8080/admin/tokens -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
 
 #### C. Block an Account
-`DELETE /tokens/{id}`
+`DELETE /admin/tokens/{id}`
 
 Blocks a principal, or ends a break-glass token, by its id.
 
@@ -842,7 +863,7 @@ Revoking also ends the principal's work, in one step:
 - Running jobs are stopped as by a cancel request (section 3e) and end `cancelled`. A job that is already signing its result finishes as `done`.
 - The principal's webhooks are deactivated. No new delivery starts, also not for the jobs named above; a delivery already on its way may still arrive.
 
-These jobs have `error_msg` `KV-C0001: cancelled: the account that asked for it is not active`, which an administrator reads with `GET /build/{id}/status`. Other accounts keep their jobs and webhooks. A request that was being handled during the revocation is answered `401`.
+These jobs have `error_msg` `KV-C0001: cancelled: the account that asked for it is not active`, which an administrator reads with `GET /admin/build/{id}/status`. Other accounts keep their jobs and webhooks. A request that was being handled during the revocation is answered `401`.
 
 ##### Response Schema
 - **204 No Content**: revoked.
@@ -852,16 +873,16 @@ These jobs have `error_msg` `KV-C0001: cancelled: the account that asked for it 
 
 ##### Example Command
 ```bash
-curl -X DELETE http://localhost:8080/tokens/2 \
+curl -X DELETE http://localhost:8080/admin/tokens/2 \
   -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
 
 #### D. Restore a Blocked Account
-`POST /tokens/{id}/restore`
+`POST /admin/tokens/{id}/restore`
 
-Unblocks a principal that an administrator revoked with `DELETE /tokens/{id}`. Admin only. The server records who restored it and when.
+Unblocks a principal that an administrator revoked with `DELETE /admin/tokens/{id}`. Admin only. The server records who restored it and when.
 
 A restored principal can use Koval again. Cancelled jobs stay cancelled and deactivated webhooks stay deactivated: start the jobs and register the webhooks again.
 
@@ -871,7 +892,7 @@ A restored principal can use Koval again. Cancelled jobs stay cancelled and deac
 - **404 Not Found**: no such row.
 
 ```bash
-curl -X POST http://localhost:8080/tokens/7/restore -H "Authorization: Bearer $KOVAL_TOKEN"
+curl -X POST http://localhost:8080/admin/tokens/7/restore -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 #### Requests for access
@@ -894,11 +915,11 @@ Somebody who can sign in at the provider but has no role here asks for one with 
 
 **For administrators:**
 
-- `POST /access/invitations` with `{"label": "for whom"}` (`label` optional, at most 80 characters are kept): `201` `{"schema": 1, "id", "password", "expires_at"}`. **The password is shown this one time.** `403` for a service account and break-glass, and when a newer sign-in of the administrator came without the role (`message` says so; `reason` `role_lost` only when both tokens were issued in the same second); `409` `too_many_open` with twenty open ones.
-- `GET /access/invitations`: the newest 200 of everybody, `[{"id", "state": "open"|"used"|"withdrawn"|"expired", "made_by", "label", "made_at", "expires_at", "used_at", "note"}]`. `made_by` is the id in `GET /tokens`; `note` is `reused` when somebody typed a used password again, so others may know it.
-- `DELETE /access/invitations/{id}`: `204`; `404` if there is no open one with this number.
-- `GET /access/requests`: `{"schema": 1, "mail_server", "mail_trouble", "requests": [...]}`, each request `{"id", "issuer", "subject", "name", "email", "email_verified", "invitation", "invitation_label", "invited_by", "made_at", "role_entry", "mail"}`. `name` and `email` are what a stranger typed at the provider and prove nothing. `role_entry` is the line for `people` in the role file, with an empty list of roles. `mail` is `waiting`, `sent`, `failed` or `null` (no letter was stored: no mail server, or too many letters waited); `mail_trouble` is the last reason why a letter could not be sent.
-- `DELETE /access/requests/{id}`: dealt with; `204` or `404`. It tells the person nothing. A request also closes by itself when the person signs in with a role.
+- `POST /admin/access/invitations` with `{"label": "for whom"}` (`label` optional, at most 80 characters are kept): `201` `{"schema": 1, "id", "password", "expires_at"}`. **The password is shown this one time.** `403` for a service account and break-glass, and when a newer sign-in of the administrator came without the role (`message` says so; `reason` `role_lost` only when both tokens were issued in the same second); `409` `too_many_open` with twenty open ones.
+- `GET /admin/access/invitations`: the newest 200 of everybody, `[{"id", "state": "open"|"used"|"withdrawn"|"expired", "made_by", "label", "made_at", "expires_at", "used_at", "note"}]`. `made_by` is the id in `GET /admin/tokens`; `note` is `reused` when somebody typed a used password again, so others may know it.
+- `DELETE /admin/access/invitations/{id}`: `204`; `404` if there is no open one with this number.
+- `GET /admin/access/requests`: `{"schema": 1, "mail_server", "mail_trouble", "requests": [...]}`, each request `{"id", "issuer", "subject", "name", "email", "email_verified", "invitation", "invitation_label", "invited_by", "made_at", "role_entry", "mail"}`. `name` and `email` are what a stranger typed at the provider and prove nothing. `role_entry` is the line for `people` in the role file, with an empty list of roles. `mail` is `waiting`, `sent`, `failed` or `null` (no letter was stored: no mail server, or too many letters waited); `mail_trouble` is the last reason why a letter could not be sent.
+- `DELETE /admin/access/requests/{id}`: dealt with; `204` or `404`. It tells the person nothing. A request also closes by itself when the person signs in with a role.
 
 Open invitations of an administrator end when the account is blocked, and when the server sees a newer token of theirs without the role.
 
@@ -911,13 +932,10 @@ Query compilation histories.
 #### List Recent Compilation Jobs
 `GET /jobs`
 
-Retrieves the last 50 build jobs submitted by the authenticated token, newest first. By default (administrators included) only your own jobs are listed; administrators can read any single job by id through the status, log and binary endpoints.
+Retrieves the last 50 build jobs submitted by the authenticated token, newest first. Only your own jobs are listed, also for an administrator. `GET /admin/jobs` lists the last 50 of everybody (action `job.read:all`, otherwise `403`), in the same form.
 
 ##### Request Headers
 - `Authorization: Bearer <token>` (Required)
-
-##### Query Parameters
-- **all** (Boolean, Optional, default `false`): `?all=true` lists the last 50 jobs of every token. Administrators only (Keycloak `koval-admin`, or a legacy token with the admin flag); anyone else gets `403` (`KV-A0003`).
 
 ##### Response Schema
 - **200 OK**: List of compilation summaries successfully retrieved. Returns a JSON array of objects:

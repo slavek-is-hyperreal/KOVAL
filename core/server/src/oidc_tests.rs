@@ -635,9 +635,9 @@ async fn http_routes_return_401_403_and_whoami_sub() {
     assert_eq!(v["is_admin"], false);
     assert_eq!(get_as("/jobs", read.clone()).await.status(), StatusCode::OK);
     // admin-only route with a non-admin role: 403 (flag from role, not DB leftovers)
-    assert_eq!(get_as("/tokens", read.clone()).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(get_as("/admin/tokens", read.clone()).await.status(), StatusCode::FORBIDDEN);
     let admin = k.mint(&idp.claims(&["koval-admin"]));
-    assert_eq!(get_as("/tokens", admin.clone()).await.status(), StatusCode::OK);
+    assert_eq!(get_as("/admin/tokens", admin.clone()).await.status(), StatusCode::OK);
     // principals are what the list holds
     let list = |uri: &'static str| {
         let admin = admin.clone();
@@ -648,7 +648,7 @@ async fn http_routes_return_401_403_and_whoami_sub() {
             serde_json::from_slice::<Value>(&b).unwrap()
         }
     };
-    let all = list("/tokens").await;
+    let all = list("/admin/tokens").await;
     assert!(all.as_array().unwrap().iter().any(|t| t["name"].as_str().unwrap().starts_with("oidc:")));
     // no role -> 403; garbage JWT -> 401
     assert_eq!(get_as("/whoami", k.mint(&idp.claims(&[]))).await.status(), StatusCode::FORBIDDEN);
@@ -753,22 +753,22 @@ async fn listing_block_restore_and_access_after_restore() {
     let pid = db::principal_id_for_test(&conn.lock().unwrap(), "sub-u");
 
     // the list holds principals, and rows that have an end (break-glass)
-    let (_, b) = call(&app, "GET", "/tokens", Some(&glass_admin)).await;
+    let (_, b) = call(&app, "GET", "/admin/tokens", Some(&glass_admin)).await;
     let v: Value = serde_json::from_str(&b).unwrap();
     let row = v.as_array().unwrap().iter().find(|t| t["id"] == pid).unwrap();
     assert_eq!((row["oidc"].clone(), row["active"].clone()), (json!(true), json!(true)));
 
     // block the principal
-    assert_eq!(call(&app, "DELETE", &format!("/tokens/{pid}"), Some(&glass_admin)).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(call(&app, "DELETE", &format!("/admin/tokens/{pid}"), Some(&glass_admin)).await.0, StatusCode::NO_CONTENT);
     assert_eq!(call(&app, "GET", "/whoami", Some(&user)).await.0, StatusCode::UNAUTHORIZED);
     // blocked rows stay visible (as blocked) so the id can be found
-    let (_, b) = call(&app, "GET", "/tokens?include_oidc=true", Some(&glass_admin)).await;
+    let (_, b) = call(&app, "GET", "/admin/tokens?include_oidc=true", Some(&glass_admin)).await;
     let v: Value = serde_json::from_str(&b).unwrap();
     let row = v.as_array().unwrap().iter().find(|t| t["id"] == pid).unwrap();
     assert_eq!(row["active"], false);
 
     // restore is admin-only
-    let uri = format!("/tokens/{pid}/restore");
+    let uri = format!("/admin/tokens/{pid}/restore");
     assert_eq!(call(&app, "POST", &uri, Some(&plain_user)).await.0, StatusCode::FORBIDDEN);
     assert_eq!(call(&app, "POST", &uri, None).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(call(&app, "GET", "/whoami", Some(&user)).await.0, StatusCode::UNAUTHORIZED);
@@ -781,13 +781,13 @@ async fn listing_block_restore_and_access_after_restore() {
     assert!(!at.is_empty());
 
     // what is no principal is never restored
-    assert_eq!(call(&app, "DELETE", &format!("/tokens/{plain_id}"), Some(&glass_admin)).await.0, StatusCode::NO_CONTENT);
-    let (st, body) = call(&app, "POST", &format!("/tokens/{plain_id}/restore"), Some(&glass_admin)).await;
+    assert_eq!(call(&app, "DELETE", &format!("/admin/tokens/{plain_id}"), Some(&glass_admin)).await.0, StatusCode::NO_CONTENT);
+    let (st, body) = call(&app, "POST", &format!("/admin/tokens/{plain_id}/restore"), Some(&glass_admin)).await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
     assert!(body.contains("KV-U0004"));
     assert_eq!(call(&app, "GET", "/whoami", Some(&plain_user)).await.0, StatusCode::UNAUTHORIZED);
     // unknown id
-    assert_eq!(call(&app, "POST", "/tokens/99999/restore", Some(&glass_admin)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&app, "POST", "/admin/tokens/99999/restore", Some(&glass_admin)).await.0, StatusCode::NOT_FOUND);
     let _ = glass_admin_id;
 }
 

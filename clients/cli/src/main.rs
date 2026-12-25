@@ -1,4 +1,5 @@
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use koval_client::client::check_job_id;
 use koval_client::error::{ErrorCode, ExitCode, KovalError};
 use koval_client::issuer::{self, IssuerSource, ResolvedIssuer, Use};
 use koval_client::oidc::{self, OidcSettings};
@@ -113,6 +114,9 @@ enum Commands {
         /// Download the bundle of this job from the server instead of reading a file
         #[arg(long, conflicts_with = "bundle")]
         job: Option<String>,
+        /// Look for --job among the jobs of every user, not only your own (administrators)
+        #[arg(long, requires = "job")]
+        all: bool,
         /// Pinned public keys: a saved GET /keys document (default: trusted-keys.json next to the config file, if present)
         #[arg(long)]
         keys: Option<String>,
@@ -276,9 +280,19 @@ enum JobSubcommands {
         all: bool,
     },
     /// Inspect the detailed status of a specific job
-    Status { job_id: String },
+    Status {
+        job_id: String,
+        /// Look among the jobs of every user, not only your own (administrators)
+        #[arg(long)]
+        all: bool,
+    },
     /// Cancel a job: a queued job never starts, a running job is stopped and ends `cancelled`. KV-C0002 when it already finished
-    Cancel { job_id: String },
+    Cancel {
+        job_id: String,
+        /// Look among the jobs of every user, not only your own (administrators)
+        #[arg(long)]
+        all: bool,
+    },
     /// Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 10 lost to a restart of the server, 14 cancelled
     Log {
         job_id: String,
@@ -288,6 +302,9 @@ enum JobSubcommands {
         /// Write the log bytes as the build produced them, control characters included
         #[arg(long)]
         raw: bool,
+        /// Look among the jobs of every user, not only your own (administrators)
+        #[arg(long)]
+        all: bool,
     },
     /// Download the result of a finished job as <DIR>/<job_id>.tar.gz, checking its SHA-256
     Download {
@@ -310,6 +327,9 @@ enum JobSubcommands {
         /// With pinned keys, accept a job that the server did not sign. A wrong signature is still refused
         #[arg(long)]
         allow_unsigned: bool,
+        /// Look among the jobs of every user, not only your own (administrators)
+        #[arg(long)]
+        all: bool,
     },
     /// Wait until a job finishes (NDJSON events with --json). A server that does not answer is asked again until --timeout. Exit 0 done, 1 failed, 10 lost to a restart of the server, 12 timeout, 14 cancelled
     Wait {
@@ -320,7 +340,38 @@ enum JobSubcommands {
         /// Poll interval in seconds (default 4 stays under the default server rate limit)
         #[arg(long, default_value_t = 4)]
         interval: u64,
+        /// Look among the jobs of every user, not only your own (administrators)
+        #[arg(long)]
+        all: bool,
     },
+}
+
+impl JobSubcommands {
+    /// Whether the person asked for the jobs of everybody.
+    fn all(&self) -> bool {
+        match self {
+            JobSubcommands::List { all }
+            | JobSubcommands::Status { all, .. }
+            | JobSubcommands::Cancel { all, .. }
+            | JobSubcommands::Log { all, .. }
+            | JobSubcommands::Download { all, .. }
+            | JobSubcommands::Wait { all, .. } => *all,
+        }
+    }
+}
+
+/// A job as the person named it: with `--all` or without.
+#[derive(Clone, Copy)]
+pub struct Named<'a> {
+    pub id: &'a str,
+    pub all: bool,
+}
+
+impl Named<'_> {
+    /// As it has to stand in a command that is shown to be typed.
+    pub fn typed(&self) -> String {
+        if self.all { format!("{} --all", self.id) } else { self.id.to_string() }
+    }
 }
 
 #[derive(Args, Debug)]
@@ -488,24 +539,25 @@ fn read_profraw_dir(dir: &str) -> Result<Vec<(String, Vec<u8>)>, KovalError> {
 }
 
 /// The error of a job that ended `failed`.
-fn job_failed(job: &str, error_msg: Option<&str>) -> KovalError {
+fn job_failed(named: Named, error_msg: Option<&str>) -> KovalError {
+    let job = named.id;
     let msg = error_msg.unwrap_or("build failed").to_string();
     let code = ErrorCode::of_failed_job(&msg);
     let mut failed = KovalError::new(code, text!("job {job} failed: {msg}", job, msg));
     if code == ErrorCode::BuildFailed {
-        failed = failed.with_hint(text!("Read the log: koval job log {job}, then fix the project.", job));
+        failed = failed.with_hint(text!("Read the log: koval job log {job}, then fix the project.", job = named.typed()));
     }
     ref_hint(failed)
 }
 
 /// [`job_failed`], with what the server suggests to build again with.
-fn with_suggestions(job: &str, error_msg: Option<&str>, metadata: Option<&serde_json::Value>) -> KovalError {
+fn with_suggestions(named: Named, error_msg: Option<&str>, metadata: Option<&serde_json::Value>) -> KovalError {
     let none = serde_json::Value::Null;
     let suggested = metadata.map_or(&none, |m| &m["suggestions"]);
-    let mut failed = job_failed(job, error_msg.map(|e| suggest::without_server_text(e, suggested)));
+    let mut failed = job_failed(named, error_msg.map(|e| suggest::without_server_text(e, suggested)));
     if let Some(lines) = suggest::block(suggested) {
         let lines: String = lines.into_iter().map(|(indent, line)| format!("\n{:indent$}{line}", "")).collect();
-        failed = failed.with_hint(text!("Read the log: koval job log {job}{lines}", job, lines));
+        failed = failed.with_hint(text!("Read the log: koval job log {job}{lines}", job = named.typed(), lines));
         failed.details = Some(serde_json::json!({ "suggestions": suggested }));
     }
     failed
@@ -521,7 +573,8 @@ fn rate_limit_pause(e: &KovalError, otherwise: u64) -> Duration {
 /// `connect` makes a client with a token that is valid now: a wait can
 /// outlive an access token. A server that does not answer is asked again
 /// until `timeout`; without one (`u64::MAX`) as long as [`link::Link`] allows.
-fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, job: &str, timeout: u64, interval: u64, link: &mut link::Link) -> Result<Output, KovalError> {
+fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, named: Named, timeout: u64, interval: u64, link: &mut link::Link) -> Result<Output, KovalError> {
+    let job = named.id;
     let mut api: Option<ApiClient> = None;
     // Whether a 401 is answered with a new token: after the current one was
     // accepted, and after an outage, which it may not have outlived.
@@ -569,7 +622,7 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
                 if remaining.is_zero() {
                     finish(&spinner);
                     return Err(KovalError::new(ErrorCode::Timeout, text!("job {job} still not finished after {timeout}s (rate limited by the server)", job, timeout))
-                        .with_hint(text!("The job keeps running. Resume with: koval job wait {job}", job)));
+                        .with_hint(text!("The job keeps running. Resume with: koval job wait {job}", job = named.typed())));
                 }
                 let pause = rate_limit_pause(&e, interval.max(1).saturating_mul(2));
                 if spinner.is_none() && !r.mode.json {
@@ -584,11 +637,11 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
                 if timeout != u64::MAX && remaining.is_zero() {
                     finish(&spinner);
                     return Err(KovalError::new(ErrorCode::Timeout, text!("job {job}: no answer from the server when {timeout}s had passed ({why})", job, timeout, why = e.message_text()))
-                        .with_hint(text!("Resume with: koval job wait {job}", job)));
+                        .with_hint(text!("Resume with: koval job wait {job}", job = named.typed())));
                 }
                 if timeout == u64::MAX && link.given_up() {
                     finish(&spinner);
-                    return Err(link::gone(job, e).with_hint(text!("Resume with: koval job wait {job}", job)));
+                    return Err(link::gone(job, e).with_hint(text!("Resume with: koval job wait {job}", job = named.typed())));
                 }
                 std::thread::sleep(pause.min(remaining.max(Duration::from_secs(1))));
                 continue;
@@ -616,7 +669,7 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
             }
             "failed" => {
                 finish(&spinner);
-                return Err(with_suggestions(job, view.status.error_msg.as_deref(), view.build_metadata.as_ref()));
+                return Err(with_suggestions(named, view.status.error_msg.as_deref(), view.build_metadata.as_ref()));
             }
             "cancelled" => {
                 finish(&spinner);
@@ -627,7 +680,7 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, j
         if start.elapsed() >= Duration::from_secs(timeout) {
             finish(&spinner);
             return Err(KovalError::new(ErrorCode::Timeout, text!("job {job} still '{st}' after {timeout}s", job, st, timeout))
-                .with_hint(text!("The job keeps running. Resume with: koval job wait {job}", job)));
+                .with_hint(text!("The job keeps running. Resume with: koval job wait {job}", job = named.typed())));
         }
         std::thread::sleep(Duration::from_secs(interval.max(1)));
     }
@@ -648,13 +701,14 @@ fn failure_reason(connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str
 
 /// The exit of a finished job: done is a result, failed exit 1 (10 when a
 /// restart of the server ended it), cancelled exit 14.
-fn final_status(connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, status: &str) -> Result<Output, KovalError> {
+fn final_status(connect: &dyn Fn() -> Result<ApiClient, KovalError>, named: Named, status: &str) -> Result<Output, KovalError> {
+    let job = named.id;
     match status {
         "done" => Ok(Output::LogEnd { job: job.to_string(), status: status.to_string() }),
         "failed" => {
             match failure_reason(connect, job) {
-                Some(msg) if ErrorCode::of_failed_job(&msg) != ErrorCode::BuildFailed => Err(job_failed(job, Some(&msg))),
-                _ => Err(KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed", job)).with_hint(text!("Read the error with: koval job status {job}", job))),
+                Some(msg) if ErrorCode::of_failed_job(&msg) != ErrorCode::BuildFailed => Err(job_failed(named, Some(&msg))),
+                _ => Err(KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed", job)).with_hint(text!("Read the error with: koval job status {job}", job = named.typed()))),
             }
         }
         "cancelled" => Err(KovalError::new(ErrorCode::Cancelled, text!("job {job} was cancelled", job))),
@@ -666,9 +720,9 @@ fn final_status(connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str, 
 /// Lines go to stdout (human) or as NDJSON `log` documents (agent); status
 /// changes and gaps go to stderr (human) or as `status`/`gap` documents. A
 /// dropped connection is resumed with Last-Event-ID; see [`follow_log`].
-fn job_log_follow(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, job: &str, raw: bool) -> Result<Output, KovalError> {
-    let status = follow_log(connect, r, job, raw, &mut live::Live::lines(), &mut link::Link::default())?;
-    final_status(connect, job, &status)
+fn job_log_follow(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, named: Named, raw: bool) -> Result<Output, KovalError> {
+    let status = follow_log(connect, r, named, raw, &mut live::Live::lines(), &mut link::Link::default())?;
+    final_status(connect, named, &status)
 }
 
 /// Writes to stdout past the renderer, which would remove escape sequences.
@@ -683,7 +737,8 @@ fn write_raw(text: &str) -> Result<(), KovalError> {
 /// Streams the log until the job ends and returns its final status. A stream
 /// that breaks while the server answers is opened again up to 5 times in a
 /// row; a server that does not answer is waited for as [`link::Link`] allows.
-fn follow_log(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, job: &str, raw: bool, live: &mut live::Live, link: &mut link::Link) -> Result<String, KovalError> {
+fn follow_log(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, named: Named, raw: bool, live: &mut live::Live, link: &mut link::Link) -> Result<String, KovalError> {
+    let job = named.id;
     let silence = Duration::from_secs(60);
     let mut api = connect()?;
     let mut may_renew = false;
@@ -713,14 +768,14 @@ fn follow_log(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer,
                             // The identity provider is away as well.
                             Err(x) if x.is_temporary() => {
                                 may_renew = true;
-                                wait_for_server(r, job, x, live, link)?;
+                                wait_for_server(r, named, x, live, link)?;
                             }
                             Err(x) => return Err(x),
                         }
                     }
                     Err(again) if again.is_temporary() => {
                         may_renew = true;
-                        wait_for_server(r, job, again, live, link)?;
+                        wait_for_server(r, named, again, live, link)?;
                     }
                     Err(again) => return Err(again),
                 }
@@ -786,17 +841,18 @@ fn follow_log(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer,
         failures += 1;
         if failures > 5 {
             return Err(KovalError::new(ErrorCode::Network, text!("log stream of job {job} ended without its end event", job))
-                .with_hint(text!("Resume with: koval job log {job} --follow", job)));
+                .with_hint(text!("Resume with: koval job log {job} --follow", job = named.typed())));
         }
         std::thread::sleep(Duration::from_secs(2));
     }
 }
 
 /// One pause of [`follow_log`] while the server does not answer.
-fn wait_for_server(r: &Renderer, job: &str, e: KovalError, live: &live::Live, link: &mut link::Link) -> Result<(), KovalError> {
+fn wait_for_server(r: &Renderer, named: Named, e: KovalError, live: &live::Live, link: &mut link::Link) -> Result<(), KovalError> {
+    let job = named.id;
     let pause = link.lost(r, job, &e, &|line| live.say(line));
     if link.given_up() {
-        return Err(link::gone(job, e).with_hint(text!("Resume with: koval job log {job} --follow", job)));
+        return Err(link::gone(job, e).with_hint(text!("Resume with: koval job log {job} --follow", job = named.typed())));
     }
     std::thread::sleep(pause);
     Ok(())
@@ -808,15 +864,6 @@ fn ref_hint(e: KovalError) -> KovalError {
         e.with_hint(text!("Check the project URL, and that the branch, tag or commit exists: name it with --ref (without --ref the project's default branch is built)."))
     } else {
         e
-    }
-}
-
-/// A job id as a path and URL segment.
-fn check_job_id(id: &str) -> Result<(), KovalError> {
-    if !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        Ok(())
-    } else {
-        Err(KovalError::new(ErrorCode::UsageGeneric, text!("'{id}' is not a job id", id)))
     }
 }
 
@@ -877,7 +924,7 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
         return Ok(submitted);
     }
     // Before the job id is shown: from then on Ctrl+C has an answer.
-    interrupt::watch(r.mode, interrupt::waiting(&job));
+    interrupt::watch(r.mode, interrupt::waiting(Named { id: &job, all: false }));
     if r.mode.json {
         r.emit(&submitted);
     } else {
@@ -901,8 +948,9 @@ fn follow_and_fetch(config: &Config, tokens: &dyn TokenSource, r: &Renderer, job
     let mut live = if r.mode.progress && !after.log { live::Live::one_line() } else { live::Live::lines() };
     let short = live.is_one_line();
     let connect = || client(config, tokens);
+    let named = Named { id: job, all: false };
     let mut link = link::Link::default();
-    let followed = follow_log(&connect, r, job, false, &mut live, &mut link);
+    let followed = follow_log(&connect, r, named, false, &mut live, &mut link);
     let tail = live.finish();
     if short && matches!(followed.as_deref(), Ok("failed")) {
         eprintln!("{}", tr!("The last lines of the log (all of it: koval job log {job}):", job));
@@ -915,11 +963,11 @@ fn follow_and_fetch(config: &Config, tokens: &dyn TokenSource, r: &Renderer, job
             eprintln!("{}", tr!("The live log is not available ({message}); waiting for the status.", message = one_line(&e.message)));
         }
     }
-    let result = job_wait(&connect, r, job, u64::MAX, 4, &mut link)?;
+    let result = job_wait(&connect, r, named, u64::MAX, 4, &mut link)?;
     let Some(dir) = after.output else { return Ok(result) };
     r.emit(&result);
     let unpack = download::Unpack::Beside { name: &after.name, here: after.here };
-    download::run(r, &connect, job, asked, &dir, unpack, false, false)
+    download::run(r, &connect, named, asked, &dir, unpack, false, false)
 }
 
 /// The server says which client id `koval login` uses at its identity
@@ -1011,7 +1059,7 @@ fn default_pinned_keys() -> std::path::PathBuf {
 #[allow(clippy::too_many_arguments)]
 /// `koval verify`. Keys: `--keys` (pinned), else `--fetch-keys` (fetched
 /// from the server, reported as such), else the default pinned file.
-fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Option<String>, job: Option<String>, keys: Option<String>, fetch_keys: bool, project: Option<String>, commit: Option<String>) -> Result<Output, KovalError> {
+fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Option<String>, job: Option<String>, all: bool, keys: Option<String>, fetch_keys: bool, project: Option<String>, commit: Option<String>) -> Result<Output, KovalError> {
     use koval_client::verify::{self as kv, KeySource};
     if project.as_deref().is_some_and(|p| p.trim().is_empty()) {
         return Err(KovalError::new(ErrorCode::UsageGeneric, text!("--project needs a URL")));
@@ -1045,7 +1093,10 @@ fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Opt
         (kv::read_key_list(&p)?, KeySource::Pinned(p.display().to_string()))
     };
     let (bundle, bundle_path) = match job {
-        Some(id) => (client(config, tokens)?.provenance_bundle(&id)?, std::path::PathBuf::from(format!("server:/build/{id}/provenance"))),
+        Some(id) => {
+            let under = if all { "/admin" } else { "" };
+            (client(config, tokens)?.of_everybody(all).provenance_bundle(&id)?, std::path::PathBuf::from(format!("server:{under}/build/{id}/provenance")))
+        }
         None => {
             let p = bundle.map(std::path::PathBuf::from).unwrap_or_else(|| kv::default_bundle_path(artifact));
             (kv::read_bundle(&p)?, p)
@@ -1128,27 +1179,30 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             }
         }
         Commands::Job(j) => {
-            let api = client(&config, &tokens)?;
+            let all = j.command.all();
+            let connect = || Ok(client(&config, &tokens)?.of_everybody(all));
+            let api = connect()?;
             match j.command {
-                JobSubcommands::List { all } => Output::Jobs(api.list_jobs(all)?),
-                JobSubcommands::Status { job_id } => {
+                JobSubcommands::List { .. } => Output::Jobs(api.list_jobs()?),
+                JobSubcommands::Status { job_id, .. } => {
                     let status = api.job_status(&job_id)?;
                     Output::JobStatus { job: job_id, status }
                 }
-                JobSubcommands::Wait { job_id, timeout, interval } => {
-                    interrupt::watch(r.mode, interrupt::waiting(&job_id));
-                    job_wait(&|| client(&config, &tokens), r, &job_id, timeout, interval, &mut link::Link::default())?
+                JobSubcommands::Wait { job_id, timeout, interval, .. } => {
+                    let named = Named { id: &job_id, all };
+                    interrupt::watch(r.mode, interrupt::waiting(named));
+                    job_wait(&connect, r, named, timeout, interval, &mut link::Link::default())?
                 }
-                JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force, allow_unsigned } => {
+                JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force, allow_unsigned, .. } => {
                     let limits = archive::Limits { size_mib: max_size, entries: max_entries };
                     let unpack = if extract { download::Unpack::Required(limits) } else { download::Unpack::No };
-                    download::run(r, &|| client(&config, &tokens), &job_id, Expected::default(), &output, unpack, force, allow_unsigned)?
+                    download::run(r, &connect, Named { id: &job_id, all }, Expected::default(), &output, unpack, force, allow_unsigned)?
                 }
-                JobSubcommands::Cancel { job_id } => {
+                JobSubcommands::Cancel { job_id, .. } => {
                     let a = api.cancel_job(&job_id)?;
                     Output::JobCancel { job: job_id, status: a.status }
                 }
-                JobSubcommands::Log { job_id, follow: false, raw } => {
+                JobSubcommands::Log { job_id, follow: false, raw, .. } => {
                     let text = api.job_log(&job_id)?;
                     if raw && !r.mode.json {
                         write_raw(&text)?;
@@ -1156,9 +1210,10 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     }
                     Output::JobLog { text, job: job_id }
                 }
-                JobSubcommands::Log { job_id, follow: true, raw } => {
-                    interrupt::watch(r.mode, interrupt::waiting(&job_id));
-                    job_log_follow(&|| client(&config, &tokens), r, &job_id, raw)?
+                JobSubcommands::Log { job_id, follow: true, raw, .. } => {
+                    let named = Named { id: &job_id, all };
+                    interrupt::watch(r.mode, interrupt::waiting(named));
+                    job_log_follow(&connect, r, named, raw)?
                 }
             }
         }
@@ -1254,7 +1309,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             }
             Output::Profile(Box::new(profile))
         }
-        Commands::Verify { artifact, bundle, job, keys, fetch_keys, project, commit } => verify(&config, &tokens, &artifact, bundle, job, keys, fetch_keys, project, commit)?,
+        Commands::Verify { artifact, bundle, job, all, keys, fetch_keys, project, commit } => verify(&config, &tokens, &artifact, bundle, job, all, keys, fetch_keys, project, commit)?,
         Commands::Schema { commands, errors, output } => {
             let section = if commands { meta::Section::Commands } else if errors { meta::Section::Errors } else { meta::Section::All };
             meta::schema(&Cli::command(), section, output.as_deref())?

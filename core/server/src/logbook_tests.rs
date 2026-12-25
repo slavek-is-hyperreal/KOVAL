@@ -120,7 +120,7 @@ async fn a_job_from_start_to_end() {
     let (status, headers, body) = w.ask("POST", "/build", USER, &build("https://github.com/example/lib", "v1")).await;
     assert_eq!((status, headers.get("koval-log")), (StatusCode::ACCEPTED, None), "{body}");
     let job = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
-    let (status, ..) = w.ask("POST", &format!("/build/{job}/cancel"), ADMIN, "").await;
+    let (status, ..) = w.ask("POST", &format!("/admin/build/{job}/cancel"), ADMIN, "").await;
     assert_eq!(status, StatusCode::OK);
     let all = w.lines();
     let created = named(&all, "job.created")[0];
@@ -135,6 +135,58 @@ async fn a_job_from_start_to_end() {
     assert_eq!(named(&all, "server.start").len(), 1);
     w.log.stop(&w.conn);
     assert_eq!(named(&w.lines(), "server.stop").len(), 1);
+}
+
+/// Whose things an `access` line speaks of, and of which job: by the address,
+/// not by what the caller could do elsewhere.
+#[tokio::test]
+async fn an_access_line_tells_own_from_all_and_names_the_job() {
+    let w = world("scopes");
+    let hardware: schema::HardwareProfile = serde_json::from_str::<schema::JobRequest>(&build("p", "main")).unwrap().hardware;
+    let job = |owner: i64| {
+        let id = uuid::Uuid::new_v4().to_string();
+        let conn = w.conn.lock().unwrap();
+        crate::db::insert_job(&conn, &id, owner, "p", "main", &hardware, &crate::clock::now_stored(), "standard", None).unwrap();
+        let file = w.dir.join(format!("{id}.artifact"));
+        std::fs::write(&file, b"x").unwrap();
+        crate::db::insert_artifact(&conn, &id, &file.to_string_lossy(), 1, "00").unwrap();
+        id
+    };
+    let (own, foreign, missing) = (job(w.admin), job(w.user), uuid::Uuid::new_v4().to_string());
+    let mut seen = std::collections::HashSet::new();
+    let mut asked = async |method: &str, uri: String, who: &str| {
+        let (status, ..) = w.ask(method, &uri, who, "").await;
+        let mut new = w.lines();
+        new.retain(|r| seen.insert(r.id.clone()) && matches!(r.event.as_str(), "access" | "download"));
+        (status.as_u16(), new.iter().map(|r| serde_json::to_value(r).unwrap()).collect::<Vec<_>>())
+    };
+    asked("GET", "/whoami".into(), ADMIN).await;
+    for (under, id, status, scope) in [("", &own, 200, "own"), ("/admin", &own, 200, "all"), ("/admin", &foreign, 200, "all"), ("", &foreign, 404, "own"), ("", &missing, 404, "own")] {
+        let (got, lines) = asked("GET", format!("{under}/build/{id}/binary"), ADMIN).await;
+        assert_eq!((got, lines[0]["scope"].as_str(), lines[0]["job"].as_str()), (status, Some(scope), Some(id.as_str())), "{under} {lines:?}");
+        assert_eq!(lines.len(), if status == 200 { 2 } else { 1 }, "{lines:?}");
+        assert!(lines.iter().all(|l| l["job"] == id.as_str()), "{lines:?}");
+    }
+    // Written in another way, the same job.
+    let (got, lines) = asked("GET", format!("/admin/build/%{:x}{}/binary", foreign.as_bytes()[0], &foreign[1..]), ADMIN).await;
+    assert_eq!((got, lines[0]["job"].as_str()), (200, Some(foreign.as_str())), "{lines:?}");
+    // A foreign job and none: lines that differ in nothing but the asked id.
+    let plain = |lines: Vec<serde_json::Value>, id: &str| -> Vec<serde_json::Value> {
+        lines.into_iter().map(|mut l| {
+            assert_eq!(l["job"], id);
+            for varies in ["job", "id", "seq", "prev", "time"] {
+                l.as_object_mut().unwrap().remove(varies);
+            }
+            l
+        }).collect()
+    };
+    for (method, what, who) in [("GET", "binary", ADMIN), ("GET", "log", ADMIN), ("POST", "cancel", ADMIN), ("POST", "cancel", USER)] {
+        let (id_foreign, id_missing) = (if who == USER { &own } else { &foreign }, &missing);
+        let (a, there) = asked(method, format!("/build/{id_foreign}/{what}"), who).await;
+        let (b, not) = asked(method, format!("/build/{id_missing}/{what}"), who).await;
+        assert_eq!((a, b), (404, 404));
+        assert_eq!(plain(there, id_foreign), plain(not, id_missing), "{method} {what}");
+    }
 }
 
 /// Whatever way the code takes to end a job, the database notes it.
@@ -165,7 +217,7 @@ async fn every_way_a_job_ends_writes_one_line() {
 #[tokio::test]
 async fn block_restore_codes_invitations_and_break_glass() {
     let w = world("acts");
-    let (status, ..) = w.ask("DELETE", &format!("/tokens/{}", w.user), ADMIN, "").await;
+    let (status, ..) = w.ask("DELETE", &format!("/admin/tokens/{}", w.user), ADMIN, "").await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     {
         let conn = w.conn.lock().unwrap();
@@ -283,9 +335,9 @@ async fn while_the_log_is_down_the_routes_refuse_new_things() {
     let (status, _, body) = w.ask("POST", "/build", USER, &build("https://github.com/example/lib", "v1")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(body.contains("KV-L0001"), "{body}");
-    let (status, ..) = w.ask("POST", &format!("/tokens/{}/restore", w.user), ADMIN, "").await;
+    let (status, ..) = w.ask("POST", &format!("/admin/tokens/{}/restore", w.user), ADMIN, "").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    let (status, headers, _) = w.ask("DELETE", &format!("/tokens/{}", w.user), ADMIN, "").await;
+    let (status, headers, _) = w.ask("DELETE", &format!("/admin/tokens/{}", w.user), ADMIN, "").await;
     assert_eq!((status, headers["koval-log"].to_str().unwrap()), (StatusCode::NO_CONTENT, "not-written"));
     let (status, ..) = w.ask("GET", "/jobs", ADMIN, "").await;
     assert_eq!(status, StatusCode::OK, "reading goes on");

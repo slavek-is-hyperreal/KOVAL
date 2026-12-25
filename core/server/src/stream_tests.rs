@@ -161,11 +161,15 @@ async fn stream_and_cancel_check_ownership() {
     assert_eq!(open(&t, &job, "nope", None).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(call(&t, "POST", &format!("/build/{job}/cancel"), None).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(open(&t, "../../etc/passwd", "alice_bearer", None).await.0, StatusCode::NOT_FOUND);
-    // The owner and an administrator may.
+    // The owner may, and an administrator under /admin.
     assert_eq!(open(&t, &job, "alice_bearer", None).await.0, StatusCode::OK);
-    assert_eq!(open(&t, &job, "admin_bearer", None).await.0, StatusCode::OK);
     let q = new_job(&t, "queued");
-    assert_eq!(call(&t, "POST", &format!("/build/{q}/cancel"), Some("admin_bearer")).await.0, StatusCode::OK);
+    for (under, status) in [("", StatusCode::NOT_FOUND), ("/admin", StatusCode::OK)] {
+        let log = t.app.clone().oneshot(req("GET", &format!("{under}/build/{job}/log/stream"), Some("admin_bearer"), None)).await.unwrap();
+        assert_eq!(log.status(), status, "{under}");
+        assert_eq!(call(&t, "POST", &format!("{under}/build/{q}/cancel"), Some("admin_bearer")).await.0, status, "{under}");
+    }
+    assert_eq!(call(&t, "GET", &format!("/admin/build/{job}/log/stream"), Some("alice_bearer")).await.0, StatusCode::FORBIDDEN, "also one's own");
 }
 
 #[tokio::test]

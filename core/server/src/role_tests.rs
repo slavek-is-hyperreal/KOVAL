@@ -351,12 +351,12 @@ async fn a_service_reaches_what_its_ceiling_says_and_never_a_persons_things() {
     assert_eq!((&me["kind"], &me["is_admin"], &me["rights"]["account.block"]), (&json!("service"), &json!(true), &json!("all")));
     assert!(me["rights"].get("rights.grant").is_none(), "{me}");
     let victim = db::upsert_principal(&conn.lock().unwrap(), &idp.issuer, "victim", db::KIND_PERSON, "oidc:v", "t").unwrap().0.id;
-    let restore = format!("/tokens/{victim}/restore");
+    let restore = format!("/admin/tokens/{victim}/restore");
     for (method, uri, for_ci, for_ops) in [
-        ("GET", "/tokens", 403, 200),
+        ("GET", "/admin/tokens", 403, 200),
         ("POST", restore.as_str(), 403, 403),
-        ("GET", "/access/requests", 403, 200),
-        ("POST", "/access/invitations", 403, 403),
+        ("GET", "/admin/access/requests", 403, 200),
+        ("POST", "/admin/access/invitations", 403, 403),
         ("GET", "/access/request", 403, 403),
         ("POST", "/install-codes", 403, 403),
         ("GET", "/jobs", 200, 200),
@@ -366,6 +366,41 @@ async fn a_service_reaches_what_its_ceiling_says_and_never_a_persons_things() {
     }
     // A person who comes through the program of a service.
     assert_eq!(get(&app, "/whoami", &service("ops", "somebody")).await.status, 401);
+}
+
+/// A role that reads the jobs of everybody and nothing else of them.
+#[tokio::test]
+async fn an_auditor_reads_under_admin_what_the_role_says() {
+    let key = TestKey::new("k1", true);
+    let idp = Idp::start(&[&key]).await;
+    let mut file = local(&idp.issuer, "ES384", json!([person("audit", &["auditor"])]));
+    file["roles"]["auditor"]["allow"] = json!(["self.read", "job.read:all"]);
+    let file = File::new(&file);
+    let (app, conn) = auth_app(settings(file.verifier()));
+    let token = |sub: &str, roles: &[&str]| key.mint(&with(&with(&idp.claims(roles), "azp", json!("koval-cli")), "sub", json!(sub)));
+    let audit = token("audit", &[]);
+    let job = uuid::Uuid::new_v4().to_string();
+    {
+        let conn = conn.lock().unwrap();
+        let ola = db::upsert_principal(&conn, &idp.issuer, "ola", db::KIND_PERSON, "oidc:ola", "t").unwrap().0.id;
+        db::insert_job(&conn, &job, ola, "https://example.com/a", "main", &Default::default(), "t", "standard", None).unwrap();
+    }
+    assert_eq!(get(&app, "/jobs", &audit).await.body, json!([]));
+    assert_eq!(get(&app, "/admin/jobs", &audit).await.body[0]["id"], json!(job));
+    assert_eq!(get(&app, &format!("/build/{job}/status"), &audit).await.status, 404);
+    assert_eq!(get(&app, &format!("/admin/build/{job}/status"), &audit).await.status, 200);
+    let missing = uuid::Uuid::new_v4().to_string();
+    for id in [&job, &missing] {
+        // Past the gate; there is no file here.
+        for what in ["log", "provenance"] {
+            assert_eq!(get(&app, &format!("/admin/build/{id}/{what}"), &audit).await.status, 404, "{what}");
+        }
+        assert_eq!(get(&app, &format!("/admin/build/{id}/binary"), &audit).await.status, 403);
+        assert_eq!(ask(&app, "POST", &format!("/admin/build/{id}/cancel"), &audit, Value::Null).await.status, 403);
+    }
+    for uri in ["/admin/tokens", "/admin/access/invitations", "/admin/access/requests"] {
+        assert_eq!(get(&app, uri, &audit).await.status, 403, "{uri}");
+    }
 }
 
 #[tokio::test]
@@ -409,17 +444,17 @@ async fn a_changed_file_counts_from_the_next_request_and_keeps_the_keys() {
     let auth = settings(file.verifier());
     let (app, conn) = auth_app(auth.clone());
     let ada = key.mint(&with(&idp.claims(&[]), "sub", json!("ada")));
-    assert_eq!(get(&app, "/tokens", &ada).await.status, 200);
+    assert_eq!(get(&app, "/admin/tokens", &ada).await.status, 200);
     // A request that is already signed in when the file changes keeps what it was let in with.
     let inside = auth::authenticate(&auth, &conn.lock().unwrap(), &ada, crate::clock::now(), 100, false).unwrap();
     file.write(&local(&idp.issuer, "ES384", json!([person("ada", &["koval-read"]), person("eve", &["koval-build"])])));
-    assert_eq!(get(&app, "/tokens", &ada).await.status, 200, "nothing changes before the server is told");
+    assert_eq!(get(&app, "/admin/tokens", &ada).await.status, 200, "nothing changes before the server is told");
     let said = file.reload(&auth.oidc, &conn).unwrap();
     assert!(said.contains("person ada: changed, no more rights") && said.contains("! person eve: new") && said.contains("osoba"), "{said}");
     // What is only worth a warning is said again.
     assert!(!said.contains("koval-cli is not in"), "{said}");
     assert!(inside.rights.allows("account.read", Scope::All));
-    assert_eq!(get(&app, "/tokens", &ada).await.status, 403);
+    assert_eq!(get(&app, "/admin/tokens", &ada).await.status, 403);
     assert_eq!(get(&app, "/jobs", &ada).await.status, 200);
     assert_eq!(idp.jwks_hits(), 1, "the same provider is not asked again");
     let mut without_cli = local(&idp.issuer, "ES384", json!([]));
@@ -456,8 +491,8 @@ async fn a_bad_file_keeps_the_roles_of_before() {
         file.write_text(&content);
         let e = file.reload(&auth.oidc, &conn).unwrap_err();
         assert!(e.contains("NOT taken") && e.contains("NIE") && e.contains(why), "{what}: {e}");
-        assert_eq!(get(&app, "/tokens", &admin).await.status, 200, "{what}");
-        assert_eq!(get(&app, "/tokens", &glass).await.status, 200, "{what}: break-glass");
+        assert_eq!(get(&app, "/admin/tokens", &admin).await.status, 200, "{what}");
+        assert_eq!(get(&app, "/admin/tokens", &glass).await.status, 200, "{what}: break-glass");
     }
     // A good one that others could have written, or that is no file at all.
     file.write(&good);
@@ -475,7 +510,7 @@ async fn a_bad_file_keeps_the_roles_of_before() {
     // SAFETY: a path that ends with zero.
     assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
     assert!(file.reload(&auth.oidc, &conn).unwrap_err().contains("not an ordinary file"), "and does not wait for a writer");
-    assert_eq!(get(&app, "/tokens", &admin).await.status, 200);
+    assert_eq!(get(&app, "/admin/tokens", &admin).await.status, 200);
 }
 
 /// The provider changes while the old one is still being asked for its keys:
@@ -524,7 +559,7 @@ async fn another_algorithm_drops_the_keys() {
 // ---- what ends with a role --------------------------------------------------
 
 async fn invite(app: &Router, token: &str) -> Answer {
-    ask(app, "POST", "/access/invitations", token, json!({"label": "for Ola"})).await
+    ask(app, "POST", "/admin/access/invitations", token, json!({"label": "for Ola"})).await
 }
 
 #[tokio::test]
@@ -626,7 +661,7 @@ async fn a_request_for_access_from_the_invitation_to_the_role() {
     assert_eq!(invited.status, 201);
     no_store(&invited);
     let password = invited.body["password"].as_str().unwrap().to_string();
-    let listed = get(&app, "/access/invitations", &admin).await;
+    let listed = get(&app, "/admin/access/invitations", &admin).await;
     no_store(&listed);
     assert_eq!((&listed.body[0]["state"], &listed.body[0]["label"]), (&json!("open"), &json!("for Ola")));
     assert!(!listed.body.to_string().contains(&password[..5]), "{}", listed.body);
@@ -647,7 +682,7 @@ async fn a_request_for_access_from_the_invitation_to_the_role() {
     assert_eq!(count(&conn, "SELECT COUNT(*) FROM tokens WHERE subject = '2002'"), 0, "asking makes no account");
     assert_eq!(get(&app, "/whoami", &ola).await.status, 403, "and gives nothing");
 
-    let requests = get(&app, "/access/requests", &admin).await;
+    let requests = get(&app, "/admin/access/requests", &admin).await;
     no_store(&requests);
     let r = &requests.body["requests"][0];
     assert_eq!((&requests.body["mail_server"], &requests.body["mail_trouble"], &r["mail"]), (&json!(true), &Value::Null, &json!("waiting")));
@@ -662,7 +697,7 @@ async fn a_request_for_access_from_the_invitation_to_the_role() {
     file.write(&people(&line));
     file.reload(&auth.oidc, &conn).unwrap();
     assert_eq!(get(&app, "/whoami", &ola).await.status, 200);
-    assert_eq!(get(&app, "/access/requests", &admin).await.body["requests"], json!([]), "settled by itself");
+    assert_eq!(get(&app, "/admin/access/requests", &admin).await.body["requests"], json!([]), "settled by itself");
     let done = ask(&app, "POST", "/access/request", &ola, json!({"password": password})).await;
     assert_eq!((done.status, &done.body["reason"]), (409, &json!("has_role")));
 
@@ -671,11 +706,11 @@ async fn a_request_for_access_from_the_invitation_to_the_role() {
     file.reload(&auth.oidc, &conn).unwrap();
     let password = invite(&app, &admin).await.body["password"].clone();
     let id = ask(&app, "POST", "/access/request", &ola, json!({"password": password})).await.body["id"].as_i64().unwrap();
-    assert_eq!(ask(&app, "DELETE", &format!("/access/requests/{id}"), &admin, Value::Null).await.status, 204);
-    assert_eq!(ask(&app, "DELETE", &format!("/access/requests/{id}"), &admin, Value::Null).await.status, 404);
+    assert_eq!(ask(&app, "DELETE", &format!("/admin/access/requests/{id}"), &admin, Value::Null).await.status, 204);
+    assert_eq!(ask(&app, "DELETE", &format!("/admin/access/requests/{id}"), &admin, Value::Null).await.status, 404);
     // An account that an administrator blocked cannot ask.
     let row = db::principal_id_for_test(&conn.lock().unwrap(), "2002");
-    assert_eq!(ask(&app, "DELETE", &format!("/tokens/{row}"), &admin, Value::Null).await.status, 204);
+    assert_eq!(ask(&app, "DELETE", &format!("/admin/tokens/{row}"), &admin, Value::Null).await.status, 204);
     assert_eq!(get(&app, "/access/request", &ola).await.status, 401);
 }
 
@@ -839,31 +874,31 @@ async fn an_older_token_has_no_more_than_the_newest_one() {
     };
     let hook = json!({"url": "https://example.invalid/h", "secret": "0123456789abcdef"});
     let old = token("ada", "koval-cli", &["koval-admin"], now - 100);
-    assert_eq!(get(&app, "/tokens", &old).await.status, 200);
+    assert_eq!(get(&app, "/admin/tokens", &old).await.status, 200);
     assert_eq!(get(&app, "/whoami", &token("ada", "koval-cli", &[], now - 50)).await.status, 403);
-    for (method, uri) in [("GET", "/tokens"), ("DELETE", "/tokens/999"), ("POST", "/tokens/999/restore"), ("POST", "/webhooks"), ("POST", "/build"), ("GET", "/jobs?all=true"), ("DELETE", "/access/requests/999")] {
+    for (method, uri) in [("GET", "/admin/tokens"), ("DELETE", "/admin/tokens/999"), ("POST", "/admin/tokens/999/restore"), ("POST", "/webhooks"), ("POST", "/build"), ("GET", "/admin/jobs"), ("DELETE", "/admin/access/requests/999")] {
         let a = ask(&app, method, uri, &old, hook.clone()).await;
         assert_eq!(a.status, 403, "{method} {uri}: {}", a.body);
-        assert!(uri.contains('?') || a.body["message"].as_str().unwrap().contains("newer sign-in"), "{method} {uri}: {}", a.body);
+        assert!(a.body["message"].as_str().unwrap().contains("newer sign-in"), "{method} {uri}: {}", a.body);
     }
     assert_eq!(get(&app, "/jobs", &old).await.status, 200, "one's own things");
     assert_eq!(get(&app, "/whoami", &old).await.body["is_admin"], json!(false));
     // The role is given back: a token issued later shows it.
-    assert_eq!(get(&app, "/tokens", &token("ada", "koval-cli", &["koval-admin"], now - 40)).await.status, 200);
+    assert_eq!(get(&app, "/admin/tokens", &token("ada", "koval-cli", &["koval-admin"], now - 40)).await.status, 200);
 
     // From administrator to builder: an older token still builds.
     let bob = token("bob", "koval-cli", &["koval-admin"], now - 100);
-    assert_eq!(get(&app, "/tokens", &bob).await.status, 200);
+    assert_eq!(get(&app, "/admin/tokens", &bob).await.status, 200);
     assert_eq!(get(&app, "/jobs", &token("bob", "koval-cli", &["koval-build"], now - 50)).await.status, 200);
-    assert_eq!((get(&app, "/tokens", &bob).await.status, ask(&app, "POST", "/plan", &bob, json!({})).await.status), (403, 422));
+    assert_eq!((get(&app, "/admin/tokens", &bob).await.status, ask(&app, "POST", "/plan", &bob, json!({})).await.status), (403, 422));
     // Two programs, the same roles: neither stops the other, nor does a ceiling count as a loss.
     let first = token("kim", "koval-cli", &["koval-admin"], now - 100);
     assert_eq!(get(&app, "/jobs", &token("kim", "gui", &["koval-admin"], now - 50)).await.status, 200);
-    assert_eq!(get(&app, "/tokens", &first).await.status, 200);
+    assert_eq!(get(&app, "/admin/tokens", &first).await.status, 200);
     // What the file itself gives has no age.
     let eve = token("eve", "koval-cli", &["koval-admin"], now - 100);
     assert_eq!(get(&app, "/jobs", &token("eve", "koval-cli", &[], now - 50)).await.status, 200);
-    assert_eq!((get(&app, "/tokens", &eve).await.status, ask(&app, "POST", "/plan", &eve, json!({})).await.status), (403, 422));
+    assert_eq!((get(&app, "/admin/tokens", &eve).await.status, ask(&app, "POST", "/plan", &eve, json!({})).await.status), (403, 422));
 
     // Also a role of root's own making.
     let conn = conn.lock().unwrap();
@@ -907,7 +942,7 @@ async fn names_in_the_list_of_accounts_are_one_clean_line() {
     let admin = key.mint(&with(&idp.claims(&["koval-admin"]), "sub", json!("admin")));
     let named = |name: &str| key.mint(&with(&idp.claims(&["koval-read"]), "preferred_username", json!(name)));
     let shown = async || {
-        let list = get(&app, "/tokens", &admin).await.body;
+        let list = get(&app, "/admin/tokens", &admin).await.body;
         let row = list.as_array().unwrap().iter().find(|r| r["id"] != json!(1)).unwrap().clone();
         (row["id"].as_i64().unwrap(), row["name"].as_str().unwrap().to_string())
     };
@@ -918,7 +953,7 @@ async fn names_in_the_list_of_accounts_are_one_clean_line() {
     }
     // A blocked account changes nothing any more, and an old row is shown clean too.
     let id = shown().await.0;
-    assert_eq!(ask(&app, "DELETE", &format!("/tokens/{id}"), &admin, Value::Null).await.status, 204);
+    assert_eq!(ask(&app, "DELETE", &format!("/admin/tokens/{id}"), &admin, Value::Null).await.status, 204);
     assert_eq!(get(&app, "/whoami", &named("other")).await.status, 401);
     assert_eq!(shown().await.1, format!("oidc:{}", "x".repeat(64)));
     conn.lock().unwrap().execute("UPDATE tokens SET name = 'oidc:a' || char(27) || 'b' WHERE id = ?1", [id]).unwrap();
@@ -959,9 +994,9 @@ async fn the_event_log_has_the_file_and_the_refusals() {
     let now = crate::clock::unix_now();
     let token = |roles: &[&str], iat: i64| key.mint(&with(&idp.claims(roles), "iat", json!(iat)));
     let old = token(&["koval-admin"], now - 100);
-    assert_eq!(get(&app, "/tokens", &old).await.status, 200);
+    assert_eq!(get(&app, "/admin/tokens", &old).await.status, 200);
     assert_eq!(get(&app, "/jobs", &token(&["koval-read"], now - 50)).await.status, 200);
-    assert_eq!(get(&app, "/tokens", &old).await.status, 403);
+    assert_eq!(get(&app, "/admin/tokens", &old).await.status, 403);
 
     let lines: Vec<Value> = read::files(&dir)
         .unwrap()
