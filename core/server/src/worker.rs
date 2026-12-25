@@ -2767,6 +2767,25 @@ fn main() {
         };
         let sum_line = |text: &str| text.lines().find(|l| l.starts_with("sum=")).expect("sum line").to_string();
 
+        // A measurement, not a test: KOVAL_TEST_C_DIR names a project on this machine; it is built bare for
+        // the CPU without AVX2 and BMI (KOVAL_TEST_KEEP_I686 keeps the result).
+        if let Ok(dir) = std::env::var("KOVAL_TEST_C_DIR") {
+            let (res, log, _) = build("measured", &dir, &ivy, None, &[], "");
+            let (archive, meta, ..) = res.unwrap_or_else(|e| panic!("{dir}: {e}\n{log}"));
+            let meta = meta.expect("metadata");
+            for r in meta.scan_without_swarog.iter().flatten() {
+                eprintln!("[measured] without SWARog: {} outside {} {:?}", r.file, r.outside, r.by_mnemonic);
+            }
+            for r in &meta.scan {
+                eprintln!("[measured] {}: {} outside", r.file, r.outside);
+            }
+            eprintln!("[measured] {}; left out {:?}; warnings {:?}", meta.decision, meta.left_out, meta.warnings);
+            let asm = meta.guest_report.as_ref().and_then(|r| r.assembly.as_ref());
+            eprintln!("[measured] {}", serde_json::to_string(&asm).unwrap());
+            unpack("measured", &archive);
+            return;
+        }
+
         let mut sums = Vec::new();
         for fixture in ["i686-make", "i686-cmake", "i686-autotools"] {
             let (res, log, target) = build(fixture, fixture, &celeron, None, &[], "");

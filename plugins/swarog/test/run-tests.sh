@@ -1266,7 +1266,7 @@ for g in $GROUPS_RUN; do
     runtime) run_runtime ;; equiv) run_equiv ;; strip) run_strip ;; neg) run_neg ;; optin) run_optin ;; scan) run_scan ;;
     sse4) run_sse4 ;; bmi) run_bmi ;; feat) run_feat ;; tzcnt) run_tzcnt ;; table) run_table ;;
     crypto) run_crypto ;; ct) run_ct ;; fp) run_fp ;; helpers) run_helpers ;; matrix) run_matrix ;;
-    sse3avx|wide512|intext|float512|mem512|bf16|badactor) "run_$g" ;;
+    sse3avx|wide512|intext|float512|mem512|bf16|asm|badactor) "run_$g" ;;
     *) echo "unknown group $g"; exit 2 ;;
   esac
 done

@@ -40,7 +40,7 @@ case ${1:?usage: ci-amd.sh PART} in
     mutations)
         plugin 23
         unset SDE; export TMPDIR=$RUNNER_TEMP WORK=$RUNNER_TEMP/m; ran=0; failed=0
-        for g in sse3avx wide512 intext float512 mem512 bf16 badactor; do
+        for g in sse3avx wide512 intext float512 mem512 bf16 asm badactor; do
             [ -f "$SWAROG/test/groups/$g-mutation.sh" ] || continue
             ran=$((ran + 1))
             out=$( HERE=$PWD/$SWAROG/test ROOT=$PWD/$SWAROG bash -c 'set -u; . "$HERE/llvm-env.sh"; llvm_env_check || exit 2
