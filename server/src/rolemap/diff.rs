@@ -152,7 +152,8 @@ pub fn compare(old: &RoleMap, new: &RoleMap, plugins: &PluginActions) -> Compari
         if from != to {
             let (from, to) = (shown(&from), shown(&to));
             let text = text!("{name}: {from} becomes {to}", name, from, to);
-            changes.push(Change { what, key: String::new(), gives_more: false, red, text });
+            // A field that changes what is read may give rights to somebody.
+            changes.push(Change { what, key: String::new(), gives_more: red, red, text });
         }
     };
     let path = |p: &[String]| p.join(" / ");
@@ -204,10 +205,6 @@ pub fn compare(old: &RoleMap, new: &RoleMap, plugins: &PluginActions) -> Compari
                 let more = highest(&c.ceiling) > highest(&w.ceiling) || c.protected && !w.protected || w.id != c.id;
                 let (ceiling, id, protected) = (names(&c.ceiling), shown(&c.id), c.protected);
                 (more, text!("program {name}: now called {id} at the provider, ceiling {ceiling}, protected place {protected}", name, id, ceiling, protected))
-            }
-            (Some(w), Some(c)) if w.return_to != c.return_to => {
-                let address = shown(c.return_to.as_deref().unwrap_or("-"));
-                (false, text!("program {name}: the way back is now {address}", name, address))
             }
             _ => continue,
         };

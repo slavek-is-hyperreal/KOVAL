@@ -357,12 +357,12 @@ msgid "the token holds no claims"
 msgstr "token nie zawiera żadnych oświadczeń (claims)"
 
 #: server/src/rolemap/decide.rs
-msgid "the header says the token is of another type"
-msgstr "według nagłówka to token innego typu"
-
-#: server/src/rolemap/decide.rs
 msgid "not an access token"
 msgstr "to nie jest token dostępu"
+
+#: server/src/rolemap/decide.rs
+msgid "the header says the token is of another type"
+msgstr "według nagłówka to token innego typu"
 
 #: server/src/rolemap/decide.rs
 msgid "wrong issuer"
@@ -463,10 +463,6 @@ msgstr "program {name}: usunięty"
 #: server/src/rolemap/diff.rs
 msgid "program {name}: now called {id} at the provider, ceiling {ceiling}, protected place {protected}"
 msgstr "program {name}: u dostawcy nazywa się teraz {id}, sufit {ceiling}, miejsce chronione {protected}"
-
-#: server/src/rolemap/diff.rs
-msgid "program {name}: the way back is now {address}"
-msgstr "program {name}: adres powrotu to teraz {address}"
 
 #: server/src/rolemap/diff.rs
 msgid "Note: roles that the provider adds in a token are not known here."
@@ -619,10 +615,6 @@ msgstr "miejsce chronione i sufit wyższy niż koval-build są tylko dla koval-c
 #: server/src/rolemap/file.rs
 msgid "two programs have the name {name} at the provider"
 msgstr "dwa programy mają u dostawcy nazwę {name}"
-
-#: server/src/rolemap/file.rs
-msgid "the way back is one https address (plain http only on this computer), without query or wildcard"
-msgstr "adres powrotu to jeden adres https (zwykłe http tylko na tym komputerze), bez zapytania i bez gwiazdek"
 
 #: server/src/rolemap/file.rs
 msgid "{name} is a program of people and cannot be a service"

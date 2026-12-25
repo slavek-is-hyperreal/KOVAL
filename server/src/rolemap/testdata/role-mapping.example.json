@@ -32,7 +32,7 @@
       "clients": {
         "koval-cli": {"ceiling": ["koval-admin"], "protected_place": true},
         "koval-panel": {"ceiling": ["koval-admin"], "protected_place": true},
-        "somebody-elses-gui": {"ceiling": ["koval-build"], "return_to": "https://gui.example.org/koval"}
+        "somebody-elses-gui": {"ceiling": ["koval-build"]}
       },
       "services": [
         {"client": "ci-nightly", "subject": "00000000-0000-0000-0000-000000000003", "ceiling": ["koval-build"]}
