@@ -353,13 +353,15 @@ header .first, .menu { display: none; }
   header .first { display: flex; align-items: center; min-height: 44px; margin-left: auto; padding: 0 .75rem; color: var(--text); }
   .menu { display: block; }
   .menu summary { min-height: 44px; padding: .5rem 0 .5rem .75rem; line-height: 1.75rem; cursor: pointer; }
-  .menu:not([open]) + nav { display: none; }
   header nav { flex: 0 0 100%; margin: 0; padding-bottom: .75rem; }
   header ul { display: block; }
   header li { border-top: 1px solid var(--line); }
   header li:first-child { display: none; }
   header nav a { margin: 0; }
 }
+
+/* a browser too old for this test is also too old for <details>: it shows the list open */
+@supports (margin: max(1px, 2px)) { @media (max-width: 52rem) { .menu:not([open]) + nav { display: none; } } }
 
 /* text */
 h1, h2, h3, p, ul, ol, dl { max-width: 44rem; }

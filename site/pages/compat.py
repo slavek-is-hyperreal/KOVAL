@@ -307,10 +307,10 @@ def overview(pages, languages, dates, source, l, p):
         '<pre tabindex="0" role="region" aria-label="%s">$ lscpu\n%s</pre>' % (t("Example", "Przykład"), t("Model name:   Intel(R) Core(TM) i5-3450 CPU @ 3.10GHz", "Nazwa modelu:   Intel(R) Core(TM) i5-3450 CPU @ 3.10GHz")),
         '<table class="compat stack k-names">\n<tr><th>%s</th><th>%s</th><th>%s</th></tr>\n%s\n</table>' % (
             t("The name says", "W nazwie jest"), t("Year", "Rok"), t("Look at", "Patrz na"), names),
-        "<p>%s</p>" % t("We measured five processors. Yours has at least everything that the one in the last column has. Still not sure? “Any x86-64” holds for every 64-bit PC.",
-                        "Zmierzyliśmy pięć procesorów. Twój ma co najmniej wszystko, co ten z ostatniej kolumny. Dalej nie wiesz? „Każdy x86-64” pasuje do każdego 64-bitowego PC."),
+        "<p>%s</p>" % t("We counted for five kinds of processor. Yours usually has at least everything that the one in the last column has; a few large desktop models are older inside than their number. The line “Flags” of <code>lscpu</code> decides: with <code>avx2</code> look at Haswell, else with <code>f16c</code> at Ivy Bridge, else with <code>ssse3</code> at Core 2. “Any x86-64” holds for every 64-bit PC.",
+                        "Policzyliśmy to dla pięciu rodzajów procesora. Twój ma zwykle co najmniej wszystko, co ten z ostatniej kolumny; kilka dużych modeli do komputerów stacjonarnych jest w środku starszych, niż mówi numer. Rozstrzyga wiersz „Flagi” w <code>lscpu</code>: jest <code>avx2</code>, patrz na Haswella, nie ma, a jest <code>f16c</code>, na Ivy Bridge, a gdy jest tylko <code>ssse3</code>, na Core 2. „Każdy x86-64” pasuje do każdego 64-bitowego PC."),
         '<h3 id="choose">%s</h3>' % t("What works there, by language", "Co na nim działa, według języka programu"),
-        "<p>%s</p>" % t("Each bar shows the special x86 functions a program can call. Most programs call few or none of them.", "Każdy pasek pokazuje specjalne funkcje x86, które program może wywołać. Większość programów używa ich mało albo wcale."),
+        "<p>%s</p>" % t("Each bar shows the special x86 functions a program can call.", "Każdy pasek pokazuje specjalne funkcje x86, które program może wywołać."),
         '<p class="key">%s</p>' % " ".join("<span>%s%s</span>" % (swatch(c), name[l].split(",")[0]) for c, name, _ in LEVELS),
         '<div class="chooser">%s</div>' % "".join(chooser), dates,
         '<h2 id="project">%s</h2>' % t("2. Your program", "2. Twój program"),
