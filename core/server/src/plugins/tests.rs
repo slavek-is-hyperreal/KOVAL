@@ -95,7 +95,7 @@ fn folder() -> PathBuf {
 
 fn world_in(dir: PathBuf, database: &str) -> World {
     let conn = crate::db::init_db(database).unwrap();
-    crate::logbook::for_plugin_tests(&conn);
+    crate::logbook::prepare(&conn).unwrap();
     conn.execute("INSERT OR IGNORE INTO tokens (id, token_hash, name, created_at, is_active) VALUES (1, 'x', 'admin', '', 1)", []).unwrap();
     let store = Store::open_here(&dir, 0).unwrap();
     World { conn: Mutex::new(conn), store, dir }
@@ -342,7 +342,7 @@ fn the_package_over_the_limit_is_refused() {
     assert_eq!((w.state(&first), w.stored().len()), (None, 3));
     w.import("doctor-0.1.4.kovalplugin").unwrap();
     // What is in use cannot be thrown away.
-    let used = w.row(&w.import("doctor-0.1.4.kovalplugin").err().map(|_| package("doctor", "0.1.4").1).unwrap()).digest;
+    let used = package("doctor", "0.1.4").1;
     w.act(PLUGIN, &used, consent()).unwrap();
     assert_eq!(w.store.throw_away(&w.conn, &used, ADMIN, NOW), Err(Refused::State(State::Enabled)));
 }
@@ -745,7 +745,7 @@ fn a_revoked_publisher_blocks_every_plugin_of_theirs() {
         assert_eq!((w.row(d).state, w.row(d).why.as_deref()), (State::Blocked, Some(why::PUBLISHER)));
         assert_eq!(w.act(PLUGIN, d, consent()).unwrap_err(), Refused::Key);
     }
-    assert_eq!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Package(match w.import("doctor-0.1.0.kovalplugin") { Err(Refused::Package(s)) => s, r => panic!("{r:?}") })));
+    assert!(matches!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Package(_))));
     let again = w.publisher("add_publisher", &pairs()[0].file("koval-project", 5, "active"));
     assert!(matches!(again, Err(Refused::Package(_))), "a revoked key does not come back: {again:?}");
 }
