@@ -56,7 +56,7 @@ impl File {
         std::fs::metadata(&self.dir).unwrap().uid()
     }
     fn map(&self) -> RoleMap {
-        rolefile::load(&self.path, self.owner(), None).unwrap()
+        rolefile::load(&self.path, self.owner(), None).unwrap().0
     }
     fn verifier(&self) -> OidcVerifier {
         OidcVerifier::new(self.config())
@@ -935,4 +935,42 @@ fn the_servers_own_address_is_taken_without_its_last_slash() {
     assert_eq!(of(Some("https://builds.example.org/")).public_url.as_deref(), Some("https://builds.example.org"));
     let hint = |c: OidcConfig| c.warnings.iter().any(|w| w.contains("KOVAL_PUBLIC_URL"));
     assert!(hint(of(None)) && !hint(of(Some("https://builds.example.org"))));
+}
+
+/// The event log names the file that is in force by the bytes that were read,
+/// and a right refused because of a newer sign-in stands there like any other.
+#[tokio::test]
+async fn the_event_log_has_the_file_and_the_refusals() {
+    use koval_log::read;
+    let key = TestKey::new("k1", true);
+    let idp = Idp::start(&[&key]).await;
+    let file = File::new(&local(&idp.issuer, "ES384", json!([])));
+    let mut config = crate::logbook::Settings::from_lookup(&|_| None).unwrap().config();
+    config.dir = file.dir.join("log");
+    std::fs::create_dir(&config.dir).unwrap();
+    (config.reserve, config.free_floor) = (4096, 0);
+    let dir = config.dir.clone();
+    let log = crate::logbook::Logbook::open(config, &db::init_db(":memory:").unwrap()).unwrap();
+    let auth = AuthSettings { oidc: Arc::new(file.verifier()), signin: Arc::new(crate::signin::SignIn::default().logged(log.clone())) };
+    let (app, conn) = auth_app(auth.clone());
+
+    let bytes = std::fs::read(&file.path).unwrap();
+    rolefile::reload_logged(&file.path, file.owner(), None, &auth.oidc, &conn, &log).unwrap();
+    let now = crate::clock::unix_now();
+    let token = |roles: &[&str], iat: i64| key.mint(&with(&idp.claims(roles), "iat", json!(iat)));
+    let old = token(&["koval-admin"], now - 100);
+    assert_eq!(get(&app, "/tokens", &old).await.status, 200);
+    assert_eq!(get(&app, "/jobs", &token(&["koval-read"], now - 50)).await.status, 200);
+    assert_eq!(get(&app, "/tokens", &old).await.status, 403);
+
+    let lines: Vec<Value> = read::files(&dir)
+        .unwrap()
+        .iter()
+        .flat_map(|p| read::Lines::open(p).unwrap().map(|l| serde_json::from_slice(&l.unwrap().bytes).unwrap()).collect::<Vec<_>>())
+        .collect();
+    let named = |event: &str| lines.iter().filter(|l| l["event"] == json!(event)).collect::<Vec<_>>();
+    let digest = koval_log::event::Digest::of(&bytes);
+    assert!(named("roles.loaded").iter().any(|l| l.to_string().contains(digest.as_str())), "{lines:#?}");
+    let refused: Vec<_> = named("access").into_iter().filter(|l| l["action"] == json!("account.read") && l["allowed"] == json!(false)).collect();
+    assert_eq!(refused.len(), 1, "{lines:#?}");
 }

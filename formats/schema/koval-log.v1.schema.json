@@ -167,7 +167,21 @@
         "recovered",
         "restored",
         "file.closed",
-        "file.deleted"
+        "file.deleted",
+        "code.made",
+        "pass.given",
+        "pass.used",
+        "code.withdrawn",
+        "invitation.made",
+        "invitation.withdrawn",
+        "password.wrong",
+        "request.made",
+        "request.closed",
+        "break_glass.made",
+        "roles.loaded",
+        "roles.refused",
+        "key.made",
+        "key.revoked"
       ],
       "maxLength": 200,
       "type": "string"
@@ -204,6 +218,11 @@
       },
       "description": "words of strangers, cleaned",
       "type": "object"
+    },
+    "grant": {
+      "description": "number of a code, pass, invitation or request",
+      "minimum": 0,
+      "type": "integer"
     },
     "heads": {
       "additionalProperties": {

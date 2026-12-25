@@ -165,7 +165,7 @@ struct Minutes {
 struct Inner {
     config: Config,
     disk: Disk,
-    masker: Masker,
+    masker: Arc<Masker>,
     chains: [Chain; 4],
     reserve_held: bool,
     lost: u64,
@@ -412,7 +412,7 @@ impl EventLog {
         let mut inner = Inner {
             config,
             disk,
-            masker,
+            masker: Arc::new(masker),
             chains: std::array::from_fn(|_| new_chain()),
             reserve_held: false,
             lost: 0,
@@ -447,11 +447,11 @@ impl EventLog {
 
     /// A secret the server knows, never to be written.
     pub fn learn(&self, secret: &str) {
-        self.lock().masker.learn(secret);
+        Arc::make_mut(&mut self.lock().masker).learn(secret);
     }
 
     /// For strangers' words ([`Foreign`]), the job's log and the messages.
-    pub fn masker(&self) -> Masker {
+    pub fn masker(&self) -> Arc<Masker> {
         self.lock().masker.clone()
     }
 
@@ -548,13 +548,51 @@ impl EventLog {
         inner.turn_minute();
         inner.flush_persons(false);
         for class in Class::ALL {
-            inner.sync(class);
             inner.thin(class);
         }
         if !inner.reserve_held {
             inner.reserve_held = inner.lay_reserve();
         }
         inner.say_lost();
+        // To the disk without holding up those who write.
+        let now = (inner.config.steady)();
+        let due: Vec<(Class, File, u64)> = Class::ALL
+            .into_iter()
+            .filter_map(|class| {
+                let c = &inner.chains[class.index()];
+                let due = c.dirty && !c.poisoned && now - c.synced >= SYNC_MS;
+                Some((class, c.file.as_ref().filter(|_| due)?.try_clone().ok()?, c.head.seq))
+            })
+            .collect();
+        let disk = inner.disk.clone();
+        drop(inner);
+        for (class, file, seq) in due {
+            let done = disk.sync(&file);
+            let mut inner = self.lock();
+            let c = &mut inner.chains[class.index()];
+            match done {
+                Ok(()) => {
+                    c.synced = now;
+                    c.dirty = c.head.seq != seq;
+                }
+                Err(_) => c.poisoned = true,
+            }
+        }
+    }
+
+    /// A line for something that has already happened, kept by the caller
+    /// until it is written: no gate, no limit, and a failure is not counted
+    /// as a lost line.
+    pub fn keep(&self, entry: &Entry, event: &Event) -> Result<LineId, LogError> {
+        let mut inner = self.lock();
+        let mut result = inner.append(entry, event);
+        if let Err(e) = &result {
+            let full = matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded);
+            if full && matches!(event.need(), Need::Reserve | Need::Always) && inner.release_reserve() {
+                result = inner.append(entry, event);
+            }
+        }
+        LineId::parse(&result?).ok_or(LogError::Full)
     }
 
     /// Every five minutes. All classes reach the disk first, so that a power
@@ -856,6 +894,7 @@ impl Inner {
                 let name = file_name(class, seq, &day);
                 let path = dir.join(&name);
                 drop(self.disk.create(&path)?);
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o640))?;
                 let file = OpenOptions::new().append(true).open(&path)?;
                 self.disk.sync_dir(&dir)?;
                 (c.file, c.name, c.day, c.first, c.bytes) = (Some(file), name, day, seq, 0);
@@ -870,8 +909,9 @@ impl Inner {
                 return Err(e);
             }
             let now = (self.config.steady)();
-            let force = class == Class::Lasting || now - c.synced >= SYNC_MS;
-            if force {
+            // Only `lasting` waits for the disk here; the others go with the
+            // next tick, so that no build and no request waits for them.
+            if class == Class::Lasting {
                 if let Err(e) = self.disk.sync(file) {
                     c.poisoned = true;
                     return Err(e);

@@ -6,6 +6,8 @@
 //! own user can send; the signal carries nothing, so what counts is always the
 //! file of root. There is no route for it and no port.
 
+use crate::logbook::Logbook;
+use koval_log::event::{Digest, Event};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -84,10 +86,12 @@ fn understood(bytes: &[u8], env_issuer: Option<&str>) -> Result<RoleMap, Text> {
 
 /// The mapping of a file that may be used as it is. Whatever is wrong with it
 /// is an error: a default in its place could give more than root wrote.
-pub fn load(path: &Path, owner: u32, env_issuer: Option<&str>) -> Result<RoleMap, Text> {
+/// The digest is of the very bytes the mapping was made from, for the event log.
+pub fn load(path: &Path, owner: u32, env_issuer: Option<&str>) -> Result<(RoleMap, Digest), Text> {
     let (bytes, owned) = open(path, owner).map_err(|e| failed(path, e))?;
     owned.map_err(|e| failed(path, e))?;
-    understood(&bytes, env_issuer).map_err(|e| failed(path, e))
+    let map = understood(&bytes, env_issuer).map_err(|e| failed(path, e))?;
+    Ok((map, Digest::of(&bytes)))
 }
 
 /// Reads the file again and puts it in force: `Ok` with what changed, `Err`
@@ -96,8 +100,17 @@ pub fn load(path: &Path, owner: u32, env_issuer: Option<&str>) -> Result<RoleMap
 /// signed in: a request sees the old mapping or the new one, whole, and keeps
 /// the rights it was let in with.
 pub fn reload(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &OidcVerifier, conn: &Mutex<Connection>) -> Result<String, String> {
-    let new = load(path, owner, env_issuer)
-        .map_err(|why| both(&text!("the role file was NOT taken, the roles of before stay in force: {why}", why = why)))?;
+    reload_logged(path, owner, env_issuer, oidc, conn, &Logbook::default())
+}
+
+/// [`reload`], written into the event log. A file that gives more than the one
+/// in force is not taken while that cannot be written; one that only takes
+/// away is.
+pub fn reload_logged(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &OidcVerifier, conn: &Mutex<Connection>, log: &Logbook) -> Result<String, String> {
+    let (new, sha384) = load(path, owner, env_issuer).map_err(|why| {
+        log.record(&Default::default(), Event::RolesRefused {});
+        both(&text!("the role file was NOT taken, the roles of before stay in force: {why}", why = why))
+    })?;
     let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
     let old = oidc.map();
     let changes = compare(&old, &new, &PluginActions::new());
@@ -106,6 +119,10 @@ pub fn reload(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &OidcVeri
     let (moved, renumbered) = (old.issuer() != new.issuer(), old.subject_at() != new.subject_at());
     let issuer = new.issuer().to_string();
     let warnings: String = new.warnings().iter().map(|w| "\n".to_string() + &both(w)).collect();
+    let written = log.record(&Default::default(), Event::RolesLoaded { sha384: Some(sha384) });
+    if changes.gives_more() && !written {
+        return Err(both(&text!("the role file was NOT taken: it gives more than the one in force, and the event log cannot be written.")));
+    }
     oidc.set_map(new);
     if moved || renumbered {
         if let Err(e) = crate::auth::end_grants_of_others(&conn, (!renumbered).then_some(issuer.as_str())) {
@@ -113,7 +130,8 @@ pub fn reload(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &OidcVeri
         }
     }
     let polish = Lang::find("pl").unwrap_or(Lang::ENGLISH);
-    let of = |lang| text!("the role file was read again and is in force.").show(lang) + "\n" + changes.show_changes(lang).trim_end();
+    let unwritten = |lang| if written { String::new() } else { "\n".to_string() + &text!("The event log could not be written: this change stands in no line of it.").show(lang) };
+    let of = |lang| text!("the role file was read again and is in force.").show(lang) + &unwritten(lang) + "\n" + changes.show_changes(lang).trim_end();
     Ok(format!("koval-server: {}\nkoval-server: {}{warnings}", of(Lang::ENGLISH), of(polish)))
 }
 

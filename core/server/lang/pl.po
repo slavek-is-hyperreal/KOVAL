@@ -80,6 +80,30 @@ msgstr "Jeśli nie znasz tej osoby, nic nie rób albo zamknij prośbę w panelu.
 msgid "KOVAL: request for access no. {id}"
 msgstr "KOVAL: prośba o dostęp nr {id}"
 
+#: core/server/src/admin.rs
+msgid "{at} cannot be read: {why}"
+msgstr "Nie można odczytać {at}: {why}"
+
+#: core/server/src/admin.rs
+msgid "{name}: {count} lines up to number {last}, confirmed by another record up to {anchored}"
+msgstr "{name}: wierszy {count}, ostatni numer {last}, potwierdzone innym wpisem do {anchored}"
+
+#: core/server/src/admin.rs
+msgid "BROKEN: {class}, {problem}, expected number {seq}: {file} line {line}"
+msgstr "USZKODZONE: {class}, {problem}, oczekiwany numer {seq}: {file} wiersz {line}"
+
+#: core/server/src/admin.rs
+msgid "The log in {at} is NOT whole."
+msgstr "Dziennik w {at} NIE jest cały."
+
+#: core/server/src/admin.rs
+msgid "{at} holds no line of the event log: nothing was checked."
+msgstr "W {at} nie ma żadnego wiersza dziennika zdarzeń: niczego nie sprawdzono."
+
+#: core/server/src/admin.rs
+msgid "The chains in {at} are whole. A change or a cut of the very last lines of a class shows only against another record."
+msgstr "Łańcuchy w {at} są całe. Zmianę albo ucięcie ostatnich wierszy klasy widać tylko w porównaniu z innym wpisem."
+
 #: core/server/src/mail.rs
 msgid "{name} has a wrong value"
 msgstr "{name} ma złą wartość"
@@ -203,6 +227,14 @@ msgstr "to nie jest zwykły plik"
 #: core/server/src/rolefile.rs
 msgid "the role file was NOT taken, the roles of before stay in force: {why}"
 msgstr "plik ról NIE został przyjęty, obowiązują dotychczasowe role: {why}"
+
+#: core/server/src/rolefile.rs
+msgid "the role file was NOT taken: it gives more than the one in force, and the event log cannot be written."
+msgstr "plik ról NIE został przyjęty: daje więcej niż obowiązujący, a dziennika zdarzeń nie można pisać."
+
+#: core/server/src/rolefile.rs
+msgid "The event log could not be written: this change stands in no line of it."
+msgstr "Nie udało się zapisać dziennika zdarzeń: tej zmiany nie ma w żadnym jego wierszu."
 
 #: core/server/src/rolefile.rs
 msgid "the role file was read again and is in force."
@@ -555,8 +587,16 @@ msgid "The system has libraries with these names; all programs of this computer 
 msgstr "System ma już biblioteki o tych nazwach; wszystkie programy na tym komputerze mogą zamiast nich ładować nowe:"
 
 #: core/server/src/assets/install.sh
-msgid "The desktop or the system (systemd, D-Bus, udev) starts or loads each of these by itself:"
-msgstr "Pulpit albo system (systemd, D-Bus, udev) sam uruchamia lub ładuje każdy z tych plików:"
+msgid "The system has libraries with these names; your programs may load the new ones instead, once %s is in LD_LIBRARY_PATH:"
+msgstr "System ma już biblioteki o tych nazwach; twoje programy mogą zamiast nich ładować nowe, gdy %s znajdzie się w LD_LIBRARY_PATH:"
+
+#: core/server/src/assets/install.sh
+msgid "The desktop, the system (systemd, D-Bus, udev) or a language such as Python starts or loads each of these by itself:"
+msgstr "Pulpit, system (systemd, D-Bus, udev) albo język taki jak Python sam uruchamia lub ładuje każdy z tych plików:"
+
+#: core/server/src/assets/install.sh
+msgid "The menu has programs with these names already; the new entries take their place:"
+msgstr "W menu są już programy o tych nazwach; nowe wpisy zajmą ich miejsce:"
 
 #: core/server/src/assets/install.sh
 msgid "These files are in %s already, and this installer did not put them there for this project. They are replaced:"

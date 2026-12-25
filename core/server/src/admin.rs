@@ -62,6 +62,7 @@ pub fn read_settings(get: &dyn Fn(&str) -> Option<String>) -> Result<(crate::oid
     if get("KOVAL_ARTIFACTS_DIR").is_some_and(|d| d.is_empty()) {
         return Err("koval-server: KOVAL_ARTIFACTS_DIR must not be empty\nkoval-server: KOVAL_ARTIFACTS_DIR nie może być puste".into());
     }
+    crate::logbook::Settings::from_lookup(get)?;
     crate::mail::Settings::from_lookup(get).map_err(|e| {
         let english = koval_lang::Lang::ENGLISH;
         format!("koval-server: {}\nkoval-server: {}", e.show(english), e.show(koval_lang::Lang::find("pl").unwrap_or(english)))
@@ -103,6 +104,64 @@ fn open_existing(path: &str) -> Result<rusqlite::Connection, Box<dyn std::error:
         return Err(no("not a database of KOVAL".into()).into());
     }
     Ok(db::init_db(path)?)
+}
+
+/// `server admin log check [FOLDER]`: are the chains of the event log whole?
+/// Reads the folder of the settings or a copy, writes nothing, takes no lock
+/// and needs no database. 0 whole, 1 broken or nothing to check, 2 usage.
+pub fn log_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out: &mut dyn std::io::Write) -> i32 {
+    use koval_lang::text;
+    let lang = koval_lang::current();
+    let folder = match args {
+        [word] if word == "check" => match crate::logbook::Settings::from_lookup(get) {
+            Ok(s) => s.dir,
+            Err(e) => {
+                eprintln!("{e}");
+                return 1;
+            }
+        },
+        [word, folder] if word == "check" => PathBuf::from(folder),
+        _ => {
+            eprintln!("usage: server admin log check [FOLDER]");
+            return 2;
+        }
+    };
+    let at = folder.display().to_string();
+    let report = match koval_log::check::check(&folder, &[]) {
+        Ok(r) => r,
+        Err(e) => {
+            let why = koval_lang::io(&e);
+            eprintln!("{}", text!("{at} cannot be read: {why}", at = at, why = why).show(lang));
+            return 1;
+        }
+    };
+    let mut lines = 0;
+    let mut said = Vec::new();
+    for (class, chain) in koval_log::Class::ALL.into_iter().zip(&report.chains) {
+        lines += chain.lines;
+        let (name, count, anchored) = (class.name(), chain.lines, chain.anchored);
+        let last = chain.head.as_ref().map_or(0, |h| h.seq);
+        said.push(text!("{name}: {count} lines up to number {last}, confirmed by another record up to {anchored}", name = name, count = count, last = last, anchored = anchored).show(lang));
+    }
+    for b in &report.broken {
+        let file = b.file.as_ref().map_or_else(String::new, |f| f.display().to_string());
+        let (class, problem, seq, line) = (b.class.map_or("?", |c| c.name()), format!("{:?}", b.problem), b.seq, b.line);
+        said.push(text!("BROKEN: {class}, {problem}, expected number {seq}: {file} line {line}", class = class, problem = problem, seq = seq, file = file, line = line).show(lang));
+    }
+    let (code, verdict) = if !report.is_whole() {
+        (1, text!("The log in {at} is NOT whole.", at = at))
+    } else if lines == 0 {
+        (1, text!("{at} holds no line of the event log: nothing was checked.", at = at))
+    } else {
+        (0, text!("The chains in {at} are whole. A change or a cut of the very last lines of a class shows only against another record.", at = at))
+    };
+    said.push(verdict.show(lang));
+    for line in said {
+        if writeln!(out, "{line}").is_err() {
+            return 1;
+        }
+    }
+    code
 }
 
 /// Entry point for `server admin <args>`; returns the process exit code.
@@ -154,10 +213,15 @@ pub fn run(args: &[String]) -> i32 {
             koval_lang::set(koval_lang::Lang::from_env());
             crate::rolefile::check_command(&args[1..], &|k| std::env::var(k).ok(), &mut std::io::stdout(), red)
         }
+        Some("log") => {
+            koval_lang::set(koval_lang::Lang::from_env());
+            log_command(&args[1..], &|k| std::env::var(k).ok(), &mut std::io::stdout())
+        }
         Some("provenance-keys") => crate::provenance::admin(&args[1..]),
         _ => {
             eprintln!("usage: server admin break-glass [--ttl 1h] [--print]");
             eprintln!("       server admin roles check FILE");
+            eprintln!("       server admin log check [FOLDER]");
             eprintln!("       server admin provenance-keys <generate|rotate|list|revoke <keyid>...> [--dir <directory>]");
             2
         }

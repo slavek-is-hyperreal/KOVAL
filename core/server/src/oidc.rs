@@ -51,6 +51,8 @@ pub struct OidcConfig {
     /// The role file (`KOVAL_ROLE_MAP`) as it was read. With one, only it says
     /// who comes in, and of the fields above only `issuer` is filled from it.
     pub role_file: Option<(PathBuf, RoleMap)>,
+    /// Of the bytes that `role_file` was read from.
+    pub role_digest: Option<koval_log::event::Digest>,
     /// `KOVAL_PUBLIC_URL`: what a service of an ID-token provider names as audience.
     pub public_url: Option<String>,
     /// What is only worth a line at start.
@@ -106,8 +108,8 @@ pub fn config_from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<OidcCo
     }
     let public_url = get("KOVAL_PUBLIC_URL").map(|s| s.trim().trim_end_matches('/').to_string()).filter(|s| !s.is_empty());
     if let Some(path) = rolefile::configured(get)? {
-        let map = rolefile::load(&path, rolefile::ROOT, get("KOVAL_OIDC_ISSUER").as_deref()).map_err(|e| rolefile::both(&e))?;
-        return Ok(with_role_file(path, map, public_url, get));
+        let (map, digest) = rolefile::load(&path, rolefile::ROOT, get("KOVAL_OIDC_ISSUER").as_deref()).map_err(|e| rolefile::both(&e))?;
+        return Ok(OidcConfig { role_digest: Some(digest), ..with_role_file(path, map, public_url, get) });
     }
     let issuer = get("KOVAL_OIDC_ISSUER")
         .map(|s| s.trim().trim_end_matches('/').to_string())
@@ -127,7 +129,7 @@ pub fn config_from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<OidcCo
     let service_clients = list(&get("KOVAL_OIDC_SERVICE_CLIENTS").unwrap_or_default());
     allowed_clients.extend(service_clients.clone());
     let role_client = get("KOVAL_OIDC_ROLE_CLIENT").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "koval-api".into());
-    Ok(OidcConfig { issuer, audience, role_client, algs, service_clients, allowed_clients, cli_client_id, role_file: None, public_url, warnings: Vec::new() })
+    Ok(OidcConfig { issuer, audience, role_client, algs, service_clients, allowed_clients, cli_client_id, role_file: None, role_digest: None, public_url, warnings: Vec::new() })
 }
 
 /// The settings of a server with a role file: the file replaces the lists of
@@ -152,6 +154,7 @@ pub fn with_role_file(path: PathBuf, map: RoleMap, public_url: Option<String>, g
         allowed_clients: Vec::new(),
         cli_client_id: String::new(),
         role_file: Some((path, map)),
+        role_digest: None,
         public_url,
         warnings,
     }

@@ -80,6 +80,7 @@ record! {
     #[serde(default, skip_serializing_if = "none")] of_class: Option<String> => Text, "attribute koval.of_class", "class a file or a recovery is about";
     #[serde(default, skip_serializing_if = "none")] file: Option<String> => Text, "attribute koval.file (log.file.name is the collector's)", "name of a file of the log";
     #[serde(default, skip_serializing_if = "none")] first: Option<u64> => Number, "attribute koval.first", "first seq in that file";
+    #[serde(default, skip_serializing_if = "none")] grant: Option<u64> => Number, "attribute koval.grant", "number of a code, pass, invitation or request";
     #[serde(default, skip_serializing_if = "none")] last: Option<u64> => Number, "attribute koval.last", "last seq in that file";
     #[serde(default, skip_serializing_if = "none")] last_digest: Option<String> => Digest, "attribute koval.last_digest", "digest of that last line";
     #[serde(default, skip_serializing_if = "none")] heads: Option<BTreeMap<String, Head>> => Heads, "attribute koval.heads", "last seq and digest of each class";

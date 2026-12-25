@@ -919,8 +919,9 @@ while IFS= read -r p; do
     if exists "$INSTALL_DIR/$fname"; then there="$INSTALL_DIR/$fname"; else there=$(elsewhere "$fname"); fi
     [ -z "$there" ] || printf 'command\t%s\t%s  (%s)\n' "$fname" "$fname" "$there" >> "$TAKEN"
 done < "$ITEMS"
-# 2. With sudo: names of libraries that the system has elsewhere. Programs look for a library by the name of its file,
-# or, with glibc, by the name written in it (soname), under which ldconfig makes it known.
+# 2. Names of libraries that the system has elsewhere. Programs look for a library by the name of its file, or, with
+# glibc, by the name written in it (soname), under which ldconfig makes it known. In a home that counts as soon as
+# LD_LIBRARY_PATH names the directory; no ldconfig runs there, so a soname once agreed to is kept in NOTES.
 library_names() {
     LC_ALL=C awk '/^lib(64)?\// { n = $0; sub(/.*\//, "", n); if (n ~ /^(lib|ld-).*\.so/) print n "\t" $0 }' "$ITEMS"
     # Only the ldconfig of glibc has a list to print.
@@ -952,37 +953,77 @@ system_library() {
         }
         END { exit !found }
     ' "${TMP_DIR}/cache" && return 0
-    for d in /lib /usr/lib /lib64 /usr/lib64 /lib/*-linux-* /usr/lib/*-linux-*; do
+    for d in /lib /usr/lib /lib64 /usr/lib64 /lib/*-linux-* /usr/lib/*-linux-* /usr/local/lib; do
+        [ "$d" != "$PREFIX_DIR/lib" ] || continue
         if [ -e "$d/$1" ]; then printf '%s' "$d/$1"; break; fi
     done
 }
-if [ "$USE_SUDO" = "true" ]; then
-    LDCONFIG="/sbin/ldconfig"
-    [ -x "$LDCONFIG" ] || LDCONFIG="/usr/sbin/ldconfig"
-    { "$LDCONFIG" -p 2>/dev/null || true; } | { grep ' => ' || true; } > "${TMP_DIR}/cache"
-    library_names | LC_ALL=C sort -u > "${TMP_DIR}/libraries"
-    while IFS="$TAB" read -r name p; do
-        # Names in libraries are plain names, without a path.
-        [ "$name" != "/" ] || why_refused soname
-        link="${p%/*}/$name"
-        if is_own "$link" || leads_to_own "$link"; then continue; fi
+LDCONFIG="/sbin/ldconfig"
+[ -x "$LDCONFIG" ] || LDCONFIG="/usr/sbin/ldconfig"
+{ "$LDCONFIG" -p 2>/dev/null || true; } | { grep ' => ' || true; } > "${TMP_DIR}/cache"
+library_names | LC_ALL=C sort -u > "${TMP_DIR}/libraries"
+: > "${TMP_DIR}/sonames"
+while IFS="$TAB" read -r name p; do
+    # Names in libraries are plain names, without a path.
+    [ "$name" != "/" ] || why_refused soname
+    link="${p%/*}/$name"
+    if is_own "$link"; then continue; fi
+    if [ "$USE_SUDO" = "true" ]; then
+        if leads_to_own "$link"; then continue; fi
         # ldconfig leads the link with the name of a library to the newest file.
         if [ -L "$PREFIX_DIR/$link" ] && ! grep -qxF -e "$link" "$ITEMS"; then
             printf 'file\t%s\t%s\n' "$link" "$link" >> "$TAKEN"
         fi
-        there=$(system_library "$name")
-        [ -z "$there" ] || printf 'library\t%s\t%s  (%s; %s)\n' "$name" "$name" "$p" "$there" >> "$TAKEN"
-    done < "${TMP_DIR}/libraries"
-fi
-# 3. Files that something else starts or loads by itself. In a home they are only named, before they are installed.
-LC_ALL=C awk '
+    fi
+    there=$(system_library "$name")
+    [ -n "$there" ] || continue
+    if [ "$USE_SUDO" != "true" ] && ! grep -qxF -e "$link" "$ITEMS"; then
+        # No path of an archive begins like this.
+        AGREED="soname $SERVER_URL $PROJECT soname:$link"
+        printf '%s\n' "$AGREED" >> "${TMP_DIR}/sonames"
+        if grep -qxF -e "$AGREED" "${TMP_DIR}/notes"; then continue; fi
+    fi
+    printf 'library\t%s\t%s  (%s; %s)\n' "$name" "$name" "$p" "$there" >> "$TAKEN"
+done < "${TMP_DIR}/libraries"
+# 3. Files that something else starts or loads by itself. An entry of the menu (share/applications/*.desktop) starts
+# nothing: in a home it is asked about only when it takes the place of one that the system has.
+LC_ALL=C awk -v sudo="$USE_SUDO" '
     FILENAME == ARGV[1] { own[$0] = 1; next }
     $0 in own { next }
+    /^share\/applications\/.*\.desktop$/ && !/\/autostart\// && sudo != "true" { next }
     /^(lib|lib64|share)\/systemd\// || /(^|\/)autostart\// ||
     /^share\/(applications|dbus-1|polkit-1)\// ||
-    /^lib\/(udev|tmpfiles\.d|sysusers\.d|modules-load\.d|sysctl\.d|binfmt\.d|environment\.d|confexts|userdb)\// { print "start\t" $0 "\t" $0 }
-' "${TMP_DIR}/own" "$ITEMS" > "${TMP_DIR}/starts"
-if [ "$USE_SUDO" = "true" ]; then cat "${TMP_DIR}/starts" >> "$TAKEN"; fi
+    /^lib\/(udev|tmpfiles\.d|sysusers\.d|modules-load\.d|sysctl\.d|binfmt\.d|environment\.d|confexts|userdb)\// ||
+    # Python, module "site": .pth, .start (from 3.15) and two modules, each a file with any ending or a directory.
+    /^lib(64)?\/(.*\/)?(site|dist)-packages\/[^\/]*\.(pth|start)$/ ||
+    /^lib(64)?\/(.*\/)?(site|dist)-packages\/(site|user)customize[.\/]/ ||
+    /^lib(64)?\/(python|pypy)[^\/]*\/(lib-dynload\/)?(site|user)customize[.\/]/ ||
+    # Perl (perlrun), when it was built for that; fish (its configuration files).
+    /^(lib|lib64|share)\/(.*\/)?sitecustomize\.pl$/ ||
+    /^share\/fish\/vendor_conf\.d\// { print "start\t" $0 "\t" $0 }
+' "${TMP_DIR}/own" "$ITEMS" >> "$TAKEN"
+# The entries of the system, one path on a line. XDG_DATA_DIRS is often not set, over ssh for example.
+menu_entries() (
+    DIRS=$(without "${XDG_DATA_DIRS:-}:/usr/local/share:/usr/share:/var/lib/flatpak/exports/share:/var/lib/snapd/desktop" "$PREFIX_DIR/share")
+    set -f
+    IFS=:
+    for d in $DIRS; do
+        [ ! -d "$d/applications" ] || find "$d/applications/" -name '*.desktop' 2>/dev/null || true
+    done
+)
+if [ "$USE_SUDO" != "true" ] && grep -q '^share/applications/.*\.desktop$' "$ITEMS"; then
+    # The name of an entry is its path below applications/ with "-" for every "/" (desktop file ID).
+    menu_entries | LC_ALL=C tr -c ' -~\n' '?' | LC_ALL=C awk '
+        function id(path) { sub(/^.*\/applications\/+/, "", path); gsub(/\//, "-", path); return path }
+        FILENAME == ARGV[1] { own[$0] = 1; next }
+        FILENAME == "-" { if (!(id($0) in system_has)) system_has[id($0)] = $0; next }
+        /^share\/applications\/.*\.desktop$/ && !($0 in own) && (id($0) in system_has) {
+            there = system_has[id($0)]
+            gsub(/\/\/+/, "/", there)
+            print "entry\t" $0 "\t" $0 "  (" there ")"
+        }
+    ' "${TMP_DIR}/own" - "$ITEMS" >> "$TAKEN"
+fi
 # 4. Other files that are there and are not ours.
 paths_of "${TMP_DIR}/there" | LC_ALL=C awk '
     FILENAME == ARGV[1] { own[$0] = 1; next }
@@ -993,17 +1034,24 @@ cat "${TMP_DIR}/sorted" > "$TAKEN"
 
 # show_taken FILE MOST: what stands in such a list, of every kind at most so many names, and how many more there are.
 show_taken() {
-    for kind in command library start file; do
+    for kind in command library start entry file; do
         COUNT=$(grep -c "^${kind}${TAB}" "$1") || continue
         case "$kind" in
             command)
                 say "This computer already has commands with the names of these programs:"
                 ;;
             library)
-                say "The system has libraries with these names; all programs of this computer may load the new ones instead:"
+                if [ "$USE_SUDO" = "true" ]; then
+                    say "The system has libraries with these names; all programs of this computer may load the new ones instead:"
+                else
+                    say "The system has libraries with these names; your programs may load the new ones instead, once %s is in LD_LIBRARY_PATH:" "$PREFIX_DIR/lib"
+                fi
                 ;;
             start)
-                say "The desktop or the system (systemd, D-Bus, udev) starts or loads each of these by itself:"
+                say "The desktop, the system (systemd, D-Bus, udev) or a language such as Python starts or loads each of these by itself:"
+                ;;
+            entry)
+                say "The menu has programs with these names already; the new entries take their place:"
                 ;;
             file)
                 say "These files are in %s already, and this installer did not put them there for this project. They are replaced:" "$PREFIX_DIR"
@@ -1066,7 +1114,6 @@ elif [ -s "$LEFT" ]; then
     [ -z "$PAIRED" ] || warn "Make a new code: koval install-code %s --ref %s" "${PROJECT}" "${REF}"
     exit 1
 fi
-if [ "$USE_SUDO" != "true" ]; then show_taken "${TMP_DIR}/starts" 10; fi
 
 # From here on nothing that is being installed is run: the directory is not looked into for programs, nor the
 # one beside it for libraries.
@@ -1093,6 +1140,7 @@ place() {
 
 # The notes come first: when the installer is stopped in the middle, the files it has replaced and those it has not
 # are known as its own. So of a file that is there both lines stay, the old and the new one.
+cat "${TMP_DIR}/sonames" >> "${TMP_DIR}/new"
 paths_of "${TMP_DIR}/new" > "${TMP_DIR}/new-paths"
 paths_of "${TMP_DIR}/notes" > "${TMP_DIR}/note-paths"
 LC_ALL=C awk '
