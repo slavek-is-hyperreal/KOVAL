@@ -14,8 +14,7 @@ fn publisher() -> Draft {
     keys().publisher("koval-project")
 }
 
-/// `Package::open` with a list that no set of publishers made. When `open`
-/// takes only a set, this becomes: the set refuses the second file.
+/// Neither the set nor `Package::open` takes these two files together.
 #[test]
 fn a_revoked_key_does_not_return_under_another_id() {
     let (mut m, files) = example("doctor", keys());
@@ -26,8 +25,8 @@ fn a_revoked_key_does_not_return_under_another_id() {
     let mut revoked = publisher();
     revoked.keys.iter_mut().for_each(|k| k.status = "revoked".into());
     let list = [revoked, keys().publisher("other")];
-    assert!(set_of(&list).is_err(), "the set refuses it");
-    assert!(Package::open(&path, &list, Purpose::Import).is_err(), "open does not");
+    assert!(set_of(&list).is_err(), "refused by the set");
+    assert!(Package::open(&path, &list, Purpose::Import).is_err(), "refused by open as well");
 }
 
 /// After `renewal`, signed with the old keys, a file with fresh keys that an
@@ -70,6 +69,19 @@ fn a_replacement_is_possible_after_a_full_list_of_keys() {
     let forbid = |n: usize| PublicKey { keyid: format!("koval:x{n}"), alg: String::new(), public_key: String::new(), status: "revoked".into(), created: None };
     new.keys = (0..32).map(forbid).collect();
     assert!(replaceable_after(&new));
+}
+
+#[test]
+fn a_replaced_key_stays_with_its_publisher() {
+    let copy = checked(&keys().publisher("other")).unwrap();
+    let mut set = set_of(&[publisher()]).unwrap();
+    assert!(set.add(copy.clone()).is_err(), "before");
+    let mut new = Pair::new().publisher("koval-project");
+    new.counter = 2;
+    // A replacement may name the old keys or not; neither frees them.
+    if set.replace(checked(&new).unwrap()).is_ok() {
+        assert!(set.add(copy).is_err(), "after");
+    }
 }
 
 #[test]

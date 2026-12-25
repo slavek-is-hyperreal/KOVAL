@@ -170,7 +170,7 @@ fn a_publisher_decides_only_about_its_own_keys() {
         let renewed = set.renew("other", &new.sign_renewal(&other.signers()).unwrap()).is_ok();
         let digest = Manifest::digest(&parts(&data).0);
         let path = folder.file("p.kovalplugin", &data);
-        if renewed || Package::open(&path, set.list(), Purpose::Authorized(&digest)).is_err() {
+        if renewed || open(&path, set.list(), Purpose::Authorized(&digest)).is_err() {
             taken.push(format!("keys of another publisher listed as {status}"));
         }
     }
@@ -246,7 +246,7 @@ fn the_file_name_is_that_of_the_plugin() {
     let data = valid("doctor");
     let open = |name: &str| {
         folder.file(name, &data);
-        Package::open_in(&folder.0, name, &[publisher()], Purpose::Import)
+        open_in(&folder.0, name, &[publisher()], Purpose::Import)
     };
     open("doctor-0.1.0.kovalplugin").unwrap();
     none_taken(["c-0.1.0.kovalplugin", "doctor-9.0.0.kovalplugin"].iter().filter(|n| open(n).is_ok()).map(|n| n.to_string()).collect());

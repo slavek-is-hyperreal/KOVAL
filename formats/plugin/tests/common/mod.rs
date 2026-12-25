@@ -180,6 +180,16 @@ impl Drop for Folder {
     }
 }
 
+/// `Package::open` with the set of these publishers.
+pub fn open(path: &std::path::Path, publishers: &[Draft], purpose: Purpose) -> koval_plugin_format::Result<Package> {
+    Package::open(path, set_of(publishers)?.list(), purpose)
+}
+
+/// `Package::open_in` with the set of these publishers.
+pub fn open_in(folder: &std::path::Path, name: &str, publishers: &[Draft], purpose: Purpose) -> koval_plugin_format::Result<Package> {
+    Package::open_in(folder, name, set_of(publishers)?.list(), purpose)
+}
+
 /// A purpose, or `Purpose::Authorized` alone: the package at hand is then the
 /// authorized one.
 pub trait AsPurpose {
@@ -202,7 +212,7 @@ pub fn open_with(folder: &Folder, data: &[u8], publishers: &[Draft], purpose: im
     let p = folder.file("p.kovalplugin", data);
     // A few bytes of a test are kept for good.
     let digest = Box::leak(Manifest::digest(&parts(data).0).into_boxed_str());
-    Package::open(&p, set_of(publishers)?.list(), purpose.purpose(digest))
+    open(&p, publishers, purpose.purpose(digest))
 }
 
 /// Opens and goes through the zip, as an import does.
