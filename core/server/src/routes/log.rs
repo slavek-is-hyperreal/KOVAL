@@ -24,9 +24,9 @@ pub fn is_job_id(s: &str) -> bool {
         })
 }
 
-/// The access rule of one job's routes: the owner, or a request that reaches
-/// others' jobs with the action of its route. Any other caller gets the same
-/// 404 as for a missing job (`not_found`).
+/// The access rule of one job's routes: the owner, or a request under
+/// `/admin`. Any other caller, an administrator too, gets the same 404 as for
+/// a missing job (`not_found`).
 #[allow(clippy::result_large_err)]
 pub fn authorize_job(state: &AppState, caller: &Caller, job_id: &str, not_found: &str) -> Result<(), Response> {
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -38,7 +38,7 @@ pub fn authorize_job(state: &AppState, caller: &Caller, job_id: &str, not_found:
 }
 
 /// `GET /build/:id/log`: the full build log of a sandboxed job (text/plain).
-/// Same access rule as status and binary: owner or admin, else 404.
+/// Same access rule as status and binary ([`authorize_job`]).
 pub async fn log_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Path(job_id): Path<String>) -> Response {
     if !is_job_id(&job_id) {
         return crate::apierr::err(StatusCode::NOT_FOUND, "Build log not found");

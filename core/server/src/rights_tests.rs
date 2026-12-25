@@ -27,6 +27,8 @@ const MISSING: &str = "00000000-0000-0000-0000-000000000000";
 /// `{job}` is a job of the caller (`own`), of somebody else (`other`) or of
 /// nobody (`missing`); the same for `{hook}`, `{code}` and `{id}`. A body
 /// route answers 422 (or 400) once the caller got past the rights check.
+/// Without a role file every program but `koval-cli` and `koval-panel` has the
+/// build ceiling at most: svc-admin and gui-admin.
 #[rustfmt::skip]
 const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     //  method  path                                   object     none garb noro read buil admi svcB svcA guiA glas pass
@@ -39,28 +41,28 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("POST",   "/install-pass",                        "",        [403, 403, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
     ("GET",    "/whoami",                              "",        [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
     ("GET",    "/jobs",                                "",        [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
-    ("GET",    "/jobs?all=true",                       "",        [401, 401, 403, 403, 403, 200, 403, 200, 200, 200, 403]),
+    ("GET",    "/jobs?all=true",                       "",        [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
     ("POST",   "/build",                               "",        [401, 401, 403, 403, 202, 202, 202, 202, 202, 202, 403]),
     ("POST",   "/build?instrument",                    "",        [401, 401, 403, 403, 202, 202, 202, 202, 202, 202, 403]),
     ("POST",   "/plan",                                "",        [401, 401, 403, 403, 422, 422, 422, 422, 422, 422, 403]),
     ("POST",   "/forge/install",                       "",        [401, 401, 403, 403, 422, 422, 422, 422, 422, 422, 422]),
     ("GET",    "/build/{job}/status",                  "own",     [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 200]),
-    ("GET",    "/build/{job}/status",                  "other",   [401, 401, 403, 404, 404, 200, 404, 200, 200, 200, 404]),
+    ("GET",    "/build/{job}/status",                  "other",   [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 404]),
     ("GET",    "/build/{job}/status",                  "missing", [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 404]),
     ("GET",    "/build/{job}/binary",                  "own",     [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 200]),
-    ("GET",    "/build/{job}/binary",                  "other",   [401, 401, 403, 404, 404, 200, 404, 200, 200, 200, 404]),
+    ("GET",    "/build/{job}/binary",                  "other",   [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 404]),
     ("GET",    "/build/{job}/binary",                  "missing", [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 404]),
     ("GET",    "/build/{job}/provenance",              "own",     [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 200]),
-    ("GET",    "/build/{job}/provenance",              "other",   [401, 401, 403, 404, 404, 200, 404, 200, 200, 200, 404]),
+    ("GET",    "/build/{job}/provenance",              "other",   [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 404]),
     ("GET",    "/build/{job}/provenance",              "missing", [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 404]),
     ("GET",    "/build/{job}/log",                     "own",     [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
-    ("GET",    "/build/{job}/log",                     "other",   [401, 401, 403, 404, 404, 200, 404, 200, 200, 200, 403]),
+    ("GET",    "/build/{job}/log",                     "other",   [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
     ("GET",    "/build/{job}/log",                     "missing", [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
     ("GET",    "/build/{job}/log/stream",              "own",     [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
-    ("GET",    "/build/{job}/log/stream",              "other",   [401, 401, 403, 404, 404, 200, 404, 200, 200, 200, 403]),
+    ("GET",    "/build/{job}/log/stream",              "other",   [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
     ("GET",    "/build/{job}/log/stream",              "missing", [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
     ("POST",   "/build/{job}/cancel",                  "own",     [401, 401, 403, 403, 200, 200, 200, 200, 200, 200, 403]),
-    ("POST",   "/build/{job}/cancel",                  "other",   [401, 401, 403, 403, 404, 200, 404, 200, 200, 200, 403]),
+    ("POST",   "/build/{job}/cancel",                  "other",   [401, 401, 403, 403, 404, 404, 404, 404, 404, 404, 403]),
     ("POST",   "/build/{job}/cancel",                  "missing", [401, 401, 403, 403, 404, 404, 404, 404, 404, 404, 403]),
     ("POST",   "/pgo/profiles/{job}",                  "own",     [401, 401, 403, 403, 400, 400, 400, 400, 400, 400, 403]),
     ("POST",   "/pgo/profiles/{job}",                  "other",   [401, 401, 403, 403, 404, 404, 404, 404, 404, 404, 403]),
@@ -73,46 +75,45 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("DELETE", "/webhooks/{hook}",                     "own",     [401, 401, 403, 204, 204, 204, 204, 204, 204, 204, 403]),
     ("DELETE", "/webhooks/{hook}",                     "other",   [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
     ("DELETE", "/webhooks/{hook}",                     "missing", [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
-    ("GET",    "/tokens",                              "",        [401, 401, 403, 403, 403, 200, 403, 200, 200, 200, 403]),
-    ("DELETE", "/tokens/{id}",                         "other",   [401, 401, 403, 403, 403, 204, 403, 204, 204, 204, 403]),
-    ("DELETE", "/tokens/{id}",                         "missing", [401, 401, 403, 403, 403, 404, 403, 404, 404, 404, 403]),
-    ("POST",   "/tokens/{id}/restore",                 "other",   [401, 401, 403, 403, 403, 204, 403, 204, 204, 204, 403]),
-    ("POST",   "/tokens/{id}/restore",                 "missing", [401, 401, 403, 403, 403, 404, 403, 404, 404, 404, 403]),
+    ("GET",    "/admin/tokens",                        "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("DELETE", "/admin/tokens/{id}",                   "other",   [401, 401, 403, 403, 403, 204, 403, 403, 403, 204, 403]),
+    ("DELETE", "/admin/tokens/{id}",                   "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("POST",   "/admin/tokens/{id}/restore",           "other",   [401, 401, 403, 403, 403, 204, 403, 403, 403, 204, 403]),
+    ("POST",   "/admin/tokens/{id}/restore",           "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
     ("POST",   "/install-codes",                       "",        [401, 401, 403, 403, 201, 201, 403, 403, 201, 403, 403]),
     ("GET",    "/install-codes",                       "",        [401, 401, 403, 200, 200, 200, 403, 403, 200, 403, 403]),
     ("DELETE", "/install-codes/{code}",                "own",     [401, 401, 403, 204, 204, 204, 403, 403, 204, 403, 403]),
     ("DELETE", "/install-codes/{code}",                "other",   [401, 401, 403, 404, 404, 404, 403, 403, 404, 403, 403]),
     ("DELETE", "/install-codes/{code}",                "missing", [401, 401, 403, 404, 404, 404, 403, 403, 404, 403, 403]),
-    // Newer than the role file: what stands here for svc-admin and gui-admin has their ceiling in it.
+    // Things of others: only here, and only for the scope `all`.
+    ("GET",    "/admin/jobs",                          "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/status",            "own",     [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/status",            "other",   [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/status",            "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("GET",    "/admin/build/{job}/binary",            "own",     [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/binary",            "other",   [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/binary",            "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("GET",    "/admin/build/{job}/provenance",        "own",     [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/provenance",        "other",   [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/provenance",        "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("GET",    "/admin/build/{job}/log",               "own",     [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/log",               "other",   [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/log",               "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("GET",    "/admin/build/{job}/log/stream",        "own",     [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/log/stream",        "other",   [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/log/stream",        "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("POST",   "/admin/build/{job}/cancel",            "own",     [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("POST",   "/admin/build/{job}/cancel",            "other",   [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("POST",   "/admin/build/{job}/cancel",            "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
     ("GET",    "/access/request",                      "",        [401, 401, 200, 200, 200, 200, 403, 403, 200, 403, 403]),
     ("POST",   "/access/request",                      "",        [401, 401, 403, 409, 409, 409, 403, 403, 409, 403, 403]),
-    ("POST",   "/access/invitations",                  "",        [401, 401, 403, 403, 403, 201, 403, 403, 403, 403, 403]),
-    ("GET",    "/access/invitations",                  "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
-    ("DELETE", "/access/invitations/{invitation}",     "other",   [401, 401, 403, 403, 403, 204, 403, 403, 403, 204, 403]),
-    ("DELETE", "/access/invitations/{invitation}",     "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
-    ("GET",    "/access/requests",                     "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
-    ("DELETE", "/access/requests/{request}",           "other",   [401, 401, 403, 403, 403, 204, 403, 403, 403, 204, 403]),
-    ("DELETE", "/access/requests/{request}",           "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
-];
-
-/// Where the server now answers otherwise than [`MATRIX`], on purpose: without
-/// a role file every program but `koval-cli` and `koval-panel` has the build
-/// ceiling at most (design, permissions: "No file configured").
-const CEILING: [&str; 2] = ["svc-admin", "gui-admin"];
-#[rustfmt::skip]
-const DELIBERATE: &[(&str, &str, &str, u16)] = &[
-    ("GET",    "/jobs?all=true",          "",        403),
-    ("GET",    "/build/{job}/status",     "other",   404),
-    ("GET",    "/build/{job}/binary",     "other",   404),
-    ("GET",    "/build/{job}/provenance", "other",   404),
-    ("GET",    "/build/{job}/log",        "other",   404),
-    ("GET",    "/build/{job}/log/stream", "other",   404),
-    ("POST",   "/build/{job}/cancel",     "other",   404),
-    ("GET",    "/tokens",                 "",        403),
-    ("DELETE", "/tokens/{id}",            "other",   403),
-    ("DELETE", "/tokens/{id}",            "missing", 403),
-    ("POST",   "/tokens/{id}/restore",    "other",   403),
-    ("POST",   "/tokens/{id}/restore",    "missing", 403),
+    ("POST",   "/admin/access/invitations",            "",        [401, 401, 403, 403, 403, 201, 403, 403, 403, 403, 403]),
+    ("GET",    "/admin/access/invitations",            "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("DELETE", "/admin/access/invitations/{invitation}", "other",   [401, 401, 403, 403, 403, 204, 403, 403, 403, 204, 403]),
+    ("DELETE", "/admin/access/invitations/{invitation}", "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("GET",    "/admin/access/requests",               "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("DELETE", "/admin/access/requests/{request}",     "other",   [401, 401, 403, 403, 403, 204, 403, 403, 403, 204, 403]),
+    ("DELETE", "/admin/access/requests/{request}",     "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
 ];
 
 struct Shared {
@@ -189,6 +190,7 @@ fn world(shared: &Shared) -> World {
 
 struct Answer {
     status: u16,
+    headers: axum::http::HeaderMap,
     body: String,
 }
 
@@ -201,14 +203,14 @@ async fn send(w: &World, method: &str, uri: &str, bearer: Option<&str>, kind: &s
         req = req.header("content-type", kind);
     }
     let res = crate::router(w.state.clone()).oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
-    let status = res.status().as_u16();
+    let (status, headers) = (res.status().as_u16(), res.headers().clone());
     // A log stream has no end; nothing here reads one.
-    let body = if uri.ends_with("/stream") {
+    let body = if uri.ends_with("/stream") && status == 200 {
         String::new()
     } else {
         String::from_utf8_lossy(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).into_owned()
     };
-    Answer { status, body }
+    Answer { status, headers, body }
 }
 
 /// The row of the caller, made by a first request as the server makes it.
@@ -352,7 +354,7 @@ async fn cell(shared: &Shared, method: &str, path: &str, object: &str, caller: &
     let (kind, body) = match (method, path) {
         ("POST", "/build") => (json_type, build(Value::Null)),
         ("POST", "/build?instrument") => (json_type, build(json!("instrument"))),
-        ("POST", "/plan" | "/forge/install" | "/webhooks" | "/access/invitations") => (json_type, "{}".to_string()),
+        ("POST", "/plan" | "/forge/install" | "/webhooks" | "/admin/access/invitations") => (json_type, "{}".to_string()),
         ("POST", "/access/request") => (json_type, json!({"password": "AAAAA-AAAAA-AAAAA-AAAAA"}).to_string()),
         ("POST", "/install-codes") => (json_type, json!({"project": PROJECT, "ref": "main"}).to_string()),
         ("POST", "/install-pass") => (json_type, json!({"code": "AAAA-AAAA", "project": PROJECT, "ref": "main"}).to_string()),
@@ -372,25 +374,14 @@ async fn cell(shared: &Shared, method: &str, path: &str, object: &str, caller: &
 async fn every_route_answers_every_caller_as_written() {
     let shared = shared().await;
     let mut wrong = Vec::new();
-    let mut used = 0;
     for (method, path, object, expected) in MATRIX {
-        for (caller, before) in CALLERS.iter().zip(expected) {
-            let changed = DELIBERATE.iter().find(|d| (d.0, d.1, d.2) == (*method, *path, *object) && CEILING.contains(caller));
-            let want = match changed {
-                Some(d) => {
-                    assert_ne!(d.3, *before, "{method} {path} {caller}: listed as changed and is not");
-                    used += 1;
-                    &d.3
-                }
-                None => before,
-            };
+        for (caller, want) in CALLERS.iter().zip(expected) {
             let got = cell(&shared, method, path, object, caller).await;
             if got.status != *want {
                 wrong.push(format!("{method} {path} [{object}] {caller}: {} instead of {want}: {}", got.status, got.body.chars().take(120).collect::<String>()));
             }
         }
     }
-    assert_eq!(used, DELIBERATE.len() * CEILING.len(), "an entry of DELIBERATE that names no row");
     assert!(wrong.is_empty(), "{} cells differ:\n{}", wrong.len(), wrong.join("\n"));
 }
 
@@ -430,31 +421,168 @@ fn every_row_names_actions_the_table_of_actions_has() {
         .filter(|r| matches!(r.access, Access::Needs(n) if n.iter().any(|(a, _)| crate::rolemap::action(a).unwrap().dangerous)))
         .map(|r| r.path)
         .collect();
-    assert_eq!(dangerous, ["/tokens/:id/restore"], "another dangerous route needs the approval of acts first");
+    assert_eq!(dangerous, ["/admin/tokens/:id/restore"], "another dangerous route needs the approval of acts first");
     let pass: Vec<_> = ROUTES.iter().filter(|r| r.pass).map(|r| r.path).collect();
     assert_eq!(pass, ["/build/:id/status", "/build/:id/provenance", "/build/:id/binary", "/forge/install"]);
     let contents: Vec<_> = ROUTES.iter().filter(|r| r.contents).map(|r| r.path).collect();
-    assert_eq!(contents, ["/build/:id/log", "/build/:id/log/stream", "/build/:id/binary"]);
-    // Ordinary routes that show things of others: task 3 moves them under /admin.
-    let others: Vec<_> = ROUTES.iter().filter(|r| r.foreign == Foreign::WithScopeAll).map(|r| r.path).collect();
-    assert_eq!(others.len(), 7, "{others:?}");
+    assert_eq!(contents, ["/build/:id/log", "/build/:id/log/stream", "/build/:id/binary", "/admin/build/:id/log", "/admin/build/:id/log/stream", "/admin/build/:id/binary"]);
+    // Each route of one job has its twin, asked and noted in the same way.
+    for own in ROUTES.iter().filter(|r| r.path.starts_with("/build/:id/")) {
+        let twin = ROUTES.iter().find(|r| r.method == own.method && r.path == format!("/admin{}", own.path)).expect(own.path);
+        assert_eq!((twin.contents, twin.poll, twin.again), (own.contents, own.poll, own.again), "{}", own.path);
+        assert_eq!((own.foreign, twin.foreign, twin.pass), (Foreign::NotFound, Foreign::NeedsScopeAll, false), "{}", own.path);
+    }
 }
 
 #[test]
 fn a_row_without_an_action_or_with_a_wrong_one_is_refused() {
     let base = ROUTES.iter().find(|r| r.path == "/whoami").unwrap();
-    let row = |access, foreign| Route { access, foreign, ..base.clone() };
-    for (access, foreign, why) in [
-        (Access::Needs(&[]), Foreign::NoObject, "no action"),
-        (Access::Needs(&[("job.reed", Scope::Own)]), Foreign::NoObject, "is not an action"),
-        (Access::Needs(&[("job.create", Scope::All)]), Foreign::NeedsScopeAll, "has no scope"),
-        (Access::Needs(&[("key.revoke", Scope::All)]), Foreign::NeedsScopeAll, "dangerous"),
-        (Access::Needs(&[("job.create", Scope::Own)]), Foreign::WithScopeAll, "cannot widen"),
-        (Access::Needs(&[("account.read", Scope::All)]), Foreign::NotFound, "nothing of others"),
+    for (path, access, foreign, why) in [
+        ("/x", Access::Needs(&[]), Foreign::NoObject, "no action"),
+        ("/x", Access::Needs(&[("job.reed", Scope::Own)]), Foreign::NoObject, "is not an action"),
+        ("/admin/x", Access::Needs(&[("job.create", Scope::All)]), Foreign::NeedsScopeAll, "has no scope"),
+        ("/admin/x", Access::Needs(&[("key.revoke", Scope::All)]), Foreign::NeedsScopeAll, "dangerous"),
     ] {
-        let e = check(&row(access, foreign)).unwrap_err();
+        let e = check(&Route { path, access, foreign, ..base.clone() }).unwrap_err();
         assert!(e.contains(why), "{e}");
     }
+    let pass = Route { pass: true, ..ROUTES.iter().find(|r| r.path == "/admin/build/:id/status").unwrap().clone() };
+    assert!(check(&pass).unwrap_err().contains("a pass has no"));
+}
+
+/// Things of others stand under /admin/ and nothing else does.
+#[test]
+fn the_scope_all_and_the_admin_address_go_together() {
+    let base = ROUTES.iter().find(|r| r.path == "/whoami").unwrap();
+    let row = |path, access, foreign| Route { path, access, foreign, ..base.clone() };
+    let (own, all): (Access, Access) = (Access::Needs(&[("job.read", Scope::Own)]), Access::Needs(&[("job.read", Scope::All)]));
+    check(&row("/admin/x", all, Foreign::NeedsScopeAll)).unwrap();
+    check(&row("/x", own, Foreign::NotFound)).unwrap();
+    for (path, access, foreign, why) in [
+        ("/x", all, Foreign::NeedsScopeAll, "outside /admin/"),
+        ("/x", all, Foreign::NotFound, "outside /admin/"),
+        ("/x", all, Foreign::NoObject, "outside /admin/"),
+        // Also when another action comes first.
+        ("/x", Access::Needs(&[("job.read", Scope::Own), ("job.cancel", Scope::All)]), Foreign::NotFound, "outside /admin/"),
+        ("/admin", all, Foreign::NeedsScopeAll, "outside /admin/"),
+        ("/administrator/x", all, Foreign::NeedsScopeAll, "outside /admin/"),
+        ("/admin/x", own, Foreign::NotFound, "without the scope all"),
+        ("/admin/x", own, Foreign::NeedsScopeAll, "without the scope all"),
+        ("/admin/x", Access::Needs(&[("job.read", Scope::Own), ("job.cancel", Scope::All)]), Foreign::NeedsScopeAll, "without the scope all"),
+        ("/admin/x", Access::Needs(&[("plugin.read", Scope::Global)]), Foreign::NoObject, "without the scope all"),
+        ("/admin/x", Access::Public("why not"), Foreign::NoObject, "without the scope all"),
+        ("/admin/x", Access::Vouched("why not"), Foreign::NoObject, "without the scope all"),
+        ("/admin/x", all, Foreign::NotFound, "says nothing of others"),
+        ("/x", own, Foreign::NeedsScopeAll, "outside /admin/"),
+    ] {
+        let e = check(&row(path, access, foreign)).expect_err(path);
+        assert!(e.contains(why), "{path} {access:?} {foreign:?}: {e}");
+    }
+}
+
+/// Somebody else's thing and a thing that does not exist are one answer: on
+/// an ordinary route also for an administrator, under /admin for everybody
+/// who has no right there.
+#[tokio::test]
+async fn a_foreign_thing_and_a_missing_one_are_one_answer() {
+    let shared = shared().await;
+    let mut seen = 0;
+    for (method, path, object, _) in MATRIX.iter().filter(|r| r.2 == "other") {
+        let admin_route = path.starts_with("/admin/");
+        for caller in if admin_route { &["read", "build", "svc-admin", "gui-admin", "pass"][..] } else { &["build", "admin", "glass"][..] } {
+            let foreign = cell(&shared, method, path, object, caller).await;
+            let missing = cell(&shared, method, path, "missing", caller).await;
+            assert!(foreign.status == 404 && !admin_route || foreign.status == 403, "{method} {path} {caller}: {}", foreign.status);
+            assert_eq!((foreign.status, &foreign.body, &foreign.headers), (missing.status, &missing.body, &missing.headers), "{method} {path} {caller}");
+            assert!(!foreign.body.is_empty(), "{method} {path}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 50, "{seen}");
+}
+
+/// The addresses of before /admin: gone, with a sentence an older `koval`
+/// shows, and never with another meaning.
+#[tokio::test]
+async fn an_old_address_names_the_update() {
+    let shared = shared().await;
+    let w = world(&shared);
+    let admin = shared.jwt("u-admin", "koval-cli", &["koval-admin"]);
+    for (method, uri, now) in [
+        ("GET", "/tokens", "/admin/tokens"),
+        ("DELETE", "/tokens/5", "/admin/tokens"),
+        ("POST", "/tokens/5/restore", "/admin/tokens"),
+        ("GET", "/jobs?all=true",                       "/admin/jobs"),
+        ("GET", "/access/invitations", "/admin/access/invitations"),
+        ("POST", "/access/invitations", "/admin/access/invitations"),
+        ("DELETE", "/access/requests/5", "/admin/access/requests"),
+    ] {
+        let a = send(&w, method, uri, Some(&admin), "", String::new()).await;
+        let body: Value = serde_json::from_str(&a.body).unwrap();
+        let said = body["message"].as_str().unwrap();
+        assert_eq!((a.status, &body["code"]), (404, &json!("KV-N0001")), "{uri}");
+        assert!(said.contains(now) && said.contains("update koval"), "{uri}: {said}");
+    }
+    for uri in ["/token", "/tokensx", "/access", "/access/requestsx", "/x/tokens"] {
+        assert!(send(&w, "GET", uri, Some(&admin), "", String::new()).await.body.contains("Not found"), "{uri}");
+    }
+}
+
+/// No spelling of a path reaches /admin past its gate, or a foreign job
+/// outside it.
+#[tokio::test]
+async fn no_spelling_of_a_path_goes_around_the_gate() {
+    let shared = shared().await;
+    let w = world(&shared);
+    let (build, admin) = (shared.jwt("u-build", "koval-panel", &["koval-build"]), shared.jwt("u-admin", "koval-cli", &["koval-admin"]));
+    let other = person(&w, &shared, "other").await;
+    let job = job(&w, other, "done", "standard");
+    for uri in [
+        "//admin/tokens".to_string(),
+        "/admin//tokens".into(),
+        "/admin/tokens/".into(),
+        "/admin/tokens//".into(),
+        "/Admin/tokens".into(),
+        "/ADMIN/TOKENS".into(),
+        "/%61dmin/tokens".into(),
+        "/./admin/tokens".into(),
+        "/jobs/../admin/tokens".into(),
+        "/%2e%2e/admin/tokens".into(),
+        "/admin%2ftokens".into(),
+        "/admin;x/tokens".into(),
+        "/admin".into(),
+        "/admin/".into(),
+        "/admin/whoami".into(),
+        format!("//admin/build/{job}/log"),
+        format!("/admin/build/{job}/log/"),
+        format!("/admin/build/{job}//log"),
+        format!("/build/../admin/build/{job}/log"),
+        format!("/build/%2e%2e%2fadmin%2fbuild%2f{job}/log"),
+        format!("/build/..%2f{job}/log"),
+        format!("/build/{job}%00/log"),
+        format!("/build/{job}%20/status"),
+        format!("/build/{}/status", job.to_uppercase()),
+        format!("/build/%{:x}{}/status", job.as_bytes()[0], &job[1..]),
+    ] {
+        for bearer in [&build, &admin] {
+            for method in ["GET", "HEAD", "POST", "DELETE"] {
+                let a = send(&w, method, &uri, Some(bearer), "", String::new()).await;
+                assert!(matches!(a.status, 404 | 405), "{method} {uri}: {} {}", a.status, a.body);
+            }
+        }
+    }
+    // HEAD goes through the gate of GET; OPTIONS tells nothing about an object.
+    for what in ["status", "log", "log/stream", "binary", "provenance"] {
+        for id in [job.as_str(), MISSING] {
+            assert_eq!(send(&w, "HEAD", &format!("/build/{id}/{what}"), Some(&admin), "", String::new()).await.status, 404, "{what}");
+            assert_eq!(send(&w, "HEAD", &format!("/admin/build/{id}/{what}"), Some(&build), "", String::new()).await.status, 403, "{what}");
+            assert_eq!(send(&w, "HEAD", &format!("/admin/build/{id}/{what}"), None, "", String::new()).await.status, 401, "{what}");
+        }
+        let options = |id: &str| format!("/admin/build/{id}/{what}");
+        let (here, not) = (send(&w, "OPTIONS", &options(&job), None, "", String::new()).await, send(&w, "OPTIONS", &options(MISSING), None, "", String::new()).await);
+        assert_eq!((here.status, &here.headers, &here.body), (405, &not.headers, &not.body));
+    }
+    assert_eq!(send(&w, "HEAD", &format!("/admin/build/{job}/status"), Some(&admin), "", String::new()).await.status, 200);
 }
 
 /// Without a role file a request holds exactly its built-in bundle.
@@ -486,7 +614,7 @@ async fn two_tokens_of_one_person_do_not_mix() {
     let strong = shared.jwt("ada", "koval-cli", &["koval-admin"]);
     let weak = shared.jwt("ada", "koval-panel", &["koval-read"]);
     for (token, status) in [(&strong, 200), (&weak, 403), (&strong, 200), (&weak, 403)] {
-        assert_eq!(send(&w, "GET", "/tokens", Some(token), "", String::new()).await.status, status);
+        assert_eq!(send(&w, "GET", "/admin/tokens", Some(token), "", String::new()).await.status, status);
     }
     // Held at once, as two requests in flight hold them.
     let conn = w.state.conn.lock().unwrap();
@@ -535,7 +663,7 @@ async fn a_person_is_issuer_and_subject() {
 async fn break_glass_is_known_by_its_kind() {
     let shared = shared().await;
     let w = world(&shared);
-    let ask = || send(&w, "GET", "/tokens", Some(GLASS), "", String::new());
+    let ask = || send(&w, "GET", "/admin/tokens", Some(GLASS), "", String::new());
     assert_eq!(ask().await.status, 200);
     w.state.conn.lock().unwrap().execute("UPDATE tokens SET kind = 'api_token'", []).unwrap();
     assert_eq!(ask().await.status, 401, "an end date alone lets nobody in");
