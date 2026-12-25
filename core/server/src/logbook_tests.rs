@@ -352,3 +352,78 @@ fn the_check_of_a_copy() {
     let (code, said) = run(&["check", copy.to_str().unwrap()]);
     assert_eq!(code, 1, "{said}");
 }
+
+/// A role file that gives more waits for the log; one that takes away does not.
+#[test]
+fn while_the_log_is_down_a_role_file_may_only_take_away() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let dir = folder("roles");
+    let file = dir.join("roles.json");
+    let write = |people: serde_json::Value| {
+        let text = serde_json::json!({"schema": 1, "providers": [{
+            "issuer": "https://id.example.org/realms/koval", "audience": "koval-api", "sign_in_algs": ["ES384"], "people": people,
+            "map": [{"provider_role": "koval-admin", "koval_roles": ["koval-admin"]}],
+            "clients": {"koval-cli": {"ceiling": ["koval-admin"], "protected_place": true}},
+        }]});
+        std::fs::write(&file, text.to_string()).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+    };
+    let ada = serde_json::json!([{"subject": "ada", "koval_roles": ["koval-admin"]}]);
+    write(serde_json::json!([]));
+    let owner = std::fs::metadata(&dir).unwrap().uid();
+    let map = crate::rolefile::load(&file, owner, None).unwrap();
+    let oidc = crate::oidc::OidcVerifier::new(crate::oidc::with_role_file(file.clone(), map, None, &|_| None));
+    let conn = Mutex::new(crate::db::init_db(":memory:").unwrap());
+    let not_a_folder = dir.join("file");
+    std::fs::write(&not_a_folder, "").unwrap();
+    let down = Logbook::open(config(&not_a_folder), &conn.lock().unwrap()).unwrap();
+
+    write(ada.clone());
+    let refused = crate::rolefile::reload_logged(&file, owner, None, &oidc, &conn, &down).unwrap_err();
+    assert!(refused.contains("event log"), "{refused}");
+    // In force already (put there while the log worked), then taken away.
+    crate::rolefile::reload(&file, owner, None, &oidc, &conn).unwrap();
+    write(serde_json::json!([]));
+    let said = crate::rolefile::reload_logged(&file, owner, None, &oidc, &conn, &down).unwrap();
+    assert!(said.contains("could not be written"), "{said}");
+}
+
+/// What the log adds, on a database file: `cargo test --release -p server
+/// logbook_speed -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn logbook_speed() {
+    let hardware: schema::HardwareProfile = serde_json::from_str::<schema::JobRequest>(&build("p", "main")).unwrap().hardware;
+    let job = |conn: &Connection, id: &str| {
+        let at = crate::clock::now_stored();
+        crate::db::insert_job(conn, id, 1, "p", "main", &hardware, &at, "standard", None).unwrap();
+        crate::db::start_job(conn, id, &at).unwrap();
+        crate::db::finish_job(conn, id, "done", &at, None).unwrap();
+    };
+    const N: u32 = 300;
+    let run = |logged: bool| {
+        let dir = folder("speed");
+        let conn = crate::db::init_db(dir.join("koval.db").to_str().unwrap()).unwrap();
+        crate::auth::store_token(&conn, ADMIN, "Root", &crate::clock::now_stored(), true).unwrap();
+        let log = if logged { Logbook::open(config(&dir.join("log")), &conn).unwrap() } else { Logbook::default() };
+        let start = std::time::Instant::now();
+        for i in 0..N {
+            job(&conn, &format!("00000000-0000-4000-8000-{i:012}"));
+        }
+        let jobs = start.elapsed() / N;
+        let conn = Mutex::new(conn);
+        let start = std::time::Instant::now();
+        log.drain(&conn);
+        let drain = start.elapsed() / (3 * N);
+        let start = std::time::Instant::now();
+        for _ in 0..N {
+            log.access(1, "job.create", Scope::Own, true, None);
+            assert!(log.may_give());
+        }
+        let request = start.elapsed() / N;
+        std::fs::remove_dir_all(dir).unwrap();
+        (jobs, drain, request)
+    };
+    let (without, with) = (run(false), run(true));
+    println!("speed: a job's three changes of state {:?} without the log, {:?} with it; a noted line written later {:?}; a request's line and gate {:?}", without.0, with.0, with.1, with.2);
+}

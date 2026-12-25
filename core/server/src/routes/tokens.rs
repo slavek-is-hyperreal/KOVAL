@@ -39,7 +39,10 @@ pub async fn delete_token_handler(
     // job starts or ends in between.
     let running = match db::revoke_token(&conn, id) {
         Ok(running) => running,
-        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
+        Err(e) => {
+            log.finish(caller.id, begun, false);
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e));
+        }
     };
     for job in running {
         match crate::live::get(&job) {

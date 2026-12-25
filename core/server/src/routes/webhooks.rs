@@ -38,7 +38,10 @@ pub async fn register_webhook_handler(
         return crate::apierr::err(StatusCode::BAD_REQUEST, msg);
     }
     match db::insert_webhook(&conn, caller.id, &payload.url, &payload.secret, &created_at) {
-        Ok(id) => (StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response(),
+        Ok(id) => {
+            state.auth.signin.log.learn(&payload.secret);
+            (StatusCode::CREATED, Json(serde_json::json!({ "id": id }))).into_response()
+        }
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
     }
 }

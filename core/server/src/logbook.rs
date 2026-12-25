@@ -92,9 +92,8 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The places of the notes. Also run where no log is open, so that what is
-/// noted by hand always has somewhere to go.
-pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
+/// The places of the notes.
+fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS log_notes (
             seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -150,6 +149,8 @@ struct Book {
     /// (principal, end of its token) already written as signed in.
     seen: Mutex<HashSet<(i64, Option<u64>)>>,
     healthy: AtomicBool,
+    /// One writer of the notes at a time: the ticking thread and the stop.
+    draining: Mutex<()>,
 }
 
 /// The server's event log, or none at all (the tests of other things).
@@ -190,7 +191,7 @@ impl Logbook {
                 (None, Vec::new())
             }
         };
-        let book = Logbook(Some(Arc::new(Book { log, seen: Default::default(), healthy: AtomicBool::new(true) })));
+        let book = Logbook(Some(Arc::new(Book { log, seen: Default::default(), healthy: AtomicBool::new(true), draining: Default::default() })));
         for act in begun {
             book.resolve(conn, act);
         }
@@ -363,34 +364,30 @@ impl Logbook {
     }
 
     /// Writes the lines of the notes, oldest first. A note stays until its
-    /// line is written.
+    /// line is written; a crash in between writes the line again.
     pub fn drain(&self, conn: &Mutex<Connection>) {
-        let Some(log) = self.log() else { return };
+        let Some(book) = self.book() else { return };
+        let Some(log) = &book.log else { return };
+        let _one = locked(&book.draining);
         loop {
-            let notes = {
-                let conn = locked(conn);
-                read_notes(&conn).unwrap_or_default()
-            };
-            if notes.is_empty() {
-                return;
-            }
+            let notes = read_notes(&locked(conn)).unwrap_or_default();
             let full = notes.len() as i64 == BATCH;
+            let mut written = None;
+            let mut stuck = false;
             for note in notes {
-                let line = {
-                    let conn = locked(conn);
-                    line_of(&conn, &log.masker(), &note)
-                };
+                let line = line_of(&locked(conn), &log.masker(), &note);
                 if let Some((entry, event)) = line {
                     if log.keep(&entry, &event).is_err() {
-                        return;
+                        stuck = true;
+                        break;
                     }
                 }
-                let gone = locked(conn).execute("DELETE FROM log_notes WHERE seq = ?1", [note.seq]);
-                if gone.is_err() {
-                    return;
-                }
+                written = Some(note.seq);
             }
-            if !full {
+            // One commit for them all: requests and builds wait for the same
+            // database.
+            let Some(seq) = written else { return };
+            if locked(conn).execute("DELETE FROM log_notes WHERE seq <= ?1", [seq]).is_err() || stuck || !full {
                 return;
             }
         }
