@@ -31,6 +31,7 @@ pub mod pgo;
 pub mod leftout;
 pub mod unread;
 pub mod options;
+pub mod recipe;
 pub mod outputs;
 pub mod planning;
 pub mod plan_report;

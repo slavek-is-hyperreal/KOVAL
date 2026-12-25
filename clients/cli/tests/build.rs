@@ -1150,3 +1150,77 @@ fn pgo_instrument_refuses_cpu() {
     assert!(text(&o).contains("opcja --cpu") && text(&o).contains("--profile"), "{}", text(&o));
     assert!(seen.lock().unwrap().is_empty());
 }
+
+/// The text goes as it is, and the options beside it; the job names its digest.
+#[test]
+fn build_and_plan_send_the_text_of_the_recipe() {
+    let d = temp("recipe");
+    let text_of_file = "# mine\r\n[c]\nmake_args = [\"V=1\"]";
+    let file = d.join("my.toml");
+    std::fs::write(&file, text_of_file).unwrap();
+    let file = file.to_str().unwrap();
+    use sha2::Digest;
+    let digest = format!("{:x}", sha2::Sha384::digest(text_of_file));
+    let answer = format!(r#"{{"id":"j1","recipe":{{"sha384":"{digest}"}}}}"#);
+    let (srv, seen) = server(vec![("POST /build", reply("202 Accepted", answer))]);
+    let p = profile(&d);
+    let build = |srv: &str, more: &[&str]| koval(srv, &[&["build", "https://example.invalid/p", "--profile", &p, "--json"], more].concat());
+    let o = build(&srv, &["--recipe", file, "--make-arg", "libs"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(docs(&o)[0]["recipe"]["sha384"], digest.as_str());
+    let sent = submitted(&seen).options;
+    assert_eq!((sent.recipe.as_deref(), sent.make_args), (Some(text_of_file), vec!["libs".to_string()]));
+
+    // A server that knows no recipes builds without it: that is an error, and how to stop it is said.
+    let (old, _) = server(vec![("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#))]);
+    let o = build(&old, &["--recipe", file]);
+    assert_eq!(failure(&o).1, "KV-I0003");
+    assert!(text(&o).contains("koval job cancel j1"), "{}", text(&o));
+
+    // Nothing is sent for a file that cannot be used.
+    let huge = d.join("huge.toml");
+    std::fs::write(&huge, "#".repeat(64 * 1024 + 1)).unwrap();
+    let (srv, seen) = server(vec![("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#))]);
+    assert_eq!(failure(&build(&srv, &["--recipe", huge.to_str().unwrap()])), (Some(2), "KV-U0001".to_string()));
+    assert_eq!(failure(&build(&srv, &["--recipe", "/no/such/recipe"])).1, "KV-U0005");
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+/// `job status --write-recipe`: a new file only, and only what belongs to the job.
+#[test]
+fn the_suggested_options_are_written_as_a_recipe() {
+    let d = temp("write-recipe");
+    let earlier = d.join("earlier.toml");
+    std::fs::write(&earlier, "[cache]\ndefines = true\n").unwrap();
+    use sha2::Digest;
+    let digest = format!("{:x}", sha2::Sha384::digest("[cache]\ndefines = true\n"));
+    let status = |more: &str, suggestions: &str| {
+        ok(format!(r#"{{"status":"failed","queued_at":"t","started_at":null,"finished_at":null,"error_msg":"x","position":null,"job_type":"standard"{more},"build_metadata":{{"schema":1{suggestions}}}}}"#))
+    };
+    let s = |more: &str| format!(r#","suggestions":{{"proven":false,"project":"https://example.invalid/p","git_ref":"HEAD","items":[{{"field":"make_args","value":"V=1","reason":"feature_switch"}}],"request":{{"make_args":["V=1"]}},"tables":{{"c":{{"make_args":["V=1"]}}}}{more}}}"#);
+    let used = format!(r#","recipe":{{"sha384":"{digest}"}}"#);
+    let (srv, _) = server(vec![("GET /build/j1/status", status("", &s(""))), ("GET /build/j2/status", status(&used, &s(&used))), ("GET /build/j3/status", status("", ""))]);
+    let new = d.join("new.toml");
+    let run = |job: &str, more: &[&str]| koval(&srv, &[&["job", "status", job, "--write-recipe", new.to_str().unwrap()], more].concat());
+
+    let o = run("j1", &["--json"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    let written = docs(&o).remove(0);
+    assert_eq!((written["type"].as_str(), written["command"].as_str()), (Some("recipe_written"), Some(format!("koval build https://example.invalid/p --recipe={}", new.display()).as_str())));
+    let first = std::fs::read_to_string(&new).unwrap();
+    assert!(first.starts_with("# ") && first.contains("[c]\nmake_args = [\"V=1\"]"), "{first}");
+    // Never over a file that is there.
+    assert_eq!(failure(&run("j1", &["--json"])).1, "KV-U0005");
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), first);
+    std::fs::remove_file(&new).unwrap();
+
+    // The recipe of the job is needed, and it must be that one.
+    let old = earlier.to_str().unwrap();
+    for (job, more) in [("j2", vec!["--json"]), ("j1", vec!["--json", "--recipe", old]), ("j3", vec!["--json"])] {
+        assert_eq!(failure(&run(job, &more)).1, "KV-U0001", "{job}");
+        assert!(!new.exists(), "{job}");
+    }
+    assert_eq!(run("j2", &["--recipe", old]).status.code(), Some(0));
+    let both = std::fs::read_to_string(&new).unwrap();
+    assert!(both.contains("defines = true") && both.contains("V=1"), "{both}");
+}

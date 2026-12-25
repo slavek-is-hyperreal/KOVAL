@@ -183,6 +183,9 @@ pub fn validate(o: &BuildOptions, binary: Option<&str>) -> Result<(), String> {
             Err("not a program name (at most 64 characters of A-Z a-z 0-9 _ . + -, not starting with . or -)".to_string())
         }
     })?;
+    if let Some(recipe) = &o.recipe {
+        crate::recipe::validate(recipe)?;
+    }
     if let Some(s) = &o.swarog {
         // A request may ask for more checking, never for less.
         match &s.enable {
@@ -267,14 +270,21 @@ pub struct Arguments {
     pub source_dir: Option<SourceDir>,
 }
 
+/// `[c]` of a file, checked as far as it goes without the project.
+pub fn arguments_of_file(raw_toml: &str) -> Result<CTable, String> {
+    let c = c_table(raw_toml)?;
+    validate_configure_args(&c.configure_args).map_err(|e| format!("koval.toml [c]: {}", e))?;
+    validate_make_args(&c.make_args).map_err(|e| format!("koval.toml [c]: {}", e))?;
+    source_dir(raw_toml, &BuildOptions::default())?;
+    Ok(c)
+}
+
 /// `[c] configure_args` and `make_args` of `koval.toml`, then the request's;
 /// each pair of lists is validated as one, so a request cannot give a name the
 /// file already gives. Refused for a build system that has no such step.
 /// `system`: `None` for a Rust project.
 pub fn arguments(system: Option<CBuildSystem>, raw_toml: &str, request: &BuildOptions) -> Result<Arguments, String> {
-    let c = c_table(raw_toml)?;
-    validate_configure_args(&c.configure_args).map_err(|e| format!("koval.toml [c]: {}", e))?;
-    validate_make_args(&c.make_args).map_err(|e| format!("koval.toml [c]: {}", e))?;
+    let c = arguments_of_file(raw_toml)?;
     let join = |a: &[String], b: &[String]| -> Vec<String> { a.iter().chain(b).cloned().collect() };
     let out = Arguments {
         configure_from_toml: c.configure_args.len(),

@@ -11,7 +11,7 @@ pub const PREFIX: &str = "\nKoval suggests";
 
 /// `error_msg` without that paragraph, when this client shows its own.
 pub fn without_server_text<'a>(error: &'a str, suggestions: &Value) -> &'a str {
-    match (block(suggestions), error.rfind(PREFIX)) {
+    match (block(suggestions, "ID"), error.rfind(PREFIX)) {
         (Some(_), Some(at)) => &error[..at],
         _ => error,
     }
@@ -28,11 +28,18 @@ fn quoted(s: &str) -> Option<String> {
     })
 }
 
+/// A job as the person named it (`ID` or `ID --all`), or nothing to be typed.
+fn quoted_job(job: &str) -> Option<&str> {
+    job.bytes().all(|b| b.is_ascii_alphanumeric() || b"- _".contains(&b)).then_some(job)
+}
+
 fn strings(v: &Value) -> Vec<&str> {
     v.as_array().into_iter().flatten().filter_map(Value::as_str).collect()
 }
 
-fn command(s: &Value) -> Option<String> {
+/// The line that asks for the suggested build: with its options, or with a
+/// recipe that holds them (then only what no recipe can say is an option).
+fn command(s: &Value, recipe: Option<&str>) -> Option<String> {
     let r = &s["request"];
     let mut words = vec!["koval".to_string(), "build".to_string(), quoted(s["project"].as_str().filter(|p| !p.starts_with('-'))?)?];
     let mut flag = |name: &str, value: &str| -> Option<()> {
@@ -44,9 +51,22 @@ fn command(s: &Value) -> Option<String> {
         flag("--ref", git_ref)?;
     }
     for (member, name) in [("target", "--target"), ("binary", "--binary"), ("source_dir", "--source-dir")] {
+        if recipe.is_some() && member == "source_dir" {
+            continue;
+        }
         if let Some(v) = r[member].as_str() {
             flag(name, v)?;
         }
+    }
+    if let Some(file) = recipe {
+        for v in strings(&r["binaries"]) {
+            flag("--bin", v)?;
+        }
+        flag("--recipe", file)?;
+        return Some(words.join(" "));
+    }
+    if s["recipe"].is_object() {
+        flag("--recipe", EARLIER)?;
     }
     if let Some(on) = r["submodules"].as_bool() {
         flag("--submodules", if on { "true" } else { "false" })?;
@@ -66,9 +86,13 @@ fn command(s: &Value) -> Option<String> {
     Some(words.join(" "))
 }
 
-/// The `[c]` table that asks for the same.
+/// Stands for the recipe a job had: the server does not know its path.
+const EARLIER: &str = "RECIPE";
+
+/// The `[c]` table that asks for the same: with what the file has now, when
+/// the server says it.
 fn toml(s: &Value) -> Vec<String> {
-    let r = &s["request"];
+    let r = if s["tables"]["c"].is_object() { &s["tables"]["c"] } else { &s["request"] };
     // A JSON string without control characters is a TOML basic string.
     let text = |v: &str| Value::from(v.chars().filter(|c| !c.is_control()).collect::<String>()).to_string();
     let mut lines = vec!["[c]".to_string()];
@@ -82,6 +106,22 @@ fn toml(s: &Value) -> Vec<String> {
         }
     }
     lines
+}
+
+/// The text of a recipe with the suggested options, over the other tables of
+/// the recipe the job had (`earlier`), and the command that builds with it.
+pub fn recipe(s: &Value, earlier: Option<&str>, file: &str) -> Option<(String, String)> {
+    let mut all: toml::Table = toml::from_str(earlier.unwrap_or_default()).ok()?;
+    let tables = s["tables"].as_object()?;
+    for name in ["c", "source", "swarog"] {
+        if let Some(t) = tables.get(name) {
+            all.insert(name.to_string(), toml::Value::try_from(t).ok().filter(toml::Value::is_table)?);
+        }
+    }
+    let project = koval_client::text::one_line(s["project"].as_str()?);
+    let git_ref = koval_client::text::one_line(s["git_ref"].as_str().unwrap_or("HEAD"));
+    let text = format!("# {}\n\n{}", tr!("Suggested by KOVAL for {project} ({git_ref}). Not proven until a build with it passes.", project, git_ref), toml::to_string(&all).ok()?);
+    Some((text, command(s, Some(file))?))
 }
 
 /// `build_metadata.notes` in the person's language; nothing when one of them is
@@ -102,9 +142,10 @@ pub fn notes(v: &Value) -> Option<Vec<String>> {
 
 /// `(indent, line)`, or nothing for a document this client cannot make a
 /// command from.
-pub fn block(s: &Value) -> Option<Vec<(usize, String)>> {
+/// `job`: as it is typed after `koval job status`.
+pub fn block(s: &Value, job: &str) -> Option<Vec<(usize, String)>> {
     let items = s["items"].as_array().filter(|i| !i.is_empty())?;
-    let command = command(s)?;
+    let command = command(s, None)?;
     let mut out = vec![(2, tr!("To build again with these options (not proven until such a build passes):"))];
     for i in items.iter().take(32) {
         let reason = match i["reason"].as_str().unwrap_or("") {
@@ -123,10 +164,18 @@ pub fn block(s: &Value) -> Option<Vec<(usize, String)>> {
         };
         out.push((4, format!("{} - {reason}{at}", i["value"].as_str().unwrap_or("?"))));
     }
-    out.push((4, tr!("The command (add --profile FILE if you gave one):")));
+    out.push((4, match s["recipe"].is_object() {
+        true => tr!("The command (RECIPE is the recipe you built with; add --profile FILE if you gave one):"),
+        false => tr!("The command (add --profile FILE if you gave one):"),
+    }));
     out.push((6, command));
     out.push((4, tr!("Or in the project's koval.toml:")));
     out.extend(toml(s).into_iter().map(|l| (6, l)));
+    if s["tables"]["c"].is_object() {
+        out.push((4, tr!("Or in a recipe of your own, for `koval build --recipe FILE`. To write it:")));
+        let earlier = if s["recipe"].is_object() { format!(" --recipe={EARLIER}") } else { String::new() };
+        out.push((6, format!("koval job status {}{earlier} --write-recipe=FILE", quoted_job(job)?)));
+    }
     if s["incomplete"].as_bool() == Some(true) {
         out.push((4, tr!("The project is large and was not searched in full.")));
     }
@@ -146,9 +195,9 @@ mod tests {
     #[test]
     fn the_command_and_the_table_say_the_same_request() {
         let s = doc("https://example.invalid/p", json!({"cmake_args": ["-DX_AVX2=OFF"], "source_dir": "source"}));
-        assert_eq!(command(&s).unwrap(), "koval build https://example.invalid/p --ref=v1 --source-dir=source --cmake-arg=-DX_AVX2=OFF");
+        assert_eq!(command(&s, None).unwrap(), "koval build https://example.invalid/p --ref=v1 --source-dir=source --cmake-arg=-DX_AVX2=OFF");
         assert_eq!(toml(&s), ["[c]", "source_dir = \"source\"", "cmake_args = [\"-DX_AVX2=OFF\"]"]);
-        assert!(block(&s).unwrap().iter().any(|(_, l)| l.contains("CMakeLists.txt:3")));
+        assert!(block(&s, "j1").unwrap().iter().any(|(_, l)| l.contains("CMakeLists.txt:3")));
     }
 
     #[test]
@@ -156,7 +205,7 @@ mod tests {
         use clap::Parser;
         let request = json!({"cmake_args": ["-DA=OFF", "-DB=x,y"], "configure_args": ["--enable-x", "sandybridge"], "make_args": ["MORE=-DZ=0"],
                              "source_dir": "source", "binaries": ["a", "b"], "submodules": false, "swarog": {"enable": "auto"}});
-        let line = command(&doc("https://example.invalid/p", request.clone())).unwrap();
+        let line = command(&doc("https://example.invalid/p", request.clone()), None).unwrap();
         // None of these needs quoting, so words are what spaces separate.
         let crate::Commands::Build { request: args, .. } = crate::Cli::try_parse_from(line.split(' ')).unwrap().command else { panic!("{line}") };
         let hardware = serde_json::from_value(json!({
@@ -182,11 +231,33 @@ mod tests {
     #[test]
     fn a_hostile_value_is_one_quoted_word_or_no_command() {
         let s = doc("https://x.invalid/a';reboot;'", json!({"make_args": ["X=$(id)"]}));
-        assert_eq!(command(&s).unwrap(), "koval build 'https://x.invalid/a'\\'';reboot;'\\''' --ref=v1 --make-arg='X=$(id)'");
-        assert!(block(&doc("https://x.invalid/\u{1b}[2J", json!({}))).is_none());
-        assert!(block(&doc("--config=/tmp/x", json!({}))).is_none());
+        assert_eq!(command(&s, None).unwrap(), "koval build 'https://x.invalid/a'\\'';reboot;'\\''' --ref=v1 --make-arg='X=$(id)'");
+        assert!(block(&doc("https://x.invalid/\u{1b}[2J", json!({})), "j1").is_none());
+        assert!(block(&doc("--config=/tmp/x", json!({})), "j1").is_none());
         let error = "KV-B0002: no\nKoval suggests to build again";
         assert_eq!(without_server_text(error, &s), "KV-B0002: no");
         assert_eq!(without_server_text(error, &json!(null)), error);
+    }
+
+    #[test]
+    fn a_written_recipe_keeps_the_other_tables_of_the_earlier_one() {
+        let mut s = doc("https://example.invalid/p", json!({"make_args": ["V=1"], "binary": "x", "target": "i686-unknown-linux-gnu", "source_dir": "b"}));
+        s["tables"] = json!({"c": {"make_args": ["R=1", "V=1"], "source_dir": "b"}, "swarog": {"enable": true}, "rules": [{"cflags": ["-Dx"]}]});
+        s["recipe"] = json!({"sha384": "ab"});
+        let earlier = "[c]\nmake_args = [\"R=1\"]\n[[rules]]\ncflags = [\"-O3\"]\nodd = 1\n[cache]\ndefines = true\n";
+        let (text, line) = recipe(&s, Some(earlier), "my recipe.toml").unwrap();
+        let got: toml::Table = toml::from_str(&text).unwrap();
+        let want = "[c]\nmake_args = [\"R=1\", \"V=1\"]\nsource_dir = \"b\"\n[swarog]\nenable = true\n[[rules]]\ncflags = [\"-O3\"]\nodd = 1\n[cache]\ndefines = true\n";
+        assert_eq!(got, toml::from_str::<toml::Table>(want).unwrap(), "{text}");
+        let line_of = recipe(&s, None, "my recipe.toml").unwrap().1;
+        assert_eq!(line_of, "koval build https://example.invalid/p --ref=v1 --target=i686-unknown-linux-gnu --binary=x --recipe='my recipe.toml'");
+        assert!(line.contains("--recipe="), "{line}");
+        let shown: Vec<String> = block(&s, "j1 --all").unwrap().into_iter().map(|(_, l)| l).collect();
+        assert!(shown.contains(&"koval job status j1 --all --recipe=RECIPE --write-recipe=FILE".to_string()), "{shown:?}");
+        assert!(shown.iter().any(|l| l.starts_with("koval build") && l.contains("--recipe=RECIPE") && l.contains("--make-arg=V=1")), "{shown:?}");
+        assert!(shown.contains(&"make_args = [\"R=1\", \"V=1\"]".to_string()), "{shown:?}");
+        // A server that gives no tables: nothing that could be wrong is written.
+        s.as_object_mut().unwrap().remove("tables");
+        assert!(recipe(&s, None, "f").is_none() && !block(&s, "j1").unwrap().iter().any(|(_, l)| l.contains("--write-recipe")));
     }
 }

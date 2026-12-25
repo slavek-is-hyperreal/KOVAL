@@ -3,7 +3,7 @@
 
 use crate::backend::Flags as FlagKind;
 use crate::cache::is_cacheable_job_type;
-use crate::forge::{ForgeRule, KovalToml};
+use crate::forge::ForgeRule;
 use crate::queue::Job;
 use crate::swarog::Enable;
 use crate::{forge, planning};
@@ -41,8 +41,8 @@ fn conditions(rule: &ForgeRule) -> String {
     }
 }
 
-fn rule_source(config: &KovalToml, i: usize) -> String {
-    format!("koval.toml [[rules]] #{} ({})", i + 1, conditions(&config.rules[i]))
+fn rule_source(plan: &planning::Plan, i: usize) -> String {
+    format!("{} [[rules]] #{} ({})", plan.files.name("rules"), i + 1, conditions(&plan.config.rules[i]))
 }
 
 const DEFAULTS_SOURCE: &str = "default hardware rules (CPU features of the profile; [defaults] hardware = false turns them off)";
@@ -65,8 +65,10 @@ impl Flags {
 /// Origin of the flags of `ctarget::CTarget::wrapper_flags`.
 const WRAPPER_SOURCE: &str = "32-bit x86 target: in front of the other flags in every compiler call";
 
-fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFlag>, String> {
+fn flags(job: &Job, plan: &planning::Plan) -> Result<Vec<PlanFlag>, String> {
     let config = &plan.config;
+    // Nobody wrote more than one file: then the bare name of the table will do.
+    let table = |name: &str, what: &str| if plan.files.name(name) == "recipe" { format!("recipe {what}") } else { what.to_string() };
     let matching: Vec<usize> = (0..config.rules.len()).filter(|&i| forge::rule_matches(&config.rules[i], &job.hardware)).collect();
     let target = job.target.as_deref();
     let mut out = Flags(Vec::new());
@@ -78,11 +80,11 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
             taken[0] += 1;
             out.add("cflags", f, DEFAULTS_SOURCE);
         }
-        for (i, f) in crate::backend::c::rule_flags_by_rule(&job.hardware, config, raw_toml)? {
+        for (i, f) in crate::backend::c::rule_flags_by_rule(&job.hardware, config, plan.files.text("rules"))? {
             for (n, (kind, list)) in [("cflags", f.cflags), ("cxxflags", f.cxxflags), ("ldflags", f.ldflags)].into_iter().enumerate() {
                 for v in list {
                     taken[n] += 1;
-                    out.add(kind, v, rule_source(config, i));
+                    out.add(kind, v, rule_source(plan, i));
                 }
             }
         }
@@ -91,7 +93,7 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
             crate::cachedefs::apply_c(&job.hardware.cpu, &plan.build_config.env, job.job_type.starts_with("pgo_"), &mut defines);
             for v in defines {
                 taken[0] += 1;
-                out.add("cflags", v, "[cache] defines = true");
+                out.add("cflags", v, table("cache", "[cache] defines = true"));
             }
         }
         // What `finalize` and the PGO step appended after those.
@@ -113,7 +115,7 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
         }
         if let Some(x) = &plan.ext_link {
             let (cflags, ldflags) = x.build_flags();
-            let source = "[swarog_ext] link rules";
+            let source = &table("swarog_ext", "[swarog_ext] link rules");
             cflags.into_iter().for_each(|v| out.add("cflags", v, source));
             ldflags.into_iter().for_each(|v| out.add("ldflags", v, source));
         }
@@ -130,7 +132,7 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
         }
         for &i in &matching {
             if let Some(f) = config.rules[i].rustflags.as_ref().filter(|f| !f.is_empty()) {
-                out.add("rustflags", f.join(" "), rule_source(config, i));
+                out.add("rustflags", f.join(" "), rule_source(plan, i));
             }
         }
         if plan.rustflags != plan.build_config.rustflags {
@@ -138,7 +140,7 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
         }
         for feature in &plan.build_config.features {
             if let Some(&i) = matching.iter().find(|&&i| config.rules[i].features.iter().flatten().any(|f| f == feature)) {
-                out.add("feature", feature.clone(), rule_source(config, i));
+                out.add("feature", feature.clone(), rule_source(plan, i));
             }
         }
     }
@@ -152,40 +154,42 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
     env.sort();
     for (k, v) in env {
         let source = if cache_env.contains(k) {
-            "[cache] defines = true".to_string()
+            table("cache", "[cache] defines = true")
         } else {
             // A later rule overrides an earlier one.
             let rule = matching.iter().rev().find(|&&i| config.rules[i].env.as_ref().is_some_and(|e| e.contains_key(k)));
-            rule.map(|&i| rule_source(config, i)).unwrap_or_default()
+            rule.map(|&i| rule_source(plan, i)).unwrap_or_default()
         };
         out.add("env", format!("{k}={v}"), source);
     }
 
     let a = &plan.arguments;
+    let c = plan.files.name("c");
     for (kind, list, from_toml) in [("configure_arg", &a.configure, a.configure_from_toml), ("make_arg", &a.make, a.make_from_toml)] {
         for (n, v) in list.iter().enumerate() {
-            let source = if n < from_toml { format!("koval.toml [c] {kind}s") } else { format!("build request ({kind}s)") };
+            let source = if n < from_toml { format!("{c} [c] {kind}s") } else { format!("build request ({kind}s)") };
             out.add(kind, v.clone(), source);
         }
     }
     if let Some(dir) = &a.source_dir {
-        out.add("source_dir", dir.path.clone(), if dir.from_toml { "koval.toml [c] source_dir" } else { "build request (source_dir)" });
+        let source = if dir.from_toml { format!("{c} [c] source_dir") } else { "build request (source_dir)".to_string() };
+        out.add("source_dir", dir.path.clone(), source);
     }
     for b in &job.options.binaries {
         out.add("binary", b.clone(), "build request (binaries)");
     }
     if let Some(s) = job.options.submodules {
-        out.add("request", format!("submodules={s}"), "build request (overrides koval.toml [source])");
+        out.add("request", format!("submodules={s}"), format!("build request (overrides {} [source])", plan.files.name("source")));
     }
     if let Some(s) = &job.options.swarog {
-        out.add("request", format!("swarog={}", serde_json::json!(s)), "build request (overrides koval.toml [swarog])");
+        out.add("request", format!("swarog={}", serde_json::json!(s)), format!("build request (overrides {} [swarog])", plan.files.name("swarog")));
     }
 
-    // koval.toml's arguments come first, the request's last.
+    // The file's arguments come first, the request's last.
     let from_request = job.cmake_args.as_ref().map_or(0, Vec::len);
     let from_toml = plan.cmake_args.len().saturating_sub(from_request);
     for (n, a) in plan.cmake_args.iter().enumerate() {
-        let source = if n < from_toml { "koval.toml [c] cmake_args" } else { "build request (cmake_args)" };
+        let source = if n < from_toml { format!("{c} [c] cmake_args") } else { "build request (cmake_args)".to_string() };
         out.add("cmake_arg", a.clone(), source);
     }
     Ok(out.0)
@@ -248,18 +252,22 @@ fn warnings(job: &Job, plan: &planning::Plan) -> Vec<String> {
         w.push("the default hardware rules add nothing: the profile's CPU does not fit the target architecture or names no known feature".to_string());
     }
     let matching: Vec<usize> = (0..config.rules.len()).filter(|&i| forge::rule_matches(&config.rules[i], &job.hardware)).collect();
+    let file = plan.files.name("rules");
+    for table in plan.files.replaced() {
+        w.push(format!("the recipe's [{table}] replaces the project's [{table}] whole: nothing of that table in koval.toml is used"));
+    }
     if !config.rules.is_empty() && matching.is_empty() {
-        w.push(format!("none of the {} koval.toml [[rules]] matches this hardware profile", config.rules.len()));
+        w.push(format!("none of the {} {file} [[rules]] matches this hardware profile", config.rules.len()));
     }
     for &i in &matching {
         let rule = &config.rules[i];
         let mut blocked: Vec<&str> = rule.env.iter().flatten().map(|(k, _)| k.as_str()).filter(|k| forge::is_blocked_env(k)).collect();
         blocked.sort_unstable();
         for name in blocked {
-            w.push(format!("koval.toml [[rules]] #{}: the environment variable {name} is blocked and will not be set", i + 1));
+            w.push(format!("{file} [[rules]] #{}: the environment variable {name} is blocked and will not be set", i + 1));
         }
         if plan.backend.flags() == FlagKind::CFlags && (rule.rustflags.is_some() || rule.features.is_some()) {
-            w.push(format!("koval.toml [[rules]] #{}: rustflags and features do nothing in a C/C++ build", i + 1));
+            w.push(format!("{file} [[rules]] #{}: rustflags and features do nothing in a C/C++ build", i + 1));
         }
     }
     if plan.swarog.as_ref().is_some_and(|p| !p.policy.exceptions.is_empty()) {
@@ -295,7 +303,6 @@ pub fn describe(
     build_dir: &Path,
     cache: PlanCache,
 ) -> Result<BuildPlan, String> {
-    let raw_toml = crate::worker::read_project_file(&build_dir.join("koval.toml"))?.unwrap_or_default();
     let mut all_warnings = if cache.status == "hit" { Vec::new() } else { certain_failures(plan, build_dir) };
     all_warnings.extend(warnings(job, plan));
     let build_system = plan.backend.build_system(&plan.detection);
@@ -322,7 +329,9 @@ pub fn describe(
         image,
         toolchain: if plan.in_vm { None } else { plan.tool_versions.clone() },
         source_date_epoch: plan.source_date_epoch.clone(),
-        flags: flags(job, plan, &raw_toml)?,
+        flags: flags(job, plan)?,
+        settings: plan.files.settings(job, crate::swarog::enable_of(&plan.backend.language().pass_default))?,
+        recipe: crate::recipe::used(&job.options),
         cache_defines: plan.cache_defines,
         swarog: swarog_section(plan.swarog.as_ref(), &job.job_type, plan.scan_image),
         link_rules: plan.ext_link.as_ref().map(|x| x.policy.link.clone()).unwrap_or_default(),

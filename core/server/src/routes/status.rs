@@ -53,6 +53,12 @@ pub async fn status_handler(
                     }
                 }
             }
+            // From the request of this job, not from the metadata, which a
+            // cached result has from another job.
+            let options = db::get_job_options(&state.conn.lock().unwrap(), &job_id);
+            if let Some(recipe) = options.ok().as_ref().and_then(crate::recipe::used) {
+                val["recipe"] = serde_json::json!(recipe);
+            }
             if pass.is_some() {
                 val = for_the_installer(&val);
             }
