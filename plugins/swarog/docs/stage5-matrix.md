@@ -892,11 +892,11 @@ under another rounding or denormal mode; for `generic` rows LLVM assumes the def
 difference is not a SWARog rule. `not run` is what is claimed and was not tested.
 Intrinsics in the state `crash` are not claimed and are not in these counts.
 
-LLVM 18 (lowered, helper and generic intrinsics; core2 of 2026-12-25 with the plugin of 2026-12-24, pentium-m-m32 and ivybridge of 2026-12-22 (generic not run); references on the host or SDE -dmr at -O2 and -O0):
+LLVM 18 (core2 of 2026-12-25, pentium-m-m32 of 2026-12-22, ivybridge of 2026-12-22; lowered, helper and generic intrinsics with the plugin of 2026-12-24; references on the host or Intel SDE at -O2 and -O0):
 
 | rung | origin | claimed | ok | mismatch | mismatch-mxcsr | crash | build-failed | oracle-unstable | no-oracle | refused | unsupported | skipped | n/a | not run |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| core2 | lowered, helper | 2406 | 2035 | 108 | 120 | 0 | 0 | 54 | 79 | 0 | 10 | 0 | 0 | 0 |
+| core2 | lowered, helper | 2406 | 2077 | 108 | 120 | 0 | 0 | 54 | 37 | 0 | 10 | 0 | 0 | 0 |
 | core2 | generic | 2915 | 2735 | 53 | 0 | 0 | 0 | 8 | 102 | 0 | 17 | 0 | 0 | 0 |
 | ivybridge | lowered, helper | 2164 | 267 | 0 | 116 | 0 | 0 | 56 | 9 | 0 | 2 | 0 | 0 | 1714 |
 | ivybridge | generic | 2881 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2881 |
