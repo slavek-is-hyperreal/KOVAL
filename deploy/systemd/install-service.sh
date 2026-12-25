@@ -30,8 +30,6 @@ if [ -f "$R/etc/koval/server.env" ]; then
     fi
 fi
 
-install -d -o root -g root -m 0755 "$R/usr/local/lib/koval"
-install -o root -g root -m 0755 "$1" "$R/usr/local/lib/koval/koval-server"
 JOBS_BASE=""
 # shellcheck disable=SC1091
 [ -f "$R/etc/koval/jail.conf" ] && . "$R/etc/koval/jail.conf"
@@ -43,9 +41,8 @@ safe_path() { [[ "$1" =~ ^/[A-Za-z0-9._/+-]*$ ]]; }
 safe_path "$D" && safe_path "$IMAGES" || { echo "data/images dir must be a plain absolute path" >&2; exit 1; }
 [ -z "$SYSROOT" ] || safe_path "$SYSROOT" || { echo "KOVAL_FETCH_SYSROOT must be a plain absolute path" >&2; exit 1; }
 render() { sed -e "s|@DATA@|$D|g" -e "s|@IMAGES@|$IMAGES|g" -e "s|@SYSROOT@|$SYSROOT|g" "$1"; }
-install -d -o koval -g koval -m 0700 "$R$D/db" "$R$D/artifacts" "$R$D/tmp"
-TMP_ENV=$(mktemp); TMP_UNIT=$(mktemp)
-trap 'rm -f -- "$TMP_ENV" "$TMP_UNIT"' EXIT
+TMP_ENV=$(mktemp); TMP_UNIT=$(mktemp); TMP_NEXT=$(mktemp)
+trap 'rm -f -- "$TMP_ENV" "$TMP_UNIT" "$TMP_NEXT"' EXIT
 render "$HERE/server.env.example" > "$TMP_ENV"
 render "$HERE/koval.service" > "$TMP_UNIT"
 IMAGE_KEYS="KOVAL_FC_KERNEL KOVAL_FC_ROOTFS KOVAL_FC_ROOTFS_C"
@@ -66,19 +63,36 @@ for key in $IMAGE_KEYS; do
     value=$(newest "${pattern##*/}")
     sed -i "s|^$key=.*|$key=$value|" "$TMP_ENV"
 done
+# server.env as it will be: what is there, plus the settings that are new in the template (existing values are kept)
+ADDED=()
 if [ ! -f "$R/etc/koval/server.env" ]; then
     [ -n "$SYSROOT" ] || { echo "set KOVAL_FETCH_SYSROOT (pinned Rust toolchain dir) for a new install" >&2; exit 1; }
-    install -o root -g koval -m 0640 "$TMP_ENV" "$R/etc/koval/server.env"
+    cp -- "$TMP_ENV" "$TMP_NEXT"
 else
-    # Add settings that are new in the template; existing values are kept.
+    cp -- "$R/etc/koval/server.env" "$TMP_NEXT"
     while IFS= read -r line; do
         case "$line" in ''|'#'*) continue ;; esac
         key=${line%%=*}
         if ! grep -q "^${key}=" "$R/etc/koval/server.env"; then
-            printf '%s\n' "$line" >> "$R/etc/koval/server.env"
-            echo "server.env: added $key"
+            [ ${#ADDED[@]} -gt 0 ] || [ -z "$(tail -c 1 "$TMP_NEXT")" ] || echo >> "$TMP_NEXT"
+            printf '%s\n' "$line" >> "$TMP_NEXT"; ADDED+=("$line")
         fi
     done < "$TMP_ENV"
+fi
+# the new program says whether it would start with them, before anything is replaced
+"$HERE/../setup-lib/root.sh" check-config "$1" --file "$TMP_NEXT"
+
+install -d -o root -g root -m 0755 "$R/usr/local/lib/koval"
+install -o root -g root -m 0755 "$1" "$R/usr/local/lib/koval/koval-server"
+install -d -o koval -g koval -m 0700 "$R$D/db" "$R$D/artifacts" "$R$D/tmp"
+if [ ! -f "$R/etc/koval/server.env" ]; then
+    install -o root -g koval -m 0640 "$TMP_NEXT" "$R/etc/koval/server.env"
+else
+    [ ${#ADDED[@]} -eq 0 ] || [ -z "$(tail -c 1 "$R/etc/koval/server.env")" ] || echo >> "$R/etc/koval/server.env"
+    for line in ${ADDED[@]+"${ADDED[@]}"}; do
+        printf '%s\n' "$line" >> "$R/etc/koval/server.env"
+        echo "server.env: added ${line%%=*}"
+    done
 fi
 install -o root -g root -m 0644 "$TMP_UNIT" "$R/etc/systemd/system/koval.service"
 systemctl daemon-reload

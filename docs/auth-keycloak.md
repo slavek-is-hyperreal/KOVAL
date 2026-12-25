@@ -94,7 +94,8 @@ because a changed issuer can mean a compromised server redirecting logins.
 ### Agents and CI: service accounts (client credentials)
 
 A confidential Keycloak client per agent/CI pipeline with only the roles it
-needs. CLI reads `KOVAL_OIDC_CLIENT_ID` and the secret from
+needs. A service account has the rights of its roles up to `koval-build`, also with `koval-admin`, until a role
+file says more. CLI reads `KOVAL_OIDC_CLIENT_ID` and the secret from
 `KOVAL_OIDC_CLIENT_SECRET_FILE` (a file, not an env value, so it does not
 leak into process listings or child environments). Short-lived access tokens
 are fetched automatically; zero prompts.
@@ -214,10 +215,13 @@ take it.
 
 - JWKS is fetched lazily from the discovery document and refetched on an
   unknown `kid`, at most once per 30 s for the whole process. Tokens with a
-  disallowed `alg` or no `kid` never cause a fetch.
+  disallowed `alg` or no `kid` never cause a fetch. Known keys are asked for again after 10 minutes; without an
+  answer the last ones are used for up to an hour. Redirects are not followed; `jwks_uri` must be https. A code or
+  pass ends when a token issued later comes without the build role.
 - Each `sub` is a row in `tokens` (new nullable `subject` column and
   `oidc_admin`, additive migration), so jobs, webhooks and rate limits keep
-  their integer owner key. `GET /tokens` lists them; revoking one (`DELETE /tokens/:id`) blocks the user
+  their integer owner key. One row per issuer and subject, with its written kind; what a request may do is
+  computed from its token alone, the row gives no rights. `GET /tokens` lists them; revoking one (`DELETE /tokens/:id`) blocks the user
   and `POST /tokens/:id/restore` unblocks them (see [api.md](api.md#d-restore-a-keycloak-principal)).
   Blocking also cancels the user's jobs and deactivates their webhooks; unblocking
   brings neither back (see [api.md](api.md#c-revoke-a-bearer-token)).
