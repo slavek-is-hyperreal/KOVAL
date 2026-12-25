@@ -263,6 +263,17 @@ fn a_value_is_remembered_as_long_as_its_proof_is_fresh() {
     assert_eq!(take(time + 1, NOW + 1), Ok(()));
 }
 
+/// A value is not forgotten early: that would refuse other proofs of its second.
+#[test]
+fn proofs_of_one_second_do_not_hinder_each_other() {
+    let id = KeyId([1; 48]);
+    let m = memory().0;
+    for (n, later) in [(1, 0), (2, 30), (3, 60)] {
+        assert_eq!(m.take_at(LONG, &id, &[n; NONCE_LEN], NOW, NOW + later), Ok(()), "{later}");
+    }
+    assert_eq!(m.take_at(LONG, &id, &[1; NONCE_LEN], NOW, NOW + 60), Err(Refusal::Used));
+}
+
 /// Whatever was used and forgotten stays refused after any number of jumps, and
 /// the list of spans stays short.
 #[test]
