@@ -100,13 +100,19 @@ constant-time checker's of the pass ([guarantees.md](guarantees.md#crypto)): the
 some old processors it does. No timing was measured. `test/asm/check_code.py` checks the machine
 code of every form.
 
+**Secrets on the stack.** The replaced instruction wrote nothing to memory. The replacement saves
+registers below the red zone and does not clear them afterwards. Code that wipes its registers
+because they held a key can leave copies there, until something else uses that part of the stack.
+The host's scan does not show this; the list of places in the report does.
+
 ## Report
 
 One JSON file per assembly file, in the pass's format with the member `assembly`. The server puts
 the places into `build_metadata.swarog.guest_report.assembly` (see [api.md](../../../docs/api.md)), into
 `koval-swarog.json` beside the program, and into the signed provenance statement. A place is
 `replaced` with the rule and the test that compares it with the real instruction, or `refused`
-with a reason. When a build fails, the error names the places that stayed.
+with a reason. The record covers every call of an assembler in the build, also for files that are
+not part of the result, such as the probes of a `configure` script. When a build fails, the error names the places that stayed.
 
 The scan accepts `tzcnt` on a CPU without BMI1, because compilers write it as `rep bsf` on purpose
 ([guarantees.md](guarantees.md#scalar-instructions)). In an assembly file it is known to be written by
