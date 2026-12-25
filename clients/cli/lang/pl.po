@@ -2241,10 +2241,6 @@ msgstr ""
 "Skrót: {digest}\n"
 
 #: koval --help
-msgid "the log is damaged: something in it is not a line of the log. An administrator can check it with `koval log check`."
-msgstr "dziennik jest uszkodzony: coś w nim nie jest wierszem dziennika. Administrator może to sprawdzić przez `koval log check`."
-
-#: koval --help
 msgid "Koval High-Performance Compiler Sandbox CLI"
 msgstr "KOVAL: buduje programy dokładnie pod Twój sprzęt, w bezpiecznej piaskownicy"
 
