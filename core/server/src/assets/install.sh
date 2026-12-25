@@ -200,6 +200,7 @@ trap 'exit 131' QUIT
 trap 'stopped PIPE 141' PIPE
 trap 'stopped TERM 143' TERM
 TMP_DIR=$(mktemp -d -t koval-install-XXXXXX)
+case "$TMP_DIR" in /*) ;; *) TMP_DIR="$(pwd)/$TMP_DIR" ;; esac
 
 # The server is asked at its own address only: a redirect ends the installer, so that the token and the
 # program that is run here are those of this server.
@@ -281,9 +282,10 @@ ask() {
         elif [ -n "$WITH_AUTH" ]; then
             set -- "$@" "--header=Authorization: Bearer ${TOKEN}"
         fi
-        # The headers of the answer go to standard error.
+        # The headers of the answer go to standard error. When its terminal is closed, GNU wget goes on and writes
+        # them to "wget-log" in the directory it stands in: that is the temporary one.
         # shellcheck disable=SC2086
-        wget $SHOW_HEADERS $NO_REDIRECT -O "$OUT" "$@" "$URL" 2>"$HEADERS" || ASKED=$?
+        (cd "$TMP_DIR" && wget $SHOW_HEADERS $NO_REDIRECT -O "$OUT" "$@" "$URL" 2>"$HEADERS") || ASKED=$?
         grep -v '^ ' "$HEADERS" > "$ERRORS" || true
     fi
     refuse_redirect
@@ -329,7 +331,7 @@ exchange() {
     else
         (umask 077; printf '%s' "$BODY" > "${TMP_DIR}/code")
         # shellcheck disable=SC2086
-        if ANSWER=$(wget $SHOW_HEADERS $NO_REDIRECT -O - --post-file="${TMP_DIR}/code" --header="Content-Type: application/json" "${SERVER_URL}/install-pass" 2>"$HEADERS"); then
+        if ANSWER=$(cd "$TMP_DIR" && wget $SHOW_HEADERS $NO_REDIRECT -O - --post-file="${TMP_DIR}/code" --header="Content-Type: application/json" "${SERVER_URL}/install-pass" 2>"$HEADERS"); then
             HTTP=200
         else
             HTTP=$(sed -n 's|^ *HTTP/[0-9.]* *\([0-9][0-9][0-9]\).*|\1|p' "$HEADERS" | tail -n 1)
@@ -727,6 +729,9 @@ why_refused() {
         link)
             translate "a link does not end at a file in its own directory"
             ;;
+        soname)
+            translate "a library in it has a path where its name (soname) should be"
+            ;;
         closed)
             translate "it has a directory that its owner cannot read, write and enter"
             ;;
@@ -812,85 +817,263 @@ elsewhere() (
 # The commands of this user; with sudo also those of the system, which other users have.
 if [ "$USE_SUDO" = "true" ]; then
     OTHER_DIRS=$(without "${PATH}:/usr/local/sbin:${SYSTEM_DIRS}" "$INSTALL_DIR")
-    RECORDS="/var/lib/koval-installer"
+    NOTES="/var/lib/koval-installer/files"
 else
     OTHER_DIRS=$(without "$PATH" "$INSTALL_DIR")
-    RECORDS="${HOME}/.local/state/koval/installed"
+    NOTES="${HOME}/.local/state/koval/installed-files"
 fi
-# For every program installed here a note stays in RECORDS, where no archive can write: its SHA-256, the server and
-# the project. A file that still is what the note says was put there by this installer for the same project.
-from_here() {
-    [ ! -L "$INSTALL_DIR/$1" ] && [ -f "$RECORDS/$1" ] || return 1
-    INSTALLED_SHA=$(sha256_of "$INSTALL_DIR/$1") || return 1
-    [ "$(cat "$RECORDS/$1" 2>/dev/null)" = "$INSTALLED_SHA $SERVER_URL $PROJECT" ]
+
+# What is installed: programs into bin/, and libraries, headers, pkg-config and other files into lib/, include/ and
+# share/ beside it. ITEMS holds one path below PREFIX_DIR on a line.
+PREFIX_DIR=$(dirname "$INSTALL_DIR")
+ITEMS="${TMP_DIR}/items"
+# pkg-config files name the build prefix /usr: point them at this one.
+repl=$(printf '%s' "$PREFIX_DIR" | sed 's/[\\&|]/\\&/g')
+for d in lib lib64 include share; do
+    [ -d "$EXTRACT_DIR/$d" ] || continue
+    find "$EXTRACT_DIR/$d" -type f -path '*/pkgconfig/*.pc' | while IFS= read -r pc; do
+        sed "s|=/usr/|=${repl}/|; s|=/usr\$|=${repl}|" "$pc" > "${TMP_DIR}/pc" && cat "${TMP_DIR}/pc" > "$pc"
+    done
+    (cd "$EXTRACT_DIR" && find "$d" -type d) >> "${TMP_DIR}/dirs"
+    (cd "$EXTRACT_DIR" && find "$d" \( -type f -o -type l \)) >> "${TMP_DIR}/unsorted"
+done
+echo bin >> "${TMP_DIR}/dirs"
+for f in "$EXTRACT_DIR"/*; do
+    [ ! -f "$f" ] || printf 'bin/%s\n' "${f##*/}" >> "${TMP_DIR}/unsorted"
+done
+: >> "${TMP_DIR}/unsorted"
+LC_ALL=C sort "${TMP_DIR}/unsorted" > "$ITEMS"
+# Where the file for such a path is.
+source_of() {
+    case "$1" in
+        bin/*) printf '%s' "$EXTRACT_DIR/${1#bin/}" ;;
+        *) printf '%s' "$EXTRACT_DIR/$1" ;;
+    esac
 }
 
-# A name that this computer already uses is taken only when a person agrees to that very name.
-TAKEN=""
-TO_ACCEPT=""
-ODD_NAMES=""
-for f in "$EXTRACT_DIR"/*; do
-    [ -f "$f" ] || continue
-    fname=${f##*/}
-    there="$INSTALL_DIR/$fname"
-    if [ -d "$there" ] && [ ! -L "$there" ]; then
-        warn "Error: %s is a directory, a program cannot be put there. Nothing was installed." "$there"
+exists() { [ -e "$1" ] || [ -L "$1" ]; }
+while IFS= read -r d; do
+    if exists "$PREFIX_DIR/$d" && [ ! -d "$PREFIX_DIR/$d" ]; then
+        warn "Error: %s is not a directory, but files belong into it. Nothing was installed." "$PREFIX_DIR/$d"
         exit 1
     fi
-    if from_here "$fname"; then continue; fi
-    # A link is replaced, not written through; it is asked about when it leads to a program.
-    if [ ! -f "$there" ] || { [ -L "$there" ] && [ ! -x "$there" ]; }; then
-        there=$(elsewhere "$fname")
-    fi
-    [ -n "$there" ] || continue
-    case "$fname" in
-        *[!A-Za-z0-9._+-]*) ODD_NAMES="yes" ;;
-        *)
-            case " ${KOVAL_INSTALL_REPLACE:-} " in *" $fname "*) continue ;; esac
-            TO_ACCEPT="${TO_ACCEPT:+$TO_ACCEPT }$fname"
-            ;;
-    esac
-    TAKEN="${TAKEN}  ${fname}  (${there})
-"
-done
-list_taken() {
-    say "This computer already has commands with the names of these programs:"
-    printf '%s' "$TAKEN"
-    say "In %s the new ones replace them, or can be started instead of them, also by other programs." "$INSTALL_DIR"
-}
-if [ -n "$TAKEN" ] && (: < /dev/tty) 2>/dev/null; then
-    list_taken > /dev/tty
-    translate "Install under all these names? [y/N]: "
-    printf '%s' "$T" > /dev/tty
-    read -r CHOICE < /dev/tty || CHOICE=""
-    case "$CHOICE" in
-        [yYtT]*) ;;
-        *)
-            warn "Nothing was installed."
-            exit 1
-            ;;
-    esac
-elif [ -n "$TAKEN" ]; then
-    list_taken >&2
-    warn "Error: there is no terminal to ask at, so nothing was installed."
-    if [ -n "$ODD_NAMES" ]; then
-        warn "Names with other characters than A-Z a-z 0-9 . _ + - can be accepted only in a terminal."
+done < "${TMP_DIR}/dirs"
+
+# For every file installed here a line stays in NOTES, where no archive can write: what it is, the server, the project
+# and the path. A file that still is what a line says was put there by this installer for the same project.
+identity() {
+    if [ -L "$1" ]; then
+        printf '%s' "$(readlink "$1")" > "${TMP_DIR}/target"
+        LINK_SHA=$(sha256_of "${TMP_DIR}/target") && printf 'link-%s' "$LINK_SHA"
+    elif [ -f "$1" ]; then
+        sha256_of "$1"
     else
-        warn "To accept exactly these names, start the installer again like this:"
-        # The names in it were looked at above; what the user had in the variable is cleaned here.
-        printf '%s\n' "  curl ... | KOVAL_INSTALL_REPLACE='${KOVAL_INSTALL_REPLACE:+$KOVAL_INSTALL_REPLACE }$TO_ACCEPT' sh" | tr -cd "A-Za-z0-9._+ |='\n-" >&2
-        [ -z "$PAIRED" ] || warn "Make a new code: koval install-code %s --ref %s" "${PROJECT}" "${REF}"
+        return 1
     fi
+}
+: > "${TMP_DIR}/there"
+: > "${TMP_DIR}/new"
+while IFS= read -r p; do
+    there="$PREFIX_DIR/$p"
+    if [ -d "$there" ] && [ ! -L "$there" ]; then
+        warn "Error: %s is a directory, a file cannot be put there. Nothing was installed." "$there"
+        exit 1
+    fi
+    if exists "$there"; then
+        ID=$(identity "$there") || ID="unknown"
+        printf '%s\n' "$ID $SERVER_URL $PROJECT $p" >> "${TMP_DIR}/there"
+    fi
+    case "$p" in
+        # a link among the programs is installed as the program it leads to
+        bin/*) ID=$(sha256_of "$(source_of "$p")") || ID="" ;;
+        *) ID=$(identity "$EXTRACT_DIR/$p") || ID="" ;;
+    esac
+    if [ -n "$ID" ]; then
+        printf '%s\n' "$ID $SERVER_URL $PROJECT $p" >> "${TMP_DIR}/new"
+    fi
+done < "$ITEMS"
+cat "$NOTES" > "${TMP_DIR}/notes" 2>/dev/null || true
+paths_of() { sed 's/^[^ ]* [^ ]* [^ ]* //' "$1"; }
+LC_ALL=C awk 'FILENAME == ARGV[1] { known[$0] = 1; next } $0 in known' "${TMP_DIR}/notes" "${TMP_DIR}/there" > "${TMP_DIR}/own-lines"
+paths_of "${TMP_DIR}/own-lines" > "${TMP_DIR}/own"
+is_own() { grep -qxF -e "$1" "${TMP_DIR}/own"; }
+# The same for a link that ldconfig made: it leads to a file beside it that was installed for this project.
+leads_to_own() {
+    [ -L "$PREFIX_DIR/$1" ] || return 1
+    beside=$(readlink "$PREFIX_DIR/$1")
+    case "$beside" in ''|*/*) return 1 ;; esac
+    beside="${1%/*}/$beside"
+    ID=$(identity "$PREFIX_DIR/$beside") || return 1
+    grep -qxF -e "$ID $SERVER_URL $PROJECT $beside" "${TMP_DIR}/notes"
+}
+
+# What a person has to agree to, in TAKEN: the kind, the name and what is shown, with tabs between them.
+TAB=$(printf '\t')
+TAKEN="${TMP_DIR}/taken"
+: > "$TAKEN"
+# 1. Names that are commands already.
+while IFS= read -r p; do
+    case "$p" in bin/*) ;; *) continue ;; esac
+    if is_own "$p"; then continue; fi
+    fname=${p#bin/}
+    if exists "$INSTALL_DIR/$fname"; then there="$INSTALL_DIR/$fname"; else there=$(elsewhere "$fname"); fi
+    [ -z "$there" ] || printf 'command\t%s\t%s  (%s)\n' "$fname" "$fname" "$there" >> "$TAKEN"
+done < "$ITEMS"
+# 2. With sudo: names of libraries that the system has elsewhere. Programs look for a library by the name of its file,
+# or, with glibc, by the name written in it (soname), under which ldconfig makes it known.
+library_names() {
+    LC_ALL=C awk '/^lib(64)?\// { n = $0; sub(/.*\//, "", n); if (n ~ /^(lib|ld-).*\.so/) print n "\t" $0 }' "$ITEMS"
+    # Only the ldconfig of glibc has a list to print.
+    [ -s "${TMP_DIR}/cache" ] || return 0
+    for d in lib lib64; do
+        [ ! -d "$EXTRACT_DIR/$d" ] || find "$EXTRACT_DIR/$d" -type d -exec "$LDCONFIG" -nNXv {} + 2>/dev/null
+    done | LC_ALL=C tr -c ' -~\t\n' '?' | BASE="$EXTRACT_DIR/" LC_ALL=C awk '
+        index($0, ENVIRON["BASE"]) == 1 {
+            dir = substr($0, length(ENVIRON["BASE"]) + 1)
+            sub(/:( \([^()]*\))?$/, "", dir)
+            next
+        }
+        /^$/ { next }
+        # A name can hold anything, also a path or a new line: nothing but plain names is taken.
+        !/^\t[^\/]* -> [^\/]*$/ { print "/\t/"; exit }
+        {
+            at = index($0, " -> ")
+            file = substr($0, at + 4)
+            sub(/ .*/, "", file)
+            print substr($0, 2, at - 2) "\t" dir "/" file
+        }
+    '
+}
+system_library() {
+    NAME="$1" BASE="$PREFIX_DIR/" LC_ALL=C awk '
+        $1 == ENVIRON["NAME"] && (at = index($0, " => ")) {
+            path = substr($0, at + 4)
+            if (index(path, ENVIRON["BASE"]) != 1) { print path; found = 1; exit }
+        }
+        END { exit !found }
+    ' "${TMP_DIR}/cache" && return 0
+    for d in /lib /usr/lib /lib64 /usr/lib64 /lib/*-linux-* /usr/lib/*-linux-*; do
+        if [ -e "$d/$1" ]; then printf '%s' "$d/$1"; break; fi
+    done
+}
+if [ "$USE_SUDO" = "true" ]; then
+    LDCONFIG="/sbin/ldconfig"
+    [ -x "$LDCONFIG" ] || LDCONFIG="/usr/sbin/ldconfig"
+    { "$LDCONFIG" -p 2>/dev/null || true; } | { grep ' => ' || true; } > "${TMP_DIR}/cache"
+    library_names | LC_ALL=C sort -u > "${TMP_DIR}/libraries"
+    while IFS="$TAB" read -r name p; do
+        # Names in libraries are plain names, without a path.
+        [ "$name" != "/" ] || why_refused soname
+        link="${p%/*}/$name"
+        if is_own "$link" || leads_to_own "$link"; then continue; fi
+        # ldconfig leads the link with the name of a library to the newest file.
+        if [ -L "$PREFIX_DIR/$link" ] && ! grep -qxF -e "$link" "$ITEMS"; then
+            printf 'file\t%s\t%s\n' "$link" "$link" >> "$TAKEN"
+        fi
+        there=$(system_library "$name")
+        [ -z "$there" ] || printf 'library\t%s\t%s  (%s; %s)\n' "$name" "$name" "$p" "$there" >> "$TAKEN"
+    done < "${TMP_DIR}/libraries"
+fi
+# 3. Files that something else starts or loads by itself. In a home they are only named, before they are installed.
+LC_ALL=C awk '
+    FILENAME == ARGV[1] { own[$0] = 1; next }
+    $0 in own { next }
+    /^(lib|lib64|share)\/systemd\// || /(^|\/)autostart\// ||
+    /^share\/(applications|dbus-1|polkit-1)\// ||
+    /^lib\/(udev|tmpfiles\.d|sysusers\.d|modules-load\.d|sysctl\.d|binfmt\.d|environment\.d|confexts|userdb)\// { print "start\t" $0 "\t" $0 }
+' "${TMP_DIR}/own" "$ITEMS" > "${TMP_DIR}/starts"
+if [ "$USE_SUDO" = "true" ]; then cat "${TMP_DIR}/starts" >> "$TAKEN"; fi
+# 4. Other files that are there and are not ours.
+paths_of "${TMP_DIR}/there" | LC_ALL=C awk '
+    FILENAME == ARGV[1] { own[$0] = 1; next }
+    !($0 in own) && !/^bin\// { print "file\t" $0 "\t" $0 }
+' "${TMP_DIR}/own" - >> "$TAKEN"
+LC_ALL=C sort -u "$TAKEN" > "${TMP_DIR}/sorted"
+cat "${TMP_DIR}/sorted" > "$TAKEN"
+
+# show_taken FILE MOST: what stands in such a list, of every kind at most so many names, and how many more there are.
+show_taken() {
+    for kind in command library start file; do
+        COUNT=$(grep -c "^${kind}${TAB}" "$1") || continue
+        case "$kind" in
+            command)
+                say "This computer already has commands with the names of these programs:"
+                ;;
+            library)
+                say "The system has libraries with these names; all programs of this computer may load the new ones instead:"
+                ;;
+            start)
+                say "The desktop or the system (systemd, D-Bus, udev) starts or loads each of these by itself:"
+                ;;
+            file)
+                say "These files are in %s already, and this installer did not put them there for this project. They are replaced:" "$PREFIX_DIR"
+                ;;
+        esac
+        LC_ALL=C awk -F "$TAB" -v kind="$kind" -v most="$2" '$1 == kind && n++ < most { print "  " $3 }' "$1"
+        [ "$COUNT" -le "$2" ] || say "  ... and %s more" "$((COUNT - $2))"
+        [ "$kind" != "command" ] ||
+            say "In %s the new ones replace them, or can be started instead of them, also by other programs." "$INSTALL_DIR"
+    done
+}
+
+# KOVAL_INSTALL_REPLACE holds a yes given beforehand: names of commands, and for all the rest one word, the SHA-256 of
+# exactly that list for this server and project.
+# without_commands WORDS: the list without the commands named in WORDS.
+without_commands() {
+    WORDS="$1" LC_ALL=C awk -F "$TAB" '
+        BEGIN { n = split(ENVIRON["WORDS"], w, " "); for (i = 1; i <= n; i++) named[w[i]] = 1 }
+        !($1 == "command" && $2 in named)
+    ' "$TAKEN"
+}
+word_for() {
+    { printf '%s\n' "$SERVER_URL $PROJECT"; cut -f 1,2 "$1" | LC_ALL=C sort; } > "${TMP_DIR}/whole"
+    LIST_SHA=$(sha256_of "${TMP_DIR}/whole") && printf 'files:%.32s' "$LIST_SHA"
+}
+LEFT="${TMP_DIR}/left"
+without_commands "${KOVAL_INSTALL_REPLACE:-}" > "$LEFT"
+if [ -s "$LEFT" ] && WORD=$(word_for "$LEFT"); then
+    case " ${KOVAL_INSTALL_REPLACE:-} " in *" $WORD "*) : > "$LEFT" ;; esac
+fi
+if [ -s "$LEFT" ] && (: < /dev/tty) 2>/dev/null; then
+    MOST=10
+    while :; do
+        show_taken "$LEFT" "$MOST" > /dev/tty
+        translate "Install all the same? [y/N, l = the whole list]: "
+        printf '%s' "$T" > /dev/tty
+        read -r CHOICE < /dev/tty || CHOICE=""
+        case "$CHOICE" in
+            [yYtT]*) break ;;
+            [lL]*) MOST=1000000 ;;
+            *)
+                warn "Nothing was installed."
+                exit 1
+                ;;
+        esac
+    done
+elif [ -s "$LEFT" ]; then
+    show_taken "$LEFT" 10 >&2
+    warn "Error: there is no terminal to ask at, so nothing was installed."
+    # Up to ten commands by their names, if those are plain; everything else by the one word.
+    NAMED=$(LC_ALL=C awk -F "$TAB" '$1 == "command" && $2 ~ /^[A-Za-z0-9._+-]+$/ { all = all " " $2; n++ } END { if (n <= 10) print substr(all, 2) }' "$TAKEN")
+    without_commands "$NAMED" > "$LEFT"
+    WORD=""
+    if [ -s "$LEFT" ] && ! WORD=$(word_for "$LEFT"); then
+        warn "Without a program that computes SHA-256 this can be accepted only in a terminal."
+        exit 1
+    fi
+    warn "To accept exactly this, start the installer again like this:"
+    printf '%s\n' "  curl ... | KOVAL_INSTALL_REPLACE='${NAMED}${NAMED:+${WORD:+ }}${WORD}' sh" >&2
+    [ -z "$PAIRED" ] || warn "Make a new code: koval install-code %s --ref %s" "${PROJECT}" "${REF}"
     exit 1
 fi
+if [ "$USE_SUDO" != "true" ]; then show_taken "${TMP_DIR}/starts" 10; fi
 
 # From here on nothing that is being installed is run: the directory is not looked into for programs, nor the
 # one beside it for libraries.
-PREFIX_DIR=$(dirname "$INSTALL_DIR")
 USER_PATH="$PATH"
 PATH=$(without "$PATH" "$INSTALL_DIR")
 unset LD_LIBRARY_PATH
-for tool in cat chmod cp find head mkdir mv rm sed tail; do
+for tool in awk cat chmod cp head mkdir mv rm sed tail; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         # with the old PATH, for the cleaning
         PATH="$USER_PATH"
@@ -908,43 +1091,44 @@ place() {
     HALF=""
 }
 
-PROGRAMS=""
-for f in "$EXTRACT_DIR"/*; do
-    if [ -f "$f" ]; then
-        fname=${f##*/}
-        chmod +x "$f"
-        if [ "$USE_SUDO" = "true" ]; then
-            say "--> Installing %s to %s (using sudo)..." "${fname}" "${INSTALL_DIR}"
-        else
-            say "--> Installing %s to %s..." "${fname}" "${INSTALL_DIR}"
-        fi
-        place "$f" "${INSTALL_DIR}/${fname}"
-        if PLACED_SHA=$(sha256_of "$f"); then
-            printf '%s\n' "$PLACED_SHA $SERVER_URL $PROJECT" > "${TMP_DIR}/record"
-            place "${TMP_DIR}/record" "${RECORDS}/${fname}"
-        fi
-        PROGRAMS="${PROGRAMS}${fname}
-"
-    fi
-done
+# The notes come first: when the installer is stopped in the middle, the files it has replaced and those it has not
+# are known as its own. So of a file that is there both lines stay, the old and the new one.
+paths_of "${TMP_DIR}/new" > "${TMP_DIR}/new-paths"
+paths_of "${TMP_DIR}/notes" > "${TMP_DIR}/note-paths"
+LC_ALL=C awk '
+    FILENAME == ARGV[1] { new[$0] = 1; next }
+    FILENAME == ARGV[2] { path[FNR] = $0; next }
+    !(path[FNR] in new)
+' "${TMP_DIR}/new-paths" "${TMP_DIR}/note-paths" "${TMP_DIR}/notes" > "${TMP_DIR}/all-notes"
+cat "${TMP_DIR}/own-lines" "${TMP_DIR}/new" >> "${TMP_DIR}/all-notes"
+chmod 644 "${TMP_DIR}/all-notes"
+place "${TMP_DIR}/all-notes" "$NOTES"
 
-# Libraries, headers and pkg-config files, when the project installs any: they
-# go next to the programs, into lib/, include/ and share/ of the same prefix.
+PROGRAMS=""
 HAS_LIBS=""
-for d in lib lib64 include share; do
-    [ -d "$EXTRACT_DIR/$d" ] || continue
-    HAS_LIBS="yes"
-    say "--> Installing %s/ to %s/%s..." "${d}" "${PREFIX_DIR}" "${d}"
-    # pkg-config files name the build prefix /usr: point them at this one.
-    repl=$(printf '%s' "$PREFIX_DIR" | sed 's/[\\&|]/\\&/g')
-    find "$EXTRACT_DIR/$d" -type f -path '*/pkgconfig/*.pc' | while IFS= read -r pc; do
-        sed "s|=/usr/|=${repl}/|; s|=/usr\$|=${repl}|" "$pc" > "$pc.new" && mv "$pc.new" "$pc"
-    done
-    (cd "$EXTRACT_DIR" && find "$d" \( -type f -o -type l \)) > "${TMP_DIR}/files"
-    while IFS= read -r f; do
-        place "$EXTRACT_DIR/$f" "$PREFIX_DIR/$f" -P
-    done < "${TMP_DIR}/files"
-done
+while IFS= read -r p; do
+    from=$(source_of "$p")
+    case "$p" in
+        bin/*)
+            fname=${p#bin/}
+            chmod +x "$from"
+            if [ "$USE_SUDO" = "true" ]; then
+                say "--> Installing %s to %s (using sudo)..." "${fname}" "${INSTALL_DIR}"
+            else
+                say "--> Installing %s to %s..." "${fname}" "${INSTALL_DIR}"
+            fi
+            place "$from" "$PREFIX_DIR/$p"
+            PROGRAMS="${PROGRAMS}${fname}
+"
+            ;;
+        *)
+            d=${p%%/*}
+            [ "$HAS_LIBS" = "$d" ] || say "--> Installing %s/ to %s/%s..." "${d}" "${PREFIX_DIR}" "${d}"
+            HAS_LIBS="$d"
+            place "$from" "$PREFIX_DIR/$p" -P
+            ;;
+    esac
+done < "$ITEMS"
 if [ -n "$HAS_LIBS" ] && [ "$USE_SUDO" != "true" ]; then
     say "--> Libraries are in %s/lib. A program that does not find them needs:" "${PREFIX_DIR}"
     printf '  export LD_LIBRARY_PATH="%s"\n' "${PREFIX_DIR}/lib"
@@ -997,8 +1181,9 @@ if [ "$SIGNATURE" != "verified" ]; then
     fi
 fi
 
-# Last, because programs can load the new libraries as soon as the system knows them.
-if [ -n "$HAS_LIBS" ] && [ "$USE_SUDO" = "true" ] && { [ -x /sbin/ldconfig ] || [ -x /usr/sbin/ldconfig ]; }; then
+# Last, because programs can load the new libraries as soon as the system knows them. Only where the names in the
+# libraries were looked at above; the ldconfig of Alpine does nothing without a directory.
+if [ -n "$HAS_LIBS" ] && [ "$USE_SUDO" = "true" ] && [ -s "${TMP_DIR}/cache" ]; then
     as_owner ldconfig || true
 fi
 }
