@@ -180,6 +180,30 @@ fn a_wrong_processor_in_the_request_is_replaced() {
     assert!(ask(&filed, &job(IVY), &["avx2"], REFUSED, "").is_none());
 }
 
+/// Nothing can be suggested, but the person still hears about it.
+#[test]
+fn a_foreign_processor_is_said_when_there_is_nothing_to_suggest() {
+    let said = |root: &Path, job: &Job| {
+        let done = finished(Some("{}".into()), job, root, Note::default(), set(IVY)).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&done).unwrap();
+        assert!(doc.get("suggestions").is_none(), "{doc}");
+        doc["notes"] == serde_json::json!([{"kind": "cpu_of_build_machine"}])
+    };
+    // The target runs none of the names the project knows.
+    assert!(said(&tree(&[("CMakeLists.txt", CHOOSES)]), &job("sse sse2")));
+    // The wrong name is in koval.toml, which a request cannot change.
+    let filed = |toml: &str| tree(&[("CMakeLists.txt", CHOOSES), ("koval.toml", toml)]);
+    assert!(said(&filed("[c]\ncmake_args = [\"-DTARGET=HASWELL\"]\n"), &job(IVY)));
+    let configure = tree(&[
+        ("configure", "#!/bin/sh\n"),
+        ("registry", "haswell: haswell\nsandybridge: sandybridge\npenryn: penryn\n"),
+        ("koval.toml", "[c]\nconfigure_args = [\"haswell\"]\n"),
+    ]);
+    assert!(said(&configure, &job(IVY)));
+    // One that fits is not worth a word.
+    assert!(!said(&filed("[c]\ncmake_args = [\"-DTARGET=NEHALEM\"]\n"), &job(IVY)));
+}
+
 #[test]
 fn a_cached_build_repeats_the_request_of_the_job_that_asks() {
     let mut other = job(IVY);

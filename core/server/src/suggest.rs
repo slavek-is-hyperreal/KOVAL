@@ -736,6 +736,13 @@ struct Facts<'a> {
 }
 
 fn work_out(f: &Facts) -> Option<Suggestions> {
+    look(f, &mut false)
+}
+
+/// [`work_out`]; `foreign_cpu` becomes true when the processor the project
+/// builds for came from the build machine or does not fit the target, also
+/// when nothing can be suggested against it.
+fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
     let raw = read_toml(f.root);
     let c = crate::options::c_table(&raw).unwrap_or_default();
     let have: BTreeSet<String> = f.job.hardware.cpu.flags.iter().map(|x| norm(x)).collect();
@@ -768,6 +775,7 @@ fn work_out(f: &Facts) -> Option<Suggestions> {
             Some(name) => !runs(name),
             None => !f.builder.is_empty() && best_cpu(v.offered.iter(), &f.builder) != best_cpu(v.offered.iter(), &have),
         };
+        *foreign_cpu |= wrong;
         if wrong {
             if let Some(best) = best_cpu(v.offered.iter(), &have) {
                 let at = Some((v.file.as_str(), v.line));
@@ -831,6 +839,7 @@ fn work_out(f: &Facts) -> Option<Suggestions> {
                     // The name by which build systems ask the build machine.
                     None => w == "auto" && !f.builder.is_empty() && best_cpu(names.iter(), &f.builder) != best_cpu(names.iter(), &have),
                 };
+                *foreign_cpu |= wrong && names.len() >= 3;
                 (if wrong { names } else { BTreeSet::new() }, "wrong_cpu")
             }
             _ => Default::default(),
@@ -1106,8 +1115,9 @@ pub fn after_success(metadata: Option<String>, job: &Job, checkout: &Path, meta_
 
 fn finished(metadata: Option<String>, job: &Job, checkout: &Path, note: Note, builder: BTreeSet<String>) -> Option<String> {
     let missing = note.missing.clone();
-    let found = work_out(&Facts { job, root: checkout, note, failed: None, builder, limits: &LIMITS });
-    if missing.is_empty() && found.is_none() {
+    let mut foreign_cpu = false;
+    let found = look(&Facts { job, root: checkout, note, failed: None, builder, limits: &LIMITS }, &mut foreign_cpu);
+    if missing.is_empty() && found.is_none() && !foreign_cpu {
         return metadata;
     }
     let mut doc: serde_json::Value = metadata.as_deref().and_then(|m| serde_json::from_str(m).ok()).unwrap_or_else(|| serde_json::json!({ "schema": 1 }));
@@ -1117,7 +1127,7 @@ fn finished(metadata: Option<String>, job: &Job, checkout: &Path, note: Note, bu
         .collect();
     let mut notes: Vec<serde_json::Value> =
         missing.iter().map(|(file, library)| serde_json::json!({ "kind": "library_not_returned", "file": file, "library": library })).collect();
-    if found.as_ref().is_some_and(|s| s.items.iter().any(|i| ["cpu_variable", "wrong_cpu"].contains(&i.reason.as_str()))) {
+    if foreign_cpu {
         notes.push(serde_json::json!({ "kind": "cpu_of_build_machine" }));
         warnings.push(format!("{NOTE_PREFIX}the project chooses its code by processor name, and the name was left to the build machine, whose CPU is of another kind than the target's, or does not fit the target"));
     }
