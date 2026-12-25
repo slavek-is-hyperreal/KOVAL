@@ -236,8 +236,11 @@ Manage dynamic HTTP webhook targets notified automatically when build jobs compl
 
 ### A. Register a Webhook Target
 ```bash
-koval webhook create --url "https://ci.example.com/hooks/koval" --secret "$(openssl rand -hex 32)"
+(umask 077; openssl rand -hex 32 > hook-secret)      # the receiving side needs the same secret
+koval webhook create --url "https://ci.example.com/hooks/koval" --secret-file hook-secret
 ```
+The file holds one line; its line end does not count. `--secret-file -` reads the secret from standard input. The older `--secret <secret>` still works, with a warning on stderr: an argument can be seen by other users of the computer and stays in the shell's history.
+
 *Expected Output:*
 ```text
 Webhook registered successfully.
@@ -321,7 +324,7 @@ koval login
 
 The issuer (with Keycloak: the realm URL) is taken from, in this order: `KOVAL_OIDC_ISSUER`; a value stored with `koval config set-issuer <url>`; the server's unauthenticated `GET /auth/config`. A discovered issuer is cached in the config file (`oidc_issuer`, shown by `koval config show`). Every source must be `https`, or `http` on loopback (`127.0.0.1`, `localhost`, `[::1]`), otherwise `KV-A0014`. Human mode prints `Identity provider: <url> (from <source>)` before anything is sent, so you see where you authenticate. If the server later announces a different issuer than the cached one, `koval login` refuses with `KV-A0015` (possible server compromise or misconfiguration); if the change is expected, run `koval login --accept-new-issuer`. An explicit env var or a manually set issuer is never replaced by discovery.
 
-`koval login` uses the OIDC device authorization grant (RFC 8628) with PKCE (S256): it prints a URL and a user code, you confirm in any browser, and the refresh token is stored with mode 0600 at `$KOVAL_OIDC_SESSION` or next to the config file. It works over SSH. In agent mode (`--json` or `--no-input`) it never waits for a human: it fails with `KV-A0010` unless a non-interactive source is configured.
+`koval login` uses the OIDC device authorization grant (RFC 8628) with PKCE (S256): it prints a URL and a user code, you confirm in any browser, and the refresh token is stored with mode 0600 at `$KOVAL_OIDC_SESSION` or next to the config file. It works over SSH. The addresses that the provider names must be `https` (`http` only on loopback, for a provider that is itself on loopback); they may be on other hosts than the issuer. In agent mode (`--json` or `--no-input`) it never waits for a human: it fails with `KV-A0010` unless a non-interactive source is configured.
 
 ### B. Sign out
 
@@ -329,7 +332,9 @@ The issuer (with Keycloak: the realm URL) is taken from, in this order: `KOVAL_O
 koval logout
 ```
 
-Revokes the stored login at the identity provider and deletes it.
+Revokes the stored login at the identity provider that issued it, also when the settings name another one by now, and deletes it.
+
+Several `koval` may run at once with one stored login: one of them refreshes it and the others wait and use the result. For this an empty file, `oidc-session.json.lock`, stays next to the login; do not delete it while `koval` runs. The login file must be on a file system with file locks.
 
 If `KOVAL_TOKEN` is set, the other sources are not consulted at all. When the server's provider names the CLI client differently, `koval login` learns it from `GET /auth/config` (or set `KOVAL_OIDC_CLI_CLIENT`). `koval login` with a service account configured (`KOVAL_OIDC_CLIENT_ID`) verifies the service account instead of starting a device flow.
 
@@ -526,7 +531,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `job cancel` | `<job_id>` | Cancels a queued or running job; `KV-C0002` when it already finished. |
 | `job log` | `<job_id> [--follow] [--raw]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 10 lost to a restart of the server, 14 cancelled); `--raw` keeps control characters. |
 | `job download` | `<job_id> [--output <dir>] [--extract] [--max-size <mib>] [--max-entries <n>] [--force] [--allow-unsigned]` | Downloads the result, checks its SHA-256 and, with pinned keys, its signature, optionally unpacks it. |
-| `webhook create` | `--url <url> --secret <secret>` | Registers a webhook with a signing secret (at least 32 bytes). |
+| `webhook create` | `--url <url> --secret-file <file>` | Registers a webhook with a signing secret (one line, at least 32 bytes; `-`: standard input). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |
 | `webhook delete` | `<id>` | Disables a webhook. |
 | `pgo instrument` | `<project> [--git-ref <ref>] [--profile <file>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `HEAD`; without `--profile` for this machine). |

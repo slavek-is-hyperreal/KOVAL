@@ -549,6 +549,22 @@ msgid "Waiting for approval (the code expires in {expires_in} s)..."
 msgstr "Czekam na potwierdzenie (kod jest ważny {expires_in} s)..."
 
 #: clients/cli/src/main.rs
+msgid "Warning: a secret on the command line can be seen by other users of this computer and stays in the shell's history. Use --secret-file <FILE>, or --secret-file - for standard input."
+msgstr "Uwaga: sekret wpisany w poleceniu widzą inni użytkownicy tego komputera i zostaje on w historii powłoki. Użyj --secret-file <PLIK> albo --secret-file -, żeby podać go na standardowe wejście."
+
+#: clients/cli/src/main.rs
+msgid "cannot read the webhook secret from {file}: {io}"
+msgstr "nie udało się odczytać sekretu webhooka z {file}: {io}"
+
+#: clients/cli/src/main.rs
+msgid "{file} does not hold a webhook secret: one line of text, at most {longest} bytes"
+msgstr "w {file} nie ma sekretu webhooka: jednej linii tekstu, najwyżej {longest} bajtów"
+
+#: clients/cli/src/main.rs
+msgid "Make one with: openssl rand -hex 32 > secret.txt"
+msgstr "Zrób go tak: openssl rand -hex 32 > secret.txt"
+
+#: clients/cli/src/main.rs
 msgid "--project needs a URL"
 msgstr "--project potrzebuje adresu URL"
 
@@ -591,10 +607,6 @@ msgstr "Wysyłam pliki .profraw: {count}..."
 #: clients/cli/src/main.rs
 msgid "The server has no plan endpoint; it is older than this CLI."
 msgstr "Ten serwer nie zna polecenia plan; jest starszy niż ten program."
-
-#: clients/cli/src/main.rs
-msgid "KOVAL_OIDC_ISSUER is not set and the server announces no issuer"
-msgstr "nie ustawiono KOVAL_OIDC_ISSUER, a serwer nie podał adresu logowania"
 
 #: clients/cli/src/meta.rs
 msgid "unknown output type '{t}'"
@@ -1665,6 +1677,10 @@ msgstr "Webhooki: powiadomienia o zleceniach pod wskazany adres"
 #: koval --help
 msgid "Register a new webhook target endpoint with HMAC signing secret"
 msgstr "Dodaj webhook z sekretem do podpisu HMAC"
+
+#: koval --help
+msgid "File that holds the signing secret (one line, at least 32 bytes); - reads it from standard input"
+msgstr "Plik z sekretem do podpisu (jedna linia, co najmniej 32 bajty); - czyta go ze standardowego wejścia"
 
 #: koval --help
 msgid "List registered webhooks for the active token"
