@@ -137,9 +137,11 @@ jobs:
             grep -hE ' SKIP' "$T"/*.out | sort | uniq -c || true
             echo '```'; echo "### Failed (first 50)"; echo '```'
             grep -hE ' FAIL ' "$T"/*.out | head -50 || true
+            grep -h '^  diagnostic: ' "$T"/*.out | head -40 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           echo "== skipped, and why"; grep -hE ' SKIP' "$T"/*.out | sort | uniq -c || true
           echo "== failed"; grep -hE ' FAIL ' "$T"/*.out | head -50 || true
+          grep -h '^  diagnostic: ' "$T"/*.out | head -40 || true
           if grep -qE 'SKIP \((SDE unset|no 32-bit C library)' "$T"/*.out; then echo "tests were skipped for want of SDE or 32-bit libraries"; failed=1; fi
           [ -z "${failed:-}" ]

@@ -8,6 +8,8 @@
 #   LLVM_BIN  bin dir of the LLVM to test with (see llvm-env.sh; ctest sets it)
 #   PLUGIN  path to the plugin          (default: <swarog>/build/SWARogLower-llvm<major>.so)
 #   SDE     path to the sde64 binary    (unset/missing: SDE-dependent tests are SKIPPED)
+#   CPUINFO file read for the processor's flags instead of /proc/cpuinfo, in the checks that say so
+#           (tzcnt/lzcnt controls, fmaspecial on the processor): for testing them
 #   WORK    scratch directory           (default: $TMPDIR/swarog-test-$$-work)
 #   CLANG OPT LLC TBLGEN LLVM_CONFIG  single-tool overrides (default: from LLVM_BIN, else *-18)
 #   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 badactor matrix

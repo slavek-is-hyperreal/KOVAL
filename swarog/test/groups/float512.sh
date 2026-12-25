@@ -47,7 +47,8 @@ run_float512() {
       if [ "$(md5sum < fmaspecial.hw.out | cut -c1-32)" = $FMASPECIAL_MD5 ]; then ok "float512/fmaspecial: the table is what this processor answers"
       else
         bad "float512/fmaspecial: the table is what this processor answers" "rows: processor (<), lowered core2 (>)"
-        ./fmaspecial.core2-O2 2> /dev/null | diff fmaspecial.hw.out - | head -20
+        # the nightly shows these lines by their prefix
+        ./fmaspecial.core2-O2 2> /dev/null | diff fmaspecial.hw.out - | head -20 | sed 's/^/  diagnostic: /'
       fi
     else bad "float512/fmaspecial native build" "$(head -c 200 fmaspecial.hw.err)"; fi
   else skip "float512/fmaspecial: the table is what this processor answers" "no AVX512-FP16 here"; fi
