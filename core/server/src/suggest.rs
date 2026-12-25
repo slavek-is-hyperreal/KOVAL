@@ -216,6 +216,12 @@ fn requirements(index: usize) -> BTreeSet<&'static str> {
     set
 }
 
+/// The row of the most capable known processor whose features are all in `have`.
+fn kind(have: &BTreeSet<String>) -> Option<usize> {
+    let names: Vec<String> = CPUS.iter().map(|c| c.0[0].to_string()).collect();
+    best_cpu(names.iter(), have).and_then(|n| cpu(n))
+}
+
 /// The most capable of `offered` that a CPU with `have` can run.
 fn best_cpu<'a>(offered: impl Iterator<Item = &'a String>, have: &BTreeSet<String>) -> Option<&'a String> {
     offered
@@ -636,21 +642,6 @@ fn cpu_variable(files: &[Source], cmake: bool) -> Option<CpuVariable> {
             }
         }
     }
-    // A file at the root that lists processors one per line knows more names
-    // than the build files compare with.
-    let lists: Vec<BTreeSet<String>> = files
-        .iter()
-        .filter(|s| s.depth == 0)
-        .map(|s| s.text.lines().map(str::trim).filter(|l| cpu(l).is_some()).map(str::to_string).collect::<BTreeSet<_>>())
-        .filter(|names| names.len() >= 3)
-        .collect();
-    for v in found.values_mut() {
-        for names in &lists {
-            if !v.offered.is_disjoint(names) {
-                v.offered.extend(names.iter().cloned());
-            }
-        }
-    }
     found
         .into_values()
         .filter(|v| v.offered.iter().filter_map(|n| cpu(n)).collect::<BTreeSet<_>>().len() >= 3 && from_outside.contains(&v.name))
@@ -704,19 +695,6 @@ fn configuration_names(log: &str) -> BTreeSet<String> {
         .filter(|w| cpu(w).is_some())
         .map(str::to_string)
         .collect()
-}
-
-/// A file at the root that lists processors as `name:` (a registry of
-/// configurations), with the line of each.
-fn registry(files: &[Source]) -> Option<(&Source, BTreeMap<String, u32>)> {
-    files.iter().filter(|s| s.depth == 0).find_map(|s| {
-        let names: BTreeMap<String, u32> = lines(s)
-            .filter_map(|(n, l)| Some((l.split_once(':')?.0.trim(), n)))
-            .filter(|(name, _)| cpu(name).is_some())
-            .map(|(name, n)| (name.to_string(), n))
-            .collect();
-        (names.len() >= 3).then_some((s, names))
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -828,26 +806,20 @@ fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
     // ./configure wants to be told what to build, or was told wrong.
     if configure {
         let word = f.job.options.configure_args.iter().chain(&c.configure_args).find(|a| !a.starts_with('-'));
-        let listed = registry(&files);
-        let line_of = |name: &String| listed.as_ref().and_then(|(s, names)| Some((s.path.as_str(), *names.get(name)?)));
-        let (names, reason): (BTreeSet<String>, _) = match (word, f.failed) {
-            (None, Some((_, log))) => (configuration_names(log), "configuration_name"),
-            (Some(w), _) => {
-                let names: BTreeSet<String> = listed.iter().flat_map(|(_, n)| n.keys().cloned()).collect();
-                let wrong = match cpu(w) {
-                    Some(i) => !requirements(i).iter().all(|r| have.contains(*r)),
-                    // The name by which build systems ask the build machine.
-                    None => w == "auto" && !f.builder.is_empty() && best_cpu(names.iter(), &f.builder) != best_cpu(names.iter(), &have),
-                };
-                *foreign_cpu |= wrong && names.len() >= 3;
-                (if wrong { names } else { BTreeSet::new() }, "wrong_cpu")
-            }
-            _ => Default::default(),
-        };
+        let wrong = word.is_some_and(|w| match cpu(w) {
+            Some(i) => !requirements(i).iter().all(|r| have.contains(*r)),
+            // The word by which build systems ask the build machine.
+            None => w == "auto" && !f.builder.is_empty() && kind(&f.builder) != kind(&have),
+        });
+        *foreign_cpu |= wrong;
+        // The names are those that ./configure itself printed; without them
+        // there is nothing to suggest.
+        let names = f.failed.filter(|_| wrong || word.is_none()).map(|(_, log)| configuration_names(log)).unwrap_or_default();
+        let reason = if wrong { "wrong_cpu" } else { "configuration_name" };
         if names.len() >= 3 {
             if let Some(best) = best_cpu(names.iter(), &have) {
                 items.retain(|i| i.reason != "feature_switch");
-                items.push(item("configure_args", best.clone(), reason, line_of(best)));
+                items.push(item("configure_args", best.clone(), reason, None));
             }
         }
     }
