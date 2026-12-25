@@ -307,7 +307,6 @@ pub fn ask(conn: &Connection, person: &Person, code: &str, now: i64, mailer: Opt
         ],
     )?;
     let id = tx.last_insert_rowid();
-    tx.execute("DELETE FROM access_wrong WHERE person = ?1", [&key])?;
     if let Some(m) = mailer {
         let request = one(&tx, id)?;
         mail::enqueue(&tx, m.settings(), &about(id), &letter(&request, m.settings().lang), now)?;
@@ -621,6 +620,19 @@ mod tests {
         // The refused good one was not used up, and a day later it works.
         assert_eq!(ask(&c, &who("x"), &good, NOW + DAY_S - 1, None), Err(Refused::TooManyWrong));
         ask(&c, &who("x"), &good, NOW + DAY_S, None).unwrap();
+    }
+
+    #[test]
+    fn a_good_password_does_not_start_the_count_again() {
+        let c = db();
+        for _ in 0..4 {
+            assert_eq!(ask(&c, &who("x"), "wrong", NOW, None), Err(Refused::Code));
+        }
+        let good = invite(&c, 1, "", NOW).unwrap().code;
+        let id = ask(&c, &who("x"), &good, NOW, None).unwrap();
+        close(&c, id, NOW).unwrap();
+        assert_eq!(ask(&c, &who("x"), "wrong", NOW, None), Err(Refused::Code));
+        assert_eq!(ask(&c, &who("x"), "wrong", NOW, None), Err(Refused::TooManyWrong));
     }
 
     #[test]
