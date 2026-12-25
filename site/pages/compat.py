@@ -444,7 +444,7 @@ def list_pages(pages, x, sharers, dates, l, p):
             cpus[i], bar(s, l, 12), s.works_pct, t("builds", "się buduje"), percent(s, 0), t("sure", "pewne"))
             if s.total else "<li><b>%s</b><span class=\"nums\">–</span></li>" % cpus[i]
             for i, s in ((i, x.share(names, i)) for i in range(len(cpus))))
-        return [HATCH, crumbs(p, l, ['<a href="%s/compat/%s/">%s</a>' % (p, y.slug, y.title) for y in [x] + sharers] + more, [], x, shared=True),
+        return [HATCH, crumbs(p, l, [", ".join('<a href="%s/compat/%s/">%s</a>' % (p, y.slug, y.title) for y in [x] + sharers)] + more, [], x, shared=True),
                 "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc, dates, '<ul class="pick pick-small">%s</ul>' % shares,
                 x86why.functions_note("all", names, x.functions, cpus, l)]
 

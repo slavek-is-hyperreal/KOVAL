@@ -3,92 +3,98 @@
 # Copyright (c) 2026 Koval contributors
 """Writes site/roadmap/ and site/pl/roadmap/, the short form of docs/roadmap.md.
 
-  python3 site/pages/roadmap.py
+  python3 -I site/pages/roadmap.py           write the pages
+  python3 -I site/pages/roadmap.py --check   fail when a page is not what the texts here give
 
 The texts are here; update DATE with them. Head, navigation and footer come from site/index.html
 and site/pl/index.html.
 """
+import argparse
 import os
 import re
+import sys
 
 SITE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-DATE = ("24 December 2026", "24 grudnia 2026", "2026-12-24")
-S={'en':{'done':'done','now':'in progress','next':'next','later':'later'},'pl':{'done':'gotowe','now':'w toku','next':'następne','later':'później'}}
+DATE = ("25 December 2026", "25 grudnia 2026", "2026-12-25")
+# state -> (name, what it means), each in English and Polish; the site's colours are pill-<state>
+STATES = {
+    "released": (("released", "wydane"), ("In a version with a number. There is none yet.", "W wersji z numerem. Jeszcze żadnej nie ma.")),
+    "done": (("on the author\'s server", "na serwerze autora"), ("Works there today, tested.", "Działa tam dziś, sprawdzone.")),
+    "branch": (("in the development branch", "w gałęzi roboczej"), ("Works and is tested there. Comes with v0.1.0.", "Działa tam i jest sprawdzone. Wejdzie z v0.1.0.")),
+    "now": (("in progress", "w toku"), ("Being written or connected. Nobody can use it yet, so it does not count as done.", "Powstaje albo jest podłączane. Nikt nie może tego jeszcze użyć, więc nie liczy się jako gotowe.")),
+    "next": (("planned", "zaplanowane"), ("Decided, not written.", "Zdecydowane, nienapisane.")),
+}
 # (state, title, text, items); an item is ([state,] English title, Polish title, English text, Polish text)
-G=[
-('done',('Working today','Działa dziś'),('In the <code>main</code> branch and running on the author\'s server.','W gałęzi <code>main</code>, działa na serwerze autora.'),[
- ('Builds for one machine','Budowanie pod konkretną maszynę','Programs and libraries in C and C++, programs in Rust, each build in its own virtual machine without a network.','Programy i biblioteki w C i C++, programy w Ruście, każdy build w osobnej maszynie wirtualnej bez sieci.'),
- ('SWARog for SSE3 to AVX-512, FMA, AES and SHA','SWARog dla SSE3 do AVX-512, FMA, AES i SHA','Code for newer CPUs runs on older ones; every replacement is compared with the real instruction. Most of AVX-512 is covered too.','Kod dla nowszych procesorów działa na starszych; każdy zamiennik jest porównany z prawdziwą instrukcją. Pokryta jest też większość AVX-512.'),
- ('Dry run, time travel, cache sizes','Próba na sucho, podróż w czasie, rozmiary cache','<code>koval plan</code> shows what a build would do, a program can be tested in the year 2038, and code can read the target\'s cache sizes.','<code>koval plan</code> pokazuje, co zrobi build, program można sprawdzić w roku 2038, a kod może poznać rozmiary pamięci podręcznej.'),
- ]),
-('now',('Before the first release, v0.1.0','Przed pierwszym wydaniem, v0.1.0'),('The gate: the installer works, and at least 15 of 20 popular projects build and pass their check, among them zstd, llama.cpp, whisper.cpp and OpenBLAS.','Warunek: instalator działa, a co najmniej 15 z 20 popularnych projektów buduje się i przechodzi sprawdzenie, w tym zstd, llama.cpp, whisper.cpp i OpenBLAS.'),[
- ('now','One-command installer','Instalator jednym poleceniem','<code>curl ... | sh</code> measures the machine, builds the program and installs it. It runs on the author\'s server; next are more machines.','<code>curl ... | sh</code> mierzy komputer, buduje program i go instaluje. Działa na serwerze autora, następne są próby na innych komputerach.'),
- ('now','Doctor with fewer blind spots','Doctor z mniejszą liczbą białych plam','The scan of a finished program proves more kinds of CPU checks.','Skan gotowego programu udowadnia więcej rodzajów sprawdzeń procesora.'),
- ('now','Popular projects build as they are','Popularne projekty budują się bez zmian','llama.cpp and whisper.cpp build with no options, zstd and OpenBLAS with a few. Next: reviewed recipes and a set of 20 projects.','llama.cpp i whisper.cpp budują się bez opcji, zstd i OpenBLAS z kilkoma. Następne: sprawdzone przepisy i zestaw 20 projektów.'),
- ('done','C and C++ for 32-bit x86','C i C++ na 32-bitowe x86','The server builds C and C++ for 32-bit machines like the Eee PC, as it did for Rust. Next: the installer on such a machine.','Serwer buduje C i C++ także na 32-bitowe komputery, takie jak Eee PC, tak jak wcześniej Rusta. Następne: instalator na takim komputerze.'),
- ('next','Build images from blocks','Obrazy do budowania z klocków','Missing tools are added as blocks. The first one is Meson, tested on dav1d.','Brakujące narzędzia dokłada się jako klocki. Pierwszy to Meson, sprawdzian na dav1d.'),
- ]),
-('next',('One API and equal plugins','Jedno API i równe wtyczki'),('The highest priority before v0.1.0. A small core keeps what everybody must trust; everything else is a plugin, and every user interface talks to the same API.','Najwyższy priorytet przed v0.1.0. Mały rdzeń trzyma to, czemu wszyscy muszą ufać; cała reszta to wtyczki, a każdy interfejs rozmawia z tym samym API.'),[
- ('next','Equal plugins','Równe wtyczki','Rust, C and C++, SWARog and the doctor become plugins like any other. An administrator adds and removes them; a plugin names every server it sends to, and KOVAL enforces that list.','Rust, C i C++, SWARog i doctor stają się wtyczkami takimi jak każda inna. Dodaje je i usuwa administrator; wtyczka wymienia każdy serwer, do którego coś wysyła, a KOVAL pilnuje tej listy.'),
- ('next','Roles and permissions','Role i uprawnienia','Finer permissions than three roles, and a file that maps the roles of your identity provider to those of KOVAL.','Dokładniejsze uprawnienia niż trzy role i plik, który paruje role Twojego dostawcy tożsamości z rolami KOVALa.'),
- ('next','Any user interface','Dowolny interfejs','The API says what can be done, not how it looks. The panel, <code>koval</code> for people and <code>koval --json</code> for agents each make their own shape of it, and you can write another.','API mówi, co można zrobić, a nie jak to wygląda. Panel, <code>koval</code> dla ludzi i <code>koval --json</code> dla agentów robią z tego własny kształt, a Ty możesz napisać kolejny.'),
- ]),
-('next',('KOVAL Guard: known vulnerabilities','KOVAL Guard: znane podatności'),('A priority. KOVAL knows exactly which versions went into a program, so it can compare them with public vulnerability databases. The list of your dependencies stays on the server. This finds published problems in the parts that can be identified; it is not a promise that a program is safe.','Priorytet. KOVAL wie dokładnie, które wersje trafiły do programu, więc może je porównać z publicznymi bazami podatności. Lista Twoich zależności zostaje na serwerze. To wykrywa opublikowane problemy w rozpoznanych częściach. Nie jest obietnicą, że program jest bezpieczny.'),[
- ('next','G1: before a build','G1: przed budowaniem','A vulnerable dependency gives a warning, or stops the build when you ask for it, and the safe version is named.','Podatna zależność daje ostrzeżenie albo, na Twoje żądanie, zatrzymuje budowanie, a KOVAL podaje bezpieczną wersję.'),
- ('next','G2: after a build','G2: po budowaniu','When a new vulnerability is published, you learn which of your earlier builds contain it and can build them again.','Gdy pojawi się nowa podatność, dowiesz się, które wcześniejsze buildy ją zawierają, i zbudujesz je ponownie.'),
- ('later','G3: finished programs','G3: gotowe programy','The same check for files that already exist, in <code>swarog doctor</code>.','To samo sprawdzenie dla istniejących plików, w <code>swarog doctor</code>.'),
- ('later','G4: help with the repair','G4: pomoc w naprawie','A build with the fixed version, after you have seen the difference.','Build z poprawioną wersją, gdy obejrzysz różnicę.'),
- ]),
-('next',('Panel and command line','Panel i wiersz poleceń'),('A rule from now on: a new feature is finished only when it is in all three places, the panel, the command line for people, and the command line for agents and scripts (<code>--json</code>). Each one starts with the question who needs it and what they do next.','Zasada od teraz: nowa funkcja jest skończona dopiero wtedy, gdy jest w trzech miejscach: w panelu, w wierszu poleceń dla ludzi i w wierszu poleceń dla agentów i skryptów (<code>--json</code>). Każdą zaczyna pytanie, kto jej potrzebuje i co zrobi dalej.'),[
- ('next','The server watches itself','Serwer pilnuje samego siebie','Every few hours KOVAL compares its own parts with the lists of known problems. Once a day it shows who still has access and has not used it for a long time, and whether the backup is fresh. It updates nothing by itself.','Co kilka godzin KOVAL porównuje własne części z listami znanych problemów. Raz dziennie pokazuje, kto nadal ma dostęp, choć dawno go nie używał, i czy kopia zapasowa jest świeża. Niczego sam nie aktualizuje.'),
- ('next','Guard in the panel and the command line','Guard w panelu i w wierszu poleceń','Findings, exceptions with an end date, and alerts, together with G1 and G2.','Znalezione podatności, wyjątki z datą końca i alarmy, razem z G1 i G2.'),
- ('next','Start a build','Zlecanie budowania','From the panel, with a dry run first. The command line can do it already: <code>koval build</code>.','Z panelu, najpierw jako próba na sucho. Wiersz poleceń już to potrafi: <code>koval build</code>.'),
- ('later','Results and signatures','Wyniki i podpisy','Files of a build, its signatures, and what SWARog replaced.','Pliki z buildu, jego podpisy i to, co zamienił SWARog.'),
- ]),
-('now',('SWARog Runtime and assembly','SWARog Runtime i asembler'),('A small piece of code linked into the program for what a CPU cannot do at all. These stages run next to the release and do not hold it up.','Mały kawałek kodu dołączany do programu dla rzeczy, których procesor w ogóle nie potrafi. Te etapy idą obok wydania i go nie wstrzymują.'),[
- ('done','R2: ask the system instead of the hardware','R2: system zamiast sprzętu','Random numbers and the processor number come from Linux when the instructions are missing.','Losowość i numer rdzenia pochodzą z Linuksa, gdy brakuje instrukcji.'),
- ('next','R3: memory ordering and cache control','R3: porządek w pamięci i czyszczenie cache','Newer cache instructions replaced by older, stricter ones.','Nowsze instrukcje cache zastąpione starszymi, bardziej rygorystycznymi.'),
- ('next','A1: inline assembly','A1: wstawki asemblera','Simple blocks inside C, C++ and Rust replaced automatically, with a report on every block.','Proste wstawki w C, C++ i Ruście zamieniane automatycznie, z raportem o każdej wstawce.'),
- ('later','R1: rounding modes','R1: tryby zaokrąglania','Exact results also when a program changes how the CPU rounds.','Dokładne wyniki także wtedy, gdy program zmienia sposób zaokrąglania.'),
- ('later','A2: assembly files','A2: pliki asemblera','Each missing instruction in a <code>.S</code> file replaced by a tested one.','Każda brakująca instrukcja w pliku <code>.S</code> zastąpiona sprawdzonym zamiennikiem.'),
- ('next','R6: AMX','R6: AMX','Matrix instructions of the newest server CPUs, kept in ordinary memory. Older CPUs can run such programs, but not faster.','Instrukcje macierzowe najnowszych procesorów serwerowych, trzymane w zwykłej pamięci. Starsze procesory uruchomią takie programy, ale nie przyspieszą.'),
- ('later','R7: Key Locker without protection','R7: Key Locker bez ochrony','Only on request and with a loud warning: the program works, but its keys are not protected as they are in the hardware.','Tylko na życzenie i z wyraźnym ostrzeżeniem: program działa, ale jego klucze nie są chronione tak jak w sprzęcie.'),
- ('later','R4: missing atomic operations','R4: brakujące operacje atomowe','Only on request, because the guarantee is weaker than the hardware\'s.','Tylko na życzenie, bo gwarancja jest słabsza niż w sprzęcie.'),
- ('later','Experiment: Emu64','Eksperyment: Emu64','64-bit code on a 32-bit CPU: first single operations, then whole programs. It runs on the side and holds nothing up.','64-bitowy kod na 32-bitowym procesorze: najpierw pojedyncze operacje, potem całe programy. Idzie z boku i niczego nie wstrzymuje.'),
- ]),
-('now',('CACHEPARAMS: the probe measures, the library plans, the program tunes itself','CACHEPARAMS: sonda mierzy, biblioteka liczy, program się dostraja'),('No tables of processors and disks in your code. The plan covers the whole path of the data, from the disk to the fastest memory of the processor. These steps run next to the release and do not hold it up.','Bez tablic procesorów i dysków w kodzie. Plan obejmuje całą drogę danych, od dysku do najszybszej pamięci procesora. Te etapy idą obok wydania i go nie wstrzymują.'),[
- ('done','CP1: draft 2 of the specification','CP1: szkic 2 specyfikacji','Values, loops and measurement as <a href="/cacheparams/">one solution</a>.','Wartości, pętle i pomiar jako <a href="/pl/cacheparams/">jedno rozwiązanie</a>.'),
- ('next','CP2: ready loops','CP2: gotowe pętle','You say what to do with one piece, the library cuts the work. C, C++ and Rust.','Mówisz, co zrobić z jedną porcją, a biblioteka dzieli pracę. C, C++ i Rust.'),
- ('next','CP3: tuning while the program works','CP3: strojenie podczas pracy','The program finds the best piece size on its own.','Program sam znajduje najlepszy rozmiar porcji.'),
- ('later','CP4: a start from the measurement','CP4: start z pomiaru','KOVAL measures the disk, the RAM and every cache of the target, and the program begins with a good plan. You or the author of the installer choose how long it measures: a few seconds, about 30 seconds, or at most 5 minutes.','KOVAL mierzy dysk, RAM i każdą pamięć podręczną docelowego komputera, a program zaczyna od dobrego planu. Ty albo autor instalatora wybieracie, jak długo trwa pomiar: kilka sekund, około 30 sekund albo najwyżej 5 minut.'),
- ('later','CP5: matrices, images and grids','CP5: macierze, obrazy i siatki','Loops for rectangles and for many passes over the same data.','Pętle dla prostokątów i dla wielu przejść po tych samych danych.'),
- ('later','CP6: data larger than RAM','CP6: dane większe niż RAM','The next part is read while the last one is being worked on.','Następna część się czyta, gdy poprzednia się liczy.'),
- ('later','CP7: packed data','CP7: dane spakowane','An experiment: more numbers in the same cache.','Eksperyment: więcej liczb w tej samej pamięci podręcznej.'),
- ]),
-('now',('SWARog coverage and later plans','Pokrycie SWARoga i dalsze plany'),('AVX and AVX-512 are covered, except for 16-bit floats and a few rare instructions. Next comes AMX, then KOVAL Guard.','AVX i AVX-512 są pokryte, oprócz liczb 16-bitowych i kilku rzadkich instrukcji. Następne jest AMX, a po nim KOVAL Guard.'),[
- ('done','A map of every x86 instruction','Mapa wszystkich instrukcji x86','Every function with its state on five processors, for Rust, C and C++, is on the <a href="/compat/">compatibility page</a>.','Każda funkcja i jej stan na pięciu procesorach, dla Rusta, C i C++, są na stronie <a href="/pl/compat/">Zgodność</a>.'),
- ('done','SSE3, AVX and AVX-512: filling the gaps','SSE3, AVX i AVX-512: uzupełnianie braków','Four packages: the oldest gaps, 512-bit integers, instructions for AI and cryptography, floating point.','Cztery paczki: najstarsze braki, liczby całkowite 512-bit, instrukcje dla AI i kryptografii, liczby zmiennoprzecinkowe.'),
- ('done','Compiler crashes sorted by themselves','Awarie kompilatorów oznaczane automatycznie','A crash in the test runs is marked as our bug, a deliberate test or a possible LLVM bug.','Awaria w testach dostaje oznaczenie: nasz błąd, celowa próba albo możliwy błąd LLVM.'),
- ('next','Random programs every night','Losowe programy co noc','Small generated programs mix replaced instructions with ordinary code. They catch errors that show only after the optimizer has worked on the whole program.','Małe wygenerowane programy mieszają zamienione instrukcje ze zwykłym kodem. Łapią błędy, które widać dopiero po optymalizacji całego programu.'),
- ('now','16-bit floats (FP16)','Liczby 16-bitowe (FP16)','In progress beside AMX. Operations on two numbers will be checked for all 4.3 billion pairs, in two complete runs that must agree, so that a memory error cannot pass as a result.','W toku, obok AMX. Działania na dwóch liczbach sprawdzimy dla wszystkich 4,3 miliarda par, w dwóch pełnych przebiegach, które muszą się zgodzić, żeby błąd pamięci nie uszedł za wynik.'),
- ('later','Wrong results in rarely used instructions','Złe wyniki w rzadko używanych instrukcjach','A search in old AMD instructions, with a second emulator for comparison. After Guard.','Szukanie w starych instrukcjach AMD, z drugim emulatorem do porównania. Po Guardzie.'),
- ('later','A proof instead of tests','Dowód zamiast testów','A small trial: one replacement proved equal for every possible input.','Mała próba: jeden zamiennik udowodniony dla każdego możliwego wejścia.'),
- ('later','Programs that should not run on an Eee PC','Programy, które nie powinny działać na Eee PC','First a BitNet language model, then a blog post with real times and proof that the results are right.','Najpierw model językowy BitNet, potem wpis na blogu z prawdziwymi czasami i dowodem, że wyniki są poprawne.'),
- ('later','Catalogue of blocks','Katalog klocków','Compose a build image in the panel.','Składanie obrazu do budowania w panelu.'),
- ]),
+G = [
+    ("now", ("In progress now", "Teraz w toku"), ("", ""), [
+        ("A separate place for administrators", "Osobne miejsce dla administratorów", "The ordinary addresses show only your own builds. What belongs to others is reached only under <code>/admin</code>.", "Zwykłe adresy pokazują tylko Twoje buildy. Do cudzych rzeczy prowadzi tylko <code>/admin</code>."),
+        ("Store for plugins", "Magazyn wtyczek", "An administrator takes a plugin in, reads what it may do, allows it, switches it off or removes it.", "Administrator przyjmuje wtyczkę, czyta, co jej wolno, pozwala na nią, wyłącza ją albo usuwa."),
+        ("Confirming dangerous acts", "Potwierdzanie groźnych czynności", "Any program may ask for one, but only a person confirms it, in KOVAL\'s own panel or in <code>koval</code>, after reading exactly what will happen.", "Poprosić może każdy program, ale potwierdza tylko człowiek, w panelu KOVALa albo w <code>koval</code>, gdy przeczyta, co dokładnie się stanie."),
+        ("KOVAL Guard, before a build", "KOVAL Guard, przed budowaniem", "Compares the versions that go into your program with public lists of known vulnerabilities, which it fetches by itself. The comparison is written and is being connected.", "Porównuje wersje, które trafiają do programu, z publicznymi listami znanych podatności, które sam pobiera. Porównywanie jest napisane, trwa podłączanie."),
+        ("Suggested build options", "Podpowiadanie opcji budowania", "When a C or C++ project does not build, KOVAL works out from the project\'s own options which of them would help, and prints the command.", "Gdy projekt w C lub C++ się nie buduje, KOVAL wyczytuje z jego własnych opcji, które mogą pomóc, i podaje gotowe polecenie."),
+        ("Event log, second round", "Dziennik zdarzeń, druga runda", "Writing works in the development branch. Looking at it in the panel and in <code>koval</code> comes later in this list.", "Zapisywanie działa w gałęzi roboczej. Oglądanie w panelu i w <code>koval</code> jest dalej na tej liście."),
+    ]),
+    ("next", ("Then, before v0.1.0, in this order", "Potem, przed v0.1.0, w tej kolejności"), ("There is no date. The gate: the installer works, and at least 15 of 20 popular projects build and pass their check, among them zstd, llama.cpp, whisper.cpp and OpenBLAS. A project that needs options counts only when KOVAL suggests them itself.", "Terminu nie ma. Warunek: instalator działa, a co najmniej 15 z 20 popularnych projektów buduje się i przechodzi sprawdzenie, w tym zstd, llama.cpp, whisper.cpp i OpenBLAS. Projekt, który potrzebuje opcji, liczy się tylko wtedy, gdy KOVAL sam je podpowie."), [
+        ("1. Emergency command on the server", "1. Polecenie awaryjne na serwerze", "For the administrator of the machine, with a red box and a page of its own.", "Dla administratora maszyny, z czerwoną ramką i własną stroną."),
+        ("now", "2. A second factor of KOVAL\'s own", "2. Własny drugi składnik KOVALa", "A key on your computer or a code from your phone, the same with every identity provider. Written in parts, not connected.", "Klucz na komputerze albo kod z telefonu, tak samo przy każdym dostawcy tożsamości. Części są napisane, niepodłączone."),
+        ("3. The panel comes with the installation", "3. Panel razem z instalacją", "Today it is set up by hand.", "Dziś stawia się go ręcznie."),
+        ("4. The new things in the panel and in <code>koval</code>", "4. Nowe rzeczy w panelu i w <code>koval</code>", "Plugins, confirming, requests for access and the event log, for people and with <code>--json</code> for scripts.", "Wtyczki, potwierdzanie, prośby o dostęp i dziennik zdarzeń, dla ludzi i z <code>--json</code> dla skryptów."),
+        ("5. Languages, doctor and SWARog become real plugins", "5. Języki, doctor i SWARog stają się prawdziwymi wtyczkami", "First C and C++, then Rust and a small example language, then the doctor and SWARog, and the API of plugins.", "Najpierw C i C++, potem Rust i mały język na przykład, potem doctor i SWARog, i API wtyczek."),
+        ("6. A last complete test, documents and pictures", "6. Ostatni pełny test, dokumentacja i obrazki", "An outsider must be able to build a plugin from the guide alone.", "Ktoś z zewnątrz musi umieć zrobić wtyczkę z samego przewodnika."),
+    ]),
+    ("next", ("Beside these, also before v0.1.0", "Obok tego, też przed v0.1.0"), ("KOVAL is not made to fit particular projects, and there are no rules by project name. The 20 projects only measure the general work.", "KOVAL nie jest robiony pod konkretne projekty i nie ma reguł na nazwę projektu. 20 projektów tylko mierzy ogólną pracę."), [
+        ("Build tools as blocks", "Narzędzia do budowania jako klocki", "Missing tools and development packages are added as ready parts. The first block is Meson.", "Brakujące narzędzia i pakiety deweloperskie dokłada się jako gotowe części. Pierwszy klocek to Meson."),
+        ("More proofs by the doctor", "Więcej dowodów doctora", "Programs that choose their code while they run pass the scan when each choice is proven. The scan is not relaxed.", "Programy, które wybierają kod w czasie działania, przechodzą skan, gdy każdy wybór jest udowodniony. Skanu nie łagodzimy."),
+        ("KOVAL Guard, after a build", "KOVAL Guard, po budowaniu", "A new vulnerability is compared with everything built earlier and with the parts of the server. It finds published problems, and is not a promise that a program is safe.", "Nowa podatność jest porównywana ze wszystkim, co zbudowano wcześniej, i z częściami serwera. Wykrywa opublikowane problemy i nie jest obietnicą, że program jest bezpieczny."),
+        ("The 20 projects again", "Jeszcze raz 20 projektów", "Built before the release and published with the reason for each. Today\'s result is on the <a href=\"/compat/#projects\">compatibility page</a>.", "Zbudowane przed wydaniem i opublikowane z powodem przy każdym. Dzisiejszy wynik jest na stronie <a href=\"/pl/compat/#projects\">Zgodność</a>."),
+    ]),
+    ("branch", ("Ready for v0.1.0", "Gotowe na v0.1.0"), ("Works in the development branch and is tested there.", "Działa w gałęzi roboczej i jest tam sprawdzone."), [
+        ("Your own identity provider", "Własny dostawca tożsamości", "Any that speaks OpenID Connect, Google and Microsoft too. A file on the server says who may do what, with roles of your own.", "Każdy zgodny z OpenID Connect, także Google i Microsoft. Plik na serwerze mówi, komu co wolno, także z własnymi rolami."),
+        ("Requests for access, on the server", "Prośby o dostęp, po stronie serwera", "Somebody without a role enters an invitation password, and the administrators are told. The field for it in the panel and in <code>koval</code> is still missing.", "Ktoś bez roli podaje hasło zaproszenia, a administratorzy dostają wiadomość. Pola na to w panelu i w <code>koval</code> jeszcze nie ma."),
+        ("Installer with a one-time code", "Instalator z jednorazowym kodem", "The new computer asks for a code that you make on another device. It asks before it replaces programs and libraries.", "Nowy komputer prosi o kod, który tworzysz na innym urządzeniu. Pyta, zanim zastąpi programy i biblioteki."),
+        ("More projects build as they are", "Więcej projektów buduje się bez niczego", "Projects in a subfolder, and programs that find their own libraries after installing.", "Projekty w podfolderze i programy, które po instalacji znajdują własne biblioteki."),
+        ("The event log is written", "Dziennik zdarzeń się zapisuje", "The server writes down who did what, and a command checks that nothing in the files was changed.", "Serwer zapisuje, kto co zrobił, a polecenie sprawdza, czy nikt nie zmienił plików."),
+        ("Ground for plugins", "Grunt pod wtyczki", "Folders that show the design, languages that describe themselves, and a package format with tools for authors. The server does not take packages yet.", "Foldery, które pokazują budowę, języki, które opisują się same, i format paczki z narzędziami dla autorów. Serwer jeszcze paczek nie przyjmuje."),
+    ]),
+    ("done", ("Works today", "Działa dziś"), ("On the author\'s server.", "Na serwerze autora."), [
+        ("Builds for one machine", "Budowanie pod konkretną maszynę", "Programs and libraries in C and C++, programs in Rust, also for 32-bit x86. Each build in its own virtual machine without a network.", "Programy i biblioteki w C i C++, programy w Ruście, także na 32-bitowe x86. Każdy build w osobnej maszynie wirtualnej bez sieci."),
+        ("SWARog", "SWARog", "Code for newer processors runs on older ones: SSE3 to AVX-512, except 16-bit floats. What builds and what is proven is on the <a href=\"/compat/\">compatibility page</a>.", "Kod dla nowszych procesorów działa na starszych: od SSE3 do AVX-512, oprócz liczb 16-bitowych. Co się buduje, a co jest udowodnione, pokazuje strona <a href=\"/pl/compat/\">Zgodność</a>."),
+        ("Doctor", "Doctor", "<code>swarog doctor</code> finds instructions in a finished program that your processor cannot run.", "<code>swarog doctor</code> znajduje w gotowym programie instrukcje, których Twój procesor nie wykona."),
+        ("Dry run, time travel, cache sizes", "Próba na sucho, podróż w czasie, rozmiary cache", "<code>koval plan</code> shows what a build would do, a program can be tested in the year 2038, and code can read the target\'s cache sizes.", "<code>koval plan</code> pokazuje, co zrobi build, program można sprawdzić w roku 2038, a kod może poznać rozmiary pamięci podręcznej."),
+        ("Signed results, panel and command line", "Podpisane wyniki, panel i wiersz poleceń", "<code>koval verify</code> checks two post-quantum signatures. Builds and their live log are in the panel and in <code>koval</code>.", "<code>koval verify</code> sprawdza dwa podpisy postkwantowe. Buildy i ich log na żywo są w panelu i w <code>koval</code>."),
+    ]),
+    ("next", ("Beside the release, holding nothing up", "Obok wydania, niczego nie wstrzymuje"), ("SWARog can grow for years; the release does not wait for it.", "SWARog może rosnąć latami; wydanie na to nie czeka."), [
+        ("now", "16-bit floats (FP16) and AMX", "Liczby 16-bitowe (FP16) i AMX", "Written on branches of their own, not part of SWARog yet. FP16 operations are checked for every pair of numbers, twice.", "Napisane na osobnych gałęziach, jeszcze nie są częścią SWARoga. Działania FP16 sprawdzamy dla każdej pary liczb, dwa razy."),
+        ("Inline assembly, memory ordering", "Wstawki asemblera, porządek w pamięci", "Simple assembly blocks inside C, C++ and Rust replaced automatically, and newer cache instructions replaced by older, stricter ones.", "Proste wstawki asemblera w C, C++ i Ruście zamieniane automatycznie, a nowsze instrukcje cache zastąpione starszymi, bardziej rygorystycznymi."),
+        ("Random programs every night", "Losowe programy co noc", "They catch errors that show only after the optimizer has worked on a whole program.", "Łapią błędy, które widać dopiero po optymalizacji całego programu."),
+        ("CACHEPARAMS: ready loops", "CACHEPARAMS: gotowe pętle", "You say what to do with one piece of the data, the library cuts the work and finds the best size while the program runs. The <a href=\"/cacheparams/\">specification</a> is ready.", "Mówisz, co zrobić z jedną porcją danych, a biblioteka dzieli pracę i szuka najlepszego rozmiaru w czasie działania. <a href=\"/pl/cacheparams/\">Specyfikacja</a> jest gotowa."),
+    ]),
+    ("next", ("After v0.1.0", "Po v0.1.0"), ("", ""), [
+        ("Several identity providers at once", "Kilku dostawców tożsamości naraz", "And sending the event log to another computer.", "A także wysyłanie dziennika zdarzeń na inny komputer."),
+        ("Screens for plugins", "Ekrany wtyczek", "The panel and <code>koval</code> draw them from what a plugin says it can do.", "Panel i <code>koval</code> rysują je z tego, co wtyczka mówi, że potrafi."),
+        ("Guard for finished programs", "Guard dla gotowych programów", "And help with updating a vulnerable dependency, after you have seen the difference.", "A także pomoc w aktualizacji podatnej zależności, gdy obejrzysz różnicę."),
+        ("Programs that should not run on an Eee PC", "Programy, które nie powinny działać na Eee PC", "First a BitNet language model, with real times and proof that the results are right.", "Najpierw model językowy BitNet, z prawdziwymi czasami i dowodem, że wyniki są poprawne."),
+        ("More for SWARog", "Więcej dla SWARoga", "Rounding modes, assembly files, and on request only: atomic operations and Key Locker without its protection.", "Tryby zaokrąglania, pliki asemblera, a tylko na życzenie: operacje atomowe i Key Locker bez jego ochrony."),
+        ("CACHEPARAMS from the disk to the processor", "CACHEPARAMS od dysku do procesora", "A start from the measurement of your machine, matrices and images, data larger than RAM.", "Start z pomiaru Twojej maszyny, macierze i obrazy, dane większe niż RAM."),
+        ("Installer creator, catalogue of blocks", "Kreator instalatorów, katalog klocków", "Put together in the panel.", "Składane w panelu."),
+        ("Zig and the Linux kernel", "Zig i jądro Linuksa", "As plugins.", "Jako wtyczki."),
+        ("Experiment: Emu64", "Eksperyment: Emu64", "64-bit code on a 32-bit processor.", "64-bitowy kod na 32-bitowym procesorze."),
+    ]),
 ]
 
 
-def main():
+def pages():
+    """{file: text}"""
+    files = {}
     for l, p in enumerate(("", "/pl")):
         t = lambda en, pl: (en, pl)[l]
-        lang, other = ("en", "/pl") if l == 0 else ("pl", "")
+        other = "/pl" if l == 0 else ""
         with open(SITE + p + "/index.html", encoding="utf-8") as f:
             home = f.read()
         head, foot = home[:home.index("<main>") + 7], home[home.index("</main>"):]
         title = t("Roadmap", "Roadmapa")
-        desc = t("What works in KOVAL and SWARog, what is being built, and what is planned.",
-                 "Co w KOVAL i SWARogu działa, co powstaje i co jest zaplanowane.")
+        desc = t("What in KOVAL and SWARog works, what is being built, and what comes before the first release.",
+                 "Co w KOVALu i SWARogu działa, co powstaje i co jeszcze przed pierwszym wydaniem.")
         for pattern, new in (
                 (r"<title>.*?</title>", "<title>%s - KOVAL</title>" % title),
                 (r'<meta name="description" content=".*?">', '<meta name="description" content="%s">' % desc),
@@ -100,18 +106,39 @@ def main():
             assert n == 1, (pattern, n)
         out = ["", "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc, '<p class="dim">%s</p>' % t(
             'As of <time datetime="%s">%s</time>. The order may change, and there are no dates.' % (DATE[2], DATE[0]),
-            'Stan na <time datetime="%s">%s</time>. Kolejność może się zmienić, terminów nie podajemy.' % (DATE[2], DATE[1]))]
+            'Stan na <time datetime="%s">%s</time>. Kolejność może się zmienić, terminów nie podajemy.' % (DATE[2], DATE[1])),
+            '<ul class="states">%s</ul>' % "".join('<li><span class="pill pill-%s">%s</span> %s</li>' % (k, name[l], text[l]) for k, (name, text) in STATES.items())]
         for state, name, text, items in G:
             out += ["", '<section class="stage stage-%s">' % state, "<h2>%s</h2>" % name[l]] + (["<p>%s</p>" % text[l]] if text[l] else []) + ['<ul class="steps">']
             for it in items:
                 st, *it = it if len(it) == 5 else (state, *it)
-                out.append('  <li><b>%s</b> <span class="pill pill-%s">%s</span><br><span>%s</span></li>' % (it[l], st, S[lang][st], it[2 + l]))
+                out.append('  <li><b>%s</b> <span class="pill pill-%s">%s</span><br><span>%s</span></li>' % (it[l], st, STATES[st][0][l], it[2 + l]))
             out += ["</ul>", "</section>"]
         out += ["", '<p>%s<a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/docs/roadmap.md">docs/roadmap.md</a>.</p>' % t(
             "The full list with the technical details: ", "Pełna lista ze szczegółami technicznymi, po angielsku: "), ""]
-        os.makedirs(SITE + p + "/roadmap", exist_ok=True)
-        with open(SITE + p + "/roadmap/index.html", "w", encoding="utf-8") as f:
-            f.write(head + "\n".join(out) + foot)
+        files[SITE + p + "/roadmap/index.html"] = head + "\n".join(out) + foot
+    return files
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--check", action="store_true", help="write nothing; fail when a page is not current")
+    check, old = ap.parse_args().check, []
+    for path, text in pages().items():
+        if not check:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                same = f.read() == text
+        except FileNotFoundError:
+            same = False
+        if not same:
+            old.append(os.path.relpath(path, SITE))
+    if old:
+        sys.exit("not current: %s; run python3 -I site/pages/roadmap.py" % ", ".join(old))
 
 
 if __name__ == "__main__":

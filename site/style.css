@@ -51,6 +51,11 @@ footer { margin-top: 4rem; color: var(--dim); font-size: .9rem; border-top: 1px 
 .steps li > span:last-child { color: var(--dim); font-size: .95rem; }
 .pill { display: inline-block; border: 1px solid currentColor; border-radius: 1rem; padding: 0 .6rem; margin-left: .4rem; font-size: .78rem; white-space: nowrap; color: var(--dim); }
 .pill-done { color: var(--ok); }
+.pill-branch { color: #5fd7c4; }
+.stage-branch { border-color: #5fd7c4; }
+.states { list-style: none; padding: 0; font-size: .95rem; color: var(--dim); }
+.states li { margin: .35rem 0; }
+.states .pill { margin: 0 .4rem 0 0; }
 .pill-now { color: var(--accent); }
 .pill-next { color: var(--link); }
 .compat th:first-child { color: var(--text); min-width: 9rem; }
