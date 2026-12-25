@@ -213,8 +213,22 @@ struct ExchangeRequest {
     git_ref: String,
 }
 
+/// Whether the body is announced as JSON. A web page can send another type to
+/// any address without asking first, and also none (then a browser names the
+/// page's `Origin`); a program without a type is let through.
+fn announces_json(headers: &HeaderMap) -> bool {
+    match headers.get(header::CONTENT_TYPE) {
+        Some(t) => t.to_str().is_ok_and(|t| t.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json")),
+        None => !headers.contains_key(header::ORIGIN),
+    }
+}
+
 /// `POST /install-pass`: public, the code is the credential.
 pub async fn exchange_handler(State(state): State<AppState>, peer: Option<ConnectInfo<SocketAddr>>, headers: HeaderMap, body: Bytes) -> Response {
+    // Before anything is counted.
+    if !announces_json(&headers) {
+        return crate::apierr::err(StatusCode::UNSUPPORTED_MEDIA_TYPE, "The body must be application/json");
+    }
     let from = address(&headers, peer.as_ref());
     let throttle = &state.auth.signin.codes;
     let now = Instant::now();
@@ -254,6 +268,18 @@ pub async fn exchange_handler(State(state): State<AppState>, peer: Option<Connec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_web_page_cannot_pass_for_a_program() {
+        let headers = |list: &[(header::HeaderName, &'static str)]| list.iter().map(|(n, v)| (n.clone(), v.parse().unwrap())).collect::<HeaderMap>();
+        let (kind, origin) = (header::CONTENT_TYPE, header::ORIGIN);
+        for good in [&[][..], &[(kind.clone(), "application/json")], &[(kind.clone(), "Application/JSON; charset=utf-8")], &[(kind.clone(), "application/json"), (origin.clone(), "null")]] {
+            assert!(announces_json(&headers(good)), "{good:?}");
+        }
+        for bad in [&[(kind.clone(), "text/plain")][..], &[(kind.clone(), "")], &[(kind, "text/plain; application/json")], &[(origin, "null")]] {
+            assert!(!announces_json(&headers(bad)), "{bad:?}");
+        }
+    }
 
     #[test]
     fn addresses_of_a_proxy_are_read_in_every_spelling() {

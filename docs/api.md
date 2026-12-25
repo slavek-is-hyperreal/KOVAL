@@ -943,7 +943,7 @@ Body `{"project": "https://…", "ref": "main"}` (`ref` optional: the default br
 One's own codes and passes of the last hour and the living ones: `{"id", "state": "code"|"pass"|"ended", "project", "ref", "made_at", "made_from", "expires_in", "used_from", "job_id", "note"}`; `note` says why one was refused or ended. `DELETE` answers `204`, `404` for somebody else's.
 
 #### `POST /install-pass` (public)
-Body `{"code", "project", "ref"}`. `200` `{"pass", "maker", "expires_in": 3600}`. A wrong, used, expired or other project's code all get the same `403`; `429` after too many.
+Body `{"code", "project", "ref"}`. `200` `{"pass", "maker", "expires_in": 3600}`. A wrong, used, expired or other project's code all get the same `403`; `429` after too many. `415` for a `Content-Type` other than `application/json`; that is no try.
 
 ---
 
