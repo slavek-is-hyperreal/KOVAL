@@ -3,6 +3,8 @@ use rusqlite::Connection;
 use schema::Token;
 use crate::db;
 use crate::oidc::{self, OidcError, OidcVerifier};
+use crate::rights::{Kind, Rights};
+use crate::rolemap::{self, Bundle};
 use crate::signin::SignIn;
 use std::sync::Arc;
 
@@ -15,6 +17,8 @@ pub enum AuthError {
     Oidc(&'static str),
     /// Authenticated, but the role is insufficient (HTTP 403).
     Forbidden(&'static str),
+    /// The same, with a text made from the table of actions.
+    Refused(String),
     DatabaseError(String),
 }
 
@@ -26,6 +30,7 @@ impl std::fmt::Display for AuthError {
             AuthError::RateLimitExceeded => write!(f, "Rate limit exceeded"),
             AuthError::Oidc(r) => write!(f, "Invalid token: {}", r),
             AuthError::Forbidden(r) => write!(f, "{}", r),
+            AuthError::Refused(r) => write!(f, "{}", r),
             AuthError::DatabaseError(err) => write!(f, "Database error: {}", err),
         }
     }
@@ -102,7 +107,8 @@ pub fn generate_token() -> String {
 #[cfg(test)]
 pub fn store_token(conn: &Connection, plaintext: &str, name: &str, created_at: &str, is_admin: bool) -> Result<i64, rusqlite::Error> {
     let id = db::insert_token_ex(conn, &hash_token_fast(plaintext), name, created_at, Some(&lookup_prefix(plaintext)), is_admin)?;
-    conn.execute("UPDATE tokens SET expires_at = '9999-01-01T00:00:00+00:00' WHERE id = ?1", [id])?;
+    let kind = if is_admin { db::KIND_BREAK_GLASS } else { db::KIND_TEST };
+    conn.execute("UPDATE tokens SET expires_at = '9999-01-01T00:00:00+00:00', kind = ?2 WHERE id = ?1", rusqlite::params![id, kind])?;
     Ok(id)
 }
 
@@ -114,15 +120,21 @@ pub fn create_token(conn: &Connection, name: &str, created_at: &str, is_admin: b
     Ok((id, plaintext))
 }
 
-/// Verifies a break-glass token: active, with an end that has not come. A row
-/// without an end is an API token of an earlier version and never signs in.
-fn authenticate_break_glass(conn: &Connection, raw_token: &str, now: Timestamp) -> Result<Token, AuthError> {
+/// Verifies a break-glass token: an active row of that kind, with an end that
+/// has not come.
+fn authenticate_break_glass(conn: &Connection, raw_token: &str, now: Timestamp) -> Result<(Token, Rights), AuthError> {
     let token = db::get_active_tokens_by_prefix(conn, &lookup_prefix(raw_token))?
         .into_iter()
         .find(|t| verify_fast(raw_token, &t.token_hash))
         .ok_or(AuthError::InvalidToken)?;
+    let rights = match db::token_kind(conn, token.id)?.as_deref() {
+        Some(db::KIND_BREAK_GLASS) => Rights::of_bundle(Bundle::Admin),
+        #[cfg(test)]
+        Some(db::KIND_TEST) => Rights::of_bundle(Bundle::Build),
+        _ => return Err(AuthError::InvalidToken),
+    };
     match db::token_expiry(conn, token.id)? {
-        Some(exp) if crate::clock::parse_stored(&exp).is_some_and(|e| now < e) => Ok(token),
+        Some(exp) if crate::clock::parse_stored(&exp).is_some_and(|e| now < e) => Ok((token, rights)),
         _ => Err(AuthError::InvalidToken),
     }
 }
@@ -159,8 +171,9 @@ pub(crate) fn rate_limit_check(conn: &Connection, token_id: i64, now: Timestamp,
     Ok(())
 }
 
-/// Which KOVAL permission a request needs (identity-provider tokens; a
-/// break-glass token is an administrator's and may do everything).
+/// What the tests of this and older modules ask for; the routes ask for the
+/// actions of their row in `routes::table`.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Need {
     Read,
@@ -198,9 +211,20 @@ pub fn error_response(e: &AuthError) -> axum::response::Response {
         AuthError::InactiveToken => crate::apierr::err(StatusCode::UNAUTHORIZED, "Token is inactive"),
         AuthError::Oidc(_) => crate::apierr::err(StatusCode::UNAUTHORIZED, e.to_string()),
         AuthError::RateLimitExceeded => crate::apierr::err_retry(StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded", RETRY_AFTER_S),
-        AuthError::Forbidden(_) => crate::apierr::err(StatusCode::FORBIDDEN, e.to_string()),
+        AuthError::Forbidden(_) | AuthError::Refused(_) => crate::apierr::err(StatusCode::FORBIDDEN, e.to_string()),
         AuthError::DatabaseError(m) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", m)),
     }
+}
+
+/// Who a request is, as far as signing in goes.
+#[derive(Debug)]
+pub struct SignedIn {
+    pub token: Token,
+    pub kind: Kind,
+    /// Of this request alone.
+    pub rights: Rights,
+    /// The `exp` of the provider's token; a break-glass row is looked up again instead.
+    pub until: Option<u64>,
 }
 
 /// Single entry point for request authentication.
@@ -209,44 +233,52 @@ pub fn error_response(e: &AuthError) -> axum::response::Response {
 /// falls back to anything else); everything else can only be a break-glass
 /// token.
 ///
-/// The principal of a JWT is the row of its `sub`; ownership checks, quotas
-/// and rate limits use its id.
-pub fn authenticate_request(
-    settings: &AuthSettings,
-    conn: &Connection,
-    raw_token: &str,
-    now: Timestamp,
-    limit: usize,
-    need: Need,
-) -> Result<Token, AuthError> {
-    // An install pass is known only to the routes of `routes::passes`.
+/// The principal of a JWT is the row of its issuer and `sub`; ownership checks,
+/// quotas and rate limits use its id. `poll` counts in the bucket of status
+/// polls.
+pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str, now: Timestamp, limit: usize, poll: bool) -> Result<SignedIn, AuthError> {
+    // An install pass is known only to the routes that say so.
     if raw_token.starts_with(crate::passes::PASS_PREFIX) {
         return Err(AuthError::Forbidden("an install pass reaches only the build it was made for"));
     }
     if !oidc::looks_like_jwt(raw_token) {
-        let t = authenticate_break_glass(conn, raw_token, now)?;
-        rate_limit_check(conn, t.id, now, limit, need == Need::Poll)?;
-        return Ok(t);
+        let (token, rights) = authenticate_break_glass(conn, raw_token, now)?;
+        rate_limit_check(conn, token.id, now, limit, poll)?;
+        return Ok(SignedIn { token, kind: Kind::BreakGlass, rights, until: None });
     }
     let id = match settings.oidc.verify(raw_token) {
         Ok(id) => id,
         Err(OidcError::Invalid(r)) => return Err(AuthError::Oidc(r)),
         Err(OidcError::NoRole) => return Err(AuthError::Forbidden("token carries no KOVAL role")),
     };
-    // What a code or pass of this person may still do follows what was seen last.
-    db::note_build_role(conn, &id.sub, id.roles.build)?;
-    if need == Need::Build && !id.roles.build {
-        return Err(AuthError::Forbidden("role koval-build is required"));
-    }
-    let hash = format!("oidc${}", sha256_hex(&id.sub));
+    let decision = &id.decision;
+    let (kind, written) = match decision.kind() {
+        rolemap::Kind::Person => (Kind::Person, db::KIND_PERSON),
+        rolemap::Kind::Service => (Kind::Service, db::KIND_SERVICE),
+    };
     let name = format!("oidc:{}", id.preferred_username.as_deref().unwrap_or(&id.sub));
-    let token = db::upsert_oidc_principal(conn, &id.sub, &hash, &name, &crate::clock::stored(now), id.roles.admin)?;
-    db::note_build_role(conn, &id.sub, id.roles.build)?;
+    let token = db::upsert_principal(conn, decision.issuer(), decision.subject(), written, &name, &crate::clock::stored(now))?;
+    // What a person loses with the role ends at once. Looked at before the
+    // ceiling of the program: a program that may only read takes nothing away.
+    if !id.roles.build {
+        let issued_before = id.iat.map_or(i64::MAX, |t| t.saturating_add(oidc::CLOCK_SKEW_S).min(i64::MAX as u64) as i64);
+        crate::passes::end_for_lost_role(conn, token.id, issued_before, crate::clock::unix_now())?;
+    }
     if !token.is_active {
         return Err(AuthError::InactiveToken);
     }
-    rate_limit_check(conn, token.id, now, limit, need == Need::Poll)?;
-    Ok(token)
+    rate_limit_check(conn, token.id, now, limit, poll)?;
+    Ok(SignedIn { token, kind, rights: Rights::of_decision(decision), until: id.exp })
+}
+
+/// Tests only: [`authenticate`] and one bundle's check.
+#[cfg(test)]
+pub fn authenticate_request(settings: &AuthSettings, conn: &Connection, raw_token: &str, now: Timestamp, limit: usize, need: Need) -> Result<Token, AuthError> {
+    let who = authenticate(settings, conn, raw_token, now, limit, need == Need::Poll)?;
+    if need == Need::Build && !who.rights.allows("job.create", rolemap::Scope::Own) {
+        return Err(AuthError::Forbidden("role koval-build is required"));
+    }
+    Ok(who.token)
 }
 
 #[cfg(test)]

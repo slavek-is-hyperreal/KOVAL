@@ -1,23 +1,23 @@
 use axum::{
     body::Body,
-    extract::{Path, State},
-    http::{header, HeaderMap, StatusCode},
+    extract::{Extension, Path, State},
+    http::{header, StatusCode},
     response::Response,
 };
 use std::path::Path as StdPath;
 
-use crate::auth;
+use crate::rights::Caller;
 use crate::db;
 use crate::routes::AppState;
 
 pub async fn binary_handler(
     State(state): State<AppState>,
-    headers: HeaderMap,
+    Extension(caller): Extension<Caller>,
     Path(job_id): Path<String>,
 ) -> Response {
     // Only the owner (or an admin, or the pass that made it) may see a job;
     // others get the same 404 as for a missing job.
-    let pass = match crate::routes::passes::may_read_job(&state, &headers, &job_id, auth::Need::Read, "Artifact not found for this build job") {
+    let pass = match crate::routes::passes::may_read_job(&state, &caller, &job_id, "Artifact not found for this build job") {
         Ok(p) => p,
         Err(r) => return r,
     };

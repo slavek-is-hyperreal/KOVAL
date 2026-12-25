@@ -1,0 +1,257 @@
+//! Every route of the server, in one table: what is asked for, which actions
+//! it needs, what it does with things of others and when rights are looked at.
+//! The router is built from the table and the gate of each row is what lets a
+//! request through, so a route cannot be served without its row.
+
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::handler::Handler;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{on, MethodFilter, MethodRouter};
+use axum::Router;
+
+use super::*;
+use crate::auth;
+use crate::passes::PASS_PREFIX;
+use crate::rights::{refused, Caller, Kind, Rights, AS_TODAY};
+use crate::rolemap::{action, Scope};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// Anybody, also without a bearer; the text says why that is right.
+    Public(&'static str),
+    /// Every one of these, each in at least this scope. The first one decides
+    /// what the route shows of others.
+    Needs(&'static [(&'static str, Scope)]),
+}
+
+/// What a route does with an object that belongs to somebody else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Foreign {
+    /// No object of a person is named.
+    NoObject,
+    /// The answer for a missing object, also with the scope `all`.
+    NotFound,
+    /// Shown or changed with the scope `all`, else the answer for a missing object.
+    WithScopeAll,
+    /// Objects of others are what the route is about: it needs the scope `all`.
+    NeedsScopeAll,
+}
+
+/// When rights are looked at again after the request was admitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Again {
+    /// Never: the request is answered at once.
+    Nothing,
+    /// The job it starts: when the worker takes it, whether the account is
+    /// still active. A role taken away does not stop a job that waits.
+    WhenTheJobStarts,
+    /// A live log: every 15 seconds, whether the account is still active. The
+    /// rights stay the opening request's; a log of somebody else's job ends
+    /// with the token that opened it.
+    WhileItStreams,
+}
+
+#[derive(Clone)]
+pub struct Route {
+    pub method: MethodFilter,
+    pub path: &'static str,
+    pub access: Access,
+    pub foreign: Foreign,
+    pub again: Again,
+    /// The bytes of programs, job logs: what the read-only level will refuse
+    /// for things of others, and what notices will count.
+    pub contents: bool,
+    /// An install pass may come here. Its rights and account are looked at at
+    /// every request.
+    pub pass: bool,
+    /// Only a person signed in at the identity provider: no service, no break-glass.
+    pub people_only: bool,
+    /// Counted in the bucket of cheap status polls.
+    pub poll: bool,
+    pub(crate) handler: fn(MethodFilter) -> MethodRouter<AppState>,
+}
+
+const fn route(
+    method: MethodFilter,
+    path: &'static str,
+    access: Access,
+    foreign: Foreign,
+    handler: fn(MethodFilter) -> MethodRouter<AppState>,
+) -> Route {
+    Route { method, path, access, foreign, again: Again::Nothing, contents: false, pass: false, people_only: false, poll: false, handler }
+}
+
+impl Route {
+    const fn with_pass(mut self) -> Route {
+        self.pass = true;
+        self
+    }
+    const fn contents(mut self) -> Route {
+        self.contents = true;
+        self
+    }
+    const fn people_only(mut self) -> Route {
+        self.people_only = true;
+        self
+    }
+    const fn polled(mut self) -> Route {
+        self.poll = true;
+        self
+    }
+    const fn again(mut self, again: Again) -> Route {
+        self.again = again;
+        self
+    }
+}
+
+macro_rules! h {
+    ($handler:path) => {
+        |m| on(m, $handler)
+    };
+}
+
+const GET: MethodFilter = MethodFilter::GET;
+const POST: MethodFilter = MethodFilter::POST;
+const DELETE: MethodFilter = MethodFilter::DELETE;
+const OWN: Scope = Scope::Own;
+const ALL: Scope = Scope::All;
+use Access::{Needs, Public};
+use Foreign::{NeedsScopeAll, NoObject, NotFound, WithScopeAll};
+
+async fn root() -> &'static str {
+    "KOVAL server. The panel is the program koval-panel, the command line is koval.\n"
+}
+
+/// The exchange reads a small body from anybody.
+fn exchange(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, passes::exchange_handler.layer(DefaultBodyLimit::max(4096)))
+}
+
+/// Task 3 adds the `/admin` routes here, with [`Foreign::NeedsScopeAll`].
+#[rustfmt::skip]
+pub static ROUTES: &[Route] = &[
+    route(GET, "/", Public("a greeting"), NoObject, h!(root)),
+    route(GET, "/auth/config", Public("where to sign in"), NoObject, h!(auth_config::auth_config_handler)),
+    route(GET, "/keys", Public("public keys, pinned by verifiers"), NoObject, h!(provenance::keys_handler)),
+    route(GET, "/log/checkpoint", Public("a tree size and a root hash"), NoObject, h!(provenance::checkpoint_handler)),
+    route(GET, "/install/:project", Public("the installer script, without a secret"), NoObject, h!(install::install_script_handler)),
+    route(GET, "/probe/static/:arch", Public("the probe program"), NoObject, h!(install::static_probe_handler)),
+    route(POST, "/install-pass", Public("the code in the body is the credential"), NoObject, exchange),
+    route(GET, "/whoami", Needs(&[("self.read", OWN)]), NoObject, h!(whoami::whoami_handler)),
+    route(GET, "/jobs", Needs(&[("job.read", OWN)]), WithScopeAll, h!(jobs::list_jobs_handler)),
+    route(GET, "/build/:id/status", Needs(&[("job.read", OWN)]), WithScopeAll, h!(status::status_handler)).with_pass().polled(),
+    route(GET, "/build/:id/provenance", Needs(&[("job.read", OWN)]), WithScopeAll, h!(provenance::bundle_handler)).with_pass(),
+    route(GET, "/build/:id/log", Needs(&[("job.read", OWN)]), WithScopeAll, h!(log::log_handler)).contents(),
+    route(GET, "/build/:id/log/stream", Needs(&[("job.read", OWN)]), WithScopeAll, h!(log::log_stream_handler)).contents().again(Again::WhileItStreams),
+    route(GET, "/build/:id/binary", Needs(&[("artifact.read", OWN)]), WithScopeAll, h!(binary::binary_handler)).contents().with_pass(),
+    // With `pgo_phase` the handler asks for pgo.write as well.
+    route(POST, "/build", Needs(&[("job.create", OWN)]), NoObject, h!(build::build_handler)).again(Again::WhenTheJobStarts),
+    route(POST, "/plan", Needs(&[("job.plan", OWN)]), NoObject, h!(plan::plan_handler)),
+    route(POST, "/forge/install", Needs(&[("job.create", OWN)]), NoObject, h!(install::forge_install_handler)).with_pass().again(Again::WhenTheJobStarts),
+    route(POST, "/build/:id/cancel", Needs(&[("job.cancel", OWN)]), WithScopeAll, h!(cancel::cancel_handler)),
+    // Uploading profiles starts the optimized build.
+    route(POST, "/pgo/profiles/:instrument_job_id", Needs(&[("pgo.write", OWN), ("job.create", OWN)]), NotFound, h!(pgo::upload_profiles_handler)).again(Again::WhenTheJobStarts),
+    route(GET, "/pgo/profiles/:instrument_job_id/merged.profdata", Needs(&[("pgo.read", OWN)]), NotFound, h!(pgo::get_merged_profile_handler)),
+    route(POST, "/webhooks", Needs(&[("webhook.create", OWN)]), NoObject, h!(webhooks::register_webhook_handler)),
+    route(GET, "/webhooks", Needs(&[("webhook.read", OWN)]), NoObject, h!(webhooks::list_webhooks_handler)),
+    route(DELETE, "/webhooks/:id", Needs(&[("webhook.delete", OWN)]), NotFound, h!(webhooks::delete_webhook_handler)),
+    route(GET, "/tokens", Needs(&[("account.read", ALL)]), NeedsScopeAll, h!(tokens::list_tokens_handler)),
+    route(DELETE, "/tokens/:id", Needs(&[("account.block", ALL)]), NeedsScopeAll, h!(tokens::delete_token_handler)),
+    // Dangerous: as today until acts are approved (task 6a).
+    route(POST, "/tokens/:id/restore", Needs(&[("rights.grant", ALL)]), NeedsScopeAll, h!(tokens::restore_token_handler)),
+    // A code starts a build later, so both actions.
+    route(POST, "/install-codes", Needs(&[("pair.create", OWN), ("job.create", OWN)]), NoObject, h!(passes::make_handler)).people_only(),
+    // Seeing and withdrawing one's own codes needs no more than signing in, as
+    // before; the design's `pair.revoke` would take it from readers.
+    route(GET, "/install-codes", Needs(&[("self.read", OWN)]), NoObject, h!(passes::list_handler)).people_only(),
+    route(DELETE, "/install-codes/:id", Needs(&[("self.read", OWN)]), NotFound, h!(passes::withdraw_handler)).people_only(),
+];
+
+/// What is wrong with a row, so that the server does not start with it.
+pub fn check(route: &Route) -> Result<(), String> {
+    let at = route.path;
+    let Needs(needs) = route.access else {
+        return if route.pass || route.people_only { Err(format!("{at}: a public route with conditions")) } else { Ok(()) };
+    };
+    if needs.is_empty() {
+        return Err(format!("{at}: no action"));
+    }
+    for &(name, scope) in needs {
+        let Some(a) = action(name) else { return Err(format!("{at}: {name} is not an action")) };
+        if !a.scopes.contains(&scope) {
+            return Err(format!("{at}: {name} has no scope {}", scope.word()));
+        }
+        if a.dangerous && name != AS_TODAY {
+            return Err(format!("{at}: {name} is dangerous and acts cannot be approved yet"));
+        }
+        if route.pass && !Rights::of_pass().allows(name, scope) {
+            return Err(format!("{at}: a pass has no {name}"));
+        }
+    }
+    let wide = needs[0].1 == ALL;
+    let has_all = action(needs[0].0).is_some_and(|a| a.scopes.contains(&ALL));
+    match route.foreign {
+        NeedsScopeAll if !wide => Err(format!("{at}: things of others without the scope all")),
+        WithScopeAll if wide || !has_all => Err(format!("{at}: {} cannot widen to all", needs[0].0)),
+        NoObject | NotFound if wide => Err(format!("{at}: the scope all and nothing of others")),
+        _ => Ok(()),
+    }
+}
+
+/// The routes of the table, each behind its gate.
+pub fn router(state: &AppState) -> Router<AppState> {
+    let mut router = Router::new();
+    for row in ROUTES {
+        if let Err(e) = check(row) {
+            panic!("route table: {e}");
+        }
+        let mut handler = (row.handler)(row.method);
+        if matches!(row.access, Needs(_)) {
+            handler = handler.route_layer(axum::middleware::from_fn_with_state((state.clone(), row), gate));
+        }
+        router = router.route(row.path, handler);
+    }
+    router
+}
+
+async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut request: Request, next: Next) -> Response {
+    match admit(&state, row, request.headers()) {
+        Ok(caller) => {
+            request.extensions_mut().insert(caller);
+            next.run(request).await
+        }
+        Err(refusal) => refusal,
+    }
+}
+
+/// Signs the request in and checks its row, before the body is read.
+#[allow(clippy::result_large_err)]
+fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, Response> {
+    let Needs(needs) = row.access else { return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response()) };
+    let raw = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .ok_or_else(|| crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header"))?;
+    let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+    let mut caller = if row.pass && raw.starts_with(PASS_PREFIX) {
+        let pass = passes::pass_of(state, &conn, raw, row.poll)?;
+        Caller { id: pass.owner, name: String::new(), kind: Kind::Pass, rights: Rights::of_pass(), others: false, until: None, pass: Some(pass) }
+    } else {
+        let who = auth::authenticate(&state.auth, &conn, raw, crate::clock::now(), state.rate_limit_limit, row.poll)
+            .map_err(|e| auth::error_response(&e))?;
+        Caller { id: who.token.id, name: who.token.name, kind: who.kind, rights: who.rights, others: false, until: who.until, pass: None }
+    };
+    for &(name, scope) in needs {
+        if !caller.rights.allows(name, scope) {
+            return Err(refused(name, scope));
+        }
+    }
+    if row.people_only && caller.kind != Kind::Person {
+        return Err(crate::apierr::err(StatusCode::FORBIDDEN, "Codes are made by a person signed in with their own account"));
+    }
+    caller.others = matches!(row.foreign, WithScopeAll | NeedsScopeAll) && caller.rights.allows(needs[0].0, ALL);
+    Ok(caller)
+}

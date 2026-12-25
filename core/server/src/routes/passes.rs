@@ -1,18 +1,19 @@
 //! `/install-codes` (a person's codes and passes), `POST /install-pass` (the
-//! installer's exchange) and what a pass may reach. A pass is known to four
-//! handlers only; every other route refuses it (`auth::authenticate_request`).
+//! installer's exchange) and what a pass may reach. A pass is known only to the
+//! rows of `routes::table` that say so; every other route refuses it.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Instant;
 
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, Path, State};
+use axum::extract::{ConnectInfo, Extension, Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 
-use crate::auth::{self, Need};
+use crate::auth;
+use crate::rights::Caller;
 use crate::db;
 use crate::passes::{self, Refused};
 use crate::routes::AppState;
@@ -35,10 +36,6 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers.get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()).and_then(|s| s.strip_prefix("Bearer "))
 }
 
-fn missing() -> Response {
-    crate::apierr::err(StatusCode::UNAUTHORIZED, "Missing or invalid authorization header")
-}
-
 /// The address a request came from. Behind the proxy named by
 /// `KOVAL_TRUSTED_PROXY` it is the last address that proxy added.
 fn address(headers: &HeaderMap, peer: Option<&ConnectInfo<SocketAddr>>) -> IpAddr {
@@ -59,22 +56,18 @@ pub fn pass_of(state: &AppState, conn: &rusqlite::Connection, raw: &str, poll: b
     Ok(pass)
 }
 
-/// Status, result and provenance of one job: the owner, an administrator, or
-/// the pass that made it (and no administrator's rights come with a pass).
-/// Returns the pass's row, if a pass asked.
-pub fn may_read_job(state: &AppState, headers: &HeaderMap, job_id: &str, need: Need, not_found: &str) -> Result<Option<i64>, Response> {
-    let raw = bearer(headers).ok_or_else(missing)?;
-    let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
-    if raw.starts_with(passes::PASS_PREFIX) {
-        let pass = pass_of(state, &conn, raw, need == Need::Poll)?;
+/// Status, result and provenance of one job: the owner, a request that reaches
+/// others' jobs, or the pass that made it. Returns the pass's row, if a pass
+/// asked.
+pub fn may_read_job(state: &AppState, caller: &Caller, job_id: &str, not_found: &str) -> Result<Option<i64>, Response> {
+    if let Some(pass) = &caller.pass {
         if pass.job_id.as_deref() != Some(job_id) {
             return Err(crate::apierr::err(StatusCode::NOT_FOUND, not_found));
         }
         return Ok(Some(pass.id));
     }
-    let token = auth::authenticate_request(&state.auth, &conn, raw, crate::clock::now(), state.rate_limit_limit, need)
-        .map_err(|e| auth::error_response(&e))?;
-    match db::job_accessible_to(&conn, job_id, token.id) {
+    let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+    match db::job_accessible_to(&conn, job_id, caller.id, caller.others) {
         Ok(true) => Ok(None),
         Ok(false) => Err(crate::apierr::err(StatusCode::NOT_FOUND, not_found)),
         Err(e) => Err(crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {e}"))),
@@ -90,20 +83,6 @@ pub fn wind_down(state: &AppState, pass: Option<i64>) {
     }
 }
 
-/// A person who may build: signed in at the identity provider with their own
-/// account. Not break-glass, not a service account, not a pass.
-fn person(state: &AppState, headers: &HeaderMap, need: Need) -> Result<i64, Response> {
-    let raw = bearer(headers).ok_or_else(missing)?;
-    let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
-    let token = auth::authenticate_request(&state.auth, &conn, raw, crate::clock::now(), state.rate_limit_limit, need)
-        .map_err(|e| auth::error_response(&e))?;
-    let service = &state.auth.oidc.config().service_clients;
-    match state.auth.oidc.verify(raw) {
-        Ok(identity) if !service.contains(&identity.azp) => Ok(token.id),
-        _ => Err(crate::apierr::err(StatusCode::FORBIDDEN, "Codes are made by a person signed in with their own account")),
-    }
-}
-
 #[derive(Deserialize)]
 struct MakeRequest {
     project: String,
@@ -112,11 +91,14 @@ struct MakeRequest {
 }
 
 /// `POST /install-codes`.
-pub async fn make_handler(State(state): State<AppState>, peer: Option<ConnectInfo<SocketAddr>>, headers: HeaderMap, body: Bytes) -> Response {
-    let owner = match person(&state, &headers, Need::Build) {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
+pub async fn make_handler(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    peer: Option<ConnectInfo<SocketAddr>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let owner = caller.id;
     let request: MakeRequest = match crate::routes::parse_json(&body) {
         Ok(r) => r,
         Err(r) => return r,
@@ -158,11 +140,8 @@ pub async fn make_handler(State(state): State<AppState>, peer: Option<ConnectInf
 }
 
 /// `GET /install-codes`: one's own.
-pub async fn list_handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    let owner = match person(&state, &headers, Need::Read) {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
+pub async fn list_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>) -> Response {
+    let owner = caller.id;
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     match passes::list(&conn, owner, crate::clock::unix_now()) {
         Ok(l) => (StatusCode::OK, Json(l)).into_response(),
@@ -172,11 +151,8 @@ pub async fn list_handler(State(state): State<AppState>, headers: HeaderMap) -> 
 
 /// `DELETE /install-codes/:id`: the code or pass ends, and the job it made
 /// stops as with a revocation.
-pub async fn withdraw_handler(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
-    let owner = match person(&state, &headers, Need::Read) {
-        Ok(id) => id,
-        Err(r) => return r,
-    };
+pub async fn withdraw_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Path(id): Path<i64>) -> Response {
+    let owner = caller.id;
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     let job = match passes::withdraw(&conn, owner, id, crate::clock::unix_now()) {
         Ok(Some(job)) => job,

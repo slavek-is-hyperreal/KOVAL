@@ -1,12 +1,11 @@
 //! API tests of `GET /build/:id/log/stream` and `POST /build/:id/cancel`.
 
 use crate::queue::JobQueue;
-use crate::routes::{self, AppState};
+use crate::routes::AppState;
 use crate::{auth, db, live};
 use axum::{
     body::Body,
     http::{header, Request, StatusCode},
-    routing::{get, post},
     Router,
 };
 use futures_util::StreamExt;
@@ -44,12 +43,7 @@ fn setup(rate: usize, streams: live::StreamSlots) -> T {
         streams: streams.clone(),
         plans: Default::default(),
     };
-    let app = Router::new()
-        .route("/build/:id/log", get(routes::log::log_handler))
-        .route("/build/:id/log/stream", get(routes::log::log_stream_handler))
-        .route("/build/:id/cancel", post(routes::cancel::cancel_handler))
-        .route("/jobs", get(routes::jobs::list_jobs_handler))
-        .with_state(state);
+    let app = crate::router(state);
     T { app, conn, dir, alice, streams }
 }
 
