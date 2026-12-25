@@ -103,9 +103,9 @@ impl Detection {
 
 /// Whether options of CMake, `configure` or `make` can change the build of this
 /// checkout. Also for one that no backend builds: its project may lie below
-/// the root.
+/// the root. A link named `Cargo.toml` counts as one and is not followed.
 pub fn takes_build_options(src: &Path) -> bool {
-    !src.join("Cargo.toml").exists()
+    std::fs::symlink_metadata(src.join("Cargo.toml")).is_err()
 }
 
 /// Picks the backend for a checkout: the first language whose `detect` list

@@ -273,13 +273,15 @@ struct Walk {
     opened: usize,
 }
 
-/// Breadth first, names sorted; `.git` and links are passed by.
+/// Breadth first, names sorted; `.git` and links are passed by. A reached limit
+/// ends all of it; what was found until then stays.
 fn walk(root: &Path, limits: &Limits, start: Instant) -> Walk {
     let mut opened = 0;
     let mut queue = VecDeque::from([(root.to_path_buf(), String::new(), 0)]);
     let (mut entries, mut cut) = (0usize, false);
     let mut found: Vec<(bool, String, usize, std::path::PathBuf, u64)> = Vec::new();
-    while let Some((dir, prefix, depth)) = queue.pop_front() {
+    let mut last = false;
+    'walk: while let Some((dir, prefix, depth)) = queue.pop_front() {
         opened += 1;
         let Ok(list) = std::fs::read_dir(&dir) else { continue };
         let mut names = Vec::new();
@@ -287,12 +289,17 @@ fn walk(root: &Path, limits: &Limits, start: Instant) -> Walk {
             entries += 1;
             if entries > limits.entries || start.elapsed() > limits.time {
                 cut = true;
+                last = true;
                 break;
             }
             names.push(e.file_name());
         }
         names.sort();
         for name in names {
+            if start.elapsed() > limits.time {
+                cut = true;
+                break 'walk;
+            }
             let Some(name) = name.to_str() else { continue };
             let full = dir.join(name);
             let Ok(m) = std::fs::symlink_metadata(&full) else { continue };
@@ -310,6 +317,9 @@ fn walk(root: &Path, limits: &Limits, start: Instant) -> Walk {
                 }
             }
         }
+        if last {
+            break;
+        }
     }
     Walk { found, cut, opened }
 }
@@ -323,7 +333,11 @@ fn read_tree(root: &Path, limits: &Limits) -> (Vec<Source>, bool) {
     let mut out = Vec::new();
     let mut total = 0u64;
     for (_, path, depth, full, len) in found {
-        if len > limits.file_bytes || total + len > limits.total_bytes || start.elapsed() > limits.time {
+        if start.elapsed() > limits.time {
+            cut = true;
+            break;
+        }
+        if len > limits.file_bytes || total + len > limits.total_bytes {
             cut = true;
             continue;
         }

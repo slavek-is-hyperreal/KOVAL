@@ -22,7 +22,7 @@ pub(crate) use patch;
 /// One printable line of at most `max` characters: no control, bidirectional
 /// or zero-width characters; tabs become spaces.
 pub fn clean(s: &str, max: usize) -> String {
-    let keep = |c: char| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    let keep = |c: char| !koval_client::lang::plain::invisible(c);
     let mut it = s.chars().map(|c| if c == '\t' { ' ' } else { c }).filter(|c| keep(*c));
     let mut out: String = it.by_ref().take(max).collect();
     if it.next().is_some() {
