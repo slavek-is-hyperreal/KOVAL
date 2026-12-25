@@ -47,11 +47,29 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 | `DELETE /admin/tokens/{id}` | `account.block:all` | |
 | `POST /admin/tokens/{id}/restore` | `rights.grant:all` | |
 | `/admin/access/invitations`, `/admin/access/requests` | `invite.write:all` | |
+| `GET /admin/plugins`, `GET` and `DELETE /admin/plugins/{digest}`, `POST /admin/plugins/import` | `plugin.import:all` | [Plugins](#plugins) |
+| `POST /admin/plugins/{digest}/disable` | `plugin.stop:all` | |
 
 - `koval-admin` has all of these; a role of your own can have some, such as an auditor with `job.read:all` ([roles.md](roles.md)).
 - Without the right the answer is `403`, the same whether the thing exists or not. An install pass never gets in.
 - One's own jobs are found under `/admin/build/` too.
 - The addresses of before (`/tokens`, `/access/invitations`, `/access/requests`, `/jobs?all=true`) answer `404` with a sentence that names the new one. An older `koval` that asks for somebody else's job gets the plain `404` of a missing job: update it and add `--all`.
+
+### Plugins
+A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)). **An import gives it no right:** it waits until an administrator consents, and what waits never runs. Builds do not use such plugins yet, and consent, block, removal, publishers and the policy have no route yet: they are dangerous acts that a person approves in KOVAL itself.
+
+| Request | Answer |
+|---|---|
+| `GET /plugins` (`plugin.read`) | the enabled plugins: `id`, `version`, `digest`, `kind`, `publisher`, `name`, `summary`, `license` |
+| `GET /admin/plugins` | every plugin with its `state` (`waiting`, `enabled`, `disabled`, `blocked`, `removed`) and `why`; `publishers`; `policy` |
+| `GET /admin/plugins/{digest}` | one, with its `manifest` and the `difference` to the version in use |
+| `POST /admin/plugins/import` `{"file": "doctor-0.1.0.kovalplugin"}` | `201` with the `digest`. `file` is the name of a file that somebody has put into the import folder of the server (`KOVAL_PLUGIN_DIR/import`, by default `plugins/import` beside the database), never a path or an address. One import at a time; at most 4 packages and 4 GiB wait |
+| `DELETE /admin/plugins/{digest}` | `204`: throws away a package that waits |
+| `POST /admin/plugins/{digest}/disable` | `204`: switched off; running jobs end with it, new ones do not get it |
+
+A refusal has two fields more: `reason`, one word for programs (`known`, `busy`, `too_many_waiting`, `no_room`, `package`, `other_publisher`, `state` ...), and `text` with `en` and `pl`. The status is `409` when the state of the server is the reason, `422` when the package is.
+
+The program of a build in which a plugin took part that is blocked now is answered with `409` and `reason` `blocked_plugin`. Whoever wants it all the same asks for that one job with `?accept_blocked=true`; this is written into the event log.
 
 ### Error Bodies
 Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
