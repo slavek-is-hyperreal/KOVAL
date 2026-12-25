@@ -827,14 +827,14 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         meta.decision = "scan only: instructions outside the target, SWARog not enabled".to_string();
         // A Rust project is told what SWARog could do; its own text then
         // replaces the general advice.
-        let rust = matches!(v.detection, Detection::Rust(_));
-        let advice = if rust { "" } else { "; otherwise add [swarog] enable = \"auto\" to koval.toml" };
+        let hinted = v.detection.backend().swarog_hint();
+        let advice = if hinted { "" } else { "; otherwise add [swarog] enable = \"auto\" to koval.toml" };
         meta.warnings.push(format!(
             "the artifact contains instructions the target CPU cannot execute, and no CPUID guard could be proven for them. \
              This is fine if they run only after a CPUID check{advice}:\n{}",
             remaining_text(&judged1)
         ));
-        if rust {
+        if hinted {
             let image = swarog::plugin_identity(v.rootfs).map(|p| p.is_some()).map_err(|e| eprintln!("SWARog hint of job {}: {}", v.job.id, e));
             meta.hint = crate::swarog_hint::hint(&swarog::uncovered(&judged1.remaining, excs), image, v.job.job_type != "standard", !unread1.is_empty());
             meta.warnings.extend(meta.hint.as_ref().map(|h| h.text()));
@@ -1685,19 +1685,8 @@ pub(crate) fn fetch_timeout_secs() -> u64 {
 /// reason they are refused: Rust projects and non-CMake C projects take none,
 /// from either source. An empty list asks for nothing.
 pub(crate) fn resolve_cmake_args(detection: &Detection, build_dir: &Path, request_args: &[String]) -> Result<Vec<String>, String> {
-    match detection {
-        Detection::C(c) => {
-            let raw = read_project_file(&build_dir.join("koval.toml"))?.unwrap_or_default();
-            crate::backend::c::effective_cmake_args(c.system, &raw, request_args)
-        }
-        _ => {
-            let raw = read_project_file(&build_dir.join("koval.toml"))?.unwrap_or_default();
-            if request_args.is_empty() && crate::backend::c::toml_cmake_args(&raw)?.is_empty() {
-                return Ok(Vec::new());
-            }
-            Err("cmake_args are only supported for C/C++ projects built with CMake, not for this project".to_string())
-        }
-    }
+    let raw = read_project_file(&build_dir.join("koval.toml"))?.unwrap_or_default();
+    detection.backend().cmake_args(detection, &raw, request_args)
 }
 
 /// Committer time of HEAD in seconds since the epoch (`git log -1 --format=%ct`).
@@ -3527,7 +3516,7 @@ fn main() {
         let detection = if rust {
             crate::backend::Detection::Rust(crate::backend::rust::BuildMode::MultiBin)
         } else {
-            crate::backend::Detection::C(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None })
+            crate::backend::Detection::from(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None })
         };
         let build_config = forge::effective_build_config(&job.hardware, &toml::from_str("").unwrap(), None);
         let v = VmJob {
@@ -3816,7 +3805,7 @@ fn main() {
         };
         let plugin = crate::swarog::PluginIdentity { swarog_version: "t".into(), ..Default::default() };
         let plan = crate::swarog::plan(crate::swarog::parse_policy(toml_text).unwrap(), &job.hardware, None, &HashMap::new(), Some(plugin));
-        let detection = crate::backend::Detection::C(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None });
+        let detection = crate::backend::Detection::from(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None });
         let build_config = forge::effective_build_config(&job.hardware, &toml::from_str("").unwrap(), None);
         let arguments = crate::options::Arguments { make: make_goals.iter().map(|s| s.to_string()).collect(), ..Default::default() };
         let v = VmJob {
@@ -3882,7 +3871,7 @@ fn main() {
             hardware: Default::default(), binary: None, package: None, target: None, job_type: "standard".into(),
             pgo_source_job_id: None, cmake_args: None, options: Default::default(),
         };
-        let detection = crate::backend::Detection::C(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None });
+        let detection = crate::backend::Detection::from(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None });
         let build_config = forge::BuildConfig { rustflags: String::new(), env: HashMap::new(), features: vec![] };
         let v = VmJob {
             job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
@@ -4215,7 +4204,7 @@ fn main() {
         let dir = std::env::temp_dir().join(format!("koval_cmake_args_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let req = vec!["-DB=1".to_string()];
-        let det = |system| Detection::C(CDetection { system, binary: None });
+        let det = |system| Detection::from(CDetection { system, binary: None });
 
         // No koval.toml: the request's arguments pass through for CMake.
         assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), &dir, &req).unwrap(), req);

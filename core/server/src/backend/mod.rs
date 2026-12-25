@@ -68,6 +68,12 @@ pub fn first_hit(src: &Path, language: &'static Language) -> Result<Hit, String>
     Ok(Hit::None)
 }
 
+impl From<c::CDetection> for Detection {
+    fn from(found: c::CDetection) -> Self {
+        Detection::C(found)
+    }
+}
+
 impl Detection {
     /// The language that made this detection.
     pub fn backend(&self) -> &'static dyn BuildBackend {
