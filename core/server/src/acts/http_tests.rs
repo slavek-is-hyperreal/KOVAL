@@ -16,6 +16,7 @@ struct Net {
     key: TestKey,
     app: Router,
     conn: Arc<Mutex<Connection>>,
+    oidc: Arc<crate::oidc::OidcVerifier>,
     dir: std::path::PathBuf,
     _jobs: tokio::sync::mpsc::Receiver<crate::queue::Job>,
 }
@@ -58,12 +59,13 @@ async fn net(factors: bool) -> Net {
         Engine::without_factor("https://koval.example")
     }
     .with_panel(Some("https://panel.example".into()));
+    let oidc = Arc::new(crate::oidc::OidcVerifier::new(cfg));
     let state = AppState {
         conn: conn.clone(),
         queue: Arc::new(queue),
         artifacts_dir: dir.clone(),
         rate_limit_limit: 1000,
-        auth: crate::auth::AuthSettings { oidc: Arc::new(crate::oidc::OidcVerifier::new(cfg)), signin: Arc::new(crate::signin::SignIn::default().logged(log).with_acts(Arc::new(engine))) },
+        auth: crate::auth::AuthSettings { oidc: oidc.clone(), signin: Arc::new(crate::signin::SignIn::default().logged(log).with_acts(Arc::new(engine))) },
         streams: Default::default(),
         plans: Default::default(),
     };
@@ -74,7 +76,7 @@ async fn net(factors: bool) -> Net {
         }
         next.run(r).await
     }));
-    Net { idp, key, app, conn, dir, _jobs }
+    Net { idp, key, app, conn, oidc, dir, _jobs }
 }
 
 impl Net {
@@ -247,6 +249,37 @@ async fn the_whole_way_and_every_other_surface() {
         never.push(format!("{s} {h:?} {b}"));
     }
     assert!(never[0].starts_with("404") && never.iter().all(|x| *x == never[0]), "{never:?}");
+}
+
+/// Roles that stand in the role file, as at every provider without roles of
+/// its own, are in no token. The text has to name them all the same.
+#[tokio::test]
+async fn the_text_names_the_rights_that_the_role_file_gives() {
+    let n = net(true).await;
+    let file = json!({
+        "schema": 1,
+        "providers": [{
+            "issuer": n.idp.issuer, "audience": "koval-api",
+            "map": [{"provider_role": "koval-admin", "koval_roles": ["koval-admin"]}, {"provider_role": "koval-read", "koval_roles": ["koval-read"]}],
+            "people": [{"subject": "bob", "koval_roles": ["koval-build"]}, {"subject": "eva", "koval_roles": ["koval-admin"]}],
+            "clients": {"koval-cli": {"ceiling": ["koval-admin"], "protected_place": true}},
+        }],
+    });
+    let checks = crate::rolemap::Checks { env_issuer: None, allow_no_admin: true, plugins: &Default::default() };
+    n.oidc.set_map(crate::rolemap::read(file.to_string().as_bytes()).unwrap().check(&checks).unwrap());
+    let anna = n.admin("koval-cli");
+    for (sub, right, admin) in [("bob", "job.create:own", false), ("eva", "job.cancel:all", true)] {
+        let id = n.row(sub, &["koval-read"]).await;
+        crate::db::revoke_token(&locked(&n.conn), id).unwrap();
+        let number = json_of(&n.send("POST", "/acts", &anna, "", &restore(id)).await.2)["number"].as_str().unwrap().to_string();
+        let (_, _, body) = n.send("POST", &format!("/acts/{number}/show"), &anna, "place open", "{}").await;
+        let v = json_of(&body);
+        for lang in ["en", "pl"] {
+            let text = v["text"][lang].as_str().unwrap_or_else(|| panic!("{body}"));
+            assert!(text.contains(right) && text.contains("job.read:"), "{sub}: {text}");
+            assert_eq!(text.contains("ADMINISTRATOR"), admin, "{sub}: {text}");
+        }
+    }
 }
 
 /// A body that is refused is not repeated in the answer.
