@@ -80,3 +80,16 @@ condition = "AND"
 regexTarget = "match"
 paths = ['''^clients/cli/(src/plugin/inspect|tests/plugin)\.rs$''']
 regexes = ['''-----\\n(Proc-Type: 4\\n\\n)?\{\}''']
+
+# Made-up samples (counted digits, "signature-value", the letter A) in the tests of the log's masking, of the event log
+# and of koval plugin check. Read one by one on 2026-12-25; tied to the commits that brought them.
+[[allowlists]]
+description = "made-up secrets in tests that check that secrets are hidden or found"
+targetRules = ["private-key", "generic-api-key", "jwt"]
+condition = "AND"
+paths = ['''^formats/log/tests/masking\.rs$''', '''^server/src/event_log\.rs$''', '''^clients/cli/src/plugin/inspect\.rs$''']
+commits = [
+  "bec4b19e2749e46858fe5e86ee2156805eea828d",
+  "6bcd09b470280a63834db359fc0e2d2641450060",
+  "9bc8d7cc80b49a1e6f0ad22e46bf2b7e5e3d3ba3",
+]
