@@ -12,9 +12,14 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn ask(request: &[u8], limits: &[&str]) -> (Option<i32>, Value) {
+    // No core file, also where they are off already and only root raises that.
+    let mut core = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut core) }, 0);
+    let core = format!("--core={}", core.rlim_max.min(1));
     let server = env!("CARGO_BIN_EXE_server");
     let mut child = Command::new("/usr/bin/prlimit")
         .args(limits)
+        .arg(core)
         .args(["--", server, "__plugin-read"])
         .env_clear()
         .stdin(Stdio::piped())
@@ -56,7 +61,7 @@ fn the_server_binary_reads_a_package_in_a_process_of_its_own() {
         let publishers = String::from_utf8(set.to_bytes().unwrap()).unwrap();
         serde_json::to_vec(&json!({"folder": dir, "name": name, "publishers": publishers, "dest": dir.join(dest), "here": [], "mend": [], "packages": 4, "bytes": 1 << 30, "reserve": 0})).unwrap()
     };
-    let limits = ["--as=4294967296", "--core=1"];
+    let limits = ["--as=4294967296"];
     let (code, found) = ask(&request("one", "doctor-0.1.0.kovalplugin"), &limits);
     assert_eq!(code, Some(0));
     assert_eq!(found["Ok"]["digest"], json!(Manifest::digest(&manifest)));
@@ -68,7 +73,7 @@ fn the_server_binary_reads_a_package_in_a_process_of_its_own() {
     let (code, refused) = ask(&request("two", "../x.kovalplugin"), &limits);
     assert_eq!((code, &refused["Err"]["refused"]), (Some(0), &json!("package")));
     // Files larger than the limit: no answer that could be taken for one.
-    let (code, none) = ask(&request("three", "doctor-0.1.0.kovalplugin"), &["--fsize=5", "--core=1"]);
+    let (code, none) = ask(&request("three", "doctor-0.1.0.kovalplugin"), &["--fsize=5"]);
     assert!(code != Some(0) || none["Ok"].is_null(), "{code:?} {none}");
     let (code, none) = ask(b"nonsense", &limits);
     assert_eq!((code, none), (Some(2), Value::Null));
