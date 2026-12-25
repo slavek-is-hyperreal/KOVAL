@@ -4,6 +4,7 @@
 #   root.sh state <in-progress|complete> [key=value ...]   what the wizard was doing (no secrets)
 #   root.sh env-set [--replace] <key=value> ...            settings of /etc/koval/server.env; an empty value replaces
 #                                                          only an earlier template's C/C++ image name, no file there
+#   root.sh env-get <key> ...                              the sign-in settings of server.env, as key=value lines
 #   root.sh backup <data dir> <stamp>                      settings and database, before a change
 #   root.sh copy-toolchain <dir> <destination>             Rust toolchain the service user can read
 #   root.sh copy-images <destination> <file> ...           guest kernel and root filesystems
@@ -54,6 +55,14 @@ env-set)
                 esac >&2
             fi
         fi
+    done
+    ;;
+env-get)
+    shift
+    for key in "$@"; do
+        [[ $key =~ ^KOVAL_(AUTH_MODE|OIDC_ISSUER|OIDC_AUDIENCE|OIDC_CLI_CLIENT)$ ]] || { echo "not a setting this script reads" >&2; exit 2; }
+        [ -r "$ETC/server.env" ] || continue
+        printf '%s=%s\n' "$key" "$(sed -n "s/^$key=//p" "$ETC/server.env" | tail -n 1 | tr -d "\"' \t\r")"
     done
     ;;
 backup)

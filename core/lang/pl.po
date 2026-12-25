@@ -65,8 +65,8 @@ msgid "the configuration file {path} is not valid (line {line}, column {column})
 msgstr "plik ustawień {path} jest uszkodzony (wiersz {line}, kolumna {column}); nic w nim nie zmieniono"
 
 #: core/src/config.rs
-msgid "Repair the JSON in {path}, or move the file away and set the values again: koval config set-server <url>, then koval login or koval config set-token <token>."
-msgstr "Popraw JSON w {path} albo przenieś ten plik gdzie indziej i ustaw wartości od nowa: koval config set-server <adres>, potem koval login albo koval config set-token <token>."
+msgid "Repair the JSON in {path}, or move the file away and set the values again: koval config set-server <url>, then koval login."
+msgstr "Popraw JSON w {path} albo odłóż plik na bok i ustaw wartości od nowa: koval config set-server <url>, potem koval login."
 
 #: core/src/config.rs
 msgid "failed to write config file: {io}"
@@ -125,24 +125,24 @@ msgid "No bearer token is available."
 msgstr "Nie masz jeszcze żadnego logowania ani tokenu."
 
 #: core/src/error.rs
-msgid "Set KOVAL_TOKEN or run: koval config set-token <token>."
-msgstr "Uruchom: koval login (albo ustaw KOVAL_TOKEN)."
+msgid "Run: koval login. Agents and CI use a service account; in an emergency KOVAL_TOKEN holds a break-glass token."
+msgstr "Uruchom: koval login. Agenty i CI używają konta usługowego; awaryjnie KOVAL_TOKEN zawiera token break-glass."
 
 #: core/src/error.rs
 msgid "The server rejected the token (HTTP 401): missing, invalid, revoked or inactive."
 msgstr "Serwer nie przyjął logowania (HTTP 401): brak go, jest błędne, cofnięte albo wygasło."
 
 #: core/src/error.rs
-msgid "Create or refresh the token."
-msgstr "Zaloguj się jeszcze raz: koval login. Jeśli używasz tokenu, utwórz nowy."
+msgid "Sign in again: koval login."
+msgstr "Zaloguj się jeszcze raz: koval login."
 
 #: core/src/error.rs
 msgid "The token lacks permission for this operation (HTTP 403)."
 msgstr "To konto nie ma prawa do tej operacji (HTTP 403)."
 
 #: core/src/error.rs
-msgid "Use a token with a wider scope."
-msgstr "Użyj konta albo tokenu z większymi uprawnieniami."
+msgid "Ask an administrator for the role: koval-read, koval-build or koval-admin."
+msgstr "Poproś administratora o rolę: koval-read, koval-build albo koval-admin."
 
 #: core/src/error.rs
 msgid "This token source cannot be used here: the OIDC device flow needs a human (not available in agent mode) or the service account is only partly configured."

@@ -1,24 +1,15 @@
-//! The webhook and token screens: what a click there does. KOVAL decides who may do what; the panel asks
-//! it through koval-core and keeps neither a webhook secret nor a new token.
+//! The webhook and account screens: what a click there does. KOVAL decides who may do what; the panel asks
+//! it through koval-core and keeps no webhook secret.
 
 use super::{blocking, Panel, Res, Session};
 use crate::view::{self, clean, patch, Patch};
-use koval_core::{ApiClient, ConfigToken, ErrorCode, KovalError};
+use koval_core::{ApiClient, ErrorCode, KovalError, StaticToken};
 use schema::{TokenRecord, WebhookRecord};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-const NOT_ADMIN: &str = "Only an administrator can manage API tokens.";
+const NOT_ADMIN: &str = "Only an administrator can manage accounts.";
 const NONE: [&str; 0] = [];
-
-/// The label of the button that adds Keycloak users to the token list.
-fn toggle(on: bool) -> &'static str {
-    if on {
-        "Hide Keycloak"
-    } else {
-        "Show Keycloak"
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Screen {
@@ -33,23 +24,20 @@ enum Screen {
 pub(super) struct State {
     screen: Screen,
     admin: bool,
-    /// `sub` of `GET /whoami`: `legacy:<id>` for an API token login.
-    sub: String,
     hooks: Vec<WebhookRecord>,
     tokens: Vec<TokenRecord>,
-    keycloak_too: bool,
     /// The row that is open, and whether its removal was asked for.
     picked: Option<i64>,
     sure: bool,
     /// A change is on its way to KOVAL.
     pub busy: bool,
-    /// Something about a token the user left before reading; told again on the token list.
+    /// How a change ended after the user had left; told again on the account list.
     notice: Option<String>,
 }
 
 impl State {
-    pub fn new(admin: bool, sub: String) -> Self {
-        State { admin, sub, ..State::default() }
+    pub fn new(admin: bool) -> Self {
+        State { admin, ..State::default() }
     }
 
     /// Back to the builds.
@@ -64,13 +52,13 @@ impl State {
 pub(super) fn empty() -> Patch {
     patch! {
         "is_admin" => false, "webhooks" => NONE, "wh_view" => "", "wh_note" => "",
-        "tokens" => NONE, "tk_view" => "", "tk_note" => "", "tk_toggle" => toggle(false),
+        "tokens" => NONE, "tk_view" => "", "tk_note" => "",
     }
 }
 
 pub(super) fn is_action(a: &str) -> bool {
     matches!(a, "webhooks" | "wh_new" | "wh_add" | "wh_back" | "wh_delete" | "wh_delete_yes"
-        | "tokens" | "tk_keycloak" | "tk_new" | "tk_create" | "tk_done" | "tk_back" | "tk_revoke" | "tk_revoke_yes" | "tk_restore")
+        | "tokens" | "tk_back" | "tk_revoke" | "tk_revoke_yes" | "tk_restore")
         || a.starts_with("wh_pick:")
         || a.starts_with("tk_pick:")
 }
@@ -78,7 +66,7 @@ pub(super) fn is_action(a: &str) -> bool {
 /// Actions that change something in KOVAL: one at a time, so that a second press neither repeats one nor
 /// hides the answer to the first.
 pub(super) fn changes(a: &str) -> bool {
-    matches!(a, "wh_add" | "wh_delete_yes" | "tk_create" | "tk_revoke_yes" | "tk_restore")
+    matches!(a, "wh_add" | "wh_delete_yes" | "tk_revoke_yes" | "tk_restore")
 }
 
 /// Marks a change in progress until dropped, also when the request is given up.
@@ -117,7 +105,7 @@ impl Panel {
     async fn ask<T: Send + 'static>(&self, s: &Session, f: impl FnOnce(&ApiClient) -> Res<T> + Send + 'static) -> Res<T> {
         let token = self.token(s).await?;
         let url = self.koval.base().to_string();
-        blocking(move || f(&ApiClient::new(Some(url), &ConfigToken(Some(token)))?)).await.map_err(plain)
+        blocking(move || f(&ApiClient::new(Some(url), &StaticToken(Some(token)))?)).await.map_err(plain)
     }
 
     pub(super) async fn account(self: &Arc<Self>, s: &Arc<Session>, action: &str, state: &HashMap<String, String>) -> Res<Patch> {
@@ -137,17 +125,7 @@ impl Panel {
             "wh_add" => Ok(self.add_webhook(s, typed("wh_url").trim(), typed("wh_secret")).await),
             "wh_delete" => Ok(Self::make_sure(s, "wh_view")),
             "wh_delete_yes" => Ok(self.delete_webhook(s).await),
-            "tk_keycloak" => {
-                {
-                    let mut i = s.inner.lock().unwrap();
-                    i.account.keycloak_too = !i.account.keycloak_too;
-                }
-                Ok(self.open_tokens(s, "").await)
-            }
-            "tk_new" => Ok(Self::view_of(s, "tk_view", "create")),
             "tk_back" => Ok(Self::view_of(s, "tk_view", "list")),
-            "tk_done" => Ok(self.open_tokens(s, "").await),
-            "tk_create" => Ok(self.create_token(s, typed("tk_name").trim()).await),
             "tk_revoke" => Ok(Self::make_sure(s, "tk_view")),
             "tk_revoke_yes" => Ok(self.change_token(s, false).await),
             "tk_restore" => Ok(self.change_token(s, true).await),
@@ -212,15 +190,13 @@ impl Panel {
             (false, false) => "",
         };
         let warn = if !t.active {
-            "Blocked: this Keycloak user cannot use KOVAL."
-        } else if i.account.sub == format!("legacy:{}", t.id) {
-            "This is the token you are logged in with: revoking it logs you out, for good."
+            "Blocked: this account cannot use KOVAL."
         } else if t.oidc {
-            "Revoking blocks this Keycloak user. You can restore the user later."
+            "Revoking blocks this account. You can restore it later."
         } else {
-            "Revoking cannot be undone: a new token has to be created."
+            "Revoking ends this break-glass token for good."
         };
-        let kind = if t.oidc { "Keycloak user" } else { "API token" };
+        let kind = if t.oidc { "Account" } else { "Break-glass token" };
         let mut p = view::cleared();
         p.extend(patch! { "tk_view" => "one", "tk_sel" => format!("{kind} {} (id {})", clean(&t.name, 40), t.id), "tk_can" => can, "tk_warn" => warn });
         p
@@ -331,7 +307,7 @@ impl Panel {
         patch! { "error" => clean(&format!("{what}: {} ({})", e.message, e.code.code()), 200) }
     }
 
-    /// No token screen for this login: the entry goes too.
+    /// No account screen for this login: the entry goes too.
     fn denied(s: &Session) -> Patch {
         s.inner.lock().unwrap().account.admin = false;
         let mut p = view::cleared();
@@ -341,22 +317,19 @@ impl Panel {
 
     async fn open_tokens(self: &Arc<Self>, s: &Arc<Session>, done: &str) -> Patch {
         let nav = s.nav();
-        let (admin, keycloak_too, notice) = {
+        let (admin, notice) = {
             let mut i = s.inner.lock().unwrap();
-            (i.account.admin, i.account.keycloak_too, i.account.notice.take())
+            (i.account.admin, i.account.notice.take())
         };
         let done = notice.unwrap_or_else(|| done.to_string());
-        let first = patch! {
-            "screen" => "tokens", "tk_view" => "list", "tk_note" => "Loading...", "tokens" => NONE, "tk_info" => done,
-            "tk_toggle" => toggle(keycloak_too),
-        };
+        let first = patch! { "screen" => "tokens", "tk_view" => "list", "tk_note" => "Loading...", "tokens" => NONE, "tk_info" => done };
         if !self.enter_screen(s, Screen::Tokens, first).await {
             return Patch::new();
         }
         if !admin {
             return Self::denied(s);
         }
-        let got = self.ask(s, move |c| c.list_tokens(keycloak_too)).await;
+        let got = self.ask(s, |c| c.list_tokens()).await;
         if s.nav() != nav {
             return Patch::new();
         }
@@ -376,44 +349,10 @@ impl Panel {
         }
     }
 
-    /// The new token goes into the answer to this click and nowhere else.
-    async fn create_token(self: &Arc<Self>, s: &Arc<Session>, name: &str) -> Patch {
-        let name = clean(name, 40);
-        if name.is_empty() {
-            return patch! { "error" => "Give the token a name." };
-        }
-        let nav = s.nav();
-        let got = {
-            let _busy = Busy::new(s);
-            let name = name.clone();
-            self.ask(s, move |c| c.create_token(&name)).await
-        };
-        let left = s.nav() != nav;
-        let note = |text: String| s.inner.lock().unwrap().account.notice = Some(text);
-        match got {
-            Ok(_) if left => {
-                note(format!("\"{name}\" was created but never shown: revoke it and create a new one."));
-                patch! { "error" => format!("Token \"{name}\" was created but not shown, because you left the screen. Revoke it.") }
-            }
-            Ok(t) => patch! {
-                "tk_view" => "new", "tk_new" => clean(&t.plaintext_token, 200), "tk_sel" => clean(&t.name, 40),
-                "tk_name" => "", "tk_info" => "", "error" => "",
-            },
-            // the request may have arrived: a token nobody has seen may exist
-            Err(e) if matches!(e.code, ErrorCode::Network | ErrorCode::Timeout | ErrorCode::BadResponse) => {
-                note(format!("If \"{name}\" is in this list, revoke it: it was never shown."));
-                patch! { "error" => format!("{} ({}). If \"{name}\" is in the token list, revoke it: it cannot be shown.", e.message, e.code.code()) }
-            }
-            Err(e) if left => self.late(s, "The token was not created", &e),
-            Err(e) if e.code == ErrorCode::Forbidden => Self::denied(s),
-            Err(e) => self.failed(s, &e),
-        }
-    }
-
     /// Revoke (after the confirmation) or restore the open row.
     async fn change_token(self: &Arc<Self>, s: &Arc<Session>, restore: bool) -> Patch {
         let id = if restore {
-            // only a blocked Keycloak user can come back
+            // only a blocked account can come back
             let mut i = s.inner.lock().unwrap();
             let id = i.account.picked.filter(|id| i.account.tokens.iter().any(|t| t.id == *id && t.oidc && !t.active));
             if id.is_some() {
@@ -431,12 +370,12 @@ impl Panel {
         };
         if s.nav() != nav {
             let Err(e) = got else { return Patch::new() };
-            let what = if restore { "The user was not restored" } else { "The token was NOT revoked" };
+            let what = if restore { "The account was not restored" } else { "The account was NOT blocked" };
             s.inner.lock().unwrap().account.notice = Some(format!("{what}: {}", clean(&e.message, 100)));
             return self.late(s, what, &e);
         }
         match got {
-            Ok(()) => self.open_tokens(s, if restore { "Restored: the user can use KOVAL again." } else { "Revoked." }).await,
+            Ok(()) => self.open_tokens(s, if restore { "Restored: the account can use KOVAL again." } else { "Revoked." }).await,
             Err(e) if e.code == ErrorCode::Forbidden => Self::denied(s),
             Err(e) => {
                 let mut p = view::cleared();

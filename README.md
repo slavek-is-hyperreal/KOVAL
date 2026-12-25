@@ -53,10 +53,10 @@ The guest images are our own: a **Debian 13 (trixie)** root filesystem built wit
 
 ### Users and roles (multi-user)
 
-- **Keycloak / OIDC.** The server is an OIDC resource server. Users, sign-up, login and roles come from Keycloak; the roles are `koval-read`, `koval-build` and `koval-admin`. Tokens are verified against the realm's JWKS. Only **ES384 (P-384)** signatures are accepted; 256-bit curves, `none` and `HS*` are refused. The repository ships a Keycloak deployment (`deploy/keycloak/`: pinned compose file, realm template, signing-key rotation: checked hourly, a new P-384 key every 6 hours).
-- **Auth modes.** `KOVAL_AUTH_MODE` is `legacy` (KOVAL API tokens only, the default), `both` (migration) or `oidc`. A local break-glass command creates a short-lived admin token on the server host when `oidc` is enforced.
+- **Identity provider (OIDC).** The server is an OIDC resource server and lets nobody in any other way. Users, sign-up, login and roles come from the provider (the installer sets up Keycloak); the roles are `koval-read`, `koval-build` and `koval-admin`. Tokens are verified against the realm's JWKS. Only **ES384 (P-384)** signatures are accepted; 256-bit curves, `none` and `HS*` are refused. The repository ships a Keycloak deployment (`deploy/keycloak/`: pinned compose file, realm template, signing-key rotation: checked hourly, a new P-384 key every 6 hours).
+- **No API tokens.** When the provider is broken, a local break-glass command on the server host creates a short-lived admin token. A provider of your own works if it signs access tokens with ES384; its users get roles only if the token carries them as Keycloak does (see the details).
 - **Per-user data.** Each OIDC subject maps to its own principal, so jobs, webhooks and rate limits are per user; other users' jobs return 404.
-- **Agents and CI** use Keycloak service accounts (client credentials), with no prompts.
+- **Agents and CI** use service accounts of the provider (client credentials), with no prompts.
 
 Details: [docs/auth-keycloak.md](docs/auth-keycloak.md).
 
@@ -157,8 +157,7 @@ Then, from any machine that can reach the server:
 
 ```bash
 koval config set-server http://127.0.0.1:8090    # default of the systemd service
-koval config set-token <admin-token>             # written once to <data dir>/db/admin_token
-# or, with Keycloak deployed:  export KOVAL_OIDC_ISSUER=<realm URL>; koval login
+koval login                                      # in a browser, at the server's identity provider
 
 # On the target machine: build for this machine, follow the log, download the result
 koval build https://github.com/you/my-project --output out
@@ -190,7 +189,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | C/C++ backend (CMake, autotools, make) | Partial: x86_64 and i686; [limits below](#what-builds-today). Deployed for both (i686 since 2026-12-23) |
 | Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works, deployed |
 | Default hardware rules for projects without `koval.toml` | Works, deployed |
-| Legacy bearer tokens, break-glass admin, Keycloak/OIDC (ES384 only), roles | Works, deployed. Partial: Google login and a production Keycloak setup are up to the operator and not tested here |
+| Sign-in through an identity provider (OIDC, ES384 only; Keycloak installed by the wizard), roles, break-glass | Works, deployed. Partial: Google login and a production Keycloak setup are up to the operator and not tested here |
 | CLI: human and agent modes, `build`, `login`/`logout`, `schema`, `explain`, jobs and `job download`, `verify` | Works |
 | Dry run of a build (`POST /plan`, `koval plan`) | Works, deployed |
 | Live build log (SSE) and job cancel | Works, deployed. The dependency fetch is not shown |
@@ -200,7 +199,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | Cache parameters of the target (`[cache] defines`) | Partial: compile-time constants and GCC `--param`; `koval.toml` rules on cache sizes are planned. Deployed |
 | Time-travel test (`[time_travel]`, Y2038 and other clock overflows) | Works, deployed |
 | Post-quantum provenance, transparency log, `koval verify` | Partial: needs signing keys; no input trust levels, signed images or consistency proofs. Deployed |
-| Panel (`koval-panel`, [OxiUI](https://github.com/slavek-is-hyperreal/oxiterm)) | Partial: log in, list builds, follow and cancel one, webhooks, API tokens (administrators); no starting builds ([docs/panel.md](docs/panel.md)) |
+| Panel (`koval-panel`, [OxiUI](https://github.com/slavek-is-hyperreal/oxiterm)) | Partial: log in, list builds, follow and cancel one, webhooks, accounts (administrators); no starting builds ([docs/panel.md](docs/panel.md)) |
 | `swarog doctor` | Partial: binaries and their libraries; no core files, source or IR ([docs/swarog-doctor.md](docs/swarog-doctor.md)) |
 | GitHub Action [`action/doctor`](action/doctor/README.md) | Partial: in the repository, not released |
 | Keycloak deployment files (compose, realm, key rotation, systemd) | Provided |

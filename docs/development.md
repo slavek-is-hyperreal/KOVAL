@@ -42,8 +42,14 @@ KOVAL_QUEUE_CAPACITY="10" \
 KOVAL_RATE_LIMIT="20" \
 KOVAL_MAX_CONCURRENT_BUILDS="1" \
 KOVAL_SANDBOX="host-unsafe-dev" \
+KOVAL_OIDC_ISSUER="http://127.0.0.1:1/realms/koval" \
 cargo run -p server
 ```
+
+The server does not start without an issuer. For development one where nothing listens is enough: it is asked only when
+an access token arrives. Sign in with break-glass (`cargo run -p server -- admin break-glass --print`, with the same
+`KOVAL_DB`) and export it as `KOVAL_TOKEN`. With a real Keycloak use its realm URL. The tests use a stand-in issuer of
+their own.
 
 Server settings:
 
@@ -54,7 +60,6 @@ Server settings:
 | `KOVAL_PORT` | `8080` | Listen port. |
 | `KOVAL_QUEUE_CAPACITY` | `10` | Jobs that may wait; more are refused with 503. |
 | `KOVAL_RATE_LIMIT` | `20` | Requests per token per 60 s ([api.md](api.md#rate-limiting)). |
-| `KOVAL_ADMIN_TOKEN` | unset | Value of the first admin token (see below). |
 | `KOVAL_LOG_STREAMS_PER_USER`, `KOVAL_LOG_STREAMS_TOTAL` | `4`, `64` | Open live-log streams. |
 | `KOVAL_MAX_CONCURRENT_BUILDS` | `1` | Builds that may run at the same time. Queued jobs wait for a free slot. |
 | `KOVAL_BUILD_TIMEOUT_SECS` | `3600` | Wall-clock limit of one build. On timeout the whole process group is killed. In a VM the limit is at least 30 s, and the jail helper accepts at most 7200 s. |
@@ -66,7 +71,6 @@ Server settings:
 | `KOVAL_BIND` | all interfaces | Listen address. Use `127.0.0.1` behind a local TLS-terminating proxy (the systemd template does). |
 | `KOVAL_PUBLIC_URL` | unset | Base URL written into install scripts, instead of the request's `Host` header. |
 | `KOVAL_ASK_PROBE_LEVEL` | unset | `1`: the install script asks on a terminal how long the probe may measure, unless `?probe=` sets it. |
-| `KOVAL_BCRYPT_COST` | `12` | bcrypt cost, 4 to 31; another value gives a warning and the default. |
 | `KOVAL_WEBHOOK_ALLOW_HTTP`, `KOVAL_WEBHOOK_ALLOW_PRIVATE` | unset | Test-only opt-ins for webhook destinations. Never set them in production. |
 | `KOVAL_SANDBOX` | `firecracker` | Where untrusted builds run: `firecracker` (microVM through the `koval-jail` helper, see `deployment-firecracker.md`), `direct-dev` (Firecracker without the jailer, development only), `host-unsafe-dev` (cargo on the host, development only, never for untrusted code). Unknown values are refused. There is no fallback from the VM to the host. |
 | `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` | unset | Guest kernel and plugin root filesystem. Required unless `KOVAL_SANDBOX=host-unsafe-dev`: without them every job fails with "sandbox not configured". |
@@ -75,7 +79,7 @@ Server settings:
 | `KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB` | `2`, `2048` | VM size (1–4 vCPUs, 128–8192 MiB). |
 | `KOVAL_FC_BIN`, `KOVAL_JAIL_HELPER` | installed paths | Firecracker binary (direct-dev) and the helper path. |
 | `KOVAL_LLVM_PROFDATA` | `llvm-profdata` of the Rust toolchain | `llvm-profdata` used to merge PGO profiles. |
-| `KOVAL_AUTH_MODE`, `KOVAL_OIDC_*` | `legacy` | Keycloak/OIDC settings, see [auth-keycloak.md](auth-keycloak.md). |
+| `KOVAL_OIDC_ISSUER`, `KOVAL_OIDC_*` | (issuer required) | The identity provider, see [auth-keycloak.md](auth-keycloak.md). |
 | `KOVAL_PROVENANCE_KEYS_DIR` | `provenance-keys/` next to the database | Provenance signing keys (mode 0700), see [provenance.md](provenance.md). |
 | `KOVAL_PROVENANCE_REQUIRED` | unset | `1`, `true` or `yes`: a build that cannot be signed fails instead of finishing unsigned. |
 | `KOVAL_BUILDER_ID` | `urn:koval:builder:koval-server` | Builder id written into statements and log checkpoints. |
@@ -91,15 +95,8 @@ the running server, so an update starts an empty cache (see
 Build commands start with a cleared environment. Only `PATH`, `HOME`,
 `USER`, `LANG`, `LC_ALL`, `TMPDIR`, the cargo/rustup variables, the TLS CA
 variables (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `GIT_SSL_CAINFO`) and the proxy
-variables are passed through. Server secrets such as `KOVAL_DB` or
-`KOVAL_ADMIN_TOKEN` are never visible to build scripts.
-
-Upon boot, the server checks the `tokens` table in SQLite (`koval.db`) for an active admin token (a token row with the `is_admin` flag). If none exists, it bootstraps one:
-
-- If `KOVAL_ADMIN_TOKEN` is set (at least 16 characters), that value is stored (hashed) as the admin token. It is never printed.
-- Otherwise a random token is generated and written once to `admin_token` in the database directory (mode 0600). The startup log prints only the file path, never the token. Read it, store it safely, then delete the file.
-
-There is no fixed or default token value. The fixed value that older versions documented is refused as `KOVAL_ADMIN_TOKEN`, and an existing token with that value is revoked at startup. Keep the admin token handy; export it as `KOVAL_TOKEN` to run the curl examples.
+variables are passed through. Server settings such as `KOVAL_DB` are never
+visible to build scripts.
 
 ---
 
@@ -210,7 +207,7 @@ sqlite3 koval.db
   ```
   *(Expected status results: `"queued"`, `"building"`, `"done"`, `"failed"`, `"cancelled"`)*.
 
-* **Add an API token**: do not insert rows by hand. Use `koval token create --name <name>` (an admin token is needed), or `server admin break-glass` on the host for a short-lived admin token. Tokens are stored as a SHA-256 hash with an indexed lookup prefix.
+* **Give somebody access**: do not insert rows by hand. Add them at the identity provider; on the host, `server admin break-glass` makes a short-lived admin token.
 
 ---
 

@@ -22,7 +22,7 @@ koval_lang::languages!("pl");
 pub use client::{ApiClient, ArtifactStream, CancelAnswer, JobStatusView, LogStream, SseEvent};
 pub use config::Config;
 pub use error::{ErrorCode, ExitCode, KovalError};
-pub use token::{ChainTokenSource, ConfigToken, DeviceFlow, EnvToken, ServiceAccount, TokenSource};
+pub use token::{ChainTokenSource, StaticToken, DeviceFlow, EnvToken, ServiceAccount, TokenSource};
 
 /// Version of the machine-readable output contract (`"schema": N`).
 pub const SCHEMA_VERSION: u32 = 1;

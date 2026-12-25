@@ -51,7 +51,7 @@ impl Server {
             .env("KOVAL_BIND", "127.0.0.1")
             .env("KOVAL_PORT", "0")
             .env("KOVAL_QUEUE_CAPACITY", "1")
-            .env("KOVAL_ADMIN_TOKEN", "restart-test-admin-token-0123456789")
+            .env("KOVAL_OIDC_ISSUER", "http://127.0.0.1:1/realms/koval")
             .env("KOVAL_WEBHOOK_ALLOW_HTTP", "1")
             .env("KOVAL_WEBHOOK_ALLOW_PRIVATE", "1")
             .stdout(Stdio::piped())
@@ -141,7 +141,9 @@ fn a_restart_closes_interrupted_jobs_and_runs_the_waiting_ones() {
     let (url, hooks) = receiver();
 
     let c = d.db();
-    let owner: i64 = c.query_row("SELECT id FROM tokens", [], |r| r.get(0)).unwrap();
+    // A principal of the identity provider: it survives the restart.
+    c.execute("INSERT INTO tokens (token_hash, name, created_at, is_active, subject) VALUES ('oidc$owner', 'oidc:owner', '2026-01-01T00:00:00Z', 1, 'owner')", []).unwrap();
+    let owner = c.last_insert_rowid();
     c.execute("INSERT INTO tokens (token_hash, name, created_at, is_active) VALUES ('gone', 'gone', '2026-01-01T00:00:00Z', 0)", []).unwrap();
     let gone = c.last_insert_rowid();
     for t in [owner, gone] {

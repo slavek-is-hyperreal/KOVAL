@@ -56,6 +56,12 @@ impl OidcSettings {
         OidcSettings { issuer: issuer.trim_end_matches('/').to_string(), client_id: CLI_CLIENT_ID.into(), scope: "openid".into(), client_secret: None }
     }
 
+    /// The same, for another client id.
+    pub fn client(mut self, client_id: String) -> Self {
+        self.client_id = client_id;
+        self
+    }
+
     pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Option<Self> {
         let issuer = get("KOVAL_OIDC_ISSUER")?.trim().trim_end_matches('/').to_string();
         if issuer.is_empty() {

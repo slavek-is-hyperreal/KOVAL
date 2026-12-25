@@ -3,6 +3,7 @@ use axum::{
     Router,
 };
 use std::net::SocketAddr;
+#[cfg(test)]
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -64,87 +65,8 @@ use crate::queue::JobQueue;
 use crate::routes::AppState;
 use crate::worker::BuildWorker;
 
-/// Name of the file (inside the database directory) that receives a generated bootstrap token.
-pub const ADMIN_TOKEN_FILE: &str = "admin_token";
-
-/// Convenience wrapper: reads `KOVAL_ADMIN_TOKEN` from the environment and writes
-/// status lines to stdout. A generated token is not written anywhere (no directory).
-pub fn bootstrap_admin_token(conn: &rusqlite::Connection) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    let env_token = std::env::var("KOVAL_ADMIN_TOKEN").ok();
-    bootstrap_admin_token_with(conn, env_token, None, &mut std::io::stdout())
-}
-
-/// Ensures an active admin token exists.
-///
-/// - An env-provided token is stored hashed and never written to `out`.
-/// - A generated token is written once to `<secret_dir>/admin_token` with mode 0600
-///   (when `secret_dir` is given); `out` only receives the file path.
-pub fn bootstrap_admin_token_with(
-    conn: &rusqlite::Connection,
-    env_token: Option<String>,
-    secret_dir: Option<&std::path::Path>,
-    out: &mut dyn std::io::Write,
-) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    if env_token.as_deref() == Some(auth::KNOWN_DEFAULT_ADMIN_TOKEN) {
-        return Err("KOVAL_ADMIN_TOKEN is set to a publicly known value; choose a different secret".into());
-    }
-    if let Some(t) = env_token.as_deref() {
-        if t.len() < 16 {
-            return Err("KOVAL_ADMIN_TOKEN must be at least 16 characters".into());
-        }
-    }
-    // A token equal to the old published default must never stay usable.
-    auth::revoke_known_default_tokens(conn)?;
-
-    if db::has_active_admin(conn)? {
-        return Ok(None);
-    }
-
-    let (admin_token, is_generated) = match env_token {
-        Some(token) => (token, false),
-        None => (auth::generate_token(), true),
-    };
-
-    // Persist the secret file first so a failure cannot leave an admin nobody can use.
-    let token_file = if is_generated {
-        match secret_dir {
-            Some(dir) => {
-                let path = dir.join(ADMIN_TOKEN_FILE);
-                write_secret_file(&path, &admin_token)?;
-                Some(path)
-            }
-            None => None,
-        }
-    } else {
-        None
-    };
-
-    auth::store_token(
-        conn,
-        &admin_token,
-        "Default Admin Token",
-        &crate::clock::now_stored(),
-        true,
-    )?;
-
-    if is_generated {
-        writeln!(out, "Admin bootstrap: KOVAL_ADMIN_TOKEN is not set; a random admin token was generated.")?;
-        match token_file {
-            Some(path) => {
-                writeln!(out, "Admin bootstrap: token written once to {} (mode 0600). Read it, store it safely, then delete the file.", path.display())?;
-            }
-            None => {
-                writeln!(out, "Admin bootstrap: no secret directory available; the generated token was not persisted.")?;
-            }
-        }
-    } else {
-        writeln!(out, "Admin bootstrap: admin token created from KOVAL_ADMIN_TOKEN.")?;
-    }
-    Ok(Some(admin_token))
-}
-
-/// Writes `secret` to `path`, replacing any existing file, readable by the owner only.
-pub(crate) fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io::Result<()> {
+/// Writes a secret into a file that only its owner can read.
+fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io::Result<()> {
     use std::io::Write as _;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
@@ -164,6 +86,40 @@ pub(crate) fn write_secret_file(path: &std::path::Path, secret: &str) -> std::io
     f.sync_all()
 }
 
+/// Every route of the server, with what stands in front of them.
+fn router(state: AppState) -> Router {
+    let routes = Router::new()
+        .route("/build", post(routes::build::build_handler))
+        .route("/plan", post(routes::plan::plan_handler))
+        .route("/build/:id/status", get(routes::status::status_handler))
+        .route("/build/:id/binary", get(routes::binary::binary_handler))
+        .route("/build/:id/log", get(routes::log::log_handler))
+        .route("/build/:id/log/stream", get(routes::log::log_stream_handler))
+        .route("/build/:id/cancel", post(routes::cancel::cancel_handler))
+        .route("/build/:id/provenance", get(routes::provenance::bundle_handler))
+        .route("/keys", get(routes::provenance::keys_handler))
+        .route("/log/checkpoint", get(routes::provenance::checkpoint_handler))
+        .route("/webhooks", post(routes::webhooks::register_webhook_handler).get(routes::webhooks::list_webhooks_handler))
+        .route("/webhooks/:id", axum::routing::delete(routes::webhooks::delete_webhook_handler))
+        .route("/tokens", get(routes::tokens::list_tokens_handler))
+        .route("/tokens/:id", axum::routing::delete(routes::tokens::delete_token_handler))
+        .route("/tokens/:id/restore", post(routes::tokens::restore_token_handler))
+        .route("/auth/config", get(routes::auth_config::auth_config_handler))
+        .route("/", get(|| async { "KOVAL server. The panel is the program koval-panel, the command line is koval.\n" }))
+        .route("/jobs", get(routes::jobs::list_jobs_handler))
+        .route("/whoami", get(routes::whoami::whoami_handler))
+        .route("/install/:project", get(routes::install::install_script_handler))
+        .route("/probe/static/:arch", get(routes::install::static_probe_handler))
+        .route("/forge/install", post(routes::install::forge_install_handler))
+        .route("/pgo/profiles/:instrument_job_id", post(routes::pgo::upload_profiles_handler))
+        .route("/pgo/profiles/:instrument_job_id/merged.profdata", get(routes::pgo::get_merged_profile_handler));
+    signin::guard(routes, &state)
+        .fallback(apierr::not_found_fallback)
+        .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), routes::oidc_prefetch))
+        .with_state(state)
+}
+
 #[tokio::main]
 async fn main() {
     // Local administration (no HTTP): `server admin break-glass ...`
@@ -179,7 +135,17 @@ async fn main() {
     if args.get(1).map(|s| s.as_str()) == Some("admin") {
         std::process::exit(admin::run(&args[2..]));
     }
+    // Who may come in is read before anything is touched: a server that
+    // refuses to start leaves the database as it was.
+    let oidc_cfg = oidc::config_from_lookup(&|k| std::env::var(k).ok()).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
     println!("Starting Koval Server...");
+    println!("Identity provider: {}", oidc_cfg.issuer);
+    if std::env::var_os("KOVAL_ADMIN_TOKEN").is_some() {
+        eprintln!("KOVAL_ADMIN_TOKEN is ignored: there are no API tokens any more.\nKOVAL_ADMIN_TOKEN jest pomijane: tokenów API już nie ma.");
+    }
 
     // 1. Load configuration from environment variables
     let db_path = std::env::var("KOVAL_DB").unwrap_or_else(|_| "koval.db".to_string());
@@ -223,19 +189,13 @@ async fn main() {
     // 2. Initialize Persistent Database
     let conn = db::init_db(&db_path).expect("Failed to initialize database");
     
-    // 3. Bootstrap default developer token if table is empty
-    let secret_dir = std::path::Path::new(&db_path)
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
-    let _ = bootstrap_admin_token_with(
-        &conn,
-        std::env::var("KOVAL_ADMIN_TOKEN").ok(),
-        Some(&secret_dir),
-        &mut std::io::stdout(),
-    )
-    .expect("Failed to bootstrap default admin token");
+    // 3. API tokens of earlier versions stop working, before their waiting
+    // jobs could be put back into the queue.
+    let switched_off = db::deactivate_api_tokens(&conn).expect("Failed to switch off old API tokens");
+    if switched_off > 0 {
+        println!("Switched off {switched_off} API token(s) of an earlier version: people and machines sign in through the identity provider now.");
+        println!("Wyłączono tokeny API z poprzedniej wersji ({switched_off}): ludzie i maszyny logują się teraz przez dostawcę tożsamości.");
+    }
 
     let shared_conn = Arc::new(Mutex::new(conn));
 
@@ -249,14 +209,9 @@ async fn main() {
         println!("Merged {merged} old rebuild log(s) into their job logs.");
     }
 
-    // 5. Authentication settings
-    let (auth_mode, oidc_cfg) = oidc::config_from_lookup(&|k| std::env::var(k).ok()).unwrap_or_else(|e| panic!("{e}"));
-    println!("Auth mode: {:?}", auth_mode);
-    let auth = auth::AuthSettings {
-        mode: auth_mode,
-        oidc: oidc_cfg.map(|c| Arc::new(oidc::OidcVerifier::new(c))),
-        signin: Default::default(),
-    };
+    // 5. Authentication settings. The provider is not asked yet: break-glass
+    // works while it is down.
+    let auth = auth::AuthSettings { oidc: Arc::new(oidc::OidcVerifier::new(oidc_cfg)), signin: Default::default() };
     // Bind the port now: a clash ends the start before any job is touched.
     // KOVAL_BIND: listen address (default 0.0.0.0 for containers; use
     // 127.0.0.1 behind a local TLS-terminating reverse proxy).
@@ -305,36 +260,7 @@ async fn main() {
         plans: Default::default(),
     };
 
-    let routes = Router::new()
-        .route("/build", post(routes::build::build_handler))
-        .route("/plan", post(routes::plan::plan_handler))
-        .route("/build/:id/status", get(routes::status::status_handler))
-        .route("/build/:id/binary", get(routes::binary::binary_handler))
-        .route("/build/:id/log", get(routes::log::log_handler))
-        .route("/build/:id/log/stream", get(routes::log::log_stream_handler))
-        .route("/build/:id/cancel", post(routes::cancel::cancel_handler))
-        .route("/build/:id/provenance", get(routes::provenance::bundle_handler))
-        .route("/keys", get(routes::provenance::keys_handler))
-        .route("/log/checkpoint", get(routes::provenance::checkpoint_handler))
-        .route("/webhooks", post(routes::webhooks::register_webhook_handler).get(routes::webhooks::list_webhooks_handler))
-        .route("/webhooks/:id", axum::routing::delete(routes::webhooks::delete_webhook_handler))
-        .route("/tokens", post(routes::tokens::create_token_handler).get(routes::tokens::list_tokens_handler))
-        .route("/tokens/:id", axum::routing::delete(routes::tokens::delete_token_handler))
-        .route("/tokens/:id/restore", post(routes::tokens::restore_token_handler))
-        .route("/auth/config", get(routes::auth_config::auth_config_handler))
-        .route("/", get(|| async { "KOVAL server. The panel is the program koval-panel, the command line is koval.\n" }))
-        .route("/jobs", get(routes::jobs::list_jobs_handler))
-        .route("/whoami", get(routes::whoami::whoami_handler))
-        .route("/install/:project", get(routes::install::install_script_handler))
-        .route("/probe/static/:arch", get(routes::install::static_probe_handler))
-        .route("/forge/install", post(routes::install::forge_install_handler))
-        .route("/pgo/profiles/:instrument_job_id", post(routes::pgo::upload_profiles_handler))
-        .route("/pgo/profiles/:instrument_job_id/merged.profdata", get(routes::pgo::get_merged_profile_handler));
-    let app = signin::guard(routes, &state)
-        .fallback(apierr::not_found_fallback)
-        .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
-        .layer(axum::middleware::from_fn_with_state(state.clone(), routes::oidc_prefetch))
-        .with_state(state);
+    let app = router(state);
 
     println!("Koval API listening on http://{}...", addr);
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
@@ -1437,42 +1363,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_secure_default_token_generation_case_25() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let conn = db::init_db(":memory:").unwrap();
-
-        std::env::set_var("KOVAL_ADMIN_TOKEN", "test-env-token-123");
-        let token_from_env = bootstrap_admin_token(&conn).unwrap().unwrap();
-        assert_eq!(token_from_env, "test-env-token-123");
-
-        let active_tokens = db::get_active_tokens(&conn).unwrap();
-        assert_eq!(active_tokens.len(), 1);
-        assert_eq!(active_tokens[0].name, "Default Admin Token");
-
-        let authenticated_token = auth::authenticate_and_rate_limit(
-            &conn,
-            "test-env-token-123",
-            crate::clock::now(),
-            100,
-        ).unwrap();
-        assert_eq!(authenticated_token.name, "Default Admin Token");
-
-        std::env::remove_var("KOVAL_ADMIN_TOKEN");
-        let conn2 = db::init_db(":memory:").unwrap();
-
-        let generated_token = bootstrap_admin_token(&conn2).unwrap().unwrap();
-        assert!(generated_token.starts_with("koval_"));
-
-        let authenticated_token2 = auth::authenticate_and_rate_limit(
-            &conn2,
-            &generated_token,
-            crate::clock::now(),
-            100,
-        ).unwrap();
-        assert_eq!(authenticated_token2.name, "Default Admin Token");
-    }
-
-    #[tokio::test]
     async fn test_integration_pgo_upload_limits_case_31() {
         let (app, conn_mutex, _queue, _rx) = build_test_router();
 
@@ -1538,9 +1428,6 @@ mod tests {
         );
     }
 
-    // Serializes tests that touch process-wide environment variables.
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
-
     fn tokens_test_app(conn: rusqlite::Connection) -> Router {
         let (queue, _rx) = JobQueue::new(5);
         let state = AppState {
@@ -1553,7 +1440,7 @@ mod tests {
             plans: Default::default(),
         };
         Router::new()
-            .route("/tokens", post(routes::tokens::create_token_handler).get(routes::tokens::list_tokens_handler))
+            .route("/tokens", get(routes::tokens::list_tokens_handler))
             .route("/tokens/:id", axum::routing::delete(routes::tokens::delete_token_handler))
             .route("/tokens/:id/restore", post(routes::tokens::restore_token_handler))
             .route("/whoami", get(routes::whoami::whoami_handler))
@@ -1591,7 +1478,6 @@ mod tests {
         let app = tokens_test_app(conn);
         let bearer = format!("Bearer {}", user_token);
         for (method, uri, body) in [
-            ("POST", "/tokens", r#"{"name":"x"}"#),
             ("GET", "/tokens", ""),
             ("DELETE", "/tokens/1", ""),
         ] {
@@ -1607,89 +1493,66 @@ mod tests {
         }
     }
 
+    /// Also one that start-up has not switched off yet: the row is active.
     #[tokio::test]
-    async fn admin_is_db_flag_not_literal() {
+    async fn an_active_old_token_gets_401_on_every_route() {
+        const OLD: &str = "koval_0123456789abcdef_0123456789abcdef0123456789abcdef";
         let conn = db::init_db(":memory:").unwrap();
-        {
-            let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            std::env::set_var("KOVAL_ADMIN_TOKEN", "s3cret-long-value-0123");
-            let r = bootstrap_admin_token(&conn);
-            std::env::remove_var("KOVAL_ADMIN_TOKEN");
-            r.unwrap();
+        let now = crate::clock::now_stored();
+        db::insert_token_ex(&conn, &auth::hash_token_fast(OLD), "Default Admin Token", &now, Some(&auth::lookup_prefix(OLD)), true).unwrap();
+        const J: &str = "00000000-0000-0000-0000-000000000001";
+        db::insert_job(&conn, J, 1, "https://example.com/r", "main", &Default::default(), &now, "pgo_instrument", None).unwrap();
+        let (queue, _rx) = JobQueue::new(5);
+        let state = AppState {
+            conn: Arc::new(Mutex::new(conn)),
+            queue: Arc::new(queue),
+            artifacts_dir: PathBuf::from("/nonexistent"),
+            rate_limit_limit: 1000,
+            auth: Default::default(),
+            streams: Default::default(),
+            plans: Default::default(),
+        };
+        let json = ("application/json", "{}");
+        let form = ("multipart/form-data; boundary=x", "--x--\r\n");
+        let hardware = serde_json::to_string(&schema::HardwareProfile::default()).unwrap();
+        let profile = ("application/json", hardware.as_str());
+        let under = |p: &str| format!("/build/{J}/{p}");
+        for (method, uri, (kind, body)) in [
+            ("POST", "/build".to_string(), json),
+            ("POST", "/plan".to_string(), json),
+            ("GET", under("status"), json),
+            ("GET", under("binary"), json),
+            ("GET", under("log"), json),
+            ("GET", under("log/stream"), json),
+            ("POST", under("cancel"), json),
+            ("GET", under("provenance"), json),
+            ("POST", "/webhooks".to_string(), json),
+            ("GET", "/webhooks".to_string(), json),
+            ("DELETE", "/webhooks/1".to_string(), json),
+            ("GET", "/tokens".to_string(), json),
+            ("DELETE", "/tokens/1".to_string(), json),
+            ("POST", "/tokens/1/restore".to_string(), json),
+            ("GET", "/jobs?all=true".to_string(), json),
+            ("GET", "/whoami".to_string(), json),
+            // (its body is read before the sign-in, so it has to be a profile)
+            ("POST", "/forge/install?project=https://example.com/r&ref=main".to_string(), profile),
+            ("POST", format!("/pgo/profiles/{J}"), form),
+            ("GET", format!("/pgo/profiles/{J}/merged.profdata"), json),
+        ] {
+            let req = Request::builder()
+                .method(method)
+                .uri(&uri)
+                .header(header::CONTENT_TYPE, kind)
+                .header(header::AUTHORIZATION, format!("Bearer {OLD}"))
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            // Fewer requests than the limit of failed sign-ins: each is a 401.
+            let res = router(state.clone()).oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{method} {uri}");
         }
-        let app = tokens_test_app(conn);
-        let req = Request::builder()
-            .method("POST")
-            .uri("/tokens")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::AUTHORIZATION, "Bearer s3cret-long-value-0123")
-            .body(Body::from(r#"{"name":"x"}"#))
-            .unwrap();
-        let res = app.oneshot(req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::CREATED);
-    }
-
-    #[tokio::test]
-    async fn token_equal_to_old_literal_is_not_admin() {
-        let conn = db::init_db(":memory:").unwrap();
-        auth::store_token(&conn, "koval_tkn_default_admin", "Plain", &crate::clock::now_stored(), false).unwrap();
-        let app = tokens_test_app(conn);
-        let req = Request::builder()
-            .method("GET")
-            .uri("/tokens")
-            .header(header::AUTHORIZATION, "Bearer koval_tkn_default_admin")
-            .body(Body::empty())
-            .unwrap();
-        let res = app.oneshot(req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::FORBIDDEN);
-    }
-
-    #[test]
-    fn bootstrap_rejects_known_default_token() {
-        let conn = db::init_db(":memory:").unwrap();
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::set_var("KOVAL_ADMIN_TOKEN", "koval_tkn_default_admin");
-        let r = bootstrap_admin_token(&conn);
-        std::env::remove_var("KOVAL_ADMIN_TOKEN");
-        assert!(r.is_err());
-    }
-
-    fn test_scratch_dir(name: &str) -> PathBuf {
-        let d = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("target")
-            .join("test-tmp")
-            .join(format!("{}_{}", name, std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
-    #[test]
-    fn bootstrap_does_not_log_env_token() {
-        let conn = db::init_db(":memory:").unwrap();
-        let mut out: Vec<u8> = Vec::new();
-        let secret = "env-admin-secret-value-0123456789";
-        bootstrap_admin_token_with(&conn, Some(secret.to_string()), None, &mut out).unwrap();
-        let text = String::from_utf8_lossy(&out);
-        assert!(!text.contains(secret), "env token leaked to log output: {}", text);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn generated_bootstrap_token_goes_to_0600_file_not_log() {
-        use std::os::unix::fs::PermissionsExt;
-        let conn = db::init_db(":memory:").unwrap();
-        let dir = test_scratch_dir("bootstrap_file");
-        let mut out: Vec<u8> = Vec::new();
-        let token = bootstrap_admin_token_with(&conn, None, Some(&dir), &mut out).unwrap().unwrap();
-        let text = String::from_utf8_lossy(&out);
-        assert!(!text.contains(&token), "generated token leaked to log output");
-        let file = dir.join("admin_token");
-        assert!(text.contains(file.to_string_lossy().as_ref()), "log should name the file");
-        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
-        assert_eq!(mode & 0o077, 0, "token file must not be group/world accessible");
-        assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), token);
-        let _ = std::fs::remove_file(&file);
+        // Making one is gone.
+        let req = Request::builder().method("POST").uri("/tokens").header(header::AUTHORIZATION, format!("Bearer {OLD}")).body(Body::empty()).unwrap();
+        assert_eq!(router(state).oneshot(req).await.unwrap().status(), StatusCode::METHOD_NOT_ALLOWED);
     }
 
     async fn get_status(app: &Router, uri: &str, bearer: &str) -> StatusCode {

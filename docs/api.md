@@ -9,28 +9,26 @@ Welcome to the Koval HTTP API reference! This document provides all the informat
 ## Global API Rules
 
 ### Authentication
-Every request except the ones marked "public" below requires an `Authorization` header with a bearer token. The token is either a KOVAL API token or, when Keycloak authentication is enabled (`KOVAL_AUTH_MODE=both` or `oidc`), a Keycloak access token (see [auth-keycloak.md](auth-keycloak.md)).
+Every request except the ones marked "public" below requires an `Authorization` header with a bearer token. The token is an access token of the server's identity provider (see [auth-keycloak.md](auth-keycloak.md)), or a short-lived break-glass token made on the server host. There are no API tokens.
 
 ```http
 Authorization: Bearer <token>
 ```
 
-- A missing, invalid, expired or revoked token gets `401`. After many failed sign-ins from one client address, an invalid API token gets `429` instead (see [Rate Limiting](#rate-limiting)).
-- A valid Keycloak token without enough role gets `403` with the code `KV-A0003` in the body. Legacy API tokens are not role-scoped: they can use every route except the administrator routes, which need the admin flag.
+- A missing, invalid, expired or revoked token gets `401`. After many failed sign-ins from one client address, a bearer that is no JWT gets `429` instead (see [Rate Limiting](#rate-limiting)).
+- A valid access token without enough role gets `403` with the code `KV-A0003` in the body. A break-glass token is an administrator's and may do everything.
 - A request body that is not valid JSON for the endpoint gets `422`.
 - Request bodies are limited to 50 MiB.
 - Timestamps the server stores are ISO 8601 in UTC, written with the offset `+00:00` (the examples below use `Z` for brevity).
 
-Required permission per endpoint (Keycloak role, each role includes the one above it):
+Required permission per endpoint (role, each role includes the one above it):
 
 | Permission | Endpoints |
 |---|---|
 | public (no token) | `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /keys`, `GET /log/checkpoint`, `GET /` (one line of text) |
 | `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
 | `koval-build` | `POST /build`, `POST /plan`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
-| `koval-admin` | `POST /tokens`, `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore` |
-
-Operators: replace API tokens that were created by a server version older than 17 December 2026 (make a new one with `POST /tokens`, then revoke the old one with `DELETE /tokens/{id}`).
+| `koval-admin` | `GET /tokens`, `DELETE /tokens/{id}`, `POST /tokens/{id}/restore` |
 
 ### Error Bodies
 Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
@@ -42,17 +40,16 @@ Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP stat
 `code` is a stable catalogue code (see `koval schema --errors`), `message` is for humans. The code follows the status: `401` `KV-A0002`, `403` `KV-A0003`, `404` `KV-N0001` (including unknown routes), `429` `KV-R0001`, `400`/`422` `KV-U0004`, `5xx` `KV-I0001`. For `5xx` the message is generic, `internal error (ref <id>)`; the detail is only in the server log under the same ref. Exceptions: cancelling a finished job is `409` `KV-C0002`; a build that `POST /plan` sees would fail is `422` with its `KV-B` code; the deadline of `POST /plan` is `504` `KV-I0004`, with its own message. Clients should key on `code`, not on the message text. Successful responses such as the build log or the install script are unaffected.
 
 ### Rate Limiting
-The API enforces a sliding-window rate limit per token (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`). Every authenticated request counts, with one exception: `GET /build/{id}/status` polls are counted in a separate bucket with six times the limit (default 120 per 60 seconds), so waiting for a job does not use up the budget for other requests.
+The API enforces a sliding-window rate limit per principal (default 20 requests per 60 seconds, set by the server variable `KOVAL_RATE_LIMIT`). Every authenticated request counts, with one exception: `GET /build/{id}/status` polls are counted in a separate bucket with six times the limit (default 120 per 60 seconds), so waiting for a job does not use up the budget for other requests.
 - **Exceeding the limit**: the server returns `429 Too Many Requests` (`KV-R0001`) with a `Retry-After` header (seconds).
 - `koval job wait` polls every 4 seconds by default and, on a `429`, waits for `Retry-After` and keeps going.
-- **Failed sign-ins** with an API token are also limited per client address: after 20 within 60 seconds, further ones get the same `429` with `Retry-After`. A valid token is not refused because of failures of others at its address. The address is that of the connection (an IPv6 one counts by its /64); forwarded headers are not read, so everybody behind one reverse proxy shares one count of failures.
-- The first use of an API token made by a server version older than 17 December 2026 may get `429`; try again.
+- **Failed sign-ins** with a bearer that is no JWT (that is, guesses at a break-glass token) are also limited per client address: after 20 within 60 seconds, further ones get the same `429` with `Retry-After`. A valid token is not refused because of failures of others at its address. The address is that of the connection (an IPv6 one counts by its /64); forwarded headers are not read, so everybody behind one reverse proxy shares one count of failures.
 
 ### Build Caching
 To optimize delivery and avoid redundant CPU resource consumption, Koval automatically caches successful build artifacts:
 - **When**: the worker consults the cache after it has fetched the requested ref and evaluated `koval.toml`, so the key reflects what would actually be built.
 - **Cache Key**: SHA-256 of a canonical JSON document of the inputs of the build, including the identity of the running server, the guest image, the **resolved commit SHA**, the effective flags and the normalised hardware profile; the full list is in [architecture.md](architecture.md#cache-key-and-optimization-mapping).
-- **Sharing**: none. Every user has an own cache; what one user built is never served to another, and the same program is built once per user. A user is the principal of the request: a Keycloak identity (`sub`; all its access tokens, and a service account has its own), or one legacy API token. Two legacy tokens of one person are two users, and a token that replaces another starts with an empty cache. An administrator has an own cache like everybody else; separate administrator access to other users' entries is planned and does not exist yet.
+- **Sharing**: none. Every user has an own cache; what one user built is never served to another, and the same program is built once per user. A user is the principal of the request: an identity of the provider (`sub`; all its access tokens, and a service account has its own), or one break-glass token. An administrator has an own cache like everybody else; separate administrator access to other users' entries is planned and does not exist yet.
 - **After an update of the server** the cache starts from zero: the first build of each project is slower again, and `plan` answers `miss` until then. A restart without an update keeps the cache. See [architecture.md](architecture.md#cache-key-and-optimization-mapping).
 - **Cache Hit**: every request creates a new job owned by the caller. On a hit the worker copies the cached archive under the new job id and marks the job `done` without compiling.
 - **Not cached**: PGO instrumentation builds (`pgo_instrument`) are never stored in or served from the cache.
@@ -73,7 +70,7 @@ Public facts a client needs to find the identity provider; no secrets.
 { "schema": 1, "mode": "oidc", "issuer": "https://idp.example/realms/koval", "audience": "koval-api", "cli_client_id": "koval-cli" }
 ```
 
-- `mode` is `legacy`, `both` or `oidc`; `issuer` is `null` in `legacy` mode.
+- `mode` is always `oidc` and `issuer` is never `null` (fields kept for older clients).
 - The CLI uses it when no issuer is configured (see [cli.md](cli.md#7-authentication-token-sources-and-keycloak-login) and [auth-keycloak.md](auth-keycloak.md#issuer-discovery)).
 
 #### `GET /whoami`
@@ -84,9 +81,9 @@ Returns the identity of the calling token.
 { "name": "oidc:alice", "is_admin": false, "sub": "00000000-0000-0000-0000-000000000000" }
 ```
 
-- **name**: the token name; for a Keycloak principal `oidc:` plus the preferred user name.
+- **name**: the token name; for a principal of the identity provider `oidc:` plus the preferred user name.
 - **is_admin**: whether the caller has administrator rights.
-- **sub**: the Keycloak subject, or `legacy:<id>` for an API token.
+- **sub**: the subject at the identity provider, or `legacy:<id>` for break-glass.
 - **200 OK**: token valid. **401**: missing, invalid or revoked token.
 
 The panel uses `is_admin` only to decide what to display. Every admin operation is authorised again by the server.
@@ -781,110 +778,49 @@ If the destination server fails to respond (or returns a status outside the `2xx
 
 ---
 
-### 5. Token Management
+### 5. Account Management
 
-Administrative endpoints to manage access tokens for target compilation environments.
+Who may come in is decided at the identity provider. These endpoints let an administrator see who has used KOVAL, block an account here and unblock it.
 
 > [!IMPORTANT]
-> **Administrative Restrictions:**
-> The caller must be an administrator: a Keycloak token with the `koval-admin` role, or a legacy token that carries the admin flag (the bootstrapped administrator token, taken from `KOVAL_ADMIN_TOKEN` or generated at first start; the break-glass token of `oidc` mode also counts). Tokens created through `POST /tokens` are never administrators. In `oidc` mode these endpoints are for managing Keycloak principal rows; see [auth-keycloak.md](auth-keycloak.md).
+> The caller must be an administrator: a token with the `koval-admin` role, or a break-glass token.
 
-#### A. Create a Bearer Token
-`POST /tokens`
-
-Generates and registers a new active client Bearer token.
-
-##### Request Headers
-- `Authorization: Bearer <token>` (Required)
-- `Content-Type: application/json` (Required)
-
-##### Request Schema (JSON)
-- **name** (String, Required): Name/identifier for the token (e.g. `"prod-build-box-1"`).
-
-##### Response Schema
-- **201 Created**: Token created successfully.
-  - **id** (Integer): Database row identifier.
-  - **plaintext_token** (String): **Plaintext string displayed ONCE. It is stored only as a hash and cannot be recovered if lost.**
-  - **name** (String): Saved token identifier label.
-  ```json
-  {
-    "id": 2,
-    "plaintext_token": "koval_0123456789abcdef_0123456789abcdef0123456789abcdef",
-    "name": "prod-build-box-1"
-  }
-  ```
-- **401 Unauthorized**: Missing or invalid authentication token.
-- **403 Forbidden**: Access denied — Administrator privileges required.
-
-##### Example Command
-```bash
-curl -X POST http://localhost:8080/tokens \
-  -H "Authorization: Bearer $KOVAL_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "prod-build-box-1"
-  }'
-```
-
----
-
-#### B. List Registered Tokens
+#### B. List Accounts
 `GET /tokens`
 
-Lists all registered active tokens in the system.
-
 ##### Request Headers
 - `Authorization: Bearer <token>` (Required)
 
 ##### Response Schema
-- **200 OK**: Active tokens retrieved. Returns a JSON array of objects:
-  - **id** (Integer): Token ID.
-  - **name** (String): Token identifier label.
-  - **created_at** (String): ISO 8601 registration timestamp.
-  - **oidc** (Boolean): `true` for a Keycloak principal row, `false` for a legacy token.
-  - **active** (Boolean): `false` for a blocked principal (only listed with `include_oidc`).
-
-  Without a query parameter only active legacy tokens are returned. `GET /tokens?include_oidc=true` also returns Keycloak principal rows (users and service accounts that have used Koval), including blocked ones.
+- **200 OK**: a JSON array of the principals of the identity provider that have used KOVAL (blocked ones too) and of a break-glass token that still works:
+  - **id** (Integer): row id.
+  - **name** (String): `oidc:` plus the preferred user name, or `break-glass`.
+  - **created_at** (String): ISO 8601.
+  - **oidc** (Boolean): `true` for a principal, `false` for break-glass.
+  - **active** (Boolean): `false` for a blocked principal.
   ```json
-  [
-    {
-      "id": 1,
-      "name": "Default Admin Token",
-      "created_at": "2026-05-17T18:00:00Z",
-      "oidc": false,
-      "active": true
-    },
-    {
-      "id": 2,
-      "name": "prod-build-box-1",
-      "created_at": "2026-05-17T18:05:00Z",
-      "oidc": false,
-      "active": true
-    }
-  ]
+  [{ "id": 2, "name": "oidc:alice", "created_at": "2026-12-25T18:05:00Z", "oidc": true, "active": true }]
   ```
 - **401 / 403**: not authenticated / not an administrator.
 
-##### Example Command
 ```bash
-curl -X GET http://localhost:8080/tokens \
-  -H "Authorization: Bearer $KOVAL_TOKEN"
+curl -X GET http://localhost:8080/tokens -H "Authorization: Bearer $KOVAL_TOKEN"
 ```
 
 ---
 
-#### C. Revoke a Bearer Token
+#### C. Block an Account
 `DELETE /tokens/{id}`
 
-Revokes/deactivates a registered Bearer token by its ID.
+Blocks a principal, or ends a break-glass token, by its id.
 
 ##### Request Headers
 - `Authorization: Bearer <token>` (Required)
 
 ##### Path Parameters
-- **id** (Integer, Required): The unique ID of the target token to revoke.
+- **id** (Integer, Required): the row id of section B.
 
-Revoking a Keycloak principal row blocks that user or service account in Koval (restore with section D); revoking a legacy token is permanent.
+Revoking a principal blocks that user or service account in KOVAL (restore with section D); revoking a break-glass token is permanent.
 
 Revoking also ends the principal's work, in one step:
 
@@ -892,13 +828,13 @@ Revoking also ends the principal's work, in one step:
 - Running jobs are stopped as by a cancel request (section 3e) and end `cancelled`. A job that is already signing its result finishes as `done`.
 - The principal's webhooks are deactivated. No new delivery starts, also not for the jobs named above; a delivery already on its way may still arrive.
 
-These jobs have `error_msg` `KV-C0001: cancelled: the account that asked for it is not active`, which an administrator reads with `GET /build/{id}/status`. Other tokens and users, of the same person too, keep their jobs and webhooks. A request that was being handled during the revocation is answered `401`.
+These jobs have `error_msg` `KV-C0001: cancelled: the account that asked for it is not active`, which an administrator reads with `GET /build/{id}/status`. Other accounts keep their jobs and webhooks. A request that was being handled during the revocation is answered `401`.
 
 ##### Response Schema
-- **204 No Content**: Token successfully revoked.
+- **204 No Content**: revoked.
 - **401 Unauthorized**: Missing or invalid authentication token.
 - **403 Forbidden**: Access denied — Administrator privileges required.
-- **404 Not Found** (`KV-N0001`): No token with this id.
+- **404 Not Found** (`KV-N0001`): No row with this id.
 
 ##### Example Command
 ```bash
@@ -908,15 +844,15 @@ curl -X DELETE http://localhost:8080/tokens/2 \
 
 ---
 
-#### D. Restore a Keycloak Principal
+#### D. Restore a Blocked Account
 `POST /tokens/{id}/restore`
 
-Unblocks a Keycloak principal row that an administrator revoked with `DELETE /tokens/{id}`. Admin only. The server records who restored it and when.
+Unblocks a principal that an administrator revoked with `DELETE /tokens/{id}`. Admin only. The server records who restored it and when.
 
 A restored principal can use Koval again. Cancelled jobs stay cancelled and deactivated webhooks stay deactivated: start the jobs and register the webhooks again.
 
 - **204 No Content**: restored (also when the row was not blocked).
-- **400 Bad Request** (`KV-U0004`): the row is a legacy or break-glass token; revoked legacy tokens stay revoked.
+- **400 Bad Request** (`KV-U0004`): the row is no principal; a revoked token stays revoked.
 - **401 / 403**: not authenticated / not an administrator.
 - **404 Not Found**: no such row.
 
@@ -990,6 +926,8 @@ Generates and serves a POSIX-compliant shell script configured specifically for 
 
 ##### Path Parameters
 - **project** (String, Required): URL-encoded `https://` repository URL (e.g. `https%3A%2F%2Fgithub.com%2Fexample%2Fproject`); a job for any other URL fails. Public endpoint: no token is needed to download the script.
+
+The script uses one bearer for the whole run: submitting, waiting and downloading. There is no long-lived token to give it. An access token of the identity provider lives a few minutes (5 with the shipped Keycloak), so a build that takes longer ends the script with `401`; only a break-glass token outlasts it. Ordinary users build with `koval build`, which renews its token.
 
 ##### Query Parameters
 - **ref** (String, Optional): Git branch, tag, or commit reference to compile (default: `"HEAD"`, the project's default branch).

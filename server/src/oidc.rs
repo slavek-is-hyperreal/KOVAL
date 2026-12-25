@@ -16,24 +16,6 @@ pub const JWKS_MIN_REFETCH: Duration = Duration::from_secs(30);
 /// Allowed clock skew for `exp` and `nbf`.
 pub const CLOCK_SKEW_S: u64 = 60;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AuthMode {
-    Legacy,
-    Both,
-    Oidc,
-}
-
-impl AuthMode {
-    pub fn parse(s: &str) -> Result<Self, String> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "" | "legacy" => Ok(AuthMode::Legacy),
-            "both" => Ok(AuthMode::Both),
-            "oidc" => Ok(AuthMode::Oidc),
-            other => Err(format!("KOVAL_AUTH_MODE must be legacy, both or oidc, got '{other}'")),
-        }
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct OidcConfig {
     pub issuer: String,
@@ -43,6 +25,8 @@ pub struct OidcConfig {
     pub algs: Vec<Algorithm>,
     /// Accepted `azp` values (the OAuth client that obtained the token).
     pub allowed_clients: Vec<String>,
+    /// The public client `koval login` uses, announced by `GET /auth/config`.
+    pub cli_client_id: String,
 }
 
 fn list(s: &str) -> Vec<String> {
@@ -71,17 +55,29 @@ pub fn parse_alg(name: &str) -> Result<Algorithm, String> {
     }
 }
 
+/// The sentence a server stops with when it is not told who may come in.
+fn needs_issuer(en: &str, pl: &str) -> String {
+    format!(
+        "koval-server: {en}: KOVAL lets people in only through an identity provider, so set KOVAL_OIDC_ISSUER to its issuer address (docs/auth-keycloak.md).\n\
+         koval-server: {pl}: KOVAL wpuszcza tylko przez dostawcę tożsamości, więc ustaw KOVAL_OIDC_ISSUER na adres wystawcy (docs/auth-keycloak.md)."
+    )
+}
+
 /// Reads the whole auth configuration through `get` (not `std::env` directly,
-/// so tests do not race on the process environment).
-pub fn config_from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<(AuthMode, Option<OidcConfig>), String> {
-    let mode = AuthMode::parse(&get("KOVAL_AUTH_MODE").unwrap_or_default())?;
-    if mode == AuthMode::Legacy {
-        return Ok((mode, None));
+/// so tests do not race on the process environment). `KOVAL_AUTH_MODE` is
+/// empty or `oidc`; the API-token modes of earlier versions are refused.
+pub fn config_from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<OidcConfig, String> {
+    let mode = get("KOVAL_AUTH_MODE").unwrap_or_default().trim().to_ascii_lowercase();
+    if !(mode.is_empty() || mode == "oidc") {
+        return Err(needs_issuer(
+            &format!("KOVAL_AUTH_MODE={mode} no longer exists, remove it"),
+            &format!("KOVAL_AUTH_MODE={mode} już nie istnieje, usuń to ustawienie"),
+        ));
     }
     let issuer = get("KOVAL_OIDC_ISSUER")
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty())
-        .ok_or("KOVAL_OIDC_ISSUER is required when KOVAL_AUTH_MODE is both or oidc")?;
+        .ok_or_else(|| needs_issuer("no identity provider is configured", "nie ustawiono dostawcy tożsamości"))?;
     if !schema::issuer_url_is_acceptable(&issuer) {
         return Err("KOVAL_OIDC_ISSUER must be https (plain http only for loopback)".into());
     }
@@ -91,10 +87,11 @@ pub fn config_from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<(AuthM
     if algs.is_empty() {
         return Err("KOVAL_OIDC_ALGS is empty".into());
     }
-    let mut allowed_clients = list(&get("KOVAL_OIDC_CLIENTS").unwrap_or_else(|| "koval-cli,koval-panel".into()));
+    let cli_client_id = get("KOVAL_OIDC_CLI_CLIENT").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "koval-cli".into());
+    let mut allowed_clients = list(&get("KOVAL_OIDC_CLIENTS").unwrap_or_else(|| format!("{cli_client_id},koval-panel")));
     allowed_clients.extend(list(&get("KOVAL_OIDC_SERVICE_CLIENTS").unwrap_or_default()));
     let role_client = get("KOVAL_OIDC_ROLE_CLIENT").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "koval-api".into());
-    Ok((mode, Some(OidcConfig { issuer, audience, role_client, algs, allowed_clients })))
+    Ok(OidcConfig { issuer, audience, role_client, algs, allowed_clients, cli_client_id })
 }
 
 /// What KOVAL permission a token carries (composites are expanded by Keycloak).

@@ -10,7 +10,7 @@ use koval_core::lang;
 use koval_core::{tr, word};
 use koval_core::text::{one_line, plain};
 use koval_core::{JobStatusView, SCHEMA_VERSION};
-use schema::{JobSummary, PgoUploadResponse, TokenRecord, TokenResponse, WebhookRecord};
+use schema::{JobSummary, PgoUploadResponse, TokenRecord, WebhookRecord};
 use serde_json::{json, Value};
 
 /// Data produced by a successful command.
@@ -18,7 +18,6 @@ use serde_json::{json, Value};
 pub enum Output {
     ConfigSaved { key: &'static str, value: String },
     Config { path: String, server_url: Option<String>, token_set: bool, oidc_issuer: Option<String>, oidc_issuer_source: Option<String> },
-    TokenCreated(TokenResponse),
     Tokens(Vec<TokenRecord>),
     TokenDeleted { id: i64 },
     TokenRestored { id: i64 },
@@ -215,7 +214,6 @@ impl Output {
         match self {
             Output::ConfigSaved { .. } => "config_saved",
             Output::Config { .. } => "config",
-            Output::TokenCreated(_) => "token_created",
             Output::Tokens(_) => "tokens",
             Output::TokenDeleted { .. } => "token_deleted",
             Output::TokenRestored { .. } => "token_restored",
@@ -252,7 +250,6 @@ impl Output {
             Output::Config { path, server_url, token_set, oidc_issuer, oidc_issuer_source } => {
                 json!({ "path": path, "server_url": server_url, "token_set": token_set, "oidc_issuer": oidc_issuer, "oidc_issuer_source": oidc_issuer_source })
             }
-            Output::TokenCreated(t) => json!({ "id": t.id, "name": t.name, "token": t.plaintext_token }),
             Output::Tokens(v) => json!({ "count": v.len(), "tokens": v }),
             Output::TokenDeleted { id } => json!({ "id": id }),
             Output::TokenRestored { id } => json!({ "id": id }),
@@ -296,17 +293,13 @@ impl Output {
         match self {
             Output::ConfigSaved { key, value } if *key == "server_url" => tr!("Server URL successfully saved: {value}\n", value = one_line(value)),
             Output::ConfigSaved { key, value } if *key == "oidc_issuer" => tr!("OIDC issuer successfully saved: {value}\n", value = one_line(value)),
-            Output::ConfigSaved { .. } => tr!("Bearer token successfully saved.\n"),
+            Output::ConfigSaved { .. } => tr!("Saved.\n"),
             Output::Config { path, server_url, token_set, oidc_issuer, oidc_issuer_source } => tr!("Config file: {path}\nServer URL:  {server_url}\nToken:       {title}\nOIDC issuer: {say}\n", path = one_line(path), server_url = one_line(server_url.as_deref().unwrap_or(word!("<not set>"))), title = if *token_set { "********" } else { word!("<not set>") }, say = match (oidc_issuer, oidc_issuer_source) {
                     (Some(i), Some(s)) => format!("{} ({})", one_line(i), source_word(s)),
                     (Some(i), None) => one_line(i),
                     _ => tr!("<not set; discovered from the server on login>"),
                 }),
-            Output::TokenCreated(t) => {
-                let bar = "=".repeat(55);
-                tr!("{bar}\n  {title}\n  Name:      {name}\n  ID:        {id}\n  Token:     {token}\n{bar}\n  {warning}\n{bar}\n", bar, title = p.green(word!("TOKEN CREATED")), name = one_line(&t.name), id = t.id, token = one_line(&t.plaintext_token), warning = p.yellow(word!("Copy this token now: it is never shown again.")))
-            }
-            Output::Tokens(v) if v.is_empty() => tr!("No active tokens found.\n"),
+            Output::Tokens(v) if v.is_empty() => tr!("Nobody has signed in yet.\n"),
             Output::Tokens(v) => {
                 let rows = v
                     .iter()
@@ -314,7 +307,7 @@ impl Output {
                         vec![
                             t.id.to_string(),
                             t.name.clone(),
-                            if t.oidc { "keycloak" } else { "token" }.to_string(),
+                            if t.oidc { "account" } else { "break-glass" }.to_string(),
                             if t.active { word!("active") } else { word!("blocked") }.to_string(),
                             t.created_at.clone(),
                         ]
@@ -322,7 +315,7 @@ impl Output {
                     .collect();
                 table(&["ID", word!("NAME"), word!("TYPE"), word!("STATE"), word!("CREATED AT")], rows, &[0, 0, 0, 0, 0], p, |_, c| c.to_string())
             }
-            Output::TokenDeleted { .. } => tr!("Token successfully revoked/deactivated.\n"),
+            Output::TokenDeleted { .. } => tr!("Blocked: it cannot use KOVAL any more.\n"),
             Output::TokenRestored { id } => tr!("Principal {id} restored: it can use Koval again.\n", id),
             Output::Jobs(v) if v.is_empty() => tr!("No compilation jobs found.\n"),
             Output::Jobs(v) => {
@@ -738,6 +731,17 @@ mod tests {
     }
 
     #[test]
+    fn human_never_shows_data_missing_from_json() {
+        // Every cell shown in the human table must be present in the JSON.
+        let o = Output::Jobs(jobs());
+        let json = o.to_json().to_string();
+        let human = o.to_human(Painter(false));
+        for cell in ["j_1", "https://example.invalid/p.git", "main", "done", "2026-01-01T00:00:00Z"] {
+            assert!(human.contains(cell) && json.contains(cell), "{cell}");
+        }
+    }
+
+    #[test]
     fn json_documents_carry_schema_and_type() {
         let outs = vec![
             Output::Jobs(jobs()),
@@ -827,21 +831,6 @@ mod tests {
         assert_eq!(v["docs"], "koval explain KV-R0001");
     }
 
-    #[test]
-    fn human_never_shows_data_missing_from_json() {
-        // Every cell shown in the human table must be present in the JSON.
-        let o = Output::Jobs(jobs());
-        let json = o.to_json().to_string();
-        let human = o.to_human(Painter(false));
-        for cell in ["j_1", "https://example.invalid/p.git", "main", "done", "2026-01-01T00:00:00Z"] {
-            assert!(human.contains(cell) && json.contains(cell), "{cell}");
-        }
-        let t = Output::TokenCreated(TokenResponse { id: 7, plaintext_token: "secret-token".into(), name: "ci".into() });
-        let (h, j) = (t.to_human(Painter(false)), t.to_json().to_string());
-        for cell in ["secret-token", "ci", "7"] {
-            assert!(h.contains(cell) && j.contains(cell), "{cell}");
-        }
-    }
 
     #[test]
     fn plain_painter_emits_no_escape_codes_and_color_does() {

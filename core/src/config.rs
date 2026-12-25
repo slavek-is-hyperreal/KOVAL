@@ -8,7 +8,6 @@ use crate::text;
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
 pub struct Config {
     pub server_url: Option<String>,
-    pub token: Option<String>,
     /// OIDC issuer (realm URL): set by `config set-issuer` or cached from the
     /// server's `/auth/config`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -16,6 +15,10 @@ pub struct Config {
     /// `manual` (set by the user, never replaced by discovery) or `discovered`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oidc_issuer_source: Option<String>,
+    /// The CLI's client id at the identity provider when it is not
+    /// `koval-cli`: cached from the server's `/auth/config` at login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oidc_client_id: Option<String>,
 }
 
 impl Config {
@@ -44,11 +47,21 @@ impl Config {
                 return Err(KovalError::new(ErrorCode::LocalIo, text!("cannot read the configuration file {path}: {io}", path = path.display(), io = lang::io(&e))));
             }
         };
-        // The parser's own message may quote a value, which may be the token.
+        // The parser's own message may quote a value, which may be a secret
+        // that an earlier version kept here.
         serde_json::from_slice(&bytes).map_err(|e| {
             KovalError::new(ErrorCode::LocalIo, text!("the configuration file {path} is not valid (line {line}, column {column}); it was left as it is", path = path.display(), line = e.line(), column = e.column()))
-                .with_hint(text!("Repair the JSON in {path}, or move the file away and set the values again: koval config set-server <url>, then koval login or koval config set-token <token>.", path = path.display()))
+                .with_hint(text!("Repair the JSON in {path}, or move the file away and set the values again: koval config set-server <url>, then koval login.", path = path.display()))
         })
+    }
+
+    /// `$KOVAL_OIDC_CLI_CLIENT`, else the cached one, else `koval-cli`.
+    pub fn cli_client_id(&self) -> String {
+        std::env::var("KOVAL_OIDC_CLI_CLIENT")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| self.oidc_client_id.clone())
+            .unwrap_or_else(|| crate::oidc::CLI_CLIENT_ID.to_string())
     }
 
     pub fn save(&self) -> Result<(), KovalError> {
@@ -77,7 +90,7 @@ impl Config {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            // The file may hold a bearer token: owner-only.
+            // The file of one person: owner-only.
             opts.mode(0o600);
         }
         let mut file = opts.open(&tmp).map_err(failed)?;
@@ -103,19 +116,32 @@ mod tests {
     fn save_and_load_roundtrip() {
         let dir = std::env::temp_dir().join(format!("koval-core-cfg-{}", std::process::id()));
         let path = dir.join("config.json");
-        let cfg = Config { server_url: Some("http://x".into()), token: Some("t".into()), ..Default::default() };
+        let cfg = Config { server_url: Some("http://x".into()), ..Default::default() };
         cfg.save_to(&path).unwrap();
         let back = Config::load_from(&path).unwrap();
         assert_eq!(back.server_url.as_deref(), Some("http://x"));
-        assert_eq!(back.token.as_deref(), Some("t"));
+        
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]
+    fn a_file_with_an_old_api_token_loads_and_drops_it_when_saved() {
+        let dir = std::env::temp_dir().join(format!("koval-core-cfg-old-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, r#"{"server_url":"http://x","token":"koval_old"}"#).unwrap();
+        let cfg = Config::load_from(&path).unwrap();
+        assert_eq!(cfg.server_url.as_deref(), Some("http://x"));
+        cfg.save_to(&path).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("koval_old"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn missing_file_gives_defaults() {
         let c = Config::load_from(std::path::Path::new("/nonexistent/koval/config.json")).unwrap();
-        assert!(c.server_url.is_none() && c.token.is_none());
+        assert!(c.server_url.is_none());
     }
 
     #[cfg(unix)]
@@ -154,7 +180,7 @@ mod tests {
         std::fs::write(&path, "{}").unwrap();
         set_mode(&path, 0o644);
         let mut before = std::fs::File::open(&path).unwrap();
-        Config { token: Some("secret".into()), ..Default::default() }.save_to(&path).unwrap();
+        Config { server_url: Some("secret".into()), ..Default::default() }.save_to(&path).unwrap();
         let mut seen = String::new();
         before.read_to_string(&mut seen).unwrap();
         assert_eq!(seen, "{}", "the old file was written in place");
@@ -170,7 +196,7 @@ mod tests {
         let (file, link) = (dir.join("real.json"), dir.join("config.json"));
         std::fs::write(&file, "{}").unwrap();
         std::os::unix::fs::symlink(&file, &link).unwrap();
-        Config { token: Some("t".into()), ..Default::default() }.save_to(&link).unwrap();
+        Config { server_url: Some("t".into()), ..Default::default() }.save_to(&link).unwrap();
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert!(std::fs::read_to_string(&file).unwrap().contains("\"t\""));
         assert_eq!(mode(&file), 0o600);
@@ -183,7 +209,7 @@ mod tests {
         let dir = scratch("tmpname");
         let path = dir.join("koval.tmp");
         std::fs::write(&path, "{}").unwrap();
-        Config { token: Some("t".into()), ..Default::default() }.save_to(&path).unwrap();
+        Config { server_url: Some("t".into()), ..Default::default() }.save_to(&path).unwrap();
         assert_eq!(names(&dir), ["koval.tmp"]);
         assert!(std::fs::read_to_string(&path).unwrap().contains("\"t\""));
         std::fs::remove_dir_all(&dir).unwrap();
@@ -204,7 +230,7 @@ mod tests {
         } else {
             path
         };
-        let saved = Config { token: Some("t".into()), ..Default::default() }.save_to(&path);
+        let saved = Config { server_url: Some("t".into()), ..Default::default() }.save_to(&path);
         set_mode(&dir, 0o755);
         assert_eq!(saved.map_err(|e| e.code), Err(ErrorCode::LocalIo));
         assert_eq!(std::fs::read_to_string(dir.join("config.json")).unwrap(), "{}");

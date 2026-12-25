@@ -6,11 +6,9 @@
 useDefault = true
 
 # A fixed default admin token that early API docs showed in curl examples.
-# It worked on any deployment that kept the default; current servers never
-# accept it as the bootstrap token and revoke any stored token matching it at
-# startup (KNOWN_DEFAULT_ADMIN_TOKEN in server/src/auth.rs), so the
-# mitigation holds once a deployment runs such a build. The docs no longer
-# contain it.
+# It worked on any deployment that kept the default; current servers accept no
+# API tokens at all (they are switched off at start), so the mitigation holds
+# once a deployment runs such a build. The docs no longer contain it.
 [[allowlists]]
 description = "published default admin token in historical docs (revoked at startup)"
 targetRules = ["curl-auth-header"]

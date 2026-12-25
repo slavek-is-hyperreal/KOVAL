@@ -4,7 +4,7 @@
 use crate::error::KovalError;
 use crate::lang::Lang;
 use crate::oidc::{self, DeviceAuthorization, OidcSettings, StoredSession};
-use crate::{ApiClient, ConfigToken};
+use crate::{ApiClient, StaticToken};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
@@ -82,7 +82,7 @@ impl Server {
 }
 
 fn client(base: &str) -> ApiClient {
-    ApiClient::new(Some(base.to_string()), &ConfigToken(Some("tok".into()))).unwrap()
+    ApiClient::new(Some(base.to_string()), &StaticToken(Some("tok".into()))).unwrap()
 }
 
 fn settings(issuer: &str) -> OidcSettings {
@@ -99,7 +99,6 @@ fn api_calls(base: &str) -> Calls {
     let api = client(base);
     vec![
         ("create webhook", api.create_webhook("https://hook.example/x", "whsecret").map(drop)),
-        ("create token", api.create_token("ci").map(drop)),
         ("restore token", api.restore_token(1)),
         ("cancel", api.cancel_job("j").map(drop)),
         ("delete webhook", api.delete_webhook(1)),

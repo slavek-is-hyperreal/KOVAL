@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-const ADMIN: &str = "source-test-admin-token-0123456789";
 const SHA: &str = "0123456789012345678901234567890123456789";
 /// Public addresses written as numbers: no name is resolved, and the
 /// stand-in opens no connection.
@@ -36,6 +35,8 @@ struct Server {
     child: Child,
     dir: PathBuf,
     port: u16,
+    /// A break-glass token: no identity provider runs here.
+    admin: String,
 }
 
 impl Server {
@@ -59,17 +60,25 @@ impl Server {
             .env("KOVAL_FC_JOBS_DIR", dir.join("jobs"))
             .env("KOVAL_BIND", "127.0.0.1")
             .env("KOVAL_PORT", port.to_string())
-            .env("KOVAL_ADMIN_TOKEN", ADMIN)
+            .env("KOVAL_OIDC_ISSUER", "http://127.0.0.1:1/realms/koval")
             .stdout(Stdio::null())
             .stderr(std::fs::File::create(dir.join("server.err")).unwrap())
             .spawn()
             .unwrap();
-        let s = Server { child, dir, port };
+        let mut s = Server { child, dir, port, admin: String::new() };
         let end = Instant::now() + Duration::from_secs(60);
         while TcpStream::connect(("127.0.0.1", s.port)).is_err() {
             assert!(Instant::now() < end, "the server did not start");
             std::thread::sleep(Duration::from_millis(50));
         }
+        let glass = Command::new(env!("CARGO_BIN_EXE_server"))
+            .env_clear()
+            .env("KOVAL_DB", s.dir.join("db/koval.db"))
+            .args(["admin", "break-glass", "--print"])
+            .output()
+            .unwrap();
+        assert!(glass.status.success(), "{}", String::from_utf8_lossy(&glass.stderr));
+        s.admin = String::from_utf8_lossy(&glass.stdout).lines().last().unwrap().to_string();
         s
     }
 
@@ -80,9 +89,10 @@ impl Server {
     fn request(&self, method: &str, path: &str, body: &str) -> (u16, String) {
         let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+        let admin = &self.admin;
         write!(
             s,
-            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {ADMIN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {admin}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )
         .unwrap();

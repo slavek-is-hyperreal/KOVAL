@@ -9,9 +9,8 @@ use serde_json::{json, Value};
 
 /// Output document types: (type, command that emits it, top-level fields).
 pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
-    ("config_saved", "config set-server|set-token|set-issuer", &["key", "value"]),
+    ("config_saved", "config set-server|set-issuer", &["key", "value"]),
     ("config", "config show", &["path", "server_url", "token_set", "oidc_issuer", "oidc_issuer_source"]),
-    ("token_created", "token create", &["id", "name", "token"]),
     ("tokens", "token list", &["count", "tokens"]),
     ("token_deleted", "token delete", &["id"]),
     ("token_restored", "token restore", &["id"]),
@@ -124,7 +123,7 @@ pub fn schema(root: &Command, section: Section, output: Option<&str>) -> Result<
         help.dedup();
         v["global_help"] = json!(help);
         v["global_flags"] = json!(["--json", "--color <auto|always|never>", "--no-input"]);
-        v["env"] = json!({ "KOVAL_TOKEN": "bearer token", "KOVAL_SERVER": "server URL", "KOVAL_OUTPUT": "json for agent mode", "NO_COLOR": "disable color", "KOVAL_LANG": "language of text for people, such as pl or en", "KOVAL_CONFIG": "config file path", "KOVAL_OIDC_ISSUER": "Keycloak realm URL (enables login)", "KOVAL_OIDC_CLIENT_ID": "service-account client id", "KOVAL_OIDC_CLIENT_SECRET_FILE": "file holding the service-account secret", "KOVAL_OIDC_SESSION": "path of the stored login" });
+        v["env"] = json!({ "KOVAL_TOKEN": "a break-glass token, or an access token of the identity provider", "KOVAL_SERVER": "server URL", "KOVAL_OUTPUT": "json for agent mode", "NO_COLOR": "disable color", "KOVAL_LANG": "language of text for people, such as pl or en", "KOVAL_CONFIG": "config file path", "KOVAL_OIDC_ISSUER": "issuer address of the identity provider", "KOVAL_OIDC_CLIENT_ID": "service-account client id", "KOVAL_OIDC_CLIENT_SECRET_FILE": "file holding the service-account secret", "KOVAL_OIDC_SESSION": "path of the stored login" });
     }
     if matches!(section, Section::All | Section::Errors) {
         v["exit_codes"] = exit_codes();

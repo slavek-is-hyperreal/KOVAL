@@ -43,22 +43,13 @@ Give the address that answers itself: `koval` follows no redirect (also not for 
 
 ### B. Credentials: which one to use
 
-What the server accepts depends on its `KOVAL_AUTH_MODE` (see [auth-keycloak.md](auth-keycloak.md)):
+There are no API tokens: the server takes access tokens of its identity provider (see [auth-keycloak.md](auth-keycloak.md)).
 
-| Server mode | Keycloak login / service account | Legacy API token |
-|---|---|---|
-| `oidc` (target) | yes | no (only a local break-glass admin token) |
-| `both` (migration) | yes | yes |
-| `legacy` (default until Keycloak is configured) | no | yes |
+- **People:** `koval login` (section 7). Your roles (`koval-read`, `koval-build`, `koval-admin`) are managed at the identity provider, not in KOVAL.
+- **Agents and CI:** a service account of the provider (`KOVAL_OIDC_CLIENT_ID` + `KOVAL_OIDC_CLIENT_SECRET_FILE`), never an interactive login.
+- **When the provider is broken:** a break-glass token made on the server host, in `KOVAL_TOKEN` ([auth-keycloak.md](auth-keycloak.md#break-glass-when-the-identity-provider-is-broken)).
 
-- **People:** `koval login` (section 7). Your roles (`koval-read`, `koval-build`, `koval-admin`) are managed in Keycloak, not in Koval.
-- **Agents and CI:** a Keycloak service account (`KOVAL_OIDC_CLIENT_ID` + `KOVAL_OIDC_CLIENT_SECRET_FILE`), never an interactive login.
-- **Legacy API token** (servers in `legacy` or `both` mode):
-```bash
-koval config set-token <token>
-```
-
-The CLI needs the Keycloak realm URL in `KOVAL_OIDC_ISSUER` (for example `http://127.0.0.1:8180/realms/koval`); you can store it with `koval config set-issuer <url>`. If neither is set, `koval login` asks the server (`GET /auth/config`) and caches the answer in the config file; see section 7.
+The CLI needs the issuer address in `KOVAL_OIDC_ISSUER` (for example `http://127.0.0.1:8180/realms/koval`); you can store it with `koval config set-issuer <url>`. If neither is set, `koval login` asks the server (`GET /auth/config`) and caches the answer in the config file; see section 7.
 
 ### C. Display Configuration Settings
 ```bash
@@ -75,55 +66,28 @@ OIDC issuer: <not set; discovered from the server on login>
 
 ---
 
-## 3. Token Administration
-
-Manage **legacy** API tokens. With Keycloak, people and agents do not need these: people sign in, agents use service accounts, and roles come from Keycloak.
+## 3. Accounts
 
 > [!IMPORTANT]
-> **Who may run these commands:** a caller with admin rights, which is a Keycloak login or service account with the `koval-admin` role, or a legacy token with the admin flag.
->
-> **They have no effect in `oidc` mode:** tokens created here are rejected there. The only legacy-style token that works in `oidc` mode is the break-glass admin token, which is created locally on the server host (`server admin break-glass`), never through the CLI or the API.
->
-> **Keycloak users in the list:** each Keycloak user or service account that has used Koval has an internal row. `token list` hides these rows; `token list --include-oidc` shows them (type `keycloak`, state `active` or `blocked`; JSON fields `oidc` and `active`). Deleting such a row with `token delete <id>` blocks that user in Koval; `token restore <id>` unblocks them again (the server records who restored and when). Only Keycloak rows can be restored: a revoked legacy token stays revoked (`KV-U0004`), create a new one. To remove access properly, change the user's roles in Keycloak. `token delete` also cancels that token's or user's jobs and deactivates their webhooks; `token restore` brings neither back ([api.md](api.md#c-revoke-a-bearer-token)).
+> Only an administrator (role `koval-admin`, or break-glass) may run these.
 
-### A. Create a New Bearer Token
-```bash
-koval token create --name "staging-server-1"
-```
-*Expected Output:*
-```text
-=======================================================
-  TOKEN CREATED
-  Name:      staging-server-1
-  ID:        2
-  Token:     koval_0123456789abcdef_0123456789abcdef0123456789abcdef
-=======================================================
-  Copy this token now: it is never shown again.
-=======================================================
-```
+Each user or service account that has used KOVAL has a row. People and machines are added and given roles at the identity provider; here they can only be listed, blocked and unblocked. Blocking also cancels the account's jobs and deactivates its webhooks; restoring brings neither back ([api.md](api.md#c-block-an-account)).
 
-### B. List Registered Active Tokens
 ```bash
 koval token list
 ```
-*Expected Output:*
 ```text
-+----+------------------+-------+--------+----------------------+
-| ID | NAME             | TYPE  | STATE  | CREATED AT           |
-+----+------------------+-------+--------+----------------------+
-| 1  | admin            | token | active | 2026-05-17T18:00:00Z |
-| 2  | staging-server-1 | token | active | 2026-05-17T18:30:15Z |
-+----+------------------+-------+--------+----------------------+
++----+----------------------+-------------+--------+----------------------+
+| ID | NAME                 | TYPE        | STATE  | CREATED AT           |
++----+----------------------+-------------+--------+----------------------+
+| 2  | oidc:alice           | account     | active | 2026-12-25T18:05:00Z |
++----+----------------------+-------------+--------+----------------------+
 ```
-`TYPE` is `token` or `keycloak`, `STATE` is `active` or `blocked`.
+`TYPE` is `account` or `break-glass`, `STATE` is `active` or `blocked` (JSON fields `oidc` and `active`).
 
-### C. Revoke / Deactivate a Token by ID
 ```bash
-koval token delete 2
-```
-*Expected Output:*
-```text
-Token successfully revoked/deactivated.
+koval token delete 2    # block
+koval token restore 2   # unblock
 ```
 
 ---
@@ -329,10 +293,9 @@ Uploading 3 .profraw files...
 
 The CLI looks for a token in this order and uses the first that is available:
 
-1. `KOVAL_TOKEN` (environment).
-2. A Keycloak **service account**: `KOVAL_OIDC_CLIENT_ID` plus `KOVAL_OIDC_CLIENT_SECRET_FILE` (path of a file holding the secret, not the secret itself) and `KOVAL_OIDC_ISSUER`. Short-lived access tokens are fetched automatically; no prompts.
-3. A stored Keycloak login from `koval login`.
-4. The token in the config file (`koval config set-token`).
+1. `KOVAL_TOKEN` (environment): a break-glass token, or an access token you obtained elsewhere.
+2. A **service account**: `KOVAL_OIDC_CLIENT_ID` plus `KOVAL_OIDC_CLIENT_SECRET_FILE` (path of a file holding the secret, not the secret itself) and `KOVAL_OIDC_ISSUER`. Short-lived access tokens are fetched automatically; no prompts.
+3. A stored login from `koval login`.
 
 `KOVAL_SERVER` overrides the server URL of the config file.
 
@@ -342,7 +305,7 @@ The CLI looks for a token in this order and uses the first that is available:
 koval login
 ```
 
-The issuer (Keycloak realm URL) is taken from, in this order: `KOVAL_OIDC_ISSUER`; a value stored with `koval config set-issuer <url>`; the server's unauthenticated `GET /auth/config`. A discovered issuer is cached in the config file (`oidc_issuer`, shown by `koval config show`). Every source must be `https`, or `http` on loopback (`127.0.0.1`, `localhost`, `[::1]`), otherwise `KV-A0014`. Human mode prints `Identity provider: <url> (from <source>)` before anything is sent, so you see where you authenticate. If the server later announces a different issuer than the cached one, `koval login` refuses with `KV-A0015` (possible server compromise or misconfiguration); if the change is expected, run `koval login --accept-new-issuer`. An explicit env var or a manually set issuer is never replaced by discovery.
+The issuer (with Keycloak: the realm URL) is taken from, in this order: `KOVAL_OIDC_ISSUER`; a value stored with `koval config set-issuer <url>`; the server's unauthenticated `GET /auth/config`. A discovered issuer is cached in the config file (`oidc_issuer`, shown by `koval config show`). Every source must be `https`, or `http` on loopback (`127.0.0.1`, `localhost`, `[::1]`), otherwise `KV-A0014`. Human mode prints `Identity provider: <url> (from <source>)` before anything is sent, so you see where you authenticate. If the server later announces a different issuer than the cached one, `koval login` refuses with `KV-A0015` (possible server compromise or misconfiguration); if the change is expected, run `koval login --accept-new-issuer`. An explicit env var or a manually set issuer is never replaced by discovery.
 
 `koval login` uses the OIDC device authorization grant (RFC 8628) with PKCE (S256): it prints a URL and a user code, you confirm in any browser, and the refresh token is stored with mode 0600 at `$KOVAL_OIDC_SESSION` or next to the config file. It works over SSH. In agent mode (`--json` or `--no-input`) it never waits for a human: it fails with `KV-A0010` unless a non-interactive source is configured.
 
@@ -352,11 +315,11 @@ The issuer (Keycloak realm URL) is taken from, in this order: `KOVAL_OIDC_ISSUER
 koval logout
 ```
 
-Revokes the stored login at Keycloak and deletes it.
+Revokes the stored login at the identity provider and deletes it.
 
-If `KOVAL_TOKEN` is set, the Keycloak sources are not consulted at all. `koval login` with a service account configured (`KOVAL_OIDC_CLIENT_ID`) verifies the service account instead of starting a device flow.
+If `KOVAL_TOKEN` is set, the other sources are not consulted at all. When the server's provider names the CLI client differently, `koval login` learns it from `GET /auth/config` (or set `KOVAL_OIDC_CLI_CLIENT`). `koval login` with a service account configured (`KOVAL_OIDC_CLIENT_ID`) verifies the service account instead of starting a device flow.
 
-Roles come from Keycloak (`koval-read`, `koval-build`, `koval-admin`); see [auth-keycloak.md](auth-keycloak.md). A valid login without enough role gets `KV-A0003` (exit 6).
+Roles come from the identity provider (`koval-read`, `koval-build`, `koval-admin`); see [auth-keycloak.md](auth-keycloak.md). A valid login without enough role gets `KV-A0003` (exit 6).
 
 ---
 
@@ -519,9 +482,9 @@ The CLI has two renderers over the same typed data (`koval-core`): human output 
 | `KV-U0002` | No server URL is configured: `koval config set-server <url>` or `KOVAL_SERVER` |
 | `KV-U0003` | The command is designed but not implemented; no command of this version gives it |
 | `KV-A0001` | No bearer token from any source of section 7 |
-| `KV-A0011` | The stored Keycloak login expired or was revoked: `koval login` again |
+| `KV-A0011` | The stored login expired or was revoked: `koval login` again |
 | `KV-A0012` | The device login code expired before it was approved |
-| `KV-A0013` | Keycloak refused the login (denied by the user, or not permitted) |
+| `KV-A0013` | The identity provider refused the login (denied by the user, or not permitted) |
 | `KV-I0003` | The server's answer cannot be read; client and server versions may not fit |
 | `KV-P0001` | Refused by policy; reserved, neither the server nor the CLI of this version gives it |
 
@@ -534,15 +497,13 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | Subcommand | Option / Args | Function Description |
 |---|---|---|
 | `config set-server` | `<url>` | Sets and saves the base address of the build server. |
-| `config set-token` | `<token>` | Sets and saves the Bearer token. |
 | `config set-issuer` | `<url>` | Stores the OIDC issuer (https, or http on loopback); wins over server discovery. |
 | `config show` | *(none)* | Displays the config file path, server URL, masked token state and OIDC issuer with its source. |
-| `login` | `--accept-new-issuer` | Keycloak device-flow sign-in; issuer from env, config or the server (`/auth/config`). |
-| `logout` | *(none)* | Revokes and deletes the stored Keycloak login. |
-| `token create` | `--name <name>` | Creates a new token and outputs its plaintext Bearer string once. |
-| `token list` | `--include-oidc` | Lists active tokens (admin); with the flag also Keycloak users and service accounts, including blocked ones. |
-| `token restore` | `<id>` | Unblocks a Keycloak principal revoked by `token delete` (admin; legacy tokens cannot be restored). |
-| `token delete` | `<id>` | Revokes the token with this ID (admin). |
+| `login` | `--accept-new-issuer` | Device-flow sign-in at the identity provider; issuer from env, config or the server (`/auth/config`). |
+| `logout` | *(none)* | Revokes and deletes the stored login. |
+| `token list` | *(none)* | Lists the users and service accounts, blocked ones too, and a live break-glass token (admin). |
+| `token restore` | `<id>` | Unblocks an account blocked by `token delete` (admin). |
+| `token delete` | `<id>` | Blocks an account, or ends a break-glass token (admin). |
 | `job list` | `[--all]` | Lists the last 50 jobs of the caller; `--all` (admin) lists every user's. |
 | `build` | the options of `plan`, `[--wait] [--output <dir>] [--log]` | Starts a build; `--wait` follows it, `--output` also downloads the result. |
 | `job status` | `<job_id>` | Shows the full status of a job. |

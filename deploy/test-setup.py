@@ -2,7 +2,7 @@
 """Test of setup.sh against made-up systems: every command that could touch a machine is a fake one in PATH
 (an unexpected use of sudo or docker fails), and the system files it looks at live under a fake root.
   deploy/test-setup.py            (no root, no network, no Docker)"""
-import os, re, shutil, sqlite3, subprocess, sys, tempfile, time
+import base64, http.server, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -28,6 +28,7 @@ KOVAL = r'''#!/bin/bash
 # a fake koval
 case "$*" in
     "login --help") exit 0 ;;
+    login) echo "login $KOVAL_OIDC_ISSUER" >> "$FAKE/user.log"; echo "admins=1 second_factor=yes enrolled=1" > "$FAKE/kc_state" ;;
     "build --help") [ -e "$FAKE/has_build" ] ;;
     "config set-server "*) "$REAL_PYTHON" "$REPO/deploy/setup-lib/helper.py" config-set "$KOVAL_CONFIG" server_url <<< "$3" ;;
     "--json job list") exit 0 ;;
@@ -46,7 +47,12 @@ echo "$line" >> "$FAKE/sudo.log"
 if [ -s "$FAKE/fail" ] && grep -qF -- "$(cat "$FAKE/fail")" <<< "$line"; then echo "fake: it broke" >&2; exit 1; fi
 if [ "$1" = env ]; then shift; while [[ $1 == *=* ]]; do export "${1?}"; shift; done; fi
 unit() { mkdir -p "$(dirname "$R/etc/systemd/system/$1")"; : > "$R/etc/systemd/system/$1"; }
-answer_server() { sed -n 's/^KOVAL_AUTH_MODE=//p' "$R/etc/koval/server.env" | grep . > "$FAKE/server_mode" || echo legacy > "$FAKE/server_mode"; }
+answer_server() {
+    local mode; mode=$(sed -n 's/^KOVAL_AUTH_MODE=//p' "$R/etc/koval/server.env" | tail -n 1)
+    if [ -e "$FAKE/old_server" ]; then echo "${mode:-legacy}" > "$FAKE/server_mode"
+    elif [ "${mode:-oidc}" = oidc ] && grep -q '^KOVAL_OIDC_ISSUER=.' "$R/etc/koval/server.env"; then echo oidc > "$FAKE/server_mode"
+    else : > "$FAKE/server_mode"; fi
+}
 case $1 in
     */setup-lib/root.sh) exec "$@" ;;
     apt-get) shift 3; for p in "$@"; do case $p in
@@ -60,7 +66,7 @@ case $1 in
     */install-service.sh)   # the real installer, on the fake system: as "root", with a systemctl that does nothing
         mkdir -p "$R/etc/koval" "$R/etc/systemd/system"
         PATH="$FAKE/rootbin:$PATH" "$@" || exit
-        echo legacy-token-0123 > "$R$KOVAL_DATA_DIR/db/admin_token"
+        rm -f "$FAKE/old_server"
         answer_server ;;
     docker) [ "$2" = pull ] || { echo "fake: unexpected docker $*" >&2; exit 1; } ;;
     */keycloak/install.sh)
@@ -86,7 +92,8 @@ case $* in *" -o "*) out=; while [ $# -gt 0 ]; do [ "$1" != -o ] || out=$2; shif
 case $url in
     */protocol/openid-connect/token) cat > /dev/null; echo '{"access_token":"t"}' ;;
     */auth/config) [ -s "$FAKE/server_mode" ] || exit 7
-        echo "{\"schema\":1,\"mode\":\"$(cat "$FAKE/server_mode")\",\"cli_client_id\":\"koval-cli\"}" ;;
+        issuer=null; [ ! -s "$FAKE/issuer" ] || issuer="\"$(cat "$FAKE/issuer")\""
+        echo "{\"schema\":1,\"mode\":\"$(cat "$FAKE/server_mode")\",\"issuer\":$issuer,\"cli_client_id\":\"koval-cli\"}" ;;
     */.well-known/openid-configuration) [ -e "$FAKE/kc_up" ] || exit 7; echo '{"issuer":"x"}' ;;
     *) echo "fake: unexpected curl $*" >&2; exit 7 ;;
 esac''',
@@ -101,7 +108,9 @@ cp "$FAKE/ok" "$CARGO_TARGET_DIR/release/server"; cp "$FAKE/koval" "$CARGO_TARGE
 esac''',
     "python3": r'''[ "$1 $2" != "-I -" ] || { cat > /dev/null; exit 0; }   # the script inside rotate-keys.sh
 for a in "$@"; do
-    case $a in kc-state) cat "$FAKE/kc_state"; exit ;; kc-backup|kc-theme) exit 0 ;; esac
+    case $a in kc-state) cat "$FAKE/kc_state"; exit ;; kc-backup|kc-theme) exit 0 ;;
+        provider-check) [ ! -e "$FAKE/bad_provider" ] || { echo "koval: no P-384 signing key" >&2; exit 1; }; exit 0 ;;
+        token-admin) [ -e "$FAKE/token_admin" ]; exit ;; esac
 done
 exec REAL_PYTHON "$@"''',
     "apt-get": "exit 1",
@@ -144,7 +153,7 @@ class System:
         write(self.fake + "/koval", KOVAL.replace("$REAL_PYTHON", sys.executable))
         write(self.fake + "/sysroot/bin/cargo", "#!/bin/bash\n")
         for name, text in (("free", "200"), ("ports", ""), ("server_mode", ""), ("kc_state", "admins=0 second_factor=no"),
-                           ("toolchain", ""), ("server_at", ""), ("sudo.log", ""), ("user.log", ""), ("fail", ""), ("bad", "")):
+                           ("toolchain", ""), ("server_at", ""), ("issuer", ""), ("sudo.log", ""), ("user.log", ""), ("fail", ""), ("bad", "")):
             write(os.path.join(self.fake, name), text + "\n" if text else "", 0o644)
         self.put("dev/kvm", "")
         self.put("sys/fs/cgroup/cgroup.controllers", "cpu memory pids\n")
@@ -154,7 +163,7 @@ class System:
             write(os.path.join(self.images, f), "x", 0o644)
         fc = self.dir + "/release-v1.18.0-x86_64"
         write(fc + "/firecracker-v1.18.0-x86_64", "")
-        self.answers = {"data_dir": "/srv/koval", "keycloak": "yes", "download": "yes", "images_dir": self.images,
+        self.answers = {"data_dir": "/srv/koval", "download": "yes", "images_dir": self.images,
                         "firecracker_dir": fc}
 
     def put(self, path, text):
@@ -199,6 +208,7 @@ class System:
             db.execute("create table jobs (id)")
             db.execute("insert into jobs values (7)")
         self.set("server_mode", mode)
+        write(os.path.join(self.fake, "old_server"), "", 0o644)
         self.set("ports", "8090")
         if keycloak:
             self.put("etc/systemd/system/koval-keycloak.service", "")
@@ -296,7 +306,7 @@ check("a password-less run leaves the account to --account, and says so",
 rc, out = s.run("--check")
 check("run again: it is an existing installation", rc == 0 and "I will not overwrite it" in out, out)
 s.set("sudo.log", "")
-s.set("kc_state", "admins=1 second_factor=yes")
+s.set("kc_state", "admins=1 second_factor=yes enrolled=1")
 rc, out = s.run("--yes")
 check("run again: nothing is installed twice, the account is seen",
       rc == 0 and not s.sudo() and "Everything is installed" in out and "Try first:     koval login" in out, out)
@@ -323,28 +333,152 @@ rc, out = s.run("--yes")
 check("no Firecracker release here: it is downloaded, then installed", rc == 0 and "download https://github.com" in s.get("user.log")
       and any("setup-host.sh" in l for l in s.sudo()), out)
 
-# ---- accounts later, and the server's address ----------------------------------------------------------------
+# ---- only an identity provider lets people in ---------------------------------------------------------------
 s = System()
-s.answers["keycloak"] = "no"
-s.run("--yes")
-s.answers["keycloak"] = "yes"
-s.set("sudo.log", "")
+os.remove(s.fake + "/bin/docker")
 rc, out = s.run("--yes")
-check("installed without Keycloak, run again with it: accounts are switched on", rc == 0 and
-      "KOVAL_AUTH_MODE=both" in s.get("etc/koval/server.env", True) and s.get("server_mode").strip() == "both", out)
+check("no Docker and Keycloak wanted: stops before changing anything", rc != 0 and "Docker" in out and not s.sudo(), out)
+
+s = System()
+s.answers["keycloak"] = "yes"
+rc, out = s.run("--yes")
+check("keycloak=yes is accepted", rc == 0 and "KOVAL_AUTH_MODE=oidc" in s.get("etc/koval/server.env", True), out)
+
+OWN = {"keycloak": "no", "issuer": "https://id.example.org/realms/x", "audience": "koval", "cli_client_id": "kv"}
+s = System()
+os.remove(s.fake + "/bin/docker")
+s.answers.update(OWN)
+rc, out = s.run("--yes")
+env = s.get("etc/koval/server.env", True)
+check("a provider of one's own: no Keycloak, no Docker, its settings", rc == 0 and all(x in env for x in (
+    "KOVAL_OIDC_ISSUER=https://id.example.org/realms/x", "KOVAL_OIDC_AUDIENCE=koval", "KOVAL_OIDC_CLI_CLIENT=kv"))
+      and not any("keycloak" in l or "docker" in l for l in s.sudo()), out + env)
+check("... and the limit on roles is said plainly", "nobody gets a role" in out, out)
+s = System()
+s.answers.update(OWN)
+s.set("bad_provider", "1")
+rc, out = s.run("--yes")
+check("a provider KOVAL cannot use: nothing is changed", rc != 0 and "nothing was changed" in out and not s.sudo(), out)
+s = System()
+s.answers.update({"keycloak": "no"})
+rc, out = s.run("--yes")
+check("keycloak=no without an issuer: stops", rc != 0 and "issuer" in out and not s.sudo(), out)
+
+
+def old_installation(mode, state="admins=1 second_factor=yes enrolled=1", server_up=True):
+    s = System()
+    s.existing(mode, keycloak=True)
+    with open(s.root + "/etc/koval/server.env", "a") as f:
+        f.write("KOVAL_AUTH_MODE=%s\nKOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval\n" % mode)
+    write(s.home + "/.local/bin/koval", KOVAL.replace("$REAL_PYTHON", sys.executable))
+    s.set("kc_state", state)
+    if not server_up:   # the new server program is in already and refuses its old settings
+        os.remove(s.fake + "/old_server")
+        s.set("server_mode", "")
+        s.set("ports", "")
+    s.answers = {"download": "yes"}
+    return s
+
+
+for mode in ("legacy", "both"):
+    s = old_installation(mode)
+    rc, out = s.run("--yes")
+    env = s.get("etc/koval/server.env", True)
+    check("%s with an enrolled administrator: switched to accounts" % mode, rc == 0 and "KOVAL_AUTH_MODE=oidc" in env
+          and "=%s\n" % mode not in env and s.get("server_mode").strip() == "oidc" and "root.sh backup" in s.sudo()[0]
+          and "MY=1" in env, out + env)
+    for state in ("admins=0 second_factor=no enrolled=0", "admins=1 second_factor=yes enrolled=0",
+                  "admins=1 second_factor=no enrolled=1"):
+        s = old_installation(mode, state)
+        rc, out = s.run("--yes")
+        check("%s, %s: left as it is, and said so" % (mode, state), rc == 0 and "NOT switched" in out
+              and "KOVAL_AUTH_MODE=%s\n" % mode in s.get("etc/koval/server.env", True)
+              and not any("env-set" in l or "restart" in l for l in s.sudo()), out)
+
+s = old_installation("both", server_up=False)
+rc, out = s.run("--yes")
+check("a new server that refuses the old settings is repaired", rc == 0 and s.get("server_mode").strip() == "oidc"
+      and "KOVAL_AUTH_MODE=oidc" in s.get("etc/koval/server.env", True), out)
+
+for proven in (False, True):
+    s = old_installation("legacy")
+    s.answers.update(OWN)
+    if proven:
+        s.set("token_admin", "1")
+    rc, out = s.run("--yes")
+    env = s.get("etc/koval/server.env", True)
+    check("own provider, administrator %s: %s" % (("proven", "switched") if proven else ("not proven", "left alone")),
+          rc == 0 and ("KOVAL_OIDC_ISSUER=https://id.example.org/realms/x" in env) == proven
+          and ("NOT switched" in out) != proven, out + env)
+
+s = old_installation("oidc")
+s.set("issuer", "https://idp.example/realms/koval")
+s.answers.update(OWN)
+rc, out = s.run("--yes")
+check("accounts only, from another provider: not touched", rc == 0 and "not mine to change" in out and "NOT set" in out
+      and not any("env-set" in l or "keycloak/install" in l for l in s.sudo()), out)
+for proven in (False, True):
+    s = old_installation("both")
+    s.set("issuer", "https://idp.example/realms/koval")
+    if proven:
+        s.set("token_admin", "1")
+    rc, out = s.run("--yes")
+    env = s.get("etc/koval/server.env", True)
+    check("both with another provider, administrator %s" % ("proven: switched, issuer kept" if proven else "not proven: left"),
+          rc == 0 and ("KOVAL_AUTH_MODE=oidc" in env) == proven and not any("keycloak/install" in l for l in s.sudo())
+          and (not proven or "KOVAL_OIDC_ISSUER=https://idp.example/realms/koval" in env), out + env)
 
 s = System()
 s.existing("oidc", keycloak=True)
 with open(s.root + "/etc/koval/server.env", "a") as f:
-    f.write("KOVAL_AUTH_MODE=oidc\n")
+    f.write("KOVAL_AUTH_MODE=oidc\nKOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval\n")
+os.remove(s.fake + "/old_server")
 s.set("server_mode", "")
 s.set("ports", "")
-s.answers = {"keycloak": "yes", "download": "yes"}
+s.answers = {"download": "yes"}
 rc, out = s.run("--yes")
-check("a stopped server is started, and its oidc mode is not downgraded", rc == 0 and
-      "KOVAL_AUTH_MODE=oidc" in s.get("etc/koval/server.env", True) and "=both" not in s.get("etc/koval/server.env", True)
-      and not any("env-set" in l for l in s.sudo()), out)
+check("a stopped server is started and its settings stay", rc == 0 and not any("env-set" in l for l in s.sudo()), out)
 
+# a server that says nothing: its settings are read, and a provider of its own is kept
+for mode in ("both", "oidc"):
+    s = old_installation(mode, server_up=False)
+    env = s.get("etc/koval/server.env", True).replace("http://127.0.0.1:1/realms/koval", "https://idp.example/realms/k")
+    s.put("etc/koval/server.env", env)
+    s.set("token_admin", "1")
+    rc, out = s.run("--yes")
+    env = s.get("etc/koval/server.env", True)
+    check("silent server, %s, a provider of its own: kept, no Keycloak installed" % mode,
+          "KOVAL_OIDC_ISSUER=https://idp.example/realms/k" in env and "KOVAL_OIDC_ISSUER=http://127" not in env
+          and not any("keycloak/install" in l or "docker" in l for l in s.sudo())
+          and (mode == "oidc" or (rc == 0 and "KOVAL_AUTH_MODE=oidc" in env)), out + env)
+
+# chosen on an installation the earlier wizard made: its saved state names no audience
+s = old_installation("legacy")
+s.put("etc/koval/setup.state", "status=complete\ndata_dir=/srv/koval\nkeycloak=no\nlisten=127.0.0.1:8090\n")
+s.answers.update({"keycloak": "no", "issuer": OWN["issuer"]})
+s.set("token_admin", "1")
+rc, out = s.run("--yes")
+env = s.get("etc/koval/server.env", True)
+check("own provider over an old saved state: the usual audience and client", rc == 0
+      and "KOVAL_OIDC_AUDIENCE=koval-api" in env and "KOVAL_OIDC_CLI_CLIENT=koval-cli" in env, out + env)
+
+# install-service.sh never puts a new program over settings it would refuse
+def install_service(env_text):
+    s = System()
+    s.existing("legacy")
+    s.put("etc/koval/server.env", env_text)
+    path = {"PATH": s.fake + "/rootbin:" + s.fake + "/bin", "HOME": s.home, "FAKE": s.fake, "LANG": "C.UTF-8",
+            "KOVAL_SETUP_TEST_ROOT": s.root, "TMPDIR": s.dir}
+    p = subprocess.run([shutil.which("bash"), REPO + "/deploy/systemd/install-service.sh", s.fake + "/ok"], env=path,
+                       capture_output=True, text=True, timeout=60)
+    return p.returncode, p.stdout + p.stderr, s.get("usr/local/lib/koval/koval-server", True)
+
+
+for name, env_text in (("legacy", "KOVAL_AUTH_MODE=legacy\n"), ("no account settings", "KOVAL_PORT=8090\n"),
+                       ("both", "KOVAL_AUTH_MODE=both\nKOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval\n")):
+    rc, out, program = install_service(env_text)
+    check("install-service.sh, %s: the old program stays" % name,
+          rc != 0 and program == "the old server" and "deploy/setup.sh" in out, out)
 
 def account_system(saved, server_at):
     s = System()
@@ -398,7 +532,8 @@ check("a half-made Keycloak installation is finished", rc == 0 and any("keycloak
 s = System()
 s.existing()
 write(s.home + "/.local/bin/koval", OLD_KOVAL)
-s.answers = {"keycloak": "yes", "download": "yes"}
+s.answers = {"download": "yes"}
+s.set("kc_state", "admins=1 second_factor=yes enrolled=1")
 rc, out = s.run("--yes")
 done = s.sudo()
 check("old installation: goes through, no installer of the server runs", rc == 0 and done and not any(
@@ -410,8 +545,8 @@ copies = [os.path.join(d, f) for d, _, fs in os.walk(s.root + "/srv/koval/backup
 check("the saved copies hold what was there", "MY=1" in saved and "OIDC" not in saved and copies and
       sqlite3.connect(copies[0]).execute("select id from jobs").fetchone() == (7,), (saved, copies))
 env = s.get("etc/koval/server.env", True)
-check("old settings stay, accounts are added in mode both", "MY=1" in env and "KOVAL_PORT=8090" in env and
-      "KOVAL_AUTH_MODE=both" in env and "KOVAL_ROOTFS" not in env, env)
+check("old settings stay, accounts are the only way in", "MY=1" in env and "KOVAL_PORT=8090" in env and
+      "KOVAL_AUTH_MODE=oidc" in env and "=both" not in env and "KOVAL_ROOTFS" not in env, env)
 kept = [f for f in os.listdir(s.home + "/.local/bin") if f.startswith("koval.old-")]
 check("an old koval without login is replaced, and kept", kept and s.run("--check")[1].count("is old") == 0, out)
 check("the server program is not touched", s.get("usr/local/lib/koval/koval-server", True) == "the old server")
@@ -431,14 +566,6 @@ rc, out = s.run("--account")
 check("--account without an installation says what to run", rc != 0 and "deploy/setup.sh" in out, out)
 
 s = System()
-s.answers["keycloak"] = "no"
-rc, out = s.run("--yes")
-config = open(s.home + "/.config/koval/config.json").read()
-check("without Keycloak: legacy mode, the token goes to koval through a pipe",
-      rc == 0 and "legacy-token-0123" in config and "legacy-token-0123" not in out and
-      "KOVAL_AUTH_MODE=legacy" in s.get("etc/koval/server.env", True) and not any("deploy/keycloak" in l or "docker" in l for l in s.sudo()), out)
-
-s = System()
 s.answers["listen"] = "10.77.0.1:8090"
 rc, out = s.run("--yes")
 check("an address in a network: install scripts name it with http, and it is said that tokens are readable",
@@ -450,7 +577,7 @@ check("this computer only: no public address", "KOVAL_PUBLIC_URL" not in s.get("
 s = System()   # what a first visitor typed on 2026-12-23: "t", a word, Enter
 rc, out = s.run(lang="pl_PL.UTF-8", stdin="bud\n\nmoze\nt\ntak\nn\n")
 check("a wrong answer is not offered back; Enter then takes the good value",
-      out.count("wybierz duży dysk") == 2 and "np. /srv/koval" in out and "Z Keycloakiem" in out, out)
+      out.count("wybierz duży dysk") == 2 and "np. /srv/koval" in out and "zainstaluję Keycloaka" in out, out)
 check("Keycloak: neither yes nor no is asked again", "odpowiedz tak albo nie" in out, out)
 check("yes to the address accepts the offered one", "przyjmuję 127.0.0.1:8090" in out, out)
 
@@ -567,7 +694,7 @@ def upgrade(c_line):
     s = System()
     s.put("usr/local/lib/koval/images/my-kernel", "x")
     s.put("usr/local/lib/koval/images/my-rust", "x")
-    old = ("# mine\nMY=1\nKOVAL_FC_KERNEL=/usr/local/lib/koval/images/my-kernel\n"
+    old = ("# mine\nMY=1\nKOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval\nKOVAL_FC_KERNEL=/usr/local/lib/koval/images/my-kernel\n"
            'KOVAL_FC_ROOTFS="/usr/local/lib/koval/images/my-rust"\n' + c_line)
     s.put("etc/koval/server.env", old)
     rc, out = by_hand(s)
@@ -584,6 +711,52 @@ check("upgrade by hand: a name of a missing file is left, with a warning", rc ==
       and re.search("WARNING.*KOVAL_FC_ROOTFS_C.*" + PLACEHOLDER, out), (new, out))
 rc, out = by_hand(s, "pl_PL.UTF-8")
 check("... in Polish by the locale", "UWAGA" in out and "WARNING" not in out, out)
+
+def helper(*args, env=None):
+    p = subprocess.run([sys.executable, "-I", REPO + "/deploy/setup-lib/helper.py", *args], capture_output=True, text=True, timeout=60)
+    return p.returncode, p.stdout + p.stderr
+
+
+def stand_in(keys, device=True):
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            base = "http://127.0.0.1:%d" % self.server.server_port
+            doc = {"issuer": base, "jwks_uri": base + "/jwks"}
+            if device:
+                doc["device_authorization_endpoint"] = base + "/device"
+            body = json.dumps({"keys": keys} if self.path == "/jwks" else doc).encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return "http://127.0.0.1:%d" % server.server_port
+
+
+P384 = {"kty": "EC", "crv": "P-384", "use": "sig"}
+check("provider check: discovery, device flow and a P-384 key", helper("provider-check", stand_in([P384]))[0] == 0)
+check("provider check: an RSA-only provider is refused", "ES384" in helper("provider-check", stand_in([{"kty": "RSA"}]))[1])
+check("provider check: no device flow is refused", "device" in helper("provider-check", stand_in([P384], False))[1])
+
+
+def session(claims):
+    enc = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
+    path = os.path.join(tempfile.mkdtemp(prefix="koval-setup-test-"), "s.json")
+    write(path, json.dumps({"access_token": enc({"alg": "ES384"}) + "." + enc(claims) + ".sig"}), 0o600)
+    return path
+
+
+claims = {"iss": "https://i", "aud": ["koval-api"], "azp": "koval-cli", "exp": time.time() + 300,
+          "resource_access": {"koval-api": {"roles": ["koval-admin"]}}}
+args = ("https://i", "koval-api", "koval-cli")
+check("token check: an administrator's login", helper("token-admin", session(claims), *args)[0] == 0)
+for name, change in (("no role", {"resource_access": {}}), ("roles elsewhere", {"resource_access": {}, "roles": ["koval-admin"]}),
+                     ("another audience", {"aud": "x"}), ("another client", {"azp": "x"})):
+    check("token check: %s is no administrator" % name, helper("token-admin", session({**claims, **change}), *args)[0] != 0)
 
 check("nothing ever ran docker or systemctl outside sudo", not s.get("bad"), s.get("bad"))
 print("failed: %d" % failed)

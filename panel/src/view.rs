@@ -116,7 +116,7 @@ pub fn builds(jobs: &[JobSummary], now: i64) -> Patch {
 pub fn cleared() -> Patch {
     patch! {
         "wh_url" => "", "wh_secret" => "", "wh_sel" => "", "wh_info" => "",
-        "tk_name" => "", "tk_new" => "", "tk_sel" => "", "tk_warn" => "", "tk_can" => "", "tk_info" => "",
+        "tk_sel" => "", "tk_warn" => "", "tk_can" => "", "tk_info" => "",
         "error" => "",
     }
 }
@@ -155,7 +155,7 @@ pub fn tokens(list: &[TokenRecord]) -> Patch {
         .map(|t| {
             json!({"id": t.id.to_string(), "cells": [
                 clean(&t.name, 40),
-                if t.oidc { "keycloak" } else { "token" },
+                if t.oidc { "account" } else { "break-glass" },
                 {"t": if t.active { "active" } else { "blocked" }, "c": if t.active { "s-done" } else { "s-failed" }},
                 {"t": date(&t.created_at), "c": "c-dim"},
             ]})
@@ -163,7 +163,7 @@ pub fn tokens(list: &[TokenRecord]) -> Patch {
         .collect();
     patch! {
         "tokens" => rows,
-        "tk_note" => rows_note(list.len(), "No API tokens. Keycloak users are listed with the button below.", "koval token list"),
+        "tk_note" => rows_note(list.len(), "Nobody has signed in yet.", "koval token list"),
     }
 }
 

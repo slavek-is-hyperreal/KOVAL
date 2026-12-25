@@ -7,6 +7,7 @@
 #   deploy/setup.sh --yes --answers FILE  unattended; FILE holds key=value lines, never a password:
 #       data_dir, keycloak (yes|no), listen (ADDRESS:PORT), download (yes|no), images_dir,
 #       firecracker_dir, rust_toolchain, server_binary, cli_binary, pause_lock
+#       with keycloak=no, your own identity provider: issuer, audience, cli_client_id
 # It can be stopped at any point and run again: every step first looks whether it is done.
 # An existing installation is never overwritten; settings and database are saved before a change.
 # Language: Polish when the locale is Polish, else English.
@@ -57,7 +58,7 @@ if [ -n "$ANSWERS" ]; then
         case $line in ''|'#'*) continue ;; *=*) ;; *) die "answers: not key=value: $line" "odpowiedzi: to nie jest klucz=wartość: $line" ;; esac
         k=${line%%=*}
         case $k in
-            data_dir|keycloak|listen|download|images_dir|firecracker_dir|rust_toolchain|server_binary|cli_binary|pause_lock) A[$k]=${line#*=} ;;
+            data_dir|keycloak|listen|download|images_dir|firecracker_dir|rust_toolchain|server_binary|cli_binary|pause_lock|issuer|audience|cli_client_id) A[$k]=${line#*=} ;;
             *password*|*secret*|*token*|*haslo*) die "answers: never put a password or token in this file ($k)" "odpowiedzi: nigdy nie wpisuj tu hasła ani tokenu ($k)" ;;
             *) die "answers: unknown key $k" "odpowiedzi: nieznany klucz $k" ;;
         esac
@@ -76,7 +77,34 @@ http_get() { curl -sf --max-time 5 "$1" 2>/dev/null; }
 koval_server_at() { http_get "$1/auth/config" | grep -q '"cli_client_id"'; }
 keycloak_up() { http_get "$KC_REALM_URL/.well-known/openid-configuration" | grep -q '"issuer"'; }
 port_busy() { ss -ltnH 2>/dev/null | awk -v p=":$1" '{ n = length($4) - length(p); if (n >= 0 && substr($4, n + 1) == p) f = 1 } END { exit !f }'; }
-server_mode() { http_get "$BASE/auth/config" | sed -n 's/.*"mode":"\([a-z]*\)".*/\1/p'; }
+server_mode() { http_get "$BASE/auth/config" | sed -n 's/.*"mode":"\([a-z]*\)".*/\1/p' || true; }
+server_issuer() { http_get "$BASE/auth/config" | sed -n 's/.*"issuer":"\([^"]*\)".*/\1/p' || true; }
+auth_field() { http_get "$BASE/auth/config" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" || true; }
+# What an installation is set to: what its server says, or, when it says nothing, what server.env holds
+# (read with sudo, in the questions; --check does not).
+SAVED_MODE=""; SAVED_ISSUER=""; SAVED_AUDIENCE=""; SAVED_CLI=""
+configured_mode() { local v; v=$(server_mode); echo "${v:-$SAVED_MODE}"; }
+configured_issuer() { local v; v=$(server_issuer); [ -n "$(server_mode)" ] || v=$SAVED_ISSUER; echo "${v%/}"; }
+configured_oidc() { [ "$(configured_mode)" = oidc ]; }
+foreign_issuer() { local i; i=$(configured_issuer); [ -n "$i" ] && [ "$i" != "$KC_REALM_URL" ]; }
+read_saved() {
+    [ "$INSTALL" = existing ] && [ -z "$(server_mode)" ] || return 0
+    out "The server does not answer: I read its sign-in settings (sudo)." "Serwer nie odpowiada: czytam jego ustawienia logowania (sudo)."
+    local key value
+    while IFS='=' read -r key value; do
+        case $key in
+            KOVAL_AUTH_MODE) SAVED_MODE=$value ;; KOVAL_OIDC_ISSUER) SAVED_ISSUER=$value ;;
+            KOVAL_OIDC_AUDIENCE) SAVED_AUDIENCE=$value ;; KOVAL_OIDC_CLI_CLIENT) SAVED_CLI=$value ;;
+        esac
+    done < <("${SUDO[@]}" "$REPO/deploy/setup-lib/root.sh" env-get \
+        KOVAL_AUTH_MODE KOVAL_OIDC_ISSUER KOVAL_OIDC_AUDIENCE KOVAL_OIDC_CLI_CLIENT)
+}
+# a server that lets in only the accounts of another identity provider: it is not this wizard's to change
+kc_external() { [ "$INSTALL" = existing ] && configured_oidc && foreign_issuer; }
+# the identity provider: Keycloak installed here (OWN=0), or the one the person has (OWN=1)
+OWN=0; ISSUER=$KC_REALM_URL; AUDIENCE=koval-api; CLI_ID=koval-cli
+no_keycloak_here() { [ $OWN = 1 ] || kc_external; }
+takes_only_accounts() { [ "$(server_mode)" = oidc ]; }
 state_get() { [ -r "$R/etc/koval/setup.state" ] && sed -n "s/^$1=//p" "$R/etc/koval/setup.state" | head -1; }
 
 ask() {   # ask <variable> <default> <question en> <question pl> <explanation en> <explanation pl>
@@ -291,7 +319,7 @@ look() {
     fi
 
     if have docker && docker compose version >/dev/null 2>&1; then row OK "Docker + compose" "$(say "for Keycloak (logins)" "dla Keycloaka (logowanie)")"
-    else row MISSING "Docker + compose" "$(say "needed only with Keycloak: install Docker Engine and the compose plugin" "potrzebne tylko z Keycloakiem: zainstaluj Docker Engine i wtyczkę compose")"; fi
+    else row MISSING "Docker + compose" "$(say "needed only to install Keycloak here (not with your own identity provider)" "potrzebne tylko do instalacji Keycloaka tutaj (nie przy własnym dostawcy tożsamości)")"; fi
 
     if [ "$new" = 1 ]; then
         if have cargo; then row OK "$(say "Rust (cargo)" "Rust (cargo)")" "$(say "builds KOVAL from this checkout" "zbuduje KOVAL-a z tego katalogu")"
@@ -324,7 +352,7 @@ look() {
     if keycloak_up; then row OK "Keycloak $KC_URL" "$(say "answers" "odpowiada")"
     elif kc_installed; then row NOTE "Keycloak" "$(say "installed but not answering: I will start it" "zainstalowany, ale nie odpowiada: uruchomię go")"
     elif port_busy 8180; then KC_BUSY=1; row NOTE "$(say "port" "port") 8180" "$(say "taken: Keycloak cannot be installed (the port is fixed)" "zajęty: Keycloaka nie da się zainstalować (port jest na stałe)")"
-    else row MISSING "Keycloak" "$(say "logins with accounts; I can install it" "logowanie na konta; mogę zainstalować")"; fi
+    else row MISSING "Keycloak" "$(say "the identity provider for logins; I can install it, or you name yours" "dostawca tożsamości do logowania; mogę zainstalować albo wskażesz swojego")"; fi
 
     case $CLI_STATE in
         ok) row OK "$(say "the koval command" "polecenie koval")" "$CLI" ;;
@@ -345,6 +373,51 @@ data_dir_problem() {
         say "this directory holds other files; the installation takes it over, so choose an empty one" "w tym katalogu są inne pliki; instalacja przejmuje go na własność, więc wybierz pusty"
     fi
 }
+# Keycloak here, or the provider the person has; a foreign one is looked at before anything is changed.
+which_provider() {
+    local default answer
+    # nothing to choose: who already lets people in stays
+    if [ "$INSTALL" = existing ] && configured_oidc; then return 0; fi
+    if [ "$INSTALL" = existing ] && foreign_issuer; then   # old tokens beside accounts of their own provider
+        OWN=1; ISSUER=$(configured_issuer); AUDIENCE=$(auth_field audience); CLI_ID=$(auth_field cli_client_id)
+        AUDIENCE=${AUDIENCE:-${SAVED_AUDIENCE:-koval-api}}; CLI_ID=${CLI_ID:-${SAVED_CLI:-koval-cli}}
+        check_provider; return 0
+    fi
+    default=${A[keycloak]:-$([ -n "${A[issuer]:-$(state_get issuer || true)}" ] && echo no || echo yes)}
+    while :; do
+        ask answer "$default" "Install Keycloak here (yes/no)" "Zainstalować tu Keycloaka (yes/no, czyli tak/nie)" \
+            "KOVAL lets people in only through an identity provider. Yes: I install Keycloak on this computer. No: you use the one you have." \
+            "KOVAL wpuszcza tylko przez dostawcę tożsamości. Tak: zainstaluję Keycloaka na tym komputerze. Nie: użyjesz swojego."
+        ! is_yes_no "$answer" || break
+        out "  please answer yes or no" "  odpowiedz tak albo nie"
+        [ "$YES" = 0 ] || exit 1
+    done
+    ! is_yes "$answer" || return 0
+    OWN=1
+    ask ISSUER "${A[issuer]:-$(state_get issuer || true)}" "Issuer address" "Adres wystawcy (issuer)" \
+        "The address of your provider as its tokens name it, for example https://id.example.org/realms/main." \
+        "Adres Twojego dostawcy taki, jak w jego tokenach, np. https://id.example.org/realms/main."
+    ISSUER=${ISSUER%/}
+    [[ $ISSUER =~ ^(https://|http://(127\.0\.0\.1|localhost)(:|/))[A-Za-z0-9._~:/%-]*$ ]] ||
+        die "the issuer must be an https address (http only on this computer)" "wystawca musi być adresem https (http tylko na tym komputerze)"
+    ask AUDIENCE "$(pick audience koval-api)" "Audience of KOVAL's tokens" "Audience tokenów KOVAL-a" \
+        "What your provider puts into 'aud' of a token meant for KOVAL." "To, co dostawca wpisuje w „aud” tokenu dla KOVAL-a."
+    ask CLI_ID "$(pick cli_client_id koval-cli)" "Client id of the koval command" "Identyfikator klienta dla polecenia koval" \
+        "A public client with the device flow, registered at your provider." "Publiczny klient z device flow, zarejestrowany u dostawcy."
+    check_provider
+}
+check_provider() {
+    [[ $ISSUER =~ ^https?://[A-Za-z0-9._~:/%-]+$ && $AUDIENCE =~ ^[A-Za-z0-9._:/-]+$ && $CLI_ID =~ ^[A-Za-z0-9._:-]+$ ]] ||
+        die "bad issuer, audience or client id" "zła wartość: wystawca, audience albo identyfikator klienta"
+    helper provider-check "$ISSUER" ||
+        die "KOVAL cannot use this provider (see above); nothing was changed" "KOVAL nie może użyć tego dostawcy (patrz wyżej); nic nie zmieniłem"
+    out "Roles: KOVAL reads them only where Keycloak puts them (resource_access.koval-api.roles of the access token).
+If your provider does not send that, nobody gets a role, the administrator included: only break-glass on this
+computer administers KOVAL (docs/auth-keycloak.md). Mapping other claims is not possible yet." \
+        "Role: KOVAL czyta je tylko tam, gdzie wpisuje je Keycloak (resource_access.koval-api.roles w tokenie dostępu).
+Jeśli Twój dostawca tego nie wysyła, nikt nie dostanie żadnej roli, administrator też nie: KOVAL-em zarządza wtedy
+tylko break-glass na tym komputerze (docs/auth-keycloak.md). Mapowania innych pól jeszcze nie ma."
+}
 questions() {
     head1 "A few questions" "Kilka pytań"
     local problem default offer   # the offer stays the same after a wrong answer
@@ -364,22 +437,18 @@ questions() {
     else
         [ "$INSTALL" = existing ] || safe_path "$DATA" || die "bad data directory: $DATA" "zły katalog danych: $DATA"
     fi
-    default=$(pick keycloak yes)
-    [ "$KC_BUSY" = 0 ] || [ -n "${A[keycloak]:-}" ] || default=no
-    while :; do
-        ask KEYCLOAK "$default" "Keycloak (yes/no)" "Keycloak (yes/no, czyli tak/nie)" \
-            "With Keycloak everyone has an account and administrators must use a second factor; without it, one secret token and no second factor." \
-            "Z Keycloakiem każdy ma swoje konto, a administrator musi mieć drugi składnik; bez niego jest jeden tajny token i żadnego drugiego składnika."
-        ! is_yes_no "$KEYCLOAK" || break
-        out "  please answer yes or no" "  odpowiedz tak albo nie"
-        [ "$YES" = 0 ] || exit 1
-    done
-    if is_yes "$KEYCLOAK"; then KEYCLOAK=yes; else KEYCLOAK=no; fi
-    if [ $KEYCLOAK = yes ] && ! keycloak_up && ! kc_installed; then
-        [ "$KC_BUSY" = 0 ] || die "port 8180 is taken by another program; stop it and run me again, or answer no to Keycloak" \
-            "port 8180 zajmuje inny program; zatrzymaj go i uruchom mnie ponownie albo odpowiedz „nie” na Keycloaka"
+    read_saved
+    if [ "$INSTALL" = existing ] && configured_oidc && [ -n "${A[issuer]:-}" ] && [ "${A[issuer]%/}" != "$(configured_issuer)" ]; then
+        out "The server already takes accounts from $(configured_issuer); the issuer in the answers file is NOT set." \
+            "Serwer bierze już konta z $(configured_issuer); wystawcy z pliku odpowiedzi NIE ustawiam."
+    fi
+    kc_external || which_provider
+    if [ $OWN = 0 ] && ! kc_external && ! keycloak_up && ! kc_installed; then
+        [ "$KC_BUSY" = 0 ] || die "port 8180 is taken by another program; stop it and run me again, or answer no to Keycloak and name your own identity provider" \
+            "port 8180 zajmuje inny program; zatrzymaj go i uruchom mnie ponownie albo odpowiedz „nie” na Keycloaka i podaj własnego dostawcę tożsamości"
         have docker && docker compose version >/dev/null 2>&1 ||
-            die "Keycloak needs Docker with the compose plugin: install it, then run me again" "Keycloak wymaga Dockera z wtyczką compose: zainstaluj i uruchom mnie ponownie"
+            die "Keycloak needs Docker with the compose plugin: install it, then run me again (or use your own identity provider)" \
+                "Keycloak wymaga Dockera z wtyczką compose: zainstaluj i uruchom mnie ponownie (albo użyj własnego dostawcy tożsamości)"
     fi
     offer=$LISTEN
     while :; do
@@ -444,6 +513,8 @@ fail() {   # fail <exit status>
         out "Nothing was finished before it." "Wcześniej nic nie zostało skończone." >&2
     fi
     [ -z "${BACKUP_MADE:-}" ] || out "Settings from before are saved (stamp $STAMP)." "Poprzednie ustawienia są zapisane (znacznik $STAMP)." >&2
+    [ -z "${SWITCHING:-}" ] || out "To put them back (helps only while the old server program is installed):  sudo cp /etc/koval/backup-$STAMP/server.env /etc/koval/server.env && sudo systemctl restart koval" \
+        "Przywrócenie (pomaga tylko, dopóki zainstalowany jest stary program serwera):  sudo cp /etc/koval/backup-$STAMP/server.env /etc/koval/server.env && sudo systemctl restart koval" >&2
     out "The rest is not done. Fix what the message above says and run deploy/setup.sh again: finished steps are skipped." \
         "Reszta nie jest zrobiona. Popraw to, o czym mówi komunikat wyżej, i uruchom deploy/setup.sh jeszcze raz: gotowe kroki pominę." >&2
     exit 1
@@ -494,7 +565,7 @@ plan_downloads() {
         if [ $FC_INSTALLED = 0 ] && [ -z "$FC_DIR" ]; then
             DOWNLOADS+=("Firecracker $FC_VERSION: $FC_URL $(say "(some MB; its checksum is verified before installing)" "(kilka-kilkadziesiąt MB; suma kontrolna sprawdzana przed instalacją)")"); fi
     fi
-    if [ "$KEYCLOAK" = yes ] && ! keycloak_up && ! kc_installed; then
+    if ! no_keycloak_here && ! keycloak_up && ! kc_installed; then
         DOWNLOADS+=("$(say "the Keycloak container image from quay.io (about 475 MB)" "obraz kontenera Keycloaka z quay.io (ok. 475 MB)")"); fi
 }
 
@@ -518,7 +589,10 @@ s_build() {
     cmd cargo build --release --locked "${what[@]}"
 }
 s_backup() { root "$REPO/deploy/setup-lib/root.sh" backup "$DATA" "$STAMP"; BACKUP_MADE=$([ $PHASE = run ] && echo 1 || true); }
-s_marker() { root "$REPO/deploy/setup-lib/root.sh" state in-progress "data_dir=$DATA" "keycloak=$KEYCLOAK" "listen=$LISTEN" "images_dir=$IMG_SRC"; }
+s_marker() {
+    local own=(); [ $OWN = 0 ] || own=("issuer=$ISSUER" "audience=$AUDIENCE" "cli_client_id=$CLI_ID")
+    root "$REPO/deploy/setup-lib/root.sh" state in-progress "data_dir=$DATA" "listen=$LISTEN" "images_dir=$IMG_SRC" ${own[@]+"${own[@]}"}
+}
 s_host() {   # runs twice (plan, then for real): it must not change what it decides from
     local dir=$FC_DIR
     [ -n "$dir" ] || { fetch_firecracker; dir=$HOME/.cache/koval-setup/release-$FC_VERSION-x86_64; }
@@ -536,11 +610,15 @@ s_images() {
     local f; for f in "$KERNEL" "$ROOTFS" "$ROOTFS_C"; do [ -z "$f" ] || files+=("$f"); done
     root "$REPO/deploy/setup-lib/root.sh" copy-images "$IMAGES" "${files[@]}"
 }
+provider_settings() {   # no value holds a space: each was checked
+    echo "KOVAL_AUTH_MODE=oidc" "KOVAL_OIDC_ISSUER=$ISSUER"
+    [ $OWN = 0 ] || echo "KOVAL_OIDC_AUDIENCE=$AUDIENCE" "KOVAL_OIDC_CLI_CLIENT=$CLI_ID"
+}
 server_settings() {
     SETTINGS=("KOVAL_BIND=${LISTEN%:*}" "KOVAL_PORT=${LISTEN##*:}" "KOVAL_FETCH_SYSROOT=$LIBK/rust-$RUST_VERSION")
     # Install scripts name the server with https unless it is told its address: over a network that was just agreed to.
     case $LISTEN in 127.*|0.0.0.0:*) ;; *) SETTINGS+=("KOVAL_PUBLIC_URL=http://$LISTEN") ;; esac
-    if [ "$KEYCLOAK" = yes ]; then SETTINGS+=("KOVAL_AUTH_MODE=oidc" "KOVAL_OIDC_ISSUER=$KC_REALM_URL"); else SETTINGS+=("KOVAL_AUTH_MODE=legacy"); fi
+    SETTINGS+=($(provider_settings))
     [ -z "$KERNEL" ] || SETTINGS+=("KOVAL_FC_KERNEL=$IMAGES/$(basename "$KERNEL")")
     [ -z "$ROOTFS" ] || SETTINGS+=("KOVAL_FC_ROOTFS=$IMAGES/$(basename "$ROOTFS")")
     # always written, empty without a C/C++ image, so that a file name taken from the template does not stay
@@ -562,15 +640,55 @@ s_keycloak() {
     cmd env "KOVAL_DATA_DIR=$R$DATA" "KC_URL=$KC_URL" "$REPO/deploy/keycloak/rotate-keys.sh"
 }
 s_kc_start() { root systemctl start koval-keycloak.service; wait_for keycloak_up Keycloak Keycloak; }
-takes_accounts() { case $(server_mode) in both|oidc) return 0 ;; *) return 1 ;; esac; }
-s_add_login() {
-    if [ $PHASE = run ] && takes_accounts; then out "     accounts are on already: nothing to change" "     konta są już włączone: nic nie zmieniam"; return 0; fi
-    server_up || note "only if the server, once started, does not take accounts" "tylko jeśli uruchomiony serwer nie przyjmuje kont"
-    note "old tokens keep working (mode both; they have no second factor)" "stare tokeny nadal działają (tryb both; nie mają drugiego składnika)"
-    root "$REPO/deploy/setup-lib/root.sh" env-set --replace "KOVAL_AUTH_MODE=both" "KOVAL_OIDC_ISSUER=$KC_REALM_URL"
+# An installation from before accounts were the only way in. It is switched only after the account step, and
+# only when an administrator has really logged in with a second factor: the owner is never locked out.
+s_switch() {
+    if [ $PHASE = run ] && takes_only_accounts; then out "     only accounts get in already: nothing to change" "     wpuszczane są już tylko konta: nic nie zmieniam"; return 0; fi
+    note "old API tokens stop working; if Keycloak breaks later: server admin break-glass (docs/auth-keycloak.md)" \
+        "stare tokeny API przestają działać; gdyby Keycloak później się zepsuł: server admin break-glass (docs/auth-keycloak.md)"
+    [ $PHASE = plan ] || SWITCHING=1
+    root "$REPO/deploy/setup-lib/root.sh" env-set --replace $(provider_settings)
     root systemctl restart koval.service
     wait_for server_up "the KOVAL server" "serwer KOVAL"
-    wait_for takes_accounts "accounts in the server (/etc/koval/server.env)" "konta w serwerze (/etc/koval/server.env)"
+    wait_for takes_only_accounts "accounts in the server (/etc/koval/server.env)" "konta w serwerze (/etc/koval/server.env)"
+    SWITCHING=""
+}
+# Has an administrator shown that they get in? Keycloak: one has set up a second factor, which happens at
+# their first login. Another provider: this person's own login carries what the server wants of an administrator.
+admin_ready() {
+    if [ $OWN = 1 ]; then helper token-admin "$SESSION" "$ISSUER" "$AUDIENCE" "$CLI_ID" >/dev/null 2>&1
+    else [[ $(helper kc-state 2>/dev/null) =~ admins=[1-9][0-9]*\ second_factor=yes\ enrolled=[1-9] ]]; fi
+}
+s_break_glass() {
+    root sudo -u koval env "KOVAL_DB=$DATA/db/koval.db" "$LIBK/koval-server" admin break-glass --ttl 24h
+}
+# May the old sign-in be switched off? On a terminal the administrator logs in now, straight at the provider.
+may_switch() {
+    ! takes_only_accounts || return 0
+    ! admin_ready || return 0
+    if [ "$YES" = 0 ] && [ -t 0 ] && [ -n "$CLI" ] && { [ $OWN = 1 ] || [[ $(helper kc-state) =~ admins=[1-9] ]]; }; then
+        out "Before the old tokens are switched off, log in once as the administrator (with Keycloak you set up the second
+factor then: have an authenticator app ready). The server stays as it is until that worked." \
+            "Zanim wyłączę stare tokeny, zaloguj się raz jako administrator (przy Keycloaku ustawisz wtedy drugi składnik:
+przygotuj aplikację z kodami). Serwer zostaje bez zmian, dopóki to się nie uda."
+        KOVAL_OIDC_ISSUER=$ISSUER KOVAL_OIDC_CLI_CLIENT=$CLI_ID "$CLI" login || true
+        ! admin_ready || return 0
+        if [ $OWN = 1 ]; then
+            out "This login does not make you an administrator of KOVAL (see the note on roles above)." \
+                "To logowanie nie daje Ci roli administratora KOVAL-a (patrz uwaga o rolach wyżej)."
+            if confirm "Switch anyway, administering KOVAL only with break-glass on this computer?" \
+                "Przełączyć mimo to i zarządzać KOVAL-em tylko przez break-glass na tym komputerze?"; then
+                STEP_TITLE="break-glass"; s_break_glass; return 0
+            fi
+        fi
+    fi
+    out "The server was NOT switched: no administrator has shown that they get in. Its settings are unchanged.
+Run deploy/setup.sh again on a terminal." \
+        "NIE przełączyłem serwera: żaden administrator nie pokazał, że się dostanie. Ustawienia są bez zmian.
+Uruchom deploy/setup.sh jeszcze raz w terminalu."
+    server_up || out "The server does not answer: its new program refuses the old settings, so this is urgent." \
+        "Serwer nie odpowiada: nowy program nie przyjmuje starych ustawień, więc to pilne."
+    return 1
 }
 s_image_settings() {
     local set=("KOVAL_FC_KERNEL=$IMAGES/$(basename "$KERNEL")" "KOVAL_FC_ROOTFS=$IMAGES/$(basename "$ROOTFS")")
@@ -581,9 +699,15 @@ s_image_settings() {
 }
 s_complete() {
     local images=no; ! images_ready || images=yes
-    root "$REPO/deploy/setup-lib/root.sh" state complete "data_dir=$DATA" "keycloak=$KEYCLOAK" "listen=$LISTEN" "images=$images"
+    local own=(); [ $OWN = 0 ] || own=("issuer=$ISSUER" "audience=$AUDIENCE" "cli_client_id=$CLI_ID")
+    root "$REPO/deploy/setup-lib/root.sh" state complete "data_dir=$DATA" "listen=$LISTEN" "images=$images" ${own[@]+"${own[@]}"}
 }
-s_start() { root systemctl start koval.service; wait_for server_up "the KOVAL server" "serwer KOVAL"; }
+s_start() {   # one that does not come up may be a new server program still set to the old sign-in: the switch cures it
+    root systemctl start koval.service
+    [ $PHASE = run ] || return 0
+    local i=0
+    until server_up || [ $((i += 1)) -gt 5 ]; do sleep 1; done
+}
 s_selftest() {
     note "one small job in the build sandbox (a virtual machine that says hello)" "jedno małe zadanie w piaskownicy (maszyna wirtualna mówi hello)"
     root "$REPO/deploy/firecracker/selftest.sh" "$R$IMAGES/$(basename "$KERNEL")" "$R$IMAGES/$(basename "$ROOTFS")"
@@ -597,13 +721,13 @@ s_cli() {
 }
 
 build_steps() {
-    STEPS=()
-    local want_kc=0; [ "$KEYCLOAK" != yes ] || want_kc=1
+    STEPS=(); LATE_STEPS=()
+    local want_kc=1; ! no_keycloak_here || want_kc=0
     [ ${#MISSING_PKGS[@]} -eq 0 ] || [ "$INSTALL" = existing ] || step "Install system programs" "Instalacja programów systemowych" s_packages
     if [ "$INSTALL" != existing ]; then
         [ $NEED_TOOLCHAIN = 0 ] || [ -x "$R$LIBK/rust-$RUST_VERSION/bin/cargo" ] || step "Download Rust $RUST_VERSION" "Pobranie Rusta $RUST_VERSION" s_toolchain
         [ $NEED_BUILD = 0 ] || step "Build KOVAL (a few minutes)" "Zbudowanie KOVAL-a (kilka minut)" s_build
-        [ "$STATUS" = in-progress ] && [ "$(state_get listen)" = "$LISTEN" ] && [ "$(state_get keycloak)" = "$KEYCLOAK" ] ||
+        [ "$STATUS" = in-progress ] && [ "$(state_get listen)" = "$LISTEN" ] ||
             step "Note what is being installed" "Zapisanie, co instaluję" s_marker
         [ $FC_INSTALLED = 1 ] || step "Prepare the host: Firecracker, user koval, directories" "Przygotowanie maszyny: Firecracker, użytkownik koval, katalogi" s_host
         [ -x "$R$LIBK/rust-$RUST_VERSION/bin/cargo" ] || step "Copy Rust for builds" "Skopiowanie Rusta do budowania" s_sysroot
@@ -613,11 +737,10 @@ build_steps() {
             step "Install and start the server" "Instalacja i start serwera" s_service
         fi
     else
-        local change=0
-        if [ $want_kc = 1 ]; then
-            takes_accounts || change=1
-            kc_installed || keycloak_up || change=1
-        fi
+        local change=0 switch=0
+        kc_external || configured_oidc || switch=1
+        [ $switch = 0 ] || change=1
+        [ $want_kc = 0 ] || kc_installed || keycloak_up || change=1
         local add_images=0
         if images_wanted && images_ready; then add_images=1; change=1; fi
         [ $change = 0 ] || step "Save settings and database first" "Najpierw kopia ustawień i bazy" s_backup
@@ -627,9 +750,6 @@ build_steps() {
     if [ $want_kc = 1 ]; then
         if kc_to_install; then step "Install Keycloak (logins)" "Instalacja Keycloaka (logowanie)" s_keycloak
         elif ! keycloak_up; then step "Start Keycloak" "Start Keycloaka" s_kc_start; fi
-        if [ "$INSTALL" = existing ]; then
-            takes_accounts || step "Switch accounts on in the server" "Włączenie kont w serwerze" s_add_login
-        fi
     fi
     if [ "${add_images:-0}" = 1 ]; then
         ! images_to_copy || step "Copy kernel and images" "Skopiowanie jądra i obrazów" s_images
@@ -641,6 +761,7 @@ build_steps() {
     fi
     [ $CLI_STATE = ok ] || step "Install the koval command for $OPERATOR" "Instalacja polecenia koval dla $OPERATOR" s_cli
     [ "${add_images:-0}" != 1 ] || step "Note that the images are in" "Zapisanie, że obrazy są już na miejscu" s_complete
+    [ "${switch:-0}" != 1 ] || LATE_STEPS+=("$(say "Let only accounts in (switch off API tokens)" "Wpuszczanie już tylko kont (wyłączenie tokenów API)")"$'\t'"s_switch")
 }
 run_steps() {   # run_steps <plan|run>
     PHASE=$1
@@ -700,26 +821,6 @@ theme() {
     helper kc-theme || out "Note: KOVAL's look of the login page was not set; logging in works without it." \
         "Uwaga: nie ustawiłem wyglądu KOVAL-a na stronie logowania; logowanie działa i bez niego."
 }
-account_token() {
-    head1 "The administrator token" "Token administratora"
-    out "Without Keycloak there is no account: one secret token is the administrator, with no second factor." \
-        "Bez Keycloaka nie ma kont: administratorem jest jeden tajny token, bez drugiego składnika."
-    if [ -r "$CONFIG" ] && grep -q '"token": *"' "$CONFIG"; then out "Your koval already has a token." "Twój koval ma już token."; return 0; fi
-    local file=$DATA/db/admin_token
-    local read_it=("${SUDO[@]}" cat "$file")
-    if [ "$YES" = 0 ]; then
-        printf '     %s | python3 … config-set %s token\n' "$(show '' "${read_it[@]}")" "$CONFIG"
-        confirm "Put the server's admin token into your koval?" "Wpisać token administratora serwera do Twojego kovala?" || { ACCOUNT_LEFT=1; return 0; }
-    fi
-    # through a pipe: the token is never an argument of a program
-    if "${read_it[@]}" | python3 -I "$REPO/deploy/setup-lib/helper.py" config-set "$CONFIG" token; then
-        out "Done. The file $file can now be deleted: sudo rm $file" "Gotowe. Plik $file możesz teraz usunąć: sudo rm $file"
-    else
-        out "The token file could not be read. A temporary one: sudo -u koval env KOVAL_DB=$DATA/db/koval.db $LIBK/koval-server admin break-glass" \
-            "Nie udało się odczytać pliku z tokenem. Tymczasowy: sudo -u koval env KOVAL_DB=$DATA/db/koval.db $LIBK/koval-server admin break-glass"
-        ACCOUNT_LEFT=1
-    fi
-}
 client_setup() {   # server address and login for this person
     head1 "Your koval" "Twój koval"
     STEP_TITLE="koval"
@@ -743,11 +844,10 @@ client_setup() {   # server address and login for this person
     fi
     "$CLI" config set-server "$BASE" >/dev/null || fail $?
     out "Server address saved: $BASE" "Adres serwera zapisany: $BASE"
-    [ "$KEYCLOAK" = yes ] || return 0
     case $(server_mode) in
-        both|oidc) ;;
-        *) out "The server does not take account logins yet. Run deploy/setup.sh (without --account) to switch them on." \
-               "Serwer nie przyjmuje jeszcze logowania na konta. Włączy je deploy/setup.sh (bez --account)."
+        oidc) ;;
+        *) out "The server still takes the old sign-in. Run deploy/setup.sh (without --account) to switch it to accounts." \
+               "Serwer ma jeszcze stare logowanie. Na konta przełączy go deploy/setup.sh (bez --account)."
            ACCOUNT_LEFT=1; return 0 ;;
     esac
     if [ -s "$SESSION" ] && "$CLI" --json job list >/dev/null 2>&1; then
@@ -773,14 +873,14 @@ finish() {
         printf '%s %s\n' "$(say "Try first:    " "Na początek:   ")" "sudo systemctl start koval && deploy/setup.sh --account"
         return 0
     fi
-    works=$(say "KOVAL server" "serwer KOVAL")
-    [ "$KEYCLOAK" != yes ] || works+=$(say ", logins (Keycloak)" ", logowanie (Keycloak)")
+    works=$(say "KOVAL server, logins (identity provider)" "serwer KOVAL, logowanie (dostawca tożsamości)")
     if [ "$INSTALL" = existing ]; then works+=$(say ", builds as before" ", budowanie jak dotąd")
     elif images_ready; then works+=$(say ", builds in the sandbox" ", budowanie w piaskownicy")
     else
         works+=$(say "; BUILDS DO NOT WORK YET (no kernel and images, see docs/install.md)" "; BUDOWANIE JESZCZE NIE DZIAŁA (brak jądra i obrazów, patrz docs/install.md)")
     fi
-    if [ $ACCOUNT_LEFT = 1 ]; then try="deploy/setup.sh --account"
+    if [ $SWITCH_LEFT = 1 ]; then try="deploy/setup.sh"
+    elif [ $ACCOUNT_LEFT = 1 ]; then try="deploy/setup.sh --account"
     elif [ $LOGIN_LEFT = 1 ]; then try="koval login"
     elif ! { [ "$INSTALL" = existing ] || images_ready; }; then try="koval job list"
     elif [ -n "$CLI" ] && "$CLI" build --help >/dev/null 2>&1; then try="koval build https://github.com/lz4/lz4 --ref HEAD --output wynik"
@@ -798,6 +898,7 @@ finish() {
 trap 'printf "\n" >&2; CURRENT_CMD=${CURRENT_CMD:-}; STEP_TITLE=${STEP_TITLE:-$(say "stopped by you" "przerwane przez Ciebie")}; fail 130' INT TERM
 ACCOUNT_LEFT=0
 LOGIN_LEFT=0
+SWITCH_LEFT=0
 head1 "KOVAL installation" "Instalacja KOVAL-a"
 
 if [ $MODE = account ]; then
@@ -805,13 +906,17 @@ if [ $MODE = account ]; then
     out "Only the account. Nothing is installed or restarted." "Tylko konto. Niczego nie instaluję ani nie restartuję."
     DATA=${KOVAL_DATA_DIR:-${JAIL_DATA:-$(pick data_dir "$DATA_DEFAULT")}}
     find_images; find_binaries; find_cli
-    KEYCLOAK=${A[keycloak]:-}
-    [ -n "$KEYCLOAK" ] || { if keycloak_up || kc_installed || [ -e "$R$DATA/keycloak/keycloak.env" ]; then KEYCLOAK=yes; else KEYCLOAK=no; fi; }
     [ $SERVER_FOUND = 1 ] || out "Note: the KOVAL server does not answer at $BASE (nor at the address your koval has). The account can
 be made, but logging in has to wait. Start it (sudo systemctl start koval) or give listen= in an answers file." \
         "Uwaga: serwer KOVAL nie odpowiada pod $BASE (ani pod adresem zapisanym w Twoim kovalu). Konto mogę założyć,
 ale logowanie musi poczekać. Uruchom go (sudo systemctl start koval) albo podaj listen= w pliku odpowiedzi."
-    if is_yes "$KEYCLOAK"; then KEYCLOAK=yes; account_keycloak; else account_token; fi
+    if kc_external; then
+        out "Accounts are made at your identity provider ($(server_issuer))." "Konta tworzy się u Twojego dostawcy tożsamości ($(server_issuer))."
+    elif ! keycloak_up && ! kc_installed && [ ! -e "$R$DATA/keycloak/keycloak.env" ]; then
+        die "there is no Keycloak here yet; run deploy/setup.sh (without --account)" "nie ma tu jeszcze Keycloaka; uruchom deploy/setup.sh (bez --account)"
+    else
+        account_keycloak
+    fi
     if [ $CLI_STATE != ok ] && ! cli_logs_in "$CLI_BIN" && ! have cargo; then
         out "No koval that can log in here: give cli_binary= in an answers file." "Nie ma tu kovala z logowaniem: podaj cli_binary= w pliku odpowiedzi."
     elif [ $CLI_STATE != ok ]; then
@@ -851,8 +956,14 @@ else
     out "Lines with sudo run as root. Nothing has been changed yet." "Wiersze z sudo działają jako root. Jeszcze nic nie zmieniłem."
     run_steps plan
 fi
-if [ "$KEYCLOAK" = yes ]; then out "Then: the first administrator (you), and logging your koval in." "Potem: pierwszy administrator (Ty) i zalogowanie Twojego kovala."
-else out "Then: the administrator token for your koval." "Potem: token administratora dla Twojego kovala."; fi
+if kc_external; then out "The server takes accounts from $(configured_issuer): that provider is not mine to change." \
+    "Serwer bierze konta z $(configured_issuer): tego dostawcy nie ruszam."
+elif [ $OWN = 1 ]; then out "Accounts and roles are made at $ISSUER. Then: logging your koval in." "Konta i role tworzy się u $ISSUER. Potem: zalogowanie Twojego kovala."
+else out "Then: the first administrator (you), and logging your koval in." "Potem: pierwszy administrator (Ty) i zalogowanie Twojego kovala."; fi
+if [ ${#LATE_STEPS[@]} -gt 0 ]; then
+    out "After that, and only if an administrator has shown that they get in:" "Następnie, i tylko gdy administrator pokaże, że się dostanie:"
+    FIRST_STEPS=("${STEPS[@]}"); STEPS=("${LATE_STEPS[@]}"); run_steps plan; STEPS=("${FIRST_STEPS[@]}")
+fi
 if [ "$YES" = 0 ]; then
     confirm $'\nDo it?' $'\nZrobić to?' || { out "Nothing was changed." "Niczego nie zmieniłem."; exit 0; }
 fi
@@ -868,9 +979,19 @@ fi
 head1 "Check" "Sprawdzenie"
 PHASE=run
 STEP_TITLE=$(say check sprawdzenie)
-wait_for server_up "the KOVAL server" "serwer KOVAL"
-[ "$KEYCLOAK" != yes ] || wait_for keycloak_up Keycloak Keycloak
-if [ "$KEYCLOAK" = yes ]; then account_keycloak; else account_token; fi
+[ "$INSTALL" = existing ] || wait_for server_up "the KOVAL server" "serwer KOVAL"
+if ! no_keycloak_here; then
+    wait_for keycloak_up Keycloak Keycloak
+    account_keycloak
+fi
+if [ ${#LATE_STEPS[@]} -gt 0 ]; then
+    find_cli
+    if may_switch; then
+        head1 "Switching to accounts" "Przełączenie na konta"
+        STEPS=("${LATE_STEPS[@]}"); run_steps run
+    else SWITCH_LEFT=1; fi
+fi
+[ $SWITCH_LEFT = 1 ] || wait_for server_up "the KOVAL server" "serwer KOVAL"
 client_setup
 if [ "$INSTALL" != existing ]; then
     STEP_TITLE=$(say "marking the installation complete" "oznaczenie instalacji jako skończonej")

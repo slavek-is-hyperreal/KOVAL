@@ -648,7 +648,7 @@ if [ "$SIGNATURE" != "verified" ]; then
     else
         say "Signature NOT checked: no keys are pinned in %s." "${KEYS_FILE}"
     fi
-    say "To check it: save the server's keys (%s/keys) as %s after comparing them with the operator, then run with your token:" "${SERVER_URL}" "${KEYS_FILE}"
+    say "To check it: save the server's keys (%s/keys) as %s after comparing them with the operator, then sign in (koval login) and run:" "${SERVER_URL}" "${KEYS_FILE}"
     echo "  KOVAL_SERVER=${SERVER_URL} koval job download ${JOB_ID:-JOB_ID} --extract"
     if [ -n "$ACTUAL_SHA" ]; then
         say "The SHA-256 of the archive installed here: %s" "${ACTUAL_SHA}"

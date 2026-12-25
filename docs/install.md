@@ -22,8 +22,8 @@ address and one command to try. It speaks Polish with a Polish locale, else Engl
 - You need no password from any file. You make your account in the wizard and set up the second factor at
   the first login, with an authenticator app.
 
-You need beforehand: `rustup` (to build KOVAL and for the toolchain of Rust builds), and Docker with the
-compose plugin if you want accounts (Keycloak). The server needs `git` 2.37 or newer to fetch sources.
+You need beforehand: `rustup` (to build KOVAL and for the toolchain of Rust builds), and, unless you have an identity
+provider of your own, Docker with the compose plugin (for Keycloak). The server needs `git` 2.37 or newer to fetch sources.
 
 ### Only the account
 
@@ -35,13 +35,17 @@ deploy/setup.sh --account
 
 Run it as the user who installed Keycloak. It installs and restarts nothing: it saves the realm's login
 settings (without users), creates the account, updates your `koval` command if it cannot log in, and logs
-you in. If the server does not take account logins yet, run `deploy/setup.sh`.
+you in. If the server still has the old sign-in, run `deploy/setup.sh`.
 
 ### Unattended
 
 ```bash
 deploy/setup.sh --yes --answers answers.txt
 ```
+
+With an identity provider of your own, the answers file holds `keycloak=no`, `issuer=<address>` and, where they
+differ from `koval-api` and `koval-cli`, `audience=` and `cli_client_id=`. What the provider has to offer, and what it
+cannot do yet (roles), is in [auth-keycloak.md](auth-keycloak.md#a-provider-of-your-own).
 
 `key=value` lines: `data_dir`, `keycloak` (yes/no), `listen` (ADDRESS:PORT), `download` (yes/no, default
 no), `images_dir`, `firecracker_dir`, `rust_toolchain`, `server_binary`, `cli_binary`, `pause_lock`. Never a
@@ -120,17 +124,8 @@ matches `vmlinux*`, `koval-rust-*.squashfs` and `koval-c-*.squashfs`, and leaves
 It never changes a line that is already there: for images added or replaced later, write their names into
 `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` and `KOVAL_FC_ROOTFS_C` yourself.
 
-Then add to `/etc/koval/server.env` and restart `koval.service` (without this the server does not accept
-accounts):
-
-```bash
-KOVAL_AUTH_MODE=oidc
-KOVAL_OIDC_ISSUER=http://127.0.0.1:8180/realms/koval
-```
-
-```bash
-sudo systemctl restart koval.service
-```
+`install-service.sh` also writes `KOVAL_AUTH_MODE=oidc` and `KOVAL_OIDC_ISSUER` of this local Keycloak into a new
+`server.env`; change the issuer there if yours is another one.
 
 And make the account and log in:
 

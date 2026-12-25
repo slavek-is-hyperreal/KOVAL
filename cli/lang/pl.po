@@ -509,8 +509,8 @@ msgid "no OIDC issuer: KOVAL_OIDC_ISSUER is not set and the server announces non
 msgstr "nie wiadomo, gdzie się zalogować: nie ustawiono KOVAL_OIDC_ISSUER, a serwer niczego nie podał"
 
 #: cli/src/main.rs
-msgid "Set KOVAL_OIDC_ISSUER or run `koval config set-issuer <realm URL>`, e.g. http://127.0.0.1:8180/realms/koval; or point koval at a server running with KOVAL_AUTH_MODE=both|oidc."
-msgstr "Ustaw KOVAL_OIDC_ISSUER albo uruchom `koval config set-issuer <adres>`, np. http://127.0.0.1:8180/realms/koval; albo wskaż serwer uruchomiony z KOVAL_AUTH_MODE=both|oidc."
+msgid "Set KOVAL_OIDC_ISSUER or run `koval config set-issuer <realm URL>`, e.g. http://127.0.0.1:8180/realms/koval; or point koval at your KOVAL server: koval config set-server <url>."
+msgstr "Ustaw KOVAL_OIDC_ISSUER albo uruchom `koval config set-issuer <adres realmu>`, np. http://127.0.0.1:8180/realms/koval; albo wskaż kovalowi swój serwer KOVAL: koval config set-server <url>."
 
 #: cli/src/main.rs
 msgid "device login needs a human and is disabled in agent mode"
@@ -913,8 +913,8 @@ msgid "OIDC issuer successfully saved: {value}\n"
 msgstr "Zapisano adres serwera logowania: {value}\n"
 
 #: cli/src/render.rs
-msgid "Bearer token successfully saved.\n"
-msgstr "Zapisano token.\n"
+msgid "Saved.\n"
+msgstr "Zapisano.\n"
 
 #: cli/src/render.rs
 msgid ""
@@ -937,36 +937,8 @@ msgid "<not set; discovered from the server on login>"
 msgstr "<nie ustawiono; przy logowaniu poda go serwer>"
 
 #: cli/src/render.rs
-msgid ""
-"{bar}\n"
-"  {title}\n"
-"  Name:      {name}\n"
-"  ID:        {id}\n"
-"  Token:     {token}\n"
-"{bar}\n"
-"  {warning}\n"
-"{bar}\n"
-msgstr ""
-"{bar}\n"
-"  {title}\n"
-"  Nazwa:     {name}\n"
-"  Numer:     {id}\n"
-"  Token:     {token}\n"
-"{bar}\n"
-"  {warning}\n"
-"{bar}\n"
-
-#: cli/src/render.rs
-msgid "TOKEN CREATED"
-msgstr "UTWORZONO TOKEN"
-
-#: cli/src/render.rs
-msgid "Copy this token now: it is never shown again."
-msgstr "Skopiuj ten token teraz: nie zobaczysz go drugi raz."
-
-#: cli/src/render.rs
-msgid "No active tokens found.\n"
-msgstr "Nie ma aktywnych tokenów.\n"
+msgid "Nobody has signed in yet.\n"
+msgstr "Nikt się jeszcze nie logował.\n"
 
 #: cli/src/render.rs
 msgid "active"
@@ -993,8 +965,8 @@ msgid "CREATED AT"
 msgstr "UTWORZONO"
 
 #: cli/src/render.rs
-msgid "Token successfully revoked/deactivated.\n"
-msgstr "Token cofnięto.\n"
+msgid "Blocked: it cannot use KOVAL any more.\n"
+msgstr "Zablokowane: nie ma już dostępu do KOVAL-a.\n"
 
 #: cli/src/render.rs
 msgid "Principal {id} restored: it can use Koval again.\n"
@@ -1517,40 +1489,28 @@ msgid "Save the target Koval server API base URL"
 msgstr "Zapisz adres serwera Koval"
 
 #: koval --help
-msgid "Save the developer/admin Bearer token"
-msgstr "Zapisz token (użytkownika albo administratora)"
-
-#: koval --help
-msgid "Save the OIDC issuer (Keycloak realm URL); it wins over server discovery"
-msgstr "Zapisz adres serwera logowania (realm Keycloaka); ma pierwszeństwo przed tym, co podaje serwer"
+msgid "Save the identity provider's issuer address (with Keycloak: the realm URL); it wins over server discovery"
+msgstr "Zapisz adres wystawcy dostawcy tożsamości (przy Keycloaku: adres realmu); ma pierwszeństwo przed tym, co ogłasza serwer"
 
 #: koval --help
 msgid "View the current active CLI configuration"
 msgstr "Pokaż obecne ustawienia"
 
 #: koval --help
-msgid "Administrative Developer Token management"
-msgstr "Tokeny użytkowników (dla administratora)"
+msgid "The users and services that have signed in (administrators)"
+msgstr "Użytkownicy i usługi, które się logowały (administratorzy)"
 
 #: koval --help
-msgid "Create a new developer Bearer token"
-msgstr "Utwórz nowy token"
+msgid "List the users and service accounts, blocked ones too (Admin only)"
+msgstr "Lista użytkowników i kont usługowych, także zablokowanych (tylko administrator)"
 
 #: koval --help
-msgid "List all currently active tokens (Admin only)"
-msgstr "Pokaż wszystkie aktywne tokeny (tylko administrator)"
+msgid "Block a user or service account, or end a break-glass token, by ID"
+msgstr "Zablokuj użytkownika lub konto usługowe albo zakończ token awaryjny (break-glass), po ID"
 
 #: koval --help
-msgid "Also list Keycloak users and service accounts, including blocked ones"
-msgstr "Pokaż też konta z Keycloaka i konta usług, również zablokowane"
-
-#: koval --help
-msgid "Revoke/Deactivate a token by ID"
-msgstr "Cofnij token o podanym numerze"
-
-#: koval --help
-msgid "Unblock a Keycloak user or service account that was revoked (Admin only; legacy tokens stay revoked)"
-msgstr "Odblokuj konto z Keycloaka albo konto usługi (tylko administrator; cofnięte zwykłe tokeny pozostają cofnięte)"
+msgid "Unblock a user or service account that was blocked (Admin only)"
+msgstr "Odblokuj zablokowanego użytkownika lub konto usługowe (tylko administrator)"
 
 #: koval --help
 msgid "Track and inspect compilation job histories"
@@ -1817,16 +1777,16 @@ msgid "Explain a stable error code, e.g. KV-A0002"
 msgstr "Wyjaśnij kod błędu, np. KV-A0002"
 
 #: koval --help
-msgid "Sign in with Keycloak (device flow). Never waits in agent mode (--json or --no-input)"
-msgstr "Zaloguj się w przeglądarce (Keycloak). W trybie dla programów (--json albo --no-input) nigdy nie czeka na człowieka"
+msgid "Sign in at the identity provider (device flow). Never waits in agent mode (--json or --no-input)"
+msgstr "Zaloguj się u dostawcy tożsamości (device flow). W trybie agenta (--json albo --no-input) nigdy nie czeka"
 
 #: koval --help
 msgid "Accept an issuer that differs from the cached one (use only when the change is expected)"
 msgstr "Przyjmij inny serwer logowania niż zapamiętany (tylko gdy ta zmiana była planowana)"
 
 #: koval --help
-msgid "Revoke the stored Keycloak login and delete it"
-msgstr "Wyloguj się: unieważnij zapisane logowanie i usuń je"
+msgid "Revoke the stored login and delete it"
+msgstr "Unieważnij zapisane logowanie i usuń je"
 
 #: koval --help
 msgid "Print CLI and output-contract versions"

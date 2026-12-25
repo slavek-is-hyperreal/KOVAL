@@ -12,6 +12,9 @@ services:
     restart: unless-stopped
     environment:
       - RUST_LOG=info
+      # Required: the identity provider that lets people and machines in (docs/auth-keycloak.md). An https
+      # address: loopback inside the container is not the host.
+      - KOVAL_OIDC_ISSUER=${KOVAL_OIDC_ISSUER:?set KOVAL_OIDC_ISSUER to the https issuer of your identity provider}
 
 volumes:
   koval-db:

@@ -41,23 +41,21 @@ pub struct AppState {
 }
 
 /// Middleware: loads missing OIDC signing keys (async) before the handler
-/// authenticates synchronously. Does nothing unless OIDC is enabled.
+/// authenticates synchronously.
 pub async fn oidc_prefetch(
     axum::extract::State(state): axum::extract::State<AppState>,
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    if let Some(v) = &state.auth.oidc {
-        let bearer = req
-            .headers()
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|h| h.to_str().ok())
-            .and_then(|s| s.strip_prefix("Bearer "))
-            .map(|s| s.to_string());
-        if let Some(t) = bearer {
-            if crate::oidc::looks_like_jwt(&t) {
-                v.prepare(&t).await;
-            }
+    let bearer = req
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .map(|s| s.to_string());
+    if let Some(t) = bearer {
+        if crate::oidc::looks_like_jwt(&t) {
+            state.auth.oidc.prepare(&t).await;
         }
     }
     next.run(req).await
