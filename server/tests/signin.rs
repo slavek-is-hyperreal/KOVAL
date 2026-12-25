@@ -1,66 +1,107 @@
-//! Signing in with API tokens: the real program on a prepared database,
-//! asked over TCP.
+//! Signing in: the real program on a prepared database, asked over TCP.
+//! Its identity provider is a stand-in address where nothing listens, so
+//! everything here also holds while Keycloak is down.
 
 use rusqlite::{params, Connection};
+use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-const ADMIN: &str = "signin-test-admin-token-0123456789";
+const ISSUER: &str = "http://127.0.0.1:1/realms/koval";
+/// An administrator token as versions with API tokens stored it.
+const OLD: &str = "signin-test-old-admin-token-0123456789";
 
-struct Server {
-    child: Child,
-    dir: PathBuf,
-    port: u16,
-}
+struct Dir(PathBuf);
 
-impl Server {
-    fn start() -> Server {
+impl Dir {
+    fn new() -> Dir {
         let dir = std::env::temp_dir().join(format!("koval_signin_{}", uuid::Uuid::new_v4()));
         for sub in ["db", "tmp", "jobs", "artifacts"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let child = Command::new(env!("CARGO_BIN_EXE_server"))
-            .env_clear()
+        Dir(dir)
+    }
+
+    fn command(&self, port: u16) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_server"));
+        c.env_clear()
             .env("PATH", "/usr/bin:/bin")
-            .env("TMPDIR", dir.join("tmp"))
-            .env("KOVAL_DB", dir.join("db/koval.db"))
-            .env("KOVAL_ARTIFACTS_DIR", dir.join("artifacts"))
-            .env("KOVAL_FC_JOBS_DIR", dir.join("jobs"))
+            .env("TMPDIR", self.0.join("tmp"))
+            .env("KOVAL_DB", self.0.join("db/koval.db"))
+            .env("KOVAL_ARTIFACTS_DIR", self.0.join("artifacts"))
+            .env("KOVAL_FC_JOBS_DIR", self.0.join("jobs"))
             .env("KOVAL_BIND", "127.0.0.1")
-            .env("KOVAL_PORT", port.to_string())
-            .env("KOVAL_ADMIN_TOKEN", ADMIN)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let s = Server { child, dir, port };
-        let end = Instant::now() + Duration::from_secs(60);
-        while TcpStream::connect(("127.0.0.1", s.port)).is_err() {
-            assert!(Instant::now() < end, "the server did not start");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        s
+            .env("KOVAL_PORT", port.to_string());
+        c
     }
 
     fn db(&self) -> Connection {
-        let c = Connection::open(self.dir.join("db/koval.db")).unwrap();
+        let c = Connection::open(self.0.join("db/koval.db")).unwrap();
         c.busy_timeout(Duration::from_secs(30)).unwrap();
         c
     }
 
-    /// A row as versions before the lookup key wrote it.
-    fn old_row(&self, token: &str, cost: u32) -> i64 {
+    /// An active row of a current-format API token, with its owner's waiting
+    /// job and webhook.
+    fn old_token_with_work(&self) -> i64 {
+        let digest: String = Sha256::digest(OLD.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
         let c = self.db();
         c.execute(
-            "INSERT INTO tokens (token_hash, name, created_at, is_active) VALUES (?1, 'old', '2026-05-17T16:53:00+00:00', 1)",
-            params![bcrypt::hash(token, cost).unwrap()],
+            "INSERT INTO tokens (token_hash, name, created_at, is_active, is_admin, token_prefix)
+             VALUES (?1, 'Default Admin Token', '2026-05-17T16:53:00+00:00', 1, 1, ?2)",
+            params![format!("sha256${digest}"), format!("h{}", &digest[..16])],
         )
         .unwrap();
-        c.last_insert_rowid()
+        let id = c.last_insert_rowid();
+        c.execute(
+            "INSERT INTO jobs (id, token_id, project, git_ref, hardware_json, status, queued_at, job_type)
+             VALUES ('old-job', ?1, 'https://example.com/r', 'main', ?2, 'done', '2026-05-17T16:53:00+00:00', 'standard')",
+            params![id, serde_json::to_string(&schema::HardwareProfile::default()).unwrap()],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO webhooks (token_id, url, secret, created_at, is_active)
+             VALUES (?1, 'https://example.com/hook', 'x', '2026-05-17T16:53:00+00:00', 1)",
+            params![id],
+        )
+        .unwrap();
+        id
+    }
+
+    /// `server admin break-glass --print`: the token.
+    fn break_glass(&self) -> String {
+        let out = self.command(0).args(["admin", "break-glass", "--print"]).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).lines().last().unwrap().to_string()
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+struct Server {
+    child: Child,
+    port: u16,
+}
+
+impl Server {
+    fn start(dir: &Dir) -> Server {
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let child = dir.command(port).env("KOVAL_OIDC_ISSUER", ISSUER).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let mut s = Server { child, port };
+        let end = Instant::now() + Duration::from_secs(60);
+        while TcpStream::connect(("127.0.0.1", s.port)).is_err() {
+            assert!(s.child.try_wait().unwrap().is_none(), "the server ended at start");
+            assert!(Instant::now() < end, "the server did not start");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        s
     }
 }
 
@@ -68,75 +109,107 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.child.kill().ok();
         self.child.wait().ok();
-        std::fs::remove_dir_all(&self.dir).ok();
     }
 }
 
-/// `GET /whoami`: status line code and the whole answer.
-fn whoami(port: u16, token: &str) -> (u16, String) {
+/// `GET path`: status code and the whole answer.
+fn get(port: u16, path: &str, token: &str) -> (u16, String) {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(300))).unwrap();
-    write!(s, "GET /whoami HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n").unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    write!(s, "GET {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n").unwrap();
     let mut out = String::new();
     s.read_to_string(&mut out).unwrap();
     let code = out.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
-    (code, out.to_ascii_lowercase())
+    (code, out)
 }
 
-#[test]
-fn repeated_failures_are_limited_but_a_valid_token_is_served() {
-    let server = Server::start();
-    let mut limited = None;
-    for i in 0..40 {
-        let (code, answer) = whoami(server.port, &format!("wrong-{i}"));
-        if code == 429 {
-            limited = Some(answer);
-            break;
+/// Runs the server until it ends by itself; a server that serves instead is
+/// stopped after a minute and fails the test.
+fn run_to_end(dir: &Dir, env: &[(&str, &str)]) -> Output {
+    let mut child = dir.command(0).envs(env.iter().copied()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= end {
+            child.kill().ok();
+            panic!("the server started with {env:?}");
         }
-        assert_eq!(code, 401, "{answer}");
+        std::thread::sleep(Duration::from_millis(50));
     }
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn the_server_does_not_start_without_an_identity_provider() {
+    let cases: [&[(&str, &str)]; 5] = [
+        &[],
+        &[("KOVAL_AUTH_MODE", "legacy")],
+        &[("KOVAL_AUTH_MODE", "legacy"), ("KOVAL_OIDC_ISSUER", ISSUER)],
+        &[("KOVAL_AUTH_MODE", "both"), ("KOVAL_OIDC_ISSUER", ISSUER)],
+        &[("KOVAL_AUTH_MODE", "oidc")],
+    ];
+    for env in cases {
+        let dir = Dir::new();
+        let out = run_to_end(&dir, env);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{env:?}: {err}");
+        assert!(err.contains("set KOVAL_OIDC_ISSUER") && err.contains("ustaw KOVAL_OIDC_ISSUER"), "{env:?}: {err}");
+        assert!(!err.contains("panicked"), "{env:?}: {err}");
+        // Nothing was touched: an older server can still be put back.
+        assert!(!dir.0.join("db/koval.db").exists(), "{env:?}");
+    }
+}
+
+#[test]
+fn old_tokens_are_switched_off_at_start_and_their_work_stays_readable() {
+    let dir = Dir::new();
+    drop(Server::start(&dir)); // makes the database
+    let id = dir.old_token_with_work();
+    for start in 1..=2 {
+        let server = Server::start(&dir);
+        for path in ["/whoami", "/jobs", "/jobs?all=true", "/tokens", "/webhooks", "/build/old-job/status", "/build/old-job/log"] {
+            let (code, answer) = get(server.port, path, OLD);
+            assert!(code == 401 || code == 429, "{path} at start {start}: {answer}");
+        }
+        let c = dir.db();
+        let row = |sql: &str| c.query_row(sql, [id], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(row("SELECT is_active FROM tokens WHERE id = ?1"), 0);
+        assert_eq!(row("SELECT COUNT(*) FROM jobs WHERE token_id = ?1"), 1, "nothing is deleted");
+        assert_eq!(row("SELECT COUNT(*) FROM webhooks WHERE token_id = ?1 AND is_active = 0"), 1);
+    }
+    let token = dir.break_glass();
+    let server = Server::start(&dir);
+    let (code, answer) = get(server.port, "/build/old-job/status", &token);
+    assert_eq!(code, 200, "{answer}");
+    let (code, answer) = get(server.port, "/jobs?all=true", &token);
+    assert_eq!(code, 200, "{answer}");
+    assert!(answer.contains("old-job"), "{answer}");
+}
+
+#[test]
+fn break_glass_works_while_keycloak_is_down() {
+    let dir = Dir::new();
+    let server = Server::start(&dir);
+    let token = dir.break_glass();
+    let (code, answer) = get(server.port, "/whoami", &token);
+    assert_eq!(code, 200, "{answer}");
+    assert!(answer.contains("\"is_admin\":true"), "{answer}");
+    // It ends: an expired one is refused.
+    dir.db().execute("UPDATE tokens SET expires_at = '2026-01-01T00:00:00+00:00' WHERE expires_at IS NOT NULL", []).unwrap();
+    assert_eq!(get(server.port, "/whoami", &token).0, 401);
+}
+
+#[test]
+fn repeated_failures_are_limited_but_break_glass_is_served() {
+    let dir = Dir::new();
+    let server = Server::start(&dir);
+    let token = dir.break_glass();
+    let limited = (0..40).find_map(|i| {
+        let (code, answer) = get(server.port, "/whoami", &format!("wrong-{i}"));
+        assert!(code == 401 || code == 429, "{answer}");
+        (code == 429).then(|| answer.to_ascii_lowercase())
+    });
     let answer = limited.expect("40 failed sign-ins from one address were never limited");
-    assert!(answer.contains("retry-after:"), "{answer}");
-    assert!(answer.contains("kv-r0001"), "{answer}");
-    let (code, answer) = whoami(server.port, ADMIN);
+    assert!(answer.contains("retry-after:") && answer.contains("kv-r0001"), "{answer}");
+    let (code, answer) = get(server.port, "/whoami", &token);
     assert_eq!(code, 200, "{answer}");
-}
-
-#[test]
-fn a_valid_token_is_answered_promptly_among_others() {
-    let server = Server::start();
-    for _ in 0..4 {
-        server.old_row(&uuid::Uuid::new_v4().to_string(), 10);
-    }
-    let port = server.port;
-    let others: Vec<_> = (0..24)
-        .map(|_| std::thread::spawn(move || whoami(port, &uuid::Uuid::new_v4().to_string()).0))
-        .collect();
-    std::thread::sleep(Duration::from_millis(500));
-    let start = Instant::now();
-    let (code, answer) = whoami(port, ADMIN);
-    let took = start.elapsed();
-    assert_eq!(code, 200, "{answer}");
-    for t in others {
-        let code = t.join().unwrap();
-        assert!(code == 401 || code == 429, "{code}");
-    }
-    assert!(took < Duration::from_secs(3), "the valid token waited {took:?}");
-}
-
-#[test]
-fn an_old_token_works_and_is_upgraded_on_first_use() {
-    let server = Server::start();
-    let token = uuid::Uuid::new_v4().to_string();
-    let id = server.old_row(&token, 4);
-    for _ in 0..2 {
-        let (code, answer) = whoami(server.port, &token);
-        assert_eq!(code, 200, "{answer}");
-    }
-    let (prefix, hash): (Option<String>, String) = server
-        .db()
-        .query_row("SELECT token_prefix, token_hash FROM tokens WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap();
-    assert!(prefix.is_some());
-    assert!(hash.starts_with("sha256$"), "{hash}");
 }
