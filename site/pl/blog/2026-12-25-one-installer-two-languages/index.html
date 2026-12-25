@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kreator, dwa języki i spór z emulatorem Intela - KOVAL</title>
+<meta name="description" content="Co doszło w KOVAL i SWARogu przez trzy dni: instalacja krok po kroku, sprawdzanie podpisów, inny wynik na prawdziwym Xeonie niż w emulatorze i przebudowa pod wtyczki.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/blog/2026-12-25-one-installer-two-languages/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/2026-12-25-one-installer-two-languages/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/2026-12-25-one-installer-two-languages/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
+<header>
+  <a class="brand" href="/pl/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
+  <nav><a href="/pl/blog/" aria-current="true">Blog</a><a href="/pl/compat/">Zgodność</a><a href="/pl/roadmap/">Roadmapa</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/blog/2026-12-25-one-installer-two-languages/" hreflang="en" lang="en">English</a></nav>
+</header>
+<main>
+<p class="crumbs"><a href="/pl/blog/">Blog deweloperski</a></p>
+<h1>Kreator, dwa języki i spór z emulatorem Intela</h1>
+<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-25T06:10:00+01:00">25 grudnia 2026, 06:10</time></p>
+<article class="post-body">
+<p>Wydania <code>v0.1.0</code> jeszcze nie ma. To, co jest w pierwszych dwóch częściach, znajduje się w gałęzi <code>main</code>. Przebudowa z ostatniej części dopiero powstaje.</p>
+<h2>Co doszło</h2>
+<ul>
+<li><strong>Kreator instalacji.</strong> Prowadzi przez postawienie serwera krok po kroku i zakłada pierwsze konto z drugim składnikiem logowania.</li>
+<li><strong>Polski i angielski.</strong> Program <code>koval</code>, instalator i program badający komputer mówią w obu językach. Wyjście <code>--json</code>, z którego korzystają inne programy, ma jedną postać.</li>
+<li><strong>Podpisy sprawdzane przy pobieraniu.</strong> <code>koval</code> porównuje sumę kontrolną i podpis pobranego programu. Klucz podpisu można też unieważnić.</li>
+<li><strong>Skan każdego wyniku na x86.</strong> Serwer sprawdza, czy gotowy program nie zawiera instrukcji, których docelowy procesor nie zna. Gdy czegoś nie udało się sprawdzić, mówi o tym wprost.</li>
+<li><strong>Restart serwera.</strong> Zadania czekające w kolejce go przeżywają, a przerwane kończą się jasnym komunikatem.</li>
+<li><strong>Więcej AVX-512 w SWARogu.</strong> Doszły odczyt i zapis rozproszonych danych (gather i scatter), łączone mnożenie z dodawaniem w różnych trybach zaokrąglania oraz instrukcje BF16.</li>
+</ul>
+<h2>Emulator mówi jedno, procesor drugie</h2>
+<p>Zamienniki SWARoga są co noc porównywane z emulatorem Intel SDE. Od dziś to porównanie musi też przejść, zanim ruszy gałąź <code>main</code>.</p>
+<p>Przy liczbach 16-bitowych (FP16) emulator okazał się jednak złym wzorcem. Chodzi o mnożenie zera przez nieskończoność z dodaniem NaN, czyli wartości „to nie jest liczba”. Prawdziwy Xeon zwraca NaN, który był dodawany. SDE 10.17 zwraca swój domyślny NaN. Zgłoszenie jest na <a href="https://community.intel.com/t/xeon-avx512-fp16-0-infinity-nan-in-vfmadd-ph-sh-returns-the-addends-nan-but-intel-sde-10-17-returns-the-default-nan/147080/1">forum Intela</a> i na razie nie ma odpowiedzi.</p>
+<p>To rzadki przypadek, ale wniosek jest ogólny. SDE, gdy tylko może, oddaje instrukcje prawdziwemu procesorowi. Ten sam test potrafi więc dać inny wynik na innym komputerze. Gdy emulator i procesor się różnią, rozstrzyga procesor.</p>
+<h2>Co jest w toku</h2>
+<p>KOVAL jest dzielony na małe jądro, któremu wszyscy muszą ufać, i na wtyczki. Rust, C i C++, SWARog oraz sprawdzanie instrukcji mają być takimi samymi wtyczkami jak te napisane przez kogoś innego. Każda będzie podpisana.</p>
+<p>Zmienia się też logowanie. Ma działać z dowolnym dostawcą zgodnym z OpenID Connect, nie tylko z Keycloakiem. Role ustawi się w jednym pliku. Niebezpieczne czynności administratora potwierdzi osobny składnik samego KOVAL, niezależny od dostawcy.</p>
+<p>Do tego dochodzą testy całych budowań w maszynach wirtualnych na GitHubie. Dziś ruszyły po raz pierwszy i jeszcze nie są zielone.</p>
+<p>Daty wydania nie ma. Plan jest na <a href="/pl/roadmap/">roadmapie</a>, a kod w <a href="https://github.com/slavek-is-hyperreal/KOVAL">repozytorium</a>.</p>
+</article>
+<p class="post-links"><a href="/pl/blog/">Wszystkie wpisy</a> &middot; <a class="feed" href="/pl/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Kanał Atom</a> / <a class="feed" href="/pl/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>Kanał RSS</a></p>
+</main>
+<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/pl/">slavekm.pl</a></footer>
+</body>
+</html>
