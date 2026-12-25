@@ -2,13 +2,13 @@
 
 KOVAL lets people and machines in only through an OpenID Connect identity provider. There are no API tokens and no
 mode without accounts. `deploy/setup.sh` installs Keycloak for who has no provider; this page describes that setup, and
-[below](#a-provider-of-your-own) what another provider has to offer.
+[below](#a-provider-of-your-own) what another provider has to offer. Roles of your own, Google and Microsoft: [roles.md](roles.md).
 
 Status: server verifier, CLI device flow, service accounts, break-glass,
 issuer discovery and the Keycloak deployment files are implemented (2026-12).
 The panel (`panel.md`) and the live log stream (`api.md`) exist.
-**Planned, not implemented:** Google
-login (needs an operator-registered OAuth client and a public hostname), a
+The server takes tokens of Google and Microsoft with a [role file](roles.md); `koval login` and the panel do not yet.
+**Planned, not implemented:** a
 production-grade Keycloak setup (the shipped deployment uses `start-dev`),
 and ML-DSA token signatures (Keycloak does not offer them yet). Owner decision
 2026-12-18: users, sign-up, login (including Google) and roles come from
@@ -17,7 +17,7 @@ Keycloak; the panel is per user; the main panel is an OxiUI client.
 ## Goals
 
 - One identity source for the CLI, the panel and agents.
-- Roles managed in Keycloak, not in KOVAL's SQLite.
+- Roles managed in Keycloak or in root's role file, not in KOVAL's SQLite.
 - Agents and CI authenticate without prompts.
 - One way in. The one exception is local break-glass, for when the provider is broken.
 
@@ -44,12 +44,13 @@ Keycloak; the panel is per user; the main panel is an OxiUI client.
   unknown `kid` (rate-limited, so a flood of bogus `kid`s cannot make KOVAL
   hammer Keycloak).
 - Checks: signature, `iss` exact match, `aud` contains the KOVAL audience,
-  `exp`/`nbf` with a 60-second clock skew, `alg` from an allow-list (only
-  `ES384`; never `none` or HS*), `typ` is `Bearer` when present, and `azp`
+  `exp`/`nbf` with a 60-second clock skew, `alg` equal to the one algorithm of
+  this provider (`ES384`; `RS256` only where the role file says so; never
+  `none` or HS*), no `crit` in the header, `typ` is `Bearer` when present, and `azp`
   must be present and one of the allowed clients (`KOVAL_OIDC_CLIENTS`,
   `KOVAL_OIDC_SERVICE_CLIENTS`).
-- Identity: `sub` (stable Keycloak user id) identifies the principal; each
-  `sub` has its own row, which ownership checks (`GET /build/:id/log` etc.),
+- Identity: `sub` (stable Keycloak user id) together with the issuer identifies
+  the principal; each such pair has its own row, which ownership checks (`GET /build/:id/log` etc.),
   quotas and rate limits use. `preferred_username` is display only, never used
   for authorization.
 
@@ -148,9 +149,8 @@ OIDC/OAuth) and #44143 (issuing and verifying tokens with ML-DSA); RFC 9964
 registers ML-DSA algorithm names for JOSE. Until that ships, access tokens are
 signed classically (ES384) and kept short-lived; they are
 session credentials, not long-term signatures. Provenance signatures on
-artifacts stay ML-DSA-87 + SLH-DSA. The server's `alg` allow-list is
-configuration, but only `ES384` is implemented today (ML-DSA is a marked
-extension point), so enabling ML-DSA tokens needs a code change as well. TLS in front of Keycloak and KOVAL should use hybrid
+artifacts stay ML-DSA-87 + SLH-DSA. Without a role file only `ES384` is taken
+(ML-DSA is a marked extension point), so enabling ML-DSA tokens needs a code change as well. TLS in front of Keycloak and KOVAL should use hybrid
 ML-KEM key exchange where the proxy supports it.
 
 Owner decision 2026-12-18: classical token signatures only on **P-384
@@ -167,7 +167,7 @@ Curve25519/Ed25519) being likely weakened, while no public break exists.
 - disables every other signing provider (Keycloak's default RSA-2048, any
   P-256 or EdDSA key) and the RSA-OAEP encryption key.
 
-KOVAL's verifier accepts only `ES384` (later `ML-DSA-*`) and refetches the
+KOVAL's verifier accepts only `ES384` from this Keycloak (later `ML-DSA-*`) and refetches the
 JWKS on an unknown `kid`, so rotation needs no restart. The device flow uses
 PKCE (S256), which the `koval-cli` client requires. The realm template sets
 access tokens to 5 minutes, device codes to 10 minutes and ES384 as the
@@ -180,9 +180,10 @@ Server environment:
 | Variable | Default | Meaning |
 |---|---|---|
 | `KOVAL_AUTH_MODE` | empty | empty or `oidc`; anything else stops the server |
-| `KOVAL_OIDC_ISSUER` | none (required) | issuer address (a Keycloak realm URL); https, or http on loopback only |
+| `KOVAL_ROLE_MAP` | none | full path of the [role file](roles.md); with it the lines below but the issuer do not count |
+| `KOVAL_OIDC_ISSUER` | none (required without a role file) | issuer address (a Keycloak realm URL); https, or http on loopback only |
 | `KOVAL_OIDC_AUDIENCE` | `koval-api` | required `aud` |
-| `KOVAL_OIDC_ALGS` | `ES384` | allow-list; only ES384 is supported |
+| `KOVAL_OIDC_ALGS` | `ES384` | only ES384; RS256 is switched on in the role file, for one provider |
 | `KOVAL_OIDC_CLI_CLIENT` | `koval-cli` | the CLI's client id at the provider, announced by `GET /auth/config` |
 | `KOVAL_OIDC_CLIENTS` | the CLI client and `koval-panel` | allowed `azp` |
 | `KOVAL_OIDC_SERVICE_CLIENTS` | empty | extra `azp` values for service-account clients |
@@ -193,7 +194,8 @@ broken (see `provenance.md`, trust levels). A configuration that lists them
 fails at startup ("256-bit curves are not accepted; use ES384"), `none` and
 `HS*` are refused, and P-256/Ed25519 keys in a JWKS are ignored. ML-DSA-44/65/87
 (RFC 9964 names) are a marked extension point in `parse_alg`, not implemented.
-Any other algorithm name is rejected as unsupported.
+Any other algorithm name is rejected as unsupported. Signatures are checked in
+`core/server/src/jwt.rs` over the library `ring`.
 
 CLI environment: `KOVAL_OIDC_ISSUER`, `KOVAL_OIDC_CLIENT_ID` and
 `KOVAL_OIDC_CLIENT_SECRET_FILE` (service account), `KOVAL_OIDC_SESSION` (path of
@@ -225,7 +227,7 @@ take it.
   and `POST /tokens/:id/restore` unblocks them (see [api.md](api.md#d-restore-a-keycloak-principal)).
   Blocking also cancels the user's jobs and deactivates their webhooks; unblocking
   brings neither back (see [api.md](api.md#c-revoke-a-bearer-token)).
-  `koval-admin` sets `oidc_admin` per request. `GET /whoami` returns `sub` (`legacy:<id>` for break-glass).
+  `GET /whoami` returns `sub` (`legacy:<id>` for break-glass).
 - Which routes need which role is listed in [api.md](api.md#authentication).
   A valid token without enough role gets 403 `KV-A0003`.
 - CLI: `koval login` / `koval logout`, service account via
@@ -249,21 +251,22 @@ registers webhooks again. A file `admin_token` in the database directory is dead
 The server takes any OpenID Connect provider that offers all of this:
 
 - an issuer address (https, or http on loopback) with a discovery document and JWKS;
-- access tokens that are JWTs signed with **ES384** (P-384): no other algorithm is accepted;
+- tokens that are JWTs signed with **ES384** (P-384), or with **RS256** where the [role file](roles.md) says so: no other
+  algorithm is accepted;
 - the device authorization grant, for `koval login` and the panel;
 - a public client for the CLI (`KOVAL_OIDC_CLI_CLIENT`, default `koval-cli`) and, for the panel, one for it;
 - in the access token: `aud` with KOVAL's audience, `azp` with the client id, and the roles where Keycloak puts them,
   `resource_access.koval-api.roles`.
 
-The last point is the limit today. A provider that does not send that claim can sign people in, but **nobody gets any
-role** (every request answers 403), the administrator included; administration is then only break-glass. A mapping of
-other providers' claims is planned and does not exist.
+A provider that does the last point otherwise, or knows no roles at all, needs a [role file](roles.md). Without one it can sign
+people in, but **nobody gets any role** (every request answers 403), the administrator included.
 
 ## Tests
 
 Implemented (`core/server/src/oidc_tests.rs`): JWT verification against a local
 in-process identity provider with a test JWKS (no Keycloak needed), covering
-valid and invalid tokens, role mapping and the algorithm policy.
+valid and invalid tokens, role mapping and the algorithm policy; with a role file (`role_tests.rs`): RS256, tokens in the
+shapes of Google and Microsoft, and a file that changes while the server runs.
 
 Planned: mutation checks that disable each validation in turn, and an
 integration test against a real Keycloak in a disposable container, gated and
@@ -271,7 +274,7 @@ opt-in.
 
 ## Open questions
 
-- Public hostname and TLS for Google login.
+- Public hostname and TLS for Google login through Keycloak.
 - A production-grade Keycloak (a real database instead of the dev file store,
   not `start-dev`).
 

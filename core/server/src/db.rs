@@ -93,6 +93,12 @@ pub fn migrate_tokens_table(conn: &Connection) -> Result<(), rusqlite::Error> {
             conn.execute(&format!("ALTER TABLE tokens ADD COLUMN {column} INTEGER;"), [])?;
         }
     }
+    // The same for the right to invite people (`access_request`).
+    for column in ["invite_iat", "no_invite_iat"] {
+        if !column_exists(conn, "tokens", column)? {
+            conn.execute(&format!("ALTER TABLE tokens ADD COLUMN {column} INTEGER;"), [])?;
+        }
+    }
     // One row per issuer and subject: the same `sub` of another provider is another person.
     conn.execute("DROP INDEX IF EXISTS idx_tokens_subject;", [])?;
     conn.execute(

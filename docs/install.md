@@ -74,10 +74,17 @@ On a computer that is signed in: `koval install-code <project>` (or the panel). 
 prints and type the code. It needs `curl`; with `wget` alone it works, and BusyBox `wget` shows the pass to other
 users of that computer while it runs (`ps`). [api.md](api.md#installing-on-another-computer).
 
-Programs go to `~/.local/bin`, or with `sudo` to `/usr/local/bin`. When a program has the name of a command that the
-computer already has, the installer lists such names and asks; without a terminal it stops, and shows the line that
-accepts exactly those names (`curl ... | KOVAL_INSTALL_REPLACE='name1 name2' sh`). A program that the installer put
-there itself, for the same project and from the same server, is updated without a question.
+Programs go to `~/.local/bin`, or with `sudo` to `/usr/local/bin`; libraries, headers and other files into `lib`,
+`include` and `share` beside it. The installer asks once, with a list, before it
+
+- installs a program with the name of a command that the computer already has,
+- replaces any file that it did not put there itself for the same project and from the same server,
+- with `sudo`: installs a library that programs would load instead of one of the system's, or a file that the desktop
+  or the system starts by itself (systemd, D-Bus, udev, autostart, application entries). In your home it only names
+  the latter.
+
+Without a terminal it stops instead, installs nothing and shows the line that accepts exactly that list
+(`curl ... | KOVAL_INSTALL_REPLACE='...' sh`). Its own files are updated without a question.
 
 ## Signing keys
 

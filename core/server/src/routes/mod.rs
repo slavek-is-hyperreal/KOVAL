@@ -14,6 +14,7 @@ pub mod passes;
 pub mod pgo;
 pub mod plan;
 pub mod whoami;
+pub mod access;
 pub mod auth_config;
 pub mod log;
 pub mod cancel;

@@ -16,11 +16,13 @@ impl Refusal {
         Refusal { line, field: field.into(), why }
     }
 
+    #[cfg(test)]
     pub fn line(&self) -> usize {
         self.line
     }
 
     /// The way to the field, such as `providers[0].map[1].koval_roles`.
+    #[cfg(test)]
     pub fn field(&self) -> &str {
         &self.field
     }

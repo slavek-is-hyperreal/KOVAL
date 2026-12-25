@@ -277,6 +277,7 @@ After a job becomes `done`, `failed` or `cancelled`, the worker sends an HMAC-si
 - The pass's per-module reports are recorded as guest claims in the job's build metadata, next to the trusted scan and the plugin identity from the image.
 
 - Instructions proven to run only after a CPUID test of the feature they need (`swarog doctor` guard level 2, run by the server in a child process with time, memory and output limits) are accepted and recorded; unguarded and unprovable ones count as before (`core/server/src/isaguard.rs`). `[[swarog.exception]]` (file glob, allowed features, required `reason` and `until`) is deprecated and remains for what cannot be proven; covered findings become warnings, and an expired date fails with `KV-B0004`.
+- The same child process reads everything else the server wants to know of the returned files: the scan, the library versions of a 32-bit build, the pass's reports, the call sites of link rules. It gets a directory and a question and prints one JSON answer of at most 32 MiB, with 900 seconds and 4 GiB for each question; the server decides. When it does not finish, the files count as not checked, never as clean.
 
 Rust builds go through the same policy and scan, but without a `[swarog]` table the default is `"scan"`: instructions the target lacks only give a warning. For Rust a `RUSTC_WRAPPER` in the Rust guest image loads the plugin for target crates (`plugins/swarog/rustc-wrapper`, built by `plugins/rust/build-rust-image.sh`).
 

@@ -71,6 +71,8 @@ pub struct Decision {
     protected_place: bool,
     koval_roles: Vec<String>,
     rights: Vec<Right>,
+    /// What the roles give before the ceiling of the program.
+    before_ceiling: BTreeMap<String, Scope>,
     askable: BTreeSet<&'static str>,
     roles_missing: bool,
 }
@@ -109,6 +111,11 @@ impl Decision {
     pub fn allows(&self, action: &str, scope: Scope) -> bool {
         self.rights.iter().any(|r| r.action == action && r.scope >= scope)
     }
+    /// Whether the person has the right at all, through whatever program: what
+    /// decides that something they made earlier ends with a role.
+    pub fn roles_give(&self, action: &str, scope: Scope) -> bool {
+        self.before_ceiling.get(action).is_some_and(|s| *s >= scope)
+    }
     /// Everything of a bundle that is not dangerous.
     pub fn holds_bundle(&self, bundle: Bundle) -> bool {
         ACTIONS.iter().filter(|a| !a.dangerous).all(|a| a.in_bundle(bundle).is_none_or(|s| self.allows(a.name, s)))
@@ -124,20 +131,34 @@ impl Decision {
     }
 }
 
-/// Why a token is refused. The text names the place in the token, never its content.
+/// Why a token is refused. The text names the place in the token, never its
+/// content; the reason is the short English one that a client is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Refused(pub Text);
+pub struct Refused {
+    text: Text,
+    reason: &'static str,
+}
+
+impl Refused {
+    pub fn reason(&self) -> &'static str {
+        self.reason
+    }
+}
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0.show(koval_lang::current()))
+        f.write_str(&self.text.show(koval_lang::current()))
     }
 }
 
 impl std::error::Error for Refused {}
 
 fn no<T>(why: Text) -> Result<T, Refused> {
-    Err(Refused(why))
+    told("invalid token", why)
+}
+
+fn told<T>(reason: &'static str, text: Text) -> Result<T, Refused> {
+    Err(Refused { text, reason })
 }
 
 /// Walks objects by literal names; a dot in a name is part of the name.
@@ -251,14 +272,14 @@ impl RoleMap {
             return no(text!("the token holds no claims"));
         }
         if claims.get("typ").is_some_and(|t| !t.as_str().is_some_and(|t| t.eq_ignore_ascii_case("Bearer"))) {
-            return no(text!("not an access token"));
+            return told("not an access token", text!("not an access token"));
         }
         if header_typ.is_some_and(|t| !t.eq_ignore_ascii_case("JWT") && !t.eq_ignore_ascii_case("at+jwt")) {
             return no(text!("the header says the token is of another type"));
         }
         // The verifier has checked both; a mistake there must not be enough.
         if claims.get("iss").and_then(Value::as_str) != Some(p.issuer.as_str()) {
-            return no(text!("wrong issuer"));
+            return told("wrong issuer", text!("wrong issuer"));
         }
         if let Some(tenant) = &p.microsoft_tenant {
             if claims.get("tid").and_then(Value::as_str) != Some(tenant.as_str()) {
@@ -277,21 +298,24 @@ impl RoleMap {
         let (client, service): (&str, Option<&Service>) = match p.token {
             TokenKind::Access => {
                 if !p.audience.as_deref().is_some_and(|a| aud.contains(&a)) {
-                    return no(text!("wrong audience"));
+                    return told("wrong audience", text!("wrong audience"));
                 }
-                let client = one_text(claims, &p.client_at, MAX_CLIENT)?;
+                let client = one_text(claims, &p.client_at, MAX_CLIENT).map_err(|r| {
+                    let reason = if p.client_at == ["azp"] { "missing azp" } else { "missing client" };
+                    Refused { reason, ..r }
+                })?;
                 let mine = |s: &&Service| s.client == client;
                 let service = p.services.iter().filter(mine).find(|s| s.subject.as_deref().is_none_or(|x| x == subject));
                 if service.is_none() && p.services.iter().any(|s| s.client == client) {
-                    return no(text!("a person's token through the program of a service"));
+                    return told("client not allowed", text!("a person's token through the program of a service"));
                 }
                 (client, service)
             }
             TokenKind::Id => {
                 // One audience, as one text.
-                let [one] = aud.as_slice() else { return no(text!("wrong audience")) };
+                let [one] = aud.as_slice() else { return told("wrong audience", text!("wrong audience")) };
                 if claims.get("aud").and_then(Value::as_array).is_some_and(|a| a.len() != 1) {
-                    return no(text!("wrong audience"));
+                    return told("wrong audience", text!("wrong audience"));
                 }
                 if p.clients.iter().any(|c| c.id == *one) {
                     if azp.is_some_and(|a| a.as_str() != Some(one)) {
@@ -303,7 +327,7 @@ impl RoleMap {
                     let found = p.services.iter().find(|s| Some(subject) == s.subject.as_deref() && azp == Some(subject));
                     match found {
                         Some(s) if server_address == Some(one) => (s.client.as_str(), Some(s)),
-                        _ => return no(text!("wrong audience")),
+                        _ => return told("wrong audience", text!("wrong audience")),
                     }
                 }
             }
@@ -326,7 +350,7 @@ impl RoleMap {
             Some(s) => (Kind::Service, &s.ceiling, false, s.client.as_str()),
             None => match p.clients.iter().find(|c| c.id == client) {
                 Some(c) => (Kind::Person, &c.ceiling, c.protected, c.name.as_str()),
-                None => return no(text!("the program named at {place} is not in the mapping", place = shown(&p.client_at.join(" / ")))),
+                None => return told("client not allowed", text!("the program named at {place} is not in the mapping", place = shown(&p.client_at.join(" / ")))),
             },
         };
 
@@ -342,9 +366,10 @@ impl RoleMap {
             None => roles.extend(p.people.get(subject).into_iter().flatten().map(|r| Source { role: r.clone(), by: By::People })),
         }
 
+        let before_ceiling: BTreeMap<String, Scope> = self.union(&roles, plugins).into_iter().map(|(name, (scope, _))| (name, scope)).collect();
         let askable = match kind {
             Kind::Service => BTreeSet::new(),
-            Kind::Person => self.union(&roles, plugins).keys().filter_map(|n| action(n)).filter(|a| a.dangerous).map(|a| a.name).collect(),
+            Kind::Person => before_ceiling.keys().filter_map(|n| action(n)).filter(|a| a.dangerous).map(|a| a.name).collect(),
         };
         let rights = self.rights_of(&roles, kind, Some(Limit { ceiling, protected }), plugins);
         let koval_roles: BTreeSet<&str> = roles.iter().map(|s| s.role.as_str()).collect();
@@ -356,6 +381,7 @@ impl RoleMap {
             protected_place: protected,
             koval_roles: koval_roles.into_iter().map(String::from).collect(),
             rights,
+            before_ceiling,
             askable,
             roles_missing: token_roles.is_none(),
         })

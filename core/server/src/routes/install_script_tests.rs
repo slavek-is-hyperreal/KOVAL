@@ -364,7 +364,11 @@ impl Machine {
     /// The same in a terminal, where `typed` is typed.
     fn run_in_a_terminal(&self, served: Served, typed: &str, edit: impl Fn(String) -> String) -> Run {
         let (url, seen) = serve(served);
-        let script = render_install_script(include_str!("../assets/install.sh"), &url, "https://example.com/p", "main", ProbeChoice::default()).unwrap();
+        self.run_in_a_terminal_at(&url, &seen, typed, edit)
+    }
+
+    fn run_in_a_terminal_at(&self, url: &str, seen: &Mutex<Vec<String>>, typed: &str, edit: impl Fn(String) -> String) -> Run {
+        let script = render_install_script(include_str!("../assets/install.sh"), url, "https://example.com/p", "main", ProbeChoice::default()).unwrap();
         std::fs::write(self.root.join("install.sh"), edit(script)).unwrap();
         let shell = match self.shell {
             Shell::Busybox => format!("{} sh", program("busybox").unwrap().display()),
@@ -775,7 +779,7 @@ fn installer_does_not_write_a_program_through_a_link() {
         let m = Machine::new(shell);
         std::fs::create_dir_all(m.root.join("home/.local/bin")).unwrap();
         std::os::unix::fs::symlink(m.root.join("outside/canary"), m.root.join("home/.local/bin/prog")).unwrap();
-        let r = m.run(Served::of(&good()), &[]);
+        let r = m.run(Served::of(&good()), &[(REPLACE, "prog")]);
         assert!(r.ok, "{shell:?}: {}", r.out);
         assert_eq!(std::fs::read_to_string(m.root.join("outside/canary")).unwrap(), "canary", "{shell:?}");
     }
@@ -820,6 +824,7 @@ fn installer_leaves_nothing_behind_when_it_is_stopped() {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .env_clear()
+                .current_dir(m.root.join("outside"))
                 .env("PATH", m.root.join("bin"))
                 .env("HOME", m.root.join("home"))
                 .env("TMPDIR", m.root.join("tmp"))
@@ -833,12 +838,20 @@ fn installer_leaves_nothing_behind_when_it_is_stopped() {
             }
             // the whole foreground group, as a terminal does it
             Command::new("sh").args(["-c", &format!("kill -s {signal} -- -{}", child.id())]).status().unwrap();
-            let ended = std::os::unix::process::ExitStatusExt::signal(&child.wait().unwrap());
-            if ended != Some(number) {
-                left.push(format!("{shell:?} {client} {signal}: ended by {ended:?}"));
+            // By the signal, or with the status a shell gives for it: whoever started it from a shell sees the same.
+            let status = child.wait().unwrap();
+            let by = std::os::unix::process::ExitStatusExt::signal(&status);
+            if by != Some(number) && status.code() != Some(128 + number) {
+                left.push(format!("{shell:?} {client} {signal}: ended with {status:?}"));
+            }
+            if by.is_none() {
+                eprintln!("{shell:?} {client} {signal}: {status:?}");
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
             let found = Command::new("grep").args(["-rl", "bearer-of-the-test"]).arg(m.root.join("tmp")).output().unwrap().stdout;
+            if !m.untouched() {
+                left.push(format!("{shell:?} {client} {signal}: something was written into the directory it was started in"));
+            }
             let folders = std::fs::read_dir(m.root.join("tmp")).unwrap().count();
             if folders > 0 {
                 left.push(format!("{shell:?} {client} {signal}: {folders} folder, the bearer in {:?}", String::from_utf8_lossy(&found).lines().map(|l| l.rsplit('/').next().unwrap()).collect::<Vec<_>>()));
@@ -999,11 +1012,17 @@ fn installer_asks_before_it_takes_the_name_of_a_command() {
         assert!(r.out.contains("curl ... | KOVAL_INSTALL_REPLACE='other sort' sh"), "{shell:?}: {}", r.out);
         m.assert_untouched("no terminal");
         let r = m.run(Served::of(&files), &[(REPLACE, "sort")]);
-        assert!(!r.ok && r.out.contains("KOVAL_INSTALL_REPLACE='sort other' sh") && !r.out.contains("sort  ("), "{shell:?}: {}", r.out);
+        assert!(!r.ok && r.out.contains("KOVAL_INSTALL_REPLACE='other sort' sh") && !r.out.contains("sort  ("), "{shell:?}: {}", r.out);
         m.assert_untouched("one of two names");
         let r = m.run(Served::of(&files), &[(REPLACE, "sort other")]);
         assert!(r.ok && m.installed("bin/sort") && m.installed("bin/other") && m.installed("bin/prog"), "{shell:?}: {}", r.out);
     }
+}
+
+/// The words after `KOVAL_INSTALL_REPLACE=` in the line that was offered.
+fn offered(r: &Run) -> String {
+    let line = r.out.lines().find(|l| l.contains("curl ... | KOVAL_INSTALL_REPLACE='")).unwrap_or_else(|| panic!("no line to copy: {}", r.out));
+    line.split('\'').nth(1).unwrap().to_string()
 }
 
 /// A name is a text of the project: it does not become a part of the line to copy.
@@ -1014,7 +1033,7 @@ fn installer_offers_no_line_with_an_odd_name() {
         let odd = "x'; id; '";
         m.script(odd, "exit 0");
         let r = m.run(Served::of(&[file(odd)]), &[(REPLACE, odd)]);
-        assert!(!r.ok && r.out.contains("only in a terminal") && !r.out.contains(REPLACE), "{shell:?}: {}", r.out);
+        assert!(!r.ok && offered(&r).starts_with("files:") && !offered(&r).contains("id"), "{shell:?}: {}", r.out);
         m.assert_untouched("odd name");
     }
 }
@@ -1027,6 +1046,20 @@ fn installer_does_not_put_a_program_into_a_directory_of_its_name() {
         let r = m.run(Served::of(&good()), &[(REPLACE, "prog")]);
         assert!(!r.ok && r.out.contains("is a directory"), "{shell:?}: {}", r.out);
         assert!(!m.installed("bin/prog/prog") && !m.installed("lib"), "{shell:?}");
+        // The same for the other files, and a file where a directory is needed.
+        for (in_the_way, is_dir) in [("include/foo.h", true), ("lib/pkgconfig", false)] {
+            let m = Machine::new(shell);
+            let there = m.root.join("home/.local").join(in_the_way);
+            std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+            if is_dir {
+                std::fs::create_dir(&there).unwrap();
+            } else {
+                std::fs::write(&there, "mine").unwrap();
+            }
+            let r = m.run(Served::of(&good()), &[]);
+            assert!(!r.ok && r.out.contains(in_the_way) && r.out.contains("Nothing was installed"), "{shell:?} {in_the_way}: {}", r.out);
+            assert!(!m.installed("bin"), "{shell:?} {in_the_way}");
+        }
     }
 }
 
@@ -1098,11 +1131,11 @@ fn installer_for_all_users_asks_and_runs_nothing_of_the_archive() {
         m.script("sudo", &format!("echo \"$@\" >> '{root}/sudo-called'\ncase \"$*\" in *ldconfig*) exit 0 ;; esac\nPATH='{root}/local/bin:/usr/bin:/bin'\nexport PATH\nexec \"$@\""));
         let here = |s: String| s.replace("\"/usr/local/bin\"", &format!("\"{root}/local/bin\"")).replace("\"/var/lib/", &format!("\"{root}/var/"));
         let r = m.run_in_a_terminal(Served::of(&entries), "y\nn\n", here);
-        assert!(!r.ok && r.out.contains("Install under all these names?") && r.out.contains("Nothing was installed"), "{shell:?}: {}", r.out);
+        assert!(!r.ok && r.out.contains("Install all the same?") && r.out.contains("Nothing was installed"), "{shell:?}: {}", r.out);
         assert!(!m.root.join("sudo-called").exists(), "{shell:?}");
         let r = m.run_in_a_terminal(Served::of(&entries), "y\ny\n", here);
         assert!(r.ok, "{shell:?}: {}", r.out);
-        for made in ["local/bin/cp", "local/bin/tail", "local/lib/pkgconfig/foo.pc", "var/koval-installer/cp"] {
+        for made in ["local/bin/cp", "local/bin/tail", "local/lib/pkgconfig/foo.pc", "var/koval-installer/files"] {
             assert!(m.root.join(made).is_file(), "{shell:?}: {made}: {}", r.out);
         }
         assert!(!mark.exists(), "{shell:?}: {}", std::fs::read_to_string(&mark).unwrap());
@@ -1143,4 +1176,256 @@ fn installer_shows_messages_without_a_full_od() {
     let r = m.run(served, &[]);
     assert!(!r.ok && r.out.contains("error: x") && r.out.contains("second line"), "{}", r.out);
     assert!(!r.out.chars().any(|c| c.is_control() && c != '\n'), "{:?}", r.out);
+}
+
+// --- libraries, headers and other files that are already there ---
+
+impl Machine {
+    fn have(&self, path: &str, text: &str) {
+        let there = self.root.join("home/.local").join(path);
+        std::fs::create_dir_all(there.parent().unwrap()).unwrap();
+        std::fs::write(there, text).unwrap();
+    }
+
+    fn text(&self, path: &str) -> String {
+        std::fs::read_to_string(self.root.join("home/.local").join(path)).unwrap()
+    }
+
+    /// The way for all users with directories of the test, and a `sudo` that only starts what it is given; `ldconfig`
+    /// does its work in the test's directory of libraries, without the list of the system.
+    fn for_all_users(&self, entries: &[Entry], typed: &str) -> Run {
+        let (url, seen) = serve(Served::of(entries));
+        self.for_all_users_at(&url, &seen, typed)
+    }
+
+    fn for_all_users_at(&self, url: &str, seen: &Mutex<Vec<String>>, typed: &str) -> Run {
+        let root = self.root.display().to_string();
+        self.script("sudo", &format!("printf '%s\\n' \"$*\" >> '{root}/sudo-called'\ncase \"$*\" in *ldconfig*) exec /sbin/ldconfig -nN '{root}/local/lib' ;; esac\nexec \"$@\""));
+        let here = |s: String| s.replace("\"/usr/local/bin\"", &format!("\"{root}/local/bin\"")).replace("\"/var/lib/", &format!("\"{root}/var/"));
+        self.run_in_a_terminal_at(url, seen, typed, here)
+    }
+}
+
+#[test]
+fn installer_asks_before_it_replaces_a_file_it_did_not_put_there() {
+    for shell in shells_and_bash() {
+        for (path, link) in [("include/foo.h", false), ("lib/libfoo.so.1.2", false), ("lib/libfoo.so", true)] {
+            let m = Machine::new(shell);
+            m.have(path, "mine");
+            if link {
+                std::fs::remove_file(m.root.join("home/.local").join(path)).unwrap();
+                std::os::unix::fs::symlink("nowhere", m.root.join("home/.local").join(path)).unwrap();
+            }
+            let mine = |m: &Machine| if link { m.root.join("home/.local").join(path).read_link().unwrap() == Path::new("nowhere") } else { m.text(path) == "mine" };
+            let r = m.run(Served::of(&good()), &[]);
+            assert!(!r.ok && r.out.contains(&format!("  {path}\n")) && mine(&m) && !m.installed("bin"), "{shell:?} {path}: {}", r.out);
+            let line = offered(&r);
+            assert!(line.starts_with("files:") && line.len() == 38, "{line}");
+            // From one server: the same list, a longer one, and the first again.
+            m.have("include/other.h", "mine");
+            let mut more = good();
+            more.push(entry("include/other.h", b'0', "", 0o644, b"theirs"));
+            let mut longer = Served::of(&more);
+            longer.next = Some(Box::new(Served::of(&good())));
+            let mut served = Served::of(&good());
+            served.next = Some(Box::new(longer));
+            let (url, seen) = serve(served);
+            let yes = offered(&m.run_at(&url, &seen, &[], |s| s));
+            assert_ne!(yes, line, "a yes for another server");
+            let r = m.run_at(&url, &seen, &[(REPLACE, &yes)], |s| s);
+            assert!(!r.ok && r.out.contains("  include/other.h\n") && mine(&m), "{shell:?} {path}: {}", r.out);
+            let r = m.run_at(&url, &seen, &[(REPLACE, &yes)], |s| s);
+            assert_eq!(m.text("include/other.h"), "mine");
+            assert!(r.ok && !mine(&m) && m.installed("bin/prog"), "{shell:?} {path}: {}", r.out);
+        }
+    }
+}
+
+/// Dangerous names are not lost among many harmless ones, and the line stays short.
+#[test]
+fn installer_shows_a_few_names_of_each_kind_and_a_number() {
+    for shell in shells() {
+        let m = Machine::new(shell);
+        let mut entries = vec![file("sort"), dir("include/")];
+        for n in 100..140 {
+            let name = format!("include/a{n}.h");
+            m.have(&name, "mine");
+            entries.push(entry(&name, b'0', "", 0o644, b"theirs"));
+        }
+        let (url, seen) = serve(Served::of(&entries));
+        let r = m.run_at(&url, &seen, &[], |s| s);
+        assert!(!r.ok && r.out.contains("sort  (") && r.out.contains("... and 30 more"), "{shell:?}: {}", r.out);
+        assert_eq!(r.out.matches("  include/a").count(), 10, "{shell:?}: {}", r.out);
+        let line = offered(&r);
+        assert!(line.starts_with("sort files:") && line.len() < 60, "{line}");
+        // The name alone, the files alone.
+        for part in line.split(' ') {
+            assert!(!m.run_at(&url, &seen, &[(REPLACE, part)], |s| s).ok, "{shell:?}: {part}");
+        }
+        let r = m.run_at(&url, &seen, &[(REPLACE, &line)], |s| s);
+        assert!(r.ok && m.text("include/a139.h") == "theirs", "{shell:?}: {}", r.out);
+    }
+    // In a terminal the whole list can be seen.
+    let m = Machine::new(shells()[0]);
+    let mut entries = vec![dir("include/")];
+    for n in 100..140 {
+        m.have(&format!("include/a{n}.h"), "mine");
+        entries.push(entry(&format!("include/a{n}.h"), b'0', "", 0o644, b"theirs"));
+    }
+    let r = m.run_in_a_terminal(Served::of(&entries), "\nl\n\n", |s| s);
+    assert!(!r.ok && r.out.contains("include/a139.h") && r.out.contains("Nothing was installed") && m.text("include/a139.h") == "mine", "{}", r.out);
+}
+
+/// Links, headers and the adapted pkg-config file too; also after an installation that stopped in the middle.
+#[test]
+fn installer_updates_all_its_own_files_without_a_question() {
+    let version = |n: &str| {
+        let mut all = good();
+        for e in &mut all {
+            if e.kind == b'0' {
+                e.data.extend_from_slice(format!("# {n}\n").as_bytes());
+            }
+        }
+        all.push(symlink("lib/libbar.so", if n == "one" { "libfoo.so" } else { "libfoo.so.1" }));
+        all
+    };
+    for shell in shells_and_bash() {
+        let m = Machine::new(shell);
+        let mut two = Served::of(&version("two"));
+        two.next = Some(Box::new(two.clone()));
+        let mut served = Served::of(&version("one"));
+        served.next = Some(Box::new(two));
+        let (url, seen) = serve(served);
+        let r = m.run_at(&url, &seen, &[], |s| s);
+        assert!(r.ok, "{shell:?}: {}", r.out);
+        // The second one stops after a few files.
+        let real = m.root.join("bin/mv").read_link().unwrap();
+        let mv = if real.ends_with("busybox") { format!("'{}' mv", real.display()) } else { format!("'{}'", real.display()) };
+        m.script("mv", &format!("case \"$*\" in *libfoo.so.1*) exit 1 ;; esac\nexec {mv} \"$@\""));
+        let stopped = m.run_at(&url, &seen, &[], |s| s);
+        if shell != Shell::Busybox {
+            assert!(!stopped.ok && m.text("include/foo.h").contains("two") && !m.text("lib/libfoo.so.1.2").contains("two"), "{shell:?}: {}", stopped.out);
+        }
+        m.tool("mv");
+        let r = m.run_at(&url, &seen, &[], |s| s);
+        assert!(r.ok && m.text("lib/libfoo.so.1.2").contains("two") && m.text("lib/pkgconfig/foo.pc").contains("two"), "{shell:?}: {}", r.out);
+        assert_eq!(m.root.join("home/.local/lib/libbar.so").read_link().unwrap(), Path::new("libfoo.so.1"), "{shell:?}");
+        // One file of them changed since.
+        m.have("include/foo.h", "mine");
+        let r = m.run_at(&url, &seen, &[], |s| s);
+        assert!(!r.ok && r.out.contains("  include/foo.h\n") && !r.out.contains("libfoo"), "{shell:?}: {}", r.out);
+    }
+}
+
+/// A shared library with this name written in it, or nothing where `ldconfig` is not the one of glibc.
+fn library(soname: &str) -> Option<Vec<u8>> {
+    let glibc = Command::new("/sbin/ldconfig").arg("-p").output().map(|o| String::from_utf8_lossy(&o.stdout).contains("libc.so.6 ")).unwrap_or(false);
+    if !glibc {
+        eprintln!("SKIPPED: no ldconfig of glibc on this machine");
+        return None;
+    }
+    let build = Machine::new(shells()[0]);
+    std::fs::write(build.root.join("a.c"), "int f(void) { return 1; }\n").unwrap();
+    let cc = Command::new("cc").args(["-shared", "-fPIC", "-nostdlib", &format!("-Wl,-soname,{soname}"), "-o"]).arg(build.root.join("a.so")).arg(build.root.join("a.c")).status().unwrap();
+    assert!(cc.success());
+    Some(std::fs::read(build.root.join("a.so")).unwrap())
+}
+
+/// For all users: a library that every program would load instead of the system's, whatever its file is called.
+#[test]
+fn installer_for_all_users_asks_about_libraries_of_the_system() {
+    let Some(hidden) = library("libc.so.6") else { return };
+    for shell in shells_and_bash() {
+        for (path, data) in [("lib/libc.so.6", &b"x"[..]), ("lib/libinnocent.so", &hidden[..])] {
+            let m = Machine::new(shell);
+            let entries = [file("prog"), dir("lib/"), entry(path, b'0', "", 0o755, data)];
+            let r = m.for_all_users(&entries, "y\nn\n");
+            assert!(!r.ok && r.out.contains("  libc.so.6  (") && !m.root.join("sudo-called").exists(), "{shell:?} {path}: {}", r.out);
+            let r = m.for_all_users(&entries, "y\ny\n");
+            assert!(r.ok && m.root.join("local").join(path).is_file(), "{shell:?} {path}: {}", r.out);
+        }
+        // Its own name: no question.
+        let m = Machine::new(shell);
+        let r = m.for_all_users(&good(), "y\n");
+        assert!(r.ok && m.root.join("local/lib/libfoo.so").exists() && !r.out.contains("Install all the same?"), "{shell:?}: {}", r.out);
+    }
+}
+
+#[test]
+fn installer_names_files_that_start_by_themselves() {
+    for shell in shells_and_bash() {
+        for path in ["share/systemd/user/x.service", "share/applications/x.desktop", "share/dbus-1/services/x.service", "share/gnome/autostart/x.desktop", "lib/systemd/system/x.service", "lib/tmpfiles.d/x.conf", "lib/sysusers.d/x.conf", "lib/userdb/x.user", "lib/confexts/x/etc/x", "lib/udev/rules.d/x.rules"] {
+            let m = Machine::new(shell);
+            let entries = [file("prog"), entry(path, b'0', "", 0o644, b"x"), entry("share/doc/readme", b'0', "", 0o644, b"x")];
+            let r = m.for_all_users(&entries, "y\n\n");
+            assert!(!r.ok && r.out.contains(&format!("  {path}")) && !r.out.contains("share/doc") && !m.root.join("sudo-called").exists(), "{shell:?} {path}: {}", r.out);
+            // In one's own home it is said.
+            let r = m.run(Served::of(&entries), &[]);
+            assert!(r.ok && m.installed(path) && r.out.contains(&format!("  {path}\n")) && r.out.contains("by itself"), "{shell:?} {path}: {}", r.out);
+        }
+    }
+}
+
+/// GNU wget writes "wget-log" into the directory it stands in when its terminal is closed.
+#[test]
+fn installer_starts_wget_in_its_own_folder() {
+    let Some(busybox) = program("busybox") else {
+        eprintln!("SKIPPED: no BusyBox on this machine");
+        return;
+    };
+    for env in [&[][..], &[("KOVAL_TOKEN", ""), ("KOVAL_INSTALL_CODE", "ABCDEFGH")][..]] {
+        let m = Machine::new(Shell::DashBusyboxTools);
+        m.script("wget", &format!("case \"$*\" in *--help*) ;; *) pwd >> '{}/stood-in' ;; esac\nexec '{}' wget \"$@\"", m.root.display(), busybox.display()));
+        m.run(Served::of(&good()), env);
+        let places = std::fs::read_to_string(m.root.join("stood-in")).unwrap();
+        let own = format!("{}/koval-install-", m.root.join("tmp").display());
+        assert!(places.lines().count() > 1 && places.lines().all(|p| p.starts_with(&own)), "{places}");
+    }
+}
+
+/// `ldconfig` leads the link with a library's own name to the newest file: a link that is there is asked about too.
+#[test]
+fn installer_for_all_users_asks_before_a_link_leads_elsewhere() {
+    let Some(bar) = library("libbar.so.1") else { return };
+    let with = |path: &str| [file("prog"), dir("lib/"), entry(path, b'0', "", 0o755, &bar)];
+    for shell in shells_and_bash() {
+        let m = Machine::new(shell);
+        let lib = m.root.join("local/lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("libbar.so.1.2"), &bar).unwrap();
+        std::os::unix::fs::symlink("libbar.so.1.2", lib.join("libbar.so.1")).unwrap();
+        let leads = || lib.join("libbar.so.1").read_link().unwrap().display().to_string();
+        let mut served = Served::of(&with("lib/libbar.so.1.7"));
+        let mut again = served.clone();
+        again.next = Some(Box::new(Served::of(&with("lib/libbar.so.1.9"))));
+        served.next = Some(Box::new(again));
+        let (url, seen) = serve(served);
+        let r = m.for_all_users_at(&url, &seen, "y\nn\n");
+        assert!(!r.ok && r.out.contains("  lib/libbar.so.1\r\n") && leads() == "libbar.so.1.2" && !lib.join("libbar.so.1.7").exists(), "{shell:?}: {}", r.out);
+        let r = m.for_all_users_at(&url, &seen, "y\ny\n");
+        assert!(r.ok && leads() == "libbar.so.1.7", "{shell:?}: {} {}", leads(), r.out);
+        // Now it is a link to a file of this project: no question.
+        let r = m.for_all_users_at(&url, &seen, "y\n");
+        assert!(r.ok && !r.out.contains("Install all the same?") && leads() == "libbar.so.1.9", "{shell:?}: {} {}", leads(), r.out);
+    }
+}
+
+/// Names in libraries are plain names, without a path.
+#[test]
+fn installer_takes_no_library_whose_name_is_a_path() {
+    for soname in ["../up.so.1", "a\n../up.so.1", "a -> ../up.so.1", "sub/up.so.1"] {
+        let Some(up) = library(soname) else { return };
+        for shell in shells_and_bash() {
+            let m = Machine::new(shell);
+            std::fs::create_dir_all(m.root.join("local/lib/sub")).unwrap();
+            for link in ["local/up.so.1", "local/lib/sub/up.so.1"] {
+                std::os::unix::fs::symlink("elsewhere", m.root.join(link)).unwrap();
+            }
+            let r = m.for_all_users(&[file("prog"), dir("lib/"), entry("lib/libup.so", b'0', "", 0o755, &up)], "y\ny\n");
+            assert!(!r.ok && r.out.contains("Nothing was installed") && !m.root.join("sudo-called").exists(), "{shell:?} {soname:?}: {}", r.out);
+            for link in ["local/up.so.1", "local/lib/sub/up.so.1"] {
+                assert_eq!(m.root.join(link).read_link().unwrap(), Path::new("elsewhere"), "{shell:?} {soname:?}");
+            }
+        }
+    }
 }

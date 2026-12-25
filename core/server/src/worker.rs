@@ -355,7 +355,7 @@ fn run_job(
     let archive_name = format!("{}.tar.gz", job.id);
     let build_metadata: Option<String>;
     // A SWARog rebuild that did not finish: the result is not the one to keep.
-    let mut rebuild_failed = false;
+    let mut unfinished = false;
     let archive_path = if in_vm {
         let vm = VmJob {
             job: &job,
@@ -379,7 +379,7 @@ fn run_job(
         };
         match build_in_vm(&vm_cfg, &vm) {
             Ok((p, meta, tt, ext, needs)) => {
-                rebuild_failed = meta.as_ref().is_some_and(|m| m.rebuild_failed.is_some());
+                unfinished = meta.as_ref().is_some_and(|m| m.unfinished());
                 let doc = metadata_json(meta.as_ref(), &submodules, tt.as_ref(), ext.as_ref());
                 let not_checked = match &meta {
                     Some(m) => m.not_checked.as_deref(),
@@ -439,7 +439,7 @@ fn run_job(
 
     // 9. Store artifact record (and cache entry), transition to done
     cleanup_job_dirs(&build_dir, &meta_dir);
-    let cache_entry = if cacheable && !rebuild_failed { Some(cache_key.as_str()) } else { None };
+    let cache_entry = if cacheable && !unfinished { Some(cache_key.as_str()) } else { None };
     finish_job_done(conn_mutex, &job, &archive_path, file_size, sha256_hash, cache_entry, build_metadata.as_deref())
 }
 
@@ -703,6 +703,14 @@ impl From<String> for RunError {
     }
 }
 
+/// When the reader of the returned files did not finish, that says nothing
+/// about the project.
+impl From<crate::isaguard::Failure> for RunError {
+    fn from(f: crate::isaguard::Failure) -> Self {
+        RunError { message: f.message, infrastructure: f.broken }
+    }
+}
+
 impl From<RunError> for String {
     fn from(e: RunError) -> Self {
         e.message
@@ -719,6 +727,11 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     use crate::isaguard;
     use crate::leftout::{self, Verdict};
     use crate::swarog::{self, Enable, OnViolation};
+    let run = |vm_id: &str, with_swarog: bool| {
+        let built = run(vm_id, with_swarog)?;
+        crate::outputs::refuse_reserved(&built.out_dir).inspect_err(|_| built.cleanup())?;
+        Ok::<VmRun, RunError>(built)
+    };
     let plan = match v.swarog {
         Some(p) if p.scan => p,
         // Nothing to scan (`Plan::not_scanned`): the build as before.
@@ -757,11 +770,13 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         warnings: Vec::new(),
         unread: Default::default(),
         not_checked: None,
+        scan_broken: false,
     };
     let first = run(&v.job.id, plan.first_with_swarog)?;
     let (scan1, unread1) = match swarog::scan_outputs(&first.out_dir, flags) {
         Ok(s) => s,
         Err(e) if plan.policy.enable == Enable::Scan => {
+            meta.scan_broken = e.broken;
             meta.warnings.push(format!("ISA scan failed: {}", e));
             Default::default()
         }
@@ -871,7 +886,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
                     Ok(s) => Ok((built, s)),
                     Err(e) => {
                         built.cleanup();
-                        Err(format!("ISA scan failed: {}", e).into())
+                        Err(RunError { message: format!("ISA scan failed: {}", e), infrastructure: e.broken })
                     }
                 }
             })
@@ -1063,10 +1078,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         let tt = time_travel_report(v, &chosen.out_dir)?;
         let ext = ext_link_report(v, &chosen.out_dir)?;
         if meta.applied {
-            let f = chosen.out_dir.join("koval-swarog.json");
-            if f.exists() {
-                return Err("the build produced a file named koval-swarog.json, which Koval reserves for SWARog metadata".to_string());
-            }
+            let f = chosen.out_dir.join(crate::outputs::SWAROG_RECORD);
             let text = serde_json::to_string_pretty(&serde_json::json!({ "schema": 1, "swarog": &meta }))
                 .map_err(|e| e.to_string())?;
             std::fs::write(&f, text).map_err(|e| format!("write SWARog metadata: {}", e))?;
@@ -2921,6 +2933,7 @@ fn main() {
             warnings: vec![],
             unread: Default::default(),
             not_checked: None,
+        scan_broken: false,
         };
         let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], None, None).unwrap()).unwrap();
         doc["swarog"]["scan"][0]["address"] = serde_json::json!(0xffff_ffff_8100_0000u64);
@@ -3216,7 +3229,7 @@ fn main() {
             assert_eq!(String::from_utf8_lossy(&list.stdout).trim(), "xlcheck", "only the program is packed");
             let bin = std::fs::read(x.join("xlcheck")).unwrap();
             assert_eq!(bin.windows(14).any(|w| w == b"project_marker"), name == "own-ldflags", "the Makefile's own LDFLAGS");
-            let sites = crate::extlink_sites::analyze_elf(&bin, &["memcmp", "bcmp", "strcpy"]).unwrap();
+            let sites = crate::extlink_sites::analyze_elf(&swarog_doctor::elf::Elf::parse(&bin).unwrap(), &bin, &["memcmp", "bcmp", "strcpy"]);
             let run = Command::new(x.join("xlcheck")).output().unwrap();
             let stdout = String::from_utf8_lossy(&run.stdout).to_string();
             eprintln!("[{}] program: {}", name, stdout.trim());
@@ -3748,6 +3761,31 @@ fn main() {
         assert_eq!(doc["swarog"]["decision"], CLEAN_DECISION);
         assert_eq!(doc["swarog"]["warnings"], serde_json::json!([]));
         assert!(log.is_empty(), "{log}");
+    }
+
+    /// A reader that did not finish is said in the record and not cached.
+    #[test]
+    fn a_result_whose_scan_did_not_finish_is_not_cached() {
+        let build = || checked_with(&crate::isaguard::fixtures::ivy(), "[swarog]\nenable = \"scan\"\n", Some(CLEAN), Err("no rebuild"), &|_| Vec::new()).0.unwrap();
+        assert!(!build().unfinished());
+        let m = crate::isaguard::fixtures::without_answers(build);
+        assert!(m.unfinished());
+        let doc = job_document(&m);
+        assert_eq!(doc["isa_scan"]["status"], "not_run", "{doc}");
+        assert!(doc["swarog"]["warnings"].to_string().contains("could not be checked"), "{doc}");
+    }
+
+    /// The server writes a file of this name into a result built with SWARog;
+    /// whoever reads it must not have to ask who wrote it.
+    #[test]
+    fn a_name_of_the_servers_own_file_is_refused_in_every_build() {
+        let own = file("koval-swarog.json", b"{\"schema\":1,\"swarog\":{\"applied\":true}}", 0o644);
+        for policy in ["", "[swarog]\nenable = false\n", "[swarog]\nenable = \"scan\"\n", "[swarog]\nenable = true\n"] {
+            let (res, runs, _) = checked_with(&crate::isaguard::fixtures::ivy(), policy, Some(CLEAN), Ok(CLEAN), &|_| vec![own.clone()]);
+            let e = res.map(|m| m.decision).expect_err(policy);
+            assert!(e.contains("koval-swarog.json") && e.contains("reserves"), "{policy}: {e}");
+            assert_eq!(runs, 1, "{policy}");
+        }
     }
 
     #[test]
