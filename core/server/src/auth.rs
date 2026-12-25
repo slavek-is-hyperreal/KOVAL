@@ -226,6 +226,8 @@ pub fn error_response(e: &AuthError) -> axum::response::Response {
 pub struct SignedIn {
     pub token: Token,
     pub kind: Kind,
+    /// The program's name in the role file; empty for break-glass.
+    pub client: String,
     /// Of this request alone.
     pub rights: Rights,
     /// The `exp` of the provider's token; a break-glass row is looked up again instead.
@@ -249,7 +251,7 @@ pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str,
     if !oidc::looks_like_jwt(raw_token) {
         let (token, rights) = authenticate_break_glass(conn, raw_token, now)?;
         rate_limit_check(conn, token.id, now, limit, poll)?;
-        return Ok(SignedIn { token, kind: Kind::BreakGlass, rights, until: None });
+        return Ok(SignedIn { token, kind: Kind::BreakGlass, client: String::new(), rights, until: None });
     }
     let known = verified(settings, raw_token)?;
     let decision = &known.decision;
@@ -280,7 +282,7 @@ pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str,
         return Err(AuthError::InactiveToken);
     }
     rate_limit_check(conn, token.id, now, limit, poll)?;
-    Ok(SignedIn { token, kind, rights: Rights::of_decision(decision, older.then_some(newest.rights.as_deref().unwrap_or(""))), until: known.exp })
+    Ok(SignedIn { token, kind, client: decision.client().to_string(), rights: Rights::of_decision(decision, older.then_some(newest.rights.as_deref().unwrap_or(""))), until: known.exp })
 }
 
 fn verified(settings: &AuthSettings, raw_token: &str) -> Result<Verified, AuthError> {
@@ -311,6 +313,9 @@ fn note_roles(conn: &Connection, row: i64, known: &Verified, newest: &db::Newest
     if newest.iat.is_some_and(|n| iat < n) {
         return Ok(true);
     }
+    // Before the ceiling: whoever is an administrator is one in every program.
+    let admin = d.kind() == rolemap::Kind::Person && d.koval_roles().iter().any(|r| r == Bundle::Admin.role());
+    crate::acts::note_person(conn, row, admin, &d.gives())?;
     // Written once per token, not at each request.
     let brought = d.brought();
     if newest.iat != Some(iat) || newest.rights.as_deref() != Some(brought.as_str()) {
