@@ -111,7 +111,7 @@ html[lang="pl"] q { quotes: "„" "”"; } html[lang="en"] q { quotes: "“" "�
 details { margin: 1rem 0; } summary { min-height: var(--koval-touch); padding: .6rem 0; color: var(--koval-link); font-weight: 600; cursor: pointer; }
 summary:focus-visible { outline: var(--koval-focus-width) solid var(--koval-focus); outline-offset: var(--koval-focus-gap); }
 .chip { position: relative; height: 7rem; } .chip.tall { height: 14rem; }
-.tear { display: flex; align-items: center; height: 14rem; overflow: hidden; background: var(--koval-paper-ink); } .tear svg { width: 100%; height: 118%; align-self: flex-end; }
+.tear { display: flex; align-items: center; height: 14rem; overflow: hidden; background: var(--koval-paper-ink); } .tear :is(svg, img) { object-fit: contain; width: 100%; height: 118%; align-self: flex-end; }
 .papers figcaption b { color: var(--koval-text); font-size: 1.1rem; } .plain { margin: .25rem 0 0; padding: 0; list-style: none; } .plain b { font-size: 1em !important; font-weight: 400; }
 .alpha { margin: 1rem 0; padding: clamp(1rem, 4vw, 2.5rem); }
 .posters { max-width: 46rem; gap: 2rem; } .posters figure > div :is(svg, img) { display: block; width: 100%; height: auto; }

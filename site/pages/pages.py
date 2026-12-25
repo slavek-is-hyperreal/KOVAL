@@ -72,8 +72,8 @@ def style():
 def share(l):
     """1200 x 630: one sheet, the same words as the home page, the logo small and straight."""
     K = F.K
-    size = (118, 138)[l]
-    words = K.lines(SHARE[l], size, "ink", "naglowek", x=70, y=(172, 230)[l], gap=1.36)
+    size = (112, 122)[l]
+    words = K.lines(SHARE[l], size, "ink", "naglowek", x=70, y=(165, 215)[l], gap=1.36)
     mark = re.sub(r' width="[^"]*" height="[^"]*"', ' x="944" y="540" width="190" height="53"', brand("logo/koval-black").strip(), count=1)
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630"><path fill="%s" d="M0 0H1200V630H0Z"/>%s%s</svg>\n'
             % (K.PAPER["yellow"], K.paths(words), mark))

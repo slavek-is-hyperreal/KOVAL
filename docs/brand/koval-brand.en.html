@@ -274,7 +274,7 @@ html[lang="pl"] q { quotes: "„" "”"; } html[lang="en"] q { quotes: "“" "�
 details { margin: 1rem 0; } summary { min-height: var(--koval-touch); padding: .6rem 0; color: var(--koval-link); font-weight: 600; cursor: pointer; }
 summary:focus-visible { outline: var(--koval-focus-width) solid var(--koval-focus); outline-offset: var(--koval-focus-gap); }
 .chip { position: relative; height: 7rem; } .chip.tall { height: 14rem; }
-.tear { display: flex; align-items: center; height: 14rem; overflow: hidden; background: var(--koval-paper-ink); } .tear svg { width: 100%; height: 118%; align-self: flex-end; }
+.tear { display: flex; align-items: center; height: 14rem; overflow: hidden; background: var(--koval-paper-ink); } .tear :is(svg, img) { object-fit: contain; width: 100%; height: 118%; align-self: flex-end; }
 .papers figcaption b { color: var(--koval-text); font-size: 1.1rem; } .plain { margin: .25rem 0 0; padding: 0; list-style: none; } .plain b { font-size: 1em !important; font-weight: 400; }
 .alpha { margin: 1rem 0; padding: clamp(1rem, 4vw, 2.5rem); }
 .posters { max-width: 46rem; gap: 2rem; } .posters figure > div :is(svg, img) { display: block; width: 100%; height: auto; }
@@ -526,22 +526,22 @@ h4 { margin: 1.5rem 0 .4rem; font-size: 1rem; }
 <span style="color:#ff7b72">failed</span>     sharkdp/fd          <span style="color:#8492a3">1 h ago</span></div>
 
 <h2 id="terminal"><span class="cut"><svg viewBox="-4 -108 86 136" aria-hidden="true"><path fill="currentColor" d="M19.5 -72.8L18.4 2.6L2.1 1.9L4.2 -73.4ZM46.0 -50.4L44.2 -1.3L29.1 -1.7L29.6 -50.8ZM32.3 -35.5L46.5 -54.5L67.1 -57.5L77.4 -39.5L78.1 1.3L63.1 1.2L62.6 -35.7L59.4 -42.3L53.9 -41.8L43.8 -27.0Z"/></svg> <svg viewBox="-4 -108 162 136" aria-hidden="true"><path fill="currentColor" d="M20.9 -71.5L22.0 -14.6L26.3 -9.3L32.6 -10.8L35.8 0.0L22.7 5.6L7.6 -8.3L5.0 -71.0ZM-0.5 -56.1L29.7 -59.5L30.8 -48.7L0.8 -44.2ZM62.3 -77.1L60.2 0.8L45.1 0.6L45.7 -77.4ZM47.7 -33.0L62.7 -54.4L81.8 -54.2L94.1 -39.1L93.6 0.9L79.3 0.9L80.0 -34.9L75.2 -42.2L69.4 -42.0L60.5 -24.8ZM108.7 -28.6L137.2 -32.0L134.7 -37.7L128.0 -42.0L120.3 -35.8L115.4 -23.1L120.1 -10.9L129.3 -4.9L141.1 -12.9L147.3 -0.7L130.0 8.6L108.9 0.3L99.3 -23.1L109.1 -45.2L127.5 -57.2L147.3 -47.6L154.0 -20.3L109.7 -18.4Z"/></svg> <svg viewBox="-4 -108 390 136" aria-hidden="true"><path fill="currentColor" d="M22.8 -68.2L22.5 -12.7L25.5 -7.7L32.8 -8.5L36.2 2.1L20.6 7.0L6.6 -7.5L7.5 -68.2ZM2.0 -55.0L33.3 -56.2L33.8 -44.8L2.5 -44.4ZM48.5 -30.9L76.1 -37.0L75.8 -42.0L67.0 -45.1L57.1 -39.2L56.2 -27.4L60.5 -14.2L70.3 -8.8L81.0 -18.0L89.4 -7.0L72.0 6.2L51.3 -5.0L39.5 -25.9L46.9 -47.2L65.5 -57.6L86.6 -51.8L91.1 -26.9L50.8 -19.5ZM116.5 -53.4L116.0 2.6L98.9 2.8L98.6 -53.2ZM100.7 -35.1L113.6 -56.1L132.4 -56.8L133.8 -44.2L122.8 -41.9L113.9 -27.4ZM154.5 -53.7L152.5 -0.5L137.7 -1.2L138.6 -54.4ZM140.8 -39.0L153.7 -55.8L172.7 -56.0L182.9 -38.6L182.6 1.0L165.0 0.8L166.4 -35.3L165.2 -43.6L161.4 -41.9L153.7 -29.3ZM168.6 -36.6L181.6 -54.4L200.7 -53.8L209.5 -36.1L210.7 2.0L194.7 2.1L194.6 -32.9L191.7 -40.5L188.8 -40.7L181.8 -28.2ZM235.1 -45.1L231.2 2.8L214.1 1.5L219.2 -46.3ZM235.7 -69.5L237.0 -61.4L219.9 -59.7L219.8 -67.9ZM258.5 -46.2L258.5 2.7L242.3 2.4L244.7 -46.5ZM246.6 -31.9L262.6 -50.9L284.1 -50.7L293.9 -33.9L291.9 5.3L276.2 5.1L278.9 -30.7L276.2 -39.1L268.8 -38.5L259.8 -23.1Z"/><path fill="currentColor" fill-rule="evenodd" d="M323.9 -56.9L304.3 -48.5L298.2 -25.9L306.3 -3.1L326.1 4.9L345.7 -5.4L350.8 -27.6L342.3 -50.1ZM324.3 -43.2L316.1 -38.7L313.1 -26.1L317.7 -13.8L324.7 -10.2L332.2 -15.3L333.9 -26.7L331.0 -39.5Z"/><path fill="currentColor" d="M352.0 -53.7L353.8 -2.1L338.1 -1.3L336.5 -52.9ZM379.0 -77.0L375.8 -12.4L382.9 -6.7L375.0 4.5L362.3 -5.8L365.2 -77.8Z"/></svg></span><span class="sr">In the terminal</span></h2>
-<div class="grid pair"><pre class="term">   | | | |
+<div class="grid pair"><pre class="term" tabindex="0" role="region" aria-label="The figure in the terminal, 1">   | | | |
   .-------.
  -|(  o  )|-  instructions missing
  -| v  v v|-
   '-------'
-   | | | |</pre><pre class="term">   | | | |
+   | | | |</pre><pre class="term" tabindex="0" role="region" aria-label="The figure in the terminal, 2">   | | | |
   .-------.
  -|(  o  )|-  replaced
  -|v#v#v#v|-
   '-------'
-   | | | |</pre><pre class="term">   | | | |
+   | | | |</pre><pre class="term" tabindex="0" role="region" aria-label="The figure in the terminal, 3">   | | | |
   .-------.
  -|[]=(o) |-  building
  -| ===== |-
   '-------'
-   | | | |</pre><pre class="term">   | | | |
+   | | | |</pre><pre class="term" tabindex="0" role="region" aria-label="The figure in the terminal, 4">   | | | |
   .-------.
  -|  ---  |-  asleep, empty
  -|   ~   |-

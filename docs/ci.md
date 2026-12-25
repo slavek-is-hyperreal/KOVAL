@@ -52,7 +52,7 @@ cacheparams/test.sh       # needs gcc, clang, cmake, cargo
 python3 -I scripts/check-md-links.py
 python3 -I scripts/check-image-names.py && python3 -I scripts/test-check-image-names.py
 python3 -I deploy/test-setup.py
-python3 -I docs/brand/build.py --check
+python3 -I site/pages/build.py --check
 python3 -I scripts/check-probes.py
 scripts/lang.py check     # needs a debug build of koval: cargo build -p koval-cli
 cargo deny check          # needs cargo-deny

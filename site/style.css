@@ -150,8 +150,10 @@ table { width: 100%; border-collapse: collapse; font-size: .95rem; }
 th, td { padding: .55rem .8rem .55rem 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
 th { font-weight: 600; }
 .table-scroll { max-width: 100%; margin: 1rem 0; overflow-x: auto; }
+.table-scroll table { min-width: 34rem; }
+.table-scroll code { white-space: nowrap; }
+table + p { margin-top: 1rem; }
 .draft { padding: .6rem .9rem; background: var(--koval-warn-bg); border-left: 5px solid var(--accent); }
-section { margin: 0; }
 main > section:not(.k-band) { padding: 3.5rem 0 0; }
 .k-flow { padding-top: 2rem; }
 .k-flow > h1:first-child, .k-flow > .defs + h1 { margin-top: .5rem; }
@@ -162,7 +164,7 @@ main > section > h2:first-child { margin-top: 0; }
 
 /* cut letters: a word is as wide as it is, the lines break between words */
 .cut { display: block; line-height: 1; }
-.cut svg { display: inline-block; width: auto; height: 1.36em; max-width: none; margin: -.06em 0 -.1em -.04em; vertical-align: bottom; }
+.cut svg { display: inline-block; width: auto; height: 1.36em; max-width: none; margin: -.04em 0 -.08em -.04em; vertical-align: bottom; }
 h1 .cut { font-size: 3.5rem; font-size: clamp(2.6rem, 11.5vw, 6rem); }
 h2 .cut { font-size: 2.7rem; font-size: clamp(2.5rem, 9.5vw, 3.6rem); }
 h1:has(.cut), h2:has(.cut) { max-width: none; }
@@ -209,6 +211,7 @@ html[lang="en"] .k-hero h1 .cut { font-size: clamp(2.3rem, 11.1vw, 8.4rem); }
 .k-title h1 { margin-top: 0; }
 .k-with { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 3rem; align-items: center; }
 .k-with img { width: 100%; height: auto; }
+.k-lost h1 .cut { font-size: clamp(2.35rem, 9.6vw, 5rem); }
 .k-sub { font-size: 1.35rem; font-weight: 600; line-height: 1.35; }
 .k-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 3.5rem; margin: 1rem 0; }
 .k-two h3 { margin-top: .5rem; padding-top: .8rem; border-top: 5px solid var(--text); }
@@ -261,7 +264,6 @@ footer .others { margin-bottom: 1rem; }
 .icon { margin-right: .35rem; color: var(--accent); vertical-align: -.12em; }
 
 /* roadmap */
-.stage { margin: 0; }
 .stage h2 { margin-top: 0; }
 .steps { max-width: none; margin: 1.25rem 0 0; padding: 0; list-style: none; }
 .steps li { max-width: 60rem; margin: 0; padding: .9rem 0; border-top: 1px solid var(--line); }
@@ -269,7 +271,7 @@ footer .others { margin-bottom: 1rem; }
 .pill { display: inline-block; margin-left: .4rem; padding: 0 .5rem; border: 1px solid currentColor; font-size: .82rem; white-space: nowrap; color: var(--dim); }
 .pill-done, .pill-released { color: var(--ok); }
 .pill-branch { color: var(--link); }
-.pill-now { color: var(--accent); }
+.pill-now { color: var(--koval-queued); }
 .states { padding: 0; list-style: none; }
 .states li { margin: .45rem 0; }
 .states .pill { margin: 0 .4rem 0 0; }
@@ -280,7 +282,7 @@ footer .others { margin-bottom: 1rem; }
 .mark { font-weight: 600; white-space: nowrap; }
 .mark-ok { color: var(--ok); }
 .mark-own { color: var(--dim); }
-.mark-part { color: var(--accent); }
+.mark-part { color: var(--koval-queued); }
 .mark-no { color: var(--koval-failed); }
 .x86map { margin-top: 1.2rem; margin-bottom: 1.2rem; font-size: .95rem; }
 .x86map .list { background: var(--panel); border: 1px solid var(--line); position: relative; }
@@ -299,6 +301,7 @@ footer .others { margin-bottom: 1rem; }
 .gap p { margin: 0; padding: .45rem 0; overflow-wrap: anywhere; }
 .defs { position: absolute; }
 .bar { display: block; }
+.bar + p { margin-top: .6rem; }
 .bar-sure { fill: var(--koval-done); }
 .bar-almost { fill: var(--koval-link); }
 .hatch-ground { fill: var(--koval-warn-bg); }
@@ -334,7 +337,7 @@ footer .others { margin-bottom: 1rem; }
 .parts .swatch { margin-right: .1rem; }
 .parts li > span { color: var(--dim); }
 .parts-short { grid-template-columns: 1fr; gap: .2rem .5rem; margin: .5rem 0 1.2rem; font-size: .88rem; }
-.cpus.wide { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .8rem; }
+.cpus.wide { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .8rem; margin-bottom: 1.5rem; }
 .cpu { padding: .9rem 1rem 0 !important; background: var(--panel); border: 1px solid var(--line); }
 .cpu h3 { margin: 0 0 .8rem; }
 .cpu h3 small { display: block; font-weight: 400; font-size: .88rem; }
