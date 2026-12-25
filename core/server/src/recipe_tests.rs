@@ -177,9 +177,12 @@ async fn the_blocked_variables_stay_blocked() {
     let (status, v) = send(&s, Some("alice"), cooked(&url, "[c]\nsource_dir = \"missing\"\n").to_string()).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
     // So is a policy that this project's build cannot follow; it is no fault of the server.
+    let plugin = swarog::PluginIdentity { swarog_version: "t".into(), commit: "t".into(), ..Default::default() };
+    swarog::test_images::serve(vm_sandbox(&d.0).rootfs_c.as_deref().unwrap(), plugin);
     let (cc, _) = remote(&d.0, &[MAKE, ("koval.toml", "[[rules]]\nenv = { CC = \"tcc\" }\n")]);
     let (status, v) = send(&s, Some("alice"), cooked(&cc, "[swarog]\nenable = true\n").to_string()).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert!(v["message"].as_str().unwrap().contains("[[rules]] env sets CC itself"), "{v}");
 }
 
 /// The key covers what a recipe does, not the text.
