@@ -653,7 +653,7 @@ mod tests {
         let (app, _rx) = build_test_router();
         let req = Request::builder().uri("/install/p").header(header::HOST, "k.example.org").body(Body::empty()).unwrap();
         let res = app.oneshot(req).await.unwrap();
-        assert_eq!((res.headers()["vary"].to_str(), res.headers()["cache-control"].to_str()), (Ok("Host"), Ok("no-store")));
+        assert_eq!([&res.headers()["vary"], &res.headers()["cache-control"]], ["Host", "no-store"]);
         assert_eq!(get_install("/install/p", "k.example.org:notaport").await.0, StatusCode::BAD_REQUEST);
     }
 
