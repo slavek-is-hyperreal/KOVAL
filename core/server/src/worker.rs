@@ -653,7 +653,15 @@ fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<VmBuilt, Strin
         "cargo" => {
             let fetch_dir = v.meta_dir.join("fetch");
             std::fs::create_dir_all(&fetch_dir).map_err(|e| format!("Failed to create fetch directory: {}", e))?;
-            Some(crate::fetch::vendor_dependencies(v.build_dir, &fetch_dir, fetch_timeout_secs())?.vendor_dir)
+            let vendor = || crate::fetch::vendor_dependencies(v.build_dir, &fetch_dir, fetch_timeout_secs()).map(|d| d.vendor_dir);
+            // A recorded run stops before the VM: the lockfile is checked as
+            // ever, but nothing is vendored, so it needs no bwrap.
+            #[cfg(test)]
+            let vendor = || match crate::plan_tests::capture::active() {
+                true => crate::fetch::check_lockfile(v.build_dir).map(|()| fetch_dir.join("vendor")),
+                false => vendor(),
+            };
+            Some(vendor()?)
         }
         _ => None,
     };

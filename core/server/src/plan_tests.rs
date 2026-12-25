@@ -1257,6 +1257,10 @@ pub(crate) mod capture {
         SEEN.with(|s| *s.borrow_mut() = Some(Vec::new()));
     }
 
+    pub fn active() -> bool {
+        SEEN.with(|s| s.borrow().is_some())
+    }
+
     pub fn take() -> Vec<String> {
         SEEN.with(|s| s.borrow_mut().take()).unwrap_or_default()
     }
