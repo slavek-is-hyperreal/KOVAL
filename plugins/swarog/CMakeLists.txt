@@ -100,9 +100,15 @@ if(SWAROG_AS)
     DEPENDS ${SWAROG_RULES} "${SWAROG_AUTOMAGICON}" "${CMAKE_CURRENT_SOURCE_DIR}/rules/automagicon.v0.schema.json"
     COMMENT "Compiling the rules for assembly"
     VERBATIM)
+  set(SWAROG_INVENTORY "${CMAKE_CURRENT_SOURCE_DIR}/matrix/x86/inventory.json")
+  add_custom_command(
+    OUTPUT "${SWAROG_GEN}/SWARogAsmNeeds.inc"
+    COMMAND Python3::Interpreter -I "${SWAROG_AUTOMAGICON}" needs -o "${SWAROG_GEN}/SWARogAsmNeeds.inc" "${SWAROG_INVENTORY}"
+    DEPENDS "${SWAROG_INVENTORY}" "${SWAROG_AUTOMAGICON}"
+    VERBATIM)
   set(SWAROG_ASM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/asm" CACHE PATH
       "directory of the sources of swarog-as (other than the default: mutation tests only)")
-  add_executable(swarog-as "${SWAROG_ASM_DIR}/swarog-as.cpp" "${SWAROG_GEN}/SWARogAsmRules.inc")
+  add_executable(swarog-as "${SWAROG_ASM_DIR}/swarog-as.cpp" "${SWAROG_GEN}/SWARogAsmRules.inc" "${SWAROG_GEN}/SWARogAsmNeeds.inc")
   target_include_directories(swarog-as PRIVATE "${SWAROG_GEN}")
   target_compile_definitions(swarog-as PRIVATE SWAROG_VERSION=${version_text})
   if(SWAROG_COMMIT)
@@ -111,7 +117,7 @@ if(SWAROG_AS)
   if(LLVM_LINK_LLVM_DYLIB)
     target_link_libraries(swarog-as PRIVATE LLVM)
   else()
-    llvm_map_components_to_libnames(as_libs X86AsmParser X86Desc X86Info MC MCParser Support)
+    llvm_map_components_to_libnames(as_libs X86AsmParser X86Disassembler X86Desc X86Info MC MCParser Support)
     target_link_libraries(swarog-as PRIVATE ${as_libs})
     # The archives of the official release binaries hold bitcode: only their own lld reads it.
     if(EXISTS "${SWAROG_LLVM_BIN}/ld.lld")
@@ -128,7 +134,7 @@ enable_testing()
 set(SDE "$ENV{SDE}" CACHE FILEPATH "Intel SDE sde64 (optional; enables oracle tests)")
 set(SWAROG_TEST_ENV "PLUGIN=$<TARGET_FILE:SWARogLower>" "SDE=${SDE}"
     "LLVM_BIN=${SWAROG_LLVM_BIN}" "LLVM_MAJOR=${LLVM_VERSION_MAJOR}")
-foreach(g equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 badactor matrix)
+foreach(g equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 asm badactor matrix)
   add_test(NAME swarog-${g}
            COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV} GROUPS_RUN=${g}
                    ${CMAKE_CURRENT_SOURCE_DIR}/test/run-tests.sh)

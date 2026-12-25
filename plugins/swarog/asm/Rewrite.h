@@ -23,9 +23,11 @@
 #include "llvm/MC/MCCodeEmitter.h"
 #include "llvm/MC/MCContext.h"
 #include "llvm/MC/MCDwarf.h"
+#include "llvm/MC/MCDisassembler/MCDisassembler.h"
 #include "llvm/MC/MCELFStreamer.h"
 #include "llvm/MC/MCExpr.h"
 #include "llvm/MC/MCInst.h"
+#include "llvm/MC/MCInstPrinter.h"
 #include "llvm/MC/MCInstrInfo.h"
 #include "llvm/MC/MCObjectWriter.h"
 #include "llvm/MC/MCRegisterInfo.h"
@@ -51,6 +53,14 @@ enum GPR { AX, CX, DX, BX, SP, BP, SI, DI, NumLow = 8, NoGPR = -1 };
 /// One rule of layer `asm` (rules/asm.automagicon, compiled by automagicon.py).
 struct Rule {
   const char *Id, *Mnemonic, *Feature, *Function, *Oracle;
+};
+
+/// What an instruction without a rule needs (generated from matrix/x86/inventory.json).
+struct Need {
+  const char *Mnemonic;
+  int Encoding; // 0: legacy, 1: VEX, 2: EVEX and mask registers
+  int Width;    // 128, 256, 512; 0: any
+  const char *Features; // "a+b"; "": always there
 };
 
 /// Opcode and register numbers by name: LLVM does not install their enums.
@@ -117,6 +127,7 @@ struct Site {
 /// What the first pass learnt; the second pass obeys it.
 struct Plan {
   DenseMap<unsigned, Site> Sites; // by the number of the instruction in the file
+  std::vector<Site> Raw;          // instructions written as raw bytes; never replaced
   std::string FileRefused;        // the whole file stays as it is
   SMLoc FileRefusedLoc;
   std::string Mismatch;           // the second pass met another file than the first
@@ -128,6 +139,9 @@ public:
   struct Config {
     const Names &N;
     ArrayRef<Rule> Rules;
+    ArrayRef<Need> Needs; // sorted by mnemonic
+    MCInstPrinter &Printer;
+    const MCDisassembler &Disassembler;
     const MCSubtargetInfo &Target; // the CPU the result must run on
     bool Is64;
     bool All;   // also what the target has (tests)
@@ -151,26 +165,32 @@ public:
     MCELFStreamer::emitLabel(S, Loc);
   }
   void emitBytes(StringRef D) override {
-    data(D.size(), D.empty() ? 0 : (unsigned char)D.back());
+    data(D, D.size());
     MCELFStreamer::emitBytes(D);
   }
   void emitValueImpl(const MCExpr *V, unsigned Size, SMLoc Loc = SMLoc()) override {
     use(V, Loc, false);
     int64_t X;
-    // A constant's last byte in memory is its highest one.
-    data(Size, V->evaluateAsAbsolute(X) && Size <= 8 ? (X >> (8 * (Size - 1))) & 0xff : 0xf3);
+    char B[8];
+    if (Size <= 8 && V->evaluateAsAbsolute(X)) {
+      for (unsigned K = 0; K < Size; ++K)
+        B[K] = char(X >> (8 * K));
+      data(StringRef(B, Size), Size);
+    } else {
+      data({}, Size, /*Computed=*/true);
+    }
     MCELFStreamer::emitValueImpl(V, Size, Loc);
   }
   void emitFill(const MCExpr &NumBytes, uint64_t V, SMLoc Loc = SMLoc()) override {
     use(&NumBytes, Loc, false);
     int64_t X;
-    data(NumBytes.evaluateAsAbsolute(X) && X > 0 ? X : 0, V & 0xff);
+    fill(NumBytes.evaluateAsAbsolute(X) && X > 0 ? X : 0, 1, V);
     MCELFStreamer::emitFill(NumBytes, V, Loc);
   }
   void emitFill(const MCExpr &Num, int64_t Size, int64_t V, SMLoc Loc = SMLoc()) override {
     use(&Num, Loc, false);
     int64_t X;
-    data(Num.evaluateAsAbsolute(X) && X > 0 ? X * Size : 0, 0xf3);
+    fill(Num.evaluateAsAbsolute(X) && X > 0 ? X : 0, Size, V);
     MCELFStreamer::emitFill(Num, Size, V, Loc);
   }
   void emitAssignment(MCSymbol *S, const MCExpr *V) override {
@@ -226,16 +246,55 @@ private:
     SmallVector<const MCSymbol *, 8> Pending, Open; // labels before nothing yet, before data only
     const MCSymbol *LastCall = nullptr;
     Before Pred = Nothing;
+    bool Falls = false; // control flow reaches what comes next
+    int Run = -1;       // the bytes being collected
   };
+  /// Raw bytes in a section of code between two labels or instructions. If the program
+  /// runs them, they may hold a jump whose distance was counted by hand.
+  struct Run {
+    std::string Bytes;
+    std::vector<bool> Computed; // written by the assembler, not by hand
+    bool Cut = false, Executed = false;
+    int Prev = -1;              // the run before, when only a label is between
+    SmallVector<const MCSymbol *, 2> Labels;
+    SMLoc Loc;
+  };
+  static constexpr size_t MaxRun = 1 << 16;
   Place &here() { return Places[getCurrentSectionOnly()]; }
 
   static bool isExec(const MCSection *S) {
     return S && (static_cast<const MCSectionELF *>(S)->getFlags() & ELF::SHF_EXECINSTR);
   }
-  void data(uint64_t Size, unsigned Last) {
+  void fill(uint64_t Num, uint64_t Size, uint64_t V) {
+    std::string B;
+    for (uint64_t K = 0; K < Num && Size <= 8 && B.size() < MaxRun; ++K)
+      for (uint64_t J = 0; J < Size; ++J)
+        B += char(J < 4 || Size > 4 ? V >> (8 * J) : 0);
+    data(B, SaturatingMultiply(Num, Size));
+  }
+  /// Size bytes; the first of them are Known, unless the assembler computes them.
+  void data(StringRef Known, uint64_t Size, bool Computed = false) {
     if (Own || Size == 0)
       return;
     Place &H = here();
+    if (isExec(getCurrentSectionOnly())) {
+      if (H.Run < 0 || !H.Pending.empty()) {
+        Runs.emplace_back();
+        Run &R = Runs.back();
+        R.Prev = H.Run;
+        R.Executed = H.Run < 0 && H.Falls;
+        R.Labels.append(H.Pending.begin(), H.Pending.end());
+        R.Loc = getStartTokLoc();
+        H.Run = Runs.size() - 1;
+      }
+      Run &R = Runs[H.Run];
+      uint64_t Take = std::min<uint64_t>(Size, MaxRun - std::min(MaxRun, R.Bytes.size()));
+      R.Cut |= Take != Size || (!Computed && Known.size() < Take);
+      R.Bytes += Computed ? std::string(Take, 0) : Known.take_front(Take).str();
+      R.Computed.resize(R.Bytes.size(), Computed);
+    }
+    // Unknown bytes count as a possible prefix.
+    unsigned Last = !Computed && Known.size() == Size ? (unsigned char)Known.back() : 0xf3;
     H.Open.append(H.Pending.begin(), H.Pending.end());
     H.Pending.clear();
     for (const MCSymbol *S : H.Open)
@@ -257,7 +316,16 @@ private:
     }
   }
   bool split(const MCExpr *E, SmallVectorImpl<const MCSymbol *> &Syms, int64_t &K, unsigned Depth);
-  Site classify(const MCInst &I, const MCSubtargetInfo &STI);
+  Site classify(const MCInst &I);
+  void need(const MCInst &I, Site &S) const;
+  void readRun(const Run &R);
+  /// Every feature of "a+b" is there.
+  bool has(StringRef Features) const {
+    for (StringRef F : llvm::split(Features, '+'))
+      if (!C.Target.checkFeatures(("+" + F).str()))
+        return false;
+    return true;
+  }
 
   // ---- second pass: emitting --------------------------------------------
   using Ops = SmallVector<MCOperand, 6>;
@@ -344,6 +412,7 @@ private:
   std::map<const MCSection *, Place> Places;
   DenseMap<const MCSymbol *, Item> After;
   std::vector<Use> Uses;
+  std::vector<Run> Runs;
   DenseSet<const MCSymbol *> NextAfterCall;
   SMLoc IndirectJump, IndirectCall;
   bool HasIndirectJump = false, HasIndirectCall = false, ReadsPC = false;
@@ -401,7 +470,90 @@ inline bool Rewriter::split(const MCExpr *E, SmallVectorImpl<const MCSymbol *> &
   return false;
 }
 
-inline Site Rewriter::classify(const MCInst &I, const MCSubtargetInfo &STI) {
+/// An instruction without a rule: is it one the target lacks?
+inline void Rewriter::need(const MCInst &I, Site &S) const {
+#if LLVM_VERSION_MAJOR >= 20
+  const char *Printed = C.Printer.getMnemonic(I).first;
+#else
+  const char *Printed = C.Printer.getMnemonic(&I).first;
+#endif
+  if (!Printed)
+    return;
+  StringRef M = StringRef(Printed).take_while([](char X) { return isAlnum(X); });
+  auto [Lo, Hi] = std::equal_range(C.Needs.begin(), C.Needs.end(), Need{M.data(), 0, 0, nullptr},
+                                   [&](const Need &A, const Need &B) {
+                                     // the searched name is not terminated where it ends
+                                     StringRef X = A.Mnemonic == M.data() ? M : StringRef(A.Mnemonic);
+                                     StringRef Y = B.Mnemonic == M.data() ? M : StringRef(B.Mnemonic);
+                                     return X < Y;
+                                   });
+  if (Lo == Hi)
+    return;
+  int Width = 0;
+  bool Mask = false;
+  const MCRegisterInfo &MRI = *getContext().getRegisterInfo();
+  for (const MCOperand &O : I)
+    if (O.isReg() && O.getReg()) {
+      StringRef R = MRI.getName(O.getReg());
+      Width = std::max(Width, R.starts_with("ZMM") ? 512 : R.starts_with("YMM") ? 256 : R.starts_with("XMM") ? 128 : 0);
+      Mask |= R.size() == 2 && R[0] == 'K' && isDigit(R[1]);
+    }
+  StringRef Name = N.MII.getName(I.getOpcode());
+  bool Evex = Mask || Name.contains("Z128") || Name.contains("Z256") || Name.contains("Zr") || Name.contains("Zm");
+  int Encoding = Evex ? 2 : M.starts_with("v") ? 1 : 0;
+  // From a register these two are AVX2; from memory AVX.
+  if (Encoding == 1 && (M == "vbroadcastss" || M == "vbroadcastsd"))
+    Width = Name.ends_with("rr") ? 256 : 128;
+  const char *First = nullptr;
+  for (const Need &R : make_range(Lo, Hi)) {
+    if (R.Encoding != Encoding || (R.Width && Width && R.Width != Width))
+      continue;
+    if (!*R.Features || has(R.Features))
+      return;
+    if (!First)
+      First = R.Features;
+  }
+  if (!First)
+    return;
+  S.Mnemonic = M.str();
+  S.Refused = std::string("it needs ") + First + " and has no replacement in assembly yet";
+}
+
+/// Reads raw bytes the program runs: a jump in them must stay among them.
+inline void Rewriter::readRun(const Run &R) {
+  ArrayRef<uint8_t> B(reinterpret_cast<const uint8_t *>(R.Bytes.data()), R.Bytes.size());
+  for (size_t At = 0; At < B.size();) {
+    MCInst I;
+    uint64_t Size = 0;
+    if (C.Disassembler.getInstruction(I, Size, B.drop_front(At), 0, nulls()) != MCDisassembler::Success || !Size) {
+      // Only prefixes of the instruction that follows are left?
+      bool Prefixes = !R.Cut;
+      for (uint8_t X : B.drop_front(At))
+        Prefixes &= X == 0x66 || X == 0x67 || X == 0xf2 || X == 0xf3 || X == 0xf0 || X == 0x2e || X == 0x36 || X == 0x3e ||
+                    X == 0x26 || X == 0x64 || X == 0x65 || (C.Is64 && X >= 0x40 && X <= 0x4f);
+      if (!Prefixes)
+        refuseFile("raw bytes in the code that cannot be read as instructions", R.Loc);
+      return;
+    }
+    const MCInstrDesc &D = N.MII.get(I.getOpcode());
+    if ((D.isBranch() || D.isCall()) && I.getNumOperands() && I.getOperand(0).isImm() && !R.Computed[At + Size - 1]) {
+      int64_t To = int64_t(At + Size) + I.getOperand(0).getImm();
+      if (To < 0 || To > int64_t(B.size()))
+        refuseFile("a jump written as raw bytes: its distance was counted by hand", R.Loc);
+    }
+    Site S = classify(I);
+    if (!S.Mnemonic.empty()) {
+      S.Refused = "it is written as raw bytes";
+      S.Loc = C.Outer ? C.Outer(R.Loc) : R.Loc;
+      C.P.Raw.push_back(std::move(S));
+    }
+    At += Size;
+  }
+  if (R.Cut)
+    refuseFile("too many raw bytes in the code", R.Loc);
+}
+
+inline Site Rewriter::classify(const MCInst &I) {
   Site S;
   S.Loc = I.getLoc();
   StringRef Name = N.MII.getName(I.getOpcode());
@@ -420,23 +572,7 @@ inline Site Rewriter::classify(const MCInst &I, const MCSubtargetInfo &STI) {
     S.Form = Form.str();
     return S;
   }
-  // Vector registers the target does not have: listed, never replaced.
-  bool Zmm = false, Ymm = false, Xmm = false;
-  const MCRegisterInfo &MRI = *getContext().getRegisterInfo();
-  for (const MCOperand &O : I)
-    if (O.isReg() && O.getReg()) {
-      StringRef R = MRI.getName(O.getReg());
-      Zmm |= R.starts_with("ZMM") || (R.size() == 2 && R[0] == 'K');
-      Ymm |= R.starts_with("YMM");
-      Xmm |= R.starts_with("XMM");
-    }
-  const char *Need = Zmm ? "avx512f" : Ymm || (Xmm && Base.starts_with("V")) ? "avx" : nullptr;
-  if (Need && !C.All && !C.Target.checkFeatures(std::string("+") + Need)) {
-    if (Low.size() > 2 && (Low.back() == 'y' || Low.back() == 'z'))
-      Low.pop_back(); // the width in LLVM's opcode names
-    S.Mnemonic = Low;
-    S.Refused = std::string("vector code (needs ") + Need + ") is not replaced in assembly yet";
-  }
+  need(I, S);
   return S;
 }
 
@@ -448,7 +584,7 @@ inline void Rewriter::emitInstruction(const MCInst &I, const MCSubtargetInfo &ST
   At = I.getLoc();
   if (C.Write) {
     auto F = C.P.Sites.find(Nr);
-    Site Now = classify(I, ST);
+    Site Now = classify(I);
     bool Was = F != C.P.Sites.end();
     if (Was != !Now.Mnemonic.empty() || (Was && (F->second.Mnemonic != Now.Mnemonic || F->second.Form != Now.Form)))
       C.P.Mismatch = "the file chooses its instructions by the size of its code";
@@ -466,6 +602,9 @@ inline void Rewriter::emitInstruction(const MCInst &I, const MCSubtargetInfo &ST
   Place &H = here();
   const MCInstrDesc &D = N.MII.get(I.getOpcode());
   StringRef Name = N.MII.getName(I.getOpcode());
+  if (H.Run >= 0 && H.Pending.empty())
+    Runs[H.Run].Executed = true; // they run into this instruction
+  H.Run = -1;
   for (const MCSymbol *S : H.Pending) {
     After[S].Code = true;
     if (S == H.LastCall)
@@ -502,7 +641,7 @@ inline void Rewriter::emitInstruction(const MCInst &I, const MCSubtargetInfo &ST
     IndirectCall = At;
   }
 
-  Site S = classify(I, ST);
+  Site S = classify(I);
   if (!S.Mnemonic.empty()) {
     std::string Why;
     if (S.Refused.empty()) {
@@ -527,12 +666,28 @@ inline void Rewriter::emitInstruction(const MCInst &I, const MCSubtargetInfo &ST
       S.Loc = C.Outer(S.Loc);
     C.P.Sites[Nr] = std::move(S);
   }
+  H.Falls = !(D.isBarrier() || D.isReturn() || D.isTrap());
   H.Pred = Name.ends_with("_PREFIX") ? PrefixInst : Inst;
   C.P.Instructions = Count;
   MCELFStreamer::emitInstruction(I, ST);
 }
 
 inline void Rewriter::finishPlan() {
+  DenseSet<const MCSymbol *> Jumped;
+  for (const Use &U : Uses)
+    if (U.Jump) {
+      SmallVector<const MCSymbol *, 4> Syms;
+      int64_t K = 0;
+      split(U.E, Syms, K, 0);
+      Jumped.insert(Syms.begin(), Syms.end());
+    }
+  for (Run &R : Runs) {
+    R.Executed |= R.Prev >= 0 && Runs[R.Prev].Executed;
+    for (const MCSymbol *S : R.Labels)
+      R.Executed |= Jumped.count(S) || static_cast<const MCSymbolELF *>(S)->getType() == ELF::STT_FUNC;
+    if (R.Executed)
+      readRun(R);
+  }
   bool CodeAddress = ReadsPC, FunctionAddress = false;
   SMLoc CodeAddressLoc;
   for (const Use &U : Uses) {

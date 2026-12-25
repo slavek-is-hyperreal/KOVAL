@@ -7,8 +7,11 @@
 // bytes below the stack pointer. Without a C library, so that 32-bit code needs none.
 //
 //   run      both, and the checksum of the replacements' results
-//   run x    (one argument) only the replacements, for a CPU without the instructions:
-//            the checksum must be the one of the first run
+//   run x    only the replacements, for a CPU without the instructions: the checksum must be
+//            the one of the first run (checksum.txt)
+//   run sde  both, under Intel SDE 10.17, which keeps the upper half of the destination of adcx and
+//            adox with 32-bit operands. The SDM clears it (volume 1, 3.4.1.1), and so do we. Only
+//            this difference is accepted, and it is counted.
 typedef unsigned char u8;
 typedef unsigned int u32;
 typedef unsigned long long u64;
@@ -83,8 +86,9 @@ static int same(const void *a, const void *b, unsigned n) {
   return 1;
 }
 
-__attribute__((used)) void asm_main(int argc) {
-  const int only = argc > 1;
+__attribute__((used)) void asm_main(int argc, char **argv) {
+  const int only = argc > 1 && argv[1][0] == 'x', sde = argc > 1 && argv[1][0] == 's';
+  u64 known = 0;
   u64 runs = 0;
   u32 bad = 0;
 #ifdef __x86_64__
@@ -133,6 +137,12 @@ __attribute__((used)) void asm_main(int argc) {
         }
       }
       runs++;
+#ifdef __x86_64__
+      if (sde && k->width == 32 && k->text[0] == 'a' && k->text[1] == 'd' && k->text[3] == 'x') // adcx, adox
+        for (int i = 0; i < REGS; i++)
+          if (n[i] != asm_state[i] && n[i] >> 32 == in[i] >> 32 && n[i] << 32 == asm_state[i] << 32 && !(asm_state[i] >> 32))
+            n[i] = asm_state[i], known++;
+#endif
       // Everything from the red zone up; below it a signal handler could write as well.
       unsigned from = in[4] - (word)stack - (BITS == 64 ? 128 : 0);
       if (!only && (!same(n, asm_state, sizeof n) || !same(stackN + from, stack + from, SIZE - from) ||
@@ -149,7 +159,9 @@ __attribute__((used)) void asm_main(int argc) {
       sum(asm_buffer, SIZE);
     }
   }
-  put(only ? "replacements only: " : "compared: "); hex(runs); put(" runs, "); hex(bad); put(" cases differ, checksum "); hex(crc); put("\n");
+  put(only ? "replacements only: " : "compared: "); hex(runs); put(" runs, "); hex(bad); put(" cases differ, ");
+  if (sde) { hex(known); put(" upper halves kept by SDE, "); }
+  put("checksum "); hex(crc); put("\n");
   flush();
   sys(NR_EXIT, bad ? 1 : 0, 0, 0);
 }

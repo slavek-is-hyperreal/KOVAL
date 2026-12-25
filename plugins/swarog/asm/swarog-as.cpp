@@ -35,6 +35,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -50,7 +51,12 @@ static const Rule AsmRules[] = {
 #include "SWARogAsmRules.inc"
 };
 
+static const Need AsmNeeds[] = {
+#include "SWARogAsmNeeds.inc"
+};
+
 namespace {
+constexpr uint64_t MemoryLimit = 4ull << 30;
 constexpr unsigned TimeLimit = 120;       // seconds for one file
 constexpr size_t MaxSites = 2000;         // listed one by one in a report
 constexpr uint64_t MaxInput = 256u << 20; // bytes
@@ -113,8 +119,10 @@ struct Result {
   Plan P;
 };
 
-/// First error of LLVM's assembler, with its place.
+/// First error of LLVM's assembler, with its place. It ends the work at once: a macro that
+/// calls itself can make millions of them.
 struct Diags {
+  std::function<void(const std::string &)> Fail; // does not return
   std::string First;
   SMLoc *Outer = nullptr; // set: only the last place named is wanted
   static void handle(const SMDiagnostic &D, void *C) {
@@ -124,7 +132,7 @@ struct Diags {
       return;
     }
     if (D.getKind() == SourceMgr::DK_Error && Self->First.empty())
-      Self->First = ("line " + Twine(D.getLineNo()) + ": " + D.getMessage()).str();
+      Self->Fail(Self->First = ("line " + Twine(D.getLineNo()) + ": " + D.getMessage()).str());
   }
 };
 
@@ -174,7 +182,7 @@ struct Listed { std::string Instruction, Rule, Oracle, File, Reason; unsigned Li
 
 /// One pass over the file. False: LLVM could not assemble it (Why).
 bool pass(const Options &O, MemoryBufferRef Input, bool Write, bool Identity, Plan &P, SmallVectorImpl<char> &Obj,
-          std::vector<Listed> *Sites, std::string &Why) {
+          std::vector<Listed> *Sites, std::string &Why, std::function<void(const std::string &)> Fail) {
   const Triple TT(O.Is64 ? "x86_64-unknown-linux-gnu" : "i386-unknown-linux-gnu");
   std::string Err;
 #if LLVM_VERSION_MAJOR >= 22
@@ -193,6 +201,7 @@ bool pass(const Options &O, MemoryBufferRef Input, bool Write, bool Identity, Pl
 #endif
   SourceMgr SM;
   Diags D;
+  D.Fail = std::move(Fail);
   SM.setDiagHandler(Diags::handle, &D);
   SM.setIncludeDirs(O.Includes);
   SM.AddNewSourceBuffer(MemoryBuffer::getMemBuffer(Input, false), SMLoc());
@@ -220,6 +229,9 @@ bool pass(const Options &O, MemoryBufferRef Input, bool Write, bool Identity, Pl
 #else
   MCContext Ctx(TT, MAI.get(), MRI.get(), STI.get(), &SM, &MO);
 #endif
+  // Errors found after parsing (a distance that does not fit) do not come through SM.
+  Ctx.setDiagnosticHandler(
+      [&D](const SMDiagnostic &X, bool, const SourceMgr &, std::vector<const MDNode *> &) { Diags::handle(X, &D); });
   std::unique_ptr<MCObjectFileInfo> MOFI(T->createMCObjectFileInfo(Ctx, /*PIC=*/false));
   Ctx.setObjectFileInfo(MOFI.get());
   if (O.Debug) {
@@ -242,7 +254,9 @@ bool pass(const Options &O, MemoryBufferRef Input, bool Write, bool Identity, Pl
   // The target's own constructor adds its target streamer to ours.
   static Rewriter::Config *TheConfig;
   Names N(*MII, *MRI);
-  Rewriter::Config Conf{N, Identity ? ArrayRef<Rule>() : ArrayRef<Rule>(AsmRules), *Target, O.Is64,
+  std::unique_ptr<MCInstPrinter> IP(T->createMCInstPrinter(TT, /*Intel*/ 1, *MAI, *MII, *MRI));
+  std::unique_ptr<MCDisassembler> Dis(T->createMCDisassembler(*STI, Ctx));
+  Rewriter::Config Conf{N, Identity ? ArrayRef<Rule>() : ArrayRef<Rule>(AsmRules), AsmNeeds, *IP, *Dis, *Target, O.Is64,
                         env("SWAROG_LOWER_ALL") == "1", Write, P, {}};
   TheConfig = &Conf;
 #if LLVM_VERSION_MAJOR >= 19
@@ -269,6 +283,8 @@ bool pass(const Options &O, MemoryBufferRef Input, bool Write, bool Identity, Pl
 #else
   Str->initSections(O.NoExecStack, *STI);
 #endif
+
+  Str->setUseAssemblerInfoForParsing(true); // as clang: .if of a distance
 
   std::unique_ptr<MCAsmParser> Parser(createMCAsmParser(SM, Ctx, *Str, *MAI));
 #if LLVM_VERSION_MAJOR >= 23
@@ -307,7 +323,7 @@ bool pass(const Options &O, MemoryBufferRef Input, bool Write, bool Identity, Pl
     MCSymbol *M = Ctx.getOrCreateSymbol(Sym);
     M->setVariableValue(MCConstantExpr::create(V, Ctx));
   }
-  bool Failed = Parser->Run(/*NoInitialTextSection=*/true);
+  bool Failed = Parser->Run(/*NoInitialTextSection=*/false);
   Failed |= Ctx.hadError() || !D.First.empty();
   if (Failed) {
     Why = D.First.empty() ? "LLVM's assembler does not accept it" : D.First;
@@ -325,6 +341,10 @@ bool pass(const Options &O, MemoryBufferRef Input, bool Write, bool Identity, Pl
       const Site &S = P.Sites[K];
       auto [File, Line] = Where.find(S.Loc);
       Sites->push_back({S.Mnemonic, S.R ? S.R->Id : "", S.R ? S.R->Oracle : "", File, S.Refused, Line});
+    }
+    for (const Site &S : P.Raw) {
+      auto [File, Line] = Where.find(S.Loc);
+      Sites->push_back({S.Mnemonic, "", "", File, S.Refused, Line});
     }
     if (!P.FileRefused.empty()) {
       auto [File, Line] = Where.find(P.FileRefusedLoc);
@@ -420,7 +440,11 @@ int work(const Options &O) {
   SmallString<0> Obj;
   std::string Why;
   std::vector<Listed> Sites;
-  if (!pass(O, In, false, Identity, P, Obj, &Sites, Why)) {
+  auto notRead = [&](const std::string &E) {
+    report(O, "not_read", E, {});
+    _exit(Ordinary);
+  };
+  if (!pass(O, In, false, Identity, P, Obj, &Sites, Why, notRead)) {
     report(O, "not_read", Why, {});
     return Ordinary;
   }
@@ -434,15 +458,14 @@ int work(const Options &O) {
     }
     Obj.clear();
     Plan Again = P;
-    bool Good = pass(O, In, true, false, Again, Obj, nullptr, Why);
-    if (Good && !Again.Mismatch.empty()) {
-      Good = false;
-      Why = Again.Mismatch;
-    }
-    if (!Good) {
-      report(O, "unchanged", "the longer code does not fit the file: " + Why, Sites);
-      return Ordinary;
-    }
+    auto tooLong = [&](const std::string &E) {
+      report(O, "unchanged", "the longer code does not fit the file: " + E, Sites);
+      _exit(Ordinary);
+    };
+    if (!pass(O, In, true, false, Again, Obj, nullptr, Why, tooLong))
+      tooLong(Why);
+    if (!Again.Mismatch.empty())
+      tooLong(Again.Mismatch);
   }
   std::error_code EC;
   raw_fd_ostream Out(O.Out, EC, sys::fs::OF_None);
@@ -531,9 +554,12 @@ int main(int argc, char **argv) {
   pid_t Child = fork();
   if (Child == 0) {
     alarm(TimeLimit);
+    rlimit L{MemoryLimit, MemoryLimit}; // .incbin of an endless file
+    setrlimit(RLIMIT_AS, &L);
     LLVMInitializeX86TargetInfo();
     LLVMInitializeX86TargetMC();
     LLVMInitializeX86AsmParser();
+    LLVMInitializeX86Disassembler();
     _exit(work(O));
   }
   int Status = 0;

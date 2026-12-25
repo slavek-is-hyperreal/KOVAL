@@ -166,12 +166,16 @@ inline bool Rewriter::expand(const MCInst &I, const Site &S, bool Dry, std::stri
   static const int Pool64[] = {AX, CX, DX, SI, DI, 8, 9, 10, 11, BX, 12, 13, 14, 15};
   static const int Pool32[] = {AX, CX, DX, SI, DI, BX, BP};
   ArrayRef<int> Pool = C.Is64 ? ArrayRef<int>(Pool64) : ArrayRef<int>(Pool32);
-  const bool FrameOnBP = hasUnfinishedDwarfFrameInfo() && cfa().first != spDwarf();
+  // The register the unwinder computes the frame from is not used, only the stack pointer moves.
+  int FrameReg = NoGPR;
+  if (hasUnfinishedDwarfFrameInfo() && cfa().first != spDwarf())
+    if (auto R = getContext().getRegisterInfo()->getLLVMRegNum(cfa().first, true))
+      FrameReg = N.gpr(*R);
   bool Short = false;
   auto take = [&](bool Early) {
     for (int Pass = 0; Pass < (Early ? 1 : 2); ++Pass)
       for (int R : Pool)
-        if (!is_contained(Taken, R) && (Pass == 1 || !is_contained(Busy, R)) && !(R == BP && FrameOnBP) &&
+        if (!is_contained(Taken, R) && (Pass == 1 || !is_contained(Busy, R)) && R != FrameReg &&
             !(W == 16 && (R == Dst))) {
           Taken.push_back(R);
           return R;
