@@ -198,6 +198,7 @@ pub fn build(job: &JobSummary, s: &JobStatusView, now: i64) -> Patch {
         "d_ref" => clean(short_ref(&job.git_ref), 24),
         "d_info" => info,
         "d_error" => clean(error, 150),
+        "d_recipe" => s.recipe.as_ref().map(|r| format!("built with a recipe, sha384 {}", clean(&r.sha384, 17))).unwrap_or_default(),
         "error" => "",
     }
 }
@@ -296,6 +297,18 @@ mod tests {
         assert_eq!(p["builds"][0]["cells"][1], "a/b");
         assert_eq!(p["builds"][0]["id"], "00000001-0000-0000-0000-000000000000");
         assert_eq!(builds(&[], 0)["builds"], json!([]));
+    }
+
+    #[test]
+    fn a_build_says_that_a_recipe_was_used() {
+        let status = |more: Value| {
+            let mut v = json!({"status": "queued", "queued_at": "2026-12-19T10:00:00Z", "job_type": "standard"});
+            v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            serde_json::from_value::<JobStatusView>(v).unwrap()
+        };
+        assert_eq!(build(&job(1, "queued"), &status(json!({})), 0)["d_recipe"], "");
+        let p = build(&job(1, "queued"), &status(json!({"recipe": {"sha384": "ab".repeat(48)}})), 0);
+        assert_eq!(p["d_recipe"], "built with a recipe, sha384 abababababababab~");
     }
 
     #[test]

@@ -134,7 +134,7 @@ pub(crate) fn logged_out(error: &str) -> Patch {
     p.extend(LogTail::default().patch());
     p.extend(patch! {
         "authed" => false, "screen" => "", "stage" => "", "title" => "hardware-aware builds", "who" => "",
-        "user_code" => "", "login_url" => "", "d_proj" => "", "d_ref" => "", "d_info" => "", "d_st" => "", "d_title" => "", "d_error" => "",
+        "user_code" => "", "login_url" => "", "d_proj" => "", "d_ref" => "", "d_info" => "", "d_recipe" => "", "d_st" => "", "d_title" => "", "d_error" => "",
         "cancel" => "", "error" => error,
     });
     p

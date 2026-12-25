@@ -15,6 +15,7 @@ pub mod pgo;
 pub mod plan;
 pub mod whoami;
 pub mod access;
+pub mod acts;
 pub mod auth_config;
 pub mod log;
 pub mod cancel;
@@ -68,6 +69,10 @@ pub async fn oidc_prefetch(
 /// What a handler refused, when it is not the first action of its route.
 #[derive(Clone, Copy)]
 pub(crate) struct Refusal(pub &'static str, pub crate::rolemap::Scope);
+
+/// Marks a refusal whose line the handler has written itself.
+#[derive(Clone, Copy)]
+pub(crate) struct Told;
 
 pub(crate) fn refused_as(mut response: axum::response::Response, action: &'static str, scope: crate::rolemap::Scope) -> axum::response::Response {
     response.extensions_mut().insert(Refusal(action, scope));

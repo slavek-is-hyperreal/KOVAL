@@ -217,6 +217,14 @@ msgid "crashed"
 msgstr "awaria"
 
 #: formats/log/src/tell.rs
+msgid "no second factor"
+msgstr "brak drugiego składnika"
+
+#: formats/log/src/tell.rs
+msgid "wrong proof"
+msgstr "błędne potwierdzenie"
+
+#: formats/log/src/tell.rs
 msgid "by its owner"
 msgstr "przez właściciela"
 
@@ -395,6 +403,26 @@ msgstr "nowy klucz podpisu {key}"
 #: formats/log/src/tell.rs
 msgid "signing key {key} revoked"
 msgstr "klucz podpisu {key} unieważniony"
+
+#: formats/log/src/tell.rs
+msgid "a program asks for: {act}; nothing has happened yet"
+msgstr "program prosi o: {act}; nic się jeszcze nie stało"
+
+#: formats/log/src/tell.rs
+msgid "not approved: {act}: {why}"
+msgstr "niezatwierdzone: {act}: {why}"
+
+#: formats/log/src/tell.rs
+msgid "not approved: {why}"
+msgstr "niezatwierdzone: {why}"
+
+#: formats/log/src/tell.rs
+msgid "the person said no to: {act}"
+msgstr "osoba odmówiła: {act}"
+
+#: formats/log/src/tell.rs
+msgid "\"I did not ask for this\": {act}; {count} requests of that program ended"
+msgstr "„To nie ja prosiłem”: {act}; zakończone prośby tego programu: {count}"
 
 #: formats/log/src/tell.rs
 msgid "begins: {act}"

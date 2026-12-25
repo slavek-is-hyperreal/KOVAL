@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Koval contributors
+#
+# Mutations 220-259 (without 256) of group asm: swarog-as built from a changed copy of asm/. Those of the
+# sequences must change the checksum of the results (which the control shows to be the known one,
+# compared with the real instructions by the test group); the others must fail test_asm.py, the
+# check of the machine code or the unwinder. Sourced by run-mutation.sh.
+echo "== mutations 220-259: assembly"
+asm_as=$(realpath "$(dirname "$PLUGIN")/swarog-as")
+eval "$(sed -n '/^asm_build()/,/^}/p' "$HERE/groups/asm.sh")"
+asm_sums() { # <swarog-as> <directory>: both checksums, or why there are none
+  local b
+  for b in 64 32; do
+    asm_build "$1" "$2-$b" $b > "$2.log" 2>&1 || { echo "build failed"; continue; }
+    timeout 300 "$2-$b/run" x | sed 's/.*checksum //'
+  done
+}
+asm_want=$(sed 's/.* //' "$HERE/asm/checksum.txt")
+if [ "$(asm_sums "$asm_as" "$WORK/asmctl")" = "$asm_want" ]; then echo "control: the replacements give the known results (ok)"; else echo "control FAILED"; fail=1; fi
+asm_behaves() { SWAROG_AS_BIN=$1 TMPDIR=$WORK python3 -I "$HERE/asm/test_asm.py" > "$WORK/asm-py.log" 2>&1; }
+asm_code() { objdump -d --no-show-raw-insn "$1/r.o" > "$1/r.dis" && python3 -I "$HERE/asm/check_code.py" "$1/r.dis" "$1/cases.s" > "$WORK/asm-code.log" 2>&1; }
+asm_unwinds() { SWAROG_LOWER_ALL=1 SWAROG_AS=/bin/false "$1" -o "$WORK/uw.o" "$HERE/asm/unwind.S" && $CLANG -O1 -o "$WORK/uw" "$HERE/asm/unwind.c" "$WORK/uw.o" && "$WORK/uw" > "$WORK/uw.log"; }
+if asm_behaves "$asm_as" && asm_code "$WORK/asmctl-64" && asm_unwinds "$asm_as"; then echo "control: behaviour, machine code, unwinding (ok)"; else echo "control FAILED (behaviour)"; fail=1; fi
+
+# asm_mutant <number> <sums|behaves|code|unwinds> <file> <python: old> <new>
+asm_mutant() {
+  local d=$WORK/asm$1 as
+  mkdir -p "$d/src"; cp "$ROOT"/asm/* "$d/src/"
+  if ! python3 -I -c 'import sys
+p, a, b = sys.argv[1:]
+s = open(p).read()
+if s.count(a) != 1: sys.exit("found %d times: %s" % (s.count(a), a))
+open(p, "w").write(s.replace(a, b))' "$d/src/$3" "$4" "$5"; then echo "MUTATION $1 does not apply"; fail=1; return; fi
+  if ! cmake -S "$ROOT" -B "$d/build" -DLLVM_DIR="$("$LLVM_CONFIG" --cmakedir)" -DCMAKE_CXX_FLAGS=-O1 ${RUSTC:+-DSWAROG_HELPER_RUSTC="$RUSTC"} "-DSWAROG_ASM_DIR=$d/src" > "$d/build.log" 2>&1 ||
+     ! cmake --build "$d/build" --target swarog-as >> "$d/build.log" 2>&1; then echo "mutant $1 build FAILED"; tail -5 "$d/build.log"; fail=1; return; fi
+  as=$d/build/swarog-as
+  case $2 in
+    sums) [ "$(asm_sums "$as" "$d/run")" != "$asm_want" ] ;;
+    behaves) ! asm_behaves "$as" ;;
+    code) asm_build "$as" "$d/run-64" 64 > /dev/null 2>&1; ! asm_code "$d/run-64" ;;
+    unwinds) ! asm_unwinds "$as" ;;
+  esac && echo "detected ($1)" || { echo "MUTATION NOT DETECTED ($1): $5"; fail=1; }
+  rm -f "$as"
+}
+Q=Sequences.inc
+# one or more per rule
+asm_mutant 220 sums $Q 'S.Mnemonic == "shrx" ? "SHR" : "SAR"' 'S.Mnemonic == "shrx" ? "SAR" : "SHR"'
+asm_mutant 221 sums $Q 'ri("ROR", W, T,' 'ri("ROL", W, T,'
+asm_mutant 222 sums $Q 'put(sized("NOT", W, "r"), {r(T, W)});
+    rr("AND", W, T, U);' 'put(sized("NOT", W, "r"), {r(U, W)});
+    rr("AND", W, T, U);'
+asm_mutant 223 sums $Q 'put("XOR32ri8", {r(Z, 32), imm(1)}); // carry' '// carry'
+asm_mutant 224 sums $Q 'F == "blsmsk" ? "XOR" : "AND"' 'F == "blsmsk" ? "OR" : "AND"'
+asm_mutant 225 sums $Q 'isZero(W, Z, T);
+    rr("MOV", W, X, T);' 'zero(Z);
+    rr("MOV", W, X, T);'
+asm_mutant 226 sums $Q 'MCOperand::createReg(N.CLReg), imm(W - 1)}' 'MCOperand::createReg(N.CLReg), imm(W)}'
+asm_mutant 227 sums $Q 'put("CMP32ri8", {r(CX, 32), imm(W - 1)});
+    cmov(W, M, Zero, CondA);' ''
+asm_mutant 228 sums $Q 'patchFlags(Q, CF | ZF | OF);' 'patchFlags(Q, CF | ZF);'
+asm_mutant 229 sums $Q 'rr("CMP", 32, K, CX); // borrow' 'rr("CMP", 32, CX, K); // borrow'
+asm_mutant 230 sums $Q 'cmov(W, M, K, CondA);' ''
+asm_mutant 231 sums $Q 'W == 64 ? 127 : W == 32 ? 63 : 31' 'W == 64 ? 127 : 63'
+asm_mutant 232 sums $Q 'isZero(V, Z, T);' 'zero(Z);'
+asm_mutant 233 sums $Q 'cmov(V, X, K, CondE);' ''
+asm_mutant 234 sums $Q 'constant(0x0f0f0f0f0f0f0f0f);' 'constant(0x0f0f0f0f0f0f0f07);'
+asm_mutant 235 sums $Q 'patchFlags(Q, CF | PF | AF | ZF | SF | OF);' 'patchFlags(Q, ZF);'
+asm_mutant 236 sums $Q 'ri("SHR", 32, T, 16, "ri");' ''
+asm_mutant 237 sums $Q 'rr("MOV", W, Dst2, AX);
+    result(T);' 'result(T);
+    rr("MOV", W, Dst2, AX);'
+asm_mutant 238 sums $Q 'imm(O ? 11 : 0)}' 'imm(0)}'
+asm_mutant 239 sums $Q 'patchFlags(Q, O ? OF : CF);' 'patchFlags(Q, OF | CF);'
+asm_mutant 240 sums $Q 'rr("SBB", W, M, M); // all ones' 'rr("ADC", W, M, M); // all ones'
+asm_mutant 241 sums $Q 'ri("RCR", W, R, 1, "ri");' 'ri("SHR", W, R, 1, "ri");'
+asm_mutant 242 sums $Q '{imm(W)}})); // above' '{imm(W - 1)}})); // above'
+# the frame: red zone, stack pointer, saved registers, flags, addresses
+asm_mutant 243 sums $Q '(C.Is64 ? 128 : 0)' '(C.Is64 ? 64 : 0)'
+asm_mutant 244 sums $Q 'M[3] = imm(M[3].getImm() + Depth);
+      else
+        M[3] = MCOperand::createExpr(MCBinaryExpr::createAdd(
+            M[3]' 'M[3] = imm(M[3].getImm());
+      else
+        M[3] = MCOperand::createExpr(MCBinaryExpr::createAdd(
+            M[3]'
+asm_mutant 245 sums $Q 'cat({{r(To, ptr())}, stack(Depth)})' 'cat({{r(To, ptr())}, stack(0)})'
+asm_mutant 246 sums $Q 'put(sized("MOV", ptr(), "rm"), cat({{r(R, ptr())}, stack(K * W)}));' 'if (K != 1) put(sized("MOV", ptr(), "rm"), cat({{r(R, ptr())}, stack(K * W)}));'
+asm_mutant 247 sums $Q 'Pass < (Early ? 1 : 2)' 'Pass < 2 && (Pass == 1 || !Early)'
+asm_mutant 248 code $Q 'read(W, T, A);
+    ri("ROR"' 'read(W, T, A);
+    read(W, T, A);
+    ri("ROR"'
+asm_mutant 249 unwinds Rewrite.h 'MCELFStreamer::emitCFIAdjustCfaOffset(Bytes, At);' ';'
+# the decisions
+asm_mutant 250 behaves $Q 'Dst == SP || Dst2 == SP' 'Dst2 == SP'
+asm_mutant 251 behaves Rewrite.h 'H.Pred == PrefixInst || H.Pred == Data' 'H.Pred == PrefixInst'
+asm_mutant 252 behaves Rewrite.h 'if (To < 0 || To > int64_t(B.size()))' 'if (false)'
+asm_mutant 253 behaves Rewrite.h 'if (K != 0 && (Code' 'if (false && (Code'
+asm_mutant 254 behaves Rewrite.h 'if (HasIndirectJump && (CodeAddress || FunctionAddress))' 'if (false)'
+asm_mutant 255 behaves Rewrite.h 'E->getFlags() & ELF::SHF_WRITE' 'false'
+asm_mutant 257 behaves swarog-as.cpp 'if (!Again.Mismatch.empty())' 'if (false)'
+asm_mutant 258 behaves Rewrite.h 'hasUnfinishedDwarfFrameInfo() && cfa().second' 'false'
+asm_mutant 259 behaves swarog-as.cpp 'A.insert(A.end(), argv + 1, argv + argc);' 'A.insert(A.end(), argv + 2, argv + argc);'

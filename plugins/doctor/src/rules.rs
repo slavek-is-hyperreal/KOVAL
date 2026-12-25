@@ -23,6 +23,10 @@ pub const RULE_FILES: &[(&str, &str)] = &[
         include_str!("../../swarog/rules/amx.automagicon"),
     ),
     (
+        "asm.automagicon",
+        include_str!("../../swarog/rules/asm.automagicon"),
+    ),
+    (
         "avx.automagicon",
         include_str!("../../swarog/rules/avx.automagicon"),
     ),
@@ -114,6 +118,11 @@ pub fn parse(files: &[(&str, &str)]) -> Result<Vec<Rule>, String> {
             .as_array()
             .ok_or_else(|| format!("{name}: no rules"))?
         {
+            // Rules for assembly sources (swarog-as) say nothing about code a compiler made,
+            // and a binary does not show which of the two an instruction is.
+            if r["layer"] == "asm" {
+                continue;
+            }
             let s = |k: &str| r.get(k).and_then(|x| x.as_str()).map(String::from);
             let mut terms = parse_spec(&s("requires").unwrap_or_default());
             if let Some(n) = s("requires_narrow") {

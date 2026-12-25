@@ -100,6 +100,7 @@ tr:hover  { background-color: #263445; }
       <text class="dim" bind-state="d_ref"> </text>
     </box>
     <text class="dim" bind-state="d_info"> </text>
+    <text class="dim" bind-show="d_recipe" bind-state="d_recipe"> </text>
     <text class="wait" bind-show="log_warn" bind-state="log_warn" style="wrap: word;"> </text>
     <text class="err" bind-show="error" bind-state="error"> </text>
     <text class="err" bind-show="d_error" bind-state="d_error"> </text>

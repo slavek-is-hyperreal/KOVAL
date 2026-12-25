@@ -43,6 +43,9 @@ share its policy, host scan, error codes and metadata; section 8 describes what 
   - `/usr/lib/koval/swarog/bin/cc` and `c++` are wrappers that exec `clang-19` or
     `clang++-19` with `-fpass-plugin=...` and `-Wno-unused-command-line-argument`
     (the plugin flag is unused when linking).
+  - `/usr/lib/koval/swarog/as/as` is `swarog-as`, first on `PATH` in a SWARog build, and the wrappers
+    send `.s` and `.S` files through it ([assembly.md](assembly.md)). `assembler_sha256` in the manifest
+    is part of the cache key.
   - `/etc/koval/swarog.json` records the SWARog version, commit, `git archive`
     sha256, the LLVM version and package, the plugin's sha256 and the smoke-test
     result.
