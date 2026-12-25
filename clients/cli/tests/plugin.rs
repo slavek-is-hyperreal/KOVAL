@@ -572,7 +572,7 @@ fn secret_keys_are_files_of_their_owner_and_are_never_printed() {
     assert_eq!(r.code, 2, "{}", r.out);
 }
 
-// Second round: what an opponent found (research BA-NEON-8, P-01 to P-16).
+// Second round: what an opponent found (P-01 to P-16).
 
 /// Where the section headers of a program built by [`elf`] begin.
 fn sections_at(program: &[u8]) -> usize {

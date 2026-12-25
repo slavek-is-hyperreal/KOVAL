@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const SCRIPT: &str = include_str!("../../../../plugins/c/guest-build-c.sh");
+use crate::sandbox::GUEST_BUILD_C as SCRIPT;
 
 fn have(tools: &[&str]) -> bool {
     let missing: Vec<_> = tools.iter().filter(|t| !Command::new(t).arg("--version").output().is_ok_and(|o| o.status.success())).collect();
