@@ -308,3 +308,53 @@ async fn without_the_factor_the_server_refuses_every_act() {
     }
     assert!(!crate::db::principal_is_active(&locked(&n.conn), bob, crate::clock::now()).unwrap());
 }
+
+/// Every refusal has one line in the event log, and it says what was refused.
+#[tokio::test]
+async fn a_refusal_is_one_true_line_in_the_log() {
+    let n = net(true).await;
+    let lines = || -> Vec<koval_log::record::Record> {
+        let mut all = Vec::new();
+        for path in koval_log::read::files(&n.dir.join("log")).unwrap() {
+            for line in koval_log::read::Lines::open(&path).unwrap() {
+                let text = String::from_utf8(line.unwrap().bytes).unwrap();
+                koval_log::schema::strict(&text).unwrap_or_else(|why| panic!("{why}: {text}"));
+                all.push(serde_json::from_str::<koval_log::record::Record>(&text).unwrap());
+            }
+        }
+        all.retain(|r| r.result.as_deref() == Some("refused"));
+        all
+    };
+    let (panel, gui) = (n.admin("koval-panel"), n.admin("gui"));
+    let number = json_of(&n.send("POST", "/acts", &gui, "", &restore(5)).await.2)["number"].as_str().unwrap().to_string();
+    let path = |what: &str| format!("/acts/{number}/{what}");
+    let yes = json!({"snapshot": "x", "word": "x", "proof": {"phone": "bad"}}).to_string();
+    let (show, approve, disown) = (path("show"), path("approve"), path("disown"));
+    let builder = n.token("b", "gui", &["koval-build"]);
+    let ask = restore(5);
+    // Event, act or action, why.
+    let cases: [(&str, &str, &str, &str, &str, &str, Option<&str>); 6] = [
+        ("/acts", &builder, "", &ask, "access", "rights.grant", None),
+        (&show, &gui, "", "{}", "act.denied", "rights.grant", Some("no_permission")),
+        (&show, &gui, "place open", "{}", "access", "rights.grant", None),
+        (&show, &panel, "place", "{}", "act.denied", "rights.grant", Some("no_factor")),
+        (&approve, &panel, "place", &yes, "act.denied", "rights.grant", Some("wrong_proof")),
+        (&disown, &panel, "place", r#"{"proof":{"phone":"bad"}}"#, "act.denied", "rights.grant", Some("wrong_proof")),
+    ];
+    let mut before = lines().len();
+    for (path, token, standing, body, event, what, why) in cases {
+        assert_eq!(n.send("POST", path, token, standing, body).await.0, 403, "{path}");
+        let all = lines();
+        assert_eq!(all.len(), before + 1, "{path} {standing}: {:#?}", all.iter().skip(before).collect::<Vec<_>>());
+        before = all.len();
+        let r = all.iter().max_by_key(|r| (r.class == "refused", r.seq)).unwrap();
+        assert_eq!((r.event.as_str(), r.act.as_deref().or(r.action.as_deref()), r.why.as_deref()), (event, Some(what), why), "{path} {standing}");
+    }
+    // And the program that the person did not know.
+    assert_eq!(n.send("POST", &disown, &panel, "place open", "{}").await.0, 200);
+    let (status, _, body) = n.send("POST", "/acts", &gui, "", &ask).await;
+    assert_eq!((status, json_of(&body)["reason"].as_str()), (403, Some("stopped")));
+    let all = lines();
+    let r = all.iter().max_by_key(|r| (r.class == "refused", r.seq)).unwrap();
+    assert_eq!((all.len(), r.event.as_str(), r.why.as_deref()), (before + 1, "act.denied", Some("blocked")));
+}

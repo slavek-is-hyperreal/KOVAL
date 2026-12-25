@@ -667,6 +667,16 @@ fn refusing_needs_a_factor_and_disowning_ends_one_program() {
     refuse(&e, None, PANEL_OPEN, true).unwrap();
     no!(w.ask(&false_koval, "policy.write", "x"), No::Stopped);
     ask(&koval(admin));
+    // A clock that steps back does not end a stop, nor make it longer.
+    w.wall.fetch_sub(10, SeqCst);
+    no!(w.ask(&gui, "policy.write", "x"), No::Stopped);
+    w.wall.fetch_sub(30 * 86_400, SeqCst);
+    no!(w.ask(&gui, "policy.write", "x"), No::Stopped);
+    w.engine.tick(&w.conn).unwrap();
+    let until: i64 = locked(&w.conn).query_row("SELECT until FROM act_stops WHERE client = 'gui'", [], |r| r.get(0)).unwrap();
+    assert_eq!(until, w.wall.load(SeqCst) + STOP_S);
+    w.wall.fetch_add(30 * 86_400 + 10, SeqCst);
+    locked(&w.conn).execute("UPDATE act_stops SET until = ?1", [w.wall.load(SeqCst) + STOP_S]).unwrap();
     // Over a restart, and a day long.
     let w = w.restart();
     no!(w.ask(&gui, "policy.write", "x"), No::Stopped);
