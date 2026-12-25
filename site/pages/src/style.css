@@ -69,7 +69,7 @@ h4 { margin: 1.25rem 0 .3rem; font-size: 1rem; }
 main > section > h2:first-child { margin-top: 0; }
 
 /* cut letters: a word is as wide as it is, the lines break between words */
-.cut { display: block; line-height: 1; }
+.cut { display: block; line-height: 1; text-wrap: balance; }
 .cut svg { display: inline-block; width: auto; height: 1.36em; max-width: none; margin: -.04em 0 -.08em -.04em; vertical-align: bottom; }
 h1 .cut { font-size: 3.5rem; font-size: clamp(2.6rem, 11.5vw, 6rem); }
 h2 .cut { font-size: 2.7rem; font-size: clamp(2.5rem, 9.5vw, 3.6rem); }
