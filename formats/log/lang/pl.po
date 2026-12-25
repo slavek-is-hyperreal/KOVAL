@@ -422,7 +422,7 @@ msgstr "osoba odmówiła: {act}"
 
 #: formats/log/src/tell.rs
 msgid "\"I did not ask for this\": {act}; {count} requests of that program ended"
-msgstr "„To nie ja prosiłem”: {act}; zakończone prośby tego programu: {count}"
+msgstr "„To nie moja prośba”: {act}; zakończone prośby tego programu: {count}"
 
 #: formats/log/src/tell.rs
 msgid "begins: {act}"
