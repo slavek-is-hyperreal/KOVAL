@@ -10,7 +10,10 @@ use std::sync::Arc;
 
 const NOT_ADMIN: &str = "Only an administrator can manage accounts.";
 const NONE: [&str; 0] = [];
+/// On every screen, whose own words are English.
+const UNWRITTEN: &str = "Done, but KOVAL could not write it into its event log: tell an administrator. / Zrobione, ale KOVAL nie zapisał tego w dzienniku zdarzeń: powiedz administratorowi.";
 
+mod events;
 mod pairing;
 
 /// A table row of plain cells.
@@ -25,6 +28,7 @@ enum Screen {
     Webhooks,
     Tokens,
     Install,
+    Events,
 }
 
 /// What the panel remembers of these screens for one session.
@@ -32,6 +36,13 @@ enum Screen {
 pub(super) struct State {
     screen: Screen,
     admin: bool,
+    /// May read everybody's event log.
+    audits: bool,
+    log: events::Shown,
+    /// Something was done that KOVAL could not write into its event log; told with the next answer.
+    pub unwritten: bool,
+    /// It stands on the page.
+    pub warned: bool,
     hooks: Vec<WebhookRecord>,
     tokens: Vec<TokenRecord>,
     grants: Vec<koval_client::InstallGrant>,
@@ -49,6 +60,11 @@ impl State {
         State { admin, ..State::default() }
     }
 
+    pub fn auditing(mut self, audits: bool) -> Self {
+        self.audits = audits;
+        self
+    }
+
     /// Back to the builds.
     pub fn leave(&mut self) {
         self.screen = Screen::Builds;
@@ -60,6 +76,7 @@ impl State {
 /// These screens of a session without a login.
 pub(super) fn empty() -> Patch {
     let mut p = pairing::empty();
+    p.extend(events::empty());
     p.extend(patch! {
         "is_admin" => false, "webhooks" => NONE, "wh_view" => "", "wh_note" => "",
         "tokens" => NONE, "tk_view" => "", "tk_note" => "",
@@ -72,6 +89,7 @@ pub(super) fn is_action(a: &str) -> bool {
         | "tokens" | "tk_back" | "tk_revoke" | "tk_revoke_yes" | "tk_restore"
         | "install" | "ic_here" | "ic_make" | "ic_back" | "ic_withdraw" | "ic_withdraw_yes")
         || a.starts_with("ic_pick:")
+        || events::is_action(a)
         || a.starts_with("wh_pick:")
         || a.starts_with("tk_pick:")
 }
@@ -98,6 +116,16 @@ impl Drop for Busy<'_> {
     }
 }
 
+/// The warning stays until the next click.
+pub(super) fn tell_unwritten(s: &Session, p: &mut Patch) {
+    let mut i = s.inner.lock().unwrap();
+    let now = std::mem::take(&mut i.account.unwritten);
+    if now || i.account.warned {
+        p.insert("log_warn".into(), if now { UNWRITTEN } else { "" }.into());
+    }
+    i.account.warned = now;
+}
+
 /// koval-client names the server's address in network errors; users do not get to see it.
 fn plain(e: KovalError) -> KovalError {
     match e.code {
@@ -118,7 +146,13 @@ impl Panel {
     async fn ask<T: Send + 'static>(&self, s: &Session, f: impl FnOnce(&ApiClient) -> Res<T> + Send + 'static) -> Res<T> {
         let token = self.token(s).await?;
         let url = self.koval.base().to_string();
-        blocking(move || f(&ApiClient::new(Some(url), &StaticToken(Some(token)))?)).await.map_err(plain)
+        let unwritten = Arc::<std::sync::atomic::AtomicBool>::default();
+        let flag = unwritten.clone();
+        let got = blocking(move || f(&ApiClient::new(Some(url), &StaticToken(Some(token)))?.noting(flag))).await.map_err(plain);
+        if unwritten.load(std::sync::atomic::Ordering::Relaxed) {
+            s.inner.lock().unwrap().account.unwritten = true;
+        }
+        got
     }
 
     pub(super) async fn account(self: &Arc<Self>, s: &Arc<Session>, action: &str, state: &HashMap<String, String>) -> Res<Patch> {
@@ -130,6 +164,7 @@ impl Panel {
         match action {
             "webhooks" => Ok(self.open_webhooks(s, "").await),
             "tokens" => Ok(self.open_tokens(s, "").await),
+            a if events::is_action(a) => self.events(s, a, typed("ev_filter")).await,
             a if a == "install" || a.starts_with("ic_") => self.pairing(s, a, typed("ic_project"), typed("ic_ref")).await,
             a if a.starts_with("wh_") && screen != Screen::Webhooks => Ok(Patch::new()),
             a if a.starts_with("tk_") && screen != Screen::Tokens => Ok(Patch::new()),

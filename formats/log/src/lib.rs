@@ -5,9 +5,14 @@
 pub mod check;
 pub mod event;
 pub mod mask;
+pub mod pages;
 pub mod read;
 pub mod record;
+pub mod report;
 pub mod schema;
+pub mod tell;
+
+koval_lang::languages!("pl");
 
 use sha2::{Digest as _, Sha384};
 

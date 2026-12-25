@@ -9,6 +9,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
+#[path = "events_tests.rs"]
+mod events;
+
 const APP_TOKEN: &str = "app-token-0123456789";
 const ID: &str = "11111111-2222-3333-4444-555555555555";
 
@@ -45,6 +48,10 @@ struct World {
     slow_refresh_ms: Mutex<u64>,
     /// Refreshes so far; the provider takes each refresh token once.
     refreshes: Mutex<u32>,
+    /// Status and body of the next answers about the event log; without one, `events::usual`.
+    log: Mutex<Vec<(u16, Value)>>,
+    /// KOVAL cannot write its event log.
+    log_down: Mutex<bool>,
 }
 
 type W = State<Arc<World>>;
@@ -53,6 +60,7 @@ fn user(h: &HeaderMap) -> Result<&'static str, axum::response::Response> {
     match h.get("authorization").and_then(|v| v.to_str().ok()) {
         Some("Bearer secret-alice") => Ok("alice"),
         Some("Bearer secret-bob") => Ok("bob"),
+        Some("Bearer secret-audrey") => Ok("audrey"),
         _ => Err((StatusCode::UNAUTHORIZED, Json(json!({"code": "KV-A0002", "message": "no"}))).into_response()),
     }
 }
@@ -113,7 +121,7 @@ fn account_routes() -> Router<Arc<World>> {
             if let Err(e) = user(&h) { return e; }
             w.calls.lock().unwrap().push(format!("DELETE /webhooks/{id}"));
             w.hooks.lock().unwrap().retain(|x| x.0 != id);
-            StatusCode::NO_CONTENT.into_response()
+            events::noted(&w, StatusCode::NO_CONTENT)
         }))
         .route("/admin/tokens", get(|State(w): W, h: HeaderMap| async move {
             w.calls.lock().unwrap().push("GET /admin/tokens".into());
@@ -211,7 +219,7 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
     let koval = Router::new()
         .route("/auth/config", get(move || async move { Json(json!({"schema": 1, "mode": "oidc", "issuer": issuer, "audience": "a", "cli_client_id": "c"})) }))
         .route("/whoami", get(|h: HeaderMap| async move {
-            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u})))
+            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { json!({"audit.read": "all"}) }})))
         }))
         .route("/jobs", get(|State(w): W, h: HeaderMap| async move {
             user(&h).map(|u| Json(if u == "bob" { json!([]) } else {
@@ -233,9 +241,10 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
             if let Err(e) = user(&h) { return e; }
             *w.cancels.lock().unwrap() += 1;
             *w.status.lock().unwrap() = "cancelled".into();
-            StatusCode::OK.into_response()
+            events::noted(&w, StatusCode::OK)
         }))
         .merge(account_routes())
+        .merge(events::routes())
         .with_state(world.clone());
     let oxi = Router::new()
         .route("/sessions/:id/patch", post(|State(w): W, Path(id): Path<u64>, h: HeaderMap, body: String| async move {

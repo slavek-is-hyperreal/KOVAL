@@ -14,6 +14,8 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+koval_client::lang::languages!("pl");
+
 use axum::{extract::State, http::HeaderMap, http::StatusCode, response::IntoResponse, routing::post, Json, Router};
 use panel::{Config, Event, Panel};
 use std::sync::Arc;
