@@ -8,7 +8,7 @@ import json, os, pathlib, re, subprocess, sys, tempfile
 
 FLOWS = pathlib.Path(__file__).resolve().parent.parent / ".github" / "workflows"
 # Named here on purpose: a workflow that leaves promote.yml must leave this list too.
-REQUIRED = ["docs", "rust", "supply-chain", "swarog", "doctor-action", "cacheparams"]
+REQUIRED = ["docs", "rust", "supply-chain", "swarog", "swarog-sde", "doctor-action", "cacheparams"]
 
 
 def block(text, key):

@@ -1,8 +1,10 @@
-# The equivalence tests against Intel SDE, every night and on request. The workflow "swarog" runs without SDE on
-# every push and decides about `main`; this one does not. SDE: Intel Simplified Software License, unmodified,
+# The equivalence tests against Intel SDE: on every push to `test`, where they decide about `main` (promote.yml), every
+# night and on request. The workflow "swarog" runs without SDE on every push. SDE: Intel Simplified Software License, unmodified,
 # downloaded from Intel and checked against the hash below.
 name: swarog-sde
 on:
+  push:
+    branches: [test]
   schedule:
     - cron: "17 2 * * *"
   workflow_dispatch:
