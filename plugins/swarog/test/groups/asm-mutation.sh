@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Koval contributors
 #
-# Mutations 220-261 of group asm: swarog-as built from a changed copy of asm/. Those of the
+# Mutations 220-279 of group asm: swarog-as built from a changed copy of asm/. Those of the
 # sequences must change the checksum of the results (which the control shows to be the known one,
 # compared with the real instructions by the test group); the others must fail test_asm.py, the
 # check of the machine code or the unwinder. Sourced by run-mutation.sh.
-echo "== mutations 220-261: assembly"
+echo "== mutations 220-279: assembly"
 asm_as=$(realpath "$(dirname "$PLUGIN")/swarog-as")
 eval "$(sed -n '/^asm_build()/,/^}/p' "$HERE/groups/asm.sh")"
 asm_sums() { # <swarog-as> <directory>: both checksums, or why there are none
@@ -18,7 +18,7 @@ asm_sums() { # <swarog-as> <directory>: both checksums, or why there are none
 }
 asm_want=$(sed 's/.* //' "$HERE/asm/checksum.txt")
 if [ "$(asm_sums "$asm_as" "$WORK/asmctl")" = "$asm_want" ]; then echo "control: the replacements give the known results (ok)"; else echo "control FAILED"; fail=1; fi
-asm_behaves() { SWAROG_AS_BIN=$1 TMPDIR=$WORK python3 -I "$HERE/asm/test_asm.py" > "$WORK/asm-py.log" 2>&1; }
+asm_behaves() { SWAROG_AS_BIN=$1 SWAROG_CC_FILE=${2:-} TMPDIR=$WORK python3 -I "$HERE/asm/test_asm.py" > "$WORK/asm-py.log" 2>&1; }
 asm_code() { objdump -d --no-show-raw-insn "$1/r.o" > "$1/r.dis" && python3 -I "$HERE/asm/check_code.py" "$1/r.dis" "$1/cases.s" > "$WORK/asm-code.log" 2>&1; }
 asm_unwinds() { SWAROG_LOWER_ALL=1 SWAROG_AS=/bin/false "$1" -o "$WORK/uw.o" "$HERE/asm/unwind.S" && $CLANG -O1 -o "$WORK/uw" "$HERE/asm/unwind.c" "$WORK/uw.o" && "$WORK/uw" > "$WORK/uw.log"; }
 if asm_behaves "$asm_as" && asm_code "$WORK/asmctl-64" && asm_unwinds "$asm_as"; then echo "control: behaviour, machine code, unwinding (ok)"; else echo "control FAILED (behaviour)"; fail=1; fi
@@ -37,7 +37,7 @@ open(p, "w").write(s.replace(a, b))' "$d/src/$3" "$4" "$5"; then echo "MUTATION 
   as=$d/build/swarog-as
   case $2 in
     sums) [ "$(asm_sums "$as" "$d/run")" != "$asm_want" ] ;;
-    behaves) ! asm_behaves "$as" ;;
+    behaves) ! asm_behaves "$as" "$d/src/swarog-cc" ;;
     code) asm_build "$as" "$d/run-64" 64 > /dev/null 2>&1; ! asm_code "$d/run-64" ;;
     unwinds) ! asm_unwinds "$as" ;;
   esac && echo "detected ($1)" || { echo "MUTATION NOT DETECTED ($1): $5"; fail=1; }
@@ -98,11 +98,31 @@ asm_mutant 261 sums $Q 'if (Captured)
     wipe(-int64_t(W));' ''
 # the decisions
 asm_mutant 250 behaves $Q 'Dst == SP || Dst2 == SP' 'Dst2 == SP'
-asm_mutant 251 behaves Rewrite.h 'H.Pred == PrefixInst || H.Pred == Data' 'H.Pred == PrefixInst'
-asm_mutant 252 behaves Rewrite.h 'if (To < 0 || To > int64_t(B.size()))' 'if (false)'
-asm_mutant 253 behaves Rewrite.h 'if (K != 0 && (Code' 'if (false && (Code'
-asm_mutant 254 behaves Rewrite.h 'if (HasIndirectJump && (CodeAddress || FunctionAddress))' 'if (false)'
-asm_mutant 255 behaves Rewrite.h 'E->getFlags() & ELF::SHF_WRITE' 'false'
+asm_mutant 251 behaves Rewrite.h 'if (H.Pred == Data)' 'if (false)'
+asm_mutant 252 behaves Rewrite.h 'Leaves |= To < 0 || To > int64_t(B.size());' '(void)To;'
+asm_mutant 253 behaves Rewrite.h '(T.K != 0 && (code(S)' '(false && (code(S)'
+asm_mutant 254 behaves Rewrite.h 'if ((ComputedJump || ComputedCall) && Known)' 'if (false)'
+asm_mutant 255 behaves Rewrite.h 'else if (Sec->getFlags() & ELF::SHF_WRITE)' 'else if (false)'
 asm_mutant 257 behaves swarog-as.cpp 'if (!Again.Mismatch.empty())' 'if (false)'
-asm_mutant 258 behaves Rewrite.h 'hasUnfinishedDwarfFrameInfo() && cfa().second' 'false'
+asm_mutant 258 behaves Rewrite.h 'hasUnfinishedDwarfFrameInfo() && cfa().Raw)' 'false)'
 asm_mutant 259 behaves swarog-as.cpp 'A.insert(A.end(), argv + 1, argv + argc);' 'A.insert(A.end(), argv + 2, argv + argc);'
+asm_mutant 262 behaves Rewrite.h 'Hash = (Hash ^ V) * 0x9e3779b97f4a7c15ull, Hash ^= Hash >> 29;' '(void)V;'
+asm_mutant 263 behaves Rewrite.h 'if (T.Odd || T.Syms.size() != 1 || T.Syms[0].second != 1)' 'if (false)'
+asm_mutant 264 behaves Rewrite.h '(type(S) != ELF::STT_OBJECT && isGlobal(S))' 'false'
+asm_mutant 265 behaves Rewrite.h '(H.Pending.empty() || !H.Aligned)' 'H.Pending.empty()'
+asm_mutant 266 behaves Rewrite.h 'const bool Returns = D.isReturn() && H.Pushed;' 'const bool Returns = false;'
+asm_mutant 267 behaves Rewrite.h 'if (Read && !X.Symbolic)' 'if (false)'
+asm_mutant 268 behaves Rewrite.h 'mix(Tag), mix(V);
+    use(V, SMLoc(), Use::Data);' 'mix(Tag), mix(V);'
+asm_mutant 269 behaves Rewrite.h 'if (Subsections())' 'if (false)'
+asm_mutant 270 behaves Rewrite.h 'M != MemorySites.end() &&' 'false && M != MemorySites.end() &&'
+asm_mutant 271 behaves $Q 'if (is_contained(Taken, FrameReg) && FrameReg != NoGPR)' 'if (false)'
+asm_mutant 272 behaves $Q 'if (Described && callersValue(R))' 'if (false)'
+asm_mutant 273 behaves $Q '&& !is_contained(cfa().Ruled, dwarf(R))' ''
+asm_mutant 274 behaves Rewrite.h 'getFlags() & ELF::SHF_WRITE)) {
+        ComputedJump = true;' 'getFlags() & ELF::SHF_WRITE)) {'
+asm_mutant 275 behaves Rewrite.h 'W.mix(uint64_t(W.Sections.try_emplace(S, W.Sections.size()).first->second)), W.mix(S->getName());' ';'
+asm_mutant 276 behaves swarog-cc '"$clang" "-B$dir/../as/"' '"$clang"'
+asm_mutant 277 behaves swarog-cc 'fail "a report was lost"' ':'
+asm_mutant 278 behaves swarog-cc 'stdin=1 ;; *)' ';; *)'
+asm_mutant 279 behaves swarog-as.cpp 'install_bad_alloc_error_handler([](void *, const char *, bool) { _exit(NoMemory); });' ''
