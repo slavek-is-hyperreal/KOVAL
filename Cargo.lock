@@ -1580,6 +1580,7 @@ dependencies = [
  "jiff",
  "jsonwebtoken",
  "koval-lang",
+ "koval-plugin-format",
  "koval-provenance",
  "reqwest",
  "ring",

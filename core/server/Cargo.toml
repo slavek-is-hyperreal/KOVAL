@@ -8,6 +8,7 @@ license = "MIT"
 koval-lang = { path = "../../formats/lang" }
 schema = { path = "../../formats/schema" }
 koval-provenance = { path = "../../formats/provenance" }
+koval-plugin-format = { path = "../../formats/plugin" }
 zeroize = "1"
 tokio = { version = "1.38", features = ["full"] }
 axum = { version = "0.7", features = ["multipart"] }
