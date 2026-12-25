@@ -168,6 +168,9 @@ fn flags(job: &Job, plan: &planning::Plan, raw_toml: &str) -> Result<Vec<PlanFla
             out.add(kind, v.clone(), source);
         }
     }
+    if let Some(dir) = &a.source_dir {
+        out.add("source_dir", dir.path.clone(), if dir.from_toml { "koval.toml [c] source_dir" } else { "build request (source_dir)" });
+    }
     for b in &job.options.binaries {
         out.add("binary", b.clone(), "build request (binaries)");
     }

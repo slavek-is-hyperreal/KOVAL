@@ -193,7 +193,7 @@ fn build_submits_the_options_of_plan() {
     let d = temp("submit");
     let (srv, seen) = server(vec![("POST /build", reply("202 Accepted", r#"{"id":"j1"}"#))]);
     let p = profile(&d);
-    let o = koval(&srv, &["build", "https://example.invalid/p", "--ref", "v1", "--profile", &p, "--cmake-arg", "-DA=1", "--bin", "a", "--swarog", "auto", "--json"]);
+    let o = koval(&srv, &["build", "https://example.invalid/p", "--ref", "v1", "--profile", &p, "--cmake-arg", "-DA=1", "--source-dir", "source", "--bin", "a", "--swarog", "auto", "--json"]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     let doc = docs(&o).remove(0);
     assert_eq!((doc["type"].as_str(), doc["job"].as_str(), doc["git_ref"].as_str()), (Some("build_submitted"), Some("j1"), Some("v1")));
@@ -202,6 +202,7 @@ fn build_submits_the_options_of_plan() {
     assert_eq!(body.git_ref, "v1");
     assert_eq!(body.cmake_args, Some(vec!["-DA=1".to_string()]));
     assert_eq!(body.options.binaries, vec!["a".to_string()]);
+    assert_eq!(body.options.source_dir.as_deref(), Some("source"));
     let o = koval(&srv, &["build", "https://example.invalid/p", "--profile", &p]);
     assert!(text(&o).contains("koval job download j1"), "{}", text(&o));
 }

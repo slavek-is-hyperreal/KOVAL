@@ -395,3 +395,22 @@ fn an_unsigned_file_is_no_package_and_a_changed_one_is_refused() {
     assert!(Unproven::open(&changed).unwrap().extract(&folder.0.join("no")).is_err());
     assert!(!folder.0.join("no").exists());
 }
+
+/// A stored set has one reading: two holders of one key, and a key without its
+/// status, are refused.
+#[test]
+fn a_stored_set_is_read_strictly() {
+    use koval_plugin_format::publisher::Publishers;
+    let set = set_of(&[keys().publisher("koval-project")]).unwrap();
+    let good: Value = serde_json::from_slice(&set.to_bytes().unwrap()).unwrap();
+    let read = |v: &Value| Publishers::from_bytes(&serde_json::to_vec(v).unwrap());
+    assert!(read(&good).is_ok());
+    let mut twice = good.clone();
+    let mut other = twice["keys"][0].clone();
+    other["publisher"] = json!("someone");
+    twice["keys"].as_array_mut().unwrap().push(other);
+    assert!(read(&twice).is_err(), "two holders of one key");
+    let mut silent = good.clone();
+    silent["publishers"][0]["keys"][0].as_object_mut().unwrap().remove("status");
+    assert!(read(&silent).is_err(), "a key without its status");
+}

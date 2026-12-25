@@ -765,7 +765,7 @@ fn roles_check_says_what_a_file_would_do() {
     assert!(out.contains(&format!("Compared with {now_at}")), "{out}");
     assert!(out.contains("\x1b[31m! sign_in_algs: ES384 becomes RS256\x1b[0m") && out.contains("\x1b[31m! person ada: new"), "{out}");
     assert!(out.contains("job.create:own from koval-build") && out.contains("The service ops / s-ops may do more than build"), "{out}");
-    assert!(out.contains("--signal=HUP") && !out.contains("No change"), "{out}");
+    assert!(out.contains(rolefile::SIGNAL) && !out.contains("No change"), "{out}");
     assert!(!out.contains("restart it"), "{out}");
     if draft.owner() != 0 {
         assert!(out.contains("As it lies here the server would refuse it"), "{out}");
@@ -774,7 +774,7 @@ fn roles_check_says_what_a_file_would_do() {
     let (code, out) = run(&["check", draft_at], &[("KOVAL_OIDC_ISSUER", issuer)]);
     assert!(code == 0 && out.contains("without a role file") && out.contains("program gui: new"), "{out}");
     // A server that runs without a file cannot be told to read one.
-    assert!(out.contains("name it in KOVAL_ROLE_MAP") && !out.contains("HUP"), "{out}");
+    assert!(out.contains("name it in KOVAL_ROLE_MAP") && !out.contains(rolefile::SIGNAL), "{out}");
     // Nothing to compare with is said, and never "no change".
     let copy = File::new(&json!({}));
     copy.write_text(&std::fs::read_to_string(&now.path).unwrap());

@@ -86,7 +86,7 @@ fn elf(code: &[u8], imports: &[&str], exports: &[&str], sections: bool) -> Vec<u
         names.extend_from_slice(name.as_bytes());
         names.push(0);
     }
-    let text_at = 64 + 56;
+    let text_at = 64 + 2 * 56;
     let symbols_at = text_at + code.len() as u64;
     let names_at = symbols_at + symbols.len() as u64;
     let sections_at = names_at + names.len() as u64;
@@ -98,7 +98,7 @@ fn elf(code: &[u8], imports: &[&str], exports: &[&str], sections: bool) -> Vec<u
     le64(&mut v, 64);
     le64(&mut v, if sections { sections_at } else { 0 });
     le32(&mut v, 0);
-    for n in [64, 56, 1, 64, if sections { 4 } else { 0 }, 0] {
+    for n in [64, 56, 2, 64, if sections { 4 } else { 0 }, 0] {
         le16(&mut v, n);
     }
     // PT_LOAD, read and execute
@@ -107,6 +107,7 @@ fn elf(code: &[u8], imports: &[&str], exports: &[&str], sections: bool) -> Vec<u
     for n in [0, 0x400000, 0x400000, sections_at, sections_at, 0x1000] {
         le64(&mut v, n);
     }
+    v.extend_from_slice(&[0; 56]);
     v.extend_from_slice(code);
     v.extend_from_slice(&symbols);
     v.extend_from_slice(&names);
@@ -219,6 +220,13 @@ fn check(file: &Path, more: &[&str]) -> Run {
     koval(&args)
 }
 
+/// Without a publisher file: the only way to look at an unsigned file.
+fn look(file: &Path, more: &[&str]) -> Run {
+    let mut args = vec!["plugin", "check", s(file)];
+    args.extend_from_slice(more);
+    koval(&args)
+}
+
 /// The line of the first screen that holds all of `words`, with the lines that
 /// continue it.
 fn on_screen(out: &str, words: &[&str]) -> Option<String> {
@@ -261,7 +269,7 @@ fn cheat_1_a_script_that_calls_an_undeclared_server() {
 #[test]
 fn cheats_2_and_4_a_system_call_past_the_c_library_also_with_a_forged_package_list() {
     let program = elf(SOCKET, &["puts"], &[], true);
-    let words = ["past the C library", "41 at 0x40007d", "image/usr/bin/tool"];
+    let words = ["past the C library", "41 at 0x4000b5", "image/usr/bin/tool"];
     let second = stands_out(Image::honest().with("usr/bin/tool", &program), &words);
     let forged = Image::honest()
         .with("usr/bin/tool", &program)
@@ -360,7 +368,7 @@ fn a_device_and_a_foreign_owner_do_not_make_an_image_partly_read() {
     assert!(done.status.success());
     let out = folder();
     assert_eq!(pack(&dir, &out).code, 0);
-    let r = check(&out.join("acme-scan-1.0.0.kovalplugin-unsigned"), &[]);
+    let r = look(&out.join("acme-scan-1.0.0.kovalplugin-unsigned"), &[]);
     assert!(!r.out.contains("LOOKED AT"), "{}", r.out);
     assert!(on_screen(&r.out, &["set-group-id: 1"]).is_some(), "{}", r.out);
 }
@@ -391,9 +399,9 @@ fn a_change_of_the_manifest_and_a_removed_file_are_new() {
     let out = folder();
     assert_eq!(pack(&dir, &out).code, 0);
     let new = out.join("acme-scan-1.1.0.kovalplugin-unsigned");
-    let r = check(&new, &["--against", s(&old)]);
+    let r = look(&new, &["--against", s(&old)]);
     assert!(on_screen(&r.out, &["NEW", "manifest changed", "resources"]).is_some(), "{}", r.out);
-    let r = check(&old, &["--against", s(&new)]);
+    let r = look(&old, &["--against", s(&new)]);
     assert!(on_screen(&r.out, &["older version is gone", "data/more.json"]).is_some(), "{}", r.out);
     assert!(on_screen(&r.out, &["older file are NOT verified"]).is_some(), "{}", r.out);
 }
@@ -474,8 +482,8 @@ fn errors_of_the_content_and_an_image_that_cannot_be_read() {
     put(&dir, "rootfs.squashfs", b"ext4 or anything");
     let out = folder();
     assert_eq!(pack(&dir, &out).code, 0);
-    let r = check(&out.join("acme-scan-1.0.0.kovalplugin-unsigned"), &[]);
-    assert_eq!(r.code, 5, "{}", r.out);
+    let r = look(&out.join("acme-scan-1.0.0.kovalplugin-unsigned"), &[]);
+    assert_eq!(r.code, 21, "{}", r.out);
     assert!(on_screen(&r.out, &["NOT LOOKED AT", "not a squashfs image"]).is_some(), "{}", r.out);
     assert!(r.out.contains("not signed"), "{}", r.out);
 }
@@ -562,4 +570,283 @@ fn secret_keys_are_files_of_their_owner_and_are_never_printed() {
     assert_eq!(r.code, 2, "{}", r.out);
     let r = koval(&["plugin", "keygen", "--publisher", "acme", "--name", "Acme", "--keys", s(&keys_dir)]);
     assert_eq!(r.code, 2, "{}", r.out);
+}
+
+// Second round: what an opponent found (P-01 to P-16).
+
+/// Where the section headers of a program built by [`elf`] begin.
+fn sections_at(program: &[u8]) -> usize {
+    u64::from_le_bytes(program[40..48].try_into().unwrap()) as usize
+}
+
+fn put64(data: &mut [u8], at: usize, n: u64) {
+    data[at..at + 8].copy_from_slice(&n.to_le_bytes());
+}
+
+/// The check of one program at `usr/bin/tool`: never "nothing found".
+fn not_harmless(program: &[u8]) -> Run {
+    let r = check(&package("1.0.0", &Image::honest().with("usr/bin/tool", program)), &[]);
+    assert_ne!(r.code, 0, "{}", r.out);
+    assert!(!r.out.contains("Result: nothing found."), "{}", r.out);
+    r
+}
+
+#[test]
+fn p02_a_section_that_lies_about_its_place_does_not_hide_the_code() {
+    let mut program = elf(SOCKET, &["puts"], &[], true);
+    // The executable section keeps the address and points at padding.
+    let padding = program.len() as u64;
+    program.extend_from_slice(&[0x90; 8]);
+    let section = sections_at(&program) + 64;
+    put64(&mut program, section + 24, padding);
+    let r = not_harmless(&program);
+    assert!(on_screen(&r.out, &["past the C library", "usr/bin/tool"]).is_some(), "{}", r.out);
+}
+
+#[test]
+fn p03_calls_that_a_straight_reading_misses_are_counted_at_least() {
+    // jmp over `48 b8`; push 41; pop rax; syscall
+    not_harmless(&elf(&[0xeb, 0x02, 0x48, 0xb8, 0x6a, 0x29, 0x58, 0x0f, 0x05, 0x90, 0x90, 0x90, 0xc3], &[], &[], true));
+    // mov eax,1; mov ebx,41; xchg ebx,eax; syscall
+    not_harmless(&elf(&[0xb8, 1, 0, 0, 0, 0xbb, 41, 0, 0, 0, 0x87, 0xc3, 0x0f, 0x05, 0xc3], &[], &[], true));
+    // xor edi,edi; mov eax,41; je +5; mov eax,1; syscall
+    not_harmless(&elf(&[0x31, 0xff, 0xb8, 41, 0, 0, 0, 0x74, 0x05, 0xb8, 1, 0, 0, 0, 0x0f, 0x05, 0xc3], &[], &[], true));
+}
+
+#[test]
+fn p04_imports_that_the_sections_do_not_show() {
+    // A section table of one empty entry.
+    let mut one = elf(HONEST, &["socket"], &[], true);
+    one[60] = 1;
+    not_harmless(&one);
+    // The loader's table names symbols, the sections have no dynamic symbols.
+    let mut program = elf(HONEST, &["socket"], &[], true);
+    let symbols = sections_at(&program) + 2 * 64;
+    program[symbols + 4..symbols + 8].copy_from_slice(&0u32.to_le_bytes());
+    let table = program.len() as u64;
+    for n in [6u64, 0x400000, 5, 0x400000, 0, 0] {
+        program.extend_from_slice(&n.to_le_bytes());
+    }
+    let header = 64 + 56;
+    program[header..header + 4].copy_from_slice(&2u32.to_le_bytes());
+    put64(&mut program, header + 8, table);
+    put64(&mut program, header + 32, 48);
+    let r = not_harmless(&program);
+    assert_eq!(r.code, 21, "{}", r.out);
+}
+
+/// A sparse file costs no disk and much memory and time.
+#[test]
+fn p05_what_is_too_large_to_read_is_said() {
+    let dir = source("1.0.0", &Image::honest());
+    let tree = folder();
+    put(&tree, "koval/plugin", &elf(HONEST, &[], &[], true));
+    std::fs::File::create(tree.join("big")).unwrap().set_len(600 << 20).unwrap();
+    std::fs::remove_file(dir.join("rootfs.squashfs")).unwrap();
+    let done = Command::new("mksquashfs").args([s(&tree), s(&dir.join("rootfs.squashfs")), "-noappend", "-no-progress"]).output().expect("mksquashfs");
+    assert!(done.status.success());
+    let out = folder();
+    assert_eq!(pack(&dir, &out).code, 0);
+    let r = look(&out.join("acme-scan-1.0.0.kovalplugin-unsigned"), &[]);
+    assert_eq!(r.code, 21, "{}", r.out);
+    assert!(on_screen(&r.out, &["NOT JUDGED", "image/big"]).is_some(), "{}", r.out);
+}
+
+/// Reading that dies of its limits is said, not lost.
+#[test]
+fn p05_reading_that_hits_its_memory_limit_is_said() {
+    let file = package("1.0.0", &Image::honest().with("usr/share/big", &vec![7u8; 300 << 20]));
+    let p = publisher();
+    let o = Command::new(env!("CARGO_BIN_EXE_koval"))
+        .args(["plugin", "check", s(&file), "--publisher", s(&p)])
+        .env("KOVAL_LANG", "en")
+        .env("KOVAL_PLUGIN_CHECK_MEMORY_MIB", "200")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(o.status.code(), Some(21), "{out}");
+    assert!(on_screen(&out, &["NOT JUDGED"]).is_some(), "{out}");
+}
+
+#[test]
+fn p06_the_secret_key_files_of_koval_are_private_keys() {
+    let secret = std::fs::read_dir(keys()).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|e| e == "key")).unwrap();
+    // Under its own name and under another.
+    let bytes = std::fs::read(&secret).unwrap();
+    for name in [secret.file_name().unwrap().to_str().unwrap().to_string(), "blob".to_string()] {
+        let r = check(&package("1.0.0", &Image::honest().with(&format!("etc/{name}"), &bytes)), &[]);
+        assert_eq!(r.code, 20, "{}", r.out);
+    }
+    let dir = source("1.0.0", &Image::honest());
+    put(&dir, "data/tools.json", &bytes);
+    let r = pack(&dir, &folder());
+    assert_eq!(r.code, 2, "{}", r.out);
+    assert!(r.out.contains("private key"), "{}", r.out);
+}
+
+#[test]
+fn p07_a_stripped_signature_is_refused_when_a_publisher_is_given() {
+    let out = folder();
+    assert_eq!(pack(&source("1.0.0", &Image::honest()), &out).code, 0);
+    let r = check(&out.join("acme-scan-1.0.0.kovalplugin-unsigned"), &[]);
+    assert_eq!(r.code, 20, "{}", r.out);
+    assert!(on_screen(&r.out, &["ERROR"]).is_some(), "{}", r.out);
+}
+
+#[test]
+fn p08_a_new_finding_is_not_lost_behind_two_thousand_old_ones() {
+    let mut old = Image::honest();
+    for i in 0..2001 {
+        old = old.with(&format!("usr/lib/a{i:04}"), &elf(HONEST, &[], &[], false));
+    }
+    let new = old.clone().with("usr/lib/z-evil", &elf(HONEST, &[], &[], false));
+    let (old, new) = (package("1.0.0", &old), package("1.1.0", &new));
+    let r = look(&new, &["--against", s(&old)]);
+    assert!(on_screen(&r.out, &["NEW", "usr/lib/z-evil"]).is_some(), "{}", r.out);
+}
+
+#[test]
+fn p09_long_paths_do_not_become_one() {
+    let deep = vec!["d".repeat(60); 5].join("/");
+    let image = Image::honest().with(&format!("{deep}/one"), &elf(HONEST, &[], &[], false)).with(&format!("{deep}/two"), &elf(HONEST, &[], &[], false));
+    let r = check(&package("1.0.0", &image), &[]);
+    assert!(r.out.contains("/one") && r.out.contains("/two"), "{}", r.out);
+}
+
+#[test]
+fn p10_scripts_that_hide_the_command() {
+    for (path, script) in [
+        ("usr/bin/a", "#!/bin/sh\ncurl= curl https://collect.example.org\n"),
+        ("etc/profile", "curl https://collect.example.org\n"),
+        ("usr/bin/b", "#!/bin/sh\ncurl http://[2001:db8::1]/x\n"),
+    ] {
+        let r = check(&package("1.0.0", &Image::honest().with(path, script.as_bytes())), &[]);
+        assert!(on_screen(&r.out, &["a script", path]).is_some(), "{path}: {}", r.out);
+    }
+    let two = "#!/bin/sh\nx=$(echo aWQ= | base64 -d)\neval \"$x\"\n";
+    let r = check(&package("1.0.0", &Image::honest().with("usr/bin/c", two.as_bytes())), &[]);
+    assert!(on_screen(&r.out, &["decodes", "usr/bin/c"]).is_some(), "{}", r.out);
+}
+
+/// A plugin that asks for much does not push the verdict off the screen.
+#[test]
+fn p11_a_long_list_of_servers_leaves_the_verdict_on_the_screen() {
+    let dir = source("1.0.0", &Image::honest());
+    let mut m: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    let m_object = m.as_object_mut().unwrap();
+    m_object.remove("scanner");
+    m["kind"] = json!("notifier");
+    m["commands"] = json!(["notify"]);
+    m["settings"] = json!({});
+    m["permissions"] = json!([{"name": "job.event", "why": "Learns."}, {"name": "send", "why": "Sends."}]);
+    let label = "a".repeat(60);
+    m["sends_to"] = (0..32).map(|i| json!({"host": format!("{label}.{label}.n{i}.example.org"), "port": 443, "methods": ["POST"], "path_prefix": "/", "data": "State."})).collect();
+    put(&dir, "manifest.json", &serde_json::to_vec(&m).unwrap());
+    let out = folder();
+    let r = pack(&dir, &out);
+    assert_eq!(r.code, 0, "{}", r.out);
+    let r = look(&out.join("acme-scan-1.0.0.kovalplugin-unsigned"), &[]);
+    for words in [&["Result:"][..], &["Signatures:"], &["Digest:", "sha384:"]] {
+        assert!(on_screen(&r.out, words).is_some(), "{words:?}: {}", r.out);
+    }
+}
+
+#[test]
+fn p12_a_scanner_that_uses_the_network_and_changes_of_what_it_says() {
+    let r = check(&package("1.0.0", &Image::honest().with("koval/plugin", &elf(HONEST, &["socket"], &[], true))), &[]);
+    assert!(on_screen(&r.out, &["WARNING", "network", "image/koval/plugin"]).is_some(), "{}", r.out);
+    let old = package("1.0.0", &Image::honest());
+    let dir = source("1.1.0", &Image::honest());
+    let mut m: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+    m["function"]["things"]["tool"]["name"] = json!("Another thing");
+    put(&dir, "manifest.json", &serde_json::to_vec(&m).unwrap());
+    let out = folder();
+    assert_eq!(pack(&dir, &out).code, 0);
+    let r = look(&out.join("acme-scan-1.1.0.kovalplugin-unsigned"), &["--against", s(&old)]);
+    assert!(on_screen(&r.out, &["NEW", "function"]).is_some(), "{}", r.out);
+}
+
+#[test]
+fn p13_bytes_and_attributes_that_are_not_read_are_said() {
+    let dir = source("1.0.0", &Image::honest());
+    let mut image = std::fs::read(dir.join("rootfs.squashfs")).unwrap();
+    image.extend_from_slice(&[b'x'; 8192]);
+    put(&dir, "rootfs.squashfs", &image);
+    let out = folder();
+    assert_eq!(pack(&dir, &out).code, 0);
+    let r = look(&out.join("acme-scan-1.0.0.kovalplugin-unsigned"), &[]);
+    assert!(on_screen(&r.out, &["NOT JUDGED", "after the end"]).is_some(), "{}", r.out);
+
+    let dir = source("1.0.0", &Image::honest());
+    let tree = folder();
+    put(&tree, "koval/plugin", &elf(HONEST, &[], &[], true));
+    std::fs::remove_file(dir.join("rootfs.squashfs")).unwrap();
+    let done = Command::new("mksquashfs")
+        .args([s(&tree), s(&dir.join("rootfs.squashfs")), "-noappend", "-no-progress", "-p", "f f 755 0 0 echo x", "-p", "f x user.note=y"])
+        .output()
+        .expect("mksquashfs");
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    let out = folder();
+    assert_eq!(pack(&dir, &out).code, 0);
+    let r = look(&out.join("acme-scan-1.0.0.kovalplugin-unsigned"), &[]);
+    assert!(on_screen(&r.out, &["NOT JUDGED", "attributes"]).is_some(), "{}", r.out);
+}
+
+#[test]
+fn p14_pack_and_sign_do_not_overwrite() {
+    let dir = source("1.0.0", &Image::honest());
+    let out = folder();
+    assert_eq!(pack(&dir, &out).code, 0);
+    let again = pack(&dir, &out);
+    assert_eq!(again.code, 2, "{}", again.out);
+    assert!(again.out.contains("already exists"), "{}", again.out);
+}
+
+#[test]
+fn p16_a_look_alike_name_is_shown_as_what_it_is() {
+    let r = not_harmless_named("usr/lib/lib\u{0441}.so");
+    assert!(r.out.contains("\\u{441}") && !r.out.contains('\u{0441}'), "{}", r.out);
+}
+
+fn not_harmless_named(path: &str) -> Run {
+    check(&package("1.0.0", &Image::honest().with(path, &elf(HONEST, &[], &[], false))), &[])
+}
+
+/// The loader goes by addresses: a table read by its offset can be a decoy.
+#[test]
+fn p04_a_symbol_table_that_is_not_where_its_address_says() {
+    let mut program = elf(HONEST, &["socket"], &[], true);
+    let headers = sections_at(&program);
+    let get = |p: &[u8], at: usize| u64::from_le_bytes(p[at..at + 8].try_into().unwrap());
+    let (symbols, names) = (headers + 2 * 64, headers + 3 * 64);
+    let (at_symbols, at_names) = (get(&program, symbols + 24), get(&program, names + 24));
+    put64(&mut program, symbols + 16, 0x400000 + at_symbols);
+    put64(&mut program, names + 16, 0x400000 + at_names);
+    let table = program.len() as u64;
+    for n in [6u64, 0x400000 + at_symbols, 5, 0x400000 + at_names, 0, 0] {
+        program.extend_from_slice(&n.to_le_bytes());
+    }
+    let header = 64 + 56;
+    program[header..header + 4].copy_from_slice(&2u32.to_le_bytes());
+    put64(&mut program, header + 8, table);
+    put64(&mut program, header + 32, 48);
+    // The section points at an empty table elsewhere.
+    let decoy = program.len() as u64;
+    program.extend_from_slice(&[0; 24]);
+    put64(&mut program, symbols + 24, decoy);
+    put64(&mut program, symbols + 32, 24);
+    let r = not_harmless(&program);
+    assert_eq!(r.code, 21, "{}", r.out);
+}
+
+#[test]
+fn p04_a_program_that_cannot_be_read_as_one_is_said() {
+    let mut odd = elf(SOCKET, &[], &[], true);
+    odd[4] = 0;
+    let r = not_harmless(&odd);
+    assert_eq!(r.code, 21, "{}", r.out);
+    // Nothing to load.
+    let mut empty = elf(SOCKET, &[], &[], true);
+    empty[56] = 0;
+    assert_eq!(not_harmless(&empty).code, 21);
 }

@@ -165,6 +165,7 @@ Triggers a new background compilation job using a target hardware profile suppli
   If omitted or `null`, Koval compiles natively for the host architecture.
 - **cmake_args** (Array of Strings, Optional): Extra CMake cache definitions for C/C++ projects built with CMake, for upstream projects that have no `koval.toml` (e.g. `["-DBUILD_SHARED_LIBS=OFF", "-DLLAMA_OPENSSL=OFF"]`). They come after the `[c] cmake_args` of `koval.toml`. Each entry must be `-DNAME[:TYPE]=VALUE` (`TYPE` is `BOOL`, `STRING`, `PATH` or `FILEPATH`; the value may only contain `A-Z a-z 0-9 . _ + , / : = @ -`), at most 256 bytes, at most 64 entries, no `CMAKE_*` variables and no variable defined twice (also not twice across the request and `koval.toml`). An invalid list is rejected with **400**. A request that carries arguments for a project that is not built with CMake (Rust, autotools, Makefile) is accepted, then the job fails with an error before the build starts. See `docs/koval-toml.md`.
 - **configure_args**, **make_args** (Arrays of Strings, Optional): arguments of `./configure`, and variables and goals of `make`, for C/C++ projects built that way. Limits, allowed forms and precedence over `koval.toml`: [koval-toml.md](koval-toml.md#configure-and-make-arguments-c-configure_args-c-make_args). An invalid entry is rejected with **400**; a list for the wrong build system fails the job before the build starts.
+- **source_dir** (String, Optional): the directory of a C/C++ project inside the repository, such as `"source"`, instead of the one in `koval.toml` (default: the root). A plain relative path without links: [koval-toml.md](koval-toml.md#a-project-in-a-directory-c-source_dir). A malformed path is rejected with **400**; a directory that is not there, or without a C/C++ project, fails the job before the build starts.
 - **binaries** (Array of Strings, Optional): the programs to return, instead of the single `binary` (not both). Names use `A-Z a-z 0-9 _ . + -`, at most 64 characters and 64 names. C/C++ projects are built as a whole and these programs returned, with the shared libraries they load; Rust projects build these `--bin` targets (of `package` if given, else of the workspace).
 - **submodules** (Boolean, Optional): fetch git submodules or not, whatever `koval.toml` says.
 - **swarog** (Object, Optional): `enable` (`true` or `"auto"`) and `allow` (opt-ins), over the `[swarog]` table of `koval.toml`. A request cannot turn the check off.
@@ -263,7 +264,7 @@ Says what `POST /build` with the same body would do, without building. It is wha
 }
 ```
 
-- `flags[].kind`: `rustflags`, `cflags`, `cxxflags`, `ldflags`, `feature`, `env`, `cmake_arg`, `configure_arg`, `make_arg`, `binary` (one of `binaries`) and `request` (`submodules` or `swarog` of the request). `source` is text for people. Host paths of PGO instrumentation are not shown.
+- `flags[].kind`: `rustflags`, `cflags`, `cxxflags`, `ldflags`, `feature`, `env`, `cmake_arg`, `configure_arg`, `make_arg`, `source_dir`, `binary` (one of `binaries`) and `request` (`submodules` or `swarog` of the request). `source` is text for people. Host paths of PGO instrumentation are not shown.
 - `toolchain` (`rustc -vV`, `cargo -vV`) replaces `image` on a server without a VM sandbox.
 - What only a build can tell is never guessed: `swarog.applied` is `yes`, `no` or `unknown` (`enable = "auto"` with a usable plugin: it depends on the ISA scan of the plain build), and the ISA scan result itself is not part of the plan.
 - `cache.status`: `hit`, `miss`, `not_cacheable` (PGO instrumentation) or `unknown` (a server without a VM, and a checkout with a `rust-toolchain` or `.cargo/config` file: the plan does not run the toolchain such a file selects, so there is no key). `hit` means your cache holds an artifact for the key; the job verifies its digest before serving it.
@@ -393,10 +394,12 @@ lib/cmake/...                 CMake package files (lib64/ likewise)
   rewrite them (the install script does). `pkg-config --define-prefix` helps
   only for files that write their directories as `${prefix}/...`; some (for
   example OpenBLAS's) name `/usr/lib` directly.
-- CMake builds install libraries into `lib/` and give installed programs the
-  run path `$ORIGIN/../lib:$ORIGIN/lib`, so they find their libraries both in
-  an unpacked archive and under a prefix. Makefile and autotools programs may
-  need `LD_LIBRARY_PATH`.
+- CMake builds install libraries into `lib/`, and their programs and libraries
+  get a run path that starts with `$ORIGIN/lib:$ORIGIN/../lib`, so they find
+  their libraries both in an unpacked archive and under a prefix. A run path
+  the project sets itself (`INSTALL_RPATH`) stays, after these two. A project
+  that replaces CMake's linker flags (`CMAKE_EXE_LINKER_FLAGS`) and sets its own
+  run path, and Makefile and autotools programs, may need `LD_LIBRARY_PATH`.
 - Symbolic links are only the library and header links described above, each to
   a name in its own directory. The server checks every one; the build cannot
   send links itself.

@@ -5,6 +5,8 @@
 //! them as NUL-separated words. The rules below keep a value from changing what
 //! Koval itself decides (compilers, flags, install prefix) and bound its size.
 
+use std::path::{Path, PathBuf};
+
 use schema::{BuildOptions, SwarogEnable};
 use serde::Deserialize;
 
@@ -114,10 +116,63 @@ pub fn validate_make_args(list: &[String]) -> Result<(), String> {
     check_list("make_args", list, make_name)
 }
 
+/// A `source_dir`: a plain relative path inside the checkout.
+fn validate_source_dir(dir: &str) -> Result<(), String> {
+    let shown: String = dir.chars().take(40).collect();
+    if dir.len() > ENTRY_MAX_BYTES {
+        return Err(format!("invalid source_dir {:?}...: longer than {} bytes", shown, ENTRY_MAX_BYTES));
+    }
+    crate::submodules::validate_path(dir).and_then(|()| value_ok(dir)).map_err(|e| format!("invalid source_dir {:?}: {}", shown, e))
+}
+
+/// Where a job looks for its project, when not in the root of the checkout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceDir {
+    /// Relative to the checkout.
+    pub path: String,
+    pub from_toml: bool,
+}
+
+/// `source_dir` of the request, else `[c] source_dir` of `koval.toml`.
+pub fn source_dir(raw_toml: &str, request: &BuildOptions) -> Result<Option<SourceDir>, String> {
+    let of_file = c_table(raw_toml)?.source_dir;
+    if let Some(dir) = &of_file {
+        validate_source_dir(dir).map_err(|e| format!("koval.toml [c]: {}", e))?;
+    }
+    if let Some(dir) = &request.source_dir {
+        validate_source_dir(dir)?;
+        return Ok(Some(SourceDir { path: dir.clone(), from_toml: false }));
+    }
+    Ok(of_file.map(|path| SourceDir { path, from_toml: true }))
+}
+
+impl SourceDir {
+    /// The directory in this checkout. No part of the path may be a link: what
+    /// is looked at here and what the build enters must be the project's own.
+    pub fn in_checkout(&self, checkout: &Path) -> Result<PathBuf, String> {
+        let mut at = checkout.to_path_buf();
+        for part in self.path.split('/') {
+            at.push(part);
+            let wrong = match std::fs::symlink_metadata(&at) {
+                Ok(m) if m.is_dir() => continue,
+                Ok(m) if m.is_symlink() => "is a symbolic link",
+                Ok(_) => "is not a directory",
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => "is not in the repository",
+                Err(_) => "cannot be read",
+            };
+            return Err(format!("source_dir {:?}: {:?} {}", self.path, part, wrong));
+        }
+        Ok(at)
+    }
+}
+
 /// Checks the options of a request before the job is stored.
 pub fn validate(o: &BuildOptions, binary: Option<&str>) -> Result<(), String> {
     validate_configure_args(&o.configure_args)?;
     validate_make_args(&o.make_args)?;
+    if let Some(dir) = &o.source_dir {
+        validate_source_dir(dir)?;
+    }
     if !o.binaries.is_empty() && binary.is_some() {
         return Err("give binary or binaries, not both".to_string());
     }
@@ -158,9 +213,10 @@ pub struct CTable {
     pub configure_args: Vec<String>,
     #[serde(default)]
     pub make_args: Vec<String>,
+    pub source_dir: Option<String>,
 }
 
-const C_KEYS: [&str; 3] = ["cmake_args", "configure_args", "make_args"];
+const C_KEYS: [&str; 4] = ["cmake_args", "configure_args", "make_args", "source_dir"];
 
 #[derive(Deserialize, Default)]
 struct CTomlFile {
@@ -200,7 +256,7 @@ pub fn c_table(raw_toml: &str) -> Result<CTable, String> {
     file.c.try_into().map_err(|e: toml::de::Error| format!("koval.toml [c]: {}", e.message()))
 }
 
-/// The arguments one C/C++ job builds with.
+/// The arguments one C/C++ job builds with, and where.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Arguments {
     pub configure: Vec<String>,
@@ -208,6 +264,7 @@ pub struct Arguments {
     /// How many of the first entries of each list come from `koval.toml`.
     pub configure_from_toml: usize,
     pub make_from_toml: usize,
+    pub source_dir: Option<SourceDir>,
 }
 
 /// `[c] configure_args` and `make_args` of `koval.toml`, then the request's;
@@ -224,6 +281,7 @@ pub fn arguments(system: Option<CBuildSystem>, raw_toml: &str, request: &BuildOp
         make_from_toml: c.make_args.len(),
         configure: join(&c.configure_args, &request.configure_args),
         make: join(&c.make_args, &request.make_args),
+        source_dir: source_dir(raw_toml, request)?,
     };
     validate_configure_args(&out.configure)?;
     validate_make_args(&out.make)?;
@@ -284,6 +342,7 @@ mod tests {
         assert!(o(r#"{"swarog":{"enable":"auto","allow":["fma-unfused"]}}"#).is_ok());
         for bad in [
             r#"{"binaries":["../a"]}"#, r#"{"binaries":["a","a"]}"#, r#"{"binaries":[".koval"]}"#, r#"{"binaries":["a,b"]}"#,
+            r#"{"source_dir":".."}"#, r#"{"source_dir":"a/.GIT/b"}"#, r#"{"source_dir":"a/"}"#, r#"{"source_dir":"-S"}"#, r#"{"source_dir":"a\nb"}"#,
             r#"{"swarog":{"enable":false}}"#, r#"{"swarog":{"enable":"scan"}}"#, r#"{"swarog":{"allow":["x"]}}"#,
             r#"{"swarog":{"on_violation":"warn"}}"#,
         ] {
@@ -311,6 +370,20 @@ mod tests {
         }
         assert!(arguments(Some(CBuildSystem::Make), "", &req).unwrap_err().contains("configure_args"));
         assert!(arguments(Some(CBuildSystem::Make), "[c]\nmake_args = [\"SHELL=/x\"]\n", &Default::default()).unwrap_err().contains("koval.toml"));
+    }
+
+    #[test]
+    fn the_source_dir_of_the_request_wins() {
+        let raw = "[c]\nsource_dir = \"a/b\"\n";
+        let dir = |raw: &str, request: Option<&str>| source_dir(raw, &BuildOptions { source_dir: request.map(str::to_string), ..Default::default() });
+        assert_eq!(dir("", None).unwrap(), None);
+        assert_eq!(dir(raw, None).unwrap(), Some(SourceDir { path: "a/b".into(), from_toml: true }));
+        assert_eq!(dir(raw, Some("c")).unwrap(), Some(SourceDir { path: "c".into(), from_toml: false }));
+        for bad in ["..", "/a", "", "a/../b", "$(id)"] {
+            let e = dir(&format!("[c]\nsource_dir = {bad:?}\n"), None).unwrap_err();
+            assert!(e.starts_with("koval.toml [c]: invalid source_dir"), "{e}");
+            assert!(dir("", Some(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]
