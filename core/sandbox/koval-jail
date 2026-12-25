@@ -12,8 +12,9 @@
 #     own chroot, its own cgroup, a new PID namespace and an empty network
 #     namespace. A slot belongs to the process that holds its lock, and so does
 #     every jail and cgroup whose name starts with it (s<slot>-<job-uuid>);
-#   - the job directory belongs to the service user. Root never opens anything
-#     there: only the small program COPY does, with that user's rights.
+#   - the job directory belongs to the service user. Root only looks for the
+#     name "cancel" there and follows no link; files are opened by the small
+#     program COPY, with that user's rights.
 #
 # Usage: koval-jail run <job-uuid> <timeout-secs> <vcpus> <mem-mib>
 #   Input files are read from $JOBS_BASE/<job-uuid>/ (owned by the service
@@ -216,6 +217,7 @@ stop_vm() {
 }
 cleanup() {
     rc=$?
+    trap '' TERM INT HUP # a second signal must not cut this short
     stop_vm && clear_slot "$SLOT" || echo "koval-jail: cannot clean up $RUN_ID" >&2
     exit "$rc"
 }

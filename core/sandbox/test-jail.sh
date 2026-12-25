@@ -113,8 +113,8 @@ check "the next run sweeps what was left" '[ $rc$out = 0$BASE ] && [ -z "$(left 
 # 4. A signal runs the cleanup.
 job 'sleep 30.304'
 helper > /dev/null 2>&1 & h=$!
-wait_for 'pgrep -f "^sleep 30.304" > /dev/null'; kill -TERM $h; wait $h; rc=$?
-check "SIGTERM: code 143, nothing left" '[ $rc = 143 ] && [ -z "$(left "$J")" ] && ! pgrep -f "^sleep 30.304" > /dev/null'
+wait_for 'pgrep -f "^sleep 30.304" > /dev/null'; kill -TERM $h; sleep 0.6; kill -TERM $h 2>/dev/null; wait $h; rc=$?
+check "SIGTERM, also twice: code 143, nothing left" '[ $rc = 143 ] && [ -z "$(left "$J")" ] && ! pgrep -f "^sleep 30.304" > /dev/null'
 
 # 5. A user id with a living process is not given to a job.
 setpriv --reuid $BASE --regid $BASE --clear-groups sleep 20 & s=$!; sleep 0.2
