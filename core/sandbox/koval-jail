@@ -31,6 +31,10 @@ umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export LC_ALL=C
 cd /
+# Children inherit these. A terminal must not stop the helper: its clock stands
+# for the VM's time limit. Nor may a reader of its output that went away end it.
+trap '' TSTP TTIN TTOU PIPE
+exec </dev/null
 
 readonly CONF=/etc/koval/jail.conf
 # Defaults; jail.conf (root-owned) may override these variables only.
@@ -44,11 +48,19 @@ MAX_TIMEOUT=7200
 MAX_VCPUS=4
 MAX_MEM_MIB=8192
 MAX_IMAGE_BYTES=$((16 * 1024 * 1024 * 1024))
+# For all runs together; empty: chosen below from the machine's size.
+MAX_RUNS=
+MAX_TOTAL_MEM_MIB=
 if [ -f "$CONF" ]; then
     [ "$(stat -c '%u %a' "$CONF")" = "0 644" ] || { echo "koval-jail: $CONF must be root-owned, mode 644" >&2; exit 13; }
     # shellcheck disable=SC1090
     . "$CONF"
 fi
+# Four runs on a small machine, one for each CPU on a large one; three quarters
+# of the memory. The memory is a limit for what the VMs use, not a condition
+# for their start: one VM can always run, on a small machine with less.
+[ -n "$MAX_RUNS" ] || { MAX_RUNS=$(nproc --all); [ "$MAX_RUNS" -ge 4 ] || MAX_RUNS=4; }
+[ -n "$MAX_TOTAL_MEM_MIB" ] || MAX_TOTAL_MEM_MIB=$(awk '/^MemTotal:/ { print int($2 * 3 / 4 / 1024) }' /proc/meminfo)
 readonly FIRECRACKER="$FC_DIR/firecracker"
 readonly JAILER="$FC_DIR/jailer"
 readonly SLOT_DIR=/run/koval-jail
@@ -59,10 +71,12 @@ die() { echo "koval-jail: $*" >&2; exit 13; }
 usage() { echo "usage: koval-jail run <job-uuid> <timeout-secs> <vcpus> <mem-mib>" >&2; exit 2; }
 
 # No leading zeros: $((...)) would read them as octal.
-is_uint_in() { [[ "$1" =~ ^[1-9][0-9]{0,5}$ ]] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
+is_uint_in() { [[ "$1" =~ ^[1-9][0-9]{0,8}$ ]] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
 
 [ "$(id -u)" -eq 0 ] || die "must run as root (via sudo)"
 [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" = "$SERVICE_USER" ] || die "only $SERVICE_USER may use this helper"
+is_uint_in "$MAX_RUNS" 1 "$UID_COUNT" || die "$CONF: MAX_RUNS must be 1 to $UID_COUNT"
+is_uint_in "$MAX_TOTAL_MEM_MIB" 128 999999999 || die "$CONF: MAX_TOTAL_MEM_MIB must be 128 or more"
 [ $# -eq 5 ] && [ "$1" = run ] || usage
 JOB_ID=$2; TIMEOUT=$3; VCPUS=$4; MEM=$5
 [[ "$JOB_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || usage
@@ -75,16 +89,17 @@ JOB_DIR="$JOBS_BASE/$JOB_ID"
 # COPY <in|out> <file>...: copies between the job directory and the jail.
 # The job directory and its files are opened as the service user and never
 # through a link; the jail's side is opened as root. The bytes are moved with
-# the service user's rights again, so its limits on the disk hold. Its real
-# user id stays root's, so the service user cannot trace or signal it. Holes
-# stay holes: gigabytes of empty disk take no time.
+# the service user's rights again: what the file system keeps for root stays
+# free. Its real user id stays root's, so the service user cannot trace or
+# signal it. Holes stay holes: gigabytes of empty disk take no time.
 read -r -d '' COPY <<'PY' || true
-import os, pwd, stat, sys
+import errno, os, pwd, stat, sys
 service, jobs, job, jail = sys.argv[1:5]
 uid, limit = int(sys.argv[5]), int(sys.argv[6])
 into, names = sys.argv[7] == "in", sys.argv[8:]
 SAFE = os.O_NOFOLLOW | os.O_NONBLOCK
 BLOCK = 1 << 18
+MOST = {"vmlinux": 256 << 20, "ctl.img": 64 << 20, "rootfs.squashfs": 4 << 30, "out.img": 2 << 30}
 user = pwd.getpwnam(service)
 
 def as_root():
@@ -94,15 +109,21 @@ def as_service():
     as_root(); os.initgroups(service, user.pw_gid); os.setegid(user.pw_gid); os.seteuid(user.pw_uid)
 
 def next_data(fd, pos, size):
+    """Where the next data starts, and how far to read before asking again."""
     try:
         start = os.lseek(fd, pos, os.SEEK_DATA)
-        return start, min(os.lseek(fd, start, os.SEEK_HOLE), size)
-    except OSError:  # nothing but a hole up to the end
-        return size, size
+        # At least a block: the holes of a file in use may move, and this must end.
+        return start, min(max(os.lseek(fd, start, os.SEEK_HOLE), start + BLOCK), size)
+    except OSError as e:
+        if e.errno == errno.ENXIO:  # nothing but a hole up to the end
+            return size, size
+        if e.errno in (errno.EINVAL, errno.EOPNOTSUPP):  # no such question here: read all
+            return pos, size
+        raise
 
 def copy(src, dst):
     size = os.fstat(src).st_size
-    if size > limit:
+    if size > min(limit, MOST.get(name, limit)):
         sys.exit("koval-jail: %s is too large" % name)
     os.ftruncate(dst, 0); os.ftruncate(dst, size)
     pos, end = next_data(src, 0, size)
@@ -158,21 +179,25 @@ unlock_slot() { exec {LOCKFD}>&-; }
 
 # The three functions below are for the holder of the slot's lock.
 slot_is_quiet() { # no process in its cgroups or with its user id
-    local cg rc=0
+    local cg how rc
     for cg in "$CGROUPS/s$1-"*; do
         [ ! -d "$cg" ] || grep -qx 'populated 0' "$cg/cgroup.events" || return 1
     done
-    pgrep -U "$((UID_BASE + $1))" >/dev/null || rc=$?
-    [ "$rc" = 1 ] # 0: found some, others: pgrep failed
+    for how in -U -u; do # real, effective
+        rc=0; pgrep "$how" "$((UID_BASE + $1))" >/dev/null || rc=$?
+        [ "$rc" = 1 ] || return 1 # 0: found some, others: pgrep failed
+    done
 }
-# Stops the processes of a slot's cgroups and waits until they are gone.
+# Stops the processes of a slot's cgroups and waits until they are gone, as
+# long as PATIENCE (tenths of a second, for all slots of a sweep) lasts.
 stop_slot() {
     local cg wait=0
     for cg in "$CGROUPS/s$1-"*; do
-        if [ -d "$cg" ]; then wait=100; echo 1 > "$cg/cgroup.kill" || true; fi
+        if [ -d "$cg" ]; then wait=1; echo 1 > "$cg/cgroup.kill" || true; fi
     done
     until slot_is_quiet "$1"; do
-        [ "$((wait--))" -gt 0 ] || return 1
+        [ "$wait" = 1 ] && [ "$PATIENCE" -gt 0 ] || return 1
+        PATIENCE=$((PATIENCE - 1))
         sleep 0.1
     done
 }
@@ -184,12 +209,21 @@ clear_slot() {
     for dir in "$JAILS/s$1-"*; do [ ! -d "$dir" ] || rm -r --one-file-system -- "$dir" || return 1; done
 }
 
+# One of MAX_RUNS more locks, held just as long, limits the runs at the same time.
+for ((n = 1; n <= MAX_RUNS; n++)); do
+    exec {RUNFD}>"$SLOT_DIR/run-$n.lock"
+    if flock -n "$RUNFD"; then break; fi
+    exec {RUNFD}>&-
+done
+[ "$n" -le "$MAX_RUNS" ] || die "$MAX_RUNS runs at the same time are the most (MAX_RUNS in $CONF)"
+
 # A helper that was killed could not clean up. Whoever comes next does it, for
 # every slot that nobody holds.
 declare -A STUCK=()
+PATIENCE=100
 for dir in "$CGROUPS"/s[0-9]* "$JAILS"/s[0-9]*; do
     n=${dir##*/s}; n=${n%%-*}
-    [[ "$n" =~ ^[0-9]{1,6}$ ]] && [ -d "$dir" ] && [ -z "${STUCK[$n]:-}" ] && lock_slot "$n" || continue
+    [[ "$n" =~ ^(0|[1-9][0-9]{0,5})$ ]] && [ "$n" -lt "$UID_COUNT" ] && [ -d "$dir" ] && [ -z "${STUCK[$n]:-}" ] && lock_slot "$n" || continue
     clear_slot "$n" || STUCK[$n]=1
     unlock_slot
 done
@@ -209,21 +243,24 @@ JAIL_ROOT="$JAILS/$RUN_ID/root"
 
 VM_PID=""
 stop_vm() {
+    PATIENCE=100
     if [ -n "$VM_PID" ]; then
-        kill -KILL "$VM_PID" 2>/dev/null || true
+        # %1 is the only background job. Bash sends nothing to a job that has
+        # ended; the number VM_PID may belong to another process by then.
+        kill -KILL %1 2>/dev/null || true
         wait "$VM_PID" 2>/dev/null || true
     fi
     stop_slot "$SLOT"
 }
 cleanup() {
     rc=$?
-    trap '' TERM INT HUP # a second signal must not cut this short
+    trap '' TERM INT HUP QUIT # a second signal must not cut this short
     stop_vm && clear_slot "$SLOT" || echo "koval-jail: cannot clean up $RUN_ID" >&2
     exit "$rc"
 }
 trap cleanup EXIT
 # A signal (service stop, administrator) also runs the cleanup above.
-trap 'exit 143' TERM INT HUP
+trap 'exit 143' TERM INT HUP QUIT
 
 # The job's user must be able to pass through the levels above its jail. The
 # jail itself stays root's until the jailer hands it over.
@@ -259,14 +296,22 @@ LIMITS=(--cgroup "cpu.max=$CPU_MAX" --cgroup "memory.max=$MEM_MAX" --cgroup "pid
 # No swap for a VM. The file is missing where the kernel does not count swap.
 if [ -e "$CGROUPS/memory.swap.max" ]; then LIMITS+=(--cgroup "memory.swap.max=0"); fi
 
+# The limit for all VMs together. Every run writes it, so a new setting holds
+# from the next run on.
+if [ -d "$CGROUPS" ]; then echo "$((MAX_TOTAL_MEM_MIB * 1024 * 1024))" > "$CGROUPS/memory.max" || die "cannot limit the memory of all VMs"; fi
+
 # Empty network namespace (only loopback, down), new IPC, UTS and PID
 # namespaces. The VM ends with this helper, also when the helper is killed:
 # the death signal of the parent ends unshare, that of unshare ends the first
 # process of the PID namespace, and the kernel then ends all others in it.
 # That first process is a shell that stays root, because a change of user, as
 # the jailer makes it, clears the death signal (prctl(2), PR_SET_PDEATHSIG).
+# The signal is asked for after the start; the shell before unshare looks whether
+# the helper was still there then.
 # The jailer's own --new-pid-ns is not used: its parent exits early.
+VM_ERRORS="$JAILS/$RUN_ID/errors"
 setpriv --pdeathsig KILL -- \
+    bash -p -c '[ "$PPID" = "$1" ] || exit 1; shift; exec "$@"' koval-start "$$" \
     unshare --net --ipc --uts --pid --fork --kill-child --mount-proc -- \
     bash -p -c '"$@"; exit $?' koval-init "$JAILER" \
     --id "$RUN_ID" \
@@ -275,31 +320,39 @@ setpriv --pdeathsig KILL -- \
     --chroot-base-dir "$CHROOT_BASE" \
     --cgroup-version 2 --parent-cgroup koval "${LIMITS[@]}" \
     --resource-limit "fsize=$MAX_IMAGE_BYTES" --resource-limit "no-file=256" \
-    -- --no-api --config-file vm.json --level Error </dev/null 2>/dev/null &
+    -- --no-api --config-file vm.json --level Error 2>"$VM_ERRORS" &
 VM_PID=$!
 
 rc=0
 SECONDS=0
-while kill -0 "$VM_PID" 2>/dev/null; do
+while [ -n "$(jobs -pr)" ]; do
     if [ "$SECONDS" -ge "$TIMEOUT" ]; then
         stop_vm || true
         rc=11
         break
     fi
     # find does not follow a link, neither as the directory nor as the file.
-    if [ -n "$(find -P "$JOB_DIR" -maxdepth 1 -name cancel 2>/dev/null)" ]; then
+    # The directory may be large: the look is short, whatever is in it.
+    if [ -n "$(timeout -s KILL 2 find -P "$JOB_DIR" -maxdepth 1 -name cancel -print -quit 2>/dev/null)" ]; then
         stop_vm || true
         rc=12
         break
     fi
     sleep 0.5
 done
-wait "$VM_PID" 2>/dev/null || true
+vm_rc=0
+wait "$VM_PID" 2>/dev/null || vm_rc=$?
 VM_PID=""
 [ "$rc" != 12 ] || exit 12 # cancelled: nothing to return, cleanup runs
 
 # Return the output disk, the only data that leaves the VM, when nothing of the
-# VM is alive any more.
+# VM is alive any more. Firecracker ends with 0 when the guest shuts down.
+PATIENCE=100
 stop_slot "$SLOT" || die "processes of $RUN_ID are still alive"
 copy_files out out.img || rc=13
+if [ "$rc" = 0 ] && [ "$vm_rc" != 0 ]; then
+    echo "koval-jail: the VM process ended with code $vm_rc (137: killed, for example out of memory; it had $MEM MiB, all VMs $MAX_TOTAL_MEM_MIB MiB)" >&2
+    head -c 4096 "$VM_ERRORS" | tr -cd '\11\12\40-\176' >&2
+    rc=13
+fi
 exit "$rc"

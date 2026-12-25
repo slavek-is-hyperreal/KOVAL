@@ -31,7 +31,7 @@ mount --rbind "$3" $CG && mount -t tmpfs tmpfs /run || exit 77
 T=/run/t; JOBS=$T/jobs; JAIL=$T/jail; SVC=daemon; BASE=10000
 umask 022
 mkdir -p $T/fc $JAIL; install -d -o $SVC -g $SVC -m 0750 $JOBS
-printf '%s\n' SERVICE_USER=$SVC JOBS_BASE=$JOBS CHROOT_BASE=$JAIL FC_DIR=$T/fc UID_BASE=$BASE UID_COUNT=20 > $T/jail.conf
+printf '%s\n' SERVICE_USER=$SVC JOBS_BASE=$JOBS CHROOT_BASE=$JAIL FC_DIR=$T/fc UID_BASE=$BASE UID_COUNT=20 MAX_RUNS=10 MAX_TOTAL_MEM_MIB=900 > $T/jail.conf
 sed "s#^readonly CONF=.*#readonly CONF=$T/jail.conf#" "$2" > $T/koval-jail; chmod 0755 $T/koval-jail
 grep -q "^readonly CONF=$T/jail.conf" $T/koval-jail || exit 77
 install -m 0755 /bin/true $T/fc/firecracker
@@ -191,6 +191,135 @@ P
 python3 -I $T/look.py $JAIL "$(id -u $SVC)" "$J" > $T/seen & l=$!
 sleep 0.5; run > /dev/null 2>&1; rc=$?; wait $l
 check "the service user never holds a jail file or a lock" '[ $rc = 0 ] && [ ! -s $T/seen ]'; cat $T/seen
+
+
+# 10. The end of the VM's process: its number is free for others at once, and
+# its exit code counts.
+job 'sleep 1'
+cat > $T/reuse.py <<'P'
+import os, sys, time
+helper, job_dir = int(sys.argv[1]), sys.argv[2]
+def child():
+    for p in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            name, rest = open("/proc/%s/stat" % p).read().split("(", 1)[1].rsplit(")", 1)
+            if name == "unshare" and int(rest.split()[1]) == helper: return int(p)
+        except OSError: pass
+for _ in range(100):
+    vm = child()
+    if vm: break
+    time.sleep(0.05)
+else: sys.exit("no VM seen")
+end = time.time() + 10
+while os.path.exists("/proc/%d" % vm) and time.time() < end: time.sleep(0.005)
+for _ in range(50): # take the number of the process that ended
+    with open("/proc/sys/kernel/ns_last_pid", "w") as f: f.write(str(vm - 1))
+    p = os.fork()
+    if p == 0:
+        time.sleep(4 if os.getpid() == vm else 0); os._exit(0)
+    if p == vm: break
+    os.waitpid(p, 0)
+else: sys.exit("the number was not given again")
+open(job_dir + "/cancel", "w").close()
+print("alive" if os.waitstatus_to_exitcode(os.waitpid(p, 0)[1]) == 0 else "killed")
+P
+helper > /dev/null 2>&1 & h=$!
+out=$(python3 -I $T/reuse.py $h "$D" 2>&1); wait $h; rc=$?
+check "a process that gets the VM's old number is not touched ($out)" '[ "$out" = alive ] && [ $rc = 0 ]'
+job 'echo "cause of the end" >&2; exit 7'; out=$(run 2>&1); rc=$?
+check "a VM process that fails: code 13 and its message" '[ $rc = 13 ] && [[ "$out" == *"cause of the end"* ]]'
+job 'head -c 9000000 /dev/zero | tr "\0" y >&2; exit 7'; out=$(run 2>&1); rc=$?
+check "of a long message only a part" '[ $rc = 13 ] && [ ${#out} -lt 5000 ]'
+
+# 11. Slow programs, made with a wrapper in the place of the real one.
+slow() { # slow <program> <pattern of the first argument> <seconds>
+    cp "/usr/bin/$1" "$T/$1.real"
+    printf '#!/bin/bash\ncase "$1" in %s) echo $$ > %s; sleep %s ;; esac\nexec %s "$@"\n' "$2" "$T/slow.pid" "$3" "$T/$1.real" > "$T/$1.slow"
+    chmod 0755 "$T/$1.slow"; rm -f $T/slow.pid; mount --bind "$T/$1.slow" "/usr/bin/$1"
+}
+job 'touch /run/t/started; sleep 5'; mkdir -p $T; rm -f $T/started; chmod 1777 $T
+slow setpriv --pdeathsig 1
+helper > /dev/null 2>&1 & h=$!
+wait_for '[ -s $T/slow.pid ]'; kill -KILL $h; wait $h 2>/dev/null
+sleep 2.5; umount /usr/bin/setpriv; chmod 755 $T
+check "a helper killed while it starts the VM: no VM" '[ -s $T/slow.pid ] && [ ! -e $T/started ]'
+wait_for '! pgrep -x unshare > /dev/null'
+job 'sleep 30.307'; slow find -P 25; t0=$SECONDS; run 2 > /dev/null 2>&1; rc=$?; umount /usr/bin/find
+check "a slow look for the stop file does not hold up the timeout" '[ $rc = 11 ] && [ $((SECONDS - t0)) -lt 15 ]'
+
+# 12. A terminal's stop key does not stop the clock, its quit key cleans up.
+job 'sleep 30.308'
+SUDO_USER=$SVC $T/koval-jail run "$J" 3 1 128 > /dev/null 2>&1 & h=$!
+sleep 1; kill -TSTP $h; sleep 4.5
+check "a stop signal does not hold up the timeout" '! kill -0 $h 2>/dev/null'
+kill -CONT $h 2>/dev/null; wait $h
+# (a shell's background process ignores SIGQUIT unless told otherwise)
+job 'sleep 30.309'; SUDO_USER=$SVC env --default-signal=QUIT $T/koval-jail run "$J" 20 1 128 > /dev/null 2>&1 & h=$!
+wait_for 'pgrep -f "^sleep 30.309" > /dev/null'; kill -QUIT $h; wait $h; rc=$?
+check "SIGQUIT: code 143, nothing left" '[ $rc = 143 ] && [ -z "$(left "$J")" ]'
+
+# 13. Names that are not a slot of this installation.
+mkdir -p $JAIL/firecracker/{s08-x,s50-x,s7-late}/root
+job 'true'; run > /dev/null 2>&1; rc=$?
+check "names that are no slot are left alone and disturb nobody" '[ $rc = 0 ] && [ -d $JAIL/firecracker/s08-x/root ] && [ -d $JAIL/firecracker/s50-x/root ]'
+check "and do not end the sweep" '[ ! -e $JAIL/firecracker/s7-late ]'
+rm -rf $JAIL/firecracker/s7-late; mkdir -p $JAIL/firecracker/s50-x; run > /dev/null 2>&1
+check "a slot beyond UID_COUNT is not this helper's" '[ -d $JAIL/firecracker/s50-x ]'
+rm -r $JAIL/firecracker/s08-x $JAIL/firecracker/s50-x
+
+# 14. A user id in use as the effective one only; many slots that stay in use.
+python3 -I -c "import os, time; os.seteuid($BASE); time.sleep(6)" & s=$!; sleep 0.3
+job 'id -u'; out=$(run 2>/dev/null)
+check "an effective user id in use is passed over" '[ "$out" = $((BASE + 1)) ]'
+kill $s; wait $s 2>/dev/null
+pids=()
+for i in 11 12 13; do # outside the cgroup, so nothing stops them
+    mkdir -p $CG/koval/s$i-stuck
+    setpriv --reuid $((BASE + i)) --regid $((BASE + i)) --clear-groups sleep 60 & pids+=($!)
+done
+sleep 0.2; job 'true'; t0=$SECONDS; run > /dev/null 2>&1; rc=$?
+check "slots that stay in use cost one wait, not one each" '[ $rc = 0 ] && [ $((SECONDS - t0)) -lt 16 ]'
+kill "${pids[@]}"; wait "${pids[@]}" 2>/dev/null; rmdir $CG/koval/s1[123]-stuck 2>/dev/null
+
+# 15. Limits over all runs, and for each file.
+check "all VMs together have a memory limit" '[ "$(cat $CG/koval/memory.max)" = $((900 << 20)) ]'
+sed '/^MAX_TOTAL_MEM_MIB/d; /^MAX_RUNS/d' -i.bak $T/jail.conf; job 'true'; run 2>/dev/null
+ram=$(awk '/^MemTotal:/ { print $2 * 1024 }' /proc/meminfo); max=$(cat $CG/koval/memory.max)
+check "without a setting it is a part of the machine's memory" '[ "$max" != max ] && [ "$max" -gt $((ram / 2)) ] && [ "$max" -lt $((ram * 9 / 10)) ]'
+{ cat $T/jail.conf; echo MAX_RUNS=1; echo MAX_TOTAL_MEM_MIB=200; } > $T/conf.one; cp $T/conf.one $T/jail.conf
+job 'sleep 2; echo ran'; run > $T/a 2>/dev/null & a=$!; wait_for 'pgrep -f "^sleep 2" > /dev/null'
+out=$(run 2>&1); rb=$?; wait $a; ra=$?
+check "MAX_RUNS=1: one run works, a second at the same time is refused" '[ $ra = 0 ] && grep -q ran $T/a && [ $rb = 13 ] && [[ "$out" == *MAX_RUNS* ]]'
+echo MAX_RUNS=none >> $T/jail.conf; out=$(run 2>&1); rc=$?
+check "a setting that is no number is refused" '[ $rc = 13 ] && [[ "$out" == *MAX_RUNS* ]]'
+mv $T/jail.conf.bak $T/jail.conf
+for f in vmlinux:300M ctl.img:100M rootfs.squashfs:5G out.img:3G; do
+    job 'true'; as_svc truncate -s ${f#*:} "$D/${f%:*}"; run > /dev/null 2>&1; rc=$?
+    check "a ${f%:*} of ${f#*:} is refused" '[ $rc = 13 ]'
+done
+
+# 16. The copy: an error of the disk is an error, not a hole; it always ends.
+sed -n "/^read -r -d '' COPY/,/^PY$/p" "$2" | sed '1d;$d' | sed '/^name = job$/,$d' > $T/copy.py
+cat > $T/copytest.py <<'P'
+import errno, os, sys
+code = open(sys.argv[1]).read(); real = os.lseek
+os.chdir(sys.argv[2]); open("src", "wb").write(b"d" * 1000000)
+def run(fake):
+    sys.argv = ["x", "daemon", "a", "b", "c", "1", str(1 << 34), "in", "src"]
+    env = {"__name__": "copy"}; exec(code, env); env["name"] = "src"
+    s = os.open("src", os.O_RDONLY); d = os.open("dst", os.O_RDWR | os.O_CREAT | os.O_TRUNC)
+    os.lseek = fake
+    try: env["copy"](s, d)
+    except OSError as e: return errno.errorcode[e.errno]
+    finally: os.lseek = real
+    return "same" if open("dst", "rb").read() == open("src", "rb").read() else "different"
+def error(n):
+    def f(*a): raise OSError(n, "test")
+    return f
+print(run(real), run(error(errno.EIO)), run(error(errno.EINVAL)), run(lambda fd, pos, how: pos))
+P
+out=$(timeout 10 python3 -I $T/copytest.py $T/copy.py $T 2>&1 | tail -1)
+check "disk errors, no hole support, a hole that moves ($out)" '[ "$out" = "same EIO same same" ]'
 
 echo "PASS=$pass FAIL=$fail"
 [ "$fail" -eq 0 ]
