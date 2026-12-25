@@ -1,7 +1,7 @@
 """Small jobs of deploy/setup.sh that need no root. Python standard library only.
 
   helper.py kc-state               -> "admins=N second_factor=yes|no enrolled=N" (enrolled: administrators
-                                      who have set up their second factor)
+                                      who have set up their second factor; disabled accounts are not counted)
   helper.py kc-backup <file>       settings of the realm (not the users), mode 600
   helper.py kc-theme               KOVAL's look for the login page, when theme.py is there
   helper.py provider-check <issuer>
@@ -46,6 +46,8 @@ def state():
     fa, kc = keycloak()
     client = kc.admin("GET", "/clients?clientId=" + fa.API_CLIENT)[0]["id"]
     admins = kc.admin("GET", "/clients/%s/roles/%s/users" % (client, urllib.parse.quote(fa.ROLE)))
+    # Keycloak lists every holder of a role, disabled ones too (26.8, JpaUserProvider.getRoleMembersStream)
+    admins = [a for a in admins if a.get("enabled")]
     # the rule is in force when the realm uses first-account.py's login flow and that flow has its step
     flow = kc.admin("GET", "").get("browserFlow") == fa.FLOW
     if flow:
