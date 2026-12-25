@@ -30,6 +30,10 @@
 //! 800-38D, section 8). Each locking takes a new random salt, so each key of
 //! AES encrypts exactly once; the nonce is random as well (section 8.2.2).
 //!
+//! **Copies.** A new password locks a new file. An older copy (a backup, a
+//! second hard link) still opens with the old password and holds the same key.
+//! Against a stolen file only removing this computer at the server helps.
+//!
 //! The file is the only copy: a forgotten password has no way back.
 
 use crate::error::{ErrorCode, KovalError};
@@ -164,20 +168,29 @@ fn take<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
 }
 
 impl LockedKey {
-    /// Reads the file. Refused: one that others may read or change, and what
-    /// is not a plain file. A link is followed.
+    /// Reads the file. Refused: one that others may read or change, one that
+    /// belongs to somebody else, and what is not a plain file. A link is
+    /// followed.
     pub fn read(path: &Path) -> Result<Self, KeyError> {
-        // Asked before opening: opening a pipe would wait for its other end.
-        let plain = |m: &std::fs::Metadata| if m.is_file() { Ok(()) } else { Err(KeyError::Io(text!("not a plain file"))) };
-        plain(&std::fs::metadata(path).map_err(io)?)?;
-        let file = std::fs::File::open(path).map_err(io)?;
-        let meta = file.metadata().map_err(io)?;
-        plain(&meta)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.read(true);
         #[cfg(unix)]
         {
-            // With no bits for others, whoever can read it is its owner or root.
-            use std::os::unix::fs::PermissionsExt as _;
-            if meta.permissions().mode() & 0o077 != 0 {
+            // Opening a pipe would wait for its other end. For a file it changes nothing.
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.custom_flags(libc::O_NONBLOCK);
+        }
+        let file = opts.open(path).map_err(io)?;
+        // Of the open file, so that nobody can change it for another one meanwhile.
+        let meta = file.metadata().map_err(io)?;
+        if !meta.is_file() {
+            return Err(KeyError::Io(text!("not a plain file")));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            // SAFETY: geteuid has no arguments and cannot fail.
+            if !only_for(meta.mode(), meta.uid(), unsafe { libc::geteuid() }) {
                 return Err(KeyError::Open(path.to_path_buf()));
             }
         }
@@ -240,6 +253,13 @@ impl LockedKey {
             Err(KeyError::Locked)
         }
     }
+}
+
+/// Whether a file of `owner` with these permissions is for `me` alone. Root can
+/// read every file, but one of somebody else is not root's key.
+#[cfg(unix)]
+fn only_for(mode: u32, owner: u32, me: u32) -> bool {
+    mode & 0o077 == 0 && owner == me
 }
 
 /// The bytes of a new file for `key`.
@@ -305,13 +325,16 @@ pub fn create(path: &Path, key: &FactorKey, server: &str, password: &str) -> Res
 }
 
 /// Locks the same key with another password, a new salt and today's settings.
-/// Until the new file is complete on the disk the old one stays.
+/// Until the new file is complete on the disk the old one stays. Copies of the
+/// old file still open with the old password.
 pub fn change_password(path: &Path, old: &str, new: &str) -> Result<(), KeyError> {
+    // Through a link, the file it points to is the one read and replaced; asked
+    // once, so that it is the same for both.
+    let path = &std::fs::canonicalize(path).map_err(io)?;
     let locked = LockedKey::read(path)?;
     let key = locked.unlock(old)?;
     let bytes = lock(&key, &locked.server, new, &WRITTEN)?;
-    // Through a link, the file it points to is the one replaced.
-    store(&std::fs::canonicalize(path).map_err(io)?, &bytes, true)
+    store(path, &bytes, true)
 }
 
 /// Writes a file for the owner alone beside `path`, forces it to the disk and
@@ -321,12 +344,48 @@ fn store(path: &Path, bytes: &[u8], replace: bool) -> Result<(), KeyError> {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
     };
-    std::fs::create_dir_all(dir).map_err(io)?;
+    let mut folders = std::fs::DirBuilder::new();
+    folders.recursive(true);
+    #[cfg(unix)]
+    {
+        // Folders that are there already stay as they are.
+        use std::os::unix::fs::DirBuilderExt as _;
+        folders.mode(0o700);
+    }
+    folders.create(dir).map_err(io)?;
     let name = path.file_name().ok_or_else(|| KeyError::Io(text!("not a plain file")))?;
     let mut tmp = std::ffi::OsString::from(".");
     tmp.push(name);
     tmp.push(format!(".{:016x}.tmp", u64::from_be_bytes(random()?)));
     let tmp = dir.join(tmp);
+    write_new(&tmp, bytes)?;
+    let written = {
+        if replace {
+            std::fs::rename(&tmp, path).map_err(io)
+        } else {
+            // A rename would replace a file that appeared meanwhile; a link does not.
+            match std::fs::hard_link(&tmp, path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(KeyError::Exists),
+                // A file system without hard links (link(2): EPERM). Written in
+                // place: a power cut may leave a part of a new key, but nothing
+                // that was there is ever replaced.
+                Err(_) => write_new(path, bytes),
+            }
+        }
+    };
+    // Gone after a rename; a second name after a link; useless after a failure.
+    let _ = std::fs::remove_file(&tmp);
+    written?;
+    // The new name survives a power cut only once the folder is written too.
+    #[cfg(unix)]
+    std::fs::File::open(dir).and_then(|d| d.sync_all()).map_err(io)?;
+    Ok(())
+}
+
+/// Writes a file that must not be there yet, for the owner alone, and forces it
+/// to the disk. After a failure nothing of it stays.
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), KeyError> {
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -334,28 +393,14 @@ fn store(path: &Path, bytes: &[u8], replace: bool) -> Result<(), KeyError> {
         use std::os::unix::fs::OpenOptionsExt as _;
         opts.mode(0o600);
     }
-    let mut file = opts.open(&tmp).map_err(io)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all()).map_err(io).and_then(|()| {
-        if replace {
-            return std::fs::rename(&tmp, path).map_err(io);
-        }
-        // A rename would replace a file that appeared meanwhile; a link does not.
-        match std::fs::hard_link(&tmp, path) {
-            Ok(()) => std::fs::remove_file(&tmp).map_err(io),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(KeyError::Exists),
-            // File systems without hard links: look again, then rename.
-            Err(_) if path.symlink_metadata().is_ok() => Err(KeyError::Exists),
-            Err(_) => std::fs::rename(&tmp, path).map_err(io),
-        }
-    });
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return written;
-    }
-    // The new name survives a power cut only once the folder is written too.
-    #[cfg(unix)]
-    std::fs::File::open(dir).and_then(|d| d.sync_all()).map_err(io)?;
-    Ok(())
+    let mut file = opts.open(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => KeyError::Exists,
+        _ => io(e),
+    })?;
+    file.write_all(bytes).and_then(|()| file.sync_all()).map_err(|e| {
+        let _ = std::fs::remove_file(path);
+        io(e)
+    })
 }
 
 #[cfg(test)]

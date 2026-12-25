@@ -201,7 +201,8 @@ fn passwords_and_addresses_that_are_refused() {
     assert!(matches!(l(&"x".repeat(MAX_PASSWORD + 1), SERVER), Err(KeyError::TooLong)));
     assert!(matches!(l(PASSWORD, ""), Err(KeyError::Io(_))));
     assert!(matches!(l(PASSWORD, "https://koval.example\n"), Err(KeyError::Io(_))));
-    let longest = "x".repeat(MAX_SERVER);
+    assert!(matches!(l(PASSWORD, "https://koval.example/"), Err(KeyError::Io(_))));
+    let longest = format!("https://{}", "x".repeat(MAX_SERVER - 8));
     assert!(LockedKey::parse(l(PASSWORD, &longest).unwrap(), &TINY_LIMITS).unwrap().unlock(PASSWORD).is_ok());
 }
 
@@ -220,10 +221,34 @@ fn files_that_others_can_reach_and_no_files() {
     }
     assert!(matches!(LockedKey::read(&d.0), Err(KeyError::Io(_))));
     assert!(matches!(LockedKey::read(&d.0.join("none")), Err(KeyError::Io(_))));
+    // Root is not the owner of somebody's file.
+    assert!(only_for(0o100600, 1000, 1000) && only_for(0o100400, 0, 0));
+    assert!(!only_for(0o100600, 1000, 0) && !only_for(0o100600, 0, 1000) && !only_for(0o100640, 1000, 1000));
     // A pipe with nobody at its other end: an error at once, no waiting.
     let pipe = d.0.join("pipe");
     assert!(std::process::Command::new("mkfifo").args(["-m", "600"]).arg(&pipe).status().unwrap().success());
     assert!(matches!(LockedKey::read(&pipe), Err(KeyError::Io(_))));
+}
+
+#[cfg(unix)]
+#[test]
+fn new_folders_are_for_the_owner_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let d = Dir::new();
+    put(&d.0.join("a/b/key"), b"x");
+    for f in ["a", "a/b"] {
+        assert_eq!(std::fs::metadata(d.0.join(f)).unwrap().permissions().mode() & 0o777, 0o700, "{f}");
+    }
+}
+
+/// The way for file systems without hard links: it replaces nothing either.
+#[test]
+fn a_file_written_in_place_replaces_nothing() {
+    let d = Dir::new();
+    let path = d.0.join("key");
+    write_new(&path, b"first").unwrap();
+    assert!(matches!(write_new(&path, b"second"), Err(KeyError::Exists)));
+    assert_eq!(std::fs::read(&path).unwrap(), b"first");
 }
 
 /// Whoever reads while others write sees a whole file, old or new; nothing is

@@ -11,6 +11,7 @@
 //! code twice, or wrong codes are not counted.
 
 use ring::hmac;
+use ring::rand::{SecureRandom as _, SystemRandom};
 use serde::{Deserialize, Serialize};
 use subtle::{ConditionallySelectable, ConstantTimeEq};
 use zeroize::{Zeroize, Zeroizing};
@@ -28,9 +29,8 @@ pub struct Secret(Zeroizing<[u8; SECRET_LEN]>);
 impl Secret {
     /// 160 bits from the system's random source.
     pub fn generate() -> std::io::Result<Self> {
-        use std::io::Read as _;
         let mut b = Zeroizing::new([0u8; SECRET_LEN]);
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut b[..])?;
+        SystemRandom::new().fill(&mut b[..]).map_err(|_| std::io::Error::other("no random source"))?;
         Ok(Secret(b))
     }
 
@@ -104,7 +104,10 @@ pub struct State {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[must_use]
 pub enum Answer {
-    Right,
+    /// `wrong_before`: how many wrong codes came since the last right one. The
+    /// person must hear of it: somebody who guesses a few times between two
+    /// right codes never reaches [`MAX_WRONG`].
+    Right { wrong_before: u8 },
     /// Not six digits; not counted, as it is no guess.
     Malformed,
     /// A real code, but not later than the last accepted one. Not counted: a
@@ -124,8 +127,9 @@ impl State {
     }
 
     /// Checks `typed` at `now` (seconds since 1970) and changes the state; see
-    /// the head of this file for how to store it. Now, one step before and one
-    /// after count (RFC 6238, section 5.2), if later than the last one used.
+    /// the head of this file for how to store it. What counts is now, one step
+    /// before (RFC 6238, section 5.2: the code was typed slowly) and one after
+    /// (section 6: the phone's clock is ahead), if later than the last one used.
     pub fn check(&mut self, secret: &Secret, typed: &str, now: i64) -> Answer {
         if self.is_off() {
             return Answer::Off;
@@ -150,8 +154,9 @@ impl State {
         if self.last_step.is_some_and(|last| found <= last) {
             return Answer::Used;
         }
+        let wrong_before = self.wrong;
         *self = State { last_step: Some(found), wrong: 0 };
-        Answer::Right
+        Answer::Right { wrong_before }
     }
 }
 
@@ -179,6 +184,7 @@ mod tests {
     use super::*;
 
     const NOW: i64 = 1_766_620_815;
+    const RIGHT: Answer = Answer::Right { wrong_before: 0 };
 
     /// The secret of the vectors in RFC 4226, appendix D, and RFC 6238, appendix B.
     fn rfc() -> Secret {
@@ -202,7 +208,7 @@ mod tests {
     fn rfc_6238_appendix_b_sha1() {
         for (time, want) in [(59, "94287082"), (1111111109, "07081804"), (1111111111, "14050471"), (1234567890, "89005924"), (2000000000, "69279037"), (20000000000, "65353130")] {
             assert_eq!(code(&rfc(), time), want[2..]);
-            assert_eq!(State::default().check(&rfc(), &want[2..], time), Answer::Right, "{time}");
+            assert_eq!(State::default().check(&rfc(), &want[2..], time), RIGHT, "{time}");
         }
     }
 
@@ -210,14 +216,14 @@ mod tests {
     fn one_step_of_tolerance_and_no_more() {
         let s = rfc();
         let typed = code(&s, NOW);
-        for (steps, want) in [(-2, Answer::Wrong), (-1, Answer::Right), (0, Answer::Right), (1, Answer::Right), (2, Answer::Wrong)] {
+        for (steps, want) in [(-2, Answer::Wrong), (-1, RIGHT), (0, RIGHT), (1, RIGHT), (2, Answer::Wrong)] {
             assert_eq!(State::default().check(&s, &typed, NOW + steps * STEP_S), want, "{steps}");
         }
         // The edges of the step itself.
         let start = NOW - NOW % STEP_S;
-        assert_eq!(State::default().check(&s, &typed, start + 59), Answer::Right);
+        assert_eq!(State::default().check(&s, &typed, start + 59), RIGHT);
         assert_eq!(State::default().check(&s, &typed, start + 60), Answer::Wrong);
-        assert_eq!(State::default().check(&s, &typed, start - 30), Answer::Right);
+        assert_eq!(State::default().check(&s, &typed, start - 30), RIGHT);
         assert_eq!(State::default().check(&s, &typed, start - 31), Answer::Wrong);
         for now in [i64::MIN, -1, 0, i64::MAX] {
             let _ = State::default().check(&s, &typed, now);
@@ -228,7 +234,7 @@ mod tests {
     fn each_code_works_once_and_only_later_ones_after_it() {
         let s = rfc();
         let mut st = State::default();
-        assert_eq!(st.check(&s, &code(&s, NOW), NOW), Answer::Right);
+        assert_eq!(st.check(&s, &code(&s, NOW), NOW), RIGHT);
         let after = st;
         assert_eq!(st.check(&s, &code(&s, NOW), NOW), Answer::Used);
         assert_eq!(st.check(&s, &code(&s, NOW), NOW + STEP_S), Answer::Used);
@@ -237,7 +243,7 @@ mod tests {
         // The clock is set back an hour.
         assert_eq!(st.check(&s, &code(&s, NOW - 3600), NOW - 3600), Answer::Used);
         assert_eq!(st, after);
-        assert_eq!(st.check(&s, &code(&s, NOW + STEP_S), NOW), Answer::Right);
+        assert_eq!(st.check(&s, &code(&s, NOW + STEP_S), NOW), RIGHT);
     }
 
     /// Two neighbouring steps with one code: found by search, checked by use.
@@ -248,7 +254,7 @@ mod tests {
         let now = i64::try_from(step).unwrap() * STEP_S;
         let typed = code(&s, now);
         let mut st = State::default();
-        assert_eq!(st.check(&s, &typed, now), Answer::Right);
+        assert_eq!(st.check(&s, &typed, now), RIGHT);
         assert_eq!(st.last_step, Some(step + 1));
         assert_eq!(st.check(&s, &typed, now + STEP_S), Answer::Used);
     }
@@ -266,7 +272,7 @@ mod tests {
         for _ in 0..9 {
             assert_eq!(st.check(&s, &bad, NOW), Answer::Wrong);
         }
-        assert_eq!(st.check(&s, &code(&s, NOW), NOW), Answer::Right);
+        assert_eq!(st.check(&s, &code(&s, NOW), NOW), Answer::Right { wrong_before: 9 });
         assert_eq!(st.wrong, 0);
         for i in 0..9 {
             assert_eq!(st.check(&s, &bad, NOW), Answer::Wrong, "{i}");
@@ -339,7 +345,7 @@ mod tests {
             })
         };
         let good = all(&code(&rfc(), NOW));
-        assert_eq!(good.iter().filter(|a| **a == Answer::Right).count(), 1, "{good:?}");
+        assert_eq!(good.iter().filter(|a| **a == RIGHT).count(), 1, "{good:?}");
         // Wrong ones at once are all counted: the tenth of twelve switches off.
         let bad = wrong(&rfc(), NOW);
         let bad: Vec<Answer> = (0..3).flat_map(|_| all(&bad)).collect();
