@@ -6,12 +6,15 @@
 //! network, so projects must vendor their dependencies in the repository.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
+use koval_plugin_format::manifest::{BuildOption, Detect, Hook};
 use schema::HardwareProfile;
 use serde::Deserialize;
 
-use super::{BuildBackend, BuildError, BuildOutput, BuildRequest, Detection};
+use super::{first_hit, BuildBackend, BuildError, BuildOutput, BuildRequest, Detection, Hit, Language};
+use crate::sandbox::Config;
 use crate::forge::{self, KovalToml};
 use crate::worker::read_project_file;
 
@@ -44,27 +47,97 @@ pub struct CDetection {
 
 pub struct CBackend;
 
-/// Build system of a checkout. Priority: CMake, Meson, configure, Makefile.
+const MESON: &str = "meson.build found, but meson is not available in the C build image (unsupported); add a CMakeLists.txt or a Makefile";
+
+/// C and C++ as their plugin's manifest will describe them.
+static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
+    let file = |name: &str| Detect { file: name.to_string(), refuse: None };
+    let strings = |name: &str| (name.to_string(), BuildOption { kind: "strings".to_string(), max_items: 64 });
+    Language {
+        detect: vec![
+            file("CMakeLists.txt"),
+            Detect { file: "meson.build".to_string(), refuse: Some(MESON.to_string()) },
+            file("configure"),
+            file("Makefile"),
+            file("makefile"),
+            file("GNUmakefile"),
+        ],
+        targets: crate::ctarget::C_TARGETS.map(|t| t.triple.to_string()).to_vec(),
+        flags: "cflags".to_string(),
+        fetch: "none".to_string(),
+        pass_default: "auto".to_string(),
+        cache_values: Some("defines".to_string()),
+        pgo: Some("clang".to_string()),
+        hooks: Some(vec![Hook { interface: "llvm-pass".to_string(), llvm: "19".to_string() }]),
+        options: Some(["cmake_args", "configure_args", "make_args"].into_iter().map(strings).collect()),
+    }
+});
+
+/// Build system of a checkout: the first hit of `language.detect`.
 pub fn detect_system(src: &Path) -> Result<Option<CBuildSystem>, String> {
-    let has = |n: &str| -> Result<bool, String> { Ok(read_project_file(&src.join(n))?.is_some()) };
-    if has("CMakeLists.txt")? {
-        return Ok(Some(CBuildSystem::CMake));
-    }
-    if has("meson.build")? {
-        return Err("meson.build found, but meson is not available in the C build image (unsupported); add a CMakeLists.txt or a Makefile".to_string());
-    }
-    if has("configure")? {
-        return Ok(Some(CBuildSystem::Autotools));
-    }
-    if has("Makefile")? || has("makefile")? || has("GNUmakefile")? {
-        return Ok(Some(CBuildSystem::Make));
-    }
-    Ok(None)
+    Ok(match first_hit(src, &LANGUAGE)? {
+        Hit::None => None,
+        Hit::Refuse(why) => return Err(why),
+        Hit::Build("CMakeLists.txt") => Some(CBuildSystem::CMake),
+        Hit::Build("configure") => Some(CBuildSystem::Autotools),
+        Hit::Build(_) => Some(CBuildSystem::Make),
+    })
 }
 
 impl BuildBackend for CBackend {
     fn id(&self) -> &'static str {
         "c"
+    }
+
+    fn language(&self) -> &'static Language {
+        &LANGUAGE
+    }
+
+    fn target(&self, requested: Option<&str>, hardware: &HardwareProfile) -> Option<String> {
+        crate::ctarget::effective(requested, hardware)
+    }
+
+    fn check_environment(&self, target: Option<&str>, in_vm: bool) -> Result<(), String> {
+        if !in_vm {
+            return Err("C/C++ builds run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev".to_string());
+        }
+        crate::ctarget::get(target).map(|_| ())
+    }
+
+    fn root_image(&self, cfg: &Config) -> Result<Option<PathBuf>, String> {
+        cfg.rootfs_c.clone().map(Some).ok_or_else(|| "C/C++ builds need a root filesystem: set KOVAL_FC_ROOTFS_C".to_string())
+    }
+
+    fn flags_key_suffix(&self, target: Option<&str>, hardware: &HardwareProfile) -> Result<String, String> {
+        // The guest script decides how the flags reach the build.
+        let mut out = format!(";guest={}", crate::sandbox::guest_c_script_sha256());
+        let wrapper = self.wrapper_flags(target, hardware)?;
+        if !wrapper.is_empty() {
+            out.push_str(&format!(";wrapper={}", wrapper.join(" ")));
+        }
+        Ok(out)
+    }
+
+    fn wrapper_flags(&self, target: Option<&str>, hardware: &HardwareProfile) -> Result<Vec<&'static str>, String> {
+        Ok(crate::ctarget::get(target)?.wrapper_flags(hardware))
+    }
+
+    fn plain_target(&self, target: Option<&str>) -> bool {
+        // A 32-bit CPU with nothing above SSE2 is an ordinary C/C++ target.
+        target == Some(crate::ctarget::I686)
+    }
+
+    fn link_languages(&self) -> &'static [&'static str] {
+        &["c", "c++"]
+    }
+
+    fn build_system(&self, detection: &Detection) -> String {
+        detection.system().map(CBuildSystem::guest_name).unwrap_or_default().to_string()
+    }
+
+    fn cmake_args(&self, detection: &Detection, raw_toml: &str, request: &[String]) -> Result<Vec<String>, String> {
+        let system = detection.system().ok_or("C/C++ backend given a non-C detection")?;
+        effective_cmake_args(system, raw_toml, request)
     }
 
     fn detect(&self, src: &Path, binary: Option<&str>, _package: Option<&str>) -> Result<Option<Detection>, String> {

@@ -2,15 +2,80 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::LazyLock;
 
-use super::{BuildBackend, BuildError, BuildOutput, BuildRequest, Detection};
+use koval_plugin_format::manifest::{Detect, Hook};
+
+use super::{BuildBackend, BuildError, BuildOutput, BuildRequest, Detection, Language};
 use crate::worker::{read_project_file, run_with_timeout, truncate_stderr};
 
 pub struct RustBackend;
 
+/// Rust as its plugin's manifest will describe it.
+static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
+    let targets = [
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl",
+        "i686-unknown-linux-gnu",
+        "i686-unknown-linux-musl",
+        "aarch64-unknown-linux-gnu",
+        "armv7-unknown-linux-gnueabihf",
+        "arm-unknown-linux-gnueabihf",
+        "wasm32-unknown-unknown",
+    ];
+    Language {
+        detect: vec![Detect { file: "Cargo.toml".to_string(), refuse: None }],
+        targets: targets.map(str::to_string).to_vec(),
+        flags: "rustflags".to_string(),
+        fetch: "cargo".to_string(),
+        // The format knows no "scan" (`swarog::default_enable`): the plugin
+        // cannot say this yet.
+        pass_default: "scan".to_string(),
+        cache_values: Some("defines".to_string()),
+        pgo: Some("rustc".to_string()),
+        hooks: Some(vec![Hook { interface: "llvm-pass".to_string(), llvm: "23".to_string() }]),
+        options: None,
+    }
+});
+
 impl BuildBackend for RustBackend {
     fn id(&self) -> &'static str {
         "rust"
+    }
+
+    fn language(&self) -> &'static Language {
+        &LANGUAGE
+    }
+
+    fn target(&self, requested: Option<&str>, _hardware: &schema::HardwareProfile) -> Option<String> {
+        effective_target(requested).map(str::to_string)
+    }
+
+    fn package_key_suffix(&self) -> &'static str {
+        // Cargo jobs that name a package were once built without it: their old
+        // cache entries may hold another program.
+        ";cargo-package=2"
+    }
+
+    fn swarog_hint(&self) -> bool {
+        true
+    }
+
+    fn build_system(&self, detection: &Detection) -> String {
+        use BuildMode as M;
+        match detection.rust_mode() {
+            None => String::new(),
+            Some(mode) => match mode {
+                M::Workspace => "cargo, whole workspace".to_string(),
+                M::PackageInWorkspace(p) => format!("cargo, package {p}"),
+                M::PackageBinary(p, b) => format!("cargo, binary {b} of package {p}"),
+                M::SpecificBinary(b) => format!("cargo, binary {b}"),
+                M::MultiBin => "cargo, all binaries".to_string(),
+                M::Binaries(names, None) => format!("cargo, binaries {}", names.join(", ")),
+                M::Binaries(names, Some(p)) => format!("cargo, binaries {} of package {p}", names.join(", ")),
+                M::SinglePackage(p) => format!("cargo, package {p}"),
+            },
+        }
     }
 
     fn detect(
