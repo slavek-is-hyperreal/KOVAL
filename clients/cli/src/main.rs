@@ -193,7 +193,7 @@ struct RequestArgs {
     /// The directory of a C/C++ project inside the repository (default: what koval.toml says, else the root)
     #[arg(long, value_name = "DIR")]
     source_dir: Option<String>,
-    /// A recipe: a koval.toml of your own for a project that has none, or in place of tables of the project's. The other options win over it
+    /// A recipe: a koval.toml of your own for a project that has none, or in place of tables of the project's. Arguments given as options are added to its own; --source-dir, --submodules and --swarog go before it
     #[arg(long, value_name = "FILE")]
     recipe: Option<String>,
     /// Fetch git submodules, or not (default: what koval.toml says)
@@ -1256,7 +1256,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
                 JobSubcommands::Status { job_id, .. } => {
                     let status = api.job_status(&job_id)?;
-                    Output::JobStatus { job: job_id, status }
+                    Output::JobStatus { named: Named { id: &job_id, all }.typed(), job: job_id, status }
                 }
                 JobSubcommands::Wait { job_id, timeout, interval, .. } => {
                     let named = Named { id: &job_id, all };

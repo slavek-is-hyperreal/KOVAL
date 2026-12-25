@@ -22,7 +22,8 @@ pub enum Output {
     TokenDeleted { id: i64 },
     TokenRestored { id: i64 },
     Jobs(Vec<JobSummary>),
-    JobStatus { job: String, status: JobStatusView },
+    /// `named`: the job as it is typed (`ID` or `ID --all`).
+    JobStatus { job: String, named: String, status: JobStatusView },
     JobEvent { job: String, status: String, position: Option<usize> },
     JobResult { job: String, status: JobStatusView },
     JobCancel { job: String, status: String },
@@ -288,7 +289,7 @@ impl Output {
             Output::TokenDeleted { id } => json!({ "id": id }),
             Output::TokenRestored { id } => json!({ "id": id }),
             Output::Jobs(v) => json!({ "count": v.len(), "jobs": v }),
-            Output::JobStatus { job, status } | Output::JobResult { job, status } => status_json(job, status),
+            Output::JobStatus { job, status, .. } | Output::JobResult { job, status } => status_json(job, status),
             Output::JobEvent { job, status, position } => json!({ "job": job, "status": status, "position": position }),
             Output::JobCancel { job, status } => json!({ "job": job, "status": status }),
             Output::RecipeWritten { job, path, command } => json!({ "job": job, "path": path, "command": command }),
@@ -368,7 +369,7 @@ impl Output {
                     if col == 3 { p.status(&raw(c)) } else { c.to_string() }
                 })
             }
-            Output::JobStatus { job, status } => status_human(job, status, p),
+            Output::JobStatus { job, named, status } => status_human(job, named, status, p),
             // Short: the build was just watched; `job status` has the rest.
             Output::JobResult { job, status } => {
                 let about = status.build_metadata.as_ref().map_or_else(String::new, |m| metadata_human(m, job, p));
@@ -487,7 +488,7 @@ pub(crate) fn revocation_line(r: &koval_client::verify::Revocations, p: Painter)
     tr!("Revocations: {not_checked} ({why}). A key revoked after your key file was saved is still accepted.", not_checked = p.red(word!("NOT CHECKED")), why)
 }
 
-fn status_human(job: &str, s: &JobStatusView, p: Painter) -> String {
+fn status_human(job: &str, named: &str, s: &JobStatusView, p: Painter) -> String {
     let st = &s.status;
     let mut out = tr!("{job_word} {job}\n  Status:    {state}\n  Type:      {job_type}\n  Queued at: {queued_at}\n", job_word = p.bold(word!("Job")), job = one_line(job), state = p.status(&one_line(&st.status)), job_type = one_line(&st.job_type), queued_at = one_line(&st.queued_at));
     if let Some(x) = &st.started_at {
@@ -510,7 +511,7 @@ fn status_human(job: &str, s: &JobStatusView, p: Painter) -> String {
         out += &tr!("  SHA-256:   {x}\n", x = one_line(x));
     }
     if let Some(m) = &s.build_metadata {
-        out += &metadata_human(m, job, p);
+        out += &metadata_human(m, named, p);
     }
     out
 }

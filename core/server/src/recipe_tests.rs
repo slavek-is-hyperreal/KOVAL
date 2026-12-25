@@ -193,6 +193,25 @@ async fn a_hostile_recipe_is_refused_at_the_door() {
     assert_eq!((jobs, left_behind(&s)), (0, 0));
 }
 
+/// Lists are joined: a request cannot quietly change what the recipe says. A
+/// single value of the request wins.
+#[tokio::test]
+async fn a_name_in_the_request_and_in_the_recipe_is_refused() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let (url, _) = remote(&d.0, &[("a/Makefile", "all:\n"), ("b/Makefile", "all:\n")]);
+    let mut body = cooked(&url, "[c]\nmake_args = [\"V=1\"]\nsource_dir = \"a\"\n");
+    body["make_args"] = json!(["V=2"]);
+    let (status, v) = send(&s, Some("alice"), body.to_string()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert!(v["message"].as_str().unwrap().contains("V is given more than once"), "{v}");
+    body["make_args"] = json!(["W=2"]);
+    body["source_dir"] = json!("b");
+    let plan: BuildPlan = serde_json::from_value(plan_json(&s, &body).await).unwrap();
+    assert_eq!(of_kind(&plan, "source_dir"), [pair("b", "build request (source_dir)")]);
+    assert_eq!(joined(&plan, "make_arg"), "V=1 W=2");
+}
+
 /// What a project's file may not set, a recipe may not either.
 #[tokio::test]
 async fn the_blocked_variables_stay_blocked() {
