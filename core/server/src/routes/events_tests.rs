@@ -185,6 +185,10 @@ async fn no_filter_and_no_cursor_leads_to_lines_of_others() {
     }
     // An act of the administrator on Bob: his number is the target there.
     w.ask("DELETE", &format!("/admin/tokens/{}", w.bob), ADMIN, String::new()).await;
+    // An act on Alice herself: what was done to her is no line of hers.
+    let begun = w.log.begun(w.admin, koval_log::event::Act::RightsGrant, w.alice).unwrap();
+    assert!(w.log.finish(w.admin, begun, true));
+    assert_eq!(w.all(&format!("/admin/events?person={}&event=act.begun", w.alice), ADMIN).await.len(), 1);
     for more in ["", "event=job.created", "event=act.begun", "event=address", "event=sign.in", "result=ok", "since=2020-01-01", "until=2099-01-01", "limit=1", "limit=2&foreign=1"] {
         for e in w.all(&format!("/events?{more}"), ALICE).await {
             assert_eq!(e["person"], w.alice, "{more}: {e:#}");
@@ -195,7 +199,7 @@ async fn no_filter_and_no_cursor_leads_to_lines_of_others() {
     assert_eq!((mine.len(), &mine[0]["job"]), (1, &json!(job)));
     // The administrator's own act names whom, for the administrator.
     let acts = w.all("/events?event=act.begun", ADMIN).await;
-    assert_eq!((acts.len(), &acts[0]["target"]), (1, &json!(w.bob)));
+    assert_eq!((acts.len(), &acts[0]["target"], &acts[1]["target"]), (2, &json!(w.alice), &json!(w.bob)));
 
     // A cursor belongs to one person, one address and one question.
     let cursor = w.get("/admin/events?limit=1", ADMIN).await["next"].as_str().unwrap().to_string();
@@ -222,8 +226,9 @@ async fn reading_lines_of_others_is_written_down() {
     let w = logged();
     let job = w.build(ALICE).await;
     let v = w.get("/admin/events", ADMIN).await;
-    let newest = &v["events"][0];
-    // The line of this very reading was there before it.
+    // The line of this very reading was there before it. Lines of one
+    // millisecond stand in the order of their classes.
+    let newest = v["events"].as_array().unwrap().iter().find(|e| e["event"] == "access").unwrap();
     assert_eq!((&newest["event"], &newest["action"], &newest["scope"], &newest["person"]), (&json!("access"), &json!("audit.read"), &json!("all"), &json!(w.admin)));
     w.get(&format!("/admin/build/{job}/events"), ADMIN).await;
     let v = w.all(&format!("/admin/events?job={job}&event=access"), ADMIN).await;

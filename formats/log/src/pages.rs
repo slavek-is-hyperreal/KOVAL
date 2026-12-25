@@ -439,7 +439,7 @@ pub fn page(dir: &Path, query: &Query, place: &Place, limits: &Limits) -> io::Re
         stopped = heads[i].is_none() && !finished(&streams[i]);
     }
     (out.damaged, out.read) = (budget.damaged, budget.used);
-    out.next = stopped.then(|| if back { Place::Back(places) } else { Place::Forward(places, ends) });
+    out.next = stopped.then_some(if back { Place::Back(places) } else { Place::Forward(places, ends) });
     Ok(out)
 }
 
