@@ -264,6 +264,7 @@ tr:hover  { background-color: #263445; }
         <text class="logt mono" bind-state="ev_facts" style="wrap: word;"> </text>
       </box>
     </box>
+    <text class="wait" bind-show="log_warn" bind-state="log_warn" style="wrap: word;"> </text>
     <text class="err" bind-show="error" bind-state="error"> </text>
   </box>
   <box bind-show="screen=events" style="flex-direction: row; height: 3; padding-left: 1;">
