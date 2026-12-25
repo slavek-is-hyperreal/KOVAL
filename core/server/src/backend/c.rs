@@ -544,6 +544,11 @@ fn run_in_vm(cfg: &Config, v: &VmJob, c: &CDetection, vm_id: &str, with_swarog: 
     if c.system == CBuildSystem::Make && !flags.ldflags.is_empty() {
         env.insert("KOVAL_LDFLAGS".to_string(), flags.ldflags.join(" "));
     }
+    // Where the project is in the checkout; ours to say, not a rule's `env`.
+    env.remove("KOVAL_SOURCE_DIR");
+    if let Some(dir) = &v.arguments.source_dir {
+        env.insert("KOVAL_SOURCE_DIR".to_string(), dir.path.clone());
+    }
     if with_swarog {
         let plan = v.swarog.ok_or_else(|| "SWARog build without a plan".to_string())?;
         for (k, val) in plan.guest_env() {

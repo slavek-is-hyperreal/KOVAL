@@ -121,3 +121,27 @@ install(TARGETS foo bar plain absolute empty own RUNTIME DESTINATION bin LIBRARY
         assert!(bytes.windows(12).any(|w| w == b"koval_marker"), "{program}");
     }
 }
+
+/// `KOVAL_SOURCE_DIR`: the project is in a directory of the checkout, and the
+/// rest of the checkout is there too.
+#[test]
+fn the_build_starts_in_the_source_dir() {
+    let main = ("shared/main.c", "int main(void) { return 0; }\n");
+    let make = "prog: ../shared/main.c\n\t$(CC) -o $@ ../shared/main.c\n";
+    let cmake = "cmake_minimum_required(VERSION 3.13)\nproject(t C)\nadd_executable(prog ../../shared/main.c)\ninstall(TARGETS prog DESTINATION bin)\n";
+    let configure = "#!/bin/sh\ns=$(dirname \"$0\")\nprintf 'prog:\\n\\t$(CC) -o prog %s/../shared/main.c\\ninstall:\\n\\tmkdir -p $(DESTDIR)/usr/bin && cp prog $(DESTDIR)/usr/bin/\\n' \"$s\" > Makefile\n";
+    for (system, dir, file, content) in [("make", "code", "Makefile", make), ("cmake", "code/c", "CMakeLists.txt", cmake), ("autotools", "code", "configure", configure)] {
+        if !have(&["make", "gcc"]) || system == "cmake" && !have(&["cmake"]) {
+            continue;
+        }
+        let name = format!("{dir}/{file}");
+        let g = Guest::new(&[main, (&name, content)]);
+        if system == "autotools" {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(g.src().join(&name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let (ok, log) = g.build(&["CC=gcc", &format!("KOVAL_SOURCE_DIR={dir}")], &[system]);
+        assert!(ok, "{system}: {log}");
+        assert!(Command::new(g.out().join("prog")).status().unwrap().success(), "{system}");
+    }
+}

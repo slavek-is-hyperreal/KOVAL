@@ -398,6 +398,25 @@ them it passes:
 `DYNAMIC_BMI2=0` also leaves out the assembly unless the compiler itself targets
 BMI2; a target with BMI2 still gets it, through `-mbmi2`.
 
+### A project in a directory: `[c] source_dir`
+
+The build system is looked for in the root of the repository. When a C/C++
+project is in a directory of it, name the directory:
+
+```toml
+[c]
+source_dir = "source"
+```
+
+- A relative path of at most 256 bytes, with `A-Z a-z 0-9 . _ + , / = @ -`; no
+  `..`, no `.git`. Every part of it must be a real directory of the
+  repository, not a symbolic link; otherwise the job fails before the VM starts.
+- `koval.toml` itself, submodules and everything else stay relative to the root,
+  and the build sees the whole repository.
+- Only C/C++ projects take it. A Rust project in a directory is not built so.
+- It is part of the build cache key. In the signed statement the request's
+  value is among the options; the file's value belongs to the commit it names.
+
 ### What a build request can set, and who wins
 
 A project without a `koval.toml` (most upstream projects) gets the same
@@ -408,6 +427,7 @@ settings from the request body of `POST /build` (`api.md`):
 | `cmake_args` | `[c] cmake_args` | joined, the file's first; a variable given twice is refused |
 | `configure_args` | `[c] configure_args` | joined, the file's first; a name given twice is refused |
 | `make_args` | `[c] make_args` | joined, the file's first; a name given twice is refused |
+| `source_dir` | `[c] source_dir` | the request wins |
 | `submodules` | `[source] submodules` | the request wins (`true` or `false`); the depth stays the file's |
 | `swarog.enable` | `[swarog] enable` | the request wins, but it can only ask for more checking: `true` or `"auto"` (`"auto"` does not weaken the file's `true`) |
 | `swarog.allow` | `[swarog] allow` | the request's list replaces the file's |

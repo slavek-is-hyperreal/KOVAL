@@ -11,7 +11,8 @@
 #                     host validates all of them)
 #   /run/ctl/collect  mode\0name\0...  mode "single" (installed bin/<name>, or
 #                     several names joined with commas) or "multi"
-# The project is at /run/in/src (read-write copy), server files at /run/in/meta.
+# The checkout is at /run/in/src (read-write copy), the project in its root or
+# in KOVAL_SOURCE_DIR (set and checked by the host), server files at /run/in/meta.
 # The build tree is /run/in/build, the install staging tree /run/in/stage.
 # There is no network and no fetch phase: dependencies must be in the source.
 # Copied to $OUT: the executables of <stage>/usr/bin (at the top of $OUT), and
@@ -47,7 +48,7 @@ done
 mode=${COLLECT[0]:-}
 name=${COLLECT[1]:-}
 
-SRC=/run/in/src
+SRC=/run/in/src${KOVAL_SOURCE_DIR:+/$KOVAL_SOURCE_DIR}
 BUILD=/run/in/build
 STAGE=/run/in/stage
 PREFIX=/usr

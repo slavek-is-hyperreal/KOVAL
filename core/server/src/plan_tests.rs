@@ -618,6 +618,78 @@ async fn the_request_chooses_submodules_over_koval_toml() {
     }
 }
 
+/// `source_dir` of the request or of `[c]`: where the project is looked for.
+#[tokio::test]
+async fn the_plan_looks_for_the_project_in_the_source_dir() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let cmake = "project(t C)\n";
+    let files = [("code/CMakeLists.txt", cmake), ("other/dir/Makefile", "all:\n"), ("rust/Cargo.toml", RUST_MANIFEST), ("rust/src/main.rs", "fn main() {}\n"), ("README", "x")];
+    let (bare, _) = remote(&d.0, &files);
+    let (url, _) = remote(&d.0, &[&files[..], &[("koval.toml", "[c]\nsource_dir = \"code\"\n\n[[rules]]\ncflags = [\"-DROOT_FILE\"]\n")]].concat());
+
+    let asked = plan_of(&s, &with_fields(&bare, json!({ "source_dir": "code" }))).await;
+    assert_eq!(asked.build_system, "cmake");
+    assert_eq!(of_kind(&asked, "source_dir"), [pair("code", "build request (source_dir)")]);
+    let file = plan_of(&s, &request(&url)).await;
+    assert_eq!(file.build_system, "cmake");
+    assert_eq!(of_kind(&file, "source_dir"), [pair("code", "koval.toml [c] source_dir")]);
+    // `koval.toml` stays the one of the repository's root.
+    assert!(joined(&file, "cflags").contains("-DROOT_FILE"), "{:?}", file.flags);
+    // The request wins, and another directory is another key.
+    let other = plan_of(&s, &with_fields(&url, json!({ "source_dir": "other/dir" }))).await;
+    assert_eq!(other.build_system, "make");
+    assert_ne!(other.cache.key.unwrap(), file.cache.key.unwrap());
+
+    for (dir, want) in [("missing", "missing"), ("README", "README"), ("rust", "C/C++")] {
+        let (status, v) = send(&s, Some("alice"), with_fields(&bare, json!({ "source_dir": dir })).to_string()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{dir}: {v}");
+        let message = v["message"].as_str().unwrap();
+        assert!(message.contains("source_dir") && message.contains(want), "{dir}: {v}");
+    }
+    // A directory without a project says where it looked.
+    let (status, v) = send(&s, Some("alice"), with_fields(&bare, json!({ "source_dir": "other" })).to_string()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(v["message"].as_str().unwrap().starts_with("source_dir \"other\": No supported project"), "{v}");
+    assert_eq!(left_behind(&s), 0);
+}
+
+/// Two directories with the same build system: only the key tells them apart.
+#[tokio::test]
+async fn the_source_dir_is_part_of_the_cache_key() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let (url, _) = remote(&d.0, &[("Makefile", "all:\n"), ("a/Makefile", "all:\n"), ("b/Makefile", "all:\n")]);
+    let mut keys = Vec::new();
+    for fields in [json!({}), json!({ "source_dir": "a" }), json!({ "source_dir": "b" })] {
+        let key = plan_of(&s, &with_fields(&url, fields.clone())).await.cache.key.unwrap();
+        assert!(!keys.contains(&key), "{fields}");
+        keys.push(key);
+    }
+}
+
+/// No link on the way, neither out of the checkout nor inside it.
+#[tokio::test]
+async fn a_source_dir_through_a_link_is_refused() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let outside = d.0.join("outside");
+    std::fs::create_dir_all(outside.join("sub")).unwrap();
+    std::fs::write(outside.join("sub/Makefile"), "all:\n").unwrap();
+    std::fs::write(outside.join("Makefile"), "all:\n").unwrap();
+    let (url, _) = remote(&d.0, &[("code/Makefile", "all:\n")]);
+    let repo = PathBuf::from(crate::worker::test_remotes::resolve(&url).trim_start_matches("file://"));
+    std::os::unix::fs::symlink(&outside, repo.join("out")).unwrap();
+    std::os::unix::fs::symlink("code", repo.join("in")).unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "links"]);
+    for dir in ["out", "out/sub", "in"] {
+        let (status, v) = send(&s, Some("alice"), with_fields(&url, json!({ "source_dir": dir })).to_string()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{dir}: {v}");
+        assert!(v["message"].as_str().unwrap().contains("symbolic link"), "{dir}: {v}");
+    }
+}
+
 async fn plan_of(s: &Server, request: &Value) -> BuildPlan {
     let (status, body) = send(s, Some("alice"), request.to_string()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -872,6 +944,14 @@ async fn plan_refuses_bad_requests() {
         with("configure_args", json!(["--prefix=/x"])),
         with("make_args", json!(["SHELL=/bin/x"])),
         with("binaries", json!(["../x"])),
+        with("source_dir", json!("../x")),
+        with("source_dir", json!("/etc")),
+        with("source_dir", json!("")),
+        with("source_dir", json!("a/./b")),
+        with("source_dir", json!("a//b")),
+        with("source_dir", json!(".git")),
+        with("source_dir", json!("a b")),
+        with("source_dir", json!("x".repeat(257))),
         with("swarog", json!({ "enable": false })),
         with("pgo_phase", json!("optimize")),
         with("project", json!("file:///etc")),
