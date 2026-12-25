@@ -140,11 +140,11 @@ class Tests:
         self.rungs = need(data, "tested-llvm18.json")["rungs"]
         self.known = need(data, "known-mismatches-llvm18.json")["mismatches"]
 
-    def explained(self, name, row):
+    def explained(self, name, row, rung):
         """A difference that touches only unusual settings or not-a-number values, or is on the list of known limits."""
         if row["r"] == "mismatch-mxcsr" or row.get("case", {}).get("nan_only"):
             return True
-        return any(row["r"] in k["results"] and (k.get("name") == name or "match" in k and re.search(k["match"], name))
+        return any(rung in k["rungs"] and row["r"] in k["results"] and (k.get("name") == name or "match" in k and re.search(k["match"], name))
                    and not k.get("nan_only") for k in self.known)
 
     def verdict(self, name, rung):
@@ -153,14 +153,14 @@ class Tests:
             if row["r"] == "ok":
                 return "ok"
             if row["r"] in ("mismatch", "mismatch-mxcsr"):
-                return "diff" if self.explained(name, row) else "bad"
+                return "diff" if self.explained(name, row, rung) else "bad"
             if row["r"] == "crash":
                 return "bad"
             return "unt"
-        others = [t[name] for t in self.rungs.values() if name in t]
-        if any(r["r"] == "mismatch" and not self.explained(name, r) for r in others):
+        others = [(r, t[name]) for r, t in self.rungs.items() if name in t]
+        if any(x["r"] == "mismatch" and not self.explained(name, x, r) for r, x in others):
             return "bad"
-        return "far" if any(r["r"] in ("ok", "mismatch", "mismatch-mxcsr") for r in others) else "unt"
+        return "far" if any(x["r"] in ("ok", "mismatch", "mismatch-mxcsr") for _, x in others) else "unt"
 
 
 def kinds_of(states, name, verdict):

@@ -892,7 +892,7 @@ under another rounding or denormal mode; for `generic` rows LLVM assumes the def
 difference is not a SWARog rule. `not run` is what is claimed and was not tested.
 Intrinsics in the state `crash` are not claimed and are not in these counts.
 
-LLVM 18 (lowered, helper and generic intrinsics; run again on 2026-12-25 with the plugin of 2026-12-24: core2; references on the host or SDE -dmr at -O2 and -O0):
+LLVM 18 (lowered, helper and generic intrinsics; core2 of 2026-12-25 with the plugin of 2026-12-24, pentium-m-m32 and ivybridge of 2026-12-22 (generic not run); references on the host or SDE -dmr at -O2 and -O0):
 
 | rung | origin | claimed | ok | mismatch | mismatch-mxcsr | crash | build-failed | oracle-unstable | no-oracle | refused | unsupported | skipped | n/a | not run |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|

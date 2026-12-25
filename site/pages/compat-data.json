@@ -29,7 +29,7 @@
  },
  "known-mismatches-llvm18.json": {
   "measured": "2026-12-25",
-  "sha256": "4557239e0848dbaf9a23e702489d57b5495089e70be4bca28eebf85b717ed2ce"
+  "sha256": "d2a35d207eddc9945e4e94eecb5ce0d2a6aa793ea7262e2217228c18250f96a7"
  },
  "rust-llvm23.json": {
   "measured": "2026-12-24",

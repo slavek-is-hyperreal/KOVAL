@@ -397,9 +397,15 @@ def crumbs(p, l, more, languages, x, tail="", shared=False):
     return '<p class="crumbs">%s%s</p>' % (" › ".join(links), (" · %s: " % ("the same in", "to samo w")[l]) + " · ".join(others) if others else "")
 
 
-def cpu_page(pages, x, i, languages, dates, l, p):
+def cpu_page(pages, x, i, languages, data, l, p):
     t = lambda en, pl: (en, pl)[l]
     rung, name = x86map.RUNGS[i]
+    built = day(data["states-rust-llvm23.json" if x.slug == "rust" else "states-llvm19.json"]["measured"], l)
+    tested = data.get("%s, %s" % (TESTED, rung))
+    dates = '<p class="dim">%s</p>' % (t("What builds: measured on %s. ", "Co się buduje: zmierzone %s. ") % built + (
+        t("Results compared on this processor: %s.", "Wyniki porównane na tym procesorze: %s.") % day(tested["measured"], l) if tested else
+        t("No results have been compared on this processor yet; what is sure here are its own instructions.", "Na tym procesorze nie porównano jeszcze żadnych wyników; pewne są tu tylko jego własne instrukcje."))
+        + t(" There is no release yet.", " Wydania jeszcze nie ma."))
     title = t("%s on %s" % (x.title, name[0]), "%s na %s" % (x.title, name[1]))
     desc = t("What a %s program can use on %s when KOVAL builds it with SWARog." % (x.title, name[0]),
              "Czego program w %s może użyć na procesorze %s, gdy KOVAL buduje go ze SWARogiem." % (IN_POLISH[x.title], name[1]))
@@ -527,7 +533,7 @@ def build(data):
         for x in languages:
             language_page(pages, x, languages, dates, l, p)
             for i in range(len(x86map.RUNGS)):
-                cpu_page(pages, x, i, languages, dates, l, p)
+                cpu_page(pages, x, i, languages, data, l, p)
             if x.lists == x.slug:
                 list_pages(pages, x, [y for y in languages if y.lists == x.slug and y is not x], dates, l, p)
     return pages, languages
