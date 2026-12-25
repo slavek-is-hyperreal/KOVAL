@@ -137,7 +137,8 @@ pub fn incomplete(s: &Value) -> Option<String> {
 
 /// What the build wanted to download, the entries of `[[fetch]]` that the
 /// project's own words are enough for, and how to get a recipe.
-fn fetch_block(s: &Value, job: &str) -> Option<Vec<(usize, String)>> {
+/// `true`: a recipe is offered.
+fn fetch_block(s: &Value, job: &str) -> Option<(Vec<(usize, String)>, bool)> {
     let mut out = vec![(2, tr!("The build downloads sources, and the build machine has no network. When [[fetch]] names them, the server fetches them before the build:"))];
     let (mut usable, mut to_pin) = (false, false);
     for d in downloads(s) {
@@ -161,15 +162,14 @@ fn fetch_block(s: &Value, job: &str) -> Option<Vec<(usize, String)>> {
         if d["patched"].as_bool() == Some(true) {
             out.push((6, tr!("the project patches this source after its own download; that step is left out")));
         }
-    }
-    if let Some(list) = s["tables"]["fetch"].as_array() {
-        let text = |v: &str| Value::from(v.chars().filter(|c| !c.is_control()).collect::<String>()).to_string();
-        for entry in list.iter().take(32) {
-            out.push((6, "[[fetch]]".to_string()));
-            for (key, value) in entry.as_object()? {
-                out.push((6, format!("{key} = {}", text(value.as_str()?))));
-            }
+        // Not in the recipe: without an option of the project it would be fetched for nothing.
+        if let (Some("external_project"), Some((algorithm, hex))) = (d["problem"].as_str(), d["digest"].as_str().and_then(|x| x.split_once(':'))) {
+            let (address, digest) = if algorithm == "gitCommit" { ("git", "commit") } else { ("url", algorithm) };
+            out.extend(table(&serde_json::json!({ "name": d["name"], address: d["url"], digest: hex }))?);
         }
+    }
+    for entry in s["tables"]["fetch"].as_array().into_iter().flatten().take(32) {
+        out.extend(table(entry)?);
     }
     if usable {
         let earlier = if s["recipe"].is_object() { format!(" --recipe={EARLIER}") } else { String::new() };
@@ -179,6 +179,16 @@ fn fetch_block(s: &Value, job: &str) -> Option<Vec<(usize, String)>> {
             false => tr!("To write a recipe with them:"),
         }));
         out.push((6, format!("koval job status {}{earlier} --write-recipe=FILE{pin}", quoted_job(job)?)));
+    }
+    Some((out, usable))
+}
+
+/// One entry of `[[fetch]]` as `koval.toml` writes it.
+fn table(entry: &Value) -> Option<Vec<(usize, String)>> {
+    let text = |v: &str| Value::from(v.chars().filter(|c| !c.is_control()).collect::<String>()).to_string();
+    let mut out = vec![(6, "[[fetch]]".to_string())];
+    for (key, value) in entry.as_object()? {
+        out.push((6, format!("{key} = {}", text(value.as_str()?))));
     }
     Some(out)
 }
@@ -207,9 +217,9 @@ pub fn notes(v: &Value) -> Option<Vec<String>> {
 /// command from.
 /// `job`: as it is typed after `koval job status`.
 pub fn block(s: &Value, job: &str) -> Option<Vec<(usize, String)>> {
-    let fetch = if downloads(s).next().is_some() { fetch_block(s, job)? } else { Vec::new() };
+    let (fetch, recipe) = if downloads(s).next().is_some() { fetch_block(s, job)? } else { (Vec::new(), false) };
     let Some(items) = s["items"].as_array().filter(|i| !i.is_empty()) else { return (!fetch.is_empty()).then_some(fetch) };
-    if !fetch.is_empty() {
+    if recipe {
         // One recipe holds both; a command with options could not say [[fetch]].
         let mut out = fetch;
         out.push((4, tr!("The recipe also holds these options (not proven until such a build passes):")));
@@ -217,7 +227,8 @@ pub fn block(s: &Value, job: &str) -> Option<Vec<(usize, String)>> {
         return Some(out);
     }
     let command = command(s, None)?;
-    let mut out = vec![(2, tr!("To build again with these options (not proven until such a build passes):"))];
+    let mut out = fetch;
+    out.push((2, tr!("To build again with these options (not proven until such a build passes):")));
     for i in items.iter().take(32) {
         let reason = match i["reason"].as_str().unwrap_or("") {
             "feature_switch" => tr!("leaves out code for instructions the target CPU lacks"),
@@ -314,6 +325,12 @@ mod tests {
         s["downloads"][0]["problem"] = json!("external_project");
         s["tables"]["fetch"] = Value::Null;
         assert!(!shown(&s).contains("--write-recipe"), "{}", shown(&s));
+        // An entry to copy by hand; and options beside it keep their command.
+        s["downloads"][0]["digest"] = json!(format!("gitCommit:{}", "a".repeat(40)));
+        s["items"] = doc("https://example.invalid/p", json!({}))["items"].clone();
+        s["request"] = json!({"cmake_args": ["-DX_AVX2=OFF"]});
+        let t = shown(&s);
+        assert!(t.contains(&format!("commit = \"{}\"", "a".repeat(40))) && t.contains("--cmake-arg=-DX_AVX2=OFF") && !t.contains("The recipe also holds"), "{t}");
         // A shape that is no list of tables is never written.
         s["tables"]["fetch"] = json!({"name": "a"});
         assert!(recipe(&s, None, "f").is_none());

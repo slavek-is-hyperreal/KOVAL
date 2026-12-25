@@ -183,6 +183,10 @@ fn main() {
     if args.get(1).map(|s| s.as_str()) == Some(fetched::SUBCOMMAND) {
         std::process::exit(fetched::child_main(&args[2..]));
     }
+    // The same with the sandbox around it, as a build starts it.
+    if args.get(1).map(|s| s.as_str()) == Some("__unpack-apart") {
+        std::process::exit(fetched::apart_main(&args[2..]));
+    }
     // The same analysis as a scan runs it, child process included.
     if args.get(1).map(|s| s.as_str()) == Some("__isa-judge") {
         std::process::exit(isaguard::judge_main(&args[2..]));

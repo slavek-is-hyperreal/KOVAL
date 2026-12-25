@@ -5,7 +5,8 @@
 //! has for `[[fetch]]`: https, no user name, only public addresses.
 //!
 //! What comes back is what the server at the address gives today. It is
-//! hashed, never unpacked or run.
+//! hashed, never unpacked or run, and kept only in the folder a person names
+//! (`--pin-dir`).
 
 use koval_client::error::{ErrorCode, KovalError};
 use koval_client::lang::{self, Text};
@@ -14,8 +15,9 @@ use reqwest::blocking::Client;
 use reqwest::Url;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -67,8 +69,9 @@ fn client(url: &Url, addresses: &[SocketAddr]) -> Result<Client, Text> {
     b.build().map_err(|_| text!("the download cannot be started"))
 }
 
-/// Downloads `url` and returns the final address with the SHA-256.
-fn archive(url: &str, rules: &Rules) -> Result<(String, String), Text> {
+/// Downloads `url`, into `keep` when given, and returns the final address with
+/// the SHA-256.
+fn archive(url: &str, rules: &Rules, mut keep: Option<&mut std::fs::File>) -> Result<(String, String), Text> {
     let start = Instant::now();
     let mut at = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
@@ -101,6 +104,9 @@ fn archive(url: &str, rules: &Rules) -> Result<(String, String), Text> {
                 first.extend_from_slice(&chunk[..n.min(16)]);
             }
             hash.update(&chunk[..n]);
+            if let Some(file) = &mut keep {
+                file.write_all(&chunk[..n]).map_err(|e| text!("the archive cannot be kept: {e}", e = lang::io(&e)))?;
+            }
         }
         if first.starts_with(b"PK\x03\x04") {
             return Err(text!("it is a zip archive, and the server unpacks tar archives only"));
@@ -113,6 +119,51 @@ fn archive(url: &str, rules: &Rules) -> Result<(String, String), Text> {
     Err(text!("the server redirects too often"))
 }
 
+/// [`archive`], kept in `dir` as `<name>-<sha256>` when it is given.
+fn kept_archive(name: &str, url: &str, rules: &Rules, dir: Option<&Path>) -> Result<(String, String), Text> {
+    let Some(dir) = dir else { return archive(url, rules, None) };
+    let io = |e: std::io::Error| text!("the archive cannot be kept: {e}", e = lang::io(&e));
+    if name.starts_with('.') || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.+-".contains(&b)) {
+        return Err(text!("the name cannot be the name of a file"));
+    }
+    std::fs::create_dir_all(dir).map_err(io)?;
+    let part = dir.join(format!("{name}.{}.part", std::process::id()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part).map_err(io)?;
+    let done = archive(url, rules, Some(&mut file)).and_then(|(at, sha256)| {
+        std::fs::rename(&part, dir.join(format!("{name}-{sha256}"))).map_err(io)?;
+        Ok((at, sha256))
+    });
+    if done.is_err() {
+        std::fs::remove_file(&part).ok();
+    }
+    done
+}
+
+/// Whether this `git` connects only to the addresses it is told
+/// (`http.curloptResolve`, git 2.37).
+fn pins(version: &str) -> bool {
+    let mut n = version.trim().trim_start_matches("git version ").split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    (n.next().unwrap_or(0), n.next().unwrap_or(0)) >= (2, 37)
+}
+
+/// `git` that takes nothing from this account or from a repository around it.
+fn git(local: bool) -> Command {
+    let mut c = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        let n = name.to_string_lossy();
+        if n.starts_with("GIT_") && n != "GIT_SSL_CAINFO" {
+            c.env_remove(&name);
+        }
+    }
+    c.env("HOME", "/nonexistent")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ALLOW_PROTOCOL", if local { "https:http" } else { "https" })
+        .current_dir("/");
+    c
+}
+
 /// The commit that a tag, or else a branch, of a repository names now.
 fn commit(url: &str, git_ref: &str, rules: &Rules) -> Result<String, Text> {
     let (parsed, addresses) = checked(url, rules)?;
@@ -123,19 +174,19 @@ fn commit(url: &str, git_ref: &str, rules: &Rules) -> Result<String, Text> {
     let (tag, peeled, branch) = (format!("refs/tags/{bare}"), format!("refs/tags/{bare}^{{}}"), format!("refs/heads/{bare}"));
     let list: Vec<String> = addresses.iter().map(|a| match a.ip() { IpAddr::V4(v) => v.to_string(), IpAddr::V6(v) => format!("[{v}]") }).collect();
     let pinned = format!("http.curloptResolve={}:{}:{}", parsed.host_str().unwrap_or(""), parsed.port_or_known_default().unwrap_or(443), list.join(","));
-    let mut c = Command::new("git");
+    let cannot = |e: std::io::Error| text!("git cannot be started: {e}", e = lang::io(&e));
+    let version = git(rules.local).arg("--version").output().map_err(cannot)?;
+    if !pins(&String::from_utf8_lossy(&version.stdout)) {
+        return Err(text!("this needs git 2.37 or newer"));
+    }
+    let mut c = git(rules.local);
     for option in ["credential.helper=", "http.followRedirects=false", &pinned] {
         c.args(["-c", option]);
     }
     let out = c
         .args(["ls-remote", "--", url, &tag, &peeled, &branch])
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_ALLOW_PROTOCOL", if rules.local { "https:http" } else { "https" })
-        .current_dir(std::env::temp_dir())
         .output()
-        .map_err(|e| text!("git cannot be started: {e}", e = lang::io(&e)))?;
+        .map_err(cannot)?;
     if !out.status.success() {
         return Err(text!("git cannot read the repository at the address"));
     }
@@ -149,7 +200,7 @@ fn commit(url: &str, git_ref: &str, rules: &Rules) -> Result<String, Text> {
 
 /// Entries of `[[fetch]]` for the downloads that the project left incomplete,
 /// and every archive's final address. `known` are the entries the server gave.
-pub fn entries(downloads: &[Value], known: &[Value], rules: &Rules, tell: &mut dyn FnMut(String)) -> Result<Vec<Value>, KovalError> {
+pub fn entries(downloads: &[Value], known: &[Value], rules: &Rules, dir: Option<&Path>, tell: &mut dyn FnMut(String)) -> Result<Vec<Value>, KovalError> {
     let mut out = known.to_vec();
     for d in downloads {
         let name = d["name"].as_str().unwrap_or("");
@@ -164,7 +215,7 @@ pub fn entries(downloads: &[Value], known: &[Value], rules: &Rules, tell: &mut d
             let id = commit(url, d["git_ref"].as_str().unwrap_or(""), rules).map_err(|why| refused(name, why))?;
             json!({ "name": name, "git": url, "commit": id })
         } else {
-            let (at, sha256) = archive(url, rules).map_err(|why| refused(name, why))?;
+            let (at, sha256) = kept_archive(name, url, rules, dir).map_err(|why| refused(name, why))?;
             // What the project says stays the measure; only the address may be another.
             let mut kept = known.iter().find(|k| k["name"] == d["name"]).cloned();
             if let Some(k) = &mut kept {
@@ -212,7 +263,7 @@ mod tests {
     }
 
     fn one(d: Value, known: &[Value]) -> Result<Vec<Value>, KovalError> {
-        entries(&[d], known, &LOCAL, &mut |_| ())
+        entries(&[d], known, &LOCAL, None, &mut |_| ())
     }
 
     #[test]
@@ -231,7 +282,14 @@ mod tests {
         let complete = json!({ "name": "lib", "url": format!("{at}/to/a.tgz"), "git": false });
         let known = |s: &str| [json!({ "name": "lib", "url": format!("{at}/to/a.tgz"), "sha256": s })];
         assert_eq!(one(complete.clone(), &known(&sha)).unwrap(), [json!({ "name": "lib", "url": format!("{at}/a.tgz"), "sha256": sha })]);
-        assert!(one(complete, &known(&"0".repeat(64))).is_err());
+        assert!(one(complete.clone(), &known(&"0".repeat(64))).is_err());
+        // Kept only where a person says, and nothing half finished.
+        let dir = std::env::temp_dir().join(format!("koval_pin_dir_{}", std::process::id()));
+        entries(&[d("/a.tgz")], &[], &LOCAL, Some(&dir), &mut |_| ()).unwrap();
+        assert!(entries(&[d("/page")], &[], &LOCAL, Some(&dir), &mut |_| ()).is_err());
+        let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        assert_eq!(names, [format!("lib-{sha}")]);
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
@@ -245,6 +303,13 @@ mod tests {
             assert!(checked(url, &inside).is_err(), "{url}");
         }
         assert!(commit("https://example.com/a", "--upload-pack=x", &LOCAL).is_err());
+    }
+
+    #[test]
+    fn an_old_git_is_not_asked() {
+        for (v, ok) in [("git version 2.37.0", true), ("git version 2.43.0\n", true), ("git version 3.0", true), ("git version 2.36.9", false), ("?", false), ("", false)] {
+            assert_eq!(pins(v), ok, "{v}");
+        }
     }
 
     #[test]

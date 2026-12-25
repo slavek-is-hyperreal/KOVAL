@@ -32,8 +32,9 @@ pub enum Links {
     /// To a file of the same directory (library names).
     SameDirectory,
     /// To any relative path that stays inside the archive, also one that does
-    /// not exist (trees of sources have such links). The target is only read as
-    /// text: whoever unpacks must not follow the links.
+    /// not exist (trees of sources have such links). `..` may only stand at the
+    /// beginning: behind a name it could lead out through another link. Who
+    /// moves a part of the tree elsewhere changes what `..` means.
     Inside,
 }
 
@@ -225,16 +226,16 @@ fn target_ok(path: &Path, target: &str, links: Links) -> bool {
     match links {
         Links::SameDirectory => !(target.is_empty() || target.contains('/') || target == "." || target == ".."),
         Links::Inside => {
-            let mut depth = path.components().count() - 1;
+            let (mut depth, mut named) = (path.components().count() - 1, false);
             !target.is_empty()
                 && !target.contains('\0')
                 && Path::new(target).components().all(|c| match c {
                     Component::Normal(_) => {
-                        depth += 1;
+                        named = true;
                         true
                     }
                     Component::CurDir => true,
-                    Component::ParentDir if depth > 0 => {
+                    Component::ParentDir if depth > 0 && !named => {
                         depth -= 1;
                         true
                     }
@@ -453,7 +454,7 @@ mod tests {
         for (name, to) in [("p/a", "b"), ("p/a", "../q/b"), ("p/d/e", "../../p"), ("p/a", "./x/y"), ("a", "missing")] {
             read(&[link(name, to)], Links::Inside).1.unwrap();
         }
-        for (name, to) in [("p/a", "/etc/passwd"), ("a", ".."), ("a", "../x"), ("p/a", "../../x"), ("p/a", "b/../../../x"), ("a", "")] {
+        for (name, to) in [("p/a", "/etc/passwd"), ("a", ".."), ("a", "../x"), ("p/a", "../../x"), ("p/a", "b/../../../x"), ("p/a", "l/../x"), ("a", "")] {
             assert!(matches!(read(&[link(name, to)], Links::Inside).1, Err(Refused::LinkTarget { .. })), "{name} {to}");
         }
         assert!(read(&[link("p/a", "../q/b")], Links::SameDirectory).1.is_err());

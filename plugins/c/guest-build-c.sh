@@ -106,10 +106,10 @@ downloads() {
     local trace=/run/in/.koval-trace
     grep -rqsiE --include=CMakeLists.txt --include='*.cmake' 'FetchContent_|ExternalProject_Add' "$SRC" || return 0
     echo "koval: the build failed; looking for sources that it would download"
-    timeout 300 "$@" -B /run/in/.koval-look -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DCMAKE_POLICY_DEFAULT_CMP0170=OLD \
+    timeout 60 "$@" -B /run/in/.koval-look -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DCMAKE_POLICY_DEFAULT_CMP0170=OLD \
         --trace-expand --trace-format=json-v1 "--trace-redirect=$trace" >/dev/null 2>&1 || true
     [ -f "$trace" ] || return 0
-    { grep -iE '"cmd":"(FetchContent_Declare|_*FetchContent_Populate|ExternalProject_Add)"' "$trace" || true; } \
+    { grep -aiE '"cmd":"(FetchContent_Declare|_*FetchContent_Populate|ExternalProject_Add)"' "$trace" || true; } \
         | awk 'length($0) < 8192 && n < 400 { n++; print }' > "$OUT/.koval-downloads" || true
 }
 

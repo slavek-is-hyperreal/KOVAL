@@ -90,6 +90,7 @@ pub enum ErrorCode {
     ExtLinkFailed,
     ExtLinkNotRedirected,
     SourceLimit,
+    FetchRefused,
     Infra,
     LogDown,
     Network,

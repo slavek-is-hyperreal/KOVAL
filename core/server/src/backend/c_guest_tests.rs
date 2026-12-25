@@ -257,3 +257,81 @@ install(TARGETS foo prog RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
     let o = Command::new(program).env_clear().output().unwrap();
     assert_eq!(text(&o), head);
 }
+
+const FETCHING: &str = "cmake_minimum_required(VERSION 3.14)
+project(t C)
+include(FetchContent)
+set(V 1.2)
+FetchContent_Declare(Alpha URL \"https://example.com/alpha-${V}.tar.gz\" DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_Declare(beta GIT_REPOSITORY https://example.com/beta.git GIT_TAG v${V} SOURCE_SUBDIR cmake)
+FetchContent_Declare(never GIT_REPOSITORY https://example.com/never.git GIT_TAG v1)
+FetchContent_MakeAvailable(Alpha beta)
+add_executable(prog main.c)
+target_link_libraries(prog alpha beta)
+install(TARGETS prog RUNTIME DESTINATION bin)
+";
+
+fn fetching_guest() -> Guest {
+    let g = Guest::new(&[("CMakeLists.txt", FETCHING), ("main.c", "int alpha(void); int beta(void); int main(void) { return alpha() + beta() != 3; }\n")]);
+    for (name, list, value) in [("Alpha", "", 1), ("beta", "cmake/", 2)] {
+        let lower = name.to_lowercase();
+        let dir = g.root.join("in/fetched").join(name);
+        std::fs::create_dir_all(dir.join(list)).unwrap();
+        std::fs::write(dir.join("x.c"), format!("int {lower}(void) {{ return {value}; }}\n")).unwrap();
+        let up = if list.is_empty() { "" } else { "../" };
+        std::fs::write(dir.join(list).join("CMakeLists.txt"), format!("add_library({lower} STATIC {up}x.c)\n")).unwrap();
+    }
+    g
+}
+
+/// The host's arguments, with the paths of this test's guest.
+fn fetch_args(g: &Guest, names: &[&str]) -> Vec<String> {
+    let sources: Vec<_> = names.iter().map(|n| schema::plan::FetchedSource { name: n.to_string(), ..Default::default() }).collect();
+    let args = crate::fetched::cmake_args(&sources).into_iter().map(|a| a.replace("/run/", &format!("{}/", g.root.display())));
+    std::iter::once("cmake".to_string()).chain(args).collect()
+}
+
+/// CMake takes the fetched sources without a change to the project.
+#[test]
+fn cmake_builds_with_the_sources_the_host_fetched() {
+    if !have(&["cmake", "make", "gcc"]) {
+        return;
+    }
+    let g = fetching_guest();
+    let args = fetch_args(&g, &["Alpha", "beta"]);
+    let (ok, log) = g.build(&[], &args.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(ok, "{log}");
+    assert!(Command::new(g.out().join("prog")).status().unwrap().success());
+    assert!(!g.out().join(".koval-downloads").exists(), "only a failed build is looked at");
+}
+
+/// A build that wanted to download fails as before, and says what it wanted,
+/// with the variables as CMake works them out.
+#[test]
+fn a_failed_cmake_build_names_its_downloads() {
+    if !have(&["cmake", "make", "gcc"]) {
+        return;
+    }
+    // Nothing named; and one of two.
+    for (named, want) in [(&[][..], &["Alpha", "beta"][..]), (&["Alpha"], &["Alpha", "beta"])] {
+        let g = fetching_guest();
+        let mut args = fetch_args(&g, named);
+        // No network in this test either.
+        args.push("-DFETCHCONTENT_FULLY_DISCONNECTED=ON".to_string());
+        let (ok, log) = g.build(&[], &args.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(!ok && log.contains("looking for sources"), "{log}");
+        let meta = g.root.join("meta");
+        crate::suggest::note_downloads(&meta, &g.out());
+        let note: serde_json::Value = serde_json::from_slice(&std::fs::read(meta.join("suggest.json")).unwrap()).unwrap();
+        let names: Vec<&str> = note["downloads"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap()).collect();
+        assert_eq!(names, want, "{named:?} {note}");
+        let alpha = &note["downloads"][0];
+        assert_eq!((alpha["url"].as_str(), alpha["problem"].as_str(), alpha["file"].as_str(), alpha["line"].as_u64()), (Some("https://example.com/alpha-1.2.tar.gz"), Some("no_digest"), Some("CMakeLists.txt"), Some(5)), "{note}");
+        let beta = &note["downloads"][1];
+        assert_eq!((beta["git_ref"].as_str(), beta["problem"].as_str()), (Some("v1.2"), Some("no_commit")), "{note}");
+    }
+    // A project that downloads nothing is not looked at a second time.
+    let g = Guest::new(&[("CMakeLists.txt", "cmake_minimum_required(VERSION 3.14)\nproject(t C)\nmessage(FATAL_ERROR no)\n")]);
+    let (ok, log) = g.build(&[], &["cmake"]);
+    assert!(!ok && !log.contains("looking for sources") && !g.out().join(".koval-downloads").exists(), "{log}");
+}

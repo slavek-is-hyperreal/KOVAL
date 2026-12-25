@@ -431,6 +431,25 @@ pub fn child_main(args: &[String]) -> i32 {
     }
 }
 
+/// `server __unpack-apart <archive> <directory> <bytes> <entries>`: as a build
+/// unpacks, sandbox included.
+pub fn apart_main(args: &[String]) -> i32 {
+    let [archive, into, bytes, entries] = args else { return 2 };
+    let (Ok(bytes), Ok(files)) = (bytes.parse(), entries.parse()) else { return 2 };
+    let limits = Limits { bytes, files, reserve: 0 };
+    match unpack_apart(Path::new(archive), Path::new(into), &limits, &Clock::start(Path::new(into), 120), &AtomicBool::new(false)) {
+        Ok(()) => 0,
+        Err(Refused(why)) => {
+            println!("refused: {why}");
+            1
+        }
+        Err(Stop(why)) => {
+            println!("stopped: {why}");
+            3
+        }
+    }
+}
+
 /// The program that decompresses what starts with these bytes; `None`: a tar
 /// that is not compressed.
 fn decompressor(start: &[u8]) -> Result<Option<&'static str>, String> {
