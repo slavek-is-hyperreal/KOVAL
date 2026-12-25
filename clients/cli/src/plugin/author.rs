@@ -163,9 +163,17 @@ fn measure(path: &Path, name: &str) -> Result<(u64, String), KovalError> {
     Ok((size, koval_provenance::hex(&sha.finalize())))
 }
 
+/// A folder that is ready to be packed.
+struct Source {
+    bytes: Vec<u8>,
+    manifest: Manifest,
+    /// Where each file of the list stands.
+    paths: BTreeMap<String, PathBuf>,
+}
+
 /// The author's `manifest.json` (without sizes, digests and signers) with
 /// these filled in, as the canonical bytes that will be signed.
-fn manifest_of(dir: &Path, publisher: &Publisher) -> Result<(Vec<u8>, Manifest, BTreeMap<String, PathBuf>), KovalError> {
+fn manifest_of(dir: &Path, publisher: &Publisher) -> Result<Source, KovalError> {
     let (source, _) = read_plain(&dir.join(SOURCE), MAX_MANIFEST as u64)?;
     let mut m: Value = serde_json::from_slice(&source).map_err(|e| usage(text!("manifest.json is not JSON: {why}", why = shown(&e.to_string()))))?;
     let form = || usage(text!("manifest.json is an object with a list `files` of {{\"path\": ..., \"role\": ...}}"));
@@ -221,7 +229,7 @@ fn manifest_of(dir: &Path, publisher: &Publisher) -> Result<(Vec<u8>, Manifest, 
     list.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
     let bytes = koval_provenance::jcs::canonicalize(&m).map_err(|_| usage(text!("manifest.json holds a number that is not whole or is too large")))?;
     let manifest = Manifest::parse(&bytes).map_err(refused)?;
-    Ok((bytes, manifest, paths))
+    Ok(Source { bytes, manifest, paths })
 }
 
 /// Writes through a new file beside the target, so that no half file stays.
@@ -242,7 +250,7 @@ fn replace(target: &Path, write: impl FnOnce(&mut std::fs::File) -> Result<(), K
 
 pub fn pack(dir: &Path, publisher: &Path, output: &Path) -> Result<Done, KovalError> {
     let publisher = read_publisher(publisher)?;
-    let (bytes, manifest, paths) = manifest_of(dir, &publisher)?;
+    let Source { bytes, manifest, paths } = manifest_of(dir, &publisher)?;
     let target = output.join(format!("{}-{}{UNSIGNED_SUFFIX}", manifest.id, manifest.version));
     let size = replace(
         &target,
