@@ -216,6 +216,7 @@ mod tests {
     fn every_program_the_server_starts_is_accounted_for() {
         #[rustfmt::skip]
         let known: &[(&str, &str, &str)] = &[
+            (r#"advisories/tests.rs"#, r#""dpkg""#, r#"only in a test: compares our order of Debian versions with dpkg's"#),
             (r#"backend/rust.rs"#, r#""cargo""#, r#"build without a VM: its version is the toolchain field"#),
             (r#"backend/rust.rs"#, r#"tool"#, r#"`rustc -vV` / `cargo -vV`: the toolchain field"#),
             (r#"backend/rust.rs"#, r#""tar""#, r#"packs a build without a VM; the files in the archive do not depend on it"#),
