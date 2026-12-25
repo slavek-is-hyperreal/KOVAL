@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "roles": {
+    "auditor": {
+      "description": "Sees every job and the audit log, changes nothing",
+      "allow": ["self.read", "job.read:all", "plugin.read", "audit.read"]
+    },
+    "plugin-keeper": {"description": "Brings plugins in; somebody else authorizes them", "allow": ["self.read", "plugin.read", "plugin.import"]},
+    "report-reader": {
+      "description": "Own jobs and the doctor's reports about them; the last action comes from a plugin",
+      "allow": ["self.read", "job.read:own", "doctor.report.read"]
+    }
+  },
+  "providers": [
+    {
+      "issuer": "https://id.example.org/realms/koval",
+      "audience": "koval-api",
+      "sign_in_algs": ["ES384"],
+      "token": "access",
+      "roles_at": ["resource_access", "koval-api", "roles"],
+      "client_at": ["azp"],
+      "subject_at": ["sub"],
+      "map": [
+        {"provider_role": "koval-read", "koval_roles": ["koval-read"]},
+        {"provider_role": "koval-build", "koval_roles": ["koval-build"]},
+        {"provider_role": "koval-admin", "koval_roles": ["koval-admin"]},
+        {"provider_role": "company-security", "koval_roles": ["auditor"]},
+        {"provider_role": "company-tooling", "koval_roles": ["koval-build", "plugin-keeper"]},
+        {"provider_role": "company-support", "koval_roles": ["report-reader"]}
+      ],
+      "people": [],
+      "clients": {
+        "koval-cli": {"ceiling": ["koval-admin"], "protected_place": true},
+        "koval-panel": {"ceiling": ["koval-admin"], "protected_place": true},
+        "somebody-elses-gui": {"ceiling": ["koval-build"]}
+      },
+      "services": [
+        {"client": "ci-nightly", "subject": "00000000-0000-0000-0000-000000000003", "ceiling": ["koval-build"]}
+      ]
+    }
+  ]
+}

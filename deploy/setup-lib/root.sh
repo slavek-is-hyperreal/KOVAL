@@ -8,11 +8,19 @@
 #   root.sh backup <data dir> <stamp>                      settings and database, before a change
 #   root.sh copy-toolchain <dir> <destination>             Rust toolchain the service user can read
 #   root.sh copy-images <destination> <file> ...           guest kernel and root filesystems
+#   root.sh keys <data dir>                                keys that sign build results, made by the server's own
+#                                                          command as the service user; existing ones stay
+#   root.sh apparmor-bwrap                                 the distribution's AppArmor profile for bwrap, loaded;
+#                                                          without the file here, that one file is taken out of the
+#                                                          package apparmor-profiles, which is not installed
 set -euo pipefail
 umask 022
 R=${KOVAL_SETUP_TEST_ROOT:-}   # tests only; sudo does not pass it on
 ETC=$R/etc/koval
 own() { [ "$(id -u)" -ne 0 ] || chown "$@"; }
+say() {   # say <English> <Polish>
+    case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in pl*|PL*) printf '%s\n' "$2" ;; *) printf '%s\n' "$1" ;; esac
+}
 leftover() {   # leftover <file> <key>: the value is what install-service.sh once took from an earlier template, and no file is there
     local v; v=$(sed -n "s/^$2=//p" "$1" | tail -n 1)
     [[ $v == */koval-c-trixie.squashfs ]] && [ ! -f "$R$v" ]
@@ -106,6 +114,43 @@ copy-images)
         if [ -e "$to" ]; then echo "$(basename "$f") is already there"; continue; fi
         cp -- "$f" "$to.partial"; chmod 0644 "$to.partial"; mv -f -- "$to.partial" "$to"
     done
+    ;;
+keys)
+    data=$2
+    setting() { [ ! -r "$ETC/server.env" ] || sed -n "s/^$1=//p" "$ETC/server.env" | tail -n 1 | tr -d "\"' \t\r"; }
+    under() { case $1 in /*) echo "$R$1" ;; *) echo "$R$data/$1" ;; esac; }   # relative to the service's directory
+    db=$(setting KOVAL_DB); dir=$(setting KOVAL_PROVENANCE_KEYS_DIR)
+    env=("KOVAL_DB=$(under "${db:-$data/db/koval.db}")")
+    [ -z "$dir" ] || env+=("KOVAL_PROVENANCE_KEYS_DIR=$(under "$dir")")
+    # as the service user: the files are then its own, mode 0600 in a directory of mode 0700, and nobody else's
+    as=(); [ "$(id -u)" -ne 0 ] || as=(runuser -u koval --)
+    keys() { "${as[@]}" env "${env[@]}" "$R/usr/local/lib/koval/koval-server" admin provenance-keys "$@"; }
+    cd "$R$data"
+    list=$(keys list)
+    if [ -z "$list" ]; then keys generate; exit; fi
+    say "keys are there already, left as they are:" "klucze już są, zostawiam je bez zmian:"
+    printf '%s\n' "$list"
+    grep -q '^active' <<< "$list" || say "none of them is active: see docs/provenance.md, then: server admin provenance-keys rotate" \
+        "żaden nie jest aktywny: zobacz docs/provenance.md, potem: server admin provenance-keys rotate"
+    ;;
+apparmor-bwrap)
+    name=bwrap-userns-restrict; dir=$R/etc/apparmor.d; to=$dir/$name
+    [ ! -e "$dir/disable/$name" ] || { say "$name was switched off ($dir/disable/$name): left that way" \
+        "$name ktoś wyłączył ($dir/disable/$name): zostawiam wyłączony" >&2; exit 1; }
+    if [ ! -e "$to" ]; then
+        src=$R/usr/share/apparmor/extra-profiles/$name
+        if [ ! -f "$src" ]; then
+            # installing the package would bring its other profiles too: only this file is taken out of it
+            tmp=$(mktemp -d); trap 'rm -r -- "$tmp"' EXIT
+            (cd "$tmp" && apt-get download apparmor-profiles && dpkg-deb -x apparmor-profiles_*.deb x)
+            src=$tmp/x/usr/share/apparmor/extra-profiles/$name
+            [ -f "$src" ] || { say "the package apparmor-profiles of this system holds no $name" \
+                "pakiet apparmor-profiles tego systemu nie zawiera $name" >&2; exit 1; }
+        fi
+        install -m 0644 "$src" "$to"
+    fi
+    apparmor_parser -r -W "$to"
+    say "AppArmor: $name loaded (/etc/apparmor.d/$name)" "AppArmor: załadowany $name (/etc/apparmor.d/$name)"
     ;;
 *)
     echo "usage: see the head of $0" >&2; exit 2 ;;

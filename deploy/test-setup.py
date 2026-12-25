@@ -55,6 +55,7 @@ answer_server() {
 }
 case $1 in
     */setup-lib/root.sh) exec "$@" ;;
+    systemd-run) [ ! -e "$FAKE/userns_denied" ] || { echo "bwrap: setting up uid map: Permission denied" >&2; exit 1; } ;;
     apt-get) shift 3; for p in "$@"; do case $p in
         bubblewrap) cp "$FAKE/ok" "$FAKE/bin/bwrap" ;; squashfs-tools) cp "$FAKE/ok" "$FAKE/bin/unsquashfs" ;; esac; done ;;
     */setup-host.sh)
@@ -82,6 +83,22 @@ case $1 in
 esac
 '''
 
+# a fake koval-server: only the command for the provenance keys, as core/server/src/provenance.rs behaves
+SERVER = r'''#!/bin/bash
+[ "$1 $2" = "admin provenance-keys" ] || exit 0
+d=${KOVAL_PROVENANCE_KEYS_DIR:-$(dirname "$KOVAL_DB")/provenance-keys}
+case $3 in
+    list) [ ! -f "$d/keys.json" ] || grep -o '"alg":"[^"]*","status":"[^"]*","keyid":"[^"]*"' "$d/keys.json" |
+        sed 's/"alg":"\([^"]*\)","status":"\([^"]*\)","keyid":"\([^"]*\)"/\2 \1 \3/' ;;
+    generate) ! grep -qs '"status":"active"' "$d/keys.json" || { echo "active provenance keys already exist" >&2; exit 1; }
+        mkdir -p "$d"; chmod 700 "$d"; (umask 077; echo secret > "$d/ml-dsa-87-aa.key"; echo secret > "$d/slh-dsa-bb.key")
+        echo '{"keys":[{"alg":"ML-DSA-87","status":"active","keyid":"koval:ml-dsa-87:sha384:aa11"},{"alg":"SLH-DSA-SHA2-256s","status":"active","keyid":"koval:slh-dsa-sha2-256s:sha384:bb22"}]}' > "$d/keys.json"
+        echo "Provenance keys generated in $d (directory 0700, secret files 0600):"
+        echo "  ML-DSA-87  koval:ml-dsa-87:sha384:aa11"; echo "  SLH-DSA-SHA2-256s  koval:slh-dsa-sha2-256s:sha384:bb22" ;;
+    *) exit 2 ;;
+esac
+'''
+
 FAKES = {
     "uname": '[ "$1" = -m ] && echo x86_64 || echo Linux',
     "df": 'printf "Filesystem 1G-blocks Used Available Capacity Mounted\\nx 500G 1G %sG 1%% /\\n" "$(cat "$FAKE/free")"',
@@ -94,13 +111,15 @@ case $url in
     */auth/config) [ -s "$FAKE/server_mode" ] || exit 7
         issuer=null; [ ! -s "$FAKE/issuer" ] || issuer="\"$(cat "$FAKE/issuer")\""
         echo "{\"schema\":1,\"mode\":\"$(cat "$FAKE/server_mode")\",\"issuer\":$issuer,\"cli_client_id\":\"koval-cli\"}" ;;
+    */keys) [ -s "$FAKE/server_mode" ] && [ ! -e "$FAKE/no_keys_route" ] || exit 22
+        cat "$KOVAL_SETUP_TEST_ROOT/srv/koval/db/provenance-keys/keys.json" 2>/dev/null || echo '{"keys":[]}' ;;
     */.well-known/openid-configuration) [ -e "$FAKE/kc_up" ] || exit 7; echo '{"issuer":"x"}' ;;
     *) echo "fake: unexpected curl $*" >&2; exit 7 ;;
 esac''',
     "docker": '[ "$1 $2" = "compose version" ] || { echo "fake: unexpected docker $*" >&2; echo "$*" >> "$FAKE/bad"; exit 1; }',
     "systemctl": 'echo "fake: unexpected systemctl $*" >&2; echo "$*" >> "$FAKE/bad"; exit 1',
     "cargo": r'''echo "cargo $*" >> "$FAKE/user.log"; mkdir -p "$CARGO_TARGET_DIR/release"
-cp "$FAKE/ok" "$CARGO_TARGET_DIR/release/server"; cp "$FAKE/koval" "$CARGO_TARGET_DIR/release/koval"''',
+cp "$FAKE/server" "$CARGO_TARGET_DIR/release/server"; cp "$FAKE/koval" "$CARGO_TARGET_DIR/release/koval"''',
     "rustup": r'''case "$1 $2" in
     "toolchain list") [ -e "$FAKE/toolchain" ] && echo "1.101.0-x86_64-unknown-linux-gnu"; true ;;
     "toolchain install") echo "rustup $*" >> "$FAKE/user.log"; : > "$FAKE/toolchain" ;;
@@ -113,14 +132,20 @@ for a in "$@"; do
         token-admin) [ -e "$FAKE/token_admin" ]; exit ;; esac
 done
 exec REAL_PYTHON "$@"''',
-    "apt-get": "exit 1",
+    "apt-get": r'''[ "$1 $2" = "download apparmor-profiles" ] || exit 1
+echo "apt-get $*" >> "$FAKE/user.log"; : > apparmor-profiles_1_all.deb''',
+    "dpkg-deb": r'''mkdir -p "$3/usr/share/apparmor/extra-profiles"
+echo "profile bwrap /usr/bin/bwrap {}" > "$3/usr/share/apparmor/extra-profiles/bwrap-userns-restrict"''',
 }
 # only the Firecracker release is unpacked by the wizard itself
 FAKES["tar"] = r'''while [ $# -gt 0 ]; do [ "$1" != -C ] || to=$2; shift; done
 mkdir -p "$to/release-v1.18.0-x86_64"; : > "$to/release-v1.18.0-x86_64/firecracker-v1.18.0-x86_64"'''
+FAKES["apparmor_parser"] = 'echo "apparmor_parser $*" >> "$FAKE/user.log"; rm -f "$FAKE/userns_denied"'
+USERNS = '[ ! -e "$FAKE/userns_denied" ] || { echo "bwrap: setting up uid map: Permission denied" >&2; exit 1; }'
 for name in ("git", "bwrap", "unsquashfs", "mkfs.ext4", "cc", "visudo"):
     FAKES[name] = "exit 0"
 FAKES["git"] = 'echo "git version 2.43.0"'
+FAKES["bwrap"] = USERNS
 
 
 # only while install-service.sh runs: it believes it is root, and nothing it does reaches the real machine
@@ -150,6 +175,7 @@ class System:
             write(os.path.join(self.fake, "rootbin", name),
                   "#!/bin/bash\n" + body.replace("REAL_INSTALL", shutil.which("install")) + "\n")
         write(self.fake + "/ok", "#!/bin/bash\nexit 0\n")
+        write(self.fake + "/server", SERVER)
         write(self.fake + "/koval", KOVAL.replace("$REAL_PYTHON", sys.executable))
         write(self.fake + "/sysroot/bin/cargo", "#!/bin/bash\n")
         for name, text in (("free", "200"), ("ports", ""), ("server_mode", ""), ("kc_state", "admins=0 second_factor=no"),
@@ -757,6 +783,175 @@ check("token check: an administrator's login", helper("token-admin", session(cla
 for name, change in (("no role", {"resource_access": {}}), ("roles elsewhere", {"resource_access": {}, "roles": ["koval-admin"]}),
                      ("another audience", {"aud": "x"}), ("another client", {"azp": "x"})):
     check("token check: %s is no administrator" % name, helper("token-admin", session({**claims, **change}), *args)[0] != 0)
+
+# ---- the keys that sign build results --------------------------------------------------------------------------
+KEYS = "srv/koval/db/provenance-keys/keys.json"
+
+
+def keys_of(s):
+    return s.get(KEYS, True)
+
+
+s = System()
+rc, out = s.run("--yes")
+check("a new installation makes the signing keys and shows their fingerprints", rc == 0 and keys_of(s)
+      and "koval:ml-dsa-87:sha384:aa11" in out and "koval:slh-dsa-sha2-256s:sha384:bb22" in out, out)
+check("... says where the public ones are and that the secret ones belong into a backup",
+      "http://127.0.0.1:8090/keys" in out and "backup" in out and "/srv/koval/db/provenance-keys" in out, out)
+made = keys_of(s)
+s.set("sudo.log", "")
+rc, out = s.run("--yes")
+check("run again: the keys are left alone", rc == 0 and keys_of(s) == made and not s.sudo(), out + str(s.sudo()))
+rc, out = s.run("--check")
+check("--check: a server with keys is fine", rc == 0 and re.search(r"OK +signing keys", out), out)
+
+
+def keyless(**answers):
+    s = old_installation("oidc")
+    s.put("usr/local/lib/koval/koval-server", SERVER)
+    os.chmod(s.root + "/usr/local/lib/koval/koval-server", 0o755)
+    os.remove(s.fake + "/old_server")
+    s.answers.update(answers)
+    return s
+
+
+s = keyless()
+s.set("no_keys_route", "1")
+rc, out = s.run("--yes")
+check("a server that shows no key list: the closing screen says it cannot tell", "Cannot tell whether" in out, out)
+s = keyless()
+before = s.snapshot()
+rc, out = s.run("--check")
+check("--check names a server without keys, without root", rc == 0 and re.search(r"note +signing keys +NONE", out)
+      and not s.sudo() and s.snapshot() == before, out)
+rc, out = s.run("--check", lang="pl_PL.UTF-8")
+check("... in Polish", "klucze podpisu" in out and "BRAK" in out, out)
+s.set("no_keys_route", "1")
+rc, out = s.run("--check")
+check("--check: a server that shows no key list is not called fine", re.search(r"note +signing keys +cannot tell", out), out)
+
+s = keyless()
+rc, out = s.run("--yes")
+check("upgrade, unattended, not asked for: no keys, and it is said", rc == 0 and not keys_of(s) and "NOT signed" in out
+      and "signing_keys=yes" in out, out)
+s = keyless(signing_keys="yes")
+rc, out = s.run("--yes")
+check("upgrade with signing_keys=yes: the keys are made", rc == 0 and keys_of(s) and "koval:ml-dsa-87" in out
+      and any("root.sh keys" in l for l in s.sudo()), out)
+s = keyless()
+s.put(KEYS, '{"keys":[{"alg":"ML-DSA-87","status":"revoked","keyid":"koval:x"}]}\n')
+s.answers["signing_keys"] = "yes"
+made = keys_of(s)
+rc, out = s.run("--yes")
+check("revoked keys only: nothing is made, rotate is named", rc == 0 and keys_of(s) == made and "rotate" in out, out)
+
+
+def root_sh(s, *args):
+    env = {"PATH": s.fake + "/bin", "KOVAL_SETUP_TEST_ROOT": s.root, "LANG": "C.UTF-8", "FAKE": s.fake}
+    p = subprocess.run([shutil.which("bash"), REPO + "/deploy/setup-lib/root.sh", *args], env=env, capture_output=True,
+                       text=True, timeout=60)
+    return p.returncode, p.stdout + p.stderr
+
+
+s = keyless()
+os.makedirs(s.root + "/srv/koval", exist_ok=True)
+rc, out = root_sh(s, "keys", "/srv/koval")
+check("root.sh keys makes them for an installation that has none", rc == 0 and keys_of(s), out)
+os.makedirs(os.path.dirname(s.root + "/" + KEYS), exist_ok=True)
+with open(os.path.join(os.path.dirname(s.root + "/" + KEYS), "ml-dsa-87-aa.key"), "w") as f:
+    f.write("first")
+rc2, out2 = root_sh(s, "keys", "/srv/koval")
+check("existing keys are never overwritten", rc == 0 and rc2 == 0 and "left as they are" in out2
+      and s.get(os.path.dirname(KEYS) + "/ml-dsa-87-aa.key", True) == "first", out + out2)
+s = keyless()
+with open(s.root + "/etc/koval/server.env", "a") as f:
+    f.write("KOVAL_PROVENANCE_KEYS_DIR=/srv/koval/mykeys\n")
+rc, out = root_sh(s, "keys", "/srv/koval")
+check("the server's own key directory is used", rc == 0 and s.get("srv/koval/mykeys/keys.json", True), out)
+
+s = System()
+rc, out = by_hand(s)
+check("installed by hand: said that nothing is signed yet", rc == 0 and "signs nothing" in out, out)
+
+# ---- Ubuntu's limit on user namespaces (AppArmor) and bwrap ------------------------------------------------------
+EXTRA = "usr/share/apparmor/extra-profiles/bwrap-userns-restrict"
+PROFILE = "etc/apparmor.d/bwrap-userns-restrict"
+
+
+def restricted(extra=True, denied=True, **answers):
+    s = System()
+    s.put("proc/sys/kernel/apparmor_restrict_unprivileged_userns", "1\n")
+    s.put("proc/self/attr/current", "unconfined\n")
+    os.makedirs(s.root + "/etc/apparmor.d")
+    if extra:
+        s.put(EXTRA, "profile bwrap /usr/bin/bwrap {}\n")
+    if denied:
+        s.set("userns_denied", "1")
+    s.answers.update(answers)
+    return s
+
+
+s = restricted()
+before = s.snapshot()
+rc, out = s.run("--check")
+check("--check: AppArmor refuses bwrap: said, and nothing is changed", re.search(r"missing +bwrap sandbox +AppArmor", out)
+      and not s.sudo() and s.snapshot() == before, out)
+rc, out = s.run("--check", lang="pl_PL.UTF-8")
+check("... in Polish", re.search(r"brak +piaskownica bwrap", out), out)
+
+s = restricted()
+rc, out = s.run("--yes")
+check("no consent: no system file of AppArmor is touched, and it is said", rc == 0 and not s.get(PROFILE, True)
+      and not any("apparmor" in l or "systemd-run" in l for l in s.sudo()) and "apparmor=yes" in out
+      and "Rust projects will NOT build" in out, out)
+
+s = restricted(apparmor="yes")
+rc, out = s.run("--yes")
+done = [l for l in s.sudo() if not l.startswith("cat ")]
+check("consent: the distribution's profile for bwrap is installed and loaded", rc == 0
+      and s.get(PROFILE, True) == s.get(EXTRA, True) and "apparmor_parser -r" in s.get("user.log"), out)
+check("... then tried as the service user", any(l.startswith("systemd-run") and "--uid=koval" in l for l in done), done)
+check("... all of it in the plan beforehand", planned(out) == done[:-1], "\n".join(planned(out) + ["---"] + done))
+check("... and the switch for the whole machine is never used", not any("sysctl" in l for l in done), done)
+
+s = restricted(extra=False, apparmor="yes")
+rc, out = s.run("--yes")
+check("no profile here: that one file is named as a download and taken", rc == 0 and "apparmor-profiles" in
+      out.split("== The plan ==")[0] and "apt-get download apparmor-profiles" in s.get("user.log")
+      and s.get(PROFILE, True), out)
+check("... and the package itself is not installed", not any("apt-get install" in l for l in s.sudo()), s.sudo())
+
+s = restricted(apparmor="yes")
+s.put(PROFILE, "# mine\nprofile bwrap /usr/bin/bwrap {}\n")
+rc, out = s.run("--yes")
+check("a profile that is there is loaded, never overwritten", rc == 0 and s.get(PROFILE, True).startswith("# mine"), out)
+
+s = restricted(apparmor="yes")
+s.put("etc/apparmor.d/disable/bwrap-userns-restrict", "")
+rc, out = s.run("--yes")
+check("a profile somebody switched off stays off", rc == 0 and not s.get(PROFILE, True) and "switched off" in out, out)
+
+s = restricted(denied=False)
+rc, out = s.run("--yes")
+check("restriction on but bwrap works: no profile, only the service's try", rc == 0 and not s.get(PROFILE, True)
+      and any(l.startswith("systemd-run") for l in s.sudo()), out)
+
+s = System()
+s.set("userns_denied", "1")
+rc, out = s.run("--check")
+check("bwrap fails without that restriction: reported, AppArmor not blamed", rc == 1
+      and re.search(r"STOPS +bwrap sandbox", out) and "Permission denied" in out and "AppArmor" not in out, out)
+
+s = restricted(denied=False, extra=False)
+s.put(PROFILE, "profile bwrap /usr/bin/bwrap {}\n")
+s.put("proc/self/attr/current", "code (unconfined)\n")
+rc, out = s.run("--check")
+check("a terminal with its own AppArmor profile proves nothing: said", "cannot tell from this terminal" in out, out)
+
+s = restricted()
+rc, out = s.run(stdin="\n\n\nnone\n\ny\nn\n")
+check("asked on a terminal, and Enter means no", "== AppArmor and bwrap ==" in out and "Not allowed" in out
+      and "apparmor-bwrap" not in out and not s.sudo(), out)
 
 check("nothing ever ran docker or systemctl outside sudo", not s.get("bad"), s.get("bad"))
 print("failed: %d" % failed)
