@@ -13,6 +13,7 @@ mod check;
 mod elf;
 mod image;
 mod inspect;
+mod limited;
 mod screen;
 
 pub use screen::Done;
@@ -59,7 +60,7 @@ enum PluginSubcommands {
         #[arg(long, value_name = "DIR", default_value = ".")]
         output: PathBuf,
     },
-    /// Examine a package before trusting it. It never says "safe". Exit 0 nothing found, 5 warnings, 20 errors
+    /// Examine a package before trusting it. It never says "safe". Exit 0 nothing found, 5 warnings, 20 errors, 21 not all judged
     Check {
         /// The package (.kovalplugin), or a packed file that is not signed yet
         file: PathBuf,

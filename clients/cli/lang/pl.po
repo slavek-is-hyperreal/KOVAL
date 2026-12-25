@@ -1535,6 +1535,10 @@ msgid "'{path}' already exists: name a new folder for the keys"
 msgstr "'{path}' już istnieje: podaj nowy folder na klucze"
 
 #: clients/cli/src/plugin/author.rs
+msgid "'{path}' is not a folder of your own"
+msgstr "'{path}' nie jest Twoim folderem"
+
+#: clients/cli/src/plugin/author.rs
 msgid "'{path}' is open to other users (mode {mode}): it must be for its owner only"
 msgstr "'{path}' jest dostępny dla innych użytkowników (tryb {mode}): ma być tylko dla właściciela"
 
@@ -1591,12 +1595,24 @@ msgid "manifest.json holds a number that is not whole or is too large"
 msgstr "manifest.json zawiera liczbę niecałkowitą albo za dużą"
 
 #: clients/cli/src/plugin/author.rs
+msgid "'{path}' already exists: remove it or choose another --output"
+msgstr "'{path}' już istnieje: usuń go albo wybierz inne --output"
+
+#: clients/cli/src/plugin/author.rs
 msgid "this file is signed already: sign what `koval plugin pack` wrote"
 msgstr "ten plik jest już podpisany: podpisz to, co zapisał `koval plugin pack`"
 
 #: clients/cli/src/plugin/check.rs
+msgid "it is not signed, and a publisher file was given"
+msgstr "nie jest podpisana, a podano plik wydawcy"
+
+#: clients/cli/src/plugin/check.rs
 msgid "the file given with --against is not a package that can be read"
 msgstr "pliku podanego w --against nie da się odczytać jako paczki"
+
+#: clients/cli/src/plugin/check.rs
+msgid "stopped before the check was done"
+msgstr "przerwano przed końcem badania"
 
 #: clients/cli/src/plugin/mod.rs
 msgid "'{path}': {e}"
@@ -1605,14 +1621,6 @@ msgstr "'{path}': {e}"
 #: clients/cli/src/plugin/screen.rs
 msgid "Plugin {id} {version}, {kind}, publisher {publisher} (its own words)"
 msgstr "Wtyczka {id} {version}, {kind}, wydawca {publisher} (jej słowa)"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "nothing"
-msgstr "nic"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "Asks for: {permissions}. Sends to: {servers}."
-msgstr "Prosi o: {permissions}. Wysyła do: {servers}."
 
 #: clients/cli/src/plugin/screen.rs
 msgid "The file cannot be read as a plugin package."
@@ -1635,6 +1643,38 @@ msgid "Signatures: REFUSED."
 msgstr "Podpisy: ODRZUCONE."
 
 #: clients/cli/src/plugin/screen.rs
+msgid "Digest: {digest}"
+msgstr "Skrót: {digest}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Result: ERROR."
+msgstr "Wynik: BŁĄD."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Result: NOT ALL COULD BE JUDGED."
+msgstr "Wynik: NIE WSZYSTKO DAŁO SIĘ OCENIĆ."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Result: warnings."
+msgstr "Wynik: ostrzeżenia."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Result: nothing found."
+msgstr "Wynik: nic nie znaleziono."
+
+#: clients/cli/src/plugin/screen.rs
+msgid "nothing"
+msgstr "nic"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "and {count} more"
+msgstr "i jeszcze {count}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "Asks for: {permissions}. Sends to: {servers}."
+msgstr "Prosi o: {permissions}. Wysyła do: {servers}."
+
+#: clients/cli/src/plugin/screen.rs
 msgid "Compared with version {version}."
 msgstr "Porównano z wersją {version}."
 
@@ -1655,18 +1695,6 @@ msgid "WARNING"
 msgstr "UWAGA"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "Result: ERROR."
-msgstr "Wynik: BŁĄD."
-
-#: clients/cli/src/plugin/screen.rs
-msgid "Result: warnings."
-msgstr "Wynik: ostrzeżenia."
-
-#: clients/cli/src/plugin/screen.rs
-msgid "Result: nothing found."
-msgstr "Wynik: nic nie znaleziono."
-
-#: clients/cli/src/plugin/screen.rs
 msgid "This is not a proof of safety: choices made while running are not seen."
 msgstr "To nie dowód bezpieczeństwa: decyzji w trakcie działania tu nie widać."
 
@@ -1681,6 +1709,10 @@ msgstr "(i jeszcze {count} miejsc)"
 #: clients/cli/src/plugin/screen.rs
 msgid "... and {count} more of the kind {kind} (--all lists them)"
 msgstr "... i jeszcze {count} rodzaju {kind} (--all je wypisze)"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "{count} more of the kind {kind} were not kept: too many"
+msgstr "jeszcze {count} rodzaju {kind} nie zachowano: za dużo"
 
 #: clients/cli/src/plugin/screen.rs
 msgid "import network functions"
@@ -1813,6 +1845,54 @@ msgstr "obejrzano tylko CZĘŚCIOWO, części nie udało się rozpakować lub od
 #: clients/cli/src/plugin/screen.rs
 msgid "NOT LOOKED AT, it could not be unpacked: {file}"
 msgstr "NIE OBEJRZANO, nie udało się rozpakować: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT JUDGED, too large to read here: {file}"
+msgstr "NIEOCENIONE, za duży, by go tu przeczytać: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT JUDGED, the package holds more than is read; from here: {file}"
+msgstr "NIEOCENIONE, paczka ma więcej danych, niż się czyta; od tego miejsca: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT JUDGED, the reading stopped at a limit of memory or time: much was not looked at"
+msgstr "NIEOCENIONE, czytanie zatrzymał limit pamięci lub czasu: wiele nie zostało obejrzane"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT JUDGED, a program of a form that cannot be read: {file}"
+msgstr "NIEOCENIONE, program w postaci, której nie da się przeczytać: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT JUDGED, the program's symbol tables disagree or are cut: {file}"
+msgstr "NIEOCENIONE, tablice symboli programu są sprzeczne lub ucięte: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT JUDGED, the program's executable parts overlap or are cut: {file}"
+msgstr "NIEOCENIONE, wykonywalne części programu nachodzą na siebie lub są ucięte: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT JUDGED, there are bytes after the end of the file system: {file}"
+msgstr "NIEOCENIONE, za końcem systemu plików są jeszcze bajty: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT JUDGED, extended file attributes (such as capabilities) are not read: {file}"
+msgstr "NIEOCENIONE, rozszerzonych atrybutów plików (np. uprawnień capabilities) się nie czyta: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "NOT JUDGED, it could not be read: {file}"
+msgstr "NIEOCENIONE, nie dało się przeczytać: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "the program that KOVAL starts uses the network: {file}"
+msgstr "program uruchamiany przez KOVAL-a używa sieci: {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "every program is made to load a library named in {file}"
+msgstr "każdy program ma ładować bibliotekę wskazaną w {file}"
+
+#: clients/cli/src/plugin/screen.rs
+msgid "the image has no list of its packages"
+msgstr "obraz nie ma listy swoich pakietów"
 
 #: clients/cli/src/plugin/screen.rs
 msgid "a script that uses the network names {value}, not in sends_to: {file}"
@@ -2357,8 +2437,8 @@ msgid "Where to write the package"
 msgstr "Gdzie zapisać paczkę"
 
 #: koval --help
-msgid "Examine a package before trusting it. It never says \"safe\". Exit 0 nothing found, 5 warnings, 20 errors"
-msgstr "Zbadaj paczkę, zanim jej zaufasz. Nigdy nie mówi \"bezpieczna\". Kod 0: nic nie znaleziono, 5: ostrzeżenia, 20: błędy"
+msgid "Examine a package before trusting it. It never says \"safe\". Exit 0 nothing found, 5 warnings, 20 errors, 21 not all judged"
+msgstr "Zbadaj paczkę, zanim jej zaufasz. Nigdy nie mówi \"bezpieczna\". Kod 0: nic nie znaleziono, 5: ostrzeżenia, 20: błędy, 21: nie wszystko dało się ocenić"
 
 #: koval --help
 msgid "The package (.kovalplugin), or a packed file that is not signed yet"
