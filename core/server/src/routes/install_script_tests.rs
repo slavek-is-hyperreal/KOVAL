@@ -364,7 +364,11 @@ impl Machine {
     /// The same in a terminal, where `typed` is typed.
     fn run_in_a_terminal(&self, served: Served, typed: &str, edit: impl Fn(String) -> String) -> Run {
         let (url, seen) = serve(served);
-        let script = render_install_script(include_str!("../assets/install.sh"), &url, "https://example.com/p", "main", ProbeChoice::default()).unwrap();
+        self.run_in_a_terminal_at(&url, &seen, typed, edit)
+    }
+
+    fn run_in_a_terminal_at(&self, url: &str, seen: &Mutex<Vec<String>>, typed: &str, edit: impl Fn(String) -> String) -> Run {
+        let script = render_install_script(include_str!("../assets/install.sh"), url, "https://example.com/p", "main", ProbeChoice::default()).unwrap();
         std::fs::write(self.root.join("install.sh"), edit(script)).unwrap();
         let shell = match self.shell {
             Shell::Busybox => format!("{} sh", program("busybox").unwrap().display()),
@@ -1187,12 +1191,18 @@ impl Machine {
         std::fs::read_to_string(self.root.join("home/.local").join(path)).unwrap()
     }
 
-    /// The way for all users with directories of the test, and a `sudo` that only starts what it is given.
+    /// The way for all users with directories of the test, and a `sudo` that only starts what it is given; `ldconfig`
+    /// does its work in the test's directory of libraries, without the list of the system.
     fn for_all_users(&self, entries: &[Entry], typed: &str) -> Run {
+        let (url, seen) = serve(Served::of(entries));
+        self.for_all_users_at(&url, &seen, typed)
+    }
+
+    fn for_all_users_at(&self, url: &str, seen: &Mutex<Vec<String>>, typed: &str) -> Run {
         let root = self.root.display().to_string();
-        self.script("sudo", &format!("printf '%s\\n' \"$*\" >> '{root}/sudo-called'\ncase \"$*\" in *ldconfig*) exit 0 ;; esac\nexec \"$@\""));
+        self.script("sudo", &format!("printf '%s\\n' \"$*\" >> '{root}/sudo-called'\ncase \"$*\" in *ldconfig*) exec /sbin/ldconfig -nN '{root}/local/lib' ;; esac\nexec \"$@\""));
         let here = |s: String| s.replace("\"/usr/local/bin\"", &format!("\"{root}/local/bin\"")).replace("\"/var/lib/", &format!("\"{root}/var/"));
-        self.run_in_a_terminal(Served::of(entries), typed, here)
+        self.run_in_a_terminal_at(url, seen, typed, here)
     }
 }
 
@@ -1307,19 +1317,24 @@ fn installer_updates_all_its_own_files_without_a_question() {
     }
 }
 
-/// For all users: a library that every program would load instead of the system's, whatever its file is called.
-#[test]
-fn installer_for_all_users_asks_about_libraries_of_the_system() {
+/// A shared library with this name written in it, or nothing where `ldconfig` is not the one of glibc.
+fn library(soname: &str) -> Option<Vec<u8>> {
     let glibc = Command::new("/sbin/ldconfig").arg("-p").output().map(|o| String::from_utf8_lossy(&o.stdout).contains("libc.so.6 ")).unwrap_or(false);
     if !glibc {
         eprintln!("SKIPPED: no ldconfig of glibc on this machine");
-        return;
+        return None;
     }
     let build = Machine::new(shells()[0]);
     std::fs::write(build.root.join("a.c"), "int f(void) { return 1; }\n").unwrap();
-    let cc = Command::new("cc").args(["-shared", "-fPIC", "-nostdlib", "-Wl,-soname,libc.so.6", "-o"]).arg(build.root.join("a.so")).arg(build.root.join("a.c")).status().unwrap();
+    let cc = Command::new("cc").args(["-shared", "-fPIC", "-nostdlib", &format!("-Wl,-soname,{soname}"), "-o"]).arg(build.root.join("a.so")).arg(build.root.join("a.c")).status().unwrap();
     assert!(cc.success());
-    let hidden = std::fs::read(build.root.join("a.so")).unwrap();
+    Some(std::fs::read(build.root.join("a.so")).unwrap())
+}
+
+/// For all users: a library that every program would load instead of the system's, whatever its file is called.
+#[test]
+fn installer_for_all_users_asks_about_libraries_of_the_system() {
+    let Some(hidden) = library("libc.so.6") else { return };
     for shell in shells_and_bash() {
         for (path, data) in [("lib/libc.so.6", &b"x"[..]), ("lib/libinnocent.so", &hidden[..])] {
             let m = Machine::new(shell);
@@ -1339,7 +1354,7 @@ fn installer_for_all_users_asks_about_libraries_of_the_system() {
 #[test]
 fn installer_names_files_that_start_by_themselves() {
     for shell in shells_and_bash() {
-        for path in ["share/systemd/user/x.service", "share/applications/x.desktop", "share/dbus-1/services/x.service", "share/gnome/autostart/x.desktop", "lib/systemd/system/x.service", "lib/udev/rules.d/x.rules"] {
+        for path in ["share/systemd/user/x.service", "share/applications/x.desktop", "share/dbus-1/services/x.service", "share/gnome/autostart/x.desktop", "lib/systemd/system/x.service", "lib/tmpfiles.d/x.conf", "lib/sysusers.d/x.conf", "lib/udev/rules.d/x.rules"] {
             let m = Machine::new(shell);
             let entries = [file("prog"), entry(path, b'0', "", 0o644, b"x"), entry("share/doc/readme", b'0', "", 0o644, b"x")];
             let r = m.for_all_users(&entries, "y\n\n");
@@ -1365,5 +1380,52 @@ fn installer_starts_wget_in_its_own_folder() {
         let places = std::fs::read_to_string(m.root.join("stood-in")).unwrap();
         let own = format!("{}/koval-install-", m.root.join("tmp").display());
         assert!(places.lines().count() > 1 && places.lines().all(|p| p.starts_with(&own)), "{places}");
+    }
+}
+
+/// `ldconfig` leads the link with a library's own name to the newest file: a link that is there is asked about too.
+#[test]
+fn installer_for_all_users_asks_before_a_link_leads_elsewhere() {
+    let Some(bar) = library("libbar.so.1") else { return };
+    let with = |path: &str| [file("prog"), dir("lib/"), entry(path, b'0', "", 0o755, &bar)];
+    for shell in shells_and_bash() {
+        let m = Machine::new(shell);
+        let lib = m.root.join("local/lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("libbar.so.1.2"), &bar).unwrap();
+        std::os::unix::fs::symlink("libbar.so.1.2", lib.join("libbar.so.1")).unwrap();
+        let leads = || lib.join("libbar.so.1").read_link().unwrap().display().to_string();
+        let mut served = Served::of(&with("lib/libbar.so.1.7"));
+        let mut again = served.clone();
+        again.next = Some(Box::new(Served::of(&with("lib/libbar.so.1.9"))));
+        served.next = Some(Box::new(again));
+        let (url, seen) = serve(served);
+        let r = m.for_all_users_at(&url, &seen, "y\nn\n");
+        assert!(!r.ok && r.out.contains("  lib/libbar.so.1\r\n") && leads() == "libbar.so.1.2" && !lib.join("libbar.so.1.7").exists(), "{shell:?}: {}", r.out);
+        let r = m.for_all_users_at(&url, &seen, "y\ny\n");
+        assert!(r.ok && leads() == "libbar.so.1.7", "{shell:?}: {} {}", leads(), r.out);
+        // Now it is a link to a file of this project: no question.
+        let r = m.for_all_users_at(&url, &seen, "y\n");
+        assert!(r.ok && !r.out.contains("Install all the same?") && leads() == "libbar.so.1.9", "{shell:?}: {} {}", leads(), r.out);
+    }
+}
+
+/// A name with a path in it would make `ldconfig` change a link in another directory.
+#[test]
+fn installer_takes_no_library_whose_name_is_a_path() {
+    for soname in ["../up.so.1", "a\n../up.so.1", "a -> ../up.so.1", "sub/up.so.1"] {
+        let Some(up) = library(soname) else { return };
+        for shell in shells_and_bash() {
+            let m = Machine::new(shell);
+            std::fs::create_dir_all(m.root.join("local/lib/sub")).unwrap();
+            for link in ["local/up.so.1", "local/lib/sub/up.so.1"] {
+                std::os::unix::fs::symlink("elsewhere", m.root.join(link)).unwrap();
+            }
+            let r = m.for_all_users(&[file("prog"), dir("lib/"), entry("lib/libup.so", b'0', "", 0o755, &up)], "y\ny\n");
+            assert!(!r.ok && r.out.contains("Nothing was installed") && !m.root.join("sudo-called").exists(), "{shell:?} {soname:?}: {}", r.out);
+            for link in ["local/up.so.1", "local/lib/sub/up.so.1"] {
+                assert_eq!(m.root.join(link).read_link().unwrap(), Path::new("elsewhere"), "{shell:?} {soname:?}");
+            }
+        }
     }
 }
