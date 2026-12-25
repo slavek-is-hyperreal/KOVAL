@@ -1,0 +1,96 @@
+# Everything that needs a virtual machine or a real processor, on GitHub, before `main` moves: the guest kernel and
+# a first boot of it in Firecracker.
+# See docs/ci.md.
+name: vm-tests
+on:
+  push:
+    branches: [dev, test]   # dev: only for the first trials, remove it when they are green
+  schedule:
+    - cron: "41 3 */3 * *"   # on main: keeps the caches that runs on `test` may read (unused ones go after 7 days)
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vm-tests-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  RUSTUP_TOOLCHAIN: "1.101.0"   # the same as rust.yml
+  CARGO_TERM_COLOR: always
+jobs:
+  keys:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      kernel: ${{ steps.k.outputs.kernel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: k
+        run: |
+          set -euo pipefail
+          for x in kernel; do k=$(scripts/ci-vm-images.sh key $x); echo "$x=$k" >> "$GITHUB_OUTPUT"; done
+
+  kernel:
+    needs: keys
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ~/koval-vm/kernel
+          key: ${{ needs.keys.outputs.kernel }}
+      - name: Build (only when nothing is cached for this content)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          scripts/ci-vm-images.sh host
+          scripts/ci-vm-images.sh kernel ~/koval-vm/kernel
+      - name: Files match their checksum; the digest for the jobs that follow
+        id: digest
+        run: |
+          (cd ~/koval-vm/kernel && for f in *.sha256; do h=$(cut -d' ' -f1 "$f"); n=$(basename "$(awk '{print $2}' "$f")"); echo "$h  $n" | sha256sum -c -; done)
+          echo "digest=$(scripts/ci-vm-images.sh digest "$HOME/koval-vm/kernel")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/koval-vm/kernel
+          key: ${{ needs.keys.outputs.kernel }}
+
+  boot:
+    needs: [keys, kernel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/koval-vm/kernel
+          key: ${{ needs.keys.outputs.kernel }}
+          fail-on-cache-miss: true
+      - name: The kernel files are the ones the build job saw
+        run: test "$(scripts/ci-vm-images.sh digest ~/koval-vm/kernel)" = "${{ needs.kernel.outputs.digest }}"
+      - name: One microVM boots
+        run: |
+          scripts/ci-vm-images.sh host
+          . <(grep ^KOVAL_FC_BIN= "$GITHUB_ENV"); export KOVAL_FC_BIN
+          scripts/ci-vm-images.sh boot "$HOME/koval-vm/kernel/vmlinux"
+
+  # the one job whose result says it all: a job that was skipped because another failed is not a pass
+  verdict:
+    needs: [keys, kernel, boot]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: jq -e '[.[].result] | all(. == "success")' <<< "$NEEDS"
