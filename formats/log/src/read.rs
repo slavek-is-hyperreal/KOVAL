@@ -93,8 +93,24 @@ pub fn record(bytes: &[u8]) -> Option<Record> {
 pub fn files(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(dir)? {
-        let p = e?.path();
-        if p.extension().is_some_and(|x| x == "jsonl") && p.is_file() {
+        let e = e?;
+        let p = e.path();
+        // `file_type` does not follow a link.
+        if p.extension().is_some_and(|x| x == "jsonl") && e.file_type()?.is_file() {
+            out.push(p);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// What bears the name of a file of the log and is no ordinary file.
+pub fn odd(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let p = e.path();
+        if p.extension().is_some_and(|x| x == "jsonl") && !e.file_type()?.is_file() {
             out.push(p);
         }
     }

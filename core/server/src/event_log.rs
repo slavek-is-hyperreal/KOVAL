@@ -172,6 +172,8 @@ struct Inner {
     runs: HashMap<String, Run>,
     persons: HashMap<u64, Person>,
     minutes: Minutes,
+    /// Set at the stop.
+    closed: bool,
     /// (wall, steady) at the opening, to see the wall clock jump.
     started: (i64, i64),
 }
@@ -209,7 +211,7 @@ impl Disk {
 
     fn create(&self, path: &Path) -> io::Result<File> {
         self.alive()?;
-        OpenOptions::new().read(true).write(true).create(true).truncate(true).mode(0o640).open(path)
+        OpenOptions::new().read(true).write(true).create(true).truncate(true).mode(0o640).custom_flags(libc::O_NOFOLLOW).open(path)
     }
 
     fn write(&self, file: &mut File, bytes: &[u8]) -> io::Result<()> {
@@ -405,8 +407,14 @@ impl EventLog {
         let dir = config.dir.clone();
         fs::create_dir_all(dir.join("torn"))?;
         // The collector reads as a member of the group; nobody else.
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o750))?;
-        let lock = OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).open(dir.join("lock"))?;
+        // A group bit set by root stays; and a mode that is right is not set
+        // again, which would drop that bit for a group we are not in.
+        let mode = fs::metadata(&dir)?.permissions().mode() & 0o7777;
+        let want = (mode & 0o2000) | 0o750;
+        if mode != want {
+            fs::set_permissions(&dir, fs::Permissions::from_mode(want))?;
+        }
+        let lock = OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(dir.join("lock"))?;
         take(&lock)?;
         let started = ((config.wall)(), (config.steady)());
         let mut inner = Inner {
@@ -419,8 +427,11 @@ impl EventLog {
             runs: HashMap::new(),
             persons: HashMap::new(),
             minutes: Minutes::default(),
+            closed: false,
             started,
         };
+        // Half made by a process that died.
+        let _ = fs::remove_file(inner.reserve_path().with_extension("new"));
         inner.reserve_held = inner.lay_reserve();
 
         let mut torn_now = Vec::new();
@@ -523,6 +534,14 @@ impl EventLog {
 
     /// A caller without a valid identity: only a number per address and minute.
     pub fn unknown_caller(&self, address: IpAddr) {
+        // One host usually has a whole /64 of IPv6.
+        let address = match address.to_canonical() {
+            IpAddr::V6(v6) => {
+                let s = v6.segments();
+                IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+            }
+            v4 => v4,
+        };
         let mut inner = self.lock();
         inner.turn_minute();
         let m = &mut inner.minutes;
@@ -544,28 +563,36 @@ impl EventLog {
 
     /// Call about once a second.
     pub fn tick(&self) {
+        // The reserve first: what was lost is said into the room it gives back.
+        let lay = {
+            let inner = self.lock();
+            if inner.closed {
+                return;
+            }
+            (!inner.reserve_held && inner.room_for_reserve()).then(|| (inner.disk.clone(), inner.reserve_path(), inner.config.reserve))
+        };
+        if let Some((disk, path, size)) = lay {
+            let aside = path.with_extension("new");
+            let made = write_reserve(&disk, &aside, size);
+            let mut inner = self.lock();
+            inner.reserve_held = made && fs::rename(&aside, &path).is_ok();
+        }
         let mut inner = self.lock();
         inner.turn_minute();
         inner.flush_persons(false);
         for class in Class::ALL {
             inner.thin(class);
         }
-        if !inner.reserve_held {
-            inner.reserve_held = inner.lay_reserve();
-        }
         inner.say_lost();
-        // To the disk without holding up those who write.
         let now = (inner.config.steady)();
-        let due: Vec<(Class, File, u64)> = Class::ALL
-            .into_iter()
-            .filter_map(|class| {
-                let c = &inner.chains[class.index()];
-                let due = c.dirty && !c.poisoned && now - c.synced >= SYNC_MS;
-                Some((class, c.file.as_ref().filter(|_| due)?.try_clone().ok()?, c.head.seq))
-            })
-            .collect();
+        let due = inner.unsynced(|c| now - c.synced >= SYNC_MS);
         let disk = inner.disk.clone();
         drop(inner);
+        // To the disk without holding up those who write or ask.
+        self.flush(&disk, due, now);
+    }
+
+    fn flush(&self, disk: &Disk, due: Vec<(Class, File, u64)>, now: i64) {
         for (class, file, seq) in due {
             let done = disk.sync(&file);
             let mut inner = self.lock();
@@ -598,15 +625,20 @@ impl EventLog {
     /// Every five minutes. All classes reach the disk first, so that a power
     /// cut does not leave this line pointing past an end.
     pub fn still_here(&self) -> Result<Written, LogError> {
+        let inner = self.lock();
+        let now = (inner.config.steady)();
+        let due = inner.unsynced(|_| true);
+        // The ends as they are now; what comes later is not promised.
+        let mut heads: BTreeMap<String, Head> = Class::ALL
+            .into_iter()
+            .filter(|c| inner.chains[c.index()].head.seq > 0)
+            .map(|c| (c.name().to_string(), inner.chains[c.index()].head.clone()))
+            .collect();
+        let disk = inner.disk.clone();
+        drop(inner);
+        self.flush(&disk, due, now);
         let mut inner = self.lock();
-        let mut heads = BTreeMap::new();
-        for class in Class::ALL {
-            inner.sync(class);
-            let c = &inner.chains[class.index()];
-            if c.head.seq > 0 && !c.poisoned {
-                heads.insert(class.name().to_string(), c.head.clone());
-            }
-        }
+        heads.retain(|name, _| Class::of_name(name).is_some_and(|c| !inner.chains[c.index()].poisoned));
         inner.record(&Entry::default(), &Event::StillHere { heads })
     }
 
@@ -633,50 +665,54 @@ impl EventLog {
     }
 
     /// At a clean stop: the counts still held, then everything to disk.
+    /// Nothing is added afterwards, so the end of the process cuts no line.
     pub fn close(&self) {
+        self.close_with(None);
+    }
+
+    /// [`EventLog::close`] with the line that is to be the last one.
+    pub fn close_with(&self, last: Option<Event>) {
         let mut inner = self.lock();
         inner.flush_minute();
         inner.flush_persons(true);
         inner.say_lost();
+        if let Some(event) = last {
+            let _ = inner.record(&Entry::default(), &event);
+        }
         for class in Class::ALL {
             inner.sync(class);
         }
+        inner.closed = true;
     }
 }
 
 impl Inner {
+    /// Copies of the files that have something for the disk and are `due`.
+    fn unsynced(&self, due: impl Fn(&Chain) -> bool) -> Vec<(Class, File, u64)> {
+        Class::ALL
+            .into_iter()
+            .filter_map(|class| {
+                let c = &self.chains[class.index()];
+                let file = c.file.as_ref().filter(|_| c.dirty && !c.poisoned && due(c))?;
+                Some((class, file.try_clone().ok()?, c.head.seq))
+            })
+            .collect()
+    }
+
     fn reserve_path(&self) -> PathBuf {
         self.config.dir.join("reserve")
     }
 
-    /// Lays the kept-back room down, in bytes no filesystem can shrink. Whether
-    /// ZFS or btrfs then really give that room back is not checked.
     fn lay_reserve(&mut self) -> bool {
         let path = self.reserve_path();
-        if fs::metadata(&path).is_ok_and(|m| m.len() == self.config.reserve) {
-            return true;
-        }
-        // Never on a disk that is nearly full: writing it there would take,
-        // for a while, the very room that was given back.
-        if self.disk.free(&self.config.dir) < self.config.reserve.saturating_add(self.config.free_floor) {
-            return false;
-        }
-        let made = (|| {
-            let mut f = self.disk.create(&path)?;
-            let mut block = vec![0u8; 1 << 16];
-            let mut left = self.config.reserve;
-            while left > 0 {
-                let n = left.min(block.len() as u64) as usize;
-                random_bytes(&mut block[..n]);
-                self.disk.write(&mut f, &block[..n])?;
-                left -= n as u64;
-            }
-            self.disk.sync(&f)
-        })();
-        if made.is_err() {
-            let _ = self.disk.remove(&path);
-        }
-        made.is_ok()
+        reserve_there(&path, self.config.reserve)
+            || (self.room_for_reserve() && write_reserve(&self.disk, &path, self.config.reserve))
+    }
+
+    /// Never on a disk that is nearly full: writing it there would take, for a
+    /// while, the very room that was given back.
+    fn room_for_reserve(&self) -> bool {
+        self.disk.free(&self.config.dir) >= self.config.reserve.saturating_add(self.config.free_floor)
     }
 
     fn release_reserve(&mut self) -> bool {
@@ -687,11 +723,10 @@ impl Inner {
         released
     }
 
+    /// Only looks: nothing is written while a request waits.
     fn gate(&mut self) -> bool {
-        if !self.reserve_held {
-            self.reserve_held = self.lay_reserve();
-        }
-        self.reserve_held
+        !self.closed
+            && self.reserve_held
             && self.disk.free(&self.config.dir) >= self.config.free_floor
             && !self.chains[Class::Lasting.index()].poisoned
             && !self.chains[Class::Ordinary.index()].poisoned
@@ -715,7 +750,7 @@ impl Inner {
             let (last, end, torn) = tail(&path)?;
             if newest && !torn.is_empty() {
                 let saved = self.set_aside(&name, end, &torn)?;
-                let f = OpenOptions::new().write(true).open(&path)?;
+                let f = OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW).open(&path)?;
                 self.disk.truncate(&f, end)?;
                 self.disk.sync(&f)?;
                 torn_now.push((class, saved, torn.len() as u64));
@@ -727,7 +762,10 @@ impl Inner {
                 }
                 continue;
             };
-            let Some(r) = read::record(&last) else {
+            let ours = read::record(&last).filter(|r| {
+                r.v >= 1 && r.class == class.name() && r.seq >= first && !r.id.is_empty() && Digest::parse(&r.prev).is_some()
+            });
+            let Some(r) = ours else {
                 // Not ours to mend; the check names it. Nothing is added to it.
                 self.chains[class.index()].poisoned = true;
                 continue;
@@ -787,7 +825,7 @@ impl Inner {
             if let Some(f) = c.finished.pop_if(|f| !recorded.closed.contains(&f.name) && !recorded.deleted.contains(&f.name)) {
                 let (_, day) = parse_name(class, &f.name).expect("listed by it");
                 (c.name, c.day, c.first, c.bytes, c.until) = (f.name, day, f.first, f.bytes, f.until);
-                c.file = Some(OpenOptions::new().append(true).open(&f.path)?);
+                c.file = Some(OpenOptions::new().append(true).custom_flags(libc::O_NOFOLLOW).open(&f.path)?);
                 // What the last process wrote may not be on disk yet.
                 c.dirty = true;
                 self.sync(class);
@@ -868,6 +906,9 @@ impl Inner {
 
     /// One line at the end of its class: all of it, or nothing.
     fn append(&mut self, entry: &Entry, event: &Event) -> io::Result<String> {
+        if self.closed {
+            return Err(io::Error::other("the log is closed"));
+        }
         let class = event.class();
         let millis = (self.config.wall)();
         let id = random_hex();
@@ -894,8 +935,8 @@ impl Inner {
                 let name = file_name(class, seq, &day);
                 let path = dir.join(&name);
                 drop(self.disk.create(&path)?);
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o640))?;
-                let file = OpenOptions::new().append(true).open(&path)?;
+                let file = OpenOptions::new().append(true).custom_flags(libc::O_NOFOLLOW).open(&path)?;
+                file.set_permissions(fs::Permissions::from_mode(0o640))?;
                 self.disk.sync_dir(&dir)?;
                 (c.file, c.name, c.day, c.first, c.bytes) = (Some(file), name, day, seq, 0);
             }
@@ -1077,6 +1118,35 @@ impl Inner {
     }
 }
 
+/// An ordinary file of the whole size; never a link.
+fn reserve_there(path: &Path, size: u64) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == size)
+}
+
+/// Lays the kept-back room down, in bytes no filesystem can shrink. Whether
+/// ZFS or btrfs then really give that room back is not checked.
+fn write_reserve(disk: &Disk, path: &Path, size: u64) -> bool {
+    if fs::symlink_metadata(path).is_ok_and(|m| !m.is_file()) && disk.remove(path).is_err() {
+        return false;
+    }
+    let made = (|| {
+        let mut f = disk.create(path)?;
+        let mut block = vec![0u8; 1 << 16];
+        let mut left = size;
+        while left > 0 {
+            let n = left.min(block.len() as u64) as usize;
+            random_bytes(&mut block[..n]);
+            disk.write(&mut f, &block[..n])?;
+            left -= n as u64;
+        }
+        disk.sync(&f)
+    })();
+    if made.is_err() {
+        let _ = disk.remove(path);
+    }
+    made.is_ok()
+}
+
 fn closed_event(class: Class, f: &Finished) -> Event {
     Event::FileClosed {
         of_class: class,
@@ -1100,6 +1170,8 @@ mod tests {
         crash: AtomicBool,
         dead: AtomicBool,
         sync_fails: AtomicBool,
+        /// Milliseconds every flush takes.
+        slow: AtomicU64,
         free: AtomicU64,
         written: AtomicU64,
     }
@@ -1111,6 +1183,7 @@ mod tests {
                 crash: AtomicBool::new(false),
                 dead: AtomicBool::new(false),
                 sync_fails: AtomicBool::new(false),
+                slow: AtomicU64::new(0),
                 free: AtomicU64::new(u64::MAX),
                 written: AtomicU64::new(0),
             })
@@ -1126,6 +1199,7 @@ mod tests {
             Ok(())
         }
         pub fn synced(&self) -> io::Result<()> {
+            std::thread::sleep(std::time::Duration::from_millis(self.slow.load(SeqCst)));
             if self.sync_fails.load(SeqCst) {
                 return Err(io::Error::other("fsync"));
             }
@@ -1322,6 +1396,63 @@ mod tests {
     }
 
     #[test]
+    fn an_object_that_is_no_line_closes_its_class() {
+        for junk in ["{}\n", "{\"v\":1,\"class\":\"ordinary\",\"seq\":9}\n"] {
+            let w = World::new("object");
+            let log = w.open();
+            log.record(&person(1), Event::PluginAuthorize {}).unwrap();
+            drop(log);
+            let file = read::files(&w.dir).unwrap().into_iter().find(|p| p.to_string_lossy().contains("lasting-")).unwrap();
+            OpenOptions::new().append(true).open(file).unwrap().write_all(junk.as_bytes()).unwrap();
+            let log = w.open();
+            assert!(!log.may_start(Need::Gate), "{junk}");
+        }
+    }
+
+    #[test]
+    fn a_slow_disk_holds_up_no_one_else() {
+        let w = World::new("slow");
+        let log = w.open();
+        log.record(&job("a"), Event::JobCreated {}).unwrap();
+        w.fault.slow.store(500, SeqCst);
+        std::thread::scope(|s| {
+            s.spawn(|| log.still_here());
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let at = Instant::now();
+            log.status_poll();
+            assert!(at.elapsed().as_millis() < 250, "{:?}", at.elapsed());
+        });
+    }
+
+    #[test]
+    fn the_folder_keeps_its_group_bit_and_follows_no_link() {
+        let w = World::new("rights");
+        drop(w.open());
+        fs::set_permissions(&w.dir, fs::Permissions::from_mode(0o2750)).unwrap();
+        let other = w.dir.with_extension("other");
+        fs::write(&other, "untouched").unwrap();
+        fs::remove_file(w.dir.join("reserve")).unwrap();
+        std::os::unix::fs::symlink(&other, w.dir.join("reserve")).unwrap();
+        drop(w.try_open(Masker::new()));
+        assert_eq!(fs::read_to_string(&other).unwrap(), "untouched");
+        assert_eq!(fs::metadata(&w.dir).unwrap().permissions().mode() & 0o2000, 0o2000);
+        fs::remove_file(other).unwrap();
+    }
+
+    #[test]
+    fn one_ipv6_network_is_one_caller() {
+        let w = World::new("sixtyfour");
+        let log = w.open();
+        for i in 0..5000u32 {
+            log.unknown_caller(std::net::Ipv6Addr::new(0x2001, 0xdb8, 1, 2, 0, 0, (i >> 16) as u16, i as u16).into());
+        }
+        log.unknown_caller("198.51.100.1".parse().unwrap());
+        log.close();
+        let counted = named(&w.sound(), "callers.unknown");
+        assert_eq!(counted.len(), 2, "{}", counted.len());
+    }
+
+    #[test]
     fn two_writers() {
         let w = World::new("two");
         let log = w.open();
@@ -1501,6 +1632,7 @@ mod tests {
         assert!(w.fault.written.load(SeqCst) - before < w.config.reserve);
         assert!(!w.dir.join("reserve").exists());
         w.fault.free.store(u64::MAX, SeqCst);
+        log.tick();
         assert!(log.may_start(Need::Gate));
     }
 

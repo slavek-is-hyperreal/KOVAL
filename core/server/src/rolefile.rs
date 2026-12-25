@@ -96,7 +96,7 @@ pub fn load(path: &Path, owner: u32, env_issuer: Option<&str>) -> Result<(RoleMa
 
 /// Reads the file again and puts it in force: `Ok` with what changed, `Err`
 /// with the reason why the mapping of before stays, both for the server's log.
-/// All of it happens under the database's lock, under which every request is
+/// It is put in force under the database's lock, under which every request is
 /// signed in: a request sees the old mapping or the new one, whole, and keeps
 /// the rights it was let in with.
 pub fn reload(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &OidcVerifier, conn: &Mutex<Connection>) -> Result<String, String> {
@@ -111,7 +111,6 @@ pub fn reload_logged(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &O
         log.record(&Default::default(), Event::RolesRefused {});
         both(&text!("the role file was NOT taken, the roles of before stay in force: {why}", why = why))
     })?;
-    let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
     let old = oidc.map();
     let changes = compare(&old, &new, &PluginActions::new());
     // Another provider, or another number for everybody: nobody of before
@@ -119,10 +118,13 @@ pub fn reload_logged(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &O
     let (moved, renumbered) = (old.issuer() != new.issuer(), old.subject_at() != new.subject_at());
     let issuer = new.issuer().to_string();
     let warnings: String = new.warnings().iter().map(|w| "\n".to_string() + &both(w)).collect();
-    let written = log.record(&Default::default(), Event::RolesLoaded { sha384: Some(sha384) });
-    if changes.gives_more() && !written {
+    // Written before the database is held: the line waits for the disk.
+    let gives = changes.gives_more();
+    let written = log.record(&Default::default(), Event::RolesLoaded { sha384: Some(sha384), gives });
+    if gives && !written {
         return Err(both(&text!("the role file was NOT taken: it gives more than the one in force, and the event log cannot be written.")));
     }
+    let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
     oidc.set_map(new);
     if moved || renumbered {
         if let Err(e) = crate::auth::end_grants_of_others(&conn, (!renumbered).then_some(issuer.as_str())) {
