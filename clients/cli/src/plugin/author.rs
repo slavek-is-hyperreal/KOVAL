@@ -5,8 +5,8 @@
 //! mode 0600. A secret key is never an argument and never printed.
 
 use super::{inspect, io_error, refused, shown, Done, TempDir};
-use koval_core::error::{ErrorCode, KovalError};
-use koval_core::text;
+use koval_client::error::{ErrorCode, KovalError};
+use koval_client::text;
 use koval_plugin_format::manifest::{Manifest, MAX_FILES, MAX_MANIFEST, MAX_ZIP};
 use koval_plugin_format::package::{self, Package, Unproven, SUFFIX};
 use koval_plugin_format::publisher::{Publisher, PublisherData, Publishers, Purpose, MAX_FILE};
@@ -22,7 +22,7 @@ pub const PUBLISHER_FILE: &str = "publisher.json";
 pub const UNSIGNED_SUFFIX: &str = ".kovalplugin-unsigned";
 const SOURCE: &str = "manifest.json";
 
-fn usage(what: impl Into<koval_core::lang::Text>) -> KovalError {
+fn usage(what: impl Into<koval_client::lang::Text>) -> KovalError {
     KovalError::new(ErrorCode::UsageGeneric, what)
 }
 

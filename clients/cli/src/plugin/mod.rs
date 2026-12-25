@@ -3,9 +3,9 @@
 //! files; none of it reads the configuration or talks to a server.
 
 use clap::{Args, Subcommand};
-use koval_core::error::{ErrorCode, KovalError};
-use koval_core::lang;
-use koval_core::text;
+use koval_client::error::{ErrorCode, KovalError};
+use koval_client::lang;
+use koval_client::text;
 use std::path::PathBuf;
 
 mod author;

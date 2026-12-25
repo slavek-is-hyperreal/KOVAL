@@ -48,6 +48,7 @@ pub enum Output {
     Plan(Box<schema::plan::BuildPlan>),
     Profile(Box<schema::HardwareProfile>),
     Document(Value),
+    Plugin(Box<crate::plugin::Done>),
 }
 
 /// ANSI painter; a no-op when color is off.
@@ -245,6 +246,7 @@ impl Output {
             Output::LoggedOut { .. } => "logged_out",
             Output::Plan(_) => "build_plan",
             Output::Profile(_) => "hardware_profile",
+            Output::Plugin(done) => done.kind(),
             Output::Verified(_) => "verified",
             Output::Document(v) => v.get("type").and_then(|t| t.as_str()).unwrap_or("document"),
         }
@@ -293,6 +295,7 @@ impl Output {
             }),
             Output::Plan(plan) => serde_json::to_value(plan).unwrap_or_else(|_| json!({})),
             Output::Profile(profile) => json!({ "profile": profile }),
+            Output::Plugin(done) => done.to_json(),
             Output::Document(v) => return v.clone(),
         };
         doc(self.kind(), body)
@@ -382,6 +385,7 @@ impl Output {
             Output::WebhookDeleted { .. } => tr!("Webhook successfully deleted/deactivated.\n"),
             Output::Plan(plan) => plan_human(plan, p),
             Output::Profile(profile) => crate::probecmd::human(profile),
+            Output::Plugin(done) => done.to_human(),
             Output::PgoSubmitted { job } => {
                 let bar = "=".repeat(55);
                 tr!("{bar}\n  {title}\n  Job ID: {job}\n{bar}\n", bar, title = p.green(word!("PGO INSTRUMENTATION JOB SUBMITTED")), job = one_line(job))

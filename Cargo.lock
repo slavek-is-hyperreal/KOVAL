@@ -921,9 +921,12 @@ version = "0.1.0"
 dependencies = [
  "anstream 0.6.21",
  "anstyle",
+ "base64 0.22.1",
  "clap",
+ "iced-x86",
  "indicatif",
  "koval-client",
+ "koval-plugin-format",
  "koval-provenance",
  "libc",
  "probe",
@@ -931,6 +934,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "zeroize",
 ]
 
 [[package]]
