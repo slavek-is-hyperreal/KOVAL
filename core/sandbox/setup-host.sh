@@ -59,7 +59,11 @@ chown root:root /etc/koval/jail.conf; chmod 0644 /etc/koval/jail.conf
 
 echo "== 5. sudoers rule"
 TMP_SUDO=$(mktemp)
-printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/koval/koval-jail run *\n' "$SVC" > "$TMP_SUDO"
+{
+    # The caller's environment never reaches the helper, whatever /etc/sudoers says.
+    printf 'Defaults!/usr/local/libexec/koval/koval-jail env_reset, !setenv, !env_keep\n'
+    printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/koval/koval-jail run *\n' "$SVC"
+} > "$TMP_SUDO"
 visudo -cf "$TMP_SUDO"
 install -o root -g root -m 0440 "$TMP_SUDO" /etc/sudoers.d/koval-jail
 rm -f -- "$TMP_SUDO"

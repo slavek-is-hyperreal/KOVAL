@@ -7,6 +7,8 @@
 #   deploy/setup.sh --yes --answers FILE  unattended; FILE holds key=value lines, never a password:
 #       data_dir, keycloak (yes|no), listen (ADDRESS:PORT), download (yes|no), images_dir,
 #       firecracker_dir, rust_toolchain, server_binary, cli_binary, pause_lock
+#       signing_keys (yes: an installation without keys that sign build results gets them; a new one always does),
+#       apparmor (yes: allow bwrap, and only bwrap, where AppArmor refuses it user namespaces)
 #       with keycloak=no, your own identity provider: issuer, audience, cli_client_id
 # It can be stopped at any point and run again: every step first looks whether it is done.
 # An existing installation is never overwritten; settings and database are saved before a change.
@@ -44,7 +46,7 @@ while [ $# -gt 0 ]; do
         --account) MODE=account ;;
         --yes) YES=1 ;;
         --answers) [ $# -ge 2 ] || die "--answers needs a file" "--answers wymaga pliku"; ANSWERS=$2; [[ $ANSWERS = /* ]] || ANSWERS=$FROM/$ANSWERS; shift ;;
-        -h|--help) sed -n '2,13s/^# \{0,1\}//p' "$REPO/deploy/setup.sh"; exit 0 ;;
+        -h|--help) sed -n '2,15s/^# \{0,1\}//p' "$REPO/deploy/setup.sh"; exit 0 ;;
         *) die "unknown option $1 (see --help)" "nieznana opcja $1 (zobacz --help)" ;;
     esac
     shift
@@ -58,7 +60,7 @@ if [ -n "$ANSWERS" ]; then
         case $line in ''|'#'*) continue ;; *=*) ;; *) die "answers: not key=value: $line" "odpowiedzi: to nie jest klucz=wartość: $line" ;; esac
         k=${line%%=*}
         case $k in
-            data_dir|keycloak|listen|download|images_dir|firecracker_dir|rust_toolchain|server_binary|cli_binary|pause_lock|issuer|audience|cli_client_id) A[$k]=${line#*=} ;;
+            data_dir|keycloak|listen|download|images_dir|firecracker_dir|rust_toolchain|server_binary|cli_binary|pause_lock|signing_keys|apparmor|issuer|audience|cli_client_id) A[$k]=${line#*=} ;;
             *password*|*secret*|*token*|*haslo*) die "answers: never put a password or token in this file ($k)" "odpowiedzi: nigdy nie wpisuj tu hasła ani tokenu ($k)" ;;
             *) die "answers: unknown key $k" "odpowiedzi: nieznany klucz $k" ;;
         esac
@@ -265,6 +267,69 @@ kc_to_install() {   # a new installation finishes a half-made one even when the 
     ! kc_installed && { ! keycloak_up || { [ "$INSTALL" != existing ] && [ -e "$R/etc/systemd/system/koval-keycloak.service" ]; }; }
 }
 
+# ---- the fetch sandbox: bwrap, and Ubuntu's limit on user namespaces (23.10 and later) ---------------------
+BWRAP_PROFILE=/etc/apparmor.d/bwrap-userns-restrict
+BWRAP_EXTRA=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+# what the server's fetch of Rust dependencies needs of bwrap (core/server/src/fetch.rs)
+BWRAP_TRY=(bwrap --unshare-all --die-with-parent --ro-bind / / --proc /proc --dev /dev true)
+userns_restricted() { [ "$(cat "$R/proc/sys/kernel/apparmor_restrict_unprivileged_userns" 2>/dev/null)" = 1 ]; }
+# some AppArmor profile already names this program
+bwrap_has_profile() {
+    [ -e "$R$BWRAP_PROFILE" ] ||
+        grep -qsE '^[[:space:]]*(profile[[:space:]]+[^[:space:]]+[[:space:]]+)?/usr/bin/bwrap[[:space:]]' "$R"/etc/apparmor.d/*
+}
+bwrap_switched_off() { [ -e "$R/etc/apparmor.d/disable/bwrap-userns-restrict" ]; }
+# BWRAP: ok | none (not installed) | denied (by that limit) | broken (something else) | unsure (this run proves
+# nothing about the service: it is root, or it runs under an AppArmor profile that the service does not have)
+find_bwrap() {
+    BWRAP=none; BWRAP_ERR=""; BWRAP_LABEL=$(cat "$R/proc/self/attr/current" 2>/dev/null | tr -d '\0' || true)
+    have bwrap || return 0
+    if BWRAP_ERR=$("${BWRAP_TRY[@]}" 2>&1); then
+        BWRAP=ok
+        ! userns_restricted || { [ "$(id -u)" -ne 0 ] && [[ ${BWRAP_LABEL:-unconfined} = unconfined ]]; } || BWRAP=unsure
+    elif userns_restricted; then BWRAP=denied
+    else BWRAP=broken; fi
+    BWRAP_ERR=${BWRAP_ERR%%$'\n'*}
+}
+needs_bwrap_profile() {
+    userns_restricted || return 1
+    case $BWRAP in denied) return 0 ;; none|unsure) ! bwrap_has_profile ;; *) return 1 ;; esac
+}
+bwrap_row() {   # bwrap_row <row status for what stops a new installation>
+    local item; item=$(say "bwrap sandbox" "piaskownica bwrap")
+    if needs_bwrap_profile; then
+        if bwrap_switched_off; then
+            row NOTE "$item" "$(say "AppArmor's profile for bwrap was switched off (/etc/apparmor.d/disable): Rust projects will not build" "profil AppArmor dla bwrap ktoś wyłączył (/etc/apparmor.d/disable): projekty w Ruscie się nie zbudują")"
+        else
+            row MISSING "$item" "$(say "AppArmor refuses it user namespaces; I ask before I allow this one program" "AppArmor odmawia mu przestrzeni użytkownika; zapytam, zanim pozwolę temu programowi")"
+        fi
+        return 0
+    fi
+    case $BWRAP in
+        ok) row OK "$item" "$(say "works" "działa")" ;;
+        denied) row NOTE "$item" "$(say "refused although a profile exists: load it: sudo apparmor_parser -r $BWRAP_PROFILE" "odmowa mimo profilu: załaduj go: sudo apparmor_parser -r $BWRAP_PROFILE")" ;;
+        broken) row "$1" "$item" "$(say "cannot make its sandbox here (Rust projects need it)" "nie tworzy tu piaskownicy (potrzebują jej projekty w Ruscie)"): $BWRAP_ERR" ;;
+        unsure) row NOTE "$item" "$(say "cannot tell from this terminal (AppArmor: $BWRAP_LABEL); as the service: sudo systemd-run --wait --pipe --uid=koval ${BWRAP_TRY[*]}" "z tego terminala nie da się sprawdzić (AppArmor: $BWRAP_LABEL); tak jak usługa: sudo systemd-run --wait --pipe --uid=koval ${BWRAP_TRY[*]}")" ;;
+    esac
+}
+# ---- the keys that sign build results (docs/provenance.md) -------------------------------------------------
+# What the running server says of its public keys: none | ok | off | unknown. No root needed.
+find_keys() {
+    local body
+    KEYS=unknown
+    body=$(http_get "$BASE/keys") || return 0
+    KEYS=$(printf '%s' "$body" | python3 -I "$REPO/deploy/setup-lib/helper.py" keys-state 2>/dev/null) || KEYS=unknown
+}
+keys_row() {
+    local item; item=$(say "signing keys" "klucze podpisu")
+    case $KEYS in
+        ok) row OK "$item" "$(say "build results are signed" "wyniki budowania są podpisywane")" ;;
+        none) row NOTE "$item" "$(say "NONE: build results are NOT signed; deploy/setup.sh makes the keys" "BRAK: wyniki NIE są podpisywane; klucze zrobi deploy/setup.sh")" ;;
+        off) row NOTE "$item" "$(say "no active pair: NOT signed; see docs/provenance.md (provenance-keys rotate)" "brak aktywnej pary: NIE podpisuje; zobacz docs/provenance.md (provenance-keys rotate)")" ;;
+        *) row NOTE "$item" "$(say "cannot tell: the server does not show its key list" "nie wiadomo: serwer nie pokazuje listy kluczy")" ;;
+    esac
+}
+
 MISSING_PKGS=()
 look() {
     ROWS=(); BLOCKERS=0; MISSING_PKGS=()
@@ -353,6 +418,10 @@ look() {
     elif kc_installed; then row NOTE "Keycloak" "$(say "installed but not answering: I will start it" "zainstalowany, ale nie odpowiada: uruchomię go")"
     elif port_busy 8180; then KC_BUSY=1; row NOTE "$(say "port" "port") 8180" "$(say "taken: Keycloak cannot be installed (the port is fixed)" "zajęty: Keycloaka nie da się zainstalować (port jest na stałe)")"
     else row MISSING "Keycloak" "$(say "the identity provider for logins; I can install it, or you name yours" "dostawca tożsamości do logowania; mogę zainstalować albo wskażesz swojego")"; fi
+
+    find_bwrap; bwrap_row $bad
+    KEYS=unknown
+    [ "$new" = 1 ] || { find_keys; keys_row; }
 
     case $CLI_STATE in
         ok) row OK "$(say "the koval command" "polecenie koval")" "$CLI" ;;
@@ -479,6 +548,8 @@ questions() {
             images_ready || out "  no kernel and Rust image there; I go on without them" "  nie ma tam jądra i obrazu Rusta; idę dalej bez nich"
         fi
     fi
+    ask_bwrap
+    ask_keys
     plan_downloads
     if [ ${#DOWNLOADS[@]} -gt 0 ]; then
         head1 "What has to be downloaded" "Co trzeba pobrać"
@@ -488,6 +559,44 @@ questions() {
         is_yes "$ok" || die "without these downloads I cannot go on; nothing was changed (unattended: download=yes)" \
             "bez tych pobrań nie pójdę dalej; nic nie zmieniłem (bez obsługi: download=yes)"
     fi
+}
+
+# A change to the machine's security policy is asked for on its own; Enter means no.
+ask_bwrap() {
+    ALLOW_BWRAP=0; BWRAP_LEFT=0
+    needs_bwrap_profile || return 0
+    BWRAP_LEFT=1
+    ! bwrap_switched_off || return 0
+    head1 "AppArmor and bwrap" "AppArmor i bwrap"
+    out "KOVAL fetches Rust dependencies inside bwrap. This system's AppArmor refuses unprivileged programs the user
+namespaces bwrap needs. I can allow exactly this program: the distribution's own profile bwrap-userns-restrict,
+in /etc/apparmor.d. It holds for every user of this computer; programs started inside bwrap get no extra rights.
+On a desktop it has broken Flatpak before (Ubuntu bug 2072811). The limit for all other programs stays." \
+        "KOVAL pobiera zależności Rusta wewnątrz bwrap. AppArmor tego systemu odmawia zwykłym programom przestrzeni
+użytkownika, których bwrap potrzebuje. Mogę pozwolić dokładnie temu programowi: profil bwrap-userns-restrict
+z dystrybucji, w /etc/apparmor.d. Obowiązuje wszystkich użytkowników komputera; programy uruchomione w bwrap nie
+dostają dodatkowych praw. Na komputerze z pulpitem potrafił zepsuć Flatpaka (błąd Ubuntu 2072811). Ograniczenie
+dla pozostałych programów zostaje."
+    local ok=${A[apparmor]:-}
+    [ -n "$ok" ] || { ok=no; [ "$YES" = 1 ] || ! confirm "Allow bwrap?" "Pozwolić bwrap?" || ok=yes; }
+    ! is_yes "$ok" || { ALLOW_BWRAP=1; BWRAP_LEFT=0; return 0; }
+    out "Not allowed: Rust projects will not build. Later: deploy/setup.sh again (unattended: apparmor=yes)." \
+        "Bez zgody: projekty w Ruscie się nie zbudują. Później: deploy/setup.sh jeszcze raz (bez obsługi: apparmor=yes)."
+}
+# A new installation signs its results. One that has no keys is offered them; unattended only when asked for.
+ask_keys() {
+    MAKE_KEYS=0
+    if [ "$INSTALL" != existing ]; then MAKE_KEYS=1; return 0; fi
+    [ "$KEYS" = none ] || return 0
+    local answer=${A[signing_keys]:-}
+    if [ -z "$answer" ]; then
+        if [ "$YES" = 1 ]; then answer=no
+        else ask answer yes "Make the signing keys (yes/no)" "Zrobić klucze podpisu (yes/no, czyli tak/nie)" \
+            "This server has none: nothing it builds is signed, and koval cannot verify it." \
+            "Ten serwer ich nie ma: nic, co zbuduje, nie jest podpisane i koval nie może tego sprawdzić."
+        fi
+    fi
+    ! is_yes "$answer" || MAKE_KEYS=1
 }
 
 # ---- the plan and its execution: one description of every step ---------------------------------------------
@@ -565,6 +674,8 @@ plan_downloads() {
         if [ $FC_INSTALLED = 0 ] && [ -z "$FC_DIR" ]; then
             DOWNLOADS+=("Firecracker $FC_VERSION: $FC_URL $(say "(some MB; its checksum is verified before installing)" "(kilka-kilkadziesiąt MB; suma kontrolna sprawdzana przed instalacją)")"); fi
     fi
+    if [ $ALLOW_BWRAP = 1 ] && [ ! -e "$R$BWRAP_PROFILE" ] && [ ! -e "$R$BWRAP_EXTRA" ]; then
+        DOWNLOADS+=("$(say "one file (AppArmor's profile for bwrap) out of the package apparmor-profiles of your distribution; the package is not installed" "jeden plik (profil AppArmor dla bwrap) z pakietu apparmor-profiles Twojej dystrybucji; pakietu nie instaluję")"); fi
     if ! no_keycloak_here && ! keycloak_up && ! kc_installed; then
         DOWNLOADS+=("$(say "the Keycloak container image from quay.io (about 475 MB)" "obraz kontenera Keycloaka z quay.io (ok. 475 MB)")"); fi
 }
@@ -582,6 +693,30 @@ step() {   # step <title en> <title pl> <function>
     STEPS+=("$(say "$1" "$2")"$'\t'"$3")
 }
 s_packages() { root apt-get install -y "${MISSING_PKGS[@]}"; }
+s_apparmor() {
+    note "the profile for bwrap is loaded, one that is there is never overwritten" "profil dla bwrap zostaje załadowany; istniejącego nie nadpisuję"
+    root "$REPO/deploy/setup-lib/root.sh" apparmor-bwrap
+}
+s_bwrap_try() {   # from systemd, not from this terminal: the way the service itself runs it
+    root systemd-run --quiet --wait --pipe --uid=koval --gid=koval -p ProtectHome=yes -p PrivateTmp=yes \
+        -p ProtectSystem=full -p ProtectKernelModules=yes \
+        -p LockPersonality=yes -p RestrictRealtime=yes "${BWRAP_TRY[@]}"
+}
+s_keys() {
+    note "ML-DSA-87 and SLH-DSA keys, readable by the service alone; existing keys are never overwritten" \
+        "klucze ML-DSA-87 i SLH-DSA, czytelne tylko dla usługi; istniejących nigdy nie nadpisuję"
+    root "$REPO/deploy/setup-lib/root.sh" keys "$DATA"
+    [ $PHASE = run ] || return 0
+    out "The lines above name the keys by their fingerprints (key ids).
+     Public keys: $BASE/keys (file keys.json); give them to whoever checks your builds.
+     Secret keys: the *.key files in $DATA/db/provenance-keys (or the directory named above). Put that whole
+     directory into your backup, kept where nobody else reads it: without it you cannot sign as this server again." \
+        "Wiersze wyżej to odciski kluczy (identyfikatory).
+     Klucze publiczne: $BASE/keys (plik keys.json); daj je temu, kto sprawdza Twoje budowania.
+     Klucze prywatne: pliki *.key w $DATA/db/provenance-keys (albo w katalogu nazwanym wyżej). Włącz cały ten
+     katalog do kopii zapasowej (backup), trzymanej tam, gdzie nikt inny jej nie czyta: bez niego nie podpiszesz
+     już niczego jako ten serwer."
+}
 s_toolchain() { cmd rustup toolchain install "$RUST_VERSION" --profile minimal; }
 s_build() {
     local what=(-p koval-cli)
@@ -724,6 +859,9 @@ build_steps() {
     STEPS=(); LATE_STEPS=()
     local want_kc=1; ! no_keycloak_here || want_kc=0
     [ ${#MISSING_PKGS[@]} -eq 0 ] || [ "$INSTALL" = existing ] || step "Install system programs" "Instalacja programów systemowych" s_packages
+    if [ $ALLOW_BWRAP = 1 ]; then
+        step "Allow bwrap, and only bwrap, to make user namespaces" "Pozwolenie dla bwrap, i tylko dla niego, na przestrzenie użytkownika" s_apparmor
+    fi
     if [ "$INSTALL" != existing ]; then
         [ $NEED_TOOLCHAIN = 0 ] || [ -x "$R$LIBK/rust-$RUST_VERSION/bin/cargo" ] || step "Download Rust $RUST_VERSION" "Pobranie Rusta $RUST_VERSION" s_toolchain
         [ $NEED_BUILD = 0 ] || step "Build KOVAL (a few minutes)" "Zbudowanie KOVAL-a (kilka minut)" s_build
@@ -758,6 +896,11 @@ build_steps() {
     if { [ "$INSTALL" != existing ] || [ "${add_images:-0}" = 1 ]; } && images_ready &&
         [ "$(cat "$STATE_DIR/selftest-ok" 2>/dev/null || true)" != "$(basename "$KERNEL") $(basename "$ROOTFS")" ]; then
         step "Test the build sandbox" "Próba piaskownicy budowania" s_selftest
+    fi
+    [ $MAKE_KEYS = 0 ] || step "Make the keys that sign build results" "Zrobienie kluczy, którymi serwer podpisuje wyniki" s_keys
+    # where AppArmor limits user namespaces, the sandbox is tried once as the service runs it
+    if [ $BWRAP_LEFT = 0 ] && userns_restricted && { [ $ALLOW_BWRAP = 1 ] || [ "$INSTALL" != existing ]; }; then
+        step "Try the fetch sandbox as the service user" "Próba piaskownicy pobierania jako użytkownik usługi" s_bwrap_try
     fi
     [ $CLI_STATE = ok ] || step "Install the koval command for $OPERATOR" "Instalacja polecenia koval dla $OPERATOR" s_cli
     [ "${add_images:-0}" != 1 ] || step "Note that the images are in" "Zapisanie, że obrazy są już na miejscu" s_complete
@@ -892,6 +1035,20 @@ finish() {
     printf '%s %s\n' "$(say "Works:        " "Działa:        ")" "$works"
     printf '%s %s\n' "$(say "Address:      " "Adres:         ")" "$BASE"
     printf '%s %s\n' "$(say "Try first:    " "Na początek:   ")" "$try"
+    if [ "${BWRAP_LEFT:-0}" = 1 ]; then
+        out "BUT: AppArmor refuses bwrap, so Rust projects will NOT build (deploy/setup.sh; unattended: apparmor=yes)." \
+            "ALE: AppArmor odmawia bwrap, więc projekty w Ruscie się NIE zbudują (deploy/setup.sh; bez obsługi: apparmor=yes)."
+    fi
+    [ $MODE != account ] || return 0
+    find_keys
+    case $KEYS in
+        none) out "BUT: there are no signing keys: build results are NOT signed (deploy/setup.sh; unattended: signing_keys=yes)." \
+                  "ALE: nie ma kluczy podpisu: wyniki NIE są podpisywane (deploy/setup.sh; bez obsługi: signing_keys=yes)." ;;
+        off) out "BUT: no active pair of signing keys: build results are NOT signed (docs/provenance.md: provenance-keys rotate)." \
+                 "ALE: nie ma aktywnej pary kluczy: wyniki NIE są podpisywane (docs/provenance.md: provenance-keys rotate)." ;;
+        unknown) out "Cannot tell whether build results are signed: the server does not show its key list (later: deploy/setup.sh --check)." \
+                     "Nie wiadomo, czy wyniki są podpisywane: serwer nie pokazuje listy kluczy (później: deploy/setup.sh --check)." ;;
+    esac
 }
 
 # ---- the three ways in -------------------------------------------------------------------------------------

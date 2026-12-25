@@ -48,7 +48,8 @@ differ from `koval-api` and `koval-cli`, `audience=` and `cli_client_id=`. What 
 cannot do yet (roles), is in [auth-keycloak.md](auth-keycloak.md#a-provider-of-your-own).
 
 `key=value` lines: `data_dir`, `keycloak` (yes/no), `listen` (ADDRESS:PORT), `download` (yes/no, default
-no), `images_dir`, `firecracker_dir`, `rust_toolchain`, `server_binary`, `cli_binary`, `pause_lock`. Never a
+no), `images_dir`, `firecracker_dir`, `rust_toolchain`, `server_binary`, `cli_binary`, `pause_lock`,
+`signing_keys` (yes/no, [signing keys](#signing-keys)), `apparmor` (yes/no, [AppArmor](#ubuntu-bwrap-and-apparmor)). Never a
 password: the account needs a person, so finish with `deploy/setup.sh --account` on a terminal. `sudo` must
 work without a password.
 
@@ -72,6 +73,45 @@ without them, run `deploy/setup.sh` again and name the directory.
 On a computer that is signed in: `koval install-code <project>` (or the panel). On the other one, run the line it
 prints and type the code. It needs `curl`; with `wget` alone it works, and BusyBox `wget` shows the pass to other
 users of that computer while it runs (`ps`). [api.md](api.md#installing-on-another-computer).
+
+## Signing keys
+
+A new installation gets the keys that sign build results ([provenance.md](provenance.md)): the wizard runs the
+server's own command as the service user and shows the two fingerprints. The public keys are at `GET /keys` of the
+server. The secret keys are the `*.key` files in `<data dir>/db/provenance-keys` (readable by the service alone):
+**put that directory into your backup**, somewhere nobody else reads. The wizard's own backup does not hold them.
+
+On an installation that has none, `deploy/setup.sh --check` says so and `deploy/setup.sh` offers to make them
+(unattended: `signing_keys=yes`). Existing keys are never overwritten. By hand:
+
+```bash
+sudo deploy/setup-lib/root.sh keys /srv/koval
+```
+
+## Ubuntu, bwrap and AppArmor
+
+Ubuntu 23.10 and later restrict unprivileged user namespaces through AppArmor
+([Ubuntu security documentation](https://documentation.ubuntu.com/security/security-features/privilege-restriction/apparmor/),
+[explanation](https://discourse.ubuntu.com/t/understanding-apparmor-user-namespace-restriction/58007)). KOVAL
+fetches Rust dependencies inside `bwrap`, so without a profile for it Rust projects do not build, and the server
+reports the failure as a problem of `Cargo.lock` or crates.io.
+
+`deploy/setup.sh --check` tries `bwrap`. Where it is refused, the wizard asks before it installs the
+distribution's own profile `bwrap-userns-restrict` (unattended: `apparmor=yes`) and then tries `bwrap` once more the
+way the service runs it. The profile allows `bwrap` for every user of the computer and gives programs started
+inside it no extra rights; Ubuntu had to withdraw it once from the default set because it broke Flatpak
+([bug 2072811](https://bugs.launchpad.net/ubuntu/noble/+source/apparmor/+bug/2072811)). KOVAL never switches the
+restriction off for the whole machine (`kernel.apparmor_restrict_unprivileged_userns`). By hand:
+
+```bash
+sudo deploy/setup-lib/root.sh apparmor-bwrap
+```
+
+It takes the profile from `/usr/share/apparmor/extra-profiles`, or else takes that one file out of the package
+`apparmor-profiles` without installing the package (its other profiles are experimental), puts it into
+`/etc/apparmor.d` and loads it.
+
+To undo: `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict` and remove the file.
 
 ## Where it listens
 
@@ -129,6 +169,8 @@ install -D -m 0755 target/release/koval ~/.local/bin/koval      # ~/.local/bin m
 matches `vmlinux*`, `koval-rust-*.squashfs` and `koval-c-*.squashfs`, and leaves a line empty when there is none.
 It never changes a line that is already there: for images added or replaced later, write their names into
 `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` and `KOVAL_FC_ROOTFS_C` yourself.
+
+`install-service.sh` makes no [signing keys](#signing-keys) and says so; make them with `root.sh keys` as shown there.
 
 `install-service.sh` also writes `KOVAL_AUTH_MODE=oidc` and `KOVAL_OIDC_ISSUER` of this local Keycloak into a new
 `server.env`; change the issuer there if yours is another one.

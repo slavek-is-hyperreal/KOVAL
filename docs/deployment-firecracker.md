@@ -13,10 +13,10 @@ user may run that helper, and only that helper, through sudo.
 | Hardware virtualisation | KVM microVM with 2 vCPUs by default, no network interface |
 | VMM process | Firecracker's default seccomp filters (release build) |
 | Filesystem | jailer chroot holding only the job's images; root image read-only |
-| Identity | its own numeric uid/gid from 400000–400999, released when the job ends |
-| Processes | new PID namespace; killing the supervisor kills everything in it |
+| Identity | its own numeric uid/gid from 400000–400999, one per slot. A slot is free again when no process of it is left |
+| Processes | new PID, IPC and UTS namespaces; the VM ends with the helper, also when the helper is killed |
 | Network | empty network namespace for the VMM, and no NIC in the guest |
-| Resources | cgroup v2 `koval/<job>`: `cpu.max`, `memory.max`, `pids.max=64`; `fsize` and `no-file` rlimits; wall-clock timeout |
+| Resources | cgroup v2 `koval/s<slot>-<job>`: `cpu.max`, `memory.max`, no swap (`memory.swap.max=0`, where the kernel counts swap), `pids.max=64`; `fsize` and `no-file` rlimits; wall-clock timeout |
 | Data out | one raw output disk. The host extracts it strictly: regular files and directories only, size caps, no links or absolute paths |
 | Live log | the guest's serial port (no network device): Firecracker's stdout, passed through the helper's stdout to the server, read as untrusted text (cleaned, capped at 16 MiB per job) |
 | Cancel | the service user cannot signal the root helper, so the server creates the file `cancel` in the job directory; the helper's supervisor loop checks for it every 0.5 s (existence only), kills the VM and runs the same cleanup as on a timeout (exit 12) |
@@ -25,8 +25,22 @@ The helper never trusts the caller:
 
 - It accepts only a job UUID and bounded numbers.
 - It writes the Firecracker configuration itself.
-- It reads and writes the job directory only as the service user, so a
-  swapped-in symlink cannot make root touch other files.
+- It opens the files of the job directory only as the service user and never
+  through a link, and copies them into files of its own. The service user
+  never owns anything in the jail tree.
+- The jail and the cgroup of a run carry the number of its slot, and only the
+  holder of the slot's lock touches them. Two runs of one job id are two
+  slots. What a killed helper left is swept by the next run.
+
+### Change of 2026-12-25: slots own their files (reinstall the helper)
+
+Names in `<data dir>/jail/firecracker` and `/sys/fs/cgroup/koval` now start
+with the slot (`s0-<job>`), and `<data dir>/jail/staging` is not used any more.
+Arguments and exit codes are the same, so an older server works with the new
+helper. The digest of the helper is part of the cache key: the first build of
+each project after the update is slower. Leftovers of the older helper, if
+any, are not swept: with no build running, look into the two directories and
+into `jail/staging` and remove what is there.
 
 ### Change of 2026-12-20: live log and cancel (reinstall the helper)
 
@@ -68,7 +82,9 @@ guest limits the mirror to 8 KiB per 0.25 s. Boot time is unchanged (0.14 to
    It checks that malformed arguments, a missing job and a symlinked input
    are refused, and that other users cannot call the helper. It then runs
    one hello-world job end to end and confirms that the jail and the cgroup
-   are cleaned up.
+   are cleaned up. Small jobs then check that two runs of one job id have
+   nothing in common, that a VM ends with a killed helper, and the stop file.
+   `core/sandbox/test-jail.sh` tests the helper without root and without a VM.
 
 **Use the dedicated `koval` user, also on a development machine.** The
 service user can run the helper as root without a password. If that user
@@ -123,6 +139,10 @@ configured": the installer warns about such a line.
   procfs mount that the bwrap fetch sandbox needs. The service reaches the root helper through sudo, the
   helper creates per-job cgroups in the service's mount namespace, and VMs
   need `/dev/kvm`.
+- On Ubuntu, AppArmor can refuse `bwrap` its user namespace:
+  [install.md](install.md#ubuntu-bwrap-and-apparmor).
+- Build results are signed only when the server has keys:
+  [install.md](install.md#signing-keys).
 
 ### Updating the server
 
