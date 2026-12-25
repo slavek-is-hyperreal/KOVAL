@@ -32,8 +32,8 @@ fn memory() -> Old {
     Old(Memory::new(NOW - 9999))
 }
 
-fn check(k: &FactorKey, text: &str, r: &Request, now: i64) -> Result<Proven, Refusal> {
-    RequestProof::read(text)?.verify(k.public_key(), r, now, &memory())
+fn check(k: &FactorKey, text: &str, r: &Request, now: i64) -> Result<KeyId, Refusal> {
+    RequestProof::read(text)?.verify(k.public_key(), Level::Full, r, now, &memory())
 }
 
 #[test]
@@ -45,8 +45,8 @@ fn a_request_proof_holds_once_for_its_request() {
         assert!(text.bytes().all(|b| b.is_ascii_graphic()));
         let p = RequestProof::read(&text).unwrap();
         assert_eq!(p.key_id(), k.id());
-        assert_eq!(p.verify(k.public_key(), &request(), NOW, &used), Ok(Proven { key: k.id(), level }));
-        assert_eq!(p.verify(k.public_key(), &request(), NOW, &used), Err(Refusal::Used));
+        assert_eq!(p.verify(k.public_key(), level, &request(), NOW, &used), Ok(k.id()));
+        assert_eq!(p.verify(k.public_key(), level, &request(), NOW, &used), Err(Refusal::Used));
     }
     // The same request again needs a new proof, and gets one.
     let (a, b) = (k.sign_request(&request(), Level::Full, NOW).unwrap(), k.sign_request(&request(), Level::Full, NOW).unwrap());
@@ -69,7 +69,7 @@ fn a_proof_for_another_request_is_refused() {
         Request { body: sha384(b""), ..r },
         Request { token: sha384(b"other"), ..r },
         Request { body: r.token, token: r.body, ..r },
-        Request { server: "https://koval.example/", ..r },
+        Request { server: "https://koval.example:8443", ..r },
         Request { server: "https://other.example", ..r },
     ] {
         assert_eq!(check(&k, &text, &other, NOW), Err(Refusal::Signature), "{other:?}");
@@ -87,7 +87,7 @@ fn an_opened_part_has_its_own_key() {
         assert_eq!((helper.id(), helper.level()), (KeyId::of(helper.public_key()), level));
         let text = helper.sign(&request(), NOW).unwrap();
         let p = RequestProof::read(&text).unwrap();
-        assert_eq!(p.verify(helper.public_key(), &request(), NOW, &memory()), Ok(Proven { key: helper.id(), level }));
+        assert_eq!(p.verify(helper.public_key(), level, &request(), NOW, &memory()), Ok(helper.id()));
         assert_eq!(check(&k, &text, &request(), NOW), Err(Refusal::OtherKey));
 
         // The lasting key says for whom, for which key and which level.
@@ -100,6 +100,24 @@ fn an_opened_part_has_its_own_key() {
     }
     let id = || key(1).open_part(ANNA, Level::Full, SERVER, NOW).unwrap().0.id();
     assert_ne!(id(), id());
+}
+
+/// Whoever steals the key of a part can write any level. The level the part
+/// was opened with counts.
+#[test]
+fn a_stolen_key_of_a_part_cannot_change_its_level() {
+    for (opened, claimed) in [(Level::ReadOnly, Level::Full), (Level::Full, Level::ReadOnly)] {
+        let (helper, _) = key(1).open_part(ANNA, opened, SERVER, NOW).unwrap();
+        let verify = |level| {
+            let text = helper.signing.request(&request(), level, NOW).unwrap();
+            RequestProof::read(&text).unwrap().verify(helper.public_key(), opened, &request(), NOW, &memory())
+        };
+        assert_eq!(verify(claimed), Err(Refusal::OtherLevel));
+        assert_eq!(verify(opened), Ok(helper.id()));
+        // Another level written over a real proof does not hold either.
+        let text = helper.sign(&request(), NOW).unwrap().replace(&format!(".{}.", opened.id()), &format!(".{}.", claimed.id()));
+        assert_eq!(RequestProof::read(&text).unwrap().verify(helper.public_key(), claimed, &request(), NOW, &memory()), Err(Refusal::Signature));
+    }
 }
 
 /// Fields cannot flow into each other: a border that moves changes the bytes.
@@ -235,7 +253,7 @@ fn the_kinds_never_mix() {
     let bytes = request().message(&k.id(), Level::Full, NOW, &nonce);
     let verify = |context: &[u8]| {
         let sig = k.signing.raw(&bytes, context).unwrap();
-        RequestProof { key: k.id(), level: Level::Full, time: NOW, nonce, sig }.verify(k.public_key(), &request(), NOW, &memory())
+        RequestProof { key: k.id(), level: Level::Full, time: NOW, nonce, sig }.verify(k.public_key(), Level::Full, &request(), NOW, &memory())
     };
     assert!(verify(REQUEST_CONTEXT).is_ok());
     for other in [ACT_CONTEXT, crate::keys::CONTEXT, b""] {
@@ -484,7 +502,7 @@ fn of_many_at_once_one_gets_through() {
             .map(|_| {
                 s.spawn(|| {
                     start.wait();
-                    usize::from(p.verify(k.public_key(), &request(), NOW, &used).is_ok())
+                    usize::from(p.verify(k.public_key(), Level::Full, &request(), NOW, &used).is_ok())
                 })
             })
             .collect();
@@ -498,9 +516,9 @@ fn of_many_at_once_one_gets_through() {
 fn only_a_right_proof_uses_its_value() {
     let (k, used) = (key(1), memory());
     let p = RequestProof::read(&k.sign_request(&request(), Level::Full, NOW).unwrap()).unwrap();
-    assert!(p.verify(k.public_key(), &Request { method: "GET", ..request() }, NOW, &used).is_err());
-    assert!(p.verify(k.public_key(), &request(), NOW + 100, &used).is_err());
-    assert!(p.verify(k.public_key(), &request(), NOW, &used).is_ok());
+    assert!(p.verify(k.public_key(), Level::Full, &Request { method: "GET", ..request() }, NOW, &used).is_err());
+    assert!(p.verify(k.public_key(), Level::Full, &request(), NOW + 100, &used).is_err());
+    assert!(p.verify(k.public_key(), Level::Full, &request(), NOW, &used).is_ok());
 }
 
 /// Proofs made by OpenSSL, bytes put together by a separate program.
@@ -515,7 +533,8 @@ fn proofs_of_another_implementation_hold() {
     let (method, path, server) = (s(&r["method"]), s(&r["path"]), s(&r["server"]));
     let request = Request { method: &method, path: &path, body: sha384(s(&r["body"]).as_bytes()), token: sha384(s(&r["token"]).as_bytes()), server: &server };
     let now = r["time"].as_i64().unwrap();
-    assert_eq!(check(&k, &s(&r["proof"]), &request, now), Ok(Proven { key: k.id(), level: Level::ReadOnly }));
+    let p = RequestProof::read(&s(&r["proof"])).unwrap();
+    assert_eq!(p.verify(k.public_key(), Level::ReadOnly, &request, now, &memory()), Ok(k.id()));
     let a = &v["acts"];
     let person = Person { issuer: &s(&a["issuer"]), subject: &s(&a["subject"]) };
     let session = KeyId(crate::unhex(&s(&a["session"])).unwrap().try_into().unwrap());

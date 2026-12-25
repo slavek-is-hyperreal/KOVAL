@@ -274,6 +274,8 @@ pub enum Refusal {
     Malformed,
     /// Made with another key than the given one.
     OtherKey,
+    /// Of another level than the one the part was opened with.
+    OtherLevel,
     /// Too old, or from the future. The sender's clock minus the server's, in
     /// seconds; not proven, only for a message.
     Clock { ahead: i64 },
@@ -293,6 +295,7 @@ impl std::fmt::Display for Refusal {
         match self {
             Refusal::Malformed => f.write_str("the proof cannot be read"),
             Refusal::OtherKey => f.write_str("the proof was made with another key"),
+            Refusal::OtherLevel => f.write_str("the proof is of another level than the opened part"),
             Refusal::Clock { ahead } if *ahead < 0 => write!(f, "the proof is {} s old by the server's clock", ahead.unsigned_abs()),
             Refusal::Clock { ahead } => write!(f, "the proof is {ahead} s ahead of the server's clock"),
             Refusal::Signature => f.write_str("the proof does not fit"),
@@ -453,13 +456,6 @@ pub struct RequestProof {
     sig: Box<Signature>,
 }
 
-/// What a checked request proof says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Proven {
-    pub key: KeyId,
-    pub level: Level,
-}
-
 impl RequestProof {
     pub fn read(text: &str) -> Result<Self, Refusal> {
         let [key, level, time, nonce, sig] = parts(text, REQUEST_TAG)?;
@@ -477,22 +473,29 @@ impl RequestProof {
         format!("{REQUEST_TAG}.{}.{}.{time}.{}.{}", URL64.encode(key.0), level.id(), URL64.encode(nonce), URL64.encode(&sig[..]))
     }
 
-    /// Checks everything: key, time, signature over `request` as the server
-    /// saw it, and that this proof was never accepted before. The one-time
-    /// value is used up only by a proof that is right in all else.
-    pub fn verify(&self, public_key: &[u8], request: &Request, now: i64, used: &dyn OneTime) -> Result<Proven, Refusal> {
+    /// Checks everything: key, level, time, signature over `request` as the
+    /// server saw it, and that this proof was never accepted before. The
+    /// one-time value is used up only by a proof that is right in all else.
+    ///
+    /// `public_key` and `level` are those the server stored when the part was
+    /// opened ([`Act::OpenPart`]). The level in the proof gives nothing: whoever
+    /// stole the key of a read-only part can write any level there.
+    pub fn verify(&self, public_key: &[u8], level: Level, request: &Request, now: i64, used: &dyn OneTime) -> Result<KeyId, Refusal> {
         if !request.is_sound() {
             return Err(Refusal::Malformed);
         }
         if KeyId::of(public_key) != self.key {
             return Err(Refusal::OtherKey);
         }
+        if self.level != level {
+            return Err(Refusal::OtherLevel);
+        }
         within_time(self.time, now)?;
         if !signature_holds(public_key, &request.message(&self.key, self.level, self.time, &self.nonce), &self.sig, REQUEST_CONTEXT) {
             return Err(Refusal::Signature);
         }
         used.take(&self.key, &self.nonce, self.time, now)?;
-        Ok(Proven { key: self.key, level: self.level })
+        Ok(self.key)
     }
 }
 
