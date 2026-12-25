@@ -617,7 +617,7 @@ mod tests {
 
     #[test]
     fn only_this_computer_is_addressed_over_http() {
-        for (host, scheme) in [("localhost:8090", "http"), ("127.0.0.1", "http"), ("127.0.0.1.example.org", "https"), ("localhost.example.org:80", "https")] {
+        for (host, scheme) in [("localhost:8090", "http"), ("127.0.0.1", "http"), ("[::1]:8090", "http"), ("127.0.0.1.example.org", "https"), ("localhost.example.org:80", "https")] {
             assert!(resolve_server_url(Some(host), None).unwrap().starts_with(&format!("{scheme}://")), "{host}");
         }
     }
