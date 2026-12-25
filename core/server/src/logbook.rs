@@ -176,13 +176,6 @@ fn triggers(conn: &Connection) -> Result<(), rusqlite::Error> {
     crate::plugins::tables::log_triggers(conn)
 }
 
-/// Tests: the notes without a log.
-#[cfg(test)]
-pub(crate) fn prepare(conn: &Connection) -> Result<(), rusqlite::Error> {
-    migrate(conn)?;
-    triggers(conn)
-}
-
 /// Notes a line for what no trigger sees. A database without the table (a
 /// test of something else) is no error.
 pub fn note(conn: &Connection, kind: &str, job: Option<&str>, what: Option<&str>, digest: Option<&str>) {
