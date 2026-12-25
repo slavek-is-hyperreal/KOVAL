@@ -555,8 +555,8 @@ msgid "The system has libraries with these names; your programs may load the new
 msgstr "System ma już biblioteki o tych nazwach; twoje programy mogą zamiast nich ładować nowe, gdy %s znajdzie się w LD_LIBRARY_PATH:"
 
 #: core/server/src/assets/install.sh
-msgid "The desktop or the system (systemd, D-Bus, udev) starts or loads each of these by itself:"
-msgstr "Pulpit albo system (systemd, D-Bus, udev) sam uruchamia lub ładuje każdy z tych plików:"
+msgid "The desktop, the system (systemd, D-Bus, udev) or a language such as Python starts or loads each of these by itself:"
+msgstr "Pulpit, system (systemd, D-Bus, udev) albo język taki jak Python sam uruchamia lub ładuje każdy z tych plików:"
 
 #: core/server/src/assets/install.sh
 msgid "The menu has programs with these names already; the new entries take their place:"
