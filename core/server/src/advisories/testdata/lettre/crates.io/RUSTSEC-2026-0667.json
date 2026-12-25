@@ -1,0 +1,34 @@
+{
+ "id": "RUSTSEC-2026-0667",
+ "aliases": [
+  "GHSA-8wxc-r622-4fhx"
+ ],
+ "summary": "Predictable MIME boundaries on `wasm32-unknown-unknown` allow MIME part injection",
+ "modified": "2026-12-10T09:00:03.044060960Z",
+ "published": "2026-12-09T12:00:00Z",
+ "affected": [
+  {
+   "package": {
+    "name": "lettre",
+    "ecosystem": "crates.io",
+    "purl": "pkg:cargo/lettre"
+   },
+   "ranges": [
+    {
+     "type": "SEMVER",
+     "events": [
+      {
+       "introduced": "0.11.0"
+      },
+      {
+       "fixed": "0.11.26"
+      }
+     ]
+    }
+   ],
+   "database_specific": {
+    "informational": null
+   }
+  }
+ ]
+}

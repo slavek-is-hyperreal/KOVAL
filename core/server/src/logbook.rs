@@ -492,6 +492,11 @@ fn line_of(conn: &Connection, masker: &Masker, note: &Note) -> Option<(Entry, Ev
             entry = Entry { by: By::Root, ..Entry::default() };
             Event::BreakGlass {}
         }
+        "guard.verdict" => Event::GuardVerdict { verdict: ident? },
+        "guard.alert" => Event::GuardAlert { alert: ident? },
+        "guard.alert_closed" => Event::GuardAlertClosed { alert: ident? },
+        "guard.allowed" => Event::GuardAllowed { exception: ident? },
+        "guard.allow_ended" => Event::GuardAllowEnded { exception: ident? },
         "cache.stored" => Event::CacheStored { bytes: note.job.as_deref().and_then(|id| ended(conn, id).1), sha384: None },
         "cache.hit" => Event::CacheHit { sha384: digest },
         "fetch" => Event::Fetch { bytes: None },

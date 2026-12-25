@@ -216,21 +216,22 @@ pub async fn deliver(payload: WebhookPayload, webhooks: Vec<(String, String)>) {
 }
 
 pub async fn deliver_with_opts(payload: WebhookPayload, webhooks: Vec<(String, String)>, opts: WebhookOptions) {
-    if webhooks.is_empty() {
-        return;
+    match serde_json::to_vec(&payload) {
+        Ok(bytes) => send(payload.job_id, bytes, webhooks, opts),
+        Err(e) => eprintln!("Webhook delivery payload serialization failed: {:?}", e),
     }
+}
 
-    let payload_bytes = match serde_json::to_vec(&payload) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            eprintln!("Webhook delivery payload serialization failed: {:?}", e);
-            return;
-        }
-    };
+/// The same for a message that is not about one job.
+pub async fn deliver_event(body: Vec<u8>, webhooks: Vec<(String, String)>) {
+    send(String::new(), body, webhooks, WebhookOptions::from_env())
+}
 
+/// Signs and sends `payload_bytes` to every address, each in a task of its own.
+fn send(job_id: String, payload_bytes: Vec<u8>, webhooks: Vec<(String, String)>, opts: WebhookOptions) {
     for (url, secret) in webhooks {
         let payload_bytes_clone = payload_bytes.clone();
-        let job = payload.job_id.clone();
+        let job = job_id.clone();
 
         tokio::spawn(async move {
             let shown = redact_url(&url);

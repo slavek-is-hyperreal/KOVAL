@@ -29,6 +29,10 @@ pub async fn build_handler(
         Err(r) => return r,
     };
 
+    if let Err(r) = super::guard::check_request(&state, &caller, &payload.options) {
+        return r;
+    }
+
     // An instrumented program writes profiles, which is a right of its own.
     if job_type == "pgo_instrument" {
         if let Err(r) = caller.require("pgo.write") {
@@ -85,6 +89,9 @@ pub async fn build_handler(
         }
         if let Err(e) = db::set_job_options(&conn, &job.id, &job.options) {
             return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));
+        }
+        if let Err(e) = super::guard::keep_request(&conn, &caller, &job) {
+            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e);
         }
         if let Err(e) = db::set_job_request(&conn, &job) {
             return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to record job in database: {}", e));

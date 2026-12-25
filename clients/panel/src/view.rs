@@ -258,6 +258,7 @@ mod tests {
             queued_at: "2026-12-19T10:00:00Z".into(),
             started_at: None,
             finished_at: None,
+            guard: None,
         }
     }
 

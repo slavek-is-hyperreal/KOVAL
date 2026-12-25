@@ -9,6 +9,7 @@ pub mod binary;
 pub mod webhooks;
 pub mod tokens;
 pub mod jobs;
+pub mod guard;
 pub mod install;
 pub mod passes;
 pub mod pgo;

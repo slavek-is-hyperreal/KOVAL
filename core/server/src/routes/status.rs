@@ -50,6 +50,7 @@ pub async fn status_handler(
                     }
                 }
             }
+            crate::guard::store::add_to_status(&state.conn.lock().unwrap(), &job_id, &mut val);
             if pass.is_some() {
                 val = for_the_installer(&val);
             }

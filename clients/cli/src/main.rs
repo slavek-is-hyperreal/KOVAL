@@ -200,6 +200,9 @@ struct RequestArgs {
     /// SWARog opt-in, such as fma-unfused (repeatable; some change results)
     #[arg(long = "swarog-allow", value_name = "KEY")]
     swarog_allow: Vec<String>,
+    /// What KOVAL Guard does with known vulnerabilities: warn, or refuse the build ("deny"). It can only be stricter than the server and the project
+    #[arg(long, value_name = "warn|deny", value_parser = ["warn", "deny"])]
+    guard: Option<String>,
     /// The instrumented build of PGO
     #[arg(long)]
     pgo_instrument: bool,
@@ -223,6 +226,7 @@ impl RequestArgs {
                 submodules: self.submodules,
                 binaries: self.binaries,
                 swarog: swarog_request(self.swarog, self.swarog_allow),
+                guard: self.guard.map(|policy| schema::guard::GuardRequest { policy: Some(policy), allow: Vec::new() }),
             },
         }
     }

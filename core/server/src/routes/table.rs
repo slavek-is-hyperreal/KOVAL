@@ -172,6 +172,12 @@ pub static ROUTES: &[Route] = &[
     route(GET, "/build/:id/binary", Needs(&[("artifact.read", OWN)]), WithScopeAll, h!(binary::binary_handler)).contents().with_pass(),
     // With `pgo_phase` the handler asks for pgo.write as well.
     route(POST, "/build", Needs(&[("job.create", OWN)]), NoObject, h!(build::build_handler)).again(Again::WhenTheJobStarts),
+    route(GET, "/guard/status", Needs(&[("job.read", OWN)]), NoObject, h!(guard::status_handler)),
+    route(GET, "/guard/alerts", Needs(&[("job.read", OWN)]), WithScopeAll, h!(guard::alerts_handler)),
+    route(GET, "/guard/exceptions", Needs(&[("job.read", OWN)]), WithScopeAll, h!(guard::exceptions_handler)),
+    route(POST, "/guard/exceptions", Needs(&[("job.create", OWN)]), NoObject, h!(guard::allow_handler)),
+    route(DELETE, "/guard/exceptions/:id", Needs(&[("job.create", OWN)]), NotFound, h!(guard::end_handler)),
+    route(GET, "/build/:id/guard", Needs(&[("job.read", OWN)]), WithScopeAll, h!(guard::build_handler)),
     route(POST, "/plan", Needs(&[("job.plan", OWN)]), NoObject, h!(plan::plan_handler)),
     route(POST, "/forge/install", Needs(&[("job.create", OWN)]), NoObject, profile).with_pass().again(Again::WhenTheJobStarts),
     route(POST, "/build/:id/cancel", Needs(&[("job.cancel", OWN)]), WithScopeAll, h!(cancel::cancel_handler)),
