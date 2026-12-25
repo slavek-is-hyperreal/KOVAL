@@ -439,6 +439,29 @@ s.answers = {"download": "yes"}
 rc, out = s.run("--yes")
 check("a stopped server is started and its settings stay", rc == 0 and not any("env-set" in l for l in s.sudo()), out)
 
+# a server that says nothing: its settings are read, and a provider of its own is kept
+for mode in ("both", "oidc"):
+    s = old_installation(mode, server_up=False)
+    env = s.get("etc/koval/server.env", True).replace("http://127.0.0.1:1/realms/koval", "https://idp.example/realms/k")
+    s.put("etc/koval/server.env", env)
+    s.set("token_admin", "1")
+    rc, out = s.run("--yes")
+    env = s.get("etc/koval/server.env", True)
+    check("silent server, %s, a provider of its own: kept, no Keycloak installed" % mode,
+          "KOVAL_OIDC_ISSUER=https://idp.example/realms/k" in env and "KOVAL_OIDC_ISSUER=http://127" not in env
+          and not any("keycloak/install" in l or "docker" in l for l in s.sudo())
+          and (mode == "oidc" or (rc == 0 and "KOVAL_AUTH_MODE=oidc" in env)), out + env)
+
+# chosen on an installation the earlier wizard made: its saved state names no audience
+s = old_installation("legacy")
+s.put("etc/koval/setup.state", "status=complete\ndata_dir=/srv/koval\nkeycloak=no\nlisten=127.0.0.1:8090\n")
+s.answers.update({"keycloak": "no", "issuer": OWN["issuer"]})
+s.set("token_admin", "1")
+rc, out = s.run("--yes")
+env = s.get("etc/koval/server.env", True)
+check("own provider over an old saved state: the usual audience and client", rc == 0
+      and "KOVAL_OIDC_AUDIENCE=koval-api" in env and "KOVAL_OIDC_CLI_CLIENT=koval-cli" in env, out + env)
+
 # install-service.sh never puts a new program over settings it would refuse
 def install_service(env_text):
     s = System()
@@ -554,7 +577,7 @@ check("this computer only: no public address", "KOVAL_PUBLIC_URL" not in s.get("
 s = System()   # what a first visitor typed on 2026-12-23: "t", a word, Enter
 rc, out = s.run(lang="pl_PL.UTF-8", stdin="bud\n\nmoze\nt\ntak\nn\n")
 check("a wrong answer is not offered back; Enter then takes the good value",
-      out.count("wybierz duży dysk") == 2 and "np. /srv/koval" in out and "Zainstalować tu Keycloaka" in out, out)
+      out.count("wybierz duży dysk") == 2 and "np. /srv/koval" in out and "zainstaluję Keycloaka" in out, out)
 check("Keycloak: neither yes nor no is asked again", "odpowiedz tak albo nie" in out, out)
 check("yes to the address accepts the offered one", "przyjmuję 127.0.0.1:8090" in out, out)
 

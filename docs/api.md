@@ -927,10 +927,10 @@ Generates and serves a POSIX-compliant shell script configured specifically for 
 ##### Path Parameters
 - **project** (String, Required): URL-encoded `https://` repository URL (e.g. `https%3A%2F%2Fgithub.com%2Fexample%2Fproject`); a job for any other URL fails. Public endpoint: no token is needed to download the script.
 
-##### Query Parameters
-- **ref** (String, Optional): Git branch, tag, or commit reference to compile (default: `"HEAD"`, the project's default branch).
 The script uses one bearer for the whole run: submitting, waiting and downloading. There is no long-lived token to give it. An access token of the identity provider lives a few minutes (5 with the shipped Keycloak), so a build that takes longer ends the script with `401`; only a break-glass token outlasts it. Ordinary users build with `koval build`, which renews its token.
 
+##### Query Parameters
+- **ref** (String, Optional): Git branch, tag, or commit reference to compile (default: `"HEAD"`, the project's default branch).
 - **token** (String, Optional): Bearer token embedded in the script as a fallback. Discouraged: URLs end up in proxy/access logs and shell history. Prefer supplying the token on the client side via the `KOVAL_TOKEN` environment variable, which takes precedence over the embedded value.
 
 - **probe** (String, Optional): how long the installer lets the probe measure, exactly `quick`, `standard` or `full` (anything else: **400**). The user's `KOVAL_PROBE_LEVEL` overrides it. Without it the user is asked when the server has `KOVAL_ASK_PROBE_LEVEL=1` (default off) and there is a terminal; else `quick`. The script's messages follow the user's locale, or `KOVAL_LANG`.

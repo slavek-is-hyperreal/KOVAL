@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::view::Patch;
-use axum::extract::{Path, Query};
+use axum::extract::Path;
 use axum::routing::get;
 use serde_json::{json, Value};
 use std::collections::HashMap;

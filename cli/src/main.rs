@@ -125,13 +125,13 @@ enum Commands {
     Explain {
         code: String,
     },
-    /// Sign in with Keycloak (device flow). Never waits in agent mode (--json or --no-input)
+    /// Sign in at the identity provider (device flow). Never waits in agent mode (--json or --no-input)
     Login {
         /// Accept an issuer that differs from the cached one (use only when the change is expected)
         #[arg(long)]
         accept_new_issuer: bool,
     },
-    /// Revoke the stored Keycloak login and delete it
+    /// Revoke the stored login and delete it
     Logout,
     /// Print CLI and output-contract versions
     Version,
@@ -216,7 +216,7 @@ struct ConfigArgs {
 enum ConfigSubcommands {
     /// Save the target Koval server API base URL
     SetServer { url: String },
-    /// Save the OIDC issuer (Keycloak realm URL); it wins over server discovery
+    /// Save the identity provider's issuer address (with Keycloak: the realm URL); it wins over server discovery
     SetIssuer { url: String },
     /// View the current active CLI configuration
     Show,

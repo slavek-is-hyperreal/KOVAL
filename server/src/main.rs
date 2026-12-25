@@ -1514,6 +1514,8 @@ mod tests {
         };
         let json = ("application/json", "{}");
         let form = ("multipart/form-data; boundary=x", "--x--\r\n");
+        let hardware = serde_json::to_string(&schema::HardwareProfile::default()).unwrap();
+        let profile = ("application/json", hardware.as_str());
         let under = |p: &str| format!("/build/{J}/{p}");
         for (method, uri, (kind, body)) in [
             ("POST", "/build".to_string(), json),
@@ -1532,7 +1534,8 @@ mod tests {
             ("POST", "/tokens/1/restore".to_string(), json),
             ("GET", "/jobs?all=true".to_string(), json),
             ("GET", "/whoami".to_string(), json),
-            ("POST", "/forge/install?project=https://example.com/r&ref=main".to_string(), json),
+            // (its body is read before the sign-in, so it has to be a profile)
+            ("POST", "/forge/install?project=https://example.com/r&ref=main".to_string(), profile),
             ("POST", format!("/pgo/profiles/{J}"), form),
             ("GET", format!("/pgo/profiles/{J}/merged.profdata"), json),
         ] {
@@ -1541,7 +1544,7 @@ mod tests {
                 .uri(&uri)
                 .header(header::CONTENT_TYPE, kind)
                 .header(header::AUTHORIZATION, format!("Bearer {OLD}"))
-                .body(Body::from(body))
+                .body(Body::from(body.to_string()))
                 .unwrap();
             // Fewer requests than the limit of failed sign-ins: each is a 401.
             let res = router(state.clone()).oneshot(req).await.unwrap();

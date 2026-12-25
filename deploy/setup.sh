@@ -77,12 +77,30 @@ http_get() { curl -sf --max-time 5 "$1" 2>/dev/null; }
 koval_server_at() { http_get "$1/auth/config" | grep -q '"cli_client_id"'; }
 keycloak_up() { http_get "$KC_REALM_URL/.well-known/openid-configuration" | grep -q '"issuer"'; }
 port_busy() { ss -ltnH 2>/dev/null | awk -v p=":$1" '{ n = length($4) - length(p); if (n >= 0 && substr($4, n + 1) == p) f = 1 } END { exit !f }'; }
-server_mode() { http_get "$BASE/auth/config" | sed -n 's/.*"mode":"\([a-z]*\)".*/\1/p'; }
-server_issuer() { http_get "$BASE/auth/config" | sed -n 's/.*"issuer":"\([^"]*\)".*/\1/p'; }
-auth_field() { http_get "$BASE/auth/config" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"; }
-foreign_issuer() { local i; i=$(server_issuer); [ -n "$i" ] && [ "${i%/}" != "$KC_REALM_URL" ]; }
+server_mode() { http_get "$BASE/auth/config" | sed -n 's/.*"mode":"\([a-z]*\)".*/\1/p' || true; }
+server_issuer() { http_get "$BASE/auth/config" | sed -n 's/.*"issuer":"\([^"]*\)".*/\1/p' || true; }
+auth_field() { http_get "$BASE/auth/config" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" || true; }
+# What an installation is set to: what its server says, or, when it says nothing, what server.env holds
+# (read with sudo, in the questions; --check does not).
+SAVED_MODE=""; SAVED_ISSUER=""; SAVED_AUDIENCE=""; SAVED_CLI=""
+configured_mode() { local v; v=$(server_mode); echo "${v:-$SAVED_MODE}"; }
+configured_issuer() { local v; v=$(server_issuer); [ -n "$(server_mode)" ] || v=$SAVED_ISSUER; echo "${v%/}"; }
+configured_oidc() { [ "$(configured_mode)" = oidc ]; }
+foreign_issuer() { local i; i=$(configured_issuer); [ -n "$i" ] && [ "$i" != "$KC_REALM_URL" ]; }
+read_saved() {
+    [ "$INSTALL" = existing ] && [ -z "$(server_mode)" ] || return 0
+    out "The server does not answer: I read its sign-in settings (sudo)." "Serwer nie odpowiada: czytam jego ustawienia logowania (sudo)."
+    local key value
+    while IFS='=' read -r key value; do
+        case $key in
+            KOVAL_AUTH_MODE) SAVED_MODE=$value ;; KOVAL_OIDC_ISSUER) SAVED_ISSUER=$value ;;
+            KOVAL_OIDC_AUDIENCE) SAVED_AUDIENCE=$value ;; KOVAL_OIDC_CLI_CLIENT) SAVED_CLI=$value ;;
+        esac
+    done < <("${SUDO[@]}" "$REPO/deploy/setup-lib/root.sh" env-get \
+        KOVAL_AUTH_MODE KOVAL_OIDC_ISSUER KOVAL_OIDC_AUDIENCE KOVAL_OIDC_CLI_CLIENT)
+}
 # a server that lets in only the accounts of another identity provider: it is not this wizard's to change
-kc_external() { [ "$INSTALL" = existing ] && takes_only_accounts && foreign_issuer; }
+kc_external() { [ "$INSTALL" = existing ] && configured_oidc && foreign_issuer; }
 # the identity provider: Keycloak installed here (OWN=0), or the one the person has (OWN=1)
 OWN=0; ISSUER=$KC_REALM_URL; AUDIENCE=koval-api; CLI_ID=koval-cli
 no_keycloak_here() { [ $OWN = 1 ] || kc_external; }
@@ -358,15 +376,11 @@ data_dir_problem() {
 # Keycloak here, or the provider the person has; a foreign one is looked at before anything is changed.
 which_provider() {
     local default answer
-    if [ "$INSTALL" = existing ] && takes_only_accounts; then   # nothing to choose: who lets people in stays
-        [ -z "${A[issuer]:-}" ] || [ "${A[issuer]%/}" = "$(server_issuer)" ] ||
-            out "The server already takes accounts from $(server_issuer); the issuer in the answers file is NOT set." \
-                "Serwer bierze już konta z $(server_issuer); wystawcy z pliku odpowiedzi NIE ustawiam."
-        return 0
-    fi
+    # nothing to choose: who already lets people in stays
+    if [ "$INSTALL" = existing ] && configured_oidc; then return 0; fi
     if [ "$INSTALL" = existing ] && foreign_issuer; then   # old tokens beside accounts of their own provider
-        OWN=1; ISSUER=$(server_issuer); ISSUER=${ISSUER%/}; AUDIENCE=$(auth_field audience); CLI_ID=$(auth_field cli_client_id)
-        AUDIENCE=${AUDIENCE:-koval-api}; CLI_ID=${CLI_ID:-koval-cli}
+        OWN=1; ISSUER=$(configured_issuer); AUDIENCE=$(auth_field audience); CLI_ID=$(auth_field cli_client_id)
+        AUDIENCE=${AUDIENCE:-${SAVED_AUDIENCE:-koval-api}}; CLI_ID=${CLI_ID:-${SAVED_CLI:-koval-cli}}
         check_provider; return 0
     fi
     default=${A[keycloak]:-$([ -n "${A[issuer]:-$(state_get issuer || true)}" ] && echo no || echo yes)}
@@ -386,9 +400,9 @@ which_provider() {
     ISSUER=${ISSUER%/}
     [[ $ISSUER =~ ^(https://|http://(127\.0\.0\.1|localhost)(:|/))[A-Za-z0-9._~:/%-]*$ ]] ||
         die "the issuer must be an https address (http only on this computer)" "wystawca musi być adresem https (http tylko na tym komputerze)"
-    ask AUDIENCE "${A[audience]:-$(state_get audience || echo koval-api)}" "Audience of KOVAL's tokens" "Audience tokenów KOVAL-a" \
+    ask AUDIENCE "$(pick audience koval-api)" "Audience of KOVAL's tokens" "Audience tokenów KOVAL-a" \
         "What your provider puts into 'aud' of a token meant for KOVAL." "To, co dostawca wpisuje w „aud” tokenu dla KOVAL-a."
-    ask CLI_ID "${A[cli_client_id]:-$(state_get cli_client_id || echo koval-cli)}" "Client id of the koval command" "Identyfikator klienta dla polecenia koval" \
+    ask CLI_ID "$(pick cli_client_id koval-cli)" "Client id of the koval command" "Identyfikator klienta dla polecenia koval" \
         "A public client with the device flow, registered at your provider." "Publiczny klient z device flow, zarejestrowany u dostawcy."
     check_provider
 }
@@ -422,6 +436,11 @@ questions() {
         done
     else
         [ "$INSTALL" = existing ] || safe_path "$DATA" || die "bad data directory: $DATA" "zły katalog danych: $DATA"
+    fi
+    read_saved
+    if [ "$INSTALL" = existing ] && configured_oidc && [ -n "${A[issuer]:-}" ] && [ "${A[issuer]%/}" != "$(configured_issuer)" ]; then
+        out "The server already takes accounts from $(configured_issuer); the issuer in the answers file is NOT set." \
+            "Serwer bierze już konta z $(configured_issuer); wystawcy z pliku odpowiedzi NIE ustawiam."
     fi
     kc_external || which_provider
     if [ $OWN = 0 ] && ! kc_external && ! keycloak_up && ! kc_installed; then
@@ -680,7 +699,8 @@ s_image_settings() {
 }
 s_complete() {
     local images=no; ! images_ready || images=yes
-    root "$REPO/deploy/setup-lib/root.sh" state complete "data_dir=$DATA" "listen=$LISTEN" "images=$images"
+    local own=(); [ $OWN = 0 ] || own=("issuer=$ISSUER" "audience=$AUDIENCE" "cli_client_id=$CLI_ID")
+    root "$REPO/deploy/setup-lib/root.sh" state complete "data_dir=$DATA" "listen=$LISTEN" "images=$images" ${own[@]+"${own[@]}"}
 }
 s_start() {   # one that does not come up may be a new server program still set to the old sign-in: the switch cures it
     root systemctl start koval.service
@@ -718,7 +738,7 @@ build_steps() {
         fi
     else
         local change=0 switch=0
-        kc_external || takes_only_accounts || switch=1
+        kc_external || configured_oidc || switch=1
         [ $switch = 0 ] || change=1
         [ $want_kc = 0 ] || kc_installed || keycloak_up || change=1
         local add_images=0
@@ -936,8 +956,8 @@ else
     out "Lines with sudo run as root. Nothing has been changed yet." "Wiersze z sudo działają jako root. Jeszcze nic nie zmieniłem."
     run_steps plan
 fi
-if kc_external; then out "The server takes accounts from $(server_issuer): that provider is not mine to change." \
-    "Serwer bierze konta z $(server_issuer): tego dostawcy nie ruszam."
+if kc_external; then out "The server takes accounts from $(configured_issuer): that provider is not mine to change." \
+    "Serwer bierze konta z $(configured_issuer): tego dostawcy nie ruszam."
 elif [ $OWN = 1 ]; then out "Accounts and roles are made at $ISSUER. Then: logging your koval in." "Konta i role tworzy się u $ISSUER. Potem: zalogowanie Twojego kovala."
 else out "Then: the first administrator (you), and logging your koval in." "Potem: pierwszy administrator (Ty) i zalogowanie Twojego kovala."; fi
 if [ ${#LATE_STEPS[@]} -gt 0 ]; then

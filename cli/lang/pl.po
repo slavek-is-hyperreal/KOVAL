@@ -1489,8 +1489,8 @@ msgid "Save the target Koval server API base URL"
 msgstr "Zapisz adres serwera Koval"
 
 #: koval --help
-msgid "Save the OIDC issuer (Keycloak realm URL); it wins over server discovery"
-msgstr "Zapisz adres serwera logowania (realm Keycloaka); ma pierwszeństwo przed tym, co podaje serwer"
+msgid "Save the identity provider's issuer address (with Keycloak: the realm URL); it wins over server discovery"
+msgstr "Zapisz adres wystawcy dostawcy tożsamości (przy Keycloaku: adres realmu); ma pierwszeństwo przed tym, co ogłasza serwer"
 
 #: koval --help
 msgid "View the current active CLI configuration"
@@ -1777,16 +1777,16 @@ msgid "Explain a stable error code, e.g. KV-A0002"
 msgstr "Wyjaśnij kod błędu, np. KV-A0002"
 
 #: koval --help
-msgid "Sign in with Keycloak (device flow). Never waits in agent mode (--json or --no-input)"
-msgstr "Zaloguj się w przeglądarce (Keycloak). W trybie dla programów (--json albo --no-input) nigdy nie czeka na człowieka"
+msgid "Sign in at the identity provider (device flow). Never waits in agent mode (--json or --no-input)"
+msgstr "Zaloguj się u dostawcy tożsamości (device flow). W trybie agenta (--json albo --no-input) nigdy nie czeka"
 
 #: koval --help
 msgid "Accept an issuer that differs from the cached one (use only when the change is expected)"
 msgstr "Przyjmij inny serwer logowania niż zapamiętany (tylko gdy ta zmiana była planowana)"
 
 #: koval --help
-msgid "Revoke the stored Keycloak login and delete it"
-msgstr "Wyloguj się: unieważnij zapisane logowanie i usuń je"
+msgid "Revoke the stored login and delete it"
+msgstr "Unieważnij zapisane logowanie i usuń je"
 
 #: koval --help
 msgid "Print CLI and output-contract versions"

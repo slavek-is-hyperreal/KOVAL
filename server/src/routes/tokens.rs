@@ -88,7 +88,7 @@ pub async fn delete_token_handler(
     StatusCode::NO_CONTENT.into_response()
 }
 
-/// `POST /tokens/:id/restore`: unblocks a Keycloak principal that an
+/// `POST /tokens/:id/restore`: unblocks a principal that an
 /// administrator revoked. Anything else stays revoked (400): a secret that was
 /// revoked may be compromised.
 pub async fn restore_token_handler(
