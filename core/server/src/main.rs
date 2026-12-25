@@ -42,6 +42,7 @@ pub mod swarog;
 pub mod swarog_hint;
 pub mod isaguard;
 pub mod submodules;
+mod suggest;
 pub mod source;
 pub mod timetravel;
 pub mod extlink;

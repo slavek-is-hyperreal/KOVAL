@@ -45,6 +45,9 @@ pub async fn status_handler(
                         map.insert("artifact_sha256".to_string(), serde_json::Value::String(sha256));
                     }
                 }
+            }
+            // A failed job has metadata only when there is something to suggest.
+            if matches!(status.status.as_str(), "done" | "failed") {
                 let meta = {
                     let conn = state.conn.lock().unwrap();
                     db::get_job_build_metadata(&conn, &job_id)
