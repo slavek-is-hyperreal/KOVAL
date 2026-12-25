@@ -1354,7 +1354,7 @@ fn installer_for_all_users_asks_about_libraries_of_the_system() {
 #[test]
 fn installer_names_files_that_start_by_themselves() {
     for shell in shells_and_bash() {
-        for path in ["share/systemd/user/x.service", "share/applications/x.desktop", "share/dbus-1/services/x.service", "share/gnome/autostart/x.desktop", "lib/systemd/system/x.service", "lib/tmpfiles.d/x.conf", "lib/sysusers.d/x.conf", "lib/udev/rules.d/x.rules"] {
+        for path in ["share/systemd/user/x.service", "share/applications/x.desktop", "share/dbus-1/services/x.service", "share/gnome/autostart/x.desktop", "lib/systemd/system/x.service", "lib/tmpfiles.d/x.conf", "lib/sysusers.d/x.conf", "lib/userdb/x.user", "lib/confexts/x/etc/x", "lib/udev/rules.d/x.rules"] {
             let m = Machine::new(shell);
             let entries = [file("prog"), entry(path, b'0', "", 0o644, b"x"), entry("share/doc/readme", b'0', "", 0o644, b"x")];
             let r = m.for_all_users(&entries, "y\n\n");
@@ -1410,7 +1410,7 @@ fn installer_for_all_users_asks_before_a_link_leads_elsewhere() {
     }
 }
 
-/// A name with a path in it would make `ldconfig` change a link in another directory.
+/// Names in libraries are plain names, without a path.
 #[test]
 fn installer_takes_no_library_whose_name_is_a_path() {
     for soname in ["../up.so.1", "a\n../up.so.1", "a -> ../up.so.1", "sub/up.so.1"] {

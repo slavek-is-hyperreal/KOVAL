@@ -962,7 +962,7 @@ if [ "$USE_SUDO" = "true" ]; then
     { "$LDCONFIG" -p 2>/dev/null || true; } | { grep ' => ' || true; } > "${TMP_DIR}/cache"
     library_names | LC_ALL=C sort -u > "${TMP_DIR}/libraries"
     while IFS="$TAB" read -r name p; do
-        # ldconfig would make or change a link at such a path, wherever that is.
+        # Names in libraries are plain names, without a path.
         [ "$name" != "/" ] || why_refused soname
         link="${p%/*}/$name"
         if is_own "$link" || leads_to_own "$link"; then continue; fi
@@ -980,7 +980,7 @@ LC_ALL=C awk '
     $0 in own { next }
     /^(lib|lib64|share)\/systemd\// || /(^|\/)autostart\// ||
     /^share\/(applications|dbus-1|polkit-1)\// ||
-    /^lib\/(udev|tmpfiles\.d|sysusers\.d|modules-load\.d|sysctl\.d|binfmt\.d|environment\.d)\// { print "start\t" $0 "\t" $0 }
+    /^lib\/(udev|tmpfiles\.d|sysusers\.d|modules-load\.d|sysctl\.d|binfmt\.d|environment\.d|confexts|userdb)\// { print "start\t" $0 "\t" $0 }
 ' "${TMP_DIR}/own" "$ITEMS" > "${TMP_DIR}/starts"
 if [ "$USE_SUDO" = "true" ]; then cat "${TMP_DIR}/starts" >> "$TAKEN"; fi
 # 4. Other files that are there and are not ours.
@@ -1073,7 +1073,7 @@ if [ "$USE_SUDO" != "true" ]; then show_taken "${TMP_DIR}/starts" 10; fi
 USER_PATH="$PATH"
 PATH=$(without "$PATH" "$INSTALL_DIR")
 unset LD_LIBRARY_PATH
-for tool in cat chmod cp head mkdir mv rm tail; do
+for tool in awk cat chmod cp head mkdir mv rm sed tail; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         # with the old PATH, for the cleaning
         PATH="$USER_PATH"
