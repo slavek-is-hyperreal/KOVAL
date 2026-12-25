@@ -1,0 +1,57 @@
+{
+ "waiting": {
+  "name": "Waiting",
+  "use": "In the queue. The eye is a clock.",
+  "say": "Third in the queue."
+ },
+ "measuring": {
+  "name": "Measuring",
+  "use": "It reads what the processor can do. The tape is its mouth.",
+  "say": "Measuring this computer."
+ },
+ "building": {
+  "name": "Building",
+  "use": "A build runs. Its head is the anvil.",
+  "say": "Building hexyl from source."
+ },
+ "done": {
+  "name": "Done",
+  "use": "The build is ready. The smile is a tick.",
+  "say": "hexyl is built. The checksum matches."
+ },
+ "missing": {
+  "name": "Instructions missing",
+  "use": "The processor lacks instructions a program wants. That is what the gaps are.",
+  "say": "This processor has no AVX2."
+ },
+ "replaced": {
+  "name": "Replaced",
+  "use": "SWARog put others in. New teeth, wider and a little crooked.",
+  "say": "Consider it sorted."
+ },
+ "refused": {
+  "name": "Refused",
+  "use": "No access, or a rule said no. The face is a barrier.",
+  "say": "This account cannot start builds here."
+ },
+ "error": {
+  "name": "Error",
+  "use": "The work broke. A corner is off and it looks at it. No joke.",
+  "say": "The build stopped: the linker found no libssl."
+ },
+ "guard": {
+  "name": "KOVAL Guard warning",
+  "use": "The face is an exclamation mark. The mouth is shut: the calm words beside it speak.",
+  "say": "This plugin asks for network access. Nothing has run yet."
+ },
+ "asleep": {
+  "name": "Asleep, empty",
+  "use": "An empty list, a server with nothing to do. The pins hang.",
+  "say": "No builds yet."
+ },
+ "notfound": {
+  "name": "Not found (404)",
+  "use": "Only for this one page.",
+  "say": "Nothing at this address."
+ }
+}

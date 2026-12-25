@@ -286,3 +286,17 @@ def split_level(ring, edge):
     long = [(edge[0][0] - 400, edge[0][1]), *edge, (edge[-1][0] + 400, edge[-1][1])]
     a, b = split(ring, long)
     return (a, b) if cut.bounds(shape([a], ""))[1] < cut.bounds(shape([b], ""))[1] else (b, a)
+
+
+# ---- the terminal: plain ASCII, no colour needed, 6 lines of 13 characters. Not for errors, refusals and warnings: words only.
+
+TERMINAL = {
+    "waiting": ("(  L  )", " _____ "), "measuring": ("( o   )", "|'|'|'|"), "building": ("(  ^  )", " ===== "), "done": ("(  o  )", " \\___/ "),
+    "missing": ("(  o  )", " v  v v"), "replaced": ("(  o  )", "v#v#v#v"), "asleep": ("  ---  ", "   ~   ")}
+
+
+def terminal(state, words=""):
+    """The mascot in characters with its words beside it. The words are the message; the figure may be left out."""
+    eye_, mouth_ = TERMINAL[state]
+    pins = "   | | | |" if state != "building" else "   |[##]| .*'"
+    return "\n".join((pins, "  .-------.", " -|%s|-  %s" % (eye_, words), " -|%s|-" % mouth_, "  '-------'", "   | | | |"))

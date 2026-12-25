@@ -1,0 +1,57 @@
+{
+ "waiting": {
+  "name": "Czeka",
+  "use": "W kolejce. Oko jest zegarem.",
+  "say": "Trzeci w kolejce."
+ },
+ "measuring": {
+  "name": "Mierzy",
+  "use": "Sprawdza, co umie procesor. Miarka jest ustami.",
+  "say": "Mierzę ten komputer."
+ },
+ "building": {
+  "name": "Buduje",
+  "use": "Trwa budowanie. Głowa jest kowadłem.",
+  "say": "Buduję hexyl ze źródeł."
+ },
+ "done": {
+  "name": "Gotowe",
+  "use": "Program jest zbudowany. Uśmiech jest ptaszkiem.",
+  "say": "hexyl jest zbudowany. Suma kontrolna się zgadza."
+ },
+ "missing": {
+  "name": "Brakuje instrukcji",
+  "use": "Procesor nie ma instrukcji, których chce program. Stąd te szczerby.",
+  "say": "Ten procesor nie ma AVX2."
+ },
+ "replaced": {
+  "name": "Wstawione",
+  "use": "SWARog wstawił inne. Nowe zęby są szersze i trochę krzywe.",
+  "say": "Załatwi się."
+ },
+ "refused": {
+  "name": "Odmowa",
+  "use": "Brak dostępu albo zabrania reguła. Twarz jest szlabanem.",
+  "say": "To konto nie może tu zlecać budowania."
+ },
+ "error": {
+  "name": "Błąd",
+  "use": "Praca się zepsuła. Odpadł róg i on na niego patrzy. Bez żartów.",
+  "say": "Budowanie stanęło: linker nie znalazł libssl."
+ },
+ "guard": {
+  "name": "Ostrzeżenie KOVAL Guard",
+  "use": "Twarz jest wykrzyknikiem. Usta zamknięte: mówią spokojne słowa obok.",
+  "say": "Ta wtyczka prosi o dostęp do sieci. Nic się jeszcze nie uruchomiło."
+ },
+ "asleep": {
+  "name": "Śpi, pusto",
+  "use": "Pusta lista, serwer bez pracy. Nóżki zwisają.",
+  "say": "Nie ma jeszcze żadnych buildów."
+ },
+ "notfound": {
+  "name": "Nie znaleziono (404)",
+  "use": "Tylko na tej jednej stronie.",
+  "say": "Pod tym adresem nic nie ma."
+ }
+}

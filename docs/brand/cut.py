@@ -326,9 +326,9 @@ def word(text, size, colour="ink", seed="", x=0, y=0, anchor="start", weight=1, 
     return move(out, x + dx, y, rot, s)
 
 
-def lines(text, size, colour="ink", seed="", gap=1.62, **more):
-    """Several lines, divided by "|"; the first baseline is at 0."""
-    return [s for i, t in enumerate(text.split("|")) for s in word(t, size, colour, seed + (str(i) if i else ""), y=i * size * gap, **more)]
+def lines(text, size, colour="ink", seed="", gap=1.62, x=0, y=0, **more):
+    """Several lines, divided by "|"; the first baseline is at x, y."""
+    return [s for i, t in enumerate(text.split("|")) for s in word(t, size, colour, seed + (str(i) if i else ""), x=x, y=y + i * size * gap, **more)]
 
 
 # ---- paper
@@ -351,13 +351,15 @@ def grain(size=640, seed="papier", specks=900, fibres=110):
 
 
 def sheet(w, h, colour, seed="arkusz", k=1.4, tear=None):
-    """A sheet of w by h that stays inside its frame; tear is None or "top" or "bottom"."""
+    """A sheet of w by h that stays inside its frame; tear is None or "bottom"."""
     m = 7 * k
     pts = cut_points(rect(m, m, w - 2 * m, h - 2 * m), seed, k)
     if tear == "bottom":
-        pts = [(x, y) for x, y in pts if y < h - 3 * m] + torn([(w - m, h - 2 * m), (m, h - 2 * m)], seed)
-    if tear == "top":
-        pts = torn([(m, 2 * m), (w - m, 2 * m)], seed) + [(x, y) for x, y in pts if y > 3 * m]
+        y = h - 4 * m
+        pts = above(pts, (0, y), (w, y))
+        at = max(range(len(pts)), key=lambda i: pts[i][1] * 1000 + pts[i][0])      # the lower right corner
+        pts = pts[at + 1:] + pts[:at + 1]
+        pts += torn([pts[-1], pts[0]], seed)[1:-1]
     return shape([pts], colour)
 
 
