@@ -3,8 +3,9 @@
 mod common;
 
 use common::*;
-use koval_plugin_format::package::{self, PAYLOAD_TYPE};
-use koval_plugin_format::publisher::{Publisher, Purpose};
+use koval_plugin_format::manifest::Manifest;
+use koval_plugin_format::package::{self, Package, PAYLOAD_TYPE};
+use koval_plugin_format::publisher::{Publisher, Publishers, Purpose};
 use koval_plugin_format::Kind;
 use koval_provenance::dsse::pae;
 use koval_provenance::keys::{Algorithm, PublicKey, Signer};
@@ -105,29 +106,62 @@ fn only_the_listed_signers_sign_and_the_manifest_names_their_publisher() {
 #[test]
 fn key_states_and_two_publishers() {
     let data = valid("doctor");
+    let digest = Manifest::digest(&parts(&data).0);
     let folder = Folder::new();
-    let open = |p: &[Publisher], purpose| open_with(&folder, &data, p, purpose).map(drop).map_err(|e| e.kind);
-    assert_eq!(open(&[], Purpose::Import), Err(Kind::Publisher));
+    let open = |p: &[Publisher], authorized: bool| {
+        let purpose = if authorized { Purpose::Authorized(&digest) } else { Purpose::Import };
+        let p_file = folder.file("s.kovalplugin", &data);
+        Package::open(&p_file, p, purpose).map(drop).map_err(|e| e.kind)
+    };
+    assert_eq!(open(&[], false), Err(Kind::Publisher));
     for (status, import, authorized) in [("active", true, true), ("retired", false, true), ("revoked", false, false), ("suspended", false, false)] {
         for i in 0..2 {
             let mut p = publisher();
             p.keys[i].status = status.into();
-            assert_eq!(open(std::slice::from_ref(&p), Purpose::Import).is_ok(), import, "{status}");
-            assert_eq!(open(std::slice::from_ref(&p), Purpose::Authorized).is_ok(), authorized, "{status}");
+            assert_eq!(open(std::slice::from_ref(&p), false).is_ok(), import, "{status}");
+            assert_eq!(open(std::slice::from_ref(&p), true).is_ok(), authorized, "{status}");
         }
     }
-    // The strictest status wins, also from another file and without key bytes.
+    // A publisher's file speaks about its own keys only: another cannot revoke
+    // or block them.
     let mut revoker = Pair::new().publisher("other");
     revoker.keys.push(PublicKey { keyid: keys().slh.keyid().into(), alg: String::new(), public_key: String::new(), status: "revoked".into(), created: None });
     revoker.check().unwrap();
-    assert_eq!(open(&[publisher(), revoker], Purpose::Authorized), Err(Kind::Publisher));
+    assert_eq!(open(&[publisher(), revoker.clone()], false), Ok(()));
+    assert_eq!(open(&[publisher(), keys().publisher("copycat")], false), Ok(()));
     // Two publishers, one key each: no publisher holds both.
     let mut a = publisher();
     a.keys.remove(1);
     let mut b = keys().publisher("other");
     b.keys.remove(0);
-    assert_eq!(open(&[a, b], Purpose::Import), Err(Kind::Publisher));
-    assert_eq!(open(&[publisher(), keys().publisher("copycat")], Purpose::Import), Err(Kind::Publisher));
+    assert_eq!(open(&[a, b], false), Err(Kind::Publisher));
+    // And no such file is taken in the first place.
+    let mut set = Publishers::new();
+    set.add(publisher()).unwrap();
+    assert!(set.add(keys().publisher("copycat")).is_err(), "a key of another");
+    assert!(set.add(revoker).is_err(), "not even to forbid it");
+    assert!(set.add(Pair::new().publisher("koval-project")).is_err(), "an id twice");
+    let other = Pair::new();
+    set.add(other.publisher("other")).unwrap();
+    let mut new = other.publisher("other");
+    new.counter = 2;
+    new.keys.extend(publisher().keys);
+    assert!(set.renew("other", &new.sign_renewal(&other.signers()).unwrap()).is_err(), "brought by a renewal");
+    new.keys.truncate(2);
+    set.renew("other", &new.sign_renewal(&other.signers()).unwrap()).unwrap();
+    assert_eq!(set.list().len(), 2);
+}
+
+#[test]
+fn an_authorized_package_is_named_by_its_digest() {
+    let folder = Folder::new();
+    let data = valid("doctor");
+    let digest = Manifest::digest(&parts(&data).0);
+    let path = folder.file("p.kovalplugin", &data);
+    let open = |digest: &str| Package::open(&path, &[publisher()], Purpose::Authorized(digest)).map(drop).map_err(|e| e.kind);
+    assert_eq!(open(&digest), Ok(()));
+    assert_eq!(open(&Manifest::digest(&parts(&valid("c")).0)), Err(Kind::NotAuthorized));
+    assert_eq!(open(""), Err(Kind::NotAuthorized));
 }
 
 #[test]
@@ -188,4 +222,50 @@ fn a_renewal_is_signed_with_both_old_keys() {
     assert!(was.renewal(&back.sign_renewal(&next.signers()).unwrap()).is_err());
     back.keys.truncate(2);
     assert!(was.renewal(&back.sign_renewal(&next.signers()).unwrap()).is_err(), "nor forget it");
+}
+
+/// Raw text, since a `Value` cannot hold a name twice.
+#[test]
+fn a_publisher_file_and_its_renewal_are_read_in_one_form() {
+    let p = publisher();
+    let text = serde_json::to_string(&p).unwrap();
+    Publisher::parse(text.as_bytes()).unwrap();
+    for (from, to) in [
+        ("\"status\":\"active\"", "\"status\":\"revoked\",\"status\":\"active\""),
+        ("\"status\":\"active\"", "\"status\":\"active\",\"created\":null"),
+        ("\"counter\":1", "\"counter\":1,\"counter\":1"),
+    ] {
+        assert!(text.contains(from));
+        assert!(Publisher::parse(text.replacen(from, to, 1).as_bytes()).is_err(), "{to}");
+    }
+    let mut new = p.clone();
+    new.counter = 2;
+    let signed = String::from_utf8(new.sign_renewal(&keys().signers()).unwrap()).unwrap();
+    p.renewal(signed.as_bytes()).unwrap();
+    assert!(p.renewal(signed.replacen('{', "{\"note\":1,", 1).as_bytes()).is_err(), "an unknown field of the envelope");
+}
+
+#[test]
+fn a_stolen_key_is_replaced_without_lifting_a_revocation() {
+    let mut stolen = publisher();
+    stolen.keys[0].status = "revoked".into();
+    let mut set = Publishers::new();
+    set.add(stolen.clone()).unwrap();
+    let next = Pair::new();
+    // No signature of an old key: a person compared the new ids.
+    let mut new = next.publisher("koval-project");
+    new.counter = 2;
+    assert!(set.replace(new.clone()).is_err(), "the revoked key is forgotten");
+    let mut back = new.clone();
+    back.keys.extend(publisher().keys);
+    assert!(set.replace(back).is_err(), "the revocation is lifted");
+    new.keys.extend(stolen.keys.clone());
+    let mut old_counter = new.clone();
+    old_counter.counter = 1;
+    assert!(set.replace(old_counter).is_err());
+    set.replace(new.clone()).unwrap();
+    assert_eq!(set.list(), [new]);
+    let mut unknown = next.publisher("nobody");
+    unknown.counter = 9;
+    assert!(set.replace(unknown).is_err());
 }

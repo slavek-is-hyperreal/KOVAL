@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use koval_plugin_format::manifest::{Manifest, PluginKind, RESERVED_IDS};
+use koval_plugin_format::manifest::{Manifest, PluginKind, CORE_ACTIONS, RESERVED_IDS};
 use koval_plugin_format::package::{self, Package};
 use koval_plugin_format::publisher::Purpose;
 use koval_plugin_format::{text, Kind};
@@ -65,7 +65,9 @@ fn the_four_examples_as_packages_pass_and_extract_under_numbers() {
         assert_eq!(p.digest(), Manifest::digest(&canonical(&m)));
         assert_eq!(p.unpacked_bytes(), files.values().map(|f| f.len() as u64).sum::<u64>());
         let dest = folder.0.join("out");
-        let out = p.extract(&dest).unwrap();
+        let verified = p.extract(&dest).unwrap();
+        assert_eq!(verified.digest(), Manifest::digest(&canonical(&m)));
+        let out = verified.files();
         assert_eq!(out.len(), files.len());
         for (i, e) in out.iter().enumerate() {
             assert_eq!(e.stored, i.to_string());
@@ -230,6 +232,7 @@ fn routes_and_actions_stay_inside_the_plugin() {
 #[test]
 fn bad_and_reserved_names_are_refused() {
     let mut reserved = RESERVED_IDS.to_vec();
+    reserved.extend(CORE_ACTIONS.iter().map(|a| a.split('.').next().unwrap()));
     reserved.extend(["", "C", "c.d", "-c", "1c", "c_d", "żółw", "a/b"]);
     for id in reserved {
         let mut m = examples()["c"].clone();
@@ -266,7 +269,7 @@ fn bad_and_reserved_names_are_refused() {
 
 #[test]
 fn escape_direction_and_invisible_characters_are_refused_everywhere() {
-    for c in ['\u{1b}', '\u{0}', '\n', '\u{7f}', '\u{9b}', '\u{202e}', '\u{2066}', '\u{200b}', '\u{200f}', '\u{feff}', '\u{ad}', '\u{e0041}', '\u{fe0f}', '\u{3164}', '\u{e000}'] {
+    for c in ['\u{1b}', '\u{0}', '\n', '\u{7f}', '\u{9b}', '\u{202e}', '\u{2066}', '\u{200b}', '\u{200f}', '\u{feff}', '\u{ad}', '\u{e0041}', '\u{fe0f}', '\u{3164}', '\u{e000}', '\u{f8ff}', '\u{f0000}', '\u{10fffd}'] {
         let bad = format!("a{c}b");
         refused("c", "name", |m| m["name"] = json!(bad));
         refused("c", "why", |m| m["permissions"][0]["why"] = json!(bad));

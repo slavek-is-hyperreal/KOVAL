@@ -33,6 +33,10 @@ msgid "min and max belong to a number"
 msgstr "min i max należą do liczby"
 
 #: formats/plugin/src/function.rs
+msgid "a route about a job needs the required input {value}, a ref to koval:job"
+msgstr "trasa o zadaniu wymaga obowiązkowego pola {value}, odnośnika do koval:job"
+
+#: formats/plugin/src/function.rs
 msgid "then names a question that does not exist"
 msgstr "then wskazuje pytanie, którego nie ma"
 
@@ -63,6 +67,10 @@ msgstr "rzecz nie ma klucza"
 #: formats/plugin/src/function.rs
 msgid "a question asks a GET route: {value}"
 msgstr "pytanie korzysta z trasy GET: {value}"
+
+#: formats/plugin/src/function.rs
+msgid "an input and a filter have the same name: {value}"
+msgstr "pole wejściowe i filtr mają tę samą nazwę: {value}"
 
 #: formats/plugin/src/function.rs
 msgid "there is no thing {value}"
@@ -103,6 +111,10 @@ msgstr "wymienione dwa razy: {value}"
 #: formats/plugin/src/manifest.rs
 msgid "a control, direction or invisible character in: {value}"
 msgstr "znak sterujący, kierunkowy albo niewidoczny w: {value}"
+
+#: formats/plugin/src/manifest.rs
+msgid "a text with another space than U+0020, two spaces in a row or a pile of marks: {value}"
+msgstr "tekst ma inną spację niż U+0020, dwie spacje z rzędu albo stos znaków łączonych: {value}"
 
 #: formats/plugin/src/manifest.rs
 msgid "null is not a value of the manifest"
@@ -241,6 +253,10 @@ msgid "this kind of plugin may not ask for the permission {value}"
 msgstr "ten rodzaj wtyczki nie może prosić o uprawnienie {value}"
 
 #: formats/plugin/src/manifest.rs
+msgid "a compiler pass says which builds it changes"
+msgstr "przebieg kompilatora mówi, które budowania zmienia"
+
+#: formats/plugin/src/manifest.rs
 msgid "hardware_profile_versions belongs to the permission hardware.read"
 msgstr "hardware_profile_versions należy do uprawnienia hardware.read"
 
@@ -251,6 +267,14 @@ msgstr "wersja profilu sprzętu to liczba"
 #: formats/plugin/src/manifest.rs
 msgid "servers are listed without the permission send"
 msgstr "podano serwery bez uprawnienia send"
+
+#: formats/plugin/src/manifest.rs
+msgid "a server, method and path are described twice"
+msgstr "serwer, metoda i ścieżka są opisane dwa razy"
+
+#: formats/plugin/src/manifest.rs
+msgid "the secret {value} is for two servers"
+msgstr "sekret {value} jest dla dwóch serwerów"
 
 #: formats/plugin/src/manifest.rs
 msgid "not an exact server name: {value}"
@@ -297,8 +321,8 @@ msgid "an unknown bundle is suggested"
 msgstr "zaproponowano nieznany zestaw uprawnień"
 
 #: formats/plugin/src/manifest.rs
-msgid "two routes have the same method and path: {value}"
-msgstr "dwie trasy mają tę samą metodę i ścieżkę: {value}"
+msgid "two routes fit the same request: {value}"
+msgstr "do jednego zapytania pasują dwie trasy: {value}"
 
 #: formats/plugin/src/manifest.rs
 msgid "not an allowed path of a route: {value}"
@@ -353,8 +377,8 @@ msgid "the version of a renderer is not numbers such as 1.2"
 msgstr "wersja programu rysującego to nie liczby, na przykład 1.2"
 
 #: formats/plugin/src/manifest.rs
-msgid "where a renderer comes from is an https address"
-msgstr "miejsce pochodzenia programu rysującego to adres https"
+msgid "where a renderer comes from is https://, a server name and a plain path"
+msgstr "miejsce pochodzenia programu rysującego to https://, nazwa serwera i prosta ścieżka"
 
 #: formats/plugin/src/manifest.rs
 msgid "the only hook is llvm-pass with an LLVM number"
@@ -417,12 +441,20 @@ msgid "not a name of a plugin package in the import folder"
 msgstr "to nie jest nazwa paczki wtyczki z folderu importu"
 
 #: formats/plugin/src/package.rs
+msgid "the name of the file is not the id and version of the plugin inside"
+msgstr "nazwa pliku to nie identyfikator i wersja wtyczki w środku"
+
+#: formats/plugin/src/package.rs
 msgid "not a plain file"
 msgstr "to nie jest zwykły plik"
 
 #: formats/plugin/src/package.rs
 msgid "the length of the file is not what its header says"
 msgstr "długość pliku nie jest taka, jak mówi nagłówek"
+
+#: formats/plugin/src/package.rs
+msgid "this is not the package that was authorized"
+msgstr "to nie jest paczka, na którą wyrażono zgodę"
 
 #: formats/plugin/src/package.rs
 msgid "the manifest names another publisher than the keys belong to"
@@ -481,6 +513,10 @@ msgid "a publisher file holds 1 to {max} keys"
 msgstr "plik wydawcy zawiera od 1 do {max} kluczy"
 
 #: formats/plugin/src/publisher.rs
+msgid "alg and status of a key are plain words, and created is a time such as 2026-12-24T00:00:00Z"
+msgstr "alg i status klucza to proste słowa, a created to czas w postaci 2026-12-24T00:00:00Z"
+
+#: formats/plugin/src/publisher.rs
 msgid "a key of the publisher file is not an ML-DSA-87 or SLH-DSA-SHA2-256s key under its own id"
 msgstr "klucz w pliku wydawcy nie jest kluczem ML-DSA-87 ani SLH-DSA-SHA2-256s pod własnym identyfikatorem"
 
@@ -489,8 +525,8 @@ msgid "not a signed publisher file"
 msgstr "to nie jest podpisany plik wydawcy"
 
 #: formats/plugin/src/publisher.rs
-msgid "the new publisher file is not signed with both old keys"
-msgstr "nowy plik wydawcy nie jest podpisany oboma starymi kluczami"
+msgid "the new publisher file is not signed with both active old keys"
+msgstr "nowy plik wydawcy nie jest podpisany oboma aktywnymi starymi kluczami"
 
 #: formats/plugin/src/publisher.rs
 msgid "a renewal keeps the id and has a higher counter"
@@ -499,6 +535,18 @@ msgstr "odnowienie zachowuje identyfikator i ma wyższy licznik"
 #: formats/plugin/src/publisher.rs
 msgid "a renewal cannot lift the revocation or retirement of a key"
 msgstr "odnowienie nie może cofnąć unieważnienia ani wycofania klucza"
+
+#: formats/plugin/src/publisher.rs
+msgid "two publisher files have the same id"
+msgstr "dwa pliki wydawców mają ten sam identyfikator"
+
+#: formats/plugin/src/publisher.rs
+msgid "the file brings a key of another publisher"
+msgstr "plik wnosi klucz innego wydawcy"
+
+#: formats/plugin/src/publisher.rs
+msgid "there is no such publisher"
+msgstr "nie ma takiego wydawcy"
 
 #: formats/plugin/src/publisher.rs
 msgid "signed with a key of no known publisher"
@@ -513,9 +561,5 @@ msgid "signed with a retired key: no new packages are taken"
 msgstr "podpisano wycofanym kluczem: nowych paczek się nie przyjmuje"
 
 #: formats/plugin/src/publisher.rs
-msgid "the two keys do not belong to one publisher"
-msgstr "te dwa klucze nie należą do jednego wydawcy"
-
-#: formats/plugin/src/publisher.rs
-msgid "two publishers claim the same keys"
-msgstr "dwóch wydawców rości sobie te same klucze"
+msgid "the two keys do not belong to a known publisher"
+msgstr "te dwa klucze nie należą do żadnego znanego wydawcy"

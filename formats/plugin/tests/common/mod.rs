@@ -163,15 +163,34 @@ impl Drop for Folder {
     }
 }
 
-pub fn open_with(folder: &Folder, data: &[u8], publishers: &[Publisher], purpose: Purpose) -> koval_plugin_format::Result<Package> {
+/// A purpose, or `Purpose::Authorized` alone: the package at hand is then the
+/// authorized one.
+pub trait AsPurpose {
+    fn purpose(self, digest: &'static str) -> Purpose<'static>;
+}
+
+impl AsPurpose for Purpose<'static> {
+    fn purpose(self, _: &'static str) -> Purpose<'static> {
+        self
+    }
+}
+
+impl<F: Fn(&'static str) -> Purpose<'static>> AsPurpose for F {
+    fn purpose(self, digest: &'static str) -> Purpose<'static> {
+        self(digest)
+    }
+}
+
+pub fn open_with(folder: &Folder, data: &[u8], publishers: &[Publisher], purpose: impl AsPurpose) -> koval_plugin_format::Result<Package> {
     let p = folder.file("p.kovalplugin", data);
-    Package::open(&p, publishers, purpose)
+    // A few bytes of a test are kept for good.
+    let digest = Box::leak(Manifest::digest(&parts(data).0).into_boxed_str());
+    Package::open(&p, publishers, purpose.purpose(digest))
 }
 
 /// Opens and goes through the zip, as an import does.
 pub fn accept(data: &[u8], publishers: &[Publisher]) -> koval_plugin_format::Result<Manifest> {
     let folder = Folder::new();
     let mut p = open_with(&folder, data, publishers, Purpose::Import)?;
-    p.verify_files()?;
-    Ok(p.manifest().clone())
+    Ok(p.verify_files()?.manifest().clone())
 }

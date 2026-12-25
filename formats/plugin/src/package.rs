@@ -117,27 +117,67 @@ fn read_signatures(bytes: &[u8]) -> Result<Vec<(Algorithm, String, Vec<u8>)>> {
 }
 
 /// Checks both signatures over the manifest bytes against the publishers, and
-/// gives the publisher's id.
-fn check_signatures(manifest: &[u8], signatures: &[(Algorithm, String, Vec<u8>)], publishers: &[Publisher], purpose: Purpose) -> Result<String> {
+/// gives the ids of those who hold the keys.
+fn check_signatures<'a>(manifest: &[u8], signatures: &[(Algorithm, String, Vec<u8>)], publishers: &'a [Publisher], purpose: Purpose) -> Result<Vec<&'a str>> {
     let wanted: Vec<(Algorithm, &str)> = signatures.iter().map(|(a, k, _)| (*a, k.as_str())).collect();
-    let (publisher, public) = find(publishers, &wanted, purpose)?;
+    let (holders, public) = find(publishers, &wanted, purpose)?;
     let message = pae(PAYLOAD_TYPE, manifest);
     for ((alg, _, sig), key) in signatures.iter().zip(&public) {
         if !keys::verify(*alg, key, &message, sig) {
             return Err(signature_error(text!("the {alg} signature does not verify", alg)));
         }
     }
-    Ok(publisher.id.clone())
+    Ok(holders.iter().map(|p| p.id.as_str()).collect())
 }
 
-/// A package whose header, signatures and manifest passed.
+/// A package whose header, signatures and manifest passed. Its files are not
+/// checked yet: that gives a [`VerifiedPackage`].
 #[derive(Debug)]
 pub struct Package {
     file: File,
     zip_at: u64,
     manifest: Manifest,
     manifest_bytes: Vec<u8>,
+    signatures: Vec<u8>,
     digest: String,
+}
+
+/// A package whose every file was compared with the signed list. Only this
+/// goes to the person who consents. It comes from [`Package::verify_files`]
+/// and [`Package::extract`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedPackage {
+    manifest: Manifest,
+    manifest_bytes: Vec<u8>,
+    signatures: Vec<u8>,
+    digest: String,
+    files: Vec<Extracted>,
+}
+
+impl VerifiedPackage {
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    /// To keep beside the extracted files.
+    pub fn manifest_bytes(&self) -> &[u8] {
+        &self.manifest_bytes
+    }
+
+    /// The signature part, to keep beside the extracted files.
+    pub fn signatures(&self) -> &[u8] {
+        &self.signatures
+    }
+
+    /// `sha384:<hex>` of the manifest: the identity of the plugin.
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+
+    /// What [`Package::extract`] wrote; empty after [`Package::verify_files`].
+    pub fn files(&self) -> &[Extracted] {
+        &self.files
+    }
 }
 
 /// A file that [`Package::extract`] wrote.
@@ -156,7 +196,8 @@ fn read_part(file: &mut File, len: usize) -> Result<Vec<u8>> {
 
 impl Package {
     /// Opens the file `name` of the import folder. A name with a folder, a
-    /// link, a device or a pipe is refused.
+    /// link, a device or a pipe is refused, and a name that is not
+    /// `<id>-<version>.kovalplugin` of what is inside.
     pub fn open_in(folder: &Path, name: &str, publishers: &[Publisher], purpose: Purpose) -> Result<Package> {
         let plain = name.len() <= 200
             && name.ends_with(SUFFIX)
@@ -165,7 +206,11 @@ impl Package {
         if !plain {
             return Err(format_error(text!("not a name of a plugin package in the import folder")));
         }
-        Package::open(&folder.join(name), publishers, purpose)
+        let p = Package::open(&folder.join(name), publishers, purpose)?;
+        if name != format!("{}-{}{SUFFIX}", p.manifest.id, p.manifest.version) {
+            return Err(format_error(text!("the name of the file is not the id and version of the plugin inside")));
+        }
+        Ok(p)
     }
 
     /// Opens one plain file and checks everything but the zip. All later
@@ -193,11 +238,16 @@ impl Package {
             return Err(format_error(text!("the length of the file is not what its header says")));
         }
         let manifest_bytes = read_part(&mut file, header.manifest)?;
-        let signatures = read_signatures(&read_part(&mut file, header.signatures)?)?;
-        let publisher = check_signatures(&manifest_bytes, &signatures, publishers, purpose)?;
+        let signature_bytes = read_part(&mut file, header.signatures)?;
+        let signatures = read_signatures(&signature_bytes)?;
+        let holders = check_signatures(&manifest_bytes, &signatures, publishers, purpose)?;
+        let digest = Manifest::digest(&manifest_bytes);
+        if matches!(purpose, Purpose::Authorized(authorized) if authorized != digest) {
+            return Err(Error::new(Kind::NotAuthorized, text!("this is not the package that was authorized")));
+        }
 
         let manifest = Manifest::parse(&manifest_bytes)?;
-        if manifest.publisher != publisher {
+        if !holders.contains(&manifest.publisher.as_str()) {
             return Err(Error::new(Kind::Publisher, text!("the manifest names another publisher than the keys belong to")));
         }
         let listed = manifest.signers.iter().map(|s| (s.alg.as_str(), s.keyid.as_str()));
@@ -207,8 +257,7 @@ impl Package {
         if header.zip != manifest.zip_length() {
             return Err(zip_error(text!("the zip does not have the length that the file list gives")));
         }
-        let digest = Manifest::digest(&manifest_bytes);
-        Ok(Package { file, zip_at, manifest, manifest_bytes, digest })
+        Ok(Package { file, zip_at, manifest, manifest_bytes, signatures: signature_bytes, digest })
     }
 
     pub fn manifest(&self) -> &Manifest {
@@ -229,15 +278,21 @@ impl Package {
         self.manifest.files.iter().map(|f| f.bytes).sum()
     }
 
+    fn verified(&self, files: Vec<Extracted>) -> VerifiedPackage {
+        let (manifest, manifest_bytes) = (self.manifest.clone(), self.manifest_bytes.clone());
+        VerifiedPackage { manifest, manifest_bytes, signatures: self.signatures.clone(), digest: self.digest.clone(), files }
+    }
+
     /// Goes through the zip and writes nothing.
-    pub fn verify_files(&mut self) -> Result<()> {
-        self.walk(None)
+    pub fn verify_files(&mut self) -> Result<VerifiedPackage> {
+        self.walk(None)?;
+        Ok(self.verified(Vec::new()))
     }
 
     /// Writes each file into the new folder `dest`, under a number. On any
     /// difference the folder is deleted again. The files and the folder are
     /// synced; renaming to the store is the caller's step.
-    pub fn extract(&mut self, dest: &Path) -> Result<Vec<Extracted>> {
+    pub fn extract(&mut self, dest: &Path) -> Result<VerifiedPackage> {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new().mode(0o700).create(dest).map_err(|e| Error::io(&e))?;
         let done = self.walk(Some(dest)).and_then(|()| File::open(dest).and_then(|d| d.sync_all()).map_err(|e| Error::io(&e)));
@@ -246,7 +301,7 @@ impl Package {
             let _ = std::fs::remove_dir_all(dest);
             return Err(e);
         }
-        Ok(self.manifest.files.iter().enumerate().map(|(i, f)| Extracted { stored: i.to_string(), entry: f.clone() }).collect())
+        Ok(self.verified(self.manifest.files.iter().enumerate().map(|(i, f)| Extracted { stored: i.to_string(), entry: f.clone() }).collect()))
     }
 
     fn expect(&mut self, wanted: &[u8]) -> Result<()> {
@@ -342,14 +397,8 @@ fn check_text(entry: &FileEntry, bytes: &[u8]) -> Result<()> {
     if s.trim().is_empty() || !text::is_block(s) {
         return Err(bad());
     }
-    if entry.role == Role::Texts {
-        for (id, translation) in koval_lang::read_po(s) {
-            // A translation of one line stays one line.
-            let ok = if id.contains('\n') { text::is_block(&translation) } else { text::is_line(&translation) };
-            if !ok || !text::is_block(&id) {
-                return Err(bad());
-            }
-        }
+    if !text::few_marks(s) || (entry.role == Role::Texts && crate::po::check(s).is_none()) {
+        return Err(bad());
     }
     Ok(())
 }

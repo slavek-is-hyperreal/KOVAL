@@ -24,8 +24,10 @@
 pub mod function;
 pub mod manifest;
 pub mod package;
+mod po;
 pub mod publisher;
 pub mod text;
+mod unicode;
 pub mod zip;
 
 pub use koval_lang::{current, Text};
@@ -49,6 +51,8 @@ pub enum Kind {
     Zip,
     /// A documentation or translation file of the package cannot be used.
     Content,
+    /// Not the package that was authorized.
+    NotAuthorized,
 }
 
 /// A refusal, with a text for people in every language of this crate.

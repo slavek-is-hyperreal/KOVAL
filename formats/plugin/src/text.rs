@@ -5,27 +5,37 @@
 //! refused ([`is_line`], [`is_block`]); a text produced later is cleaned
 //! ([`clean_line`], [`clean_block`]).
 
+use crate::unicode::{INVISIBLE, MARKS};
+
+/// The most combining marks one letter may carry.
+const MAX_MARKS: usize = 4;
+
+fn within(table: &[(u32, u32)], c: char) -> bool {
+    let c = u32::from(c);
+    let i = table.partition_point(|&(_, end)| end < c);
+    table.get(i).is_some_and(|&(start, _)| start <= c)
+}
+
 /// Control, direction, invisible and private characters. Escape sequences
 /// begin with a control character and are refused with it.
 pub fn forbidden(c: char) -> bool {
-    c.is_control()
-        || matches!(u32::from(c),
-            // soft hyphen, combining grapheme joiner, Arabic letter mark
-            0x00AD | 0x034F | 0x061C
-            // fillers and invisible vowels
-            | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x2800 | 0x3164 | 0xFFA0
-            // Mongolian and other variation selectors
-            | 0x180B..=0x180F | 0xFE00..=0xFE0F
-            // zero width, direction marks, line and paragraph separators,
-            // embeddings, overrides, isolates, invisible operators
-            | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F
-            // byte order mark, interlinear annotation, music format characters
-            | 0xFEFF | 0xFFF0..=0xFFFB | 0x1D173..=0x1D17A
-            // tags and the variation selectors supplement
-            | 0xE0000..=0xE0FFF
-            // private use and noncharacters
-            | 0xE000..=0xF8FF | 0xF0000..=0x10FFFF | 0xFDD0..=0xFDEF)
-        || u32::from(c) & 0xFFFE == 0xFFFE
+    within(INVISIBLE, c)
+}
+
+/// No letter carries a pile of marks that would reach into other lines.
+pub(crate) fn few_marks(s: &str) -> bool {
+    let mut run = 0;
+    s.chars().all(|c| {
+        run = if within(MARKS, c) { run + 1 } else { 0 };
+        run <= MAX_MARKS
+    })
+}
+
+/// A text that cannot pretend to be a second line: [`is_line`], no space but
+/// U+0020, never two in a row, and few marks on a letter. For every text of a
+/// manifest, a translation and a publisher's name.
+pub fn is_plain_line(s: &str) -> bool {
+    is_line(s) && few_marks(s) && !s.contains("  ") && s.chars().all(|c| c == ' ' || !c.is_whitespace())
 }
 
 /// Whether `s` is one line without forbidden characters.
@@ -39,19 +49,34 @@ pub fn is_block(s: &str) -> bool {
 }
 
 fn clean(s: &str, max_chars: usize, block: bool) -> String {
-    s.chars()
-        .take(max_chars)
-        .map(|c| match c {
+    let mut out = String::new();
+    let (mut marks, mut space) = (0, false);
+    let mut left = max_chars;
+    for c in s.chars() {
+        if left == 0 {
+            break;
+        }
+        let c = match c {
             '\n' | '\t' if block => c,
             '\n' | '\t' | '\r' => ' ',
             c if forbidden(c) => '\u{FFFD}',
+            c if !block && c.is_whitespace() => ' ',
             c => c,
-        })
-        .collect()
+        };
+        marks = if within(MARKS, c) { marks + 1 } else { 0 };
+        if marks > MAX_MARKS || (!block && space && c == ' ') {
+            continue;
+        }
+        space = c == ' ';
+        left -= 1;
+        out.push(c);
+    }
+    out
 }
 
-/// `s` as one line of at most `max_chars` characters: line ends and tabs
-/// become spaces, other forbidden characters U+FFFD.
+/// `s` as one line of at most `max_chars` characters that [`is_plain_line`]
+/// takes: line ends, tabs and runs of spaces become one space, other forbidden
+/// characters U+FFFD, and surplus marks are dropped.
 pub fn clean_line(s: &str, max_chars: usize) -> String {
     clean(s, max_chars, false)
 }
