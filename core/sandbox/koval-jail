@@ -147,6 +147,7 @@ copy_files() { python3 -I -c "$COPY" "$SERVICE_USER" "$JOBS_BASE" "$JOB_ID" "$JA
 # --- slots ---
 # The lock is held as long as this process or a root process it started lives.
 # (The jailer closes every inherited descriptor, so the VM does not hold it.)
+command -v pgrep >/dev/null || die "pgrep is missing (package procps)"
 mkdir -p "$SLOT_DIR"; chmod 700 "$SLOT_DIR"
 lock_slot() {
     exec {LOCKFD}>"$SLOT_DIR/slot-$1.lock"
