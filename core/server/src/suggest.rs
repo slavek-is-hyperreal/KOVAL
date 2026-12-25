@@ -177,7 +177,7 @@ fn truthy(value: &str) -> bool {
 }
 
 /// Processor names of build systems, oldest first within a vendor, with what
-/// each adds to the one it builds on (GCC manual, "x86 Options", `-march=`).
+/// each adds to the one it builds on (what `gcc -march=NAME -dM -E` of GCC 13.3 defines).
 /// `(names, base, features)`.
 const CPUS: &[(&[&str], &str, &[&str])] = &[
     (&["prescott", "nocona"], "", &["sse3"]),
@@ -190,18 +190,18 @@ const CPUS: &[(&[&str], &str, &[&str])] = &[
     (&["haswell"], "ivybridge", &["avx2", "fma", "bmi1", "bmi2", "lzcnt", "movbe"]),
     (&["broadwell"], "haswell", &["adx"]),
     (&["skylake"], "broadwell", &["xsavec"]),
-    (&["skylakex", "skx", "skylake-avx512", "skylake_avx512"], "skylake", &["avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl"]),
+    (&["skylakex", "skx", "skylake-avx512", "skylake_avx512"], "skylake", &["avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl", "clwb"]),
     (&["cooperlake"], "skylakex", &["avx512vnni", "avx512bf16"]),
-    (&["icelake", "icelakeserver", "icelake-server"], "skylakex", &["avx512vnni", "avx512vbmi"]),
+    (&["icelake", "icelakeserver", "icelake-server"], "skylakex", &["avx512vnni", "avx512vbmi", "vaes", "vpclmulqdq"]),
     (&["sapphirerapids"], "icelake", &["avx512bf16", "avx512fp16", "amxtile"]),
     (&["barcelona"], "prescott", &["sse4a", "popcnt", "lzcnt"]),
-    (&["bulldozer"], "barcelona", &["ssse3", "sse41", "sse42", "avx", "fma4", "xop"]),
+    (&["bulldozer"], "barcelona", &["ssse3", "sse41", "sse42", "pclmulqdq", "avx", "fma4", "xop"]),
     (&["piledriver", "steamroller"], "bulldozer", &["fma", "f16c", "bmi1"]),
-    (&["excavator"], "piledriver", &["avx2", "bmi2"]),
-    (&["zen", "znver1"], "haswell", &["sse4a"]),
+    (&["excavator"], "piledriver", &["avx2", "bmi2", "movbe"]),
+    (&["zen", "znver1"], "haswell", &["sse4a", "adx", "xsavec"]),
     (&["zen2", "znver2"], "zen", &["clwb"]),
     (&["zen3", "znver3"], "zen2", &["vaes", "vpclmulqdq"]),
-    (&["zen4", "znver4"], "zen3", &["avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl", "avx512vnni"]),
+    (&["zen4", "znver4"], "zen3", &["avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl", "avx512vnni", "avx512bf16", "avx512vbmi"]),
 ];
 
 fn cpu(name: &str) -> Option<usize> {
