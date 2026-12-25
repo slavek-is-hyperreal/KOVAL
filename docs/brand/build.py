@@ -301,7 +301,7 @@ def sheet_behind(colour, with_grain=False):
     picture = K.paths(K.sheet(1000, 600, colour, "strona-" + colour, .8))
     if with_grain:
         picture = ('<svg class="sheet" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">%s</svg><svg class="sheet grain" aria-hidden="true"><defs>'
-                   '<pattern id="grain" width="640" height="640" patternUnits="userSpaceOnUse">%s</pattern></defs><rect width="100%%" height="100%%" fill="url(#grain)"/></svg>') % (picture, K.grain())
+                   '<pattern id="grain-%s" width="640" height="640" patternUnits="userSpaceOnUse">%s</pattern></defs><rect width="100%%" height="100%%" fill="url(#grain-%s)"/></svg>') % (picture, colour, K.grain(), colour)
         return picture
     return '<svg class="sheet" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">%s</svg>' % picture
 
@@ -310,8 +310,8 @@ def state_cards(lang):
     out = []
     for name in M.STATES:
         w, paper = STATE_WORDS[lang][name], T["state-paper"][name]
-        out.append('<figure><div class="paper p-%s">%s</div><figcaption><b>%s</b> %s <q>%s</q> <code>%s</code></figcaption></figure>'
-                   % (paper, inline(read("mascot", name + ".svg"), w["name"]), w["name"], w["use"], w["say"], name))
+        out.append('<figure><div class="paper">%s%s</div><figcaption><b>%s</b> %s <q>%s</q> <code>%s</code></figcaption></figure>'
+                   % (sheet_behind(paper), inline(read("mascot", name + ".svg"), w["name"]), w["name"], w["use"], w["say"], name))
     return "\n".join(out)
 
 
@@ -365,9 +365,9 @@ def poster(lang, crowded=False):
         shapes += K.move(K.scissors(), 90, 380, 20, .4) + K.move(K.seal(), 330, 420, 0, .7) + K.move(K.hammer(1), 250, 830)
         shapes += K.lines(label(lang, "Fast! Safe!|Modern! Yours!", "Szybko! Pewnie!|Nowocześnie!"), 58, "red", x=40, y=110)
         return '<svg viewBox="0 0 %d %d" aria-hidden="true">%s</svg>' % (w, h, K.paths(shapes))
-    shapes = K.move(M.replaced(), 404, 214, -3, .8)
-    words = K.lines(label(lang, "Consider|it sorted", "Załatwi|się"), label(lang, 80, 92), "light", x=52, y=label(lang, 800, 786), gap=1.42)
-    mark = read("logo", "koval-white.svg").strip().replace('width="888" height="248"', 'x="490" y="876" width="152" height="42.5"')
+    shapes = K.move(M.replaced(), 462, 150, -3, .56)
+    words = K.lines(label(lang, "Consider|it sorted", "Załatwi|się"), label(lang, 80, 92), "light", x=52, y=label(lang, 720, 706), gap=1.42)
+    mark = read("logo", "koval-white.svg").strip().replace('width="888" height="248"', 'x="490" y="900" width="152" height="42.5"')
     return ('<svg viewBox="0 0 %d %d" role="img"><title>%s</title><defs><clipPath id="sheet"><path d="M0 0H%dV%dH0Z"/></clipPath></defs><path fill="%s" d="M0 0H%dV%dH0Z"/><g clip-path="url(#sheet)">%s</g>%s</svg>'
             % (w, h, label(lang, "Sample poster: Consider it sorted", "Przykładowy plakat: Załatwi się"), w, h, T["paper"]["red"], w, h, K.paths(shapes + words), mark))
 
@@ -493,6 +493,9 @@ p, ul, ol { margin: 1em 0; }
 .toc a { display: block; margin: 0; padding: .35rem 0; color: var(--link); }
 .brand svg { display: block; width: 158px; height: 44px; }
 .demo, .tile { min-width: 0; }
+h2 { margin: 5.5rem 0 1.5rem; font-size: clamp(2.4rem, 7.5vw, 3.1rem); color: var(--koval-text); }
+pre.term { margin: 0; font-size: .8rem; }
+@media (max-width: 34rem) { .toc ol { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 """
 
 
@@ -511,7 +514,8 @@ def site_page(lang, book):
     main = re.search(r"<main>(.*?)<h2 id=\"open\">", book, re.S)
     menu = re.search(r"<body>\n(.*?<main>)", frame, re.S)
     foot = re.search(r"</main>.*", frame, re.S)
-    if not (about and toc and main and menu and foot):
+    cover = re.search(r'<div class="cover">.*?</div>\n(?=<p class="lead">)', book, re.S)
+    if not (about and toc and main and menu and foot and cover):
         problems.append("site page %s: the book or the roadmap page changed its shape" % lang)
         return
     logo = re.sub(r' (width|height)="[^"]*"', "", read("logo", "koval-dark.svg").strip(), count=2)
@@ -542,8 +546,8 @@ def site_page(lang, book):
 """ % (lang, name, label(lang, "The marks, colours, type and tone of voice of KOVAL and SWARog.", "Znaki, kolory, pismo i sposób mówienia KOVALa i SWARoga."),
        here, label(lang, "pl", "en"), there, style)
     write(os.path.join(ROOT, "site", *here.strip("/").split("/"), "index.html"),
-          head + top + '\n\n<h1>%s</h1>\n<p class="lead">%s</p>\n<p>%s</p>\n<nav class="toc" aria-label="%s">%s</nav>\n%s' % (
-              name, lead, about.group(1), toc.group(1), items, main.group(1)) + foot.group(0))
+          head + top + '\n\n<h1>%s</h1>\n%s<p class="lead">%s</p>\n<p>%s</p>\n<nav class="toc" aria-label="%s">%s</nav>\n%s' % (
+              name, re.sub(r'<(/?)h1>', lambda m: '</p>' if m.group(1) else '<p class="slogan">', cover.group(0)), lead, about.group(1), toc.group(1), items, main.group(1)) + foot.group(0))
 
 
 if os.path.exists(os.path.join(HERE, "src", "book.en.html")):

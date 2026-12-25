@@ -128,11 +128,11 @@ def measuring():
 
 
 def building():
-    out = BODY() + look((40, -34), .22) + brow(-14, 4) + tired()
-    out += line(P(-230, 214, -60, 200, 130, 216), 40, "light", "usta-buduje")
-    out += cut.cut(P(-300, -690, 70, -702, 76, -588, -296, -584), "yellow", "sztaba", .8)
-    out += move(cut.hammer(2.1, 26), 40, -760)
-    return out + cut.spark(-150, -730, 84, "yellow", "i0") + cut.spark(-250, -790, 58, "orange", "i1") + cut.spark(-330, -842, 34, "red", "i2")
+    """The brow is a hammer, the mouth is the bar it works on."""
+    tool = P(-372, -392, -236, -404, -232, -330, 214, -352, 220, -288, -228, -268, -222, -172, -358, -160)
+    out = BODY() + look((-34, 34), .24) + tired()
+    out += shape([cut.cut_points(tool, "brew-mlot", 1)], "light")
+    return out + cut.cut(P(-300, 176, 262, 160, 270, 296, -292, 306), "yellow", "usta-sztaba", 1.2)
 
 
 def done():
@@ -238,7 +238,7 @@ def tiny(px):
 
 def one_colour(state):
     """The state as shapes of one colour: dark stays, light becomes a hole, the coloured mouth and the lines under the eye go.
-    Outside the body every colour becomes the one colour; on the body it becomes a hole."""
+    Every colour on the body becomes a hole."""
     shapes = STATES[state]() if isinstance(state, str) else state
     bodies = 2 if state == "error" else 1
     body, rest = shapes[:bodies], shapes[bodies:]
@@ -256,13 +256,8 @@ def one_colour(state):
         out = shape([upper] + [r for s in rest[:i] if s[1] != "red" for r in s[0]], "ink", True) + shape([lower], "ink", True)
         return out + [s for s in rest[i + 1:]]
     for rings, colour, _ in rest:
-        x0, y0, x1, y1 = cut.bounds([(rings, colour, False)])
-        outside = y1 < -575
-        if outside:
-            out.append((rings, "ink", False))
-        elif colour != "red":
-            home = out[0]
-            home[0].extend(rings)
+        if colour != "red":
+            out[0][0].extend(rings)
     return out
 
 
@@ -291,12 +286,12 @@ def split_level(ring, edge):
 # ---- the terminal: plain ASCII, no colour needed, 6 lines of 13 characters. Not for errors, refusals and warnings: words only.
 
 TERMINAL = {
-    "waiting": ("(  L  )", " _____ "), "measuring": ("( o   )", "|'|'|'|"), "building": ("(  ^  )", " ===== "), "done": ("(  o  )", " \\___/ "),
+    "waiting": ("(  L  )", " _____ "), "measuring": ("( o   )", "|'|'|'|"), "building": ("[]=(o) ", " ===== "), "done": ("(  o  )", " \\___/ "),
     "missing": ("(  o  )", " v  v v"), "replaced": ("(  o  )", "v#v#v#v"), "asleep": ("  ---  ", "   ~   ")}
 
 
 def terminal(state, words=""):
     """The mascot in characters with its words beside it. The words are the message; the figure may be left out."""
     eye_, mouth_ = TERMINAL[state]
-    pins = "   | | | |" if state != "building" else "   |[##]| .*'"
+    pins = "   | | | |"
     return "\n".join((pins, "  .-------.", " -|%s|-  %s" % (eye_, words), " -|%s|-" % mouth_, "  '-------'", "   | | | |"))

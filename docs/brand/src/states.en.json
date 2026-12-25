@@ -11,7 +11,7 @@
  },
  "building": {
   "name": "Building",
-  "use": "A build runs. Its head is the anvil.",
+  "use": "The brow is a hammer, the mouth is the bar it works on.",
   "say": "Building hexyl from source."
  },
  "done": {
@@ -42,7 +42,7 @@
  "guard": {
   "name": "KOVAL Guard warning",
   "use": "The face is an exclamation mark. The mouth is shut: the calm words beside it speak.",
-  "say": "This plugin asks for network access. Nothing has run yet."
+  "say": "This program uses a library with a known hole. A newer version closes it."
  },
  "asleep": {
   "name": "Asleep, empty",

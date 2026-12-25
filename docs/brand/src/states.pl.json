@@ -11,7 +11,7 @@
  },
  "building": {
   "name": "Buduje",
-  "use": "Trwa budowanie. Głowa jest kowadłem.",
+  "use": "Brew jest młotem, a usta sztabą, w którą zaraz uderzy.",
   "say": "Buduję hexyl ze źródeł."
  },
  "done": {
@@ -42,7 +42,7 @@
  "guard": {
   "name": "Ostrzeżenie KOVAL Guard",
   "use": "Twarz jest wykrzyknikiem. Usta zamknięte: mówią spokojne słowa obok.",
-  "say": "Ta wtyczka prosi o dostęp do sieci. Nic się jeszcze nie uruchomiło."
+  "say": "Ten program używa biblioteki ze znaną dziurą. Nowsza wersja ją zamyka."
  },
  "asleep": {
   "name": "Śpi, pusto",

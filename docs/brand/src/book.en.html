@@ -52,7 +52,7 @@
 <p>The figure is black, so on a dark page it brings its own sheet of paper: a coloured one, or a light one that it is cut out of. It is never drawn in white: its eye would turn into a hole.</p>
 <h3>Small</h3>
 <div class="sizes p-yellow">{{real:missing,96}}{{real:missing-one,64}}{{real:head,48}}{{real:head,32}}{{real:head-32,32}}{{real:head-16,16}}</div>
-<p>Whole figure from 64 px, with the hammer from 96 px. Below that only the head, from 32 px. For exactly 32 and 16 px there are two drawings on whole pixels. The tab icon stays the logo.</p>
+<p>Whole figure from 64 px. Below that only the head, from 32 px. For exactly 32 and 16 px there are two drawings on whole pixels. The tab icon stays the logo.</p>
 <h3>What it never does</h3>
 <ul>
 <li>It is not a clown in an error that cost somebody work. In an error it looks at what broke. That is all.</li>
@@ -63,7 +63,7 @@
 <li>It does not mock an old processor. It is one.</li>
 </ul>
 <h3>The bull</h3>
-<div class="paper p-red wide-pic">{{pic:bull}}</div>
+<div class="paper wide-pic">{{sheet:red}}{{pic:bull}}</div>
 <p>SWARog's anvil, and a bull. It is a helper, never the hero: it carries the work, looks at what lies on its back, blinks at the blow and rests. It appears only where SWARog works. It is always black, without a smile and without words. It is a figure, not the mark: it never stands in for the logo, beside it or in its clear space.</p>
 
 <h2 id="paper">{{cut:Cut from paper}}</h2>
@@ -76,13 +76,13 @@
 <li>A torn edge means “there was more”: the end of a log, a page cut short. One in a picture, never on a figure.</li>
 </ul>
 <div class="grid"><figure><div class="tear">{{part:sheet-torn}}</div><figcaption>The torn edge, only at the end of a sheet.</figcaption></figure>
-<figure><div class="chip tall">{{sheet:orange}}<svg class="sheet" aria-hidden="true"><rect width="100%" height="100%" fill="url(#grain)"/></svg></div><figcaption>Grain: specks and fibres, on large areas of colour in posters, film and covers. None under text to read, under a logo, in the panel, in small pictures and in print on real paper, which has its own.</figcaption></figure></div>
+<figure><div class="chip tall">{{grain:orange}}</div><figcaption>Grain: specks and fibres, on large areas of colour in posters, film and covers. None under text to read, under a logo, in the panel, in small pictures and in print on real paper, which has its own.</figcaption></figure></div>
 
 <h2 id="colour">{{cut:Nine papers}}</h2>
 <p>These are the colours of the logos and the film, now with names. A picture uses one ground, black figures and one or two more. The numbers say whether text may lie on the paper: 4.5:1 for reading, 3:1 for large words and shapes.</p>
 <div class="grid three papers">{{papers}}</div>
 <ul>
-<li>Loud paper is for work that goes well. An error, a refusal and a warning get calm paper: light or cream. Red paper never means “error”.</li>
+<li>Loud paper is for when nobody lost anything: work that goes on, a gap that can be filled, a wrong address. An error, a refusal and a warning get cream. Red belongs to SWARog. Red paper never means “error”.</li>
 <li>Black figures do not stand on steel or on ink without a sheet of their own.</li>
 <li>Papers are for pictures and large areas. States, buttons and links keep their own colours, listed at the end.</li>
 </ul>
@@ -127,9 +127,9 @@
 <h2 id="voice">{{cut:Say it dry}}</h2>
 <p>Plain, honest and warm. First what happened, then what to do next. It also says what it did not check. The joke is in the picture; the words next to it are dry. English and Polish are written separately, so a joke that only works in one language stays in it.</p>
 <h3>A joke</h3>
-<div class="say"><p class="good"><b>{{icon:done}} Yes</b>Nothing at this address.</p><p class="bad"><b>{{icon:failed}} Not this</b>Oops! Our little chip got lost in cyberspace!</p></div>
+<div class="say"><p class="good"><b>{{icon:done}} Like this</b>Nothing at this address.</p><p class="bad"><b>{{icon:failed}} Not like this</b>Oops! Our little chip got lost in cyberspace!</p></div>
 <h3>Success</h3>
-<div class="say"><p class="good"><b>{{icon:done}} Yes</b>Consider it sorted. SWARog replaced 14 instructions; the program is about 9 % slower in that part.</p><p class="bad"><b>{{icon:failed}} Not this</b>Boom! Your old computer is a supercomputer again!</p></div>
+<div class="say"><p class="good"><b>{{icon:done}} Like this</b>Consider it sorted. SWARog replaced 14 instructions. Nobody has measured yet how much slower that makes the program.</p><p class="bad"><b>{{icon:failed}} Not like this</b>Boom! Your old computer is a supercomputer again!</p></div>
 <h3>An error</h3>
 <div class="say"><p class="good"><b>{{icon:done}} Like this</b>These programs need glibc 2.36 or newer; this system has 2.31. Nothing was installed.</p><p class="bad"><b>{{icon:failed}} Not like this</b>Oops! Something went wrong. Please try again later.</p></div>
 <h3>A warning</h3>
@@ -196,7 +196,7 @@
 <span style="color:#ff7b72">failed</span>     sharkdp/fd          <span style="color:#8492a3">1 h ago</span></div>
 
 <h2 id="terminal">{{cut:In the terminal}}</h2>
-<div class="grid"><pre class="term">{{terminal:missing}}</pre><pre class="term">{{terminal:replaced}}</pre><pre class="term">{{terminal:building}}</pre><pre class="term">{{terminal:asleep}}</pre></div>
+<div class="grid pair"><pre class="term">{{terminal:missing}}</pre><pre class="term">{{terminal:replaced}}</pre><pre class="term">{{terminal:building}}</pre><pre class="term">{{terminal:asleep}}</pre></div>
 <ul>
 <li>Plain characters, 6 lines high, 13 wide, no colour needed. The words stand beside it and are enough without it.</li>
 <li>Only for a person at a terminal, once in a command. Never in a pipe, with <code>--json</code> or <code>--quiet</code>, in a log, or when the window is under 60 columns or 24 lines.</li>
@@ -242,6 +242,7 @@
 <ul><li>make it look as if the KOVAL project published or recommended your program;</li><li>publish a changed version of KOVAL under the same name and mark. The licence lets you change the code; give the result your own name and write “based on KOVAL”;</li><li>change the mark or make your own logo from it.</li></ul>
 
 <h2 id="logo">{{cut:The exact part of the logo}}</h2>
+<details><summary>Grid, clear space, smallest sizes, version number</summary>
 <h3>What they show</h3>
 <div class="grid">
 <figure><div class="tile">{{mark:symbol}}</div><figcaption><b>KOVAL.</b> A hammer strikes an anvil, and three sparks fly. This is the moment when raw metal becomes a tool: source code becomes a program for one machine.</figcaption></figure>
@@ -289,8 +290,10 @@
 <li>Side by side they have the same height, with 4M between them. They are never joined into one mark.</li>
 <li>On a page about SWARog only, its mark may stand alone; the text says “SWARog, a part of KOVAL”.</li>
 </ul>
+</details>
 
 <h2 id="tables">{{cut:Tables}}</h2>
+<details><summary>All colours with their numbers</summary>
 <h3>Grounds and lines</h3>
 <div class="scroll" tabindex="0" role="region" aria-label="Grounds and lines"><table><thead><tr><th>Name</th><th>Dark</th><th>Light</th><th>16 colours</th><th>For</th></tr></thead><tbody>{{colours:ground}}</tbody></table></div>
 <h3>Text and actions</h3>
@@ -305,6 +308,7 @@
 <h3>Contrast</h3>
 <p>The floor is WCAG AA: 4.5:1 for text, 3:1 for the edges of fields and for the focus ring. The numbers are computed from the tokens; <code>build.py --check</code> fails when one falls below its floor.</p>
 <div class="scroll" tabindex="0" role="region" aria-label="Contrast"><table><thead><tr><th>Pair</th><th>Dark</th><th>Light</th><th>Floor</th></tr></thead><tbody>{{contrast}}</tbody></table></div>
+</details>
 
 <h2 id="open">{{cut:To decide}}</h2>
 <p>Nothing in this part is in use. The owner decides.</p>
@@ -323,10 +327,10 @@
 <li><b>The mascot in <code>koval</code>.</b> First only for an empty list of builds. Recommended.</li>
 </ol>
 <div class="grid">
-<figure><div class="tile">{{sized:favicon,16}}{{sized:favicon-16,16}}{{sized:favicon,72}}{{sized:favicon-16,72}}</div><figcaption><b>1. One favicon for both sizes.</b> A browser that takes the SVG gets the 32 px drawing and shrinks it to 16 px, where it blurs (first). The proposed file shows the 16 px drawing (second) by itself when it is that small. Recommended.</figcaption></figure>
-<figure><div class="tile">{{sized:proposal/swarog-favicon-16,16}}{{sized:proposal/swarog-favicon-16,96}}</div><figcaption><b>2. A small icon for SWARog.</b> It has none today. Needed only when SWARog gets its own page or window.</figcaption></figure>
+<figure><div class="tile">{{sized:favicon,16}}{{sized:favicon-16,16}}{{sized:favicon,72}}{{sized:favicon-16,72}}</div><figcaption><b>3. One favicon for both sizes.</b> A browser that takes the SVG gets the 32 px drawing and shrinks it to 16 px, where it blurs (first). The proposed file shows the 16 px drawing (second) by itself when it is that small. Recommended.</figcaption></figure>
+<figure><div class="tile">{{sized:proposal/swarog-favicon-16,16}}{{sized:proposal/swarog-favicon-16,96}}</div><figcaption><b>4. A small icon for SWARog.</b> It has none today. Needed only when SWARog gets its own page or window.</figcaption></figure>
 </div>
-<ol start="3">
+<ol start="5">
 <li><b>Edges in the panel.</b> Frames of fields and buttons (<code>#3d5166</code>) have a contrast of 2.2:1; AA asks for 3:1. The token <code>control</code> has 4.5:1. The row under the pointer (<code>#263445</code>) makes dim text too weak (3.99:1, below 4.5:1); the token <code>hover</code> fixes it. Recommended.</li>
 <li><b>One spelling.</b> The site writes KOVAL. The README, the documentation and the help of the command still say Koval in places. KOVAL everywhere is recommended.</li>
 <li><b>A light appearance</b> of the site and the panel. The colours are ready here. There is no hurry.</li>
