@@ -631,3 +631,27 @@ fn others_things_end_with_the_token() {
     assert!(others_until(true, None, i64::MAX), "break-glass: its row is looked up again");
     assert!(!others_until(false, None, 0));
 }
+
+/// An earlier version kept a lost role to build in `can_build`, which nothing
+/// reads now: the upgrade ends what such a person had open, and nothing else.
+#[test]
+fn the_upgrade_ends_what_a_person_without_the_build_role_had_open() {
+    let file = std::env::temp_dir().join(format!("koval_can_build_{}.db", uuid::Uuid::new_v4()));
+    let (lost, kept) = {
+        let conn = db::init_db(&file).unwrap();
+        let grant = |sub: &str| {
+            let row = db::upsert_principal(&conn, "https://id.example", sub, db::KIND_PERSON, sub, "t").unwrap().id;
+            (row, crate::passes::make(&conn, row, PROJECT, "main", "127.0.0.1", crate::clock::unix_now()).unwrap().id)
+        };
+        let (lost, kept) = (grant("lost"), grant("kept"));
+        conn.execute("UPDATE tokens SET can_build = 0 WHERE id = ?1", [lost.0]).unwrap();
+        // As the earlier version left it: no written kind yet.
+        conn.execute_batch("ALTER TABLE tokens DROP COLUMN kind;").unwrap();
+        (lost.1, kept.1)
+    };
+    let conn = db::init_db(&file).unwrap();
+    let ended = |id: i64| -> bool { conn.query_row("SELECT ended_at IS NOT NULL FROM install_grants WHERE id = ?1", [id], |r| r.get(0)).unwrap() };
+    assert!(ended(lost));
+    assert!(!ended(kept));
+    std::fs::remove_file(&file).unwrap();
+}
