@@ -84,7 +84,7 @@ For operational safety, the build engine ignores (with a warning in the log) any
 - Toolchain selection and flags: `RUSTC`, `RUSTDOC`, `RUSTFLAGS`, `RUSTDOCFLAGS`, every `RUSTC_*` and `RUSTDOC_*` (including `RUSTC_BOOTSTRAP` and `RUSTC_WRAPPER`), and every `CARGO_*` except `CARGO_BUILD_JOBS` and `CARGO_PROFILE_*` profile settings (per-profile `*_RUSTFLAGS` stay blocked). Compiler flags come from `[[rules]]` `rustflags` and the hardware defaults.
 - Server settings and secrets: `KOVAL_DB`, `KOVAL_OIDC_ISSUER`, `KOVAL_PORT`, `KOVAL_BIND`, `KOVAL_PUBLIC_URL`, `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_MAX_CONCURRENT_BUILDS`, `KOVAL_MAX_CONCURRENT_PLANS`, `KOVAL_PLAN_TIMEOUT_SECS`, `KOVAL_BUILD_TIMEOUT_SECS`, `KOVAL_FETCH_TIMEOUT_SECS`, `KOVAL_ARTIFACTS_DIR`, `KOVAL_SANDBOX`, `KOVAL_JAIL_HELPER`, `KOVAL_AUTH_MODE`, `KOVAL_FETCH_SYSROOT`, `KOVAL_LLVM_PROFDATA`, `KOVAL_DATA_DIR`, and every name starting with `KOVAL_WEBHOOK_`, `KOVAL_OIDC_`, `KOVAL_FC_` or `KOVAL_TEST_`.
 - SWARog's settings: every `SWAROG_*` name (target, opt-ins, report) and `KOVAL_SWAROG`. Opt-ins come only from the `[swarog]` table below.
-- `KOVAL_HARDWARE_JSON`, which the server provides (below), and `KOVAL_LDFLAGS`, `KOVAL_C_TARGET` and `KOVAL_CC_FLAGS`, which it uses for C/C++ builds.
+- `KOVAL_HARDWARE_JSON`, which the server provides (below), and `KOVAL_LDFLAGS`, `KOVAL_C_TARGET`, `KOVAL_CC_FLAGS` and `KOVAL_SOURCE_DIR`, which it uses for C/C++ builds.
 
 Other `KOVAL_*` names are free for projects to use (for example `KOVAL_AVX2=1`).
 
