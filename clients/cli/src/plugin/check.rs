@@ -1,43 +1,85 @@
 //! `koval plugin check`: everything in a package is hostile, and the result is
 //! "error", "warnings" or "nothing found", never "safe".
 
-use super::image::{self, Unread};
+use super::image;
 use super::inspect::{self, Seen};
 use super::screen::{Finding, Level, Report};
-use super::{author, io_error, refused, Done, TempDir};
+use super::{author, io_error, limited, refused, Done, TempDir};
 use koval_client::error::{ErrorCode, KovalError};
 use koval_client::text;
 use koval_plugin_format::manifest::{Manifest, ManifestData, PluginKind, Role};
 use koval_plugin_format::package::{Package, Unproven};
 use koval_plugin_format::publisher::{Publishers, Purpose};
+use koval_provenance::keys::{Algorithm, SecretKey, Signer};
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// The most one file may have to be looked into.
-const MAX_FILE: u64 = 1 << 30;
+/// The most one file may have to be looked into, and all files of a package.
+const MAX_FILE: u64 = 512 << 20;
+const MAX_READ: u64 = 16 << 30;
 /// The most files of one image that are looked into.
 const MAX_WALK: usize = 500_000;
-/// The most findings that are kept of one kind.
+/// The most findings that are kept of one kind, and apart from them of the
+/// new ones.
 const MAX_KEPT: usize = 2000;
+
+type Key = (&'static str, String, String);
 
 #[derive(Default)]
 struct Findings {
     list: Vec<Finding>,
     totals: BTreeMap<&'static str, usize>,
+    kept: BTreeMap<(&'static str, bool), usize>,
     seen: HashSet<(&'static str, String, String, Option<u32>)>,
+    /// Every finding without the address of a call, which moves with every
+    /// build: what an update is compared with.
+    keys: HashSet<Key>,
+    /// The keys of the older version.
+    older: Option<HashSet<Key>>,
+    /// Addresses of servers, also those that are not kept.
+    hosts: HashSet<String>,
+    /// In the reading child: where each finding goes.
+    out: Option<std::fs::File>,
 }
 
 impl Findings {
-    fn add(&mut self, f: Finding) {
-        if !self.seen.insert((f.code, f.file.clone(), f.value.clone(), f.line)) {
+    fn add(&mut self, mut f: Finding) {
+        if !self.seen.insert((f.code, f.raw.clone(), f.value.clone(), f.line)) {
             return;
         }
-        let n = self.totals.entry(f.code).or_default();
+        if let Some(out) = &mut self.out {
+            let line = json!([f.code, f.raw, f.value, f.line, f.package, f.level == Level::Error]);
+            let _ = writeln!(out, "{line}");
+            return;
+        }
+        let value = if f.code == "raw_syscall" { f.value.split(" at ").next().unwrap_or("") } else { &f.value };
+        let key = (f.code, f.raw.clone(), value.to_string());
+        if let Some(older) = &self.older {
+            f.new = Some(f.new == Some(true) || !older.contains(&key));
+        }
+        self.keys.insert(key);
+        if f.code == "address" {
+            self.hosts.insert(f.value.clone());
+        }
+        *self.totals.entry(f.code).or_default() += 1;
+        let n = self.kept.entry((f.code, f.new == Some(true))).or_default();
         *n += 1;
         if *n <= MAX_KEPT {
             self.list.push(f);
+        }
+    }
+
+    /// Takes over the lines of a child; an unknown one is passed over.
+    fn take(&mut self, said: &[u8]) {
+        for line in said.split(|b| *b == b'\n') {
+            let Ok((code, file, value, at, package, error)) = serde_json::from_slice::<(String, String, String, Option<u32>, Option<bool>, bool)>(line) else { continue };
+            let Some(code) = super::screen::code(&code) else { continue };
+            let mut f = finding(if error { Level::Error } else { Level::Warning }, code, &file, &value);
+            (f.line, f.package) = (at, package);
+            self.add(f);
         }
     }
 }
@@ -46,8 +88,6 @@ struct Examined {
     manifest: Option<Manifest>,
     digest: Option<String>,
     signature: &'static str,
-    /// Whether every part was looked at.
-    complete: bool,
     findings: Findings,
 }
 
@@ -65,17 +105,26 @@ fn refusal(e: koval_plugin_format::Error) -> Finding {
     f
 }
 
+/// Why a file was not read.
+enum Unread {
+    Failed,
+    TooLarge,
+}
+
 /// Reads a plain file of the unpacked package or image, without following a
-/// link.
-fn read(path: &Path) -> Option<Vec<u8>> {
-    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
-    let meta = f.metadata().ok()?;
-    if !meta.is_file() || meta.len() > MAX_FILE {
-        return None;
+/// link; never more than `max` bytes.
+fn read(path: &Path, max: u64) -> Result<Vec<u8>, Unread> {
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).map_err(|_| Unread::Failed)?;
+    let meta = f.metadata().map_err(|_| Unread::Failed)?;
+    if !meta.is_file() {
+        return Err(Unread::Failed);
+    }
+    if meta.len() > max {
+        return Err(Unread::TooLarge);
     }
     let mut data = Vec::with_capacity(meta.len() as usize);
-    f.take(MAX_FILE).read_to_end(&mut data).ok()?;
-    Some(data)
+    f.take(max).read_to_end(&mut data).map_err(|_| Unread::Failed)?;
+    Ok(data)
 }
 
 /// What the image's own package database lists. The author's word: it sorts
@@ -96,7 +145,7 @@ fn listed(root: &Path) -> Option<HashSet<String>> {
         if !entry.file_name().to_string_lossy().ends_with(".list") {
             continue;
         }
-        let Some(data) = read(&entry.path()).filter(|d| d.len() <= left) else { continue };
+        let Ok(data) = read(&entry.path(), left as u64) else { continue };
         left -= data.len();
         for line in String::from_utf8_lossy(&data).lines() {
             let p = line.trim_start_matches('/');
@@ -149,6 +198,12 @@ struct Look<'a> {
     findings: &'a mut Findings,
     /// The pass plugins that were found, with their LLVM.
     hooks: Vec<(String, Option<u32>)>,
+    /// Key ids whose secret files may not be inside.
+    keys: &'a HashSet<String>,
+    /// Bytes that may still be read.
+    left: u64,
+    /// Whether every file was read.
+    all: bool,
 }
 
 impl Look<'_> {
@@ -165,9 +220,17 @@ impl Look<'_> {
         let mut parts = name.rsplit('/');
         let base = parts.next().unwrap_or("");
         let in_bin = matches!(parts.next(), Some("bin" | "sbin"));
-        if language && in_bin && ["curl", "wget", "git", "ftp", "scp", "rsync"].contains(&base) {
+        if network_matters && in_bin && ["curl", "wget", "git", "ftp", "scp", "rsync"].contains(&base) {
             add(warning("fetcher", name, ""));
         }
+        let network_matters = language || manifest.kind == PluginKind::Scanner;
+        if secret_key(base, data, self.keys) {
+            add(finding(Level::Error, "private_key", name, ""));
+        }
+        // A scanner and whatever answers requests have no business outside.
+        let started = manifest.entry.as_ref().is_some_and(|e| name.strip_prefix("image") == Some(e.as_str()));
+        let answers = manifest.commands.iter().flatten().any(|c| c == "answer");
+        let watched = started && (manifest.kind == PluginKind::Scanner || answers);
         let seen = inspect::inspect(name, data);
         if language && package == Some(false) && (data.starts_with(b"\x7fELF") || inspect::is_script(name, data)) {
             add(warning("unpackaged", name, ""));
@@ -187,7 +250,9 @@ impl Look<'_> {
                 Seen::CLibrary => add(warning("c_library", name, "")),
                 Seen::UnknownSyscalls => add(warning("unknown_syscall", name, "")),
                 Seen::OtherMachine => add(warning("other_machine", name, "")),
-                Seen::NetworkImports => add(warning("network_imports", name, "")),
+                Seen::NetworkImports => add(warning(if watched { "entry_network" } else { "network_imports" }, name, "")),
+                Seen::Unclear { why } => add(warning("not_judged", name, why)),
+                Seen::Preload => add(warning("preload", name, "")),
                 Seen::Dlopen => add(warning("dlopen", name, "")),
                 Seen::Ptrace => add(warning("ptrace", name, "")),
                 Seen::Mount => add(warning("mount", name, "")),
@@ -213,15 +278,37 @@ impl Look<'_> {
         }
     }
 
-    /// Every file below `root`, in the order of their names. `false`: not all
-    /// of them were read.
-    fn tree(&mut self, root: &Path, prefix: &str) -> bool {
+    /// Reads one file and looks into it.
+    fn open(&mut self, path: &Path, name: &str, mode: u32, package: Option<bool>) {
+        match read(path, MAX_FILE.min(self.left)) {
+            Ok(data) => {
+                self.left -= data.len() as u64;
+                self.file(name, &data, mode, package);
+            }
+            Err(why) => {
+                self.all = false;
+                let why = match why {
+                    Unread::TooLarge if self.left < MAX_FILE => "total",
+                    Unread::TooLarge => "too_large",
+                    Unread::Failed => "failed",
+                };
+                self.findings.add(warning("not_judged", name, why));
+            }
+        }
+    }
+
+    /// Every file below `root`, in the order of their names.
+    fn tree(&mut self, root: &Path, prefix: &str) {
         let packages = listed(root);
+        if packages.is_none() && self.manifest.kind == PluginKind::Language && prefix == "image" {
+            self.findings.add(warning("no_package_list", "", ""));
+        }
         let mut todo: Vec<PathBuf> = vec![PathBuf::new()];
-        let (mut count, mut all) = (0, true);
+        let mut count = 0;
         while let Some(folder) = todo.pop() {
             let Ok(entries) = std::fs::read_dir(root.join(&folder)) else {
-                all = false;
+                self.all = false;
+                self.findings.add(warning("not_judged", format!("{prefix}/{}", folder.display()), "failed"));
                 continue;
             };
             let mut names: Vec<_> = entries.flatten().map(|e| e.file_name()).collect();
@@ -230,12 +317,14 @@ impl Look<'_> {
                 let relative = folder.join(&name);
                 let path = root.join(&relative);
                 let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                    all = false;
+                    self.all = false;
                     continue;
                 };
                 count += 1;
                 if count > MAX_WALK {
-                    return false;
+                    self.all = false;
+                    self.findings.add(warning("not_judged", prefix, "total"));
+                    return;
                 }
                 if meta.is_dir() {
                     todo.push(relative);
@@ -246,18 +335,27 @@ impl Look<'_> {
                     }
                     let inner = relative.to_string_lossy();
                     let package = packages.as_ref().map(|p| p.contains(inner.as_ref()));
-                    match read(&path) {
-                        Some(data) => self.file(&format!("{prefix}/{inner}"), &data, mode, package),
-                        None => all = false,
-                    }
+                    self.open(&path, &format!("{prefix}/{inner}"), mode, package);
                 }
             }
         }
-        all
     }
 }
 
-fn why(unread: Unread) -> &'static str {
+/// A secret key of KOVAL: by its name, or because it is the secret of one of
+/// these key ids.
+fn secret_key(name: &str, data: &[u8], keys: &HashSet<String>) -> bool {
+    Algorithm::ALL.iter().any(|alg| {
+        if data.len() != alg.secret_len() {
+            return false;
+        }
+        let named = name.strip_suffix(".key").and_then(|n| n.strip_prefix(alg.short())).is_some_and(|n| n.starts_with('-'));
+        named || SecretKey::from_secret(*alg, data).is_ok_and(|k| keys.contains(k.keyid()))
+    })
+}
+
+fn why(unread: image::Unread) -> &'static str {
+    use image::Unread;
     match unread {
         Unread::NotSquashfs => "not_squashfs",
         Unread::NoTools => "no_tools",
@@ -268,56 +366,46 @@ fn why(unread: Unread) -> &'static str {
     }
 }
 
-/// Looks into the files and images of a package that was extracted to
-/// `files`, each under its number in the list.
-fn contents(manifest: &Manifest, files: &Path, temp: &Path, findings: &mut Findings) -> bool {
-    let mut complete = true;
-    let mut look = Look { manifest, findings, hooks: Vec::new() };
+/// An image that was unpacked.
+struct Tree {
+    role: Role,
+    root: PathBuf,
+    complete: bool,
+}
+
+/// Reads what is below `files` and in the unpacked images: in the child.
+fn read_all(manifest: &Manifest, files: &Path, trees: &[Tree], keys: &HashSet<String>, findings: &mut Findings) {
+    let mut look = Look { manifest, findings, hooks: Vec::new(), keys, left: MAX_READ, all: true };
     for (i, entry) in manifest.files.iter().enumerate() {
         let stored = files.join(i.to_string());
         match entry.role {
-            Role::Data | Role::Docs | Role::Texts => {
-                let Some(data) = read(&stored) else {
-                    complete = false;
-                    look.findings.add(warning("not_read", &entry.path, "too_large"));
-                    continue;
-                };
-                if entry.role == Role::Data {
-                    look.file(&entry.path, &data, 0, None);
-                } else {
-                    let mut keys = inspect::KeyScan::default();
-                    keys.feed(&data);
-                    if keys.found() {
+            Role::Data => look.open(&stored, &entry.path, 0, None),
+            Role::Docs | Role::Texts => {
+                if let Ok(data) = read(&stored, MAX_FILE) {
+                    let mut scan = inspect::KeyScan::default();
+                    scan.feed(&data);
+                    if scan.found() {
                         look.findings.add(finding(Level::Error, "private_key", &entry.path, ""));
                     }
                 }
             }
-            Role::Rootfs | Role::Drive => {
-                let prefix = if entry.role == Role::Rootfs { "image" } else { "drive" };
-                let work = temp.join(format!("image-{i}"));
-                let unpacked = std::fs::create_dir(&work).map_err(|_| Unread::Failed).and_then(|()| image::unpack(&stored, &work));
-                let unread = match unpacked {
-                    Ok(partly) => {
-                        let root = work.join("root");
-                        let all = look.tree(&root, prefix);
-                        let unread = partly.or((!all).then_some(Unread::Partly));
-                        if let (Some(started), Role::Rootfs, None) = (&manifest.entry, entry.role, unread) {
-                            if !exists_in(&root, started) {
-                                look.findings.add(finding(Level::Error, "entry_missing", started, ""));
-                            }
-                        }
-                        unread
-                    }
-                    Err(unread) => Some(unread),
-                };
-                if let Some(unread) = unread {
-                    complete = false;
-                    look.findings.add(warning("not_read", &entry.path, why(unread)));
-                }
+            Role::Rootfs | Role::Drive => {}
+        }
+    }
+    let mut complete = true;
+    for tree in trees {
+        look.all = true;
+        look.tree(&tree.root, if tree.role == Role::Rootfs { "image" } else { "drive" });
+        complete &= tree.complete && look.all;
+        if let (Some(started), Role::Rootfs, true) = (&manifest.entry, tree.role, tree.complete) {
+            if !exists_in(&tree.root, started) {
+                look.findings.add(finding(Level::Error, "entry_missing", started, ""));
             }
         }
     }
-    if let Some(promised) = manifest.provides.as_ref().filter(|_| complete) {
+    // Only a complete reading can say that something is not there.
+    let images = manifest.files.iter().filter(|f| matches!(f.role, Role::Rootfs | Role::Drive)).count();
+    if let Some(promised) = manifest.provides.as_ref().filter(|_| complete && trees.len() == images) {
         for hook in promised {
             if look.hooks.iter().any(|(_, v)| v.is_some_and(|v| v.to_string() == hook.llvm)) {
                 continue;
@@ -330,48 +418,97 @@ fn contents(manifest: &Manifest, files: &Path, temp: &Path, findings: &mut Findi
             look.findings.add(f);
         }
     }
-    complete
 }
 
-fn examine(path: &Path, publishers: Option<&Publishers>, temp: &Path) -> Result<Examined, KovalError> {
+/// Unpacks the images of a package that was extracted to `files` (each file
+/// under its number in the list), then reads everything in a limited child.
+fn contents(manifest: &Manifest, files: &Path, temp: &Path, keys: &HashSet<String>, findings: &mut Findings) {
+    let mut trees = Vec::new();
+    for (i, entry) in manifest.files.iter().enumerate() {
+        if !matches!(entry.role, Role::Rootfs | Role::Drive) {
+            continue;
+        }
+        let stored = files.join(i.to_string());
+        for found in image::hidden(&stored) {
+            findings.add(warning("not_judged", &entry.path, found));
+        }
+        let work = temp.join(format!("image-{i}"));
+        let unpacked = std::fs::create_dir(&work).map_err(|_| image::Unread::Failed).and_then(|()| image::unpack(&stored, &work));
+        let unread = match unpacked {
+            Ok(partly) => {
+                trees.push(Tree { role: entry.role, root: work.join("root"), complete: partly.is_none() });
+                partly
+            }
+            Err(unread) => Some(unread),
+        };
+        if let Some(unread) = unread {
+            findings.add(warning("not_read", &entry.path, why(unread)));
+        }
+    }
+    let (said, good) = limited::run(|out| {
+        let mut child = Findings { out: Some(out), ..Findings::default() };
+        read_all(manifest, files, &trees, keys, &mut child);
+    });
+    findings.take(&said);
+    if !good {
+        findings.add(warning("not_judged", "", "limit"));
+    }
+}
+
+fn examine(path: &Path, publishers: Option<&Publishers>, temp: &Path, older: Option<HashSet<Key>>) -> Result<Examined, KovalError> {
     // A missing file is a mistake of the caller, not a finding about it.
     std::fs::symlink_metadata(path).map_err(|e| io_error(path, &e))?;
     std::fs::create_dir(temp).map_err(|e| io_error(temp, &e))?;
-    let mut findings = Findings::default();
-    let verdict = publishers.map(|set| Package::open(path, set, Purpose::Import).and_then(|mut p| p.verify_files()).map(drop));
-    let mut package = match Unproven::open(path) {
-        Ok(p) => p,
-        Err(e) => {
-            findings.add(refusal(e));
-            return Ok(Examined { manifest: None, digest: None, signature: "refused", complete: false, findings });
-        }
-    };
-    let manifest = package.manifest().clone();
-    let digest = Manifest::digest(package.manifest_bytes());
-    let signature = match (package.has_signatures(), verdict) {
-        (false, _) => {
-            findings.add(warning("unsigned", "", ""));
-            "unsigned"
-        }
-        (true, None) => {
-            findings.add(warning("signer_not_checked", "", ""));
-            "not_checked"
-        }
-        (true, Some(Ok(()))) => "verified",
-        (true, Some(Err(e))) => {
-            findings.add(refusal(e));
-            "refused"
-        }
-    };
+    let mut findings = Findings { older, ..Findings::default() };
     let files = temp.join("files");
-    let complete = match package.extract(&files) {
-        Ok(()) => contents(&manifest, &files, temp, &mut findings),
-        Err(e) => {
-            findings.add(refusal(e));
-            false
+    let mut keys = HashSet::new();
+    for p in publishers.iter().flat_map(|s| s.list()) {
+        keys.extend(p.keys.iter().map(|k| k.keyid.clone()));
+    }
+    // One opened file from the first byte to the last: what was verified is
+    // what is read.
+    let (manifest, digest, signature, extracted) = match publishers.map(|set| Package::open(path, set, Purpose::Import)) {
+        Some(Ok(mut package)) => {
+            let (manifest, digest) = (package.manifest().clone(), package.digest().to_string());
+            let extracted = package.extract(&files).map(drop);
+            (manifest, digest, "verified", extracted)
+        }
+        verdict => {
+            let mut package = match Unproven::open(path) {
+                Ok(p) => p,
+                Err(e) => {
+                    findings.add(refusal(e));
+                    return Ok(Examined { manifest: None, digest: None, signature: "refused", findings });
+                }
+            };
+            let signature = match (package.has_signatures(), verdict) {
+                (false, None) => {
+                    findings.add(warning("unsigned", "", ""));
+                    "unsigned"
+                }
+                (true, None) => {
+                    findings.add(warning("signer_not_checked", "", ""));
+                    "not_checked"
+                }
+                // A publisher was named: what it did not sign is refused.
+                (_, Some(Err(e))) => {
+                    findings.add(refusal(e));
+                    "refused"
+                }
+                (_, Some(Ok(_))) => "refused",
+            };
+            let manifest = package.manifest().clone();
+            let digest = Manifest::digest(package.manifest_bytes());
+            let extracted = package.extract(&files);
+            (manifest, digest, signature, extracted)
         }
     };
-    Ok(Examined { manifest: Some(manifest), digest: Some(digest), signature, complete, findings })
+    keys.extend(manifest.signers.iter().map(|s| s.keyid.clone()));
+    match extracted {
+        Ok(()) => contents(&manifest, &files, temp, &keys, &mut findings),
+        Err(e) => findings.add(refusal(e)),
+    }
+    Ok(Examined { manifest: Some(manifest), digest: Some(digest), signature, findings })
 }
 
 /// The three numbers of a version.
@@ -405,7 +542,7 @@ fn changes(new: &Manifest, old: &Manifest, findings: &mut Findings) {
     }
     for d in &new.sends_to {
         let same = old.sends_to.iter().any(|o| {
-            (&o.host, &o.host_from_setting, o.port, &o.path_prefix, &o.secret_header) == (&d.host, &d.host_from_setting, d.port, &d.path_prefix, &d.secret_header)
+            (&o.host, &o.host_from_setting, o.port, &o.path_prefix, &o.secret_header, &o.data) == (&d.host, &d.host_from_setting, d.port, &d.path_prefix, &d.secret_header, &d.data)
                 && d.methods.iter().all(|m| o.methods.contains(m))
                 && d.query.iter().flatten().all(|q| o.query.iter().flatten().any(|x| x == q))
         });
@@ -433,7 +570,7 @@ fn changes(new: &Manifest, old: &Manifest, findings: &mut Findings) {
         let data: &ManifestData = m;
         serde_json::to_value(data).ok().and_then(|v| v.get(name).cloned())
     };
-    for name in ["kind", "entry", "commands", "resources", "language", "provides", "scanner", "settings", "hardware_profile_versions", "renderers"] {
+    for name in ["kind", "entry", "commands", "resources", "language", "provides", "scanner", "settings", "hardware_profile_versions", "renderers", "function"] {
         if field(new, name) != field(old, name) {
             add(Level::Warning, "changed_field", name);
         }
@@ -452,12 +589,6 @@ fn changes(new: &Manifest, old: &Manifest, findings: &mut Findings) {
     }
 }
 
-/// A finding without the address of a call, which moves with every build.
-fn key(f: &Finding) -> (&'static str, String, String) {
-    let value = if f.code == "raw_syscall" { f.value.split(" at ").next().unwrap_or("") } else { &f.value };
-    (f.code, f.file.clone(), value.to_string())
-}
-
 pub fn run(file: &Path, publisher: Option<&Path>, against: Option<&Path>, all: bool) -> Result<Done, KovalError> {
     let publishers = match publisher {
         Some(p) => {
@@ -468,26 +599,27 @@ pub fn run(file: &Path, publisher: Option<&Path>, against: Option<&Path>, all: b
         None => None,
     };
     let temp = TempDir::new()?;
-    let new = examine(file, publishers.as_ref(), &temp.0.join("new"))?;
-    let old = against.map(|p| examine(p, publishers.as_ref(), &temp.0.join("old"))).transpose()?;
+    let old = against.map(|p| examine(p, publishers.as_ref(), &temp.0.join("old"), None)).transpose()?;
+    if old.as_ref().is_some_and(|o| o.manifest.is_none()) {
+        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the file given with --against is not a package that can be read")));
+    }
+    let known = old.as_ref().map(|o| o.findings.keys.clone());
+    let new = examine(file, publishers.as_ref(), &temp.0.join("new"), known)?;
+    if image::STOP.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(KovalError::new(ErrorCode::Interrupted, text!("stopped before the check was done")));
+    }
     let mut findings = new.findings;
     let mut older = None;
     if let Some(old) = old {
-        let Some(before) = &old.manifest else {
-            return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the file given with --against is not a package that can be read")));
-        };
-        older = Some((before.version.clone(), old.digest.clone().unwrap_or_default(), old.signature));
-        let known: HashSet<_> = old.findings.list.iter().map(key).collect();
-        for f in &mut findings.list {
-            f.new = Some(!known.contains(&key(f)));
-        }
-        if !old.complete {
+        if old.findings.totals.keys().any(|c| *c == "not_read" || *c == "not_judged") {
             findings.add(warning("not_read", "", "older"));
         }
-        if let Some(manifest) = &new.manifest {
+        if let (Some(manifest), Some(before)) = (&new.manifest, &old.manifest) {
+            older = Some((before.version.clone(), old.digest.clone().unwrap_or_default(), old.signature));
             changes(manifest, before, &mut findings);
         }
     }
     let manifest = new.manifest.as_ref();
-    Ok(Done::Check(Box::new(Report::new(manifest, new.digest, new.signature, older, findings.list, findings.totals, all))))
+    let hosts = findings.hosts.len();
+    Ok(Done::Check(Box::new(Report::new(manifest, new.digest, new.signature, older, findings.list, findings.totals, hosts, all))))
 }

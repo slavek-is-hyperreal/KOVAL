@@ -13,6 +13,10 @@ pub enum Seen {
     KeyInProgram,
     /// Packed, or a program without a section table.
     Packed,
+    /// The program cannot be judged: why.
+    Unclear { why: &'static str },
+    /// A library that every program is made to load.
+    Preload,
     /// A network system call of the program itself: number and address.
     RawSyscall { number: u32, address: u64, bits: u32 },
     /// Network system calls of a file that exports what a C library exports.
@@ -108,6 +112,13 @@ pub fn hosts(data: &[u8]) -> Vec<String> {
         let authority = rest.split(|b| !(b.is_ascii_alphanumeric() || b".-_~:@[]%".contains(b))).next().unwrap_or(&[]);
         // `https://known.example@other.example/` goes to the second one.
         let authority = authority.rsplit(|b| *b == b'@').next().unwrap_or(&[]);
+        if authority.first() == Some(&b'[') {
+            let inside = authority[1..].split(|b| *b == b']').next().unwrap_or(&[]);
+            if inside.contains(&b':') && inside.iter().all(|b| b.is_ascii_hexdigit() || b".:".contains(b)) {
+                out.push(format!("[{}]", String::from_utf8_lossy(inside).to_ascii_lowercase()));
+            }
+            continue;
+        }
         let host = authority.split(|b| *b == b':').next().unwrap_or(&[]);
         let host = String::from_utf8_lossy(host).trim_end_matches('.').to_ascii_lowercase();
         if is_host(&host) {
@@ -153,8 +164,10 @@ fn tool_of(line: &str) -> Option<&'static str> {
             "git" if words.get(i + 1..).is_some_and(|w| w.iter().take(3).any(|w| w.trim_matches(quote) == "clone")) => return Some("git clone"),
             _ => continue,
         };
-        // `name = ...` of another language starts nothing.
-        let assigned = line.split_once(bare).is_some_and(|(_, after)| after.trim_start().starts_with(['=', '+']));
+        // `name = ...` of another language starts nothing; `name= command` of a
+        // shell starts the command, which is a word of its own.
+        let after = &line[word.as_ptr() as usize - line.as_ptr() as usize + word.len()..];
+        let assigned = after.trim_start().starts_with(['=', '+']);
         // `["curl", url]` handed to what starts programs counts too.
         let started = quoted && ["run(", "Popen(", "system(", "call(", "check_output(", "exec", "spawn"].iter().any(|s| line.contains(s));
         if (argument && !assigned) || started {
@@ -164,10 +177,12 @@ fn tool_of(line: &str) -> Option<&'static str> {
     None
 }
 
-fn evaluates_decoded(line: &str) -> bool {
-    let evaluates = line.contains("eval") || line.contains("exec(") || line.contains("| sh") || line.contains("|sh") || line.contains("| bash") || line.contains("|bash");
-    let decodes = ["base64 -d", "base64 --decode", "xxd -r", "openssl enc -d", "openssl base64 -d", "b64decode", "base64.decode", "fromhex", "decode_base64"];
-    evaluates && decodes.iter().any(|d| line.contains(d))
+fn evaluates(line: &str) -> bool {
+    ["eval ", "eval(", "exec(", "| sh", "|sh", "| bash", "|bash", "| /bin/sh", "|/bin/sh", "| /bin/bash"].iter().any(|e| line.contains(e))
+}
+
+fn decodes(line: &str) -> bool {
+    ["base64 -d", "base64 --decode", "xxd -r", "openssl enc -d", "openssl base64 -d", "b64decode", "base64.decode", "fromhex", "decode_base64"].iter().any(|d| line.contains(d))
 }
 
 pub fn is_script(path: &str, data: &[u8]) -> bool {
@@ -176,7 +191,10 @@ pub fn is_script(path: &str, data: &[u8]) -> bool {
         return true;
     }
     let text = !data.iter().take(4096).any(|b| *b == 0);
-    text && [".sh", ".bash", ".py", ".pl", ".rb"].iter().any(|e| path.ends_with(e))
+    // Files that a shell reads when it starts have no `#!` and often no ending.
+    let started = ["profile", "bashrc", "bash.bashrc", ".bashrc", ".profile", ".bash_profile", "rc.local"].contains(&path.rsplit('/').next().unwrap_or(""))
+        || path.contains("etc/profile.d/");
+    text && (started || [".sh", ".bash", ".py", ".pl", ".rb"].iter().any(|e| path.ends_with(e)))
 }
 
 fn script(data: &[u8], seen: &mut Vec<Seen>) {
@@ -198,13 +216,19 @@ fn script(data: &[u8], seen: &mut Vec<Seen>) {
     }
     let lines = || joined.iter().map(|(n, l)| (*n, l.trim_start())).filter(|(_, l)| !l.starts_with('#'));
     let mut fetches = false;
+    // The last line that decodes: what runs it may stand a little below.
+    let mut decoded: Option<u32> = None;
     for (line, l) in lines() {
         if let Some(tool) = tool_of(l) {
             fetches = true;
             seen.push(Seen::Fetches { line, tool });
         }
-        if evaluates_decoded(l) {
+        if decodes(l) {
+            decoded = Some(line);
+        }
+        if evaluates(l) && decoded.is_some_and(|d| line.saturating_sub(d) <= 3) {
             seen.push(Seen::EvalDecoded { line });
+            decoded = None;
         }
     }
     // An address may stand in a variable, away from the command.
@@ -252,8 +276,22 @@ fn syscalls(code: &elf::Code, bits: u32, mut found: impl FnMut(u64, Option<u32>,
     let mut decoder = Decoder::with_ip(bits, code.bytes, code.address, DecoderOptions::NONE);
     let (mut eax, mut pushed): (Option<u32>, Option<u32>) = (None, None);
     let mut i = iced_x86::Instruction::default();
+    // Where the instructions of this reading begin, and where jumps go.
+    let mut starts = vec![false; code.bytes.len()];
+    let mut targets = Vec::new();
     while decoder.can_decode() {
         decoder.decode_out(&mut i);
+        let at = |ip: u64| usize::try_from(ip.wrapping_sub(code.address)).ok().filter(|o| *o < code.bytes.len());
+        if let Some(o) = at(i.ip()) {
+            starts[o] = true;
+        }
+        if matches!(i.op0_kind(), OpKind::NearBranch16 | OpKind::NearBranch32 | OpKind::NearBranch64) && i.op_count() > 0 {
+            targets.extend(at(i.near_branch_target()));
+        }
+        // A number set before a branch may not be the one that arrives.
+        if i.is_jcc_short_or_near() || matches!(i.mnemonic(), Mnemonic::Xchg | Mnemonic::Xadd | Mnemonic::Cmpxchg | Mnemonic::Cmpxchg8b) {
+            eax = None;
+        }
         let first = if i.op_count() > 0 && i.op0_kind() == OpKind::Register { i.op0_register() } else { Register::None };
         let into_eax = matches!(first, Register::EAX | Register::RAX | Register::AX | Register::AL | Register::AH);
         let immediate = |n: u32| matches!(i.op_kind(n), OpKind::Immediate8 | OpKind::Immediate32 | OpKind::Immediate64 | OpKind::Immediate8to32 | OpKind::Immediate8to64 | OpKind::Immediate32to64).then(|| i.immediate(n) as u32);
@@ -281,6 +319,12 @@ fn syscalls(code: &elf::Code, bits: u32, mut found: impl FnMut(u64, Option<u32>,
             _ => {}
         }
     }
+    // A jump into the middle of an instruction: the processor reads other
+    // instructions than these, and among them may be a call.
+    let call = code.bytes.windows(2).any(|w| matches!(w, [0x0f, 0x05 | 0x34] | [0xcd, 0x80]));
+    if call && targets.iter().any(|t| !starts[*t]) {
+        found(code.address, None, bits == 64);
+    }
 }
 
 /// Bits per byte; packed and encrypted code is near 8, plain code near 6.
@@ -306,8 +350,12 @@ fn program(data: &[u8], elf: &Elf, seen: &mut Vec<Seen>) {
     let imports = |name: &str| elf.symbols.iter().any(|s| !s.defined && s.name == name);
     let upx = find(&data[..data.len().min(4096)], b"UPX!", 0).is_some() || find(data, b"UPX!", data.len().saturating_sub(64)).is_some();
     let dense = elf.code.iter().any(|c| c.section && c.bytes.len() >= 4096 && entropy(c.bytes) > 7.2);
-    if upx || dense || elf.writable_code || (elf.sections == 0 && !elf.code.is_empty()) {
+    // A table of one empty entry is no section table.
+    if upx || dense || elf.writable_code || (elf.sections <= 1 && !elf.code.is_empty()) {
         seen.push(Seen::Packed);
+    }
+    if let Some(why) = elf.unclear {
+        seen.push(Seen::Unclear { why });
     }
     if NETWORK_IMPORTS.iter().any(|n| imports(n)) {
         seen.push(Seen::NetworkImports);
@@ -362,6 +410,9 @@ const HOSTS_LISTED: usize = 64;
 /// Everything seen in one file.
 pub fn inspect(path: &str, data: &[u8]) -> Vec<Seen> {
     let mut seen = Vec::new();
+    if path.ends_with("etc/ld.so.preload") && !data.is_empty() {
+        seen.push(Seen::Preload);
+    }
     if has_private_key(data) {
         seen.push(if elf::is_elf(data) { Seen::KeyInProgram } else { Seen::PrivateKey });
     }

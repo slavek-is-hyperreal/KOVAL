@@ -18,6 +18,46 @@ const INODE_RESERVE: u64 = 100_000;
 const RESERVE: u64 = 1 << 30;
 const TIMEOUT: Duration = Duration::from_secs(900);
 
+/// The most memory `unsquashfs` may map.
+const MAX_MEMORY: u64 = 4 << 30;
+
+/// Set by Ctrl+C: stop, and clean the temporary folder.
+pub static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn stop(_: libc::c_int) {
+    STOP.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn catch_interrupts() {
+    // SAFETY: the handler only stores to an atomic.
+    unsafe {
+        for signal in [libc::SIGINT, libc::SIGTERM] {
+            libc::signal(signal, stop as extern "C" fn(libc::c_int) as libc::sighandler_t);
+        }
+    }
+}
+
+/// What an image holds that no unpacking shows: bytes after its file system,
+/// and extended attributes (file capabilities are among them).
+pub fn hidden(image: &Path) -> Vec<&'static str> {
+    let mut head = [0u8; 96];
+    let Ok(mut file) = std::fs::File::open(image) else { return Vec::new() };
+    if std::io::Read::read_exact(&mut file, &mut head).is_err() || &head[..4] != b"hsqs" {
+        return Vec::new();
+    }
+    let number = |at: usize| u64::from_le_bytes(head[at..at + 8].try_into().unwrap_or_default());
+    let mut found = Vec::new();
+    // Padded to 4 KiB by `mksquashfs`.
+    let end = number(40).div_ceil(4096).saturating_mul(4096);
+    if file.metadata().is_ok_and(|m| m.len() > end) {
+        found.push("trailing");
+    }
+    if number(56) != u64::MAX {
+        found.push("attributes");
+    }
+    found
+}
+
 /// Why an image was not, or only in part, looked at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unread {
@@ -86,13 +126,14 @@ pub fn unpack(image: &Path, work: &Path) -> Result<Option<Unread>, Unread> {
     }
     sandbox.arg("--ro-bind").arg(image).arg("/image").arg("--bind").arg(work).arg("/out");
     sandbox.arg("--").arg(&unsquashfs).args(["-no-progress", "-no-xattrs", "-processors", "2", "-d", "/out/root", "/image"]);
-    let said = work.join("errors");
+    // Beside the folder, not in it: the sandbox writes there.
+    let said = work.with_extension("errors");
     let errors = std::fs::File::create(&said).map_err(|_| Unread::Failed)?;
     sandbox.stdin(Stdio::null()).stdout(Stdio::null()).stderr(errors);
     // SAFETY: setrlimit only, between fork and exec.
     unsafe {
         sandbox.pre_exec(|| {
-            for (what, max) in [(libc::RLIMIT_FSIZE, 4u64 << 30), (libc::RLIMIT_CPU, 600), (libc::RLIMIT_CORE, 1)] {
+            for (what, max) in [(libc::RLIMIT_AS, MAX_MEMORY), (libc::RLIMIT_FSIZE, 4u64 << 30), (libc::RLIMIT_CPU, 600), (libc::RLIMIT_CORE, 1)] {
                 let limit = libc::rlimit { rlim_cur: max, rlim_max: max };
                 libc::setrlimit(what, &limit);
             }
@@ -107,7 +148,7 @@ pub fn unpack(image: &Path, work: &Path) -> Result<Option<Unread>, Unread> {
             break status;
         }
         let over = free(work).is_none_or(|now| now.0 < RESERVE || before.saturating_sub(now.0) > MAX_BYTES || now.1 < INODE_RESERVE);
-        if over || started.elapsed() > TIMEOUT {
+        if over || started.elapsed() > TIMEOUT || STOP.load(std::sync::atomic::Ordering::SeqCst) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(Unread::TooLarge);

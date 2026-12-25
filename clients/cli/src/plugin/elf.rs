@@ -1,12 +1,11 @@
 //! The little of ELF that `check` needs, from hostile bytes: every read is
-//! bounds-checked, and what does not fit is simply not there.
+//! bounds-checked, nothing is taken twice, and where two views of one program
+//! disagree, it says so instead of choosing one.
 
 /// Code and where it is loaded.
 pub struct Code<'a> {
     pub address: u64,
     pub bytes: &'a [u8],
-    /// Named by a section; else only the loader's table makes it executable.
-    pub section: bool,
 }
 
 pub struct Symbol<'a> {
@@ -19,16 +18,20 @@ pub struct Elf<'a> {
     pub bits: u32,
     /// `EM_386` = 3, `EM_X86_64` = 62.
     pub machine: u16,
-    /// No section table: symbols and code cannot be told apart.
+    /// Entries of the section table.
     pub sections: usize,
+    /// What the loader makes executable; a file without program headers (an
+    /// object file) by its sections. Never more bytes than the file has.
     pub code: Vec<Code<'a>>,
     pub symbols: Vec<Symbol<'a>>,
     /// The string table of the dynamic section: libraries and versions.
     pub dynamic_strings: &'a [u8],
     pub writable_code: bool,
+    /// Why this program cannot be judged.
+    pub unclear: Option<&'static str>,
 }
 
-const MAX_ENTRIES: usize = 1 << 20;
+const MAX_ENTRIES: u64 = 1 << 20;
 
 fn bytes(data: &[u8], at: u64, len: u64) -> Option<&[u8]> {
     let at = usize::try_from(at).ok()?;
@@ -49,6 +52,23 @@ pub fn is_elf(data: &[u8]) -> bool {
     data.starts_with(b"\x7fELF")
 }
 
+struct Segment {
+    kind: u64,
+    flags: u64,
+    offset: u64,
+    address: u64,
+    size: u64,
+}
+
+struct Section {
+    kind: u64,
+    flags: u64,
+    address: u64,
+    offset: u64,
+    size: u64,
+    link: u64,
+}
+
 pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
     if !is_elf(data) || data.len() < 52 {
         return None;
@@ -66,28 +86,19 @@ pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
     let (phoff, shoff) = (word(28, 32), word(32, 40));
     let (phsize, phnum) = (half(42, 54), half(44, 56));
     let (shsize, shnum) = (half(46, 58), half(48, 60));
-    let mut elf = Elf { bits: if wide { 64 } else { 32 }, machine, sections: 0, code: Vec::new(), symbols: Vec::new(), dynamic_strings: &[], writable_code: false };
+    let mut elf = Elf { bits: if wide { 64 } else { 32 }, machine, sections: 0, code: Vec::new(), symbols: Vec::new(), dynamic_strings: &[], writable_code: false, unclear: None };
     let mut segments = Vec::new();
     for i in 0..phnum.min(4096) {
         let at = phoff.saturating_add(i * phsize);
-        if bytes(data, at, phsize).is_none() || phsize < 32 {
+        if bytes(data, at, phsize).is_none() || phsize < if wide { 56 } else { 32 } {
             break;
         }
-        let kind = n(at, 4);
-        let (flags, offset, address, size) = if wide {
-            (n(at + 4, 4), n(at + 8, 8), n(at + 16, 8), n(at + 32, 8))
+        segments.push(if wide {
+            Segment { kind: n(at, 4), flags: n(at + 4, 4), offset: n(at + 8, 8), address: n(at + 16, 8), size: n(at + 32, 8) }
         } else {
-            (n(at + 24, 4), n(at + 4, 4), n(at + 8, 4), n(at + 16, 4))
-        };
-        // PT_LOAD with PF_X
-        if kind == 1 && flags & 1 != 0 {
-            elf.writable_code |= flags & 2 != 0;
-            if let Some(b) = bytes(data, offset, size) {
-                segments.push(Code { address, bytes: b, section: false });
-            }
-        }
+            Segment { kind: n(at, 4), flags: n(at + 24, 4), offset: n(at + 4, 4), address: n(at + 8, 4), size: n(at + 16, 4) }
+        });
     }
-    // (type, flags, address, offset, size, link)
     let mut sections = Vec::new();
     let min = if wide { 64 } else { 40 };
     for i in 0..shnum {
@@ -96,61 +107,133 @@ pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
             break;
         }
         sections.push(if wide {
-            (n(at + 4, 4), n(at + 8, 8), n(at + 16, 8), n(at + 24, 8), n(at + 32, 8), n(at + 40, 4))
+            Section { kind: n(at + 4, 4), flags: n(at + 8, 8), address: n(at + 16, 8), offset: n(at + 24, 8), size: n(at + 32, 8), link: n(at + 40, 4) }
         } else {
-            (n(at + 4, 4), n(at + 8, 4), n(at + 12, 4), n(at + 16, 4), n(at + 20, 4), n(at + 24, 4))
+            Section { kind: n(at + 4, 4), flags: n(at + 8, 4), address: n(at + 12, 4), offset: n(at + 16, 4), size: n(at + 20, 4), link: n(at + 24, 4) }
         });
     }
     elf.sections = sections.len();
-    let strings = |link: u64| sections.get(link as usize).and_then(|s| bytes(data, s.3, s.4)).unwrap_or(&[]);
-    for &(kind, flags, address, offset, size, link) in &sections {
+
+    // The loader reads the program headers and no section.
+    let loads: Vec<&Segment> = segments.iter().filter(|s| s.kind == 1).collect();
+    let mut executable: Vec<(u64, u64, u64)> = loads.iter().filter(|s| s.flags & 1 != 0).map(|s| (s.offset, s.size, s.address)).collect();
+    elf.writable_code = loads.iter().any(|s| s.flags & 3 == 3);
+    if segments.is_empty() {
         // SHF_EXECINSTR, not SHT_NOBITS
-        if flags & 4 != 0 && kind != 8 {
-            if let Some(b) = bytes(data, offset, size) {
-                elf.code.push(Code { address, bytes: b, section: true });
-            }
+        executable = sections.iter().filter(|s| s.flags & 4 != 0 && s.kind != 8).map(|s| (s.offset, s.size, s.address)).collect();
+    }
+    executable.sort_unstable();
+    let mut end = 0;
+    for (offset, size, address) in executable {
+        if size == 0 {
+            continue;
         }
-        // SHT_DYNSYM
-        if kind == 11 {
-            elf.dynamic_strings = strings(link);
-            let entry = if wide { 24 } else { 16 };
-            for i in 1..(size / entry).min(MAX_ENTRIES as u64) {
-                let at = offset.saturating_add(i * entry);
-                let name = n(at, 4) as usize;
-                let section = if wide { n(at + 6, 2) } else { n(at + 14, 2) };
-                let name = elf.dynamic_strings.get(name..).and_then(|s| s.split(|b| *b == 0).next()).and_then(|s| std::str::from_utf8(s).ok());
-                if let Some(name) = name.filter(|s| !s.is_empty()) {
-                    elf.symbols.push(Symbol { name, defined: section != 0 });
-                }
+        if offset < end {
+            elf.unclear = Some("overlap");
+            continue;
+        }
+        match bytes(data, offset, size) {
+            Some(b) => elf.code.push(Code { address, bytes: b }),
+            None => elf.unclear = Some("overlap"),
+        }
+        end = offset.saturating_add(size);
+    }
+
+    // SHT_DYNSYM, one only.
+    let mut tables = sections.iter().filter(|s| s.kind == 11);
+    let table = tables.next();
+    if tables.next().is_some() {
+        elf.unclear = Some("symbols");
+    }
+    let entry = if wide { 24 } else { 16 };
+    let strings = table.and_then(|t| sections.get(usize::try_from(t.link).ok()?));
+    let count = table.map_or(0, |t| (t.size / entry).min(MAX_ENTRIES));
+    if let Some(t) = table {
+        elf.dynamic_strings = strings.and_then(|s| bytes(data, s.offset, s.size)).unwrap_or(&[]);
+        for i in 1..count {
+            let at = t.offset.saturating_add(i * entry);
+            if bytes(data, at, entry).is_none() {
+                elf.unclear = Some("symbols");
+                break;
+            }
+            let name = n(at, 4) as usize;
+            let section = if wide { n(at + 6, 2) } else { n(at + 14, 2) };
+            // Bounded: a name of a function is never this long.
+            let name = elf.dynamic_strings.get(name..).map(|s| &s[..s.len().min(256)]).and_then(|s| s.split(|b| *b == 0).next()).and_then(|s| std::str::from_utf8(s).ok());
+            if let Some(name) = name.filter(|s| !s.is_empty()) {
+                elf.symbols.push(Symbol { name, defined: section != 0 });
             }
         }
     }
-    // The loader reads the segments and nothing else, so what a segment makes
-    // executable is read too where no executable section speaks of it.
-    for segment in segments {
-        for (address, bytes) in uncovered(&segment, &elf.code) {
-            elf.code.push(Code { address, bytes, section: false });
+
+    // The loader's own table of the symbols has to be the one that was read.
+    let mut dynamic = segments.iter().filter(|s| s.kind == 2);
+    if let Some(d) = dynamic.next() {
+        if dynamic.next().is_some() {
+            elf.unclear = Some("symbols");
+        }
+        let size = if wide { 8 } else { 4 };
+        let mut tags = std::collections::BTreeMap::new();
+        for i in 0..(d.size / (2 * size)).min(4096) {
+            let at = d.offset.saturating_add(i * 2 * size);
+            let tag = n(at, size);
+            if tag == 0 {
+                break;
+            }
+            tags.insert(tag, n(at + size, size));
+        }
+        let get = |t: u64| tags.get(&t).copied();
+        // DT_SYMTAB and DT_STRTAB
+        if get(6).is_some() && (get(6) != table.map(|t| t.address) || get(5) != strings.map(|s| s.address)) {
+            elf.unclear = Some("symbols");
+        }
+        // No relocation may name a symbol behind the end of that table.
+        let offset_of = |address: u64| loads.iter().find(|s| address >= s.address && address - s.address < s.size).map(|s| s.offset + (address - s.address));
+        let rela = get(20) == Some(7);
+        let pieces = [(get(7), get(8), true), (get(17), get(18), false), (get(23), get(2), rela)];
+        let mut left = 4 * MAX_ENTRIES;
+        for (address, length, with_addend) in pieces {
+            let (Some(address), Some(length)) = (address, length) else { continue };
+            let entry = size * if with_addend { 3 } else { 2 };
+            let Some(start) = offset_of(address).filter(|o| bytes(data, *o, length).is_some() && length / entry <= left) else {
+                elf.unclear = Some("symbols");
+                continue;
+            };
+            left -= length / entry;
+            for i in 0..length / entry {
+                let info = n(start + i * entry + size, size);
+                let symbol = if wide { info >> 32 } else { info >> 8 };
+                if symbol != 0 && symbol >= count {
+                    elf.unclear = Some("symbols");
+                    break;
+                }
+            }
         }
     }
     Some(elf)
 }
 
-/// The parts of `segment` that no executable section covers.
-fn uncovered<'a>(segment: &Code<'a>, sections: &[Code<'a>]) -> Vec<(u64, &'a [u8])> {
-    let start = segment.address;
-    let end = start.saturating_add(segment.bytes.len() as u64);
-    let mut covered: Vec<(u64, u64)> = sections.iter().filter(|c| c.section).map(|c| (c.address, c.address.saturating_add(c.bytes.len() as u64))).collect();
-    covered.sort_unstable();
-    covered.push((end, end));
-    let mut at = start;
-    let mut out = Vec::new();
-    for (from, to) in covered {
-        let until = from.min(end);
-        // Padding between sections is shorter than a call with its number.
-        if until.saturating_sub(at) >= 7 {
-            out.push((at, &segment.bytes[(at - start) as usize..(until - start) as usize]));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Many headers that point to one place give its bytes once.
+    #[test]
+    fn overlapping_headers_are_not_read_again_and_again() {
+        let mut v = b"\x7fELF\x02\x01\x01".to_vec();
+        v.resize(64, 0);
+        v[32..40].copy_from_slice(&64u64.to_le_bytes());
+        v[54..56].copy_from_slice(&56u16.to_le_bytes());
+        v[56..58].copy_from_slice(&1000u16.to_le_bytes());
+        for _ in 0..1000 {
+            let mut header = vec![0u8; 56];
+            header[0] = 1;
+            header[4] = 5;
+            header[32..40].copy_from_slice(&4096u64.to_le_bytes());
+            v.extend(header);
         }
-        at = at.max(to.min(end));
+        let elf = parse(&v).unwrap();
+        assert!(elf.code.iter().map(|c| c.bytes.len()).sum::<usize>() <= v.len());
+        assert_eq!(elf.unclear, Some("overlap"));
     }
-    out
 }

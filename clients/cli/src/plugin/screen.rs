@@ -23,6 +23,8 @@ pub struct Finding {
     /// Stable, for `--json`.
     pub code: &'static str,
     pub file: String,
+    /// The path as it is, not shortened: what makes two findings one.
+    pub raw: String,
     pub line: Option<u32>,
     pub value: String,
     /// Against the older version, when one was given.
@@ -35,17 +37,27 @@ pub struct Finding {
 
 impl Finding {
     pub fn new(level: Level, code: &'static str, file: &str, value: &str) -> Finding {
-        Finding { level, code, file: clean_line(file, 300), line: None, value: clean_line(value, 300), new: None, package: None, text: None }
+        Finding { level, code, file: clean_line(file, 8192), raw: file.to_string(), line: None, value: clean_line(value, 300), new: None, package: None, text: None }
     }
 }
 
 /// The kinds that are shown one by one, errors first; all others are counted.
 const SINGLE: &[&str] = &[
-    "refused", "private_key", "entry_missing", "no_pass_hook", "wrong_llvm", "other_plugin", "publisher_changed", "not_read", "older_version", "new_keys",
-    "script_address", "raw_syscall", "packed", "fetch_script", "eval_decoded", "unknown_llvm", "new_permission", "new_destination", "new_action", "new_route", "changed_field", "removed_file",
-    "c_library",
+    "refused", "private_key", "entry_missing", "no_pass_hook", "wrong_llvm", "other_plugin", "publisher_changed", "not_read", "not_judged", "new_permission",
+    "new_destination", "older_version", "new_keys", "entry_network", "preload", "script_address", "raw_syscall", "packed", "fetch_script", "eval_decoded",
+    "unknown_llvm", "no_package_list", "new_action", "new_route", "changed_field", "removed_file", "c_library",
 ];
 const COUNTED: &[&str] = &["network_imports", "dlopen", "ptrace", "mount", "unknown_syscall", "other_machine", "key_in_program", "setid", "fetcher", "unpackaged", "address", "omitted", "changed_file"];
+/// Kinds that say a part was not looked at or cannot be judged.
+const NOT_JUDGED: &[&str] = &["not_read", "not_judged"];
+/// Lines of permissions or servers that are named; the rest are counted.
+const NAMED: usize = 4;
+
+/// The stable code with this name; signing and listing kinds are not sent by
+/// the reading child.
+pub fn code(name: &str) -> Option<&'static str> {
+    SINGLE.iter().chain(COUNTED).find(|c| **c == name).copied()
+}
 
 #[derive(Debug, Clone)]
 pub struct Report {
@@ -57,11 +69,13 @@ pub struct Report {
     against: Option<(String, String, &'static str)>,
     findings: Vec<Finding>,
     totals: BTreeMap<&'static str, usize>,
+    /// Servers whose addresses were found.
+    hosts: usize,
     all: bool,
 }
 
 impl Report {
-    pub fn new(manifest: Option<&Manifest>, digest: Option<String>, signature: &'static str, against: Option<(String, String, &'static str)>, findings: Vec<Finding>, totals: BTreeMap<&'static str, usize>, all: bool) -> Report {
+    pub fn new(manifest: Option<&Manifest>, digest: Option<String>, signature: &'static str, against: Option<(String, String, &'static str)>, findings: Vec<Finding>, totals: BTreeMap<&'static str, usize>, hosts: usize, all: bool) -> Report {
         let kind = |k| match k {
             PluginKind::Language => "language",
             PluginKind::CompilerPass => "compiler-pass",
@@ -80,6 +94,7 @@ impl Report {
             against,
             findings,
             totals,
+            hosts,
             all,
         }
     }
@@ -87,6 +102,8 @@ impl Report {
     pub fn result(&self) -> &'static str {
         if self.findings.iter().any(|f| f.level == Level::Error) {
             "error"
+        } else if self.findings.iter().any(|f| NOT_JUDGED.contains(&f.code)) {
+            "incomplete"
         } else if !self.findings.is_empty() {
             "warning"
         } else {
@@ -129,11 +146,11 @@ impl Report {
         match &self.plugin {
             Some((id, version, kind, publisher)) => {
                 line(&mut out, "", &tr!("Plugin {id} {version}, {kind}, publisher {publisher} (its own words)", id = quoted(id), version = quoted(version), kind, publisher = quoted(publisher)));
-                let list = |v: &[String]| if v.is_empty() { word!("nothing").to_string() } else { v.iter().map(|s| quoted(s)).collect::<Vec<_>>().join(", ") };
-                line(&mut out, "", &tr!("Asks for: {permissions}. Sends to: {servers}.", permissions = list(&self.asks), servers = list(&self.sends_to)));
             }
             None => line(&mut out, "", word!("The file cannot be read as a plugin package.")),
         }
+        // Who, what and the verdict first: nothing of the package can push
+        // them off the screen.
         line(
             &mut out,
             "",
@@ -144,6 +161,34 @@ impl Report {
                 _ => word!("Signatures: REFUSED."),
             },
         );
+        if let Some(digest) = &self.digest {
+            line(&mut out, "", &tr!("Digest: {digest}", digest));
+        }
+        line(
+            &mut out,
+            "",
+            match self.result() {
+                "error" => word!("Result: ERROR."),
+                "incomplete" => word!("Result: NOT ALL COULD BE JUDGED."),
+                "warning" => word!("Result: warnings."),
+                _ => word!("Result: nothing found."),
+            },
+        );
+        if self.plugin.is_some() {
+            let list = |v: &[String]| {
+                if v.is_empty() {
+                    return word!("nothing").to_string();
+                }
+                let shown = if self.all { v.len() } else { NAMED };
+                let mut said = v.iter().take(shown).map(|s| quoted(s)).collect::<Vec<_>>().join(", ");
+                if v.len() > shown {
+                    said.push(' ');
+                    said += &tr!("and {count} more", count = v.len() - shown);
+                }
+                said
+            };
+            line(&mut out, "", &tr!("Asks for: {permissions}. Sends to: {servers}.", permissions = list(&self.asks), servers = list(&self.sends_to)));
+        }
         if let Some((version, _, signature)) = &self.against {
             let mut said = tr!("Compared with version {version}.", version = quoted(version));
             if *signature != "verified" {
@@ -163,15 +208,6 @@ impl Report {
         let rest: Vec<&Finding> = warnings.iter().filter(|f| f.new != Some(true)).copied().collect();
         self.section(&mut out, word!("WARNING"), &rest, SINGLE, 3);
         self.counts(&mut out);
-        line(
-            &mut out,
-            "",
-            match self.result() {
-                "error" => word!("Result: ERROR."),
-                "warning" => word!("Result: warnings."),
-                _ => word!("Result: nothing found."),
-            },
-        );
         line(&mut out, "", word!("This is not a proof of safety: choices made while running are not seen."));
         out
     }
@@ -186,8 +222,12 @@ impl Report {
             }
             if *kind == "c_library" && !self.all {
                 // One line for all the C libraries.
-                let names: Vec<String> = of.iter().take(3).map(|f| quoted(&f.file)).collect();
-                line(out, head, &tr!("system calls of C libraries ({count} files), not examined: {names}", count = of.len(), names = names.join(", ")));
+                let mut names = of.iter().take(3).map(|f| quoted_path(&f.file)).collect::<Vec<_>>().join(", ");
+                if of.len() > 3 {
+                    names.push(' ');
+                    names += &tr!("and {count} more", count = of.len() - 3);
+                }
+                line(out, head, &tr!("system calls of C libraries ({count} files), not examined: {names}", count = of.len(), names));
                 continue;
             }
             // One line for one address, and for one program that calls past the
@@ -211,12 +251,15 @@ impl Report {
                 }
                 line(out, head, &said);
             }
-            // Also those that were counted and not kept.
-            let kept = self.findings.iter().filter(|f| f.code == *kind).count();
-            let unlisted = self.totals.get(kind).map_or(0, |total| total.saturating_sub(kept));
-            let more = of.len().saturating_sub(quota) + unlisted;
+            let more = of.len().saturating_sub(quota);
             if more > 0 {
                 line(out, head, &tr!("... and {count} more of the kind {kind} (--all lists them)", count = more, kind));
+            }
+            // Those that were counted and not kept.
+            let kept = self.findings.iter().filter(|f| f.code == *kind).count();
+            let dropped = self.totals.get(kind).map_or(0, |total| total.saturating_sub(kept));
+            if dropped > 0 {
+                line(out, head, &tr!("{count} more of the kind {kind} were not kept: too many", count = dropped, kind));
             }
         }
     }
@@ -229,14 +272,7 @@ impl Report {
             if of.is_empty() {
                 continue;
             }
-            let count = if *kind == "address" {
-                let mut hosts: Vec<&str> = of.iter().map(|f| f.value.as_str()).collect();
-                hosts.sort_unstable();
-                hosts.dedup();
-                hosts.len()
-            } else {
-                self.totals.get(kind).copied().unwrap_or(0).max(of.len())
-            };
+            let count = if *kind == "address" { self.hosts } else { self.totals.get(kind).copied().unwrap_or(0).max(of.len()) };
             let name = match *kind {
                 "network_imports" => word!("import network functions"),
                 "dlopen" => word!("load code (dlopen)"),
@@ -280,6 +316,13 @@ fn quoted(s: &str) -> String {
         clean_line(&s, 60)
     };
     format!("\"{short}\"")
+}
+
+/// A path of an image: what is not ASCII is shown by its number, so that no
+/// name looks like another.
+fn quoted_path(s: &str) -> String {
+    let plain: String = s.chars().map(|c| if c.is_ascii() { c.to_string() } else { c.escape_unicode().to_string() }).collect();
+    quoted(&plain)
 }
 
 /// Columns of a character, rather too many than too few.
@@ -339,8 +382,8 @@ fn line(out: &mut String, head: &str, body: &str) {
 
 fn sentence(f: &Finding) -> String {
     let file = match f.line {
-        Some(n) => format!("{}:{n}", quoted(&f.file)),
-        None => quoted(&f.file),
+        Some(n) => format!("{}:{n}", quoted_path(&f.file)),
+        None => quoted_path(&f.file),
     };
     let value = quoted(&f.value);
     let said = match f.code {
@@ -365,6 +408,19 @@ fn sentence(f: &Finding) -> String {
             "partly" => tr!("only PARTLY LOOKED AT, some of it could not be unpacked or read: {file}", file),
             _ => tr!("NOT LOOKED AT, it could not be unpacked: {file}", file),
         },
+        "not_judged" => match f.value.as_str() {
+            "too_large" => tr!("NOT JUDGED, too large to read here: {file}", file),
+            "total" => tr!("NOT JUDGED, the package holds more than is read; from here: {file}", file),
+            "limit" => tr!("NOT JUDGED, the reading stopped at a limit of memory or time: much was not looked at"),
+            "symbols" => tr!("NOT JUDGED, the program's symbol tables disagree or are cut: {file}", file),
+            "overlap" => tr!("NOT JUDGED, the program's executable parts overlap or are cut: {file}", file),
+            "trailing" => tr!("NOT JUDGED, there are bytes after the end of the file system: {file}", file),
+            "attributes" => tr!("NOT JUDGED, extended file attributes (such as capabilities) are not read: {file}", file),
+            _ => tr!("NOT JUDGED, it could not be read: {file}", file),
+        },
+        "entry_network" => tr!("the program that KOVAL starts uses the network: {file}", file),
+        "preload" => tr!("every program is made to load a library named in {file}", file),
+        "no_package_list" => tr!("the image has no list of its packages"),
         "script_address" => tr!("a script that uses the network names {value}, not in sends_to: {file}", value, file),
         "fetch_script" => tr!("a script starts {value}: {file}", value, file),
         "eval_decoded" => tr!("a script runs text that it decodes: {file}", file),
@@ -399,6 +455,9 @@ fn sentence(f: &Finding) -> String {
     }
 }
 
+/// The exit code of `check` when a part was not looked at or cannot be judged.
+const NOT_ALL_JUDGED: i32 = 21;
+
 /// What a command of `koval plugin` has done.
 #[derive(Debug, Clone)]
 pub enum Done {
@@ -424,6 +483,7 @@ impl Done {
         match self {
             Done::Check(r) => match r.result() {
                 "error" => ExitCode::VerifyFailed.code(),
+                "incomplete" => NOT_ALL_JUDGED,
                 "warning" => ExitCode::Policy.code(),
                 _ => 0,
             },

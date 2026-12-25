@@ -87,11 +87,13 @@ and no server takes it.
 **`sign`** adds both signatures (they are randomised, so two signed files differ
 in them) and reads the result back as the server will.
 
-**`check`** says `ERROR`, `warnings` or `nothing found`, never "safe". Exit 0,
-5 and 20; `--json` gives one document of type `plugin_check` with every finding
+**`check`** says `ERROR`, `NOT ALL COULD BE JUDGED`, `warnings` or `nothing
+found`, never "safe". Exit 20, 21, 5 and 0 (the first that applies); what was
+not looked at or cannot be judged is never a success. `--json` gives one document of type `plugin_check` with every finding
 and a stable `code`. `--against OLD.kovalplugin` shows what is new, `--all`
 lists everything. Without `--publisher` the signatures are not checked and the
-result is never `nothing found`. The root image and the drives are squashfs;
+result is never `nothing found`. With it, a file that this publisher did not
+sign, or that is not signed, is an error. The root image and the drives are squashfs;
 `unsquashfs` unpacks them inside `bwrap`, without network, into a temporary
 folder (`TMPDIR`) that needs room for the whole unpacked image. Without these
 two programs the image is reported as not looked at.
@@ -109,14 +111,10 @@ A C library is known by what it exports, never by its name or by the package
 list of the image (which is the author's word); such files are named on one
 line, and their system calls are not examined.
 
-**What it cannot find.** A program that does its harm only in one case (for one
-project, on one day), and any decision taken while running. Also not: names put
-together from pieces, code inside archives or compressed data within the image,
-code for other processors (counted), network use of Python, Perl and the like
-through their own libraries, a system call number that is computed (counted),
-a file that only pretends to be a C library (named, not examined). An author who
-adds many harmless findings of one kind pushes later ones of that kind behind
-"and N more"; `--all` shows them. The VM is the protection, not this command.
+**What it cannot find.** The reading of programs and scripts is rough: it looks
+for common signs and is not an analysis. A program that does its harm only in one
+case, or that hides what it does, can pass. `pack` does not look inside the root
+image or drives: run `check`. The VM is the protection, not this command.
 
 ## Plugin package
 
