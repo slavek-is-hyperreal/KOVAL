@@ -28,6 +28,8 @@ koval-source = { path = "../../formats/source" }
 # Already in the lock file (server, doctor): decodes x86 for `plugin check`.
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
 zeroize = "1"
+# Already in the tree (koval-client): the one download of `--write-recipe --pin`, src/pin.rs.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
 
 [dev-dependencies]
 base64 = "0.22"

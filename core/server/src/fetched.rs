@@ -1,0 +1,480 @@
+//! Sources that a C or C++ build would download, named beforehand:
+//! `[[fetch]]` of `koval.toml` or of a recipe.
+//!
+//! Every entry has a digest or a full commit, so what is fetched is decided by
+//! the table and not by the server at the address. The addresses follow the
+//! rules of project addresses ([`crate::source`]), also when a stranger wrote
+//! them; size, files, time and disk are shared with the project and its
+//! submodules ([`crate::room`]). Archives are unpacked by the strict reader
+//! ([`koval_source::tar`]) in a process that sees only the archive and one
+//! empty directory. The build finds each source in [`GUEST_DIR`], beside the
+//! project and never in it; the build VM has no network, and nothing is
+//! fetched that the table does not name.
+
+use crate::room::{Clock, Limits};
+use koval_source::tar;
+use schema::plan::FetchedSource;
+use serde::Deserialize;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+/// A bad table, or a source that could not be fetched as the table says.
+pub const CODE: &str = "KV-B0012";
+pub const MAX_ENTRIES: usize = 32;
+const NAME_MAX: usize = 64;
+/// Where the build VM has the sources, one directory for each name.
+pub const GUEST_DIR: &str = "/run/in/fetched";
+/// Holds [`GUEST_DIR`] in the environment of a build with fetched sources.
+pub const GUEST_ENV: &str = "KOVAL_FETCHED_DIR";
+/// `digest` of a git source starts with this, as in the signed statement.
+const COMMIT: &str = "gitCommit";
+/// Hidden command of the server's binary: unpacks one archive.
+pub const SUBCOMMAND: &str = "__unpack";
+
+// ------------------------------------------------------------------ table
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Raw {
+    name: String,
+    url: Option<String>,
+    sha256: Option<String>,
+    sha384: Option<String>,
+    sha512: Option<String>,
+    git: Option<String>,
+    commit: Option<String>,
+    subdir: Option<String>,
+}
+
+fn short(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).take(NAME_MAX).collect()
+}
+
+/// `[[fetch]]` of a file, sorted by name. Nothing is fetched here.
+pub fn parse(raw_toml: &str) -> Result<Vec<FetchedSource>, String> {
+    let bad = |which: String, why: String| format!("{CODE}: koval.toml [[fetch]]{which}: {why}");
+    let mut all: toml::Table = toml::from_str(raw_toml).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
+    let Some(list) = all.remove("fetch") else { return Ok(Vec::new()) };
+    let toml::Value::Array(list) = list else { return Err(bad(String::new(), "expected a list of tables".to_string())) };
+    if list.len() > MAX_ENTRIES {
+        return Err(bad(String::new(), format!("{} entries (at most {MAX_ENTRIES})", list.len())));
+    }
+    let mut out: Vec<FetchedSource> = Vec::new();
+    for (i, value) in list.into_iter().enumerate() {
+        let which = match value.get("name").and_then(|n| n.as_str()) {
+            Some(n) => format!(" {:?}", short(n)),
+            None => format!(" #{}", i + 1),
+        };
+        let raw: Raw = value.try_into().map_err(|e: toml::de::Error| bad(which.clone(), e.message().to_string()))?;
+        let entry = checked(raw).map_err(|e| bad(which.clone(), e))?;
+        // CMake asks for the name in capital letters.
+        if out.iter().any(|o| o.name.eq_ignore_ascii_case(&entry.name)) {
+            return Err(bad(which, "the name is given twice (capital and small letters are the same)".to_string()));
+        }
+        out.push(entry);
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
+/// A name is a directory, a part of a CMake variable and a word in a message.
+fn name_ok(name: &str) -> bool {
+    name.len() <= NAME_MAX
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || "_.+-".contains(c))
+}
+
+/// The rules of project and submodule addresses, and no query or fragment: the
+/// address is signed and shown, and those may hold a secret.
+pub fn check_address(url: &str) -> Result<(), String> {
+    crate::submodules::validate_url(url).map_err(|e| e.replace("project URLs", "addresses").replace("project URL", "the address"))?;
+    if url.contains(['?', '#']) {
+        return Err("the address must not have a query (?) or a fragment (#)".to_string());
+    }
+    Ok(())
+}
+
+/// `sha256:<hex>` and the like, or `None` for anything else.
+pub fn digest_of(algorithm: &str, hex: &str) -> Option<String> {
+    let lengths: &[usize] = match algorithm {
+        "sha256" => &[64],
+        "sha384" => &[96],
+        "sha512" => &[128],
+        COMMIT => &[40, 64],
+        _ => return None,
+    };
+    (lengths.contains(&hex.len()) && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| format!("{algorithm}:{}", hex.to_ascii_lowercase()))
+}
+
+fn checked(raw: Raw) -> Result<FetchedSource, String> {
+    if !name_ok(&raw.name) {
+        return Err(format!("the name has 1 to {NAME_MAX} characters of A-Z a-z 0-9 _ . + - and starts with a letter, a digit or _"));
+    }
+    let given: Vec<(&str, &String)> = [("sha256", &raw.sha256), ("sha384", &raw.sha384), ("sha512", &raw.sha512)].into_iter().filter_map(|(n, v)| Some((n, v.as_ref()?))).collect();
+    let (url, digest) = match (&raw.url, &raw.git, &given[..], &raw.commit) {
+        (Some(url), None, [(algorithm, hex)], None) => {
+            (url, digest_of(algorithm, hex).ok_or_else(|| format!("{algorithm} is not a digest of that kind in hexadecimal digits"))?)
+        }
+        (Some(_), None, [], _) => return Err("url needs a digest of the archive: sha256, sha384 or sha512".to_string()),
+        (None, Some(url), [], Some(commit)) => {
+            (url, digest_of(COMMIT, commit).ok_or("commit is the full commit id (40 or 64 hexadecimal digits), not a branch, a tag or its beginning")?)
+        }
+        (None, Some(_), [], None) => return Err("git needs commit, the full commit id: a branch or a tag can change".to_string()),
+        _ => return Err("give either url with one of sha256, sha384 and sha512, or git with commit".to_string()),
+    };
+    check_address(url)?;
+    if let Some(dir) = &raw.subdir {
+        crate::submodules::validate_path(dir).map_err(|e| format!("subdir: {e}"))?;
+        if !dir.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.+-/".contains(&b)) {
+            return Err("subdir: only A-Z a-z 0-9 _ . + - / are allowed".to_string());
+        }
+    }
+    Ok(FetchedSource { name: raw.name, url: url.clone(), digest, subdir: raw.subdir })
+}
+
+fn parts(digest: &str) -> (&str, &str) {
+    digest.split_once(':').unwrap_or(("", digest))
+}
+
+/// The entry as `koval.toml` writes it.
+pub fn as_table(s: &FetchedSource) -> serde_json::Value {
+    let (algorithm, hex) = parts(&s.digest);
+    let mut t = match algorithm {
+        COMMIT => serde_json::json!({ "name": s.name, "git": s.url, "commit": hex }),
+        _ => serde_json::json!({ "name": s.name, "url": s.url, algorithm: hex }),
+    };
+    if let Some(dir) = &s.subdir {
+        t["subdir"] = dir.as_str().into();
+    }
+    t
+}
+
+/// `(name, address, algorithm, digest)` of each source, for the signed
+/// statement and for whoever compares components with advisories (KOVAL Guard).
+/// The algorithm of a git source is `gitCommit`.
+pub fn materials(sources: &[FetchedSource]) -> Vec<(String, String, String, String)> {
+    sources
+        .iter()
+        .map(|s| {
+            let (algorithm, hex) = parts(&s.digest);
+            (s.name.clone(), s.url.clone(), algorithm.to_string(), hex.to_string())
+        })
+        .collect()
+}
+
+// ------------------------------------------------------- what the build sees
+
+fn guest_path(s: &FetchedSource) -> String {
+    match &s.subdir {
+        Some(dir) => format!("{GUEST_DIR}/{}/{dir}", s.name),
+        None => format!("{GUEST_DIR}/{}", s.name),
+    }
+}
+
+/// What tells CMake's FetchContent where the sources are (CMake 3.31,
+/// module FetchContent: `FETCHCONTENT_SOURCE_DIR_<uppercaseName>`). Fully
+/// disconnected, and with policy CMP0170 a source nobody named is an error that
+/// names it, not a warning. In front of the project's and the person's own
+/// arguments, which win: a project with archives of its own in the repository
+/// needs `-DFETCHCONTENT_FULLY_DISCONNECTED=OFF`.
+pub fn cmake_args(sources: &[FetchedSource]) -> Vec<String> {
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec!["-DFETCHCONTENT_FULLY_DISCONNECTED=ON".to_string(), "-DCMAKE_POLICY_DEFAULT_CMP0170=NEW".to_string()];
+    out.extend(sources.iter().map(|s| format!("-DFETCHCONTENT_SOURCE_DIR_{}={}", s.name.to_ascii_uppercase(), guest_path(s))));
+    out
+}
+
+// ------------------------------------------------------------------- fetch
+
+enum Fail {
+    /// A limit, a cancel or the server: the message is complete.
+    Stop(String),
+    /// About this source.
+    Refused(String),
+}
+
+use Fail::{Refused, Stop};
+
+/// Fetches every source into `<meta_dir>/fetched/<name>` and returns that
+/// directory with the names of git sources whose submodules were left out. `timeout_secs` is the time for the
+/// whole source, what the project and its submodules took included.
+pub fn fetch(sources: &[FetchedSource], checkout: &Path, meta_dir: &Path, timeout_secs: u64) -> Result<(PathBuf, Vec<String>), String> {
+    let clock = Clock::go_on(checkout, timeout_secs);
+    let (out, work) = (meta_dir.join("fetched"), meta_dir.join("fetching"));
+    let limits = Limits::from_env();
+    let mut bare = Vec::new();
+    for s in sources {
+        let dest = out.join(&s.name);
+        let prepare = std::fs::create_dir_all(&out).and_then(|()| std::fs::create_dir_all(&work));
+        prepare.map_err(|e| format!("{}: cannot prepare a directory for fetched sources: {e}", crate::room::CODE_SERVER))?;
+        let (algorithm, hex) = parts(&s.digest);
+        let done = match algorithm {
+            COMMIT => commit(s, hex, checkout, meta_dir, &dest, &clock, &mut bare),
+            _ => archive(s, checkout, meta_dir, &work, &dest, &limits, &clock),
+        };
+        let done = done.and_then(|()| match &s.subdir {
+            Some(dir) if !real_directory(&dest, dir) => Err(Refused(format!("subdir {dir:?} is not a directory of it"))),
+            _ => Ok(()),
+        });
+        done.map_err(|f| match f {
+            Stop(message) => message,
+            Refused(why) => format!("{CODE}: [[fetch]] {:?} ({}): {why}", s.name, s.url),
+        })?;
+    }
+    std::fs::remove_dir_all(&work).ok();
+    Ok((out, bare))
+}
+
+/// No part of the path may be a link.
+fn real_directory(root: &Path, rel: &str) -> bool {
+    let mut at = root.to_path_buf();
+    rel.split('/').all(|part| {
+        at.push(part);
+        std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir())
+    })
+}
+
+fn commit(s: &FetchedSource, commit: &str, checkout: &Path, meta_dir: &Path, dest: &Path, clock: &Clock, bare: &mut Vec<String>) -> Result<(), Fail> {
+    use crate::submodules::CommitError;
+    std::fs::create_dir_all(dest).map_err(|e| Stop(format!("{}: {e}", crate::room::CODE_SERVER)))?;
+    #[cfg(test)]
+    let local = crate::worker::test_remotes::local(&s.url);
+    #[cfg(not(test))]
+    let local: Option<String> = None;
+    let protocol = if local.is_some() { "file" } else { "https" };
+    let git = crate::hostgit::Git::new(checkout, protocol, clock).and(meta_dir);
+    crate::submodules::fetch_commit(&git, dest, local.as_deref().unwrap_or(&s.url), commit, local.is_some()).map_err(|e| match e {
+        CommitError::Stop(m) => Stop(m),
+        CommitError::Refused(m) => Refused(m),
+    })?;
+    if std::fs::symlink_metadata(dest.join(".gitmodules")).is_ok() {
+        bare.push(s.name.clone());
+    }
+    std::fs::remove_dir_all(dest.join(".git")).map_err(|e| Stop(format!("{}: {e}", crate::room::CODE_SERVER)))
+}
+
+fn archive(s: &FetchedSource, checkout: &Path, meta_dir: &Path, work: &Path, dest: &Path, limits: &Limits, clock: &Clock) -> Result<(), Fail> {
+    let (file, tree) = (work.join("archive"), work.join("tree"));
+    let server = |e: std::io::Error| Stop(format!("{}: {e}", crate::room::CODE_SERVER));
+    let dirs = [checkout, meta_dir];
+    // Hashed as it arrives; from then on only this file is used.
+    limits.guard(&dirs, |stop| download(&s.url, &s.digest, &file, clock, stop)).map_err(Stop)??;
+    std::fs::create_dir(&tree).map_err(server)?;
+    limits.guard(&dirs, |stop| unpack_apart(&file, &tree, limits, clock, stop)).map_err(Stop)??;
+    // As CMake and people do it: a single directory at the top is the source.
+    let mut top = std::fs::read_dir(&tree).map_err(server)?.flatten();
+    let root = match (top.next(), top.next()) {
+        (Some(one), None) if one.file_type().is_ok_and(|t| t.is_dir()) => one.path(),
+        (None, _) => return Err(Refused("the archive is empty".to_string())),
+        _ => tree.clone(),
+    };
+    std::fs::rename(root, dest).map_err(server)?;
+    std::fs::remove_file(&file).ok();
+    std::fs::remove_dir_all(&tree).ok();
+    Ok(())
+}
+
+// ---------------------------------------------------------------- download
+
+/// Waits for `future` and looks at `check` five times a second.
+async fn watched<T>(future: impl std::future::Future<Output = T>, check: &dyn Fn() -> Result<(), Fail>) -> Result<T, Fail> {
+    let mut future = std::pin::pin!(future);
+    loop {
+        check()?;
+        if let Ok(done) = tokio::time::timeout(Duration::from_millis(200), &mut future).await {
+            return Ok(done);
+        }
+    }
+}
+
+/// A client that connects only to the addresses that were checked, and the
+/// address to ask.
+fn client(url: &str) -> Result<(reqwest::Client, reqwest::Url), Fail> {
+    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).user_agent("koval");
+    let built = |b: reqwest::ClientBuilder| b.build().map_err(|e| Stop(format!("{}: {e}", crate::room::CODE_SERVER)));
+    #[cfg(test)]
+    {
+        // A local server of a test stands for the address, whose text is still checked.
+        let local = crate::worker::test_remotes::resolve(url);
+        if local != url {
+            check_address(url).map_err(Refused)?;
+            return Ok((built(builder.no_proxy())?, reqwest::Url::parse(&local).unwrap()));
+        }
+    }
+    match crate::source::checked_addresses(url) {
+        Ok((parsed, addresses)) => {
+            let host = parsed.host_str().unwrap_or("").to_string();
+            Ok((built(if addresses.is_empty() { builder } else { builder.resolve_to_addrs(&host, &addresses) })?, parsed))
+        }
+        Err(crate::source::Denied::Refused(why)) => Err(Refused(why.replace("project URL", "the address"))),
+        Err(crate::source::Denied::Unresolved) => Err(Refused("the name of the host cannot be resolved".to_string())),
+    }
+}
+
+/// Where a redirect leads, when that address could be named in the table.
+fn nameable(from: &reqwest::Url, location: Option<&reqwest::header::HeaderValue>) -> Option<String> {
+    let to = from.join(location?.to_str().ok()?).ok()?.to_string();
+    check_address(&to).is_ok().then_some(to)
+}
+
+fn download(url: &str, digest: &str, to: &Path, clock: &Clock, stop: &AtomicBool) -> Result<(), Fail> {
+    let cancel = crate::live::current().map(|l| l.cancel_flag());
+    let check = || -> Result<(), Fail> {
+        if stop.load(Ordering::SeqCst) || cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
+            return Err(Stop("job cancelled".to_string()));
+        }
+        clock.left().map(drop).map_err(Stop)
+    };
+    let (algorithm, want) = parts(digest);
+    let mut hash: Box<dyn sha2::digest::DynDigest> = match algorithm {
+        "sha256" => Box::new(<sha2::Sha256 as sha2::Digest>::new()),
+        "sha384" => Box::new(<sha2::Sha384 as sha2::Digest>::new()),
+        _ => Box::new(<sha2::Sha512 as sha2::Digest>::new()),
+    };
+    let server = |e: std::io::Error| Stop(format!("{}: {e}", crate::room::CODE_SERVER));
+    let failed = |_: reqwest::Error| Refused("it cannot be downloaded: the connection failed".to_string());
+    let work = async {
+        let (client, address) = client(url)?;
+        let mut answer = watched(client.get(address.clone()).send(), &check).await?.map_err(failed)?;
+        let status = answer.status();
+        if status.is_redirection() {
+            return Err(Refused(match nameable(&address, answer.headers().get(reqwest::header::LOCATION)) {
+                Some(to) => format!("the server at this address answers with a redirect, and KOVAL follows none: name the final address, {to}"),
+                None => "the server at this address answers with a redirect to an address that cannot be named here (a temporary one, for example): name another address, or git with commit".to_string(),
+            }));
+        }
+        if !status.is_success() {
+            return Err(Refused(format!("the server at this address answers {}", status.as_u16())));
+        }
+        let mut file = std::fs::File::create(to).map_err(server)?;
+        while let Some(chunk) = watched(answer.chunk(), &check).await?.map_err(failed)? {
+            hash.update(&chunk);
+            file.write_all(&chunk).map_err(server)?;
+        }
+        Ok(())
+    };
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => handle.block_on(work)?,
+        Err(_) => tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(server)?.block_on(work)?,
+    }
+    let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if got != want {
+        std::fs::remove_file(to).ok();
+        return Err(Refused(format!("another content than the table says: expected {digest}, the server at the address sent {algorithm}:{got}")));
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ unpack
+
+/// Unpacks in a process of its own: no network, no environment, the archive
+/// read-only, one directory to write into, limits of memory and time. (Unit
+/// tests have no server binary to start; `tests/unpack.rs` runs the process.)
+fn unpack_apart(archive: &Path, into: &Path, limits: &Limits, clock: &Clock, stop: &AtomicBool) -> Result<(), Fail> {
+    let refused = |why: &str| Refused(format!("the archive was not unpacked: {why}"));
+    if cfg!(test) {
+        return unpack(archive, into, limits.bytes, limits.files).map_err(|e| refused(&e));
+    }
+    let left = clock.left().map_err(Stop)?;
+    let exe = std::env::current_exe().map_err(|e| Stop(format!("{}: {e}", crate::room::CODE_SERVER)))?;
+    let args = sandbox_args(&exe, archive, into, limits, left);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let o = crate::worker::run_watched("bwrap", &refs, &Default::default(), Path::new("/"), left, Some(stop)).map_err(|e| {
+        Stop(match e.kind() {
+            std::io::ErrorKind::TimedOut => clock.over(),
+            crate::worker::CANCELLED_KIND => e.to_string(),
+            _ => format!("{}: bwrap cannot be started: {e}", crate::room::CODE_SERVER),
+        })
+    })?;
+    if o.status.success() {
+        return Ok(());
+    }
+    let said: String = String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").chars().filter(|c| !c.is_control()).take(500).collect();
+    if o.status.code() == Some(1) && !said.is_empty() {
+        return Err(refused(&said));
+    }
+    eprintln!("unpacking {} failed ({}): {}", archive.display(), o.status, String::from_utf8_lossy(&o.stderr).chars().take(1000).collect::<String>());
+    Err(Stop(format!("{}: the server cannot unpack an archive in its sandbox (bwrap); its administrator: deploy/setup.sh --check", crate::room::CODE_SERVER)))
+}
+
+/// The bwrap arguments and the command.
+pub fn sandbox_args(exe: &Path, archive: &Path, into: &Path, limits: &Limits, secs: u64) -> Vec<String> {
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    let mut a: Vec<String> = ["--unshare-all", "--die-with-parent", "--clearenv", "--new-session"].map(String::from).to_vec();
+    a.extend(crate::fetch::system_dirs());
+    a.extend(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--ro-bind"].map(String::from));
+    a.extend([text(exe), "/koval-server".into(), "--ro-bind".into(), text(archive), "/archive".into(), "--bind".into(), text(into), "/out".into()]);
+    a.extend(["--chdir", "/out", "--setenv", "PATH", "/usr/bin:/bin"].map(String::from));
+    let [prlimit, fsize, data, core, end] = crate::room::prlimit(limits);
+    a.extend([prlimit, fsize, data, core, format!("--cpu={}", secs.max(1)), end]);
+    a.extend(["/koval-server".into(), SUBCOMMAND.into(), "/archive".into(), "/out".into(), limits.bytes.to_string(), limits.files.to_string()]);
+    a
+}
+
+/// `server __unpack <archive> <directory> <bytes> <entries>`: 0, or 1 with the
+/// reason on stdout.
+pub fn child_main(args: &[String]) -> i32 {
+    std::fs::write("/proc/self/oom_score_adj", "500").ok();
+    let numbers = |a: &String, b: &String| Some((a.parse().ok()?, b.parse().ok()?));
+    let [archive, into, bytes, entries] = args else { return 2 };
+    let Some((bytes, entries)) = numbers(bytes, entries) else { return 2 };
+    match unpack(Path::new(archive), Path::new(into), bytes, entries) {
+        Ok(()) => 0,
+        Err(why) => {
+            println!("{why}");
+            1
+        }
+    }
+}
+
+/// The program that decompresses what starts with these bytes; `None`: a tar
+/// that is not compressed.
+fn decompressor(start: &[u8]) -> Result<Option<&'static str>, String> {
+    Ok(match start {
+        [0x1f, 0x8b, ..] => Some("gzip"),
+        [0xfd, b'7', b'z', b'X', b'Z', 0, ..] => Some("xz"),
+        [b'B', b'Z', b'h', ..] => Some("bzip2"),
+        [0x28, 0xb5, 0x2f, 0xfd, ..] => Some("zstd"),
+        [b'P', b'K', 3, 4, ..] => return Err("it is a zip; KOVAL unpacks tar archives (also gz, xz, bz2, zst): name the project's tar archive, or git with commit".to_string()),
+        _ => None,
+    })
+}
+
+fn unpack(archive: &Path, into: &Path, bytes: u64, entries: u64) -> Result<(), String> {
+    let cannot = |e: std::io::Error| format!("it cannot be read ({e})");
+    let mut file = std::fs::File::open(archive).map_err(cannot)?;
+    let mut start = Vec::new();
+    file.by_ref().take(8).read_to_end(&mut start).map_err(cannot)?;
+    std::io::Seek::rewind(&mut file).map_err(cannot)?;
+    let limits = tar::Limits { bytes, entries };
+    let read = |from: &mut dyn Read| -> Result<(), String> {
+        let mut from = from;
+        tar::unpack(&mut from, into, limits, tar::Links::Inside, || ()).map_err(|e| e.to_string())?;
+        // Read on, or the decompressor cannot finish and report damaged data.
+        let rest = std::io::copy(&mut from.take(tar::MAX_TRAILING + 1), &mut std::io::sink()).map_err(cannot)?;
+        if rest > tar::MAX_TRAILING { Err("there is data after its end".to_string()) } else { Ok(()) }
+    };
+    let Some(program) = decompressor(&start)? else { return read(&mut std::io::BufReader::new(file)) };
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(program)
+        .arg("-dc")
+        .stdin(file)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| format!("the server has no {program}, which this archive needs"))?;
+    let mut out = child.stdout.take().expect("piped");
+    let result = read(&mut out);
+    drop(out);
+    let status = child.wait().map_err(cannot)?;
+    result?;
+    if status.success() { Ok(()) } else { Err("the compressed data is damaged".to_string()) }
+}
+
+#[cfg(test)]
+#[path = "fetched_tests.rs"]
+mod tests;

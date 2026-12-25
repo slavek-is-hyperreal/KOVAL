@@ -40,6 +40,7 @@ pub mod swarog;
 pub mod swarog_hint;
 pub mod isaguard;
 pub mod submodules;
+pub mod fetched;
 mod suggest;
 pub mod source;
 pub mod timetravel;
@@ -170,6 +171,10 @@ fn main() {
     // Child of the ISA scan (no configuration, no database, no network).
     if args.get(1).map(|s| s.as_str()) == Some(isaguard::SUBCOMMAND) {
         std::process::exit(isaguard::child_main(&args[2..]));
+    }
+    // Unpacks an archive of `[[fetch]]` inside the sandbox.
+    if args.get(1).map(|s| s.as_str()) == Some(fetched::SUBCOMMAND) {
+        std::process::exit(fetched::child_main(&args[2..]));
     }
     // The same analysis as a scan runs it, child process included.
     if args.get(1).map(|s| s.as_str()) == Some("__isa-judge") {

@@ -321,6 +321,7 @@ pub fn describe(
             .iter()
             .map(|s| PlanSubmodule { path: s.path.clone(), url: s.url.clone(), commit: s.commit.clone() })
             .collect(),
+        fetch: plan.fetch.clone(),
         backend: plan.backend.id().to_string(),
         build_system,
         job_type: job.job_type.clone(),

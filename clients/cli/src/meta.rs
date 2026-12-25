@@ -44,7 +44,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("plugin_signed", "plugin sign", &["file", "bytes", "id", "version", "digest", "publisher"]),
     ("plugin_check", "plugin check (exit 0 nothing found, 5 warnings, 20 errors, 21 not all judged)", &["result", "plugin", "signature", "against", "totals", "truncated", "findings"]),
     ("hardware_profile", "probe", &["profile"]),
-    ("build_plan", "plan", &["project", "git_ref", "commit", "submodules", "backend", "build_system", "job_type", "target", "sandbox", "image", "toolchain", "source_date_epoch", "flags", "settings", "recipe", "cache_defines", "swarog", "link_rules", "time_travel", "cache", "warnings"]),
+    ("build_plan", "plan", &["project", "git_ref", "commit", "submodules", "fetch", "backend", "build_system", "job_type", "target", "sandbox", "image", "toolchain", "source_date_epoch", "flags", "settings", "recipe", "cache_defines", "swarog", "link_rules", "time_travel", "cache", "warnings"]),
     ("verified", "verify", &["verified", "artifact", "bundle", "keys", "revocations", "checks", "skipped_keys", "statement"]),
     ("schema", "schema", &["cli", "commands", "exit_codes", "errors", "output_types"]),
     ("explain", "explain", &["code", "name", "class", "exit", "summary", "hint"]),

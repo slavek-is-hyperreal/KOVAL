@@ -231,6 +231,7 @@ install(TARGETS foo prog RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
         options,
     };
     let v = crate::worker::VmJob {
+        fetch: &[],
         job: &job,
         build_dir: &g.src(),
         meta_dir: &g.root.join("meta"),

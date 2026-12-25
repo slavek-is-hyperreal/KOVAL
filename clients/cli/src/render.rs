@@ -178,6 +178,10 @@ fn plan_human(plan: &schema::plan::BuildPlan, p: Painter) -> String {
     for s in &plan.submodules {
         line(word!("Submodule:"), format!("{} {} {}", s.path, s.commit, s.url));
     }
+    for s in &plan.fetch {
+        let dir = s.subdir.as_ref().map(|d| format!(" ({d})")).unwrap_or_default();
+        line(word!("Fetch:"), format!("{}{dir} {} {}", s.name, s.digest, s.url));
+    }
     line(word!("Build:"), format!("{} ({}), {}", plan.backend, plan.build_system, plan.job_type));
     line(word!("Target:"), plan.target.clone().unwrap_or_else(|| tr!("the build host's architecture")));
     match (&plan.image, &plan.toolchain) {
@@ -577,6 +581,10 @@ fn metadata_human(m: &Value, job: &str, p: Painter) -> String {
     }
     if count(&m["source"]["submodules"]) > 0 {
         line(word!("Submodules:"), format!("{}", count(&m["source"]["submodules"])));
+    }
+    for s in m["source"]["fetch"].as_array().into_iter().flatten().take(32) {
+        let t = |k: &str| s[k].as_str().unwrap_or("?").to_string();
+        line(word!("Fetched:"), format!("{} {} {}", t("name"), t("digest"), t("url")));
     }
     if let Some(v) = m["c_target"]["glibc_required"].as_str() {
         line(word!("Needs:"), tr!("glibc {v} or newer", v));

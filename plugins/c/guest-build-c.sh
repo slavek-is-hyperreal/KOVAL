@@ -14,7 +14,10 @@
 # The checkout is at /run/in/src (read-write copy), the project in its root or
 # in KOVAL_SOURCE_DIR (set and checked by the host), server files at /run/in/meta.
 # The build tree is /run/in/build, the install staging tree /run/in/stage.
-# There is no network and no fetch phase: dependencies must be in the source.
+# There is no network: dependencies are in the source, or the host fetched what
+# [[fetch]] names into /run/in/fetched/<name> (KOVAL_FETCHED_DIR; CMake is told
+# by the arguments the host puts first). When a CMake build fails, what it wanted
+# to download is written to $OUT/.koval-downloads for the host's suggestions.
 # Copied to $OUT: the executables of <stage>/usr/bin (at the top of $OUT), and
 # the libraries, headers and pkg-config files of the install tree under their
 # paths below usr/. The disk carries no links back, so library links are listed
@@ -96,6 +99,20 @@ if [ "${KOVAL_SWAROG:-}" = 1 ]; then
 fi
 : > /run/in/.koval-start
 
+# The downloads a CMake project declares, with every variable as CMake sees it:
+# a second configure run that only looks, in a directory of its own. The lines
+# are the project's words; the host checks them like a request.
+downloads() {
+    local trace=/run/in/.koval-trace
+    grep -rqsiE --include=CMakeLists.txt --include='*.cmake' 'FetchContent_|ExternalProject_Add' "$SRC" || return 0
+    echo "koval: the build failed; looking for sources that it would download"
+    timeout 300 "$@" -B /run/in/.koval-look -DFETCHCONTENT_FULLY_DISCONNECTED=ON -DCMAKE_POLICY_DEFAULT_CMP0170=OLD \
+        --trace-expand --trace-format=json-v1 "--trace-redirect=$trace" >/dev/null 2>&1 || true
+    [ -f "$trace" ] || return 0
+    { grep -iE '"cmd":"(FetchContent_Declare|_*FetchContent_Populate|ExternalProject_Add)"' "$trace" || true; } \
+        | awk 'length($0) < 8192 && n < 400 { n++; print }' > "$OUT/.koval-downloads" || true
+}
+
 case "$system" in
 cmake)
     gen="Unix Makefiles"
@@ -109,10 +126,15 @@ cmake)
     # stay in front of it, also when CMake replaces the build tree's part of
     # the run path at installation. LDFLAGS is where CMake takes its linker
     # flags from; the backslash is for the shell of the generated build.
-    LDFLAGS='-Wl,-rpath,\$ORIGIN/lib:\$ORIGIN/../lib'"${LDFLAGS:+ $LDFLAGS}" \
-        "${ARCH_RUN[@]}" cmake "${CMAKE_TARGET[@]}" -S "$SRC" -B "$BUILD" -G "$gen" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
-        -DCMAKE_INSTALL_LIBDIR=lib '-DCMAKE_INSTALL_RPATH=$ORIGIN/lib;$ORIGIN/../lib' "${CONFIG[@]}"
-    "${ARCH_RUN[@]}" cmake --build "$BUILD" --parallel "$JOBS"
+    CONFIGURE=(env "LDFLAGS=-Wl,-rpath,\\\$ORIGIN/lib:\\\$ORIGIN/../lib${LDFLAGS:+ $LDFLAGS}" "${ARCH_RUN[@]}" cmake "${CMAKE_TARGET[@]}" \
+        -S "$SRC" -G "$gen" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+        -DCMAKE_INSTALL_LIBDIR=lib '-DCMAKE_INSTALL_RPATH=$ORIGIN/lib;$ORIGIN/../lib' "${CONFIG[@]}")
+    rc=0
+    { "${CONFIGURE[@]}" -B "$BUILD" && "${ARCH_RUN[@]}" cmake --build "$BUILD" --parallel "$JOBS"; } || rc=$?
+    if [ "$rc" != 0 ]; then
+        downloads "${CONFIGURE[@]}"
+        exit "$rc"
+    fi
     DESTDIR="$STAGE" "${ARCH_RUN[@]}" cmake --install "$BUILD"
     ;;
 autotools)
