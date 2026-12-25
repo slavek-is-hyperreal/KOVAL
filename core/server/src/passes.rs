@@ -190,14 +190,25 @@ pub struct Exchanged {
     pub maker: String,
 }
 
-/// Printable characters only: a name is shown on somebody else's terminal.
+/// Characters that cannot be seen but change how a line looks or compares:
+/// controls, line separators, marks of direction, and what Unicode calls
+/// default ignorable. The one list for what is shown on somebody else's terminal.
+pub fn invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// A name as it is shown on somebody else's terminal.
 pub fn clean_name(name: &str) -> String {
-    name.strip_prefix("oidc:")
-        .unwrap_or(name)
-        .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '"' | '\\'))
-        .take(64)
-        .collect()
+    name.strip_prefix("oidc:").unwrap_or(name).chars().filter(|c| !invisible(*c) && !matches!(c, '"' | '\\')).take(64).collect()
+}
+
+/// A text of a build as one printable line, without escape sequences.
+pub fn one_line(text: &str) -> String {
+    let lines = text.split(['\n', '\r']).map(|l| crate::live::clean_line(l.as_bytes()).chars().filter(|c| !invisible(*c)).collect::<String>());
+    lines.filter(|l| !l.trim().is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// Exchanges a code for a pass. One statement turns "unused" into "used", so
