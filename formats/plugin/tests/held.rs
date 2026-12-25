@@ -4,7 +4,6 @@ mod common;
 
 use common::*;
 use koval_plugin_format::manifest::Manifest;
-use koval_plugin_format::package::Package;
 use koval_plugin_format::publisher::Purpose;
 use koval_plugin_format::Kind;
 use serde_json::json;
@@ -17,7 +16,7 @@ fn a_file_changed_after_opening_is_not_extracted() {
     let publishers = [keys().publisher("koval-project")];
     let path = folder.file("p.kovalplugin", &data);
     let dest = folder.0.join("out");
-    let mut p = Package::open(&path, &publishers, Purpose::Import).unwrap();
+    let mut p = open(&path, &publishers, Purpose::Import).unwrap();
     p.verify_files().unwrap();
     // The same file, one byte of the last content.
     let at = data.windows(8).position(|w| w == b"content ").unwrap();
@@ -28,13 +27,13 @@ fn a_file_changed_after_opening_is_not_extracted() {
     assert!(!dest.exists());
     // Longer than at opening.
     std::fs::write(&path, &data).unwrap();
-    let mut p = Package::open(&path, &publishers, Purpose::Import).unwrap();
+    let mut p = open(&path, &publishers, Purpose::Import).unwrap();
     f.seek(SeekFrom::End(0)).unwrap();
     f.write_all(b"x").unwrap();
     assert!(p.extract(&dest).is_err() && !dest.exists());
     // Another file under the name: the open one counts.
     std::fs::write(&path, &data).unwrap();
-    let mut p = Package::open(&path, &publishers, Purpose::Import).unwrap();
+    let mut p = open(&path, &publishers, Purpose::Import).unwrap();
     std::fs::rename(folder.file("other", b"other"), &path).unwrap();
     p.extract(&dest).unwrap();
 }
@@ -46,12 +45,12 @@ fn links_and_foreign_folders_are_refused() {
     let path = folder.file("real.kovalplugin", &valid("doctor"));
     std::os::unix::fs::symlink(&path, folder.0.join("link.kovalplugin")).unwrap();
     for name in ["link.kovalplugin", "../x.kovalplugin", "a/b.kovalplugin", ".x.kovalplugin", "x\0.kovalplugin", "x\n.kovalplugin", "x"] {
-        assert!(Package::open_in(&folder.0, name, &publishers, Purpose::Import).is_err(), "{name:?}");
+        assert!(open_in(&folder.0, name, &publishers, Purpose::Import).is_err(), "{name:?}");
     }
     // The new folder may not be a link either.
     let dest = folder.0.join("dest");
     std::os::unix::fs::symlink(&folder.0, &dest).unwrap();
-    let mut p = Package::open(&path, &publishers, Purpose::Import).unwrap();
+    let mut p = open(&path, &publishers, Purpose::Import).unwrap();
     assert!(p.extract(&dest).is_err() && path.exists());
 }
 
