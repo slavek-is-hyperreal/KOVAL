@@ -46,8 +46,7 @@ fn a_request_proof_holds_once_for_its_request() {
 #[test]
 fn a_proof_for_another_request_is_refused() {
     let k = key(1);
-    let text = k.into_request_signer().sign(&request(), Level::Full, NOW).unwrap();
-    let k = key(1);
+    let text = k.sign_request(&request(), Level::Full, NOW).unwrap();
     assert!(check(&k, &text, &request(), NOW).is_ok());
     let r = request();
     for other in [
@@ -66,6 +65,18 @@ fn a_proof_for_another_request_is_refused() {
         assert_eq!(check(&k, &text, &other, NOW), Err(Refusal::Signature), "{other:?}");
     }
     assert_eq!(check(&key(2), &text, &request(), NOW), Err(Refusal::OtherKey));
+}
+
+/// A helper that was opened for reading signs nothing else.
+#[test]
+fn a_request_signer_keeps_its_level() {
+    let k = key(1);
+    for level in [Level::Full, Level::ReadOnly] {
+        let helper = key(1).into_request_signer(level);
+        assert_eq!((helper.id(), helper.level()), (k.id(), level));
+        let text = helper.sign(&request(), NOW).unwrap();
+        assert_eq!(check(&k, &text, &request(), NOW), Ok(Proven { key: k.id(), level }));
+    }
 }
 
 /// Fields cannot flow into each other: a border that moves changes the bytes.
@@ -188,7 +199,7 @@ fn the_kinds_never_mix() {
 
     let bytes = act_message(&k.id(), &record, NOW, SERVER);
     let verify = |context: &[u8]| {
-        let sig = k.signer.raw(&bytes, context).unwrap();
+        let sig = k.signing.raw(&bytes, context).unwrap();
         ActProof { key: k.id(), time: NOW, sig }.verify(k.public_key(), &record, SERVER, NOW)
     };
     assert!(verify(ACT_CONTEXT).is_ok());
@@ -198,7 +209,7 @@ fn the_kinds_never_mix() {
     let nonce = [7; NONCE_LEN];
     let bytes = request().message(&k.id(), Level::Full, NOW, &nonce);
     let verify = |context: &[u8]| {
-        let sig = k.signer.raw(&bytes, context).unwrap();
+        let sig = k.signing.raw(&bytes, context).unwrap();
         RequestProof { key: k.id(), level: Level::Full, time: NOW, nonce, sig }.verify(k.public_key(), &request(), NOW, &memory())
     };
     assert!(verify(REQUEST_CONTEXT).is_ok());
@@ -206,7 +217,7 @@ fn the_kinds_never_mix() {
         assert_eq!(verify(other), Err(Refusal::Signature));
     }
     // And no proof is a signature of a build statement.
-    let sig = k.signer.raw(b"statement", ACT_CONTEXT).unwrap();
+    let sig = k.signing.raw(b"statement", ACT_CONTEXT).unwrap();
     assert!(!crate::keys::verify(Algorithm::MlDsa87, k.public_key(), b"statement", &sig[..]));
 }
 

@@ -10,8 +10,9 @@
 //! The two use different FIPS 204 context strings. The context is part of what
 //! is signed (FIPS 204, algorithms 2 and 3), so a signature of one kind never
 //! verifies as the other, nor as a signature of a build statement
-//! ([`crate::keys::CONTEXT`]). [`RequestSigner`] can sign requests only: a
-//! program that holds one cannot say "yes" to an act. Opening the
+//! ([`crate::keys::CONTEXT`]). [`RequestSigner`] can sign requests only, of
+//! the one level it was made with: a program that holds one cannot say "yes" to
+//! an act, nor raise its level. Opening the
 //! administrator's part is therefore an act as well, never a request.
 //!
 //! # The bytes that are signed
@@ -221,14 +222,20 @@ impl std::error::Error for Refusal {}
 /// The private key of an added computer (or of the panel). No `Debug`; the
 /// seed and the expanded key are wiped when it is dropped.
 pub struct FactorKey {
-    signer: RequestSigner,
+    signing: Signing,
     public: Vec<u8>,
     seed: Zeroizing<[u8; SEED_LEN]>,
 }
 
-/// The part of a [`FactorKey`] that signs requests and nothing else, for a
-/// helper process that keeps a key open. No `Debug`.
+/// The part of a [`FactorKey`] that signs requests of one level and nothing
+/// else, for a helper process that keeps a key open. No `Debug`.
 pub struct RequestSigner {
+    signing: Signing,
+    level: Level,
+}
+
+/// The expanded key; it wipes itself when it is dropped.
+struct Signing {
     secret: Box<ml_dsa_87::PrivateKey>,
     id: KeyId,
 }
@@ -246,7 +253,7 @@ impl FactorKey {
         let (public, secret) = ml_dsa_87::KG::keygen_from_seed(seed);
         let public = public.into_bytes().to_vec();
         let id = KeyId::of(&public);
-        FactorKey { signer: RequestSigner { secret: Box::new(secret), id }, public, seed: Zeroizing::new(*seed) }
+        FactorKey { signing: Signing { secret: Box::new(secret), id }, public, seed: Zeroizing::new(*seed) }
     }
 
     /// The secret, for the locked file only.
@@ -259,12 +266,13 @@ impl FactorKey {
     }
 
     pub fn id(&self) -> KeyId {
-        self.signer.id
+        self.signing.id
     }
 
-    /// See [`RequestSigner::sign`].
+    /// The text of [`HEADER`] for one request, good for one use around `now`
+    /// (seconds since 1970).
     pub fn sign_request(&self, request: &Request, level: Level, now: i64) -> Result<String, String> {
-        self.signer.sign(request, level, now)
+        self.signing.request(request, level, now)
     }
 
     /// Says "yes" to the act whose record has this SHA-384. Only after a person
@@ -274,24 +282,33 @@ impl FactorKey {
             return Err("no proof can be made for this server address or time".into());
         }
         let id = self.id();
-        let sig = self.signer.raw(&act_message(&id, record, now, server), ACT_CONTEXT)?;
+        let sig = self.signing.raw(&act_message(&id, record, now, server), ACT_CONTEXT)?;
         Ok(ActProof { key: id, time: now, sig }.text())
     }
 
-    /// Gives up everything but the signing of requests.
-    pub fn into_request_signer(self) -> RequestSigner {
-        self.signer
+    /// Gives up everything but the signing of requests of this level.
+    pub fn into_request_signer(self, level: Level) -> RequestSigner {
+        RequestSigner { signing: self.signing, level }
     }
 }
 
 impl RequestSigner {
     pub fn id(&self) -> KeyId {
-        self.id
+        self.signing.id
     }
 
-    /// The text of [`HEADER`] for one request, good for one use around `now`
-    /// (seconds since 1970).
-    pub fn sign(&self, request: &Request, level: Level, now: i64) -> Result<String, String> {
+    pub fn level(&self) -> Level {
+        self.level
+    }
+
+    /// See [`FactorKey::sign_request`]; always of the level given at the start.
+    pub fn sign(&self, request: &Request, now: i64) -> Result<String, String> {
+        self.signing.request(request, self.level, now)
+    }
+}
+
+impl Signing {
+    fn request(&self, request: &Request, level: Level, now: i64) -> Result<String, String> {
         if !request.is_sound() || !time_is_sound(now) {
             return Err("no proof can be made for this request".into());
         }
