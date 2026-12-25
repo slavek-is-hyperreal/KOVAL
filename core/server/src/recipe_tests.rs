@@ -206,7 +206,11 @@ async fn a_recipe_is_in_the_key_by_its_effect() {
 #[tokio::test]
 async fn the_job_says_that_a_recipe_was_used() {
     let d = Dir::new();
-    let s = vm_server(&d.0);
+    let mut s = vm_server(&d.0);
+    // A queue that somebody holds the other end of.
+    let (queue, _jobs) = crate::queue::JobQueue::new(5);
+    s.state.queue = Arc::new(queue);
+    s.app = crate::router(s.state.clone());
     let recipe = "[c]\nmake_args = [\"V=1\"]\n# koval.toml from outside\n";
     let ask = |method: &str, path: String, body: String| {
         let r = Request::builder().method(method).uri(path).header(header::CONTENT_TYPE, "application/json").header(header::AUTHORIZATION, "Bearer alice");
