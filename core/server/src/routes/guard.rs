@@ -121,7 +121,12 @@ pub async fn allow_handler(State(state): State<AppState>, Extension(caller): Ext
         Ok(q) => q,
         Err(r) => return r,
     };
-    if let Err(e) = crate::source::check_request(&q.program.project) {
+    // An exception for everybody is the administrator's: not of any role that
+    // may cancel the builds of others.
+    if caller.others && !caller.rights.holds_bundle(crate::rolemap::Bundle::Admin) {
+        return err(StatusCode::FORBIDDEN, "Only an administrator can allow an advisory for everybody");
+    }
+    if let Err(e) = crate::worker::validate_project_url(&q.program.project).and_then(|()| crate::source::check_request(&q.program.project)) {
         return err(StatusCode::BAD_REQUEST, e);
     }
     let names = [&q.program.package, &q.program.binary];

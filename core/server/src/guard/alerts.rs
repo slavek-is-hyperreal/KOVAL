@@ -53,11 +53,15 @@ struct Built {
 type Whose = (i64, GuardProgram);
 
 fn finished(conn: &Connection) -> Result<Vec<Built>, rusqlite::Error> {
-    // The profile as it was sent; only equality matters.
-    let machine = |hardware: String| format!("{:x}", Sha256::digest(hardware.as_bytes()))[..12].to_string();
+    // Without what differs each time the same machine is measured.
+    let machine = |hardware: String| {
+        let profile = serde_json::from_str::<schema::HardwareProfile>(&hardware).ok();
+        let same = profile.and_then(|p| serde_json::to_string(&crate::cache::normalize_hardware(&p)).ok()).unwrap_or(hardware);
+        format!("{:x}", Sha256::digest(same.as_bytes()))[..12].to_string()
+    };
     conn.prepare(
         "SELECT j.token_id, g.project, g.package, g.binary, g.list, j.id, j.git_ref, j.resolved_commit, j.request_json, j.hardware_json, j.finished_at
-         FROM guard_jobs g JOIN jobs j ON j.id = g.job_id WHERE j.status = 'done' ORDER BY j.finished_at, j.id",
+         FROM guard_jobs g JOIN jobs j ON j.id = g.job_id WHERE j.status = 'done' AND json_extract(g.report, '$.policy') <> 'off' ORDER BY j.finished_at, j.id",
     )?
     .query_map([], |r| {
         let request: Option<crate::db::StoredRequest> = r.get::<_, Option<String>>(8)?.and_then(|j| serde_json::from_str(&j).ok());
@@ -285,11 +289,16 @@ fn note_today(conn: &Connection, job: &str, now: &GuardReport) -> Result<(), rus
         serde_json::json!([names, r.findings_count, r.not_compared_count]).to_string()
     };
     let shown = today.as_ref().map_or(&then, |t| &t.0);
-    if what(shown) == what(now) && shown.verdict == now.verdict {
+    let verdict = if now.refused { "found" } else { &now.verdict };
+    if what(shown) == what(now) && shown.verdict == verdict {
         return Ok(());
     }
     // Lists that could not be read then are not in the list that is compared now.
-    let now = GuardReport { problems: then.problems.clone(), policy: then.policy.clone(), ..now.clone() };
+    let mut now = GuardReport { problems: then.problems.clone(), policy: then.policy.clone(), ..now.clone() };
+    // The program exists: what is learned later is a finding, no refusal.
+    if now.refused {
+        (now.refused, now.code, now.reasons, now.verdict) = (false, None, Vec::new(), "found".to_string());
+    }
     conn.execute("UPDATE guard_jobs SET now_report = ?2, now_at = ?3 WHERE job_id = ?1", params![job, serde_json::json!(now).to_string(), clock::now_stored()])?;
     Ok(())
 }

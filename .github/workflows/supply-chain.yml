@@ -32,15 +32,15 @@ jobs:
           persist-credentials: false
       - run: python3 -I scripts/test-guard-own-lock.py
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - run: cargo build --locked -p server
+      - run: cargo build --release --locked -p server
       - run: cargo install --locked cargo-deny@0.22.2
       - name: What each of them finds
         run: |
           set -euo pipefail
-          target/debug/server advisories-update "$RUNNER_TEMP/advisories"
+          target/release/server advisories-update "$RUNNER_TEMP/advisories"
           # Its own verdict is that of the job above; here only the list counts.
           cargo deny --format json check advisories 2> "$RUNNER_TEMP/deny.json" || true
-          python3 -I scripts/guard-own-lock.py target/debug/server "$RUNNER_TEMP/advisories/current" "$RUNNER_TEMP/deny.json"
+          python3 -I scripts/guard-own-lock.py target/release/server "$RUNNER_TEMP/advisories/current" "$RUNNER_TEMP/deny.json"
   local-paths:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

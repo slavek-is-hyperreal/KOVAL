@@ -80,7 +80,9 @@ impl Case {
         let conn = &self.server.state.conn;
         crate::db::insert_job(&conn.lock().unwrap(), &id, self.server.token, &j.project, &j.git_ref, &j.hardware, &crate::clock::now_stored(), &j.job_type, None).unwrap();
         let sandbox = vm_sandbox(&self.dir.0);
-        crate::worker::process_job_with(conn, Job { token_id: self.server.token, ..j }, &self.server.state.artifacts_dir, move || Ok(sandbox)).unwrap();
+        let (job, artifacts, conn_) = (Job { token_id: self.server.token, ..j }, self.server.state.artifacts_dir.clone(), conn.clone());
+        // A thread of its own, as in the server: the worker waits for commands.
+        std::thread::spawn(move || crate::worker::process_job_with(&conn_, job, &artifacts, move || Ok(sandbox)).map_err(|e| e.to_string())).join().unwrap().unwrap();
         let s = crate::db::get_job_status(&conn.lock().unwrap(), &id).unwrap().unwrap();
         (id, s.error_msg.unwrap_or_default())
     }
@@ -338,6 +340,59 @@ fn an_alert_ends_with_a_repaired_build_or_an_exception() {
     drop(conn_);
     c.tick();
     assert_eq!(c.alerts()[0].1.as_deref(), Some("rebuilt"));
+}
+
+/// `koval build` measures the machine each time: free memory and speeds differ.
+#[test]
+fn the_same_machine_measured_twice_is_one_machine() {
+    let c = case(Policy::Warn, KNOWN);
+    let conn = &c.server.state.conn;
+    let program = store::program(&project(&c.dir.0, &[VULNERABLE], ""), None, None);
+    c.built(&program.project);
+    c.tick();
+    assert_eq!(c.alerts()[0].1, None);
+    let id = c.built(&project(&c.dir.0, &[FIXED], ""));
+    let mut hardware = job("x").hardware;
+    hardware.memory.available_bytes += 12_345;
+    conn.lock().unwrap().execute("UPDATE jobs SET hardware_json = ?2 WHERE id = ?1", rusqlite::params![id, serde_json::to_string(&hardware).unwrap()]).unwrap();
+    conn.lock().unwrap().execute("UPDATE guard_jobs SET project = ?2 WHERE job_id = ?1", rusqlite::params![id, program.project]).unwrap();
+    c.tick();
+    assert_eq!(c.alerts()[0].1.as_deref(), Some("rebuilt"));
+}
+
+#[test]
+fn off_is_off_also_later() {
+    let c = case(Policy::Off, KNOWN);
+    let id = c.built(&project(&c.dir.0, &[VULNERABLE], ""));
+    assert!(c.tick().is_empty() && c.alerts().is_empty());
+    let (then, now) = store::reports(&c.server.state.conn.lock().unwrap(), &id).unwrap().unwrap();
+    assert_eq!((then.verdict.as_str(), now), ("not_checked", None));
+}
+
+/// It was built: what is learned later is no refusal of it.
+#[test]
+fn a_package_called_malicious_later_does_not_unmake_the_build() {
+    let c = case(Policy::Warn, NOT_YET);
+    let id = c.built(&project(&c.dir.0, &[("evilcrate", "0.1.0")], ""));
+    publish(&c.dir.0, &copy(&c.dir.0, &["MAL-2099-0004"], 0));
+    c.tick();
+    assert_eq!(c.alerts(), [("MAL-2099-0004".to_string(), None)]);
+    let now = store::reports(&c.server.state.conn.lock().unwrap(), &id).unwrap().unwrap().1.unwrap().0;
+    assert_eq!((now.verdict.as_str(), now.refused, now.code), ("found", false, None));
+}
+
+/// A role that may cancel the builds of others is not the administrator.
+#[tokio::test]
+async fn only_a_whole_administrator_allows_for_everybody() {
+    let c = case(Policy::Deny, KNOWN);
+    let all = |names: &[&str]| crate::rights::Rights::for_test(names);
+    let ask = |rights| {
+        let caller = crate::rights::Caller { id: c.server.token, name: String::new(), kind: crate::rights::Kind::Person, rights, others: true, until: None, pass: None };
+        let body = allow("https://example.org/a/b", in_days(1)).to_string();
+        crate::routes::guard::allow_handler(axum::extract::State(c.server.state.clone()), axum::extract::Extension(caller), body.into())
+    };
+    assert_eq!(ask(all(&["job.cancel", "job.read"])).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(ask(crate::rights::Rights::of_bundle(crate::rolemap::Bundle::Admin)).await.status(), StatusCode::CREATED);
 }
 
 /// Names in a lock file are chosen by strangers.

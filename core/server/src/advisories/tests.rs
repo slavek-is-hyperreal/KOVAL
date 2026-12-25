@@ -331,7 +331,7 @@ fn a_project_can_only_make_the_policy_stricter() {
     assert_eq!(effective(Off, Some(Warn), None), Ok(Warn));
     assert!(effective(Warn, None, Some("Deny ")).is_err(), "a typo is an error, not the default");
     let s = Settings::from_values(None, None, None, "/srv/k/koval.db").unwrap();
-    assert_eq!((s.floor, s.max_age_days, s.dir), (Warn, 3, PathBuf::from("/srv/k/advisories")));
+    assert_eq!((s.floor, s.max_age_days, s.dir), (Warn, 3, PathBuf::from("/srv/k/advisories/current")));
     assert!(Settings::from_values(Some("denny"), None, None, "k.db").is_err());
     assert!(Settings::from_values(None, Some("never"), None, "k.db").is_err());
 }

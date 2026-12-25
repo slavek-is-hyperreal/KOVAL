@@ -105,7 +105,7 @@ impl Guard {
         let new = Database::refreshed(before.as_ref().as_ref().ok(), dir, &Limits::compared());
         match (&*before, &new) {
             (Ok(old), Ok(db)) if old.revision == db.revision => {}
-            (_, Ok(db)) => println!("Guard: advisories of {} loaded: {:?}", db.fetched_at, db.ecosystems),
+            (_, Ok(db)) => eprintln!("Guard: advisories of {} loaded: {:?}", db.fetched_at, db.ecosystems),
             // The words go to the server's own log: they name folders.
             (Err(old), Err(e)) if old == e => {}
             (_, Err(e)) => eprintln!("Guard: no usable copy of the advisories: {}\nGuard: brak użytecznej kopii ostrzeżeń: {}", e.text(), e.text()),
@@ -131,7 +131,7 @@ impl Guard {
     pub fn last_update(&self) -> Option<GuardUpdate> {
         let o = update::last_outcome(&self.settings.dir)?;
         let problems = o.problems.into_values().map(|p| format!("{}: {}", p.code, p.text)).collect();
-        Some(GuardUpdate { tried_at: o.tried_at, ok: o.ok, problems })
+        Some(GuardUpdate { tried_at: o.tried_at, ok: o.ok, problems, waiting: o.waiting })
     }
 
     pub fn compared_at(&self) -> Option<String> {

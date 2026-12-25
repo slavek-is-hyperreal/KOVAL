@@ -77,7 +77,7 @@ impl Settings {
         let set = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
         let floor = set(policy).map_or(Ok(Policy::Warn), |p| Policy::parse(&p))?;
         let max_age_days = set(max_age).map_or(Ok(DEFAULT_MAX_AGE_DAYS), |a| a.parse().map_err(|_| "KOVAL_GUARD_MAX_AGE_DAYS is not a number of days".to_string()))?;
-        let beside_db = Path::new(db).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).join("advisories");
+        let beside_db = Path::new(db).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).join("advisories").join(super::update::CURRENT);
         Ok(Settings { floor, max_age_days, dir: set(dir).map_or(beside_db, PathBuf::from) })
     }
 

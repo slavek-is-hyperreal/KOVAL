@@ -208,6 +208,9 @@ pub struct GuardUpdate {
     pub tried_at: String,
     pub ok: bool,
     pub problems: Vec<String>,
+    /// Source to entries that it lists as changed and does not give out yet.
+    #[serde(default)]
+    pub waiting: BTreeMap<String, usize>,
 }
 
 /// One advisory in one program that was built here.

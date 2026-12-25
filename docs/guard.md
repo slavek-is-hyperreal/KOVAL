@@ -18,7 +18,7 @@ signed statement ([provenance.md](provenance.md)). It is not part of the cache k
 
 | Policy | A part with a known vulnerability | A package listed as malicious | Lists missing, damaged or old |
 |---|---|---|---|
-| `off` | not compared | not compared | nothing is said |
+| `off` | not compared, also not later | not compared | nothing is said |
 | `warn` (default) | the build goes on, with a warning | refused | the build goes on, and it is said |
 | `deny` | refused, `KV-G0001` | refused, `KV-G0001` | refused, `KV-G0002` |
 
@@ -80,8 +80,10 @@ public entry, never a user, a project or what is built. Only what changed is fet
 entries one by one, or the whole archive.
 
 A new copy is read completely before it replaces the old one. The old copy stays, with its date, when anything goes wrong, and also
-when the source looks manipulated: when more than 2 percent of the entries disappear or say nothing any more, or an entry is older
-than the one here. `koval guard status` and the panel show a failed update and old data. Data count as old after
+when the source looks manipulated: when more than 2 percent of the entries disappear or say nothing any more (counted from the most there ever were), or an entry is older
+than the one here. `koval guard status` and the panel show a failed update and old data; `koval guard status` also counts changed entries that the source
+lists but does not give out yet. What this cannot notice: a source that takes back or changes a single advisory. The trust is https to the bucket of OSV.
+Data count as old after
 `KOVAL_GUARD_MAX_AGE_DAYS` (3), and when the source has published nothing new for 14 days.
 
 ```bash

@@ -539,7 +539,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `job status` | `<job_id> [--all]` | Shows the full status of a job. |
 | `job wait` | `<job_id> [--timeout <s>] [--interval <s>] [--all]` | (interval default 4) Waits for a job to finish; NDJSON events with `--json`. |
 | `job cancel` | `<job_id> [--all]` | Cancels a queued or running job; `KV-C0002` when it already finished. |
-| `job log` | `<job_id> [--follow] [--raw] [--all]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 10 lost to a restart of the server, 14 cancelled); `--raw` keeps control characters. |
+| `job log` | `<job_id> [--follow] [--raw] [--all]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 5 refused by KOVAL Guard, 10 lost to a restart of the server, 14 cancelled); `--raw` keeps control characters. |
 | `job download` | `<job_id> [--output <dir>] [--extract] [--max-size <mib>] [--max-entries <n>] [--force] [--allow-unsigned] [--all]` | Downloads the result, checks its SHA-256 and, with pinned keys, its signature, optionally unpacks it. |
 | `webhook create` | `--url <url> --secret-file <file>` | Registers a webhook with a signing secret (one line, at least 32 bytes; `-`: standard input). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |

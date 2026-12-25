@@ -267,7 +267,7 @@ fn only_what_changed_is_fetched_and_the_date_moves() {
     assert_eq!(third.of_package("crates.io", "crate-T-NEW").count(), 1);
     // The new copy and the one before, nothing else.
     assert_eq!(std::fs::read_dir(d.0.join("copies")).unwrap().count(), 2);
-    assert_eq!(last_outcome(&d.0.join(CURRENT)), Some(Outcome { schema: 1, tried_at: "2026-12-24T02:00:00Z".into(), ok: true, problems: BTreeMap::new() }));
+    assert_eq!(last_outcome(&d.0.join(CURRENT)), Some(Outcome { schema: 1, tried_at: "2026-12-24T02:00:00Z".into(), ok: true, ..Default::default() }));
 }
 
 #[test]
@@ -365,6 +365,60 @@ fn an_interrupted_run_and_a_damaged_copy_are_cured() {
     assert_eq!(code(run(&d, &f, 3)), "busy");
 }
 
+/// Nothing new at the source: the date must not move over a broken copy.
+#[test]
+fn a_damaged_copy_gets_no_new_date() {
+    let (d, f) = (Dir::new(), Fake::with(30));
+    run(&d, &f, 0).unwrap();
+    std::fs::remove_file(d.0.join("current/crates.io/T-2.json")).unwrap();
+    assert_eq!(run(&d, &f, 1), Ok(true), "fetched whole again");
+    assert_eq!(load(&d).ecosystems["crates.io"], 30);
+}
+
+/// Two in a hundred each hour would empty the data in two days.
+#[test]
+fn the_data_cannot_be_emptied_step_by_step() {
+    let (d, f) = (Dir::new(), Fake::with(100));
+    run(&d, &f, 0).unwrap();
+    let results: Vec<bool> = (1..4)
+        .map(|hour| {
+            (0..15).for_each(|i| f.set(&format!("T-{}", (hour - 1) * 15 + i), &format!("2026-12-24T0{hour}:00:00Z"), r#""withdrawn":"2026-12-24T01:00:00Z","#));
+            run(&d, &f, hour).is_ok()
+        })
+        .collect();
+    assert_eq!(results, [true, false, false]);
+    // Looked at and accepted: from there on it counts anew.
+    assert_eq!(run_with(&d, &f, 4, true), Ok(true));
+    f.set("T-99", "2026-12-24T05:00:00Z", "");
+    assert_eq!(run(&d, &f, 5), Ok(true));
+}
+
+#[test]
+fn a_shorter_list_that_was_accepted_stays_accepted() {
+    let (d, f) = (Dir::new(), Fake::with(100));
+    run(&d, &f, 0).unwrap();
+    f.entries.borrow_mut().retain(|id, _| id.len() == 3);
+    assert_eq!(code(run(&d, &f, 1)), "shrunk");
+    assert_eq!(run_with(&d, &f, 2, true), Ok(true));
+    assert_eq!(load(&d).ecosystems["crates.io"], 10);
+    assert_eq!(run(&d, &f, 3), Ok(false));
+}
+
+/// Listed as changed, and the file is missing, old or not readable.
+#[test]
+fn entries_that_could_not_be_had_are_counted() {
+    let (d, f) = (Dir::new(), Fake::with(30));
+    run(&d, &f, 0).unwrap();
+    f.set("T-4", "2026-12-24T01:00:00Z", "");
+    *f.late.borrow_mut() = Some(("T-4".into(), "not json".into()));
+    f.set("T-5", "2026-12-24T01:00:00Z", "");
+    run(&d, &f, 1).unwrap();
+    assert_eq!(last_outcome(&d.0.join(CURRENT)).unwrap().waiting, BTreeMap::from([("crates.io".to_string(), 1)]));
+    *f.late.borrow_mut() = None;
+    run(&d, &f, 2).unwrap();
+    assert!(last_outcome(&d.0.join(CURRENT)).unwrap().waiting.is_empty());
+}
+
 /// A real HTTP answer of each kind, over plain http on this computer.
 #[test]
 fn https_only_no_redirects_and_a_limit_on_size_and_time() {
@@ -409,7 +463,8 @@ fn https_only_no_redirects_and_a_limit_on_size_and_time() {
     // Nothing about this server in a request.
     let first = seen.lock().unwrap()[0].to_lowercase();
     let headers: Vec<&str> = first.lines().skip(1).filter_map(|l| l.split(':').next()).filter(|l| !l.is_empty()).collect();
-    assert_eq!(headers, ["user-agent", "accept", "host"], "{first}");
+    let headers: std::collections::BTreeSet<&str> = headers.into_iter().collect();
+    assert_eq!(headers, ["accept", "host", "user-agent"].into(), "{first}");
 }
 
 /// A whole export of the source, read by our own reader:

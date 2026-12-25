@@ -329,6 +329,9 @@ fn status(s: &GuardStatus, p: Painter) -> String {
     if s.database.unreadable > 0 {
         line(word!("Not read:"), p.yellow(&tr!("{count} entries", count = s.database.unreadable)));
     }
+    for (name, n) in s.last_update.iter().flat_map(|u| &u.waiting) {
+        line("", p.yellow(&tr!("{name}: {count} changed entries were listed but could not be fetched yet", name = one_line(name), count = n)));
+    }
     match &s.last_update {
         None => line(word!("Update:"), p.yellow(word!("no word of any update: is koval-advisories.timer running on the server?"))),
         Some(u) if u.ok => line(word!("Update:"), tr!("the last one, {at}, went well", at = one_line(&u.tried_at))),

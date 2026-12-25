@@ -77,7 +77,7 @@ enum Commands {
     Build {
         #[command(flatten)]
         request: RequestArgs,
-        /// Follow the live log, then show the final status. Exit 0 done, 1 failed, 14 cancelled
+        /// Follow the live log, then show the final status. Exit 0 done, 1 failed, 5 refused by KOVAL Guard, 14 cancelled
         #[arg(long)]
         wait: bool,
         /// Download the result into this directory when the build is done and unpack it there (implies --wait)
@@ -299,7 +299,7 @@ enum JobSubcommands {
         #[arg(long)]
         all: bool,
     },
-    /// Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 10 lost to a restart of the server, 14 cancelled
+    /// Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 5 refused by KOVAL Guard, 10 lost to a restart of the server, 14 cancelled
     Log {
         job_id: String,
         /// Stream the log live (Server-Sent Events) until the job ends
@@ -337,7 +337,7 @@ enum JobSubcommands {
         #[arg(long)]
         all: bool,
     },
-    /// Wait until a job finishes (NDJSON events with --json). A server that does not answer is asked again until --timeout. Exit 0 done, 1 failed, 10 lost to a restart of the server, 12 timeout, 14 cancelled
+    /// Wait until a job finishes (NDJSON events with --json). A server that does not answer is asked again until --timeout. Exit 0 done, 1 failed, 5 refused by KOVAL Guard, 10 lost to a restart of the server, 12 timeout, 14 cancelled
     Wait {
         job_id: String,
         /// Give up after this many seconds (job keeps running on the server)
@@ -924,7 +924,8 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
         eprintln!("{}", tr!("Build queued: job {job}", job));
     }
     follow_and_fetch(config, tokens, r, &job, asked, after).map_err(|e| match e.code {
-        ErrorCode::BuildFailed | ErrorCode::Cancelled => e,
+        // Nothing was built: there is nothing to wait for or to fetch.
+        ErrorCode::BuildFailed | ErrorCode::Cancelled | ErrorCode::GuardRefused | ErrorCode::GuardUnchecked => e,
         // Fetching the same again is not the answer to a failed check.
         _ if e.exit() == ExitCode::VerifyFailed => e,
         _ => {
