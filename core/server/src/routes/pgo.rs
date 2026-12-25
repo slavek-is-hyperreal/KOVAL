@@ -78,14 +78,17 @@ pub async fn upload_profiles_handler(
     // profile of an earlier upload is never written again.
     let profiles_dir = state.artifacts_dir.join("pgo_profiles").join(&instrument_job_id);
     let mut upload = UploadDir { path: profiles_dir.join(uuid::Uuid::new_v4().to_string()), keep: false };
-    if let Err(e) = std::fs::create_dir_all(&upload.path) {
+    if let Err(r) = room_for_upload(&profiles_dir).await {
+        return r;
+    }
+    if let Err(e) = tokio::fs::create_dir_all(&upload.path).await {
         return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to create profiles directory: {}", e));
     }
 
     // 6. Read and validate multipart fields
     let mut files_saved = 0;
     loop {
-        let field = match multipart.next_field().await {
+        let mut field = match multipart.next_field().await {
             Ok(Some(field)) => field,
             Ok(None) => break,
             Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, e),
@@ -102,11 +105,6 @@ pub async fn upload_profiles_handler(
             return crate::apierr::err(StatusCode::BAD_REQUEST, "Only files with .profraw extension are accepted");
         }
 
-        let data = match field.bytes().await {
-            Ok(b) => b,
-            Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, e),
-        };
-
         let clean_name = match std::path::Path::new(&file_name).file_name() {
             Some(n) => n.to_string_lossy(),
             None => continue,
@@ -114,8 +112,24 @@ pub async fn upload_profiles_handler(
 
         // Numbered: several runs usually leave files of the same name.
         let dest_path = upload.path.join(format!("{files_saved:02}-{clean_name}"));
-        if let Err(e) = std::fs::write(&dest_path, &data) {
-            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to save profile file: {}", e));
+        let failed = |e: std::io::Error| crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to save profile file: {}", e));
+        let mut file = match tokio::fs::File::create(&dest_path).await {
+            Ok(f) => f,
+            Err(e) => return failed(e),
+        };
+        loop {
+            use tokio::io::AsyncWriteExt;
+            let written = match field.chunk().await {
+                Ok(Some(data)) => file.write_all(&data).await,
+                Ok(None) => match file.flush().await {
+                    Ok(()) => break,
+                    e => e,
+                },
+                Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, e),
+            };
+            if let Err(e) = written {
+                return failed(e);
+            }
         }
         files_saved += 1;
     }
@@ -128,7 +142,7 @@ pub async fn upload_profiles_handler(
     let merged_path = upload.path.join("merged.profdata");
     let merged = {
         let (dir, out) = (upload.path.clone(), merged_path.clone());
-        tokio::task::spawn_blocking(move || crate::pgo::merge(&dir, &out)).await
+        tokio::task::spawn_blocking(move || merge_upload(&dir, &out)).await
     };
     match merged {
         Ok(Ok(())) => {}
@@ -150,6 +164,15 @@ pub async fn upload_profiles_handler(
         }
     }
     upload.keep = true;
+    let old = {
+        let conn = state.conn.lock().unwrap();
+        // A build that runs now may still read an earlier profile.
+        !optimization_runs(&conn, &instrument_job_id)
+    };
+    if old {
+        let kept = upload.path.clone();
+        tokio::task::spawn_blocking(move || remove_old_uploads(&profiles_dir, &kept, OLD_UPLOAD)).await.ok();
+    }
 
     // 8. Create and enqueue PGO Optimization Job
     let opt_job_id = uuid::Uuid::new_v4().to_string();
@@ -283,18 +306,65 @@ pub async fn get_merged_profile_handler(
         None => return crate::apierr::err(StatusCode::NOT_FOUND, "Merged profile data not generated yet"),
     };
 
-    if !merged_path.exists() {
-        return crate::apierr::err(StatusCode::NOT_FOUND, "Merged profile file does not exist on disk");
-    }
-
-    match std::fs::read(&merged_path) {
-        Ok(bytes) => (
+    match crate::routes::binary::file_body(&merged_path).await {
+        Ok((length, body)) => (
             StatusCode::OK,
-            [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
-            bytes,
+            [
+                (axum::http::header::CONTENT_TYPE, "application/octet-stream".to_string()),
+                (axum::http::header::CONTENT_LENGTH, length.to_string()),
+            ],
+            body,
         )
             .into_response(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            crate::apierr::err(StatusCode::NOT_FOUND, "Merged profile file does not exist on disk")
+        }
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to read profile: {}", e)),
+    }
+}
+
+/// How long the profile of an earlier upload stays, for a build that uses it.
+/// Longer than any build may take.
+const OLD_UPLOAD: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+/// Whether an optimized build from the profiles of `job` runs now. One that
+/// still waits reads the path of the newest profile when it starts.
+fn optimization_runs(conn: &rusqlite::Connection, job: &str) -> bool {
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM jobs WHERE pgo_source_job_id = ?1 AND status = 'building')", [job], |r| r.get(0))
+        .unwrap_or(true)
+}
+
+/// Removes the uploads in `dir` that nothing was written to for `age`, but
+/// never `kept`. A newer one may be of a request that runs now.
+fn remove_old_uploads(dir: &std::path::Path, kept: &std::path::Path, age: std::time::Duration) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|t| t >= age));
+        if old && entry.path() != kept {
+            std::fs::remove_dir_all(entry.path()).ok();
+        }
+    }
+}
+
+/// Merges the raw profiles in `dir` and removes them: only the result is used.
+fn merge_upload(dir: &std::path::Path, out: &std::path::Path) -> Result<(), String> {
+    crate::pgo::merge(dir, out)?;
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.path().extension().is_some_and(|e| e == "profraw") {
+            std::fs::remove_file(entry.path()).ok();
+        }
+    }
+    Ok(())
+}
+
+/// Refuses an upload that could use up the disk of the server.
+async fn room_for_upload(dir: &std::path::Path) -> Result<(), Response> {
+    // The body limit of the router, and as much again for the merged profile.
+    const UPLOAD: u64 = 100 << 20;
+    let dir = dir.to_path_buf();
+    let room = tokio::task::spawn_blocking(move || crate::room::Limits::from_env().room(&dir, UPLOAD)).await;
+    match room {
+        Ok(Err(e)) => Err(crate::apierr::err_code(StatusCode::SERVICE_UNAVAILABLE, crate::room::CODE_SERVER, e)),
+        _ => Ok(()),
     }
 }
 
@@ -327,7 +397,30 @@ fn inherited_settings(conn: &rusqlite::Connection, job: &str) -> Result<(Option<
 
 #[cfg(test)]
 mod tests {
-    
+    #[test]
+    fn only_old_uploads_are_removed() {
+        let d = std::env::temp_dir().join(format!("koval_uploads_{}", uuid::Uuid::new_v4()));
+        for n in ["earlier", "newest"] {
+            std::fs::create_dir_all(d.join(n)).unwrap();
+        }
+        super::remove_old_uploads(&d, &d.join("newest"), super::OLD_UPLOAD);
+        assert!(d.join("earlier").exists());
+        super::remove_old_uploads(&d, &d.join("newest"), std::time::Duration::ZERO);
+        assert!(!d.join("earlier").exists() && d.join("newest").exists());
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn an_earlier_profile_stays_while_a_build_may_read_it() {
+        let conn = crate::db::init_db(":memory:").unwrap();
+        let t = crate::db::insert_token(&conn, "h", "n", "2026-05-17T16:53:00Z").unwrap();
+        for (id, source) in [("i", None), ("o", Some("i"))] {
+            crate::db::insert_job(&conn, id, t, "p", "r", &Default::default(), "2026-05-17T16:53:00Z", "pgo_optimize", source).unwrap();
+        }
+        assert!(!super::optimization_runs(&conn, "i"));
+        crate::db::start_job(&conn, "o", "2026-05-17T16:53:00Z").unwrap();
+        assert!(super::optimization_runs(&conn, "i") && !super::optimization_runs(&conn, "o"));
+    }
 
     #[test]
     fn the_optimization_build_inherits_arguments_and_options() {
