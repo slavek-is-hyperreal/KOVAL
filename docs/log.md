@@ -7,7 +7,42 @@ The server writes one JSON object per line ([JSON Lines](https://jsonlines.org))
 The code of the form, the masking, the check and the reading is `formats/log/`; the writing is the server's `event_log.rs`.
 Schema: `formats/schema/koval-log.v1.schema.json`.
 
-The server does not write this log yet: the calls into it, `koval log`, the API and the panel page come with later tasks.
+## Where, and how it is set
+
+The server writes into `KOVAL_LOG_DIR`, by default `log` beside its database. The settings and their safe defaults stand in
+`deploy/systemd/server.env.example`: `KOVAL_LOG_FILE_MIB` (64), `KOVAL_LOG_REFUSED_MIB` and `_DAYS` (512, 730),
+`KOVAL_LOG_ORDINARY_MIB` and `_DAYS` (1024, 90), `KOVAL_LOG_ADDRESS_MIB` and `_DAYS` (256, 30), `KOVAL_LOG_RESERVE_MIB` (64),
+`KOVAL_LOG_FREE_MIB` (128). A value that cannot be read stops the start. The folder is 0750 and its files 0640.
+
+`server admin log check` checks the chains of the folder of the settings, `server admin log check FOLDER` those of a copy.
+It writes nothing, needs no database and may run while the server writes. 0: whole; 1: broken, or nothing to check.
+
+## What the server writes
+
+Changes of state (jobs, codes, passes, invitations, requests, break-glass, stored results) are noted by triggers of the
+database in the transaction that makes them, and written from these notes within a moment; a line waits while the log
+cannot be written and is not lost. A crash at the wrong moment writes such a line twice. On a line about an object, `person`
+is whose it is; who asked stands on the `access` line. `access` is written for requests that change something or give
+contents (programs, job logs), and for every refusal; lists and states that are only read are not, and status polls are a
+number per minute. The first request with a token is its `sign.in`. Not written yet: plugins, settings, acts that need a
+factor (they do not exist yet), how long a fetch took and what it fetched, and `koval log`, its API and the panel page.
+
+While the log cannot be written: no new job, no code, pass or invitation, no unblocking, and no role file that gives more
+than the one in force (`503` `KV-L0001`). Cancelling, blocking, withdrawing and a role file that only takes away go on; the
+answer then carries the header `koval-log: not-written` and the server's messages say it.
+
+## A class is closed after a damaged last line
+
+A class whose newest file ends in a whole line that is not a line of the log is closed at every start: nothing is added after
+something the server did not write. If it is `lasting` or `ordinary`, no new job starts. To mend it, as root:
+
+1. `server admin log check` names the file and the line.
+2. Stop the server and copy the whole folder away: it is the evidence.
+3. Take that line, and anything after it, out of the file, keeping the line end of the line before. Do not change any
+   other line.
+4. Start the server and run the check again. Say in your own records what was taken out and why.
+
+A half line without a line end needs none of this: the server moves it into `torn/` by itself.
 
 ## Files
 
