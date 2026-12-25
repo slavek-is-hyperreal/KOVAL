@@ -69,7 +69,7 @@ pub struct Route {
     pub people_only: bool,
     /// Counted in the bucket of cheap status polls.
     pub poll: bool,
-    handler: fn(MethodFilter) -> MethodRouter<AppState>,
+    pub(crate) handler: fn(MethodFilter) -> MethodRouter<AppState>,
 }
 
 const fn route(

@@ -1,12 +1,11 @@
 //! API tests of `GET /build/:id/log/stream` and `POST /build/:id/cancel`.
 
 use crate::queue::JobQueue;
-use crate::routes::{self, AppState};
+use crate::routes::AppState;
 use crate::{auth, db, live};
 use axum::{
     body::Body,
     http::{header, Request, StatusCode},
-    routing::{get, post},
     Router,
 };
 use futures_util::StreamExt;

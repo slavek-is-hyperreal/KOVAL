@@ -2,12 +2,11 @@
 //! instrumented job, and which files of which upload are merged.
 
 use crate::queue::{Job, JobQueue};
-use crate::routes::{self, AppState};
+use crate::routes::AppState;
 use crate::{auth, db};
 use axum::{
     body::Body,
     http::{header, Request, StatusCode},
-    routing::post,
     Router,
 };
 use serde_json::{json, Value};

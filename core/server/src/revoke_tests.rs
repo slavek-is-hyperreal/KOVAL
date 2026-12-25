@@ -2,12 +2,11 @@
 //! happens to the principal's jobs and webhooks.
 
 use crate::queue::{Job, JobQueue};
-use crate::routes::{self, AppState};
+use crate::routes::AppState;
 use crate::{auth, db, live, recovery, worker};
 use axum::{
     body::Body,
     http::{header, Request, StatusCode},
-    routing::{delete, post},
     Router,
 };
 use rusqlite::Connection;
