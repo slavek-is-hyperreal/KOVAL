@@ -131,6 +131,7 @@ pub async fn log_stream_handler(
         last_status: None,
         principal: caller.id,
         others: caller.others,
+        until: caller.until,
         checked: tokio::time::Instant::now(),
         out: VecDeque::new(),
         done: false,
@@ -174,8 +175,10 @@ struct Stream {
     mode: Mode,
     last_status: Option<(String, Option<&'static str>)>,
     principal: i64,
-    /// Whether the opening request reached others' jobs; not looked at again.
+    /// Whether the opening request reached others' jobs, and until when its
+    /// token holds.
     others: bool,
+    until: Option<u64>,
     /// When the caller's access was last checked.
     checked: tokio::time::Instant,
     out: VecDeque<Event>,
@@ -230,9 +233,10 @@ impl Stream {
             return true;
         }
         self.checked = tokio::time::Instant::now();
+        let others = crate::rights::others_until(self.others, self.until, crate::clock::unix_now());
         let conn = self.state.conn.lock().unwrap_or_else(|e| e.into_inner());
         db::principal_is_active(&conn, self.principal, crate::clock::now()).unwrap_or(false)
-            && db::job_accessible_to(&conn, &self.job_id, self.principal, self.others).unwrap_or(false)
+            && db::job_accessible_to(&conn, &self.job_id, self.principal, others).unwrap_or(false)
     }
 
     /// Starts the line numbers again; a client that already has lines is told.

@@ -48,7 +48,8 @@ pub enum Again {
     /// still active. A role taken away does not stop a job that waits.
     WhenTheJobStarts,
     /// A live log: every 15 seconds, whether the account is still active. The
-    /// rights stay the opening request's until it ends.
+    /// rights stay the opening request's; a log of somebody else's job ends
+    /// with the token that opened it.
     WhileItStreams,
 }
 
@@ -237,11 +238,11 @@ fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, R
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     let mut caller = if row.pass && raw.starts_with(PASS_PREFIX) {
         let pass = passes::pass_of(state, &conn, raw, row.poll)?;
-        Caller { id: pass.owner, name: String::new(), kind: Kind::Pass, rights: Rights::of_pass(), others: false, pass: Some(pass) }
+        Caller { id: pass.owner, name: String::new(), kind: Kind::Pass, rights: Rights::of_pass(), others: false, until: None, pass: Some(pass) }
     } else {
         let who = auth::authenticate(&state.auth, &conn, raw, crate::clock::now(), state.rate_limit_limit, row.poll)
             .map_err(|e| auth::error_response(&e))?;
-        Caller { id: who.token.id, name: who.token.name, kind: who.kind, rights: who.rights, others: false, pass: None }
+        Caller { id: who.token.id, name: who.token.name, kind: who.kind, rights: who.rights, others: false, until: who.until, pass: None }
     };
     for &(name, scope) in needs {
         if !caller.rights.allows(name, scope) {
