@@ -8,7 +8,7 @@ use koval_plugin_format::manifest::{Detect, Hook};
 
 use super::{BuildBackend, BuildError, BuildOutput, BuildRequest, Detection, Language};
 use crate::sandbox::Config;
-use crate::worker::{RunError, VmJob, VmRun};
+use crate::worker::{add_hardware_json, finish_vm_run, RunError, VmJob, VmRun};
 use crate::worker::{read_project_file, run_with_timeout, truncate_stderr};
 
 pub struct RustBackend;
@@ -65,13 +65,15 @@ impl BuildBackend for RustBackend {
 
     fn run_in_vm(
         &self,
-        _cfg: &Config,
-        _v: &VmJob,
-        _vendor: Option<&Path>,
-        _vm_id: &str,
-        _with_swarog: bool,
+        cfg: &Config,
+        v: &VmJob,
+        vendor: Option<&Path>,
+        vm_id: &str,
+        with_swarog: bool,
     ) -> Result<VmRun, RunError> {
-        unimplemented!("moved here by the next commit")
+        let mode = v.detection.rust_mode().ok_or_else(|| "rust backend given a non-Rust detection".to_string())?;
+        let vendor = vendor.ok_or_else(|| "rust backend given no vendored dependencies".to_string())?;
+        run_in_vm(cfg, v, mode, vendor, vm_id, with_swarog)
     }
 
     fn build_system(&self, detection: &Detection) -> String {
@@ -457,6 +459,76 @@ pub fn run_cargo_build(
     timeout_secs: u64,
 ) -> Result<std::process::Output, std::io::Error> {
     run_with_timeout("cargo", cargo_args, envs, build_dir, timeout_secs)
+}
+
+/// One cargo build in a microVM, with or without SWARog. Every path handed to
+/// the guest is a guest path.
+fn run_in_vm(
+    cfg: &Config,
+    v: &VmJob,
+    mode: &crate::backend::rust::BuildMode,
+    vendor_dir: &Path,
+    vm_id: &str,
+    with_swarog: bool,
+) -> Result<VmRun, RunError> {
+    use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META, GUEST_VENDOR};
+
+    let target = if with_swarog { Some(swarog_target(v.job.target.as_deref())) } else { v.job.target.as_deref() };
+
+    // 1. Flags and environment with guest paths.
+    let mut flags = v.rustflags.to_string();
+    let mut meta_files = Vec::new();
+    if let Some(p) = v.pgo_merged {
+        flags = flags.replace(&*p.to_string_lossy(), &format!("{}/merged.profdata", GUEST_META));
+        meta_files.push(("merged.profdata".to_string(), p.to_path_buf()));
+    }
+    let mut env = v.build_config.env.clone();
+    add_hardware_json(v, &mut env, &mut meta_files).map_err(RunError::infrastructure)?;
+    let mut env = prepare_cargo_envs(&env, &flags, target);
+    if with_swarog {
+        env.extend(v.swarog.ok_or_else(|| "SWARog build without a plan".to_string())?.pass_env());
+    }
+    env.insert("SOURCE_DATE_EPOCH".to_string(), v.source_date_epoch.to_string());
+
+    // 2. cargo arguments: offline, locked, vendored sources only.
+    let features_joined = v.build_config.features.join(",");
+    let mut args: Vec<String> = prepare_cargo_args(mode, &v.build_config.features, &features_joined, target)
+        .into_iter()
+        .map(String::from)
+        .collect();
+    for a in [
+        "--offline".to_string(),
+        "--locked".to_string(),
+        "--config".to_string(),
+        "source.crates-io.replace-with=\"vendored-sources\"".to_string(),
+        "--config".to_string(),
+        format!("source.vendored-sources.directory=\"{}\"", GUEST_VENDOR),
+    ] {
+        args.push(a);
+    }
+    let collect = match mode {
+        BuildMode::SpecificBinary(n) | BuildMode::PackageBinary(_, n) | BuildMode::SinglePackage(n) => Collect::Single(n.clone()),
+        // cargo builds only the named binaries: all it built is returned.
+        _ => Collect::Multi,
+    };
+    let run = crate::sandbox::run_build(
+        cfg,
+        &VmBuild {
+            guest: Guest::Rust,
+            job_id: vm_id,
+            src: v.build_dir,
+            vendor: Some(vendor_dir),
+            meta_files,
+            env: &env,
+            cargo_args: &args,
+            collect,
+            target,
+            timeout_secs: v.timeout_secs,
+            time_travel: v.time_travel,
+            ext_link: None,
+        },
+    );
+    finish_vm_run(cfg, v, vm_id, with_swarog, run, "Cargo compilation")
 }
 
 #[cfg(test)]

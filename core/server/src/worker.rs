@@ -644,91 +644,19 @@ fn time_travel_report(v: &VmJob, out_dir: &Path) -> Result<Option<crate::timetra
 /// Builds in a microVM, checks the result against the target (`build_checked`)
 /// and packages the returned artifacts.
 fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<VmBuilt, String> {
-    match v.detection {
-        // No fetch phase: the guest has no network and the project vendors
-        // its dependencies. The guest script configures, builds and installs
-        // out of tree.
-        Detection::C(_) => build_checked(v, &|vm_id, with_swarog| v.detection.backend().run_in_vm(cfg, v, None, vm_id, with_swarog)),
-        // Fetch phase once (crates.io only, vendored in a bwrap sandbox),
-        // also when the project is built twice.
-        Detection::Rust(mode) => {
+    // The core runs the fetcher the language names (`language.fetch`), once,
+    // also when the project is built twice. `cargo`: crates.io only, vendored
+    // in a bwrap sandbox. `none`: the project brings its dependencies.
+    let backend = v.detection.backend();
+    let vendored = match backend.language().fetch.as_str() {
+        "cargo" => {
             let fetch_dir = v.meta_dir.join("fetch");
             std::fs::create_dir_all(&fetch_dir).map_err(|e| format!("Failed to create fetch directory: {}", e))?;
-            let vendored = crate::fetch::vendor_dependencies(v.build_dir, &fetch_dir, fetch_timeout_secs())?;
-            build_checked(v, &|vm_id, with_swarog| run_rust_in_vm(cfg, v, mode, &vendored.vendor_dir, vm_id, with_swarog))
+            Some(crate::fetch::vendor_dependencies(v.build_dir, &fetch_dir, fetch_timeout_secs())?.vendor_dir)
         }
-    }
-}
-
-/// One cargo build in a microVM, with or without SWARog. Every path handed to
-/// the guest is a guest path.
-fn run_rust_in_vm(
-    cfg: &crate::sandbox::Config,
-    v: &VmJob,
-    mode: &crate::backend::rust::BuildMode,
-    vendor_dir: &Path,
-    vm_id: &str,
-    with_swarog: bool,
-) -> Result<VmRun, RunError> {
-    use crate::backend::rust::{prepare_cargo_args, prepare_cargo_envs, swarog_target, BuildMode};
-    use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META, GUEST_VENDOR};
-
-    let target = if with_swarog { Some(swarog_target(v.job.target.as_deref())) } else { v.job.target.as_deref() };
-
-    // 1. Flags and environment with guest paths.
-    let mut flags = v.rustflags.to_string();
-    let mut meta_files = Vec::new();
-    if let Some(p) = v.pgo_merged {
-        flags = flags.replace(&*p.to_string_lossy(), &format!("{}/merged.profdata", GUEST_META));
-        meta_files.push(("merged.profdata".to_string(), p.to_path_buf()));
-    }
-    let mut env = v.build_config.env.clone();
-    add_hardware_json(v, &mut env, &mut meta_files).map_err(RunError::infrastructure)?;
-    let mut env = prepare_cargo_envs(&env, &flags, target);
-    if with_swarog {
-        env.extend(v.swarog.ok_or_else(|| "SWARog build without a plan".to_string())?.pass_env());
-    }
-    env.insert("SOURCE_DATE_EPOCH".to_string(), v.source_date_epoch.to_string());
-
-    // 2. cargo arguments: offline, locked, vendored sources only.
-    let features_joined = v.build_config.features.join(",");
-    let mut args: Vec<String> = prepare_cargo_args(mode, &v.build_config.features, &features_joined, target)
-        .into_iter()
-        .map(String::from)
-        .collect();
-    for a in [
-        "--offline".to_string(),
-        "--locked".to_string(),
-        "--config".to_string(),
-        "source.crates-io.replace-with=\"vendored-sources\"".to_string(),
-        "--config".to_string(),
-        format!("source.vendored-sources.directory=\"{}\"", GUEST_VENDOR),
-    ] {
-        args.push(a);
-    }
-    let collect = match mode {
-        BuildMode::SpecificBinary(n) | BuildMode::PackageBinary(_, n) | BuildMode::SinglePackage(n) => Collect::Single(n.clone()),
-        // cargo builds only the named binaries: all it built is returned.
-        _ => Collect::Multi,
+        _ => None,
     };
-    let run = crate::sandbox::run_build(
-        cfg,
-        &VmBuild {
-            guest: Guest::Rust,
-            job_id: vm_id,
-            src: v.build_dir,
-            vendor: Some(vendor_dir),
-            meta_files,
-            env: &env,
-            cargo_args: &args,
-            collect,
-            target,
-            timeout_secs: v.timeout_secs,
-            time_travel: v.time_travel,
-            ext_link: None,
-        },
-    );
-    finish_vm_run(cfg, v, vm_id, with_swarog, run, "Cargo compilation")
+    build_checked(v, &|vm_id, with_swarog| backend.run_in_vm(cfg, v, vendored.as_deref(), vm_id, with_swarog))
 }
 
 /// Writes the job's hardware profile for the guest (`KOVAL_HARDWARE_JSON`).
