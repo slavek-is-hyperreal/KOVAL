@@ -77,8 +77,6 @@ enum PluginSubcommands {
 }
 
 pub fn run(args: PluginArgs) -> Result<Done, KovalError> {
-    // The temporary folders are removed also after Ctrl+C.
-    image::catch_interrupts();
     match args.command {
         PluginSubcommands::Keygen { publisher, name, keys } => author::keygen(&publisher, &name, &keys),
         PluginSubcommands::Pack { dir, publisher, output } => author::pack(&dir, &publisher, &output),

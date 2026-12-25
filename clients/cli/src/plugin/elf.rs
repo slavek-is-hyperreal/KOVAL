@@ -69,8 +69,9 @@ struct Section {
     link: u64,
 }
 
+/// `None`: not an ELF file, or one of a form that is not read.
 pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
-    if !is_elf(data) || data.len() < 52 {
+    if !is_elf(data) || data.len() < 52 || !matches!(data[5], 1 | 2) {
         return None;
     }
     let wide = match data[4] {
@@ -83,6 +84,11 @@ pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
     let word = |at32: u64, at64: u64| if wide { n(at64, 8) } else { n(at32, 4) };
     let half = |at32: u64, at64: u64| if wide { n(at64, 2) } else { n(at32, 2) };
     let machine = n(18, 2) as u16;
+    // An x86 program that calls itself big-endian, or 64-bit for a 32-bit
+    // processor.
+    if big && matches!(number(data, 18, 2, false), 3 | 62) || machine == 3 && wide {
+        return None;
+    }
     let (phoff, shoff) = (word(28, 32), word(32, 40));
     let (phsize, phnum) = (half(42, 54), half(44, 56));
     let (shsize, shnum) = (half(46, 58), half(48, 60));
@@ -113,6 +119,10 @@ pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
         });
     }
     elf.sections = sections.len();
+    // A program (ET_EXEC, ET_DYN) without anything to load.
+    if matches!(n(16, 2), 2 | 3) && !segments.iter().any(|s| s.kind == 1) {
+        elf.unclear = Some("format");
+    }
 
     // The loader reads the program headers and no section: what it makes
     // executable is read whole. The executable sections are read a second
@@ -149,6 +159,9 @@ pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
         }
     }
 
+    // Where the loader finds what stands at an address.
+    let offset_of = |address: u64| loads.iter().find(|s| address >= s.address && address - s.address < s.size).map(|s| s.offset.saturating_add(address - s.address));
+
     // SHT_DYNSYM, one only.
     let mut tables = sections.iter().filter(|s| s.kind == 11);
     let table = tables.next();
@@ -176,6 +189,15 @@ pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
         }
     }
 
+    // The loader goes by addresses: what was read by an offset has to be what
+    // it finds there.
+    if segments.iter().any(|s| s.kind == 2) {
+        let astray = |address: u64, offset: u64| offset_of(address) != Some(offset);
+        if table.is_some_and(|t| astray(t.address, t.offset)) || strings.is_some_and(|s| astray(s.address, s.offset)) || segments.iter().any(|s| s.kind == 2 && astray(s.address, s.offset)) {
+            elf.unclear = Some("symbols");
+        }
+    }
+
     // The loader's own table of the symbols has to be the one that was read.
     let mut dynamic = segments.iter().filter(|s| s.kind == 2);
     if let Some(d) = dynamic.next() {
@@ -198,7 +220,6 @@ pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
             elf.unclear = Some("symbols");
         }
         // No relocation may name a symbol behind the end of that table.
-        let offset_of = |address: u64| loads.iter().find(|s| address >= s.address && address - s.address < s.size).map(|s| s.offset + (address - s.address));
         let rela = get(20) == Some(7);
         let pieces = [(get(7), get(8), true), (get(17), get(18), false), (get(23), get(2), rela)];
         let mut left = 4 * MAX_ENTRIES;

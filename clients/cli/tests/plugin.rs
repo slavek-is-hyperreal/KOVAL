@@ -811,3 +811,42 @@ fn p16_a_look_alike_name_is_shown_as_what_it_is() {
 fn not_harmless_named(path: &str) -> Run {
     check(&package("1.0.0", &Image::honest().with(path, &elf(HONEST, &[], &[], false))), &[])
 }
+
+/// The loader goes by addresses: a table read by its offset can be a decoy.
+#[test]
+fn p04_a_symbol_table_that_is_not_where_its_address_says() {
+    let mut program = elf(HONEST, &["socket"], &[], true);
+    let headers = sections_at(&program);
+    let get = |p: &[u8], at: usize| u64::from_le_bytes(p[at..at + 8].try_into().unwrap());
+    let (symbols, names) = (headers + 2 * 64, headers + 3 * 64);
+    let (at_symbols, at_names) = (get(&program, symbols + 24), get(&program, names + 24));
+    put64(&mut program, symbols + 16, 0x400000 + at_symbols);
+    put64(&mut program, names + 16, 0x400000 + at_names);
+    let table = program.len() as u64;
+    for n in [6u64, 0x400000 + at_symbols, 5, 0x400000 + at_names, 0, 0] {
+        program.extend_from_slice(&n.to_le_bytes());
+    }
+    let header = 64 + 56;
+    program[header..header + 4].copy_from_slice(&2u32.to_le_bytes());
+    put64(&mut program, header + 8, table);
+    put64(&mut program, header + 32, 48);
+    // The section points at an empty table elsewhere.
+    let decoy = program.len() as u64;
+    program.extend_from_slice(&[0; 24]);
+    put64(&mut program, symbols + 24, decoy);
+    put64(&mut program, symbols + 32, 24);
+    let r = not_harmless(&program);
+    assert_eq!(r.code, 21, "{}", r.out);
+}
+
+#[test]
+fn p04_a_program_that_cannot_be_read_as_one_is_said() {
+    let mut odd = elf(SOCKET, &[], &[], true);
+    odd[4] = 0;
+    let r = not_harmless(&odd);
+    assert_eq!(r.code, 21, "{}", r.out);
+    // Nothing to load.
+    let mut empty = elf(SOCKET, &[], &[], true);
+    empty[56] = 0;
+    assert_eq!(not_harmless(&empty).code, 21);
+}

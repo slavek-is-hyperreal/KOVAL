@@ -432,8 +432,10 @@ pub fn inspect(path: &str, data: &[u8]) -> Vec<Seen> {
     if is_script(path, data) {
         script(data, &mut seen);
     } else {
-        if let Some(elf) = elf::parse(data) {
-            program(data, &elf, &mut seen);
+        match elf::parse(data) {
+            Some(elf) => program(data, &elf, &mut seen),
+            None if elf::is_elf(data) => seen.push(Seen::Unclear { why: "format" }),
+            None => {}
         }
         let mut found = hosts(data);
         found.sort();

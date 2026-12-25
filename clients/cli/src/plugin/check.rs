@@ -333,13 +333,25 @@ impl Look<'_> {
                     if mode & 0o400 == 0 {
                         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode | 0o400));
                     }
-                    let inner = relative.to_string_lossy();
-                    let package = packages.as_ref().map(|p| p.contains(inner.as_ref()));
+                    let inner = spelled(&relative);
+                    let package = packages.as_ref().map(|p| p.contains(&inner));
                     self.open(&path, &format!("{prefix}/{inner}"), mode, package);
                 }
             }
         }
     }
+}
+
+/// A path as text that no two paths share: a byte that is not UTF-8 is
+/// written out.
+fn spelled(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut out = String::new();
+    for part in path.as_os_str().as_bytes().utf8_chunks() {
+        out.push_str(part.valid());
+        part.invalid().iter().for_each(|b| out.push_str(&format!("\\x{b:02x}")));
+    }
+    out
 }
 
 /// A secret key of KOVAL: by its name, or because it is the secret of one of
@@ -593,6 +605,8 @@ fn changes(new: &Manifest, old: &Manifest, findings: &mut Findings) {
 }
 
 pub fn run(file: &Path, publisher: Option<&Path>, against: Option<&Path>, all: bool) -> Result<Done, KovalError> {
+    // The temporary folders are removed also after Ctrl+C.
+    image::catch_interrupts();
     let publishers = match publisher {
         Some(p) => {
             let mut set = Publishers::new();
@@ -607,9 +621,13 @@ pub fn run(file: &Path, publisher: Option<&Path>, against: Option<&Path>, all: b
         return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the file given with --against is not a package that can be read")));
     }
     let known = old.as_ref().map(|o| o.findings.keys.clone());
+    let stopped = || image::STOP.load(std::sync::atomic::Ordering::SeqCst).then(|| KovalError::new(ErrorCode::Interrupted, text!("stopped before the check was done")));
+    if let Some(e) = stopped() {
+        return Err(e);
+    }
     let new = examine(file, publishers.as_ref(), &temp.0.join("new"), known)?;
-    if image::STOP.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err(KovalError::new(ErrorCode::Interrupted, text!("stopped before the check was done")));
+    if let Some(e) = stopped() {
+        return Err(e);
     }
     let mut findings = new.findings;
     let mut older = None;

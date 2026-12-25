@@ -417,6 +417,7 @@ fn sentence(f: &Finding) -> String {
             "too_large" => tr!("NOT JUDGED, too large to read here: {file}", file),
             "total" => tr!("NOT JUDGED, the package holds more than is read; from here: {file}", file),
             "limit" => tr!("NOT JUDGED, the reading stopped at a limit of memory or time: much was not looked at"),
+            "format" => tr!("NOT JUDGED, a program of a form that cannot be read: {file}", file),
             "symbols" => tr!("NOT JUDGED, the program's symbol tables disagree or are cut: {file}", file),
             "overlap" => tr!("NOT JUDGED, the program's executable parts overlap or are cut: {file}", file),
             "trailing" => tr!("NOT JUDGED, there are bytes after the end of the file system: {file}", file),
