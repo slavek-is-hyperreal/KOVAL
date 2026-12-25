@@ -106,7 +106,7 @@ impl DangerousAct for Purge {
         Ok(())
     }
     fn look(&self, _: &Connection, asked: &Asked) -> Result<Snapshot, Stop> {
-        let named = act::Named { count: Some(1), ..Default::default() };
+        let named = act::Named { count: Some(1), object: koval_log::event::Ident::new("results"), ..Default::default() };
         Ok(Snapshot { facts: json!({"file": asked.object}), name: "purge".into(), lines: Vec::new(), moment: Vec::new(), named })
     }
     fn apply(&self, _: &Connection, a: &Approval) -> Result<act::After, String> {
@@ -486,7 +486,7 @@ fn without_a_factor_nothing_is_learned_from_an_approval() {
     let w = World::new();
     let admin = w.admin("anna");
     let n = w.wish(admin, "policy.write", "new");
-    let shown = Shown { number: n.clone(), digest: "x".into(), word: "x".into(), text: Line { en: "".into(), pl: "".into() }, until: 0 };
+    let shown = Shown { number: n.clone(), digest: "x".into(), word: "x".into(), text: Line { en: "".into(), pl: "".into() }, address: String::new(), until: 0 };
     no!(w.approve(&koval(admin), &n, &shown, Proof::Phone(Zeroizing::new("bad".into()))), No::Proof(NoProof::Wrong));
     let real = w.text(admin, &n);
     for s in [&shown, &real] {
@@ -717,7 +717,8 @@ fn an_act_that_takes_no_phone_code() {
     let proof = Proof::Computer(signed(admin, &n, &shown.digest, &shown.text.en, &shown.text.pl, 1));
     w.approve(&koval(admin), &n, &shown, proof).unwrap();
     assert!(!file.exists());
-    assert_eq!(w.lines("act.begun")[0].count, Some(1));
+    let begun = &w.lines("act.begun")[0];
+    assert_eq!((begun.count, begun.what.as_deref()), (Some(1), Some("results")));
     clean(w);
 }
 
@@ -916,13 +917,14 @@ fn text_word_and_digest_are_the_same_on_both_surfaces_and_in_both_languages() {
         let in_koval = w.text(admin, &n);
         let in_panel = w.show(&who(admin, "koval-panel", PANEL_OPEN), &n, None).unwrap();
         assert_eq!(in_koval, in_panel);
+        assert_eq!(in_koval.address, "192.0.2.7");
         let Line { en, pl } = &in_koval.text;
         assert_eq!(en.split("\n\n").count(), pl.split("\n\n").count());
         for (e, p) in en.split("\n\n").zip(pl.split("\n\n")) {
             assert_ne!(e, p, "not translated");
         }
         for t in [en, pl] {
-            assert!(t.contains("https://koval.example") && t.contains(act) && t.contains("\"gui\"") && t.contains("192.0.2.7"), "{t}");
+            assert!(t.contains("https://koval.example") && t.contains(act) && t.contains("\"gui\"") && !t.contains("192.0.2.7"), "{t}");
             assert!(!t.contains('\u{202e}') && !t.contains('{'), "{t}");
         }
         assert!(en.contains("not proven") && pl.contains("niepotwierdzony"), "{pl}");
@@ -964,7 +966,7 @@ fn a_begun_line_without_a_wish_ends_by_its_mark() {
     let w = World::new();
     let active = w.person("eva");
     for mark in [true, false] {
-        let begun = w.log.begun_with(&by(1), LogAct::RightsGrant, Factor::Root, Some(active as u64), None, Digest::of(&[u8::from(mark)]));
+        let begun = w.log.begun_with(&by(1), LogAct::RightsGrant, Factor::Root, &act::Named { target: Some(active as u64), ..Default::default() }, Digest::of(&[u8::from(mark)]));
         assert!(begun.is_some());
         if mark {
             crate::logbook::committed(&locked(&w.conn), &begun).unwrap();
@@ -1016,6 +1018,7 @@ fn an_address_is_kept_thirty_days_also_of_what_was_done() {
     assert_eq!(w.stored(&n), Status::Approved);
     let row = whole_row(&w, &n);
     assert!(!row.contains("192.0.2.7"), "{row}");
+    clean(w);
 }
 
 /// Whoever is to be blocked signs in again and again, each time under another

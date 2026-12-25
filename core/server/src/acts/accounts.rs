@@ -181,22 +181,27 @@ impl DangerousAct for AdminLock {
         if remain.is_empty() {
             return Err(Stop::Impossible(text!("This is the last administrator: only root on the server can block them.").into()));
         }
-        let names = remain.iter().map(|r| format!("{} {}", r.id, quoted(&r.name))).collect::<Vec<_>>().join(", ");
-        let mut lines: Vec<Line> = vec![text!("This ADMINISTRATOR is blocked and can do nothing any more.").into(), a.who()];
+        // Names and rights change with each sign-in: whoever is to be blocked
+        // could put it off for ever. They are shown, and are no difference.
+        let ids = remain.iter().map(|r| r.id.to_string()).collect::<Vec<_>>().join(", ");
+        let names = [&a].into_iter().chain(&remain).map(|r| format!("{} {}", r.id, quoted(&r.name))).collect::<Vec<_>>().join(", ");
+        let (id, subject, issuer) = (a.id, quoted(&a.subject), quoted(&a.issuer));
+        let mut lines: Vec<Line> = vec![
+            text!("This ADMINISTRATOR is blocked and can do nothing any more.").into(),
+            text!("Account {id}: number {subject} at {issuer}.", id, subject, issuer).into(),
+        ];
         if a.id == asked.by {
             lines.push(text!("This is YOUR OWN account.").into());
         }
         lines.push(text!("Their waiting and running jobs end, their webhooks, codes, passes and invitations too. That is not brought back.").into());
-        lines.push(text!("Administrators that remain: {names}.", names).into());
+        lines.push(text!("Administrators that remain: accounts {ids}.", ids).into());
         lines.push(text!("Way back: one of them gives the account its rights back.").into());
         let running: i64 = tx.query_row("SELECT COUNT(*) FROM jobs WHERE token_id = ?1 AND status IN ('queued', 'building')", [a.id], |r| r.get(0))?;
-        let mut facts = a.facts();
-        facts["remain"] = remain.iter().map(|r| json!({"id": r.id, "name": r.name})).collect();
         Ok(Snapshot {
-            facts,
+            facts: json!({"id": a.id, "issuer": a.issuer, "subject": a.subject, "remain": remain.iter().map(|r| r.id).collect::<Vec<_>>()}),
             name: a.word(),
             lines,
-            moment: vec![text!("Jobs that end now: {running}.", running).into()],
+            moment: vec![text!("Names of these accounts now: {names}.", names).into(), text!("Jobs that end now: {running}.", running).into()],
             named: a.named(),
         })
     }

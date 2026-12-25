@@ -79,6 +79,7 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             en TEXT,
             pl TEXT,
             factor TEXT,
+            proof TEXT,
             disowned INTEGER NOT NULL DEFAULT 0,
             ended_at INTEGER
         );
@@ -227,6 +228,9 @@ pub struct Shown {
     pub digest: String,
     pub word: String,
     pub text: Line,
+    /// Where the request came from. Beside the text, not in it: the text is
+    /// kept for ever, an address thirty days.
+    pub address: String,
     pub until: i64,
 }
 
@@ -666,12 +670,12 @@ impl Engine {
         let mut lines = vec![Line::from(text!("KOVAL server {server}: dangerous act {act}.", server = self.server, act = wish.act))];
         lines.extend(snapshot.lines);
         lines.extend(snapshot.moment);
-        let (client, address) = (act::quoted(&wish.client), &wish.address);
+        let client = act::quoted(&wish.client);
         let when = crate::clock::Timestamp::from_second(wish.asked_at).map(crate::clock::stored).unwrap_or_default();
         lines.push(Line::from(if wish.place {
-            text!("Asked for by the program {client}, proven by its key, from {address}, {when}.", client, address, when)
+            text!("Asked for by the program {client}, proven by its key, {when}.", client, when)
         } else {
-            text!("Asked for by a program that calls itself {client} (not proven), from {address}, {when}.", client, address, when)
+            text!("Asked for by a program that calls itself {client} (not proven), {when}.", client, when)
         }));
         let join = |of: fn(&Line) -> &str| lines.iter().map(of).collect::<Vec<_>>().join("\n\n");
         let text = Line { en: join(|l| &l.en), pl: join(|l| &l.pl) };
@@ -683,7 +687,7 @@ impl Engine {
             params![wish.id, hex, word, text.en, text.pl, steady, until],
         )?;
         let holds = (steady + SHOWN_MS).min(until);
-        Ok(Shown { number: wish.number.clone(), digest: hex, word, text, until: self.on_the_wall(holds) })
+        Ok(Shown { number: wish.number.clone(), digest: hex, word, text, address: wish.address.clone(), until: self.on_the_wall(holds) })
     }
 
     /// The text of the person's own wish. `may`: whether this request has the
@@ -870,7 +874,12 @@ impl Engine {
                 if let Some(work) = &after.later {
                     tx.execute("INSERT INTO act_work (act, work) VALUES (?1, ?2)", params![wish.act, work.to_string()])?;
                 }
-                tx.execute("UPDATE acts SET factor = ?2 WHERE id = ?1", params![wish.id, used.factor.word()])?;
+                // The signature of a computer stays as evidence; a code is none.
+                let signature = match &sent.proof {
+                    Proof::Computer(text) => Some(text),
+                    Proof::Phone(_) => None,
+                };
+                tx.execute("UPDATE acts SET factor = ?2, proof = ?3 WHERE id = ?1", params![wish.id, used.factor.word(), signature])?;
                 end(&tx, wish.id, Status::Approved, now)?;
                 crate::logbook::committed(&tx, &begun)?;
                 tx.execute_batch("RELEASE act")
@@ -976,7 +985,7 @@ impl Logbook {
     /// The line before a dangerous act, on disk when this returns. `None`: it
     /// could not be written, or there is no log, so the act must not happen.
     fn act_begun(&self, entry: &Entry, act: &str, factor: Factor, s: &Snapshot, digest: &str) -> Option<Begun> {
-        self.begun_with(entry, LogAct::of_word(act)?, factor, s.named.target, s.named.count, Digest::parse(digest)?)
+        self.begun_with(entry, LogAct::of_word(act)?, factor, &s.named, Digest::parse(digest)?)
     }
 }
 

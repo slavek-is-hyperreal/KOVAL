@@ -222,7 +222,7 @@ async fn the_whole_way_and_every_other_surface() {
     let in_panel = json_of(&body);
     assert_eq!((status, headers["cache-control"].to_str().unwrap()), (200, "no-store"));
     let in_koval = json_of(&n.send("POST", &path("show"), &n.admin("koval-cli"), "place", &proof("ok-3")).await.2);
-    for field in ["snapshot", "word", "text", "number"] {
+    for field in ["snapshot", "word", "text", "number", "address"] {
         assert_eq!(in_panel[field], in_koval[field], "{field}");
     }
     assert!(in_koval["text"]["en"].as_str().unwrap().contains("\"bob\"") && in_koval["text"]["pl"].as_str().unwrap().contains("zablokowane"));

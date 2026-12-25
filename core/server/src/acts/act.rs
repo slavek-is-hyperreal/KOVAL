@@ -4,7 +4,7 @@
 
 use crate::rolemap::Scope;
 use koval_lang::{Lang, Text};
-use koval_log::event::{Factor, ForeignKey, Plugin};
+use koval_log::event::{Factor, ForeignKey, Ident, Plugin};
 use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::Value;
@@ -66,6 +66,8 @@ pub struct After {
 /// How the log names the object of an act.
 #[derive(Debug, Clone, Default)]
 pub struct Named {
+    /// What has a name the core knows, such as the id of a signing key.
+    pub object: Option<Ident>,
     /// An account or another number of the database.
     pub target: Option<u64>,
     pub plugin: Option<Plugin>,
@@ -100,7 +102,8 @@ pub struct Snapshot {
     /// What will happen, to what, and what cannot be undone. Made from `facts`
     /// alone; words of strangers go through [`quoted`].
     pub lines: Vec<Line>,
-    /// Shown too, but no difference when it changes: how many jobs stop now.
+    /// Shown too, but no difference when it changes: how many jobs stop now,
+    /// and whatever the one an act is against can change at will.
     pub moment: Vec<Line>,
     pub named: Named,
 }

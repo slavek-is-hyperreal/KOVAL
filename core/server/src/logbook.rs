@@ -311,8 +311,8 @@ dziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
 
     /// The same for an act that a factor approved, with its snapshot. `None`:
     /// not on disk, or there is no log at all; then it must not happen.
-    pub fn begun_with(&self, entry: &Entry, act: Act, factor: Factor, target: Option<u64>, count: Option<u64>, snapshot: Digest) -> Option<Begun> {
-        self.log()?.begun(entry, act, factor, None, target, Some((count, snapshot))).ok().filter(|b| b.id.is_some())
+    pub fn begun_with(&self, entry: &Entry, act: Act, factor: Factor, named: &crate::acts::act::Named, snapshot: Digest) -> Option<Begun> {
+        self.log()?.begun(entry, act, factor, named.object.clone(), named.target, Some((named.count, snapshot))).ok().filter(|b| b.id.is_some())
     }
 
     /// Adds words of a stranger, masked. Without a log they are left out.

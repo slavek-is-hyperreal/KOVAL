@@ -38,7 +38,7 @@ fn refusal(status: StatusCode, code: &str, reason: &str, message: &str, wait_s: 
 }
 
 fn shown(s: &Shown) -> Value {
-    json!({"number": s.number, "snapshot": s.digest, "word": s.word, "text": both(&s.text), "until": time(s.until)})
+    json!({"number": s.number, "snapshot": s.digest, "word": s.word, "text": both(&s.text), "address": s.address, "until": time(s.until)})
 }
 
 /// Whole seconds, so that every answer has the same length.

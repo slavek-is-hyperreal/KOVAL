@@ -74,14 +74,15 @@ These need a proof by the program's own key; for every other program they answer
 | Route | Body | Answer |
 |---|---|---|
 | `GET /acts` | | what waits for this person: number, act, program, whether it is proven, address, time |
-| `POST /acts/{number}/show` | `{}` with the administrator's part open, else `{"proof": …}` | `number`, `snapshot`, `word`, `text` (`en`, `pl`), `until` |
+| `POST /acts/{number}/show` | `{}` with the administrator's part open, else `{"proof": …}` | `number`, `snapshot`, `word`, `text` (`en`, `pl`), `address`, `until` |
 | `POST /acts/{number}/approve` | `{"snapshot": …, "word": …, "proof": …}`, and `secrets` where the act takes them | 200 when it is done |
 | `POST /acts/{number}/refuse` | as `show` | this wish ends |
 | `POST /acts/{number}/disown` | as `show` | "I did not ask for this": all wishes of that program end, and it is stopped for a day |
 
 `proof` is `{"phone": "123456"}` or `{"computer": "koval1-act.…"}`.
 
-- **Show `text` whole and add none of your own.** The person types `word`, such as `account 17 7K2M`; then comes a **new** proof.
+- **Show `text` whole and add none of your own**, but for `address`: where the request came from. It stands beside the text because it is
+  deleted after 30 days, and the text of an approved act is kept. The person types `word`, such as `account 17 7K2M`; then comes a **new** proof.
   What opened the text, or the administrator's part, never approves.
 - 409 `changed`: something changed since the text was shown. Nothing was done; the answer holds the new text. 409 `impossible`:
   `text` says why. 409 `over`: `status` says how it ended. 422 `word`: the word does not fit.
