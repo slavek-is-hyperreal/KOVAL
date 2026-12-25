@@ -1,0 +1,363 @@
+//! From the claims of a token that is already verified (signature, issuer,
+//! audience, time) to who it is and what it may do. Whatever is not exactly as
+//! the mapping says gives nothing.
+
+use super::actions::{action, Bundle, Scope, ACTIONS};
+use super::file::{Allow, PluginActions, RoleMap, Service, TokenKind, MAX_SUBJECT};
+use super::json::{shown, unwanted};
+use koval_lang::{text, Text};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// More roles than this in one token and none is read.
+const MAX_TOKEN_ROLES: usize = 4096;
+const MAX_CLIENT: usize = 2048;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Person,
+    /// A program without a person, named in `services`.
+    Service,
+}
+
+/// The line of the mapping that gave a role.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum By {
+    /// The line of `map` for this role of the provider.
+    Map(String),
+    People,
+    Service,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Source {
+    /// The KOVAL role that has the action.
+    pub role: String,
+    pub by: By,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Right {
+    action: String,
+    scope: Scope,
+    from: Vec<Source>,
+    needs_factor: bool,
+}
+
+impl Right {
+    pub fn action(&self) -> &str {
+        &self.action
+    }
+    pub fn scope(&self) -> Scope {
+        self.scope
+    }
+    /// The roles that give the right in this scope.
+    pub fn from(&self) -> &[Source] {
+        &self.from
+    }
+    /// Beyond the build bundle: a person needs KOVAL's own factor for it, once
+    /// that exists. Never set for a service.
+    pub fn needs_factor(&self) -> bool {
+        self.needs_factor
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    issuer: String,
+    subject: String,
+    kind: Kind,
+    client: String,
+    protected_place: bool,
+    koval_roles: Vec<String>,
+    rights: Vec<Right>,
+    askable: BTreeSet<&'static str>,
+    roles_missing: bool,
+}
+
+impl Decision {
+    /// Who somebody is: this pair, never the subject alone.
+    pub fn issuer(&self) -> &str {
+        &self.issuer
+    }
+    pub fn subject(&self) -> &str {
+        &self.subject
+    }
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+    /// The program's name in the mapping.
+    pub fn client(&self) -> &str {
+        &self.client
+    }
+    /// One of the places that prepare and confirm dangerous acts.
+    pub fn protected_place(&self) -> bool {
+        self.protected_place
+    }
+    /// The KOVAL roles, before the ceiling.
+    pub fn koval_roles(&self) -> &[String] {
+        &self.koval_roles
+    }
+    /// What this request may do: the union of the roles, cut by the ceiling.
+    pub fn rights(&self) -> &[Right] {
+        &self.rights
+    }
+    /// False: signed in, but nobody gave a role here (403; no row is made).
+    pub fn has_any(&self) -> bool {
+        !self.rights.is_empty()
+    }
+    pub fn allows(&self, action: &str, scope: Scope) -> bool {
+        self.rights.iter().any(|r| r.action == action && r.scope >= scope)
+    }
+    /// Everything of a bundle that is not dangerous.
+    pub fn holds_bundle(&self, bundle: Bundle) -> bool {
+        ACTIONS.iter().filter(|a| !a.dangerous).all(|a| a.in_bundle(bundle).is_none_or(|s| self.allows(a.name, s)))
+    }
+    /// A person may ask for a dangerous act their roles have, through any
+    /// program of the mapping: asking gives nothing.
+    pub fn may_ask(&self, action: &str) -> bool {
+        self.askable.contains(action)
+    }
+    /// Nothing that can be read as a list of roles stood at `roles_at`: for the log.
+    pub fn roles_missing(&self) -> bool {
+        self.roles_missing
+    }
+}
+
+/// Why a token is refused. The text names the place in the token, never its content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused(pub Text);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.show(koval_lang::current()))
+    }
+}
+
+impl std::error::Error for Refused {}
+
+fn no<T>(why: Text) -> Result<T, Refused> {
+    Err(Refused(why))
+}
+
+/// Walks objects by literal names; a dot in a name is part of the name.
+fn walk<'a>(claims: &'a Value, path: &[String]) -> Option<&'a Value> {
+    path.iter().try_fold(claims, |v, step| v.as_object()?.get(step))
+}
+
+/// One text at `path`: not empty, bounded, nothing that hides on a screen.
+fn one_text<'a>(claims: &'a Value, path: &[String], limit: usize) -> Result<&'a str, Refused> {
+    match walk(claims, path).and_then(Value::as_str) {
+        Some(s) if !s.is_empty() && s.len() <= limit && !s.chars().any(unwanted) => Ok(s),
+        _ => no(text!("the token has no usable text at {place}", place = shown(&path.join(" / ")))),
+    }
+}
+
+/// A list of texts, all of them, or nothing.
+fn role_names<'a>(claims: &'a Value, path: &[String]) -> Option<Vec<&'a str>> {
+    let list = walk(claims, path)?.as_array()?;
+    if list.len() > MAX_TOKEN_ROLES {
+        return None;
+    }
+    list.iter().map(Value::as_str).collect()
+}
+
+type Scoped = BTreeMap<String, (Scope, BTreeSet<Source>)>;
+
+fn put(out: &mut Scoped, action: &str, scope: Scope, from: &Source) {
+    let entry = out.entry(action.to_string()).or_insert_with(|| (scope, BTreeSet::new()));
+    if scope > entry.0 {
+        *entry = (scope, BTreeSet::new());
+    }
+    if scope == entry.0 {
+        entry.1.insert(from.clone());
+    }
+}
+
+/// How a request is limited: the ceiling of its program.
+pub(super) struct Limit<'a> {
+    pub ceiling: &'a BTreeSet<Bundle>,
+    pub protected: bool,
+}
+
+impl RoleMap {
+    /// The union of the rights of the roles, without any ceiling.
+    fn union(&self, roles: &[Source], plugins: &PluginActions) -> Scoped {
+        let mut out = Scoped::new();
+        for from in roles {
+            if let Some(bundle) = Bundle::from_role(&from.role) {
+                for a in ACTIONS {
+                    if let Some(scope) = a.in_bundle(bundle) {
+                        put(&mut out, a.name, scope, from);
+                    }
+                }
+                // Build and admin inherit what read was granted.
+                for (name, granted) in plugins {
+                    if action(name).is_none() && granted.iter().any(|g| *g <= bundle) {
+                        put(&mut out, name, Scope::Global, from);
+                    }
+                }
+            }
+            for allow in self.roles.get(&from.role).into_iter().flatten() {
+                match allow {
+                    Allow::Core(name, scope) => put(&mut out, name, *scope, from),
+                    Allow::Plugin(name) if plugins.contains_key(name) => put(&mut out, name, Scope::Global, from),
+                    Allow::Plugin(_) => {}
+                }
+            }
+        }
+        out
+    }
+
+    /// The rights of `roles` behind a ceiling; `limit` None: no program yet, so
+    /// nothing is cut (for listing a line of the file).
+    pub(super) fn rights_of(&self, roles: &[Source], kind: Kind, limit: Option<Limit>, plugins: &PluginActions) -> Vec<Right> {
+        let mut out = Vec::new();
+        for (name, (mut scope, from)) in self.union(roles, plugins) {
+            let core = action(&name);
+            if let Some(l) = &limit {
+                // The ceiling koval-admin is no limit.
+                if !l.ceiling.contains(&Bundle::Admin) {
+                    let cap = match core {
+                        Some(a) => l.ceiling.iter().filter_map(|b| a.in_bundle(*b)).max(),
+                        None => plugins.get(&name).filter(|g| l.ceiling.iter().any(|b| g.iter().any(|g| g <= b))).map(|_| Scope::Global),
+                    };
+                    let Some(cap) = cap else { continue };
+                    scope = scope.min(cap);
+                }
+                // Only a person at a protected place does a dangerous act.
+                if core.is_some_and(|a| a.dangerous) && (kind == Kind::Service || !l.protected) {
+                    continue;
+                }
+            }
+            let needs_factor = kind == Kind::Person
+                && match core {
+                    Some(a) => a.in_bundle(Bundle::Build).is_none_or(|s| s < scope),
+                    None => !plugins.get(&name).is_some_and(|g| g.iter().any(|g| *g <= Bundle::Build)),
+                };
+            out.push(Right { action: name, scope, from: from.into_iter().collect(), needs_factor });
+        }
+        out
+    }
+
+    /// Who the verified `claims` name and what they may do.
+    ///
+    /// `header_typ` is the `typ` of the token's header. `server_address` is the
+    /// address root set for this server, which a service of an ID-token
+    /// provider uses as audience; without it that way is closed.
+    pub fn decide(&self, claims: &Value, header_typ: Option<&str>, server_address: Option<&str>, plugins: &PluginActions) -> Result<Decision, Refused> {
+        let p = &self.provider;
+        if !claims.is_object() {
+            return no(text!("the token holds no claims"));
+        }
+        if claims.get("typ").is_some_and(|t| !t.as_str().is_some_and(|t| t.eq_ignore_ascii_case("Bearer"))) {
+            return no(text!("not an access token"));
+        }
+        if header_typ.is_some_and(|t| !t.eq_ignore_ascii_case("JWT") && !t.eq_ignore_ascii_case("at+jwt")) {
+            return no(text!("the header says the token is of another type"));
+        }
+        // The verifier has checked both; a mistake there must not be enough.
+        if claims.get("iss").and_then(Value::as_str) != Some(p.issuer.as_str()) {
+            return no(text!("wrong issuer"));
+        }
+        if let Some(tenant) = &p.microsoft_tenant {
+            if claims.get("tid").and_then(Value::as_str) != Some(tenant.as_str()) {
+                return no(text!("the token is of another tenant"));
+            }
+        }
+        let aud: Vec<&str> = match claims.get("aud") {
+            Some(Value::String(s)) => vec![s],
+            Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        };
+        let subject = one_text(claims, &p.subject_at, MAX_SUBJECT)?;
+        let azp = claims.get("azp");
+
+        // The program, and whether it is a service.
+        let (client, service): (&str, Option<&Service>) = match p.token {
+            TokenKind::Access => {
+                if !p.audience.as_deref().is_some_and(|a| aud.contains(&a)) {
+                    return no(text!("wrong audience"));
+                }
+                let client = one_text(claims, &p.client_at, MAX_CLIENT)?;
+                let mine = |s: &&Service| s.client == client;
+                let service = p.services.iter().filter(mine).find(|s| s.subject.as_deref().is_none_or(|x| x == subject));
+                if service.is_none() && p.services.iter().any(|s| s.client == client) {
+                    return no(text!("a person's token through the program of a service"));
+                }
+                (client, service)
+            }
+            TokenKind::Id => {
+                // One audience, as one text.
+                let [one] = aud.as_slice() else { return no(text!("wrong audience")) };
+                if claims.get("aud").and_then(Value::as_array).is_some_and(|a| a.len() != 1) {
+                    return no(text!("wrong audience"));
+                }
+                if p.clients.iter().any(|c| c.id == *one) {
+                    if azp.is_some_and(|a| a.as_str() != Some(one)) {
+                        return no(text!("\"azp\" names another program than the audience"));
+                    }
+                    (one, None)
+                } else {
+                    let azp = azp.and_then(Value::as_str);
+                    let found = p.services.iter().find(|s| Some(subject) == s.subject.as_deref() && azp == Some(subject));
+                    match found {
+                        Some(s) if server_address == Some(one) => (s.client.as_str(), Some(s)),
+                        _ => return no(text!("wrong audience")),
+                    }
+                }
+            }
+        };
+
+        // Microsoft marks both kinds, and the mark must agree.
+        if p.microsoft_tenant.is_some() {
+            let idtyp = claims.get("idtyp").map(Value::as_str);
+            let scp = claims.get("scp");
+            let agrees = match service {
+                Some(_) => idtyp == Some(Some("app")) && scp.is_none(),
+                None => matches!(idtyp, None | Some(Some("user"))) && scp.and_then(Value::as_str).is_some_and(|s| !s.is_empty()),
+            };
+            if !agrees {
+                return no(text!("the marks \"idtyp\" and \"scp\" do not fit a person or a service"));
+            }
+        }
+
+        let (kind, ceiling, protected, name) = match service {
+            Some(s) => (Kind::Service, &s.ceiling, false, s.client.as_str()),
+            None => match p.clients.iter().find(|c| c.id == client) {
+                Some(c) => (Kind::Person, &c.ceiling, c.protected, c.name.as_str()),
+                None => return no(text!("the program named at {place} is not in the mapping", place = shown(&p.client_at.join(" / ")))),
+            },
+        };
+
+        let token_roles = role_names(claims, &p.roles_at);
+        let mut roles: Vec<Source> = Vec::new();
+        for theirs in token_roles.iter().flatten().copied().collect::<BTreeSet<_>>() {
+            for role in p.map.get(theirs).into_iter().flatten() {
+                roles.push(Source { role: role.clone(), by: By::Map(theirs.to_string()) });
+            }
+        }
+        match service {
+            Some(s) => roles.extend(s.roles.iter().map(|r| Source { role: r.clone(), by: By::Service })),
+            None => roles.extend(p.people.get(subject).into_iter().flatten().map(|r| Source { role: r.clone(), by: By::People })),
+        }
+
+        let askable = match kind {
+            Kind::Service => BTreeSet::new(),
+            Kind::Person => self.union(&roles, plugins).keys().filter_map(|n| action(n)).filter(|a| a.dangerous).map(|a| a.name).collect(),
+        };
+        let rights = self.rights_of(&roles, kind, Some(Limit { ceiling, protected }), plugins);
+        let koval_roles: BTreeSet<&str> = roles.iter().map(|s| s.role.as_str()).collect();
+        Ok(Decision {
+            issuer: p.issuer.clone(),
+            subject: subject.to_string(),
+            kind,
+            client: name.to_string(),
+            protected_place: protected,
+            koval_roles: koval_roles.into_iter().map(String::from).collect(),
+            rights,
+            askable,
+            roles_missing: token_roles.is_none(),
+        })
+    }
+}

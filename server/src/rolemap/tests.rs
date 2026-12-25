@@ -269,7 +269,6 @@ fn a_service_of_google_is_told_apart_by_azp_and_sub() {
     // The shape of a Google service account's ID token is taken from PACZKA
     // 5.2 and WZORCE 8, not checked against Google's page.
     let text = GOOGLE.replace("\"people\": [", "\"services\": [{\"client\": \"ci\", \"subject\": \"100000000000000000009\"}],\n      \"people\": [");
-    let text = text.replace("\"map\": []", "\"map\": []");
     let mut v: Value = serde_json::from_str(&text).unwrap();
     v["providers"][0]["services"][0]["koval_roles"] = json!(["koval-admin"]);
     let m = load(&v.to_string()).unwrap();
@@ -547,6 +546,7 @@ fn row_a_broken_file_is_never_replaced_by_a_default() {
     assert!(load_with(KEYCLOAK, Some(&format!("{ISS}/")), false, &no_plugins()).is_ok(), "today's setting loses its last slash");
     let e = load_with(KEYCLOAK, Some("https://other.example"), false, &no_plugins()).err().unwrap();
     assert!(e.to_string().contains("KOVAL_OIDC_ISSUER") && e.field().contains("issuer"));
+    assert!(load_with(KEYCLOAK, Some("  "), false, &no_plugins()).is_ok(), "an empty setting is none");
 }
 
 fn doctor() -> PluginActions {
@@ -621,6 +621,23 @@ fn row_protected_place_and_high_ceilings_belong_to_our_two_programs() {
 }
 
 #[test]
+fn row_return_to_is_one_plain_address() {
+    let file = |a: Value| with_provider(|p| p["clients"]["gui"] = json!({"return_to": a}));
+    for good in ["https://gui.example.org/koval", "http://127.0.0.1:8123/back", "http://localhost/back"] {
+        assert_eq!(load(&file(json!(good))).unwrap().return_to("gui"), Some(good));
+    }
+    for bad in [
+        json!("http://gui.example.org/"), json!("https://gui.example.org/?next=x"), json!("https://*.example.org/"), json!("https://gui.example.org/*"),
+        json!("https://user@gui.example.org/"), json!("https://gui.example.org/#x"), json!("javascript:alert(1)"), json!("//gui.example.org"), json!(""), json!(["https://a.example"]),
+    ] {
+        refused(&file(bad), "return_to");
+    }
+    assert_eq!(load(&changed(|_| {})).unwrap().return_to("gui"), None);
+    let c = compare(&load(&changed(|_| {})).unwrap(), &load(&file(json!("https://gui.example.org/koval"))).unwrap(), &no_plugins());
+    assert!(c.changes().iter().any(|c| c.what == What::Client && c.key == "gui" && !c.gives_more));
+}
+
+#[test]
 fn row_roles_at_and_client_at_are_paths_of_names() {
     for bad in [json!([]), json!("groups"), json!("a.b"), json!(["a", "b", "c", "d", "e", "f"]), json!([""]), json!([1]), json!([["a"]])] {
         for field in ["roles_at", "client_at", "subject_at"] {
@@ -671,6 +688,9 @@ fn row_token_types() {
     for header in ["ID", "dpop+jwt", "logout+jwt", ""] {
         assert!(m.decide(&bare, Some(header), None, &no_plugins()).is_err(), "{header:?}");
     }
+    // The header counts also beside a good `typ` in the body.
+    assert!(m.decide(&t, Some("JWT"), None, &no_plugins()).is_ok());
+    assert!(m.decide(&t, Some("logout+jwt"), None, &no_plugins()).is_err());
     for body in [json!("ID"), json!("Refresh"), json!(1), json!(null)] {
         let mut t = t.clone();
         t["typ"] = body.clone();
@@ -929,8 +949,9 @@ fn a_comparison_speaks_polish_and_every_text_is_translated() {
     assert!(c.show(pl).contains("job.read:all"), "names stay");
     assert_eq!(crate::LANGUAGES.faults(), Vec::<String>::new());
     // Every text of this module has a Polish one.
-    for source in [include_str!("file.rs"), include_str!("decide.rs"), include_str!("diff.rs"), include_str!("mod.rs")] {
-        for part in source.split("text!(").skip(1) {
+    for source in [include_str!("file.rs"), include_str!("decide.rs"), include_str!("diff.rs"), include_str!("json.rs")] {
+        // Written in two pieces: `scripts/lang.py` reads this file too.
+        for part in source.split(concat!("text!", "(")).skip(1) {
             let Some(rest) = part.trim_start().strip_prefix('"') else { continue };
             let mut end = 0;
             let b = rest.as_bytes();
