@@ -59,7 +59,7 @@ fi
 # Four runs on a small machine, one for each CPU on a large one; three quarters
 # of the memory. The memory is a limit for what the VMs use, not a condition
 # for their start: one VM can always run, on a small machine with less.
-[ -n "$MAX_RUNS" ] || { MAX_RUNS=$(nproc --all); [ "$MAX_RUNS" -ge 4 ] || MAX_RUNS=4; }
+[ -n "$MAX_RUNS" ] || { MAX_RUNS=$(nproc --all); [ "$MAX_RUNS" -ge 4 ] || MAX_RUNS=4; [ "$MAX_RUNS" -le "$UID_COUNT" ] || MAX_RUNS=$UID_COUNT; }
 [ -n "$MAX_TOTAL_MEM_MIB" ] || MAX_TOTAL_MEM_MIB=$(awk '/^MemTotal:/ { print int($2 * 3 / 4 / 1024) }' /proc/meminfo)
 readonly FIRECRACKER="$FC_DIR/firecracker"
 readonly JAILER="$FC_DIR/jailer"

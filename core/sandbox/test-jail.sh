@@ -292,6 +292,12 @@ out=$(run 2>&1); rb=$?; wait $a; ra=$?
 check "MAX_RUNS=1: one run works, a second at the same time is refused" '[ $ra = 0 ] && grep -q ran $T/a && [ $rb = 13 ] && [[ "$out" == *MAX_RUNS* ]]'
 echo MAX_RUNS=none >> $T/jail.conf; out=$(run 2>&1); rc=$?
 check "a setting that is no number is refused" '[ $rc = 13 ] && [[ "$out" == *MAX_RUNS* ]]'
+sed '/^UID_COUNT/d' $T/jail.conf.bak | sed '/^MAX_/d' > $T/jail.conf; echo UID_COUNT=2 >> $T/jail.conf
+run > /dev/null 2>&1; rc=$?
+check "few user ids and no MAX_RUNS: it still works" '[ $rc = 0 ]'
+{ sed '/^MAX_TOTAL/d' $T/jail.conf.bak; echo MAX_TOTAL_MEM_MIB=200; } > $T/jail.conf # the VM alone may use 384
+job 'exec python3 -I -c "b = bytearray(300 << 20); print(len(b))"'; out=$(run 2>&1); rc=$?
+check "the common memory limit holds: code 13, and the message says killed" '[ $rc = 13 ] && [[ "$out" == *"code 137"* ]]'
 mv $T/jail.conf.bak $T/jail.conf
 for f in vmlinux:300M ctl.img:100M rootfs.squashfs:5G out.img:3G; do
     job 'true'; as_svc truncate -s ${f#*:} "$D/${f%:*}"; run > /dev/null 2>&1; rc=$?
