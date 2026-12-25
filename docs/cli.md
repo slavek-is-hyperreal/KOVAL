@@ -453,6 +453,12 @@ fails with `KV-V0001` (exit 20); each comparison is a `statement.job`,
 
 ---
 
+## 8d. Plugin packages
+
+`koval plugin keygen|pack|sign|check` make, sign and examine `.kovalplugin` files. They work on local files and need no server, token or configuration. How they work and what `check` cannot find: [plugins.md](plugins.md#making-and-examining-a-package-koval-plugin).
+
+`koval plugin check` ends with exit 0 (nothing found), 5 (warnings) or 20 (errors, also a package that is refused); with `--json` it prints one `plugin_check` document whatever the exit code. A file that does not exist is exit 2.
+
 ## 8c. Language
 
 `koval` speaks the language of the system (English and Polish so far; `KOVAL_LANG=en` or `pl` chooses). `--json` is the same in every language. More: [translations.md](translations.md).
@@ -478,7 +484,7 @@ The CLI has two renderers over the same typed data (`koval-client`): human outpu
 | 1 | build_failed | no | The build of the project failed |
 | 2 | usage | no | Bad flags, server not configured, bad request, local I/O, not yet implemented |
 | 3, 4 | - | - | Reserved (used by OxiScript) |
-| 5 | policy | no | Refused by policy |
+| 5 | policy | no | Refused by policy; `plugin check`: warnings |
 | 6 | auth | no | No token, unauthorized (401), forbidden (403), login expired or denied |
 | 7 | not_found | no | Job, artifact or profile does not exist |
 | 10 | infra | yes | Server error, network error, unparsable response |
@@ -486,7 +492,7 @@ The CLI has two renderers over the same typed data (`koval-client`): human outpu
 | 12 | timeout | yes | Client timeout elapsed; the job may still run. For `plan`: the server's deadline passed, nothing runs |
 | 13 | pending | yes | Not finished yet (`job download`) |
 | 14 | cancelled | no | The job was cancelled (`build --wait`, `job wait`, `job log --follow`) |
-| 20 | verify_failed | no | Signature or digest verification failed, or the signed statement is not for what was required |
+| 20 | verify_failed | no | Signature or digest verification failed, or the signed statement is not for what was required; `plugin check`: errors |
 | 130 | interrupted | no | Interrupted by the user |
 
 `KV-A0010` (a token source that cannot be used in agent mode) is reported with exit 2, although it is an `KV-A` code. The error codes (`KV-U....` usage, `KV-A....` auth, `KV-P....` policy, `KV-N....` not found, `KV-B....` build, `KV-I....` infrastructure, `KV-R....` rate limit, `KV-C....` cancelled, `KV-V....` verification) are listed by `koval schema --errors`; `koval explain <code>` says what to do about one. Codes that no other section names:
@@ -532,6 +538,10 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `pgo instrument` | `<project> [--git-ref <ref>] [--profile <file>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `HEAD`; without `--profile` for this machine). |
 | `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiles, merges them and triggers the optimization build. |
 | `verify` | `<artifact> [--bundle <file> \| --job <id>] [--keys <file> \| --fetch-keys] [--project <url>] [--commit <sha>]` | Verifies both post-quantum signatures, the artifact digest and the log inclusion proof; exit 20 on failure. |
+| `plugin keygen` | `--publisher <id> --name <name> --keys <dir>` | Makes the two signing keys of a publisher and `publisher.json`. |
+| `plugin pack` | `<dir> --publisher <file> [--output <dir>]` | One unsigned file from a folder; the same files give the same bytes. |
+| `plugin sign` | `<file> --keys <dir> [--output <dir>]` | Signs a packed file with both post-quantum keys. |
+| `plugin check` | `<file> [--publisher <file>] [--against <file>] [--all]` | Examines a package before it is trusted; exit 0, 5 or 20. |
 | `probe` | `[--level quick\|standard\|full] [--cache <file>] [--save <file>] [--read <file>]` | Hardware profile of this machine, or of a saved file. |
 | `plan` | `<project> [--ref <ref>] [--profile <file>] [--target <triple>] [--binary <name>] [--package <name>] [--cmake-arg <def>]... [--configure-arg <arg>]... [--make-arg <arg>]... [--submodules <bool>] [--bin <name>]... [--swarog <mode>] [--swarog-allow <key>]... [--pgo-instrument]` | Dry run of a build: what it would do, without building. |
 | `schema` | `[--commands] [--errors] [--output <type>]` | Machine-readable description of the CLI. |

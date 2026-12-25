@@ -20,6 +20,11 @@ libc = "0.2"
 sha2 = "0.10"
 probe = { path = "../probe" }
 schema = { path = "../../formats/schema" }
+koval-plugin-format = { path = "../../formats/plugin" }
+koval-provenance = { path = "../../formats/provenance" }
+# Already in the lock file (server, doctor): decodes x86 for `plugin check`.
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
+zeroize = "1"
 
 [dev-dependencies]
-koval-provenance = { path = "../../formats/provenance" }
+base64 = "0.22"
