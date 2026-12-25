@@ -34,21 +34,19 @@ pub async fn binary_handler(
         Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database query error: {}", e)),
     };
 
-    // 3. Verify file exists on disk
-    let path = StdPath::new(&file_path);
-    if !path.exists() {
-        return crate::apierr::err(StatusCode::NOT_FOUND, "Artifact archive file missing from storage");
-    }
-
-    // 4. Read file bytes asynchronously
-    let bytes = match tokio::fs::read(path).await {
-        Ok(b) => b,
-        Err(err) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to read archive from disk: {}", err)),
+    // 3. Open the file; it is sent in pieces, never held in memory.
+    let (length, body) = match file_body(StdPath::new(&file_path)).await {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return crate::apierr::err(StatusCode::NOT_FOUND, "Artifact archive file missing from storage")
+        }
+        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to read archive from disk: {}", e)),
     };
 
-    // 5. Construct headers and response
+    // 4. Construct headers and response
     let response_headers = [
         (header::CONTENT_TYPE, "application/octet-stream"),
+        (header::CONTENT_LENGTH, &length.to_string()),
         (
             header::CONTENT_DISPOSITION,
             &format!("attachment; filename=\"{}.tar.gz\"", job_id),
@@ -61,7 +59,7 @@ pub async fn binary_handler(
 
     crate::routes::passes::wind_down(&state, pass);
 
-    let mut response = Response::new(Body::from(bytes));
+    let mut response = Response::new(body);
     *response.status_mut() = StatusCode::OK;
     
     for (k, v) in response_headers {
@@ -71,4 +69,24 @@ pub async fn binary_handler(
     }
 
     response
+}
+
+/// A regular file as an answer that is read while it is sent, and its length.
+/// The caller puts the length into the head, so that a client notices an
+/// answer that was cut off.
+pub(crate) async fn file_body(path: &StdPath) -> std::io::Result<(u64, Body)> {
+    use tokio::io::AsyncReadExt;
+    const PIECE: usize = 64 * 1024;
+    let file = tokio::fs::File::open(path).await?;
+    let length = file.metadata().await?.len();
+    let pieces = futures_util::stream::unfold(Some(file.take(length)), |file| async move {
+        let mut file = file?;
+        let mut piece = Vec::with_capacity(PIECE);
+        match file.read_buf(&mut piece).await {
+            Ok(0) => None,
+            Ok(_) => Some((Ok(piece), Some(file))),
+            Err(e) => Some((Err(e), None)),
+        }
+    });
+    Ok((length, Body::from_stream(pieces)))
 }

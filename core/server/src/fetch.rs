@@ -11,12 +11,12 @@
 //! of the lockfile and the manifests come first and name what is not permitted.
 #![allow(dead_code)]
 
-use crate::worker::{read_project_file, run_with_timeout};
+use crate::room::{Clock, Limits};
+use crate::worker::{read_project_file, run_watched};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
 
 /// Where the vendored crates appear inside the build microVM.
 pub const GUEST_VENDOR_DIR: &str = "/run/in/vendor";
@@ -409,50 +409,63 @@ pub fn bwrap_args(sysroot: &Path, phase: Phase, out_dir: &Path) -> Vec<String> {
     a
 }
 
+/// What every cargo of one job shares.
+struct Job<'a> {
+    sysroot: &'a Path,
+    /// The checkout.
+    src: &'a Path,
+    out_dir: &'a Path,
+    limits: Limits,
+    clock: &'a Clock,
+}
+
 /// Runs cargo in the sandbox. What cargo writes on stderr quotes the checkout
 /// and the network, so it goes to the server's log; the caller gets `failure`.
-fn sandboxed_cargo(
-    sysroot: &Path,
-    phase: Phase,
-    out_dir: &Path,
-    cargo_args: &[&str],
-    deadline: Instant,
-    failure: &str,
-) -> Result<std::process::Output, String> {
-    let mut args = bwrap_args(sysroot, phase, out_dir);
+fn sandboxed_cargo(job: &Job, phase: Phase, cargo_args: &[&str], failure: &str) -> Result<std::process::Output, String> {
+    let left = job.clock.left()?;
+    let mut args = bwrap_args(job.sysroot, phase, job.out_dir);
+    let [prlimit, fsize, data, core, end] = crate::room::prlimit(&job.limits);
+    // Processor time counts every thread, so it is a multiple of the time left.
+    args.extend([prlimit, fsize, data, core, format!("--cpu={}", left.saturating_mul(8)), end]);
     args.push("/toolchain/bin/cargo".to_string());
     args.extend(cargo_args.iter().map(|s| s.to_string()));
     let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    let left = deadline.saturating_duration_since(Instant::now()).as_secs().max(1);
-    let output = run_with_timeout("bwrap", &arg_refs, &HashMap::new(), Path::new("/"), left)
-        .map_err(|e| format!("Dependency fetch failed: {}", e))?;
+    let output = job
+        .limits
+        .guard(&[job.src, job.out_dir], |stop| run_watched("bwrap", &arg_refs, &HashMap::new(), Path::new("/"), left, Some(stop)))?
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::TimedOut => job.clock.over(),
+            _ => format!("Dependency fetch failed: {}", e),
+        })?;
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
         let tail: String = err.chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
         // `out_dir` lies in the job's own directory, so this names the job.
-        eprintln!("cargo {} in {} failed ({}): {}", cargo_args[0], out_dir.display(), output.status, tail.trim());
+        eprintln!("cargo {} in {} failed ({}): {}", cargo_args[0], job.out_dir.display(), output.status, tail.trim());
+        // bwrap itself was refused (often by the system's limit on user namespaces): not the project's fault
+        if err.trim_start().starts_with("bwrap:") {
+            return Err("The server cannot make the sandbox that fetches dependencies (bwrap); its administrator: deploy/setup.sh --check".to_string());
+        }
         return Err(failure.to_string());
     }
     Ok(output)
 }
 
 /// Downloads what `lock` takes from crates.io into `out_dir/cargo-home`.
-fn download(sysroot: &Path, lock: &toml::Value, out_dir: &Path, deadline: Instant) -> Result<(), String> {
+fn download(job: &Job, lock: &toml::Value) -> Result<(), String> {
     let Some(package) = download_package(lock)? else {
         return Ok(());
     };
-    let dir = out_dir.join("download");
+    let dir = job.out_dir.join("download");
     std::fs::create_dir_all(&dir)
         .and_then(|_| std::fs::write(dir.join("Cargo.toml"), package.manifest))
         .and_then(|_| std::fs::write(dir.join("Cargo.lock"), package.lock))
         .and_then(|_| std::fs::write(dir.join("lib.rs"), ""))
         .map_err(|e| format!("Cannot prepare output directory: {}", e))?;
     sandboxed_cargo(
-        sysroot,
+        job,
         Phase::Download,
-        out_dir,
         &["fetch", "--manifest-path", "/out/download/Cargo.toml"],
-        deadline,
         "Dependencies could not be downloaded from crates.io; check that every version in Cargo.lock exists there",
     )
     .map(|_| ())
@@ -460,21 +473,21 @@ fn download(sysroot: &Path, lock: &toml::Value, out_dir: &Path, deadline: Instan
 
 /// `cargo vendor` of the checkout from what was downloaded, without network.
 /// Returns the source replacement that cargo printed.
-fn vendor_offline(sysroot: &Path, src: &Path, out_dir: &Path, deadline: Instant) -> Result<String, String> {
+fn vendor_offline(job: &Job) -> Result<String, String> {
     let output = sandboxed_cargo(
-        sysroot,
-        Phase::Vendor(src),
-        out_dir,
+        job,
+        Phase::Vendor(job.src),
         &["vendor", "--locked", "--offline", "--manifest-path", "/src/Cargo.toml", "/out/vendor"],
-        deadline,
         "Dependencies could not be prepared: check that Cargo.lock is up to date with every Cargo.toml \
          (build locally and commit Cargo.lock) and that every dependency comes from crates.io or the repository",
     )?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// `timeout_secs` is the time for the whole source, what the fetch of the
+/// project and its submodules took included.
 pub fn vendor_dependencies(src: &Path, out_dir: &Path, timeout_secs: u64) -> Result<VendorResult, String> {
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    let clock = Clock::go_on(src, timeout_secs);
     let (lock, doc) = checked_lock(src)?;
     let src = std::fs::canonicalize(src).map_err(|_| "Source directory is not accessible".to_string())?;
     let lock_sha256 = format!("{:x}", Sha256::digest(lock.as_bytes()));
@@ -483,8 +496,11 @@ pub fn vendor_dependencies(src: &Path, out_dir: &Path, timeout_secs: u64) -> Res
     let out_dir = std::fs::canonicalize(out_dir).map_err(|_| "Output directory is not accessible".to_string())?;
     let sysroot = host_sysroot()?;
 
-    download(&sysroot, &doc, &out_dir, deadline)?;
-    let stdout = vendor_offline(&sysroot, &src, &out_dir, deadline)?;
+    let job = Job { sysroot: &sysroot, src: &src, out_dir: &out_dir, limits: Limits::from_env(), clock: &clock };
+    download(&job, &doc)?;
+    let stdout = vendor_offline(&job)?;
+    // Only the vendored copy is used from here on.
+    std::fs::remove_dir_all(out_dir.join("cargo-home")).ok();
     // A project without dependencies vendors nothing; the build still gets an
     // (empty) vendor directory so the guest configuration is uniform.
     std::fs::create_dir_all(out_dir.join("vendor")).map_err(|e| format!("Cannot create vendor directory: {}", e))?;
@@ -531,6 +547,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::worker::run_with_timeout;
 
     const LOCK_OK: &str = "version = 4\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\ndependencies = [\"itoa\"]\n\n[[package]]\nname = \"itoa\"\nversion = \"1.0.11\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"49f1f14873335454500d59611f1cf4a4b0f786f9ac11f4312a78e4cf2566695b\"\n";
     const MANIFEST: &str = "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nitoa = \"=1.0.11\"\n";
@@ -863,8 +880,9 @@ mod tests {
         let out = TestDir::new();
         std::fs::create_dir_all(out.0.join("cargo-home")).unwrap();
         let src = std::fs::canonicalize(&d.0).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(60);
-        vendor_offline(&host_sysroot().unwrap(), &src, &out.0, deadline).unwrap_err();
+        let clock = Clock::start(&src, 60);
+        let job = Job { sysroot: &host_sysroot().unwrap(), src: &src, out_dir: &out.0, limits: Limits::from_env(), clock: &clock };
+        vendor_offline(&job).unwrap_err();
         assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 

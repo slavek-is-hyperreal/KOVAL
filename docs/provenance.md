@@ -162,7 +162,9 @@ signature names its algorithm and its key id:
 ### Keys
 
 - Keys are created **only by an explicit admin command** on the server
-  host, never at start-up:
+  host, never at start-up (the installation wizard runs it for a new
+  installation, and offers it to one without keys:
+  [install.md](install.md#signing-keys)):
   `server admin provenance-keys generate` (refuses when active keys exist),
   `server admin provenance-keys rotate`, `server admin provenance-keys list`,
   `server admin provenance-keys revoke <keyid>...`

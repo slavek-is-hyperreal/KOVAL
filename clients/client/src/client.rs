@@ -358,8 +358,9 @@ impl ApiClient {
         self.get(&format!("/build/{job_id}/provenance"))
     }
 
+    /// Whatever the server answers, an error does not repeat `secret`.
     pub fn create_webhook(&self, url: &str, secret: &str) -> Result<serde_json::Value, KovalError> {
-        self.post("/webhooks", &WebhookRequest { url: url.to_string(), secret: secret.to_string() })
+        self.post("/webhooks", &WebhookRequest { url: url.to_string(), secret: secret.to_string() }).map_err(|e| e.without_secret(secret))
     }
 
     /// A code for `project` at `git_ref` (the default branch when `None`).

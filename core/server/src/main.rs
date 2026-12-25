@@ -18,6 +18,9 @@ pub mod queue;
 pub mod recovery;
 pub mod routes;
 mod signin;
+// Used from row 6e on; its tests run already.
+#[cfg_attr(not(test), allow(dead_code))]
+mod phone_code;
 pub mod webhook;
 pub mod worker;
 pub mod cache;
@@ -41,6 +44,8 @@ pub mod timetravel;
 pub mod extlink;
 pub mod extlink_sites;
 pub mod fetch;
+pub mod hostgit;
+pub mod room;
 pub mod oidc;
 pub mod admin;
 pub mod passes;
@@ -52,6 +57,9 @@ pub mod advisories;
 #[allow(dead_code, unused_imports)]
 mod rolemap;
 pub mod rights;
+// Not wired yet (task 6d): drop the allow with the first caller.
+#[allow(dead_code)]
+pub mod event_log;
 #[cfg(test)]
 mod oidc_tests;
 #[cfg(test)]
@@ -62,6 +70,8 @@ mod stream_tests;
 mod plan_tests;
 #[cfg(test)]
 mod pgo_tests;
+#[cfg(test)]
+mod hostgit_tests;
 #[cfg(test)]
 mod revoke_tests;
 #[cfg(test)]
@@ -133,6 +143,11 @@ async fn main() {
     warnings.iter().for_each(|w| eprintln!("{w}"));
     println!("Starting Koval Server...");
     println!("Identity provider: {}", oidc_cfg.issuer);
+    match provenance::load_active(&provenance::keys_dir()) {
+        Ok(Some(_)) => {}
+        Ok(None) => eprintln!("WARNING: no signing keys: build results are NOT signed (server admin provenance-keys generate).\nUWAGA: brak kluczy podpisu: wyniki NIE są podpisywane (server admin provenance-keys generate)."),
+        Err(e) => eprintln!("WARNING: the signing keys cannot be used: {e}\nUWAGA: kluczy podpisu nie da się użyć: {e}"),
+    }
     if std::env::var_os("KOVAL_ADMIN_TOKEN").is_some() {
         eprintln!("KOVAL_ADMIN_TOKEN is ignored: there are no API tokens any more.\nKOVAL_ADMIN_TOKEN jest pomijane: tokenów API już nie ma.");
     }

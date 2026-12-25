@@ -104,4 +104,9 @@ for key in $IMAGE_KEYS; do   # what server.env says now, the person's own lines 
 done
 [ "$TODO" = 0 ] || say "To change: edit /etc/koval/server.env, then: sudo systemctl restart koval.service" \
     "Aby to zmienić: popraw /etc/koval/server.env, potem: sudo systemctl restart koval.service"
+# keys that sign build results: deploy/setup.sh makes them, this script alone does not
+if [ ! -e "$R$D/db/provenance-keys/keys.json" ] && ! grep -q '^KOVAL_PROVENANCE_KEYS_DIR=.' "$R/etc/koval/server.env"; then
+    say "No signing keys yet: the server signs nothing. deploy/setup.sh makes them (docs/provenance.md)." \
+        "Nie ma jeszcze kluczy podpisu: serwer niczego nie podpisuje. Zrobi je deploy/setup.sh (docs/provenance.md)."
+fi
 echo "Accounts and your koval: deploy/setup.sh --account"

@@ -69,6 +69,8 @@ image() {
     local kind=$1 out=$2 w=${RUNNER_TEMP:?}/image-$1
     mkdir -p "$w/in" "$w/keys" "$out"
     # mmdebstrap runs its hooks under a mapped uid: every directory above must let others through
+    # mmdebstrap works as another (mapped) user and must be able to pass through the home of the runner
+    [ ! -d /home/runner ] || chmod o+x /home/runner
     namei -l "$w"
     df -h / /mnt 2>/dev/null || true
     fetch "$SNAP/d/debian-archive-keyring/$KEYRING_DEB" "$KEYRING_SHA" "$w/in/$KEYRING_DEB"

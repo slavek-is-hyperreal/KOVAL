@@ -4,7 +4,7 @@
 name: vm-tests
 on:
   push:
-    branches: [dev, test]   # dev: only for the first trials, remove it when they are green
+    branches: [dev, test, ci/arch]   # dev: only for the first trials, remove it when they are green
   schedule:
     - cron: "41 3 */3 * *"   # on main: keeps the caches that runs on `test` may read (unused ones go after 7 days)
   workflow_dispatch:

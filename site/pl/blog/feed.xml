@@ -5,8 +5,38 @@
 <subtitle>Notatki z budowy KOVAL i SWARoga: co działa, co zmierzono i co nie przyspieszyło.</subtitle>
 <link rel="self" type="application/atom+xml" href="https://koval.slavekm.pl/pl/blog/feed.xml"/>
 <link rel="alternate" type="text/html" href="https://koval.slavekm.pl/pl/blog/"/>
-<updated>2026-12-23T15:55:00+01:00</updated>
+<updated>2026-12-25T06:10:00+01:00</updated>
 <author><name>Sławek Majcher</name></author>
+<entry>
+<id>tag:koval.slavekm.pl,2026-12-25:pl/2026-12-25-one-installer-two-languages</id>
+<title>Kreator, dwa języki i spór z emulatorem Intela</title>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/pl/blog/2026-12-25-one-installer-two-languages/"/>
+<published>2026-12-25T06:10:00+01:00</published>
+<updated>2026-12-25T06:10:00+01:00</updated>
+<category term="koval"/>
+<category term="swarog"/>
+<category term="status"/>
+<summary>Co doszło w KOVAL i SWARogu przez trzy dni: instalacja krok po kroku, sprawdzanie podpisów, inny wynik na prawdziwym Xeonie niż w emulatorze i przebudowa pod wtyczki.</summary>
+<content type="html">&lt;p&gt;Wydania &lt;code&gt;v0.1.0&lt;/code&gt; jeszcze nie ma. To, co jest w pierwszych dwóch częściach, znajduje się w gałęzi &lt;code&gt;main&lt;/code&gt;. Przebudowa z ostatniej części dopiero powstaje.&lt;/p&gt;
+&lt;h2&gt;Co doszło&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Kreator instalacji.&lt;/strong&gt; Prowadzi przez postawienie serwera krok po kroku i zakłada pierwsze konto z drugim składnikiem logowania.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Polski i angielski.&lt;/strong&gt; Program &lt;code&gt;koval&lt;/code&gt;, instalator i program badający komputer mówią w obu językach. Wyjście &lt;code&gt;--json&lt;/code&gt;, z którego korzystają inne programy, ma jedną postać.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Podpisy sprawdzane przy pobieraniu.&lt;/strong&gt; &lt;code&gt;koval&lt;/code&gt; porównuje sumę kontrolną i podpis pobranego programu. Klucz podpisu można też unieważnić.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Skan każdego wyniku na x86.&lt;/strong&gt; Serwer sprawdza, czy gotowy program nie zawiera instrukcji, których docelowy procesor nie zna. Gdy czegoś nie udało się sprawdzić, mówi o tym wprost.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Restart serwera.&lt;/strong&gt; Zadania czekające w kolejce go przeżywają, a przerwane kończą się jasnym komunikatem.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Więcej AVX-512 w SWARogu.&lt;/strong&gt; Doszły odczyt i zapis rozproszonych danych (gather i scatter), łączone mnożenie z dodawaniem w różnych trybach zaokrąglania oraz instrukcje BF16.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2&gt;Emulator mówi jedno, procesor drugie&lt;/h2&gt;
+&lt;p&gt;Zamienniki SWARoga są co noc porównywane z emulatorem Intel SDE. Od dziś to porównanie musi też przejść, zanim ruszy gałąź &lt;code&gt;main&lt;/code&gt;.&lt;/p&gt;
+&lt;p&gt;Przy liczbach 16-bitowych (FP16) emulator okazał się jednak złym wzorcem. Chodzi o mnożenie zera przez nieskończoność z dodaniem NaN, czyli wartości „to nie jest liczba”. Prawdziwy Xeon zwraca NaN, który był dodawany. SDE 10.17 zwraca swój domyślny NaN. Zgłoszenie jest na &lt;a href=&quot;https://community.intel.com/t/xeon-avx512-fp16-0-infinity-nan-in-vfmadd-ph-sh-returns-the-addends-nan-but-intel-sde-10-17-returns-the-default-nan/147080/1&quot;&gt;forum Intela&lt;/a&gt; i na razie nie ma odpowiedzi.&lt;/p&gt;
+&lt;p&gt;To rzadki przypadek, ale wniosek jest ogólny. SDE, gdy tylko może, oddaje instrukcje prawdziwemu procesorowi. Ten sam test potrafi więc dać inny wynik na innym komputerze. Gdy emulator i procesor się różnią, rozstrzyga procesor.&lt;/p&gt;
+&lt;h2&gt;Co jest w toku&lt;/h2&gt;
+&lt;p&gt;KOVAL jest dzielony na małe jądro, któremu wszyscy muszą ufać, i na wtyczki. Rust, C i C++, SWARog oraz sprawdzanie instrukcji mają być takimi samymi wtyczkami jak te napisane przez kogoś innego. Każda będzie podpisana.&lt;/p&gt;
+&lt;p&gt;Zmienia się też logowanie. Ma działać z dowolnym dostawcą zgodnym z OpenID Connect, nie tylko z Keycloakiem. Role ustawi się w jednym pliku. Niebezpieczne czynności administratora potwierdzi osobny składnik samego KOVAL, niezależny od dostawcy.&lt;/p&gt;
+&lt;p&gt;Do tego dochodzą testy całych budowań w maszynach wirtualnych na GitHubie. Dziś ruszyły po raz pierwszy i jeszcze nie są zielone.&lt;/p&gt;
+&lt;p&gt;Daty wydania nie ma. Plan jest na &lt;a href=&quot;https://koval.slavekm.pl/pl/roadmap/&quot;&gt;roadmapie&lt;/a&gt;, a kod w &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL&quot;&gt;repozytorium&lt;/a&gt;.&lt;/p&gt;</content>
+</entry>
 <entry>
 <id>tag:koval.slavekm.pl,2026-12-23:pl/2026-12-23-llm-computer-at-home</id>
 <title>Mamo, chcę komputer do LLM-ów</title>

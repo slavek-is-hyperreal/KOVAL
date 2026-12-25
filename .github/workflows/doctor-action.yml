@@ -2,7 +2,7 @@ name: doctor-action
 on:
   push:
     # Every push: each required check runs before main moves. The paths below limit pull requests only.
-    branches: [dev, test]
+    branches: [dev, test, ci/arch]
   pull_request:
     branches: [main]
     paths: ['action/doctor/**', 'plugins/doctor/**', 'plugins/swarog/rules/**', '.github/workflows/doctor-action.yml']

@@ -23,7 +23,9 @@ SVC=${2:-koval}
 # Job and jail directories hold multi-GB sparse disk images; put them on a
 # large filesystem with KOVAL_DATA_DIR=/path (default /srv/koval).
 DATA=${KOVAL_DATA_DIR:-/srv/koval}
-case "$DATA" in /*) ;; *) echo "KOVAL_DATA_DIR must be absolute" >&2; exit 1 ;; esac
+# jail.conf is read by a shell: only names that need no quotes there.
+[[ "$DATA" =~ ^/[A-Za-z0-9_./+-]*$ ]] || { echo "KOVAL_DATA_DIR must be absolute, of letters, digits and _ . / + -" >&2; exit 1; }
+[[ "$SVC" =~ ^[a-z_][a-z0-9_-]*$ ]] || { echo "not a name for a service user: $SVC" >&2; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 FC_SHA=b33f46cd6d88834cf6a4f8d184f08f219809c636236bffd286d233a60602a2ba
@@ -50,16 +52,26 @@ echo "== 4. helper"
 install -d -o root -g root -m 0755 /usr/local/libexec/koval
 install -o root -g root -m 0755 "$HERE/koval-jail" /usr/local/libexec/koval/koval-jail
 install -d -o root -g root -m 0755 /etc/koval
+# Written beside the old file and then renamed: a run that starts now reads one
+# or the other. Other settings of the administrator stay.
+CONF=/etc/koval/jail.conf
+NEW_CONF=$(mktemp "$CONF.XXXXXX")
 {
+    [ ! -f "$CONF" ] || grep -vE '^(SERVICE_USER|JOBS_BASE|CHROOT_BASE)=' "$CONF" || true
     printf 'SERVICE_USER=%s\n' "$SVC"
     printf 'JOBS_BASE=%s\n' "$DATA/jobs"
     printf 'CHROOT_BASE=%s\n' "$DATA/jail"
-} > /etc/koval/jail.conf
-chown root:root /etc/koval/jail.conf; chmod 0644 /etc/koval/jail.conf
+} > "$NEW_CONF"
+chown root:root "$NEW_CONF"; chmod 0644 "$NEW_CONF"
+mv -T -- "$NEW_CONF" "$CONF"
 
 echo "== 5. sudoers rule"
 TMP_SUDO=$(mktemp)
-printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/koval/koval-jail run *\n' "$SVC" > "$TMP_SUDO"
+{
+    # The caller's environment never reaches the helper, whatever /etc/sudoers says.
+    printf 'Defaults!/usr/local/libexec/koval/koval-jail env_reset, !setenv, !env_keep\n'
+    printf '%s ALL=(root) NOPASSWD: /usr/local/libexec/koval/koval-jail run *\n' "$SVC"
+} > "$TMP_SUDO"
 visudo -cf "$TMP_SUDO"
 install -o root -g root -m 0440 "$TMP_SUDO" /etc/sudoers.d/koval-jail
 rm -f -- "$TMP_SUDO"

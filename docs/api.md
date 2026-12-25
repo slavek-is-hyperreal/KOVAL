@@ -176,6 +176,8 @@ The same rules hold for the project and for each of its submodules, in `POST /bu
 
 The server resolves the name, checks every address and tells `git` to use those, which needs **git 2.37 or newer** on the server. With an older git, or one whose version cannot be read, a fetch by name is refused (the job says so; `POST /plan` answers **500** and the reason is in the server log), and the server warns at start. After updating git, restart the server. When the server's environment has `HTTPS_PROXY`, the proxy resolves the name again, so what it may reach is the proxy's own rule; the server must still be able to resolve the name itself.
 
+`git` on the server uses no configuration of the system or of the service account: no filters, hooks, credential helpers or `.netrc`, and no proxy or certificate set in a `gitconfig` (`HTTPS_PROXY` and `GIT_SSL_CAINFO` in the server's environment do count). Files kept in **Git LFS** are not fetched; the build sees their pointer files.
+
 #### Response Schema
 - **202 Accepted**: The job is successfully authenticated, saved to SQLite, and pushed into the build queue.
   - Body: JSON containing a unique job identifier.

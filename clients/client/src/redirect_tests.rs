@@ -222,3 +222,15 @@ fn the_body_of_a_redirect_is_not_an_answer() {
     let e = client(&p.base).list_jobs(false).unwrap_err();
     assert_eq!((e.code, e.http_status), (crate::ErrorCode::BadResponse, Some(307)));
 }
+
+/// Whatever a server answers, an error does not repeat the webhook's secret.
+#[test]
+fn an_error_does_not_repeat_the_webhook_secret() {
+    for body in [r#"{"code":"KV-U0004","message":"secret whsecret-0123 is too short"}"#, "bad secret whsecret-0123"] {
+        let server = Server::start(move |_, _| (400, None, body.to_string()));
+        let e = client(&server.base).create_webhook("https://hook.example/x", "whsecret-0123").unwrap_err();
+        for text in [english(&e), polish(&e), format!("{e:?}")] {
+            assert!(!text.contains("whsecret-0123"), "{text}");
+        }
+    }
+}

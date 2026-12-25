@@ -5,8 +5,38 @@
 <subtitle>Notes from the development of KOVAL and SWARog: what works, what was measured, and what did not get faster.</subtitle>
 <link rel="self" type="application/atom+xml" href="https://koval.slavekm.pl/blog/feed.xml"/>
 <link rel="alternate" type="text/html" href="https://koval.slavekm.pl/blog/"/>
-<updated>2026-12-23T15:55:00+01:00</updated>
+<updated>2026-12-25T06:10:00+01:00</updated>
 <author><name>Sławek Majcher</name></author>
+<entry>
+<id>tag:koval.slavekm.pl,2026-12-25:en/2026-12-25-one-installer-two-languages</id>
+<title>A wizard, two languages and a disagreement with Intel's emulator</title>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/blog/2026-12-25-one-installer-two-languages/"/>
+<published>2026-12-25T06:10:00+01:00</published>
+<updated>2026-12-25T06:10:00+01:00</updated>
+<category term="koval"/>
+<category term="swarog"/>
+<category term="status"/>
+<summary>Three days of KOVAL and SWARog: a guided installation, signatures checked on download, a real Xeon that disagrees with the emulator, and a rebuild around plugins.</summary>
+<content type="html">&lt;p&gt;There is no &lt;code&gt;v0.1.0&lt;/code&gt; release yet. What the first two parts describe is in the &lt;code&gt;main&lt;/code&gt; branch. The rebuild in the last part is still being made.&lt;/p&gt;
+&lt;h2&gt;What is new&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;An installation wizard.&lt;/strong&gt; It leads through setting up a server step by step and creates the first account with a second factor.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Polish and English.&lt;/strong&gt; The &lt;code&gt;koval&lt;/code&gt; program, the installer and the program that examines a computer speak both languages. The &lt;code&gt;--json&lt;/code&gt; output, which other programs read, has one form.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Signatures checked on download.&lt;/strong&gt; &lt;code&gt;koval&lt;/code&gt; compares the checksum and the signature of the program it downloads. A signing key can also be revoked.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;A scan of every x86 result.&lt;/strong&gt; The server checks whether the finished program contains instructions that the target CPU does not know. If something could not be checked, it says so.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Restarting the server.&lt;/strong&gt; Jobs waiting in the queue survive it, and interrupted ones end with a clear message.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;More AVX-512 in SWARog.&lt;/strong&gt; New are reads and writes of scattered data (gather and scatter), fused multiply-add with different rounding modes, and the BF16 instructions.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;h2&gt;The emulator says one thing, the processor another&lt;/h2&gt;
+&lt;p&gt;SWARog's replacements are compared with the Intel SDE emulator every night. As of today this comparison must also pass before the &lt;code&gt;main&lt;/code&gt; branch moves.&lt;/p&gt;
+&lt;p&gt;For 16-bit floats (FP16), though, the emulator turned out to be the wrong reference. The case is zero times infinity plus a NaN, the value that means &amp;quot;not a number&amp;quot;. A real Xeon returns the NaN that was being added. SDE 10.17 returns its default NaN. The report is on &lt;a href=&quot;https://community.intel.com/t/xeon-avx512-fp16-0-infinity-nan-in-vfmadd-ph-sh-returns-the-addends-nan-but-intel-sde-10-17-returns-the-default-nan/147080/1&quot;&gt;Intel's forum&lt;/a&gt;, with no answer so far.&lt;/p&gt;
+&lt;p&gt;It is a rare case, but the lesson is general. Whenever it can, SDE hands instructions to the real processor, so the same test can give another result on another computer. When the emulator and the processor differ, the processor decides.&lt;/p&gt;
+&lt;h2&gt;In progress&lt;/h2&gt;
+&lt;p&gt;KOVAL is being split into a small core that everybody has to trust, and plugins. Rust, C and C++, SWARog and the instruction check are meant to be plugins just like those written by somebody else. Each will be signed.&lt;/p&gt;
+&lt;p&gt;Signing in changes too. It is meant to work with any OpenID Connect provider, not only Keycloak. Roles will be set in one file. Dangerous administrator actions will be confirmed by a separate factor of KOVAL's own, independent of the provider.&lt;/p&gt;
+&lt;p&gt;Tests of whole builds in virtual machines on GitHub are coming as well. They ran for the first time today and are not green yet.&lt;/p&gt;
+&lt;p&gt;There is no release date. The plan is on the &lt;a href=&quot;https://koval.slavekm.pl/roadmap/&quot;&gt;roadmap&lt;/a&gt;, and the code is in the &lt;a href=&quot;https://github.com/slavek-is-hyperreal/KOVAL&quot;&gt;repository&lt;/a&gt;.&lt;/p&gt;</content>
+</entry>
 <entry>
 <id>tag:koval.slavekm.pl,2026-12-23:en/2026-12-23-llm-computer-at-home</id>
 <title>Mom, I want a computer for LLMs</title>

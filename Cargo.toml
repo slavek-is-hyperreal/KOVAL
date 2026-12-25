@@ -12,6 +12,7 @@ members = ["formats/lang",
     "plugins/swarog/helpers",
     "cacheparams/rust",
     "formats/plugin",
+    "formats/log",
     "plugins/swarog/rustc-wrapper",
 ]
 
@@ -27,6 +28,11 @@ opt-level = 3
 [profile.dev.package.sha3]
 opt-level = 3
 [profile.dev.package.keccak]
+opt-level = 3
+# Argon2id is slow on purpose; unoptimised it takes seconds.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
 opt-level = 3
 # The probe times its own loops: unoptimised, a latency is many times too high.
 [profile.dev.package.probe]

@@ -24,11 +24,16 @@ ProtectKernelModules=yes
 # Not set: ProtectKernelTunables (its read-only overmounts on /proc make
 # the kernel refuse a fresh procfs mount in a user namespace, which the
 # bwrap fetch sandbox needs), ProtectControlGroups (the root helper runs in this service's mount
-# namespace and must create /sys/fs/cgroup/koval/<job>), PrivateDevices
+# namespace and must create /sys/fs/cgroup/koval/s<slot>-<job>), PrivateDevices
 # (/dev/kvm is needed).
 LockPersonality=yes
 RestrictRealtime=yes
 LimitCORE=0
+# Limits for the server and its host-side children (git, cargo, scanners). The VMs are not counted: they live in
+# cgroups of their own. OOMPolicy=continue belongs to MemoryMax: with the default, one killed child stops the server.
+MemoryMax=50%
+TasksMax=4096
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target
