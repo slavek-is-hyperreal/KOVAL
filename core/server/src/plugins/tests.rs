@@ -1144,3 +1144,18 @@ fn unreadable_publishers_stop_no_removal() {
     assert!(english(&seen).contains("There is no way back"));
     w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap();
 }
+
+/// The format lets four marks on a letter pass, and scripts that are written
+/// from the right: such words change nothing outside their quotation marks.
+#[test]
+fn an_authors_words_stay_between_their_marks() {
+    let w = world();
+    let name = "\u{5d0}\u{5d1} 1.0";
+    let summary = "a\u{301}\u{301}\u{301}\u{301}b";
+    let (data, digest) = package_with("doctor", "0.1.0", &pairs()[0], |m| (m["name"], m["summary"]) = (json!(name), json!(summary)));
+    w.put("doctor-0.1.0.kovalplugin", &data);
+    w.import("doctor-0.1.0.kovalplugin").unwrap();
+    let text = english(&w.look(&acts::form(PLUGIN, &digest, &consent()).unwrap()).unwrap());
+    assert!(text.contains("\"\u{2068}\u{5d0}\u{5d1} 1.0\u{2069}\""), "{text}");
+    assert!(text.contains("\"a\u{301}\u{301}b\""), "{text}");
+}
