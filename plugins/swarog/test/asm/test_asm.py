@@ -14,6 +14,14 @@ def read(path, mode="r"):
         return f.read()
 
 
+def no_core():
+    """No core dump. 0 does not stop a piped handler, 1 does; where the hard limit is 0 already it
+    cannot be raised, and that is fine."""
+    hard = resource.getrlimit(resource.RLIMIT_CORE)[1]
+    if hard != 0:
+        resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
+
+
 class Asm(unittest.TestCase):
     maxDiff = None
 
@@ -241,8 +249,9 @@ class Asm(unittest.TestCase):
             return None
         self.file("main.c", "#include <stdio.h>\nunsigned long f(unsigned long, unsigned long);\n"
                   "int main(void) { printf(\"%%lx\", f(%s)); return 0; }\n" % ", ".join("%dul" % n for n in numbers))
-        subprocess.run([os.environ.get("CLANG", "clang-18"), "-no-pie", "-o", "prog", "main.c", "out.o"], cwd=self.d, check=True, stderr=subprocess.DEVNULL)
-        return subprocess.run([self.d + "/prog"], stdout=subprocess.PIPE, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_CORE, (1, 1))).stdout.decode()
+        r = subprocess.run([os.environ.get("CLANG", "clang-18"), "-no-pie", "-o", "prog", "main.c", "out.o"], cwd=self.d, stderr=subprocess.PIPE)
+        self.assertEqual(r.returncode, 0, "link failed:\n" + r.stderr.decode(errors="replace"))
+        return subprocess.run([self.d + "/prog"], stdout=subprocess.PIPE, preexec_fn=no_core).stdout.decode()
 
     def test_programs_are_right_or_left_alone(self):
         s = " shlx %rsi, %rdi, %rax\n"

@@ -242,7 +242,7 @@ chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp TMPDIR=/tmp sh -euc '
   grep -q "outside pentium-m: 0" isa32.txt
   grep -q "llvm.x86.avx2.permd" rep32k/*.json
   if [ "$SWAROG_CTEST" = 1 ]; then
-    ctest --test-dir build -E swarog-mutation --output-on-failure > ctest.log 2>&1 || { tail -50 ctest.log; exit 1; }
+    ctest --test-dir build -E swarog-mutation --output-on-failure > ctest.log 2>&1 || { tail -300 ctest.log; exit 1; }
     tail -3 ctest.log
   fi
 '
