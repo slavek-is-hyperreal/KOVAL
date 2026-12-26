@@ -1227,6 +1227,7 @@ fn the_reader_reaches_nothing_but_its_file() {
     assert_eq!(probe("grep -vc '^ *lo:\\|^Inter\\|^ face' /proc/net/dev").1, "0", "only a loopback of its own");
     assert_eq!(probe("echo \"[$SECRET]\"").1, "[]");
     assert!(!probe("kill -0 1000000").0);
+    assert_eq!(probe("ulimit -u; ulimit -n").1, "32\n64");
 }
 
 /// The process that read a hostile file may say anything. (Its sandbox is a
