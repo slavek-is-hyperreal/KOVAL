@@ -237,7 +237,7 @@ fn from_roots_code_to_a_computer_in_the_list() {
     assert_eq!(h.list(&laptop, server.port, "ada")["count"], 0);
     // What root's command wants to know about the person.
     let out = h.koval(&laptop, server.port, "ada", &["computer", "list"]).output().unwrap();
-    assert!(String::from_utf8_lossy(&out.stdout).contains("identity provider: ada\n"), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("one-time code: ada\n"), "{out:?}");
 
     // One typing error, then the code as people type it.
     let easy = code.to_lowercase().replace('-', " ");

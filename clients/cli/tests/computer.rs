@@ -33,6 +33,8 @@ enum Next {
     Gone,
     /// It answers that it takes nothing now.
     Down,
+    /// Something between answers in its place, after it took the key.
+    Proxy,
 }
 
 struct World {
@@ -89,7 +91,7 @@ impl World {
                                 if now == Next::Lost {
                                     continue;
                                 }
-                                (201, serde_json::json!({"schema": 1, "id": 1}))
+                                if now == Next::Proxy { (503, serde_json::json!("<h1>Service Unavailable</h1>")) } else { (201, serde_json::json!({"schema": 1, "id": 1})) }
                             }
                         }
                     }
@@ -229,6 +231,15 @@ fn a_server_that_takes_nothing_now_leaves_no_key_behind() {
     w.next.lock().unwrap().push(Next::Down);
     let (code, seen) = on_a_terminal(koval(&d.0, &w, &["computer", "add"]), ADD);
     assert!(code != Some(0) && d.keys().is_empty() && !seen.contains("koval computer list"), "{seen}");
+}
+
+/// Only the server itself can say that it did not take the key.
+#[test]
+fn the_word_of_a_proxy_does_not_delete_the_key() {
+    let (w, d) = (World::start(), Dir::new());
+    w.next.lock().unwrap().push(Next::Proxy);
+    let (code, seen) = on_a_terminal(koval(&d.0, &w, &["computer", "add"]), ADD);
+    assert!(code == Some(0) && d.keys().len() == 1, "the list says that it was taken: {seen}");
 }
 
 /// Ctrl+C at a password ends the command and gives the terminal back.
