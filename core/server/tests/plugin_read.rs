@@ -158,8 +158,9 @@ fn no_bwrap() -> bool {
 /// child it starts, the route behind the gate, the line in the event log.
 #[test]
 fn the_running_server_imports_a_package_and_throws_it_away() {
+    // Where bwrap is there and may not make a sandbox, that is what is tested.
     if no_bwrap() {
-        return;
+        return refused_without_a_sandbox("forbidden", |_, _| ());
     }
     let dir = std::env::temp_dir().join(format!("koval_plugin_server_{}", std::process::id()));
     for sub in ["db", "tmp", "jobs", "artifacts"] {
@@ -235,12 +236,11 @@ fn glass(dir: &Path) -> String {
 }
 
 /// Without the sandbox nothing of a package is read, and the answer says why.
-#[test]
-fn without_a_sandbox_nothing_is_imported() {
+fn refused_without_a_sandbox(name: &str, change: impl FnOnce(&mut Command, &Path)) {
     let sample = sample();
-    let dir = prepared("bare", &sample);
+    let dir = prepared(name, &sample);
     let mut bare = command(&dir);
-    bare.env("PATH", dir.join("empty"));
+    change(&mut bare, &dir);
     let server = start_with(bare);
     let (code, answer) = http(&server, "POST", "/admin/plugins/import", &glass(&dir), &json!({"file": NAME}).to_string());
     assert!(code == 503 && answer.contains("no_sandbox") && answer.contains("piaskownicy"), "{answer}");
@@ -248,4 +248,9 @@ fn without_a_sandbox_nothing_is_imported() {
     assert!(left.is_empty(), "{left:?}");
     drop(server);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn without_a_sandbox_nothing_is_imported() {
+    refused_without_a_sandbox("bare", |c, dir| drop(c.env("PATH", dir.join("empty"))));
 }

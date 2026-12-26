@@ -15,7 +15,7 @@
 //! **An import can be repeated.** Copy into `.new-…`, rename to the digest,
 //! record: in this order, so that a crash leaves a complete plugin with its
 //! record, or folders without one, which [`Store::clean`] deletes. All of it
-//! happens under a lock on `store/.lock`. The child writes nothing.
+//! happens under a lock on `store/.lock`, which the child does not get.
 
 use super::tables::{self, Row};
 use super::{begin, locked, step, By, Refused, State};
@@ -469,7 +469,10 @@ pub fn child_main(args: &[String]) -> i32 {
 
 /// The sandbox, up to the program that runs in it: no network, no process and
 /// no file of this computer but its system folders, read-only; no capability;
-/// limits of memory and processor time; nothing can be written.
+/// limits of memory and processor time; no byte can be written. (It can empty
+/// the package it was given, by opening it again through /proc/self/fd. That
+/// loses the file in the import folder and brings nothing in: the server
+/// compares what it copies.)
 pub(super) fn sandbox_args() -> Vec<String> {
     let mut a: Vec<String> = ["--unshare-all", "--die-with-parent", "--clearenv", "--new-session", "--cap-drop", "ALL"].map(String::from).to_vec();
     a.extend(crate::fetch::system_dirs());

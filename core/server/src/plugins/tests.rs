@@ -1188,3 +1188,72 @@ fn the_reader_reaches_nothing_but_its_file() {
     assert_eq!(probe("echo \"[$SECRET]\"").1, "[]");
     assert!(!probe("kill -0 1000000").0);
 }
+
+/// The process that read a hostile file may say anything. (Its sandbox is a
+/// script here, which needs no namespaces and prints a chosen answer.)
+#[test]
+fn a_lying_reader_brings_nothing_in() {
+    use base64::Engine as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut w = world();
+    w.store = Store { reserve: 0, ..Store::open(&w.dir).unwrap() };
+    w.store.sandbox = w.dir.join("liar");
+    let name = "doctor-0.1.0.kovalplugin";
+    let papers = |package: &[u8]| {
+        let n = |at: usize| u32::from_le_bytes(package[at..at + 4].try_into().unwrap()) as usize;
+        let (m, s) = (n(12), n(16));
+        (package[32..32 + m].to_vec(), package[32 + m..32 + m + s].to_vec())
+    };
+    std::fs::write(w.dir.join("answer"), "").unwrap();
+    std::fs::write(w.dir.join("liar"), format!("#!/bin/sh\ncat > /dev/null\ncat '{}'\n", w.dir.join("answer").display())).unwrap();
+    std::fs::set_permissions(w.dir.join("liar"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    // A program that another thread starts may hold the script open for
+    // writing for a moment; until then it cannot run.
+    let mut tries = 0..500;
+    while let Err(e) = std::process::Command::new(w.dir.join("liar")).stdin(std::process::Stdio::null()).output() {
+        assert!(e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries.next().is_some(), "{e}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let says = |text: String| std::fs::write(w.dir.join("answer"), text).unwrap();
+    let found = |(manifest, signatures): (Vec<u8>, Vec<u8>)| {
+        let b = |v: &[u8]| base64::engine::general_purpose::STANDARD.encode(v);
+        json!({"Ok": {"manifest": b(&manifest), "signatures": b(&signatures)}}).to_string()
+    };
+    let refused = |what: &str| {
+        let e = w.import(name).expect_err(what);
+        assert!(w.stored().is_empty() && tables::list(&locked(&w.conn)).unwrap().is_empty(), "{what}");
+        e
+    };
+    let (good, digest) = package("doctor", "0.1.0");
+    w.put(name, &good);
+
+    let (mut manifest, signatures) = papers(&good);
+    let at = manifest.windows(6).position(|p| p == b"Doctor").unwrap();
+    manifest[at] ^= 1;
+    says(found((manifest, signatures)));
+    assert!(matches!(refused("one byte of the manifest"), Refused::Package(_)));
+
+    // Papers that are right, of another package.
+    says(found(papers(&package("doctor", "0.1.1").0)));
+    assert!(matches!(refused("another version"), Refused::Package(_)));
+    let foreign = package_with("doctor", "0.1.0", &pairs()[1], |m| m["publisher"] = json!("somebody")).0;
+    says(found(papers(&foreign)));
+    assert!(matches!(refused("an unknown publisher"), Refused::Package(_)));
+
+    // Papers that are right, and a file that is not.
+    let mut spoiled = good.clone();
+    let at = good.windows(10).rposition(|p| p == b"content of").unwrap();
+    spoiled[at] ^= 1;
+    w.put(name, &spoiled);
+    says(found(papers(&good)));
+    assert!(matches!(refused("one byte of a file"), Refused::Package(_)));
+    w.put(name, &good);
+
+    for nonsense in ["", "nonsense", "{\"Ok\": {}}", "{\"Ok\": {\"manifest\": \"*\", \"signatures\": \"\"}}"] {
+        says(nonsense.to_string());
+        assert_eq!(refused(nonsense), Refused::Reader);
+    }
+    // The script is no obstacle by itself: the truth comes in.
+    says(found(papers(&good)));
+    assert_eq!(w.import(name), Ok(digest));
+}
