@@ -46,7 +46,7 @@ TESTED = ("tested-llvm18.json", "tested-rust-llvm23.json")  # C and C++, Rust
 REPO = F.REPO
 MONTHS = ("January February March April May June July August September October November December".split(),
           "stycznia lutego marca kwietnia maja czerwca lipca sierpnia września października listopada grudnia".split())
-SPLIT = 600  # a list with more functions gets one page per category
+SPLIT = 230  # a list with more functions gets one page per category, a longer category parts: for old computers a page has at most 5,000 elements
 
 # processor -> (address, year of the first ones)
 CPUS = {"pentium-m-m32": ("pentium-m", ("32-bit, 2003", "32-bitowy, 2003")), "x86-64": ("x86-64", ("every 64-bit PC", "każdy 64-bitowy PC")),
@@ -518,8 +518,17 @@ def list_pages(pages, x, sharers, dates, l, p):
             links.append('<li><a href="%s%s%s/">%s</a> <small>%s</small></li>' % (p, path, sub, label, x86map.count(len(by[c]), l)))
             sub_title = "%s: %s" % (title, label[0].lower() + label[1:])
             sub_desc = desc.replace(x86map.count(len(names), l), x86map.count(len(by[c]), l))
-            pages.add(l, path + sub + "/", sub_title, sub_desc,
-                      head(by[c], sub_title, sub_desc, ['<a href="%s%s">%s</a>' % (p, path, full)]) + about + [legend, rows(by[c])])
+            ordered = sorted(by[c])
+            size = -(-len(ordered) // -(-len(ordered) // SPLIT))  # parts of nearly equal length
+            pieces = [ordered[i:i + size] for i in range(0, len(ordered), size)]
+            at = [path + sub + "/" + ("part-%d/" % (i + 1) if i else "") for i in range(len(pieces))]
+            for i, piece in enumerate(pieces):
+                part = t(", part %d of %d", ", część %d z %d") % (i + 1, len(pieces)) if len(pieces) > 1 else ""
+                others = "<h2>%s</h2><ol>%s</ol>" % (t("The parts of this list, by name", "Części tej listy, według nazw"), "".join(
+                    "<li>%s</li>" % (("<b>%s</b>" if j == i else '<a href="%s%s">%%s</a>' % (p, at[j])) % ("<code>%s</code> – <code>%s</code>" % (q[0], q[-1])))
+                    for j, q in enumerate(pieces))) if part else ""
+                pages.add(l, at[i], sub_title + part, sub_desc,
+                          head(by[c], sub_title + part, sub_desc, ['<a href="%s%s">%s</a>' % (p, path, full)]) + about + [others, legend, rows(piece)])
         pages.add(l, path, title, desc, head(names, title, desc, []) + [
             "<h2>%s</h2><ul>%s</ul>" % (t("The functions by kind", "Funkcje według rodzaju"), "".join(links))])
 
