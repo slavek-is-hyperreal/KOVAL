@@ -203,7 +203,8 @@ static cl::opt<int> OptDbgBaMut(
     "swarog-debug-review-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY (test/groups/badactor-mutation.sh): 150 the rounding constant is visible, 151 no "
              "feature of another alternative, 152 a minus of the target is not written, 153 fast-math attributes stay, "
-             "154 constants stay visible (LLVM 18), 155 256-bit min and max as compare and select, 156 wide variable arguments stay direct"),
+             "154 constants stay visible (LLVM 18), 155 256-bit min and max as compare and select, 156 wide variable arguments stay direct, "
+             "157 a feature implied by another one is lost"),
     cl::init(0));
 static cl::opt<int> OptDbgF512Mut(
     "swarog-debug-f512-mutation", cl::Hidden,
@@ -284,6 +285,7 @@ struct TargetInfo {
   std::string CPU;
   StringSet<> Features; // without the leading '+'
   std::vector<std::string> Sorted;
+  std::vector<std::string> Extra;   // features that CPU does not bring: only the function attributes can
   std::vector<std::string> Without; // taken away from the CPU by the explicit feature list
   bool has(StringRef F) const { return Features.count(F); }
   void finish() {
@@ -436,6 +438,11 @@ TargetInfo makeTarget(StringRef CPUIn, StringRef ExplicitFeaturesIn,
     if (K.size() > 1 && K[0] == '-' && K != "-rdtscp" && !T.has(StringRef(K).drop_front()))
       T.Without.push_back(K.substr(1));
   T.finish();
+  TargetInfo Bare;
+  targetFromMC(Bare, CPU, "", TT, nullptr);
+  for (const std::string &F : T.Sorted)
+    if (F != "rdtscp" && !Bare.has(F))
+      T.Extra.push_back(F);
   return T;
 }
 
@@ -3622,6 +3629,12 @@ void rewriteAttributes(Function &F, const TargetInfo &T, const TargetInfo &Had) 
   FnFeatures FF = parseFnFeatures(F);
   for (std::string &P : otherAlternatives(Had, T))
     FF.Pos.push_back(std::move(P));
+  // The function may name +avx2 alone (rustc does) and mean ssse3 as well. The lowered code uses what the
+  // target has of that; with a target given as a feature list no target-cpu brings it.
+  if (OptDbgBaMut != 157)
+    for (const std::string &P : T.Extra)
+      if (Had.has(P))
+        FF.Pos.push_back(P);
   F.addFnAttr("target-features", rewrittenFeatures(FF, T));
   F.addFnAttr("target-cpu", T.CPU);
 }

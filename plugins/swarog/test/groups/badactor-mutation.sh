@@ -31,6 +31,11 @@ ba_vararg() { ba_cc $1 core2 "" -O2 -mavx2 "$HERE/badactor_vararg.c" -o ba.x && 
 ba_expect 156 "wide variable arguments are not put in memory" ba_vararg
 ba_expect 151 "no feature of the other alternative of a rule" ba_vnni
 ba_expect 152 "a feature taken away from the target CPU is not written to the functions" ba_minus
+ba_ir() { # <mutation> <cpu> <features> <passes> <input>
+  SWAROG_TARGET_CPU=$2 SWAROG_TARGET_FEATURES=$3 $OPT -load-pass-plugin="$PLUGIN" -swarog-debug-review-mutation=$1 "-passes=$4" -S "$HERE/$5" -o ba.ll
+}
+ba_implied() { ba_ir $1 x86-64 +avx swarog-lower badactor_implied.ll && $LLC ba.ll -o ba.s; }
+ba_expect 157 "a feature that another one implies is lost" ba_implied
 [ -z "$ba_unchecked" ] || { echo "control FAILED: $ba_unchecked"; fail=1; }
 if [ -n "${SDE:-}" ]; then
   BAFE="-mavx512f -mavx512vl -mavx512dq"
