@@ -21,6 +21,7 @@ mod link;
 mod live;
 mod meta;
 mod mode;
+mod pin;
 mod plugin;
 mod probecmd;
 mod render;
@@ -303,6 +304,12 @@ enum JobSubcommands {
         /// The recipe the job was built with, if it had one: its other tables are kept
         #[arg(long, value_name = "FILE", requires = "write_recipe")]
         recipe: Option<String>,
+        /// For sources that the build wanted to download and the project names without a digest or commit: download each once, on this computer, and write what came into the recipe
+        #[arg(long, requires = "write_recipe")]
+        pin: bool,
+        /// Keep the archives that --pin downloads in this folder. Without it they are only read and nothing is stored
+        #[arg(long, value_name = "DIR", requires = "pin")]
+        pin_dir: Option<std::path::PathBuf>,
         /// Look among the jobs of every user, not only your own (administrators)
         #[arg(long)]
         all: bool,
@@ -553,7 +560,7 @@ fn read_recipe(path: &str) -> Result<String, KovalError> {
 }
 
 /// `koval job status --write-recipe`.
-fn write_recipe(job: &str, status: &koval_client::JobStatusView, earlier: Option<&str>, path: &str) -> Result<Output, KovalError> {
+fn write_recipe(job: &str, status: &koval_client::JobStatusView, earlier: Option<&str>, path: &str, pin: Option<Option<&std::path::Path>>) -> Result<Output, KovalError> {
     let usage = |m: Text| KovalError::new(ErrorCode::UsageGeneric, m);
     let suggested = status.build_metadata.as_ref().map(|m| &m["suggestions"]).filter(|s| s.is_object());
     let Some(suggested) = suggested else {
@@ -566,7 +573,21 @@ fn write_recipe(job: &str, status: &koval_client::JobStatusView, earlier: Option
         }
         _ => {}
     }
-    let (text, command) = suggest::recipe(suggested, earlier, path)
+    if std::fs::symlink_metadata(path).is_ok() {
+        return Err(KovalError::new(ErrorCode::LocalIo, text!("the file '{path}' exists; name a new one", path)));
+    }
+    let mut suggested = suggested.clone();
+    if let Some(dir) = pin {
+        let list = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+        let mut tell = |line: String| eprintln!("{}", tr!("Downloading once, to work out the digest: {line}", line));
+        let entries = pin::entries(&list(&suggested["downloads"]), &list(&suggested["tables"]["fetch"]), &pin::PUBLIC, dir, &mut tell)?;
+        if !entries.is_empty() {
+            suggested["tables"]["fetch"] = entries.into();
+        }
+    } else if let Some(name) = suggest::incomplete(&suggested) {
+        return Err(usage(text!("the project names no digest or commit for '{name}': add --pin, and koval downloads it once on this computer and writes the digest of what came", name)));
+    }
+    let (text, command) = suggest::recipe(&suggested, earlier, path)
         .ok_or_else(|| KovalError::new(ErrorCode::BadResponse, text!("the server's suggestions for job {job} cannot be written as a recipe", job)))?;
     use std::io::Write;
     std::fs::OpenOptions::new()
@@ -1265,10 +1286,10 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             let api = connect()?;
             match j.command {
                 JobSubcommands::List { .. } => Output::Jobs(api.list_jobs()?),
-                JobSubcommands::Status { job_id, write_recipe: Some(path), recipe, .. } => {
+                JobSubcommands::Status { job_id, write_recipe: Some(path), recipe, pin, pin_dir, .. } => {
                     let earlier = recipe.as_deref().map(read_recipe).transpose()?;
                     let status = api.job_status(&job_id)?;
-                    write_recipe(&job_id, &status, earlier.as_deref(), &path)?
+                    write_recipe(&job_id, &status, earlier.as_deref(), &path, pin.then_some(pin_dir.as_deref()))?
                 }
                 JobSubcommands::Status { job_id, .. } => {
                     let status = api.job_status(&job_id)?;

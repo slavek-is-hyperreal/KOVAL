@@ -64,9 +64,9 @@ no list; `koval guard status` counts them.
 | Part | How | |
 |---|---|---|
 | Rust crates of crates.io | `Cargo.lock`, name and version | exact. The lock file also names crates that this build leaves out; they are compared too |
-| Rust crates from git, submodules, the project itself | the commit | only where an advisory names that very commit |
+| Rust crates from git, submodules, git sources of `[[fetch]]`, the project itself | the commit | only where an advisory names that very commit |
 | Rust crates from another registry or a directory | | listed as not compared |
-| C and C++ code copied into a repository | | listed as not identified |
+| C and C++ code copied into a repository, archives of `[[fetch]]` | | listed as not identified |
 | libc, the compiler runtime and the compilers of the build images | | **not looked at yet** |
 
 ## Where the data come from

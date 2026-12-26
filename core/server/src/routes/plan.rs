@@ -146,7 +146,7 @@ fn run(state: &AppState, job: &Job, dir: &std::path::Path) -> Result<schema::pla
     };
     let cache = crate::plan_report::cache_answer(&job.job_type, plan.cache_key.as_deref(), stored);
     let job = &crate::queue::Job { target: plan.target.clone(), ..job.clone() };
-    let parts = crate::guard::Parts { root: dir, backend: plan.backend, submodules: &plan.submodules, commit: &plan.resolved_sha };
+    let parts = crate::guard::Parts { root: dir, backend: plan.backend, submodules: &plan.submodules, fetched: &plan.fetch, commit: &plan.resolved_sha };
     let guard = crate::guard::judge_plan(&state.conn, job, &parts).map_err(PlanError::Project)?;
     let mut said = crate::plan_report::describe(job, &plan, dir, cache).map_err(PlanError::Project)?;
     said.guard = Some(guard);

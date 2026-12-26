@@ -10,18 +10,18 @@ fn sha384(s: &str) -> String {
     format!("{:x}", Sha384::digest(s))
 }
 
-fn cooked(url: &str, recipe: &str) -> Value {
+pub(super) fn cooked(url: &str, recipe: &str) -> Value {
     with_fields(url, json!({ "recipe": recipe }))
 }
 
 /// The `sources` of one table in the plan's `settings`.
-fn sources(plan: &Value, table: &str) -> Vec<String> {
+pub(super) fn sources(plan: &Value, table: &str) -> Vec<String> {
     let all = plan["settings"].as_array().unwrap_or_else(|| panic!("no settings: {plan}"));
     let one = all.iter().find(|s| s["table"] == table).unwrap_or_else(|| panic!("no {table}: {plan}"));
     serde_json::from_value(one["sources"].clone()).unwrap()
 }
 
-async fn plan_json(s: &Server, body: &Value) -> Value {
+pub(super) async fn plan_json(s: &Server, body: &Value) -> Value {
     let (status, v) = send(s, Some("alice"), body.to_string()).await;
     assert_eq!(status, StatusCode::OK, "{v}");
     v
@@ -320,12 +320,12 @@ async fn the_tables_for_a_recipe_make_the_same_build() {
 async fn the_environment_of_a_rule_leaves_koval_s_own_variables_alone() {
     let d = Dir::new();
     let s = vm_server(&d.0);
-    let own = "[[rules]]\nenv = { KOVAL_SOURCE_DIR = \"b\", KOVAL_AS = \"/x\", OUT = \"/x\", AS = \"/x\", BASH_ENV = \"x\", COMPILER_PATH = \"/x\", MAKEFLAGS = \"-n\", CFLAGS = \"-mfma\", CXXFLAGS = \"-mfma\", LDFLAGS = \"-s\", OWN = \"1\" }\n[defaults]\nhardware = false\n";
+    let own = "[[rules]]\nenv = { KOVAL_SOURCE_DIR = \"b\", KOVAL_AS = \"/x\", KOVAL_FETCHED_DIR = \"/x\", OUT = \"/x\", AS = \"/x\", BASH_ENV = \"x\", COMPILER_PATH = \"/x\", MAKEFLAGS = \"-n\", CFLAGS = \"-mfma\", CXXFLAGS = \"-mfma\", LDFLAGS = \"-s\", OWN = \"1\" }\n[defaults]\nhardware = false\n";
     let (c, _) = remote(&d.0, &[MAKE]);
     let v = plan_json(&s, &cooked(&c, own)).await;
     let plan: BuildPlan = serde_json::from_value(v.clone()).unwrap();
     assert_eq!(joined(&plan, "env"), "OWN=1");
-    assert_eq!(plan.warnings.iter().filter(|w| w.contains("will not be set")).count(), 10, "{:?}", plan.warnings);
+    assert_eq!(plan.warnings.iter().filter(|w| w.contains("will not be set")).count(), 11, "{:?}", plan.warnings);
     // They change nothing, so they are not in the key either.
     let same = plan_json(&s, &cooked(&c, "[[rules]]\nenv = { OWN = \"1\" }\n[defaults]\nhardware = false\n")).await;
     assert_eq!(v["cache"]["key"], same["cache"]["key"]);

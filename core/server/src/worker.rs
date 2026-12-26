@@ -239,6 +239,7 @@ fn run_job(
         target,
         resolved_sha,
         submodules,
+        fetch,
         source_date_epoch,
         build_config,
         in_vm,
@@ -266,7 +267,7 @@ fn run_job(
     if let Err(e) = recorded {
         return fail_job(&format!("internal error: cannot record the commit: {e}"));
     }
-    let guard = crate::guard::Parts { root: &build_dir, backend, submodules: &submodules, commit: &resolved_sha };
+    let guard = crate::guard::Parts { root: &build_dir, backend, submodules: &submodules, fetched: &fetch, commit: &resolved_sha };
     let guard = match crate::guard::judge_job(conn_mutex, &job, &guard) {
         Ok(verdict) => verdict,
         Err(why) => return fail_job(&why),
@@ -288,6 +289,7 @@ fn run_job(
         git_ref: job.git_ref.clone(),
         commit: resolved_sha.clone(),
         submodules: submodules.iter().map(|s| (s.path.clone(), s.url.clone(), s.commit.clone())).collect(),
+        fetched: crate::fetched::materials(&fetch),
         job_id: job.id.clone(),
         job_type: job.job_type.clone(),
         target: job.target.clone(),
@@ -405,11 +407,12 @@ fn run_job(
             time_travel: time_travel.as_ref(),
             ext_link: ext_link.as_ref(),
             rootfs: &vm_cfg.rootfs,
+            fetch: &fetch,
         };
         match build_in_vm(&vm_cfg, &vm) {
             Ok((p, meta, tt, ext, needs)) => {
                 unfinished = meta.as_ref().is_some_and(|m| m.unfinished());
-                let doc = metadata_json(meta.as_ref(), &submodules, tt.as_ref(), ext.as_ref());
+                let doc = metadata_json(meta.as_ref(), &submodules, &fetch, tt.as_ref(), ext.as_ref());
                 let not_checked = match &meta {
                     Some(m) => m.not_checked.as_deref(),
                     None => swarog_plan.as_ref().and_then(|p| p.not_scanned()),
@@ -442,7 +445,7 @@ fn run_job(
         };
         match backend.build(&request) {
             Ok(out) => {
-                build_metadata = with_isa_scan(metadata_json(None, &submodules, None, None), Some(NOT_SCANNED_WITHOUT_VM));
+                build_metadata = with_isa_scan(metadata_json(None, &submodules, &[], None, None), Some(NOT_SCANNED_WITHOUT_VM));
                 out.archive_path
             }
             Err(BuildError::Failed(msg)) => return fail_job(&msg),
@@ -475,16 +478,18 @@ fn run_job(
 
 /// The job's build metadata document (`GET /build/{id}/status`, field
 /// `build_metadata`): the SWARog part (x86 targets) and the fetched
-/// submodules (`source.submodules`, only when there are any), the
+/// submodules (`source.submodules`, only when there are any), the sources of
+/// `[[fetch]]` (`source.fetch`, likewise), the
 /// time-travel report (`time_travel`, only with `[time_travel]`) and the
 /// SWARog Ext record (`swarog_ext`, only with `[swarog_ext]` rules).
 fn metadata_json(
     m: Option<&crate::swarog::Metadata>,
     submodules: &[crate::submodules::SubmoduleInfo],
+    fetched: &[schema::plan::FetchedSource],
     time_travel: Option<&crate::timetravel::Report>,
     ext_link: Option<&crate::extlink::Report>,
 ) -> Option<String> {
-    if m.is_none() && submodules.is_empty() && time_travel.is_none() && ext_link.is_none() {
+    if m.is_none() && submodules.is_empty() && fetched.is_empty() && time_travel.is_none() && ext_link.is_none() {
         return None;
     }
     let mut doc = serde_json::json!({ "schema": 1 });
@@ -504,6 +509,9 @@ fn metadata_json(
     }
     if !submodules.is_empty() {
         doc["source"] = serde_json::json!({ "submodules": submodules });
+    }
+    if !fetched.is_empty() {
+        doc["source"]["fetch"] = serde_json::json!(fetched);
     }
     if let Some(t) = time_travel {
         doc["time_travel"] = serde_json::json!(t);
@@ -645,6 +653,8 @@ pub struct VmJob<'a> {
     pub(crate) ext_link: Option<&'a crate::extlink::Plan>,
     /// The build image (does it have SWARog, for the Rust hint).
     pub(crate) rootfs: &'a Path,
+    /// `[[fetch]]` (C/C++ only).
+    pub(crate) fetch: &'a [schema::plan::FetchedSource],
 }
 
 /// A packaged VM build: the archive, the SWARog metadata (x86 targets), the
@@ -675,7 +685,7 @@ fn time_travel_report(v: &VmJob, out_dir: &Path) -> Result<Option<crate::timetra
 
 /// Builds in a microVM, checks the result against the target (`build_checked`)
 /// and packages the returned artifacts.
-fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<VmBuilt, String> {
+pub(crate) fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<VmBuilt, String> {
     // The core runs the fetcher the language names (`language.fetch`), once,
     // also when the project is built twice. `cargo`: crates.io only, vendored
     // in a bwrap sandbox. `none`: the project brings its dependencies.
@@ -696,7 +706,16 @@ fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<VmBuilt, Strin
         }
         _ => None,
     };
-    build_checked(v, &|vm_id, with_swarog| backend.run_in_vm(cfg, v, vendored.as_deref(), vm_id, with_swarog))
+    // `[[fetch]]`, by the same rule: once, before the first build.
+    let fetched = if v.fetch.is_empty() {
+        None
+    } else {
+        let (dir, bare) = crate::fetched::fetch(v.fetch, v.build_dir, v.meta_dir, fetch_timeout_secs())?;
+        crate::suggest::note_bare(v.meta_dir, bare);
+        Some(dir)
+    };
+    let beside = vendored.as_deref().or(fetched.as_deref());
+    build_checked(v, &|vm_id, with_swarog| backend.run_in_vm(cfg, v, beside, vm_id, with_swarog))
 }
 
 /// Writes the job's hardware profile for the guest (`KOVAL_HARDWARE_JSON`).
@@ -1228,6 +1247,7 @@ pub(crate) fn finish_vm_run(
     };
     save_build_log(artifacts_dir, v, vm_id, &res.guest_log);
     if res.guest_exit != Some(0) {
+        crate::suggest::note_downloads(v.meta_dir, &res.out_dir);
         // A failing link-layer oracle stops the guest before the build; the
         // results are judged here, before they are removed.
         let stopped = v.ext_link.and_then(|p| {
@@ -2051,6 +2071,7 @@ mod tests {
         let detection = crate::backend::Detection::Rust(crate::backend::rust::BuildMode::SinglePackage("p".into()));
         let build_config = forge::BuildConfig { rustflags: String::new(), env: HashMap::new(), features: vec![] };
         let v = VmJob {
+            fetch: &[],
             job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
             c_flags: &Default::default(), swarog: Some(&plan), cmake_args: &[], arguments: &Default::default(), source_date_epoch: "1", pgo_merged: None,
             hardware_json: None, archive: root.join("out.tar.gz"), timeout_secs: 60, time_travel: Some(&tt), ext_link: None, rootfs: &root,
@@ -2404,6 +2425,7 @@ mod tests {
         };
         let archive = root.join("out.tar.gz");
         let v = VmJob {
+            fetch: &[],
             job: &job,
             build_dir: &src,
             meta_dir: &meta,
@@ -2536,6 +2558,7 @@ fn main() {
         let detection = crate::backend::Detection::Rust(crate::backend::rust::BuildMode::SinglePackage("hwsum".to_string()));
         let archive = root.join("out.tar.gz");
         let v = VmJob {
+            fetch: &[],
             job: &job,
             build_dir: &src,
             meta_dir: &meta,
@@ -2649,6 +2672,7 @@ fn main() {
             flags.finalize();
             let archive = root.join(format!("{}.tar.gz", fixture));
             let v = VmJob {
+                fetch: &[],
                 job: &job,
                 build_dir: &src,
                 meta_dir: &meta,
@@ -2759,6 +2783,7 @@ fn main() {
             let arguments = crate::options::Arguments { make: make.iter().map(|s| s.to_string()).collect(), ..Default::default() };
             let meta_dir = root.join(format!("meta-{}", name));
             let v = VmJob {
+                fetch: &[],
                 job: &job,
                 build_dir: &src,
                 meta_dir: &meta_dir,
@@ -2983,6 +3008,7 @@ fn main() {
         flags.finalize();
         let archive = root.join("cache.tar.gz");
         let v = VmJob {
+            fetch: &[],
             job: &job, build_dir: &src, meta_dir: &root.join("meta"), detection: &detection, build_config: &build_config,
             rustflags: "", c_flags: &flags, swarog: None, cmake_args: &[], arguments: &Default::default(), source_date_epoch: "1234567890", pgo_merged: None,
             hardware_json: Some("{}"), archive: archive.clone(), timeout_secs: 900, time_travel: None, ext_link: None, rootfs: &root,
@@ -3029,7 +3055,7 @@ fn main() {
             not_checked: None,
         scan_broken: false,
         };
-        let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], None, None).unwrap()).unwrap();
+        let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], &[], None, None).unwrap()).unwrap();
         doc["swarog"]["scan"][0]["address"] = serde_json::json!(0xffff_ffff_8100_0000u64);
         let facts = koval_provenance::statement::BuildFacts { build_metadata: Some(doc), ..Default::default() };
         let st = koval_provenance::statement::build(&facts);
@@ -3054,12 +3080,12 @@ fn main() {
     /// also for Rust builds without SWARog metadata or submodules.
     #[test]
     fn test_metadata_json_includes_time_travel() {
-        assert_eq!(metadata_json(None, &[], None, None), None);
+        assert_eq!(metadata_json(None, &[], &[], None, None), None);
         let p = crate::timetravel::parse_policy("[time_travel]\nrun = [\"t\"]\n").unwrap().unwrap();
         let ok = [crate::timetravel::Reported::Exit(0); 3];
         let (r, e) = crate::timetravel::evaluate(&p, &ok);
         assert!(e.is_none());
-        let doc: serde_json::Value = serde_json::from_str(&metadata_json(None, &[], r.as_ref(), None).unwrap()).unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&metadata_json(None, &[], &[], r.as_ref(), None).unwrap()).unwrap();
         assert_eq!(doc["schema"], 1);
         assert_eq!(doc["time_travel"]["verdict"], "pass");
         assert_eq!(doc["time_travel"]["instants"][0]["at"], "2038-01-19T03:14:00Z");
@@ -3134,6 +3160,7 @@ fn main() {
             let build_config = forge::BuildConfig::default();
             let archive = root.join(format!("{}.tar.gz", name));
             let v = VmJob {
+                fetch: &[],
                 job: &job,
                 build_dir: &src,
                 meta_dir: &root.join(format!("meta-{}", name)),
@@ -3265,6 +3292,7 @@ fn main() {
             let build_config = forge::BuildConfig::default();
             let archive = root.join(format!("{}.tar.gz", name));
             let v = VmJob {
+                fetch: &[],
                 job: &job,
                 build_dir: if name == "own-ldflags" { &own } else { &src },
                 meta_dir: &root.join(format!("meta-{}", name)),
@@ -3358,7 +3386,7 @@ fn main() {
             assert_eq!(ct.sites_not_redirected, b.original);
             assert!(report.warnings.iter().any(|w| w.contains("legacy_equal") && w.contains("defines it itself")), "{:?}", report.warnings);
             // The build record carries it (and so the provenance statement).
-            let doc: serde_json::Value = serde_json::from_str(&metadata_json(None, &[], None, Some(&report)).unwrap()).unwrap();
+            let doc: serde_json::Value = serde_json::from_str(&metadata_json(None, &[], &[], None, Some(&report)).unwrap()).unwrap();
             assert_eq!(doc["swarog_ext"]["link"]["rules"][0]["id"], "ct-memcmp");
             assert_eq!(doc["swarog_ext"]["link"]["rules"][0]["oracle"][0]["verdict"], "pass");
         }
@@ -3449,6 +3477,7 @@ fn main() {
             let archive = root.join(format!("{}.tar.gz", name));
             let meta_dir = root.join(format!("meta-{}", name));
             let v = VmJob {
+                fetch: &[],
                 job: &job,
                 build_dir: &src,
                 meta_dir: &meta_dir,
@@ -3547,7 +3576,7 @@ fn main() {
     const TABLE: &str = "int main(void) { __asm__ volatile(\"jmp 1f; .byte 0x06,0x06,0x06,0x06; 1:\"); return 0; }";
 
     fn scan_document(m: &crate::swarog::Metadata) -> serde_json::Value {
-        serde_json::from_str(&metadata_json(Some(m), &[], None, None).unwrap()).unwrap()
+        serde_json::from_str(&metadata_json(Some(m), &[], &[], None, None).unwrap()).unwrap()
     }
 
     #[test]
@@ -3677,6 +3706,7 @@ fn main() {
         };
         let build_config = forge::effective_build_config(&job.hardware, &toml::from_str("").unwrap(), None);
         let v = VmJob {
+            fetch: &[],
             job: &job,
             build_dir: &root,
             meta_dir: &root,
@@ -3791,7 +3821,7 @@ fn main() {
 
     /// The job's metadata document, as the worker stores it.
     fn job_document(m: &crate::swarog::Metadata) -> serde_json::Value {
-        let doc = with_isa_scan(metadata_json(Some(m), &[], None, None), m.not_checked.as_deref());
+        let doc = with_isa_scan(metadata_json(Some(m), &[], &[], None, None), m.not_checked.as_deref());
         serde_json::from_str(&doc.unwrap()).unwrap()
     }
 
@@ -3991,6 +4021,7 @@ fn main() {
         let build_config = forge::effective_build_config(&job.hardware, &toml::from_str("").unwrap(), None);
         let arguments = crate::options::Arguments { make: make_goals.iter().map(|s| s.to_string()).collect(), ..Default::default() };
         let v = VmJob {
+            fetch: &[],
             job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
             c_flags: &Default::default(), swarog: Some(&plan), cmake_args: &[], arguments: &arguments, source_date_epoch: "1700000000",
             pgo_merged: None, hardware_json: None, archive: root.join("a.tar.gz"), timeout_secs: 60, time_travel: None, ext_link: None, rootfs: &root,
@@ -4056,6 +4087,7 @@ fn main() {
         let detection = crate::backend::Detection::from(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None });
         let build_config = forge::BuildConfig { rustflags: String::new(), env: HashMap::new(), features: vec![] };
         let v = VmJob {
+            fetch: &[],
             job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
             c_flags: &Default::default(), swarog: None, cmake_args: &[], arguments: &Default::default(), source_date_epoch: "1",
             pgo_merged: None, hardware_json: None, archive: root.join("a.tar.gz"), timeout_secs: 60, time_travel: None, ext_link: None, rootfs: &root,
@@ -4290,6 +4322,7 @@ fn main() {
             let archive = root.join(format!("{}.tar.gz", name));
             let meta_dir = root.join(format!("meta-{}", name));
             let v = VmJob {
+                fetch: &[],
                 job: &job,
                 build_dir: src,
                 meta_dir: &meta_dir,

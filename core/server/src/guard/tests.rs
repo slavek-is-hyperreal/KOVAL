@@ -453,6 +453,22 @@ async fn a_failed_update_is_told_without_the_folders_of_the_server() {
     }
 }
 
+/// `[[fetch]]` brings code into the program: a git source is compared by its
+/// commit, an archive is listed as not identified.
+#[test]
+fn fetched_sources_are_parts_of_the_program() {
+    let one = |name: &str, url: &str, digest: String| schema::plan::FetchedSource { name: name.into(), url: url.into(), digest, subdir: None };
+    let fetched = [one("foo", "https://github.com/example/libfoo.git", format!("gitCommit:{}", "1".repeat(40))), one("tar", "https://example.org/x.tar.gz", format!("sha256:{}", "a".repeat(64)))];
+    let d = Dir::new();
+    std::fs::write(d.0.join("Makefile"), "all:\n").unwrap();
+    let (backend, _) = crate::backend::select(&d.0, None, None).unwrap();
+    let inv = inventory(&job("https://example.org/a"), &Parts { root: &d.0, backend, submodules: &[], fetched: &fetched, commit: "c" });
+    let guard = Guard::open(settings(Policy::Deny, Path::new(env!("CARGO_MANIFEST_DIR")).join("src/advisories/testdata/db")));
+    let r = guard.check(&inv, Policy::Deny, &[], crate::clock::utc_seconds("2026-12-24T04:00:00").unwrap());
+    assert_eq!((r.findings[0].component.as_str(), r.findings[0].id.as_str()), ("[[fetch]] foo", "OSV-2099-7"), "{r:?}");
+    assert!(r.not_compared.iter().any(|n| n.component == "[[fetch]] tar" && n.why == "copied_source"), "{:?}", r.not_compared);
+}
+
 /// A recipe may be a stranger's: it makes Guard stricter, never softer, and
 /// never takes the place of the project's own table.
 #[tokio::test]

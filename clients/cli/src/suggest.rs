@@ -146,6 +146,42 @@ fn table_of(name: &str, table: &Value, request: &Value) -> Option<toml::Table> {
     Some(out)
 }
 
+/// `tables.fetch` as it may stand in a recipe: entries of the known keys only,
+/// each with an https address and a digest or a full commit.
+fn fetch_of(list: &Value) -> Option<toml::Value> {
+    let hex = |v: &str, lengths: &[usize]| lengths.contains(&v.len()) && v.bytes().all(|b| b.is_ascii_hexdigit());
+    let word = |v: &str, more: &[u8]| !v.is_empty() && v.len() <= ENTRY_MAX && v.bytes().all(|b| b.is_ascii_alphanumeric() || more.contains(&b));
+    let entry = |e: &Value| -> Option<toml::Value> {
+        let mut out = toml::Table::new();
+        for (key, v) in e.as_object()? {
+            let v = v.as_str()?;
+            let ok = match key.as_str() {
+                "name" => word(v, b"_.+-"),
+                "url" | "git" => v.starts_with("https://") && v.len() <= 2048 && v.bytes().all(|b| b.is_ascii_graphic()),
+                "sha256" => hex(v, &[64]),
+                "sha384" => hex(v, &[96]),
+                "sha512" => hex(v, &[128]),
+                "commit" => hex(v, &[40, 64]),
+                "subdir" => word(v, b"_.+-/"),
+                _ => false,
+            };
+            if !ok {
+                return None;
+            }
+            out.insert(key.clone(), v.into());
+        }
+        let digests = ["sha256", "sha384", "sha512"].iter().filter(|k| out.contains_key(**k)).count();
+        let whole = match (out.contains_key("url"), out.contains_key("git")) {
+            (true, false) => digests == 1 && !out.contains_key("commit"),
+            (false, true) => digests == 0 && out.contains_key("commit"),
+            _ => false,
+        };
+        (whole && out.contains_key("name")).then_some(out.into())
+    };
+    let all = list.as_array().filter(|l| !l.is_empty() && l.len() <= 32)?;
+    all.iter().map(entry).collect::<Option<Vec<_>>>().map(toml::Value::Array)
+}
+
 /// The text of a recipe with the suggested options, over the other tables of
 /// the recipe the job had (`earlier`), and the command that builds with it.
 /// Nothing when the server's tables hold what no recipe should, or when the
@@ -169,6 +205,11 @@ pub fn recipe(s: &Value, earlier: Option<&str>, file: &str) -> Option<(String, S
         }
         all.insert(name.to_string(), table.into());
     }
+    // Sources only when the answer says that the build wanted to download some.
+    if let Some(list) = tables.get("fetch") {
+        downloads(s).next()?;
+        all.insert("fetch".to_string(), fetch_of(list)?);
+    }
     let project = koval_client::text::one_line(s["project"].as_str()?);
     let git_ref = koval_client::text::one_line(s["git_ref"].as_str().unwrap_or("HEAD"));
     let text = format!("# {}\n\n{}", tr!("Suggested by KOVAL for {project} ({git_ref}). Not proven until a build with it passes.", project, git_ref), toml::to_string(&all).ok()?);
@@ -176,6 +217,74 @@ pub fn recipe(s: &Value, earlier: Option<&str>, file: &str) -> Option<(String, S
         return None;
     }
     Some((text, command_with(s, Some(file), &opt_ins)?))
+}
+
+fn downloads(s: &Value) -> impl Iterator<Item = &Value> {
+    s["downloads"].as_array().into_iter().flatten().take(32)
+}
+
+/// The first download whose digest or commit only `--pin` can work out.
+pub fn incomplete(s: &Value) -> Option<String> {
+    downloads(s).find(|d| matches!(d["problem"].as_str(), Some("no_digest" | "no_commit"))).and_then(|d| d["name"].as_str()).map(koval_client::text::one_line)
+}
+
+/// What the build wanted to download, the entries of `[[fetch]]` that the
+/// project's own words are enough for, and how to get a recipe.
+/// `true`: a recipe is offered.
+fn fetch_block(s: &Value, job: &str) -> Option<(Vec<(usize, String)>, bool)> {
+    let mut out = vec![(2, tr!("The build downloads sources, and the build machine has no network. When [[fetch]] names them, the server fetches them before the build:"))];
+    let (mut usable, mut to_pin) = (false, false);
+    for d in downloads(s) {
+        let text = |k: &str| d[k].as_str().map(koval_client::text::one_line);
+        let why = match d["problem"].as_str() {
+            None => tr!("address and digest are the project's own words"),
+            Some("no_digest") => tr!("the project names no digest that is strong enough"),
+            Some("no_commit") => tr!("the project names no commit, only {git_ref}", git_ref = text("git_ref").unwrap_or_else(|| "?".to_string())),
+            Some("address") => tr!("the server cannot fetch from this address (https only, without a user name or a query): find another one of the same source"),
+            Some("zip") => tr!("a zip archive: the server unpacks tar archives only; name the tar archive, or git and commit"),
+            Some("no_extract") => tr!("a single file that is not unpacked (DOWNLOAD_NO_EXTRACT): the server hands over unpacked archives and git repositories only"),
+            Some("external_project") => tr!("ExternalProject_Add, or FetchContent_Populate with an address: Koval cannot hand it over; only when the project has an option for a source on the disk, name it in [[fetch]] and give that option /run/in/fetched/NAME"),
+            Some(other) => other.to_string(),
+        };
+        usable |= matches!(d["problem"].as_str(), None | Some("no_digest" | "no_commit"));
+        to_pin |= matches!(d["problem"].as_str(), Some("no_digest" | "no_commit")) || (d["problem"].is_null() && d["git"].as_bool() != Some(true));
+        let at = match (text("file"), d["line"].as_u64()) {
+            (Some(f), Some(l)) => format!(" ({f}:{l})"),
+            _ => String::new(),
+        };
+        out.push((4, format!("{} {} - {why}{at}", text("name")?, text("url")?)));
+        if d["patched"].as_bool() == Some(true) {
+            out.push((6, tr!("the project patches this source after its own download; that step is left out")));
+        }
+        // Not in the recipe: without an option of the project it would be fetched for nothing.
+        if let (Some("external_project"), Some((algorithm, hex))) = (d["problem"].as_str(), d["digest"].as_str().and_then(|x| x.split_once(':'))) {
+            let (address, digest) = if algorithm == "gitCommit" { ("git", "commit") } else { ("url", algorithm) };
+            out.extend(table(&serde_json::json!({ "name": d["name"], address: d["url"], digest: hex }))?);
+        }
+    }
+    for entry in s["tables"]["fetch"].as_array().into_iter().flatten().take(32) {
+        out.extend(table(entry)?);
+    }
+    if usable {
+        let earlier = if s["recipe"].is_object() { format!(" --recipe={EARLIER}") } else { String::new() };
+        let pin = if to_pin { " --pin" } else { "" };
+        out.push((4, match to_pin {
+            true => tr!("To write a recipe with them. With --pin, koval downloads each archive once on this computer, works out what is missing and writes the final address; compare the digest with one the makers publish, if there is one:"),
+            false => tr!("To write a recipe with them:"),
+        }));
+        out.push((6, format!("koval job status {}{earlier} --write-recipe=FILE{pin}", quoted_job(job)?)));
+    }
+    Some((out, usable))
+}
+
+/// One entry of `[[fetch]]` as `koval.toml` writes it.
+fn table(entry: &Value) -> Option<Vec<(usize, String)>> {
+    let text = |v: &str| Value::from(v.chars().filter(|c| !c.is_control()).collect::<String>()).to_string();
+    let mut out = vec![(6, "[[fetch]]".to_string())];
+    for (key, value) in entry.as_object()? {
+        out.push((6, format!("{key} = {}", text(value.as_str()?))));
+    }
+    Some(out)
 }
 
 /// `build_metadata.notes` in the person's language; nothing when one of them is
@@ -188,6 +297,10 @@ pub fn notes(v: &Value) -> Option<Vec<String>> {
                 let (file, library) = (n["file"].as_str()?, n["library"].as_str()?);
                 Some(tr!("{file} needs {library}, which is not in the result: it runs only where that library is installed", file, library))
             }
+            "submodules_not_fetched" => {
+                let name = koval_client::text::one_line(n["name"].as_str()?);
+                Some(tr!("the source {name} of [[fetch]] has git submodules, which are not fetched: their directories were empty", name))
+            }
             "cpu_of_build_machine" => Some(tr!("the project chooses its code by processor name, and the name was left to the build machine or does not fit the target's CPU")),
             _ => None,
         })
@@ -198,9 +311,24 @@ pub fn notes(v: &Value) -> Option<Vec<String>> {
 /// command from.
 /// `job`: as it is typed after `koval job status`.
 pub fn block(s: &Value, job: &str) -> Option<Vec<(usize, String)>> {
-    let items = s["items"].as_array().filter(|i| !i.is_empty())?;
+    let bare: Vec<(usize, String)> = strings(&s["without_submodules"])
+        .into_iter()
+        .take(32)
+        .map(|name| (2, tr!("The source {name} of [[fetch]] has git submodules, which are not fetched: their directories were empty. That may be why the build failed; an archive that holds them would help.", name = koval_client::text::one_line(name))))
+        .collect();
+    let (mut fetch, recipe) = if downloads(s).next().is_some() { fetch_block(s, job)? } else { (Vec::new(), false) };
+    fetch.splice(0..0, bare);
+    let Some(items) = s["items"].as_array().filter(|i| !i.is_empty()) else { return (!fetch.is_empty()).then_some(fetch) };
+    if recipe {
+        // One recipe holds both; a command with options could not say [[fetch]].
+        let mut out = fetch;
+        out.push((4, tr!("The recipe also holds these options (not proven until such a build passes):")));
+        out.extend(items.iter().take(32).map(|i| (6, koval_client::text::one_line(i["value"].as_str().unwrap_or("?")))));
+        return Some(out);
+    }
     let command = command(s, None)?;
-    let mut out = vec![(2, tr!("To build again with these options (not proven until such a build passes):"))];
+    let mut out = fetch;
+    out.push((2, tr!("To build again with these options (not proven until such a build passes):")));
     for i in items.iter().take(32) {
         let reason = match i["reason"].as_str().unwrap_or("") {
             "feature_switch" => tr!("leaves out code for instructions the target CPU lacks"),
@@ -272,6 +400,63 @@ mod tests {
         for (member, value) in request.as_object().unwrap() {
             assert_eq!(&body[member], value, "{member} of {line}");
         }
+    }
+
+    #[test]
+    fn downloads_are_shown_with_the_way_to_a_recipe() {
+        let sha = "1".repeat(64);
+        let mut s = doc("https://example.invalid/p", json!({}));
+        s["items"] = json!([]);
+        s["tables"] = json!({"c": {}, "fetch": [{"name": "a", "url": "https://example.com/a.tgz", "sha256": sha}]});
+        s["downloads"] = json!([{"name": "a", "url": "https://example.com/a.tgz", "git": false, "digest": format!("sha256:{sha}"), "file": "CMakeLists.txt", "line": 7}]);
+        let shown = |s: &Value| block(s, "j1").unwrap().into_iter().map(|(_, l)| l).collect::<Vec<_>>().join("\n");
+        let t = shown(&s);
+        assert!(t.contains("[[fetch]]\n") && t.contains(&format!("sha256 = \"{sha}\"")) && t.contains("CMakeLists.txt:7"), "{t}");
+        assert!(t.contains("koval job status j1 --write-recipe=FILE --pin") && !t.contains("koval build"), "{t}");
+        assert_eq!(incomplete(&s), None);
+        let (text, line) = recipe(&s, Some("[[fetch]]\nname = \"old\"\n[cache]\ndefines = true\n"), "r.toml").unwrap();
+        let got: toml::Table = toml::from_str(&text).unwrap();
+        assert_eq!((got["fetch"].as_array().unwrap().len(), got["fetch"][0]["name"].as_str(), got["cache"]["defines"].as_bool()), (1, Some("a"), Some(true)), "{text}");
+        assert_eq!(line, "koval build https://example.invalid/p --ref=v1 --recipe=r.toml");
+        // What only the person's computer can work out, and what nobody can.
+        s["downloads"][0] = json!({"name": "b", "url": "https://example.com/b", "git": true, "git_ref": "v1\u{1b}[2J", "problem": "no_commit"});
+        assert_eq!(incomplete(&s).as_deref(), Some("b"));
+        assert!(!shown(&s).contains('\u{1b}'));
+        s["downloads"][0]["problem"] = json!("external_project");
+        s["tables"]["fetch"] = Value::Null;
+        assert!(!shown(&s).contains("--write-recipe"), "{}", shown(&s));
+        // An entry to copy by hand; and options beside it keep their command.
+        s["downloads"][0]["digest"] = json!(format!("gitCommit:{}", "a".repeat(40)));
+        s["items"] = doc("https://example.invalid/p", json!({}))["items"].clone();
+        s["request"] = json!({"cmake_args": ["-DX_AVX2=OFF"]});
+        let t = shown(&s);
+        assert!(t.contains(&format!("commit = \"{}\"", "a".repeat(40))) && t.contains("--cmake-arg=-DX_AVX2=OFF") && !t.contains("The recipe also holds"), "{t}");
+        // A failed build whose fetched source has submodules: said, though nothing else is.
+        let only = json!({"project": "https://example.invalid/p", "items": [], "downloads": [], "without_submodules": ["lib"]});
+        assert!(shown(&only).starts_with("The source lib of [[fetch]] has git submodules"), "{}", shown(&only));
+        assert_eq!(without_server_text("KV-X: no\nKoval suggests to look", &only), "KV-X: no");
+        // Only whole entries of known keys are ever written.
+        let (sha, commit) = ("1".repeat(64), "a".repeat(40));
+        let good = json!({"name": "a", "url": "https://example.com/a", "sha256": sha, "subdir": "x/y"});
+        let of = |s: &Value, list: Value| {
+            let mut s = s.clone();
+            s["tables"]["fetch"] = list;
+            recipe(&s, None, "f").is_some()
+        };
+        assert!(of(&s, json!([good, {"name": "b", "git": "https://example.com/b", "commit": commit}])));
+        for bad in [
+            json!({"name": "a"}), json!([]), json!([{"name": "a"}]), json!([{"name": "a", "url": "https://example.com/a"}]), json!([{"url": "https://example.com/a", "sha256": sha}]),
+            json!([{"name": "a", "url": "http://example.com/a", "sha256": sha}]), json!([{"name": "a", "url": "https://example.com/\u{202e}a", "sha256": sha}]),
+            json!([{"name": "a/b", "url": "https://example.com/a", "sha256": sha}]), json!([{"name": "a", "url": "https://example.com/a", "sha256": "12"}]),
+            json!([{"name": "a", "git": "https://example.com/a", "commit": "main"}]), json!([{"name": "a", "git": "https://example.com/a", "commit": commit, "sha256": sha}]),
+            json!([{"name": "a", "url": "https://example.com/a", "sha256": sha, "run": "x"}]), Value::Array(vec![good.clone(); 33]),
+        ] {
+            assert!(!of(&s, bad.clone()), "{bad}");
+        }
+        // Not when the build wanted to download nothing.
+        let mut silent = s.clone();
+        silent["downloads"] = json!([]);
+        assert!(!of(&silent, json!([good])));
     }
 
     #[test]

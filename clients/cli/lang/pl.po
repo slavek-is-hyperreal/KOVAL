@@ -57,26 +57,6 @@ msgid "a pax header is malformed"
 msgstr "nagłówek pax jest błędny"
 
 #: clients/cli/src/archive.rs
-msgid "an entry's path passes through the link '{path}'"
-msgstr "ścieżka jednego z plików prowadzi przez dowiązanie „{path}”"
-
-#: clients/cli/src/archive.rs
-msgid "the link '{path}' is part of a cycle"
-msgstr "dowiązanie „{path}” prowadzi w kółko"
-
-#: clients/cli/src/archive.rs
-msgid "the link '{path}' goes through more than {limit} other links"
-msgstr "dowiązanie „{path}” prowadzi przez więcej niż {limit} innych"
-
-#: clients/cli/src/archive.rs
-msgid "the link '{path}' does not end at a file of the archive"
-msgstr "dowiązanie „{path}” nie prowadzi do pliku z archiwum"
-
-#: clients/cli/src/archive.rs
-msgid "'{path}' cannot be written ({e})"
-msgstr "nie da się zapisać „{path}” ({e})"
-
-#: clients/cli/src/archive.rs
 msgid "a header has a wrong checksum"
 msgstr "nagłówek ma złą sumę kontrolną"
 
@@ -85,36 +65,16 @@ msgid "a header has a bad size"
 msgstr "nagłówek ma zły rozmiar"
 
 #: clients/cli/src/archive.rs
+msgid "a header has a bad mode"
+msgstr "nagłówek ma złe uprawnienia"
+
+#: clients/cli/src/archive.rs
 msgid "it has too many name records in a row"
 msgstr "ma za dużo zapisów nazw pod rząd"
 
 #: clients/cli/src/archive.rs
-msgid "it has more than {entries} entries"
-msgstr "ma więcej niż {entries} plików"
-
-#: clients/cli/src/archive.rs
-msgid "Raise the limit with --max-entries N --force (the archive is already downloaded)."
-msgstr "Zwiększ limit: --max-entries N --force (archiwum jest już pobrane)."
-
-#: clients/cli/src/archive.rs
-msgid "a hard link"
-msgstr "twarde dowiązanie"
-
-#: clients/cli/src/archive.rs
-msgid "neither a file nor a directory"
-msgstr "ani plik, ani katalog"
-
-#: clients/cli/src/archive.rs
-msgid "'{shown}' is {what}"
-msgstr "„{shown}” to {what}"
-
-#: clients/cli/src/archive.rs
 msgid "'{shown}' is a directory or link with data"
 msgstr "„{shown}” to katalog albo dowiązanie, a ma dane"
-
-#: clients/cli/src/archive.rs
-msgid "'{shown}' cannot be written ({e})"
-msgstr "nie da się zapisać „{shown}” ({e})"
 
 #: clients/cli/src/archive.rs
 msgid "'{shown}' is not a file name"
@@ -125,12 +85,28 @@ msgid "a link target is not UTF-8"
 msgstr "cel dowiązania nie jest zapisany w UTF-8"
 
 #: clients/cli/src/archive.rs
-msgid "the link '{shown}' points to '{to}', not to a file name in its directory"
-msgstr "dowiązanie „{shown}” prowadzi do „{to}”, a nie do pliku w swoim katalogu"
-
-#: clients/cli/src/archive.rs
 msgid "'{shown}' is named twice"
 msgstr "„{shown}” występuje dwa razy"
+
+#: clients/cli/src/archive.rs
+msgid "an entry's path passes through the link '{path}'"
+msgstr "ścieżka jednego z plików prowadzi przez dowiązanie „{path}”"
+
+#: clients/cli/src/archive.rs
+msgid "the link '{path}' is part of a cycle"
+msgstr "dowiązanie „{path}” prowadzi w kółko"
+
+#: clients/cli/src/archive.rs
+msgid "the link '{path}' does not end at a file of the archive"
+msgstr "dowiązanie „{path}” nie prowadzi do pliku z archiwum"
+
+#: clients/cli/src/archive.rs
+msgid "it has more than {entries} entries"
+msgstr "ma więcej niż {entries} plików"
+
+#: clients/cli/src/archive.rs
+msgid "Raise the limit with --max-entries N --force (the archive is already downloaded)."
+msgstr "Zwiększ limit: --max-entries N --force (archiwum jest już pobrane)."
 
 #: clients/cli/src/archive.rs
 msgid "its files are larger than {size_mib} MiB in total"
@@ -141,8 +117,28 @@ msgid "Raise the limit with --max-size MIB --force (the archive is already downl
 msgstr "Zwiększ limit: --max-size MIB --force (archiwum jest już pobrane)."
 
 #: clients/cli/src/archive.rs
-msgid "a header has a bad mode"
-msgstr "nagłówek ma złe uprawnienia"
+msgid "'{shown}' is {what}"
+msgstr "„{shown}” to {what}"
+
+#: clients/cli/src/archive.rs
+msgid "a hard link"
+msgstr "twarde dowiązanie"
+
+#: clients/cli/src/archive.rs
+msgid "neither a file nor a directory"
+msgstr "ani plik, ani katalog"
+
+#: clients/cli/src/archive.rs
+msgid "the link '{shown}' points to '{to}', not to a file name in its directory"
+msgstr "dowiązanie „{shown}” prowadzi do „{to}”, a nie do pliku w swoim katalogu"
+
+#: clients/cli/src/archive.rs
+msgid "the link '{path}' goes through more than {limit} other links"
+msgstr "dowiązanie „{path}” prowadzi przez więcej niż {limit} innych"
+
+#: clients/cli/src/archive.rs
+msgid "'{shown}' cannot be written ({e})"
+msgstr "nie da się zapisać „{shown}” ({e})"
 
 #: clients/cli/src/download.rs
 msgid "matches the server's"
@@ -847,6 +843,18 @@ msgid "job {job} was not built with the recipe that --recipe names (its SHA-384 
 msgstr "zlecenie {job} nie było budowane z przepisem podanym w --recipe (ma on inny skrót SHA-384)"
 
 #: clients/cli/src/main.rs
+msgid "the file '{path}' exists; name a new one"
+msgstr "plik '{path}' już istnieje; podaj nową nazwę"
+
+#: clients/cli/src/main.rs
+msgid "Downloading once, to work out the digest: {line}"
+msgstr "Pobieram raz, żeby wyliczyć skrót: {line}"
+
+#: clients/cli/src/main.rs
+msgid "the project names no digest or commit for '{name}': add --pin, and koval downloads it once on this computer and writes the digest of what came"
+msgstr "projekt nie podaje skrótu ani commita dla '{name}': dodaj --pin, a koval raz pobierze to źródło na ten komputer i wpisze skrót tego, co przyszło"
+
+#: clients/cli/src/main.rs
 msgid "the server's suggestions for job {job} cannot be written as a recipe"
 msgstr "podpowiedzi serwera dla zlecenia {job} nie dają się zapisać jako przepis"
 
@@ -1102,6 +1110,94 @@ msgstr "nieznany kod błędu „{code}”"
 msgid "Run: koval schema --errors"
 msgstr "Listę pokaże: koval schema --errors"
 
+#: clients/cli/src/pin.rs
+msgid "no entry for '{name}' could be worked out: {why}"
+msgstr "nie udało się ustalić wpisu dla '{name}': {why}"
+
+#: clients/cli/src/pin.rs
+msgid "the address cannot be read"
+msgstr "nie da się odczytać adresu"
+
+#: clients/cli/src/pin.rs
+msgid "the address is not https, or it has a user name"
+msgstr "adres nie jest https albo zawiera nazwę użytkownika"
+
+#: clients/cli/src/pin.rs
+msgid "the name {host} cannot be resolved"
+msgstr "nie da się ustalić adresu IP nazwy {host}"
+
+#: clients/cli/src/pin.rs
+msgid "the address leads into a network that is not public"
+msgstr "adres prowadzi do sieci, która nie jest publiczna"
+
+#: clients/cli/src/pin.rs
+msgid "the download cannot be started"
+msgstr "nie da się rozpocząć pobierania"
+
+#: clients/cli/src/pin.rs
+msgid "the connection failed"
+msgstr "połączenie się nie powiodło"
+
+#: clients/cli/src/pin.rs
+msgid "the server redirects to nowhere"
+msgstr "serwer przekierowuje donikąd"
+
+#: clients/cli/src/pin.rs
+msgid "the server at the address answers {status}"
+msgstr "serwer pod tym adresem odpowiada {status}"
+
+#: clients/cli/src/pin.rs
+msgid "the download is redirected to a temporary address, which cannot be named; name the source with git and commit, or another address of it"
+msgstr "pobieranie jest przekierowane na adres tymczasowy, którego nie da się wpisać; podaj źródło przez git i commit albo inny jego adres"
+
+#: clients/cli/src/pin.rs
+msgid "the download is too large or takes too long"
+msgstr "plik jest za duży albo pobieranie trwa za długo"
+
+#: clients/cli/src/pin.rs
+msgid "the archive cannot be kept: {e}"
+msgstr "nie da się zachować archiwum: {e}"
+
+#: clients/cli/src/pin.rs
+msgid "it is a zip archive, and the server unpacks tar archives only"
+msgstr "to archiwum zip, a serwer rozpakowuje tylko archiwa tar"
+
+#: clients/cli/src/pin.rs
+msgid "the address gives a web page or nothing, not an archive"
+msgstr "pod tym adresem jest strona internetowa albo nic, a nie archiwum"
+
+#: clients/cli/src/pin.rs
+msgid "the server redirects too often"
+msgstr "serwer przekierowuje zbyt wiele razy"
+
+#: clients/cli/src/pin.rs
+msgid "the name cannot be the name of a file"
+msgstr "ta nazwa nie może być nazwą pliku"
+
+#: clients/cli/src/pin.rs
+msgid "the name of the tag cannot be used"
+msgstr "nie da się użyć nazwy tego tagu"
+
+#: clients/cli/src/pin.rs
+msgid "git cannot be started: {e}"
+msgstr "nie da się uruchomić git: {e}"
+
+#: clients/cli/src/pin.rs
+msgid "this needs git 2.37 or newer"
+msgstr "potrzebny jest git 2.37 lub nowszy"
+
+#: clients/cli/src/pin.rs
+msgid "git cannot read the repository at the address"
+msgstr "git nie może odczytać repozytorium pod tym adresem"
+
+#: clients/cli/src/pin.rs
+msgid "the repository has no tag or branch {git_ref}"
+msgstr "w repozytorium nie ma tagu ani gałęzi {git_ref}"
+
+#: clients/cli/src/pin.rs
+msgid "the server at the address sends another content than the digest in the project says"
+msgstr "serwer pod tym adresem przysyła inną treść, niż mówi skrót w projekcie"
+
 #: clients/cli/src/probecmd.rs
 msgid "unknown level '{level}' (quick, standard or full)"
 msgstr "nieznany poziom „{level}” (quick, standard albo full)"
@@ -1321,6 +1417,10 @@ msgstr "Commit:"
 #: clients/cli/src/render.rs
 msgid "Submodule:"
 msgstr "Podmoduł:"
+
+#: clients/cli/src/render.rs
+msgid "Fetch:"
+msgstr "Pobierze:"
 
 #: clients/cli/src/render.rs
 msgid "Build:"
@@ -1869,6 +1969,10 @@ msgid "Submodules:"
 msgstr "Podmoduły:"
 
 #: clients/cli/src/render.rs
+msgid "Fetched:"
+msgstr "Pobrano:"
+
+#: clients/cli/src/render.rs
 msgid "Needs:"
 msgstr "Wymaga:"
 
@@ -1977,12 +2081,68 @@ msgid "Suggested by KOVAL for {project} ({git_ref}). Not proven until a build wi
 msgstr "Podpowiedź KOVALa dla {project} ({git_ref}). Niesprawdzona, dopóki budowanie z nią się nie uda."
 
 #: clients/cli/src/suggest.rs
+msgid "The build downloads sources, and the build machine has no network. When [[fetch]] names them, the server fetches them before the build:"
+msgstr "Budowanie pobiera źródła, a maszyna budująca nie ma sieci. Gdy wymienisz je w [[fetch]], serwer pobierze je przed budowaniem:"
+
+#: clients/cli/src/suggest.rs
+msgid "address and digest are the project's own words"
+msgstr "adres i skrót to własne słowa projektu"
+
+#: clients/cli/src/suggest.rs
+msgid "the project names no digest that is strong enough"
+msgstr "projekt nie podaje dość mocnego skrótu"
+
+#: clients/cli/src/suggest.rs
+msgid "the project names no commit, only {git_ref}"
+msgstr "projekt nie podaje commita, tylko {git_ref}"
+
+#: clients/cli/src/suggest.rs
+msgid "the server cannot fetch from this address (https only, without a user name or a query): find another one of the same source"
+msgstr "serwer nie może pobierać z tego adresu (tylko https, bez nazwy użytkownika i bez zapytania): znajdź inny adres tego samego źródła"
+
+#: clients/cli/src/suggest.rs
+msgid "a zip archive: the server unpacks tar archives only; name the tar archive, or git and commit"
+msgstr "archiwum zip: serwer rozpakowuje tylko archiwa tar; podaj archiwum tar albo git i commit"
+
+#: clients/cli/src/suggest.rs
+msgid "a single file that is not unpacked (DOWNLOAD_NO_EXTRACT): the server hands over unpacked archives and git repositories only"
+msgstr "pojedynczy plik, którego się nie rozpakowuje (DOWNLOAD_NO_EXTRACT): serwer przekazuje tylko rozpakowane archiwa i repozytoria git"
+
+#: clients/cli/src/suggest.rs
+msgid "ExternalProject_Add, or FetchContent_Populate with an address: Koval cannot hand it over; only when the project has an option for a source on the disk, name it in [[fetch]] and give that option /run/in/fetched/NAME"
+msgstr "ExternalProject_Add albo FetchContent_Populate z adresem: Koval nie może tego przekazać; tylko jeśli projekt ma opcję na źródło z dysku, wymień je w [[fetch]] i podaj tej opcji /run/in/fetched/NAZWA"
+
+#: clients/cli/src/suggest.rs
+msgid "the project patches this source after its own download; that step is left out"
+msgstr "projekt po swoim pobraniu zmienia to źródło łatą; ten krok jest pominięty"
+
+#: clients/cli/src/suggest.rs
+msgid "To write a recipe with them. With --pin, koval downloads each archive once on this computer, works out what is missing and writes the final address; compare the digest with one the makers publish, if there is one:"
+msgstr "Aby zapisać z nimi przepis. Z opcją --pin koval raz pobiera każde archiwum na ten komputer, ustala to, czego brakuje, i wpisuje ostateczny adres; porównaj skrót z tym, który ogłaszają autorzy, jeśli go ogłaszają:"
+
+#: clients/cli/src/suggest.rs
+msgid "To write a recipe with them:"
+msgstr "Aby zapisać z nimi przepis:"
+
+#: clients/cli/src/suggest.rs
 msgid "{file} needs {library}, which is not in the result: it runs only where that library is installed"
 msgstr "{file} potrzebuje {library}, a tej biblioteki nie ma w wyniku: zadziała tylko tam, gdzie jest zainstalowana"
 
 #: clients/cli/src/suggest.rs
+msgid "the source {name} of [[fetch]] has git submodules, which are not fetched: their directories were empty"
+msgstr "źródło {name} z [[fetch]] ma podmoduły gita, a tych się nie pobiera: ich katalogi były puste"
+
+#: clients/cli/src/suggest.rs
 msgid "the project chooses its code by processor name, and the name was left to the build machine or does not fit the target's CPU"
 msgstr "projekt wybiera kod według nazwy procesora, a tę nazwę podała maszyna budująca albo nie pasuje ona do docelowego procesora"
+
+#: clients/cli/src/suggest.rs
+msgid "The source {name} of [[fetch]] has git submodules, which are not fetched: their directories were empty. That may be why the build failed; an archive that holds them would help."
+msgstr "Źródło {name} z [[fetch]] ma podmoduły gita, a tych się nie pobiera: ich katalogi były puste. Być może dlatego budowanie się nie udało; pomogłoby archiwum, które je zawiera."
+
+#: clients/cli/src/suggest.rs
+msgid "The recipe also holds these options (not proven until such a build passes):"
+msgstr "Przepis zawiera też te opcje (nie wiadomo, czy wystarczą, dopóki takie budowanie się nie uda):"
 
 #: clients/cli/src/suggest.rs
 msgid "To build again with these options (not proven until such a build passes):"
@@ -2713,6 +2873,14 @@ msgstr "Zapisz opcje, które KOVAL podpowiada dla tego zlecenia, jako przepis w 
 #: koval --help
 msgid "The recipe the job was built with, if it had one: its other tables are kept"
 msgstr "Przepis, z którym budowano to zlecenie, jeśli jakiś był: jego pozostałe tabele zostają"
+
+#: koval --help
+msgid "For sources that the build wanted to download and the project names without a digest or commit: download each once, on this computer, and write what came into the recipe"
+msgstr "Dla źródeł, które budowanie chciało pobrać, a projekt podaje je bez skrótu lub commita: pobierz każde raz, na ten komputer, i wpisz do przepisu to, co przyszło"
+
+#: koval --help
+msgid "Keep the archives that --pin downloads in this folder. Without it they are only read and nothing is stored"
+msgstr "Zachowaj w tym katalogu archiwa pobrane przez --pin. Bez tej opcji są tylko odczytywane i nic nie zostaje na dysku"
 
 #: koval --help
 msgid "Look among the jobs of every user, not only your own (administrators)"

@@ -111,6 +111,8 @@ pub struct Plan {
     pub target: Option<String>,
     pub resolved_sha: String,
     pub submodules: Vec<crate::submodules::SubmoduleInfo>,
+    /// `[[fetch]]`: named and checked, not fetched yet.
+    pub fetch: Vec<schema::plan::FetchedSource>,
     pub source_date_epoch: String,
     pub files: Files,
     pub config: KovalToml,
@@ -176,6 +178,13 @@ pub fn plan(
         })?;
     if let (Some(dir), None) = (&source_dir, detection.system()) {
         return Err(Project(format!("source_dir {:?}: only supported for C/C++ projects, not for this project", dir.path)));
+    }
+    // Sources that the build would download. Only read here; a build fetches
+    // them when the cache does not have the result.
+    let fetch = files.read("fetch", crate::fetched::parse).map_err(Project)?;
+    if !fetch.is_empty() && (detection.system().is_none() || !in_vm) {
+        let why = if in_vm { "only for C and C++ projects (cargo's dependencies are fetched without it)" } else { "only for builds in the Firecracker sandbox" };
+        return Err(Project(files.named("fetch", format!("{}: koval.toml [[fetch]]: {why}", crate::fetched::CODE))));
     }
     if !job.options.binaries.is_empty() {
         detection.select_binaries(&job.options.binaries, job.package.as_deref());
@@ -258,12 +267,16 @@ pub fn plan(
     // `configure` and `make` arguments: koval.toml `[c]`, then the request's.
     let arguments = files.read("c", |raw| crate::options::arguments(detection.system(), raw, &job.options)).map_err(Project)?;
     // Only what changes the build and is not in another field of the key.
-    let mut options_cache = if arguments.configure.is_empty() && arguments.make.is_empty() && job.options.binaries.is_empty() && source_dir.is_none() {
+    let mut options_cache = if arguments.configure.is_empty() && arguments.make.is_empty() && job.options.binaries.is_empty() && source_dir.is_none() && fetch.is_empty() {
         String::new()
     } else {
         let mut changes = serde_json::json!({ "configure": arguments.configure, "make": arguments.make, "binaries": job.options.binaries });
         if let Some(dir) = &source_dir {
             changes["source_dir"] = serde_json::json!(dir.path);
+        }
+        // With the address, so that a statement never names one that nobody asked.
+        if !fetch.is_empty() {
+            changes["fetch"] = serde_json::json!(fetch);
         }
         changes.to_string()
     };
@@ -377,6 +390,7 @@ pub fn plan(
         target: job.target.clone(),
         resolved_sha,
         submodules,
+        fetch,
         source_date_epoch,
         files,
         config,

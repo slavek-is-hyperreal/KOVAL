@@ -46,7 +46,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("events", "log", &["count", "events", "more", "damaged", "log_writable"]),
     ("events_check", "log check (exit 0 whole, 20 broken or nothing to check)", &["folder", "result", "classes", "broken", "unfinished"]),
     ("hardware_profile", "probe", &["profile"]),
-    ("build_plan", "plan", &["project", "git_ref", "commit", "submodules", "backend", "build_system", "job_type", "target", "sandbox", "image", "toolchain", "source_date_epoch", "flags", "settings", "recipe", "cache_defines", "swarog", "link_rules", "time_travel", "cache", "warnings", "guard"]),
+    ("build_plan", "plan", &["project", "git_ref", "commit", "submodules", "fetch", "backend", "build_system", "job_type", "target", "sandbox", "image", "toolchain", "source_date_epoch", "flags", "settings", "recipe", "cache_defines", "swarog", "link_rules", "time_travel", "cache", "warnings", "guard"]),
     ("guard_status", "guard status", &["policy", "database", "last_update", "builds_compared_at", "builds_without_list", "open_alerts"]),
     ("guard_check", "guard check (exit 5 when the policy would refuse the build)", &["project", "git_ref", "commit", "guard"]),
     ("guard_alerts", "guard alerts", &["count", "alerts"]),
@@ -188,7 +188,7 @@ mod tests {
         assert_eq!(plan["implemented"], true);
         let fields = OUTPUT_TYPES.iter().find(|(t, _, _)| *t == "build_plan").unwrap().2;
         // the contract lists every field of the document
-        let doc = serde_json::to_value(schema::plan::BuildPlan { guard: Some(Default::default()), ..Default::default() }).unwrap();
+        let doc = serde_json::to_value(schema::plan::BuildPlan { fetch: vec![Default::default()], guard: Some(Default::default()), ..Default::default() }).unwrap();
         let mut have: Vec<&str> = doc.as_object().unwrap().keys().map(String::as_str).filter(|k| !["schema", "type"].contains(k)).collect();
         let mut want = fields.to_vec();
         have.sort_unstable();

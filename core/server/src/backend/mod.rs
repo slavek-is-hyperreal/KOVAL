@@ -252,8 +252,8 @@ pub trait BuildBackend: Send + Sync {
     ) -> Result<Option<Detection>, String>;
     /// Toolchain identification for the cache key.
     fn tool_versions(&self, src: &Path) -> String;
-    /// One build in a microVM, with or without SWARog. `vendor` holds the
-    /// dependencies the core fetched (`language.fetch`); `vm_id` names the
+    /// One build in a microVM, with or without SWARog. `vendor` holds
+    /// what the core fetched (`language.fetch`, or `[[fetch]]`); `vm_id` names the
     /// VM's job directories (the job id, or a fresh UUID for a rebuild).
     fn run_in_vm(
         &self,

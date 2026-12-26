@@ -23,6 +23,9 @@ pub struct BuildFacts {
     pub commit: String,
     /// (path, url, commit) of each fetched submodule.
     pub submodules: Vec<(String, String, String)>,
+    /// (name, address, algorithm, digest) of each source of `[[fetch]]`;
+    /// algorithm `gitCommit` for a git repository.
+    pub fetched: Vec<(String, String, String, String)>,
     pub job_id: String,
     pub job_type: String,
     pub target: Option<String>,
@@ -85,6 +88,10 @@ pub fn build(f: &BuildFacts) -> Value {
     })];
     for (path, url, commit) in &f.submodules {
         deps.push(json!({ "name": format!("submodule:{path}"), "uri": format!("git+{}", without_credentials(url)), "digest": { "gitCommit": commit } }));
+    }
+    for (name, url, algorithm, digest) in &f.fetched {
+        let git = if algorithm == "gitCommit" { "git+" } else { "" };
+        deps.push(json!({ "name": format!("fetch:{name}"), "uri": format!("{git}{}", without_credentials(url)), "digest": { algorithm.as_str(): digest } }));
     }
     for (name, d) in &f.images {
         deps.push(json!({ "name": format!("image:{name}"), "digest": d }));
@@ -200,6 +207,17 @@ mod tests {
         let all = v.pointer("/predicate/runDetails/byproducts").unwrap().as_array().unwrap();
         assert_eq!(all.last().unwrap(), &json!({ "name": "koval:guard", "annotations": { "verdict": "found" } }));
         assert!(!build(&BuildFacts::default()).to_string().contains("koval:guard"));
+    }
+
+    #[test]
+    fn fetched_sources_are_materials_with_address_and_digest() {
+        let one = |a: &str, d: &str| ("lib".to_string(), "https://example.org/x".to_string(), a.to_string(), d.to_string());
+        let f = BuildFacts { commit: "c".into(), fetched: vec![one("sha256", "aa"), one("gitCommit", "bb")], ..Default::default() };
+        let v = build(&f);
+        let deps = &v["predicate"]["buildDefinition"]["resolvedDependencies"];
+        assert_eq!(deps[1], json!({ "name": "fetch:lib", "uri": "https://example.org/x", "digest": { "sha256": "aa" } }));
+        assert_eq!(deps[2], json!({ "name": "fetch:lib", "uri": "git+https://example.org/x", "digest": { "gitCommit": "bb" } }));
+        assert_eq!(source_commit(&v), Some("c"));
     }
 
     #[test]

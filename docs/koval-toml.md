@@ -89,7 +89,7 @@ For operational safety, the build engine ignores (with a warning in the log) any
 - Toolchain selection and flags: `RUSTC`, `RUSTDOC`, `RUSTFLAGS`, `RUSTDOCFLAGS`, every `RUSTC_*` and `RUSTDOC_*` (including `RUSTC_BOOTSTRAP` and `RUSTC_WRAPPER`), and every `CARGO_*` except `CARGO_BUILD_JOBS` and `CARGO_PROFILE_*` profile settings (per-profile `*_RUSTFLAGS` stay blocked). Compiler flags come from `[[rules]]` `rustflags` and the hardware defaults.
 - Server settings and secrets: `KOVAL_DB`, `KOVAL_OIDC_ISSUER`, `KOVAL_PORT`, `KOVAL_BIND`, `KOVAL_PUBLIC_URL`, `KOVAL_PANEL_URL`, `KOVAL_RATE_LIMIT`, `KOVAL_QUEUE_CAPACITY`, `KOVAL_MAX_CONCURRENT_BUILDS`, `KOVAL_MAX_CONCURRENT_PLANS`, `KOVAL_PLAN_TIMEOUT_SECS`, `KOVAL_BUILD_TIMEOUT_SECS`, `KOVAL_FETCH_TIMEOUT_SECS`, `KOVAL_ARTIFACTS_DIR`, `KOVAL_SANDBOX`, `KOVAL_JAIL_HELPER`, `KOVAL_AUTH_MODE`, `KOVAL_FETCH_SYSROOT`, `KOVAL_LLVM_PROFDATA`, `KOVAL_DATA_DIR`, and every name starting with `KOVAL_WEBHOOK_`, `KOVAL_OIDC_`, `KOVAL_FC_` or `KOVAL_TEST_`.
 - SWARog's settings: every `SWAROG_*` name (target, opt-ins, report) and `KOVAL_SWAROG`. Opt-ins come only from the `[swarog]` table below.
-- `KOVAL_HARDWARE_JSON`, which the server provides (below), and `KOVAL_LDFLAGS`, `KOVAL_C_TARGET`, `KOVAL_CC_FLAGS`, `KOVAL_SOURCE_DIR` and `KOVAL_AS`, which it uses for C/C++ builds.
+- `KOVAL_HARDWARE_JSON`, which the server provides (below), and `KOVAL_LDFLAGS`, `KOVAL_C_TARGET`, `KOVAL_CC_FLAGS`, `KOVAL_SOURCE_DIR`, `KOVAL_AS` and `KOVAL_FETCHED_DIR`, which it uses for C/C++ builds.
 
 Other `KOVAL_*` names are free for projects to use (for example `KOVAL_AVX2=1`).
 
@@ -231,9 +231,10 @@ koval build https://example.org/project --recipe my-recipe.toml --wait
 ```
 
 `koval` reads the file and sends its text (the field `recipe` of `POST /build`
-and `POST /plan`, at most 64 KiB). The server is never given a path or an
-address, and nothing is written into the project: a program of the build does
-not see the recipe.
+and `POST /plan`, at most 64 KiB). The server is never given a path. A recipe can
+name addresses for the server to fetch from, only in [`[[fetch]]`](#sources-the-build-would-download-fetch) and only with a
+digest or a full commit. Nothing is written into the project: a program of the
+build does not see the recipe.
 
 ### Who wins
 
@@ -269,6 +270,7 @@ before you use it: they decide what program you get.
 | `[defaults]` | yes | Turns off flags for your CPU, never the check of the result. |
 | `[c]` | yes | The same as the request's `cmake_args`, `configure_args`, `make_args` and `source_dir`, with the same limits; `source_dir` is a directory of the project. |
 | `[source]` | yes | The request can ask for submodules too. The project says which; `submodule_depth` stays within the server's limit. |
+| `[[fetch]]` | yes | Sources that the server fetches for the build, each with a digest or a full commit, under the same rules of addresses as the project. The recipe decides what code goes into the program: compare the addresses and digests with those of the makers. |
 | `[cache]` | yes | Constants with the cache sizes of your profile. |
 | `[swarog]` | only stricter | `enable = true` or `"auto"`, `allow`, `on_violation = "error"`. Refused: `enable = false`, `enable = "scan"`, `on_violation = "warn"` and `[[swarog.exception]]`, which would let instructions through that your CPU does not have. Only the project's own file can do that. |
 | `[swarog_ext]` | yes | Names of rules that are part of the server. No table names a file today; if one ever does, it means a file of the project, never one beside the recipe. |
@@ -341,7 +343,7 @@ automatically when `-mfma`, `-march=` or `-mcpu=` is present, unless you set
 `CFLAGS ?= -O3` in a Makefile and the `-g -O2` default of `configure`, so
 `-O2` is added when `cflags` have no `-O` level; put another level into
 `cflags` to change it. CMake builds are `Release` builds: their level wins. There is no network in the build:
-vendor your dependencies. See `docs/plugins.md` for the whole flow.
+keep dependencies in the repository, or name them in [`[[fetch]]`](#sources-the-build-would-download-fetch). See `docs/plugins.md` for the whole flow.
 
 **Link flags in a plain Makefile.** When Koval has link flags (`ldflags` of a
 rule, `[swarog_ext]` link rules, PGO), it reads the value your Makefile gives
@@ -791,6 +793,85 @@ submodule_depth = 2      # default 1: only the project's own submodules
   [development.md](development.md)).
 - Each submodule's path, URL and commit is recorded in
   `build_metadata.source.submodules` and in the cache key.
+
+### Sources the build would download: `[[fetch]]`
+
+Many CMake projects download libraries while they are configured
+(`FetchContent`). The build VM has no network, so such a build fails. Name the
+sources, and the server fetches them before the build, checks them and hands
+them over. No file of the project changes.
+
+```toml
+[[fetch]]
+name = "somelib"        # as in FetchContent_Declare(somelib ...)
+url = "https://example.org/somelib-1.2.tar.gz"
+sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+[[fetch]]
+name = "testlib"
+git = "https://example.org/testlib.git"
+commit = "0123456789abcdef0123456789abcdef01234567"
+```
+
+| Key | |
+|---|---|
+| `name` | 1 to 64 of `A-Z a-z 0-9 _ . + -`. Two names that differ only in capital letters are one name. |
+| `url` with `sha256`, `sha384` or `sha512` | A tar archive, also `gz`, `xz`, `bz2` or `zst`. A single directory at its top is left out, as CMake does. |
+| `git` with `commit` | The full commit id. A branch, a tag or the beginning of an id is refused: they can change. Submodules of the source are not fetched, and the job says so. |
+| `subdir` | Optional: hand over only this directory of the source. |
+
+- **Addresses** follow the [rules of project addresses](api.md#source-addresses): `https`, a
+  public address, no user name, no redirect. They also have no query and no
+  fragment. When an address redirects, the error names the final one if it can
+  stand in the table. Release files of GitHub redirect to a temporary address
+  with a query, so they cannot be named: take the archive of the tag or `git`.
+- **Archives** may hold files, directories and symbolic links that stay inside. Hard
+  links, devices, paths out of the archive and `zip` are refused.
+- At most 32 entries. They share the limits of size, files and time with the
+  project and its submodules (`KV-B0011`).
+- Only for C and C++ in the build VM. Anything wrong is `KV-B0012` (`fetch_refused`);
+  in a recipe the request is refused at once.
+- Name, address and digest are in the cache key, in `koval plan` (which fetches
+  none of it), in `build_metadata.source.fetch` and in the signed statement.
+  Nothing is downloaded when the cache has the result.
+
+**CMake** finds each source through `FETCHCONTENT_SOURCE_DIR_<NAME>`, and
+`FETCHCONTENT_FULLY_DISCONNECTED` is on: a source the table forgets is an error
+that names it. A project that also unpacks archives of its own repository with
+`FetchContent` needs `-DFETCHCONTENT_FULLY_DISCONNECTED=OFF` in `cmake_args`.
+CMake leaves out the `PATCH_COMMAND` of a source that is handed over.
+
+**Other build systems** find the sources in `/run/in/fetched/<name>`; the
+variable `KOVAL_FETCHED_DIR` holds `/run/in/fetched`. A project option can point
+there: `make_args = ["LIB_DIR=/run/in/fetched/lib"]`.
+
+**Not covered.** `ExternalProject_Add`, and `FetchContent_Populate` with an address in
+the call itself, have no setting for a source from outside: they work only when the project has an option for a source on the disk. The same
+holds for a single file (`DOWNLOAD_NO_EXTRACT`), `file(DOWNLOAD)` and for `curl` or `git clone` in a script.
+
+#### When a build fails because it wanted to download
+
+After a failed CMake build KOVAL looks at what the project declares, with the
+values CMake works out for its variables, and prints the entries:
+
+```bash
+koval job status JOB                                       # what is missing, and why
+koval job status JOB --write-recipe my-recipe.toml --pin   # writes the table
+```
+
+A build stops at the first source it lacks, so a later build may name further
+ones; then add `--recipe` with the recipe you have.
+
+Address, digest and commit are the project's own words. KOVAL checks their form,
+shows them and fetches nothing by itself. Often a project names only a tag, or no
+digest. Then `--pin` works it out **on your computer**: `koval` downloads the
+archive once, computes its SHA-256 and writes the final address, or asks the
+repository which commit the tag names today. The archive is only read;
+`--pin-dir DIR` keeps it in a folder. What you get this way is what the server at
+the address sends today: compare it with a digest the makers publish, if there
+is one. Archives of a tag are made by the hosting service, not
+by the makers; should the service pack them differently one day, the digest no longer
+fits and the build is refused. `git` with `commit` does not depend on that.
 
 ### Time-travel test (Y2038 and other clock overflows): `[time_travel]`
 

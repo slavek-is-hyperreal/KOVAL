@@ -147,7 +147,7 @@ Also in the repository: `core/sandbox/` (Firecracker helper and guest start scri
                                   6. evaluate koval.toml rules, or the default hardware rules
                                   7. choose a backend (Cargo.toml -> Rust, CMake/configure/Makefile -> C/C++)
                                   8. compute the cache key; on a hit in the own cache copy that artifact, done
-                                  9. vendor dependencies (Rust: bwrap on the host; crates.io only: downloaded from Cargo.lock alone, then vendored without network; interim, to move into a VM)
+                                  9. fetch the sources of [[fetch]] (C/C++), or vendor dependencies (Rust: bwrap on the host; crates.io only: downloaded from Cargo.lock alone, then vendored without network; interim, to move into a VM)
                                  10. build ------------------------------>  Firecracker microVM, no network,
                                                                             own uid, cgroup limits, timeout
                                  11. collect: strict extraction of declared outputs  <------------ (one raw output disk)
@@ -287,9 +287,11 @@ Rust builds go through the same policy and scan, but without a `[swarog]` table 
 
 `[source] submodules = true` makes the fetch phase (`core/server/src/submodules.rs`) fetch each submodule on the host, at the commit the parent pins, recursively up to `submodule_depth` levels (capped by `KOVAL_MAX_SUBMODULE_DEPTH`, default 3). `.gitmodules` is untrusted input: URLs must pass the rules of project URLs (below), paths must be plain relative paths, and `update` commands are refused (`KV-B0005`; too deep is `KV-B0006`). Path, URL and commit of each submodule go into the job's `build_metadata` and into the cache key. Submodules are off by default, so existing projects fetch exactly what they did before. A build request can turn them on or off (`submodules`).
 
+`[[fetch]]` names the sources that a C or C++ build would download (`core/server/src/fetched.rs`). They are fetched after the cache lookup, checked against the digest or commit of the table, and unpacked in a sandboxed child of the server with the strict tar reader of `formats/source`, which `koval` uses for build results too. The build VM gets them beside the project.
+
 ### Source addresses
 
-`core/server/src/source.rs` is the one check of where `git` on the host may fetch from, for projects and submodules: `https`, no credentials, a public address (the list of non-public ones is shared with the webhooks) unless the host is in `KOVAL_SOURCE_ALLOW_HOSTS`. `git` gets the checked addresses (`http.curloptResolve`), may use only `https` and follows no redirect. `hostgit.rs` starts every `git` of the server, without any configuration of the computer, and `room.rs` holds the limits that the source, its submodules and its crates share (size, files, time) and the free disk space that must remain. To fetch by name the host needs git 2.37 or newer. The rules for a user are in [api.md](api.md#source-addresses).
+`core/server/src/source.rs` is the one check of where the host may fetch from, for projects, submodules and `[[fetch]]`: `https`, no credentials, a public address (the list of non-public ones is shared with the webhooks) unless the host is in `KOVAL_SOURCE_ALLOW_HOSTS`. `git` gets the checked addresses (`http.curloptResolve`), may use only `https` and follows no redirect. `hostgit.rs` starts every `git` of the server, without any configuration of the computer, and `room.rs` holds the limits that the source, its submodules and its crates share (size, files, time) and the free disk space that must remain. To fetch by name the host needs git 2.37 or newer. The rules for a user are in [api.md](api.md#source-addresses).
 
 ### Dry run
 

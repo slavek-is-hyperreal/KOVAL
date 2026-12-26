@@ -187,6 +187,8 @@ pub struct Parts<'a> {
     pub root: &'a Path,
     pub backend: &'a dyn crate::backend::BuildBackend,
     pub submodules: &'a [crate::submodules::SubmoduleInfo],
+    /// `[[fetch]]`: what else the server fetched for the build.
+    pub fetched: &'a [schema::plan::FetchedSource],
     pub commit: &'a str,
 }
 
@@ -198,6 +200,14 @@ fn inventory(job: &Job, parts: &Parts) -> Inventory {
         inv.add_copied_sources();
     }
     inv.add_submodules(parts.submodules);
+    for (name, address, algorithm, digest) in crate::fetched::materials(parts.fetched) {
+        // An archive has no name that an advisory knows: listed, not compared.
+        let source = match algorithm.as_str() {
+            "gitCommit" => Source::Submodule { repository: crate::advisories::components::repository(&address), commit: clean(&digest, 64) },
+            _ => Source::CopiedSource,
+        };
+        inv.components.push(Component { name: clean(&format!("[[fetch]] {name}"), 256), version: None, source });
+    }
     inv.add_project(&job.project, parts.commit);
     inv
 }

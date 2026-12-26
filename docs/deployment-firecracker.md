@@ -303,6 +303,10 @@ The server reads the SWARog manifest out of the images with
 `unsquashfs -cat`. The host therefore needs `squashfs-tools`, which the image
 build also uses.
 
+Archives of [`[[fetch]]`](koval-toml.md#sources-the-build-would-download-fetch) are unpacked in `bwrap` with
+`gzip`, `xz`, `bzip2` and `zstd` of the host. Without one of the four, archives of
+that kind are refused and the message names the program.
+
 The kernel is built by `core/sandbox/kernel/build.sh OUTDIR` with the `config` beside it, the images by
 `plugins/rust/build-rust-image.sh` and `plugins/c/build-c-image.sh`.
 

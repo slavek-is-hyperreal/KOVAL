@@ -447,3 +447,96 @@ fn cached_advice_is_only_for_a_job_with_the_same_recipe() {
     other.options.recipe = Some("[c]\n".into());
     assert!(!for_job(Some(r#"{"suggestions":{"project":"p","git_ref":"v1","items":[]}}"#.into()), &other).unwrap().contains("suggestions"));
 }
+
+// ------------------------------------------------------------- downloads
+
+fn traced(cmd: &str, args: &[&str]) -> String {
+    serde_json::json!({ "cmd": cmd, "args": args, "file": "/run/in/src/a/CMakeLists.txt", "line": 3, "frame": 1 }).to_string()
+}
+
+const SHA: &str = "ABCDEF1111111111111111111111111111111111111111111111111111111111";
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn declared(args: &[&str]) -> Vec<Download> {
+    downloads_of(&[traced("FetchContent_Declare", args), traced("__FetchContent_Populate", &[args[0], "NEW"])].join("\n"))
+}
+
+#[test]
+fn a_download_is_read_in_the_project_s_own_words() {
+    let hash = format!("SHA256={SHA}");
+    let problem = |args: &[&str]| declared(args)[0].problem.clone().unwrap_or("none".into());
+    let d = &declared(&["lib", "URL", "https://example.com/a.tgz", "https://mirror.example/a.tgz", "URL_HASH", &hash])[0];
+    assert_eq!((d.url.as_str(), d.digest.clone(), &d.problem, d.line), ("https://example.com/a.tgz", Some(format!("sha256:{}", SHA.to_lowercase())), &None, Some(3)));
+    assert_eq!(d.file.as_deref(), Some("a/CMakeLists.txt"));
+    assert_eq!(problem(&["lib", "GIT_REPOSITORY", "https://example.com/a.git", "GIT_TAG", COMMIT]), "none");
+    for (args, want) in [
+        (&["lib", "URL", "https://example.com/a.tgz"][..], "no_digest"),
+        (&["lib", "URL", "https://example.com/a.tgz", "URL_HASH", "MD5=d41d8cd98f00b204e9800998ecf8427e"], "no_digest"),
+        (&["lib", "URL", "https://example.com/a.tgz", "URL_MD5", "d41d8cd98f00b204e9800998ecf8427e"], "no_digest"),
+        (&["lib", "URL", "https://example.com/a.zip", "URL_HASH", &hash], "zip"),
+        (&["lib", "URL", "http://example.com/a.tgz", "URL_HASH", &hash], "address"),
+        (&["lib", "URL", "https://192.168.1.1/a.tgz", "URL_HASH", &hash], "address"),
+        (&["lib", "GIT_REPOSITORY", "git@example.com:a/b.git", "GIT_TAG", COMMIT], "address"),
+        (&["lib", "GIT_REPOSITORY", "https://example.com/a.git", "GIT_TAG", "main"], "no_commit"),
+        (&["lib", "GIT_REPOSITORY", "https://example.com/a.git"], "no_commit"),
+    ] {
+        assert_eq!(problem(args), want, "{args:?}");
+    }
+    assert!(declared(&["lib", "GIT_REPOSITORY", "https://e.com/a", "GIT_TAG", COMMIT, "PATCH_COMMAND", "x"])[0].patched);
+    assert_eq!(downloads_of(&traced("ExternalProject_Add", &["lib", "URL", "https://example.com/a.tgz", "URL_HASH", &hash]))[0].problem.as_deref(), Some("external_project"));
+    let direct = traced("FetchContent_Populate", &["lib", "URL", "https://example.com/a.tgz", "URL_HASH", &hash]);
+    assert_eq!(downloads_of(&direct)[0].problem.as_deref(), Some("external_project"));
+    assert_eq!(problem(&["lib", "URL", "https://example.com/one.h", "URL_HASH", &hash, "DOWNLOAD_NO_EXTRACT", "TRUE"]), "no_extract");
+    assert_eq!(problem(&["lib", "URL", "https://example.com/a.tgz", "URL_HASH", &hash, "DOWNLOAD_NO_EXTRACT", "OFF"]), "none");
+    // An address is never shortened on its way into the table.
+    let long = format!("https://example.com/{}/a.tgz", "long/".repeat(80));
+    assert_eq!(declared(&["lib", "URL", &long, "URL_HASH", &hash])[0].url, long);
+    // Secrets and escape codes of a project are not repeated.
+    let d = &declared(&["lib", "URL", "https://u:hunter@example.com/a?token=s\u{1b}[2J"])[0];
+    assert!(!d.url.contains("hunter") && !d.url.contains("token") && !d.url.contains('\u{1b}'), "{d:?}");
+}
+
+#[test]
+fn only_what_was_asked_for_and_can_be_named_is_a_download() {
+    assert!(downloads_of(&traced("FetchContent_Declare", &["lib", "URL", "https://example.com/a.tgz"])).is_empty(), "declared, never used");
+    for args in [&["lib", "URL", "/run/in/src/third_party/a.tgz"][..], &["lib", "SOURCE_DIR", "/x"], &["../x", "URL", "https://e.com/a"], &["a b", "URL", "https://e.com/a"], &["lib"]] {
+        assert!(declared(args).is_empty(), "{args:?}");
+    }
+    // The first declaration counts, as for CMake.
+    let twice = [traced("FetchContent_Declare", &["Lib", "URL", "https://e.com/1"]), traced("FetchContent_Declare", &["lib", "URL", "https://e.com/2"]), traced("FetchContent_Populate", &["lib"])];
+    let found = downloads_of(&twice.join("\n"));
+    assert_eq!((found.len(), found[0].url.as_str()), (1, "https://e.com/1"));
+    let many: Vec<String> = (0..500).map(|i| traced("ExternalProject_Add", &[&format!("n{i}"), "URL", "https://e.com/x"])).collect();
+    assert_eq!(downloads_of(&many.join("\n")).len(), crate::fetched::MAX_ENTRIES);
+    assert!(downloads_of("{\"cmd\":\nnot json\n{}").is_empty());
+}
+
+/// The ready table holds the complete entries beside those the job had.
+#[test]
+fn a_failed_build_gets_the_table_of_its_downloads() {
+    let own = format!("[[fetch]]\nname = \"had\"\ngit = \"https://example.com/had\"\ncommit = \"{COMMIT}\"\n");
+    let root = tree(&[("CMakeLists.txt", "project(x)\n"), ("koval.toml", &own)]);
+    let get = |name: &str, digest: Option<&str>, problem: Option<&str>| Download { name: name.into(), url: "https://example.com/x".into(), digest: digest.map(str::to_string), problem: problem.map(str::to_string), ..Default::default() };
+    let sha = format!("sha256:{}", "1".repeat(64));
+    let ask = |downloads: Vec<Download>, failed: bool| {
+        let job = job(IVY);
+        let note = Note { downloads, ..Default::default() };
+        work_out(&Facts { job: &job, root: &root, note, failed: failed.then_some(("C/C++ build failed", "")), builder: set(IVY), limits: &LIMITS })
+    };
+    let s = ask(vec![get("HAD", None, Some("no_digest")), get("new", Some(&sha), None), get("tag", None, Some("no_commit"))], true).unwrap();
+    assert_eq!(s.downloads.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["new", "tag"]);
+    let table = s.tables["fetch"].as_array().unwrap();
+    assert_eq!(table.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["had", "new"], "{table:?}");
+    let recipe = toml::to_string(&s.tables).unwrap();
+    crate::recipe::validate(&recipe).unwrap_or_else(|e| panic!("{e}\n{recipe}"));
+    assert!(s.text().contains("[[fetch]] tag https://example.com/x  # no_commit"), "{}", s.text());
+    assert!(ask(vec![get("had", None, None)], true).is_none(), "named already");
+    // Empty directories of submodules are a likely reason of a failure: said then too.
+    let j = job(IVY);
+    let note = Note { bare: vec!["had".into()], ..Default::default() };
+    let s = work_out(&Facts { job: &j, root: &root, note, failed: Some(("C/C++ build failed", "")), builder: set(IVY), limits: &LIMITS }).unwrap();
+    assert!(s.items.is_empty() && s.text().starts_with(PREFIX) && s.text().contains("had has git submodules, which are not fetched"), "{}", s.text());
+    assert_eq!(serde_json::to_value(&s).unwrap()["without_submodules"], serde_json::json!(["had"]));
+    assert!(ask(vec![get("new", Some(&sha), None)], false).is_none(), "the build passed");
+    std::fs::remove_dir_all(root).ok();
+}
