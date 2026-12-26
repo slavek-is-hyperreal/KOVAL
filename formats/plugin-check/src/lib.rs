@@ -8,8 +8,9 @@
 //!
 //! **Only for a process with one thread.** Files are read in a forked child
 //! ([`limited`]), which may do anything only when no other thread held a lock.
-//! A server therefore starts a process of its own for this. That process may
-//! not be in a sandbox without capabilities: [`image`] makes one itself.
+//! A server therefore starts a process of its own for this, and not inside the
+//! sandbox in which it reads packages: [`image`] makes a sandbox itself, and
+//! there bwrap ended with "Failed to mount tmpfs" (tried; cause not found).
 //!
 //! | Module | Holds |
 //! |---|---|

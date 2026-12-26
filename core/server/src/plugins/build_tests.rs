@@ -268,6 +268,29 @@ fn a_plugin_that_does_not_fit_stops_the_build() {
     }
 }
 
+/// The other built-in language, as far as a plan goes.
+#[test]
+fn a_rust_project_takes_the_plugin_rust() {
+    let mut b = builds();
+    b.w.enabled("c", "0.1.0");
+    let mut language = crate::backend::by_id("rust").unwrap().language().clone();
+    language.pass_default = "auto".into();
+    let (data, digest) = package_with("c", "0.1.0", &pairs()[0], |m| {
+        m["id"] = json!("rust");
+        m["language"] = serde_json::to_value(&language).unwrap();
+    });
+    b.w.put("rust-0.1.0.kovalplugin", &data);
+    assert_eq!(b.w.import("rust-0.1.0.kovalplugin").unwrap(), digest);
+    b.w.act(PLUGIN, &digest, consent()).unwrap();
+    let manifest = "[package]\nname = \"fx\"\nversion = \"0.1.0\"\n";
+    let lock = "version = 3\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n";
+    b.url = remote(&b.w.dir, &[("Cargo.toml", manifest), ("Cargo.lock", lock), ("src/main.rs", "fn main() {}\n")]).0;
+    let (status, plan) = b.plan();
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!((&plan["backend"], &plan["image"]["rootfs"]), (&json!("rust"), &json!("")), "{plan}");
+    assert_eq!(plan["plugins"], json!([{"id": "rust", "version": "0.1.0", "digest": digest}]));
+}
+
 #[test]
 fn a_store_that_was_not_handed_over_is_an_error() {
     let b = builds();
