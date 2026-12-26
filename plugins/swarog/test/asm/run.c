@@ -45,7 +45,7 @@ enum { SIZE = 4096, SPAT = 2048, FLAGS = 0x8d5, KEPT = 0x400 };
 // that the checksum does not depend on the compiler: ld --section-start=.asmdata=0x0c000000.
 u8 asm_buffer[3 * SIZE] __attribute__((section(".asmdata"), aligned(4096))) = {1};
 #define stack (asm_buffer + SIZE)
-#define edge (asm_buffer + 2 * SIZE) // nothing is mapped after it
+#define last (asm_buffer + 2 * SIZE) // nothing is mapped after it
 static u8 edge0[SIZE], edgeN[SIZE], stack0[SIZE], buffer0[SIZE], stackN[SIZE], bufferN[SIZE];
 
 static char line[4096];
@@ -61,7 +61,7 @@ void *memcpy(void *d, const void *s, unsigned long n) { for (unsigned long i = 0
 void *memset(void *d, int c, unsigned long n) { for (unsigned long i = 0; i < n; i++) ((u8 *)d)[i] = c; return d; }
 
 #ifdef XMM
-#define XDIFFERS (!same(xn, asm_xmm, sizeof xn) || !same(edgeN, edge, SIZE))
+#define XDIFFERS (!same(xn, asm_xmm, sizeof xn) || !same(edgeN, last, SIZE))
 #else
 #define XDIFFERS 0
 #endif
@@ -149,7 +149,7 @@ __attribute__((used)) void asm_main(int argc, char **argv) {
 #endif
         word where = k->base == 4 ? in[4] + k->disp : (word)asm_buffer + (k->how == 2 ? k->disp : 1536 + (u32)rnd() % 64);
 #ifdef XMM // aligned; one time in two the operand ends where the mapped memory ends
-        if (k->base != 4 && k->how != 2) where = rnd() & 1 ? (word)edge + SIZE - k->size : where & ~(word)15;
+        if (k->base != 4 && k->how != 2) where = rnd() & 1 ? (word)last + SIZE - k->size : where & ~(word)15;
 #endif
         if (k->base == 4) {
           if (k->index >= 0) in[k->index] = (u32)rnd() % 16, where += in[k->index] * k->scale;
@@ -166,7 +166,7 @@ __attribute__((used)) void asm_main(int argc, char **argv) {
           if (k->how == 3) in[k->base] = (u32)in[k->base] | rnd() << 32;
 #endif
         }
-        u8 *spot = k->base == 4 ? stack0 + (where - (word)stack) : k->size && where >= (word)edge ? edge0 + (where - (word)edge)
+        u8 *spot = k->base == 4 ? stack0 + (where - (word)stack) : k->size && where >= (word)last ? edge0 + (where - (word)last)
                                                                                                   : buffer0 + (where - (word)asm_buffer);
 #ifdef XMM
         u32 v[4];
@@ -184,7 +184,7 @@ __attribute__((used)) void asm_main(int argc, char **argv) {
         memcpy(asm_state, in, sizeof in);
 #ifdef XMM
         memcpy(asm_xmm, xin, sizeof xin);
-        memcpy(edge, edge0, SIZE);
+        memcpy(last, edge0, SIZE);
 #endif
         asm_target = pass ? R_cases[c] : N_cases[c];
         asm_run();
@@ -193,7 +193,7 @@ __attribute__((used)) void asm_main(int argc, char **argv) {
           memcpy(n, asm_state, sizeof n);
 #ifdef XMM
           memcpy(xn, asm_xmm, sizeof xn);
-          memcpy(edgeN, edge, SIZE);
+          memcpy(edgeN, last, SIZE);
 #endif
           memcpy(stackN, stack, SIZE);
           memcpy(bufferN, asm_buffer, SIZE);
@@ -231,7 +231,7 @@ __attribute__((used)) void asm_main(int argc, char **argv) {
       sum(asm_state, sizeof asm_state);
 #ifdef XMM
       sum(asm_xmm, XWORDS * 4);
-      sum(edge, SIZE);
+      sum(last, SIZE);
 #endif
       sum(stack + from, SIZE - from);
       sum(asm_buffer, SIZE);
