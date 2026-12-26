@@ -11,7 +11,8 @@
 
 use super::run::{self, Ready};
 use super::store::Store;
-use super::{locked, tables, Refused, State};
+use super::tables::{self, Row};
+use super::{locked, Refused, State};
 use crate::backend::BuildBackend;
 use koval_plugin_format::manifest::{PluginKind, Role};
 use rusqlite::Connection;
@@ -113,26 +114,47 @@ pub fn check_policy(conn: &Mutex<Connection>) -> Result<(), Stop> {
     Ok(())
 }
 
-/// The plugin that gives the root image for `backend`; `None`: there is none,
-/// and the image of the server's settings is used.
-///
-/// One that somebody consented to and that is off or blocked now stops the
-/// build: going on with another image would hide it.
+/// What builds of one language run in.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Decides {
+    Plugin(Row),
+    /// Nobody consented to a plugin for it, or what they consented to is
+    /// removed: the image of the server's settings.
+    OwnImage,
+    /// This version was in use once and is off or blocked now. Going on with
+    /// another image would hide that.
+    Stopped(Row),
+}
+
+/// Asked by builds, and by the text of a removal: `without` is then the digest
+/// that will be gone. A version that an update replaced stops nothing, and does
+/// not come back by itself.
+pub fn decides(conn: &Connection, language: &str, without: Option<&str>) -> Result<Decides, rusqlite::Error> {
+    let kind = tables::kind_word(PluginKind::Language);
+    let mut rows: Vec<Row> = tables::list(conn)?.into_iter().filter(|r| r.id == language && r.kind == kind && Some(r.digest.as_str()) != without).collect();
+    if let Some(at) = rows.iter().position(|r| r.state == State::Enabled) {
+        return Ok(Decides::Plugin(rows.swap_remove(at)));
+    }
+    let replaced = |r: &Row| r.state == State::Disabled && r.why.as_deref() == Some(tables::why::REPLACED);
+    let stops = |r: &Row| r.consents > 0 && matches!(r.state, State::Disabled | State::Blocked) && !replaced(r);
+    Ok(rows.into_iter().find(stops).map_or(Decides::OwnImage, Decides::Stopped))
+}
+
+/// The plugin that gives the root image for `backend`; `None`: the image of the
+/// server's settings is used.
 pub fn choose(conn: &Mutex<Connection>, store: Option<&Arc<Store>>, backend: &dyn BuildBackend, mem_mib: u32) -> Result<Option<Image>, Stop> {
     let conn = locked(conn);
-    let language = tables::kind_word(PluginKind::Language);
-    let rows: Vec<_> = tables::list(&conn)?.into_iter().filter(|r| r.id == backend.id() && r.kind == language).collect();
-    let Some(row) = rows.iter().find(|r| r.state == State::Enabled) else {
-        let off = rows.iter().find(|r| r.consents > 0 && matches!(r.state, State::Disabled | State::Blocked));
-        return match off {
-            None => Ok(None),
-            Some(r) => Err(say(format!(
-                "the plugin {} {} that builds this language is {} on this server. An administrator can authorize a version of it, or remove it; without it the server's own image is used",
+    let row = match decides(&conn, backend.id(), None)? {
+        Decides::OwnImage => return Ok(None),
+        Decides::Plugin(row) => row,
+        Decides::Stopped(r) => {
+            return Err(say(format!(
+                "the plugin {} {} that builds this language is {} on this server. An administrator can authorize a version of it, or remove this one; when none is left that somebody switched off or blocked, the server's own image is used",
                 r.id,
                 r.version,
                 if r.state == State::Blocked { "blocked" } else { "switched off" },
-            ))),
-        };
+            )))
+        }
     };
     let m = run::allowed(&conn, &row.digest)?;
     let name = format!("the plugin {} {}", m.id, m.version);

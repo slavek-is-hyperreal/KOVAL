@@ -196,8 +196,8 @@ impl Publisher {
         Ok(new)
     }
 
-    /// What a renewal keeps: the id, a counter a little higher, and every
-    /// retirement and revocation.
+    /// What a renewal keeps: the id, a counter a little higher, and the
+    /// retirement or revocation of every key that it still lists.
     fn succeeded_by(&self, new: &PublisherData) -> Result<()> {
         if new.id != self.id || new.counter <= self.counter || new.counter - self.counter > MAX_STEP {
             return Err(bad(text!("a renewal keeps the id and raises the counter by 1 to {max}", max = MAX_STEP)));
@@ -205,14 +205,24 @@ impl Publisher {
         for k in &self.keys {
             let old = self.state(&k.keyid);
             let kept = new.state(&k.keyid);
-            // A forbidden key stays listed and forbidden; a retired one does
-            // not become active again.
-            if old > Some(KeyState::Active) && kept < old {
+            // A listed key does not become better again. One that is left out
+            // is revoked for good by the set, and cannot come back.
+            if kept.is_some() && kept < old {
                 return Err(bad(text!("a renewal cannot lift the revocation or retirement of a key")));
             }
         }
         Ok(())
     }
+}
+
+/// The highest counter of a file that no old key signed: room for renewals.
+const MAX_FIRST: u64 = 1 << 52;
+
+fn leaves_room(p: &PublisherData) -> Result<()> {
+    if p.counter > MAX_FIRST {
+        return Err(bad(text!("the counter of the publisher file is too large")));
+    }
+    Ok(())
 }
 
 /// Base64 of exactly `len` bytes; the length is checked before decoding.
@@ -342,6 +352,11 @@ impl Publishers {
     /// Takes a new publisher. **Only after the administrator compared the key
     /// ids over a second way.**
     pub fn add(&mut self, p: Publisher) -> Result<()> {
+        leaves_room(&p)?;
+        self.insert(p)
+    }
+
+    fn insert(&mut self, p: Publisher) -> Result<()> {
         if self.list.iter().any(|o| o.id == p.id) {
             return Err(bad(text!("two publisher files have the same id")));
         }
@@ -357,6 +372,7 @@ impl Publishers {
     /// keys: they are revoked. It cannot lift a retirement or revocation.
     pub fn replace(&mut self, new: Publisher) -> Result<()> {
         let at = self.position(&new.id)?;
+        leaves_room(&new)?;
         if new.counter <= self.list[at].counter {
             return Err(bad(text!("the new file needs a higher counter")));
         }
@@ -419,7 +435,7 @@ impl Publishers {
             }
         }
         for file in read.publishers {
-            set.add(file.data().to_checked()?)?;
+            set.insert(file.data().to_checked()?)?;
         }
         // One form only: a field that was left out or not understood would
         // change what is stored next.

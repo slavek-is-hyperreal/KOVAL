@@ -133,8 +133,10 @@ warning, and it is not cached.
   result is not given out or reused afterwards. The plugin's digest is in the
   cache key and in the [signed statement](provenance.md).
 - Off or blocked, it does not quietly give way to the server's own image: builds
-  of the language fail with `KV-B0013` until a version is authorized or the
-  plugin is removed.
+  of the language fail with `KV-B0013` until a version is authorized or this one
+  is removed. Then the server's own image is used again. A version that an
+  update replaced stops nothing and does not come back by itself; whoever wants
+  it again authorizes it. The text of a removal says which of these follows.
 - It must ask for `source.read`, `hardware.read` and `output.write`, use the
   `fetch` and `flags` of the built-in language, and need no more memory than
   `KOVAL_FC_MEM_MIB`. Its `detect`, `targets`, `options`, `hooks`,

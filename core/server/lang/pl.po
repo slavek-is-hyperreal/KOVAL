@@ -927,6 +927,14 @@ msgid "Its files are deleted. Its manifest and signatures are kept, so that old 
 msgstr "Jej pliki zostaną skasowane. Manifest i podpisy zostają, żeby dało się wyjaśnić stare poświadczenia. Zapamiętane wyniki z jej udziałem nie będą już używane."
 
 #: core/server/src/plugins/acts.rs
+msgid "Afterwards builds of {language} run in the server's own image."
+msgstr "Potem budowania w języku {language} odbywają się w obrazie samego serwera."
+
+#: core/server/src/plugins/acts.rs
+msgid "Afterwards builds of {language} fail, because of the version {version}, which is switched off or blocked. Authorize a version, or remove that one too."
+msgstr "Potem budowania w języku {language} się nie udadzą z powodu wersji {version}, która jest wyłączona lub zablokowana. Zezwól na którąś wersję albo usuń także tamtą."
+
+#: core/server/src/plugins/acts.rs
 msgid "The way back: import its package again and authorize it."
 msgstr "Cofnięcie: zaimportuj jej paczkę jeszcze raz i ją dopuść."
 

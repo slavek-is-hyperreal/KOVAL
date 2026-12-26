@@ -44,7 +44,11 @@ pub const SUBCOMMAND: &str = "__plugin-read";
 pub const SETTING: &str = "KOVAL_PLUGIN_DIR";
 
 /// Limits of the child that reads a package.
-const TIMEOUT: Duration = Duration::from_secs(900);
+const READ_AT_LEAST: Duration = Duration::from_secs(60);
+/// Bytes a second that any disk and processor should manage. The child reads
+/// the package once; 825 MiB took 13 seconds for reading and copying (release
+/// build, one desktop).
+const READ_RATE: u64 = 5 << 20;
 const CPU_SECONDS: u64 = 600;
 const ADDRESS_SPACE: u64 = 2 << 30;
 /// Threads and processes together. Tried on Linux 7.0: counted for the
@@ -579,11 +583,17 @@ fn read_in_child(sandbox: &Path, file: &File, ask: &Ask) -> Result<Found, Refuse
     let (program_fd, file_fd) = (program.as_raw_fd(), file.as_raw_fd());
     let request = serde_json::to_vec(ask).map_err(|e| Refused::Failed(e.to_string()))?;
     let call = [format!("/proc/self/fd/{program_fd}"), SUBCOMMAND.to_string(), file_fd.to_string()];
-    let ended = in_sandbox(sandbox, &[&program, file], &call, request, MAX_ANSWER, TIMEOUT)?;
+    let ended = in_sandbox(sandbox, &[&program, file], &call, request, MAX_ANSWER, time_to_read(file.metadata()?.len()))?;
     if !ended.good {
         return Err(Refused::Reader);
     }
     serde_json::from_slice::<Result<Found, Refused>>(&ended.answer).map_err(|_| Refused::Reader)?
+}
+
+/// The lock of the store is held meanwhile, so a child that only waits may not
+/// have long: a minute, and more for what is large (2 GiB: 8 minutes).
+fn time_to_read(bytes: u64) -> Duration {
+    READ_AT_LEAST + Duration::from_secs(bytes.min(koval_plugin_format::manifest::MAX_ZIP) / READ_RATE)
 }
 
 /// How a program in the sandbox ended.

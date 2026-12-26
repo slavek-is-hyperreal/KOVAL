@@ -1364,6 +1364,13 @@ fn a_reader_that_answers_before_it_listens_holds_nobody_up() {
     assert_eq!(end.recv_timeout(std::time::Duration::from_secs(60)), Ok(Err(Refused::Reader)));
 }
 
+#[test]
+fn a_reader_that_only_waits_has_time_for_its_package_and_no_more() {
+    let (small, large, most) = (store::time_to_read(50_000), store::time_to_read(825 << 20), store::time_to_read(u64::MAX));
+    assert_eq!(small.as_secs(), 60);
+    assert!(large.as_secs() > 5 * 13 && most.as_secs() < 500, "{large:?} {most:?}");
+}
+
 /// `files/3` was found changed, so the plugin is off and waits for good files.
 fn spoiled() -> (World, String) {
     let w = world();

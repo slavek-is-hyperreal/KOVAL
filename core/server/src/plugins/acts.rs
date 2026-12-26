@@ -17,6 +17,7 @@
 //! transaction that is rolled back has done nothing.
 
 use super::difference::difference;
+use super::build;
 use super::run;
 use super::store::{is_digest, Store};
 use super::tables::{self, why, Grants, Policy, Row};
@@ -156,7 +157,18 @@ pub fn state(tx: &Connection, act: &Act) -> Result<Value, Refused> {
                 Some(m) => tables::publishers(tx).is_ok_and(|set| tables::key_state(&set, &m) == KeyState::Active),
                 None => false,
             };
-            Ok(json!({"do": "remove", "returns": returns, "digest": digest, "id": row.id, "version": row.version, "publisher": row.publisher, "from": row.state}))
+            // Of a language: what its builds run in afterwards, if that changes.
+            let builds = match (row.kind == tables::kind_word(PluginKind::Language) && crate::backend::by_id(&row.id).is_some(), &row.why) {
+                (false, _) => Value::Null,
+                (true, Some(w)) if row.state == State::Disabled && w == why::REPLACED => Value::Null,
+                _ => match build::decides(tx, &row.id, Some(digest))? {
+                    // Another version is in use: nothing changes.
+                    build::Decides::Plugin(_) => Value::Null,
+                    build::Decides::OwnImage => json!({"own_image": true}),
+                    build::Decides::Stopped(r) => json!({"stopped_by": r.version}),
+                },
+            };
+            Ok(json!({"do": "remove", "builds": builds, "returns": returns, "digest": digest, "id": row.id, "version": row.version, "publisher": row.publisher, "from": row.state}))
         }
         Act::SetPolicy { policy } => {
             check_policy(tx, policy)?;
@@ -326,6 +338,11 @@ pub fn text(state: &Value) -> Vec<Text> {
         "remove" => {
             out.push(text!("Remove the plugin {id} {version}, signed by {publisher}. Digest: {digest}", id, version, publisher, digest));
             out.push(text!("Its files are deleted. Its manifest and signatures are kept, so that old statements can be explained. Stored results of it are not used again."));
+            if state["builds"]["own_image"] == true {
+                out.push(text!("Afterwards builds of {language} run in the server's own image.", language = id));
+            } else if let Some(version) = state["builds"]["stopped_by"].as_str() {
+                out.push(text!("Afterwards builds of {language} fail, because of the version {version}, which is switched off or blocked. Authorize a version, or remove that one too.", language = id, version));
+            }
             out.push(if state["returns"] == true {
                 text!("The way back: import its package again and authorize it.")
             } else {
