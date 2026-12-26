@@ -80,6 +80,8 @@ A refusal has two fields more: `reason`, one word for programs (`known`, `busy`,
 
 The program of a build in which a plugin took part that is blocked now is answered with `409` and `reason` `blocked_plugin`. Whoever wants it all the same asks for that one job with `?accept_blocked=true`; this is written into the event log. `GET /build/{id}/status` names such plugins in `blocked_plugins`.
 
+An optimized build is a result of the plugins of its instrumented build too: a block stops it, and a profile of a blocked plugin starts no build (`409`).
+
 A build that needs a plugin which is off, blocked or does not fit fails with `KV-B0013`, and `POST /plan` says so with `422`.
 
 ### Error Bodies
@@ -1264,7 +1266,7 @@ curl -X POST http://localhost:8080/pgo/profiles/00000000-0000-0000-0000-00000000
 #### B. Download Merged PGO Profile
 `GET /pgo/profiles/{instrument_job_id}/merged.profdata`
 
-Downloads the merged binary profile data (`merged.profdata`) compiled from the raw uploads.
+Downloads the merged binary profile data (`merged.profdata`) compiled from the raw uploads. When a plugin that took part in the instrumented build is blocked now: `409`, as for its program, unless the request says `?accept_blocked=true`.
 
 ##### Request Headers
 - `Authorization: Bearer <token>` (Required)

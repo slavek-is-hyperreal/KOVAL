@@ -318,7 +318,6 @@ fn run_job(
         builder_version: env!("CARGO_PKG_VERSION").to_string(),
         tool_versions: if image_digests.is_none() { Some(tool_versions.clone()) } else { None },
         images: image_digests.unwrap_or_default(),
-        plugins: vm_cfg.plugin.iter().map(|p| (p.id.clone(), p.version.clone(), p.digest.clone())).collect(),
         hardware_profile_digest: crate::provenance::hardware_digest(&job.hardware),
         cache_key: ("sha256".to_string(), cache_key.clone()),
         pgo_profile_sha256: pgo_profile_sha256.clone(),
@@ -332,6 +331,8 @@ fn run_job(
         let mut facts = base_facts.clone();
         facts.artifact_digests = koval_provenance::digest::digest_file(archive).map_err(|e| format!("cannot hash the artifact for provenance: {e}"))?;
         facts.cache_status = cache_status.to_string();
+        // Its own, those of a cached result and those behind its PGO profile.
+        facts.plugins = crate::plugins::run::plugins_of(&conn_mutex.lock().unwrap(), &job.id).map_err(|e| format!("internal error: the plugins of the job cannot be read: {e}"))?;
         facts.build_metadata = meta.and_then(crate::suggest::for_signing);
         facts.finished_on = Some(crate::clock::now_stored());
         let outcome = crate::provenance::sign_and_store(conn_mutex, artifacts_dir, &crate::provenance::keys_dir(), &facts);

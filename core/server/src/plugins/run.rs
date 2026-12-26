@@ -192,6 +192,18 @@ pub fn take_from_cache(conn: &Connection, owner: i64, key: &str, job: &str) -> R
     .map(drop)
 }
 
+/// `job` uses what `from` made: it is then a result of the same plugins.
+pub fn take_from_job(conn: &Connection, from: &str, job: &str) -> Result<(), rusqlite::Error> {
+    conn.execute("INSERT OR IGNORE INTO job_plugins (job_id, digest) SELECT ?2, digest FROM job_plugins WHERE job_id = ?1", [from, job]).map(drop)
+}
+
+/// (id, version, digest) of every plugin that `job` is a result of.
+pub fn plugins_of(conn: &Connection, job: &str) -> Result<Vec<(String, String, String)>, rusqlite::Error> {
+    conn.prepare("SELECT p.id, p.version, p.digest FROM job_plugins j JOIN plugins p ON p.digest = j.digest WHERE j.job_id = ?1 ORDER BY p.id, p.digest")?
+        .query_map([job], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect()
+}
+
 /// Finished jobs whose program the plugin took part in.
 pub(super) fn results_of(conn: &Connection, digest: &str) -> Result<u64, rusqlite::Error> {
     conn.query_row("SELECT COUNT(*) FROM job_plugins p JOIN jobs j ON j.id = p.job_id WHERE p.digest = ?1 AND j.status = 'done'", [digest], |r| r.get(0))
