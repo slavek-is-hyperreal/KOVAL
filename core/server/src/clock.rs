@@ -245,7 +245,7 @@ mod tests {
         for row in ["2026-03-01T10:00:00.000Z", "2026-03-01T10:00:00.500Z", "2026-03-01T10:00:00.500Z~poll"] {
             db::increment_rate_limit(&conn, tok, row).unwrap();
         }
-        let count = |since: &str| db::get_sliding_window_count(&conn, tok, &new(since), false).unwrap();
+        let count = |since: &str| db::get_sliding_window_count(&conn, tok, &new(since), "").unwrap();
         assert_eq!(count("2026-03-01T10:00:00+00:00"), 2);
         assert_eq!(count("2026-03-01T10:00:00.000000001+00:00"), 2, "same millisecond: counted, as before");
         assert_eq!(count("2026-03-01T10:00:00.001+00:00"), 1);
