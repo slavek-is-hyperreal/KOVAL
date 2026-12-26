@@ -3,6 +3,7 @@
 //! Both are made here from the fields; no line of the server's is run or shown
 //! as a command, and every value is quoted.
 
+use koval_client::lang::plain::{invisible, shell_word as quoted};
 use koval_client::tr;
 use serde_json::Value;
 
@@ -17,17 +18,6 @@ pub fn without_server_text<'a>(error: &'a str, suggestions: &Value) -> &'a str {
     }
 }
 
-/// A word of a POSIX shell. `None` for a text no terminal line should hold.
-fn quoted(s: &str) -> Option<String> {
-    if s.is_empty() || s.len() > 2048 || s.chars().any(|c| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
-        return None;
-    }
-    Some(match s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./:=,+@".contains(&b)) {
-        true => s.to_string(),
-        false => format!("'{}'", s.replace('\'', "'\\''")),
-    })
-}
-
 /// A job as the person named it (`ID` or `ID --all`), or nothing to be typed.
 fn quoted_job(job: &str) -> Option<&str> {
     job.bytes().all(|b| b.is_ascii_alphanumeric() || b"- _".contains(&b)).then_some(job)
@@ -40,6 +30,11 @@ fn strings(v: &Value) -> Vec<&str> {
 /// The line that asks for the suggested build: with its options, or with a
 /// recipe that holds them (then only what no recipe can say is an option).
 fn command(s: &Value, recipe: Option<&str>) -> Option<String> {
+    command_with(s, recipe, &[])
+}
+
+/// `opt_ins`: those of SWARog that the recipe does not hold.
+fn command_with(s: &Value, recipe: Option<&str>, opt_ins: &[String]) -> Option<String> {
     let r = &s["request"];
     let mut words = vec!["koval".to_string(), "build".to_string(), quoted(s["project"].as_str().filter(|p| !p.starts_with('-'))?)?];
     let mut flag = |name: &str, value: &str| -> Option<()> {
@@ -63,6 +58,9 @@ fn command(s: &Value, recipe: Option<&str>) -> Option<String> {
             flag("--bin", v)?;
         }
         flag("--recipe", file)?;
+        for v in opt_ins {
+            flag("--swarog-allow", v)?;
+        }
         return Some(words.join(" "));
     }
     if s["recipe"].is_object() {
@@ -108,20 +106,76 @@ fn toml(s: &Value) -> Vec<String> {
     lines
 }
 
+/// Most entries of a list and longest entry of one, as the server has them for
+/// a request.
+const LIST_MAX: usize = 64;
+const ENTRY_MAX: usize = 256;
+
+/// A key of `[swarog] allow`, such as `fma-unfused`.
+pub fn opt_in(s: &str) -> bool {
+    s.len() <= 40 && s.starts_with(|c: char| c.is_ascii_lowercase()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// One of the server's `tables` as it may stand in a recipe; `None` when it
+/// holds a key, a kind of value or a character that has no place there, or a
+/// `[source]` or `[swarog]` that is not about the request.
+fn table_of(name: &str, table: &Value, request: &Value) -> Option<toml::Table> {
+    let text = |v: &Value| v.as_str().filter(|s| s.len() <= ENTRY_MAX && !s.chars().any(invisible)).map(|s| toml::Value::from(s.to_string()));
+    let list = |v: &Value, ok: &dyn Fn(&str) -> bool| {
+        let all = v.as_array().filter(|l| l.len() <= LIST_MAX)?;
+        all.iter().map(|v| text(v).filter(|t| t.as_str().is_some_and(ok))).collect::<Option<Vec<_>>>().map(toml::Value::Array)
+    };
+    let mut out = toml::Table::new();
+    for (key, v) in table.as_object()? {
+        let value = match (name, key.as_str()) {
+            ("c", "source_dir") => text(v)?,
+            ("c", "cmake_args" | "configure_args" | "make_args") => list(v, &|_| true)?,
+            ("source", "submodules") => toml::Value::from(v.as_bool().filter(|_| *v == request["submodules"])?),
+            ("source", "submodule_depth") => toml::Value::from(v.as_i64().filter(|d| (1..=64).contains(d))?),
+            ("swarog", "enable") if request["swarog"].is_object() => match v {
+                Value::Bool(true) => toml::Value::from(true),
+                _ => text(v).filter(|t| t.as_str() == Some("auto"))?,
+            },
+            ("swarog", "allow") if request["swarog"].is_object() => list(v, &opt_in)?,
+            // A recipe may only add checking.
+            ("swarog", "on_violation") if request["swarog"].is_object() => text(v).filter(|t| t.as_str() == Some("error"))?,
+            _ => return None,
+        };
+        out.insert(key.clone(), value);
+    }
+    Some(out)
+}
+
 /// The text of a recipe with the suggested options, over the other tables of
 /// the recipe the job had (`earlier`), and the command that builds with it.
+/// Nothing when the server's tables hold what no recipe should, or when the
+/// text is longer than a recipe may be.
 pub fn recipe(s: &Value, earlier: Option<&str>, file: &str) -> Option<(String, String)> {
     let mut all: toml::Table = toml::from_str(earlier.unwrap_or_default()).ok()?;
     let tables = s["tables"].as_object()?;
+    let mut opt_ins = Vec::new();
     for name in ["c", "source", "swarog"] {
-        if let Some(t) = tables.get(name) {
-            all.insert(name.to_string(), toml::Value::try_from(t).ok().filter(toml::Value::is_table)?);
+        let Some(t) = tables.get(name) else { continue };
+        let mut table = table_of(name, t, &s["request"])?;
+        // An opt-in can change what the program does. One that the person's
+        // own recipe does not have is asked for in the command, where it shows.
+        let had = all.get(name).and_then(|t| t.get("allow")).cloned();
+        if let Some(allow) = table.get("allow").filter(|a| Some(*a) != had.as_ref()) {
+            opt_ins = allow.as_array()?.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+            table.remove("allow");
+            if let Some(had) = had {
+                table.insert("allow".to_string(), had);
+            }
         }
+        all.insert(name.to_string(), table.into());
     }
     let project = koval_client::text::one_line(s["project"].as_str()?);
     let git_ref = koval_client::text::one_line(s["git_ref"].as_str().unwrap_or("HEAD"));
     let text = format!("# {}\n\n{}", tr!("Suggested by KOVAL for {project} ({git_ref}). Not proven until a build with it passes.", project, git_ref), toml::to_string(&all).ok()?);
-    Some((text, command(s, Some(file))?))
+    if text.len() as u64 > crate::MAX_RECIPE_BYTES {
+        return None;
+    }
+    Some((text, command_with(s, Some(file), &opt_ins)?))
 }
 
 /// `build_metadata.notes` in the person's language; nothing when one of them is
@@ -240,8 +294,64 @@ mod tests {
     }
 
     #[test]
+    fn a_word_that_a_shell_or_a_reader_takes_for_another_is_quoted_or_refused() {
+        for bad in ["https://example.invalid/\u{61c}x", "a\u{2060}b", "a\u{feff}b", "a\u{9b}b"] {
+            assert!(command(&doc(bad, json!({})), None).is_none(), "{bad:?}");
+        }
+        assert_eq!(command(&doc("=sh", json!({"make_args": ["=sh"]})), None).unwrap(), "koval build '=sh' --ref=v1 --make-arg='=sh'");
+    }
+
+    #[test]
+    fn a_recipe_is_written_only_from_what_a_recipe_may_hold() {
+        let of = |tables: Value, request: Value| {
+            let mut s = doc("https://example.invalid/p", request);
+            s["tables"] = tables;
+            recipe(&s, None, "r.toml").map(|r| r.0)
+        };
+        assert!(of(json!({"c": {"make_args": ["V=1"], "source_dir": "b"}}), json!({})).is_some());
+        for c in [
+            json!({"make_args": ["V=1\u{202e}x"]}), json!({"make_args": ["V=\u{9b}31m"]}), json!({"make_args": ["a\nb"]}), json!({"source_dir": "\u{61c}"}),
+            json!({"unknown": true}), json!({"make_args": "V=1"}), json!({"make_args": [1]}), json!({"source_dir": ["b"]}),
+            json!({"make_args": vec!["A=1"; 65]}), json!({"make_args": ["x".repeat(257)]}),
+        ] {
+            assert!(of(json!({"c": c}), json!({})).is_none(), "{c}");
+        }
+        // The other tables only as far as the request has them.
+        let on = json!({"submodules": true});
+        assert!(of(json!({"source": {"submodules": true, "submodule_depth": 3}}), on.clone()).unwrap().contains("submodule_depth = 3"));
+        assert!(of(json!({"source": {"submodules": true}}), json!({})).is_none());
+        assert!(of(json!({"source": {"submodules": true, "url": "x"}}), on).is_none());
+        let auto = json!({"swarog": {"enable": "auto"}});
+        assert!(of(json!({"swarog": {"enable": "auto", "on_violation": "error"}}), auto.clone()).is_some());
+        assert!(of(json!({"swarog": {"enable": "auto"}}), json!({})).is_none());
+        for swarog in [json!({"enable": false}), json!({"enable": "scan"}), json!({"enable": "auto", "on_violation": "warn"}), json!({"enable": "auto", "exception": []})] {
+            assert!(of(json!({"swarog": swarog}), auto.clone()).is_none(), "{swarog}");
+        }
+        // No larger than a recipe that `koval build` reads.
+        let big = format!("[cache]\nx = \"{}\"\n", "y".repeat(65_500));
+        let mut s = doc("https://example.invalid/p", json!({}));
+        s["tables"] = json!({"c": {"make_args": ["V=1"]}});
+        assert!(recipe(&s, Some(&big), "r.toml").is_none());
+    }
+
+    /// An opt-in can change results: one that the earlier recipe does not have
+    /// stands in the command, where it is seen.
+    #[test]
+    fn an_opt_in_of_the_job_is_in_the_command_and_not_hidden_in_the_recipe() {
+        let mut s = doc("https://example.invalid/p", json!({"swarog": {"enable": "auto", "allow": ["fma-unfused"]}}));
+        s["tables"] = json!({"c": {"make_args": ["V=1"]}, "swarog": {"enable": "auto", "allow": ["fma-unfused"]}});
+        let (text, line) = recipe(&s, None, "r.toml").unwrap();
+        assert!(!text.contains("fma-unfused") && text.contains("enable = \"auto\""), "{text}");
+        assert!(line.ends_with("--recipe=r.toml --swarog-allow=fma-unfused"), "{line}");
+        let (text, line) = recipe(&s, Some("[swarog]\nenable = true\nallow = [\"fma-unfused\"]\n"), "r.toml").unwrap();
+        assert!(text.contains("allow = [\"fma-unfused\"]") && line.ends_with("--recipe=r.toml"), "{text}{line}");
+        s["tables"]["swarog"]["allow"] = json!(["fma-unfused; reboot"]);
+        assert!(recipe(&s, None, "r.toml").is_none());
+    }
+
+    #[test]
     fn a_written_recipe_keeps_the_other_tables_of_the_earlier_one() {
-        let mut s = doc("https://example.invalid/p", json!({"make_args": ["V=1"], "binary": "x", "target": "i686-unknown-linux-gnu", "source_dir": "b"}));
+        let mut s = doc("https://example.invalid/p", json!({"make_args": ["V=1"], "binary": "x", "target": "i686-unknown-linux-gnu", "source_dir": "b", "swarog": {"enable": true}}));
         s["tables"] = json!({"c": {"make_args": ["R=1", "V=1"], "source_dir": "b"}, "swarog": {"enable": true}, "rules": [{"cflags": ["-Dx"]}]});
         s["recipe"] = json!({"sha384": "ab"});
         let earlier = "[c]\nmake_args = [\"R=1\"]\n[[rules]]\ncflags = [\"-O3\"]\nodd = 1\n[cache]\ndefines = true\n";

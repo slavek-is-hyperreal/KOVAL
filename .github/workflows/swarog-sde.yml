@@ -46,7 +46,7 @@ jobs:
           - part: float512
             groups: float512
           - part: intext
-            groups: intext badactor
+            groups: intext badactor asm
           - part: integer
             groups: mem512 wide512 sse4 equiv bmi
           - part: rest

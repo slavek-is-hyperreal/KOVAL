@@ -1,0 +1,60 @@
+//! Characters that do not show themselves, and words for a shell line. One
+//! place for every part that shows or prints a stranger's text: the server,
+//! `koval`, the panel and the plugin tools all depend on this crate.
+
+/// What cannot be seen but changes how a line looks, compares or is read:
+/// marks of direction, line separators, zero-width and what Unicode calls
+/// default ignorable. Without the control characters, which [`invisible`] adds.
+pub fn hides(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}'
+        | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+        | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// [`hides`], or a control character (C0, DEL, C1), newline and tab included.
+pub fn invisible(c: char) -> bool {
+    c.is_control() || hides(c)
+}
+
+/// Longest text that becomes a word of a line to be copied.
+const WORD_MAX: usize = 2048;
+
+/// `s` as one word of a POSIX shell line (bash and zsh too), quoted when it
+/// needs it. `None` for an empty or very long text, and for one with an
+/// [`invisible`] character: no line to be copied should hold it.
+pub fn shell_word(s: &str) -> Option<String> {
+    if s.is_empty() || s.len() > WORD_MAX || s.chars().any(invisible) {
+        return None;
+    }
+    // zsh reads a word that starts with `=` as the path of a program.
+    let bare = !s.starts_with('=') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./:=,+@".contains(&b));
+    Some(if bare { s.to_string() } else { format!("'{}'", s.replace('\'', "'\\''")) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_hides_is_known_and_letters_are_not() {
+        for c in "\u{ad}\u{61c}\u{180e}\u{200b}\u{200f}\u{2028}\u{202e}\u{2060}\u{2069}\u{206f}\u{feff}\u{e0041}".chars() {
+            assert!(hides(c) && invisible(c), "{:x}", u32::from(c));
+        }
+        for c in ['\n', '\t', '\u{1b}', '\u{7f}', '\u{9b}'] {
+            assert!(!hides(c) && invisible(c));
+        }
+        assert!(!"aż ñ✓汉ע".chars().any(invisible));
+    }
+
+    #[test]
+    fn a_shell_reads_each_word_as_it_was() {
+        for (s, word) in [("https://a.b/c", "https://a.b/c"), ("-DX=OFF", "-DX=OFF"), ("=sh", "'=sh'"), ("~/x", "'~/x'"), ("a b", "'a b'"), ("$(id)", "'$(id)'"), ("a'b", "'a'\\''b'")] {
+            assert_eq!(shell_word(s).as_deref(), Some(word));
+            let o = std::process::Command::new("sh").arg("-c").arg(format!("printf %s {word}")).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&o.stdout), s);
+        }
+        for bad in ["", "a\nb", "a\u{61c}b", "a\u{9b}b", &"x".repeat(WORD_MAX + 1)] {
+            assert_eq!(shell_word(bad), None, "{bad:.20?}");
+        }
+    }
+}
