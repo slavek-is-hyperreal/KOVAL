@@ -1162,7 +1162,7 @@ fn the_reader_reaches_nothing_but_its_file() {
     std::fs::write(w.dir.join("package"), "the package").unwrap();
     let file = std::fs::File::open(w.dir.join("package")).unwrap();
     // Open in this process, as the database and the keys are in the server.
-    let secret = std::fs::File::open(w.dir.join("store/.lock")).unwrap();
+    let secret = std::fs::File::open(&w.dir).unwrap();
     let fd = std::os::fd::AsRawFd::as_raw_fd(&file);
     let probe = |script: &str| {
         let mut c = std::process::Command::new("bwrap");
