@@ -99,9 +99,11 @@ pub struct FactorView {
 }
 
 /// What the server says to a new key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Added {
     Yes,
+    /// The server itself says that it did not take the key.
+    No(KovalError),
     WrongCode,
     /// The code is still good; a new proof in so many seconds will do.
     Wait(u64),
@@ -490,7 +492,13 @@ impl ApiClient {
             Some("code") => Ok(Added::WrongCode),
             Some("wait") => Ok(Added::Wait(answer["wait"].as_u64().unwrap_or(15))),
             Some("clock") => Ok(Added::Clock(answer["ahead"].as_i64().unwrap_or(0))),
-            _ => Err(KovalError::from_http(status, &said, None).without_secret(code)),
+            reason => {
+                let no = KovalError::from_http(status, &said, None).without_secret(code);
+                // Something on the way may answer in the server's place and know
+                // nothing; and after a 500 the server itself does not know.
+                let its_own = reason.is_some() || answer["code"].as_str().is_some_and(|c| c.starts_with("KV-"));
+                if its_own && ((400..500).contains(&status) || status == 503) { Ok(Added::No(no)) } else { Err(no) }
+            }
         }
     }
 

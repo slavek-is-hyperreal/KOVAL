@@ -151,8 +151,7 @@ fn add(api: &ApiClient, person: &mut Terminal, view: &FactorsView, configured: &
                     .with_hint(text!("Set the clock of this computer, or tell the server's administrator. The code is still good."))))
             }
             Ok(Added::Wait(_)) => return Err(gone(KovalError::new(ErrorCode::RateLimited, text!("the server does not take a new key now; the code is still good")))),
-            // The server has answered and did not take it. 503: it takes nothing now.
-            Err(e) if e.http_status.is_some_and(|s| (400..500).contains(&s) || s == 503) => return Err(gone(e)),
+            Ok(Added::No(e)) => return Err(gone(e)),
             // Nobody knows whether it was taken.
             Err(e) => match api.factors() {
                 Ok(v) if v.factors.iter().any(|f| f.key.as_deref() == Some(id.as_str())) => break,
