@@ -113,6 +113,20 @@ fn one_step() {
             let subs = fetch_submodules(&work, &SourceCfg { submodules: true, depth: 1 }, fetch_timeout_secs(), &opts)?;
             Ok(format!("ok {}", subs.len()))
         }),
+        "fetched" => {
+            // What the project took before counts: files in the checkout, and time.
+            let number = |k: &str| std::env::var(k).unwrap().parse::<u64>().unwrap();
+            std::fs::create_dir_all(&work).unwrap();
+            std::fs::write(work.join("data"), vec![0; number("KOVAL_TEST_BEFORE") as usize]).unwrap();
+            let before = crate::room::Clock::start(&work, 60);
+            std::thread::sleep(std::time::Duration::from_secs(number("KOVAL_TEST_SPENT")));
+            drop(before);
+            let url = "https://fetched.invalid/a.tar";
+            crate::worker::test_remotes::serve(url, std::path::Path::new(&std::env::var("KOVAL_TEST_AT").unwrap()));
+            let s = schema::plan::FetchedSource { name: "lib".into(), url: url.into(), digest: std::env::var("KOVAL_TEST_DIGEST").unwrap(), subdir: None };
+            let start = std::time::Instant::now();
+            crate::fetched::fetch(&[s], &work, &dir.join("meta"), fetch_timeout_secs()).map(|_| "ok".to_string()).map_err(|e| format!("{e} after {} s", start.elapsed().as_secs()))
+        }
         "vendor" => crate::fetch::vendor_dependencies(&dir.join("project"), &dir.join("out"), 20).map(|_| "ok".to_string()),
         other => panic!("{other}"),
     };
@@ -186,6 +200,46 @@ fn the_deadline_is_shared() {
     let answer = child(&d, "submodules", &[("PATH", &path), ("KOVAL_FETCH_TIMEOUT_SECS", "8")]);
     assert!(answer.starts_with("KV-B0011: ") && answer.contains("KOVAL_FETCH_TIMEOUT_SECS"), "{answer}");
     assert_eq!(std::fs::read_to_string(log).unwrap().lines().count(), 2);
+}
+
+/// One limit of size and one of time for the project and the sources of `[[fetch]]`.
+#[test]
+fn fetched_sources_share_the_limits_of_the_project() {
+    use sha2::Digest;
+    use std::io::{Read, Write};
+    let d = Dir::new("fetched");
+    d.write("pack/data", &"x".repeat(700 << 10));
+    let tar = Command::new("tar").args(["-cf", "-", "-C"]).arg(d.0.join("pack")).arg("data").output().unwrap().stdout;
+    let digest = format!("sha256:{:x}", sha2::Sha256::digest(&tar));
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut c in l.incoming().flatten() {
+            let mut b = [0u8; 4096];
+            let n = c.read(&mut b).unwrap_or(0);
+            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", tar.len());
+            if String::from_utf8_lossy(&b[..n]).starts_with("GET /slow") {
+                std::thread::spawn(move || while c.write_all(b"x").is_ok() { std::thread::sleep(std::time::Duration::from_millis(100)) });
+            } else {
+                let _ = c.write_all(&tar);
+            }
+        }
+    });
+    // The archive and what is in it: 1.4 MiB of 3.
+    let run = |before: &str, spent: &str, path: &str| {
+        for used in ["work", "meta"] {
+            std::fs::remove_dir_all(d.0.join(used)).ok();
+        }
+        let at = format!("{at}{path}");
+        child(&d, "fetched", &[("KOVAL_TEST_BEFORE", before), ("KOVAL_TEST_SPENT", spent), ("KOVAL_TEST_AT", &at), ("KOVAL_TEST_DIGEST", &digest), ("KOVAL_MAX_SOURCE_MIB", "3"), ("KOVAL_FETCH_TIMEOUT_SECS", "5")])
+    };
+    assert_eq!(run("0", "0", "/a"), "ok");
+    let answer = run("2000000", "0", "/a");
+    assert!(answer.starts_with("KV-B0011: ") && answer.contains("KOVAL_MAX_SOURCE_MIB"), "{answer}");
+    let answer = run("0", "4", "/slow");
+    assert!(answer.starts_with("KV-B0011: ") && answer.contains("KOVAL_FETCH_TIMEOUT_SECS"), "{answer}");
+    let secs: u64 = answer.rsplit(" after ").next().unwrap().trim_end_matches(" s").parse().unwrap();
+    assert!(secs <= 2, "the 4 s before count: {answer}");
 }
 
 /// Some build containers do not allow user namespaces.

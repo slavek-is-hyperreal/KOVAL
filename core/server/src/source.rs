@@ -11,7 +11,7 @@
 //! is the proxy's own rule.
 
 use crate::webhook::{is_forbidden_ip, parse_host_ip};
-use std::net::{IpAddr, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::sync::OnceLock;
 
 /// The first `git` with `http.curloptResolve`.
@@ -148,6 +148,35 @@ fn system_resolver(host: &str, port: u16) -> Vec<IpAddr> {
     (host, port).to_socket_addrs().map(|a| a.map(|s| s.ip()).collect()).unwrap_or_default()
 }
 
+/// The addresses of a host by name, when every one of them may be reached.
+fn public_addresses(host: &str, port: u16, allowed: &[String], resolve: fn(&str, u16) -> Vec<IpAddr>) -> Result<Vec<IpAddr>, Denied> {
+    let addrs = resolve(host, port);
+    if addrs.is_empty() {
+        return Err(Denied::Unresolved);
+    }
+    if !is_allowed(host, allowed) && addrs.iter().any(|a| is_forbidden_ip(*a)) {
+        return Err(Denied::Refused(NOT_PUBLIC.to_string()));
+    }
+    Ok(addrs)
+}
+
+/// For a download that is not `git`'s: the parsed address, and the only
+/// socket addresses to connect to (none for a host that is a number).
+pub fn checked_addresses(url: &str) -> Result<(reqwest::Url, Vec<SocketAddr>), Denied> {
+    addresses_with(url, &allowed_hosts(), system_resolver)
+}
+
+fn addresses_with(url: &str, allowed: &[String], resolve: fn(&str, u16) -> Vec<IpAddr>) -> Result<(reqwest::Url, Vec<SocketAddr>), Denied> {
+    let parsed = check(url, allowed).map_err(Denied::Refused)?;
+    let host = parsed.host_str().unwrap_or("");
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let addrs = match parse_host_ip(host) {
+        Some(_) => Vec::new(),
+        None => public_addresses(host, port, allowed, resolve)?.into_iter().map(|a| SocketAddr::new(a, port)).collect(),
+    };
+    Ok((parsed, addrs))
+}
+
 /// The `git` options of one fetch from `url`, after its name has been resolved
 /// and every address checked.
 pub fn git_options(url: &str) -> Result<Vec<String>, Denied> {
@@ -170,13 +199,7 @@ fn options_with(
         return Err(Denied::Refused(GIT_TOO_OLD.to_string()));
     }
     let port = parsed.port_or_known_default().unwrap_or(443);
-    let addrs = resolve(host, port);
-    if addrs.is_empty() {
-        return Err(Denied::Unresolved);
-    }
-    if !is_allowed(host, allowed) && addrs.iter().any(|a| is_forbidden_ip(*a)) {
-        return Err(Denied::Refused(NOT_PUBLIC.to_string()));
-    }
+    let addrs = public_addresses(host, port, allowed, resolve)?;
     let list: Vec<String> = addrs
         .iter()
         .map(|a| match a {
@@ -280,6 +303,18 @@ mod tests {
         assert_eq!(o, ["-c", "http.followRedirects=false", "-c", "http.curloptResolve=example.com:443:93.184.216.34,[2606:2800:220:1::1]"]);
         assert_eq!(refused(options_with("https://example.com/r", &[], new_git, mixed)), NOT_PUBLIC);
         assert_eq!(refused(options_with("https://example.com/r", &[], new_git, none)), "unresolved");
+    }
+
+    #[test]
+    fn a_download_connects_only_to_checked_addresses() {
+        let Ok((_, a)) = addresses_with("https://example.com:8443/a.tgz", &[], public) else { panic!("refused") };
+        assert_eq!(a, ["93.184.216.34:8443".parse().unwrap(), "[2606:2800:220:1::1]:8443".parse::<SocketAddr>().unwrap()]);
+        for resolve in [mixed as fn(&str, u16) -> Vec<IpAddr>, local] {
+            assert!(matches!(addresses_with("https://example.com/a.tgz", &[], resolve), Err(Denied::Refused(m)) if m == NOT_PUBLIC));
+        }
+        assert!(matches!(addresses_with("https://example.com/a.tgz", &[], none), Err(Denied::Unresolved)));
+        assert!(matches!(addresses_with("https://10.0.0.1/a.tgz", &[], public), Err(Denied::Refused(_))));
+        assert!(addresses_with("https://git.lan/a.tgz", &parse_hosts("git.lan"), local).is_ok());
     }
 
     #[test]

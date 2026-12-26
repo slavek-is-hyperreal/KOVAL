@@ -333,6 +333,14 @@ msgid "The message names the limit and the setting. Make the source smaller (few
 msgstr "Komunikat podaje limit i nazwę ustawienia. Zmniejsz źródło (mniej podmodułów albo pakietów) lub poproś administratora o większy limit."
 
 #: clients/client/src/error.rs
+msgid "A source of [[fetch]] was refused: a mistake in the table, an address the server may not fetch from, a redirect, a content with another digest, or an archive that is not unpacked (links out of it, devices, a zip)."
+msgstr "Źródło z [[fetch]] odrzucono: błąd w tabeli, adres, z którego serwerowi nie wolno pobierać, przekierowanie, treść o innym skrócie albo archiwum, którego się nie rozpakowuje (dowiązania na zewnątrz, urządzenia, zip)."
+
+#: clients/client/src/error.rs
+msgid "The message names the entry and the reason. Every entry has a name and either url with sha256, sha384 or sha512, or git with the full commit."
+msgstr "Komunikat podaje wpis i przyczynę. Każdy wpis ma nazwę oraz albo url z sha256, sha384 lub sha512, albo git z pełnym commitem."
+
+#: clients/client/src/error.rs
 msgid "The server reported an infrastructure error (HTTP 5xx or queue full)."
 msgstr "Serwer ma problem u siebie (HTTP 5xx albo pełna kolejka)."
 

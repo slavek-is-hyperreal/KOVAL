@@ -32,6 +32,8 @@ run_asm() {
       bash -c "objdump -d --no-show-raw-insn '$d/r.o' > '$d/r.dis' && python3 -I '$HERE/asm/check_code.py' '$d/r.dis' '$d/cases.s'"
   done
   check "asm/what is replaced, refused and reported" env SWAROG_AS_BIN="$as" CLANG="$CLANG" TMPDIR="$WORK" python3 -I "$HERE/asm/test_asm.py"
+  # check keeps the first 300 characters only: here they are dots
+  tail -1 "$WORK/last.out" | grep -q '^OK' || cat "$WORK/last.out"
   # the replacements run on this processor whatever it has: every step has unwind information
   check "asm/unwind: a caller is found after every step" bash -c "cd '$WORK' &&
     SWAROG_LOWER_ALL=1 SWAROG_AS=/bin/false '$as' -o unwind.o '$HERE/asm/unwind.S' &&

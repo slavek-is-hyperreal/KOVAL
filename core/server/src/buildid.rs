@@ -245,6 +245,8 @@ mod tests {
             (r#"hostgit.rs"#, r#""git""#, r#"`git --version`: decides whether a source is fetched, not what is built from it"#),
             (r#"fetch.rs"#, r#""rustc""#, r#"finds the toolchain whose cargo is hashed"#),
             (r#"fetch.rs"#, r#""bwrap""#, r#"isolates the vendoring cargo, which is hashed"#),
+            (r#"fetched.rs"#, r#""bwrap""#, r#"isolates the process that unpacks; the archive's digest is in the key"#),
+            (r#"fetched.rs"#, r#"program"#, r#"gzip, xz, bzip2 or zstd: gives the content of an archive whose digest is in the key"#),
             (r#"pgo.rs"#, r#""rustc""#, r#"finds llvm-profdata; the merged profile is hashed"#),
             (r#"pgo.rs"#, r#""bwrap""#, r#"merges profiles; the merged profile is hashed"#),
             (r#"swarog.rs"#, r#"tool"#, r#"unsquashfs: reads the plugin identity, which is in the key"#),

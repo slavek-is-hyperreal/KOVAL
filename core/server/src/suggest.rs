@@ -98,6 +98,14 @@ pub struct Suggestions {
     /// Some of the code the scan refused in the plain build.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<Refused>,
+    /// Sources that the build wanted to download and `[[fetch]]` does not name.
+    /// The complete ones are in `tables.fetch`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub downloads: Vec<Download>,
+    /// Sources of `[[fetch]]` that have git submodules, which were not fetched:
+    /// a likely reason why this build failed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub without_submodules: Vec<String>,
     /// The search stopped at a limit: there may be more.
     pub incomplete: bool,
 }
@@ -113,6 +121,42 @@ struct Note {
     /// `(program, library)`: needed, not returned, not of the C toolchain.
     #[serde(default)]
     missing: Vec<(String, String)>,
+    /// What a failed build wanted to download.
+    #[serde(default)]
+    downloads: Vec<Download>,
+    /// Sources of `[[fetch]]` whose git submodules were not fetched.
+    #[serde(default)]
+    bare: Vec<String>,
+}
+
+/// A source that the project's build downloads, in the project's own words.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Download {
+    pub name: String,
+    pub url: String,
+    pub git: bool,
+    /// As in `[[fetch]]` (`sha256:...`, `gitCommit:...`), when the project
+    /// names one that is strong enough.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+    /// The tag or branch the project names instead of a commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_ref: Option<String>,
+    /// Why no complete entry can be written: `no_digest`, `no_commit` (the
+    /// person's computer can work these out), `address`, `zip`,
+    /// `no_extract` (a single file, `DOWNLOAD_NO_EXTRACT`),
+    /// `external_project` (`ExternalProject_Add`, or `FetchContent_Populate`
+    /// with an address: the build would not look where Koval puts it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// The project changes this source after the download (`PATCH_COMMAND`),
+    /// which CMake leaves out for a source given from outside.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub patched: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
 }
 
 // ---------------------------------------------------------------------------
@@ -736,6 +780,127 @@ fn configuration_names(log: &str) -> BTreeSet<String> {
 }
 
 // ---------------------------------------------------------------------------
+// Downloads, from CMake's trace
+// ---------------------------------------------------------------------------
+
+/// The file `guest-build-c.sh` leaves when a CMake build fails.
+const DOWNLOADS: &str = ".koval-downloads";
+const DOWNLOADS_MAX_BYTES: u64 = 4 << 20;
+
+/// Keywords of `FetchContent_Declare` and `ExternalProject_Add` that end the
+/// list of addresses after `URL`.
+fn keyword(word: &str) -> bool {
+    word.len() > 2 && word.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// One traced command (`cmake --trace-format=json-v1`).
+#[derive(Deserialize)]
+struct Traced {
+    cmd: String,
+    args: Vec<String>,
+    file: String,
+    line: u32,
+}
+
+fn download_of(t: &Traced, external_project: bool) -> Option<Download> {
+    let name = t.args.first()?.clone();
+    let after = |key: &str| t.args.iter().position(|a| a == key).and_then(|i| t.args.get(i + 1)).filter(|v| !v.is_empty());
+    let plain = |s: &str| s.len() <= 200 && !s.is_empty() && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-/".contains(&b));
+    let (url, git, digest, git_ref) = if let Some(url) = after("GIT_REPOSITORY") {
+        let tag = after("GIT_TAG").map(String::as_str);
+        let commit = tag.and_then(|t| crate::fetched::digest_of("gitCommit", t));
+        // Without GIT_TAG CMake takes `master`.
+        let git_ref = if commit.is_some() { None } else { Some(tag.unwrap_or("master").to_string()).filter(|t| plain(t)) };
+        (url.clone(), true, commit, git_ref)
+    } else {
+        let at = t.args.iter().position(|a| a == "URL")?;
+        let urls: Vec<&String> = t.args[at + 1..].iter().take_while(|a| !keyword(a)).collect();
+        // A file or directory of the project is no download.
+        let url = urls.iter().find(|u| crate::fetched::check_address(u).is_ok()).or_else(|| urls.iter().find(|u| u.contains("://")))?;
+        let digest = after("URL_HASH").and_then(|h| h.split_once('=')).and_then(|(a, d)| crate::fetched::digest_of(&a.to_ascii_lowercase(), d));
+        (url.to_string(), false, digest, None)
+    };
+    let no_extract = after("DOWNLOAD_NO_EXTRACT").is_some_and(|v| truthy(v));
+    let problem = if external_project {
+        Some("external_project")
+    } else if no_extract {
+        Some("no_extract")
+    } else if crate::fetched::check_address(&url).is_err() {
+        Some("address")
+    } else if !git && url.to_ascii_lowercase().ends_with(".zip") {
+        Some("zip")
+    } else if digest.is_none() {
+        Some(if git { "no_commit" } else { "no_digest" })
+    } else {
+        None
+    };
+    // The name has to pass as one of the table; the address is only shown when it cannot.
+    let entry = serde_json::json!({ "fetch": [{ "name": name, "git": "https://example.com/x", "commit": "0".repeat(40) }] });
+    crate::fetched::parse(&toml::to_string(&entry).ok()?).ok()?;
+    let file = t.file.split_once("/in/src/").map(|(_, f)| shown(f));
+    Some(Download {
+        name,
+        // An address that can stand in the table is kept to the letter; another one is only shown.
+        url: if crate::fetched::check_address(&url).is_ok() { url.clone() } else { shown(&koval_provenance::statement::without_credentials(url.split(['?', '#']).next().unwrap_or(""))) },
+        git,
+        digest,
+        git_ref,
+        problem: problem.map(str::to_string),
+        patched: t.args.iter().any(|a| a == "PATCH_COMMAND"),
+        line: file.is_some().then_some(t.line),
+        file,
+    })
+}
+
+/// What CMake would have downloaded: every declared content that was then asked
+/// for, by its first declaration (the one CMake takes), and external projects.
+fn downloads_of(trace: &str) -> Vec<Download> {
+    let all: Vec<Traced> = trace.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let is = |t: &Traced, name: &str| t.cmd.trim_start_matches('_').eq_ignore_ascii_case(name);
+    let asked: BTreeSet<String> = all.iter().filter(|t| is(t, "FetchContent_Populate")).filter_map(|t| t.args.first()).map(|n| n.to_ascii_lowercase()).collect();
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for t in &all {
+        // With the details in the call itself CMake looks at no setting from outside
+        // (3.31, FetchContent.cmake, `__FetchContent_Populate`: `if(ARGN)`).
+        let direct = is(t, "FetchContent_Populate") && t.args.iter().any(|a| a == "URL" || a == "GIT_REPOSITORY");
+        let external = direct || is(t, "ExternalProject_Add");
+        let Some(name) = t.args.first().map(|n| n.to_ascii_lowercase()) else { continue };
+        if !(external || (is(t, "FetchContent_Declare") && asked.contains(&name))) || !seen.insert(name) {
+            continue;
+        }
+        if let Some(d) = download_of(t, external).filter(|_| out.len() < crate::fetched::MAX_ENTRIES) {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// Keeps what a failed build in the VM wanted to download.
+pub fn note_downloads(meta_dir: &Path, out_dir: &Path) {
+    use std::io::Read;
+    let path = out_dir.join(DOWNLOADS);
+    if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+        return;
+    }
+    let mut text = Vec::new();
+    if std::fs::File::open(&path).and_then(|f| f.take(DOWNLOADS_MAX_BYTES).read_to_end(&mut text)).is_ok() {
+        let mut note = read_note(meta_dir);
+        note.downloads = downloads_of(&String::from_utf8_lossy(&text));
+        write_note(meta_dir, &note);
+    }
+}
+
+/// Keeps the names of fetched git sources whose submodules were left out.
+pub fn note_bare(meta_dir: &Path, names: Vec<String>) {
+    if !names.is_empty() {
+        let mut note = read_note(meta_dir);
+        note.bare = names;
+        write_note(meta_dir, &note);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // From facts to suggestions
 // ---------------------------------------------------------------------------
 
@@ -888,13 +1053,40 @@ fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
         }
     }
     incomplete |= items.len() > MAX_ITEMS;
-    request_with(f.job, &c, items).map(|(items, request)| Suggestions {
+    // What the job's own table names already is not suggested again.
+    let mut named = crate::fetched::parse(config.text("fetch")).unwrap_or_default();
+    let mut downloads = if error.is_some() { f.note.downloads.clone() } else { Vec::new() };
+    downloads.retain(|d| !named.iter().any(|n| n.name.eq_ignore_ascii_case(&d.name)));
+    let bare = if error.is_some() { f.note.bare.clone() } else { Vec::new() };
+    let to_say = !downloads.is_empty() || !bare.is_empty();
+    if items.is_empty() && !to_say {
+        return None;
+    }
+    let (items, request) = match request_with(f.job, &c, items) {
+        Some(found) => found,
+        None if !to_say => return None,
+        None => (Vec::new(), own_request(f.job)),
+    };
+    let mut tables = crate::recipe::tables_for(&config, &request.cmake_args, &request.options);
+    if !downloads.is_empty() {
+        // The recipe's table takes the place of the whole one: with what is there.
+        named.extend(downloads.iter().filter(|d| d.problem.is_none()).filter_map(|d| {
+            Some(schema::plan::FetchedSource { name: d.name.clone(), url: d.url.clone(), digest: d.digest.clone()?, subdir: None })
+        }));
+        // Without tables no recipe may be written (`recipe::tables_for`).
+        if !named.is_empty() && tables.is_object() {
+            tables["fetch"] = named.iter().map(crate::fetched::as_table).collect();
+        }
+    }
+    Some(Suggestions {
         proven: false,
         project: f.job.project.clone(),
         git_ref: f.job.git_ref.clone(),
         items,
         recipe: crate::recipe::used(&f.job.options),
-        tables: crate::recipe::tables_for(&config, &request.cmake_args, &request.options),
+        tables,
+        downloads,
+        without_submodules: bare,
         request,
         refused: f.note.refused.clone(),
         incomplete,
@@ -910,10 +1102,15 @@ fn name_of(arg: &str) -> &str {
     arg.trim_start_matches("-D").split(['=', ':']).next().unwrap_or(arg)
 }
 
+/// What the job itself asked for.
+fn own_request(job: &Job) -> Request {
+    Request { cmake_args: job.cmake_args.clone().unwrap_or_default(), options: BuildOptions { recipe: None, ..job.options.clone() }, binary: job.binary.clone(), target: job.target.clone() }
+}
+
 /// The job's request with the items that pass the checks of a request; an item
 /// about a name the person or `koval.toml` already gave is dropped.
 fn request_with(job: &Job, c: &crate::options::CTable, items: Vec<Item>) -> Option<(Vec<Item>, Request)> {
-    let mut request = Request { cmake_args: job.cmake_args.clone().unwrap_or_default(), options: BuildOptions { recipe: None, ..job.options.clone() }, binary: job.binary.clone(), target: job.target.clone() };
+    let mut request = own_request(job);
     let mut kept = Vec::new();
     for i in items {
         if kept.len() >= MAX_ITEMS {
@@ -968,7 +1165,17 @@ impl Suggestions {
     /// The English paragraph for `error_msg`. `koval` says the same from the
     /// fields, in the person's language.
     pub fn text(&self) -> String {
-        let mut t = format!("{PREFIX} to build again with these options (not proven until such a build passes):");
+        let mut t = match self.items.is_empty() {
+            true if self.downloads.is_empty() => format!("{PREFIX} to look at a source of [[fetch]]:"),
+            true => format!("{PREFIX} to name what the build downloads (the build machine has no network):"),
+            false => format!("{PREFIX} to build again with these options (not proven until such a build passes):"),
+        };
+        for d in &self.downloads {
+            t.push_str(&format!("\n  [[fetch]] {} {}  # {}", d.name, d.url, d.digest.as_deref().filter(|_| d.problem.is_none()).or(d.problem.as_deref()).unwrap_or("")));
+        }
+        for name in &self.without_submodules {
+            t.push_str(&format!("\n  {name} has git submodules, which are not fetched: their directories were empty"));
+        }
         for i in &self.items {
             t.push_str(&format!("\n  {} {}  # {}", i.field, i.value, i.reason));
             if let (Some(f), Some(n)) = (&i.file, i.line) {
@@ -1134,10 +1341,10 @@ pub fn after_success(metadata: Option<String>, job: &Job, checkout: &Path, meta_
 }
 
 fn finished(metadata: Option<String>, job: &Job, checkout: &Path, note: Note, builder: BTreeSet<String>) -> Option<String> {
-    let missing = note.missing.clone();
+    let (missing, bare) = (note.missing.clone(), note.bare.clone());
     let mut foreign_cpu = false;
     let found = look(&Facts { job, root: checkout, note, failed: None, builder, limits: &LIMITS }, &mut foreign_cpu);
-    if missing.is_empty() && found.is_none() && !foreign_cpu {
+    if missing.is_empty() && bare.is_empty() && found.is_none() && !foreign_cpu {
         return metadata;
     }
     let mut doc: serde_json::Value = metadata.as_deref().and_then(|m| serde_json::from_str(m).ok()).unwrap_or_else(|| serde_json::json!({ "schema": 1 }));
@@ -1147,6 +1354,10 @@ fn finished(metadata: Option<String>, job: &Job, checkout: &Path, note: Note, bu
         .collect();
     let mut notes: Vec<serde_json::Value> =
         missing.iter().map(|(file, library)| serde_json::json!({ "kind": "library_not_returned", "file": file, "library": library })).collect();
+    for name in &bare {
+        notes.push(serde_json::json!({ "kind": "submodules_not_fetched", "name": name }));
+        warnings.push(format!("{NOTE_PREFIX}the source {name} of [[fetch]] has git submodules, which are not fetched: their directories were empty"));
+    }
     if foreign_cpu {
         notes.push(serde_json::json!({ "kind": "cpu_of_build_machine" }));
         warnings.push(format!("{NOTE_PREFIX}the project chooses its code by processor name, and the name was left to the build machine, whose CPU is of another kind than the target's, or does not fit the target"));

@@ -231,6 +231,7 @@ install(TARGETS foo prog RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
         options,
     };
     let v = crate::worker::VmJob {
+        fetch: &[],
         job: &job,
         build_dir: &g.src(),
         meta_dir: &g.root.join("meta"),
@@ -257,6 +258,115 @@ install(TARGETS foo prog RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
     assert_eq!(text(&o), head);
 }
 
+const FETCHING: &str = "cmake_minimum_required(VERSION 3.14)
+project(t C)
+include(FetchContent)
+set(V 1.2)
+FetchContent_Declare(Alpha URL \"https://example.com/alpha-${V}.tar.gz\" DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_Declare(beta GIT_REPOSITORY https://example.com/beta.git GIT_TAG v${V} SOURCE_SUBDIR cmake)
+FetchContent_Declare(never GIT_REPOSITORY https://example.com/never.git GIT_TAG v1)
+FetchContent_MakeAvailable(Alpha beta)
+add_executable(prog main.c)
+target_link_libraries(prog alpha beta)
+install(TARGETS prog RUNTIME DESTINATION bin)
+";
+
+fn fetching_guest() -> Guest {
+    let g = Guest::new(&[("CMakeLists.txt", FETCHING), ("main.c", "int alpha(void); int beta(void); int main(void) { return alpha() + beta() != 3; }\n")]);
+    for (name, list, value) in [("Alpha", "", 1), ("beta", "cmake/", 2)] {
+        let lower = name.to_lowercase();
+        let dir = g.root.join("in/fetched").join(name);
+        std::fs::create_dir_all(dir.join(list)).unwrap();
+        std::fs::write(dir.join("x.c"), format!("int {lower}(void) {{ return {value}; }}\n")).unwrap();
+        let up = if list.is_empty() { "" } else { "../" };
+        std::fs::write(dir.join(list).join("CMakeLists.txt"), format!("add_library({lower} STATIC {up}x.c)\n")).unwrap();
+    }
+    g
+}
+
+/// The host's arguments, with the paths of this test's guest.
+fn fetch_args(g: &Guest, names: &[&str]) -> Vec<String> {
+    let sources: Vec<_> = names.iter().map(|n| schema::plan::FetchedSource { name: n.to_string(), ..Default::default() }).collect();
+    let args = crate::fetched::cmake_args(&sources).into_iter().map(|a| a.replace("/run/", &format!("{}/", g.root.display())));
+    std::iter::once("cmake".to_string()).chain(args).collect()
+}
+
+/// CMake takes the fetched sources without a change to the project.
+#[test]
+fn cmake_builds_with_the_sources_the_host_fetched() {
+    if !have(&["cmake", "make", "gcc"]) {
+        return;
+    }
+    let g = fetching_guest();
+    let args = fetch_args(&g, &["Alpha", "beta"]);
+    let (ok, log) = g.build(&[], &args.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(ok, "{log}");
+    assert!(Command::new(g.out().join("prog")).status().unwrap().success());
+    assert!(!g.out().join(".koval-downloads").exists(), "only a failed build is looked at");
+}
+
+/// A build that wanted to download fails as before, and says what it wanted,
+/// with the variables as CMake works them out.
+#[test]
+fn a_failed_cmake_build_names_its_downloads() {
+    if !have(&["cmake", "make", "gcc"]) {
+        return;
+    }
+    // Nothing named; and one of two.
+    for (named, want) in [(&[][..], &["Alpha", "beta"][..]), (&["Alpha"], &["Alpha", "beta"])] {
+        let g = fetching_guest();
+        let mut args = fetch_args(&g, named);
+        // No network in this test either.
+        args.push("-DFETCHCONTENT_FULLY_DISCONNECTED=ON".to_string());
+        let (ok, log) = g.build(&[], &args.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(!ok && log.contains("looking for sources"), "{log}");
+        let meta = g.root.join("meta");
+        crate::suggest::note_downloads(&meta, &g.out());
+        let note: serde_json::Value = serde_json::from_slice(&std::fs::read(meta.join("suggest.json")).unwrap()).unwrap();
+        let names: Vec<&str> = note["downloads"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap()).collect();
+        assert_eq!(names, want, "{named:?} {note}");
+        let alpha = &note["downloads"][0];
+        assert_eq!((alpha["url"].as_str(), alpha["problem"].as_str(), alpha["file"].as_str(), alpha["line"].as_u64()), (Some("https://example.com/alpha-1.2.tar.gz"), Some("no_digest"), Some("CMakeLists.txt"), Some(5)), "{note}");
+        let beta = &note["downloads"][1];
+        assert_eq!((beta["git_ref"].as_str(), beta["problem"].as_str()), (Some("v1.2"), Some("no_commit")), "{note}");
+    }
+    // A project that downloads nothing is not looked at a second time.
+    let g = Guest::new(&[("CMakeLists.txt", "cmake_minimum_required(VERSION 3.14)\nproject(t C)\nmessage(FATAL_ERROR no)\n")]);
+    let (ok, log) = g.build(&[], &["cmake"]);
+    assert!(!ok && !log.contains("looking for sources") && !g.out().join(".koval-downloads").exists(), "{log}");
+}
+
+/// A 32-bit build looks for headers in the sysroot, the project and the
+/// fetched sources. (Stand-ins for the image's 32-bit files.)
+#[test]
+fn a_32_bit_cmake_build_finds_files_of_fetched_sources() {
+    if !have(&["cmake", "make", "gcc", "setarch"]) {
+        return;
+    }
+    let g = Guest::new(&[(
+        "CMakeLists.txt",
+        "cmake_minimum_required(VERSION 3.14)\nproject(t NONE)\nfind_path(H only.h PATHS ${WHERE})\nif(NOT H)\n  message(FATAL_ERROR \"only.h not found\")\nendif()\ninstall(FILES ${H}/only.h DESTINATION include)\n",
+    )]);
+    let i686 = g.root.join("koval/i686");
+    for (name, text) in [
+        ("bin/gcc", ""),
+        ("sysroot/usr/include/stdio.h", ""),
+        ("toolchain.cmake", "set(CMAKE_FIND_ROOT_PATH /nonexistent)\nset(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)\n"),
+    ] {
+        let p = i686.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    let lib = g.root.join("in/fetched/lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::write(lib.join("only.h"), "").unwrap();
+    let wanted = format!("-DWHERE={}", lib.display());
+    let fetched = format!("KOVAL_FETCHED_DIR={}", g.root.join("in/fetched").display());
+    let (ok, log) = g.build(&["KOVAL_C_TARGET=i686-unknown-linux-gnu", &fetched], &["cmake", &wanted]);
+    assert!(ok, "{log}");
+    assert!(g.out().join("include/only.h").is_file(), "{log}");
+}
+
 /// Which "as" a SWARog build finds first depends on the target alone, not on a
 /// variable of the project that happens to be named like one of the script's.
 #[test]
@@ -275,4 +385,96 @@ fn a_variable_of_the_project_does_not_choose_the_assembler() {
     let (ok, log) = g.build(&[&format!("CC={gcc}"), &format!("CXX={gcc}"), "KOVAL_SWAROG=1", "I686=1"], &["make"]);
     assert!(ok, "{log}");
     assert_eq!(std::fs::read_to_string(g.out().join("prog")).unwrap(), format!("{}\n1\n", tools.join("as/as").display()), "{log}");
+}
+
+/// `[[fetch]]` from the table to the program, as a job does it, for every
+/// build system and for 32-bit: fetched on the host, on the input disk, found
+/// by the build.
+#[test]
+fn every_build_system_finds_a_fetched_source_in_vm() {
+    if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+        eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+        return;
+    }
+    let lookup = |k: &str| match k {
+        "KOVAL_SANDBOX" => Some("direct-dev".to_string()),
+        "KOVAL_FC_ROOTFS" => std::env::var(k).or_else(|_| std::env::var("KOVAL_FC_ROOTFS_C")).ok(),
+        _ => std::env::var(k).ok(),
+    };
+    let mut cfg = crate::sandbox::Config::from_lookup(lookup).unwrap().for_backend("c").unwrap();
+    let lib = Guest::new(&[
+        ("CMakeLists.txt", "add_library(lib STATIC lib.c)\n"),
+        ("lib.c", "#include \"lib.h\"\nint lib(void) { return LIB; }\n"),
+        ("lib.h", "#define LIB 7\nint lib(void);\n"),
+    ]);
+    let git = |args: &[&str]| {
+        let o = Command::new("git").arg("-C").arg(lib.src()).args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        text(&o).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "c"]);
+    let url = format!("https://fetched.invalid/{}", uuid::Uuid::new_v4());
+    crate::worker::test_remotes::serve(&url, &lib.src());
+    let fetch = crate::fetched::parse(&format!("[[fetch]]\nname = \"lib\"\ngit = \"{url}\"\ncommit = \"{}\"\n", git(&["rev-parse", "HEAD"]))).unwrap();
+
+    let make = "prog: main.c\n\t$(CC) $(CFLAGS) -I$(KOVAL_FETCHED_DIR)/lib -o prog main.c $(KOVAL_FETCHED_DIR)/lib/lib.c\ninstall: prog\n\tmkdir -p $(DESTDIR)/usr/bin && cp prog $(DESTDIR)/usr/bin/\n";
+    // find_path: a 32-bit build looks only where its toolchain file permits.
+    let cmake = "cmake_minimum_required(VERSION 3.14)\nproject(t C)\ninclude(FetchContent)\nFetchContent_Declare(lib GIT_REPOSITORY https://example.com/lib GIT_TAG v1)\nFetchContent_MakeAvailable(lib)\n\
+        find_path(H lib.h PATHS ${lib_SOURCE_DIR} REQUIRED)\nadd_executable(prog main.c)\ntarget_include_directories(prog PRIVATE ${H})\ntarget_link_libraries(prog lib)\ninstall(TARGETS prog RUNTIME DESTINATION bin)\n";
+    let configure = format!("#!/bin/sh\n[ -f \"$KOVAL_FETCHED_DIR/lib/lib.c\" ] || exit 1\ncp \"$(dirname \"$0\")/main.c\" .\ncat > Makefile <<'END'\n{make}END\n");
+    use super::CBuildSystem::{Autotools, CMake, Make};
+    for (system, file, content) in [(Make, "Makefile", make), (Autotools, "configure", configure.as_str()), (CMake, "CMakeLists.txt", cmake)] {
+        for target in [None, Some(crate::ctarget::I686)] {
+            let g = Guest::new(&[(file, content), ("main.c", "#include \"lib.h\"\nint main(void) { return lib() == LIB ? 0 : 1; }\n")]);
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            std::fs::set_permissions(g.src().join(file), mode).unwrap();
+            cfg.jobs_dir = g.root.join("jobs");
+            let job = crate::queue::Job {
+                id: uuid::Uuid::new_v4().to_string(),
+                token_id: 1,
+                project: "https://example.invalid/c".into(),
+                git_ref: "main".into(),
+                hardware: Default::default(),
+                binary: None,
+                package: None,
+                target: target.map(str::to_string),
+                job_type: "standard".into(),
+                pgo_source_job_id: None,
+                cmake_args: None,
+                options: Default::default(),
+            };
+            let v = crate::worker::VmJob {
+                fetch: &fetch,
+                job: &job,
+                build_dir: &g.src(),
+                meta_dir: &g.root.join("meta"),
+                detection: &super::CDetection { system, binary: None }.into(),
+                build_config: &Default::default(),
+                rustflags: "",
+                c_flags: &Default::default(),
+                swarog: None,
+                cmake_args: &[],
+                arguments: &Default::default(),
+                source_date_epoch: "1234567890",
+                pgo_merged: None,
+                hardware_json: Some("{}"),
+                archive: g.root.join("a.tar.gz"),
+                timeout_secs: 600,
+                time_travel: None,
+                ext_link: None,
+                rootfs: Path::new("/nonexistent"),
+            };
+            let (archive, ..) = crate::worker::build_in_vm(&cfg, &v).unwrap_or_else(|e| panic!("{file} {target:?}: {e}"));
+            assert!(Command::new("tar").arg("-xzf").arg(&archive).arg("-C").arg(&g.root).status().unwrap().success());
+            let program = std::fs::read(g.root.join("prog")).unwrap();
+            assert_eq!(program[4], if target.is_some() { 1 } else { 2 }, "{file} {target:?}: ELF class");
+            // This machine may have no 32-bit C library.
+            if target.is_none() {
+                assert!(Command::new(g.root.join("prog")).env_clear().status().unwrap().success(), "{file}");
+            }
+            eprintln!("built in the VM: {file} {target:?}");
+        }
+    }
 }

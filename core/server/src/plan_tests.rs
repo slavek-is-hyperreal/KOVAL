@@ -1723,3 +1723,5 @@ fn every_fixture_plans_keys_and_guest_inputs_as_pinned() {
 
 #[path = "recipe_tests.rs"]
 mod recipe;
+#[path = "fetch_table_tests.rs"]
+mod fetch_table;

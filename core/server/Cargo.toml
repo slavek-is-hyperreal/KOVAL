@@ -10,6 +10,7 @@ schema = { path = "../../formats/schema" }
 koval-provenance = { path = "../../formats/provenance" }
 koval-plugin-format = { path = "../../formats/plugin" }
 koval-log = { path = "../../formats/log" }
+koval-source = { path = "../../formats/source" }
 libc = "0.2"
 zeroize = "1"
 # Free disk space (statvfs, only in src/room.rs).

@@ -8,7 +8,10 @@
 //!
 //! The person may have the recipe from a stranger, so it is read like a
 //! request: checked before anything is stored, and with no table KOVAL does
-//! not know. The server is given the text, never a path or an address.
+//! not know. The server is given the text, never a path. It may name addresses,
+//! in `[[fetch]]`, as the project's file may (owner's decision, 25 Dec 2026):
+//! under the rules of project addresses, each with a digest or a full commit
+//! ([`crate::fetched`]).
 
 use schema::{plan::{PlanKey, PlanSetting}, BuildOptions, RecipeUsed, SwarogEnable, SwarogRequest};
 use sha2::{Digest, Sha384};
@@ -26,7 +29,7 @@ const RECIPE: &str = "recipe";
 
 /// Every table of `koval.toml`. A new one is refused in a recipe until it is
 /// added here, with the decision whether it may come from outside.
-const TABLES: [&str; 8] = ["rules", "defaults", "c", "source", "cache", "swarog", "swarog_ext", "time_travel"];
+const TABLES: [&str; 9] = ["rules", "defaults", "c", "source", "fetch", "cache", "swarog", "swarog_ext", "time_travel"];
 
 /// The two files of one job.
 #[derive(Debug, Clone, Default)]
@@ -201,6 +204,7 @@ fn check(text: &str) -> Result<(), String> {
         crate::options::arguments_of_file(text)?;
         crate::backend::c::merge_cmake_args(&crate::backend::c::toml_cmake_args(text)?, &[])?;
         crate::submodules::parse_source_cfg(text, crate::submodules::max_depth())?;
+        crate::fetched::parse(text)?;
         crate::cachedefs::parse_enabled(text)?;
         crate::extlink::parse_policy(text, &crate::extlink::builtin())?;
         crate::timetravel::parse_policy(text)?;
