@@ -108,6 +108,8 @@ async fn a_computer_is_added_with_a_code_once() {
     let anna = n.token("anna", &["koval-admin"]);
     let (status, before) = n.send("GET", "/factors", &anna, Value::Null).await;
     assert_eq!((status, &before["address"], &before["factors"]), (200, &json!(ADDRESS), &json!([])));
+    // What a new key signs beside the address.
+    assert_eq!(before["person"], json!({"issuer": n.idp.issuer, "subject": "anna"}));
     // As people type it.
     let (status, added) = n.add("anna", &key, &code.to_lowercase().replace('-', " ")).await;
     assert_eq!(status, 201, "{added}");
