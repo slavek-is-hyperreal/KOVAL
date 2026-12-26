@@ -118,6 +118,24 @@ for common signs and is not an analysis. A program that does its harm only in on
 case, or that hides what it does, can pass. `pack` does not look inside the root
 image or drives: run `check`. The VM is the protection, not this command.
 
+## What the server looks at
+
+At every import the server looks into the package as `koval plugin check` does,
+and the text of the consent shows what it found: errors first, then warnings,
+then counts beside those of the version in use. It also names every part of the
+manifest that decides what the plugin can do or needs. A finding refuses
+nothing: the person decides.
+
+- The images are unpacked in one sandbox (`bwrap`, `unsquashfs`) and read in
+  another, which sees only these files, has no network and can write nothing.
+- What could not be unpacked or read is said ("not all could be judged"), never
+  passed over. Without `unsquashfs` on the server that holds for every image.
+- The whole look has two minutes and more for a large package (2 GiB: 19
+  minutes); no other import runs meanwhile, and nothing can be thrown away.
+- The consent holds for the findings that were shown: when the record changes in
+  between, nothing is done.
+- The limits are those of the command: it is a hint for a person, no proof.
+
 ## A plugin in a build
 
 What works: an enabled plugin of the kind `language` whose id is `c` or `rust`
