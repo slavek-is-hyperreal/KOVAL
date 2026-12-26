@@ -259,11 +259,7 @@ async fn each_algorithm_counts_only_where_the_file_names_it() {
         json!({"iss": issuer, "aud": "koval-api", "sub": "u", "azp": "koval-cli", "exp": now + 300, "iat": now, "resource_access": {"koval-api": {"roles": ["koval-admin"]}}})
     };
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
-    let signed_by_secret = |secret: &[u8]| {
-        let mut h = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256);
-        h.kid = Some("k1".into());
-        jsonwebtoken::encode(&h, &claims, &jsonwebtoken::EncodingKey::from_secret(secret)).unwrap()
-    };
+    let signed_by_secret = |secret: &[u8]| crate::test_signer::mint(crate::test_signer::Alg::HS256, "k1", secret, &claims);
     let relabelled = |token: &str, alg: &str| {
         let (_, rest) = token.split_once('.').unwrap();
         format!("{}.{rest}", B64.encode(json!({"alg": alg, "kid": "k1"}).to_string()))
