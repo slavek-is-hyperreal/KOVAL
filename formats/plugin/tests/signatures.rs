@@ -223,8 +223,53 @@ fn a_renewal_is_signed_with_both_old_keys() {
     back.counter = 3;
     back.keys.iter_mut().for_each(|k| k.status = "active".into());
     assert!(renew(&was, &back.sign_renewal(&next.signers()).unwrap()).is_err());
-    back.keys.truncate(2);
-    assert!(renew(&was, &back.sign_renewal(&next.signers()).unwrap()).is_err(), "nor forget it");
+}
+
+/// Otherwise a publisher could not change keys any more once the file is full.
+#[test]
+fn a_renewal_may_leave_old_keys_out_and_they_are_revoked() {
+    let old = publisher();
+    let next = Pair::new();
+    for status in ["retired", "revoked"] {
+        let mut was = next.publisher("koval-project");
+        was.keys.extend(old.keys.iter().cloned().map(|mut k| {
+            k.status = status.into();
+            k
+        }));
+        let mut set = set_of(std::slice::from_ref(&was)).unwrap();
+        let mut short = next.publisher("koval-project");
+        short.counter = was.counter + 1;
+        set.renew("koval-project", &short.sign_renewal(&next.signers()).unwrap()).unwrap();
+        assert_eq!(set.list()[0].keys.len(), 2);
+        // Also after storing: the keys stay revoked, whoever names them.
+        for mut set in [set.clone(), Publishers::from_bytes(&set.to_bytes().unwrap()).unwrap()] {
+            for again in ["active", "retired"] {
+                let mut back = short.clone();
+                back.counter += 1;
+                back.keys.extend(old.keys.iter().cloned().map(|mut k| {
+                    k.status = again.into();
+                    k
+                }));
+                assert!(set.renew("koval-project", &back.sign_renewal(&next.signers()).unwrap()).is_err(), "{status} comes back as {again}");
+                assert!(set.replace(checked(&back).unwrap()).is_err());
+            }
+        }
+    }
+}
+
+/// A counter that leaves no room for a renewal is a mistake or a trap.
+#[test]
+fn a_new_file_leaves_room_for_later_counters() {
+    let mut high = publisher();
+    high.counter = 1 << 53;
+    assert!(set_of(std::slice::from_ref(&high)).is_err(), "add");
+    let mut set = set_of(&[publisher()]).unwrap();
+    assert!(set.replace(checked(&high).unwrap()).is_err(), "replace");
+    high.counter = 1 << 52;
+    set.replace(checked(&high).unwrap()).unwrap();
+    // A set stored by an earlier version, with such a counter, is still read.
+    let stored = String::from_utf8(set.to_bytes().unwrap()).unwrap().replace(&(1u64 << 52).to_string(), &(1u64 << 53).to_string());
+    Publishers::from_bytes(stored.as_bytes()).unwrap();
 }
 
 /// Raw text, since a `Value` cannot hold a name twice.

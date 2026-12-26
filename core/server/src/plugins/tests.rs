@@ -1112,6 +1112,26 @@ impl World {
     }
 }
 
+/// A renewal that no longer lists a retired key: the text names what it blocks.
+#[test]
+fn a_renewal_without_the_old_keys_blocks_their_plugins_and_says_so() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    w.retire();
+    assert_eq!(w.state(&digest), Some(State::Enabled));
+    let mut data: PublisherData = serde_json::from_str(&pairs()[1].file("koval-project", 3, "active")).map(|p: Value| PublisherData {
+        id: "koval-project".into(), name: "A publisher".into(), counter: 3, keys: serde_json::from_value(p["keys"].clone()).unwrap(),
+    }).unwrap();
+    data.counter = 3;
+    let signers: [&dyn Signer; 2] = [&pairs()[1].ml, &pairs()[1].slh];
+    let signed = String::from_utf8(data.sign_renewal(&signers).unwrap()).unwrap();
+    let act = acts::form(PLUGIN, "koval-project", &json!({"do": "renew_publisher", "signed": signed})).unwrap();
+    let seen = w.look(&act).unwrap();
+    assert!(english(&seen).contains("These plugins are blocked by it: doctor 0.1.0"), "{}", english(&seen));
+    w.apply(&act, &seen).unwrap();
+    assert_eq!(w.state(&digest), Some(State::Blocked));
+}
+
 /// The very package that somebody agreed to, although its key has retired.
 #[test]
 fn good_files_come_back_after_the_key_retired() {
