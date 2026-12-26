@@ -1054,6 +1054,9 @@ dependencies = [
 [[package]]
 name = "koval-source"
 version = "0.1.0"
+dependencies = [
+ "koval-lang",
+]
 
 [[package]]
 name = "koval-swarog-helpers"

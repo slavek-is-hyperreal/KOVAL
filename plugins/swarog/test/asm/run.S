@@ -34,8 +34,46 @@ asm_run:
 	movq S(13), %r13
 	movq S(14), %r14
 	movq S(15), %r15
+#ifdef XMM
+	movups asm_xmm+0(%rip), %xmm0
+	movups asm_xmm+16(%rip), %xmm1
+	movups asm_xmm+32(%rip), %xmm2
+	movups asm_xmm+48(%rip), %xmm3
+	movups asm_xmm+64(%rip), %xmm4
+	movups asm_xmm+80(%rip), %xmm5
+	movups asm_xmm+96(%rip), %xmm6
+	movups asm_xmm+112(%rip), %xmm7
+	movups asm_xmm+128(%rip), %xmm8
+	movups asm_xmm+144(%rip), %xmm9
+	movups asm_xmm+160(%rip), %xmm10
+	movups asm_xmm+176(%rip), %xmm11
+	movups asm_xmm+192(%rip), %xmm12
+	movups asm_xmm+208(%rip), %xmm13
+	movups asm_xmm+224(%rip), %xmm14
+	movups asm_xmm+240(%rip), %xmm15
+	ldmxcsr asm_xmm+256(%rip)
+#endif
 	jmp *asm_target(%rip)
 asm_done:
+#ifdef XMM
+	movups %xmm0, asm_xmm+0(%rip)
+	movups %xmm1, asm_xmm+16(%rip)
+	movups %xmm2, asm_xmm+32(%rip)
+	movups %xmm3, asm_xmm+48(%rip)
+	movups %xmm4, asm_xmm+64(%rip)
+	movups %xmm5, asm_xmm+80(%rip)
+	movups %xmm6, asm_xmm+96(%rip)
+	movups %xmm7, asm_xmm+112(%rip)
+	movups %xmm8, asm_xmm+128(%rip)
+	movups %xmm9, asm_xmm+144(%rip)
+	movups %xmm10, asm_xmm+160(%rip)
+	movups %xmm11, asm_xmm+176(%rip)
+	movups %xmm12, asm_xmm+192(%rip)
+	movups %xmm13, asm_xmm+208(%rip)
+	movups %xmm14, asm_xmm+224(%rip)
+	movups %xmm15, asm_xmm+240(%rip)
+	stmxcsr asm_xmm+256(%rip)
+#endif
 	movq %rax, S(0)
 	movq %rcx, S(1)
 	movq %rdx, S(2)
@@ -87,8 +125,30 @@ asm_run:
 	movl S(5), %ebp
 	movl S(6), %esi
 	movl S(7), %edi
+#ifdef XMM
+	movups asm_xmm+0, %xmm0
+	movups asm_xmm+16, %xmm1
+	movups asm_xmm+32, %xmm2
+	movups asm_xmm+48, %xmm3
+	movups asm_xmm+64, %xmm4
+	movups asm_xmm+80, %xmm5
+	movups asm_xmm+96, %xmm6
+	movups asm_xmm+112, %xmm7
+	ldmxcsr asm_xmm+128
+#endif
 	jmp *asm_target
 asm_done:
+#ifdef XMM
+	movups %xmm0, asm_xmm+0
+	movups %xmm1, asm_xmm+16
+	movups %xmm2, asm_xmm+32
+	movups %xmm3, asm_xmm+48
+	movups %xmm4, asm_xmm+64
+	movups %xmm5, asm_xmm+80
+	movups %xmm6, asm_xmm+96
+	movups %xmm7, asm_xmm+112
+	stmxcsr asm_xmm+128
+#endif
 	movl %eax, S(0)
 	movl %ecx, S(1)
 	movl %edx, S(2)

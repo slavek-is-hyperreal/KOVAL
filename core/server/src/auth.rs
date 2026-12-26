@@ -148,7 +148,8 @@ pub const POLL_LIMIT_FACTOR: usize = 6;
 /// selects the separate bucket of cheap status polls.
 pub(crate) fn rate_limit_check(conn: &Connection, token_id: i64, now: Timestamp, limit: usize, room: &str, poll: bool) -> Result<(), AuthError> {
     let limit = if poll { limit.saturating_mul(POLL_LIMIT_FACTOR) } else { limit };
-    let bucket = format!("{room}{}", if poll { db::POLL_BUCKET_SUFFIX } else { "" });
+    // In front: a program may be called anything.
+    let bucket = format!("{}{room}", if poll { db::POLL_BUCKET } else { "" });
     let window_duration = crate::clock::secs(60);
     let since_time = now - window_duration;
     let since_str = crate::clock::stored(since_time);
@@ -413,6 +414,19 @@ mod tests {
         }
         assert_eq!(sign_in(&conn, raw_token, now + std::time::Duration::from_millis(30), 3), Err(AuthError::RateLimitExceeded));
         assert!(sign_in(&conn, raw_token, now + crate::clock::secs(61), 3).is_ok());
+    }
+
+    /// The polls of one program are not the requests of another one, however
+    /// the two are called.
+    #[test]
+    fn no_two_programs_share_a_room() {
+        let conn = setup_test_db();
+        let id = store_token(&conn, "koval_test_token_123", "x", &crate::clock::now_stored(), false).unwrap();
+        let now = crate::clock::now();
+        for _ in 0..POLL_LIMIT_FACTOR {
+            rate_limit_check(&conn, id, now, 1, &room("app", false), true).unwrap();
+        }
+        rate_limit_check(&conn, id, now, 1, &room("app~poll", false), false).unwrap();
     }
 
     #[test]

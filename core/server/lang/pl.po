@@ -85,8 +85,20 @@ msgid "{at} cannot be read: {why}"
 msgstr "Nie można odczytać {at}: {why}"
 
 #: core/server/src/factors.rs
+msgid "what the database says about this server is damaged: start the server again, then ask again"
+msgstr "to, co baza danych mówi o tym serwerze, jest uszkodzone: uruchom serwer ponownie, a potem spróbuj jeszcze raz"
+
+#: core/server/src/factors.rs
+msgid "KOVAL_PUBLIC_URL ({given}) cannot be the address for the second factor: that needs https://NAME or https://NAME:PORT, in lower case, without the usual port. Until then a second factor works only on this computer or through an SSH tunnel."
+msgstr "KOVAL_PUBLIC_URL ({given}) nie może być adresem dla drugiego składnika (second factor): potrzebne jest https://NAZWA albo https://NAZWA:PORT, małymi literami i bez zwykłego portu. Do tego czasu drugi składnik działa tylko na tym komputerze albo przez tunel SSH."
+
+#: core/server/src/factors.rs
 msgid "{path} is not the key this server used before: put the old file back"
 msgstr "{path} to nie ten klucz, którego serwer używał wcześniej: przywróć poprzedni plik"
+
+#: core/server/src/factors.rs
+msgid "{path} is not taken: it must be a file of the server's user that nobody else can read (0600, no link), in a folder that nobody else can change"
+msgstr "Plik {path} nie jest przyjęty: musi należeć do użytkownika serwera, nikt inny nie może go czytać (0600, bez dowiązania), a jego folderu nikt inny nie może zmieniać"
 
 #: core/server/src/factors.rs
 msgid "{path} is damaged: put the old file back"
