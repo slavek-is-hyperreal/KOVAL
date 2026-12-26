@@ -155,7 +155,7 @@ impl Guard {
 
     pub fn last_update(&self) -> Option<GuardUpdate> {
         let o = update::last_outcome(&self.settings.dir)?;
-        let problems = o.problems.into_values().map(|p| format!("{}: {}", p.code, p.text)).collect();
+        let problems = o.problems.into_iter().map(|(source, p)| told(&source, p)).collect();
         Some(GuardUpdate { tried_at: o.tried_at, ok: o.ok, problems, waiting: o.waiting })
     }
 
@@ -293,6 +293,17 @@ fn refusal(r: &GuardReport) -> Option<String> {
     let more = if parts.len() > 5 { format!("; and {} more", parts.len() - 5) } else { String::new() };
     let list: Vec<String> = parts.iter().take(5).map(one).collect();
     Some(format!("{code}: refused by KOVAL Guard (policy {}): {}{more}", r.policy, list.join("; ")))
+}
+
+/// A problem of the updater for everybody who may read builds. What is about the
+/// source is passed on; the rest may name folders of the server, and only its
+/// kind is told.
+fn told(source: &str, p: update::OutcomeProblem) -> String {
+    if matches!(p.code.as_str(), "network" | "source" | "shrunk" | "busy") {
+        return format!("{}: {}", p.code, p.text);
+    }
+    let source = if source.is_empty() { String::new() } else { format!("{source}: ") };
+    format!("{}: {source}a problem on the server itself; its administrator reads more with: journalctl -u koval-advisories", p.code)
 }
 
 /// The word of a closed type, as `serde` writes it.

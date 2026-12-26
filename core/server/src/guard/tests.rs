@@ -431,6 +431,28 @@ fn an_alert_stays_open_while_its_part_is_not_compared() {
     assert_eq!(c.alerts(), open, "its list cannot be read");
 }
 
+/// Everybody who may read builds sees how the last update ended: without the
+/// folders of the server. The whole text is in the updater's own journal.
+#[tokio::test]
+async fn a_failed_update_is_told_without_the_folders_of_the_server() {
+    let c = case(Policy::Warn, KNOWN);
+    let root = c.dir.0.display().to_string();
+    let outcome = |code: &str, text: String| json!({ "schema": 1, "tried_at": "2026-12-25T10:00:00Z", "ok": false, "problems": { "crates.io": { "code": code, "text": text } } }).to_string();
+    for (code, text, told) in [
+        ("disk", format!("{root}/copies/x: No space left on device"), "disk"),
+        ("damaged", format!("the new copy cannot be used: {root}/copies/x.part/crates.io: 3 files, the manifest says 4"), "damaged"),
+        ("later", format!("{root}: something new"), "later"),
+        ("network", "crates.io: crates.io/modified_id.csv: HTTP 503".to_string(), "HTTP 503"),
+        ("shrunk", "crates.io: the source lists 3 entries, here are 3366: not taken".to_string(), "3366"),
+    ] {
+        std::fs::write(c.dir.0.join(update::RESULT), outcome(code, text)).unwrap();
+        let (status, answer) = c.call("GET", "/guard/status", "alice", json!({})).await;
+        let problems = answer["last_update"]["problems"].to_string();
+        assert_eq!((status, answer["last_update"]["ok"].as_bool()), (StatusCode::OK, Some(false)), "{answer}");
+        assert!(problems.contains(told) && problems.contains("crates.io") && !problems.contains(&root) && !problems.contains("copies"), "{code}: {problems}");
+    }
+}
+
 /// A recipe may be a stranger's: it makes Guard stricter, never softer, and
 /// never takes the place of the project's own table.
 #[tokio::test]

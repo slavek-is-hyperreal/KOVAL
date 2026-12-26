@@ -83,7 +83,9 @@ entries one by one, or the whole archive.
 A new copy is read completely before it replaces the old one. The old copy stays, with its date, when anything goes wrong, and also
 when the source looks manipulated: when more than 2 percent of the entries disappear or say nothing any more (counted from the most there ever were), or an entry is older
 than the one here. `koval guard status` and the panel show a failed update and old data; `koval guard status` also counts changed entries that the source
-lists but does not give out yet. What this cannot notice: a source that takes back or changes a single advisory. The trust is https to the bucket of OSV.
+lists but does not give out yet. **What this cannot notice:** a source that rewrites its entries so that they still say something, but something harmless: another
+range of versions, another package. That works for one entry and for all of them, and Guard would then find nothing. The entries
+are not signed, so the trust is https to the bucket of OSV.
 Data count as old after
 `KOVAL_GUARD_MAX_AGE_DAYS` (3), and when the source has published nothing new for 14 days.
 
