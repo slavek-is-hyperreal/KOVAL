@@ -1,6 +1,6 @@
-//! KOVAL's own factor, as far as acts need it. The real one (keys of added
-//! computers, phone codes) comes with task 6e; until then [`NoFactors`] stands
-//! here and no act can be approved. A stand-in exists only in the tests.
+//! KOVAL's own factor, as far as acts need it. The keys of added computers are
+//! `crate::factors`; phone codes are not there yet. With [`NoFactors`] no act
+//! can be approved.
 
 use koval_log::event::Factor;
 use rusqlite::Connection;
@@ -54,6 +54,8 @@ pub enum NoProof {
     NeedsComputer,
     /// Not now; a new one in so many seconds.
     Wait(u32),
+    /// The computer's clock minus the server's, in seconds.
+    Clock { ahead: i64 },
 }
 
 pub trait Factors: Send + Sync {

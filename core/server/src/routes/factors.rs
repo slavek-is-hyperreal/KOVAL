@@ -26,7 +26,7 @@ fn no(status: StatusCode, reason: &str, message: &str) -> Response {
     private(status, json!({"schema": 1, "code": crate::apierr::code_for(status), "reason": reason, "message": message}))
 }
 
-fn clock(ahead: i64) -> Response {
+pub fn clock(ahead: i64) -> Response {
     private(StatusCode::FORBIDDEN, json!({"schema": 1, "code": "KV-A0003", "reason": "clock", "ahead": ahead, "message": "The clock of this computer and that of the server differ too much."}))
 }
 

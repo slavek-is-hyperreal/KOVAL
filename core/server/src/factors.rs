@@ -13,6 +13,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Mutex;
 
+use crate::acts::factor::{Confirm, Factors, NoProof, Proof, Purpose, Used};
 use crate::logbook::Logbook;
 use crate::parts::Parts;
 use koval_lang::{text, Text};
@@ -354,6 +355,54 @@ fn make_code_in(tx: &Connection, key: &Key, issuer: &str, subject: &str, by: Opt
 
 fn database(e: rusqlite::Error) -> Text {
     text!("the database failed: {why}", why = e)
+}
+
+/// What a computer signs for this; `None`: nothing can be signed, because no
+/// text was shown yet.
+fn signed_act<'a>(what: &Confirm<'a>) -> Option<Act<'a>> {
+    let (wish, person) = (what.wish, Person { issuer: what.issuer, subject: what.subject });
+    Some(match what.purpose {
+        Purpose::Show => Act::ShowText { wish, person },
+        Purpose::Refuse => Act::Refuse { wish, person },
+        Purpose::Disown => Act::Disown { wish, person },
+        Purpose::Approve { digest, en, pl } => {
+            let snapshot = koval_provenance::unhex(digest.strip_prefix("sha384:")?)?.try_into().ok()?;
+            Act::Approve { wish, person, snapshot, en, pl }
+        }
+    })
+}
+
+impl Factors for Service {
+    fn confirm(&self, tx: &Connection, what: &Confirm, proof: &Proof) -> Result<Result<Used, NoProof>, rusqlite::Error> {
+        let Proof::Computer(text) = proof else { return Ok(Err(NoProof::NeedsComputer)) };
+        if !works(tx, what.person, &self.address)? {
+            return Ok(Err(NoProof::NoFactor));
+        }
+        let (Ok(read), Some(act)) = (ActProof::read(text), signed_act(what)) else { return Ok(Err(NoProof::Wrong)) };
+        let known: Option<(i64, Vec<u8>)> = tx
+            .query_row(
+                "SELECT id, public_key FROM factors WHERE key_id = ?1 AND person = ?2 AND kind = 'computer' AND removed_at IS NULL AND address = ?3",
+                params![read.key_id().to_string(), what.person, self.address],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((id, public_key)) = known else { return Ok(Err(NoProof::Wrong)) };
+        let now = crate::clock::unix_now();
+        match read.verify(&public_key, &act, &self.address, now, &self.parts.proofs) {
+            Ok(_) => {}
+            Err(Refusal::Clock { ahead }) => return Ok(Err(NoProof::Clock { ahead })),
+            Err(Refusal::JustStarted { wait }) => return Ok(Err(NoProof::Wait(u32::try_from(wait).unwrap_or(60)))),
+            Err(Refusal::Busy) => return Ok(Err(NoProof::Wait(60))),
+            Err(_) => return Ok(Err(NoProof::Wrong)),
+        }
+        tx.execute("UPDATE factors SET used_at = ?2 WHERE id = ?1", params![id, now])?;
+        let digest = koval_provenance::hex(&koval_provenance::digest::sha384(text.as_bytes()));
+        Ok(Ok(Used { factor: koval_log::event::Factor::Computer, id: format!("computer {id}, {digest}") }))
+    }
+
+    fn works(&self, conn: &Connection, person: i64) -> Result<bool, rusqlite::Error> {
+        works(conn, person, &self.address)
+    }
 }
 
 /// Why a factor is not added.
