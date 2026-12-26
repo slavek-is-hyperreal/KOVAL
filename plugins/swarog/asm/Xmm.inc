@@ -56,8 +56,15 @@ inline void Rewriter::xBegin(const XPlan &P) {
   moved(Frame);
   for (unsigned K = 0; K < P.X.size(); ++K)
     put("MOVUPSmr", cat({stack(16 * (P.Data + K)), {x(P.X[K])}}));
-  for (unsigned K = 0; K < P.G.size(); ++K)
-    put(sized("MOV", ptr(), "mr"), cat({stack(16 * (P.Data + P.X.size()) + K * W), {r(P.G[K], ptr())}}));
+  Described = hasUnfinishedDwarfFrameInfo() && any_of(P.G, [&](int R) { return callersValue(R); });
+  if (Described)
+    MCELFStreamer::emitCFIRememberState(At);
+  for (unsigned K = 0; K < P.G.size(); ++K) {
+    const int64_t O = 16 * (P.Data + P.X.size()) + K * W;
+    put(sized("MOV", ptr(), "mr"), cat({stack(O), {r(P.G[K], ptr())}}));
+    if (Described && callersValue(P.G[K]))
+      MCELFStreamer::emitCFIRelOffset(dwarf(P.G[K]), O, At);
+  }
   if (P.Flags) {
     put(C.Is64 ? "PUSHF64" : "PUSHF32", {});
     moved(W);
@@ -79,6 +86,8 @@ inline void Rewriter::xEnd() {
     put("MOVUPSrm", cat({{x(XP.X[K])}, stack(16 * (XP.Data + K))}));
   for (unsigned K = 0; K < XP.G.size(); ++K)
     put(sized("MOV", ptr(), "rm"), cat({{r(XP.G[K], ptr())}, stack(16 * (XP.Data + XP.X.size()) + K * W)}));
+  if (Described)
+    MCELFStreamer::emitCFIRestoreState(At);
   for (int64_t O = 0; O < Frame - (C.Is64 ? 128 : 0); O += W)
     wipe(O);
   put(sized("LEA", ptr(), "r"), cat({{r(SP, ptr())}, stack(Frame)}));
@@ -185,8 +194,8 @@ inline bool Rewriter::expandXmm(const MCInst &I, const Site &S, bool Dry, std::s
   if (F == "blendv")
     BusyX.push_back(0); // the implicit mask
   int FrameReg = NoGPR;
-  if (hasUnfinishedDwarfFrameInfo() && cfa().first != spDwarf())
-    if (auto R = getContext().getRegisterInfo()->getLLVMRegNum(cfa().first, true))
+  if (hasUnfinishedDwarfFrameInfo() && cfa().Reg != spDwarf())
+    if (auto R = getContext().getRegisterInfo()->getLLVMRegNum(cfa().Reg, true))
       FrameReg = N.gpr(*R);
   XPlan P;
   P.Data = need.Data;
@@ -207,6 +216,12 @@ inline bool Rewriter::expandXmm(const MCInst &I, const Site &S, bool Dry, std::s
       if (P.G.size() < need.G && !is_contained(BusyG, R) && R != FrameReg)
         P.G.push_back(R);
   }
+  if (hasUnfinishedDwarfFrameInfo() && cfa().Reg != spDwarf())
+    for (int R : P.G)
+      if (callersValue(R)) {
+        Why = "too few registers that the unwinder does not need";
+        return false;
+      }
   if (P.X.size() < need.T + Load || P.G.size() < need.G || (Mn.ends_with("b") && Pinsr && P.G[0] > BX) ||
       (Mn == "pextrb" && need.G && P.G[0] > BX)) {
     Why = "too few free registers";
@@ -346,7 +361,7 @@ inline bool Rewriter::expandXmm(const MCInst &I, const Site &S, bool Dry, std::s
     v("PAND", B, V); // the index, and the bit that asks for zero
     zeros(Nr);
     put("MOV32ri", {r(CX, 32), imm(16)});
-    MCSymbol *Top = getContext().createTempSymbol();
+    MCSymbol *Top = getContext().createTempSymbol("swarog_loop");
     MCELFStreamer::emitLabel(Top);
     copy(V, D);
     v("PUNPCKLBW", V, V);
@@ -711,7 +726,7 @@ inline bool Rewriter::expandXmm(const MCInst &I, const Site &S, bool Dry, std::s
     rr("MOV", 32, M, Dst.Reg);
     rr("XOR", Z, V, M);
     put("MOV32mi", cat({slot(0), {imm(W)}}));
-    MCSymbol *Top = getContext().createTempSymbol();
+    MCSymbol *Top = getContext().createTempSymbol("swarog_loop");
     MCELFStreamer::emitLabel(Top);
     ri("SHR", Z, V, 1, "ri");
     rr("SBB", 32, M, M);

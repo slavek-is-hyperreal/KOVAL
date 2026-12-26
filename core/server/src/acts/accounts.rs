@@ -1,0 +1,234 @@
+//! The acts about people: giving a blocked account its rights back, and
+//! blocking an administrator.
+
+use super::act::{quoted, After, Approval, Asked, DangerousAct, Line, Named, Snapshot, Stop};
+use super::factor::Factors;
+use crate::db;
+use koval_lang::{text, Text};
+use koval_log::event::ForeignKey;
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+pub fn all(factors: Arc<dyn Factors>) -> Vec<Box<dyn DangerousAct>> {
+    vec![Box::new(RightsGrant), Box::new(AdminLock { factors })]
+}
+
+/// The object of both: the number of an account, written in one way.
+fn number(object: &str) -> Option<i64> {
+    object.parse::<i64>().ok().filter(|n| *n > 0 && n.to_string() == object)
+}
+
+fn form(object: &str, values: &Value) -> Result<(), Line> {
+    if number(object).is_none() {
+        return Err(text!("The object must be the number of an account.").into());
+    }
+    if values.as_object().is_none_or(|v| !v.is_empty()) {
+        return Err(text!("This act takes no values.").into());
+    }
+    Ok(())
+}
+
+struct Account {
+    id: i64,
+    name: String,
+    issuer: String,
+    subject: String,
+    active: bool,
+    /// What the roles gave at the newest sign-in, from the token and from the
+    /// role file. `None`: not known since this server keeps it.
+    rights: Option<String>,
+    /// The newest sign-in came with `koval-admin`.
+    admin: bool,
+}
+
+fn account(tx: &Connection, id: i64) -> Result<Option<Account>, rusqlite::Error> {
+    tx.query_row(
+        "SELECT id, name, issuer, subject, is_active, rights, IFNULL(admin, 0)
+         FROM tokens LEFT JOIN act_people ON person = id WHERE id = ?1 AND issuer IS NOT NULL AND subject IS NOT NULL",
+        [id],
+        |r| {
+            Ok(Account {
+                id: r.get(0)?,
+                name: crate::passes::clean_name(&r.get::<_, String>(1)?),
+                issuer: r.get(2)?,
+                subject: r.get(3)?,
+                active: r.get(4)?,
+                rights: r.get(5)?,
+                admin: r.get(6)?,
+            })
+        },
+    )
+    .optional()
+}
+
+fn found(tx: &Connection, asked: &Asked) -> Result<Account, Stop> {
+    let id = number(&asked.object).ok_or_else(|| Stop::Failed("not the form that was checked".into()))?;
+    account(tx, id)?.ok_or_else(|| Stop::Impossible(text!("There is no account {id} of a person or a program of the identity provider.", id).into()))
+}
+
+impl Account {
+    fn who(&self) -> Line {
+        let (id, name, subject, issuer) = (self.id, quoted(&self.name), quoted(&self.subject), quoted(&self.issuer));
+        text!("Account {id}: {name}, number {subject} at {issuer}.", id, name, subject, issuer).into()
+    }
+
+    /// Never the name: that the person chose.
+    fn word(&self) -> String {
+        format!("account {}", self.id)
+    }
+
+    fn named(&self) -> Named {
+        Named { target: u64::try_from(self.id).ok(), words: vec![(ForeignKey::Account, self.name.clone())], ..Named::default() }
+    }
+
+    fn facts(&self) -> Value {
+        json!({"id": self.id, "name": self.name, "issuer": self.issuer, "subject": self.subject, "active": self.active, "rights": self.rights, "admin": self.admin})
+    }
+}
+
+/// `rights.grant`: a blocked account works again.
+pub struct RightsGrant;
+
+impl DangerousAct for RightsGrant {
+    fn action(&self) -> &'static str {
+        "rights.grant"
+    }
+
+    fn sentence(&self) -> Text {
+        text!("Giving a blocked account its rights back must be approved by you in KOVAL.")
+    }
+
+    fn form(&self, object: &str, values: &Value) -> Result<(), Line> {
+        form(object, values)
+    }
+
+    fn look(&self, tx: &Connection, asked: &Asked) -> Result<Snapshot, Stop> {
+        let a = found(tx, asked)?;
+        if a.active {
+            return Err(Stop::Impossible(text!("This account is not blocked.").into()));
+        }
+        let mut lines = vec![text!("This blocked account can sign in and work again.").into(), a.who()];
+        if a.admin {
+            lines.push(text!("Its last sign-in came with the role of an ADMINISTRATOR.").into());
+        }
+        lines.push(match a.rights.as_deref() {
+            None => text!("Which rights it will have is NOT KNOWN here: it has not signed in since the server keeps them.").into(),
+            Some("") => text!("Its roles gave it no rights at its last sign-in.").into(),
+            Some(rights) => text!("Rights its roles gave it at its last sign-in: {rights}.", rights = rights.replace(' ', ", ")).into(),
+        });
+        lines.push(text!("If its roles were changed since then, at the identity provider or in the role file, the new ones count.").into());
+        lines.push(text!("Its earlier jobs, webhooks, codes and invitations stay ended.").into());
+        lines.push(text!("Way back: block the account again.").into());
+        Ok(Snapshot { facts: a.facts(), name: a.word(), lines, moment: Vec::new(), named: a.named() })
+    }
+
+    fn apply(&self, tx: &Connection, approval: &Approval) -> Result<After, String> {
+        let id = number(&approval.asked.object).ok_or("no account")?;
+        let by = db::principal_subject(tx, approval.asked.by).map_err(|e| e.to_string())?;
+        match db::restore_in(tx, id, &by, &crate::clock::now_stored()).map_err(|e| e.to_string())? {
+            db::RestoreOutcome::Restored => Ok(After::default()),
+            other => Err(format!("{other:?}")),
+        }
+    }
+}
+
+/// `admin.lock`: blocks an administrator, never the last one. (Removing a
+/// factor of somebody else is the same action; it comes with the factors.)
+pub struct AdminLock {
+    factors: Arc<dyn Factors>,
+}
+
+/// Whether the account is an administrator for the core: the newest sign-in
+/// came with `koval-admin`, and there is a factor that works.
+pub fn is_administrator(tx: &Connection, factors: &dyn Factors, id: i64) -> Result<bool, rusqlite::Error> {
+    let noted: bool = tx.query_row("SELECT COUNT(*) > 0 FROM act_people WHERE person = ?1 AND admin = 1", [id], |r| r.get(0))?;
+    Ok(noted && factors.works(tx, id)?)
+}
+
+impl DangerousAct for AdminLock {
+    fn action(&self) -> &'static str {
+        "admin.lock"
+    }
+
+    fn sentence(&self) -> Text {
+        text!("Blocking an administrator must be approved by you in KOVAL.")
+    }
+
+    fn form(&self, object: &str, values: &Value) -> Result<(), Line> {
+        form(object, values)
+    }
+
+    fn look(&self, tx: &Connection, asked: &Asked) -> Result<Snapshot, Stop> {
+        let a = found(tx, asked)?;
+        if !a.active {
+            return Err(Stop::Impossible(text!("This account is blocked already.").into()));
+        }
+        if !is_administrator(tx, &*self.factors, a.id)? {
+            return Err(Stop::Impossible(text!("This account is no administrator with a working factor: block it in the ordinary way.").into()));
+        }
+        // Only of the same provider: people of another one cannot sign in.
+        let others: Vec<i64> = tx
+            .prepare("SELECT id FROM tokens WHERE is_active = 1 AND kind = 'person' AND issuer = ?1 AND id <> ?2 AND id IN (SELECT person FROM act_people WHERE admin = 1) ORDER BY id")?
+            .query_map(rusqlite::params![a.issuer, a.id], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let mut remain = Vec::new();
+        for id in others {
+            if self.factors.works(tx, id)? {
+                remain.extend(account(tx, id)?);
+            }
+        }
+        if remain.is_empty() {
+            return Err(Stop::Impossible(text!("This is the last administrator: only root on the server can block them.").into()));
+        }
+        // Names and rights change with each sign-in: whoever is to be blocked
+        // could put it off for ever. They are shown, and are no difference.
+        let ids = remain.iter().map(|r| r.id.to_string()).collect::<Vec<_>>().join(", ");
+        let names = [&a].into_iter().chain(&remain).map(|r| format!("{} {}", r.id, quoted(&r.name))).collect::<Vec<_>>().join(", ");
+        let (id, subject, issuer) = (a.id, quoted(&a.subject), quoted(&a.issuer));
+        let mut lines: Vec<Line> = vec![
+            text!("This ADMINISTRATOR is blocked and can do nothing any more.").into(),
+            text!("Account {id}: number {subject} at {issuer}.", id, subject, issuer).into(),
+        ];
+        if a.id == asked.by {
+            lines.push(text!("This is YOUR OWN account.").into());
+        }
+        lines.push(text!("Their waiting and running jobs end, their webhooks, codes, passes and invitations too. That is not brought back.").into());
+        lines.push(text!("Administrators that remain: accounts {ids}.", ids).into());
+        lines.push(text!("Way back: one of them gives the account its rights back.").into());
+        let running: i64 = tx.query_row("SELECT COUNT(*) FROM jobs WHERE token_id = ?1 AND status IN ('queued', 'building')", [a.id], |r| r.get(0))?;
+        Ok(Snapshot {
+            facts: json!({"id": a.id, "issuer": a.issuer, "subject": a.subject, "remain": remain.iter().map(|r| r.id).collect::<Vec<_>>()}),
+            name: a.word(),
+            lines,
+            moment: vec![text!("Names of these accounts now: {names}.", names).into(), text!("Jobs that end now: {running}.", running).into()],
+            named: a.named(),
+        })
+    }
+
+    fn apply(&self, tx: &Connection, approval: &Approval) -> Result<After, String> {
+        let id = number(&approval.asked.object).ok_or("no account")?;
+        let running = db::revoke_in(tx, id).map_err(|e| e.to_string())?;
+        // Under the same lock, so that no job starts or ends in between. After
+        // a crash the start ends the jobs that ran.
+        let at_once = move |conn: &Connection| stop_jobs(conn, running);
+        Ok(After { at_once: Some(Box::new(at_once)), later: None })
+    }
+}
+
+/// Tells the running jobs of a blocked account to stop.
+fn stop_jobs(conn: &Connection, running: Vec<String>) {
+    for job in running {
+        match crate::live::get(&job) {
+            // A job that is already signing its result finishes.
+            Some(live) => {
+                live.request_cancel_because(crate::worker::OWNER_REVOKED_MSG);
+            }
+            None => {
+                if let Err(e) = db::finish_job(conn, &job, "cancelled", &crate::clock::now_stored(), Some(crate::worker::OWNER_REVOKED_MSG)) {
+                    eprintln!("job {job}: {e}");
+                }
+            }
+        }
+    }
+}

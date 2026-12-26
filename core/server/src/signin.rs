@@ -33,8 +33,12 @@ pub struct SignIn {
     pub access: crate::passes::Throttle,
     /// The event log; off in most tests.
     pub log: crate::logbook::Logbook,
+    /// Reading the event log (`routes::events`).
+    pub events: crate::routes::events::Reads,
     /// The way to the administrators' mailbox, if a mail server is set.
     pub mailer: Option<std::sync::Arc<crate::mail::Mailer>>,
+    /// Dangerous acts: wishes and their approval.
+    pub acts: std::sync::Arc<crate::acts::Engine>,
     failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
 }
 
@@ -45,7 +49,9 @@ impl Default for SignIn {
             passes: Default::default(),
             access: crate::passes::Throttle::named("requests for access"),
             log: Default::default(),
+            events: Default::default(),
             mailer: None,
+            acts: std::sync::Arc::new(crate::acts::Engine::without_factor("")),
             failures: Default::default(),
         }
     }
@@ -54,6 +60,12 @@ impl Default for SignIn {
 impl SignIn {
     pub fn with_mailer(mailer: Option<std::sync::Arc<crate::mail::Mailer>>) -> SignIn {
         SignIn { mailer, ..Default::default() }
+    }
+
+    /// The same, with the acts of this server.
+    pub fn with_acts(mut self, acts: std::sync::Arc<crate::acts::Engine>) -> SignIn {
+        self.acts = acts;
+        self
     }
 
     /// The same, writing into the event log.

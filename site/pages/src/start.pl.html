@@ -1,0 +1,53 @@
+<section class="k-band k-orange k-title k-with">
+<div>
+<h1>{{cut:{{before}}Własny serwer{{/before}}{{after}}Dwie drogi{{/after}}}}</h1>
+{{before}}
+<p class="lead">Wydania jeszcze nie ma, a publicznego serwera do wypróbowania też nie. Dziś można postawić własny serwer KOVAL‑a ze źródeł, na Linuksie.</p>
+{{/before}}
+{{after}}
+<p class="lead">KOVAL potrzebuje serwera, a publicznego nie ma. Albo ktoś, kto ma serwer, da Ci kod, albo stawiasz własny. W obu przypadkach potrzebny jest Linux.</p>
+<p class="k-go"><a class="k-main" href="#code">Mam kod</a> <a href="#server">Chcę własny serwer</a></p>
+{{/after}}
+</div>
+{{pic:mascot/measuring}}
+</section>
+
+<section>
+<h2>Potrzebne są dwa komputery</h2>
+<div class="k-two">
+<div><h3>Ten, który buduje</h3><ul><li>64-bitowy PC (x86-64)</li><li>Linux z systemd</li><li>procesor, który uruchamia maszyny wirtualne, z tą funkcją włączoną w BIOS-ie (w Linuksie nazywa się KVM)</li><li>około 8 GB wolnego dysku na każde budowanie i więcej na obrazy</li><li><code>rustup</code> oraz Docker z wtyczką compose, chyba że masz własnego dostawcę tożsamości do logowania</li></ul></div>
+<div><h3>Ten, na którym program działa</h3><ul><li>Linux, na PC w prawie każdym wieku: <a href="/pl/compat/">czy zadziała na moim?</a></li><li>albo ARM, dla programów napisanych w Ruście</li><li>wcześniej nie trzeba instalować nic oprócz <code>curl</code></li></ul></div>
+</div>
+<p>Może to być jeden i ten sam komputer.</p>
+</section>
+
+{{after}}
+<section>
+<h2 id="code">Mam kod</h2>
+<p>Osoba, która prowadzi serwer, przysyła Ci linię do wklejenia i kod. Kod działa raz, przez dziesięć minut i dla jednego programu.</p>
+<ol class="k-steps">
+<li>Wklej linię do terminala na komputerze z Linuksem. Wygląda tak, z adresem tego serwera i programu:
+<pre tabindex="0" role="region" aria-label="Linia do wklejenia">curl -fsS 'https://SERWER/install/PROGRAM' | sh</pre></li>
+<li>Wpisz kod. Instalator pokaże, kto go zrobił. Ta osoba zobaczy, jaki masz komputer.</li>
+<li>Poczekaj. Komputer zostanie zmierzony, a serwer zbuduje program pod niego. Mały program to minuty, duży trwa dużo dłużej.</li>
+</ol>
+<p>Program trafia do Twojego folderu domowego, do <code>~/.local/bin</code>. Zanim instalator zastąpi coś, czego sam nie wgrał, pokazuje listę i pyta.</p>
+<p>Linia zakończona <code>| sh</code> uruchamia wszystko, co przyśle ten serwer. Używaj jej tylko, gdy wiesz, czyj on jest. Plik można też najpierw zapisać i przeczytać.</p>
+</section>
+{{/after}}
+
+<section>
+<h2 id="server">{{after}}Chcę własny serwer{{/after}}{{before}}Krok po kroku{{/before}}</h2>
+<ol class="k-steps">
+<li>Pobierz źródła i pozwól kreatorowi się rozejrzeć. To niczego nie zmienia. Powie, co już jest, a czego brakuje.
+<pre tabindex="0" role="region" aria-label="Polecenia: pobranie źródeł i sprawdzenie">git clone {{repo}}
+cd KOVAL
+deploy/setup.sh --check</pre></li>
+<li>Zbuduj jądro i obrazy maszyn wirtualnych. Nikt ich nie publikuje, więc robi się je samemu: jeden obraz dla programów w Ruście, drugi dla C i C++. Na naszym Core i5 z 2012 roku obraz zajmuje około kwadransa. <a href="{{repo}}/blob/main/docs/install.md">Jak zbudować obrazy (po angielsku)</a>.</li>
+<li>Uruchom kreator. Zada kilka pytań, pokaże cały plan i zapyta jeszcze raz, zanim cokolwiek zrobi. Mówi po polsku i po angielsku.
+<pre tabindex="0" role="region" aria-label="Polecenie: kreator">deploy/setup.sh</pre></li>
+</ol>
+<p>Na koniec masz konto z drugim składnikiem, polecenie <code>koval</code> i pierwszy program do wypróbowania. Gdy kreator stanie, uruchom go jeszcze raz: pominie to, co już zrobione. Istniejącej instalacji nie nadpisuje.</p>
+<p>Kreator ustawia serwer dla komputera, na którym stoi. Adres dostępny dla innych wymaga pośrednika z szyfrowaniem, a to już trzeba zrobić samemu.</p>
+<p>Wszystkie szczegóły: <a href="{{repo}}/blob/main/docs/install.md">instrukcja instalacji (po angielsku)</a>. Coś stanęło? <a href="/pl/help/">Pomoc i zgłoszenia</a>.</p>
+</section>

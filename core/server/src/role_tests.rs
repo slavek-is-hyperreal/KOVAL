@@ -374,7 +374,7 @@ async fn an_auditor_reads_under_admin_what_the_role_says() {
     let key = TestKey::new("k1", true);
     let idp = Idp::start(&[&key]).await;
     let mut file = local(&idp.issuer, "ES384", json!([person("audit", &["auditor"])]));
-    file["roles"]["auditor"]["allow"] = json!(["self.read", "job.read:all"]);
+    file["roles"]["auditor"]["allow"] = json!(["self.read", "job.read:all", "audit.read"]);
     let file = File::new(&file);
     let (app, conn) = auth_app(settings(file.verifier()));
     let token = |sub: &str, roles: &[&str]| key.mint(&with(&with(&idp.claims(roles), "azp", json!("koval-cli")), "sub", json!(sub)));
@@ -400,6 +400,14 @@ async fn an_auditor_reads_under_admin_what_the_role_says() {
     }
     for uri in ["/admin/tokens", "/admin/access/invitations", "/admin/access/requests"] {
         assert_eq!(get(&app, uri, &audit).await.status, 403, "{uri}");
+    }
+    // Everybody's event log, and no change of anything.
+    for uri in ["/events".to_string(), "/admin/events".to_string(), format!("/admin/build/{job}/events")] {
+        assert_eq!(get(&app, &uri, &audit).await.status, 200, "{uri}");
+    }
+    assert_eq!(get(&app, &format!("/build/{job}/events"), &audit).await.status, 404);
+    for (method, uri) in [("DELETE", "/admin/tokens/1"), ("POST", "/admin/tokens/1/restore"), ("POST", "/admin/access/invitations"), ("POST", "/build")] {
+        assert_eq!(ask(&app, method, uri, &audit, Value::Null).await.status, 403, "{method} {uri}");
     }
 }
 
@@ -673,6 +681,10 @@ async fn a_request_for_access_from_the_invitation_to_the_role() {
     no_store(&wrong);
     assert_eq!((wrong.status, &wrong.body["reason"], &wrong.body["code"]), (403, &json!("wrong_password"), &json!("KV-A0003")));
     assert_eq!(ask(&app, "POST", "/access/request", &ola, json!({"code": "x"})).await.status, 422);
+    for body in [json!("marker-7315"), json!({"password": 7315})] {
+        let a = ask(&app, "POST", "/access/request", &ola, body).await;
+        assert_eq!((a.status, a.body.to_string().contains("7315")), (422, false), "{}", a.body);
+    }
     assert_eq!(ask(&app, "POST", "/access/request", &ola, json!({"password": "x".repeat(5000)})).await.status, 413);
     let asked = ask(&app, "POST", "/access/request", &ola, json!({"password": password})).await;
     assert_eq!((asked.status, &asked.body["number"]), (201, &json!("2002")));

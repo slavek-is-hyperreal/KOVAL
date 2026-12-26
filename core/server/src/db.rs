@@ -223,6 +223,8 @@ fn migrate_jobs_status_check(conn: &Connection) -> Result<(), rusqlite::Error> {
 
 pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
     let conn = Connection::open(path)?;
+    // First of all: it refuses a database of a newer server.
+    crate::plugins::tables::migrate(&conn)?;
     
     // Enable foreign keys
     conn.execute("PRAGMA foreign_keys = ON;", [])?;
@@ -242,6 +244,7 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
     crate::passes::migrate(&conn)?;
     crate::access_request::migrate(&conn)?;
     crate::mail::migrate(&conn)?;
+    crate::acts::migrate(&conn)?;
 
     conn.execute(
         "CREATE TABLE IF NOT EXISTS jobs (
@@ -643,17 +646,20 @@ pub fn token_exists(conn: &Connection, id: i64) -> Result<bool, rusqlite::Error>
 /// running jobs, which the caller asks to stop.
 pub fn revoke_token(conn: &Connection, id: i64) -> Result<Vec<String>, rusqlite::Error> {
     let tx = conn.unchecked_transaction()?;
-    tx.execute("UPDATE tokens SET is_active = 0 WHERE id = ?1", params![id])?;
-    end_work_of(&tx, id)?;
-    // The reason is stored now, so that it is known also after a restart.
-    tx.execute("UPDATE jobs SET error_msg = ?2 WHERE token_id = ?1 AND status = 'building'", params![id, crate::worker::OWNER_REVOKED_MSG])?;
-    let running = {
-        let mut stmt = tx.prepare("SELECT id FROM jobs WHERE token_id = ?1 AND status = 'building'")?;
-        let ids = stmt.query_map(params![id], |r| r.get(0))?;
-        ids.collect::<Result<Vec<String>, _>>()?
-    };
+    let running = revoke_in(&tx, id)?;
     tx.commit()?;
     Ok(running)
+}
+
+/// [`revoke_token`] inside the caller's transaction.
+pub fn revoke_in(tx: &Connection, id: i64) -> Result<Vec<String>, rusqlite::Error> {
+    tx.execute("UPDATE tokens SET is_active = 0 WHERE id = ?1", params![id])?;
+    end_work_of(tx, id)?;
+    // The reason is stored now, so that it is known also after a restart.
+    tx.execute("UPDATE jobs SET error_msg = ?2 WHERE token_id = ?1 AND status = 'building'", params![id, crate::worker::OWNER_REVOKED_MSG])?;
+    let mut stmt = tx.prepare("SELECT id FROM jobs WHERE token_id = ?1 AND status = 'building'")?;
+    let ids = stmt.query_map(params![id], |r| r.get(0))?;
+    ids.collect()
 }
 
 /// Ends the waiting jobs and deactivates the webhooks of one principal.
@@ -1208,7 +1214,15 @@ pub enum RestoreOutcome {
 /// Re-activates a blocked Keycloak principal row and records who did it. It
 /// starts with no waiting jobs and no webhooks.
 pub fn restore_principal(conn: &Connection, id: i64, by: &str, at: &str) -> Result<RestoreOutcome, rusqlite::Error> {
-    let row: Option<(Option<String>, i64)> = conn
+    let tx = conn.unchecked_transaction()?;
+    let outcome = restore_in(&tx, id, by, at)?;
+    tx.commit()?;
+    Ok(outcome)
+}
+
+/// [`restore_principal`] inside the caller's transaction.
+pub fn restore_in(tx: &Connection, id: i64, by: &str, at: &str) -> Result<RestoreOutcome, rusqlite::Error> {
+    let row: Option<(Option<String>, i64)> = tx
         .query_row("SELECT subject, is_active FROM tokens WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
     match row {
@@ -1216,13 +1230,11 @@ pub fn restore_principal(conn: &Connection, id: i64, by: &str, at: &str) -> Resu
         Some((None, _)) => Ok(RestoreOutcome::NotAPrincipal),
         Some((Some(_), 1)) => Ok(RestoreOutcome::AlreadyActive),
         Some((Some(_), _)) => {
-            let tx = conn.unchecked_transaction()?;
-            end_work_of(&tx, id)?;
+            end_work_of(tx, id)?;
             tx.execute(
                 "UPDATE tokens SET is_active = 1, restored_by = ?1, restored_at = ?2 WHERE id = ?3 AND subject IS NOT NULL",
                 params![by, at, id],
             )?;
-            tx.commit()?;
             Ok(RestoreOutcome::Restored)
         }
     }
@@ -1291,14 +1303,16 @@ pub fn get_recent_jobs_all(
 
 // BUILD_CACHE QUERIES
 
-/// The job stored under `cache_key` in the cache of `owner`.
+/// The job stored under `cache_key` in the cache of `owner`, unless a plugin
+/// that took part in it is not enabled now.
 pub fn get_cache_entry(conn: &Connection, owner: i64, cache_key: &str) -> Result<Option<String>, rusqlite::Error> {
     conn.query_row(
         "SELECT job_id FROM user_cache WHERE token_id = ?1 AND cache_key = ?2",
         params![owner, cache_key],
         |row| row.get(0),
     )
-    .optional()
+    .optional()?
+    .map_or(Ok(None), |job: String| Ok(crate::plugins::run::cache_may_serve(conn, &job)?.then_some(job)))
 }
 
 /// Stores a job's result in the cache of the job's owner, taken from the job

@@ -18,7 +18,8 @@ GONE = re.compile(r"(andn|bextr|blsi|blsmsk|blsr|bzhi|mulx|pdep|pext|rorx|sarx|s
                   r"p?blendv?(p[sd]|b|w)|extractps|insertps|movntdqa|packusdw|pcmp(eq|gt)q|pextr[bdq]|pinsr[bdq]|pm(ax|in)(s[bd]|u[wd])|"
                   r"pmov[sz]x[bwd]+q?|pmuldq|pmulld|round[ps][sd]|mpsadbw|phminposuw)[bwlq]?\b")
 STACK = re.compile(r"^(-?0x[0-9a-f]+)?\(%[re]sp\)$")
-cases = [l.split("\t", 1)[1].strip() for l in open(sys.argv[2]) if re.match(r"@P@\d+:", l)]
+lines = open(sys.argv[2]).read().split("\n")
+cases = [lines[i + 1].strip() for i, l in enumerate(lines) if re.match(r"@P@\d+:", l)]
 code, cur = {}, None
 for l in open(sys.argv[1]):
     m = re.match(r"[0-9a-f]+ <R_(\d+)>:", l)

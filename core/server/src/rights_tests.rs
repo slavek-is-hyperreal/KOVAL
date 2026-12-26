@@ -114,6 +114,42 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("GET",    "/admin/access/requests",               "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
     ("DELETE", "/admin/access/requests/{request}",     "other",   [401, 401, 403, 403, 403, 204, 403, 403, 403, 204, 403]),
     ("DELETE", "/admin/access/requests/{request}",     "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("GET",    "/plugins",                             "",        [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
+    ("GET",    "/admin/plugins",                       "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("POST",   "/admin/plugins/import",                "",        [401, 401, 403, 403, 403, 422, 403, 403, 403, 422, 403]),
+    ("GET",    "/admin/plugins/{plugin}",              "other",   [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/plugins/{plugin}",              "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("DELETE", "/admin/plugins/{plugin}",              "other",   [401, 401, 403, 403, 403, 204, 403, 403, 403, 204, 403]),
+    ("DELETE", "/admin/plugins/{plugin}",              "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("POST",   "/admin/plugins/{plugin}/disable",      "other",   [401, 401, 403, 403, 403, 204, 403, 403, 403, 204, 403]),
+    ("POST",   "/admin/plugins/{plugin}/disable",      "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    // The event log.
+    ("GET",    "/events",                               "",        [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
+    ("GET",    "/build/{job}/events",                   "own",     [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
+    ("GET",    "/build/{job}/events",                   "other",   [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
+    ("GET",    "/build/{job}/events",                   "missing", [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
+    ("GET",    "/admin/events",                         "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/events",             "own",     [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/events",             "other",   [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/build/{job}/events",             "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    // One's own wishes. Text and approval are only for a proven panel or koval, which nobody can be yet.
+    ("POST",   "/acts",                               "",        [401, 401, 403, 403, 403, 202, 403, 403, 202, 403, 403]),
+    ("GET",    "/acts",                               "",        [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    ("GET",    "/acts/{act}",                         "own",     [401, 401, 403, 200, 200, 200, 403, 403, 200, 403, 403]),
+    ("GET",    "/acts/{act}",                         "other",   [401, 401, 403, 404, 404, 404, 403, 403, 404, 403, 403]),
+    ("GET",    "/acts/{act}",                         "missing", [401, 401, 403, 404, 404, 404, 403, 403, 404, 403, 403]),
+    ("POST",   "/acts/{act}/show",                    "own",     [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    ("POST",   "/acts/{act}/show",                    "other",   [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    ("POST",   "/acts/{act}/show",                    "missing", [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    ("POST",   "/acts/{act}/approve",                 "own",     [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    ("POST",   "/acts/{act}/approve",                 "other",   [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    ("POST",   "/acts/{act}/approve",                 "missing", [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    ("POST",   "/acts/{act}/refuse",                  "own",     [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    ("POST",   "/acts/{act}/refuse",                  "other",   [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    ("POST",   "/acts/{act}/refuse",                  "missing", [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    ("POST",   "/acts/{act}/disown",                  "own",     [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    ("POST",   "/acts/{act}/disown",                  "other",   [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    ("POST",   "/acts/{act}/disown",                  "missing", [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
 ];
 
 struct Shared {
@@ -202,7 +238,8 @@ async fn send(w: &World, method: &str, uri: &str, bearer: Option<&str>, kind: &s
     if !kind.is_empty() {
         req = req.header("content-type", kind);
     }
-    let res = crate::router(w.state.clone()).oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+    let plugins = Arc::new(crate::plugins::store::Store::open(&w.dir.join("plugins")).unwrap());
+    let res = crate::router(w.state.clone()).layer(axum::Extension(plugins)).oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
     let (status, headers) = (res.status().as_u16(), res.headers().clone());
     // A log stream has no end; nothing here reads one.
     let body = if uri.ends_with("/stream") && status == 200 {
@@ -347,6 +384,28 @@ async fn cell(shared: &Shared, method: &str, path: &str, object: &str, caller: &
         }
     }
 
+    if uri.contains("{plugin}") {
+        // Only what waits can be thrown away, only what is on switched off.
+        let state = if method == "DELETE" { crate::plugins::State::Waiting } else { crate::plugins::State::Enabled };
+        let id = if object == "missing" { MISSING.to_string() } else { crate::plugins::tests::sample(&w.state.conn.lock().unwrap(), state) };
+        uri = uri.replace("{plugin}", &id);
+    }
+    if uri.contains("{act}") {
+        let client = match caller {
+            "build" => "koval-panel",
+            "gui-admin" => "gui",
+            _ => "koval-cli",
+        };
+        let number = if object == "missing" {
+            "none".to_string()
+        } else {
+            let conn = w.state.conn.lock().unwrap();
+            let who = crate::acts::Who { id: owner, client, standing: Default::default() };
+            w.state.auth.signin.acts.ask(&conn, &who, "rights.grant", "5", &json!({}), "").unwrap().number
+        };
+        uri = uri.replace("{act}", &number);
+    }
+
     let json_type = "application/json";
     let build = |phase: Value| {
         json!({"project": PROJECT, "git_ref": "main", "hardware": schema::HardwareProfile::default(), "pgo_phase": phase}).to_string()
@@ -354,9 +413,12 @@ async fn cell(shared: &Shared, method: &str, path: &str, object: &str, caller: &
     let (kind, body) = match (method, path) {
         ("POST", "/build") => (json_type, build(Value::Null)),
         ("POST", "/build?instrument") => (json_type, build(json!("instrument"))),
-        ("POST", "/plan" | "/forge/install" | "/webhooks" | "/admin/access/invitations") => (json_type, "{}".to_string()),
+        ("POST", "/plan" | "/forge/install" | "/webhooks" | "/admin/access/invitations" | "/admin/plugins/import") => (json_type, "{}".to_string()),
         ("POST", "/access/request") => (json_type, json!({"password": "AAAAA-AAAAA-AAAAA-AAAAA"}).to_string()),
         ("POST", "/install-codes") => (json_type, json!({"project": PROJECT, "ref": "main"}).to_string()),
+        ("POST", "/acts") => (json_type, json!({"act": "rights.grant", "object": "5"}).to_string()),
+        ("POST", "/acts/{act}/approve") => (json_type, json!({"snapshot": "x", "word": "x", "proof": {"phone": "123456"}}).to_string()),
+        ("POST", p) if p.starts_with("/acts/") => (json_type, json!({"proof": {"phone": "123456"}}).to_string()),
         ("POST", "/install-pass") => (json_type, json!({"code": "AAAA-AAAA", "project": PROJECT, "ref": "main"}).to_string()),
         ("POST", "/pgo/profiles/{job}") => ("multipart/form-data; boundary=X", "--X--\r\n".to_string()),
         _ => ("", String::new()),
@@ -425,7 +487,7 @@ fn every_row_names_actions_the_table_of_actions_has() {
     let pass: Vec<_> = ROUTES.iter().filter(|r| r.pass).map(|r| r.path).collect();
     assert_eq!(pass, ["/build/:id/status", "/build/:id/provenance", "/build/:id/binary", "/forge/install"]);
     let contents: Vec<_> = ROUTES.iter().filter(|r| r.contents).map(|r| r.path).collect();
-    assert_eq!(contents, ["/build/:id/log", "/build/:id/log/stream", "/build/:id/binary", "/admin/build/:id/log", "/admin/build/:id/log/stream", "/admin/build/:id/binary"]);
+    assert_eq!(contents, ["/build/:id/log", "/build/:id/log/stream", "/build/:id/binary", "/admin/build/:id/log", "/admin/build/:id/log/stream", "/admin/build/:id/binary", "/events", "/build/:id/events", "/admin/events", "/admin/build/:id/events"]);
     // Each route of one job has its twin, asked and noted in the same way.
     for own in ROUTES.iter().filter(|r| r.path.starts_with("/build/:id/")) {
         let twin = ROUTES.iter().find(|r| r.method == own.method && r.path == format!("/admin{}", own.path)).expect(own.path);

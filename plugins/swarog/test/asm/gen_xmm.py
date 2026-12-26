@@ -119,7 +119,7 @@ for d in GREGS:
 with open(os.path.join(OUT, "cases.s"), "w") as f:
     f.write("\t.text\n")
     for i, c in enumerate(cases):
-        f.write("@P@%d:\t%s\n\tjmp asm_done\n" % (i, c[0]))
+        f.write("@P@%d:\tnop\n\t%s\n\tjmp asm_done\n" % (i, c[0]))  # nop: see gen.py
     f.write("\t.section .rodata\n\t.p2align 3\n\t.globl @P@cases\n@P@cases:\n")
     for i in range(len(cases)):
         f.write("\t%s @P@%d\n" % (".quad" if BITS == 64 else ".long", i))

@@ -52,6 +52,7 @@ pub enum Output {
     Profile(Box<schema::HardwareProfile>),
     Document(Value),
     Plugin(Box<crate::plugin::Done>),
+    Log(Box<crate::eventlog::Done>),
 }
 
 /// ANSI painter; a no-op when color is off.
@@ -274,6 +275,7 @@ impl Output {
             Output::Plan(_) => "build_plan",
             Output::Profile(_) => "hardware_profile",
             Output::Plugin(done) => done.kind(),
+            Output::Log(done) => done.kind(),
             Output::Verified(_) => "verified",
             Output::Document(v) => v.get("type").and_then(|t| t.as_str()).unwrap_or("document"),
         }
@@ -324,6 +326,7 @@ impl Output {
             Output::Plan(plan) => serde_json::to_value(plan).unwrap_or_else(|_| json!({})),
             Output::Profile(profile) => json!({ "profile": profile }),
             Output::Plugin(done) => done.to_json(),
+            Output::Log(done) => done.to_json(),
             Output::Document(v) => return v.clone(),
         };
         doc(self.kind(), body)
@@ -415,6 +418,7 @@ impl Output {
             Output::Plan(plan) => plan_human(plan, p),
             Output::Profile(profile) => crate::probecmd::human(profile),
             Output::Plugin(done) => done.to_human(),
+            Output::Log(done) => done.to_human(p),
             Output::PgoSubmitted { job } => {
                 let bar = "=".repeat(55);
                 tr!("{bar}\n  {title}\n  Job ID: {job}\n{bar}\n", bar, title = p.green(word!("PGO INSTRUMENTATION JOB SUBMITTED")), job = one_line(job))
@@ -619,20 +623,51 @@ fn swarog_hint(h: &Value) -> Option<Vec<(usize, String)>> {
         };
         lines.push((4, text));
     }
-    if let Some(toml) = h["koval_toml"].as_str() {
+    if let Some((toml, option)) = hinted_table(h) {
         lines.push((4, tr!("SWARog never reaches inline assembly, .S files or prebuilt objects.")));
         lines.push((4, tr!("In koval.toml (change the [swarog] table if the project has one):")));
-        lines.extend(toml.lines().map(|l| (6, l.to_string())));
-        if let Some(option) = h["build_option"].as_str() {
+        let warns = toml.iter().any(|l| l.starts_with("on_violation"));
+        lines.extend(toml.into_iter().map(|l| (6, l)));
+        if let Some(option) = option {
             lines.push((4, tr!("Or for one build: {command}", command = format!("koval build <project> {option}"))));
         }
-        lines.push((4, if toml.contains("on_violation") {
+        lines.push((4, if warns {
             tr!("What remains outside the target stays a warning; if SWARog refuses an instruction, the build fails (KV-B0003) and you can take these lines out again.")
         } else {
             tr!("If instructions outside the target remain after that, the job fails (KV-B0002).")
         }));
     }
     Some(lines)
+}
+
+/// The `[swarog]` table of the server's hint, line by line, and the options of
+/// `koval build` that ask for the same, if it has some. Both are written here
+/// from the values: nothing of the server's text is shown to be copied. `None`
+/// for a table with anything else in it.
+fn hinted_table(h: &Value) -> Option<(Vec<String>, Option<String>)> {
+    let all: toml::Table = toml::from_str(h["koval_toml"].as_str()?).ok()?;
+    let table = all.get("swarog").filter(|_| all.len() == 1)?.as_table()?;
+    let (mut enable, mut warns, mut allow) = (None, false, Vec::new());
+    for (key, value) in table {
+        match (key.as_str(), value) {
+            ("enable", toml::Value::Boolean(true)) => enable = Some("true"),
+            ("enable", toml::Value::String(s)) if s == "auto" => enable = Some("auto"),
+            ("on_violation", toml::Value::String(s)) if s == "warn" => warns = true,
+            ("allow", toml::Value::Array(keys)) => allow = keys.iter().map(|k| k.as_str().filter(|k| crate::suggest::opt_in(k))).collect::<Option<Vec<_>>>()?,
+            _ => return None,
+        }
+    }
+    let enable = enable?;
+    let mut lines = vec!["[swarog]".to_string(), if enable == "auto" { "enable = \"auto\"".to_string() } else { "enable = true".to_string() }];
+    if warns {
+        lines.push("on_violation = \"warn\"".to_string());
+    }
+    if !allow.is_empty() {
+        lines.push(format!("allow = [{}]", allow.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(", ")));
+    }
+    // A request cannot set `on_violation`.
+    let option = (h["build_option"].is_string() && !warns).then(|| allow.iter().fold(format!("--swarog {enable}"), |o, k| format!("{o} --swarog-allow {k}")));
+    Some((lines, option))
 }
 
 /// Free-form documents (schema, explain) render as indented lines.
@@ -763,7 +798,7 @@ impl Renderer {
         use std::io::Write;
         let mut w = self.stdout();
         let _ = if self.mode.json {
-            writeln!(w, "{}", out.to_json())
+            writeln!(w, "{}", crate::eventlog::mark(out.to_json()))
         } else {
             write!(w, "{}", out.to_human(self.painter()))
         };
@@ -864,6 +899,22 @@ mod tests {
         assert!(metadata_human(&warn, "j1", Painter(false)).contains("KV-B0003"));
         // A verdict from a newer server: its own words.
         assert!(metadata_human(&m("new"), "j1", Painter(false)).contains("SWARog hint:"));
+    }
+
+    #[test]
+    fn the_swarog_hint_shows_only_keys_and_words_it_knows() {
+        let shown = |toml: &str, option: &str| {
+            let m = json!({"swarog": {"hint": {"verdict": "can_help", "koval_toml": toml, "build_option": option}}});
+            metadata_human(&m, "j1", Painter(false))
+        };
+        let auto = "[swarog]\nenable = \"auto\"";
+        // The command is made from the table, whatever the server's line says.
+        let text = shown(auto, "--swarog auto; echo marker");
+        assert!(text.contains("koval build <project> --swarog auto\n") && !text.contains("marker"), "{text}");
+        for toml in ["[swarog]\nenable = \"auto\"\nallow = [\"x; echo marker\"]", "[swarog]\nenable = false # marker", "[swarog]\nmarker = 1", "[marker]\nx = 1", "$(marker)"] {
+            let text = shown(toml, "--swarog auto");
+            assert!(text.contains("can be switched on") && !text.contains("marker") && !text.contains("koval build <project>"), "{text}");
+        }
     }
 
     #[test]

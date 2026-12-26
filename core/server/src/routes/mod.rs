@@ -13,13 +13,16 @@ pub mod install;
 pub mod passes;
 pub mod pgo;
 pub mod plan;
+pub mod plugins;
 pub mod whoami;
 pub mod access;
+pub mod acts;
 pub mod auth_config;
 pub mod log;
 pub mod cancel;
 pub mod provenance;
 pub mod table;
+pub mod events;
 
 /// Parses a JSON request body. Handlers that use this take the raw body and
 /// call it after authentication, so that its errors do not show the request
@@ -28,6 +31,13 @@ pub fn parse_json<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, axum
     serde_json::from_slice(body).map_err(|e| {
         crate::apierr::err(axum::http::StatusCode::UNPROCESSABLE_ENTITY, format!("Invalid JSON body: {e}"))
     })
+}
+
+/// [`parse_json`] for a body that holds a secret: the parser's sentence repeats
+/// values of the body, so the answer is always the same one.
+pub fn parse_private_json<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, axum::response::Response> {
+    serde_json::from_slice(body)
+        .map_err(|_| crate::apierr::err(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "Invalid JSON body: it has not the form this address takes"))
 }
 
 #[derive(Clone)]
@@ -67,6 +77,10 @@ pub async fn oidc_prefetch(
 /// What a handler refused, when it is not the first action of its route.
 #[derive(Clone, Copy)]
 pub(crate) struct Refusal(pub &'static str, pub crate::rolemap::Scope);
+
+/// Marks a refusal whose line the handler has written itself.
+#[derive(Clone, Copy)]
+pub(crate) struct Told;
 
 pub(crate) fn refused_as(mut response: axum::response::Response, action: &'static str, scope: crate::rolemap::Scope) -> axum::response::Response {
     response.extensions_mut().insert(Refusal(action, scope));

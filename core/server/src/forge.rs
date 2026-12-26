@@ -285,6 +285,14 @@ pub fn build_config(hardware: &HardwareProfile, config: &KovalToml) -> BuildConf
     }
 }
 
+/// Variables that decide which programs, libraries or start-up files the tools
+/// of the build image use. Neither a rule's `env` nor a variable on make's
+/// command line (which make hands on to its commands) may set them.
+pub(crate) fn redirects_tools(name: &str) -> bool {
+    const TOOLS: &[&str] = &["PATH", "AS", "COMPILER_PATH", "GCC_EXEC_PREFIX", "CCC_OVERRIDE_OPTIONS", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "IFS"];
+    TOOLS.contains(&name) || name.starts_with("LD_")
+}
+
 /// Environment variables a project's `koval.toml` may not set: the
 /// server's own settings and secrets, values the server provides to the build
 /// (`KOVAL_HARDWARE_JSON`), the search path, and the dynamic loader's controls
@@ -295,11 +303,11 @@ pub fn build_config(hardware: &HardwareProfile, config: &KovalToml) -> BuildConf
 pub(crate) fn is_blocked_env(name: &str) -> bool {
     const SERVER: &[&str] = &[
         "KOVAL_DB", "KOVAL_ADMIN_TOKEN", "KOVAL_BCRYPT_COST", "KOVAL_PORT", "KOVAL_BIND",
-        "KOVAL_PUBLIC_URL", "KOVAL_RATE_LIMIT", "KOVAL_QUEUE_CAPACITY",
+        "KOVAL_PUBLIC_URL", "KOVAL_PANEL_URL", "KOVAL_RATE_LIMIT", "KOVAL_QUEUE_CAPACITY",
         "KOVAL_MAX_CONCURRENT_BUILDS", "KOVAL_BUILD_TIMEOUT_SECS", "KOVAL_FETCH_TIMEOUT_SECS",
         "KOVAL_MAX_CONCURRENT_PLANS", "KOVAL_PLAN_TIMEOUT_SECS",
         "KOVAL_ARTIFACTS_DIR", "KOVAL_SANDBOX", "KOVAL_JAIL_HELPER", "KOVAL_AUTH_MODE",
-        "KOVAL_HARDWARE_JSON", "KOVAL_LDFLAGS", "KOVAL_C_TARGET", "KOVAL_CC_FLAGS", "KOVAL_FETCH_SYSROOT", "KOVAL_LLVM_PROFDATA", "KOVAL_DATA_DIR",
+        "KOVAL_HARDWARE_JSON", "KOVAL_LDFLAGS", "KOVAL_C_TARGET", "KOVAL_CC_FLAGS", "KOVAL_SOURCE_DIR", "KOVAL_AS", "KOVAL_FETCH_SYSROOT", "KOVAL_LLVM_PROFDATA", "KOVAL_DATA_DIR",
     ];
     // SWAROG_*: SWARog's opt-ins, target and report come only from the
     // `[swarog]` table and the server (never through `env`).
@@ -318,8 +326,11 @@ pub(crate) fn is_blocked_env(name: &str) -> bool {
     let cargo_blocked = upper.starts_with("CARGO_")
         && !(upper == "CARGO_BUILD_JOBS"
             || (upper.starts_with("CARGO_PROFILE_") && !upper.ends_with("_RUSTFLAGS")));
-    upper == "PATH"
-        || upper.starts_with("LD_")
+    // `OUT` is where the build scripts leave the result; make's own settings
+    // are `[c] make_args`' to give.
+    const BUILD: &[&str] = &["OUT", "MAKEFLAGS", "GNUMAKEFLAGS", "MAKEFILES", "MFLAGS", "MAKEOVERRIDES"];
+    redirects_tools(&upper)
+        || BUILD.contains(&upper.as_str())
         || TOOLCHAIN.contains(&upper.as_str())
         || TOOLCHAIN_PREFIXES.iter().any(|p| upper.starts_with(p))
         || cargo_blocked

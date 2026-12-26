@@ -207,6 +207,6 @@ two old-IR checks of `bmi` (pdep/pext AutoUpgrade, removed `rcp28`) and the AES
 sentinel (1).
 
 Not done: the Rust intrinsic matrix (`rust-matrix/`) still defaults to LLVM 18 and was
-not run on 19 or 23 (the states of Rust functions on LLVM 23 come from `tools/x86matrix/rust_states.py`); 20 to 22 build and are untested; 16 and 17 do not build. GCC 13 at
+not run on 19 or 23 (the states of Rust functions on LLVM 23 come from `tools/x86matrix/rust_states.py`, their results from `rust_gentest.py`); 20 to 22 build and are untested; 16 and 17 do not build. GCC 13 at
 `-O2` (CMake `Release`) prints `-Wmaybe-uninitialized` for a few `Imm`/`Rc` locals of
 existing lowerings (all paths set them before use; not changed by the port).

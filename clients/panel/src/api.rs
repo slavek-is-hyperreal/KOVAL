@@ -1,7 +1,8 @@
 //! The panel's calls: KOVAL's HTTP API with the user's own token, and state
 //! pushes into OxiTerm sessions.
 
-use koval_client::{ErrorCode, KovalError};
+use koval_client::client::check_job_id;
+use koval_client::{ErrorCode, JobStatusView, KovalError};
 use serde::de::DeserializeOwned;
 use std::time::Duration;
 
@@ -28,6 +29,12 @@ async fn check(resp: reqwest::Response) -> Result<reqwest::Response, KovalError>
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// `/build/{id}/{what}`. The id is KOVAL's word, and one part of an address.
+fn job_path(job: &str, what: &str) -> Result<String, KovalError> {
+    check_job_id(job).map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("KOVAL names a bad job id: {}", e.message)))?;
+    Ok(format!("/build/{job}/{what}"))
+}
+
 impl Koval {
     pub fn new(base: &str) -> Result<Self, KovalError> {
         // no redirects: the bearer token goes to the configured server only
@@ -40,6 +47,7 @@ impl Koval {
         &self.base
     }
 
+    /// `path` is one of the panel's own; an address with a job in it comes from [`job_path`].
     pub async fn get<T: DeserializeOwned>(&self, path: &str, token: Option<&str>) -> Result<T, KovalError> {
         let mut r = self.http.get(format!("{}{path}", self.base)).timeout(TIMEOUT);
         if let Some(t) = token {
@@ -48,13 +56,20 @@ impl Koval {
         check(r.send().await.map_err(net)?).await?.json().await.map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("unexpected answer: {}", e.without_url())))
     }
 
-    pub async fn cancel(&self, job: &str, token: &str) -> Result<(), KovalError> {
-        check(self.http.post(format!("{}/build/{job}/cancel", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await.map(|_| ())
+    pub async fn status(&self, job: &str, token: &str) -> Result<JobStatusView, KovalError> {
+        self.get(&job_path(job, "status")?, Some(token)).await
+    }
+
+    /// Whether it stands in KOVAL's event log.
+    pub async fn cancel(&self, job: &str, token: &str) -> Result<bool, KovalError> {
+        let path = job_path(job, "cancel")?;
+        check(self.http.post(format!("{}{path}", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await.map(|r| !koval_client::events::not_written(r.headers()))
     }
 
     /// The log so far, as text. No log yet is an empty one.
     pub async fn log(&self, job: &str, token: &str) -> Result<String, KovalError> {
-        match check(self.http.get(format!("{}/build/{job}/log", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await {
+        let path = job_path(job, "log")?;
+        match check(self.http.get(format!("{}{path}", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await {
             Ok(r) => r.text().await.map_err(net),
             Err(e) if e.code == ErrorCode::NotFound => Ok(String::new()),
             Err(e) => Err(e),
@@ -63,7 +78,8 @@ impl Koval {
 
     /// The live log (`text/event-stream`), open until the job ends.
     pub async fn log_stream(&self, job: &str, token: &str) -> Result<EventStream, KovalError> {
-        let r = self.http.get(format!("{}/build/{job}/log/stream", self.base)).bearer_auth(token).header("accept", "text/event-stream");
+        let path = job_path(job, "log/stream")?;
+        let r = self.http.get(format!("{}{path}", self.base)).bearer_auth(token).header("accept", "text/event-stream");
         Ok(EventStream { resp: check(r.send().await.map_err(net)?).await?, buf: Vec::new() })
     }
 }

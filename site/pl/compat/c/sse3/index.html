@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>SSE3 w C i C++ - KOVAL</title>
+<meta name="description" content="12 funkcji i to, co się z każdą dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/compat/c/sse3/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/c/sse3/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/c/sse3/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="pl_PL">
+<meta property="og:title" content="SSE3 w C i C++ - KOVAL">
+<meta property="og:description" content="12 funkcji i to, co się z każdą dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem.">
+<meta property="og:url" content="https://koval.slavekm.pl/pl/compat/c/sse3/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-pl.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: na komputer, który masz">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Przejdź do treści</a>
+<header>
+  <a class="logo" href="/pl/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/pl/start/">Zacznij</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/pl/start/">Zacznij</a></li><li><a href="/pl/compat/" aria-current="true">Czy zadziała?</a></li><li><a href="/pl/trust/">Bezpieczeństwo</a></li><li><a href="/pl/blog/">Blog</a></li><li><a href="/compat/c/sse3/" hreflang="en" lang="en">English</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hatch-ground" width="7" height="7"/><rect class="hatch-line" width="3" height="7"/></pattern></defs></svg>
+<p class="crumbs"><a href="/pl/compat/">Czy zadziała?</a> › <a href="/pl/compat/c/">C</a>, <a href="/pl/compat/cpp/">C++</a></p>
+<h1>SSE3 w C i C++</h1>
+<p class="lead">12 funkcji i to, co się z każdą dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem.</p>
+<p class="dim">Co się buduje: zmierzone 24 grudnia 2026. Porównanie wyników: 22 grudnia 2026 – 25 grudnia 2026. Wydania jeszcze nie ma.</p>
+<ul class="pick pick-small"><li><b>Pentium M</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 83%, Prawie 0%, Buduje się, bez pewnego porównania 0%, Nie działa 17%"><g><title>Pewne: 83%</title><rect class="bar-sure" x="0%" y="0" width="83%" height="12"/></g><g><title>Nie działa: 17%</title><rect class="bar-missing" x="83%" y="9" width="17%" height="3"/></g></svg><span class="nums"><b>83%</b> się buduje, <b>83%</b> pewne</span></li><li><b>każdy x86-64</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 0%, Prawie 0%, Buduje się, bez pewnego porównania 83%, Nie działa 17%"><g><title>Buduje się, bez pewnego porównania: 83%</title><rect class="bar-builds" x="0%" y="0" width="83%" height="12" fill="url(#hatch)"/></g><g><title>Nie działa: 17%</title><rect class="bar-missing" x="83%" y="9" width="17%" height="3"/></g></svg><span class="nums"><b>83%</b> się buduje, <b>0%</b> pewne</span></li><li><b>Core 2</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 100%, Prawie 0%, Buduje się, bez pewnego porównania 0%, Nie działa 0%"><g><title>Pewne: 100%</title><rect class="bar-sure" x="0%" y="0" width="100%" height="12"/></g></svg><span class="nums"><b>100%</b> się buduje, <b>100%</b> pewne</span></li><li><b>Ivy Bridge</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 100%, Prawie 0%, Buduje się, bez pewnego porównania 0%, Nie działa 0%"><g><title>Pewne: 100%</title><rect class="bar-sure" x="0%" y="0" width="100%" height="12"/></g></svg><span class="nums"><b>100%</b> się buduje, <b>100%</b> pewne</span></li><li><b>Haswell</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 100%, Prawie 0%, Buduje się, bez pewnego porównania 0%, Nie działa 0%"><g><title>Pewne: 100%</title><rect class="bar-sure" x="0%" y="0" width="100%" height="12"/></g></svg><span class="nums"><b>100%</b> się buduje, <b>100%</b> pewne</span></li></ul>
+<details class="legend"><summary>Co znaczą oznaczenia</summary><ul><li><b>✓ Wbudowana</b>: procesor sam zna tę instrukcję.</li><li><b>✓ Działa</b>: zamienia ją SWARog albo kompilator, a sprawdzone wyniki są takie same jak z prawdziwej instrukcji.</li><li><b>✓ Jak w C</b>: w samym Ruście jeszcze nie porównana, ale porównano funkcję z C, która zamienia się w dokładnie te same wywołania, i wynik był taki jak z prawdziwej instrukcji.</li><li><b>≈ Prawie</b>: działa, ale wynik może się różnić przy nietypowych ustawieniach liczb zmiennoprzecinkowych albo dla wartości, które nie są liczbami (NaN).</li><li><b>~ Buduje się</b>: program się buduje, ale na tym procesorze wyniku jeszcze pewnie nie porównano.</li><li><b>! Na życzenie</b>: tylko gdy projekt o to poprosi.</li><li><b>✗ Jeszcze nie</b> i <b>✗ odmowa</b>: budowanie zatrzymuje się z komunikatem, który podaje nazwę funkcji. Kreska: funkcja nie istnieje dla tego procesora.</li><li><b>✗ Zły wynik</b>: program się buduje, ale test znalazł inny wynik niż z prawdziwej instrukcji.</li><li><b>? Nie sprawdzono</b>: nie zmierzyliśmy tego, więc nic nie twierdzimy.</li></ul></details>
+<h2>Dlaczego nie „pewne”</h2>
+<ul class="reasons"><li><b>a</b> Porównane na innym procesorze i tam dobre; na tym jeszcze nie.</li><li><b>b</b> Odmowa: instrukcja steruje procesorem albo systemem operacyjnym, na przykład zapisanym stanem, ochroną pamięci albo urządzeniami.</li></ul>
+<div class="x86map"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>każdy x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p>
+<h2>Arytmetyka</h2>
+<p><span><code>_mm_addsub_pd</code><small>Na pozycjach parzystych odejmuje, na nieparzystych dodaje: 2 × double <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_addsub_pd">Intel</a></small></span><b class="mark-ok">✓ <i>działa</i></b><b class="mark-part">~ <i>buduje się</i><sup>a</sup></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b></p>
+<p><span><code>_mm_addsub_ps</code><small>Na pozycjach parzystych odejmuje, na nieparzystych dodaje: 4 × float <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_addsub_ps">Intel</a></small></span><b class="mark-ok">✓ <i>działa</i></b><b class="mark-part">~ <i>buduje się</i><sup>a</sup></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b></p>
+<p><span><code>_mm_hadd_pd</code><small>Dodaje sąsiednie pary double z dwóch wektorów <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_hadd_pd">Intel</a></small></span><b class="mark-ok">✓ <i>działa</i></b><b class="mark-part">~ <i>buduje się</i><sup>a</sup></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b></p>
+<p><span><code>_mm_hadd_ps</code><small>Dodaje sąsiednie pary float z dwóch wektorów <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_hadd_ps">Intel</a></small></span><b class="mark-ok">✓ <i>działa</i></b><b class="mark-part">~ <i>buduje się</i><sup>a</sup></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b></p>
+<p><span><code>_mm_hsub_pd</code><small>Odejmuje sąsiednie pary double z dwóch wektorów <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_hsub_pd">Intel</a></small></span><b class="mark-ok">✓ <i>działa</i></b><b class="mark-part">~ <i>buduje się</i><sup>a</sup></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b></p>
+<p><span><code>_mm_hsub_ps</code><small>Odejmuje sąsiednie pary float z dwóch wektorów <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_hsub_ps">Intel</a></small></span><b class="mark-ok">✓ <i>działa</i></b><b class="mark-part">~ <i>buduje się</i><sup>a</sup></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b></p>
+<h2>Funkcje ogólne</h2>
+<p><span><code>_mm_monitor</code><small>Wskazuje adres, który ma obserwować MWAIT <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_monitor">Intel</a></small></span><b class="mark-no">✗ <i>odmowa</i><sup>b</sup></b><b class="mark-no">✗ <i>odmowa</i><sup>b</sup></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b></p>
+<p><span><code>_mm_mwait</code><small>Czeka na zapis pod obserwowany adres <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_mwait">Intel</a></small></span><b class="mark-no">✗ <i>odmowa</i><sup>b</sup></b><b class="mark-no">✗ <i>odmowa</i><sup>b</sup></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b></p>
+<h2>Odczyt z pamięci</h2>
+<p><span><code>_mm_lddqu_si128</code><small>Czyta 128 bitów z pamięci (dowolny adres) <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_lddqu_si128">Intel</a></small></span><b class="mark-ok">✓ <i>działa</i></b><b class="mark-part">~ <i>buduje się</i><sup>a</sup></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b></p>
+<h2>Przenoszenie</h2>
+<p><span><code>_mm_movedup_pd</code><small>Powiela każdy double z pozycji parzystej <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_movedup_pd">Intel</a></small></span><b class="mark-ok">✓ <i>działa</i></b><b class="mark-part">~ <i>buduje się</i><sup>a</sup></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b></p>
+<p><span><code>_mm_movehdup_ps</code><small>Powiela każdy float z pozycji nieparzystej <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_movehdup_ps">Intel</a></small></span><b class="mark-ok">✓ <i>działa</i></b><b class="mark-part">~ <i>buduje się</i><sup>a</sup></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b></p>
+<p><span><code>_mm_moveldup_ps</code><small>Powiela każdy float z pozycji parzystej <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_moveldup_ps">Intel</a></small></span><b class="mark-ok">✓ <i>działa</i></b><b class="mark-part">~ <i>buduje się</i><sup>a</sup></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b><b class="mark-own">✓ <i>wbudowana</i></b></p></div></div>
+</div>
+</main>
+<footer>
+<ul><li><a href="/pl/roadmap/">Roadmapa</a></li><li><a href="/pl/help/">Pomoc i zgłoszenia</a></li><li><a href="/pl/brand/">Księga znaku</a></li><li><a href="/pl/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a> (po angielsku)</li></ul>
+<p>Inne projekty</p><ul class="others"><li><a href="https://slavekm.pl/pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a></li></ul>
+<p>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.</p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>SSE2 in Rust: general Support - KOVAL</title>
+<meta name="description" content="4 functions and what happens to each on five processors when KOVAL builds with SWARog.">
+<link rel="canonical" href="https://koval.slavekm.pl/compat/rust/sse2/general-support/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/rust/sse2/general-support/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/rust/sse2/general-support/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="SSE2 in Rust: general Support - KOVAL">
+<meta property="og:description" content="4 functions and what happens to each on five processors when KOVAL builds with SWARog.">
+<meta property="og:url" content="https://koval.slavekm.pl/compat/rust/sse2/general-support/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/" aria-current="true">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/">Blog</a></li><li><a href="/pl/compat/rust/sse2/general-support/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hatch-ground" width="7" height="7"/><rect class="hatch-line" width="3" height="7"/></pattern></defs></svg>
+<p class="crumbs"><a href="/compat/">Will it work?</a> › <a href="/compat/rust/">Rust</a> › <a href="/compat/rust/sse2/">SSE2</a></p>
+<h1>SSE2 in Rust: general Support</h1>
+<p class="lead">4 functions and what happens to each on five processors when KOVAL builds with SWARog.</p>
+<p class="dim">What builds: measured on 24 December 2026. Results compared: 22 December 2026 – 25 December 2026. There is no release yet.</p>
+<ul class="pick pick-small"><li><b>Pentium M</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 100%, Almost 0%, Builds, not surely compared 0%, Does not work 0%"><g><title>Sure: 100%</title><rect class="bar-sure" x="0%" y="0" width="100%" height="12"/></g></svg><span class="nums"><b>100%</b> builds, <b>100%</b> sure</span></li><li><b>any x86-64</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 100%, Almost 0%, Builds, not surely compared 0%, Does not work 0%"><g><title>Sure: 100%</title><rect class="bar-sure" x="0%" y="0" width="100%" height="12"/></g></svg><span class="nums"><b>100%</b> builds, <b>100%</b> sure</span></li><li><b>Core 2</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 100%, Almost 0%, Builds, not surely compared 0%, Does not work 0%"><g><title>Sure: 100%</title><rect class="bar-sure" x="0%" y="0" width="100%" height="12"/></g></svg><span class="nums"><b>100%</b> builds, <b>100%</b> sure</span></li><li><b>Ivy Bridge</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 100%, Almost 0%, Builds, not surely compared 0%, Does not work 0%"><g><title>Sure: 100%</title><rect class="bar-sure" x="0%" y="0" width="100%" height="12"/></g></svg><span class="nums"><b>100%</b> builds, <b>100%</b> sure</span></li><li><b>Haswell</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 100%, Almost 0%, Builds, not surely compared 0%, Does not work 0%"><g><title>Sure: 100%</title><rect class="bar-sure" x="0%" y="0" width="100%" height="12"/></g></svg><span class="nums"><b>100%</b> builds, <b>100%</b> sure</span></li></ul>
+<details class="legend"><summary>What the marks mean</summary><ul><li><b>✓ Built in</b>: the CPU has the instruction.</li><li><b>✓ Works</b>: SWARog or the compiler replaces it, and the tested results equal those of the real instruction.</li><li><b>✓ As in C</b>: not compared in Rust itself yet, but the C function that turns into exactly the same calls was, with the same result as the real instruction.</li><li><b>≈ Almost</b>: it works, but the result can differ with unusual floating-point settings or with values that are not numbers (NaN).</li><li><b>~ Builds</b>: the program builds, but on this processor the result has not been compared reliably yet.</li><li><b>! On request</b>: only when the project asks for it.</li><li><b>✗ Not yet</b> and <b>✗ refused</b>: the build stops with a message that names the function. A dash: the function does not exist for that processor.</li><li><b>✗ Wrong result</b>: the program builds, but a test found another result than that of the real instruction.</li><li><b>? Not checked</b>: we have not measured it, so we say nothing.</li></ul></details>
+<div class="x86map"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>any x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p>
+<h2>General Support</h2>
+<p><span><code>_mm_clflush</code><small>Removes a cache line from the caches <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_clflush">Intel</a> <a href="https://doc.rust-lang.org/core/arch/x86_64/fn._mm_clflush.html">Rust</a></small></span><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b></p>
+<p><span><code>_mm_lfence</code><small>Barrier: later loads wait for earlier ones <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_lfence">Intel</a> <a href="https://doc.rust-lang.org/core/arch/x86_64/fn._mm_lfence.html">Rust</a></small></span><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b></p>
+<p><span><code>_mm_mfence</code><small>Barrier for reads and writes of memory <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_mfence">Intel</a> <a href="https://doc.rust-lang.org/core/arch/x86_64/fn._mm_mfence.html">Rust</a></small></span><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b></p>
+<p><span><code>_mm_pause</code><small>Hint that the program is waiting in a loop <a href="https://www.intel.com/content/www/us/en/docs/intrinsics-guide/index.html#text=_mm_pause">Intel</a> <a href="https://doc.rust-lang.org/core/arch/x86_64/fn._mm_pause.html">Rust</a></small></span><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b><b class="mark-own">✓ <i>built in</i></b></p></div></div>
+</div>
+</main>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
+</body>
+</html>

@@ -155,6 +155,34 @@ fn small_invite(m: MethodFilter) -> MethodRouter<AppState> {
     on(m, access::invite_handler.layer(DefaultBodyLimit::max(4096)))
 }
 
+/// The name of a file.
+fn small_import(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, plugins::import_handler.layer(DefaultBodyLimit::max(4096)))
+}
+
+/// A wish for a dangerous act; a publisher's file is the longest.
+fn act_ask(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, acts::ask_handler.layer(DefaultBodyLimit::max(crate::acts::MAX_VALUES + 4096)))
+}
+
+/// A proof.
+fn act_show(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, acts::show_handler.layer(DefaultBodyLimit::max(64 * 1024)))
+}
+
+/// A proof, a word and a plugin's secrets.
+fn act_approve(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, acts::approve_handler.layer(DefaultBodyLimit::max(64 * 1024)))
+}
+
+fn act_refuse(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, acts::refuse_handler.layer(DefaultBodyLimit::max(64 * 1024)))
+}
+
+fn act_disown(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, acts::disown_handler.layer(DefaultBodyLimit::max(64 * 1024)))
+}
+
 /// An address and a secret.
 fn small_webhook(m: MethodFilter) -> MethodRouter<AppState> {
     on(m, webhooks::register_webhook_handler.layer(DefaultBodyLimit::max(8192)))
@@ -199,6 +227,15 @@ pub static ROUTES: &[Route] = &[
     // Somebody without a role tells their number and uses an invitation password up.
     route(GET, "/access/request", Vouched("one's own number"), NoObject, h!(access::mine_handler)),
     route(POST, "/access/request", Vouched("asks for a role and gives none"), NoObject, small_ask),
+    // Dangerous acts: one's own wishes. The action itself stands in the body or
+    // in the wish, so the handlers look at it, and at the proofs.
+    route(POST, "/acts", Needs(&[("self.read", OWN)]), NoObject, act_ask).people_only(),
+    route(GET, "/acts", Needs(&[("self.read", OWN)]), NoObject, h!(acts::list_handler)).people_only(),
+    route(GET, "/acts/:number", Needs(&[("self.read", OWN)]), NotFound, h!(acts::status_handler)).people_only().polled(),
+    route(POST, "/acts/:number/show", Needs(&[("self.read", OWN)]), NotFound, act_show).people_only(),
+    route(POST, "/acts/:number/approve", Needs(&[("self.read", OWN)]), NotFound, act_approve).people_only(),
+    route(POST, "/acts/:number/refuse", Needs(&[("self.read", OWN)]), NotFound, act_refuse).people_only(),
+    route(POST, "/acts/:number/disown", Needs(&[("self.read", OWN)]), NotFound, act_disown).people_only(),
     // Things of others.
     route(GET, "/admin/jobs", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(jobs::list_jobs_handler)),
     route(GET, "/admin/build/:id/status", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(status::status_handler)).polled(),
@@ -209,13 +246,26 @@ pub static ROUTES: &[Route] = &[
     route(POST, "/admin/build/:id/cancel", Needs(&[("job.cancel", ALL)]), NeedsScopeAll, h!(cancel::cancel_handler)),
     route(GET, "/admin/tokens", Needs(&[("account.read", ALL)]), NeedsScopeAll, h!(tokens::list_tokens_handler)),
     route(DELETE, "/admin/tokens/:id", Needs(&[("account.block", ALL)]), NeedsScopeAll, h!(tokens::delete_token_handler)),
-    // Dangerous: as today until acts are approved (task 6a).
+    // Dangerous: as before until KOVAL's own factor is there; then only `POST /acts`.
     route(POST, "/admin/tokens/:id/restore", Needs(&[("rights.grant", ALL)]), NeedsScopeAll, h!(tokens::restore_token_handler)),
     route(POST, "/admin/access/invitations", Needs(&[("invite.write", ALL)]), NeedsScopeAll, small_invite).people_only(),
     route(GET, "/admin/access/invitations", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::invitations_handler)),
     route(DELETE, "/admin/access/invitations/:id", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::withdraw_handler)),
     route(GET, "/admin/access/requests", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::requests_handler)),
     route(DELETE, "/admin/access/requests/:id", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::close_handler)),
+    // Plugins (task 6). Consent, block, removal, publishers and policy are
+    // acts and have no route of their own.
+    route(GET, "/plugins", Needs(&[("plugin.read", Scope::Global)]), NoObject, h!(plugins::enabled_handler)),
+    route(GET, "/admin/plugins", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::list_handler)),
+    route(POST, "/admin/plugins/import", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, small_import),
+    route(GET, "/admin/plugins/:digest", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::show_handler)),
+    route(DELETE, "/admin/plugins/:digest", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::throw_away_handler)),
+    route(POST, "/admin/plugins/:digest/disable", Needs(&[("plugin.stop", ALL)]), NeedsScopeAll, h!(plugins::disable_handler)),
+    // The event log.
+    route(GET, "/events", Needs(&[("self.read", OWN)]), NoObject, h!(events::own_handler)).contents(),
+    route(GET, "/build/:id/events", Needs(&[("job.read", OWN)]), NotFound, h!(events::build_handler)).contents(),
+    route(GET, "/admin/events", Needs(&[("audit.read", ALL)]), NeedsScopeAll, h!(events::everybody_handler)).contents(),
+    route(GET, "/admin/build/:id/events", Needs(&[("audit.read", ALL)]), NeedsScopeAll, h!(events::build_handler)).contents(),
 ];
 
 /// What is wrong with a row, so that the server does not start with it.
@@ -327,7 +377,7 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     request.extensions_mut().insert(caller);
     let response = next.run(request).await;
     // What the handler itself refused has its line too.
-    if response.status() == StatusCode::FORBIDDEN {
+    if response.status() == StatusCode::FORBIDDEN && response.extensions().get::<Told>().is_none() {
         if let Needs(needs) = row.access {
             let (name, scope) = response.extensions().get::<Refusal>().map_or(needs[0], |r| (r.0, r.1));
             log.access(by, name, if scope == ALL { LogScope::All } else { LogScope::Own }, false, job.as_deref());
@@ -351,10 +401,10 @@ async fn job_of(row: &Route, request: &mut Request) -> Option<String> {
     id
 }
 
-/// Routes whose POST gives a right or starts a job.
+/// Routes whose POST gives a right, starts a job or brings a plugin in.
 fn gives(row: &Route) -> bool {
     let Needs(needs) = row.access else { return false };
-    needs.iter().any(|n| matches!(n.0, "job.create" | "pair.create" | "invite.write" | "rights.grant"))
+    needs.iter().any(|n| matches!(n.0, "job.create" | "pair.create" | "invite.write" | "rights.grant" | "plugin.import"))
 }
 
 /// The answer while the event log cannot be written.
@@ -378,7 +428,7 @@ fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, R
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     let mut caller = if row.pass && raw.starts_with(PASS_PREFIX) {
         let pass = passes::pass_of(state, &conn, raw, row.poll)?;
-        Caller { id: pass.owner, name: String::new(), kind: Kind::Pass, rights: Rights::of_pass(), others: false, until: None, pass: Some(pass) }
+        Caller { id: pass.owner, name: String::new(), kind: Kind::Pass, client: String::new(), rights: Rights::of_pass(), others: false, until: None, pass: Some(pass) }
     } else {
         let who = auth::authenticate(&state.auth, &conn, raw, crate::clock::now(), state.rate_limit_limit, row.poll).map_err(|e| {
             let mut response = auth::error_response(&e);
@@ -387,7 +437,7 @@ fn admit(state: &AppState, row: &Route, headers: &HeaderMap) -> Result<Caller, R
             }
             response
         })?;
-        Caller { id: who.token.id, name: who.token.name, kind: who.kind, rights: who.rights, others: false, until: who.until, pass: None }
+        Caller { id: who.token.id, name: who.token.name, kind: who.kind, client: who.client, rights: who.rights, others: false, until: who.until, pass: None }
     };
     for &(name, scope) in needs {
         if !caller.rights.allows(name, scope) {

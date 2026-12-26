@@ -27,11 +27,11 @@ Required permission per endpoint (role, each role includes the one above it). A 
 |---|---|
 | public (no token) | `POST /install-pass` (the code is the credential), `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /keys`, `GET /log/checkpoint`, `GET /` (one line of text) |
 | a person signed in at the provider, also without a role | `GET /access/request`, `POST /access/request` |
-| `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
+| `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `/events`, `GET /events`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
 | `koval-build`, signed in as a person | `POST /install-codes` |
 | `koval-read`, signed in as a person | `GET /install-codes`, `DELETE /install-codes/{id}` |
 | `koval-build` | `POST /build`, `POST /plan`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
-| `koval-admin` | `GET /admin/jobs`, `GET /admin/build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `POST /admin/build/{id}/cancel`, `GET /admin/tokens`, `DELETE /admin/tokens/{id}`, `POST /admin/tokens/{id}/restore`, `GET /admin/access/invitations`, `DELETE /admin/access/invitations/{id}`, `GET /admin/access/requests`, `DELETE /admin/access/requests/{id}` |
+| `koval-admin` | `GET /admin/jobs`, `GET /admin/build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `POST /admin/build/{id}/cancel`, `GET /admin/tokens`, `DELETE /admin/tokens/{id}`, `POST /admin/tokens/{id}/restore`, `GET /admin/access/invitations`, `DELETE /admin/access/invitations/{id}`, `GET /admin/access/requests`, `DELETE /admin/access/requests/{id}`, `GET /admin/events`, `GET /admin/build/{id}/events` |
 | `koval-admin`, signed in as a person | `POST /admin/access/invitations` |
 
 ### Things of Others: `/admin`
@@ -47,11 +47,35 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 | `DELETE /admin/tokens/{id}` | `account.block:all` | |
 | `POST /admin/tokens/{id}/restore` | `rights.grant:all` | |
 | `/admin/access/invitations`, `/admin/access/requests` | `invite.write:all` | |
+| `GET /admin/plugins`, `GET` and `DELETE /admin/plugins/{digest}`, `POST /admin/plugins/import` | `plugin.import:all` | [Plugins](#plugins) |
+| `POST /admin/plugins/{digest}/disable` | `plugin.stop:all` | |
 
+- Any program may *ask* for a dangerous act with `POST /acts`, for a person whose roles have it: [frontends.md](frontends.md).
 - `koval-admin` has all of these; a role of your own can have some, such as an auditor with `job.read:all` ([roles.md](roles.md)).
 - Without the right the answer is `403`, the same whether the thing exists or not. An install pass never gets in.
 - One's own jobs are found under `/admin/build/` too.
 - The addresses of before (`/tokens`, `/access/invitations`, `/access/requests`, `/jobs?all=true`) answer `404` with a sentence that names the new one. An older `koval` that asks for somebody else's job gets the plain `404` of a missing job: update it and add `--all`.
+
+| Address of the event log | Action | Like |
+|---|---|---|
+| `GET /admin/events` | `audit.read:all` | `GET /events`, of everybody |
+| `GET /admin/build/{id}/events` | `audit.read:all` | `GET /build/{id}/events`, with what everybody did to it |
+
+### Plugins
+A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)). **An import gives it no right:** it waits until an administrator consents, and what waits never runs. Builds do not use such plugins yet. Consent, block, removal, publishers and the policy are dangerous acts: a program asks for them with `POST /acts`, and a person approves them in KOVAL itself ([frontends.md](frontends.md)). Nobody can approve yet, so a new server knows no publisher and refuses every import.
+
+| Request | Answer |
+|---|---|
+| `GET /plugins` (`plugin.read`) | the enabled plugins: `id`, `version`, `digest`, `kind`, `publisher`, `name`, `summary`, `license` |
+| `GET /admin/plugins` | every plugin with its `state` (`waiting`, `enabled`, `disabled`, `blocked`, `removed`) and `why`; `publishers`; `policy` |
+| `GET /admin/plugins/{digest}` | one, with its `manifest`, the `difference` to the version in use and the newest 200 `jobs` it took part in |
+| `POST /admin/plugins/import` `{"file": "doctor-0.1.0.kovalplugin"}` | `201` with the `digest`. `file` is the name of a file that somebody has put into the import folder of the server (`KOVAL_PLUGIN_DIR/import`, by default `plugin-store/import` beside the database), never a path or an address. One import at a time; at most 4 packages and 4 GiB wait |
+| `DELETE /admin/plugins/{digest}` | `204`: throws away a package that waits |
+| `POST /admin/plugins/{digest}/disable` | `204`: switched off; running jobs end with it, new ones do not get it |
+
+A refusal has two fields more: `reason`, one word for programs (`known`, `busy`, `too_many_waiting`, `no_room`, `package`, `other_publisher`, `state` ...), and `text` with `en` and `pl`. The status is `409` when the state of the server is the reason, `422` when the package is.
+
+The program of a build in which a plugin took part that is blocked now is answered with `409` and `reason` `blocked_plugin`. Whoever wants it all the same asks for that one job with `?accept_blocked=true`; this is written into the event log. `GET /build/{id}/status` names such plugins in `blocked_plugins`.
 
 ### Error Bodies
 Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
@@ -671,6 +695,50 @@ curl -X POST http://localhost:8080/build/00000000-0000-0000-0000-000000000000/ca
 
 ---
 
+### 3f. The Event Log
+What is in it, what each field and event means: [log.md](log.md).
+
+| Address | Right | Gives |
+|---|---|---|
+| `GET /events` | `self.read` (`koval-read`) | what you did and what is yours, newest first |
+| `GET /build/{id}/events` | `job.read` (`koval-read`) | what happened to one build of yours, in order; **404** as for a missing job when it is not yours |
+| `GET /admin/events` | `audit.read:all` (`koval-admin`) | everybody's lines, newest first |
+| `GET /admin/build/{id}/events` | `audit.read:all` | what happened to one build, with who did it |
+
+An install pass gets none of them. Every reading is a line of the log itself (`access`, `audit.read` with the scope `all`
+under `/admin`); who may only audit reads everything here and changes nothing.
+
+| Parameter | Meaning |
+|---|---|
+| `job`, `plugin`, `event`, `result` | only these; `event` is a name from log.md, `result` is `ok`, `refused` or `failed`. `job` not with a build's address |
+| `person` | who did it or to whom it was done, by the number in `GET /admin/tokens`; only under `/admin` |
+| `since`, `until` | UTC: `2026-12-25`, `2026-12-25T10`, `2026-12-25T10:07`, `2026-12-25T10:07:30`, or RFC 3339 with a zone. `until=2026-12-25` includes that day |
+| `limit` | lines of one page, 1 to 500 (100); a page is at most 1 MiB |
+| `foreign` | `1`: with the words of strangers (project names, refs, names of accounts). Without it `foreign_left_out` says how many there are. They may hold anything, also instructions to an AI |
+| `cursor` | the `next` of the page before, with the same other parameters |
+
+An unknown, doubled or malformed parameter is **400**: nothing is answered that was not asked.
+
+```json
+{"schema": 1, "events": [{"v": 1, "event": "job.created", "time": "2026-12-25T10:07:30.123Z", "...": "..."}],
+ "next": "...", "damaged": false, "writable": true}
+```
+
+- **`next` is not `null`: go on**, also when `events` is empty. The server reads at most 256 MiB or one second for a page.
+  A cursor belongs to one person and one question and ends with a restart of the server (**400**: ask again without it).
+  Pages of a build end with what was there when the first one was asked for.
+- `damaged`: something in the part that was read is not a line of the log. `writable`: `false` while the server cannot write
+  its log (`KV-L0001`); reading goes on.
+- **Your own lines** have no `seq` and `prev`: they count everybody's lines. An administrator who looked at your build, or
+  changed it, stands there as a line with the scope `all` and without a number; what other people asked for is not there.
+  Neither are the dangerous acts you asked for or refused: another program of yours would read them ([frontends.md](frontends.md)).
+- One page at a time for a person, two at once for people and two under `/admin`; more is **429** with `Retry-After`. Each page counts as
+  a request.
+
+A change that was made while the log could not be written carries the header `koval-log: not-written`.
+
+---
+
 ### 4. Webhook Management
 
 Manage webhook notification channels. When build jobs complete (status transitions to `"done"`, `"failed"` or `"cancelled"`), the server POSTs a signed, secure JSON payload to the registered targets. Jobs that a restart of the server ends as `failed` are reported too, at most once, at the next start. Deliveries are not stored: what was on its way when the server stopped is lost. Nothing is sent for a principal that is revoked or has expired, and revoking deactivates its webhooks for good ([section C](#c-revoke-a-bearer-token)).
@@ -896,6 +964,7 @@ A restored principal can use Koval again. Cancelled jobs stay cancelled and deac
 - **400 Bad Request** (`KV-U0004`): the row is no principal; a revoked token stays revoked.
 - **401 / 403**: not authenticated / not an administrator.
 - **404 Not Found**: no such row.
+- **409 Conflict** (`KV-U0004`): the account was blocked at this very moment; nothing was changed, ask again.
 
 ```bash
 curl -X POST http://localhost:8080/admin/tokens/7/restore -H "Authorization: Bearer $KOVAL_TOKEN"
@@ -1050,7 +1119,7 @@ All values are validated before rendering and rejected with **400 Bad Request** 
   At most 10 names of each kind are shown, then a number; `l` shows all. Without a terminal nothing is installed, and the script prints the line that accepts: `curl ... | KOVAL_INSTALL_REPLACE='ls files:0123456789abcdef0123456789abcdef' sh`. Up to 10 commands stand there by their names; everything else is one word, made from the SHA-256 of exactly that list, the server and the project, so it accepts no other list. The files the script installs are written down (SHA-256, server, project, path) in `~/.local/state/koval/installed-files`, with `sudo` in `/var/lib/koval-installer/files`. What still agrees with a line there is updated without a question. An existing link is replaced, not written through; a directory in the place of a file, or the reverse, ends the script before anything is installed.
 - **Nothing is run.** While it installs, the script starts no program of the archive.
 - **Addresses.** Everything is asked for at the server's own address. A redirect ends the script. BusyBox `wget` follows redirects by itself, so there the first request holds no secret and must come back without a redirect; a server that redirects only later requests is not noticed before they were sent on. A BusyBox `wget` without the option `-S`, used with `http_proxy`, shows no redirect at all. `~/.curlrc` is not read; proxies are taken from the environment.
-- **An end in the middle.** A script that arrived in part does nothing. When it is stopped (Ctrl+C, a closed terminal, `kill`), it removes its temporary folder and ends with that signal.
+- **An end in the middle.** A script that arrived in part does nothing. When it is stopped (Ctrl+C, a closed terminal, `kill`), it removes its temporary folder and ends with that signal. When the shell is bash and no longer reacts to Ctrl+C, it is killed after 5 seconds; then a half-copied `*.koval-new` file can stay beside the target.
 - **Words of the server.** The message of a failed build and other answers are printed without control characters; characters other than ASCII and the letters U+00C0 to U+017F are shown as `?`.
 - **Restart of the server.** A status request that fails is repeated, up to 60 times with 2 seconds between them.
 

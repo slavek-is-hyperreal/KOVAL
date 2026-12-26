@@ -58,8 +58,9 @@ Sandbox levels, in order of preference:
 ## Making and examining a package (`koval plugin`)
 
 Done: the `.kovalplugin` file and the commands for its author and for the
-administrator. Not done: the server does not import plugins yet. All four
-commands work on local files and talk to no server.
+administrator. The server imports packages ([api.md](api.md#plugins)); not
+done: consent to them, and builds that use them. All four commands work on
+local files and talk to no server.
 
 ```sh
 koval plugin keygen --publisher acme --name "Acme tools" --keys ~/acme-keys

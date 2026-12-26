@@ -12,8 +12,8 @@
   --koval-size-h1: 2.1rem;
   --koval-line-body: 1.6;
   --koval-line-head: 1.2;
-  --koval-radius: .5rem;
-  --koval-radius-card: .6rem;
+  --koval-radius: 0;
+  --koval-radius-card: 0;
   --koval-border: 1px;
   --koval-focus-width: 2px;
   --koval-focus-gap: 2px;

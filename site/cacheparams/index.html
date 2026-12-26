@@ -3,33 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>CACHEPARAMS: a convention for cache-aware builds (draft 2)</title>
 <meta name="description" content="A small convention that lets one source tree build with sensible defaults everywhere, and with the measured cache sizes of the target when a build tool provides them.">
 <link rel="canonical" href="https://koval.slavekm.pl/cacheparams/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/cacheparams/">
 <link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/cacheparams/">
 <link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
 <link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
 <link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/logo/icon-180.png">
-<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="CACHEPARAMS: a convention for cache-aware builds (draft 2)">
+<meta property="og:description" content="A small convention that lets one source tree build with sensible defaults everywhere, and with the measured cache sizes of the target when a build tool provides them.">
+<meta property="og:url" content="https://koval.slavekm.pl/cacheparams/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<a class="skip" href="#main">Skip to the text</a>
 <header>
-  <a class="brand" href="/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
-  <nav><a href="/blog/">Blog</a><a href="/compat/">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/cacheparams/" hreflang="pl" lang="pl">Polski</a></nav>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/">Blog</a></li><li><a href="/pl/cacheparams/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
 </header>
-<main>
+<main id="main">
+<section class="k-title">
+<h1><span class="cut"><svg viewBox="-4 -108 727 136" width="291" height="54" aria-hidden="true"><path fill="currentColor" d="M48 -56L36 -66L23 -59L15 -39L21 -16L34 -9L49 -20L57 -9L34 7L10 -7L-2 -39L11 -70L38 -83L57 -66ZM61 0L93 -79L108 -73L77 6ZM109 -78L132 3L116 8L92 -73ZM80 -26L116 -30L117 -17L81 -15ZM178 -59L165 -67L150 -61L145 -39L152 -17L167 -10L179 -23L188 -14L169 6L142 -7L130 -38L138 -71L167 -83L186 -68ZM216 -74L215 3L198 2L200 -74ZM261 -72L257 5L241 5L243 -73ZM208 -41L250 -41L250 -31L208 -30ZM279 -76L280 2L264 2L263 -76ZM272 -81L308 -80L308 -70L272 -69ZM273 -46L302 -47L303 -35L274 -34ZM271 -9L308 -10L308 1L271 1ZM338 -76L335 -2L320 -3L322 -77ZM329 -79L357 -81L375 -55L358 -30L329 -31L329 -42L351 -42L358 -55L350 -68L328 -69ZM378 3L399 -77L414 -73L393 7ZM415 -76L444 -1L431 4L400 -70ZM392 -25L427 -30L428 -18L394 -14ZM470 -80L466 -0L450 -1L453 -81ZM462 -83L492 -81L511 -56L488 -34L462 -32L461 -43L482 -46L492 -57L484 -67L461 -70ZM489 -44L512 -2L499 6L476 -36ZM512 -3L535 -80L550 -76L527 1ZM549 -81L578 -4L563 2L534 -76ZM526 -30L562 -32L562 -22L527 -19ZM582 1L584 -76L601 -75L598 2ZM599 -77L627 -23L613 -16L585 -70ZM612 -23L635 -81L651 -74L626 -18ZM650 -78L658 0L640 2L635 -77ZM706 -60L690 -70L679 -61L679 -56L690 -48L717 -35L719 -10L693 9L665 -3L671 -16L691 -8L703 -17L702 -25L684 -36L664 -46L662 -70L690 -88L713 -72Z"/></svg></span><span class="sr">CACHEPARAMS</span></h1>
+<p class="k-sub">Write it once, build it for every cache</p>
 <p class="draft">Draft 2, 2026-12-22. Comments welcome on GitHub.</p>
-<h1>CACHEPARAMS: write it once, build it for every cache</h1>
 <p class="lead">Code that blocks a matrix product, sizes a buffer or pads against false sharing needs the cache sizes of the machine it runs on. Today every project hard-codes its own guesses, or detects them at run time, sometimes wrongly. There is no common way for a build tool to tell a project what the target has.</p>
 <p class="lead">CACHEPARAMS is a small convention for that. A plain build with no build tool involved compiles and runs with sensible defaults. A build tool that knows the target, such as KOVAL, sets a few variables, and the same code gets the measured values at compile time. Nothing in the project's build commands changes.</p>
 
+</section>
+
+<section>
 <h2>Draft 2: one solution, three parts</h2>
 <p>You should not have to adapt a program to hundreds of processors and disks. The probe measures the target, the library computes a good plan when the program is built, and the program tunes itself while it works. No tables of hardware in your code. The plan will cover the whole path of the data: disk, RAM, L3, L2, L1. How long the probe measures is a choice: a few seconds, about 30 seconds, or at most 5 minutes.</p>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table"><table>
   <tr><th>Part</th><th>What it does</th><th>State</th></tr>
   <tr><td><b>A. Values</b></td><td>The build tells the program the cache sizes of the target, with safe defaults.</td><td>works in C, C++ and Rust</td></tr>
   <tr><td><b>B. Loops</b></td><td>You write what to do with one piece of data; the library cuts the work into pieces.</td><td>designed</td></tr>
@@ -38,7 +57,7 @@
 
 <h2>What we measured</h2>
 <p>How many times faster a program is when it works in pieces of 32 KB instead of in one go. Medians of 3 to 5 runs on 22 December 2026; the results of the programs were identical. The EPYC is a shared virtual server, so its numbers are less exact.</p>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table"><table>
   <tr><th>Job</th><th>Celeron M (Eee PC)</th><th>i5-3450</th><th>i5-3450, four copies at once</th><th>AMD EPYC (Genoa)</th></tr>
   <tr><td>Prime numbers up to 100 million (40 million on the Celeron)</td><td>12.2&times;</td><td>11.2&times;</td><td>33.6&times;</td><td>4.0&times;</td></tr>
   <tr><td>Join of two tables</td><td>1.8&times;</td><td>2.0&times;</td><td>2.8&times;</td><td>1.5&times;</td></tr>
@@ -53,7 +72,7 @@
 
 <h2>Part A: the values</h2>
 <p>Integers, in bytes or counts, for one core. Set as environment variables and as <code>-D</code> macros with exactly these names.</p>
-<table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table"><table>
   <tr><th>Name</th><th>Meaning</th><th>Default</th></tr>
   <tr><td><code>CACHEPARAMS_VERSION</code></td><td>Version of the convention the provider used</td><td>1</td></tr>
   <tr><td><code>CACHEPARAMS_LINE_BYTES</code></td><td>Cache line size of L1D, a power of two</td><td>64</td></tr>
@@ -61,7 +80,7 @@
   <tr><td><code>CACHEPARAMS_L1D_BYTES</code>, <code>_L2_BYTES</code>, <code>_L3_BYTES</code></td><td>Size of one instance of that cache</td><td>32768, 262144, 2097152</td></tr>
   <tr><td><code>CACHEPARAMS_L1D_WAYS</code>, <code>_L2_WAYS</code>, <code>_L3_WAYS</code></td><td>Associativity</td><td>8, 8, 16</td></tr>
   <tr><td><code>CACHEPARAMS_L1D_SHARERS</code>, <code>_L2_SHARERS</code>, <code>_L3_SHARERS</code></td><td>Logical CPUs sharing one instance; one thread's share is bytes / sharers</td><td>1</td></tr>
-</table>
+</table></div>
 
 <h2>Rules</h2>
 <ul>
@@ -75,11 +94,11 @@
 
 <h2>How a project uses it</h2>
 <p>C and C++: include one header that supplies the defaults.</p>
-<pre>#include "cacheparams.h"
+<pre tabindex="0" role="region" aria-label="Code">#include "cacheparams.h"
 enum { KC = CACHEPARAMS_L1D_BYTES / 2 / sizeof(double) / 8 };
 struct alignas(CACHEPARAMS_PAD_BYTES) Counter { long n; };</pre>
 <p>Rust: a tiny crate with no dependencies and no build script. Cargo rebuilds by itself when the values change.</p>
-<pre>const KC: usize = cacheparams::L1D_BYTES / 2 / 8 / 8;
+<pre tabindex="0" role="region" aria-label="Code">const KC: usize = cacheparams::L1D_BYTES / 2 / 8 / 8;
 struct Panel&lt;const K: usize&gt;([f64; K]);
 type P = Panel&lt;KC&gt;;</pre>
 <p><code>CACHEPARAMS_MEASURED</code> (C) and <code>cacheparams::MEASURED</code> (Rust) say whether a provider gave the values, so a library can fall back to its own run-time detection when it did not.</p>
@@ -94,7 +113,12 @@ type P = Panel&lt;KC&gt;;</pre>
 <h2>Status</h2>
 <p>Draft 2. Part A is ready in the <a href="https://github.com/slavek-is-hyperreal/KOVAL/tree/main/cacheparams">KOVAL repository</a> under MIT or Apache-2.0, with a conformance test, and KOVAL gives the values to builds when a project asks for them. Everything written for Draft 1 stays valid. Parts B and C are built next, step by step; the steps are on the <a href="/roadmap/">roadmap</a>, the full text is in the <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/cacheparams/SPEC.md">specification</a>.</p>
 <p>The convention will be called stable when tuned loops stay within 5% of the best possible size on at least three processors, one of them with an L1 memory other than 32 KB. If a fixed 32 KB turns out to be as good everywhere, we will say so and reduce the convention to that advice.</p>
+</section>
 </main>
-<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
 </body>
 </html>

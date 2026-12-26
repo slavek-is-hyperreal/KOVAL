@@ -3,33 +3,52 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>CACHEPARAMS: konwencja buildów dopasowanych do pamięci podręcznej (szkic 2)</title>
 <meta name="description" content="Mała konwencja: ten sam kod buduje się wszędzie z rozsądnymi wartościami domyślnymi, a ze zmierzonymi rozmiarami pamięci podręcznej docelowej maszyny, gdy poda je narzędzie budujące.">
 <link rel="canonical" href="https://koval.slavekm.pl/pl/cacheparams/">
 <link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/cacheparams/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/cacheparams/">
 <link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
 <link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
 <link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/logo/icon-180.png">
-<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="pl_PL">
+<meta property="og:title" content="CACHEPARAMS: konwencja buildów dopasowanych do pamięci podręcznej (szkic 2)">
+<meta property="og:description" content="Mała konwencja: ten sam kod buduje się wszędzie z rozsądnymi wartościami domyślnymi, a ze zmierzonymi rozmiarami pamięci podręcznej docelowej maszyny, gdy poda je narzędzie budujące.">
+<meta property="og:url" content="https://koval.slavekm.pl/pl/cacheparams/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-pl.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: na komputer, który masz">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
+<a class="skip" href="#main">Przejdź do treści</a>
 <header>
-  <a class="brand" href="/pl/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
-  <nav><a href="/pl/blog/">Blog</a><a href="/pl/compat/">Zgodność</a><a href="/pl/roadmap/">Roadmapa</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/cacheparams/" hreflang="en" lang="en">English</a></nav>
+  <a class="logo" href="/pl/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/pl/start/">Zacznij</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/pl/start/">Zacznij</a></li><li><a href="/pl/compat/">Czy zadziała?</a></li><li><a href="/pl/trust/">Bezpieczeństwo</a></li><li><a href="/pl/blog/">Blog</a></li><li><a href="/cacheparams/" hreflang="en" lang="en">English</a></li></ul></nav>
 </header>
-<main>
+<main id="main">
+<section class="k-title">
+<h1><span class="cut"><svg viewBox="-4 -108 727 136" width="291" height="54" aria-hidden="true"><path fill="currentColor" d="M48 -56L36 -66L23 -59L15 -39L21 -16L34 -9L49 -20L57 -9L34 7L10 -7L-2 -39L11 -70L38 -83L57 -66ZM61 0L93 -79L108 -73L77 6ZM109 -78L132 3L116 8L92 -73ZM80 -26L116 -30L117 -17L81 -15ZM178 -59L165 -67L150 -61L145 -39L152 -17L167 -10L179 -23L188 -14L169 6L142 -7L130 -38L138 -71L167 -83L186 -68ZM216 -74L215 3L198 2L200 -74ZM261 -72L257 5L241 5L243 -73ZM208 -41L250 -41L250 -31L208 -30ZM279 -76L280 2L264 2L263 -76ZM272 -81L308 -80L308 -70L272 -69ZM273 -46L302 -47L303 -35L274 -34ZM271 -9L308 -10L308 1L271 1ZM338 -76L335 -2L320 -3L322 -77ZM329 -79L357 -81L375 -55L358 -30L329 -31L329 -42L351 -42L358 -55L350 -68L328 -69ZM378 3L399 -77L414 -73L393 7ZM415 -76L444 -1L431 4L400 -70ZM392 -25L427 -30L428 -18L394 -14ZM470 -80L466 -0L450 -1L453 -81ZM462 -83L492 -81L511 -56L488 -34L462 -32L461 -43L482 -46L492 -57L484 -67L461 -70ZM489 -44L512 -2L499 6L476 -36ZM512 -3L535 -80L550 -76L527 1ZM549 -81L578 -4L563 2L534 -76ZM526 -30L562 -32L562 -22L527 -19ZM582 1L584 -76L601 -75L598 2ZM599 -77L627 -23L613 -16L585 -70ZM612 -23L635 -81L651 -74L626 -18ZM650 -78L658 0L640 2L635 -77ZM706 -60L690 -70L679 -61L679 -56L690 -48L717 -35L719 -10L693 9L665 -3L671 -16L691 -8L703 -17L702 -25L684 -36L664 -46L662 -70L690 -88L713 -72Z"/></svg></span><span class="sr">CACHEPARAMS</span></h1>
+<p class="k-sub">Napisz raz, zbuduj pod każdą pamięć podręczną</p>
 <p class="draft">Szkic 2, 22 grudnia 2026. Uwagi mile widziane na GitHubie.</p>
-<h1>CACHEPARAMS: napisz raz, zbuduj pod każdą pamięć podręczną</h1>
 <p class="lead">Kod, który dzieli mnożenie macierzy na bloki, dobiera wielkość bufora albo wyrównuje dane przeciw false sharing, potrzebuje rozmiarów pamięci podręcznej maszyny, na której działa. Dziś każdy projekt wpisuje własne przypuszczenia albo wykrywa je w czasie działania, czasem błędnie. Nie ma wspólnego sposobu, żeby narzędzie budujące przekazało projektowi, co ma docelowa maszyna.</p>
 <p class="lead">CACHEPARAMS to mała konwencja właśnie do tego. Zwykły build, bez żadnego narzędzia, kompiluje się i działa z rozsądnymi wartościami domyślnymi. Narzędzie, które zna docelową maszynę, na przykład KOVAL, ustawia kilka zmiennych i ten sam kod dostaje zmierzone wartości przy kompilacji. Polecenia budowania projektu się nie zmieniają.</p>
 
+</section>
+
+<section>
 <h2>Szkic 2: jedno rozwiązanie, trzy części</h2>
 <p>Nie musisz dopasowywać programu do setek procesorów i dysków. Sonda zmierzy docelowy komputer, biblioteka obliczy dobry plan przy budowaniu, a program sam się dostroi podczas pracy. Bez tablic ze sprzętem w Twoim kodzie. Plan obejmie całą drogę danych: dysk, RAM, L3, L2, L1. Długość pomiaru jest do wyboru: kilka sekund, około 30 sekund albo najwyżej 5 minut.</p>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabela"><table>
   <tr><th>Część</th><th>Co robi</th><th>Stan</th></tr>
   <tr><td><b>A. Wartości</b></td><td>Przy budowaniu program dowiaduje się, jaką pamięć podręczną ma docelowa maszyna. Są bezpieczne wartości domyślne.</td><td>działa w C, C++ i Ruście</td></tr>
   <tr><td><b>B. Pętle</b></td><td>Piszesz, co zrobić z jedną porcją danych, a biblioteka dzieli pracę na porcje.</td><td>zaprojektowane</td></tr>
@@ -38,7 +57,7 @@
 
 <h2>Co zmierzyliśmy</h2>
 <p>Ile razy szybszy jest program, gdy pracuje porcjami po 32 KB, a nie za jednym zamachem. Mediany z 3 do 5 przebiegów, 22 grudnia 2026; wyniki programów były identyczne. EPYC to współdzielony serwer wirtualny, więc jego liczby są mniej dokładne.</p>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabela"><table>
   <tr><th>Zadanie</th><th>Celeron M (Eee PC)</th><th>i5-3450</th><th>i5-3450, cztery programy naraz</th><th>AMD EPYC (Genoa)</th></tr>
   <tr><td>Liczby pierwsze do 100 milionów (na Celeronie do 40 milionów)</td><td>12,2&times;</td><td>11,2&times;</td><td>33,6&times;</td><td>4,0&times;</td></tr>
   <tr><td>Łączenie dwóch tabel</td><td>1,8&times;</td><td>2,0&times;</td><td>2,8&times;</td><td>1,5&times;</td></tr>
@@ -53,7 +72,7 @@
 
 <h2>Część A: wartości</h2>
 <p>Liczby całkowite, w bajtach albo sztukach, dla jednego rdzenia. Podawane jako zmienne środowiskowe i jako makra <code>-D</code> o dokładnie tych nazwach.</p>
-<table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabela"><table>
   <tr><th>Nazwa</th><th>Znaczenie</th><th>Domyślnie</th></tr>
   <tr><td><code>CACHEPARAMS_VERSION</code></td><td>Wersja konwencji użyta przez dostawcę</td><td>1</td></tr>
   <tr><td><code>CACHEPARAMS_LINE_BYTES</code></td><td>Długość linii L1D, potęga dwójki</td><td>64</td></tr>
@@ -61,7 +80,7 @@
   <tr><td><code>CACHEPARAMS_L1D_BYTES</code>, <code>_L2_BYTES</code>, <code>_L3_BYTES</code></td><td>Rozmiar jednego egzemplarza tej pamięci</td><td>32768, 262144, 2097152</td></tr>
   <tr><td><code>CACHEPARAMS_L1D_WAYS</code>, <code>_L2_WAYS</code>, <code>_L3_WAYS</code></td><td>Skojarzeniowość</td><td>8, 8, 16</td></tr>
   <tr><td><code>CACHEPARAMS_L1D_SHARERS</code>, <code>_L2_SHARERS</code>, <code>_L3_SHARERS</code></td><td>Ile logicznych procesorów dzieli jeden egzemplarz; udział wątku to bajty / ta liczba</td><td>1</td></tr>
-</table>
+</table></div>
 
 <h2>Zasady</h2>
 <ul>
@@ -75,11 +94,11 @@
 
 <h2>Jak użyć w projekcie</h2>
 <p>C i C++: jeden nagłówek z wartościami domyślnymi.</p>
-<pre>#include "cacheparams.h"
+<pre tabindex="0" role="region" aria-label="Kod">#include "cacheparams.h"
 enum { KC = CACHEPARAMS_L1D_BYTES / 2 / sizeof(double) / 8 };
 struct alignas(CACHEPARAMS_PAD_BYTES) Counter { long n; };</pre>
 <p>Rust: mała biblioteka bez zależności i bez skryptu budowania. Cargo samo przebudowuje projekt, gdy wartości się zmienią.</p>
-<pre>const KC: usize = cacheparams::L1D_BYTES / 2 / 8 / 8;
+<pre tabindex="0" role="region" aria-label="Kod">const KC: usize = cacheparams::L1D_BYTES / 2 / 8 / 8;
 struct Panel&lt;const K: usize&gt;([f64; K]);
 type P = Panel&lt;KC&gt;;</pre>
 <p><code>CACHEPARAMS_MEASURED</code> (C) i <code>cacheparams::MEASURED</code> (Rust) mówią, czy dostawca podał wartości, więc biblioteka może wtedy wrócić do własnego wykrywania w czasie działania.</p>
@@ -94,7 +113,12 @@ type P = Panel&lt;KC&gt;;</pre>
 <h2>Stan</h2>
 <p>Szkic 2. Część A jest gotowa w <a href="https://github.com/slavek-is-hyperreal/KOVAL/tree/main/cacheparams">repozytorium KOVAL</a> na licencji MIT lub Apache-2.0, razem z testem zgodności, a KOVAL podaje te wartości przy budowaniu, gdy projekt o nie poprosi. Wszystko napisane dla szkicu 1 pozostaje ważne. Części B i C powstają teraz krok po kroku; kroki są w <a href="/pl/roadmap/">roadmapie</a>, a pełny tekst w <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/cacheparams/SPEC.md">specyfikacji</a>, po angielsku.</p>
 <p>Konwencja zostanie nazwana stabilną, gdy strojone pętle będą najwyżej o 5% wolniejsze od najlepszego możliwego rozmiaru na co najmniej trzech procesorach, w tym na jednym z pamięcią L1 inną niż 32 KB. Jeśli okaże się, że stałe 32 KB wszędzie wystarcza, napiszemy to i ograniczymy konwencję do tej rady.</p>
+</section>
 </main>
-<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/pl/">slavekm.pl</a></footer>
+<footer>
+<ul><li><a href="/pl/roadmap/">Roadmapa</a></li><li><a href="/pl/help/">Pomoc i zgłoszenia</a></li><li><a href="/pl/brand/">Księga znaku</a></li><li><a href="/pl/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a> (po angielsku)</li></ul>
+<p>Inne projekty</p><ul class="others"><li><a href="https://slavekm.pl/pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a></li></ul>
+<p>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.</p>
+</footer>
 </body>
 </html>

@@ -172,7 +172,8 @@ fn triggers(conn: &Connection) -> Result<(), rusqlite::Error> {
     trigger("log_request_closed", "UPDATE OF closed_at ON access_requests", "WHEN OLD.closed_at IS NULL AND NEW.closed_at IS NOT NULL", "'request.closed'", "NULL", "NULL", "NEW.id")?;
     trigger("log_break_glass", "INSERT ON tokens", "WHEN NEW.kind = 'break_glass'", "'break_glass.made'", "NULL", "NEW.id", "NULL")?;
     trigger("log_fetch", "UPDATE OF resolved_commit ON jobs", "WHEN NEW.resolved_commit IS NOT NULL", "'fetch'", "NEW.id", "NEW.token_id", "NULL")?;
-    trigger("log_cache_stored", "INSERT ON user_cache", "", "'cache.stored'", "NEW.job_id", "NEW.token_id", "NULL")
+    trigger("log_cache_stored", "INSERT ON user_cache", "", "'cache.stored'", "NEW.job_id", "NEW.token_id", "NULL")?;
+    crate::plugins::tables::log_triggers(conn)
 }
 
 /// Notes a line for what no trigger sees. A database without the table (a
@@ -189,6 +190,8 @@ pub fn note(conn: &Connection, kind: &str, job: Option<&str>, what: Option<&str>
 struct Book {
     /// `None`: it could not be opened; nothing that needs a line starts.
     log: Option<EventLog>,
+    /// Its files, for reading; also when it cannot be written.
+    dir: PathBuf,
     /// (principal, end of its token) already written as signed in.
     seen: Mutex<HashSet<(i64, Option<u64>)>>,
     healthy: AtomicBool,
@@ -234,7 +237,7 @@ impl Logbook {
                 (None, Vec::new())
             }
         };
-        let book = Logbook(Some(Arc::new(Book { log, seen: Default::default(), healthy: AtomicBool::new(true), warned: Default::default(), draining: Default::default() })));
+        let book = Logbook(Some(Arc::new(Book { log, dir, seen: Default::default(), healthy: AtomicBool::new(true), warned: Default::default(), draining: Default::default() })));
         let mut all = true;
         for act in begun {
             all &= book.resolve(conn, act);
@@ -257,6 +260,15 @@ impl Logbook {
         let done = begun.id.as_ref().is_some_and(|id| {
             conn.query_row("SELECT 1 FROM log_marks WHERE id = ?1", [id.as_str()], |_| Ok(())).optional().ok().flatten().is_some()
         });
+        // What waited for this act is not tried again.
+        if let (false, Some(snapshot)) = (done, &begun.sha384) {
+            if let Err(e) = crate::acts::not_done(conn, snapshot) {
+                // Left without an ending: the next start asks again.
+                eprintln!("event log: {}: {e}
+dziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
+                return false;
+            }
+        }
         self.log().is_some_and(|log| log.finish(&Entry::default(), begun, done))
     }
 
@@ -266,6 +278,11 @@ impl Logbook {
 
     fn log(&self) -> Option<&EventLog> {
         self.book()?.log.as_ref()
+    }
+
+    /// The folder of the log. Reading it takes no lock ([`koval_log::pages`]).
+    pub fn folder(&self) -> Option<&Path> {
+        self.book().map(|b| b.dir.as_path())
     }
 
     /// Whether something that gives rights, or starts a job, may happen now.
@@ -297,6 +314,37 @@ impl Logbook {
             // Taking rights away goes on even when the log cannot be written.
             Err(_) if act.need() == Need::Always => Ok(None),
             Err(_) => Err(()),
+        }
+    }
+
+    /// [`Logbook::begun`] for an object that has a name and no number.
+    #[allow(clippy::result_unit_err)]
+    pub fn begun_on(&self, by: i64, act: Act, object: Option<Ident>) -> Result<Option<Begun>, ()> {
+        let need = act.need();
+        let begun = match self.book() {
+            None => return Ok(None),
+            Some(book) => book.log.as_ref().and_then(|l| l.begun(&person(by), act, Factor::None, object, None, None).ok()),
+        };
+        if begun.is_none() && need != Need::Always { Err(()) } else { Ok(begun) }
+    }
+
+    /// Somebody asked for a program that a blocked plugin took part in.
+    pub fn blocked_result(&self, by: i64, others: bool, job: &str, given: bool) {
+        let entry = Entry { job: Uid::parse(job), ..person(by) };
+        self.record(&entry, Event::Access { action: Action::ArtifactRead, scope: if others { Scope::All } else { Scope::Own }, allowed: given, role: None, what: Ident::new("accept-blocked") });
+    }
+
+    /// The same for an act that a factor approved, with its snapshot. `None`:
+    /// not on disk, or there is no log at all; then it must not happen.
+    pub fn begun_with(&self, entry: &Entry, act: Act, factor: Factor, named: &crate::acts::act::Named, snapshot: Digest) -> Option<Begun> {
+        self.log()?.begun(entry, act, factor, named.object.clone(), named.target, Some((named.count, snapshot))).ok().filter(|b| b.id.is_some())
+    }
+
+    /// Adds words of a stranger, masked. Without a log they are left out.
+    pub fn foreign(&self, to: Foreign, key: ForeignKey, words: &str) -> Foreign {
+        match self.log() {
+            Some(log) => to.add(&log.masker(), key, words),
+            None => to,
         }
     }
 
@@ -567,6 +615,10 @@ fn line_of(conn: &Connection, masker: &Masker, note: &Note) -> Option<(Entry, Ev
         "webhook.ok" | "webhook.failed" => {
             let result = if note.kind == "webhook.ok" { Outcome::Ok } else { Outcome::Failed };
             Event::Webhook { result, bytes: note.num.unwrap_or(0).max(0) as u64 }
+        }
+        // Plugins, publishers and their policy.
+        kind if kind.starts_with("plugin.") || kind.starts_with("publisher.") => {
+            return crate::plugins::tables::log_line(masker, kind, note.person, note.what.as_deref(), note.digest.as_deref());
         }
         // A note of a newer server: left alone would block all others.
         _ => return None,
