@@ -70,6 +70,7 @@ fn a_hostile_line_stays_one_plain_line() {
     for s in all {
         assert!(s.chars().all(|c| !c.is_control() && !"\u{202e}\u{200b}".contains(c)) && s.len() < 2500, "{s:?}");
     }
+    assert_eq!(clean("a\u{61c}\u{34f}b\u{3164}c\u{fe0f}", 9), "abc");
     assert_eq!((clean("abcdef", 4).as_str(), quoted("a\"b").as_str()), ("abc~", "\"a\\\"b\""));
 }
 

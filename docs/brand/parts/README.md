@@ -19,6 +19,7 @@ One page. The why, with pictures: the brand book, `../koval-brand.en.html` or `.
 | Sheets, one with a torn edge; the paper grain (a tile of 640 x 640) | `sheet-*.svg`, `grain.svg` |
 | Colours in CSS | `../tokens.css`: `var(--koval-paper-yellow)` and so on |
 | The figure in characters | `../mascot/terminal.txt` |
+| Poster, letter, card, stickers, slides, mail | `../print/README.md` |
 
 ## Which state on which paper
 

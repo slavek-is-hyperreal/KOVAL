@@ -122,8 +122,7 @@ pub struct Advisory {
 
 /// Removes control, line and text-direction characters and cuts to `max`.
 pub fn clean(s: &str, max: usize) -> String {
-    let hidden = |c: char| matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
-    s.chars().map(|c| if c == '\n' || c == '\t' { ' ' } else { c }).filter(|c| !c.is_control() && !hidden(*c)).take(max).collect()
+    s.chars().map(|c| if c == '\n' || c == '\t' { ' ' } else { c }).filter(|c| !koval_lang::plain::invisible(*c)).take(max).collect()
 }
 
 fn id_ok(s: &str) -> bool {

@@ -1068,7 +1068,8 @@ async fn a_reload_is_known_to_the_next_start() {
     let file = File::new(&content);
     let v = file.verifier();
     let conn = db::init_db(":memory:").unwrap();
-    crate::factors::start(&conn, &file.dir, GOOGLE, "sub", 8080, &|_| None).unwrap();
+    let (_, key) = crate::factors::start(&conn, &file.dir, GOOGLE, "sub", 8080, &|_| None).unwrap();
+    drop(key);
     let conn = Mutex::new(conn);
     content["providers"][0]["subject_at"] = json!(["employee"]);
     content["providers"][0]["subject_never_reused"] = json!(true);

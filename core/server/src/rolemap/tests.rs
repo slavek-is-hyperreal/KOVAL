@@ -459,7 +459,7 @@ fn size_depth_and_form_are_bounded() {
     assert!(read(b"{\"a\": \"\xff\"}").is_err());
     refused(&with_provider(|p| p["map"][0]["provider_role"] = json!("x".repeat(3000))), "provider_role");
     // Text of strangers ends on root's terminal: no control or direction signs.
-    for bad in ["a\u{1b}[2J", "a\nb", "a\u{202e}b", "a\u{2066}b", "a\u{200b}b"] {
+    for bad in ["a\u{1b}[2J", "a\nb", "a\u{202e}b", "a\u{2066}b", "a\u{200b}b", "a\u{34f}b", "a\u{3164}b"] {
         refused(&with_provider(|p| p["map"][0]["provider_role"] = json!(bad)), "provider_role");
         refused(&changed(|v| v["roles"] = json!({"r": {"description": bad, "allow": []}})), "description");
     }

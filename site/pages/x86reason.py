@@ -25,8 +25,8 @@ TEXT = {
                    "Zgodne w zwykłym użyciu. Różni się, gdy program sam przełączy zaokrąglanie albo każe traktować skrajnie małe liczby jak zero."),
     "emulator": ("Equal in ordinary use. With extremely small numbers treated as zero Intel's emulator gives another result, but Intel's manual agrees with ours; not tried on a real processor.",
                  "Zgodne w zwykłym użyciu. Gdy skrajnie małe liczby mają być zerem, emulator Intela daje inny wynik, ale instrukcja Intela zgadza się z naszym; nie próbowano na prawdziwym procesorze."),
-    "emulzero": ("Equal except in the elements that the mask leaves out, when rounding down: there SWARog gives 0 and Intel's emulator −0. A check on a real processor is under way.",
-                 "Zgodne, z jednym wyjątkiem: w elementach pominiętych przez maskę, przy zaokrąglaniu w dół, SWARog daje 0, a emulator Intela −0. Trwa sprawdzanie na prawdziwym procesorze."),
+    "emulzero": ("Right, but this comparison ran against Intel's emulator, which is wrong in one case: when it subtracts 256 or 512 bits with a mask that puts zeros in, rounding down, it gives −0 in the elements left out. A real processor (AMD EPYC Genoa) gives 0, as SWARog does.",
+                 "Wynik jest dobry, ale to porównanie szło z emulatorem Intela, który myli się w jednym przypadku: przy odejmowaniu 256 albo 512 bitów z maską wstawiającą zera i zaokrąglaniu w dół daje w pominiętych elementach −0. Prawdziwy procesor (AMD EPYC Genoa) daje 0, tak jak SWARog."),
     "order": ("Equal for ordinary numbers. This function adds, multiplies or compares all elements in an order that is not fixed, so a list with NaN in it can end differently.",
               "Zgodne dla zwykłych liczb. Ta funkcja łączy wszystkie elementy w kolejności, która nie jest ustalona, więc lista z NaN w środku może dać inny wynik."),
     # builds, but not surely compared

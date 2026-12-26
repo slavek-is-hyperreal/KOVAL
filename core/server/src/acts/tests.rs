@@ -1173,9 +1173,10 @@ fn a_proven_wish_is_read_by_proven_requests() {
 fn a_program_without_a_person_is_called_one() {
     let w = World::new();
     let admin = w.admin("anna");
-    let bot = w.blocked("bot");
+    let bot = w.person("bot");
     locked(&w.conn).execute("UPDATE tokens SET kind = 'service' WHERE id = ?1", [bot]).unwrap();
     note_person(&locked(&w.conn), bot, false, "account.block:all job.read:all").unwrap();
+    crate::db::revoke_token(&locked(&w.conn), bot).unwrap();
     let n = w.wish(admin, "rights.grant", &bot.to_string());
     let shown = w.text(admin, &n);
     assert!(shown.text.en.contains("PROGRAM") && shown.text.pl.contains("PROGRAM"), "{}", shown.text.en);

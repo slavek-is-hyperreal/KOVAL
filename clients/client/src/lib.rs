@@ -3,6 +3,7 @@
 //! This crate never prints, never reads the tty and never prompts. Front ends
 //! (the `koval` CLI, an MCP server, a panel backend) render its structs.
 
+pub mod answer;
 pub mod client;
 pub mod config;
 mod endpoints;

@@ -46,6 +46,36 @@ mod tests {
         assert!(!"aż ñ✓汉ע".chars().any(invisible));
     }
 
+    /// A second list would soon know less than this one. A file that needs to
+    /// know what hides asks [`hides`] or [`invisible`].
+    #[test]
+    fn no_other_file_has_a_list_of_its_own() {
+        // The table of the plugin format is made from the Unicode data and
+        // holds more (its test compares the two).
+        const KNOWN: [&str; 2] = ["formats/lang/src/plain.rs", "formats/plugin/src/unicode.rs"];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut dirs: Vec<_> = ["core", "formats", "clients"].iter().map(|d| root.join(d)).collect();
+        let (mut read, mut found) = (0, Vec::new());
+        while let Some(dir) = dirs.pop() {
+            for path in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
+                let name = path.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if name.ends_with(".rs") && !name.contains("tests") {
+                    read += 1;
+                    // The direction override as a character of a pattern, or as a number.
+                    let text = std::fs::read_to_string(&path).unwrap().to_ascii_lowercase();
+                    let text = text.split("#[cfg(test)]\nmod ").next().unwrap();
+                    if ["'\\u{202e}'", "0x202e"].iter().any(|s| text.contains(s)) && !KNOWN.contains(&name.as_str()) {
+                        found.push(name);
+                    }
+                }
+            }
+        }
+        assert!(read > 100, "only {read} files were read");
+        assert!(found.is_empty(), "use koval_lang::plain in {found:?}");
+    }
+
     #[test]
     fn a_shell_reads_each_word_as_it_was() {
         for (s, word) in [("https://a.b/c", "https://a.b/c"), ("-DX=OFF", "-DX=OFF"), ("=sh", "'=sh'"), ("~/x", "'~/x'"), ("a b", "'a b'"), ("$(id)", "'$(id)'"), ("a'b", "'a'\\''b'")] {

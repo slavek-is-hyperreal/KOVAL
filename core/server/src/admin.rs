@@ -237,9 +237,12 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
+/// What a command of root says, or why it did nothing.
+type Said = Result<Vec<Text>, Text>;
+
 /// A command of root on the server's own database, with its answer in the
 /// language of who types it. The command is told whose the database is.
-fn by_root(act: &dyn Fn(&rusqlite::Connection, u32) -> Result<Vec<Text>, Text>) -> i32 {
+fn by_root(act: &dyn Fn(&rusqlite::Connection, u32) -> Said) -> i32 {
     koval_lang::set(koval_lang::Lang::from_env());
     let db_path = std::env::var("KOVAL_DB").unwrap_or_else(|_| "koval.db".to_string());
     match open_existing(&db_path).map_err(|e| Text::verbatim(e.to_string())).and_then(|conn| {

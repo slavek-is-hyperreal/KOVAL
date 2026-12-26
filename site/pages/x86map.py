@@ -139,6 +139,7 @@ class Tests:
 
     def __init__(self, data, file="tested-llvm18.json"):
         self.rungs = (need(data, file) if file == "tested-llvm18.json" else read(data, file) or {"rungs": {}})["rungs"]
+        self.same_compiler = file != "tested-llvm18.json"
         self.known = need(data, "known-mismatches-llvm18.json")["mismatches"]
 
     def ran(self, name, rung):
@@ -150,12 +151,14 @@ class Tests:
         if row is not None:
             if row["r"] == "ok":
                 return "ok", None
+            if row["r"] == "refused" and self.same_compiler:  # what the build really does, not a gap of the test
+                return "no", x86reason.of_state(name, "-", [row["why"]])
             key = x86reason.of_result(name, row, self.known)
             if row["r"] in ("mismatch", "mismatch-mxcsr", "crash") or key.startswith("emul"):
                 return ("bad" if key in ("wrong", "nocode") else "diff"), key
             return "unt", key
         others = [t[name] for t in self.rungs.values() if name in t]
-        keys = [x86reason.of_result(name, x, self.known) for x in others if x["r"] != "ok"]
+        keys = [x86reason.of_result(name, x, self.known) for x in others if x["r"] not in ("ok", "refused")]
         if "wrong" in keys or "nocode" in keys:
             return "bad", "wrong"
         if any(x["r"] in ("ok", "mismatch", "mismatch-mxcsr") for x in others):

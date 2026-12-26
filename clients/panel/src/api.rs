@@ -1,6 +1,7 @@
 //! The panel's calls: KOVAL's HTTP API with the user's own token, and state
 //! pushes into OxiTerm sessions.
 
+use koval_client::answer::{too_large, Limit, DOCUMENT, LOG, ONE};
 use koval_client::client::check_job_id;
 use koval_client::{ErrorCode, JobStatusView, KovalError};
 use serde::de::DeserializeOwned;
@@ -24,10 +25,39 @@ async fn check(resp: reqwest::Response) -> Result<reqwest::Response, KovalError>
     }
     let retry = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
     let status = resp.status().as_u16();
-    Err(KovalError::from_http(status, &resp.text().await.unwrap_or_default(), retry))
+    let (text, _) = start(resp, ONE).await;
+    Err(KovalError::from_http(status, &String::from_utf8_lossy(&text), retry))
+}
+
+/// The body up to a little more than `limit.bytes`, and the error that ended it.
+/// How long it may take is said by the request or by the caller.
+async fn start(mut resp: reqwest::Response, limit: Limit) -> (Vec<u8>, Option<reqwest::Error>) {
+    let mut all = Vec::new();
+    while all.len() as u64 <= limit.bytes {
+        match resp.chunk().await {
+            Ok(Some(part)) => all.extend_from_slice(&part),
+            Ok(None) => break,
+            Err(e) => return (all, Some(e)),
+        }
+    }
+    (all, None)
+}
+
+/// The whole body; `limit` as in [`koval_client::answer`].
+async fn whole(resp: reqwest::Response, limit: Limit) -> Result<Vec<u8>, KovalError> {
+    if resp.content_length().is_some_and(|n| n > limit.bytes) {
+        return Err(too_large(limit));
+    }
+    match start(resp, limit).await {
+        (_, Some(e)) => Err(net(e)),
+        (all, None) if all.len() as u64 > limit.bytes => Err(too_large(limit)),
+        (all, None) => Ok(all),
+    }
 }
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// For the live log to begin, or to be refused.
+const STREAM_ANSWER: Duration = if cfg!(test) { Duration::from_secs(3) } else { TIMEOUT };
 
 /// `/build/{id}/{what}`. The id is KOVAL's word, and one part of an address.
 fn job_path(job: &str, what: &str) -> Result<String, KovalError> {
@@ -48,16 +78,22 @@ impl Koval {
     }
 
     /// `path` is one of the panel's own; an address with a job in it comes from [`job_path`].
+    /// For small answers; `/jobs` too, which has at most 50 of them.
     pub async fn get<T: DeserializeOwned>(&self, path: &str, token: Option<&str>) -> Result<T, KovalError> {
+        self.read(path, token, ONE).await
+    }
+
+    async fn read<T: DeserializeOwned>(&self, path: &str, token: Option<&str>, limit: Limit) -> Result<T, KovalError> {
         let mut r = self.http.get(format!("{}{path}", self.base)).timeout(TIMEOUT);
         if let Some(t) = token {
             r = r.bearer_auth(t);
         }
-        check(r.send().await.map_err(net)?).await?.json().await.map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("unexpected answer: {}", e.without_url())))
+        let body = whole(check(r.send().await.map_err(net)?).await?, limit).await?;
+        serde_json::from_slice(&body).map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("unexpected answer: {e}")))
     }
 
     pub async fn status(&self, job: &str, token: &str) -> Result<JobStatusView, KovalError> {
-        self.get(&job_path(job, "status")?, Some(token)).await
+        self.read(&job_path(job, "status")?, Some(token), DOCUMENT).await
     }
 
     /// Whether it stands in KOVAL's event log.
@@ -70,7 +106,7 @@ impl Koval {
     pub async fn log(&self, job: &str, token: &str) -> Result<String, KovalError> {
         let path = job_path(job, "log")?;
         match check(self.http.get(format!("{}{path}", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await {
-            Ok(r) => r.text().await.map_err(net),
+            Ok(r) => Ok(String::from_utf8_lossy(&whole(r, LOG).await?).into_owned()),
             Err(e) if e.code == ErrorCode::NotFound => Ok(String::new()),
             Err(e) => Err(e),
         }
@@ -80,7 +116,10 @@ impl Koval {
     pub async fn log_stream(&self, job: &str, token: &str) -> Result<EventStream, KovalError> {
         let path = job_path(job, "log/stream")?;
         let r = self.http.get(format!("{}{path}", self.base)).bearer_auth(token).header("accept", "text/event-stream");
-        Ok(EventStream { resp: check(r.send().await.map_err(net)?).await?, buf: Vec::new() })
+        // No time limit on the stream, so there is one on its beginning.
+        let begun = tokio::time::timeout(STREAM_ANSWER, async { check(r.send().await.map_err(net)?).await }).await;
+        let resp = begun.map_err(|_| KovalError::new(ErrorCode::Timeout, "KOVAL does not answer: the live log does not begin"))??;
+        Ok(EventStream { resp, buf: Vec::new() })
     }
 }
 
@@ -173,6 +212,77 @@ impl Oxiterm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Answers one request with `mib` MiB of blanks; gives how much was sent.
+    fn answers(status: &'static str, mib: usize) -> (String, std::thread::JoinHandle<usize>) {
+        use std::io::{ErrorKind, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let sender = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            // Nobody reads and nobody hangs up: that is a failure, not a wait.
+            c.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            let _ = c.read(&mut [0u8; 8192]);
+            c.write_all(format!("HTTP/1.1 {status}\r\nconnection: close\r\n\r\n").as_bytes()).unwrap();
+            let blanks = vec![b' '; 1 << 20];
+            for sent in 0..mib {
+                if let Err(e) = c.write_all(&blanks) {
+                    assert!(!matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut), "the client kept the connection");
+                    return sent;
+                }
+            }
+            mib
+        });
+        (url, sender)
+    }
+
+    /// A connection is closed by a task of the runtime, so the test must not
+    /// block the thread that runs it.
+    async fn sent(sender: std::thread::JoinHandle<usize>) -> usize {
+        tokio::task::spawn_blocking(move || sender.join().unwrap()).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_answer_larger_than_any_real_one_is_not_read_to_its_end() {
+        let all = async {
+            let of = |url: &str| Koval::new(url).unwrap();
+            let (url, sender) = answers("200 OK", 24);
+            let e = of(&url).get::<serde_json::Value>("/whoami", None).await.unwrap_err();
+            assert!(e.code == ErrorCode::BadResponse && e.message.contains("larger than 1 MiB"), "{e}");
+            assert!(sent(sender).await < 24);
+            let (url, sender) = answers("200 OK", 88);
+            let e = of(&url).status("j1", "t").await.unwrap_err();
+            assert!(e.message.contains("larger than 64 MiB") && sent(sender).await < 88, "{e}");
+            let (url, sender) = answers("200 OK", 40);
+            let e = of(&url).log("j1", "t").await.unwrap_err();
+            assert!(e.message.contains("larger than 16 MiB") && sent(sender).await < 40, "{e}");
+            // A refusal keeps its number, and only the start of its text is read.
+            let (url, sender) = answers("503 Service Unavailable", 24);
+            let e = of(&url).get::<serde_json::Value>("/jobs", Some("t")).await.unwrap_err();
+            assert!(e.http_status == Some(503) && sent(sender).await < 24, "{e}");
+        };
+        tokio::time::timeout(Duration::from_secs(30), all).await.expect("the test took too long");
+    }
+
+    /// The live log may be open for hours, but it must begin.
+    #[tokio::test]
+    async fn a_live_log_that_does_not_begin_holds_nobody() {
+        for head in ["", "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 100\r\n\r\nthe disk"] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let koval = Koval::new(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+            let silent = async {
+                let (c, _) = listener.accept().await.unwrap();
+                c.writable().await.unwrap();
+                c.try_write(head.as_bytes()).unwrap();
+                std::future::pending::<()>().await;
+            };
+            let e = tokio::select! {
+                r = tokio::time::timeout(Duration::from_secs(8), koval.log_stream("j1", "t")) => r.expect("the panel waits for ever").err().unwrap(),
+                () = silent => unreachable!(),
+            };
+            assert_eq!(e.code, ErrorCode::Timeout, "{e}");
+        }
+    }
 
     #[test]
     fn events_and_comments() {
