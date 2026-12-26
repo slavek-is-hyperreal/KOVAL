@@ -4,6 +4,7 @@
 //! - [`act`]: what an act has to say about itself;
 //! - [`factor`]: KOVAL's own factor, as far as acts need it;
 //! - [`accounts`]: the acts about people;
+//! - [`plugins`]: the acts about plugins, their publishers and their policy;
 //! - [`Engine`]: the wish and its status, limits, the text and its snapshot,
 //!   and the one write transaction in which an approved act is done.
 //!
@@ -12,6 +13,7 @@
 pub mod accounts;
 pub mod act;
 pub mod factor;
+pub mod plugins;
 
 use crate::event_log::Begun;
 use crate::logbook::Logbook;
@@ -385,14 +387,8 @@ fn same_word(typed: &str, word: &str) -> bool {
 impl Engine {
     /// `server`: the address of this server as root set it.
     pub fn new(server: &str, factors: Arc<dyn Factors>, acts: Vec<Box<dyn DangerousAct>>) -> Engine {
-        for (i, a) in acts.iter().enumerate() {
-            let name = a.action();
-            assert!(crate::rolemap::action(name).is_some_and(|x| x.dangerous && x.scopes.contains(&a.scope())), "{name} is no dangerous action of the table");
-            assert!(LogAct::of_word(name).is_some(), "{name} has no name in the event log");
-            assert!(acts[..i].iter().all(|b| b.action() != name), "{name} stands twice");
-        }
-        Engine {
-            acts,
+        let engine = Engine {
+            acts: Vec::new(),
             factors,
             server: server.to_string(),
             panel: None,
@@ -402,10 +398,23 @@ impl Engine {
             working: Default::default(),
             #[cfg(test)]
             cut: Default::default(),
-        }
+        };
+        engine.with_acts(acts)
     }
 
-    /// The acts of this server, without a factor: nothing can be approved.
+    /// Adds acts; each action has one.
+    pub fn with_acts(mut self, acts: Vec<Box<dyn DangerousAct>>) -> Engine {
+        for a in acts {
+            let name = a.action();
+            assert!(crate::rolemap::action(name).is_some_and(|x| x.dangerous && x.scopes.contains(&a.scope())), "{name} is no dangerous action of the table");
+            assert!(LogAct::of_word(name).is_some(), "{name} has no name in the event log");
+            assert!(self.find(name).is_none(), "{name} stands twice");
+            self.acts.push(a);
+        }
+        self
+    }
+
+    /// The acts about people, without a factor: nothing can be approved.
     pub fn without_factor(server: &str) -> Engine {
         let factors: Arc<dyn Factors> = Arc::new(NoFactors);
         Engine::new(server, factors.clone(), accounts::all(factors))

@@ -40,7 +40,7 @@ test('missing language fails', () => {
 
 test('raw HTML and script are escaped in pages and feeds', () => {
   const out = build(both({ title: '<script>t()</script>' }, '<script>alert(1)</script> <img src=x onerror=a>\n\n`<b>`\n\n```\n<iframe>\n```'));
-  for (const [name, text] of out) assert.doesNotMatch(text, /<script|<img (?!src="\/logo\/koval-dark\.svg" )|<iframe|<b>/, name);
+  for (const [name, text] of out) assert.doesNotMatch(text, /<script|<img (?!src="\/logo\/koval-light\.svg" )|<iframe|<b>/, name);
   assert.match(out.get('blog/2026-12-22-a/index.html'), /&lt;script&gt;alert\(1\)/);
 });
 

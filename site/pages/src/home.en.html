@@ -1,0 +1,56 @@
+<section class="k-band k-yellow k-hero">
+<h1>{{cut:For the computer you have}}</h1>
+<div class="k-split">
+<p class="lead">KOVAL measures your Linux computer and builds a program from its source code for exactly that processor. If the program wants instructions your processor does not have, KOVAL puts others in their place or tells you that it cannot.</p>
+<div>
+{{before}}
+<p class="k-state"><b>No release yet, and no public server.</b> What works today can be read and tried from source.</p>
+<p class="k-go"><a class="k-main" href="/compat/">Will it work on mine?</a> <a href="/start/">Set up a server from source</a></p>
+{{/before}}
+{{after}}
+<p class="k-state"><b>Version {{version}}. There is no public server.</b> You need your own, or a code from somebody who has one.</p>
+<p class="k-go"><a class="k-main" href="/start/">Start</a> <a href="/compat/">Will it work on mine?</a></p>
+{{/after}}
+</div>
+</div>
+</section>
+
+<section>
+<h2>{{cut:How it goes}}</h2>
+<ol class="k-three">
+<li><div class="k-tile">{{part:parts/tape}}</div><h3>1. It takes your measure</h3><p>A small program on your computer looks at the processor, the memory and the disk. That takes a few seconds.</p></li>
+<li><div class="k-tile">{{part:parts/hammer}}</div><h3>2. It builds</h3><p>A second computer, the KOVAL server, builds the program from source to that measure. It works in a virtual machine that has no network.</p></li>
+<li><div class="k-tile">{{part:parts/seal}}</div><h3>3. It hands it over</h3><p>You get a finished program. A server that has keys signs it, too. <a href="/trust/">What a signature is worth</a></p></li>
+</ol>
+</section>
+
+<section class="k-band k-red k-poster">
+<div>
+<h2>{{cut:Consider it sorted}}</h2>
+<p class="lead">Newer programs want instructions that an older processor never had. SWARog, KOVAL’s plugin for the compiler, puts others in their place. The new teeth are wider and a little crooked. They bite.</p>
+<p>It cannot do all of them. Then the build stops and says which one is missing. <a href="/compat/">What it can do, in numbers</a></p>
+<p><a href="/brand/#mascot">What is this creature?</a></p>
+</div>
+{{pic:mascot/replaced}}
+</section>
+
+<section>
+<h2>{{cut:What we measured}}</h2>
+<ul class="k-results">
+<li><b>84 of 84</b><p>SWARog’s test programs on a real Celeron M, a processor of the Pentium M family. Every result was the same, byte for byte, as with the original instructions in Intel’s emulator.</p></li>
+<li><b>???? → words</b><p>Microsoft’s BitNet language model printed only question marks on a processor without AVX2. Built with SWARog it answers properly. That was done by hand: through the KOVAL server BitNet does not build yet.</p></li>
+<li><b>2 × faster, once</b><p>llama.cpp built by KOVAL ran about twice as fast as the official release on a Core i5 of 2012, mostly thanks to a newer compiler. This is not the rule. Other programs differed by a few percent, and one was slower.</p></li>
+</ul>
+<p>Of 20 popular programs {{as_is}} build as they are, {{asked}} need an option and {{no}} do not build yet. <a href="/compat/#projects">Which ones, and why</a></p>
+</section>
+
+<section>
+<h2>{{cut:Where it stands}}</h2>
+{{before}}
+<p>There is no release yet. The one KOVAL server there is runs on a Core i5 of 2012. There is no public server, because of the cost. So today you can read, or <a href="/start/">set up a server from source</a>.</p>
+{{/before}}
+{{after}}
+<p>The current version is {{version}}. There is no public server, because of the cost. You need <a href="/start/">a server of your own, or a code from somebody who has one</a>.</p>
+{{/after}}
+<p>What works and what comes next is on the <a href="/roadmap/">roadmap</a>. Something broke, or you want to help? <a href="/help/">Help and reporting</a>. KOVAL is free software under the MIT licence.</p>
+</section>

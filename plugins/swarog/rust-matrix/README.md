@@ -5,6 +5,8 @@ reports, per intrinsic and per target CPU, whether it lowered, ran and matched a
 
 STATUS: run end to end for LLVM 18, last on 2026-12-18 after stage 4 and the 2026-12 fixes (RESULTS.md says which tables are that run and which the older stage-3 measurement); not run since stage 5B, and no other LLVM major has been run. What the current plugin does with every Rust function on LLVM 23, without comparing results: `plugins/swarog/matrix/x86/states-rust-llvm23.json` (`tools/x86matrix/rust_states.py`).
 
+The results of today's Rust come from another program: `tools/x86matrix/rust_gentest.py` ([stage5-generator.md](../docs/stage5-generator.md), "The same tests in Rust").
+
 ## Pipeline (one LLVM major at a time)
 
 1. `gen.py` parses the stdarch sources shipped in the toolchain (`rust-src`) and writes one

@@ -120,7 +120,7 @@ div.pf-v5-c-login__main-header, div.pf-v5-c-login__main-header:has(.pf-v5-c-logi
 .pf-v5-c-button.pf-m-control::before, .pf-v5-c-button.pf-m-control::after { border: 1px solid var(--koval-control); border-radius: inherit; }
 .pf-v5-c-button.pf-m-control::before { border: 0; }
 .pf-v5-c-button.pf-m-control:hover { background: var(--koval-hover); color: var(--koval-text); }
-.kc-login-tooltip .kc-tooltip-text { left: auto; right: 0; top: calc(100% + .4rem); min-width: 12rem; background: var(--koval-text); color: var(--koval-surface); border-radius: .3rem; box-shadow: none; font-size: .875rem; z-index: 2; }
+.kc-login-tooltip .kc-tooltip-text { left: auto; right: 0; top: calc(100% + .4rem); min-width: 12rem; background: var(--koval-text); color: var(--koval-surface); border-radius: 0; box-shadow: none; font-size: .875rem; z-index: 2; }
 .kc-login-tooltip .kc-tooltip-text::after { display: none; }
 .kc-login-tooltip:is(:hover, :focus-visible) .kc-tooltip-text { visibility: visible; opacity: 1; }
 

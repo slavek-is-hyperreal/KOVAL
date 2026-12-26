@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Koval contributors
-"""Why a processor has not 100%: the note under each row of the instruction maps (imported by x86map.py).
+"""Why a processor has not 100%: the notes of the function lists and of the result pages (imported by x86reason.py).
 
 The reasons of the states files are compiler messages; here they become a few plain words.
 """
-import html
 import re
 
 # key -> (English, Polish); the order is the order in the note
 REASONS = {
+    "bad": ("The replacement gives another result than the real instruction, a fault to fix", "Zamiennik daje inny wynik niż prawdziwa instrukcja, błąd do naprawienia"),
     "todo": ("Nobody has written a replacement yet; nothing is known that would prevent one", "Nikt jeszcze nie napisał zamiennika; nie znamy przeszkody"),
-    "fp16": ("Arithmetic on 16-bit floats (FP16) needs a set of its own, because every result must be rounded to 16 bits exactly as the processor does it. That set is not written yet; the older extensions came first",
-             "Rachunki na liczbach 16-bitowych (FP16) wymagają osobnego zestawu, bo każdy wynik trzeba zaokrąglić do 16 bitów dokładnie tak jak procesor. Tego zestawu jeszcze nie ma, najpierw powstały starsze rozszerzenia"),
+    "fp16": ("Arithmetic on 16-bit floats (FP16) needs a set of its own, because every result must be rounded to 16 bits exactly as the processor does it. That set is being written and is not part of SWARog yet",
+             "Rachunki na liczbach 16-bitowych (FP16) wymagają osobnego zestawu, bo każdy wynik trzeba zaokrąglić do 16 bitów dokładnie tak jak procesor. Ten zestaw powstaje i nie jest jeszcze częścią SWARoga"),
     "bf16": ("These work with 16-bit number formats for AI (BF16, partly FP16), which have rounding rules of their own; the replacements are not written yet",
              "Te funkcje używają 16-bitowych formatów liczb dla AI (BF16, częściowo FP16), które mają własne zasady zaokrąglania; zamienników jeszcze nie ma"),
     "scatter": ("These read or write many addresses at once. A replacement has to go one by one and must not touch an address that the mask leaves out; it is not written yet",
@@ -29,8 +29,8 @@ REASONS = {
     "mode": ("Some compare modes of the string instruction are not written", "Niektóre tryby porównywania tekstu nie są napisane"),
     "llc": ("A replacement exists, but the compiler cannot compile the result yet", "Zamiennik jest, ale kompilator nie umie jeszcze skompilować wyniku"),
     "crash": ("SWARog stops with its own error on these, a fault to fix", "SWARog przerywa na nich pracę własnym błędem, do naprawienia"),
-    "amx": ("Refused: AMX keeps its data in special processor registers that code cannot imitate",
-            "Odmowa: AMX trzyma dane w specjalnych rejestrach procesora, których kod nie zastąpi"),
+    "amx": ("Refused for now: AMX keeps its data in large registers that would have to live in ordinary memory. That part is being written and is not in SWARog yet",
+            "Na razie odmowa: AMX trzyma dane w dużych rejestrach, które trzeba by przenieść do zwykłej pamięci. Ta część powstaje i nie ma jej jeszcze w SWARogu"),
     "keys": ("Refused: Key Locker keys are held inside the processor", "Odmowa: klucze Key Locker są trzymane wewnątrz procesora"),
     "system": ("Refused: the instruction controls the processor or the operating system, for example saved state, protection or devices",
                "Odmowa: instrukcja steruje procesorem albo systemem operacyjnym, na przykład zapisanym stanem, ochroną pamięci albo urządzeniami"),
@@ -47,7 +47,6 @@ OPT_INS = {
     "fma-unfused": ("results then differ, with two roundings", "wyniki wtedy się różnią, bo są dwa zaokrąglenia"),
 }
 SYSTEM = re.compile(r"CET shadow|XSAVE state|FS/GS|privileged|MSR|Processor Trace|protection keys|user interrupts|TSX|direct store|ENQCMD|WAITPKG|MONITORX|MWAITX|CLZERO|SERIALIZE|RDPRU|RDPID")
-SHOWN = 8
 # what an operation without a replacement needs, by its name in the compiler
 TODO = (
     (re.compile(r"avx512fp16|v\d+f16|\.v?\d*f16"), "fp16"), (re.compile(r"bf16|vbcstnesh|vcvtnee|vcvtneo"), "bf16"),
@@ -85,65 +84,3 @@ def title(key, l):
         return ask + ("; " + note if note else "")
     return REASONS[key][l]
 
-
-def missing(names, functions, i):
-    """(how many exist and were checked, [(reason key, names)]) for processor i."""
-    total, why = 0, {}
-    for n in names:
-        cell, key = functions[n][1][i], functions[n][3][i]
-        if cell in ("na", "unk"):
-            continue
-        total += 1
-        if cell in ("no", "never", "opt"):
-            why.setdefault(key or "todo", []).append(n)
-    order = sorted(why, key=lambda k: (ORDER.index(k) if k in ORDER else len(ORDER), k))
-    return total, tuple((k, tuple(sorted(why[k]))) for k in order)
-
-
-def block(prefix, cpus, l, content):
-    """The nested <details> with one paragraph per group of processors that share a content.
-    `content(i)` is the text for processor i, or None where nothing is missing there."""
-    same = {}
-    for i in range(len(cpus)):
-        text = content(i)
-        if text:
-            same.setdefault(text, []).append(i)
-    if not same:
-        return ""
-    paragraphs = "".join("<p>%s<b>%s</b>: %s</p>" % (
-        "".join('<span id="w-%s-%d"></span>' % (prefix, i) for i in at), ", ".join(cpus[i] for i in at), text)
-        for text, at in same.items())
-    return '<details class="gap"><summary>%s</summary>%s</details>' % (("What is missing and why", "Czego brakuje i dlaczego")[l], paragraphs)
-
-
-def functions_note(prefix, names, functions, cpus, l):
-    def content(i):
-        total, why = missing(names, functions, i)
-        if not why:
-            return None
-        lack = sum(len(n) for _, n in why)
-        out = [("usable %d of %d.", "można użyć %d z %d.")[l] % (total - lack, total)]
-        for key, got in why:
-            shown = ", ".join("<code>%s</code>" % html.escape(n) for n in got[:SHOWN])
-            if len(got) > SHOWN:
-                shown += (" and %d more, marked in the list below", " i jeszcze %d, oznaczone na liście niżej")[l] % (len(got) - SHOWN)
-            out.append("%s (%d): %s." % (title(key, l), len(got), shown))
-        return " ".join(out)
-    return block(prefix, cpus, l, content)
-
-
-def parts_note(prefix, parts, functions, cpus, l):
-    """For a family or a whole language: how many in each part, with links to the notes of the parts.
-    `parts` is [(label, id prefix of the part, names)]."""
-    def content(i):
-        total, lack, links = 0, 0, []
-        for label, part, names in parts:
-            n, why = missing(names, functions, i)
-            m = sum(len(x) for _, x in why)
-            total, lack = total + n, lack + m
-            if m:
-                links.append('<a href="#w-%s-%d">%s</a>: %s' % (part, i, label, ("%d of %d missing", "brakuje %d z %d")[l] % (m, n)))
-        if not lack:
-            return None
-        return "%s %s." % (("usable %d of %d.", "można użyć %d z %d.")[l] % (total - lack, total), "; ".join(links))
-    return block(prefix, cpus, l, content)
