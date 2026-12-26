@@ -13,6 +13,7 @@ members = ["formats/lang",
     "cacheparams/rust",
     "formats/plugin",
     "formats/log",
+    "formats/source",
     "plugins/swarog/rustc-wrapper",
 ]
 

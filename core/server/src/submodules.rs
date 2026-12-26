@@ -219,12 +219,6 @@ struct Git<'a> {
     git: crate::hostgit::Git<'a>,
 }
 
-impl Git<'_> {
-    fn ok(&self, dir: &Path, args: &[&str]) -> Result<bool, String> {
-        self.git.write(dir, args).map(|o| o.status.success())
-    }
-}
-
 /// Reads and validates the submodules of the checked-out repository in
 /// `dir`: every `.gitmodules` entry is validated (even without a gitlink),
 /// then paired with the gitlinks of `HEAD`.
@@ -334,6 +328,62 @@ pub fn fetch_submodules(root: &Path, cfg: &SourceCfg, timeout_secs: u64, opts: &
     Ok(out)
 }
 
+/// Why a commit was not fetched.
+pub enum CommitError {
+    /// A limit or a cancel: ends the job, the message is complete.
+    Stop(String),
+    /// About this repository.
+    Refused(String),
+}
+
+/// Fetches exactly `commit` of `url` into the empty directory `dest` and checks
+/// it out. `local`: a test's repository on this disk.
+pub fn fetch_commit(git: &crate::hostgit::Git, dest: &Path, url: &str, commit: &str, local: bool) -> Result<(), CommitError> {
+    use CommitError::{Refused, Stop};
+    let fail = |what: &str| Refused(format!("{what} {commit} of {url}"));
+    let ok = |args: &[&str]| git.write(dest, args).map(|o| o.status.success()).map_err(Stop);
+    if !ok(&crate::hostgit::INIT)? {
+        return Err(fail("cannot initialise a repository for"));
+    }
+    // The same resolved and checked addresses as for the project.
+    let options = if local {
+        Vec::new()
+    } else {
+        crate::source::git_options(url).map_err(|d| match d {
+            crate::source::Denied::Refused(why) => Refused(why),
+            crate::source::Denied::Unresolved => fail("cannot fetch commit"),
+        })?
+    };
+    // A redirect or a limit ends the job at once; what else git refuses is `false`.
+    let fetch = |args: &[&str]| -> Result<bool, CommitError> {
+        let mut all: Vec<&str> = options.iter().map(String::as_str).collect();
+        all.extend_from_slice(args);
+        let o = git.write(dest, &all).map_err(Stop)?;
+        if !o.status.success() && crate::source::is_redirect(&o.stderr) {
+            return Err(Refused(crate::source::REDIRECTS.to_string()));
+        }
+        Ok(o.status.success())
+    };
+    // The pinned commit, shallow; a server that does not serve a commit
+    // by id gets one full fetch of its branches instead.
+    let shallow = fetch(&["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", url, commit])?;
+    if !shallow && !fetch(&["fetch", "-q", "--no-tags", "--no-recurse-submodules", "--", url])? {
+        return Err(fail("cannot fetch commit"));
+    }
+    let spec = format!("{commit}^{{commit}}");
+    if !git.run(dest, &["cat-file", "-e", &spec]).map_err(Stop)?.status.success() {
+        return Err(fail("the repository does not contain commit"));
+    }
+    if !ok(&["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", commit])? {
+        return Err(fail("cannot check out"));
+    }
+    let head = git.run(dest, &["rev-parse", "--verify", "HEAD^{commit}"]).map_err(Stop)?;
+    if String::from_utf8_lossy(&head.stdout).trim() != commit {
+        return Err(fail("checked-out commit differs from"));
+    }
+    Ok(())
+}
+
 fn walk(git: &Git, root: &Path, dir: &Path, prefix: &str, level: u32, max: u32, out: &mut Vec<SubmoduleInfo>) -> Result<(), String> {
     let entries = read_entries(git, dir)?;
     if entries.is_empty() {
@@ -357,46 +407,10 @@ fn walk(git: &Git, root: &Path, dir: &Path, prefix: &str, level: u32, max: u32, 
         check_destination(root, &full)?;
         let dest = root.join(&full);
         std::fs::create_dir_all(&dest).map_err(|err| refused(format!("{:?}: {}", full, err)))?;
-        let fail = |what: &str| refused(format!("{:?}: {} {} of {}", full, what, e.commit, e.url));
-        if !git.ok(&dest, &crate::hostgit::INIT)? {
-            return Err(fail("cannot initialise a repository for"));
-        }
-        // The same resolved and checked addresses as for the project.
-        let options = if git.opts.allow_file {
-            Vec::new()
-        } else {
-            crate::source::git_options(&e.url).map_err(|d| match d {
-                crate::source::Denied::Refused(why) => refused(format!("{:?}: {}", full, why)),
-                crate::source::Denied::Unresolved => fail("cannot fetch commit"),
-            })?
-        };
-        // A redirect or a limit ends the job at once; what else git refuses is `false`.
-        let fetch = |args: &[&str]| -> Result<bool, String> {
-            let mut all: Vec<&str> = options.iter().map(String::as_str).collect();
-            all.extend_from_slice(args);
-            let o = git.git.write(&dest, &all)?;
-            if !o.status.success() && crate::source::is_redirect(&o.stderr) {
-                return Err(refused(format!("{:?}: {}", full, crate::source::REDIRECTS)));
-            }
-            Ok(o.status.success())
-        };
-        // The pinned commit, shallow; a server that does not serve a commit
-        // by id gets one full fetch of its branches instead.
-        let shallow = fetch(&["fetch", "-q", "--depth=1", "--no-tags", "--no-recurse-submodules", "--", &e.url, &e.commit])?;
-        if !shallow && !fetch(&["fetch", "-q", "--no-tags", "--no-recurse-submodules", "--", &e.url])? {
-            return Err(fail("cannot fetch commit"));
-        }
-        let spec = format!("{}^{{commit}}", e.commit);
-        if !git.git.run(&dest, &["cat-file", "-e", &spec])?.status.success() {
-            return Err(fail("the repository does not contain commit"));
-        }
-        if !git.ok(&dest, &["-c", "advice.detachedHead=false", "checkout", "-q", "--detach", &e.commit])? {
-            return Err(fail("cannot check out"));
-        }
-        let head = git.git.run(&dest, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-        if String::from_utf8_lossy(&head.stdout).trim() != e.commit {
-            return Err(fail("checked-out commit differs from"));
-        }
+        fetch_commit(&git.git, &dest, &e.url, &e.commit, git.opts.allow_file).map_err(|err| match err {
+            CommitError::Stop(message) => message,
+            CommitError::Refused(why) => refused(format!("{:?}: {}", full, why)),
+        })?;
         out.push(SubmoduleInfo { path: full.clone(), url: e.url.clone(), commit: e.commit.clone(), level });
         walk(git, root, &dest, &full, level + 1, max, out)?;
     }
