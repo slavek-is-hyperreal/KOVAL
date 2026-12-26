@@ -466,7 +466,8 @@ mod tests {
             [entry("d", b'2', "e", b""), entry("d/f", b'0', "", b"x")],
             [entry("d/f", b'0', "", b"x"), entry("d", b'2', "e", b"")],
         ] {
-            assert!(read(&parts, Links::Inside).1.is_err());
+            let r = read(&parts, Links::Inside).1;
+            assert!(matches!(r, Err(Refused::ThroughLink { .. })), "{r:?}");
         }
         // A link and a file of one name.
         assert!(read(&[entry("a", b'0', "", b"x"), entry("a", b'2', "b", b"")], Links::Inside).1.is_err());

@@ -82,7 +82,6 @@ async fn a_bad_table_is_refused_with_the_request() {
         ("a name twice", archive("lib", D1) + &archive("LIB", D2)),
         ("a path out", format!("{}subdir = \"../x\"\n", archive("lib", D1))),
         ("an absolute path", format!("{}subdir = \"/etc\"\n", archive("lib", D1))),
-        ("too many", (0..5000).map(|i| format!("[[fetch]]\nname = \"n{i}\"\n")).collect::<String>().chars().take(60_000).collect::<String>().rsplit_once("[[fetch]]").unwrap().0.to_string()),
     ];
     for name in ["", "a/b", "..", ".git", "-x", "a b", "a;b", "a\\u0000", "${X}", &"n".repeat(65)] {
         cases.push(("a bad name", format!("[[fetch]]\nname = \"{name}\"\nurl = \"https://example.com/a.tgz\"\n{sha}\n")));
@@ -113,4 +112,53 @@ async fn other_builds_refuse_the_table() {
     let (status, v) = send(&s, Some("alice"), cooked(&url, &archive("lib", D1)).to_string()).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
     assert!(v["message"].as_str().unwrap().contains("C and C++"), "{v}");
+}
+
+/// 32 good entries are taken, one more is not, and the message says why.
+#[tokio::test]
+async fn the_number_of_entries_has_a_limit() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let (url, _) = remote(&d.0, &[CMAKE]);
+    let many = |n: usize| (0..n).map(|i| archive(&format!("n{i}"), D1)).collect::<String>();
+    assert_eq!(plan_json(&s, &cooked(&url, &many(32))).await["fetch"].as_array().unwrap().len(), 32);
+    let (status, v) = send(&s, Some("alice"), cooked(&url, &many(33)).to_string()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+    assert!(v["message"].as_str().unwrap().contains("33 entries (at most 32)"), "{v}");
+}
+
+const SIGNED: &str = "KOVAL_TEST_SIGNED_FETCH";
+
+/// The signed statement of a real job names what `[[fetch]]` gave it. In a
+/// process of its own, because the key directory comes from the environment.
+#[test]
+fn the_signed_statement_of_a_job_names_its_sources() {
+    let Some(root) = std::env::var_os(SIGNED).map(PathBuf::from) else {
+        let d = Dir::new();
+        let o = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "plan_tests::fetch_table::the_signed_statement_of_a_job_names_its_sources", "--nocapture"])
+            .env(SIGNED, &d.0)
+            .env("KOVAL_PROVENANCE_KEYS_DIR", d.0.join("keys"))
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(d.0.join("looked").is_file(), "the child ran no test");
+        return;
+    };
+    crate::provenance::generate_keys(&root.join("keys"), false, "t").unwrap();
+    let (url, _) = remote(&root, &[CMAKE]);
+    let recipe = archive("lib", D1);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let key = runtime.block_on(async { key(&plan_json(&vm_server(&root), &cooked(&url, &recipe)).await) });
+    let mut job = job(&url);
+    job.options = serde_json::from_value(json!({ "recipe": recipe })).unwrap();
+    let id = job.id.clone();
+    assert_job_uses_key(&root, vm_sandbox(&root), job, &key);
+    let bundle = std::fs::read(crate::provenance::bundle_path(&root.join("artifacts"), &id)).unwrap();
+    let bundle: koval_provenance::bundle::Bundle = serde_json::from_slice(&bundle).unwrap();
+    let statement: Value = serde_json::from_slice(&bundle.dsse_envelope.payload_bytes().unwrap()).unwrap();
+    let all = statement["predicate"]["buildDefinition"]["resolvedDependencies"].as_array().unwrap();
+    let want = json!({ "name": "fetch:lib", "uri": "https://example.com/lib.tar.gz", "digest": { "sha256": D1 } });
+    assert!(all.contains(&want), "{all:?}");
+    std::fs::write(root.join("looked"), "").unwrap();
 }
