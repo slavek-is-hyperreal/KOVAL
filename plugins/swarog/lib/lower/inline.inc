@@ -271,6 +271,11 @@ public:
     this->Why = &Why;
     if (!isa<CallInst>(CB) || cast<CallInst>(CB).isMustTailCall() || CB.hasOperandBundles() || IA.canThrow())
       return no("the block may leave through a jump or an exception");
+    if (M.getDataLayout().getPointerSizeInBits(0) != (Is64 ? 64u : 32u))
+      return no("pointers are shorter than registers (x32)");
+    for (const Use &A : CB.args()) // the text has no segment, a load through such a pointer would
+      if (A->getType()->isPointerTy() && A->getType()->getPointerAddressSpace() != 0)
+        return no("a pointer into another segment");
     if (CB.getFunction()->hasFnAttribute(Attribute::Naked))
       return no("the function is naked");
     if (!constraints())

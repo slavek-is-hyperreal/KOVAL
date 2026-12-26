@@ -137,6 +137,12 @@ class Inline(unittest.TestCase):
                 text = "rep bsr $1, $0"
             with self.subTest(text=text, constraints=c):
                 self.refused(block(ret, text, c, args, kind), name, why)
+        # __seg_fs: "(%1)" reads plain memory, a load through the pointer would not
+        for c, a in (("=r,r", "ptr addrspace(257) %p"), ("=r,*m", "ptr addrspace(257) elementtype(i32) %p")):
+            self.refused('define i32 @f(ptr addrspace(257) %%p) {\n%%r = call i32 asm "movbe %s, $0", "%s"(%s)\nret i32 %%r\n}\n'
+                         % ("($1)" if "m" not in c else "$1", c, a), "movbe", "another segment")
+        x32 = HEAD64.replace("linux-gnu", "linux-gnux32").replace("e-m:e-", "e-m:e-p:32:32-")
+        self.refused(block("i32", "movbe ($1), $0", "=r,r", "ptr %p"), "movbe", "x32", head=x32)
         # mulx writes two registers
         self.refused(block("{ i64, i64 }", "mulx $2, $1, $0", "=r,=r,r,{dx}", "i64 %a, i64 %b"), "mulx", "no replacement")
 
