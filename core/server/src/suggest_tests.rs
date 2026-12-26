@@ -366,6 +366,19 @@ fn what_a_finished_build_lacks_is_said_as_data_too() {
 }
 
 #[test]
+fn a_reached_limit_ends_the_whole_walk() {
+    let files: Vec<(String, &str)> = (0..20).map(|i| (format!("d{i:02}/Makefile"), "all:\n")).collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), *t)).collect();
+    let root = tree(&files);
+    // Twenty directories and five of their files.
+    let w = walk(&root, &Limits { entries: 25, ..LIMITS }, Instant::now());
+    assert_eq!((w.cut, w.found.len()), (true, 5));
+    assert!(w.opened <= 7, "{} directories opened", w.opened);
+    let w = walk(&root, &LIMITS, Instant::now());
+    assert_eq!((w.cut, w.found.len(), w.opened), (false, 20, 21));
+}
+
+#[test]
 fn processors_and_features_are_told_apart() {
     assert_eq!(feature_of("GGX_AVX512_VNNI").as_deref(), Some("avx512vnni"));
     assert_eq!(feature_of("USE_SSE4_1").as_deref(), Some("sse41"));

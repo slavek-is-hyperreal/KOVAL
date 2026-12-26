@@ -29,7 +29,8 @@ jail() { as_svc sudo -n "$HELPER" "$@" >/dev/null 2>&1; echo $?; }
 left() { find "$CHROOT_BASE" "$CGROUPS" -mindepth 1 -maxdepth 2 -name "*$1*"; }
 vms() { pgrep -f "firecracker .*$1"; } # the VM processes of a job id
 uid_of() { awk '/^Uid:/ { print $2 }' "/proc/$1/status" 2>/dev/null; }
-wait_for() { for _ in $(seq 100); do "$@" > /dev/null && return 0; sleep 0.1; done; return 1; }
+# Up to a minute: on a slow disk a run copies its image for ten seconds and more before its VM starts.
+wait_for() { for _ in $(seq 600); do "$@" > /dev/null && return 0; sleep 0.1; done; return 1; }
 
 # 1. Refusals.
 [ "$(jail run not-a-uuid 10 1 128)" = 2 ] && ok "bad uuid refused" || bad "bad uuid"
@@ -106,7 +107,7 @@ sleeper() {
 }
 both() { [ "$(vms $S | wc -l)" = 2 ]; }
 
-sleeper 6
+sleeper 20 # longer than the two starts lie apart
 jail run $S 60 1 256 > "$TMP/a" & jail run $S 60 1 256 > "$TMP/b" &
 if wait_for both; then
     sleep 1 # past the change of user

@@ -103,9 +103,9 @@ impl Detection {
 
 /// Whether options of CMake, `configure` or `make` can change the build of this
 /// checkout. Also for one that no backend builds: its project may lie below
-/// the root.
+/// the root. A link named `Cargo.toml` counts as one and is not followed.
 pub fn takes_build_options(src: &Path) -> bool {
-    !src.join("Cargo.toml").exists()
+    std::fs::symlink_metadata(src.join("Cargo.toml")).is_err()
 }
 
 /// Picks the backend for a checkout: the first language whose `detect` list
@@ -320,6 +320,21 @@ mod tests {
         assert_eq!(tree(&["meson.build", "Cargo.toml"]), Ok("rust"));
         assert!(tree(&["meson.build", "Makefile"]).unwrap_err().contains("meson is not available"));
         assert!(tree(&["meson.build"]).unwrap_err().contains("meson is not available"));
+    }
+
+    /// The answer is about the checkout: where a link points makes no difference.
+    #[test]
+    fn a_link_named_like_the_manifest_is_judged_by_its_name() {
+        let root = std::env::temp_dir().join(format!("koval_link_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir_all(root.join("b")).unwrap();
+        std::fs::write(root.join("there"), "x").unwrap();
+        std::os::unix::fs::symlink(root.join("there"), root.join("a/Cargo.toml")).unwrap();
+        std::os::unix::fs::symlink(root.join("not-there"), root.join("b/Cargo.toml")).unwrap();
+        let answers = (takes_build_options(&root.join("a")), takes_build_options(&root.join("b")));
+        let without = takes_build_options(&root);
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!((answers, without), ((false, false), true));
     }
 
     /// Whether this is the C/C++ language is asked in `backend/` only.

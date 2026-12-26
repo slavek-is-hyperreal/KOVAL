@@ -186,7 +186,7 @@ cleanup() {
 # Not every shell runs the EXIT action when a signal ends it. After the cleaning the signal is sent again, so that
 # whoever started this script sees what ended it (128 + the number of the signal, in a shell).
 stopped() {
-    trap '' HUP INT PIPE TERM
+    trap '' HUP INT PIPE TERM USR1
     trap - EXIT
     cleanup
     trap - "$1"
@@ -196,11 +196,38 @@ stopped() {
 trap cleanup EXIT
 trap 'stopped HUP 129' HUP
 trap 'stopped INT 130' INT
+trap 'stopped INT 130' USR1
 trap 'exit 131' QUIT
 trap 'stopped PIPE 141' PIPE
 trap 'stopped TERM 143' TERM
 TMP_DIR=$(mktemp -d -t koval-install-XXXXXX)
 case "$TMP_DIR" in /*) ;; *) TMP_DIR="$(pwd)/$TMP_DIR" ;; esac
+# bash can forget a Ctrl+C that arrives in the moment when the command it waits for ends, or never come back from it.
+# So there a second process listens too: it passes the signal on as USR1, and when that has not ended the installer
+# after 5 seconds, it ends it and removes the folder. It ends with the installer, which holds the other end of "life".
+if [ -n "${BASH_VERSION:-}" ] && mkfifo "${TMP_DIR}/life" 2>/dev/null; then
+    exec 9<>"${TMP_DIR}/life" 8<"${TMP_DIR}/life"
+    (
+        too_late() {
+            # This Ctrl+C is for the hardware probe.
+            [ ! -e "${TMP_DIR}/measuring" ] || return 0
+            trap '' INT
+            kill -s USR1 "$$" || exit 0
+            ENDED=0
+            # shellcheck disable=SC3045
+            read -r -t 5 REST || ENDED=$?
+            if [ "$ENDED" -gt 128 ]; then
+                kill -s KILL "$$" || true
+                rm -rf "$TMP_DIR"
+            fi
+            exit 0
+        }
+        trap too_late INT
+        # "read" fails with more than 128 after a signal, with 1 at the end of the installer.
+        while read -r REST || [ "$?" -gt 128 ]; do :; done
+    ) <&8 8<&- 9>&- >/dev/null 2>&1 &
+    exec 8<&-
+fi
 
 # The server is asked at its own address only: a redirect ends the installer, so that the token and the
 # program that is run here are those of this server.
@@ -471,10 +498,12 @@ PROFILE_PATH="${TMP_DIR}/profile.json"
 if [ "$PROBE_LEVEL" != "quick" ]; then
     say "    Ctrl+C ends the longer measurements and continues with the quick ones."
     # The signal also reaches this shell: it must wait for the probe, not stop.
+    : > "${TMP_DIR}/measuring"
     trap : INT
 fi
 "$PROBE_PATH" "$@" > "$PROFILE_PATH"
 trap 'stopped INT 130' INT
+rm -f "${TMP_DIR}/measuring"
 
 # Send the profile to Koval server and get build status
 say "--> Requesting optimal build from Koval Server..."
