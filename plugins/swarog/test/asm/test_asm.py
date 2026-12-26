@@ -244,6 +244,8 @@ class Asm(unittest.TestCase):
                      get + "push %rax\njmp *g@GOTPCREL(%rip)\n" + base,
                      get + "push %rax\ncmp %rdi, %rsi\njne h\n" + base,
                      get.replace("lea", "push %rbp\nmov %rsp, %rbp\nlea") + "mov %rax, 8(%rbp)\nleave\n" + base,
+                     # a stack nothing is known about
+                     get + "mov (%rdi), %rsp\npush %rax\nxor %ecx, %ecx\n" + base,
                      # the callee moves its return address, there or through a register
                      "f: call g\n" + site + "ret\ng: nop\naddq $5, (%rsp)\nnop\nret\n",
                      "f: call g\n" + site + "ret\ng: mov %rsp, %rdx\nmov (%rdx), %rcx\nadd $5, %rcx\nmov %rcx, (%rdx)\nret\n",

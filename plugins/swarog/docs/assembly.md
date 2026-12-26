@@ -174,4 +174,4 @@ hand: it is replaced, and one that could not be is a warning.
   without any exception.
 - `test_asm.py`: what is replaced, refused and reported, hostile files, the compiler wrapper.
 - `unwind.c`: one instruction at a time, a signal handler looks for the caller.
-- Mutations 220 to 325.
+- Mutations 220 to 326.
