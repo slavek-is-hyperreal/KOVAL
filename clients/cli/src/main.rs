@@ -1342,7 +1342,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             }
         }
-        Commands::Unlock { read_only } => helper::unlock(&config, &unsigned(&config, &tokens)?, agent, read_only)?,
+        Commands::Unlock { read_only } => helper::unlock(&config, &unsigned(&config, &tokens)?, agent, read_only).map_err(tty::pass_on_interrupt)?,
         Commands::Lock => helper::lock(&config, client(&config, &tokens).ok().as_ref())?,
         Commands::Computer(c) => computer::run(&config, &client(&config, &tokens)?, agent, c.command)?,
         Commands::InstallCode { project, git_ref, list, withdraw } => {

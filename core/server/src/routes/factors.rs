@@ -3,8 +3,8 @@
 //! anything of somebody else.
 
 use axum::body::Bytes;
-use axum::extract::{Extension, State};
-use axum::http::{header, StatusCode};
+use axum::extract::{ConnectInfo, Extension, State};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use base64::Engine as _;
@@ -43,13 +43,18 @@ fn refused(state: &AppState, caller: &Caller, why: No) -> Response {
         No::Unavailable => return no(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "This server cannot check codes now; its administrator finds the reason in its log."),
         No::Log => return super::table::log_down(),
         No::Failed(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
-        No::Wait(s) => return waiting(s),
+        No::Crowded => {
+            let mut r = no(StatusCode::TOO_MANY_REQUESTS, "crowded", "Too many tries within a minute.");
+            r.headers_mut().insert(header::RETRY_AFTER, 60.into());
+            return r;
+        }
         No::TooMany => return no(StatusCode::CONFLICT, "too_many", "You have ten computers here; remove one first."),
         No::NotFound => return no(StatusCode::NOT_FOUND, "not_found", "You have no second factor with this number."),
         No::Last => return no(StatusCode::CONFLICT, "last", "This is the last second factor of the last administrator: add another one first."),
         No::KnownKey => return no(StatusCode::CONFLICT, "known_key", "This key was added before; make a new one."),
+        No::Wait(s) => return waiting(s),
         No::Clock { ahead } => (Why::WrongProof, clock(ahead)),
-        No::Program => (Why::NoPermission, no(StatusCode::FORBIDDEN, "program", "Only koval itself can do this.")),
+        No::Program => (Why::NoPermission, no(StatusCode::FORBIDDEN, "program", "Only a sign-in made with koval (the client koval-cli) can do this.")),
         No::Proof => (Why::WrongProof, no(StatusCode::FORBIDDEN, "proof", "The proof does not fit this key, person, name and server address.")),
         No::Code => (Why::WrongCode, no(StatusCode::FORBIDDEN, "code", "This code is not valid for you. Ask for a new one.")),
     };
@@ -61,13 +66,14 @@ fn refused(state: &AppState, caller: &Caller, why: No) -> Response {
 /// `GET /factors`: one's own, and the address that stands in proofs.
 pub async fn list_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>) -> Response {
     let service = &state.auth.signin.factors;
+    let (address, identity) = koval_provenance::proof::server_parts(service.name());
     let listed = {
         let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
-        factors::person(&conn, caller.id).and_then(|who| Ok((who, factors::list(&conn, caller.id, service.address())?)))
+        factors::person(&conn, caller.id).and_then(|who| Ok((who, factors::list(&conn, caller.id, service.name())?)))
     };
     match listed {
         Ok(((issuer, subject), all)) => {
-            private(StatusCode::OK, json!({"schema": 1, "address": service.address(), "person": {"issuer": issuer, "subject": subject}, "factors": all}))
+            private(StatusCode::OK, json!({"schema": 1, "address": address, "identity": identity, "person": {"issuer": issuer, "subject": subject}, "factors": all}))
         }
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
@@ -84,19 +90,22 @@ struct Add {
 }
 
 /// `POST /factors/computers`: the key of this computer becomes a factor.
-pub async fn add_computer_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, body: Bytes) -> Response {
-    // Not through any other program: whoever takes the sign-in of one could
-    // enrol with a code that the person types there.
+pub async fn add_computer_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, peer: Option<ConnectInfo<std::net::SocketAddr>>, headers: HeaderMap, body: Bytes) -> Response {
+    // Not with the sign-in of any other program: whoever takes that could enrol
+    // with a code that the person types there. It says nothing about which
+    // program sends this: `koval-cli` is a public client.
     if caller.client != "koval-cli" {
         return refused(&state, &caller, No::Program);
     }
     // The parser's own message could repeat the code.
     let Ok(add) = serde_json::from_slice::<Add>(&body) else { return refused(&state, &caller, No::Form("The JSON body has not the right form.")) };
     let Ok(key) = base64::engine::general_purpose::STANDARD.decode(&add.key) else { return refused(&state, &caller, No::Form("The key is not base64.")) };
+    let from = super::passes::address(&headers, peer.as_ref());
+    let crowded = !state.auth.signin.factors.has_room(caller.id, crate::signin::address_key(from), state.rate_limit_limit);
     let s = state.clone();
     let id = caller.id;
     let done = tokio::task::spawn_blocking(move || {
-        let new = factors::NewComputer { person: id, code: &add.code, name: &add.name, public_key: &key, proof: &add.proof };
+        let new = factors::NewComputer { person: id, code: &add.code, name: &add.name, public_key: &key, proof: &add.proof, crowded };
         s.auth.signin.factors.add_computer(&s.conn, &new, &s.auth.signin.log)
     })
     .await;
@@ -129,7 +138,7 @@ pub async fn open_part_handler(State(state): State<AppState>, Extension(caller):
     let (s, c) = (state.clone(), caller.clone());
     let done = tokio::task::spawn_blocking(move || {
         let service = &s.auth.signin.factors;
-        service.parts.open(&s.conn, Sender { person: c.id, client: &c.client }, &key, level, &open.proof, service.address(), &s.auth.signin.log)
+        service.parts.open(&s.conn, Sender { person: c.id, client: &c.client }, &key, level, &open.proof, service.name(), &s.auth.signin.log)
     })
     .await;
     match done {
@@ -157,7 +166,7 @@ pub async fn remove_handler(State(state): State<AppState>, Extension(caller): Ex
         return read_only();
     }
     let Ok(id) = id.parse::<i64>() else { return refused(&state, &caller, No::NotFound) };
-    let done = factors::remove(&state.conn.lock().unwrap_or_else(|e| e.into_inner()), caller.id, id, state.auth.signin.factors.address());
+    let done = factors::remove(&state.conn.lock().unwrap_or_else(|e| e.into_inner()), caller.id, id, state.auth.signin.factors.name());
     match done {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(why) => refused(&state, &caller, why),

@@ -39,8 +39,14 @@ pub struct Parts {
     open: Mutex<HashMap<KeyId, Part>>,
     /// Proofs that were taken, of requests and of acts.
     pub(crate) proofs: Memory,
-    pub(crate) steady: Steady,
+    steady: Steady,
+    /// No proof was taken after this time; the database knows it too.
+    taken_until: Mutex<i64>,
 }
+
+/// The time in the database is written so much ahead, so that it is written
+/// seldom. So much longer a proof may be waited for after a start.
+const AHEAD_S: i64 = 10;
 
 /// Whose request it is, by its token.
 #[derive(Clone, Copy)]
@@ -103,7 +109,31 @@ pub fn level_of(word: &str) -> Option<Level> {
 
 impl Parts {
     pub fn started_at(started: i64) -> Parts {
-        Parts { open: Default::default(), proofs: Memory::new(started), steady: Arc::new(crate::acts::since_boot) }
+        Parts { open: Default::default(), proofs: Memory::new(started), steady: Arc::new(crate::acts::since_boot), taken_until: Mutex::new(started) }
+    }
+
+    /// For the server after another start. What the memory of the last one held is
+    /// gone; proofs of its time are not taken again, also when the clock was set
+    /// back in between.
+    pub fn after(conn: &Connection) -> Result<Parts, rusqlite::Error> {
+        let last: Option<i64> = conn.query_row("SELECT CAST(value AS INTEGER) FROM server_facts WHERE name = 'proofs_until'", [], |r| r.get(0)).optional()?;
+        Ok(Parts::started_at(crate::clock::unix_now().max(last.unwrap_or(0))))
+    }
+
+    #[cfg(test)]
+    pub fn with_clock(mut self, steady: Steady) -> Parts {
+        self.steady = steady;
+        self
+    }
+
+    /// Before a proof is taken: the next start knows of this time.
+    pub fn note_time(&self, conn: &Connection, now: i64) -> Result<(), rusqlite::Error> {
+        let mut until = self.taken_until.lock().unwrap_or_else(|e| e.into_inner());
+        if now > *until {
+            conn.execute("INSERT OR REPLACE INTO server_facts (name, value) VALUES ('proofs_until', ?1)", [(now + AHEAD_S).to_string()])?;
+            *until = now + AHEAD_S;
+        }
+        Ok(())
     }
 
     /// The open ones; what is over goes.
@@ -140,12 +170,13 @@ impl Parts {
             .optional()
         };
         let locked = || conn.lock().unwrap_or_else(|e| e.into_inner());
+        let now = crate::clock::unix_now();
         let ((issuer, subject), known) = {
             let conn = locked();
+            self.note_time(&conn, now)?;
             (crate::factors::person(&conn, of.person)?, factor(&conn)?)
         };
         let (_, public_key) = known.ok_or(No::Proof)?;
-        let now = crate::clock::unix_now();
         // Not under the lock of the database: it takes its time.
         proof.verify(&public_key, &Act::OpenPart { person: Person { issuer: &issuer, subject: &subject }, level, session }, address, now, &self.proofs)?;
         let conn = locked();
@@ -181,6 +212,7 @@ impl Parts {
             open.remove(&right.key);
             return Err(NotSigned::Part);
         }
+        self.note_time(conn, now).map_err(|_| NotSigned::Proof(Refusal::Busy))?;
         self.proofs.take(&right.key, &right.nonce, right.time, now).map_err(NotSigned::Proof)?;
         part.used = (self.steady)();
         Ok(Signed { key: right.key, level: right.level })

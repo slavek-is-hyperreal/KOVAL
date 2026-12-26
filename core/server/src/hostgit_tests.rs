@@ -217,8 +217,14 @@ fn fetched_sources_share_the_limits_of_the_project() {
         for mut c in l.incoming().flatten() {
             let mut b = [0u8; 4096];
             let n = c.read(&mut b).unwrap_or(0);
-            let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", tar.len());
-            if String::from_utf8_lossy(&b[..n]).starts_with("GET /slow") {
+            // "/much" sends 64 MiB and does not say so.
+            let length = if String::from_utf8_lossy(&b[..n]).starts_with("GET /much") { String::new() } else { format!("Content-Length: {}\r\n", tar.len()) };
+            let _ = write!(c, "HTTP/1.1 200 OK\r\n{length}Connection: close\r\n\r\n");
+            if String::from_utf8_lossy(&b[..n]).starts_with("GET /much") {
+                for _ in 0..256 {
+                    let _ = c.write_all(&[b'x'; 256 << 10]);
+                }
+            } else if String::from_utf8_lossy(&b[..n]).starts_with("GET /slow") {
                 std::thread::spawn(move || while c.write_all(b"x").is_ok() { std::thread::sleep(std::time::Duration::from_millis(100)) });
             } else {
                 let _ = c.write_all(&tar);
@@ -236,6 +242,11 @@ fn fetched_sources_share_the_limits_of_the_project() {
     assert_eq!(run("0", "0", "/a"), "ok");
     let answer = run("2000000", "0", "/a");
     assert!(answer.starts_with("KV-B0011: ") && answer.contains("KOVAL_MAX_SOURCE_MIB"), "{answer}");
+    // Counted while it arrives, not only looked at from time to time.
+    let answer = run("0", "0", "/much");
+    assert!(answer.starts_with("KV-B0011: ") && answer.contains("KOVAL_MAX_SOURCE_MIB"), "{answer}");
+    let kept = std::fs::metadata(d.0.join("meta/fetching/archive")).map_or(0, |m| m.len());
+    assert!(kept <= 4 << 20, "{kept} bytes were written");
     let answer = run("0", "4", "/slow");
     assert!(answer.starts_with("KV-B0011: ") && answer.contains("KOVAL_FETCH_TIMEOUT_SECS"), "{answer}");
     let secs: u64 = answer.rsplit(" after ").next().unwrap().trim_end_matches(" s").parse().unwrap();

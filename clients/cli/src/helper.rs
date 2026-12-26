@@ -52,6 +52,7 @@ mod part {
     use koval_client::client::{Opened, Signer};
     use koval_client::key::{self, LockedKey};
     use koval_client::lang::Text;
+    use koval_client::text::one_line;
     use koval_client::tr;
     use koval_provenance::proof::{Level, Person, Request, RequestSigner};
     use serde::{Deserialize, Serialize};
@@ -132,9 +133,9 @@ mod part {
         }
         let locked = LockedKey::read(&file)?;
         let view = api.factors()?;
-        if locked.server() != view.address {
-            return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the key on this computer was made for {made_for}, but the server says that its address is {now}", made_for = locked.server(), now = &view.address))
-                .with_hint(text!("Ask the server's administrator whether the address was changed. koval will not use the key there.")));
+        if locked.server() != view.server() {
+            return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the key on this computer was made for {made_for}, but the server says that it is {now}", made_for = locked.server(), now = one_line(&view.server())))
+                .with_hint(text!("Ask the server's administrator whether its address or its database was changed. koval will not use the key there.")));
         }
         person.say(&if read_only {
             tr!("Opens the administrator's part of {server} for reading lists and states.", server = &view.address)
@@ -249,13 +250,23 @@ mod part {
         }
         // Nobody else can have put it there.
         key::private_folder(dir)?;
-        let Ok(mut s) = UnixStream::connect(socket) else { return Ok(None) };
+        let folder = std::fs::File::open(dir).map_err(io)?;
+        let Ok(mut s) = UnixStream::connect(short(&folder, socket)) else { return Ok(None) };
         s.set_read_timeout(Some(PATIENCE)).and_then(|()| s.set_write_timeout(Some(PATIENCE))).map_err(io)?;
         let line = serde_json::to_string(what).map_err(|e| io(e.into()))? + "\n";
         s.write_all(line.as_bytes()).map_err(io)?;
         let mut said = String::new();
         BufReader::new(s.take(MAX_ASKED)).read_line(&mut said).map_err(io)?;
         serde_json::from_str(&said).map(Some).map_err(|e| io(e.into()))
+    }
+
+    /// The name of a socket has room for about a hundred bytes (unix(7)), less
+    /// than many a home folder: so it is named through its open folder.
+    fn short(folder: &std::fs::File, socket: &Path) -> PathBuf {
+        match socket.file_name() {
+            Some(name) if cfg!(target_os = "linux") => PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd())).join(name),
+            _ => socket.to_path_buf(),
+        }
     }
 
     struct Held(PathBuf);
@@ -375,7 +386,8 @@ mod part {
         key::private_folder(dir)?;
         let waiting = socket.with_extension(format!("{}", std::process::id()));
         let _ = std::fs::remove_file(&waiting);
-        Ok((UnixListener::bind(&waiting).map_err(io)?, waiting))
+        let folder = std::fs::File::open(dir).map_err(io)?;
+        Ok((UnixListener::bind(short(&folder, &waiting)).map_err(io)?, waiting))
     }
 
     /// `slept`: seconds the computer has slept since the part was opened.
@@ -479,6 +491,18 @@ mod part {
             }
         }
 
+        #[test]
+        fn a_long_home_folder_is_no_obstacle() {
+            let dir = std::env::temp_dir().join(format!("koval-helper-long-{}-{}", std::process::id(), "x".repeat(120)));
+            let socket = dir.join("x.sock");
+            let (listener, waiting) = listen(&socket).unwrap();
+            std::fs::rename(&waiting, &socket).unwrap();
+            let folder = std::fs::File::open(&dir).unwrap();
+            assert!(UnixStream::connect(short(&folder, &socket)).is_ok());
+            drop(listener);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
         /// In the place of a socket could be anybody's.
         #[test]
         fn a_folder_that_others_can_change_is_not_used() {
@@ -488,7 +512,9 @@ mod part {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
             let socket = dir.join("x.sock");
             let listener = UnixListener::bind(&socket).unwrap();
+            let begun = std::time::Instant::now();
             assert!(ask(&socket, &Ask::Lock).is_err() && listen(&socket).is_err());
+            assert!(begun.elapsed() < PATIENCE, "it was not even asked");
             drop(listener);
             // One that nobody listens at is no part.
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();

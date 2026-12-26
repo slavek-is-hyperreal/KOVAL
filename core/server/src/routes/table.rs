@@ -75,8 +75,10 @@ pub struct Route {
     pub people_only: bool,
     /// Counted in the bucket of cheap status polls.
     pub poll: bool,
-    /// Room of its own in the rate limit for each address.
-    pub by_address: bool,
+    /// Not counted in the rate limit: a person has to get here although somebody
+    /// else, who took their sign-in, sends all it holds. The handler has a limit
+    /// of its own and its own lines in the log, or it costs no more than a refusal.
+    pub uncounted: bool,
     /// Largest body, in bytes.
     pub body: usize,
     pub(crate) handler: fn(MethodFilter) -> MethodRouter<AppState>,
@@ -93,7 +95,7 @@ const fn route(
     foreign: Foreign,
     handler: fn(MethodFilter) -> MethodRouter<AppState>,
 ) -> Route {
-    Route { method, path, access, foreign, again: Again::Nothing, contents: false, pass: false, people_only: false, poll: false, by_address: false, body: MAX_BODY, handler }
+    Route { method, path, access, foreign, again: Again::Nothing, contents: false, pass: false, people_only: false, poll: false, uncounted: false, body: MAX_BODY, handler }
 }
 
 impl Route {
@@ -113,8 +115,8 @@ impl Route {
         self.poll = true;
         self
     }
-    const fn by_address(mut self) -> Route {
-        self.by_address = true;
+    const fn uncounted(mut self) -> Route {
+        self.uncounted = true;
         self
     }
     const fn body(mut self, most: usize) -> Route {
@@ -203,10 +205,11 @@ pub static ROUTES: &[Route] = &[
     route(POST, "/acts/:number/refuse", Needs(&[("self.read", OWN)]), NotFound, h!(acts::refuse_handler)).body(64 * 1024).people_only(),
     route(POST, "/acts/:number/disown", Needs(&[("self.read", OWN)]), NotFound, h!(acts::disown_handler)).body(64 * 1024).people_only(),
     // One's own second factor.
-    route(GET, "/factors", Needs(&[("self.read", OWN)]), NoObject, h!(factors::list_handler)).people_only().by_address(),
-    route(POST, "/factors/computers", Needs(&[("self.read", OWN)]), NoObject, h!(factors::add_computer_handler)).body(32 * 1024).people_only().by_address(),
+    route(GET, "/factors", Needs(&[("self.read", OWN)]), NoObject, h!(factors::list_handler)).people_only().uncounted(),
+    route(POST, "/factors/computers", Needs(&[("self.read", OWN)]), NoObject, h!(factors::add_computer_handler)).body(32 * 1024).people_only().uncounted(),
     route(DELETE, "/factors/:id", Needs(&[("factor.remove", OWN)]), NotFound, h!(factors::remove_handler)).people_only(),
-    route(POST, "/parts", Needs(&[("self.read", OWN)]), NoObject, h!(factors::open_part_handler)).body(32 * 1024).people_only().by_address(),
+    // Nothing is kept but what an added computer has signed.
+    route(POST, "/parts", Needs(&[("self.read", OWN)]), NoObject, h!(factors::open_part_handler)).body(32 * 1024).people_only().uncounted(),
     route(DELETE, "/parts", Needs(&[("self.read", OWN)]), NoObject, h!(factors::close_part_handler)).people_only(),
     // Things of others.
     route(GET, "/admin/jobs", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(jobs::list_jobs_handler)),
@@ -324,8 +327,8 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     // A proof is right in everything, or the request is refused.
     let signed = if request.headers().contains_key(HEADER) { Some(signature(&state, row, &mut request).await) } else { None };
     let proven = proven || matches!(signed, Some(Ok(_)));
-    let room = match (proven, row.by_address) {
-        (_, true) => auth::Room::At(crate::signin::address_key(from)),
+    let room = match (proven, row.uncounted) {
+        (_, true) => auth::Room::Free,
         (true, _) => auth::Room::Proven,
         _ => auth::Room::Client,
     };
@@ -342,7 +345,7 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     };
     let service = &state.auth.signin.factors;
     let signed = signed.map(|s| {
-        s.and_then(|right| service.parts.take(&state.conn.lock().unwrap_or_else(|e| e.into_inner()), &right, service.address(), crate::clock::unix_now()).map_err(factors::unsigned))
+        s.and_then(|right| service.parts.take(&state.conn.lock().unwrap_or_else(|e| e.into_inner()), &right, service.name(), crate::clock::unix_now()).map_err(factors::unsigned))
     });
     match signed {
         None => {}
@@ -374,7 +377,7 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     // Reading lists and states is not written: the panel does it all day.
     let changes = row.method != GET;
     // Profiles are what a program did: handing them out is written too.
-    if changes || row.contents || row.path.ends_with("/merged.profdata") {
+    if changes && !row.uncounted || row.contents || row.path.ends_with("/merged.profdata") {
         if let Needs(needs) = row.access {
             for &(name, scope) in needs {
                 let scope = if scope == ALL { LogScope::All } else { LogScope::Own };
@@ -433,7 +436,7 @@ async fn signature(state: &AppState, row: &Route, request: &mut Request) -> Resu
         path: request.uri().path_and_query().map_or("/", |p| p.as_str()),
         body: sha384(&bytes),
         token,
-        server: service.address(),
+        server: service.name(),
     };
     let right = begun.finish(&said, crate::clock::unix_now()).map_err(factors::unsigned);
     *request.body_mut() = axum::body::Body::from(bytes);

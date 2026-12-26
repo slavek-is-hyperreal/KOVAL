@@ -444,7 +444,7 @@ impl Output {
             Output::Locked { was_open: false } => tr!("The administrator's part was not open.\n"),
             Output::Factors(l) => {
                 let mut out = if l.view.factors.is_empty() {
-                    tr!("You have no second factor at {server}.\n", server = l.view.address)
+                    tr!("You have no second factor at {server}.\n", server = crate::one_line(&l.view.address))
                 } else {
                     let own = l.json();
                     let row = |f: &serde_json::Value| {

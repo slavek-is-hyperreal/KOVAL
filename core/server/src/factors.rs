@@ -11,12 +11,15 @@
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::Mutex;
+use std::time::Instant;
 
 use crate::logbook::Logbook;
 use crate::parts::Parts;
 use koval_lang::{text, Text};
-use koval_provenance::proof::{server_is_sound, Act, ActProof, Memory, Person, Refusal, PUBLIC_KEY_LEN};
+use koval_provenance::proof::{identity_is_sound, server_is_sound, server_name, Act, ActProof, Person, Refusal, MAX_AGE_S, MAX_AHEAD_S, PUBLIC_KEY_LEN};
 use ring::hmac;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use rusqlite::{params, Connection, OptionalExtension as _, Transaction, TransactionBehavior};
@@ -92,9 +95,11 @@ pub struct Facts {
     /// The file of [`Key`], and which key it held.
     pub key_file: String,
     pub key: String,
+    /// Random, made at the first start; tells servers with one address apart.
+    pub identity: String,
 }
 
-const FACTS: [&str; 6] = ["issuer", "subject_at", "address", "listens", "key_file", "key"];
+const FACTS: [&str; 7] = ["issuer", "subject_at", "address", "listens", "key_file", "key", "identity"];
 
 impl Facts {
     /// `None`: no server of this version has run on this database.
@@ -106,7 +111,7 @@ impl Facts {
         let mut all = all.into_iter();
         let mut next = || all.next().flatten();
         Ok((|| {
-            Some(Facts { issuer: next()?, subject_at: next()?, address: next()?, listens: next()?, key_file: next()?, key: next()? })
+            Some(Facts { issuer: next()?, subject_at: next()?, address: next()?, listens: next()?, key_file: next()?, key: next()?, identity: next().unwrap_or_default() })
         })())
     }
 
@@ -114,11 +119,16 @@ impl Facts {
     /// and copies a command from it.
     fn check(&self) -> Result<(), Text> {
         // Each is one line, but for the list of claims.
-        let lines = [&self.issuer, &self.address, &self.listens, &self.key_file, &self.key].into_iter().map(String::as_str).chain(self.subject_at.split('\n'));
-        if lines.flat_map(str::chars).all(|c| !crate::passes::invisible(c)) && server_is_sound(&self.address) && (self.listens.is_empty() || self.listens.parse::<SocketAddr>().is_ok()) {
+        let lines = [&self.issuer, &self.address, &self.listens, &self.key_file, &self.key, &self.identity].into_iter().map(String::as_str).chain(self.subject_at.split('\n'));
+        if lines.flat_map(str::chars).all(|c| !crate::passes::invisible(c)) && server_is_sound(&self.address) && identity_is_sound(&self.identity) && (self.listens.is_empty() || self.listens.parse::<SocketAddr>().is_ok()) {
             return Ok(());
         }
         Err(text!("what the database says about this server is damaged: start the server again, then ask again"))
+    }
+
+    /// What stands in every proof.
+    pub fn name(&self) -> String {
+        server_name(&self.address, &self.identity)
     }
 
     fn tunnel(&self) -> Option<String> {
@@ -130,7 +140,7 @@ impl Facts {
 
     fn write(&self, conn: &Connection) -> Result<(), rusqlite::Error> {
         let tx = begin(conn)?;
-        let values = [self.issuer.as_str(), &self.subject_at, &self.address, &self.listens, &self.key_file, &self.key];
+        let values = [self.issuer.as_str(), &self.subject_at, &self.address, &self.listens, &self.key_file, &self.key, &self.identity];
         for (name, value) in FACTS.iter().zip(values) {
             tx.execute("INSERT OR REPLACE INTO server_facts (name, value) VALUES (?1, ?2)", [*name, value])?;
         }
@@ -142,6 +152,7 @@ impl Facts {
 /// why there is none: then no code can be made or used, and all else goes on.
 pub fn start(conn: &Connection, keys: &Path, issuer: &str, subject_at: &str, port: u16, get: &dyn Fn(&str) -> Option<String>) -> Result<(Facts, Result<Key, Text>), rusqlite::Error> {
     let before = Facts::read(conn)?;
+    let identity = conn.query_row("SELECT value FROM server_facts WHERE name = 'identity'", [], |r| r.get::<_, String>(0)).optional()?.filter(|i| identity_is_sound(i));
     let path = std::path::absolute(keys.join(KEY_FILE)).unwrap_or_else(|_| keys.join(KEY_FILE));
     let known = before.map(|f| f.key).filter(|k| !k.is_empty());
     let key = match known {
@@ -157,6 +168,10 @@ pub fn start(conn: &Connection, keys: &Path, issuer: &str, subject_at: &str, por
         listens: listens(get, port),
         key_file: path.display().to_string(),
         key: known.or_else(|| key.as_ref().ok().map(Key::fingerprint)).unwrap_or_default(),
+        identity: match identity {
+            Some(i) => i,
+            None => new_identity()?,
+        },
     };
     facts.write(conn)?;
     Ok((facts, key))
@@ -322,6 +337,13 @@ fn make_key(path: &Path) -> std::io::Result<()> {
     written
 }
 
+fn new_identity() -> Result<String, rusqlite::Error> {
+    let mut bytes = [0u8; 16];
+    SystemRandom::new().fill(&mut bytes).map_err(|_| rusqlite::Error::InvalidParameterName("no random source".into()))?;
+    let symbols: Vec<char> = bytes.iter().map(|b| ALPHABET[usize::from(*b) % ALPHABET.len()] as char).collect();
+    Ok(symbols.chunks(4).map(String::from_iter).collect::<Vec<_>>().join("-"))
+}
+
 /// `XXXX-XXXX`. 32 divides 256, so every symbol is as likely as any other.
 fn new_code() -> Result<String, Text> {
     let mut bytes = [0u8; CODE_LEN];
@@ -367,6 +389,8 @@ pub enum No {
     Proof,
     /// The computer's clock minus the server's, in seconds.
     Clock { ahead: i64 },
+    /// Too many tries from here, and this one is no right code.
+    Crowded,
     /// A new proof in so many seconds will do.
     Wait(u32),
     KnownKey,
@@ -405,31 +429,58 @@ pub struct NewComputer<'a> {
     pub name: &'a str,
     pub public_key: &'a [u8],
     pub proof: &'a str,
+    /// No room is left for tries ([`Service::has_room`]): only a right code counts.
+    pub crowded: bool,
 }
 
 /// The second factor of this server while it runs.
 pub struct Service {
-    address: String,
+    /// See [`Facts::name`].
+    name: String,
     key: Option<Key>,
-    /// Proofs of new keys that were taken: whoever has only the sign-in can make
-    /// them, so they have no room among those of added computers.
-    used: Memory,
+    tries: Mutex<HashMap<i64, Minute>>,
     pub parts: Parts,
 }
 
+/// Tries at codes in the name of one person within a minute.
+struct Minute {
+    since: Instant,
+    at: Vec<(IpAddr, usize)>,
+}
+
+/// So many addresses of a person have room of their own for tries. What comes
+/// from others, or beyond the room, is looked at for a right code and nothing
+/// else: whoever took the sign-in and has many addresses fills nothing, and
+/// does not keep the person out.
+const ADDRESSES: usize = 8;
+
 impl Service {
-    pub fn new(address: String, key: Result<Key, Text>) -> Service {
-        Service::started_at(address, key, crate::clock::unix_now())
+    pub fn new(name: String, key: Result<Key, Text>) -> Service {
+        Service { name, key: key.ok(), tries: Default::default(), parts: Parts::started_at(crate::clock::unix_now()) }
     }
 
-    pub fn started_at(address: String, key: Result<Key, Text>, started: i64) -> Service {
-        Service { address, key: key.ok(), used: Memory::new(started), parts: Parts::started_at(started) }
-    }
-
-    #[cfg(test)]
-    pub fn with_clock(mut self, steady: crate::parts::Steady) -> Service {
-        self.parts.steady = steady;
+    pub fn with_parts(mut self, parts: Parts) -> Service {
+        self.parts = parts;
         self
+    }
+
+    /// Counts a try; false when there is no room for it.
+    pub fn has_room(&self, person: i64, from: IpAddr, limit: usize) -> bool {
+        let mut all = self.tries.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        all.retain(|_, m| now.duration_since(m.since).as_secs() < 60);
+        let minute = all.entry(person).or_insert(Minute { since: now, at: Vec::new() });
+        let place = match minute.at.iter().position(|a| a.0 == from) {
+            Some(place) => place,
+            None if minute.at.len() >= ADDRESSES => return false,
+            None => {
+                minute.at.push((from, 0));
+                minute.at.len() - 1
+            }
+        };
+        let tries = &mut minute.at[place].1;
+        *tries += 1;
+        *tries <= limit
     }
 
     /// No code can be checked, so no factor can be added.
@@ -437,8 +488,9 @@ impl Service {
         Service::new(String::new(), Err(Text::verbatim("")))
     }
 
-    pub fn address(&self) -> &str {
-        &self.address
+    /// As it stands in proofs.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// Adds the key of a computer. The proof is checked first and without the
@@ -453,9 +505,19 @@ impl Service {
         }
         let locked = || conn.lock().unwrap_or_else(|e| e.into_inner());
         let (issuer, subject) = person(&locked(), new.person)?;
+        if new.crowded && open_code(&locked(), guard, &issuer, &subject, new.code, crate::clock::unix_now())?.is_none_or(|c| !c.right) {
+            return Err(No::Crowded);
+        }
         let now = crate::clock::unix_now();
         let act = Act::Enrol { person: Person { issuer: &issuer, subject: &subject }, name: new.name };
-        let key_id = ActProof::read(new.proof).and_then(|p| p.verify(new.public_key, &act, &self.address, now, &self.used))?;
+        // Nothing is remembered about it: a key is added once for ever
+        // (`known_key`) and takes a code with it, so a second time is no use.
+        let read = ActProof::read(new.proof).map_err(|_| No::Proof)?;
+        let ahead = read.signed_at(new.public_key, &act, &self.name).map_err(|_: Refusal| No::Proof)?.saturating_sub(now);
+        if !(-MAX_AGE_S..=MAX_AHEAD_S).contains(&ahead) {
+            return Err(No::Clock { ahead });
+        }
+        let key_id = read.key_id();
 
         let conn = locked();
         let tx = begin(&conn)?;
@@ -481,7 +543,7 @@ impl Service {
         let first: bool = tx.query_row("SELECT COUNT(*) = 0 FROM factors WHERE person = ?1", [new.person], |r| r.get(0))?;
         tx.execute(
             "INSERT INTO factors (person, kind, name, public_key, key_id, address, made_at) VALUES (?1, 'computer', ?2, ?3, ?4, ?5, ?6)",
-            params![new.person, new.name, new.public_key, key_id.to_string(), self.address, now],
+            params![new.person, new.name, new.public_key, key_id.to_string(), self.name, now],
         )?;
         let id = tx.last_insert_rowid();
         note(&tx, "factor.added", new.person, id, Some(if first { "first" } else { "further" }))?;
@@ -524,21 +586,40 @@ fn note(tx: &Connection, kind: &str, person: i64, num: i64, what: Option<&str>) 
     tx.execute("INSERT INTO log_notes (kind, person, num, what) VALUES (?1, ?2, ?3, ?4)", params![kind, person, num, what]).map(drop)
 }
 
+struct OpenCode {
+    id: i64,
+    /// Whether what was typed is this code.
+    right: bool,
+}
+
+fn open_code(conn: &Connection, key: &Key, issuer: &str, subject: &str, code: &str, now: i64) -> Result<Option<OpenCode>, rusqlite::Error> {
+    conn.query_row(
+        "SELECT id, code_hash FROM factor_codes WHERE issuer = ?1 AND subject = ?2 AND used_at IS NULL AND ended_at IS NULL AND until > ?3",
+        params![issuer, subject, now],
+        |r| Ok(OpenCode { id: r.get(0)?, right: key.is_code(code, &r.get::<_, String>(1)?) }),
+    )
+    .optional()
+}
+
+/// Codes made for people of another provider end; `None`: all, because
+/// everybody has another number now.
+pub fn end_codes_of_others(conn: &Connection, issuer: Option<&str>) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "UPDATE factor_codes SET ended_at = ?2 WHERE used_at IS NULL AND ended_at IS NULL AND (?1 IS NULL OR issuer <> ?1)",
+        params![issuer, crate::clock::unix_now()],
+    )
+    .map(drop)
+}
+
 /// Uses the person's open code up, or counts a wrong try. The caller commits
 /// in both cases.
 fn use_code(tx: &Connection, key: &Key, issuer: &str, subject: &str, person: i64, code: &str, now: i64) -> Result<bool, rusqlite::Error> {
-    let open: Option<(i64, String)> = tx
-        .query_row(
-            "SELECT id, code_hash FROM factor_codes WHERE issuer = ?1 AND subject = ?2 AND used_at IS NULL AND ended_at IS NULL AND until > ?3",
-            params![issuer, subject, now],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    if let Some((id, _)) = open.as_ref().filter(|(_, stored)| key.is_code(code, stored)) {
+    let open = open_code(tx, key, issuer, subject, code, now)?;
+    if let Some(OpenCode { id, .. }) = open.as_ref().filter(|c| c.right) {
         tx.execute("UPDATE factor_codes SET used_at = ?2 WHERE id = ?1", params![id, now])?;
         return Ok(true);
     }
-    if let Some((id, _)) = open {
+    if let Some(OpenCode { id, .. }) = open {
         let wrong: i64 = tx.query_row("UPDATE factor_codes SET wrong = wrong + 1 WHERE id = ?1 RETURNING wrong", [id], |r| r.get(0))?;
         if wrong == TRIES {
             note(tx, "factor.code_tried", person, id, None)?;
@@ -548,8 +629,8 @@ fn use_code(tx: &Connection, key: &Key, issuer: &str, subject: &str, person: i64
     // The stored form is under a key, so looking it up tells nobody anything.
     let foreign: Option<i64> = tx
         .query_row(
-            "SELECT id FROM factor_codes WHERE code_hash = ?1 AND NOT (issuer = ?2 AND subject = ?3) AND used_at IS NULL AND ended_at IS NULL AND until > ?4 AND typed_by IS NULL",
-            params![key.of_code(code), issuer, subject, now],
+            "SELECT id FROM factor_codes WHERE code_hash = ?1 AND NOT (issuer = ?2 AND subject = ?3) AND used_at IS NULL AND ended_at IS NULL AND until > ?4 AND typed_by IS NOT ?5",
+            params![key.of_code(code), issuer, subject, now, person],
             |r| r.get(0),
         )
         .optional()?;
@@ -561,7 +642,7 @@ fn use_code(tx: &Connection, key: &Key, issuer: &str, subject: &str, person: i64
 }
 
 /// One's own factors, for `GET /factors`.
-pub fn list(conn: &Connection, person: i64, address: &str) -> Result<Vec<serde_json::Value>, rusqlite::Error> {
+pub fn list(conn: &Connection, person: i64, name: &str) -> Result<Vec<serde_json::Value>, rusqlite::Error> {
     let time = |s: i64| crate::clock::Timestamp::from_second(s).map(crate::clock::stored).unwrap_or_default();
     conn.prepare("SELECT id, kind, name, key_id, made_at, used_at, address FROM factors WHERE person = ?1 AND removed_at IS NULL ORDER BY id")?
         .query_map([person], |r| {
@@ -570,7 +651,7 @@ pub fn list(conn: &Connection, person: i64, address: &str) -> Result<Vec<serde_j
                 "id": r.get::<_, i64>(0)?, "kind": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?, "key": r.get::<_, Option<String>>(3)?,
                 "made_at": time(r.get(4)?), "used_at": r.get::<_, Option<i64>>(5)?.map(time),
                 // A key signs for one address; made for another one it is of no use here.
-                "works": made_for == address,
+                "works": made_for == name,
             }))
         })?
         .collect()
@@ -611,17 +692,18 @@ pub fn code_by_root(conn: &Connection, subject: &str, service: u32) -> Result<Ve
     let trouble = trouble(&tx, &facts.issuer, subject).map_err(database)?;
     let code = make_code_in(&tx, &key, &facts.issuer, subject, None, crate::clock::unix_now())?;
     tx.commit().map_err(database)?;
-    let mut said = vec![
+    let mut said = trouble;
+    said.extend([
         text!("One-time code for the second factor of person {subject} at {issuer}:", subject, issuer = facts.issuer),
         Text::verbatim(format!("\n    {code}\n")),
         text!("It works once, for 10 minutes, and only for this person. An earlier code of theirs has ended."),
         text!("They sign in on their own computer (koval login), then type: koval computer add"),
         text!("The server's address there: {address}", address = facts.address),
-    ];
+        text!("Its identity, which koval must show too: {identity}", identity = facts.identity),
+    ]);
     if let Some(command) = tunnel {
         said.push(text!("From another computer this needs a tunnel, open for as long as it is used: {command}", command));
     }
-    said.extend(trouble);
     Ok(said)
 }
 
@@ -640,7 +722,7 @@ pub fn unblock_by_root(conn: &Connection, id: &str) -> Result<Text, Text> {
     tx.execute("INSERT INTO log_notes (kind, person) VALUES ('account.unblocked', ?1)", [id]).map_err(database)?;
     let who: String = tx.query_row("SELECT subject FROM tokens WHERE id = ?1", [id], |r| r.get(0)).map_err(database)?;
     tx.commit().map_err(database)?;
-    Ok(text!("Account {id} (person {who}) can sign in again. Its earlier jobs, webhooks, codes and invitations stay ended.", id, who))
+    Ok(text!("Account {id} (person {who}) can sign in again. Its earlier jobs, webhooks, codes and invitations stay ended.", id, who = crate::acts::act::quoted(&who)))
 }
 
 #[cfg(test)]
@@ -663,7 +745,7 @@ mod tests {
             (&[("KOVAL_BIND", "::")], 8080, "http://127.0.0.1:8080", Some("ssh -L 8080:127.0.0.1:8080 SERVER")),
         ] {
             let get = |k: &str| settings.iter().find(|a| a.0 == k).map(|a| a.1.to_string());
-            let facts = Facts { issuer: "i".into(), subject_at: "sub".into(), address: address(&get, port), listens: listens(&get, port), key_file: "k".into(), key: "k".into() };
+            let facts = Facts { issuer: "i".into(), subject_at: "sub".into(), address: address(&get, port), listens: listens(&get, port), key_file: "k".into(), key: "k".into(), identity: "ABCD-EFGH-JKLM-NPQR".into() };
             assert_eq!((facts.address.as_str(), facts.tunnel().as_deref()), (want, through), "{settings:?}");
             assert!(facts.check().is_ok());
             assert!(server_is_sound(want));

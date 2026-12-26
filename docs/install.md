@@ -106,7 +106,7 @@ sudo deploy/setup-lib/root.sh keys /srv/koval
 In the same directory lies `factor.key`, with which the server checks the one-time codes of the
 [second factor](second-factor.md). The server makes it at its first start. If it is lost, no new computer can be added
 until the old file is back; those that were added stay. If it is gone for good, stop the server, make it forget the
-old one (`sqlite3 koval.db "DELETE FROM server_facts WHERE name = 'key'"`) and start it: it makes a new one.
+old one (`sudo -u koval sqlite3 /srv/koval/db/koval.db "DELETE FROM server_facts WHERE name = 'key'"`) and start it: it makes a new one.
 
 **Putting back an older database** puts the second factors back as they were on that day. A computer that was removed
 since then counts again, one that was added since then is unknown, and a one-time code that was used since then can be

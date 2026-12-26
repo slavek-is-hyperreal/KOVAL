@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Koval contributors
 #
-# Mutations 220-314 of group asm: swarog-as built from a changed copy of asm/. Those of the
+# Mutations 220-326 of group asm: swarog-as built from a changed copy of asm/. Those of the
 # sequences must change the checksum of the results (which the control shows to be the known one,
 # compared with the real instructions by the test group); the others must fail test_asm.py, the
 # check of the machine code or the unwinder. Sourced by run-mutation.sh.
-echo "== mutations 220-314: assembly"
+echo "== mutations 220-326: assembly"
 asm_as=$(realpath "$(dirname "$PLUGIN")/swarog-as")
 eval "$(sed -n '/^asm_build()/,/^}/p' "$HERE/groups/asm.sh")"
 asm_sums() { # <swarog-as> <directory> [xmm]: both checksums, or why there are none
@@ -103,7 +103,7 @@ asm_mutant 250 behaves $Q 'Dst == SP || Dst2 == SP' 'Dst2 == SP'
 asm_mutant 251 behaves Rewrite.h 'if (H.Pred == Data)' 'if (false)'
 asm_mutant 252 behaves Rewrite.h 'Leaves |= To < 0 || To > int64_t(B.size());' '(void)To;'
 asm_mutant 253 behaves Rewrite.h '(T.K != 0 && (code(S)' '(false && (code(S)'
-asm_mutant 254 behaves Rewrite.h 'if ((ComputedJump || ComputedCall) && Known)' 'if (false)'
+asm_mutant 254 behaves Rewrite.h 'if (((ComputedJump || ComputedCall) && Known) || (Unproven && Named))' 'if (false)'
 asm_mutant 255 behaves Rewrite.h 'else if (Sec->getFlags() & ELF::SHF_WRITE)' 'else if (false)'
 asm_mutant 257 behaves swarog-as.cpp 'if (!Again.Mismatch.empty())' 'if (false)'
 asm_mutant 258 behaves Rewrite.h 'hasUnfinishedDwarfFrameInfo() && cfa().Raw)' 'false)'
@@ -112,15 +112,18 @@ asm_mutant 262 behaves Rewrite.h 'Hash = (Hash ^ V) * 0x9e3779b97f4a7c15ull, Has
 asm_mutant 263 behaves Rewrite.h 'if (T.Odd || T.Syms.size() != 1 || T.Syms[0].second != 1)' 'if (false)'
 asm_mutant 264 behaves Rewrite.h '(type(S) != ELF::STT_OBJECT && isGlobal(S))' 'false'
 asm_mutant 265 behaves Rewrite.h '(H.Pending.empty() || !H.Aligned)' 'H.Pending.empty()'
-asm_mutant 266 behaves Rewrite.h 'const bool Returns = D.isReturn() && H.Pushed;' 'const bool Returns = false;'
-asm_mutant 267 behaves Rewrite.h 'if (Read && !X.Symbolic)' 'if (false)'
+asm_mutant 266 behaves Returns.inc 'const bool Own = P.Off == 0 &&' 'const bool Own = true ||'
+asm_mutant 267 behaves Returns.inc 'if (Report)
+        refuseFile(Why, X.Loc);' ''
 asm_mutant 268 behaves Rewrite.h 'mix(Tag), mix(V);
     use(V, SMLoc(), Use::Data);' 'mix(Tag), mix(V);'
 asm_mutant 269 behaves Rewrite.h 'if (Subsections())' 'if (false)'
 asm_mutant 270 behaves Rewrite.h 'M != MemorySites.end() &&' 'false && M != MemorySites.end() &&'
 asm_mutant 271 behaves $Q 'if (is_contained(Taken, FrameReg) && FrameReg != NoGPR)' 'if (false)'
-asm_mutant 272 behaves $Q 'if (Described && callersValue(R))' 'if (false)'
-asm_mutant 273 behaves $Q '&& !is_contained(cfa().Ruled, dwarf(R))' ''
+asm_mutant 272 behaves $Q 'if (Described)
+    for (int64_t Of' 'if (false)
+    for (int64_t Of'
+asm_mutant 273 behaves $Q ' && !is_contained(cfa().Ruled, Own))' ')'
 asm_mutant 274 behaves Rewrite.h 'getFlags() & ELF::SHF_WRITE)) {
         ComputedJump = true;' 'getFlags() & ELF::SHF_WRITE)) {'
 asm_mutant 275 behaves Rewrite.h 'W.mix(uint64_t(W.Sections.try_emplace(S, W.Sections.size()).first->second)), W.mix(S->getName());' ';'
@@ -170,3 +173,20 @@ asm_mutant 312 xsums $X 'vi("PSLLDQ", B, Pd ? 8 : 12);
       vi("PSRLDQ", B, Pd ? 8 : 12);' ';'
 asm_mutant 313 behaves $X 'Aligned ? "MOVDQArm" : "MOVDQUrm"' '"MOVDQUrm"'
 asm_mutant 314 behaves $X 'if (!C.All && !C.Target.checkFeatures("+sse2"))' 'if (false)'
+# return addresses (Returns.inc), .cfi_register, other encodings, ways to name a file
+R=Returns.inc
+asm_mutant 315 behaves $R 'S.Overwritten = From != Val::Entry; // put back where it was' '// put back'
+asm_mutant 316 behaves $R 'if (G == NoGPR && (Use.Read || Use.Adjusted))
+      Out.push_back(Use);' ''
+asm_mutant 317 behaves $R 'return FromBack;
+  // The linker' 'return true;
+  // The linker'
+asm_mutant 318 behaves $R 'S.Slots.push_back({S.R[SP].Base, S.R[SP].Off, int(Here)});' ''
+asm_mutant 319 behaves $R 'Mask |= 1u << G, Changed = true;' 'Mask |= 0;'
+asm_mutant 320 behaves $R '!(X.consume_front("__x86.get_pc_thunk.") || X.consume_front("__i686.get_pc_thunk."))' 'true'
+asm_mutant 321 behaves $R 'S.R[SP].Off -= X.Off;' 'S.R[SP].Off += X.Off;'
+asm_mutant 322 unwinds Rewrite.h 'rule(R), cfa().Moved.push_back({R, O});' 'rule(R);'
+asm_mutant 323 behaves $X 'describe(x(P.X[K]), 16 * (P.Data + K));' ''
+asm_mutant 324 behaves Rewrite.h ' || Low == "crc")' ')'
+asm_mutant 325 behaves swarog-cc '|assembler|@"' '|assembler"'
+asm_mutant 326 behaves Rewrite.h ' || (Unproven && Named))' ')'

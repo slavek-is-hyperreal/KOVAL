@@ -28,7 +28,7 @@
 //! | 12 | nonce of AES-GCM |
 //! | 48 | key id: SHA-384 of the public key |
 //! | 2 | length of the address |
-//! | up to 512 | address of the server the key is for |
+//! | up to 512 | name of the server the key is for: its address, `#`, its identity |
 //! | 32 + 16 | the seed of the key, encrypted, and the tag |
 //!
 //! Everything before the encrypted part is its associated data, so the lock
@@ -50,7 +50,7 @@ use crate::error::{ErrorCode, KovalError};
 use crate::lang::{self, Text};
 use crate::text;
 use argon2::{Algorithm, Argon2, Block, Params, Version};
-use koval_provenance::proof::{server_is_sound, FactorKey, KeyId, MAX_SERVER, SEED_LEN};
+use koval_provenance::proof::{server_is_sound, server_name_is_sound, server_parts, FactorKey, KeyId, MAX_SERVER, SEED_LEN};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -167,7 +167,7 @@ impl From<KeyError> for KovalError {
             KeyError::PlainHttp(_) => err.with_hint(text!("There are two ways: give the server https, or reach it through an SSH tunnel and use http://127.0.0.1:PORT as its address.")),
             KeyError::Server(_) => err.with_hint(text!("Write it as https://NAME or https://NAME:PORT, in lower case and with nothing behind it.")),
             KeyError::Exists => err.with_hint(text!("Change its password, or remove this computer first.")),
-            KeyError::Open(_) => err.with_hint(text!("Only you may have access: chmod 600. If others could read the file, add this computer again.")),
+            KeyError::Open(_) => err.with_hint(text!("Only you may have access: chmod 600. If others could read the file, add this computer anew and remove the old one: koval computer remove.")),
             KeyError::Folder(_) => err.with_hint(text!("Only you may have access: chmod 700. Then look whether every file in it is yours.")),
             _ => err,
         }
@@ -245,7 +245,7 @@ impl LockedKey {
         let (salt, nonce, id) = (take(&mut rest)?, take(&mut rest)?, KeyId(take(&mut rest)?));
         let len = usize::from(u16::from_be_bytes(take(&mut rest)?));
         let (server, sealed) = rest.split_at_checked(len)?;
-        let server = std::str::from_utf8(server).ok().filter(|s| server_is_sound(s))?.to_string();
+        let server = std::str::from_utf8(server).ok().filter(|s| server_name_is_sound(s))?.to_string();
         if sealed.len() != SEED_LEN + TAG_LEN || !limits.allow(&settings) {
             return None;
         }
@@ -349,9 +349,10 @@ fn new_password(password: &str) -> Result<Zeroizing<String>, KeyError> {
 
 /// Whether a key can be made for this address, with the reason if not.
 pub fn check_server(server: &str) -> Result<(), KeyError> {
-    if server_is_sound(server) {
+    if server_name_is_sound(server) {
         return Ok(());
     }
+    let server = server_parts(server).0;
     let shown: String = server.chars().take(200).flat_map(char::escape_debug).collect();
     match server.strip_prefix("http://").map(|rest| server_is_sound(&format!("https://{rest}"))) {
         Some(true) => Err(KeyError::PlainHttp(shown)),

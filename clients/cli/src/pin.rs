@@ -23,9 +23,24 @@ use std::time::{Duration, Instant};
 
 /// Redirects of a download followed, each to an address that passes the rules.
 const MAX_REDIRECTS: usize = 5;
-/// Largest archive, as the server's default limit of a whole source.
-const MAX_BYTES: u64 = 4 << 30;
-const TIMEOUT: Duration = Duration::from_secs(600);
+/// Entries of one table, as the server has it.
+const MAX_ENTRIES: usize = 32;
+/// All archives together, as the server's default limit of a whole source.
+const MAX_BYTES: u64 = if cfg!(test) { 8 << 20 } else { 4 << 30 };
+/// All downloads together.
+const TIMEOUT: Duration = Duration::from_secs(1800);
+/// One wait for a server that sends nothing.
+const SILENCE: Duration = Duration::from_secs(60);
+/// One question to `git`, and the most that is read of its answer.
+const GIT_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 60 });
+const GIT_ANSWER: u64 = 1 << 20;
+const GIT_MEMORY: u64 = 2 << 30;
+
+/// What all downloads of one command may still take.
+struct Budget {
+    until: Instant,
+    bytes: u64,
+}
 
 /// How an address is looked up; tests use a server of this computer.
 pub struct Rules {
@@ -40,11 +55,27 @@ fn refused(name: &str, why: Text) -> KovalError {
     KovalError::new(ErrorCode::UsageGeneric, text!("no entry for '{name}' could be worked out: {why}", name = koval_client::text::one_line(name), why))
 }
 
+/// Whether every program reads the same host out of this text: plain ASCII, no
+/// backslash, no user name, and the host as `parsed` has it. The server has the
+/// same rule (`source::check`); an address may be the words of a stranger.
+fn plainly_written(url: &str, parsed: &Url) -> bool {
+    let host = parsed.host_str().unwrap_or("");
+    let written = url.split_once("://").map_or("", |(_, rest)| rest).split(['/', '?', '#']).next().unwrap_or("");
+    let with_port = format!("{host}:{}", parsed.port_or_known_default().unwrap_or(443));
+    url.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
+        && !host.is_empty()
+        && !host.ends_with('.')
+        && (written.eq_ignore_ascii_case(host) || written.eq_ignore_ascii_case(&with_port))
+}
+
 /// The address, and the only socket addresses to connect to.
 fn checked(url: &str, rules: &Rules) -> Result<(Url, Vec<SocketAddr>), Text> {
     let parsed = Url::parse(url).map_err(|_| text!("the address cannot be read"))?;
     if !(parsed.scheme() == "https" || (rules.local && parsed.scheme() == "http")) || !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(text!("the address is not https, or it has a user name"));
+    }
+    if !plainly_written(url, &parsed) {
+        return Err(text!("the address is not written plainly: only ASCII characters, and the host as it is"));
     }
     let host = parsed.host_str().unwrap_or("").to_string();
     let port = parsed.port_or_known_default().unwrap_or(443);
@@ -62,7 +93,7 @@ fn checked(url: &str, rules: &Rules) -> Result<(Url, Vec<SocketAddr>), Text> {
 }
 
 fn client(url: &Url, addresses: &[SocketAddr]) -> Result<Client, Text> {
-    let mut b = Client::builder().redirect(reqwest::redirect::Policy::none()).user_agent("koval").timeout(TIMEOUT);
+    let mut b = Client::builder().redirect(reqwest::redirect::Policy::none()).user_agent("koval").timeout(SILENCE);
     if let Some(host) = url.domain() {
         b = b.resolve_to_addrs(host, addresses);
     }
@@ -80,8 +111,7 @@ impl Digests {
 
 /// Downloads `url`, into `keep` when given, and returns the final address with
 /// the digests.
-fn archive(url: &str, rules: &Rules, mut keep: Option<&mut std::fs::File>) -> Result<(String, Digests), Text> {
-    let start = Instant::now();
+fn archive(url: &str, rules: &Rules, budget: &mut Budget, mut keep: Option<&mut std::fs::File>) -> Result<(String, Digests), Text> {
     let mut at = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
         let (parsed, addresses) = checked(&at, rules)?;
@@ -99,19 +129,27 @@ fn archive(url: &str, rules: &Rules, mut keep: Option<&mut std::fs::File>) -> Re
             return Err(text!("the download is redirected to a temporary address, which cannot be named; name the source with git and commit, or another address of it"));
         }
         let (mut sha256, mut sha384, mut sha512) = (Sha256::new(), Sha384::new(), Sha512::new());
-        let (mut total, mut chunk) = (0u64, vec![0u8; 64 * 1024]);
-        let mut first = Vec::new();
+        let too_much = || text!("the downloads are too large or take too long");
+        if answer.content_length().is_some_and(|n| n > budget.bytes) {
+            return Err(too_much());
+        }
+        let (mut first, mut looked, mut chunk) = (Vec::new(), false, vec![0u8; 64 * 1024]);
         loop {
             let n = answer.read(&mut chunk).map_err(|_| text!("the connection failed"))?;
+            budget.bytes = budget.bytes.checked_sub(n as u64).filter(|_| Instant::now() < budget.until).ok_or_else(too_much)?;
+            // The first bytes say what it is; they may come one by one.
+            if !looked {
+                first.extend_from_slice(&chunk[..n.min(16)]);
+                looked = first.len() >= 4 || n == 0;
+                if looked && first.starts_with(b"PK\x03\x04") {
+                    return Err(text!("it is a zip archive, and the server unpacks tar archives only"));
+                }
+                if looked && (first.starts_with(b"<") || first.is_empty()) {
+                    return Err(text!("the address gives a web page or nothing, not an archive"));
+                }
+            }
             if n == 0 {
                 break;
-            }
-            total += n as u64;
-            if total > MAX_BYTES || start.elapsed() > TIMEOUT {
-                return Err(text!("the download is too large or takes too long"));
-            }
-            if first.len() < 16 {
-                first.extend_from_slice(&chunk[..n.min(16)]);
             }
             sha256.update(&chunk[..n]);
             sha384.update(&chunk[..n]);
@@ -120,12 +158,6 @@ fn archive(url: &str, rules: &Rules, mut keep: Option<&mut std::fs::File>) -> Re
                 file.write_all(&chunk[..n]).map_err(|e| text!("the archive cannot be kept: {e}", e = lang::io(&e)))?;
             }
         }
-        if first.starts_with(b"PK\x03\x04") {
-            return Err(text!("it is a zip archive, and the server unpacks tar archives only"));
-        }
-        if first.starts_with(b"<") || first.is_empty() {
-            return Err(text!("the address gives a web page or nothing, not an archive"));
-        }
         let digests = [("sha256", format!("{:x}", sha256.finalize())), ("sha384", format!("{:x}", sha384.finalize())), ("sha512", format!("{:x}", sha512.finalize()))];
         return Ok((at, Digests(digests)));
     }
@@ -133,8 +165,8 @@ fn archive(url: &str, rules: &Rules, mut keep: Option<&mut std::fs::File>) -> Re
 }
 
 /// [`archive`], kept in `dir` as `<name>-<sha256>` when it is given.
-fn kept_archive(name: &str, url: &str, rules: &Rules, dir: Option<&Path>) -> Result<(String, Digests), Text> {
-    let Some(dir) = dir else { return archive(url, rules, None) };
+fn kept_archive(name: &str, url: &str, rules: &Rules, budget: &mut Budget, dir: Option<&Path>) -> Result<(String, Digests), Text> {
+    let Some(dir) = dir else { return archive(url, rules, budget, None) };
     let io = |e: std::io::Error| text!("the archive cannot be kept: {e}", e = lang::io(&e));
     if name.starts_with('.') || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.+-".contains(&b)) {
         return Err(text!("the name cannot be the name of a file"));
@@ -142,7 +174,7 @@ fn kept_archive(name: &str, url: &str, rules: &Rules, dir: Option<&Path>) -> Res
     std::fs::create_dir_all(dir).map_err(io)?;
     let part = dir.join(format!("{name}.{}.part", std::process::id()));
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part).map_err(io)?;
-    let done = archive(url, rules, Some(&mut file)).and_then(|(at, digests)| {
+    let done = archive(url, rules, budget, Some(&mut file)).and_then(|(at, digests)| {
         std::fs::rename(&part, dir.join(format!("{name}-{}", digests.of("sha256")))).map_err(io)?;
         Ok((at, digests))
     });
@@ -177,9 +209,60 @@ fn git(local: bool) -> Command {
     c
 }
 
+/// Runs `git` and returns what it printed, or `None` when it failed. It runs
+/// in a process group of its own, because its helper for https would otherwise
+/// go on after it; time, memory and the answer have limits.
+fn answer_of(c: &mut Command) -> std::io::Result<Option<String>> {
+    use std::process::Stdio;
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        c.process_group(0);
+        // SAFETY: setrlimit only, between fork and exec.
+        unsafe {
+            c.pre_exec(|| {
+                for (what, max) in [(libc::RLIMIT_AS, GIT_MEMORY), (libc::RLIMIT_CPU, 60), (libc::RLIMIT_CORE, 1)] {
+                    let limit = libc::rlimit { rlim_cur: max, rlim_max: max };
+                    libc::setrlimit(what, &limit);
+                }
+                Ok(())
+            });
+        }
+    }
+    let mut child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let out = child.stdout.take().expect("piped");
+    let reader = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        out.take(GIT_ANSWER).read_to_end(&mut text).map(|_| text)
+    });
+    let until = Instant::now() + GIT_TIMEOUT;
+    let status = loop {
+        match child.try_wait()? {
+            Some(status) => break Some(status),
+            None if Instant::now() > until => break None,
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    if status.is_none() {
+        // SAFETY: a signal to the group made above; `git` was not waited for
+        // yet, so the number is still its own.
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+        }
+        child.kill().ok();
+        child.wait().ok();
+    }
+    let text = reader.join().unwrap_or_else(|_| Ok(Vec::new()))?;
+    Ok(status.filter(|s| s.success()).map(|_| String::from_utf8_lossy(&text).into_owned()))
+}
+
 /// The commit that a tag, or else a branch, of a repository names now.
 fn commit(url: &str, git_ref: &str, rules: &Rules) -> Result<String, Text> {
     let (parsed, addresses) = checked(url, rules)?;
+    if url.contains(['?', '#']) {
+        return Err(text!("the address of a repository has no query"));
+    }
     if git_ref.is_empty() || git_ref.starts_with('-') || git_ref.contains(|c: char| c.is_control() || c.is_whitespace() || "*?[:^~\\".contains(c)) {
         return Err(text!("the name of the tag cannot be used"));
     }
@@ -193,17 +276,11 @@ fn commit(url: &str, git_ref: &str, rules: &Rules) -> Result<String, Text> {
         return Err(text!("this needs git 2.37 or newer"));
     }
     let mut c = git(rules.local);
-    for option in ["credential.helper=", "http.followRedirects=false", &pinned] {
+    for option in ["credential.helper=", "http.followRedirects=false", "http.lowSpeedLimit=100", "http.lowSpeedTime=30", &pinned] {
         c.args(["-c", option]);
     }
-    let out = c
-        .args(["ls-remote", "--", url, &tag, &peeled, &branch])
-        .output()
-        .map_err(cannot)?;
-    if !out.status.success() {
-        return Err(text!("git cannot read the repository at the address"));
-    }
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let text = answer_of(c.args(["ls-remote", "--", url, &tag, &peeled, &branch])).map_err(cannot)?;
+    let text = text.ok_or_else(|| text!("git cannot read the repository at the address, or not in time"))?;
     // An annotated tag is an object of its own; `^{}` is the commit it names.
     let found = [&peeled, &tag, &branch].iter().find_map(|want| text.lines().find_map(|l| l.split_once('\t').filter(|(_, r)| r == *want).map(|(id, _)| id.to_string())));
     found
@@ -214,6 +291,10 @@ fn commit(url: &str, git_ref: &str, rules: &Rules) -> Result<String, Text> {
 /// Entries of `[[fetch]]` for the downloads that the project left incomplete,
 /// and every archive's final address. `known` are the entries the server gave.
 pub fn entries(downloads: &[Value], known: &[Value], rules: &Rules, dir: Option<&Path>, tell: &mut dyn FnMut(String)) -> Result<Vec<Value>, KovalError> {
+    if downloads.len() > MAX_ENTRIES {
+        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the build names {count} downloads, and a recipe can hold {max}", count = downloads.len(), max = MAX_ENTRIES)));
+    }
+    let mut budget = Budget { until: Instant::now() + TIMEOUT, bytes: MAX_BYTES };
     let mut out = known.to_vec();
     for d in downloads {
         let name = d["name"].as_str().unwrap_or("");
@@ -228,7 +309,7 @@ pub fn entries(downloads: &[Value], known: &[Value], rules: &Rules, dir: Option<
             let id = commit(url, d["git_ref"].as_str().unwrap_or(""), rules).map_err(|why| refused(name, why))?;
             json!({ "name": name, "git": url, "commit": id })
         } else {
-            let (at, digests) = kept_archive(name, url, rules, dir).map_err(|why| refused(name, why))?;
+            let (at, digests) = kept_archive(name, url, rules, &mut budget, dir).map_err(|why| refused(name, why))?;
             // What the project says stays the measure; only the address may be another.
             let mut kept = known.iter().find(|k| k["name"] == d["name"]).cloned();
             if let Some(k) = &mut kept {
@@ -323,6 +404,78 @@ mod tests {
             assert!(checked(url, &inside).is_err(), "{url}");
         }
         assert!(commit("https://example.com/a", "--upload-pack=x", &LOCAL).is_err());
+    }
+
+    /// What `f` gives within ten seconds.
+    fn soon<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(f()));
+        wait.recv_timeout(Duration::from_secs(10)).expect("still waiting")
+    }
+
+    /// A server that sends `start` and then nothing, and keeps the connection.
+    fn stalling(start: &'static [u8]) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for mut c in l.incoming().flatten() {
+                let _ = c.read(&mut [0u8; 8192]);
+                let _ = c.write_all(start);
+                open.push(c);
+            }
+        });
+        at
+    }
+
+    #[test]
+    fn a_server_that_stalls_does_not_hold_the_command() {
+        let at = stalling(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000000\r\n\r\n");
+        soon(move || assert!(commit(&format!("{at}/r"), "v1", &LOCAL).is_err()));
+    }
+
+    #[test]
+    fn a_web_page_and_a_zip_are_known_by_their_first_bytes() {
+        for start in [&b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n<html>"[..], b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\nPK\x03\x04more"] {
+            let d = json!({ "name": "lib", "url": format!("{}/a", stalling(start)), "git": false, "problem": "no_digest" });
+            soon(move || assert!(one(d, &[]).is_err()));
+        }
+    }
+
+    #[test]
+    fn all_downloads_share_one_limit() {
+        // In tests 8 MiB: one of 5 is taken, two are not.
+        let mut data = b"\x1f\x8b".to_vec();
+        data.resize(5 << 20, 0);
+        let at = server(vec![("/a", data)]);
+        let d = |n: usize| json!({ "name": format!("n{n}"), "url": format!("{at}/a"), "git": false, "problem": "no_digest" });
+        let get = |n: usize| entries(&(0..n).map(d).collect::<Vec<_>>(), &[], &LOCAL, None, &mut |_| ());
+        assert_eq!(get(1).unwrap().len(), 1);
+        assert!(get(2).is_err());
+        // More entries than a table may have: nothing is asked for.
+        let many: Vec<Value> = (0..33).map(|n| json!({ "name": format!("n{n}"), "url": "https://koval.invalid/a", "git": false, "problem": "no_digest" })).collect();
+        let mut told = 0;
+        assert!(entries(&many, &[], &LOCAL, None, &mut |_| told += 1).is_err());
+        assert_eq!(told, 0);
+    }
+
+    /// The same text must be the same address for every program that reads it.
+    #[test]
+    fn an_address_is_written_plainly() {
+        let public = Rules { resolve: |_, _| vec![IpAddr::from([93, 184, 216, 34])], local: false };
+        for url in [
+            "https://example.com\\@other.example/a", "https:\\\\example.com/a", "https://example.com./a", "https://exam%70le.com/a", "https://ex\u{e4}mple.com/a",
+            "https://example.com/\u{202e}a", " https://example.com/a", "https://example.com/a\nb", "https:///example.com/a", "https://example.com:/a", "https://93.184.8738/a",
+        ] {
+            assert!(checked(url, &public).is_err(), "{url:?}");
+        }
+        for url in ["https://example.com/a", "https://Example.com:8443/a", "https://example.com:443/a", "https://93.184.216.34/a", "https://example.com/a?b=c"] {
+            assert!(checked(url, &public).is_ok(), "{url:?}");
+        }
+        // The address of a repository is written into the table as it is.
+        // Refused by the rule, not because git found nothing there.
+        let why = commit("https://example.com/a?b=c", "v1", &public).unwrap_err().english();
+        assert!(why.contains("has no query"), "{why}");
     }
 
     #[test]

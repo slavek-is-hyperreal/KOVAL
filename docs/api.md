@@ -220,11 +220,12 @@ Triggers a new background compilation job using a target hardware profile suppli
 
 #### Source addresses
 
-The same rules hold for the project, for each of its submodules and for every source of `[[fetch]]` ([koval-toml.md](koval-toml.md#sources-the-build-would-download-fetch); there an address also has no query and no fragment), in `POST /build`, `POST /plan`, `POST /forge/install` and `GET /install/{project}`:
+The same rules hold for the project, for each of its submodules and for every source of `[[fetch]]` ([koval-toml.md](koval-toml.md#sources-the-build-would-download-fetch)), in `POST /build`, `POST /plan`, `POST /forge/install` and `GET /install/{project}`:
 
 - **No user name or password** in the address. It is refused with **400** (`KV-U0004`) and not stored.
 - **The host is written plainly**: a name or an IP address, optionally with a port. A name with non-ASCII letters is written in its `xn--` form.
-- **A public address.** Loopback, private, link-local, CGNAT and other non-public addresses are refused: with **400** when the request names the address itself; when a name resolves to one, the job fails and `POST /plan` answers **400**. The server's administrator can name exceptions in `KOVAL_SOURCE_ALLOW_HOSTS` (hosts exactly as written in the address, separated by commas, without ports, e.g. `git.home.lan,10.0.0.5`); they still need `https`.
+- **Plain ASCII, no query and no fragment.** Other characters are written as `%XX`. The address is stored, shown and signed, and a query may hold a secret.
+- **A public address.** Loopback, private, link-local, CGNAT, documentation and other non-public addresses are refused: with **400** when the request names the address itself; when a name resolves to one, the job fails and `POST /plan` answers **400**. The server's administrator can name exceptions in `KOVAL_SOURCE_ALLOW_HOSTS` (hosts exactly as written in the address, separated by commas, without ports, e.g. `git.home.lan,10.0.0.5`); they still need `https`.
 - **No redirects.** `git` follows none, so give the address the repository really has (often the one ending in `.git`; a GitLab address without it, or the old address of a renamed repository, is redirected). The job, or `POST /plan` with **422**, says that the server answers with a redirect; where it points is not shown.
 
 The server resolves the name, checks every address and tells `git` to use those, which needs **git 2.37 or newer** on the server. With an older git, or one whose version cannot be read, a fetch by name is refused (the job says so; `POST /plan` answers **500** and the reason is in the server log), and the server warns at start. After updating git, restart the server. When the server's environment has `HTTPS_PROXY`, the proxy resolves the name again, so what it may reach is the proxy's own rule; the server must still be able to resolve the name itself.
@@ -755,20 +756,21 @@ A change that was made while the log could not be written carries the header `ko
 ---
 
 ### 3g. Your Second Factor
-What it is: [second-factor.md](second-factor.md). For people only: a service and break-glass get **403**. Both have a
-rate limit of their own for each address they are called from.
+What it is: [second-factor.md](second-factor.md). For people only: a service and break-glass get **403**.
+Reading is not counted in the rate limit. Adding has a limit of its own for each of a person's first eight addresses
+within a minute; beyond it only a right code is taken, so a flood in a person's name does not keep them out.
 
 | Address | Right | Gives |
 |---|---|---|
-| `GET /factors` | `self.read` (`koval-read`) | `address`: the one that stands in every proof for this server; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
-| `POST /factors/computers` | `self.read`, only through `koval` (client `koval-cli`) | **201** with the `id` of the new factor |
+| `GET /factors` | `self.read` (`koval-read`) | `address` and `identity`: in every proof this server is named `address#identity`; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
+| `POST /factors/computers` | `self.read`, only with a sign-in of the client `koval-cli` | **201** with the `id` of the new factor |
 | `DELETE /factors/{id}` | `factor.remove` (`koval-admin`), signed by a part opened as `full` | **204**. One of your own; **404** for any other; **409** `last`: the last factor of the last administrator |
-| `POST /parts` | `self.read`, only through `koval` | **201** with `level`, `until`, `idle` (seconds): the administrator's part is open for a fresh key |
+| `POST /parts` | `self.read`, only with a sign-in of the client `koval-cli` | **201** with `level`, `until`, `idle` (seconds): the administrator's part is open for a fresh key |
 | `DELETE /parts` | a request signed by the part | **204**: this part is closed |
 
 **Signed requests.** `POST /parts` takes `key` (a fresh public key), `level` (`full` or `read`) and `proof` (of an added
 computer, act `open`). Requests may then carry the header `koval-proof` with that key's signature of method, path with
-query, body, time, token and server address. Without the header a request is what it always was. With it everything
+query, body, time, token and server. Without the header a request is what it always was. With it everything
 must be right, else **403**: `part` (not open), `proof` (does not fit, or used before), `clock`; `read_only` when the part
 was opened for reading. A signature is good once and for 60 seconds. `GET /whoami` shows the open part as `part`.
 
@@ -776,7 +778,7 @@ A factor has `id`, `kind` (`computer`), `name`, `key` (its key id), `made_at`, `
 when it was made for another address than the server has now.
 
 `POST` takes `code` (from the server's administrator), `name` (one line, 1 to 64 characters), `key` (the public key of
-ML-DSA-87, base64) and `proof`: the new key's signature of person, name and server address, dated now
+ML-DSA-87, base64) and `proof`: the new key's signature of person, name and server (`address#identity`), dated now
 (`koval_provenance::proof`, act `enrol`). The proof is checked first; a bad one does not use the code up.
 
 | Status | `reason` | Meaning |
@@ -784,10 +786,10 @@ ML-DSA-87, base64) and `proof`: the new key's signature of person, name and serv
 | 403 | `code` | not valid for you: wrong, over, used, or made for somebody else. The answer does not say which |
 | 403 | `proof` | it does not fit this key, person, name and address |
 | 403 | `clock` | the computer's clock is `ahead` seconds before the server's (negative: behind) |
-| 403 | `program` | not sent through `koval` |
+| 403 | `program` | the sign-in was not made with the client `koval-cli` |
 | 409 | `known_key`, `too_many` | the key was added before; you have ten computers |
 | 422 | `form` | a field has not the right form |
-| 429 | `wait` | right after a start of the server: a new proof after `wait` seconds will do |
+| 429 | `crowded` | too many tries from this address, or from many, and this is no right code |
 | 503 | `unavailable` | the server's key for codes is missing or wrong; its log says why |
 
 ---

@@ -37,7 +37,7 @@
 //! | time: seconds since 1970, 8 bytes, big-endian | address of the server |
 //! | one-time value, 24 random bytes | |
 //! | SHA-384 of the bearer token | |
-//! | address of the server, as its administrator set it | |
+//! | name of the server: the address its administrator set, `#`, its identity | |
 //!
 //! The fields of an act, each with its length as above, in this order:
 //!
@@ -162,7 +162,7 @@ impl Request<'_> {
             && self.path.starts_with('/')
             && self.path.len() <= MAX_PATH
             && self.path.bytes().all(|b| b.is_ascii_graphic() && b != b'#')
-            && server_is_sound(self.server)
+            && server_name_is_sound(self.server)
     }
 
     fn message(&self, key: &KeyId, level: Level, time: i64, nonce: &Nonce) -> Vec<u8> {
@@ -201,6 +201,33 @@ pub fn server_is_sound(server: &str) -> bool {
         None => host.split('.').all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')),
     };
     server.len() <= MAX_SERVER && port_ok && host_ok && (secure || matches!(host, "localhost" | "127.0.0.1" | "[::1]"))
+}
+
+/// The name of a server in a proof: its address, `#`, and its identity. Many
+/// servers are reached at the same loopback address, through a tunnel; the
+/// identity is random and tells them apart.
+pub fn server_name(address: &str, identity: &str) -> String {
+    format!("{address}#{identity}")
+}
+
+/// Address and identity of a [`server_name`].
+pub fn server_parts(name: &str) -> (&str, Option<&str>) {
+    match name.split_once('#') {
+        Some((address, identity)) => (address, Some(identity)),
+        None => (name, None),
+    }
+}
+
+/// `XXXX-XXXX-XXXX-XXXX`, 80 bits: capitals and digits without 0, 1, I and O.
+pub fn identity_is_sound(identity: &str) -> bool {
+    let symbol = |b: u8| (b.is_ascii_uppercase() || b.is_ascii_digit()) && !b"01IO".contains(&b);
+    identity.len() == 19 && identity.bytes().enumerate().all(|(i, b)| if i % 5 == 4 { b == b'-' } else { symbol(b) })
+}
+
+/// An address alone is taken too: the version-1 test vectors have one.
+pub fn server_name_is_sound(name: &str) -> bool {
+    let (address, identity) = server_parts(name);
+    name.len() <= MAX_SERVER && server_is_sound(address) && identity.is_none_or(identity_is_sound)
 }
 
 fn fields(all: &[&[u8]]) -> Vec<u8> {
@@ -375,7 +402,7 @@ impl FactorKey {
     /// Confirms an act, once. Only after a person has typed the password of the
     /// key; for [`Act::Approve`] also read the text and typed the word.
     pub fn sign_act(&self, act: &Act, server: &str, now: i64) -> Result<String, String> {
-        if !act.is_sound() || !server_is_sound(server) || !time_is_sound(now) {
+        if !act.is_sound() || !server_name_is_sound(server) || !time_is_sound(now) {
             return Err("no proof can be made for this act, server address or time".into());
         }
         let (key, nonce) = (self.id(), nonce()?);
@@ -559,7 +586,7 @@ impl ActProof {
     /// wrote, when the signature holds. It says nothing about whether the
     /// proof was, or may be, accepted.
     pub fn signed_at(&self, public_key: &[u8], act: &Act, server: &str) -> Result<i64, Refusal> {
-        if !act.is_sound() || !server_is_sound(server) {
+        if !act.is_sound() || !server_name_is_sound(server) {
             return Err(Refusal::Malformed);
         }
         if KeyId::of(public_key) != self.key {

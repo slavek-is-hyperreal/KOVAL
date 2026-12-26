@@ -142,7 +142,9 @@ async fn a_part_is_of_one_person_through_koval() {
     let n = net().await;
     let part = open(&n, &computer(&n, "anna").await, "anna", Level::Full).await;
     let eva = admin(&n, "eva");
-    assert_eq!(signed(&n, &part, "GET", "/acts", &eva, "").await.0, 403);
+    // An account the server knows.
+    n.send("GET", "/whoami", &eva, Value::Null).await;
+    assert_eq!(signed(&n, &part, "GET", "/acts", &eva, "").await.1["reason"], "part");
     let claims = with(&n.idp.claims(&["koval-admin"]), "sub", json!("anna"));
     let panel = n.key.mint(&with(&claims, "azp", json!("koval-panel")));
     assert_eq!(signed(&n, &part, "GET", "/acts", &panel, "").await.0, 403);
@@ -271,7 +273,7 @@ async fn parts_of_one_person_are_few() {
 /// the room of the unproven, not that of the person's computer.
 #[tokio::test]
 async fn broken_proofs_do_not_use_up_the_proven_room() {
-    let n = net_with(1000, 6).await;
+    let n = net_with(6).await;
     let part = open(&n, &computer(&n, "anna").await, "anna", Level::Full).await;
     let anna = admin(&n, "anna");
     let mut last = 0;
@@ -306,6 +308,16 @@ async fn the_body_is_read_late_and_only_so_far() {
         assert_eq!(raw(&n, "POST", "/build", &anna, body(&read), &[proof]).await.0, 403);
         assert!(!read.load(std::sync::atomic::Ordering::SeqCst));
     }
+    // Of an endless body no more is read than the route takes.
+    let pieces = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = pieces.clone();
+    let endless = Body::from_stream(futures_util::stream::iter(std::iter::repeat_with(move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok::<_, std::io::Error>(vec![b'x'; 1024])
+    }).take(10_000)));
+    let proof = part.sign(&said("POST", "/webhooks", &anna, ""), now()).unwrap();
+    assert_eq!(raw(&n, "POST", "/webhooks", &anna, endless, &[&proof]).await.0, 413);
+    assert!(pieces.load(std::sync::atomic::Ordering::SeqCst) <= 10);
     let long = format!("{{\"url\": \"{}\"}}", "x".repeat(9000));
     assert_eq!(signed(&n, &part, "POST", "/webhooks", &anna, &long).await.0, 413);
 }
@@ -315,10 +327,8 @@ async fn the_body_is_read_late_and_only_so_far() {
 async fn right_after_a_start_a_part_is_waited_for() {
     let n = net_started(0).await;
     let key = FactorKey::generate().unwrap();
-    let late = n.body("anna", &key, &n.code("anna"), ADDRESS, now() + 11);
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     let anna = admin(&n, "anna");
-    assert_eq!(n.send("POST", "/factors/computers", &anna, late).await.0, 201);
+    assert_eq!(n.add("anna", &key, &n.code("anna")).await.0, 201);
     let (status, no) = n.send("POST", "/parts", &anna, opening(&n, &key, "anna", Level::Full, now()).1).await;
     assert_eq!((status, no["reason"].as_str()), (429, Some("wait")), "{no}");
     assert!((1..=15).contains(&no["wait"].as_i64().unwrap()));
@@ -360,4 +370,22 @@ async fn a_computer_is_removed_by_its_person_with_an_open_part() {
     // One more of her own, and the first may go.
     computer(&n, "eva").await;
     assert_eq!(signed(&n, &part, "DELETE", &format!("/factors/{evas_id}"), &eva, "").await.0, 204);
+}
+
+/// A start forgets which proofs were taken, but not until when: also with a
+/// clock that was set back in between none is taken twice.
+#[tokio::test]
+async fn a_start_does_not_take_what_the_last_one_took() {
+    let n = net().await;
+    let key = computer(&n, "anna").await;
+    open(&n, &key, "anna", Level::Full).await;
+    let conn = n.conn.lock().unwrap();
+    let until: i64 = conn.query_row("SELECT CAST(value AS INTEGER) FROM server_facts WHERE name = 'proofs_until'", [], |r| r.get(0)).unwrap();
+    assert!((now()..=now() + 20).contains(&until), "{until}");
+    // Much later by the clock of the last start.
+    conn.execute("UPDATE server_facts SET value = ?1 WHERE name = 'proofs_until'", [(now() + 500).to_string()]).unwrap();
+    let after = crate::parts::Parts::after(&conn).unwrap();
+    use koval_provenance::proof::OneTime as _;
+    assert!(after.proofs.take(&key.id(), &[1; 24], now() + 505, now() + 500).is_err());
+    assert!(after.proofs.take(&key.id(), &[1; 24], now() + 511, now() + 505).is_ok());
 }

@@ -86,14 +86,9 @@ fn name_ok(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || "_.+-".contains(c))
 }
 
-/// The rules of project and submodule addresses, and no query or fragment: the
-/// address is signed and shown, and those may hold a secret.
+/// The rules of project and submodule addresses.
 pub fn check_address(url: &str) -> Result<(), String> {
-    crate::submodules::validate_url(url).map_err(|e| e.replace("project URLs", "addresses").replace("project URL", "the address"))?;
-    if url.contains(['?', '#']) {
-        return Err("the address must not have a query (?) or a fragment (#)".to_string());
-    }
-    Ok(())
+    crate::submodules::validate_url(url).map_err(|e| e.replace("project URLs", "addresses").replace("project URL", "the address"))
 }
 
 /// `sha256:<hex>` and the like, or `None` for anything else.
@@ -262,7 +257,7 @@ fn archive(s: &FetchedSource, checkout: &Path, meta_dir: &Path, work: &Path, des
     let server = |e: std::io::Error| Stop(format!("{}: {e}", crate::room::CODE_SERVER));
     let dirs = [checkout, meta_dir];
     // Hashed as it arrives; from then on only this file is used.
-    limits.guard(&dirs, |stop| download(&s.url, &s.digest, &file, clock, stop)).map_err(Stop)??;
+    limits.guard(&dirs, |stop| download(&s.url, &s.digest, &file, limits, clock, stop)).map_err(Stop)??;
     std::fs::create_dir(&tree).map_err(server)?;
     limits.guard(&dirs, |stop| unpack_apart(&file, &tree, limits, clock, stop)).map_err(Stop)??;
     // As CMake and people do it: a single directory at the top is the source.
@@ -272,9 +267,33 @@ fn archive(s: &FetchedSource, checkout: &Path, meta_dir: &Path, work: &Path, des
         (None, _) => return Err(Refused("the archive is empty".to_string())),
         _ => tree.clone(),
     };
+    if root != tree {
+        // Links were checked with the directory at the top, which goes away.
+        links_stay_inside(&root).map_err(|e| Refused(format!("the archive was not unpacked: {e}")))?;
+    }
     std::fs::rename(root, dest).map_err(server)?;
     std::fs::remove_file(&file).ok();
     std::fs::remove_dir_all(&tree).ok();
+    Ok(())
+}
+
+/// Whether no link of an unpacked tree leads out of `root`. None is followed.
+fn links_stay_inside(root: &Path) -> Result<(), String> {
+    let mut left = vec![PathBuf::new()];
+    while let Some(dir) = left.pop() {
+        for entry in std::fs::read_dir(root.join(&dir)).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let (path, kind) = (dir.join(entry.file_name()), entry.file_type().map_err(|e| e.to_string())?);
+            if kind.is_dir() {
+                left.push(path);
+            } else if kind.is_symlink() {
+                let to = std::fs::read_link(entry.path()).map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+                if !tar::stays_inside(&path, &to) {
+                    return Err(tar::Refused::LinkTarget { name: path.to_string_lossy().into_owned(), to }.to_string());
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -321,7 +340,7 @@ fn nameable(from: &reqwest::Url, location: Option<&reqwest::header::HeaderValue>
     check_address(&to).is_ok().then_some(to)
 }
 
-fn download(url: &str, digest: &str, to: &Path, clock: &Clock, stop: &AtomicBool) -> Result<(), Fail> {
+fn download(url: &str, digest: &str, to: &Path, limits: &Limits, clock: &Clock, stop: &AtomicBool) -> Result<(), Fail> {
     let cancel = crate::live::current().map(|l| l.cancel_flag());
     let check = || -> Result<(), Fail> {
         if stop.load(Ordering::SeqCst) || cancel.as_ref().is_some_and(|c| c.load(Ordering::SeqCst)) {
@@ -338,6 +357,7 @@ fn download(url: &str, digest: &str, to: &Path, clock: &Clock, stop: &AtomicBool
     let server = |e: std::io::Error| Stop(format!("{}: {e}", crate::room::CODE_SERVER));
     let failed = |_: reqwest::Error| Refused("it cannot be downloaded: the connection failed".to_string());
     let work = async {
+        check()?;
         let (client, address) = client(url)?;
         let mut answer = watched(client.get(address.clone()).send(), &check).await?.map_err(failed)?;
         let status = answer.status();
@@ -350,8 +370,17 @@ fn download(url: &str, digest: &str, to: &Path, clock: &Clock, stop: &AtomicBool
         if !status.is_success() {
             return Err(Refused(format!("the server at this address answers {}", status.as_u16())));
         }
+        // Counted here: the look at the disk is only taken from time to time.
+        let (mut got, too_large) = (0u64, || Stop(limits.too_large()));
+        if answer.content_length().is_some_and(|n| n > limits.bytes) {
+            return Err(too_large());
+        }
         let mut file = std::fs::File::create(to).map_err(server)?;
         while let Some(chunk) = watched(answer.chunk(), &check).await?.map_err(failed)? {
+            got += chunk.len() as u64;
+            if got > limits.bytes {
+                return Err(too_large());
+            }
             hash.update(&chunk);
             file.write_all(&chunk).map_err(server)?;
         }
@@ -455,12 +484,12 @@ pub fn apart_main(args: &[String]) -> i32 {
 
 /// The program that decompresses what starts with these bytes; `None`: a tar
 /// that is not compressed.
-fn decompressor(start: &[u8]) -> Result<Option<&'static str>, String> {
+fn decompressor(start: &[u8]) -> Result<Option<(&'static str, &'static [&'static str])>, String> {
     Ok(match start {
-        [0x1f, 0x8b, ..] => Some("gzip"),
-        [0xfd, b'7', b'z', b'X', b'Z', 0, ..] => Some("xz"),
-        [b'B', b'Z', b'h', ..] => Some("bzip2"),
-        [0x28, 0xb5, 0x2f, 0xfd, ..] => Some("zstd"),
+        [0x1f, 0x8b, ..] => Some(("gzip", &["-dc"])),
+        [0xfd, b'7', b'z', b'X', b'Z', 0, ..] => Some(("xz", &["-dc", "-T1", "--memlimit-decompress=256MiB"])),
+        [b'B', b'Z', b'h', ..] => Some(("bzip2", &["-dc"])),
+        [0x28, 0xb5, 0x2f, 0xfd, ..] => Some(("zstd", &["-dc"])),
         [b'P', b'K', 3, 4, ..] => return Err("it is a zip; KOVAL unpacks tar archives (also gz, xz, bz2, zst): name the project's tar archive, or git with commit".to_string()),
         _ => None,
     })
@@ -475,15 +504,12 @@ fn unpack(archive: &Path, into: &Path, bytes: u64, entries: u64) -> Result<(), S
     let limits = tar::Limits { bytes, entries };
     let read = |from: &mut dyn Read| -> Result<(), String> {
         let mut from = from;
-        tar::unpack(&mut from, into, limits, tar::Links::Inside, || ()).map_err(|e| e.to_string())?;
-        // Read on, or the decompressor cannot finish and report damaged data.
-        let rest = std::io::copy(&mut from.take(tar::MAX_TRAILING + 1), &mut std::io::sink()).map_err(cannot)?;
-        if rest > tar::MAX_TRAILING { Err("there is data after its end".to_string()) } else { Ok(()) }
+        tar::unpack(&mut from, into, limits, tar::Links::Inside, || ()).map_err(|e| e.to_string())
     };
-    let Some(program) = decompressor(&start)? else { return read(&mut std::io::BufReader::new(file)) };
+    let Some((program, options)) = decompressor(&start)? else { return read(&mut std::io::BufReader::new(file)) };
     use std::process::{Command, Stdio};
     let mut child = Command::new(program)
-        .arg("-dc")
+        .args(options)
         .stdin(file)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -492,6 +518,9 @@ fn unpack(archive: &Path, into: &Path, bytes: u64, entries: u64) -> Result<(), S
     let mut out = child.stdout.take().expect("piped");
     let result = read(&mut out);
     drop(out);
+    if result.is_err() {
+        child.kill().ok();
+    }
     let status = child.wait().map_err(cannot)?;
     result?;
     if status.success() { Ok(()) } else { Err("the compressed data is damaged".to_string()) }
