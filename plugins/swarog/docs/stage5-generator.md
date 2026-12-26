@@ -13,7 +13,8 @@ limits. Stage 5A adds no lowering.
 | State on every rung | the pass and llc run on every intrinsic (`states.py`) | `matrix/x86/states-llvm<N>.json` |
 | Instruction rows | the two above joined (`fullmatrix.py`) | `matrix/x86/instructions-llvm<N>.json` |
 | Same-named Rust functions | names in `core::arch` of the toolchain named in the file (`rust_names.py`) | `matrix/x86/rust-names.json` |
-| Test results | `gentest.py` | `matrix/x86/tested-llvm<N>.json` |
+| Test results, C | `gentest.py` | `matrix/x86/tested-llvm<N>.json` |
+| Test results, Rust | `rust_gentest.py` | `matrix/x86/tested-rust-llvm<N>.json` |
 
 No Intel document or pseudocode is read or stored.
 
@@ -56,6 +57,17 @@ Masks (the only places where result bits are not compared):
 | results of `_bit_scan_*`, `__bsf*`, `__bsr*` for a zero operand | BSF and BSR leave the destination undefined for zero |
 
 Nothing else is masked: not approximate reciprocals, not NaN payloads.
+
+## The same tests in Rust
+
+`rust_gentest.py` runs the functions of `core::arch` with the operand values, MXCSR modes and comparison described above; only
+the calls are Rust. The lowered program is built as the server builds: by rustc, with the plugin through `-Z llvm-plugins`,
+at opt-level 3. So the plugin must be the one built for that very rustc (the one in the Rust image). The reference is the
+same Rust without the plugin at opt-level 3 and 0. A function with more than 256 combinations of immediates is run with 256
+spread evenly over them; the row says so (`immediates`). `--break REGEX` spoils the result of a function, which must then fail.
+FP16 and AMX have not been run.
+
+In a row, `real` lists [immediate, MXCSR mode] with a difference that is not one NaN for another.
 
 ## Not tested, by class
 

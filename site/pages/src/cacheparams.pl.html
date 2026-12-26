@@ -1,0 +1,78 @@
+<section class="k-title">
+<h1>{{cut:CACHEPARAMS}}</h1>
+<p class="k-sub">Napisz raz, zbuduj pod każdą pamięć podręczną</p>
+<p class="draft">Szkic 2, 22 grudnia 2026. Uwagi mile widziane na GitHubie.</p>
+<p class="lead">Kod, który dzieli mnożenie macierzy na bloki, dobiera wielkość bufora albo wyrównuje dane przeciw false sharing, potrzebuje rozmiarów pamięci podręcznej maszyny, na której działa. Dziś każdy projekt wpisuje własne przypuszczenia albo wykrywa je w czasie działania, czasem błędnie. Nie ma wspólnego sposobu, żeby narzędzie budujące przekazało projektowi, co ma docelowa maszyna.</p>
+<p class="lead">CACHEPARAMS to mała konwencja właśnie do tego. Zwykły build, bez żadnego narzędzia, kompiluje się i działa z rozsądnymi wartościami domyślnymi. Narzędzie, które zna docelową maszynę, na przykład KOVAL, ustawia kilka zmiennych i ten sam kod dostaje zmierzone wartości przy kompilacji. Polecenia budowania projektu się nie zmieniają.</p>
+
+</section>
+
+<section>
+<h2>Szkic 2: jedno rozwiązanie, trzy części</h2>
+<p>Nie musisz dopasowywać programu do setek procesorów i dysków. Sonda zmierzy docelowy komputer, biblioteka obliczy dobry plan przy budowaniu, a program sam się dostroi podczas pracy. Bez tablic ze sprzętem w Twoim kodzie. Plan obejmie całą drogę danych: dysk, RAM, L3, L2, L1. Długość pomiaru jest do wyboru: kilka sekund, około 30 sekund albo najwyżej 5 minut.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabela"><table>
+  <tr><th>Część</th><th>Co robi</th><th>Stan</th></tr>
+  <tr><td><b>A. Wartości</b></td><td>Przy budowaniu program dowiaduje się, jaką pamięć podręczną ma docelowa maszyna. Są bezpieczne wartości domyślne.</td><td>działa w C, C++ i Ruście</td></tr>
+  <tr><td><b>B. Pętle</b></td><td>Piszesz, co zrobić z jedną porcją danych, a biblioteka dzieli pracę na porcje.</td><td>zaprojektowane</td></tr>
+  <tr><td><b>C. Pomiar</b></td><td>Najlepszy rozmiar porcji jest mierzony na docelowej maszynie. Program od niego zaczyna i sprawdza go podczas pracy.</td><td>zaprojektowany</td></tr>
+</table></div>
+
+<h2>Co zmierzyliśmy</h2>
+<p>Ile razy szybszy jest program, gdy pracuje porcjami po 32 KB, a nie za jednym zamachem. Mediany z 3 do 5 przebiegów, 22 grudnia 2026; wyniki programów były identyczne. EPYC to współdzielony serwer wirtualny, więc jego liczby są mniej dokładne.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabela"><table>
+  <tr><th>Zadanie</th><th>Celeron M (Eee PC)</th><th>i5-3450</th><th>i5-3450, cztery programy naraz</th><th>AMD EPYC (Genoa)</th></tr>
+  <tr><td>Liczby pierwsze do 100 milionów (na Celeronie do 40 milionów)</td><td>12,2&times;</td><td>11,2&times;</td><td>33,6&times;</td><td>4,0&times;</td></tr>
+  <tr><td>Łączenie dwóch tabel</td><td>1,8&times;</td><td>2,0&times;</td><td>2,8&times;</td><td>1,5&times;</td></tr>
+  <tr><td>Wielokrotne wygładzanie sygnału</td><td>1,1&times;</td><td>2,8&times;</td><td>7,7&times;</td><td>1,9&times;</td></tr>
+</table></div>
+<ul>
+  <li>Zysk daje praca porcjami, a nie znajomość dokładnego rozmiaru. Wszystkie trzy procesory mają 32 KB pamięci L1, więc zwykłe zgadnięcie „32 KB” było tak samo dobre jak nasza reguła albo lepsze.</li>
+  <li>Za duże porcje szkodzą: 48 KB zamiast 32 KB zabrało w teście liczb pierwszych od 40 do 50% szybkości na Celeronie i i5.</li>
+  <li>W mnożeniu macierzy z dobrymi wartościami domyślnymi dopasowanie nic nie dało na Celeronie, a wartości z dużo większego procesora spowolniły je o 6 do 12%.</li>
+  <li>Nadal brakuje procesora, którego pamięć L1 ma inny rozmiar niż 32 KB. Masz taki? Napisz na GitHubie.</li>
+</ul>
+
+<h2>Część A: wartości</h2>
+<p>Liczby całkowite, w bajtach albo sztukach, dla jednego rdzenia. Podawane jako zmienne środowiskowe i jako makra <code>-D</code> o dokładnie tych nazwach.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabela"><table>
+  <tr><th>Nazwa</th><th>Znaczenie</th><th>Domyślnie</th></tr>
+  <tr><td><code>CACHEPARAMS_VERSION</code></td><td>Wersja konwencji użyta przez dostawcę</td><td>1</td></tr>
+  <tr><td><code>CACHEPARAMS_LINE_BYTES</code></td><td>Długość linii L1D, potęga dwójki</td><td>64</td></tr>
+  <tr><td><code>CACHEPARAMS_PAD_BYTES</code></td><td>Odstęp chroniący przed false sharing, wielokrotność linii</td><td>= linia</td></tr>
+  <tr><td><code>CACHEPARAMS_L1D_BYTES</code>, <code>_L2_BYTES</code>, <code>_L3_BYTES</code></td><td>Rozmiar jednego egzemplarza tej pamięci</td><td>32768, 262144, 2097152</td></tr>
+  <tr><td><code>CACHEPARAMS_L1D_WAYS</code>, <code>_L2_WAYS</code>, <code>_L3_WAYS</code></td><td>Skojarzeniowość</td><td>8, 8, 16</td></tr>
+  <tr><td><code>CACHEPARAMS_L1D_SHARERS</code>, <code>_L2_SHARERS</code>, <code>_L3_SHARERS</code></td><td>Ile logicznych procesorów dzieli jeden egzemplarz; udział wątku to bajty / ta liczba</td><td>1</td></tr>
+</table></div>
+
+<h2>Zasady</h2>
+<ul>
+  <li><b>Brak wartości to nie błąd.</b> Nieustawiona albo 0 znaczy „nieznana” i używana jest wartość domyślna. Pusta albo nieliczbowa to błąd kompilacji, więc śmieci nie przejdą po cichu.</li>
+  <li><b>Tylko prędkość.</b> Wartości mogą zmieniać prędkość, nigdy poprawność, publiczny interfejs ani format plików. Stosuje się je do całego drzewa budowania, nigdy w instalowanych nagłówkach.</li>
+  <li><b>Procesory hybrydowe</b> (rdzenie wydajnościowe i energooszczędne): dostawca podaje wartości bezpieczne dla każdego rdzenia, czyli najmniejsze rozmiary i skojarzeniowość, największą linię, odstęp i współdzielenie.</li>
+  <li><b>Docelowa maszyna, nie ta, na której budujemy.</b> Projekt nie mierzy maszyny budującej w swoim skrypcie budowania.</li>
+  <li><b>Powtarzalność.</b> Wartości są wejściem builda jak flagi kompilatora. Cache buildów używa ich znormalizowanego zestawu, więc maszyny z taką samą pamięcią podręczną dzielą jeden build.</li>
+  <li><b>Wersje.</b> <code>CACHEPARAMS_VERSION</code> zmienia się tylko, gdy zmienia się znaczenie istniejącej nazwy. Nowe nazwy go nie zmieniają, a nazw nigdy nie używa się ponownie.</li>
+</ul>
+
+<h2>Jak użyć w projekcie</h2>
+<p>C i C++: jeden nagłówek z wartościami domyślnymi.</p>
+<pre tabindex="0" role="region" aria-label="Kod">#include "cacheparams.h"
+enum { KC = CACHEPARAMS_L1D_BYTES / 2 / sizeof(double) / 8 };
+struct alignas(CACHEPARAMS_PAD_BYTES) Counter { long n; };</pre>
+<p>Rust: mała biblioteka bez zależności i bez skryptu budowania. Cargo samo przebudowuje projekt, gdy wartości się zmienią.</p>
+<pre tabindex="0" role="region" aria-label="Kod">const KC: usize = cacheparams::L1D_BYTES / 2 / 8 / 8;
+struct Panel&lt;const K: usize&gt;([f64; K]);
+type P = Panel&lt;KC&gt;;</pre>
+<p><code>CACHEPARAMS_MEASURED</code> (C) i <code>cacheparams::MEASURED</code> (Rust) mówią, czy dostawca podał wartości, więc biblioteka może wtedy wrócić do własnego wykrywania w czasie działania.</p>
+
+<h2>Jak narzędzie budujące je podaje</h2>
+<ol>
+  <li>Zmienne środowiskowe o tych nazwach. Dla Rusta to cały interfejs.</li>
+  <li>Makra <code>-D</code> dla C i C++, najlepiej przez nakładkę na kompilator (<code>CC</code>, <code>CXX</code>). Zwykłe <code>CFLAGS</code> są zawodne: CMake czyta je tylko przy pierwszej konfiguracji i ignoruje <code>CPPFLAGS</code>, a <code>make CFLAGS=...</code> je zastępuje.</li>
+  <li>Opcjonalnie te same wartości w języku kompilatora: GCC <code>--param l1-cache-size</code> (w KiB) albo opcje pamięci podręcznej LLVM Polly (w bajtach).</li>
+</ol>
+
+<h2>Stan</h2>
+<p>Szkic 2. Część A jest gotowa w <a href="https://github.com/slavek-is-hyperreal/KOVAL/tree/main/cacheparams">repozytorium KOVAL</a> na licencji MIT lub Apache-2.0, razem z testem zgodności, a KOVAL podaje te wartości przy budowaniu, gdy projekt o nie poprosi. Wszystko napisane dla szkicu 1 pozostaje ważne. Części B i C powstają teraz krok po kroku; kroki są w <a href="/pl/roadmap/">roadmapie</a>, a pełny tekst w <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/cacheparams/SPEC.md">specyfikacji</a>, po angielsku.</p>
+<p>Konwencja zostanie nazwana stabilną, gdy strojone pętle będą najwyżej o 5% wolniejsze od najlepszego możliwego rozmiaru na co najmniej trzech procesorach, w tym na jednym z pamięcią L1 inną niż 32 KB. Jeśli okaże się, że stałe 32 KB wszędzie wystarcza, napiszemy to i ograniczymy konwencję do tej rady.</p>
+</section>
