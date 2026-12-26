@@ -110,7 +110,8 @@ impl Net {
     /// Root's code for this person.
     pub fn code(&self, sub: &str) -> String {
         let said = crate::factors::code_by_root(&self.conn.lock().unwrap(), sub, me()).unwrap();
-        said[1].english().trim().to_string()
+        // Warnings about earlier codes stand before it.
+        said.iter().map(|t| t.english().trim().to_string()).find(|t| t.len() == 9 && t.as_bytes()[4] == b'-').unwrap()
     }
 
     pub fn body(&self, sub: &str, key: &FactorKey, code: &str, address: &str, time: i64) -> Value {
