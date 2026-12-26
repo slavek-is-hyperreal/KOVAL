@@ -76,6 +76,7 @@ pub struct Decision {
     from_token: BTreeMap<String, Scope>,
     from_file: BTreeMap<String, Scope>,
     askable: BTreeSet<&'static str>,
+    admin_by_token: bool,
     roles_missing: bool,
 }
 
@@ -153,6 +154,10 @@ impl Decision {
     /// program of the mapping: asking gives nothing.
     pub fn may_ask(&self, action: &str) -> bool {
         self.askable.contains(action)
+    }
+    /// Whether the token itself brings `koval-admin`, not only the file.
+    pub fn admin_by_token(&self) -> bool {
+        self.admin_by_token
     }
     /// The dangerous acts the person may ask for in the scope each needs, when
     /// a newer token of theirs brought only `newest` ([`Self::brought`]).
@@ -453,6 +458,7 @@ impl RoleMap {
             from_token,
             from_file,
             askable,
+            admin_by_token: roles.iter().any(|r| matches!(r.by, By::Map(_)) && r.role == Bundle::Admin.role()),
             roles_missing: token_roles.is_none(),
         })
     }

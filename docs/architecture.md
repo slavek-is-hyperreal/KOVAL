@@ -140,7 +140,7 @@ Also in the repository: `core/sandbox/` (Firecracker helper and guest start scri
  -------------                      -------------------                          -------
  probe -> profile JSON
         --- POST /build ------>  1. authenticate (JWT of the provider, or break-glass)
-                                  2. rate limit (per principal), validate request
+                                  2. rate limit (per principal and program), validate request
                                   3. save job "queued" in SQLite, push to bounded queue
                                   4. worker pops the job (up to KOVAL_MAX_CONCURRENT_BUILDS)
                                   5. fetch: clone the requested ref (git, isolated, time-limited); with [source] submodules = true also the submodules, at the pinned commits (the request's `submodules` wins over the file)
@@ -201,7 +201,7 @@ An embedded SQLite database (`KOVAL_DB`):
 2. **jobs**: every request: project, ref, the serialized hardware profile, status (`queued`, `building`, `done`, `failed`, `cancelled`), job type (`standard`, `pgo_instrument`, `pgo_optimize`), `cmake_args`, the other build options of the request, `binary`, `package` and target (`request_json`, written last), the commit the worker built (`resolved_commit`), error text, artifact path.
 3. **pgo_profiles**: the instrumented job, the directory of its uploads and the merged `.profdata` of the last successful one.
 4. **artifacts**: checksums, sizes and paths of packages.
-5. **rate_limit**: per-principal request timestamps.
+5. **rate_limit**: request timestamps per principal and program.
 6. **webhooks**: receiver URLs and HMAC secrets per principal.
 7. **user_cache**: owner (a row of **tokens**) and cache key to a completed job id. Databases of earlier versions also keep `build_cache`, the cache that all users shared; it is not read.
 8. **guard_jobs**, **guard_lists**, **guard_exceptions**, **guard_alerts**: the verdict of KOVAL Guard and the list of parts of every job, what is accepted for a time, and known advisories in finished builds ([guard.md](guard.md)).

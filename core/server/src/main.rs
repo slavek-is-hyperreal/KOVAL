@@ -69,6 +69,7 @@ mod rolemap;
 pub mod event_log;
 pub mod logbook;
 pub mod rights;
+pub mod factors;
 pub mod acts;
 #[cfg(test)]
 mod oidc_tests;
@@ -322,6 +323,35 @@ async fn serve(args: Vec<String>) {
 
     let shared_conn = Arc::new(Mutex::new(conn));
 
+    // Bind the port now: a clash ends the start before any job is touched.
+    // KOVAL_BIND: listen address (default 0.0.0.0 for containers; use
+    // 127.0.0.1 behind a local TLS-terminating reverse proxy).
+    let bind_ip: std::net::IpAddr = std::env::var("KOVAL_BIND")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse().unwrap_or_else(|_| panic!("KOVAL_BIND is not an IP address: {}", s)))
+        .unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
+    let addr = SocketAddr::new(bind_ip, port);
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .unwrap_or_else(|_| panic!("Failed to bind to {}", addr));
+    // With KOVAL_PORT=0 the system chooses the port: say which.
+    let addr = listener.local_addr().unwrap_or(addr);
+
+    // KOVAL's own second factor: the address in its proofs, and its key.
+    let address = {
+        let conn = shared_conn.lock().unwrap_or_else(|e| e.into_inner());
+        let subject_at = oidc_cfg.role_file.as_ref().map_or_else(|| "sub".to_string(), |f| f.1.subject_at().join("\n"));
+        let renumbered = factors::Facts::read(&conn).expect("Failed to read what the last start wrote").is_some_and(|f| f.subject_at != subject_at);
+        let (facts, key) = factors::start(&conn, &provenance::keys_dir(), &oidc_cfg.issuer, &subject_at, addr.port(), &|k| std::env::var(k).ok())
+            .expect("Failed to write what this server is");
+        if let Err(why) = key {
+            eprintln!("{}", rolefile::both(&koval_lang::text!("no code for a second factor can be made or used until this is put right: {why}", why = why)));
+        }
+        acts::follow_file(&conn, oidc_cfg.role_file.as_ref().map(|f| &f.1), renumbered).expect("Failed to look at who is an administrator");
+        facts.address
+    };
+
     // The store of plugins, and what a stopped import left in it.
     let plugin_store = match plugins::store::Store::from_lookup(&|k| std::env::var(k).ok()) {
         Ok(store) => Arc::new(store),
@@ -345,7 +375,7 @@ async fn serve(args: Vec<String>) {
         eprintln!("{e}");
         std::process::exit(1);
     });
-    let engine = acts::Engine::without_factor(oidc_cfg.public_url.as_deref().unwrap_or("(KOVAL_PUBLIC_URL?)")).with_panel(panel);
+    let engine = acts::Engine::without_factor(&address).with_panel(panel);
     let engine = Arc::new(engine.with_acts(acts::plugins::all(&plugin_store)));
     // After the event log was opened: it knows which acts were begun.
     engine.start(&shared_conn).expect("Failed to end the acts that waited");
@@ -398,21 +428,6 @@ async fn serve(args: Vec<String>) {
             }
         });
     }
-    // Bind the port now: a clash ends the start before any job is touched.
-    // KOVAL_BIND: listen address (default 0.0.0.0 for containers; use
-    // 127.0.0.1 behind a local TLS-terminating reverse proxy).
-    let bind_ip: std::net::IpAddr = std::env::var("KOVAL_BIND")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map(|s| s.parse().unwrap_or_else(|_| panic!("KOVAL_BIND is not an IP address: {}", s)))
-        .unwrap_or(std::net::IpAddr::from([0, 0, 0, 0]));
-    let addr = SocketAddr::new(bind_ip, port);
-    let listener = tokio::net::TcpListener::bind(&addr)
-        .await
-        .unwrap_or_else(|_| panic!("Failed to bind to {}", addr));
-    // With KOVAL_PORT=0 the system chooses the port: say which.
-    let addr = listener.local_addr().unwrap_or(addr);
-
     // 6. What the last run left behind: interrupted jobs end, waiting jobs go
     // back into the queue, their work directories are removed.
     let recovered = {

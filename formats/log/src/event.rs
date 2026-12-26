@@ -340,6 +340,10 @@ events! {
     GuardAllowed { exception: Ident } => "guard.allowed", Lasting, Gate;
     GuardAllowEnded { exception: Ident } => "guard.allow_ended", Lasting, Always;
     BreakGlass {} => "break_glass.made", Lasting, Reserve;
+    /// A one-time code for setting up a second factor, by its number in the database.
+    FactorCode { grant: u64 } => "factor.code", Lasting, Reserve;
+    /// By root on the server.
+    AccountUnblocked { target: u64 } => "account.unblocked", Lasting, Reserve;
     /// `gives`: the file gives more than the one in force before.
     RolesLoaded { sha384: Option<Digest>, gives: bool } => "roles.loaded", Lasting, Gate;
     RolesRefused {} => "roles.refused", Lasting, Always;
@@ -477,6 +481,8 @@ impl Event {
             GuardAllowed { .. } => "a known advisory was accepted for a time",
             GuardAllowEnded { .. } => "the acceptance of a known advisory was withdrawn",
             BreakGlass {} => "a break-glass token was made",
+            FactorCode { .. } => "a code for a second factor was made",
+            AccountUnblocked { .. } => "root unblocked an account",
             RolesLoaded { .. } => "the role file was taken",
             RolesRefused {} => "the role file was not taken",
             KeyMade { .. } => "a signing key appeared",
@@ -523,7 +529,7 @@ impl Event {
                 r.result = word(if *allowed { "ok" } else { "refused" });
             }
             Changed { kind, what } => (r.what, r.action) = (text(what), word(kind.word())),
-            AccountBlock { target } => r.target = Some(*target),
+            AccountBlock { target } | AccountUnblocked { target } => r.target = Some(*target),
             JobEnded { result, ms, bytes } => (r.result, r.ms, r.bytes) = (word(result.word()), Some(*ms), *bytes),
             JobCancelled { why } => r.why = word(why.word()),
             Fetch { bytes } => r.bytes = *bytes,
@@ -531,7 +537,7 @@ impl Event {
             CacheStored { bytes, sha384 } | Download { bytes, sha384 } => (r.bytes, r.sha384) = (*bytes, sha384.as_ref().and_then(dig)),
             CachePurged { count, bytes } => (r.count, r.bytes) = (Some(*count), Some(*bytes)),
             Sign { key, sha384 } => (r.key, r.sha384) = (key.as_ref().and_then(text), sha384.as_ref().and_then(dig)),
-            CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
+            FactorCode { grant } | CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
             InvitationMade { grant } | InvitationWithdrawn { grant } | RequestMade { grant } | RequestClosed { grant } => r.grant = Some(*grant),
             GuardVerdict { verdict: what } | GuardAlert { alert: what } | GuardAlertClosed { alert: what } => r.what = text(what),
             GuardAllowed { exception } | GuardAllowEnded { exception } => r.what = text(exception),

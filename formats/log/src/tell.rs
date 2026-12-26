@@ -244,6 +244,8 @@ fn what(r: &Record) -> Text {
         "guard.alert_closed" => text!("alert {id} is over", id = id(&r.what)),
         "guard.allowed" => text!("a known advisory was accepted for a time (exception {id})", id = id(&r.what)),
         "guard.allow_ended" => text!("exception {id} for a known advisory was ended", id = id(&r.what)),
+        "factor.code" => text!("one-time code for a second factor made"),
+        "account.unblocked" => about(text!("account unblocked on the server")),
         "roles.loaded" => text!("role file taken"),
         "roles.refused" => text!("role file refused"),
         "key.made" => text!("new signing key {key}", key = id(&r.key)),

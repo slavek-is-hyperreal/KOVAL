@@ -131,6 +131,9 @@ pub fn reload_logged(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &O
             eprintln!("role file: open codes and invitations of the people of before could not be ended: {e}");
         }
     }
+    if let Err(e) = crate::acts::follow_file(&conn, Some(&oidc.map()), renumbered) {
+        eprintln!("role file: who counts as an administrator could not be looked at again: {e}");
+    }
     let polish = Lang::find("pl").unwrap_or(Lang::ENGLISH);
     let unwritten = |lang| if written { String::new() } else { "\n".to_string() + &text!("The event log could not be written: this change stands in no line of it.").show(lang) };
     let of = |lang| text!("the role file was read again and is in force.").show(lang) + &unwritten(lang) + "\n" + changes.show_changes(lang).trim_end();

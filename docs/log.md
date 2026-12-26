@@ -231,6 +231,8 @@ against the current schema.
 | `guard.alert_closed` | ordinary | after |
 | `guard.allowed` | lasting | gate |
 | `guard.allow_ended` | lasting | always |
+| `factor.code` | lasting | reserve |
+| `account.unblocked` | lasting | reserve |
 | `roles.loaded` | lasting | gate; `always` when it gives no more than before |
 | `roles.refused` | lasting | always |
 | `key.made` | lasting | gate |

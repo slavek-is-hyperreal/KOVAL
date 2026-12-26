@@ -437,6 +437,14 @@ msgid "exception {id} for a known advisory was ended"
 msgstr "zakończono wyjątek {id} dla znanego ostrzeżenia"
 
 #: formats/log/src/tell.rs
+msgid "one-time code for a second factor made"
+msgstr "utworzono jednorazowy kod do drugiego składnika"
+
+#: formats/log/src/tell.rs
+msgid "account unblocked on the server"
+msgstr "odblokowano konto na serwerze"
+
+#: formats/log/src/tell.rs
 msgid "role file taken"
 msgstr "plik ról przyjęty"
 

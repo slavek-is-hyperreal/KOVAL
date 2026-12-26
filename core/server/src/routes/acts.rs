@@ -25,6 +25,11 @@ fn private(status: StatusCode, body: Value) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
 }
 
+fn unkept(mut r: Response) -> Response {
+    r.headers_mut().insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    r
+}
+
 fn both(line: &Line) -> Value {
     json!({"en": line.en, "pl": line.pl})
 }
@@ -80,9 +85,9 @@ fn no(why: No) -> Response {
             StatusCode::CONFLICT,
             json!({"schema": 1, "code": "KV-U0004", "reason": "impossible", "message": why.en, "text": both(&why)}),
         ),
-        No::Log => super::table::log_down(),
+        No::Log => unkept(super::table::log_down()),
         No::Undone => refusal(StatusCode::INTERNAL_SERVER_ERROR, "KV-I0001", "failed", "Approved, but it failed. Nothing was changed; ask for the act anew.", None),
-        No::Failed(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
+        No::Failed(e) => unkept(crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e)),
     }
 }
 
@@ -148,7 +153,7 @@ pub async fn ask_handler(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let ask: Ask = match super::parse_json(&body) {
+    let ask: Ask = match read(&body) {
         Ok(a) => a,
         Err(r) => return r,
     };
@@ -345,7 +350,10 @@ async fn end(state: AppState, caller: Caller, standing: Option<Extension<Standin
         state.auth.signin.acts.refuse(&state.conn, &who(&caller, &standing), &n, proof.as_ref(), disown, &state.auth.signin.log)
     });
     match done.await {
-        Ok(Ok(ended)) => private(StatusCode::OK, json!({"schema": 1, "number": number, "status": Status::Refused.word(), "ended": ended})),
+        Ok(Ok(ended)) => private(
+            StatusCode::OK,
+            json!({"schema": 1, "number": number, "status": Status::Refused.word(), "ended": ended.wishes, "stopped": ended.stopped}),
+        ),
         Ok(Err(why)) => refused_wish(&again.0, &again.1, &number, why),
         Err(e) => no(No::Failed(e.to_string())),
     }

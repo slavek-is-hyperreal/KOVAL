@@ -149,9 +149,32 @@ pub trait DangerousAct: Send + Sync {
     }
 }
 
-/// A stranger's words for a text: on one line, without characters that hide or
-/// turn others around, in quotation marks. Nothing is cut.
+/// A stranger's words for a text: on one line, in quotation marks, without
+/// what hides, turns or covers what stands around them. Nothing is cut.
 pub fn quoted(words: &str) -> String {
-    let clean: String = words.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !crate::passes::invisible(*c)).collect();
-    format!("\"{}\"", clean.replace('"', "'"))
+    let (mut clean, mut marks, mut turns) = (String::new(), 0, false);
+    for c in words.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| !crate::passes::invisible(*c)) {
+        // Two accents are writing; a pile of them reaches into other lines.
+        marks = if is_mark(c) { marks + 1 } else { 0 };
+        if marks <= 2 {
+            clean.push(if c == '"' { '\'' } else { c });
+        }
+        turns |= is_right_to_left(c);
+    }
+    // First strong isolate and its end (Unicode Standard Annex 9, 2.6): letters
+    // written from the right keep their order inside and change none outside.
+    if turns {
+        clean = format!("\u{2068}{clean}\u{2069}");
+    }
+    format!("\"{clean}\"")
+}
+
+/// The blocks "Combining Diacritical Marks" and their supplements.
+fn is_mark(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{483}'..='\u{489}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}' | '\u{20d0}'..='\u{20ff}' | '\u{fe20}'..='\u{fe2f}')
+}
+
+/// The blocks of scripts that are written from the right.
+fn is_right_to_left(c: char) -> bool {
+    matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}' | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
 }
