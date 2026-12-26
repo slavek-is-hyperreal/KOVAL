@@ -1,0 +1,101 @@
+<section class="k-band k-orange k-title k-with">
+<div>
+<p class="crumbs"><a href="/pl/compat/">Czy zadziała?</a></p>
+<h1>{{cut:Jak to mierzymy}}</h1>
+<p class="lead">{{?replacement:Zamiennik}} i prawdziwa {{?instruction:instrukcja}} dostają to samo zadanie, a my porównujemy wyniki bit po bicie. Tu jest napisane jak, co rozstrzyga w razie wątpliwości i czego to nie dowodzi.</p>
+</div>
+{{part:parts/magnifier}}
+</section>
+
+<section>
+<h2>{{cut:Jedna funkcja, krok po kroku}}</h2>
+<ol class="k-three k-five">
+<li><div class="k-tile">{{part:parts/code-raw}}</div><h3>1. Bierzemy jedną funkcję</h3><p>Jedną {{?function:funkcję}}, która prowadzi do instrukcji nieznanej staremu procesorowi. Mały program woła ją i nic poza tym.</p></li>
+<li><div class="k-tile">{{part:parts/hammer}}</div><h3>2. Budujemy dwa razy</h3><p>Raz ze SWARogiem i zamiennikiem, tak jak {{?build:buduje}} serwer. Raz bez zmian, z prawdziwą instrukcją.</p></li>
+<li><div class="k-tile">{{part:parts/four-blocks}}</div><h3>3. Dajemy to samo</h3><p>Oba programy dostają te same liczby: zera, największe i najmniejsze, nieskończoność, „nie-liczbę” i losowe.</p></li>
+<li><div class="k-tile">{{part:parts/tape}}</div><h3>4. Porównujemy każdy bit</h3><p>„Mniej więcej” nie wystarczy. Jeden inny bit to już różnica i trzeba ją wyjaśnić.</p></li>
+<li><div class="k-tile">{{part:parts/stamp}}</div><h3>5. Zapisujemy</h3><p>Wynik trafia do pliku. Z tych plików powstają te strony; nikt nie wpisuje procentów ręcznie.</p></li>
+</ol>
+<details class="legend"><summary>Dokładniej</summary>
+<ul>
+<li>Wśród liczb są zera z oboma znakami, liczby skrajnie małe, granice, remisy przy zaokrąglaniu i kilka rodzajów „nie-liczby”. Dwa pierwsze argumenty spotykają się w każdej parze tych wartości; dalsze tylko w części.</li>
+<li>Wiele funkcji ma stałą, która wybiera odmianę. Do 256 odmian sprawdzamy wszystkie; gdy jest ich więcej, 256 rozłożonych równo.</li>
+<li>Funkcje na ułamkach idą siedem razy: zwyczajnie, z zaokrąglaniem w dół, w górę i do zera oraz z traktowaniem liczb skrajnie małych jak zera na trzy sposoby.</li>
+<li>Prawdziwą instrukcję budujemy z optymalizacją i bez. Gdy te dwie wersje nie zgadzają się ze sobą, funkcja nie dostaje werdyktu i ma „buduje się”.</li>
+<li>Nie porównujemy bitów, które sama funkcja zostawia nieokreślone. Funkcji bez wyniku (podpowiedzi, czekanie) w ogóle nie da się porównać.</li>
+<li>C sprawdzamy kompilatorem LLVM 18, a serwer buduje w LLVM 19. Rusta sprawdzamy dokładnie tym kompilatorem i tym SWARogiem, które ma serwer. Dla C++ sprawdzamy, czy kompilator robi z każdego wywołania to samo co w C.</li>
+</ul>
+<p>Cała metoda: <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage5-generator.md">stage5-generator.md (po angielsku)</a>.</p>
+</details>
+</section>
+
+<section>
+<h2 id="count">{{cut:Co liczymy}}</h2>
+<p>„Ile działa?” ma trzy odpowiedzi, bo można liczyć trzy rzeczy. Tutaj Rust na Core 2:</p>
+{{data:hatch}}{{data:bars}}
+<p><a href="/pl/compat/instructions/#number">Dlaczego instrukcji jest {{data:all}} i dlaczego tabele języków są dłuższe</a></p>
+<h3>Cztery pełne tabele</h3>
+{{data:tables}}
+</section>
+
+<section>
+<h2 id="decides">{{cut:Co rozstrzyga}}</h2>
+<p><b>Prawdziwy procesor, jeśli go mamy.</b> Jeśli nie, gra go {{?emulator:emulator}} Intela (SDE {{data:emulator}}). Gdy się różnią, rację ma prawdziwy procesor.</p>
+<div class="k-two">
+<div><h3>Prawdziwe procesory</h3><ul>
+<li>Intel Core i5-3450 z 2012 roku (Ivy Bridge), komputer, na którym powstaje KOVAL</li>
+<li>AMD EPYC (Genoa) na wynajętym serwerze: AVX2, FMA i większość AVX-512</li>
+<li>Intel Xeon w maszynach GitHuba, do pojedynczych pytań</li>
+<li>Celeron M z rodziny Pentium M, bez SSE3, dla zestawu całych programów testowych</li>
+</ul></div>
+<div><h3>Dwa razy mylił się emulator</h3><ul>
+<li><b>Zero razy nieskończoność, plus „nie-liczba”</b>, na ułamkach 16-bitowych. Emulator odpowiada nową „nie-liczbą”; trzy rodzaje Xeona oddają tę, którą dodano. SWARog robi tak jak one.</li>
+<li><b>Odejmowanie z zaokrąglaniem w dół</b>, gdy maska wstawia w niektóre miejsca zera. Emulator wpisuje tam −0, EPYC wpisuje 0. SWARog robi tak jak EPYC.</li>
+</ul></div>
+</div>
+<p class="dim">Zapisane po angielsku w <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage5b-float512.md">stage5b-float512.md</a>, <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage5-generator.md">stage5-generator.md</a> i <a href="{{repo}}/blob/dev/plugins/swarog/docs/real-hardware.md">real-hardware.md</a>. Pliki z wynikami nie mówią przy każdej funkcji, z którym z tych dwóch ją porównano.</p>
+</section>
+
+<section>
+<h2 id="levels">{{cut:Cztery stopnie}}</h2>
+<p>Każdy pasek i każda tabela używa tych samych czterech:</p>
+{{data:levels}}
+<p>„Na tym procesorze” znaczy: zamiennik zbudowano dla niego. Program z zamiennikiem działał potem na naszym komputerze albo na starym procesorze, którego gra emulator i który staje na każdej instrukcji nieznanej temu procesorowi.</p>
+<p>W plikach {{?assembly:asemblera}} SWARog zamienia instrukcje w liczbie {{data:asm}}, tym samym kodem dla każdego procesora. Ten kod porównano w programach 64- i 32-bitowych, na procesorze EPYC i w emulatorze, ostatnio {{data:asm_day}}.</p>
+</section>
+
+<section>
+<h2 id="not-proven">{{cut:Czego nie udowodniono}}</h2>
+<ul>
+<li><b>Próbki to nie dowód.</b> Dwie liczby 64-bitowe mają więcej par, niż ktokolwiek zdoła sprawdzić. Zamiennik mógłby się mylić dla wartości, której nie wypróbowaliśmy. Dowody komputerowe, ważne dla każdej wartości, planujemy po wersji 0.1.0.</li>
+<li><b>Jedno wywołanie to nie program.</b> Tutaj każda funkcja stoi sama. W dużym programie kompilator wszystko miesza. Po to jest <a href="/pl/compat/#projects">20 projektów</a>.</li>
+<li><b>Dobrze to nie szybko.</b> Zamiennik to kilka instrukcji zamiast jednej. O szybkości te strony nic nie mówią.</li>
+<li><b>Nie każdy zamiennik działał na oczach kogoś z nas na samym starym procesorze.</b> Nie mamy po jednym z każdego rodzaju.</li>
+</ul>
+</section>
+
+<section>
+<h2 id="when">{{cut:Jak często}}</h2>
+<ul>
+<li><b>Po zmianie SWARoga albo kompilatora, ręcznie:</b> porównanie każdej funkcji, z którego pochodzą liczby na tych stronach. Tabela pokazuje ostatni przebieg.</li>
+<li><b>Co noc:</b> ręcznie napisane testy zamienników idą przeciw emulatorowi Intela, dla trzech wersji kompilatora, na maszynach GitHuba, na głównej gałęzi.</li>
+<li><b>Przy każdej zmianie wysłanej na GitHuba:</b> testy, które nie potrzebują emulatora, i sprawdzenie, czy te strony mówią to, co pliki.</li>
+</ul>
+<p>Ostatnio zakończyło się {{data:comparisons}} porównań (jedna funkcja, jeden procesor, jeden język). Zły wynik SWARoga dla zwykłych liczb: {{data:wrong}}. To, co w ogóle się buduje, zmierzono {{data:states_day}}.</p>
+{{data:runs}}
+</section>
+
+<section>
+<h2 id="yourself">{{cut:Sprawdź samemu}}</h2>
+<p>Potrzebny jest Linux, {{?source:źródła}} KOVAL‑a, LLVM 18 z clangiem i Intel SDE, które nic nie kosztuje. To porównuje każdą funkcję dla Core 2:</p>
+<pre tabindex="0" role="region" aria-label="Polecenia: powtórzenie porównania">git clone {{repo}}
+cd KOVAL/plugins/swarog
+cmake -S . -B build -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm
+cmake --build build
+python3 -I tools/x86matrix/gentest.py run --llvm 18 \
+  --plugin build/SWARogLower-llvm18.so --work FOLDER --rung core2 --sde SDE/sde64</pre>
+<p>W miejsce słów pisanych wielkimi literami wstaw pusty folder i folder z SDE. <code>--only NAZWA</code> sprawdza jedną funkcję w chwilę. Dla Rusta jest <code>rust_gentest.py</code>.</p>
+<h3>Wyniki jako dane</h3>
+{{data:files}}
+<p>Pliki takie, jak piszą je testy, większe i z każdą znalezioną różnicą: <a href="{{data:raw}}">matrix/x86 na GitHubie</a>.</p>
+</section>

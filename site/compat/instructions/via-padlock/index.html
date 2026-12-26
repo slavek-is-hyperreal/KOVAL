@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>VIA PadLock: every instruction - KOVAL</title>
+<meta name="description" content="10 instructions and the state of each on five processors, in C, C++, Rust and assembly files.">
+<link rel="canonical" href="https://koval.slavekm.pl/compat/instructions/via-padlock/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/instructions/via-padlock/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/instructions/via-padlock/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="VIA PadLock: every instruction - KOVAL">
+<meta property="og:description" content="10 instructions and the state of each on five processors, in C, C++, Rust and assembly files.">
+<meta property="og:url" content="https://koval.slavekm.pl/compat/instructions/via-padlock/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/" aria-current="true">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/">Blog</a></li><li><a href="/pl/compat/instructions/via-padlock/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<p class="crumbs"><a href="/compat/">Will it work?</a> › <a href="/compat/instructions/">All x86 instructions</a></p>
+<h1 class="k-head"><span class="cut"><svg viewBox="-4 -108 166 136" width="66" height="54" aria-hidden="true"><path fill="currentColor" d="M15 -80L39 -3L23 2L0 -76ZM70 -73L40 4L25 -2L54 -79ZM80 -73L83 1L68 2L64 -73ZM92 -2L116 -78L131 -73L106 3ZM129 -77L158 -2L144 3L116 -72ZM106 -27L140 -31L141 -21L108 -17Z"/></svg> <svg viewBox="-4 -108 405 136" width="162" height="54" aria-hidden="true"><path fill="currentColor" d="M19 -75L15 -1L1 -1L4 -75ZM12 -78L41 -77L60 -56L40 -29L12 -27L11 -38L33 -42L41 -55L34 -66L12 -67Z"/><path fill="currentColor" fill-rule="evenodd" d="M90 -57L68 -50L62 -27L68 -1L85 10L105 -3L118 -24L108 -50ZM89 -44L79 -40L77 -27L82 -12L85 -7L94 -13L101 -26L96 -40Z"/><path fill="currentColor" d="M120 -52L116 2L98 1L103 -53Z"/><path fill="currentColor" fill-rule="evenodd" d="M145 -55L124 -46L119 -23L129 -2L147 7L165 -3L174 -26L165 -47ZM145 -40L136 -37L137 -24L138 -11L146 -7L153 -13L157 -26L153 -36Z"/><path fill="currentColor" d="M172 -77L173 2L157 2L156 -77ZM195 -82L198 -7L182 -6L178 -81ZM191 -13L228 -15L229 -4L192 -2Z"/><path fill="currentColor" fill-rule="evenodd" d="M264 -60L244 -47L237 -27L243 -2L263 6L287 -1L293 -27L285 -47ZM264 -45L256 -38L252 -26L254 -11L264 -8L274 -13L278 -27L273 -38Z"/><path fill="currentColor" d="M333 -36L321 -43L310 -38L308 -24L313 -10L322 -7L334 -15L342 -3L323 8L302 -1L291 -22L298 -49L321 -58L339 -49ZM360 -77L362 3L347 4L343 -77ZM389 -47L362 -14L351 -24L380 -55ZM371 -35L397 -3L384 7L360 -26Z"/></svg></span><span class="sr">VIA PadLock</span></h1>
+<p class="lead">Only in VIA’s processors.</p>
+<p>10 instructions. First processor: VIA C3, 2003.</p>
+<p class="dim">What builds: measured on 24 December 2026. Results compared: 26 December 2026. There is no release yet.</p>
+<table class="compat stack k-sums">
+<tr><th>Of 10</th><th scope="col">Pentium M</th><th scope="col">any x86-64</th><th scope="col">Core 2</th><th scope="col">Ivy Bridge</th><th scope="col">Haswell</th></tr>
+<tr><th scope="row">C</th><td data-l="Pentium M"><b>0</b> <small>sure 0</small></td><td data-l="any x86-64"><b>0</b> <small>sure 0</small></td><td data-l="Core 2"><b>0</b> <small>sure 0</small></td><td data-l="Ivy Bridge"><b>0</b> <small>sure 0</small></td><td data-l="Haswell"><b>0</b> <small>sure 0</small></td></tr>
+<tr><th scope="row">C++</th><td data-l="Pentium M"><b>0</b> <small>sure 0</small></td><td data-l="any x86-64"><b>0</b> <small>sure 0</small></td><td data-l="Core 2"><b>0</b> <small>sure 0</small></td><td data-l="Ivy Bridge"><b>0</b> <small>sure 0</small></td><td data-l="Haswell"><b>0</b> <small>sure 0</small></td></tr>
+<tr><th scope="row">Rust</th><td data-l="Pentium M"><b>0</b> <small>sure 0</small></td><td data-l="any x86-64"><b>0</b> <small>sure 0</small></td><td data-l="Core 2"><b>0</b> <small>sure 0</small></td><td data-l="Ivy Bridge"><b>0</b> <small>sure 0</small></td><td data-l="Haswell"><b>0</b> <small>sure 0</small></td></tr>
+<tr><th scope="row">.S files</th><td data-l="Pentium M"><b>0</b> <small>sure 0</small></td><td data-l="any x86-64"><b>0</b> <small>sure 0</small></td><td data-l="Core 2"><b>0</b> <small>sure 0</small></td><td data-l="Ivy Bridge"><b>0</b> <small>sure 0</small></td><td data-l="Haswell"><b>0</b> <small>sure 0</small></td></tr>
+</table>
+<details class="legend"><summary>What the marks mean</summary><ul><li><b class="l-sure">✓ built in</b>: the processor has the instruction itself.</li><li><b class="l-sure">✓ works</b>: it is replaced, and the result was the same as that of the real one. In .S files there is one replacement for all processors, compared in 64-bit and in 32-bit programs; forms on the old MMX registers are not among them.</li><li><b class="l-sure">✓ as in C</b>: compared in C, and Rust makes exactly the same calls.</li><li><b class="l-almost">≈ almost</b>: the same in ordinary use; the reason stands beside it.</li><li><b class="l-builds">~ builds</b>: the program builds, but nobody has compared the result surely yet.</li><li><b class="l-missing">! on request</b>: only when the project asks for it.</li><li><b class="l-missing">✗ not yet</b>: there is no replacement; the build stops and says so.</li><li><b class="l-missing">✗ refused</b>: nothing else would behave the same; the build stops and says so.</li><li><b class="l-missing">✗ wrong result</b>: a test found another result, a fault to repair.</li><li><b class="l-missing">✗ stays</b>: SWARog does not replace it in .S files. It stays, and the check of the finished program finds it.</li><li><b class="l-none">– no call</b>: the processor lacks it, but none of the calls we measured asks for it. That is no fault of a program: the reason stands beside it.</li><li><b class="l-none">? not measured</b>: we could not measure it, so we say nothing.</li></ul><p>An instruction is as good as the best function that leads to it. Dashes, question marks and crosses are counted together as “does not work”, so that the sums agree with the other pages.</p></details>
+<h2>Why not sure</h2><ul class="reasons"><li><b>a</b> Only processors of VIA have it, and none of the calls we measured becomes it.</li></ul><div class="x86map k-rows"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>any x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r" id="REP_MONTMUL"><p class="wide"><code>REP_MONTMUL</code> <small>Multiplies very long numbers for encryption, VIA.</small></p><p><span>C, C++, Rust</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p><p><span>.S files</span><b class="l-missing l-all">✗ stays, on all five</b></p></div>
+<div class="r" id="REP_XCRYPTCBC"><p class="wide"><code>REP_XCRYPTCBC</code> <small>Encrypts whole blocks with AES, mode CBC, VIA.</small></p><p><span>C, C++, Rust</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p><p><span>.S files</span><b class="l-missing l-all">✗ stays, on all five</b></p></div>
+<div class="r" id="REP_XCRYPTCFB"><p class="wide"><code>REP_XCRYPTCFB</code> <small>Encrypts whole blocks with AES, mode CFB, VIA.</small></p><p><span>C, C++, Rust</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p><p><span>.S files</span><b class="l-missing l-all">✗ stays, on all five</b></p></div>
+<div class="r" id="REP_XCRYPTCTR"><p class="wide"><code>REP_XCRYPTCTR</code> <small>Encrypts whole blocks with AES, mode CTR, VIA.</small></p><p><span>C, C++, Rust</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p><p><span>.S files</span><b class="l-missing l-all">✗ stays, on all five</b></p></div>
+<div class="r" id="REP_XCRYPTECB"><p class="wide"><code>REP_XCRYPTECB</code> <small>Encrypts whole blocks with AES, mode ECB, VIA.</small></p><p><span>C, C++, Rust</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p><p><span>.S files</span><b class="l-missing l-all">✗ stays, on all five</b></p></div>
+<div class="r" id="REP_XCRYPTOFB"><p class="wide"><code>REP_XCRYPTOFB</code> <small>Encrypts whole blocks with AES, mode OFB, VIA.</small></p><p><span>C, C++, Rust</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p><p><span>.S files</span><b class="l-missing l-all">✗ stays, on all five</b></p></div>
+<div class="r" id="REP_XSHA1"><p class="wide"><code>REP_XSHA1</code> <small>Calculates SHA-1 of a whole block, VIA.</small></p><p><span>C, C++, Rust</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p><p><span>.S files</span><b class="l-missing l-all">✗ stays, on all five</b></p></div>
+<div class="r" id="REP_XSHA256"><p class="wide"><code>REP_XSHA256</code> <small>Calculates SHA-256 of a whole block, VIA.</small></p><p><span>C, C++, Rust</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p><p><span>.S files</span><b class="l-missing l-all">✗ stays, on all five</b></p></div>
+<div class="r" id="REP_XSTORE"><p class="wide"><code>REP_XSTORE</code> <small>Stores many random bytes, VIA.</small></p><p><span>C, C++, Rust</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p><p><span>.S files</span><b class="l-missing l-all">✗ stays, on all five</b></p></div>
+<div class="r" id="XSTORE"><p class="wide"><code>XSTORE</code> <small>Stores random bytes, VIA.</small></p><p><span>C, C++, Rust</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p><p><span>.S files</span><b class="l-missing l-all">✗ stays, on all five</b></p></div></div></div>
+<p class="crumbs"><a href="/compat/instructions/key-locker/">‹ Key Locker</a> · <a href="/compat/instructions/state/">Saving the registers ›</a></p>
+</div>
+</main>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/words/">Words explained</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
+</body>
+</html>

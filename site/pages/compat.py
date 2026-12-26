@@ -220,7 +220,7 @@ def list_link(p, language, address):
 
 def extension_rows(language, l, p, cpus, tag):
     """One row per extension: a link to its list and, per processor, what works and what is sure."""
-    out, last = [], None
+    out, last, at = [], None, {id(v): k for k, v in language.tree.items()}
     for family, name, address, names in language.extensions():
         if family != last:
             out.append("%s<%s>%s</%s>\n<div class=\"ext%s\">" % ("</div>\n" if last else "", tag, family[l], tag, " ext-one" if len(cpus) == 1 else ""))
@@ -231,7 +231,8 @@ def extension_rows(language, l, p, cpus, tag):
             what = '<b>%d%%</b> <small>%s</small>' % (s.works_pct, ("sure %s", "pewne %s")[l] % percent(s, 0)) if s.total else "<b>–</b>"
             if len(cpus) == 1:
                 what = (bar(s, l, 12) if s.total else "") + what
-            cells.append('<span class="cell"><i>%s</i> %s</span>' % (x86map.RUNGS[i][1][l], what))
+            ident = ' id="w-%d-%d-%d"' % (*at[id(names)], i) if len(cpus) > 1 else ""
+            cells.append('<span class="cell"%s><i>%s</i> %s</span>' % (ident, x86map.RUNGS[i][1][l], what))
         out.append('<p><a href="%s">%s</a> <small>%s</small>%s</p>' % (list_link(p, language, address), name[l], x86map.count(len(names), l), "".join(cells)))
     return "\n".join(out) + "</div>"
 
@@ -279,12 +280,27 @@ def reason_data(language):
 class Pages:
     def __init__(self):
         self.files = {}  # path below site/ -> text
-        self.weights = {}  # (language, 0 or 1) -> megabytes of the page with everything
+        self.weights = {}  # (language or x86, 0 or 1) -> megabytes of the page with everything
         self.languages = ()
+        self.map = None
 
     def add(self, l, path, title, desc, parts_, band=""):
         main = band + '<div class="k-flow">\n%s\n</div>' % "\n".join(x for x in parts_ if x)
         self.files[(F.PREFIX[l] + path + "index.html").lstrip("/")] = F.page(l, path, "%s - KOVAL" % title, desc, main)
+
+    def whole(self, l, path, title, desc, main):
+        """A page whose main part has sections of its own."""
+        self.files[(F.PREFIX[l] + path + "index.html").lstrip("/")] = F.page(l, path, "%s - KOVAL" % title, desc, main)
+
+    def weigh(self, slug, l, path):
+        """Notes how heavy a page is; every link to it says so."""
+        self.weights[slug, l] = len(self.files[(F.PREFIX[l] + path + "index.html").lstrip("/")].encode()) / 1e6
+
+    def finish(self):
+        for k, v in self.files.items():
+            if "@weight:" in v:
+                l = int(k.startswith("pl/"))
+                self.files[k] = re.sub("@weight:([a-z0-9]+)@", lambda q: ("%.1f MB" % self.weights[q.group(1), l]).replace(".", ".,"[l]), v)
 
     def problems(self):
         """What the generator itself must never write: scripts, styles the site forbids, links to nowhere."""
@@ -350,11 +366,12 @@ def overview(pages, languages, dates, m, l, p):
     pages.add(l, "/compat/", title, desc, [
         HATCH, "<h1>%s</h1>" % F.cut(title), '<p class="lead">%s</p>' % t(
             "Mostly it does. It depends on two things: your computer, and the program.", "Zwykle tak. Zależy to od dwóch rzeczy: od komputera i od programu."),
-        '<p class="k-jump">%s</p>' % " ".join('<a href="#%s">%s</a>' % x for x in (
-            ("computer", t("My computer", "Mój komputer")), ("project", t("My program", "Mój program")), ("sure", t("The numbers", "Liczby")))),
+        x86map.four_tables(m.ways[:-1], m, "", l, p),
+        '<p class="k-jump">' + " ".join('<a href="#%s">%s</a>' % x for x in (
+            ("computer", t("My computer", "Mój komputer")), ("project", t("My program", "Mój program")), ("sure", t("The numbers", "Liczby")))) + ' <a href="%s/compat/how/">%s</a></p>' % (p, t("How we measure", "Jak to mierzymy")),
         '<h2 id="computer">%s</h2>' % t("1. Your computer", "1. Twój komputer"),
-        "<p>%s</p>" % t("A PC with Linux. Programs in Rust also for ARM. The replacements for missing instructions were tried on a real Celeron M without SSE3; the installer has not been tried on a machine that old yet.",
-                        "PC z Linuksem. Programy w Ruście także na ARM. Zamienniki brakujących instrukcji sprawdzono na prawdziwym Celeronie M bez SSE3; instalatora na tak starej maszynie jeszcze nie."),
+        "<p>%s</p>" % t("A PC with Linux, {{?bits:32-bit or 64-bit}}. Programs in Rust also for ARM. The {{?replacement:replacements}} for missing {{?instruction:instructions}} were tried on a real Celeron M without SSE3; the installer has not been tried on a machine that old yet.",
+                        "PC z Linuksem, {{?bits:32- albo 64-bitowy}}. Programy w Ruście także na ARM. {{?replacement:Zamienniki}} brakujących {{?instruction:instrukcji}} sprawdzono na prawdziwym Celeronie M bez SSE3; instalatora na tak starej maszynie jeszcze nie."),
         "<p>%s</p>" % t("Which processor do you have? Type this in a terminal and look at the line “Model name”:", "Jaki masz procesor? Wpisz to w terminalu i spójrz na wiersz „Nazwa modelu”:"),
         '<pre tabindex="0" role="region" aria-label="%s">$ lscpu\n%s</pre>' % (t("Example", "Przykład"), t("Model name:   Intel(R) Core(TM) i5-3450 CPU @ 3.10GHz", "Nazwa modelu:   Intel(R) Core(TM) i5-3450 CPU @ 3.10GHz")),
         '<table class="compat stack k-names">\n<tr><th>%s</th><th>%s</th><th>%s</th></tr>\n%s\n</table>' % (
@@ -362,7 +379,7 @@ def overview(pages, languages, dates, m, l, p):
         "<p>%s</p>" % t("We counted for five kinds of processor. Yours usually has at least everything that the one in the last column has; a few large desktop models are older inside than their number. The line “Flags” of <code>lscpu</code> decides. Without <code>lm</code> it is a 32-bit processor: look at Pentium M, whatever else stands there. With <code>lm</code>, take the first that fits: <code>avx2</code> is Haswell, <code>f16c</code> together with <code>rdrand</code> is Ivy Bridge, <code>ssse3</code> is Core 2. Otherwise “any x86-64”, which holds for every 64-bit PC.",
                         "Policzyliśmy to dla pięciu rodzajów procesora. Twój ma zwykle co najmniej wszystko, co ten z ostatniej kolumny; kilka dużych modeli do komputerów stacjonarnych jest w środku starszych, niż mówi numer. Rozstrzyga wiersz „Flagi” w <code>lscpu</code>. Nie ma w nim <code>lm</code>? To procesor 32-bitowy: patrz na Pentium M, cokolwiek jeszcze tam stoi. Jest <code>lm</code>? Weź pierwsze, co pasuje: <code>avx2</code> to Haswell, <code>f16c</code> razem z <code>rdrand</code> to Ivy Bridge, <code>ssse3</code> to Core 2. W innym razie „każdy x86-64”, bo pasuje do każdego 64-bitowego PC."),
         '<h3 id="choose">%s</h3>' % t("What works there, by language", "Co na nim działa, według języka programu"),
-        "<p>%s</p>" % t("Each bar shows the special x86 functions a program can call.", "Każdy pasek pokazuje specjalne funkcje x86, które program może wywołać."),
+        "<p>%s</p>" % t("Newer programs like to call special {{?function:functions}} that newer processors brought. Each bar shows how many of them work on an older one.", "Nowsze programy lubią wołać specjalne {{?function:funkcje}}, które przyszły z nowszymi procesorami. Każdy pasek pokazuje, ile z nich działa na starszym."),
         '<p class="key">%s</p>' % " ".join("<span>%s%s</span>" % (swatch(c), name[l].split(",")[0]) for c, name, _ in LEVELS),
         '<div class="chooser">%s</div>' % "".join(chooser), dates,
         '<h2 id="project">%s</h2>' % t("2. Your program", "2. Twój program"),
@@ -377,12 +394,16 @@ def overview(pages, languages, dates, m, l, p):
         "<p>%s</p>" % t("We found these options by hand, with trials. In the development branch KOVAL works out options from a project's own files and prints them with the failed build; for each of them, a build with exactly what it printed passed its check.",
                         "Te opcje znaleźliśmy ręcznie, próbami. W gałęzi roboczej KOVAL wyczytuje opcje z plików samego projektu i podaje je przy nieudanym buildzie; dla każdego z nich build dokładnie z tym, co podał, przeszedł sprawdzenie."), todo(projects.WITH_OPTIONS),
         "<h4>%s</h4>" % t("Do not build yet: %d" % no, "Jeszcze się nie budują: %d" % no), todo(projects.NOT_YET),
+        "<h4>%s</h4>" % t("Tried before, in a smaller test", "Wypróbowane wcześniej, w mniejszym teście"), todo(projects.EARLIER),
         '<h2 id="sure">%s</h2>' % t("3. How sure is it?", "3. Jak bardzo to pewne?"),
-        "<p>%s</p>" % t("“Builds” and “gives the right result” are two different things, so every bar has four parts:", "„Buduje się” i „daje dobry wynik” to dwie różne rzeczy, dlatego każdy pasek ma cztery części:"),
+        "<p>%s</p>" % t("“{{?build:Builds}}” and “gives the right result” are two different things, so every bar has four parts:", "„{{?build:Buduje się}}” i „daje dobry wynik” to dwie różne rzeczy, dlatego każdy pasek ma cztery części:"),
         '<ul class="levels">%s</ul>' % levels,
+        '<p><a href="%s/compat/how/">%s</a></p>' % (p, t("How do you know? How we measure, step by step", "Skąd to wiadomo? Jak mierzymy, krok po kroku")),
         '<h3 id="ways">%s</h3>' % t("One question, three numbers", "Jedno pytanie, trzy liczby"),
         "<p>%s</p>" % t("How much of x86 works? It depends on what you count. Here for Rust on Core 2:", "Ile z x86 działa? Zależy, co liczyć. Tutaj Rust na Core 2:"),
         '<ol class="ways">%s</ol>' % ways,
+        *("<p>%s</p>" % x for x in instructions.why_so_many(m, l)),
+        '<p><a href="%s/compat/instructions/">%s</a></p>' % (p, t("The map of all x86 instructions", "Mapa wszystkich instrukcji x86")),
         "<p>%s</p>" % t(
             "<b>Why %d%% and then %d%%?</b> The first two numbers count only what Rust has functions for. The last one is divided by all %s instructions in Intel's catalogue. %s of them do not work in Rust on Core 2: for %s we know of no Rust function, and %s can be called, but are refused or have no replacement yet. The last group is our real list of gaps."
             % (f.works_pct, whole.works_pct, n(whole.total), n(whole.n[3]), n(extra["no_function"]), n(whole.n[3] - extra["no_function"])),
@@ -429,6 +450,8 @@ def language_page(pages, x, languages, dates, l, p):
     title = t("x86 in %s" % x.title, "x86 w języku %s" % x.title)
     desc = t("What a %s program can use on five processors when KOVAL builds it with SWARog, and how sure each result is." % x.title,
              "Czego program w %s może użyć na pięciu procesorach, gdy KOVAL buduje go ze SWARogiem, i jak pewny jest każdy wynik." % IN_POLISH[x.title])
+    lead = t("Which x86 {{?function:functions}} a %s program can use on five processors when KOVAL builds it with SWARog, and how {{?sure:sure}} each result is." % x.title,
+             "Których {{?function:funkcji}} x86 program w %s może użyć na pięciu procesorach, gdy KOVAL buduje go ze SWARogiem, i jak {{?sure:pewny}} jest każdy wynik." % IN_POLISH[x.title])
     names = [m[1] for m in measures(l, x.title)]
     cards = []
     for i, (rung, name) in enumerate(x86map.RUNGS):
@@ -437,13 +460,18 @@ def language_page(pages, x, languages, dates, l, p):
         cards.append('<section class="cpu"><h3><a href="%s/compat/%s/%s/">%s</a> <small>%s</small></h3>%s</section>' % (
             p, x.slug, CPUS[rung][0], name[l], CPUS[rung][1][l], body))
     pages.add(l, "/compat/%s/" % x.slug, title, desc, [
-        HATCH, crumbs(p, l, [], languages, x), "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc, dates,
+        HATCH, crumbs(p, l, [], languages, x, shared=True), headline(t("x86 in %s" % x.title, "x86 w %s" % IN_POLISH[x.title]), ""),
+        '<p class="lead">%s</p>' % lead, x86map.four_tables(pages.map.ways[:-1], pages.map, x.slug, l, p), dates,
         "<h2>%s</h2>" % t("All processors compared", "Porównanie wszystkich procesorów"),
         '<div class="cpus wide">%s</div>' % "".join(cards),
-        "<p>%s</p>" % evidence(x, l), "<p>%s</p>" % x.lang["note"](DATA, l),
-        "<h2>%s</h2>" % t("By extension, with every function", "Według rozszerzeń, z każdą funkcją"),
-        "<p>%s</p>" % t("The order is that of Intel's Intrinsics Guide. A name opens the list of its functions. The large number says how many a program can use there, the small one how many are sure.%s" % (" C++ uses the same lists as C." if x.lists != x.slug else ""),
-                        "Kolejność jak w Intel Intrinsics Guide. Nazwa otwiera listę funkcji. Duża liczba mówi, ilu z nich program może użyć, mała, ile jest pewnych.%s" % (" C++ ma te same listy co C." if x.lists != x.slug else "")),
+        "<p>%s</p>" % evidence(x, l), '<p><a href="%s/compat/how/">%s</a></p>' % (p, t("How we measure, step by step", "Jak to mierzymy, krok po kroku")), "<p>%s</p>" % x.lang["note"](DATA, l),
+        random_note(x, l),
+        '<h2 id="missing">%s</h2>' % t("What is missing", "Czego brakuje"),
+        "<p>%s</p>" % t("How many functions a program cannot use there, or only on request. A processor in the table above leads to the reasons.", "Ilu funkcji program nie może tam użyć albo tylko na życzenie. Nazwa procesora w tabeli wyżej prowadzi do powodów."),
+        missing_table(x, l),
+        '<h2 id="lists">%s</h2>' % t("By extension, with every function", "Według rozszerzeń, z każdą funkcją"),
+        "<p>%s</p>" % t("The order is that of Intel's Intrinsics Guide. A name opens the list of its functions. The large number says how many a program can use there, the small one how many are sure. SVML is not listed: it is a library of Intel's, not functions of the compiler.",
+                        "Kolejność jak w Intel Intrinsics Guide. Nazwa otwiera listę funkcji. Duża liczba mówi, ilu z nich program może użyć, mała, ile jest pewnych. SVML tu nie ma: to biblioteka Intela, a nie funkcje kompilatora."),
         '<div>%s</div>' % extension_rows(x, l, p, range(len(x86map.RUNGS)), "h3")])
 
 
@@ -470,11 +498,11 @@ def cpu_page(pages, x, i, languages, data, l, p):
     others = " · ".join('<a href="%s/compat/%s/%s/">%s</a>' % (p, x.slug, CPUS[r][0], n[l]) for r, n in x86map.RUNGS if r != rung)
     pages.add(l, "/compat/%s/%s/" % (x.slug, CPUS[rung][0]), title, desc, [
         HATCH, crumbs(p, l, ['<a href="%s/compat/%s/">%s</a>' % (p, x.slug, x.title)], languages, x, CPUS[rung][0] + "/"),
-        "<h1>%s</h1>" % title, '<p class="lead">%s</p>' % desc,
+        headline(x.title, t("on %s" % name[0], "na %s" % name[1])), '<p class="lead">%s</p>' % desc,
         "<p>%s: %s</p>" % (t("Another processor", "Inny procesor"), others), dates, blocks,
         "<p>%s</p>" % evidence(x, l),
         '<p class="dim">%s</p>' % left_out(x, i, l),
-        '<p><a href="%s/compat/#sure">%s</a></p>' % (p, t("What the four parts mean", "Co znaczą cztery części")),
+        '<p><a href="%s/compat/how/#levels">%s</a></p>' % (p, t("What the four parts mean, and how we measure", "Co znaczą cztery części i jak to mierzymy")),
         "<h2>%s</h2>" % t("Why not everything is sure", "Dlaczego nie wszystko jest pewne"), "<p>%s</p>" % sure_parts(x, i, l),
         *(y for level, head in (("almost", t("Almost: %s", "Prawie: %s")), ("builds", t("Builds, not surely compared: %s", "Buduje się, bez pewnego porównania: %s")),
                                 ("missing", t("Does not work: %s", "Nie działa: %s"))) if x.counts[i][0].n[x86count.LEVELS.index(level)]
@@ -559,47 +587,44 @@ def list_pages(pages, x, dates, l, p):
             "<h2>%s</h2><ul>%s</ul>" % (t("The functions by kind", "Funkcje według rodzaju"), "".join(links))])
 
 
-def missing_table(x, l, p):
-    """What is missing, by family and processor. The ids are those of the notes on the page of 2025: old links keep working."""
+def missing_table(x, l):
+    """What is missing, by family and processor. These ids and those of extension_rows are the ids of the notes that the
+    pages of December 2026 had: old links keep working."""
     t = lambda en, pl: (en, pl)[l]
     by, rows = collections.defaultdict(list), []
     for (g, _), names in x.tree.items():
         by[g] += names
-    cell = lambda i, names, ident: '<td id="%s" data-l="%s">%s <small>%s %s</small></td>' % ((lambda s: (
-        ident, x86map.RUNGS[i][1][l], "<b>%s</b>" % x86map.number(s.n[3], l) if s.total else "–", t("of", "z"), x86map.number(s.total, l)))(x.share(names, i)))
+
+    def cells(names, ident):
+        shares = [x.share(names, i) for i in range(len(x86map.RUNGS))]
+        return "".join('<td id="%s-%d" data-l="%s">%s</td>' % (ident, i, r[1][l], "<b>%s</b> <small>%s %s</small>" % (
+            x86map.number(s.n[3], l), t("of", "z"), x86map.number(s.total, l)) if s.total else "–") for i, (r, s) in enumerate(zip(x86map.RUNGS, shares)))
     for g in sorted(by):
-        rows.append('<tr><th scope="row">%s</th>%s</tr>' % (x86map.GROUPS[g][0][l], "".join(cell(i, by[g], "w-%d-%d" % (g, i)) for i in range(len(x86map.RUNGS)))))
-    rows.append('<tr><th scope="row">%s</th>%s</tr>' % (t("Together", "Razem"), "".join(cell(i, list(x.functions), "w-all-%d" % i) for i in range(len(x86map.RUNGS)))))
+        rows.append('<tr><th scope="row">%s</th>%s</tr>' % (x86map.GROUPS[g][0][l], cells(by[g], "w-%d" % g)))
+    rows.append('<tr><th scope="row">%s</th>%s</tr>' % (t("Together", "Razem"), cells(list(x.functions), "w-all")))
     return '<table class="compat stack">\n<tr><th>%s</th>%s</tr>\n%s\n</table>' % (
         t("Family", "Rodzina"), "".join('<th scope="col">%s</th>' % r[1][l] for r in x86map.RUNGS), "\n".join(rows))
-
-
-def weight(text):
-    return len(text.encode()) / 1e6
 
 
 def full_page(pages, x, dates, l, p):
     """Every function of a language on one page: families and extensions, collapsed."""
     t = lambda en, pl: (en, pl)[l]
-    title = t("All of %s on one page" % x.title, "Cały %s na jednej stronie" % x.title)
-    out, last = [], None
-    for family, name, address, names in x.extensions():
-        nums = lambda ns: "".join('<b><span class="sr">%s: </span>%s</b>' % (r[1][l], "%d%%" % s.works_pct if s.total else "–") for r, s in ((r, x.share(ns, i)) for i, r in enumerate(x86map.RUNGS)))
+    title = t("All of %s on one page" % x.title, "Cały język %s na jednej stronie" % x.title)
+    out, last, order = [], None, list(x.extensions())
+    nums = lambda ns: "".join('<b><span class="sr">%s: </span>%s</b>' % (r[1][l], "%d%%" % s.works_pct if s.total else "–") for r, s in ((r, x.share(ns, i)) for i, r in enumerate(x86map.RUNGS)))
+    head = lambda name, names: '<summary><span class="k-name"><b>%s</b> <small>%s</small></span><span class="k-line"><i></i>%s</span></summary>' % (name, x86map.count(len(names), l), nums(names))
+    for family, name, address, names in order:
         if family != last:
-            whole = [n for f, _, _, ns in x.extensions() if f == family for n in ns]
-            out.append(("</details>\n" if last else "") + '<details class="k-group"><summary><span class="k-name"><b>%s</b> <small>%s</small></span><span class="k-line"><i></i>%s</span></summary>' % (
-                family[l], x86map.count(len(whole), l), nums(whole)))
+            out.append(("</details>\n" if last else "") + '<details class="k-group">' + head(family[l], [n for f, _, _, ns in order if f == family for n in ns]))
             last = family
-        out.append('<details class="k-group k-inner" id="%s"><summary><span class="k-name"><b>%s</b> <small>%s</small></span><span class="k-line"><i></i>%s</span></summary>\n%s</details>' % (
-            address, name[l], x86map.count(len(names), l), nums(names), function_rows(x, names, l, 3)))
-    body = "\n".join(out) + "</details>"
-    pages.add(l, "/compat/%s/all/" % x.slug, title, t("Every x86 function of %s with its state on five processors, on one page." % x.title, "Każda funkcja x86 w %s ze stanem na pięciu procesorach, na jednej stronie." % IN_POLISH[x.title]), [
-        crumbs(p, l, ['<a href="%s/compat/%s/">%s</a>' % (p, x.slug, x.title)], pages.languages, x, "all/"), headline(title, ""),
-        '<p class="draft">%s</p>' % t("This page weighs %.1f MB. An old computer has a hard time with it; the <a href=\"%s/compat/%s/#lists\">short lists</a> hold the same." % (weight(body), p, x.slug),
-                                      "Ta strona waży %s MB. Stary komputer się z nią namęczy; w <a href=\"%s/compat/%s/#lists\">krótkich listach</a> jest to samo." % (("%.1f" % weight(body)).replace(".", ","), p, x.slug)),
+        out.append('<details class="k-group k-inner" id="%s">%s\n%s</details>' % (address, head(name[l], names), function_rows(x, names, l, 3)))
+    path = "/compat/%s/all/" % x.slug
+    pages.add(l, path, title, t("Every x86 function of %s with its state on five processors, on one page." % x.title, "Każda funkcja x86 w %s ze stanem na pięciu procesorach, na jednej stronie." % IN_POLISH[x.title]), [
+        crumbs(p, l, ['<a href="%s/compat/%s/">%s</a>' % (p, x.slug, x.title)], pages.languages, x, shared=True), headline(title, ""),
+        x86map.four_tables(pages.map.ways[:-1], pages.map, x.slug, l, p, True), x86map.heavy(x.slug, "/compat/%s/#lists" % x.slug, l, p),
         dates, "<p>%s</p>" % t("Open a family, then an extension. A percentage says how many of the functions a program can use on that processor.", "Otwórz rodzinę, potem rozszerzenie. Procent mówi, ilu funkcji program może użyć na tym procesorze."),
-        random_note(x, l), legend(l), '<div class="k-map"><p class="k-cols" aria-hidden="true"><span></span>%s</p>%s</div>' % ("".join("<span>%s</span>" % r[1][l] for r in x86map.RUNGS), body)])
-    pages.weights[x.slug, l] = weight(body)
+        random_note(x, l), legend(l), '<div class="k-map"><p class="k-cols" aria-hidden="true"><span></span>%s</p>%s</details></div>' % ("".join("<span>%s</span>" % r[1][l] for r in x86map.RUNGS), "\n".join(out))])
+    pages.weigh(x.slug, l, path)
 
 
 # ---- the record of the data --------------------------------------------------------------------
@@ -649,8 +674,8 @@ def build(data):
     if not all(x.functions for x in languages):
         sys.exit("a language has no data")
     pages.languages = languages
-    m = instructions.Map(counter, languages)
-    method.add_files(pages, DATA)
+    pages.map = m = instructions.Map(counter, languages)
+    method.add_files(pages, m)
     for l, p in enumerate(("", "/pl")):
         when = lambda *names: " – ".join(day(d, l) for d in sorted({f(data[n]["measured"] for n in names) for f in (min, max)}))
         dates = '<p class="dim">%s%s</p>' % ((
@@ -658,13 +683,14 @@ def build(data):
                 when("states-llvm19.json", "states-rust-llvm23.json"), when(*(n for n in data if n.startswith(TESTED)))), release(l))
         overview(pages, languages, dates, m, l, p)
         instructions.add(pages, m, dates, l, p)
-        method.add(pages, m, data, DATA, l, p)
+        method.add(pages, m, data, DATA, l, p, sys.modules[__name__])
         for x in languages:
-            full_page(pages, x, dates, l, p)  # first, the language page names its weight
+            full_page(pages, x, dates, l, p)
             language_page(pages, x, languages, dates, l, p)
             for i in range(len(x86map.RUNGS)):
                 cpu_page(pages, x, i, languages, data, l, p)
             list_pages(pages, x, dates, l, p)
+    pages.finish()
     return pages, languages, m
 
 
@@ -683,7 +709,7 @@ def main():
     a = ap.parse_args()
     data, text = record(None if a.check else a.date)
     pages, languages, m = build(data)
-    bad = list(pages.problems()) + coverage.problems(pages.files, languages, m)
+    bad = list(pages.problems()) + coverage.problems(pages.files, DATA)
     there = set(committed())
     if a.check:
         for name, content in pages.files.items():
@@ -717,10 +743,11 @@ def main():
             for i, (rung, _) in enumerate(x86map.RUNGS):
                 print("%-4s %-13s %s" % (x.slug, rung, " | ".join("%d of %d, %d%% (%s)" % (
                     s.works, s.total, s.works_pct, "/".join(map(str, s.pct))) for s in x.counts[i][:3])))
+    unsaid = [c for c in m.counter.catalogue if not instructions.x86idesc.describe(c)]
     missing = {n for x in languages for n in x.functions if not x86desc.describe(n)}
     sizes = sorted(((len(v.encode()), k) for k, v in pages.files.items()), reverse=True)
-    print("%d pages, %d KB in all; the largest: %s, %d KB; functions compared: %d; functions without a description: %d" % (
-        len(pages.files), sum(s for s, _ in sizes) // 1024, sizes[0][1], sizes[0][0] // 1024, sum(len(x.functions) for x in languages), len(missing)))
+    print("%d pages, %d KB in all; the largest: %s, %d KB; functions compared: %d; functions without a description: %d; instructions without one: %d" % (
+        len(pages.files), sum(s for s, _ in sizes) // 1024, sizes[0][1], sizes[0][0] // 1024, sum(len(x.functions) for x in languages), len(missing), len(unsaid)))
 
 
 if __name__ == "__main__":

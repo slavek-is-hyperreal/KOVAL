@@ -135,11 +135,12 @@ header .first, .menu { display: none; }
 @supports (margin: max(1px, 2px)) { @media (max-width: 52rem) { .menu:not([open]) + nav { display: none; } } }
 
 /* text */
-h1, h2, h3, p, ul, ol, dl { max-width: 44rem; }
+h1, h2, h3, ul, ol, dl { max-width: 44rem; }
 h1 { margin: 0 0 1.25rem; font-size: 2.1rem; line-height: 1.2; }
 h2 { margin: 3rem 0 .75rem; font-size: 1.5rem; line-height: 1.25; }
 h3 { margin: 1.75rem 0 .4rem; font-size: 1.15rem; line-height: 1.3; }
-p, ul, ol { margin: 0 0 1rem; }
+p, .p { max-width: 44rem; margin: 0 0 1rem; }
+ul, ol { margin: 0 0 1rem; }
 ul, ol { padding-left: 1.3rem; }
 li { margin: .3rem 0; }
 .lead { font-size: 1.15rem; }
@@ -184,6 +185,19 @@ h1:has(.cut), h2:has(.cut) { max-width: none; }
   main > * { margin-left: max(1.25rem, 50% - 36rem); margin-right: max(1.25rem, 50% - 36rem); }
   main > .k-band { margin-left: 0; margin-right: 0; padding-left: max(1.25rem, 50% - 36rem); padding-right: max(1.25rem, 50% - 36rem); }
 }
+
+/* "?" beside a hard word: a finger wide, opens without a script. The box stands under the line, over the text. */
+.q { display: inline; }
+.q > summary { display: inline-block; position: relative; width: 1.45em; height: 1.45em; margin: 0 .1em 0 .3em; background: var(--koval-paper-yellow); color: var(--koval-paper-ink);
+  font-size: .82em; font-weight: 700; line-height: 1.45em; text-align: center; vertical-align: .08em; cursor: pointer; list-style: none; }
+.q > summary::-webkit-details-marker { display: none; }
+.q > summary::before { content: ""; position: absolute; top: -.75em; right: -.6em; bottom: -.75em; left: -.6em; }
+.q > div { display: block; max-width: 40rem; margin: .5rem 0 .7rem; padding: .7rem .9rem; background: var(--koval-paper-light); color: var(--koval-paper-ink); --link: var(--koval-paper-ink);
+  border-left: 5px solid var(--koval-paper-ink); font-size: 1rem; font-weight: 400; line-height: 1.5; }
+.k-yellow .q > summary { background: var(--koval-paper-ink); color: var(--koval-paper-light); }
+.k-words { padding-top: 1rem !important; }
+.k-words > div { max-width: 44rem; padding: 1.25rem 0 .25rem; border-top: 1px solid var(--line); }
+.k-words h2 { margin: 0 0 .6rem; font-size: 1.25rem; }
 
 /* the two actions */
 .k-go { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1.25rem 0; }
@@ -280,6 +294,68 @@ footer .others { margin-bottom: 1rem; }
 .states li { margin: .45rem 0; }
 .states .pill { margin: 0 .4rem 0 0; }
 
+/* the head of a list: its name in cut letters, the rest in plain ones */
+h1.k-head .cut { display: inline-block; font-size: clamp(2.3rem, 8vw, 4rem); }
+.k-head .k-rest { display: inline-block; margin-left: .4rem; font-size: 1.5rem; vertical-align: .5rem; }
+.k-five { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2rem 1.5rem; }
+.k-five .k-tile { height: 9rem; }
+
+/* the four tables, side by side and equal */
+.k-four ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; max-width: none; margin: 1.5rem 0; padding: 0; list-style: none; }
+.k-four li { margin: 0; border: 1px solid var(--line); border-top: 5px solid var(--text); background: var(--panel); }
+.k-four a { display: block; min-height: 44px; padding: .6rem .9rem; font-size: .92rem; }
+.k-four .k-table { padding-bottom: .1rem; color: var(--text); text-decoration: none; }
+.k-table b { display: block; font-size: 1.35rem; line-height: 1.3; }
+.k-table:hover b { text-decoration: underline; }
+.k-four a[aria-current] b, .k-four a[aria-current]:not(.k-table) { text-decoration: underline; text-decoration-thickness: 3px; }
+
+/* the map: groups that open, with the numbers in the closed line */
+.k-map { max-width: none; margin-top: 1rem; border-top: 1px solid var(--line); }
+.k-cols, .k-line { display: grid; grid-template-columns: 7.5rem repeat(5, minmax(0, 1fr)); gap: .5rem; }
+.k-cols { max-width: none; margin: 0 0 0 40%; padding: .5rem 0; color: var(--dim); font-size: .85rem; }
+.k-group { border-bottom: 1px solid var(--line); }
+.k-group > summary { position: relative; display: block; min-height: 44px; padding: .8rem 0; cursor: pointer; list-style: none; }
+.k-group > summary::-webkit-details-marker { display: none; }
+.k-group > summary:hover .k-name b { text-decoration: underline; }
+.k-name { float: left; width: 38%; padding-left: 1.4rem; line-height: 1.35; }
+.k-name::before { content: "+"; position: absolute; left: 0; font-weight: 700; }
+.k-group[open] > summary .k-name::before { content: "\2212"; }
+.k-name b { font-size: 1.15rem; }
+.k-name small { display: block; }
+.k-line { margin-left: 40%; font-size: .95rem; }
+.k-line i { color: var(--dim); font-style: normal; font-size: .85rem; }
+.k-group > summary::after { content: ""; display: block; clear: both; }
+.k-group > :not(summary):not(.k-inner) { margin-left: 1.4rem; }
+.k-inner { margin-left: 1.4rem; }
+.k-inner:last-child { border-bottom: 0; }
+.k-inner .k-name { width: calc(38% - 1.4rem); }
+.k-subs th small { display: block; max-width: 24rem; font-weight: 400; }
+.k-subs td { white-space: nowrap; }
+.k-subs tr:not(:first-child) th { border-bottom: 1px solid var(--line); }
+.k-sums { margin: 1rem 0; }
+.k-sums small { display: block; }
+.k-letters { max-width: none; }
+.k-letters a { min-width: 44px; margin: 0; }
+.names { max-width: none; font-family: var(--koval-mono); font-size: .85rem; line-height: 2; }
+.names a { display: inline-block; margin-right: .9rem; }
+
+/* one instruction: what it does, then a line for every way of asking for it */
+.k-rows .r, .k-forms .r { padding: .55rem 0; border-top: 1px solid var(--line); }
+.r:target { box-shadow: inset 5px 0 0 var(--accent); }
+.x86map .r p { padding: .1rem 1rem; background: none !important; }
+.x86map .r .wide { display: block; padding-bottom: .25rem; }
+.x86map .r .wide small { display: inline; font-size: .85rem; }
+.x86map .r .wide.names { line-height: 1.9; }
+.r p > span { color: var(--dim); font-size: .85rem; }
+.x86map .r code { margin-right: .4rem; font-size: .95rem; font-weight: 700; }
+.x86map .l-all { grid-column: 2 / 7; }
+.l-sure { color: var(--ok); }
+.l-almost { color: var(--link); }
+.l-builds { color: var(--koval-queued); }
+.l-missing { color: var(--koval-failed); }
+.l-none { color: var(--dim); }
+.x86map .list h3 { max-width: none; margin: 0; padding: .9rem 1rem .3rem; border-bottom: 1px solid var(--line); }
+
 /* Will it work? The four parts of a bar differ in form and colour. */
 .compat th:first-child { min-width: 9rem; }
 .compat .dim, .compat small { font-size: .9rem; }
@@ -355,6 +431,15 @@ footer .others { margin-bottom: 1rem; }
 .ext-one p { grid-template-columns: minmax(0, 1.2fr) 6.5rem minmax(0, 2fr); }
 .ext-one i { display: none; }
 .ext-one .cell { display: grid; grid-template-columns: minmax(0, 1fr) 3rem 5.5rem; gap: .6rem; align-items: center; }
+@media (max-width: 60rem) { .k-five { grid-template-columns: repeat(3, minmax(0, 1fr)); } .k-four ul { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 52rem) {
+  .k-five { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+  .k-five .k-tile { height: 6.5rem; }
+  .k-cols { display: none; }
+  .k-name, .k-inner .k-name { float: none; display: block; width: auto; padding-bottom: .3rem; }
+  .k-line { margin-left: 1.4rem; grid-template-columns: 4.8rem repeat(5, minmax(0, 1fr)); gap: .25rem; font-size: .88rem; }
+  .k-inner, .k-group > :not(summary):not(.k-inner) { margin-left: 0; }
+}
 @media (max-width: 75rem) { .cpus.wide { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 60rem) { .cpus.wide { grid-template-columns: 1fr 1fr; } .parts { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 40rem) {
@@ -371,6 +456,10 @@ footer .others { margin-bottom: 1rem; }
   .stack td[data-l]::before { content: attr(data-l) ": "; color: var(--dim); }
   .x86map .list p { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .1rem .4rem; padding: .4rem .8rem; }
   .x86map .list p:not(.cpus) > span { grid-column: 1 / -1; }
+  .x86map .r p { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .x86map .r p > span { font-size: .8rem; }
+  .x86map .list .r b { font-size: .72rem; line-height: 1.25; }
+  .x86map .r .l-all { grid-column: 1 / 7; font-size: .85rem !important; }
   .x86map .list .cpus span:first-child { display: none; }
   .x86map .list .cpus { font-size: .74rem; }
   .x86map .list b { font-size: 1rem; }

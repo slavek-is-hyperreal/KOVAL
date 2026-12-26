@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Pentium do Pentium 4: każda instrukcja - KOVAL</title>
+<meta name="description" content="39 instrukcji i stan każdej na pięciu procesorach, w C, C++, Ruście i plikach asemblera.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/compat/instructions/pentium/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/instructions/pentium/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/instructions/pentium/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="pl_PL">
+<meta property="og:title" content="Pentium do Pentium 4: każda instrukcja - KOVAL">
+<meta property="og:description" content="39 instrukcji i stan każdej na pięciu procesorach, w C, C++, Ruście i plikach asemblera.">
+<meta property="og:url" content="https://koval.slavekm.pl/pl/compat/instructions/pentium/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-pl.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: na komputer, który masz">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Przejdź do treści</a>
+<header>
+  <a class="logo" href="/pl/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/pl/start/">Zacznij</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/pl/start/">Zacznij</a></li><li><a href="/pl/compat/" aria-current="true">Czy zadziała?</a></li><li><a href="/pl/trust/">Bezpieczeństwo</a></li><li><a href="/pl/blog/">Blog</a></li><li><a href="/compat/instructions/pentium/" hreflang="en" lang="en">English</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<p class="crumbs"><a href="/pl/compat/">Czy zadziała?</a> › <a href="/pl/compat/instructions/">Wszystkie instrukcje x86</a></p>
+<h1 class="k-head"><span class="cut"><svg viewBox="-4 -108 382 136" width="153" height="54" aria-hidden="true"><path fill="currentColor" d="M20 -76L17 2L0 1L5 -77ZM15 -79L45 -79L61 -54L44 -26L13 -26L13 -37L35 -40L43 -54L37 -67L15 -67ZM65 -29L94 -34L91 -39L85 -43L76 -36L75 -25L77 -11L87 -10L98 -17L106 -6L89 4L67 -1L60 -24L63 -45L83 -56L102 -50L110 -24L67 -18ZM131 -52L133 -0L115 -0L116 -52ZM118 -35L131 -55L153 -58L165 -42L169 -1L152 1L149 -36L147 -44L139 -43L130 -28ZM194 -70L197 -14L200 -9L207 -8L209 3L195 7L180 -7L177 -69ZM174 -53L203 -55L204 -44L175 -42ZM234 -52L237 -1L220 0L216 -51ZM232 -76L235 -67L217 -62L215 -71ZM261 -48L260 -12L264 -4L271 -6L282 -20L293 -11L278 8L258 8L244 -7L246 -48ZM297 -48L298 3L280 3L281 -48ZM321 -48L318 2L303 1L307 -49ZM307 -32L319 -50L337 -52L348 -35L346 5L329 4L332 -31L330 -39L326 -38L320 -25ZM333 -34L348 -48L365 -48L374 -33L371 6L356 6L357 -30L357 -36L353 -35L345 -24Z"/></svg> <svg viewBox="-4 -108 125 136" width="50" height="54" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M25 -59L3 -47L-3 -26L5 -5L24 4L45 -7L51 -29L42 -51ZM25 -45L15 -38L13 -27L16 -14L24 -10L33 -16L34 -29L31 -40Z"/><path fill="currentColor" d="M53 -79L53 -2L37 -2L36 -79Z"/><path fill="currentColor" fill-rule="evenodd" d="M84 -58L66 -49L58 -27L65 -3L88 6L107 -3L117 -30L106 -52ZM85 -45L77 -40L74 -27L78 -15L88 -9L96 -13L100 -29L96 -41Z"/></svg> <svg viewBox="-4 -108 384 136" width="154" height="54" aria-hidden="true"><path fill="currentColor" d="M19 -75L16 2L-0 2L4 -75ZM14 -77L43 -75L61 -50L42 -26L13 -26L13 -37L34 -40L40 -51L35 -62L14 -66ZM67 -30L94 -34L92 -38L85 -44L77 -37L73 -24L80 -12L88 -8L101 -14L107 -4L90 6L69 -0L60 -22L62 -47L85 -57L103 -48L112 -22L68 -18ZM132 -53L135 -1L119 -1L116 -52ZM118 -35L130 -58L152 -60L166 -41L167 -1L153 -1L151 -36L146 -46L139 -46L131 -28ZM195 -68L195 -13L200 -8L206 -10L210 3L196 8L180 -7L179 -68ZM173 -51L204 -56L206 -45L174 -41ZM238 -49L235 3L219 3L218 -49ZM234 -75L238 -64L218 -61L218 -72ZM259 -53L262 -17L266 -9L272 -9L282 -25L295 -15L278 4L258 6L247 -12L243 -52ZM296 -53L300 -0L281 1L280 -53ZM315 -50L319 2L303 3L299 -49ZM303 -35L314 -51L330 -55L344 -39L346 1L331 2L330 -34L326 -42L323 -40L317 -27ZM330 -36L342 -55L359 -55L369 -38L376 -3L360 -1L355 -33L352 -42L349 -43L343 -28Z"/></svg> <svg viewBox="-4 -108 59 136" width="24" height="54" aria-hidden="true"><path fill="currentColor" d="M40 -73L14 -20L0 -26L27 -80ZM7 -28L50 -30L51 -18L8 -18ZM44 -48L45 4L29 4L28 -47Z"/></svg></span><span class="sr">Pentium do Pentium 4</span></h1>
+<p class="lead">Zegar, wybór bez skoku, szybsza droga do systemu.</p>
+<p>39 instrukcji. Pierwszy procesor: Pentium, 1993.</p>
+<p class="dim">Co się buduje: zmierzone 24 grudnia 2026. Porównanie wyników: 26 grudnia 2026. Wydania jeszcze nie ma.</p>
+<table class="compat stack k-sums">
+<tr><th>Z 39</th><th scope="col">Pentium M</th><th scope="col">każdy x86-64</th><th scope="col">Core 2</th><th scope="col">Ivy Bridge</th><th scope="col">Haswell</th></tr>
+<tr><th scope="row">C</th><td data-l="Pentium M"><b>39</b> <small>pewne 39</small></td><td data-l="każdy x86-64"><b>39</b> <small>pewne 39</small></td><td data-l="Core 2"><b>39</b> <small>pewne 39</small></td><td data-l="Ivy Bridge"><b>39</b> <small>pewne 39</small></td><td data-l="Haswell"><b>39</b> <small>pewne 39</small></td></tr>
+<tr><th scope="row">C++</th><td data-l="Pentium M"><b>39</b> <small>pewne 39</small></td><td data-l="każdy x86-64"><b>39</b> <small>pewne 39</small></td><td data-l="Core 2"><b>39</b> <small>pewne 39</small></td><td data-l="Ivy Bridge"><b>39</b> <small>pewne 39</small></td><td data-l="Haswell"><b>39</b> <small>pewne 39</small></td></tr>
+<tr><th scope="row">Rust</th><td data-l="Pentium M"><b>39</b> <small>pewne 39</small></td><td data-l="każdy x86-64"><b>39</b> <small>pewne 39</small></td><td data-l="Core 2"><b>39</b> <small>pewne 39</small></td><td data-l="Ivy Bridge"><b>39</b> <small>pewne 39</small></td><td data-l="Haswell"><b>39</b> <small>pewne 39</small></td></tr>
+<tr><th scope="row">Pliki .S</th><td data-l="Pentium M"><b>39</b> <small>pewne 39</small></td><td data-l="każdy x86-64"><b>39</b> <small>pewne 39</small></td><td data-l="Core 2"><b>39</b> <small>pewne 39</small></td><td data-l="Ivy Bridge"><b>39</b> <small>pewne 39</small></td><td data-l="Haswell"><b>39</b> <small>pewne 39</small></td></tr>
+</table>
+<details class="legend"><summary>Co znaczą oznaczenia</summary><ul><li><b class="l-sure">✓ wbudowana</b>: procesor sam ma tę instrukcję.</li><li><b class="l-sure">✓ działa</b>: jest zamieniana, a wynik był taki sam jak z prawdziwej. W plikach .S jest jeden zamiennik dla wszystkich procesorów, porównany w programach 64- i 32-bitowych; bez postaci na starych rejestrach MMX.</li><li><b class="l-sure">✓ jak w C</b>: porównano w C, a Rust robi dokładnie te same wywołania.</li><li><b class="l-almost">≈ prawie</b>: takie samo w zwykłym użyciu; powód stoi obok.</li><li><b class="l-builds">~ buduje się</b>: program się buduje, ale nikt jeszcze pewnie nie porównał wyniku.</li><li><b class="l-missing">! na życzenie</b>: tylko gdy projekt o to poprosi.</li><li><b class="l-missing">✗ jeszcze nie</b>: nie ma zamiennika; budowanie zatrzymuje się i to mówi.</li><li><b class="l-missing">✗ odmowa</b>: nic innego nie zachowa się tak samo; budowanie zatrzymuje się i to mówi.</li><li><b class="l-missing">✗ zły wynik</b>: test znalazł inny wynik, błąd do naprawienia.</li><li><b class="l-missing">✗ zostaje</b>: SWARog nie zamienia jej w plikach .S. Zostaje, a kontrola gotowego programu ją znajdzie.</li><li><b class="l-none">– bez wywołań</b>: procesor jej nie ma, ale nie prosi o nią żadne ze zmierzonych wywołań. To nie wada programu: powód stoi obok.</li><li><b class="l-none">? nie zmierzono</b>: nie dało się tego zmierzyć, więc nic nie twierdzimy.</li></ul><p>Instrukcja jest tak dobra, jak najlepsza funkcja, która do niej prowadzi. Kreski, znaki zapytania i krzyżyki liczą się razem jako „nie działa”, żeby sumy zgadzały się z innymi stronami.</p></details>
+<div class="x86map k-rows"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>każdy x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r" id="CLFLUSH"><p class="wide"><code>CLFLUSH</code> <small>Odsyła jedną linię pamięci podręcznej do pamięci. Funkcje: <a href="/pl/compat/c/sse2/general-support/#_mm_clflush">C</a> 1, <a href="/pl/compat/cpp/sse2/general-support/#_mm_clflush">C++</a> 1, <a href="/pl/compat/rust/sse2/general-support/#_mm_clflush">Rust</a> 1.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVB"><p class="wide"><code>CMOVB</code> <small>Kopiuje tylko, gdy ostatni wynik był: mniejsze, bez znaku.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVBE"><p class="wide"><code>CMOVBE</code> <small>Kopiuje tylko, gdy ostatni wynik był: mniejsze lub równe, bez znaku.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVL"><p class="wide"><code>CMOVL</code> <small>Kopiuje tylko, gdy ostatni wynik był: mniejsze.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVLE"><p class="wide"><code>CMOVLE</code> <small>Kopiuje tylko, gdy ostatni wynik był: mniejsze lub równe.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVNB"><p class="wide"><code>CMOVNB</code> <small>Kopiuje tylko, gdy ostatni wynik był: nie mniejsze, bez znaku.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVNBE"><p class="wide"><code>CMOVNBE</code> <small>Kopiuje tylko, gdy ostatni wynik był: większe, bez znaku.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVNL"><p class="wide"><code>CMOVNL</code> <small>Kopiuje tylko, gdy ostatni wynik był: nie mniejsze.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVNLE"><p class="wide"><code>CMOVNLE</code> <small>Kopiuje tylko, gdy ostatni wynik był: większe.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVNO"><p class="wide"><code>CMOVNO</code> <small>Kopiuje tylko, gdy ostatni wynik był: mieści się w rejestrze.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVNP"><p class="wide"><code>CMOVNP</code> <small>Kopiuje tylko, gdy ostatni wynik był: nieparzysta liczba jedynek.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVNS"><p class="wide"><code>CMOVNS</code> <small>Kopiuje tylko, gdy ostatni wynik był: nieujemne.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVNZ"><p class="wide"><code>CMOVNZ</code> <small>Kopiuje tylko, gdy ostatni wynik był: różne.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVO"><p class="wide"><code>CMOVO</code> <small>Kopiuje tylko, gdy ostatni wynik był: za duże na rejestr.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVP"><p class="wide"><code>CMOVP</code> <small>Kopiuje tylko, gdy ostatni wynik był: parzysta liczba jedynek.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVS"><p class="wide"><code>CMOVS</code> <small>Kopiuje tylko, gdy ostatni wynik był: ujemne.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMOVZ"><p class="wide"><code>CMOVZ</code> <small>Kopiuje tylko, gdy ostatni wynik był: równe.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMPXCHG8B"><p class="wide"><code>CMPXCHG8B</code> <small>To samo na 8 bajtach: podmienia je tylko, gdy są nadal takie, jak oczekiwano.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="CMPXCHG8B_LOCK"><p class="wide"><code>CMPXCHG8B_LOCK</code> <small>To samo na 8 bajtach: podmienia je tylko, gdy są nadal takie, jak oczekiwano; w jednym kroku, którego nie przerwie inny rdzeń.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="NOP3"><p class="wide"><code>NOP3</code> <small>Nic nie robi, celowo.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="NOP4"><p class="wide"><code>NOP4</code> <small>Nic nie robi, celowo.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="NOP5"><p class="wide"><code>NOP5</code> <small>Nic nie robi, celowo.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="NOP6"><p class="wide"><code>NOP6</code> <small>Nic nie robi, celowo.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="NOP7"><p class="wide"><code>NOP7</code> <small>Nic nie robi, celowo.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="NOP8"><p class="wide"><code>NOP8</code> <small>Nic nie robi, celowo.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="NOP9"><p class="wide"><code>NOP9</code> <small>Nic nie robi, celowo.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="PAUSE"><p class="wide"><code>PAUSE</code> <small>Mówi procesorowi, że program czeka w pętli. Funkcje: <a href="/pl/compat/c/sse2/general-support/#_mm_pause">C</a> 1, <a href="/pl/compat/cpp/sse2/general-support/#_mm_pause">C++</a> 1, <a href="/pl/compat/rust/sse2/general-support/#_mm_pause">Rust</a> 1.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="PREFETCHW"><p class="wide"><code>PREFETCHW</code> <small>Podpowiedź: ściągnij tę pamięć, będzie zapisywana.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="PREFETCH_EXCLUSIVE"><p class="wide"><code>PREFETCH_EXCLUSIVE</code> <small>Podpowiedź: ściągnij tę pamięć tylko dla tego rdzenia.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="PREFETCH_RESERVED"><p class="wide"><code>PREFETCH_RESERVED</code> <small>Podpowiedź zostawiona na zapas; nic nie robi.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="RDMSR"><p class="wide"><code>RDMSR</code> <small>Czyta ustawienie procesora.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="RDPMC"><p class="wide"><code>RDPMC</code> <small>Czyta licznik pomiaru wydajności. Funkcje: <a href="/pl/compat/c/basic-x86/#__rdpmc">C</a> 2, <a href="/pl/compat/cpp/basic-x86/#__rdpmc">C++</a> 2.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="RDTSC"><p class="wide"><code>RDTSC</code> <small>Czyta licznik zegara.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="SYSENTER"><p class="wide"><code>SYSENTER</code> <small>Woła system operacyjny, szybka droga programów 32-bitowych.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="SYSEXIT"><p class="wide"><code>SYSEXIT</code> <small>Wraca z systemu, szybka droga programów 32-bitowych.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="UD0"><p class="wide"><code>UD0</code> <small>Zawsze kończy się błędem, celowo.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="UD1"><p class="wide"><code>UD1</code> <small>Zawsze kończy się błędem, celowo.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="UD2"><p class="wide"><code>UD2</code> <small>Zawsze kończy się błędem, celowo: oznacza miejsce, do którego nie wolno dojść.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="WRMSR"><p class="wide"><code>WRMSR</code> <small>Zmienia ustawienie procesora.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div></div></div>
+<h2 id="forms">Starsze instrukcje w nowej postaci</h2><p>Ten zestaw daje też nową postać starszym instrukcjom: szerszą, z maską albo z większą liczbą rejestrów. Jest ich 1. Nazwy liczymy tam, gdzie pojawiły się pierwszy raz, więc nie ma ich w żadnej liczbie na tej stronie; stany niżej dotyczą nowej postaci.</p><div class="x86map k-forms"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>każdy x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r"><p class="wide names"><a href="/pl/compat/instructions/8086/#NOP">NOP</a></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div></div></div>
+<p class="crumbs"><a href="/pl/compat/instructions/80486/">‹ 80486</a> · <a href="/pl/compat/instructions/x87/">x87, liczby z ułamkiem ›</a></p>
+</div>
+</main>
+<footer>
+<ul><li><a href="/pl/roadmap/">Roadmapa</a></li><li><a href="/pl/help/">Pomoc i zgłoszenia</a></li><li><a href="/pl/brand/">Księga znaku</a></li><li><a href="/pl/words/">Słowniczek</a></li><li><a href="/pl/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a> (po angielsku)</li></ul>
+<p>Inne projekty</p><ul class="others"><li><a href="https://slavekm.pl/pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a></li></ul>
+<p>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.</p>
+</footer>
+</body>
+</html>

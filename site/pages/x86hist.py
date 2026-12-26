@@ -9,9 +9,11 @@ cannot vanish. An instruction that stands in several sets is counted once, in th
 import re
 
 # Processors of the catalogue that can be the first with something: name, year of the first ones.
-# Years: Wikipedia, "List of Intel CPU microarchitectures", "AVX-512", "VIA PadLock", read 26 December 2026; Panther Lake
-# and Clearwater Forest: servethehome.com, theregister.com (5 January 2026). None: not on sale that day; Diamond Rapids and
-# Nova Lake are announced for 2027 (tomshardware.com). FUTURE and FUTURE_AG are the catalogue's own names for the unknown.
+# Years: Wikipedia, read 26 December 2026: "List of Intel CPU microarchitectures", "AVX-512" (Xeon Phi, Cannon Lake), "VIA PadLock",
+# "X86 virtualization" (Pentium 4 of 2005), "F16C" (Piledriver), "3DNow!" (Zen), "Arrow Lake", "Zen 3" (INVLPGB is new there, so the
+# catalogue's AMD_FUTURE is that one or later), "Bulldozer (microarchitecture)", "Zen 2"; Panther Lake and Clearwater Forest:
+# servethehome.com, theregister.com (5 January 2026). None: not on sale that day; Diamond Rapids and Nova Lake are expected in 2027
+# (tomshardware.com). FUTURE and FUTURE_AG are the catalogue's own names for the unknown.
 CHIPS = {
     "I86": ("8086", 1978), "I186": ("80186", 1982), "I286REAL": ("80286", 1982), "I286": ("80286", 1982), "I386REAL": ("80386", 1985), "I386": ("80386", 1985),
     "I486REAL": ("80486", 1989), "I486": ("80486", 1989), "PENTIUMREAL": ("Pentium", 1993), "PENTIUM": ("Pentium", 1993), "PENTIUMPRO": ("Pentium Pro", 1995),

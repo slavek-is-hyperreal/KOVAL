@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>80186: każda instrukcja - KOVAL</title>
+<meta name="description" content="13 instrukcji i stan każdej na pięciu procesorach, w C, C++, Ruście i plikach asemblera.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/compat/instructions/80186/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/instructions/80186/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/instructions/80186/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="pl_PL">
+<meta property="og:title" content="80186: każda instrukcja - KOVAL">
+<meta property="og:description" content="13 instrukcji i stan każdej na pięciu procesorach, w C, C++, Ruście i plikach asemblera.">
+<meta property="og:url" content="https://koval.slavekm.pl/pl/compat/instructions/80186/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-pl.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: na komputer, który masz">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Przejdź do treści</a>
+<header>
+  <a class="logo" href="/pl/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/pl/start/">Zacznij</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/pl/start/">Zacznij</a></li><li><a href="/pl/compat/" aria-current="true">Czy zadziała?</a></li><li><a href="/pl/trust/">Bezpieczeństwo</a></li><li><a href="/pl/blog/">Blog</a></li><li><a href="/compat/instructions/80186/" hreflang="en" lang="en">English</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<p class="crumbs"><a href="/pl/compat/">Czy zadziała?</a> › <a href="/pl/compat/instructions/">Wszystkie instrukcje x86</a></p>
+<h1 class="k-head"><span class="cut"><svg viewBox="-4 -108 281 136" width="112" height="54" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M23 -81L3 -71L4 -44L23 -35L44 -45L42 -70ZM22 -67L18 -62L19 -53L23 -50L30 -53L28 -61Z"/><path fill="currentColor" fill-rule="evenodd" d="M24 -49L3 -34L0 -8L24 9L48 -11L48 -36ZM24 -32L17 -27L15 -15L24 -8L34 -17L33 -27Z"/><path fill="currentColor" fill-rule="evenodd" d="M82 -84L62 -64L57 -36L64 -5L87 9L107 -7L112 -38L102 -69ZM82 -65L76 -56L71 -37L76 -14L86 -8L94 -14L95 -37L88 -59Z"/><path fill="currentColor" d="M117 -65L132 -79L141 -68L126 -55ZM147 -73L149 -3L133 -2L132 -73Z"/><path fill="currentColor" fill-rule="evenodd" d="M186 -82L163 -74L166 -45L187 -33L207 -46L208 -75ZM186 -68L180 -64L182 -55L187 -49L191 -55L192 -64Z"/><path fill="currentColor" fill-rule="evenodd" d="M185 -48L162 -37L159 -7L186 9L212 -7L211 -36ZM185 -33L177 -27L175 -15L186 -7L197 -15L196 -27Z"/><path fill="currentColor" d="M264 -69L247 -53L237 -26L239 -11L247 -6L255 -11L256 -21L252 -33L243 -31L236 -21L224 -32L236 -43L260 -49L273 -23L267 -0L247 10L225 -2L222 -28L235 -62L255 -80Z"/></svg></span><span class="sr">80186</span></h1>
+<p class="lead">Krótsze sposoby wołania funkcji i używania stosu.</p>
+<p>13 instrukcji. Pierwszy procesor: 80186, 1982.</p>
+<p class="dim">Co się buduje: zmierzone 24 grudnia 2026. Porównanie wyników: 26 grudnia 2026. Wydania jeszcze nie ma.</p>
+<table class="compat stack k-sums">
+<tr><th>Z 13</th><th scope="col">Pentium M</th><th scope="col">każdy x86-64</th><th scope="col">Core 2</th><th scope="col">Ivy Bridge</th><th scope="col">Haswell</th></tr>
+<tr><th scope="row">C</th><td data-l="Pentium M"><b>13</b> <small>pewne 13</small></td><td data-l="każdy x86-64"><b>13</b> <small>pewne 13</small></td><td data-l="Core 2"><b>13</b> <small>pewne 13</small></td><td data-l="Ivy Bridge"><b>13</b> <small>pewne 13</small></td><td data-l="Haswell"><b>13</b> <small>pewne 13</small></td></tr>
+<tr><th scope="row">C++</th><td data-l="Pentium M"><b>13</b> <small>pewne 13</small></td><td data-l="każdy x86-64"><b>13</b> <small>pewne 13</small></td><td data-l="Core 2"><b>13</b> <small>pewne 13</small></td><td data-l="Ivy Bridge"><b>13</b> <small>pewne 13</small></td><td data-l="Haswell"><b>13</b> <small>pewne 13</small></td></tr>
+<tr><th scope="row">Rust</th><td data-l="Pentium M"><b>13</b> <small>pewne 13</small></td><td data-l="każdy x86-64"><b>13</b> <small>pewne 13</small></td><td data-l="Core 2"><b>13</b> <small>pewne 13</small></td><td data-l="Ivy Bridge"><b>13</b> <small>pewne 13</small></td><td data-l="Haswell"><b>13</b> <small>pewne 13</small></td></tr>
+<tr><th scope="row">Pliki .S</th><td data-l="Pentium M"><b>13</b> <small>pewne 13</small></td><td data-l="każdy x86-64"><b>13</b> <small>pewne 13</small></td><td data-l="Core 2"><b>13</b> <small>pewne 13</small></td><td data-l="Ivy Bridge"><b>13</b> <small>pewne 13</small></td><td data-l="Haswell"><b>13</b> <small>pewne 13</small></td></tr>
+</table>
+<details class="legend"><summary>Co znaczą oznaczenia</summary><ul><li><b class="l-sure">✓ wbudowana</b>: procesor sam ma tę instrukcję.</li><li><b class="l-sure">✓ działa</b>: jest zamieniana, a wynik był taki sam jak z prawdziwej. W plikach .S jest jeden zamiennik dla wszystkich procesorów, porównany w programach 64- i 32-bitowych; bez postaci na starych rejestrach MMX.</li><li><b class="l-sure">✓ jak w C</b>: porównano w C, a Rust robi dokładnie te same wywołania.</li><li><b class="l-almost">≈ prawie</b>: takie samo w zwykłym użyciu; powód stoi obok.</li><li><b class="l-builds">~ buduje się</b>: program się buduje, ale nikt jeszcze pewnie nie porównał wyniku.</li><li><b class="l-missing">! na życzenie</b>: tylko gdy projekt o to poprosi.</li><li><b class="l-missing">✗ jeszcze nie</b>: nie ma zamiennika; budowanie zatrzymuje się i to mówi.</li><li><b class="l-missing">✗ odmowa</b>: nic innego nie zachowa się tak samo; budowanie zatrzymuje się i to mówi.</li><li><b class="l-missing">✗ zły wynik</b>: test znalazł inny wynik, błąd do naprawienia.</li><li><b class="l-missing">✗ zostaje</b>: SWARog nie zamienia jej w plikach .S. Zostaje, a kontrola gotowego programu ją znajdzie.</li><li><b class="l-none">– bez wywołań</b>: procesor jej nie ma, ale nie prosi o nią żadne ze zmierzonych wywołań. To nie wada programu: powód stoi obok.</li><li><b class="l-none">? nie zmierzono</b>: nie dało się tego zmierzyć, więc nic nie twierdzimy.</li></ul><p>Instrukcja jest tak dobra, jak najlepsza funkcja, która do niej prowadzi. Kreski, znaki zapytania i krzyżyki liczą się razem jako „nie działa”, żeby sumy zgadzały się z innymi stronami.</p></details>
+<div class="x86map k-rows"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>każdy x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r" id="BOUND"><p class="wide"><code>BOUND</code> <small>Sprawdza, czy indeks mieści się w tabeli.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="ENTER"><p class="wide"><code>ENTER</code> <small>Przygotowuje stos na początku funkcji.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="INSB"><p class="wide"><code>INSB</code> <small>Czyta jeden bajt z urządzenia do pamięci.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="INSW"><p class="wide"><code>INSW</code> <small>Czyta 2 bajty z urządzenia do pamięci.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="LEAVE"><p class="wide"><code>LEAVE</code> <small>Sprząta stos na końcu funkcji.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="OUTSB"><p class="wide"><code>OUTSB</code> <small>Wysyła jeden bajt z pamięci do urządzenia.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="OUTSW"><p class="wide"><code>OUTSW</code> <small>Wysyła 2 bajty z pamięci do urządzenia.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="POPA"><p class="wide"><code>POPA</code> <small>Zdejmuje wszystkie rejestry ze stosu.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="PUSHA"><p class="wide"><code>PUSHA</code> <small>Odkłada wszystkie rejestry na stos.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="REP_INSB"><p class="wide"><code>REP_INSB</code> <small>Czyta jeden bajt z urządzenia do pamięci; powtarza to tyle razy, ile mówi licznik.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="REP_INSW"><p class="wide"><code>REP_INSW</code> <small>Czyta 2 bajty z urządzenia do pamięci; powtarza to tyle razy, ile mówi licznik.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="REP_OUTSB"><p class="wide"><code>REP_OUTSB</code> <small>Wysyła jeden bajt z pamięci do urządzenia; powtarza to tyle razy, ile mówi licznik.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div>
+<div class="r" id="REP_OUTSW"><p class="wide"><code>REP_OUTSW</code> <small>Wysyła 2 bajty z pamięci do urządzenia; powtarza to tyle razy, ile mówi licznik.</small></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div></div></div>
+<h2 id="forms">Starsze instrukcje w nowej postaci</h2><p>Ten zestaw daje też nową postać starszym instrukcjom: szerszą, z maską albo z większą liczbą rejestrów. Jest ich 9. Nazwy liczymy tam, gdzie pojawiły się pierwszy raz, więc nie ma ich w żadnej liczbie na tej stronie; stany niżej dotyczą nowej postaci.</p><div class="x86map k-forms"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>każdy x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r"><p class="wide names"><a href="/pl/compat/instructions/8086/#IMUL">IMUL</a> <a href="/pl/compat/instructions/8086/#PUSH">PUSH</a> <a href="/pl/compat/instructions/8086/#RCL">RCL</a> <a href="/pl/compat/instructions/8086/#RCR">RCR</a> <a href="/pl/compat/instructions/8086/#ROL">ROL</a> <a href="/pl/compat/instructions/8086/#ROR">ROR</a> <a href="/pl/compat/instructions/8086/#SAR">SAR</a> <a href="/pl/compat/instructions/8086/#SHL">SHL</a> <a href="/pl/compat/instructions/8086/#SHR">SHR</a></p><p><span>C, C++, Rust, Pliki .S</span><b class="l-sure l-all">✓ wbudowana, na wszystkich pięciu</b></p></div></div></div>
+<p class="crumbs"><a href="/pl/compat/instructions/8086/">‹ 8086</a> · <a href="/pl/compat/instructions/80286/">80286 ›</a></p>
+</div>
+</main>
+<footer>
+<ul><li><a href="/pl/roadmap/">Roadmapa</a></li><li><a href="/pl/help/">Pomoc i zgłoszenia</a></li><li><a href="/pl/brand/">Księga znaku</a></li><li><a href="/pl/words/">Słowniczek</a></li><li><a href="/pl/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a> (po angielsku)</li></ul>
+<p>Inne projekty</p><ul class="others"><li><a href="https://slavekm.pl/pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a></li></ul>
+<p>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.</p>
+</footer>
+</body>
+</html>

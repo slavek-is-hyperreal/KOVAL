@@ -360,6 +360,26 @@ LANGUAGES = [
 ]
 
 
+# ---- the four tables, equal in rank -----------------------------------------------------------
+def four_tables(languages, m, here, l, p, full=False):
+    """Links to the four tables: C, C++, Rust and all of x86. `here` is the one whose page this is, `full` its page with
+    everything. @weight:...@ is filled in when all pages are there (compat.py)."""
+    rows = [(x.slug, x.title, ("%s functions", "Funkcji: %s")[l] % number(len(x.functions), l)) for x in languages]
+    rows.append(("x86", ("All of x86", "Cały x86")[l], ("%s instructions", "Instrukcji: %s")[l] % number(len(m.counter.catalogue), l)))
+    out = []
+    for slug, title, size in rows:
+        at = "%s/compat/%s/" % (p, "instructions" if slug == "x86" else slug)
+        now = lambda this: ' aria-current="page"' if slug == here and full == this else ""
+        out.append('<li><a class="k-table" href="%s"%s><b>%s</b> <span>%s</span></a><a href="%sall/"%s>%s</a></li>' % (
+            at, now(False), title, size, at, now(True), ("On one page<span class=\"sr\">, %s</span>, @weight:%s@", "Na jednej stronie<span class=\"sr\">, %s</span>, @weight:%s@")[l] % (title, slug)))
+    return '<nav class="k-four" aria-label="%s"><ul>%s</ul></nav>' % (("The four full tables", "Cztery pełne tabele")[l], "".join(out))
+
+
+def heavy(slug, lists, l, p):
+    return '<p class="draft">%s</p>' % ("This page weighs @weight:%s@. An old computer has a hard time with it; the <a href=\"%s%s\">short lists</a> hold the same.",
+                                        "Ta strona waży @weight:%s@. Stary komputer się z nią namęczy; w <a href=\"%s%s\">krótkich listach</a> jest to samo.")[l] % (slug, p, lists)
+
+
 # ---- HTML ------------------------------------------------------------------------------------
 def tree_of(functions):
     tree = collections.defaultdict(lambda: collections.defaultdict(list))  # (g, i) -> cells -> names

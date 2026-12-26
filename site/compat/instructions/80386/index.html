@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>80386: every instruction - KOVAL</title>
+<meta name="description" content="57 instructions and the state of each on five processors, in C, C++, Rust and assembly files.">
+<link rel="canonical" href="https://koval.slavekm.pl/compat/instructions/80386/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/instructions/80386/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/instructions/80386/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="80386: every instruction - KOVAL">
+<meta property="og:description" content="57 instructions and the state of each on five processors, in C, C++, Rust and assembly files.">
+<meta property="og:url" content="https://koval.slavekm.pl/compat/instructions/80386/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/" aria-current="true">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/">Blog</a></li><li><a href="/pl/compat/instructions/80386/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<p class="crumbs"><a href="/compat/">Will it work?</a> › <a href="/compat/instructions/">All x86 instructions</a></p>
+<h1 class="k-head"><span class="cut"><svg viewBox="-4 -108 289 136" width="116" height="54" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M27 -80L7 -69L4 -42L27 -31L46 -43L47 -68ZM27 -65L21 -60L20 -51L27 -46L32 -51L32 -60Z"/><path fill="currentColor" fill-rule="evenodd" d="M25 -47L6 -35L-2 -9L24 11L51 -5L48 -32ZM25 -30L18 -25L15 -15L25 -6L37 -12L33 -23Z"/><path fill="currentColor" fill-rule="evenodd" d="M88 -79L69 -63L61 -37L66 -7L85 9L105 -5L113 -34L108 -62ZM87 -62L81 -55L74 -36L78 -13L86 -7L94 -12L97 -35L93 -54Z"/><path fill="currentColor" d="M118 -77L137 -89L159 -79L164 -51L139 -41L134 -52L146 -61L146 -69L138 -73L124 -66ZM138 -51L165 -43L171 -14L143 8L118 -4L125 -17L141 -8L153 -21L151 -31L134 -39Z"/><path fill="currentColor" fill-rule="evenodd" d="M198 -87L179 -73L177 -47L199 -33L222 -46L222 -74ZM199 -70L193 -66L192 -55L200 -49L207 -55L207 -66Z"/><path fill="currentColor" fill-rule="evenodd" d="M200 -51L177 -37L170 -9L199 10L228 -8L222 -37ZM200 -35L190 -27L187 -16L199 -6L210 -16L210 -29Z"/><path fill="currentColor" d="M274 -70L256 -55L248 -31L249 -12L257 -9L266 -15L266 -27L261 -36L252 -33L244 -25L234 -35L245 -46L267 -51L281 -30L278 -8L259 5L237 -3L233 -32L243 -64L265 -81Z"/></svg></span><span class="sr">80386</span></h1>
+<p class="lead">Numbers and addresses of 32 bits, and work on single bits.</p>
+<p>57 instructions. First processor: 80386, 1985.</p>
+<p class="dim">What builds: measured on 24 December 2026. Results compared: 26 December 2026. There is no release yet.</p>
+<table class="compat stack k-sums">
+<tr><th>Of 57</th><th scope="col">Pentium M</th><th scope="col">any x86-64</th><th scope="col">Core 2</th><th scope="col">Ivy Bridge</th><th scope="col">Haswell</th></tr>
+<tr><th scope="row">C</th><td data-l="Pentium M"><b>57</b> <small>sure 57</small></td><td data-l="any x86-64"><b>57</b> <small>sure 57</small></td><td data-l="Core 2"><b>57</b> <small>sure 57</small></td><td data-l="Ivy Bridge"><b>57</b> <small>sure 57</small></td><td data-l="Haswell"><b>57</b> <small>sure 57</small></td></tr>
+<tr><th scope="row">C++</th><td data-l="Pentium M"><b>57</b> <small>sure 57</small></td><td data-l="any x86-64"><b>57</b> <small>sure 57</small></td><td data-l="Core 2"><b>57</b> <small>sure 57</small></td><td data-l="Ivy Bridge"><b>57</b> <small>sure 57</small></td><td data-l="Haswell"><b>57</b> <small>sure 57</small></td></tr>
+<tr><th scope="row">Rust</th><td data-l="Pentium M"><b>57</b> <small>sure 57</small></td><td data-l="any x86-64"><b>57</b> <small>sure 57</small></td><td data-l="Core 2"><b>57</b> <small>sure 57</small></td><td data-l="Ivy Bridge"><b>57</b> <small>sure 57</small></td><td data-l="Haswell"><b>57</b> <small>sure 57</small></td></tr>
+<tr><th scope="row">.S files</th><td data-l="Pentium M"><b>57</b> <small>sure 57</small></td><td data-l="any x86-64"><b>57</b> <small>sure 57</small></td><td data-l="Core 2"><b>57</b> <small>sure 57</small></td><td data-l="Ivy Bridge"><b>57</b> <small>sure 57</small></td><td data-l="Haswell"><b>57</b> <small>sure 57</small></td></tr>
+</table>
+<details class="legend"><summary>What the marks mean</summary><ul><li><b class="l-sure">✓ built in</b>: the processor has the instruction itself.</li><li><b class="l-sure">✓ works</b>: it is replaced, and the result was the same as that of the real one. In .S files there is one replacement for all processors, compared in 64-bit and in 32-bit programs; forms on the old MMX registers are not among them.</li><li><b class="l-sure">✓ as in C</b>: compared in C, and Rust makes exactly the same calls.</li><li><b class="l-almost">≈ almost</b>: the same in ordinary use; the reason stands beside it.</li><li><b class="l-builds">~ builds</b>: the program builds, but nobody has compared the result surely yet.</li><li><b class="l-missing">! on request</b>: only when the project asks for it.</li><li><b class="l-missing">✗ not yet</b>: there is no replacement; the build stops and says so.</li><li><b class="l-missing">✗ refused</b>: nothing else would behave the same; the build stops and says so.</li><li><b class="l-missing">✗ wrong result</b>: a test found another result, a fault to repair.</li><li><b class="l-missing">✗ stays</b>: SWARog does not replace it in .S files. It stays, and the check of the finished program finds it.</li><li><b class="l-none">– no call</b>: the processor lacks it, but none of the calls we measured asks for it. That is no fault of a program: the reason stands beside it.</li><li><b class="l-none">? not measured</b>: we could not measure it, so we say nothing.</li></ul><p>An instruction is as good as the best function that leads to it. Dashes, question marks and crosses are counted together as “does not work”, so that the sums agree with the other pages.</p></details>
+<div class="x86map k-rows"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>any x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r" id="BSF"><p class="wide"><code>BSF</code> <small>Finds the lowest bit that is 1.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="BSR"><p class="wide"><code>BSR</code> <small>Finds the highest bit that is 1. Functions: <a href="/compat/c/basic-x86/#__bsrd">C</a> 3, <a href="/compat/cpp/basic-x86/#__bsrd">C++</a> 3.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="BT"><p class="wide"><code>BT</code> <small>Looks at one bit.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="BTC"><p class="wide"><code>BTC</code> <small>Looks at one bit and turns it round.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="BTC_LOCK"><p class="wide"><code>BTC_LOCK</code> <small>Looks at one bit and turns it round; in one step that no other core can interrupt.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="BTR"><p class="wide"><code>BTR</code> <small>Looks at one bit and clears it.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="BTR_LOCK"><p class="wide"><code>BTR_LOCK</code> <small>Looks at one bit and clears it; in one step that no other core can interrupt.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="BTS"><p class="wide"><code>BTS</code> <small>Looks at one bit and sets it.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="BTS_LOCK"><p class="wide"><code>BTS_LOCK</code> <small>Looks at one bit and sets it; in one step that no other core can interrupt.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="CDQ"><p class="wide"><code>CDQ</code> <small>Fills a second 32-bit register with the sign, before a division.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="CMPSD"><p class="wide"><code>CMPSD</code> <small>Compares 4 bytes at two places in memory.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="CWDE"><p class="wide"><code>CWDE</code> <small>Widens 16 bits to 32 and keeps the sign.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="INSD"><p class="wide"><code>INSD</code> <small>Reads 4 bytes from a device into memory.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="IRETD"><p class="wide"><code>IRETD</code> <small>Returns from an interruption, 32-bit.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="JCXZ"><p class="wide"><code>JCXZ</code> <small>Jumps if the 16-bit counter is zero.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="JECXZ"><p class="wide"><code>JECXZ</code> <small>Jumps if the 32-bit counter is zero.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="LFS"><p class="wide"><code>LFS</code> <small>Loads an address together with the segment register FS.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="LGS"><p class="wide"><code>LGS</code> <small>Loads an address together with the segment register GS.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="LODSD"><p class="wide"><code>LODSD</code> <small>Reads 4 bytes from memory and moves on.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="LSS"><p class="wide"><code>LSS</code> <small>Loads an address together with the segment register SS.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="MOVSD"><p class="wide"><code>MOVSD</code> <small>Copies 4 bytes from one place in memory to another.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="MOVSX"><p class="wide"><code>MOVSX</code> <small>Copies a small number into a larger place and keeps its sign.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="MOVZX"><p class="wide"><code>MOVZX</code> <small>Copies a small number into a larger place and fills up with zeros. Functions: <a href="/compat/c/avx-512-f-vl/mask/#_load_mask16">C</a> 4, <a href="/compat/cpp/avx-512-f-vl/mask/#_load_mask16">C++</a> 4, <a href="/compat/rust/avx-512-f-vl/mask/#_load_mask16">Rust</a> 4.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="OUTSD"><p class="wide"><code>OUTSD</code> <small>Sends 4 bytes from memory to a device.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="POPAD"><p class="wide"><code>POPAD</code> <small>Takes all 32-bit registers from the stack.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="POPFD"><p class="wide"><code>POPFD</code> <small>Takes the flags from the stack.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="PUSHAD"><p class="wide"><code>PUSHAD</code> <small>Puts all 32-bit registers on the stack.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="PUSHFD"><p class="wide"><code>PUSHFD</code> <small>Puts the flags on the stack.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="REPE_CMPSD"><p class="wide"><code>REPE_CMPSD</code> <small>Compares 4 bytes at two places in memory; repeats it as long as they are equal.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="REPE_SCASD"><p class="wide"><code>REPE_SCASD</code> <small>Compares 4 bytes in memory with a register; repeats it as long as they are equal.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="REPNE_CMPSD"><p class="wide"><code>REPNE_CMPSD</code> <small>Compares 4 bytes at two places in memory; repeats it until they are equal.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="REPNE_SCASD"><p class="wide"><code>REPNE_SCASD</code> <small>Compares 4 bytes in memory with a register; repeats it until they are equal.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="REP_INSD"><p class="wide"><code>REP_INSD</code> <small>Reads 4 bytes from a device into memory; repeats it as often as a counter says.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="REP_LODSD"><p class="wide"><code>REP_LODSD</code> <small>Reads 4 bytes from memory and moves on; repeats it as often as a counter says.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="REP_MOVSD"><p class="wide"><code>REP_MOVSD</code> <small>Copies 4 bytes from one place in memory to another; repeats it as often as a counter says.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="REP_OUTSD"><p class="wide"><code>REP_OUTSD</code> <small>Sends 4 bytes from memory to a device; repeats it as often as a counter says.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="REP_STOSD"><p class="wide"><code>REP_STOSD</code> <small>Writes 4 bytes to memory and moves on; repeats it as often as a counter says.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SCASD"><p class="wide"><code>SCASD</code> <small>Compares 4 bytes in memory with a register.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETB"><p class="wide"><code>SETB</code> <small>Notes 1 if the last result was: smaller, without a sign, else 0. Functions: <a href="/compat/c/basic-x86/#_addcarry_u32">C</a> 6, <a href="/compat/cpp/basic-x86/#_addcarry_u32">C++</a> 6, <a href="/compat/rust/basic-x86/#_addcarry_u32">Rust</a> 6.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETBE"><p class="wide"><code>SETBE</code> <small>Notes 1 if the last result was: smaller or equal, without a sign, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETL"><p class="wide"><code>SETL</code> <small>Notes 1 if the last result was: smaller, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETLE"><p class="wide"><code>SETLE</code> <small>Notes 1 if the last result was: smaller or equal, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETNB"><p class="wide"><code>SETNB</code> <small>Notes 1 if the last result was: not smaller, without a sign, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETNBE"><p class="wide"><code>SETNBE</code> <small>Notes 1 if the last result was: larger, without a sign, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETNL"><p class="wide"><code>SETNL</code> <small>Notes 1 if the last result was: not smaller, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETNLE"><p class="wide"><code>SETNLE</code> <small>Notes 1 if the last result was: larger, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETNO"><p class="wide"><code>SETNO</code> <small>Notes 1 if the last result was: fits into the register, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETNP"><p class="wide"><code>SETNP</code> <small>Notes 1 if the last result was: an odd number of ones, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETNS"><p class="wide"><code>SETNS</code> <small>Notes 1 if the last result was: not negative, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETNZ"><p class="wide"><code>SETNZ</code> <small>Notes 1 if the last result was: not equal, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETO"><p class="wide"><code>SETO</code> <small>Notes 1 if the last result was: too large for the register, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETP"><p class="wide"><code>SETP</code> <small>Notes 1 if the last result was: an even number of ones, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETS"><p class="wide"><code>SETS</code> <small>Notes 1 if the last result was: negative, else 0.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SETZ"><p class="wide"><code>SETZ</code> <small>Notes 1 if the last result was: equal, else 0. Functions: <a href="/compat/c/avx-512-f-vl/mask/#_kortest_mask16_u8">C</a> 14, <a href="/compat/cpp/avx-512-f-vl/mask/#_kortest_mask16_u8">C++</a> 14, <a href="/compat/rust/avx-512-f-vl/mask/#_kortest_mask16_u8">Rust</a> 14.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SHLD"><p class="wide"><code>SHLD</code> <small>Shifts to the left and fills up from a second number.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="SHRD"><p class="wide"><code>SHRD</code> <small>Shifts to the right and fills up from a second number.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="STOSD"><p class="wide"><code>STOSD</code> <small>Writes 4 bytes to memory and moves on.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div></div></div>
+<p class="crumbs"><a href="/compat/instructions/80286/">‹ 80286</a> · <a href="/compat/instructions/80486/">80486 ›</a></p>
+</div>
+</main>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/words/">Words explained</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
+</body>
+</html>

@@ -36,8 +36,16 @@ NOT_YET = [
      "W obrazie do budowania brakuje pakietów deweloperskich, przede wszystkim OpenSSL. Bez szyfrowania się buduje, ale tego nie liczymy."),
     ("dav1d 0218c8d", "C", "It needs the build tool Meson, which is not there yet.", "Wymaga narzędzia Meson, którego jeszcze nie ma."),
     ("FFTW 7184fc7", "C", "Its git repository lacks files that its authors generate only for a release.", "W jego repozytorium git nie ma plików, które autorzy generują dopiero do wydania."),
-    ("BitNet 0b341e5", "C++", "It compiles to the end, but its own installation step asks for a file that was never made.",
-     "Kompiluje się do końca, ale jego własny krok instalacji szuka pliku, który nigdy nie powstał."),
+    ("BitNet 0b341e5", "C++", "It compiles to the end, but its own installation step asks for a file that was never made. Built by hand with SWARog it works.",
+     "Kompiluje się do końca, ale jego własny krok instalacji szuka pliku, który nigdy nie powstał. Zbudowany ręcznie ze SWARogiem działa."),
+]
+
+
+# Built on 21 to 23 December 2026, before the set of 20, partly with an earlier version of the server.
+EARLIER = [
+    ("regex, memchr, sha2, crc32fast", "Rust", "Libraries: they were built with SWARog inside a test program.", "Biblioteki: zbudowano je ze SWARogiem wewnątrz programu testowego."),
+    ("hexyl 0.17.0", "Rust", "Built and installed with one command, in a test.", "Zbudowany i zainstalowany jednym poleceniem, w teście."),
+    ("lz4 1.10.0", "C", "Built also for a 32-bit processor.", "Zbudowany także na procesor 32-bitowy."),
 ]
 
 
