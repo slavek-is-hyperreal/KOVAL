@@ -393,3 +393,33 @@ fn an_opened_part_signs_for_other_commands_until_it_is_locked() {
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
     assert_eq!(run(&laptop, &["token", "list", "--json"]).0, Some(0));
 }
+
+#[test]
+fn a_computer_is_removed_with_its_key() {
+    let (h, laptop, desktop) = (Host::new(), Dir::new(), Dir::new());
+    let server = h.start(&[]);
+    let run = |home: &Dir, args: &[&str]| said(h.koval(home, server.port, "ada", args));
+    added(&h, &laptop, server.port, "ada");
+    added(&h, &desktop, server.port, "ada");
+    let id = |home: &Dir| run(home, &["computer", "list", "--json"]).1["factors"].as_array().unwrap().iter().find(|f| f["this_computer"] == true).unwrap()["id"].to_string();
+    let (first, second) = (id(&laptop), id(&desktop));
+    // Not without the part, and what to do is said.
+    let (exit, v) = run(&laptop, &["computer", "remove", &second, "--json"]);
+    assert!(exit != Some(0) && v.to_string().contains("koval unlock"), "{v}");
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, server.port, "ada", &["unlock"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    // Another one of one's own: its file is not here.
+    let (exit, v) = run(&laptop, &["computer", "remove", &second, "--json"]);
+    assert_eq!((exit, &v["key_deleted"]), (Some(0), &json!(false)), "{v}");
+    assert_eq!(desktop.keys().len(), 1);
+    // This one is the last of the last administrator: it stays, with its key.
+    let (exit, v) = run(&laptop, &["computer", "remove", &first, "--json"]);
+    assert!(exit != Some(0) && laptop.keys().len() == 1, "{v}");
+    // With another one the key goes too, and the part is closed.
+    std::fs::remove_file(&desktop.keys()[0]).unwrap();
+    added(&h, &desktop, server.port, "ada");
+    let (exit, v) = run(&laptop, &["computer", "remove", &first, "--json"]);
+    assert_eq!((exit, &v["key_deleted"]), (Some(0), &json!(true)), "{v}");
+    assert!(laptop.keys().is_empty());
+    assert_eq!(run(&laptop, &["lock", "--json"]).1["was_open"], false);
+}

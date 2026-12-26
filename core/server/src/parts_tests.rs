@@ -323,3 +323,41 @@ async fn right_after_a_start_a_part_is_waited_for() {
     assert_eq!((status, no["reason"].as_str()), (429, Some("wait")), "{no}");
     assert!((1..=15).contains(&no["wait"].as_i64().unwrap()));
 }
+
+/// One's own computers go with an open full part, never with a sign-in alone.
+#[tokio::test]
+async fn a_computer_is_removed_by_its_person_with_an_open_part() {
+    let n = net().await;
+    let (key, second) = (computer(&n, "anna").await, computer(&n, "anna").await);
+    let evas = computer(&n, "eva").await;
+    let (anna, eva) = (admin(&n, "anna"), admin(&n, "eva"));
+    let list = |v: &Value| v["factors"].as_array().unwrap().iter().map(|f| f["id"].as_i64().unwrap()).collect::<Vec<_>>();
+    let ids = list(&n.send("GET", "/factors", &anna, Value::Null).await.1);
+    let evas_id = list(&n.send("GET", "/factors", &eva, Value::Null).await.1)[0];
+    assert_eq!(raw(&n, "DELETE", &format!("/factors/{}", ids[0]), &anna, Body::empty(), &[]).await.1["reason"], "part");
+    let reading = open(&n, &key, "anna", Level::ReadOnly).await;
+    assert_eq!(signed(&n, &reading, "DELETE", &format!("/factors/{}", ids[0]), &anna, "").await.1["reason"], "read_only");
+    let (first, other) = (open(&n, &key, "anna", Level::Full).await, open(&n, &second, "anna", Level::Full).await);
+    // Not somebody else's, nor one that is not there: one answer.
+    let missing = signed(&n, &first, "DELETE", "/factors/999", &anna, "").await;
+    assert_eq!(missing.0, 404);
+    assert_eq!(signed(&n, &first, "DELETE", &format!("/factors/{evas_id}"), &anna, "").await, missing);
+    assert_eq!(signed(&n, &first, "DELETE", &format!("/factors/{}", ids[1]), &anna, "").await.0, 204);
+    assert_eq!(list(&n.send("GET", "/factors", &anna, Value::Null).await.1), [ids[0]]);
+    // What was opened with it is closed, and it opens nothing any more.
+    assert_eq!(signed(&n, &other, "GET", "/acts", &anna, "").await.1["reason"], "part");
+    assert_eq!(n.send("POST", "/parts", &anna, opening(&n, &second, "anna", Level::Full, now()).1).await.0, 403);
+    assert_eq!(signed(&n, &first, "DELETE", &format!("/factors/{}", ids[1]), &anna, "").await, missing, "once");
+    assert_eq!(n.count("SELECT COUNT(*) FROM factors WHERE removed_at IS NOT NULL AND public_key IS NOT NULL"), 1, "the key stays as evidence");
+    let lines = n.lines("factor.removed");
+    assert_eq!((lines.len(), lines[0].class.as_str(), lines[0].person), (1, "lasting", Some(n.row("anna"))));
+    // Eva remains, so anna may remove her last one; then eva is the last administrator.
+    assert_eq!(signed(&n, &first, "DELETE", &format!("/factors/{}", ids[0]), &anna, "").await.0, 204);
+    let part = open(&n, &evas, "eva", Level::Full).await;
+    let (status, no) = signed(&n, &part, "DELETE", &format!("/factors/{evas_id}"), &eva, "").await;
+    assert_eq!((status, no["reason"].as_str()), (409, Some("last")), "{no}");
+    assert_eq!(list(&n.send("GET", "/factors", &eva, Value::Null).await.1), [evas_id]);
+    // One more of her own, and the first may go.
+    computer(&n, "eva").await;
+    assert_eq!(signed(&n, &part, "DELETE", &format!("/factors/{evas_id}"), &eva, "").await.0, 204);
+}
