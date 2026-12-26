@@ -611,6 +611,7 @@ mod tests {
         assert_eq!(clean_line(b"\x1b(Bok\x1b=\x07\x08\x7f"), "ok");
         assert_eq!(clean_line("c1\u{9b}31m".as_bytes()), "c131m");
         assert_eq!(clean_line("rtl\u{202e}txt\u{2066}".as_bytes()), "rtltxt");
+        assert_eq!(clean_line("a\u{61c}b\u{200b}c\u{2028}d".as_bytes()), "abcd");
         assert_eq!(clean_line(b"tab\there"), "tab here");
         assert_eq!(clean_line(b"bad \xff utf8"), "bad \u{fffd} utf8");
         // An unterminated sequence eats the rest of the line, never more.

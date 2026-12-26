@@ -189,3 +189,11 @@ fn machine_name(m: u16) -> String {
     }
     .to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_name_is_one_readable_line() {
+        assert_eq!(super::clean("a\n\u{61c}b\u{ad}\u{202e}c"), "a\u{fffd}bc");
+    }
+}

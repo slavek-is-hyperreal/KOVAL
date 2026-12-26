@@ -517,6 +517,107 @@ mod tests {
         assert_eq!(own.of_everybody(true).job_path("a-1", "log/stream").unwrap(), "/admin/build/a-1/log/stream");
     }
 
+    /// A server that answers one request with `before`, blanks up to `size`
+    /// bytes and `after`. The second value: how many bytes it could send.
+    fn answers(status: &str, before: &'static str, size: usize, after: &'static str, with_length: bool) -> (String, std::thread::JoinHandle<usize>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let length = if with_length { format!("content-length: {size}\r\n") } else { String::new() };
+        let head = format!("HTTP/1.1 {status}\r\nconnection: close\r\n{length}\r\n");
+        let sender = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            let mut asked = Vec::new();
+            while !asked.windows(4).any(|w| w == b"\r\n\r\n") {
+                let mut part = [0u8; 4096];
+                match c.read(&mut part).unwrap() {
+                    0 => return 0,
+                    n => asked.extend_from_slice(&part[..n]),
+                }
+            }
+            let blanks = vec![b' '; 64 * 1024];
+            let mut sent = 0;
+            if c.write_all(head.as_bytes()).and_then(|()| c.write_all(before.as_bytes())).is_err() {
+                return sent;
+            }
+            sent += before.len();
+            while sent < size - after.len() {
+                let n = blanks.len().min(size - after.len() - sent);
+                if c.write_all(&blanks[..n]).is_err() {
+                    return sent;
+                }
+                sent += n;
+            }
+            c.write_all(after.as_bytes()).map_or(sent, |()| size)
+        });
+        (url, sender)
+    }
+
+    const MIB: usize = 1 << 20;
+
+    #[test]
+    fn an_answer_larger_than_any_real_one_is_not_read_to_its_end() {
+        type Call = fn(&ApiClient) -> Result<(), KovalError>;
+        let calls: [(&str, usize, Call); 5] = [
+            ("one thing", 1, |c| c.cancel_job("j1").map(drop)),
+            ("a list", 32, |c| c.list_webhooks().map(drop)),
+            ("a page of events", 32, |c| c.events(&Default::default(), None).map(drop)),
+            ("a document", 64, |c| c.job_status("j1").map(drop)),
+            ("a log", 16, |c| c.job_log("j1").map(drop)),
+        ];
+        for (what, limit, call) in calls {
+            for with_length in [true, false] {
+                let size = (limit + 24) * MIB;
+                let (url, sender) = answers("200 OK", "", size, "", with_length);
+                let e = call(&ApiClient::new(Some(url), &StaticToken(Some("t".into()))).unwrap()).unwrap_err();
+                assert_eq!(e.code, ErrorCode::BadResponse, "{what}: {e}");
+                assert!(e.message.contains(&format!("larger than {limit} MiB")), "{what}: {e}");
+                assert!(sender.join().unwrap() < size, "{what}");
+            }
+        }
+        let (url, sender) = answers("200 OK", "", 24 * MIB, "", false);
+        let e = crate::verify::fetch_key_list(&url).unwrap_err();
+        assert!(e.code == ErrorCode::BadResponse && e.message.contains("larger than 1 MiB"), "{e}");
+        assert!(sender.join().unwrap() < 24 * MIB);
+    }
+
+    #[test]
+    fn a_refusal_is_told_from_the_start_of_its_text() {
+        for of_keys in [false, true] {
+            let (url, sender) = answers("503 Service Unavailable", "the disk is full", 24 * MIB, "", false);
+            let e = match of_keys {
+                true => crate::verify::fetch_key_list(&url).unwrap_err(),
+                false => ApiClient::new(Some(url), &StaticToken(Some("t".into()))).unwrap().list_webhooks().unwrap_err(),
+            };
+            assert!(e.http_status == Some(503) && e.message.contains("the disk is full"), "{e}");
+            assert!(sender.join().unwrap() < 24 * MIB, "read to the end");
+        }
+    }
+
+    #[test]
+    fn a_large_answer_within_its_limit_is_read() {
+        let client = |url| ApiClient::new(Some(url), &StaticToken(Some("t".into()))).unwrap();
+        let (url, _) = answers("200 OK", "[", 24 * MIB, "]", true);
+        assert_eq!(client(url).list_webhooks().unwrap(), []);
+        let (url, _) = answers("200 OK", "start", 9 * MIB, "end", false);
+        let log = client(url).job_log("j1").unwrap();
+        assert!(log.len() == 9 * MIB && log.starts_with("start") && log.ends_with("end"));
+    }
+
+    #[test]
+    fn a_body_that_breaks_off_is_a_fault_of_the_network() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            let _ = c.read(&mut [0u8; 4096]);
+            c.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n[").unwrap();
+        });
+        let e = ApiClient::new(Some(url), &StaticToken(Some("t".into()))).unwrap().list_webhooks().unwrap_err();
+        assert_eq!(e.code, ErrorCode::Network, "{e}");
+    }
+
     #[test]
     fn new_requires_server_and_token() {
         let e = ApiClient::new(None, &StaticToken(Some("t".into()))).err().unwrap();

@@ -174,6 +174,43 @@ impl Oxiterm {
 mod tests {
     use super::*;
 
+    /// Answers one request with `mib` MiB of blanks; gives how much was sent.
+    fn answers(status: &'static str, mib: usize) -> (String, std::thread::JoinHandle<usize>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let sender = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            let _ = c.read(&mut [0u8; 8192]);
+            let head = format!("HTTP/1.1 {status}\r\nconnection: close\r\n\r\n");
+            if c.write_all(head.as_bytes()).is_err() {
+                return 0;
+            }
+            let blanks = vec![b' '; 1 << 20];
+            (0..mib).take_while(|_| c.write_all(&blanks).is_ok()).count()
+        });
+        (url, sender)
+    }
+
+    #[tokio::test]
+    async fn an_answer_larger_than_any_real_one_is_not_read_to_its_end() {
+        let of = |url: &str| Koval::new(url).unwrap();
+        let (url, sender) = answers("200 OK", 24);
+        let e = of(&url).get::<serde_json::Value>("/whoami", None).await.unwrap_err();
+        assert!(e.code == ErrorCode::BadResponse && e.message.contains("larger than 1 MiB"), "{e}");
+        assert!(sender.join().unwrap() < 24);
+        let (url, sender) = answers("200 OK", 88);
+        let e = of(&url).status("j1", "t").await.unwrap_err();
+        assert!(e.message.contains("larger than 64 MiB") && sender.join().unwrap() < 88, "{e}");
+        let (url, sender) = answers("200 OK", 40);
+        let e = of(&url).log("j1", "t").await.unwrap_err();
+        assert!(e.message.contains("larger than 16 MiB") && sender.join().unwrap() < 40, "{e}");
+        // A refusal keeps its number, and only the start of its text is read.
+        let (url, sender) = answers("503 Service Unavailable", 24);
+        let e = of(&url).get::<serde_json::Value>("/jobs", Some("t")).await.unwrap_err();
+        assert!(e.http_status == Some(503) && sender.join().unwrap() < 24, "{e}");
+    }
+
     #[test]
     fn events_and_comments() {
         assert_eq!(parse_event(": keep-alive\n\n"), None);
