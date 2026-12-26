@@ -119,7 +119,11 @@ fn command(dir: &Path) -> Command {
 }
 
 fn start(dir: &Path) -> Server {
-    let mut child = command(dir).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    start_with(command(dir))
+}
+
+fn start_with(mut command: Command) -> Server {
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     let out = BufReader::new(child.stdout.take().unwrap());
     let (sender, port) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -199,6 +203,41 @@ fn the_running_server_imports_a_package_and_throws_it_away() {
     // And an administrator finds them where the log is read.
     let (code, answer) = http(&server, "GET", "/admin/events?plugin=doctor", &token, "");
     assert!(code == 200 && answer.contains("plugin.import") && answer.contains("plugin.remove"), "{answer}");
+    drop(server);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A new folder with a server that has run once and knows the publisher.
+fn prepared(name: &str, sample: &Sample) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("koval_plugin_{name}_{}", std::process::id()));
+    for sub in ["db", "tmp", "jobs", "artifacts", "empty"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    drop(start(&dir));
+    let db = rusqlite::Connection::open(dir.join("db/koval.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(30)).unwrap();
+    db.execute("INSERT INTO plugin_publishers (one, held) VALUES (1, ?1)", [sample.set.to_bytes().unwrap()]).unwrap();
+    std::fs::write(dir.join("db/plugin-store/import").join(NAME), &sample.package).unwrap();
+    dir
+}
+
+fn glass(dir: &Path) -> String {
+    let out = command(dir).args(["admin", "break-glass", "--print"]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().last().unwrap().to_string()
+}
+
+/// Without the sandbox nothing of a package is read, and the answer says why.
+#[test]
+fn without_a_sandbox_nothing_is_imported() {
+    let sample = sample();
+    let dir = prepared("bare", &sample);
+    let mut bare = command(&dir);
+    bare.env("PATH", dir.join("empty"));
+    let server = start_with(bare);
+    let (code, answer) = http(&server, "POST", "/admin/plugins/import", &glass(&dir), &json!({"file": NAME}).to_string());
+    assert!(code == 503 && answer.contains("no_sandbox") && answer.contains("piaskownicy"), "{answer}");
+    let left: Vec<_> = std::fs::read_dir(dir.join("db/plugin-store/store")).unwrap().flatten().map(|e| e.file_name()).filter(|n| n != ".lock").collect();
+    assert!(left.is_empty(), "{left:?}");
     drop(server);
     std::fs::remove_dir_all(dir).unwrap();
 }

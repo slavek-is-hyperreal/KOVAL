@@ -1133,3 +1133,14 @@ fn a_revoked_key_mends_nothing() {
     assert!(matches!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Package(_))));
     assert!(w.row(&digest).is_modified());
 }
+
+/// Publishers that cannot be read stop no removal, as before.
+#[test]
+fn unreadable_publishers_stop_no_removal() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    locked(&w.conn).execute("UPDATE plugin_publishers SET held = x'00'", []).unwrap();
+    let seen = w.look(&acts::form(REMOVE, &digest, &json!({"do": "remove"})).unwrap()).unwrap();
+    assert!(english(&seen).contains("There is no way back"));
+    w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap();
+}
