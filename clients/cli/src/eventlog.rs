@@ -95,7 +95,7 @@ pub struct Events {
     of_a_build: bool,
     /// There are more than the limit let in.
     more: bool,
-    damaged: bool,
+    damaged: Option<bool>,
     writable: bool,
 }
 
@@ -141,7 +141,7 @@ pub fn run(config: &Config, tokens: &dyn TokenSource, r: &Renderer, a: LogArgs) 
         foreign: a.foreign || !r.mode.json,
     };
     let mut api = client(config, tokens)?;
-    let mut found = Events { lines: Vec::new(), view: if a.all { View::Everybody } else { View::Own }, of_a_build, more: false, damaged: false, writable: true };
+    let mut found = Events { lines: Vec::new(), view: if a.all { View::Everybody } else { View::Own }, of_a_build, more: false, damaged: None, writable: true };
     let (mut cursor, mut later, mut renewed) = (None::<String>, 0, false);
     loop {
         q.limit = Some((most - found.lines.len()).min(PAGE));
@@ -166,7 +166,7 @@ pub fn run(config: &Config, tokens: &dyn TokenSource, r: &Renderer, a: LogArgs) 
         };
         (later, renewed) = (0, false);
         found.lines.extend(page.events);
-        found.damaged |= page.damaged;
+        found.damaged = found.damaged.max(page.damaged);
         found.writable = page.writable;
         if page.next.is_none() {
             break;
@@ -265,7 +265,7 @@ impl Done {
                 tr!("there are older lines: raise --limit, or end earlier with --until.")
             });
         }
-        if e.damaged {
+        if e.damaged == Some(true) {
             warn(tr!("the log is damaged: something in it is not a line of the log. On the server: `server admin log check`."));
         }
         if !e.writable {
@@ -284,11 +284,12 @@ fn one(t: &Told, who: &str, wide: usize, with_job: bool, p: Painter) -> String {
         _ => what,
     };
     let mut line = format!("{}  {who}{}  {what}", p.dim(&one_line(&t.time)), " ".repeat(wide - who.chars().count()));
-    for (name, words) in &t.foreign {
-        line += &p.dim(&format!("  {}: {}", one_line(name), one_line(words)));
-    }
     if let (true, Some(job)) = (with_job, &t.job) {
         line += &p.dim(&format!("  {} {}", word!("job"), one_line(job)));
+    }
+    // Last, and as `tell` made them: cleaned, and held in their place.
+    for (name, words) in &t.foreign {
+        line += &p.dim(&format!("  {}: {words}", one_line(name)));
     }
     line + "\n"
 }

@@ -484,7 +484,7 @@ Filters: `--job`, `--event` (names in [log.md](log.md#events)), `--result ok|ref
 project's name may say anything. The same request again and again is one line with a number. `--all` is written into the log too.
 
 `--json` prints one document, `{"type": "events", "count", "events", "more", "damaged", "log_writable"}`; the lines are those of
-[api.md](api.md#3f-the-event-log), and the words of strangers only with `--foreign`. `more` says that `--limit` cut something off. A long log
+[api.md](api.md#3f-the-event-log), and the words of strangers only with `--foreign`. `more` says that `--limit` cut something off; `damaged` is `null` without `--all`. A long log
 is read in several requests; when the server asks to wait, `koval` does.
 
 `koval log check FOLDER` reads a copy of the log's files and says for each class whether its chain is whole. It needs no
