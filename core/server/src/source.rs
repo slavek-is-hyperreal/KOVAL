@@ -344,6 +344,18 @@ mod tests {
         }
     }
 
+    /// An address is stored, shown and signed: what may hold a secret or
+    /// looks like another address has no place in it.
+    #[test]
+    fn source_address_has_no_query_and_only_plain_characters() {
+        for url in ["https://example.com/r?token=x", "https://example.com/r#x", "https://example.com/\u{202e}r", "https://example.com/é"] {
+            assert!(check(url, &[]).is_err(), "{url}");
+            assert!(check_request(url).is_err(), "{url}");
+        }
+        assert!(check_request("http://example.com/r?token=x").is_err());
+        assert!(check("https://example.com/%C3%A9/a~b_c-d.git", &[]).is_ok());
+    }
+
     /// `git` really connects to the address it was given: the name exists nowhere.
     #[test]
     fn source_pin_is_what_git_connects_to() {

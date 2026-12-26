@@ -546,6 +546,9 @@ mod tests {
             "https://github.com\\x",
             "https://github.com/a::b",
             "https://evil.com@github.com/x",
+            "https://github.com/x?token=y",
+            "https://github.com/x#y",
+            "https://github.com/\u{202e}x",
         ] {
             assert!(validate_url(bad).is_err(), "must be refused: {:?}", bad);
         }
@@ -638,6 +641,15 @@ mod tests {
         assert!(e.starts_with(CODE_REFUSED), "{}", e);
         assert!(!w.join("lib/a.txt").exists());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// The reason and the name are said; an address with a password is not.
+    #[test]
+    fn a_refused_address_is_not_repeated() {
+        for url in ["https://ci:hunter2@example.com/r", "https://hunter2@example.com/r", "ci:hunter2@example.com:r", "http://example.com/r?hunter2"] {
+            let e = refused_case(&format!("[submodule \"lib\"]\n\tpath = lib\n\turl = {url}\n"), &[("lib", SHA)]);
+            assert!(e.starts_with(CODE_REFUSED) && e.contains("\"lib\"") && !e.contains("hunter2"), "{e}");
+        }
     }
 
     fn refused_case(gitmodules: &str, links: &[(&str, &str)]) -> String {

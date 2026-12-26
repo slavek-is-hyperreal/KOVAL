@@ -448,6 +448,60 @@ mod tests {
         }
     }
 
+    /// One `x` or `g` record with these keys.
+    fn keys(kind: u8, all: &[(&str, &str)]) -> Vec<u8> {
+        let mut data = Vec::new();
+        for (key, value) in all {
+            let body = format!(" {key}={value}\n");
+            let mut n = body.len() + 1;
+            while n.to_string().len() + body.len() != n {
+                n = n.to_string().len() + body.len();
+            }
+            data.extend(format!("{n}{body}").bytes());
+        }
+        entry("x", kind, "", &data)
+    }
+
+    /// Keys by which other readers give an entry another name, size or content.
+    #[test]
+    fn an_archive_that_other_readers_unpack_differently_is_refused() {
+        for (key, value) in [
+            ("GNU.sparse.name", "b"), ("GNU.sparse.size", "1"), ("GNU.sparse.realsize", "1"), ("GNU.sparse.map", "0,1"), ("GNU.sparse.major", "1"),
+            ("GNU.sparse", "1"), ("SCHILY.realsize", "1"), ("SUN.holesdata", "1 2"),
+        ] {
+            for kind in [b'x', b'g'] {
+                assert!(read(&[keys(kind, &[(key, value)]), entry("a", b'0', "", b"x")], Links::Inside).1.is_err(), "{key}");
+            }
+        }
+        // What ordinary programs write beside them.
+        let usual = [("mtime", "1.5"), ("SCHILY.dev", "1"), ("SCHILY.xattr.user.x", "y"), ("LIBARCHIVE.creationtime", "1"), ("hdrcharset", "BINARY")];
+        read(&[keys(b'x', &usual), entry("a", b'0', "", b"x")], Links::Inside).1.unwrap();
+    }
+
+    #[test]
+    fn an_entry_is_named_once() {
+        let (long, path) = (entry("L", b'L', "", b"from-l\0"), keys(b'x', &[("path", "from-x")]));
+        for before in [
+            vec![long.clone(), path.clone()], vec![path.clone(), long.clone()], vec![long.clone(), long.clone()], vec![path.clone(), path.clone()],
+            vec![keys(b'x', &[("path", "a"), ("path", "b")])], vec![keys(b'x', &[("path", "")])], vec![keys(b'x', &[("size", "+1")])],
+        ] {
+            let all = [before, vec![entry("h", b'0', "", b"x")]].concat();
+            assert!(read(&all, Links::Inside).1.is_err());
+        }
+        // A long name and a long link target belong to one entry.
+        let link = [entry("K", b'K', "", b"to\0"), long, entry("h", b'2', "x", b"")];
+        let (d, r) = read(&link, Links::Inside);
+        r.unwrap();
+        assert_eq!(std::fs::read_link(d.join("from-l")).unwrap(), Path::new("to"));
+    }
+
+    #[test]
+    fn records_count_as_size() {
+        let much = keys(b'x', &[("comment", &"c".repeat(600))]);
+        let two = [much.clone(), entry("a", b'0', "", b""), much, entry("b", b'0', "", b"")];
+        assert!(matches!(read(&two, Links::Inside).1, Err(Refused::TooLarge { .. })));
+    }
+
     #[test]
     fn links_of_a_source_tree_stay_inside() {
         let link = |name: &str, to: &str| entry(name, b'2', to, b"");

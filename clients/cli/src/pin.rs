@@ -325,6 +325,76 @@ mod tests {
         assert!(commit("https://example.com/a", "--upload-pack=x", &LOCAL).is_err());
     }
 
+    /// What `f` gives within ten seconds.
+    fn soon<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(f()));
+        wait.recv_timeout(Duration::from_secs(10)).expect("still waiting")
+    }
+
+    /// A server that sends `start` and then nothing, and keeps the connection.
+    fn stalling(start: &'static [u8]) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for mut c in l.incoming().flatten() {
+                let _ = c.read(&mut [0u8; 8192]);
+                let _ = c.write_all(start);
+                open.push(c);
+            }
+        });
+        at
+    }
+
+    #[test]
+    fn a_server_that_stalls_does_not_hold_the_command() {
+        let at = stalling(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1000000\r\n\r\n");
+        soon(move || assert!(commit(&format!("{at}/r"), "v1", &LOCAL).is_err()));
+    }
+
+    #[test]
+    fn a_web_page_and_a_zip_are_known_by_their_first_bytes() {
+        for start in [&b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n<html>"[..], b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\nPK\x03\x04more"] {
+            let d = json!({ "name": "lib", "url": format!("{}/a", stalling(start)), "git": false, "problem": "no_digest" });
+            soon(move || assert!(one(d, &[]).is_err()));
+        }
+    }
+
+    #[test]
+    fn all_downloads_share_one_limit() {
+        // In tests 8 MiB: one of 5 is taken, two are not.
+        let mut data = b"\x1f\x8b".to_vec();
+        data.resize(5 << 20, 0);
+        let at = server(vec![("/a", data)]);
+        let d = |n: usize| json!({ "name": format!("n{n}"), "url": format!("{at}/a"), "git": false, "problem": "no_digest" });
+        let get = |n: usize| entries(&(0..n).map(d).collect::<Vec<_>>(), &[], &LOCAL, None, &mut |_| ());
+        assert_eq!(get(1).unwrap().len(), 1);
+        assert!(get(2).is_err());
+        // More entries than a table may have: nothing is asked for.
+        let many: Vec<Value> = (0..33).map(|n| json!({ "name": format!("n{n}"), "url": "https://koval.invalid/a", "git": false, "problem": "no_digest" })).collect();
+        let mut told = 0;
+        assert!(entries(&many, &[], &LOCAL, None, &mut |_| told += 1).is_err());
+        assert_eq!(told, 0);
+    }
+
+    /// The same text must be the same address for every program that reads it.
+    #[test]
+    fn an_address_is_written_plainly() {
+        let public = Rules { resolve: |_, _| vec![IpAddr::from([93, 184, 216, 34])], local: false };
+        for url in [
+            "https://example.com\\@other.example/a", "https:\\\\example.com/a", "https://example.com./a", "https://exam%70le.com/a", "https://ex\u{e4}mple.com/a",
+            "https://example.com/\u{202e}a", " https://example.com/a", "https://example.com/a\nb", "https:///example.com/a", "https://example.com:/a", "https://93.184.8738/a",
+        ] {
+            assert!(checked(url, &public).is_err(), "{url:?}");
+        }
+        for url in ["https://example.com/a", "https://Example.com:8443/a", "https://example.com:443/a", "https://93.184.216.34/a", "https://example.com/a?b=c"] {
+            assert!(checked(url, &public).is_ok(), "{url:?}");
+        }
+        // The address of a repository is written into the table as it is.
+        assert!(commit("https://example.com/a?b=c", "v1", &public).is_err());
+    }
+
     #[test]
     fn an_old_git_is_not_asked() {
         for (v, ok) in [("git version 2.37.0", true), ("git version 2.43.0\n", true), ("git version 3.0", true), ("git version 2.36.9", false), ("?", false), ("", false)] {
