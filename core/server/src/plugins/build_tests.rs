@@ -343,3 +343,40 @@ fn the_signed_statement_names_the_plugin() {
     assert_eq!(b.booted().len(), 1);
     std::fs::write(keys.join("looked"), "").unwrap();
 }
+
+/// A real image: what it says of SWARog is read in the sandbox.
+#[test]
+fn what_an_image_says_of_itself_is_read_in_the_sandbox() {
+    use crate::swarog::{plugin_identity, IMAGE_MANIFEST};
+    let Some(tool) = ["/usr/bin/unsquashfs", "/usr/sbin/unsquashfs", "/bin/unsquashfs"].into_iter().find(|t| Path::new(t).is_file()) else {
+        return eprintln!("skipped: no unsquashfs");
+    };
+    if no_bwrap() || !Command::new("mksquashfs").arg("-version").output().is_ok_and(|o| !o.stdout.is_empty()) {
+        return eprintln!("skipped: no bwrap or no mksquashfs");
+    }
+    let dir = folder();
+    let image = |name: &str, said: Option<&str>| {
+        let tree = dir.join(name);
+        std::fs::create_dir_all(tree.join("etc/koval")).unwrap();
+        std::fs::write(tree.join("etc/other"), "x").unwrap();
+        if let Some(said) = said {
+            std::fs::write(tree.join(IMAGE_MANIFEST), said).unwrap();
+        }
+        let to = dir.join(format!("{name}.squashfs"));
+        assert!(Command::new("mksquashfs").args([&tree, &to]).args(["-quiet", "-no-progress"]).stdout(std::process::Stdio::null()).status().unwrap().success());
+        to
+    };
+    let identity = |commit: &str| json!({"swarog_version": "1", "commit": commit, "llvm_version": "19", "plugin_path": "/p", "plugin_sha256": "a".repeat(64)}).to_string();
+    let ask = |path: &Path| plugin_identity(crate::sandbox::Image { path, of_plugin: true });
+    assert_eq!(ask(&image("good", Some(&identity("abc")))).unwrap().unwrap().commit, "abc");
+    assert_eq!(ask(&image("none", None)), Ok(None));
+    assert!(ask(&image("words", Some(&identity("a\nb")))).unwrap_err().contains("commit"));
+    assert!(ask(&image("nonsense", Some("x"))).is_err());
+    // Too long, or no image: an error, and never "it has none".
+    assert_eq!(store::file_of_image(tool, &image("long", Some(&"x".repeat(3000))), IMAGE_MANIFEST, 2000), Err(Refused::Reader));
+    std::fs::write(dir.join("junk"), "junk").unwrap();
+    assert_eq!(store::file_of_image(tool, &dir.join("junk"), IMAGE_MANIFEST, 2000), Err(Refused::Reader));
+    std::os::unix::fs::symlink(dir.join("good.squashfs"), dir.join("link")).unwrap();
+    assert!(store::file_of_image(tool, &dir.join("link"), IMAGE_MANIFEST, 2000).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}

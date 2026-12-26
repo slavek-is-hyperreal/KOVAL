@@ -47,6 +47,10 @@ pub const SETTING: &str = "KOVAL_PLUGIN_DIR";
 const TIMEOUT: Duration = Duration::from_secs(900);
 const CPU_SECONDS: u64 = 600;
 const ADDRESS_SPACE: u64 = 2 << 30;
+/// Threads and processes together. Counted for the sandbox alone since Linux
+/// 5.14, because it is a user namespace of its own.
+const PROCESSES: u32 = 32;
+const OPEN_FILES: u32 = 64;
 /// The largest answer: a manifest, the signatures, in base64.
 const MAX_ANSWER: u64 = 4 << 20;
 /// What is kept of the child's error messages.
@@ -271,21 +275,15 @@ impl Store {
         crate::room::Limits { bytes: 0, files: 0, reserve: self.reserve }.room(&self.store, bytes).map_err(|_| Refused::NoRoom)?;
         let new = self.store.join(format!("{NEW}{}", uuid::Uuid::new_v4()));
         copy_all(file, &m, &manifest_bytes, &signatures, &new)?;
-        let folder = self.folder(&digest);
-        // Of a plugin whose files were found to be modified, or gone.
-        if std::fs::symlink_metadata(&folder).is_ok() {
-            std::fs::rename(&folder, self.store.join(format!("{OLD}{}", uuid::Uuid::new_v4())))?;
-            step("aside");
-        }
-        std::fs::rename(&new, &folder)?;
-        self.sync()?;
-        step("renamed");
 
         let conn = locked(conn);
         let tx = begin(&conn)?;
-        // A key may have been revoked while the files were copied.
+        // A key may have been revoked while the files were copied. Only what is
+        // still let in takes the place of the files that are there.
         check_stored(&manifest_bytes, &signatures, &tables::publishers(&tx)?, &digest)?;
         let known = admit(&tx, &m, &digest)?;
+        let placed = Placed::put(self, &new, &digest)?;
+        step("renamed");
         let mut state = State::Waiting;
         match &known {
             Some(row) if row.state != State::Removed => {
@@ -311,6 +309,7 @@ impl Store {
             }
         }
         tx.commit()?;
+        placed.stay();
         step("recorded");
         Ok(Imported { digest, id: m.id.clone(), version: m.version.clone(), state })
     }
@@ -339,6 +338,58 @@ impl Store {
         }
         step("thrown_away");
         self.clean_locked(conn, &lock)
+    }
+}
+
+/// The folder of a plugin with new files. Until [`Placed::stay`] it goes back to
+/// what it was when this is dropped, so that files and record change together.
+/// A crash in between leaves good files with the old record, which switches
+/// nothing on.
+struct Placed<'a> {
+    store: &'a Store,
+    folder: PathBuf,
+    /// Where the files are that were there before.
+    old: Option<PathBuf>,
+    /// The new files are at their place.
+    came: bool,
+    stays: bool,
+}
+
+impl<'a> Placed<'a> {
+    fn put(store: &'a Store, new: &Path, digest: &str) -> Result<Placed<'a>, Refused> {
+        let mut placed = Placed { store, folder: store.folder(digest), old: None, came: false, stays: false };
+        // Of a plugin whose files were found to be modified, or gone.
+        if std::fs::symlink_metadata(&placed.folder).is_ok() {
+            let old = store.store.join(format!("{OLD}{}", uuid::Uuid::new_v4()));
+            std::fs::rename(&placed.folder, &old)?;
+            placed.old = Some(old);
+            step("aside");
+        }
+        std::fs::rename(new, &placed.folder)?;
+        placed.came = true;
+        store.sync()?;
+        Ok(placed)
+    }
+
+    fn stay(mut self) {
+        self.stays = true;
+    }
+}
+
+impl Drop for Placed<'_> {
+    fn drop(&mut self) {
+        if self.stays {
+            return;
+        }
+        if self.came {
+            // Under a name that the clean-up knows.
+            let _ = std::fs::rename(&self.folder, self.store.store.join(format!("{NEW}{}", uuid::Uuid::new_v4())));
+        }
+        if let Some(old) = &self.old {
+            if let Err(e) = std::fs::rename(old, &self.folder).map_err(Refused::from).and_then(|()| self.store.sync()) {
+                eprintln!("plugin store: the files of a plugin could not be put back: {e:?}");
+            }
+        }
     }
 }
 
@@ -486,7 +537,7 @@ pub(super) fn sandbox_args() -> Vec<String> {
     // The program is started, and the package read, through /proc/self/fd.
     a.extend(["--proc", "/proc", "--remount-ro", "/", "--chdir", "/", "--"].map(String::from));
     let [prlimit, size, _, core, end] = crate::room::prlimit(&crate::room::Limits { bytes: 0, files: 0, reserve: 0 });
-    a.extend([prlimit, size, format!("--as={ADDRESS_SPACE}"), format!("--cpu={CPU_SECONDS}"), core, end]);
+    a.extend([prlimit, size, format!("--as={ADDRESS_SPACE}"), format!("--cpu={CPU_SECONDS}"), format!("--nproc={PROCESSES}"), format!("--nofile={OPEN_FILES}"), core, end]);
     a
 }
 
@@ -539,7 +590,10 @@ fn read_in_child(sandbox: &Path, file: &File, ask: &Ask) -> Result<Found, Refuse
 struct Ended {
     /// By itself, in time, with status 0 and no longer answer than allowed.
     good: bool,
+    status: Option<i32>,
     answer: Vec<u8>,
+    /// The beginning of its error output: its own words.
+    said: Vec<u8>,
 }
 
 /// Runs `call` in the sandbox of [`sandbox_args`] with these open files, under
@@ -567,9 +621,10 @@ fn in_sandbox(sandbox: &Path, files: &[&File], call: &[String], request: Vec<u8>
         }
         said
     });
+    // Asked and heard at the same time: it may answer before it has read all.
+    // A child that ended early is seen by its status.
+    let asker = std::thread::spawn(move || drop(stdin.map(|mut i| i.write_all(&request))));
     let reader = std::thread::spawn(move || {
-        // A child that ended early is seen by its status.
-        let _ = stdin.map(|mut i| i.write_all(&request));
         let mut answer = Vec::new();
         let _ = stdout.map(|o| o.take(most + 1).read_to_end(&mut answer));
         answer
@@ -586,22 +641,33 @@ fn in_sandbox(sandbox: &Path, files: &[&File], call: &[String], request: Vec<u8>
             }
         }
     };
+    let _ = asker.join();
     let answer = reader.join().map_err(|_| Refused::Reader)?;
     let said = errors.join().unwrap_or_default();
     let good = status.is_some_and(|s| s.success()) && answer.len() as u64 <= most;
     if !good {
-        let said = koval_plugin_format::text::clean_line(&String::from_utf8_lossy(&said), 300);
-        eprintln!("plugin store: the process in the sandbox ended with {status:?}: {said}");
-        if said.starts_with("bwrap:") {
+        let words = koval_plugin_format::text::clean_line(&String::from_utf8_lossy(&said), 300);
+        eprintln!("plugin store: the process in the sandbox ended with {status:?}: {words}");
+        if !can_be_made(sandbox) {
             return Err(Refused::NoSandbox);
         }
     }
-    Ok(Ended { good, answer })
+    Ok(Ended { good, status: status.and_then(|s| s.code()), answer, said })
+}
+
+/// Whether the sandbox can start a program that does nothing. Asked after a
+/// failure: the words of what ran in it are a stranger's.
+fn can_be_made(sandbox: &Path) -> bool {
+    let mut command = Command::new(sandbox);
+    command.args(sandbox_args()).arg("/usr/bin/true");
+    command.env_clear().envs(std::env::var_os("PATH").map(|p| ("PATH", p))).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    hand_on(&mut command, Vec::new());
+    command.status().is_ok_and(|s| s.success())
 }
 
 /// What `tool` (unsquashfs) prints for the file `name` of the squashfs image
-/// `image`, which a publisher made: read in the sandbox. `None`: no such file,
-/// or not to be read.
+/// `image`, which a publisher made: read in the sandbox. `None`: there is no
+/// such file in it. An image that cannot be read is an error.
 pub(crate) fn file_of_image(tool: &str, image: &Path, name: &str, most: u64) -> Result<Option<Vec<u8>>, Refused> {
     let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(image)?;
     if !file.metadata()?.is_file() {
@@ -611,5 +677,10 @@ pub(crate) fn file_of_image(tool: &str, image: &Path, name: &str, most: u64) -> 
     // Small caches: the address space is limited.
     let call = [tool, "-processors", "1", "-data-queue", "16", "-frag-queue", "16", "-cat", &path, name].map(String::from);
     let ended = in_sandbox(Path::new("bwrap"), &[&file], &call, Vec::new(), most, Duration::from_secs(60))?;
-    Ok(Some(ended.answer).filter(|a| ended.good && !a.is_empty()))
+    match ended.good {
+        true => Ok(Some(ended.answer)),
+        // How unsquashfs says it (4.6.1; read in its answers, not documented).
+        false if ended.status == Some(2) && ended.answer.is_empty() && ended.said.starts_with(b"cat: no matches for ") => Ok(None),
+        false => Err(Refused::Reader),
+    }
 }

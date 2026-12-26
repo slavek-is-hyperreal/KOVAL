@@ -485,6 +485,24 @@ pub struct PluginIdentity {
 }
 
 impl PluginIdentity {
+    /// Of an image that a publisher made: short plain words and digests, as they
+    /// go into the plan and the signed statement. The name of what is not.
+    fn check(&self) -> Result<(), &'static str> {
+        let plain = |s: &str| s.len() <= 500 && koval_plugin_format::text::is_plain_line(s);
+        let digest = |s: &str| s.is_empty() || (s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        let fields = [
+            ("swarog_version", plain(&self.swarog_version)),
+            ("commit", plain(&self.commit)),
+            ("llvm_version", plain(&self.llvm_version)),
+            ("plugin_path", plain(&self.plugin_path)),
+            ("smoke_test", plain(&self.smoke_test)),
+            ("plugin_sha256", digest(&self.plugin_sha256)),
+            ("wrapper_sha256", digest(&self.wrapper_sha256)),
+            ("assembler_sha256", digest(&self.assembler_sha256)),
+        ];
+        fields.into_iter().find(|(_, good)| !good).map_or(Ok(()), |(name, _)| Err(name))
+    }
+
     pub fn cache_string(&self) -> String {
         let mut s = format!(
             "swarog={};commit={};llvm={};sha256={}",
@@ -544,6 +562,9 @@ pub fn plugin_identity<'a>(image: impl Into<crate::sandbox::Image<'a>>) -> Resul
     let v: Option<PluginIdentity> = found
         .map(|text| serde_json::from_slice(&text).map_err(|e| format!("build image {}: bad {}: {}", rootfs.display(), IMAGE_MANIFEST, e)))
         .transpose()?;
+    if let Some(id) = v.as_ref().filter(|_| of_plugin) {
+        id.check().map_err(|what| format!("the image of a plugin: its {IMAGE_MANIFEST} has no plain {what}"))?;
+    }
     cache.lock().unwrap().insert(ks, (key, v.clone()));
     Ok(v)
 }
