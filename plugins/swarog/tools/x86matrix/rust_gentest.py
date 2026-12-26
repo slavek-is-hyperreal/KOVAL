@@ -180,10 +180,12 @@ def main():
     ap.add_argument("--shard")
     ap.add_argument("--skip-features")
     ap.add_argument("--break", dest="spoil")
+    ap.add_argument("--native-rung", action="store_true", help="run the lowered program on this processor where it can")
     ap.add_argument("--no-host", action="store_true", help="every reference from SDE, none from this processor")
     ap.add_argument("--jobs", type=int, default=common.jobs())
     a = ap.parse_args()
-    a.opt, a.native_rung, a.options, a.plugin, a.rung_features = 2, False, [], os.path.abspath(a.plugin), {}
+    a.opt, a.options, a.plugin = 2, [], os.path.abspath(a.plugin)
+    a.rung_features = {"pentium-m-m32": ["sse2"], "x86-64": ["sse2"], "core2": ["ssse3"]}  # others: under SDE
     common.limit()
     catalog, states = common.load(a.catalog), common.load(a.states)
     release = dict(x.split(": ", 1) for x in common.run([a.rustc, "-vV"]).stdout.splitlines() if ": " in x)

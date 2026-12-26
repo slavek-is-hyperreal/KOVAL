@@ -243,9 +243,11 @@ pub fn fetch_key_list(server_url: &str) -> Result<KeyList, KovalError> {
     let resp = crate::redirect::refuse(resp, crate::redirect::Setting::Server)?;
     if !resp.status().is_success() {
         let status = resp.status().as_u16();
-        return Err(KovalError::from_http(status, &resp.text().unwrap_or_default(), None));
+        return Err(KovalError::from_http(status, &crate::answer::refusal(resp), None));
     }
-    resp.json().map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("{url}: not a key list: {e}", url, e)))
+    let broken = |e: reqwest::Error| KovalError::new(ErrorCode::Network, text!("cannot fetch {url}: {e}", url, e));
+    let body = crate::answer::whole(resp, crate::answer::ONE, broken)?;
+    serde_json::from_slice(&body).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("{url}: not a key list: {e}", url, e)))
 }
 
 /// Verifies `artifact` against `bundle` with `keys`. On failure the error

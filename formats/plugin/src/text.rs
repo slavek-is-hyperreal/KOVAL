@@ -85,3 +85,15 @@ pub fn clean_line(s: &str, max_chars: usize) -> String {
 pub fn clean_block(s: &str, max_chars: usize) -> String {
     clean(s, max_chars, true)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A plugin file may hold nothing that a screen of KOVAL would drop.
+    #[test]
+    fn the_table_holds_all_that_the_common_list_has() {
+        let missing: Vec<char> = ('\0'..=char::MAX).filter(|c| koval_lang::plain::invisible(*c) && !within(INVISIBLE, *c)).collect();
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+}

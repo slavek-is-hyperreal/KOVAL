@@ -4,6 +4,18 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#: clients/client/src/answer.rs
+msgid "the server's answer is larger than {limit} MiB, more than a KOVAL server sends here; it was not read"
+msgstr "odpowiedź serwera jest większa niż {limit} MiB, a serwer KOVAL tyle tu nie wysyła; nie została wczytana"
+
+#: clients/client/src/answer.rs clients/client/src/endpoints.rs
+msgid "the answer did not end within {seconds} s"
+msgstr "odpowiedź nie skończyła się w ciągu {seconds} s"
+
+#: clients/client/src/answer.rs clients/client/src/client.rs
+msgid "network request failed: {e}"
+msgstr "nie udało się połączyć z serwerem: {e}"
+
 #: clients/client/src/client.rs
 msgid "'{id}' is not a job id"
 msgstr "„{id}” nie jest numerem zlecenia"
@@ -31,10 +43,6 @@ msgstr "log na żywo: przez {seconds} s nic nie przyszło"
 #: clients/client/src/client.rs
 msgid "request timed out: {e}"
 msgstr "serwer nie odpowiedział na czas: {e}"
-
-#: clients/client/src/client.rs
-msgid "network request failed: {e}"
-msgstr "nie udało się połączyć z serwerem: {e}"
 
 #: clients/client/src/client.rs
 msgid "failed to parse response JSON: {e}"
@@ -99,10 +107,6 @@ msgstr "odpowiedź się urwała: {e}"
 #: clients/client/src/endpoints.rs
 msgid "the answer is larger than {limit} KiB"
 msgstr "odpowiedź jest większa niż {limit} KiB"
-
-#: clients/client/src/endpoints.rs
-msgid "the answer did not end within {seconds} s"
-msgstr "odpowiedź nie skończyła się w ciągu {seconds} s"
 
 #: clients/client/src/error.rs
 msgid "Invalid flags or arguments."
