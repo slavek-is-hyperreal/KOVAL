@@ -161,6 +161,12 @@ pub fn start(conn: &Connection, keys: &Path, issuer: &str, subject_at: &str, por
     Ok((facts, key))
 }
 
+/// Whether a file of `uid` with these permissions is `owner`'s and nobody
+/// else can read or change it.
+fn is_for(mode: u32, uid: u32, owner: u32) -> bool {
+    uid == owner && mode & 0o077 == 0
+}
+
 /// The user this process works as.
 fn me() -> u32 {
     // SAFETY: geteuid has no arguments and cannot fail.
@@ -257,7 +263,7 @@ impl Key {
             _ => unusable(path, &e),
         })?;
         let meta = file.metadata().map_err(|e| unusable(path, &e))?;
-        if !meta.is_file() || meta.mode() & 0o077 != 0 || meta.uid() != owner {
+        if !meta.is_file() || !is_for(meta.mode(), meta.uid(), owner) {
             return Err(strange());
         }
         let mut bytes = Zeroizing::new(Vec::with_capacity(KEY_LEN + 1));
@@ -620,6 +626,18 @@ mod tests {
         }
     }
 
+    /// Without root a test cannot make a file of somebody else in a folder that
+    /// is right, so the rule is asked by itself.
+    #[test]
+    fn the_key_file_belongs_to_the_server_and_to_nobody_else() {
+        assert!(is_for(0o100600, 1000, 1000) && is_for(0o100400, 1000, 1000) && is_for(0o100600, 0, 0));
+        // Root may own the folder, but the file of root is not the server's.
+        assert!(!is_for(0o100600, 0, 1000) && !is_for(0o100600, 1001, 1000) && !is_for(0o100600, 1000, 0));
+        for mode in [0o100640, 0o100620, 0o100604, 0o100602, 0o100601] {
+            assert!(!is_for(mode, 1000, 1000), "{mode:o}");
+        }
+    }
+
     #[test]
     fn a_damaged_key_is_not_replaced() {
         let dir = std::env::temp_dir().join(format!("koval_factor_key_{}", uuid::Uuid::new_v4()));
@@ -630,7 +648,7 @@ mod tests {
         std::fs::write(&path, "short").unwrap();
         assert!(Key::first(&path, me()).is_err() && Key::open(&path, &first.fingerprint(), me()).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"short");
-        // Of another user; a pipe with nobody at its other end; without an end.
+        // In a folder of another user; a pipe with nobody at its other end; without an end.
         assert!(Key::read(&path, me() + 1).is_err());
         std::fs::remove_file(&path).unwrap();
         assert!(std::process::Command::new("mkfifo").args(["-m", "600"]).arg(&path).status().unwrap().success());
