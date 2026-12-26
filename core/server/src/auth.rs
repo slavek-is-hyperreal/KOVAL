@@ -148,7 +148,8 @@ pub const POLL_LIMIT_FACTOR: usize = 6;
 /// selects the separate bucket of cheap status polls.
 pub(crate) fn rate_limit_check(conn: &Connection, token_id: i64, now: Timestamp, limit: usize, room: &str, poll: bool) -> Result<(), AuthError> {
     let limit = if poll { limit.saturating_mul(POLL_LIMIT_FACTOR) } else { limit };
-    let bucket = format!("{room}{}", if poll { db::POLL_BUCKET_SUFFIX } else { "" });
+    // In front: a program may be called anything.
+    let bucket = format!("{}{room}", if poll { db::POLL_BUCKET } else { "" });
     let window_duration = crate::clock::secs(60);
     let since_time = now - window_duration;
     let since_str = crate::clock::stored(since_time);
