@@ -959,7 +959,7 @@ async fn names_in_the_list_of_accounts_are_one_clean_line() {
         (row["id"].as_i64().unwrap(), row["name"].as_str().unwrap().to_string())
     };
     get(&app, "/whoami", &admin).await;
-    for (name, clean) in [("a\u{1b}[31m\u{202e}\r\nb", "oidc:a[31mb"), ("\u{200b}\n", "oidc:user-1"), (&"x".repeat(5000), &format!("oidc:{}", "x".repeat(64)))] {
+    for (name, clean) in [("a\u{1b}[31m\u{202e}\r\nb", "oidc:a[31mb"), ("\u{200b}\n", "oidc:user-1"), (&"x".repeat(5000), &format!("oidc:{}…", "x".repeat(63)))] {
         assert_eq!(get(&app, "/whoami", &named(name)).await.body["name"], json!(clean));
         assert_eq!(shown().await.1, clean);
     }

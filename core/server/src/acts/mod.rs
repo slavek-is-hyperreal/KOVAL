@@ -104,7 +104,13 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         CREATE INDEX IF NOT EXISTS idx_acts_over ON acts(asked_at) WHERE status IN ('refused', 'expired');
         CREATE INDEX IF NOT EXISTS idx_acts_address ON acts(asked_at) WHERE address <> '';
         CREATE INDEX IF NOT EXISTS idx_act_proofs_used ON act_proofs(used_at);",
-    )
+    )?;
+    // The version before kept this table without the column.
+    let there: bool = conn.query_row("SELECT COUNT(*) > 0 FROM pragma_table_info('act_people') WHERE name = 'by_file'", [], |r| r.get(0))?;
+    if !there {
+        conn.execute("ALTER TABLE act_people ADD COLUMN by_file INTEGER NOT NULL DEFAULT 0", [])?;
+    }
+    Ok(())
 }
 
 /// An act of this snapshot was begun and its change was not made: the wish is

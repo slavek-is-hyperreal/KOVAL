@@ -431,7 +431,7 @@ fn any_difference_shows_the_new_text_and_does_nothing() {
     let n = w.wish(admin, "rights.grant", &user.to_string());
     let mut shown = w.text(admin, &n);
     for change in [
-        "INSERT INTO act_people VALUES (?1, 0, 'job.read:own')",
+        "INSERT INTO act_people (person, admin, rights) VALUES (?1, 0, 'job.read:own')",
         "UPDATE act_people SET rights = 'job.read:all' WHERE person = ?1",
         "UPDATE tokens SET name = 'oidc:somebody else' WHERE id = ?1",
         "UPDATE act_people SET admin = 1 WHERE person = ?1",
@@ -1236,4 +1236,24 @@ fn quoted_words_do_not_reach_beyond_themselves() {
     let long = crate::passes::clean_name(&"x".repeat(70));
     assert!(long.chars().count() == 64 && long.ends_with('…'), "{long}");
     assert_eq!(crate::passes::clean_name(&"x".repeat(64)), "x".repeat(64));
+}
+
+/// A database that the version before has opened has the table without the
+/// newer column.
+#[test]
+fn an_older_table_of_people_is_completed() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE tokens (id INTEGER PRIMARY KEY, is_active INTEGER NOT NULL);
+         CREATE TABLE act_people (person INTEGER PRIMARY KEY, admin INTEGER NOT NULL CHECK (admin IN (0, 1)), rights TEXT NOT NULL);
+         INSERT INTO tokens VALUES (7, 1);
+         INSERT INTO act_people VALUES (7, 1, 'job.read:all');",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        migrate(&conn).unwrap();
+    }
+    note_person_of(&conn, 7, true, true, "job.read:own").unwrap();
+    let row: (bool, bool, String) = conn.query_row("SELECT admin, by_file, rights FROM act_people", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    assert_eq!(row, (true, true, "job.read:own".into()));
 }
