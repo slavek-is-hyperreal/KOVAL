@@ -530,6 +530,9 @@ mod tests {
         let head = format!("HTTP/1.1 {status}\r\nconnection: close\r\n{length}\r\n");
         let sender = std::thread::spawn(move || {
             let (mut c, _) = listener.accept().unwrap();
+            // Nobody reads and nobody hangs up: that is a failure, not a wait.
+            c.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            let gone = |e: &std::io::Error| assert!(!matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut), "the client kept the connection");
             let mut asked = Vec::new();
             while !asked.windows(4).any(|w| w == b"\r\n\r\n") {
                 let mut part = [0u8; 4096];
@@ -540,13 +543,15 @@ mod tests {
             }
             let blanks = vec![b' '; 64 * 1024];
             let mut sent = 0;
-            if c.write_all(head.as_bytes()).and_then(|()| c.write_all(before.as_bytes())).is_err() {
+            if let Err(e) = c.write_all(head.as_bytes()).and_then(|()| c.write_all(before.as_bytes())) {
+                gone(&e);
                 return sent;
             }
             sent += before.len();
             while sent < size - after.len() {
                 let n = blanks.len().min(size - after.len() - sent);
-                if c.write_all(&blanks[..n]).is_err() {
+                if let Err(e) = c.write_all(&blanks[..n]) {
+                    gone(&e);
                     return sent;
                 }
                 sent += n;
@@ -605,6 +610,30 @@ mod tests {
         let (url, _) = answers("200 OK", "start", 9 * MIB, "end", false);
         let log = client(url).job_log("j1").unwrap();
         assert!(log.len() == 9 * MIB && log.starts_with("start") && log.ends_with("end"));
+    }
+
+    /// The calls whose answer may take as long as it takes: their refusal may not.
+    #[test]
+    fn a_refusal_that_never_ends_holds_nobody() {
+        use std::io::{Read, Write};
+        type Call = fn(&ApiClient) -> Result<(), KovalError>;
+        let calls: [Call; 2] = [|c| c.artifact("j1").map(drop), |c| c.log_stream("j1", None).map(drop)];
+        for call in calls {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let (over, wait) = std::sync::mpsc::channel::<()>();
+            std::thread::spawn(move || {
+                let (mut c, _) = listener.accept().unwrap();
+                let _ = c.read(&mut [0u8; 4096]);
+                c.write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 100\r\n\r\nthe disk is full").unwrap();
+                let _ = wait.recv();
+            });
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tx.send(call(&ApiClient::new(Some(url), &StaticToken(Some("t".into()))).unwrap())));
+            let e = rx.recv_timeout(Duration::from_secs(8)).expect("the client waits for the end").unwrap_err();
+            assert!(e.http_status == Some(503) && e.message.contains("the disk is full"), "{e}");
+            drop(over);
+        }
     }
 
     #[test]

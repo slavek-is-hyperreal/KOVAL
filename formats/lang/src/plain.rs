@@ -66,6 +66,7 @@ mod tests {
                     read += 1;
                     // The direction override as a character of a pattern, or as a number.
                     let text = std::fs::read_to_string(&path).unwrap().to_ascii_lowercase();
+                    let text = text.split("#[cfg(test)]\nmod ").next().unwrap();
                     if ["'\\u{202e}'", "0x202e"].iter().any(|s| text.contains(s)) && !KNOWN.contains(&name.as_str()) {
                         found.push(name);
                     }

@@ -209,39 +209,73 @@ mod tests {
 
     /// Answers one request with `mib` MiB of blanks; gives how much was sent.
     fn answers(status: &'static str, mib: usize) -> (String, std::thread::JoinHandle<usize>) {
-        use std::io::{Read, Write};
+        use std::io::{ErrorKind, Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let sender = std::thread::spawn(move || {
             let (mut c, _) = listener.accept().unwrap();
+            // Nobody reads and nobody hangs up: that is a failure, not a wait.
+            c.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
             let _ = c.read(&mut [0u8; 8192]);
-            let head = format!("HTTP/1.1 {status}\r\nconnection: close\r\n\r\n");
-            if c.write_all(head.as_bytes()).is_err() {
-                return 0;
-            }
+            c.write_all(format!("HTTP/1.1 {status}\r\nconnection: close\r\n\r\n").as_bytes()).unwrap();
             let blanks = vec![b' '; 1 << 20];
-            (0..mib).take_while(|_| c.write_all(&blanks).is_ok()).count()
+            for sent in 0..mib {
+                if let Err(e) = c.write_all(&blanks) {
+                    assert!(!matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut), "the client kept the connection");
+                    return sent;
+                }
+            }
+            mib
         });
         (url, sender)
     }
 
+    /// A connection is closed by a task of the runtime, so the test must not
+    /// block the thread that runs it.
+    async fn sent(sender: std::thread::JoinHandle<usize>) -> usize {
+        tokio::task::spawn_blocking(move || sender.join().unwrap()).await.unwrap()
+    }
+
     #[tokio::test]
     async fn an_answer_larger_than_any_real_one_is_not_read_to_its_end() {
-        let of = |url: &str| Koval::new(url).unwrap();
-        let (url, sender) = answers("200 OK", 24);
-        let e = of(&url).get::<serde_json::Value>("/whoami", None).await.unwrap_err();
-        assert!(e.code == ErrorCode::BadResponse && e.message.contains("larger than 1 MiB"), "{e}");
-        assert!(sender.join().unwrap() < 24);
-        let (url, sender) = answers("200 OK", 88);
-        let e = of(&url).status("j1", "t").await.unwrap_err();
-        assert!(e.message.contains("larger than 64 MiB") && sender.join().unwrap() < 88, "{e}");
-        let (url, sender) = answers("200 OK", 40);
-        let e = of(&url).log("j1", "t").await.unwrap_err();
-        assert!(e.message.contains("larger than 16 MiB") && sender.join().unwrap() < 40, "{e}");
-        // A refusal keeps its number, and only the start of its text is read.
-        let (url, sender) = answers("503 Service Unavailable", 24);
-        let e = of(&url).get::<serde_json::Value>("/jobs", Some("t")).await.unwrap_err();
-        assert!(e.http_status == Some(503) && sender.join().unwrap() < 24, "{e}");
+        let all = async {
+            let of = |url: &str| Koval::new(url).unwrap();
+            let (url, sender) = answers("200 OK", 24);
+            let e = of(&url).get::<serde_json::Value>("/whoami", None).await.unwrap_err();
+            assert!(e.code == ErrorCode::BadResponse && e.message.contains("larger than 1 MiB"), "{e}");
+            assert!(sent(sender).await < 24);
+            let (url, sender) = answers("200 OK", 88);
+            let e = of(&url).status("j1", "t").await.unwrap_err();
+            assert!(e.message.contains("larger than 64 MiB") && sent(sender).await < 88, "{e}");
+            let (url, sender) = answers("200 OK", 40);
+            let e = of(&url).log("j1", "t").await.unwrap_err();
+            assert!(e.message.contains("larger than 16 MiB") && sent(sender).await < 40, "{e}");
+            // A refusal keeps its number, and only the start of its text is read.
+            let (url, sender) = answers("503 Service Unavailable", 24);
+            let e = of(&url).get::<serde_json::Value>("/jobs", Some("t")).await.unwrap_err();
+            assert!(e.http_status == Some(503) && sent(sender).await < 24, "{e}");
+        };
+        tokio::time::timeout(Duration::from_secs(30), all).await.expect("the test took too long");
+    }
+
+    /// The live log may be open for hours, but it must begin.
+    #[tokio::test]
+    async fn a_live_log_that_does_not_begin_holds_nobody() {
+        for head in ["", "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 100\r\n\r\nthe disk"] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let koval = Koval::new(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+            let silent = async {
+                let (c, _) = listener.accept().await.unwrap();
+                c.writable().await.unwrap();
+                c.try_write(head.as_bytes()).unwrap();
+                std::future::pending::<()>().await;
+            };
+            let e = tokio::select! {
+                r = tokio::time::timeout(Duration::from_secs(8), koval.log_stream("j1", "t")) => r.expect("the panel waits for ever").err().unwrap(),
+                () = silent => unreachable!(),
+            };
+            assert_eq!(e.code, ErrorCode::Timeout, "{e}");
+        }
     }
 
     #[test]
