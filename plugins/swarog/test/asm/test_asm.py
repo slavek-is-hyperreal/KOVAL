@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Koval contributors
 """What swarog-as replaces, refuses and reports (group asm). Needs SWAROG_AS_BIN."""
-import json, os, resource, subprocess, sys, tempfile, unittest
+import json, os, re, resource, subprocess, sys, tempfile, unittest
 
 BIN = os.path.abspath(os.environ["SWAROG_AS_BIN"])
 CC = os.environ.get("SWAROG_CC_FILE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "asm", "swarog-cc")
@@ -83,7 +83,7 @@ class Asm(unittest.TestCase):
 
     # ---- what is replaced ----
     def test_forms(self):
-        for text in ("shlx %rax, %rbx, %rcx", "shlxl %eax, (%rsp), %ecx", ".intel_syntax noprefix\nandn eax, ebx, [rsp+4]",
+        for text in ("shlx %rax, %rbx, %rcx", "shlxl %eax, 8(%rsp), %ecx", ".intel_syntax noprefix\nandn eax, ebx, [rsp+16]",
                      "mulx %gs:8(%rsi), %rax, %rdx", "tzcntw %ax, %bx", "movbe %r15, sym(%rip)", "adoxq %rsp, %rbx",
                      "pdep sym@GOTPCREL(%rip), %rax, %rax", "bzhi %eax, 4(%eax,%ebx,2), %r15d"):
             _, code = self.replaced(text + "\n")
@@ -125,6 +125,17 @@ class Asm(unittest.TestCase):
         self.file("i/other.h", ".if X\nm\n.endif\n")
         self.replaced('.include "inc.h"\n.include "other.h"\n', "--64", "-I", "i", "--defsym", "X=1", "--noexecstack", "-g")
         self.replaced("shlx %rax, %rbx, %rcx\n", stdin=True)
+        self.file("i/x.h", ".if X\nshlx %rax, %rbx, %rcx\n.endif\n")
+        for option in ("--defsym=X=1", "-defsym=X=1"):
+            self.replaced('.include "i/x.h"\n', option)
+        for args in (["-oout.o", "in.s"], ["-o", "out.o", "--", "in.s"]):
+            self.file("in.s", "shlx %rax, %rbx, %rcx\n")
+            r = subprocess.run([BIN, *args], cwd=self.d, env={"SWAROG_TARGET_CPU": "ivybridge", "SWAROG_AS": self.fake}, stdin=subprocess.DEVNULL)
+            self.assertEqual(r.returncode, 0, args)
+            code = subprocess.run(["objdump", "-d", self.d + "/out.o"], check=True, stdout=subprocess.PIPE).stdout.decode()
+            self.assertIn("pushf", code)
+            self.assertNotIn("shlx", code)
+            os.remove(self.d + "/out.o")
 
     def test_same_offsets_elsewhere(self):
         # Labels, jumps and data of the file still agree after the code grew.
@@ -162,6 +173,17 @@ class Asm(unittest.TestCase):
                           ("a: pshufb (%rdi), %xmm1\nret\n.section __ex_table,\"a\"\n.long a - .\n", "in a table")):
             self.assertEqual(self.refused(text + "\n", why, cpu="x86-64")["assembly"]["sites_total"], 1, text)
         self.refused("pshufb %xmm0, %xmm1\n", "no SSE2", "--32", cpu="pentium3")
+
+    def test_forms_of_other_encodings(self):
+        # the second encoding of pextrw is SSE4.1; crc32 with an EVEX prefix is APX, on a CPU with SSE4.2 too
+        _, rep, _ = self.run_as(".byte 0x66,0x0f,0x3a,0x15,0xc0,0\nnop\n", cpu="core2")
+        self.assertEqual([(s["instruction"], s["action"]) for s in rep["assembly"]["sites"]], [("pextrw", "refused")])
+        self.assertEqual(self.run_as(".byte 0x66,0x0f,0xc5,0xc0,0\nnop\npextrw $1, %xmm0, %eax\n", cpu="core2")[:2], (7, None))
+        for text in ("{evex} crc32b %al, %eax", "crc32b %r16b, %eax", "crc32q %r17, %rax", ".byte 0x62,0xf4,0x7c,0x08,0xf0,0xc0\nnop"):
+            for cpu in ("haswell", "core2"):
+                _, rep, _ = self.run_as(text + "\n", cpu=cpu)
+                self.assertEqual([(s["instruction"], s["reason"]) for s in rep["assembly"]["sites"]],
+                                 [("crc32", "it is written as raw bytes" if "byte" in text else "it needs apxf and has no replacement in assembly yet")], text)
 
     def test_native_is_silent(self):
         for text, cpu in (("shlx %rax, %rbx, %rcx\nvpaddd %ymm0, %ymm1, %ymm2", "haswell"),
@@ -207,6 +229,55 @@ class Asm(unittest.TestCase):
                           (site + "jmp 0x1234\n", "written as a number"),
                           (site + "nop\n.byte 0x06,0x06\nnop\n", "cannot be read")):
             self.refused(text, why)
+
+    def test_return_addresses(self):
+        # An address on the stack is changed, or a distance is counted from it, in ways that are not one
+        # instruction beside the call or the ret.
+        hand = "computed: the distances"
+        site = "pshufb %xmm1, %xmm0\n"
+        base = "ret\n.p2align 3\nbase: " + site + "ret\n.p2align 3\nmov $42, %eax\nret\n"
+        get = "f: .type f,@function\nlea base(%rip), %rax\nadd $8, %rax\n"
+        for text in (get + "push %rax\nxor %ecx, %ecx\n" + base,
+                     get + "sub $8, %rsp\nmov %rax, (%rsp)\nxor %ecx, %ecx\n" + base,
+                     get + "push %rax\njmp 1f\n2: nop\njmp 2b\n1: " + base,
+                     get + "push %rax\njmp g\n.globl g\ng: " + base,
+                     get + "push %rax\njmp *g@GOTPCREL(%rip)\n" + base,
+                     get + "push %rax\ncmp %rdi, %rsi\njne h\n" + base,
+                     get.replace("lea", "push %rbp\nmov %rsp, %rbp\nlea") + "mov %rax, 8(%rbp)\nleave\n" + base,
+                     # the callee moves its return address, there or through a register
+                     "f: call g\n" + site + "ret\ng: nop\nadd $5, (%rsp)\nnop\nret\n",
+                     "f: call g\n" + site + "ret\ng: mov %rsp, %rdx\nmov (%rdx), %rcx\nadd $5, %rcx\nmov %rcx, (%rdx)\nret\n",
+                     "f: call g\n" + site + "ret\ng: pop %rcx\nlea 5(%rcx), %rcx\npush %rcx\nret\n"):
+            self.refused(text, hand, cpu="x86-64")
+        after = "movl 9(%edx), %eax\nret\n.long 42\n"
+        for text in ("call t\n" + site + after + "t: endbr32\nmovl (%esp), %edx\nret\n",
+                     "call t\n" + site + after + "t: nop\nmovl (%esp), %edx\nret\n",
+                     "call t\n" + site + after + "t: pushl %ebx\nmovl 4(%esp), %edx\npopl %ebx\nret\n",
+                     "call __x86.get_pc_thunk.dx\n" + site + after,
+                     "call 1f\n1: popl %edx\nmovl v, %ecx\n" + site + after + ".data\nv: .long 1\n",
+                     "call 1f\n1: popl %edx\nleal v-1b(%edx), %ecx\n" + site + after + "v: .long 42\n",
+                     "call 1f\n1: popl %edx\naddl $OFF, %edx\n" + site + "movl (%edx), %eax\nret\n.long 42\n.set OFF, 15\n",
+                     "call 1f\n1: nop\npopl %edx\n" + site + after):
+            self.refused(text, hand, "--32", cpu="pentium4")
+
+    def test_ordinary_functions_are_followed(self):
+        # What compilers and authors write all the time, and what the assembler computes.
+        site = "pshufb %xmm1, %xmm0\n"
+        table = "f: .type f,@function\nlea t(%rip), %rcx\nmov (%rcx), %rax\n.data\nt: .quad f\n.text\n"
+        for text in ("push %rbp\nmov %rsp, %rbp\nand $-64, %rsp\nsub $256, %rsp\n" + site + "leave\nret\n",
+                     "push %rbx\nsub $40, %rsp\n1: " + site + "dec %rdi\njne 1b\nadd $40, %rsp\npop %rbx\nret\n",
+                     "push %rbx\ntest %edi, %edi\nje 2f\n" + site + "2: pop %rbx\nret\n",
+                     "mov %rsp, %r11\nsub $88, %rsp\nand $-32, %rsp\n" + site + "mov %r11, %rsp\nret\n",
+                     "sub $8, %rsp\n" + site + "add $8, %rsp\njmp g\n.type g,@function\ng: ret\n",
+                     site + "jmp memcpy@PLT\n"):
+            self.replaced(table + text, test="xmm", cpu="x86-64")
+        for text in ("call __x86.get_pc_thunk.bx\naddl $_GLOBAL_OFFSET_TABLE_, %ebx\n",
+                     "call 1f\n1: popl %ebx\naddl $_GLOBAL_OFFSET_TABLE_+[.-1b], %ebx\n",
+                     "call 1f\n1: popl %ebx\n" + site + "leal v-1b(%ebx), %ecx\n",
+                     "call t\n1: " + site + "leal v-1b(%ebx), %ecx\n"):
+            n = text.count("pshufb") + 1
+            self.replaced("pushl %ebx\n" + text + site + "popl %ebx\nret\nt: endbr32\nmovl (%esp), %ebx\nret\n.section .rodata\nv: .long 1\n",
+                          "--32", n=n, test="xmm", cpu="pentium4")
 
     def test_tables_do_not_matter(self):
         # The same bytes in a table nobody runs, a jump whose distance the assembler computes, and
@@ -322,6 +393,19 @@ class Asm(unittest.TestCase):
         self.refused(".cfi_startproc\npushl %ebp\n.cfi_adjust_cfa_offset 4\n.cfi_offset %ebp, -8\nmovl %esp, %ebp\n.cfi_def_cfa_register %ebp\n" + site + ".cfi_endproc\n",
                      "too few registers", "--32")
 
+    def test_unwinder_follows_a_register_kept_in_another(self):
+        # .cfi_register: the caller's %rbx is in a register the replacement borrows
+        for site, where, cpu in (("ptest (%rdi), %xmm0", "%rax", "x86-64"), ("pshufb %xmm0, %xmm1", "%xmm2", "x86-64"),
+                                 ("pdep %rdx, %rsi, %rdi", "%rax", "ivybridge")):
+            for again, n in (("", 1), (".cfi_restore %rbx\n", 0), (".cfi_offset %rbx, -16\n", 0)):
+                text = (".cfi_startproc\nmovq %rbx, {0}\n.cfi_register %rbx, {0}\n{2}{1}\nmovq {0}, %rbx\n.cfi_restore %rbx\nret\n.cfi_endproc\n"
+                        .format(where, site, again))
+                self.replaced(text, test="xmm" if cpu == "x86-64" else "gpr", cpu=cpu)
+                out = subprocess.run(["objdump", "--dwarf=frames", os.path.join(self.d, "out.o")], check=True, stdout=subprocess.PIPE).stdout.decode()
+                self.assertEqual(len(re.findall(r"(?s)remember_state.*DW_CFA_offset: r3 .*restore_state", out)), n, site + again)
+        self.refused(".cfi_startproc\npushq %rbp\n.cfi_adjust_cfa_offset 8\nmovq %rsp, %rbp\n.cfi_def_cfa_register %rbp\nmovq %rbx, %xmm2\n"
+                     ".cfi_register %rbx, %xmm2\npshufb %xmm0, %xmm1\n.cfi_endproc\n", "too few registers", cpu="x86-64")
+
     # ---- the compiler wrapper ----
     def test_compiler_wrapper(self):
         clang = os.environ.get("CLANG", "clang-18")
@@ -359,8 +443,13 @@ class Asm(unittest.TestCase):
         # every other way to name the file or our assembler
         self.file("args", "-c none2.s -o x.o")
         self.file("none2.s", ".globl f\nf: tzcnt %rdi, %rax\n ret\n")
+        with open(self.d + "/crlf", "wb") as f:
+            f.write(b"-c none2.s\r\n-o x.o\r\n")
+        self.file("tabs", "none2.s\t-c\t-o\tx.o")
+        self.file("quoted", "-c 'none2.s' -o x.o")
+        self.file("nested", "@args\n")
         for a in (["-x", "assembler", "-c", "-", "-o", "x.o"], ["-c", "-o", "x.o", "--", "none2.s"], ["-B/usr/bin", "-c", "none2.s", "-o", "x.o"],
-                  ["-B", "/usr/bin", "-c", "none2.s", "-o", "x.o"], ["-integrated-as", "-c", "none2.s", "-o", "x.o"], ["@args"]):
+                  ["-B", "/usr/bin", "-c", "none2.s", "-o", "x.o"], ["-integrated-as", "-c", "none2.s", "-o", "x.o"], ["@args"], ["@crlf"], ["@tabs"], ["@quoted"], ["@nested"]):
             with open(self.d + "/none2.s") as f:
                 r = subprocess.run([cc, clang, *a], cwd=self.d, env=env, stdin=f, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.assertEqual(r.returncode, 0, (a, r.stderr))

@@ -54,16 +54,18 @@ inline void Rewriter::xBegin(const XPlan &P) {
   Frame += C.Is64 ? 128 : 0;
   put(sized("LEA", ptr(), "r"), cat({{r(SP, ptr())}, stack(-Frame)}));
   moved(Frame);
-  for (unsigned K = 0; K < P.X.size(); ++K)
-    put("MOVUPSmr", cat({stack(16 * (P.Data + K)), {x(P.X[K])}}));
-  Described = hasUnfinishedDwarfFrameInfo() && any_of(P.G, [&](int R) { return callersValue(R); });
+  Described = hasUnfinishedDwarfFrameInfo() && (any_of(P.G, [&](int R) { return !callersValues(r(R, ptr())).empty(); }) ||
+                                                any_of(P.X, [&](int R) { return !callersValues(x(R)).empty(); }));
   if (Described)
     MCELFStreamer::emitCFIRememberState(At);
+  for (unsigned K = 0; K < P.X.size(); ++K) {
+    put("MOVUPSmr", cat({stack(16 * (P.Data + K)), {x(P.X[K])}}));
+    describe(x(P.X[K]), 16 * (P.Data + K));
+  }
   for (unsigned K = 0; K < P.G.size(); ++K) {
     const int64_t O = 16 * (P.Data + P.X.size()) + K * W;
     put(sized("MOV", ptr(), "mr"), cat({stack(O), {r(P.G[K], ptr())}}));
-    if (Described && callersValue(P.G[K]))
-      MCELFStreamer::emitCFIRelOffset(dwarf(P.G[K]), O, At);
+    describe(r(P.G[K], ptr()), O);
   }
   if (P.Flags) {
     put(C.Is64 ? "PUSHF64" : "PUSHF32", {});
@@ -217,11 +219,11 @@ inline bool Rewriter::expandXmm(const MCInst &I, const Site &S, bool Dry, std::s
         P.G.push_back(R);
   }
   if (hasUnfinishedDwarfFrameInfo() && cfa().Reg != spDwarf())
-    for (int R : P.G)
-      if (callersValue(R)) {
-        Why = "too few registers that the unwinder does not need";
-        return false;
-      }
+    if (any_of(P.G, [&](int R) { return !callersValues(r(R, ptr())).empty(); }) ||
+        any_of(P.X, [&](int R) { return !callersValues(x(R)).empty(); })) {
+      Why = "too few registers that the unwinder does not need";
+      return false;
+    }
   if (P.X.size() < need.T + Load || P.G.size() < need.G || (Mn.ends_with("b") && Pinsr && P.G[0] > BX) ||
       (Mn == "pextrb" && need.G && P.G[0] > BX)) {
     Why = "too few free registers";
