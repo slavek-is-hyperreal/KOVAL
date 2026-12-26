@@ -20,7 +20,7 @@ signed statement ([provenance.md](provenance.md)). It is not part of the cache k
 |---|---|---|---|
 | `off` | not compared, also not later | not compared | nothing is said |
 | `warn` (default) | the build goes on, with a warning | refused | the build goes on, and it is said |
-| `deny` | refused, `KV-G0001` | refused, `KV-G0001` | refused, `KV-G0002` |
+| `deny` | refused, `KV-G0001` | refused, `KV-G0001` | refused, `KV-G0002`; also when an advisory about a crate, or the version of a crate, cannot be read |
 
 The administrator sets the lowest policy (`KOVAL_GUARD_POLICY` in `/etc/koval/server.env`). A build (`koval build --guard deny`)
 a project (`koval.toml`) and a recipe can only be stricter:
@@ -29,6 +29,13 @@ a project (`koval.toml`) and a recipe can only be stricter:
 [guard]
 policy = "deny"
 ```
+
+**Parts that only tests use.** A vulnerability in a crate that nothing but the tests of the project use (a dev-dependency, or what only such a
+one needs) is a warning also under `deny`, and so is one that cannot be read: `cargo build` leaves it out of the program. It is shown as "only the tests use it"
+(`tests_only` in `--json`). Build scripts, procedural macros and their dependencies run during the build and count like all others, and a
+malicious package always refuses. Guard reads this from the manifests, without running anything. When they do not make it certain (a
+`[patch]`, a workspace inside the workspace, member patterns other than `folder/*`, a `.cargo/config.toml` that changes where crates come from), every crate counts
+as an ordinary one.
 
 Notices such as "unmaintained" are shown and never refuse. A dependency from git that has the name and version of an affected
 crate is shown as "possibly vulnerable" and does not refuse either: it may have been repaired without a new version.
@@ -44,8 +51,15 @@ koval guard disallow 7       # end it
 
 - One advisory (by any of its names), one version of one part, one program (project, and `--package` or `--binary` when you build
   with them), at most 90 days. The reason is kept in the signed statement of every build it covers.
-- It holds for your own builds. When the server's own policy is `deny`, only an administrator can accept something; with
-  `--all` it holds for everybody who builds the program.
+- **It needs a right of its own, `guard.allow`.** The right to build does not include it, neither here nor inside a build or a plan
+  (`KV-G0003`). Administrators have it; root can give it to a role ([roles.md](roles.md)): `guard.allow:own` for one's own builds,
+  `guard.allow:all` for everybody's. To end one's own exception needs no such right.
+- It holds for your own builds. With `--all` it holds for everybody who builds the program. When the server's own policy is `deny`, only
+  one given with `--all` counts.
+- **It ends with the right of the person who gave it**: when a sign-in shows that the role is gone, when the account is blocked, when
+  root takes the person out of the role file, when the server gets another identity provider, and when a break-glass token is over.
+  Alerts open again then, and `koval guard allowed` says for 30 days why it ended. Giving the right back does not bring the exception
+  back. A role taken away at the identity provider is seen at the person's next sign-in: to end everything at once, block the account.
 - A project cannot accept anything for itself, and a malicious package cannot be accepted by anybody.
 
 ## What was built earlier
@@ -80,6 +94,9 @@ user `koval-advisories`, who can read neither the settings nor the database nor 
 public entry, never a user, a project or what is built. Only what changed is fetched: the list of changes first, then up to 500
 entries one by one, or the whole archive.
 
+A change that the source lists and does not give out is counted (`koval guard status`), and the copy stays as old as the first look at it: after
+`KOVAL_GUARD_MAX_AGE_DAYS` its data are old. A first copy has to say what ten old, well-known advisories say.
+
 A new copy is read completely before it replaces the old one. The old copy stays, with its date, when anything goes wrong, and also
 when the source looks manipulated: when more than 2 percent of the entries disappear or say nothing any more (counted from the most there ever were), or an entry is older
 than the one here. `koval guard status` and the panel show a failed update and old data; `koval guard status` also counts changed entries that the source
@@ -92,7 +109,7 @@ entries are not signed, so the trust is https to the bucket of OSV, and two thin
   Less means: a version, a commit or a package that was affected is not any more, or a vulnerability became a notice. A few such
   corrections each month are usual; `koval guard status` counts them.
 - **One that matters here.** The server remembers what the advisories said about the parts of every build, refused builds included. When
-  they no longer say it of the very same part, the new data count, and it is told: under **Taken back** in `koval guard status` for whoever
+  they no longer say it of the very same part, the new data count, and it is told: under **Taken back** in `koval guard status`, and as a number in the panel, for whoever
   may read the builds of others, for 30 days, and in the event log (`guard.taken_back`). Read the advisory at its address and compare.
 
 **What this cannot notice:** a small number of entries rewritten about parts that were never built here (the number is shown, not which), and data that were

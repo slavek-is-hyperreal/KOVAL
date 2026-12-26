@@ -475,20 +475,30 @@ fn commit_of(c: &Component) -> Option<(&str, &str)> {
     }
 }
 
+/// Whether the entry `id` speaks of this version of a crate, as a build would
+/// be told.
+pub fn finds(db: &Database, id: &str, name: &str, v: &str) -> bool {
+    let of = |a: &&Advisory| a.id == id && !a.withdrawn;
+    db.of_package("crates.io", name).filter(of).any(|a| match_version(a, "crates.io", name, Scheme::Semver, v, false).is_some_and(|m| m.affected == Some(true)))
+}
+
 /// So many bounds and versions of one entry are looked at; the longest real one
 /// has 1407.
 const MAX_PROBED: usize = 5_000;
+
+fn calls_malicious(a: &Advisory) -> bool {
+    a.id.starts_with("MAL-") || a.aliases.iter().any(|n| n.starts_with("MAL-"))
+}
 
 /// Whether the entry `new` speaks of less than `old` did, its earlier state: a
 /// version, a commit or a package that was affected and is not (or no longer
 /// readably) so, or a vulnerability that is now only a notice. An advisory that
 /// gets its first repaired version counts too: from outside it looks the same.
 pub fn says_less(old: &Advisory, new: &Advisory) -> bool {
-    let malicious = |a: &Advisory| a.id.starts_with("MAL-") || a.aliases.iter().any(|n| n.starts_with("MAL-"));
     if old.withdrawn {
         return false;
     }
-    if new.withdrawn || (malicious(old) && !malicious(new)) {
+    if new.withdrawn || (calls_malicious(old) && !calls_malicious(new)) {
         return true;
     }
     let size = |a: &Advisory| a.affected.iter().map(|f| f.versions.len() + f.ranges.iter().map(|r| 1 + r.events.len()).sum::<usize>()).sum::<usize>();
@@ -606,7 +616,9 @@ fn finding(c: &Component, names: BTreeSet<String>, hits: Vec<Hit>, policy: Polic
     }
     let severity = hits.iter().map(|h| h.advisory.severity).filter(|s| *s != Severity::Unrated).min().unwrap_or(Severity::Unrated);
     let summary = hits.iter().find(|h| h.advisory.id == id).unwrap_or(&hits[0]).advisory.summary.clone();
-    let refuses = basis == Basis::Exact && (kind == Kind::Malicious || (policy == Policy::Deny && kind == Kind::Vulnerability));
+    // What only tests use does not get into the program: a warning. A malicious
+    // package refuses there too.
+    let refuses = basis == Basis::Exact && (kind == Kind::Malicious || (policy == Policy::Deny && kind == Kind::Vulnerability && !c.tests_only));
     let aliases = names.into_iter().filter(|n| *n != id).collect();
     Finding { component: c.clone(), id, aliases, kind, severity, summary, fixed, basis, refuses, allowed: None }
 }
@@ -776,9 +788,18 @@ pub fn check_by(inventory: &Inventory, db: Result<&Database, &DbError>, rules: &
         if r.not_compared.iter().any(uncovered) {
             r.reasons.push(Reason::DatabaseMissing);
         }
-        // It may be the entry that calls the package malicious.
-        if r.not_compared.iter().any(|n| n.why == Why::UnreadableEntry) {
+        // What only tests use refuses only when it may be malicious.
+        let harmless = |c: &Component| c.tests_only && !db.is_some_and(|db| db.of_package("crates.io", &c.name).any(|a| !a.withdrawn && calls_malicious(a)));
+        let registry = |n: &&NotCompared| matches!(n.component.source, Source::CratesIo | Source::Debian { .. }) && !harmless(&n.component);
+        // It may be the entry that calls the package malicious; and a range
+        // that cannot be read may be the one that this version is in.
+        if r.not_compared.iter().any(|n| n.why == Why::UnreadableEntry) || r.not_compared.iter().filter(registry).any(|n| n.why == Why::UnreadableRange) {
             r.reasons.push(Reason::DatabaseDamaged);
+        }
+        let odd: Vec<String> = r.not_compared.iter().filter(registry).filter(|n| n.why == Why::UnreadableVersion).map(|n| format!("{} {}", n.component.name, n.component.version.as_deref().unwrap_or("?"))).collect();
+        if !odd.is_empty() {
+            let more = if odd.len() > 5 { format!(" and {} more", odd.len() - 5) } else { String::new() };
+            r.failed.push(Failure { list: "cargo_lock".to_string(), why: super::database::clean(&format!("a version that cannot be read: {}{more}", odd[..odd.len().min(5)].join(", ")), 300) });
         }
         if !r.failed.is_empty() {
             r.reasons.push(Reason::ComponentListUnreadable);

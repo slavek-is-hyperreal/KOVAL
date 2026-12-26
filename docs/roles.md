@@ -53,6 +53,10 @@ name that stands twice or an unknown role is an error with its line, never a gue
   ([api.md](api.md#things-of-others-admin)) and in `koval` only with `--all`. Everywhere else an administrator, too, sees
   and touches only their own things. Someone with the role `auditor` above reads the status and the log of every build,
   but does not get its programs (`artifact.read:all`) and cannot stop it (`job.cancel:all`).
+- **Accepting a known vulnerability is a right of its own**, `guard.allow:own`, or `guard.allow:all` for everybody's builds
+  ([guard.md](guard.md#accepting-an-advisory-for-a-time)). Of the built-in roles only `koval-admin` has it. A role that adds it to
+  building: `"accepter": {"allow": ["guard.allow:own"]}`, given beside `koval-build`; the program needs the ceiling `koval-admin`, as
+  `koval-cli` and `koval-panel` have. With the role, what the person accepted ends too.
 - **The ceiling** of a program cuts every role: without one it is `koval-build`. More than that is only for `koval-cli` and
   `koval-panel`, and for a service where root writes it. A service named without a `ceiling` can only build, whatever role
   the provider gives it. A service never does a dangerous act, such as unblocking somebody, and never makes codes or

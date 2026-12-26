@@ -30,8 +30,9 @@ that were not.
   `deny`, a database older than the limit (default 3 days) stops the build.
 - **Cache hits are judged again** with today's database. The verdict is not part of the cache key.
 - **An exception** names one advisory and one package version in one program, has a reason and an end
-  date at most 90 days ahead, and is recorded in the provenance. The person who builds may grant it for
-  their own programs; under an administrator's `deny` only the administrator may. A malicious package can
+  date at most 90 days ahead, and is recorded in the provenance. It needs a right of its own (owner's
+  decision, 26 Dec 2026): `guard.allow`, which administrators have and root can give to a role; the right to
+  build does not include it. Under an administrator's `deny` only one given for everybody counts. A malicious package can
   never be allowed, by anybody.
 - **Text from advisories is untrusted input** in the panel, the CLI and logs, as project names are.
 

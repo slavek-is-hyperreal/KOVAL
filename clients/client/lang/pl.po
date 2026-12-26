@@ -373,6 +373,14 @@ msgid "Look at: koval guard status. An administrator of the server finds the rea
 msgstr "Zobacz: koval guard status. Administrator serwera znajdzie powód poleceniem: systemctl status koval-advisories."
 
 #: clients/client/src/error.rs
+msgid "Your roles do not have the right guard.allow, which accepting a known advisory needs (HTTP 403). Building alone does not give it."
+msgstr "Twoje role nie dają uprawnienia guard.allow, potrzebnego do zgody na znane ostrzeżenie (HTTP 403). Samo prawo budowania go nie daje."
+
+#: clients/client/src/error.rs
+msgid "Update the part instead, or ask an administrator of the server: they have this right, and root can give it to a role in the role file (docs/roles.md)."
+msgstr "Zaktualizuj tę część albo poproś administratora serwera: administratorzy mają to uprawnienie, a root może je dać roli w pliku ról (docs/roles.md)."
+
+#: clients/client/src/error.rs
 msgid "The server could not be reached."
 msgstr "Nie udało się połączyć z serwerem."
 

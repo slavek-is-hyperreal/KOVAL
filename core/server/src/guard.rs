@@ -9,8 +9,8 @@
 //! - [`known`]: what the data once said about parts here and say no more.
 
 use crate::advisories::check::{self, Basis, DbState, Finding, Kind, Policy, Report, Rules, Settings, Verdict, Why};
-use crate::advisories::components::{own_packages, Component, Inventory, Source};
-use crate::advisories::database::{clean, Database, DbError, Limits, Severity, MANIFEST};
+use crate::advisories::components::{Component, Inventory, Source};
+use crate::advisories::database::{clean, read_bounded, Database, Folder, DbError, Limits, Severity, MANIFEST};
 use crate::advisories::version::{self, Scheme};
 use crate::advisories::{check::Exception, update};
 use crate::queue::Job;
@@ -115,7 +115,7 @@ impl Guard {
     /// one link and one small file are read.
     pub fn refresh(&self) {
         let dir = &self.settings.dir;
-        let now = dir.canonicalize().ok().and_then(|root| Some((root.clone(), crate::advisories::database::read_bounded(&root.join(MANIFEST), 64 << 10).ok()??)));
+        let now = Folder::open(dir).ok().and_then(|f| Some((f.name.clone(), read_bounded(&f.at().join(MANIFEST), 64 << 10).ok()??)));
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         if now.is_some() && *seen == now {
             return;
@@ -197,7 +197,7 @@ pub struct Parts<'a> {
 fn inventory(job: &Job, parts: &Parts) -> Inventory {
     let mut inv = Inventory::default();
     if parts.backend.language().fetch == "cargo" {
-        inv.add_cargo_lock(crate::worker::read_project_file(&parts.root.join("Cargo.lock")), &own_packages(parts.root));
+        inv.add_cargo_lock(crate::worker::read_project_file(&parts.root.join("Cargo.lock")), parts.root);
     } else {
         inv.add_copied_sources();
     }
@@ -208,7 +208,7 @@ fn inventory(job: &Job, parts: &Parts) -> Inventory {
             "gitCommit" => Source::Submodule { repository: crate::advisories::components::repository(&address), commit: clean(&digest, 64) },
             _ => Source::CopiedSource,
         };
-        inv.components.push(Component { name: clean(&format!("[[fetch]] {name}"), 256), version: None, source });
+        inv.components.push(Component { tests_only: false, name: clean(&format!("[[fetch]] {name}"), 256), version: None, source });
     }
     inv.add_project(&job.project, parts.commit);
     inv
@@ -358,7 +358,7 @@ fn said(r: &Report, allowed: &[Exception], db: Option<&Database>) -> GuardReport
     let mut findings: Vec<&Finding> = r.findings.iter().collect();
     // What refuses, then what is open, then the worst; at last by name.
     findings.sort_by(|a, b| {
-        let rank = |f: &Finding| (!f.refuses, f.allowed.is_some(), f.kind, f.severity);
+        let rank = |f: &Finding| (!f.refuses, f.allowed.is_some(), f.kind, f.component.tests_only, f.severity);
         rank(a).cmp(&rank(b)).then_with(|| (&a.component, &a.id).cmp(&(&b.component, &b.id)))
     });
     let shown = |f: &&Finding| GuardFinding {
@@ -373,6 +373,7 @@ fn said(r: &Report, allowed: &[Exception], db: Option<&Database>) -> GuardReport
         update_to: update_to(&r.findings, f),
         possible: f.basis == Basis::SameNameAndVersion,
         refuses: f.refuses,
+        tests_only: f.component.tests_only,
         allowed: f.allowed.and_then(|i| allowed.get(i)).map(|e| GuardAllowed { until: e.until.to_string(), reason: e.reason.clone(), by_admin: e.by_admin }),
         url: url(&f.id),
     };
@@ -417,7 +418,7 @@ pub fn check_lock_command(args: &[String]) -> i32 {
     let settings = Settings { floor: Policy::Deny, dir: PathBuf::from(dir), ..Settings::without_data() };
     let mut inv = Inventory::default();
     let root = Path::new(lock).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    inv.add_cargo_lock(std::fs::read_to_string(lock).map(Some).map_err(|e| e.to_string()), &own_packages(root));
+    inv.add_cargo_lock(std::fs::read_to_string(lock).map(Some).map_err(|e| e.to_string()), root);
     let report = Guard::open(settings).check(&inv, Policy::Deny, &[], crate::clock::unix_now());
     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
     if report.database.state != word(DbState::Ok) || !report.problems.is_empty() || report.verdict == word(Verdict::NothingIdentified) {

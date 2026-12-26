@@ -3,6 +3,11 @@
 //! administrator's own policy is `deny`, only an administrator's counts; theirs
 //! holds for everybody who builds the program. Never for a malicious package
 //! ([`crate::advisories::check`]).
+//!
+//! An exception is only as good as the right (`guard.allow`) of the one who gave
+//! it: it ends when a sign-in shows that the right is gone, when the account is
+//! blocked, when the role file or the identity provider no longer knows the
+//! person, and with the end of a break-glass token.
 
 use crate::advisories::check::Exception;
 use crate::advisories::database::{clean, file_id_ok};
@@ -31,8 +36,81 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             by_admin INTEGER NOT NULL,
             ended_at TEXT,
             FOREIGN KEY(owner) REFERENCES tokens(id)
-         );",
-    )
+         );
+         CREATE INDEX IF NOT EXISTS idx_guard_exceptions_open ON guard_exceptions(owner) WHERE ended_at IS NULL;",
+    )?;
+    // The version before kept this table without the column.
+    let there: bool = conn.query_row("SELECT COUNT(*) > 0 FROM pragma_table_info('guard_exceptions') WHERE name = 'ended_why'", [], |r| r.get(0))?;
+    if !there {
+        conn.execute("ALTER TABLE guard_exceptions ADD COLUMN ended_why TEXT", [])?;
+    }
+    Ok(())
+}
+
+/// Why an exception ended before its day, though nobody withdrew it.
+pub const RIGHT_LOST: &str = "right_lost";
+pub const ACCOUNT_BLOCKED: &str = "account_blocked";
+pub const PROVIDER_CHANGED: &str = "provider_changed";
+/// Said of a break-glass token whose time is over; never stored.
+const TOKEN_OVER: &str = "token_over";
+/// So long an exception that ended this way is shown.
+const DAYS_SHOWN: i64 = 30;
+
+/// The right as one person has it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Held {
+    pub own: bool,
+    pub all: bool,
+}
+
+/// Ends the exceptions of `owner` that are no longer covered by what they hold.
+/// Asked at each request: it only writes when there is something to end.
+pub fn follow_right(conn: &Connection, owner: i64, held: Held, why: &str) -> Result<(), rusqlite::Error> {
+    let ids: Vec<i64> = conn
+        .prepare_cached("SELECT id FROM guard_exceptions WHERE owner = ?1 AND ended_at IS NULL AND ((by_admin = 1 AND ?2 = 0) OR (by_admin = 0 AND ?3 = 0))")?
+        .query_map(params![owner, held.all, held.own || held.all], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    for id in ids {
+        conn.execute("UPDATE guard_exceptions SET ended_at = ?2, ended_why = ?3 WHERE id = ?1", params![id, clock::now_stored(), why])?;
+        note(conn, "guard.allow_ended", Some(owner), None, &id.to_string());
+    }
+    Ok(())
+}
+
+/// At the start and when the role file was read again: people who do not sign
+/// in any more show no lost role by themselves. `map`: what is in force.
+pub fn follow_file(conn: &Connection, map: &crate::rolemap::RoleMap) -> Result<(), rusqlite::Error> {
+    use crate::rolemap::Scope;
+    let people: Vec<(i64, String, Option<String>, bool)> = conn
+        .prepare("SELECT id, subject, newest_rights, IFNULL(admin, 0) FROM tokens LEFT JOIN act_people ON person = id WHERE subject IS NOT NULL AND id IN (SELECT owner FROM guard_exceptions WHERE ended_at IS NULL)")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<Result<_, _>>()?;
+    for (owner, subject, brought, admin) in people {
+        let holds = |scope: Scope| {
+            // Of a provider that does not say when a token was made nothing is kept.
+            let had = brought.as_deref().is_none_or(|b| b.split(' ').filter_map(|r| r.rsplit_once(':')).any(|(n, s)| n == "guard.allow" && Scope::from_word(s) >= Some(scope)));
+            // An administrator has the right also when the line that is kept is of a
+            // version that did not know it (`acts::follow_file` has looked).
+            admin || map.file_gives(&subject, "guard.allow", scope) || had && map.token_can_give("guard.allow", scope)
+        };
+        follow_right(conn, owner, Held { own: holds(Scope::Own), all: holds(Scope::All) }, RIGHT_LOST)?;
+    }
+    Ok(())
+}
+
+/// Whether an account counts: not blocked, and its token not over.
+fn counts(active: bool, expires_at: Option<String>) -> bool {
+    active && expires_at.is_none_or(|e| clock::parse_stored(&e).is_some_and(|e| clock::now() < e))
+}
+
+/// The exceptions in force today, in one word that changes with them.
+pub fn in_force(conn: &Connection) -> Result<String, rusqlite::Error> {
+    let ids: Vec<Option<i64>> = conn
+        .prepare("SELECT e.id, t.is_active, t.expires_at FROM guard_exceptions e JOIN tokens t ON t.id = e.owner WHERE e.ended_at IS NULL AND e.until >= ?1")?
+        .query_map([clock::today().to_string()], |r| Ok(counts(r.get(1)?, r.get(2)?).then_some(r.get(0)?)))?
+        .collect::<Result<_, _>>()?;
+    let ids: Vec<i64> = ids.into_iter().flatten().collect();
+    Ok(format!("{} {:?}", ids.len(), ids.iter().max()))
 }
 
 /// Reads and checks what somebody asks for. The message is for them.
@@ -106,26 +184,33 @@ pub fn add(conn: &Connection, owner: i64, program: &GuardProgram, e: &Exception)
 /// Those that hold for what `owner` builds of `program`.
 pub fn for_program(conn: &Connection, owner: i64, program: &GuardProgram) -> Result<Vec<Exception>, rusqlite::Error> {
     conn.prepare(
-        "SELECT advisory, component, version, reason, until, by_admin FROM guard_exceptions
-         WHERE ended_at IS NULL AND project = ?1 AND package IS ?2 AND binary IS ?3 AND (owner = ?4 OR by_admin = 1) ORDER BY by_admin DESC, until DESC, id",
+        "SELECT advisory, component, version, reason, until, by_admin, is_active, expires_at FROM guard_exceptions e JOIN tokens t ON t.id = e.owner
+         WHERE ended_at IS NULL AND project = ?1 AND package IS ?2 AND binary IS ?3 AND (owner = ?4 OR by_admin = 1) ORDER BY by_admin DESC, until DESC, e.id",
     )?
     .query_map(params![program.project, program.package, program.binary, owner], |r| {
-        Ok((r.get::<_, String>(4)?, Exception { advisory: r.get(0)?, component: r.get(1)?, version: r.get(2)?, reason: r.get(3)?, until: clock::today(), by_admin: r.get(5)? }))
+        let day = counts(r.get(6)?, r.get(7)?).then_some(r.get::<_, String>(4)?);
+        Ok((day, Exception { advisory: r.get(0)?, component: r.get(1)?, version: r.get(2)?, reason: r.get(3)?, until: clock::today(), by_admin: r.get(5)? }))
     })?
     // A day that cannot be read is no exception.
-    .filter_map(|row| row.map(|(day, e)| clock::parse_date(&day).map(|until| Exception { until, ..e })).transpose())
+    .filter_map(|row| row.map(|(day, e)| day.and_then(|d| clock::parse_date(&d)).map(|until| Exception { until, ..e })).transpose())
     .collect()
 }
 
-/// The exceptions of one person, or of all (`owner` is `None`).
+/// The exceptions of one person, or of all with who gave them (`owner` is
+/// `None`). Also those that lately ended with the right behind them: whoever
+/// relied on one can see why the build is refused.
 pub fn list(conn: &Connection, owner: Option<i64>) -> Result<Vec<GuardException>, rusqlite::Error> {
-    let today = clock::today().to_string();
+    let (today, since) = (clock::today().to_string(), clock::stored(clock::now() - clock::secs(86_400 * DAYS_SHOWN)));
     conn.prepare(
-        "SELECT id, project, package, binary, advisory, component, version, reason, until, made_at, by_admin FROM guard_exceptions
-         WHERE ended_at IS NULL AND (?1 IS NULL OR owner = ?1) ORDER BY until DESC, id DESC LIMIT 1000",
+        "SELECT e.id, project, package, binary, advisory, component, version, reason, until, made_at, by_admin, ended_why, is_active, expires_at, t.id, t.name
+         FROM guard_exceptions e JOIN tokens t ON t.id = e.owner
+         WHERE (ended_at IS NULL OR (ended_why IS NOT NULL AND ended_at >= ?2)) AND (?1 IS NULL OR owner = ?1) ORDER BY ended_at IS NOT NULL, until DESC, e.id DESC LIMIT 1000",
     )?
-    .query_map([owner], |r| {
+    .query_map(params![owner, since], |r| {
         let until: String = r.get(8)?;
+        let ended_why: Option<String> = r.get(11)?;
+        let ended_why = ended_why.or(if counts(r.get(12)?, r.get(13)?) { None } else { Some(TOKEN_OVER.to_string()) });
+        let given_by = if owner.is_none() { Some(format!("{} {}", r.get::<_, i64>(14)?, clean(&r.get::<_, String>(15)?, 100))) } else { None };
         Ok(GuardException {
             id: r.get(0)?,
             program: GuardProgram { project: r.get(1)?, package: r.get(2)?, binary: r.get(3)? },
@@ -133,10 +218,12 @@ pub fn list(conn: &Connection, owner: Option<i64>) -> Result<Vec<GuardException>
             component: r.get(5)?,
             version: r.get(6)?,
             reason: r.get(7)?,
-            active: until >= today,
+            active: ended_why.is_none() && until >= today,
             until,
             made_at: r.get(9)?,
             by_admin: r.get(10)?,
+            ended_why,
+            given_by,
         })
     })?
     .collect()

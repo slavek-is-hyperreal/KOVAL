@@ -95,6 +95,7 @@ fn action(word: &str) -> Text {
         "job.plan" => text!("planning a build"),
         "job.create" => text!("starting a build"),
         "job.cancel" => text!("cancelling a build"),
+        "guard.allow" => text!("accepting a known advisory"),
         "pgo.read" => text!("reading a profile"),
         "pgo.write" => text!("sending a profile"),
         "webhook.create" => text!("adding a webhook"),

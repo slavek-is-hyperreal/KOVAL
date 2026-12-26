@@ -143,9 +143,7 @@ fn locked(conn: &Mutex<Connection>) -> std::sync::MutexGuard<'_, Connection> {
 /// and the exceptions that hold today.
 fn state(conn: &Connection, revision: &str) -> Result<String, rusqlite::Error> {
     let builds: (i64, Option<String>) = conn.query_row("SELECT COUNT(*), MAX(j.finished_at) FROM guard_jobs g JOIN jobs j ON j.id = g.job_id WHERE j.status = 'done'", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let allowed: (i64, Option<i64>) =
-        conn.query_row("SELECT COUNT(*), MAX(id) FROM guard_exceptions WHERE ended_at IS NULL AND until >= ?1", [clock::today().to_string()], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    Ok(format!("{revision}|{builds:?}|{allowed:?}"))
+    Ok(format!("{revision}|{builds:?}|{}", exceptions::in_force(conn)?))
 }
 
 /// Compares when something changed. Returns what to send: per person their
@@ -225,8 +223,9 @@ fn compare(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>,
                 match problems.iter_mut().find(|(p, _)| same_problem(p, f)) {
                     Some((p, list)) => {
                         list.push(b.build.clone());
-                        // Two versions of one part: open as long as one is.
-                        if p.allowed.is_some() && f.allowed.is_none() {
+                        // Two versions of one part: open as long as one is, and
+                        // the one in the program before that of the tests.
+                        if (p.allowed.is_some(), p.tests_only) > (f.allowed.is_some(), f.tests_only) {
                             *p = f.clone();
                         }
                     }

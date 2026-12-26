@@ -1,6 +1,7 @@
 use crate::clock::Timestamp;
 use rusqlite::Connection;
 use schema::Token;
+use crate::guard::exceptions;
 use crate::db;
 use crate::oidc::{self, OidcError, OidcVerifier, Verified};
 use crate::rights::{Kind, Rights};
@@ -333,7 +334,13 @@ fn note_roles(conn: &Connection, row: i64, known: &Verified, newest: &db::Newest
     }
     let iat = known.iat.map(|t| i64::try_from(t).unwrap_or(i64::MAX).min(now + crate::passes::IAT_AHEAD_S));
     // Without a time a token is as new as any, unless others of the person say when.
-    if iat.is_none() && newest.iat.is_some() || iat.zip(newest.iat).is_some_and(|(i, n)| i < n) {
+    let older = iat.is_none() && newest.iat.is_some() || iat.zip(newest.iat).is_some_and(|(i, n)| i < n);
+    // One without a time proves nothing newer, and still takes away.
+    if !older || iat.is_none() {
+        let held = exceptions::Held { own: d.roles_give("guard.allow", Scope::Own), all: d.roles_give("guard.allow", Scope::All) };
+        exceptions::follow_right(conn, row, held, exceptions::RIGHT_LOST)?;
+    }
+    if older {
         return Ok(true);
     }
     // Before the ceiling: whoever is an administrator is one in every program.
@@ -360,6 +367,7 @@ pub fn end_grants_of_others(conn: &Connection, issuer: Option<&str>) -> Result<(
     for row in rows {
         crate::passes::note_build_role(conn, row, false, None, now)?;
         crate::access_request::note_invite_role(conn, row, false, None, now)?;
+        exceptions::follow_right(conn, row, Default::default(), exceptions::PROVIDER_CHANGED)?;
     }
     Ok(())
 }

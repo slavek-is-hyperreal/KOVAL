@@ -95,6 +95,10 @@ pub struct GuardFinding {
     /// Only the name and version agree (a git dependency).
     pub possible: bool,
     pub refuses: bool,
+    /// Only the tests of the project use this part (a dev-dependency): it does
+    /// not get into the program, and does not refuse unless it is malicious.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tests_only: bool,
     #[serde(default, skip_serializing_if = "none")]
     pub allowed: Option<GuardAllowed>,
     pub url: String,
@@ -182,8 +186,15 @@ pub struct GuardException {
     /// Given by an administrator: it holds for everybody who builds this
     /// program, and also when the server's own policy is `deny`.
     pub by_admin: bool,
-    /// `false`: its last day is over.
+    /// `false`: its last day is over, or it ended before (`ended_why`).
     pub active: bool,
+    /// `right_lost`, `account_blocked`, `provider_changed` or `token_over`: it
+    /// ended with the right of the person who gave it. Shown for 30 days.
+    #[serde(default, skip_serializing_if = "none")]
+    pub ended_why: Option<String>,
+    /// Only in the list of everybody's: the number and name of the account.
+    #[serde(default, skip_serializing_if = "none")]
+    pub given_by: Option<String>,
 }
 
 /// `GET /guard/status`.

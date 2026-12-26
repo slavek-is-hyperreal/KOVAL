@@ -30,7 +30,7 @@ pub enum GuardSubcommands {
         #[arg(long)]
         closed: bool,
     },
-    /// Accept one advisory for one version of one package in one program, until a day at most 90 days ahead
+    /// Accept one advisory for one version of one package in one program, until a day at most 90 days ahead. Needs the right guard.allow
     Allow {
         /// The project's https address
         project: String,
@@ -52,7 +52,7 @@ pub enum GuardSubcommands {
         /// Only for builds of this binary (as in `koval build --binary`)
         #[arg(long)]
         binary: Option<String>,
-        /// For everybody who builds this program (administrators only; the only way when the server's policy is "deny")
+        /// For everybody who builds this program (needs the right guard.allow:all, as administrators have; the only way when the server's policy is "deny")
         #[arg(long)]
         all: bool,
     },
@@ -159,9 +159,17 @@ impl Said {
                 let rows = v
                     .iter()
                     .map(|e| {
-                        let end = if e.active { e.until.clone() } else { tr!("{until} (over)", until = e.until) };
+                        let end = match e.ended_why.as_deref() {
+                            None if e.active => e.until.clone(),
+                            None => tr!("{until} (over)", until = e.until),
+                            Some("right_lost") => word!("over: who gave it lost the right").to_string(),
+                            Some("account_blocked") => word!("over: the account of who gave it is blocked").to_string(),
+                            Some("token_over") => word!("over: the break-glass token is over").to_string(),
+                            Some(_) => word!("over: who gave it can no longer sign in").to_string(),
+                        };
                         let who = if e.by_admin { word!("everybody") } else { word!("one person") };
-                        vec![e.id.to_string(), e.advisory.clone(), format!("{} {}", e.component, e.version), program(&e.program), end, who.to_string(), e.reason.clone()]
+                        let who = e.given_by.as_ref().map_or_else(|| who.to_string(), |by| tr!("{who}, given by account {by}", who, by));
+                        vec![e.id.to_string(), e.advisory.clone(), format!("{} {}", e.component, e.version), program(&e.program), end, who, e.reason.clone()]
                     })
                     .collect();
                 table(&["ID", word!("ADVISORY"), word!("PART"), word!("PROGRAM"), word!("UNTIL"), word!("FOR"), word!("WHY")], rows, &[0, 0, 30, 50, 0, 0, 60], p, |_, c| c.to_string())
@@ -285,6 +293,9 @@ fn finding(f: &GuardFinding, p: Painter) -> String {
     let mut out = format!("    {head}  {} ({})\n", one_line(&names.join(", ")), one_line(severity(f)));
     if !f.summary.is_empty() {
         out.push_str(&format!("      \"{}\"\n", one_line(&f.summary)));
+    }
+    if f.tests_only {
+        out.push_str(&format!("      {}\n", tr!("Only the tests of the project use it: it does not get into the program.")));
     }
     let todo = match (f.kind.as_str(), &f.update_to, &f.allowed) {
         (_, _, Some(a)) => tr!("allowed until {until}: {reason}", until = a.until, reason = a.reason),

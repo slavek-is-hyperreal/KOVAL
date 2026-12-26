@@ -41,7 +41,8 @@ fn certain(c: &Component) -> bool {
 pub fn keep(conn: &Connection, components: &[Component], findings: &[GuardFinding]) -> Result<(), rusqlite::Error> {
     for f in findings.iter().filter(|f| super::alerts::alarming(f)) {
         for c in components.iter().filter(|c| c.name == f.component && c.version == f.version && certain(c)) {
-            let part = json(c)?;
+            // The same part, whoever uses it.
+            let part = json(&Component { tests_only: false, ..c.clone() })?;
             let old = of_part(conn, &part)?.into_iter().find(|(_, o, _)| super::alerts::same_problem(o, f));
             if old.as_ref().is_some_and(|(_, o, gone)| o == f && !gone) {
                 continue;
@@ -62,19 +63,21 @@ fn of_part(conn: &Connection, part: &str) -> Result<Vec<(String, GuardFinding, b
 pub fn compare(guard: &Guard, conn: &Connection) -> Result<(), rusqlite::Error> {
     let rows: Vec<(String, String, String, bool)> =
         conn.prepare("SELECT part, advisory, finding, gone_at IS NOT NULL FROM guard_known")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<Result<_, _>>()?;
-    let mut now: BTreeMap<String, Vec<GuardFinding>> = BTreeMap::new();
+    let mut now: BTreeMap<String, (Vec<GuardFinding>, bool)> = BTreeMap::new();
     let tx = conn.unchecked_transaction()?;
     let mut told = Vec::new();
     for (part, name, finding, gone) in rows {
         let (Ok(component), Ok(finding)) = (serde_json::from_str::<Component>(&part), serde_json::from_str::<GuardFinding>(&finding)) else { continue };
         let what = format!("{} ({} {})", finding.id, finding.component, finding.version.as_deref().unwrap_or(""));
-        let found = now.entry(part.clone()).or_insert_with(|| {
+        let (found, undecided) = now.entry(part.clone()).or_insert_with(|| {
             let inventory = Inventory { components: vec![component], failed: Vec::new() };
-            guard.check_whole(&inventory, Policy::Warn, &[], clock::unix_now()).report.findings
+            let whole = guard.check_whole(&inventory, Policy::Warn, &[], clock::unix_now());
+            (whole.report.findings, !whole.undecided.is_empty())
         });
         let still = found.iter().any(|f| f.kind != "notice" && super::alerts::same_problem(f, &finding));
         match (still, gone) {
-            (false, false) => {
+            // Without data about the part nobody took anything back.
+            (false, false) if !*undecided => {
                 tx.execute("UPDATE guard_known SET gone_at = ?3 WHERE part = ?1 AND advisory = ?2", params![part, name, clock::now_stored()])?;
                 told.push((name, what));
             }

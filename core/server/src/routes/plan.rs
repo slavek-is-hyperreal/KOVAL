@@ -74,7 +74,7 @@ pub async fn plan_handler(State(state): State<AppState>, Extension(caller): Exte
         Ok(v) => v,
         Err(r) => return r,
     };
-    if let Err(r) = super::guard::check_request(&state, &payload.options) {
+    if let Err(r) = super::guard::check_request(&state, &caller, &payload.options) {
         return r;
     }
     let Some(slot) = state.plans.slots.acquire(caller.id) else {

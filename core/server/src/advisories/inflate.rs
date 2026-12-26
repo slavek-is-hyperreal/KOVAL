@@ -145,11 +145,17 @@ fn dynamic(bits: &mut Bits) -> Res<(Code, Code)> {
     Ok((Code::new(&all[..literals])?, Code::new(&all[literals..])?))
 }
 
+/// Blocks without any content; an honest file has one or two, to fill a byte.
+const MAX_EMPTY: usize = 1024;
+
 /// The unpacked data, at most `max` bytes.
 pub fn inflate(data: &[u8], max: usize) -> Res<Vec<u8>> {
     let mut bits = Bits { data, at: 0, held: 0, count: 0 };
     let mut out = Vec::new();
+    let mut fixed = None;
+    let mut empty = 0;
     loop {
+        let before = out.len();
         let last = bits.take(1)? == 1;
         match bits.take(2)? {
             0 => {
@@ -168,10 +174,14 @@ pub fn inflate(data: &[u8], max: usize) -> Res<Vec<u8>> {
                 bits.at = from + stored.len();
             }
             1 => {
-                let mut lengths = [8u8; 288];
-                lengths[144..256].fill(9);
-                lengths[256..280].fill(7);
-                block(&mut bits, &mut out, max, &Code::new(&lengths)?, &Code::new(&[5; 32])?)?;
+                if fixed.is_none() {
+                    let mut lengths = [8u8; 288];
+                    lengths[144..256].fill(9);
+                    lengths[256..280].fill(7);
+                    fixed = Some((Code::new(&lengths)?, Code::new(&[5; 32])?));
+                }
+                let (literals, distances) = fixed.as_ref().expect("just made");
+                block(&mut bits, &mut out, max, literals, distances)?;
             }
             2 => {
                 let (literals, distances) = dynamic(&mut bits)?;
@@ -181,6 +191,10 @@ pub fn inflate(data: &[u8], max: usize) -> Res<Vec<u8>> {
         }
         if last {
             return Ok(out);
+        }
+        empty += usize::from(out.len() == before);
+        if empty > MAX_EMPTY {
+            return Err("too many empty blocks");
         }
     }
 }

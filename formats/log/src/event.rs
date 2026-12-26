@@ -128,7 +128,7 @@ words! {
     // plugin's own action, named in `what`.
     Action {
         SelfRead => "self.read", JobRead => "job.read", ArtifactRead => "artifact.read", JobPlan => "job.plan",
-        JobCreate => "job.create", JobCancel => "job.cancel", PgoRead => "pgo.read", PgoWrite => "pgo.write",
+        JobCreate => "job.create", JobCancel => "job.cancel", GuardAllow => "guard.allow", PgoRead => "pgo.read", PgoWrite => "pgo.write",
         WebhookCreate => "webhook.create", WebhookRead => "webhook.read", WebhookDelete => "webhook.delete",
         AccountRead => "account.read", AccountBlock => "account.block", PluginRead => "plugin.read",
         PluginImport => "plugin.import", PluginStop => "plugin.stop", CachePurge => "cache.purge",
