@@ -272,6 +272,23 @@ fn a_failed_build_exits_1_with_its_reason() {
     assert_eq!(failure(&o), (Some(1), "KV-B0001".to_string()));
 }
 
+/// Refused by Guard: nothing was built, so there is nothing to wait for or download.
+#[test]
+fn a_build_that_guard_refused_exits_5_with_the_repair() {
+    let refused = |code: &str| {
+        let status = format!(r#"{{"status":"failed","queued_at":"t","started_at":null,"finished_at":"t","error_msg":"{code}: refused by KOVAL Guard (policy deny): fips204 0.5.1: update it to 0.5.2 or newer","position":null,"job_type":"standard"}}"#);
+        let (url, _) = server(vec![("POST /build", ok(r#"{"id":"j1"}"#)), ("GET /build/j1/log/stream", log_stream("failed")), ("GET /build/j1/status", ok(status))]);
+        let dir = temp("guard-refused");
+        koval(&url, &["build", "https://example.invalid/p", "--profile", &profile(&dir), "--wait"])
+    };
+    for code in ["KV-G0001", "KV-G0002"] {
+        let o = refused(code);
+        let said = text(&o);
+        assert_eq!(o.status.code(), Some(5), "{said}");
+        assert!(said.contains("0.5.2") && !said.contains("job download"), "{said}");
+    }
+}
+
 #[test]
 fn a_job_lost_to_a_server_restart_is_not_the_projects_fault() {
     let d = temp("restarted");

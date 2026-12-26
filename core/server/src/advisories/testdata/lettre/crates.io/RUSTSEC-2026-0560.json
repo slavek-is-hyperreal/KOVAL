@@ -1,0 +1,34 @@
+{
+ "id": "RUSTSEC-2026-0560",
+ "aliases": [
+  "GHSA-q3jf-wmp2-47pg"
+ ],
+ "summary": "STARTTLS response injection allows a man-in-the-middle to forge SMTP replies",
+ "modified": "2026-11-18T09:15:02.378427827Z",
+ "published": "2026-11-17T12:00:00Z",
+ "affected": [
+  {
+   "package": {
+    "name": "lettre",
+    "ecosystem": "crates.io",
+    "purl": "pkg:cargo/lettre"
+   },
+   "ranges": [
+    {
+     "type": "SEMVER",
+     "events": [
+      {
+       "introduced": "0.0.0-0"
+      },
+      {
+       "fixed": "0.11.24"
+      }
+     ]
+    }
+   ],
+   "database_specific": {
+    "informational": null
+   }
+  }
+ ]
+}

@@ -155,7 +155,9 @@ fn row(r: &rusqlite::Row) -> Result<Row, rusqlite::Error> {
         state: State::of_word(&r.get::<_, String>(6)?).ok_or_else(|| broken(6, "state"))?,
         why: r.get(7)?,
         reason: r.get(8)?,
-        grants: serde_json::from_str(&grants).map_err(|_| broken(9, "grants"))?,
+        // A spoiled value gives no right, and does not hide the row: lists
+        // decide which files stay and whose an id is.
+        grants: serde_json::from_str(&grants).unwrap_or_default(),
         imported_at: r.get(10)?,
         changed_at: r.get(11)?,
         changed_by: r.get(12)?,
@@ -283,8 +285,14 @@ impl Policy {
 }
 
 pub fn policy(conn: &Connection) -> Result<Policy, Refused> {
+    readable_policy(conn)?.ok_or_else(|| Refused::Failed("the stored policy cannot be read".into()))
+}
+
+/// `None`: there is one, and it cannot be read. Only for what must go on all
+/// the same: a block, and a new policy.
+pub(super) fn readable_policy(conn: &Connection) -> Result<Option<Policy>, Refused> {
     let text: Option<String> = conn.query_row("SELECT policy FROM plugin_policy", [], |r| r.get(0)).optional()?;
-    text.map_or(Ok(Policy::default()), |t| serde_json::from_str(&t).map_err(|e| Refused::Failed(format!("the stored policy: {e}"))))
+    Ok(text.map_or(Some(Policy::default()), |t| serde_json::from_str(&t).ok()))
 }
 
 pub(super) fn store_policy(conn: &Connection, policy: &Policy, by: By, now: i64) -> Result<(), Refused> {

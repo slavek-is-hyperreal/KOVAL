@@ -51,6 +51,9 @@ pub struct BuildFacts {
     /// The server's build metadata document (SWARog plugin and what it
     /// lowered, time-travel results, submodules), if any.
     pub build_metadata: Option<Value>,
+    /// The verdict of KOVAL Guard on this very job, also when the artifact came
+    /// from the cache.
+    pub guard: Option<Value>,
     pub started_on: Option<String>,
     pub finished_on: Option<String>,
     /// The (algorithm, key id) pairs that will sign this statement. They are
@@ -115,6 +118,9 @@ pub fn build(f: &BuildFacts) -> Value {
     })];
     if let Some(m) = &f.build_metadata {
         byproducts.push(json!({ "name": "koval:build-metadata", "annotations": crate::jcs::with_large_numbers_as_text(m.clone()) }));
+    }
+    if let Some(g) = &f.guard {
+        byproducts.push(json!({ "name": "koval:guard", "annotations": crate::jcs::with_large_numbers_as_text(g.clone()) }));
     }
     let mut statement = json!({
         "_type": STATEMENT_V1,
@@ -192,6 +198,15 @@ mod tests {
         assert_eq!(build(&BuildFacts::default()).pointer(at), None);
         let f = BuildFacts { options: Some(json!({ "make_args": ["A=1"] })), ..Default::default() };
         assert_eq!(build(&f).pointer(at), Some(&json!({ "make_args": ["A=1"] })));
+    }
+
+    #[test]
+    fn the_guard_verdict_is_a_byproduct_of_its_own() {
+        let f = BuildFacts { guard: Some(json!({ "verdict": "found" })), ..Default::default() };
+        let v = build(&f);
+        let all = v.pointer("/predicate/runDetails/byproducts").unwrap().as_array().unwrap();
+        assert_eq!(all.last().unwrap(), &json!({ "name": "koval:guard", "annotations": { "verdict": "found" } }));
+        assert!(!build(&BuildFacts::default()).to_string().contains("koval:guard"));
     }
 
     #[test]

@@ -52,6 +52,7 @@ pub enum Output {
     Profile(Box<schema::HardwareProfile>),
     Document(Value),
     Plugin(Box<crate::plugin::Done>),
+    Guard(Box<crate::guard::Said>),
     Log(Box<crate::eventlog::Done>),
 }
 
@@ -230,6 +231,9 @@ fn plan_human(plan: &schema::plan::BuildPlan, p: Painter) -> String {
     if let Some(key) = &plan.cache.key {
         line(word!("Cache key:"), key.clone());
     }
+    if let Some(g) = &plan.guard {
+        out.push_str(&crate::guard::report_human(g, p));
+    }
     out.push_str(&format!("{}\n", p.bold(word!("Flags, environment and arguments:"))));
     if plan.flags.is_empty() {
         out.push_str(word!("  none\n"));
@@ -279,6 +283,7 @@ impl Output {
             Output::Plan(_) => "build_plan",
             Output::Profile(_) => "hardware_profile",
             Output::Plugin(done) => done.kind(),
+            Output::Guard(said) => said.kind(),
             Output::Log(done) => done.kind(),
             Output::Verified(_) => "verified",
             Output::Document(v) => v.get("type").and_then(|t| t.as_str()).unwrap_or("document"),
@@ -330,6 +335,7 @@ impl Output {
             Output::Plan(plan) => serde_json::to_value(plan).unwrap_or_else(|_| json!({})),
             Output::Profile(profile) => json!({ "profile": profile }),
             Output::Plugin(done) => done.to_json(),
+            Output::Guard(said) => said.to_json(),
             Output::Log(done) => done.to_json(),
             Output::Document(v) => return v.clone(),
         };
@@ -368,11 +374,11 @@ impl Output {
             Output::Jobs(v) => {
                 let rows = v
                     .iter()
-                    .map(|j| vec![j.id.clone(), j.project.clone(), j.git_ref.clone(), words::state(&j.status).to_string(), j.queued_at.clone()])
+                    .map(|j| vec![j.id.clone(), j.project.clone(), j.git_ref.clone(), words::state(&j.status).to_string(), crate::guard::cell(j.guard.as_ref()), j.queued_at.clone()])
                     .collect();
                 // The cells hold the translated words; the colour follows the state.
                 let raw = |word: &str| v.iter().find(|j| one_line(words::state(&j.status)) == word).map_or_else(String::new, |j| j.status.clone());
-                table(&[word!("JOB ID"), word!("PROJECT"), word!("GIT REF"), word!("STATUS"), word!("QUEUED AT")], rows, &[0, 60, 20, 0, 0], p, |col, c| {
+                table(&[word!("JOB ID"), word!("PROJECT"), word!("GIT REF"), word!("STATUS"), "GUARD", word!("QUEUED AT")], rows, &[0, 60, 20, 0, 0, 0], p, |col, c| {
                     if col == 3 { p.status(&raw(c)) } else { c.to_string() }
                 })
             }
@@ -380,7 +386,7 @@ impl Output {
             // Short: the build was just watched; `job status` has the rest.
             Output::JobResult { job, status } => {
                 let about = status.build_metadata.as_ref().map_or_else(String::new, |m| metadata_human(m, job, p));
-                tr!("{job_word} {job}: {state}\n", job_word = p.bold(word!("Job")), job = one_line(job), state = p.status(&one_line(&status.status.status))) + &about
+                tr!("{job_word} {job}: {state}\n", job_word = p.bold(word!("Job")), job = one_line(job), state = p.status(&one_line(&status.status.status))) + &about + &crate::guard::job_human(status, p)
             }
             Output::JobEvent { job, status, position } => match position {
                 Some(pos) => tr!("{job}: {status} (position {pos})\n", job = one_line(job), status = one_line(words::state(status)), pos),
@@ -422,6 +428,7 @@ impl Output {
             Output::Plan(plan) => plan_human(plan, p),
             Output::Profile(profile) => crate::probecmd::human(profile),
             Output::Plugin(done) => done.to_human(),
+            Output::Guard(said) => said.to_human(p),
             Output::Log(done) => done.to_human(p),
             Output::PgoSubmitted { job } => {
                 let bar = "=".repeat(55);
@@ -521,7 +528,7 @@ fn status_human(job: &str, named: &str, s: &JobStatusView, p: Painter) -> String
     if let Some(m) = &s.build_metadata {
         out += &metadata_human(m, named, p);
     }
-    out
+    out + &crate::guard::job_human(s, p)
 }
 
 /// The server's `build_metadata` in a few lines. Every member is optional;
@@ -697,7 +704,7 @@ fn document_human(v: &Value, p: Painter) -> String {
 }
 
 /// ASCII table. `caps[i]` is the maximum width of column i (0 = unlimited).
-fn table(headers: &[&str], rows: Vec<Vec<String>>, caps: &[usize], p: Painter, style: impl Fn(usize, &str) -> String) -> String {
+pub(crate) fn table(headers: &[&str], rows: Vec<Vec<String>>, caps: &[usize], p: Painter, style: impl Fn(usize, &str) -> String) -> String {
     // Cells hold names and URLs that other people chose.
     let rows: Vec<Vec<String>> = rows.into_iter().map(|r| r.iter().map(|c| one_line(c)).collect()).collect();
     let mut widths: Vec<usize> = headers.iter().map(|h| h.chars().count()).collect();
@@ -838,6 +845,7 @@ mod tests {
             queued_at: "2026-01-01T00:00:00Z".into(),
             started_at: None,
             finished_at: None,
+            guard: None,
         }]
     }
 

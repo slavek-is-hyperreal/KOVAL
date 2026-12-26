@@ -414,3 +414,41 @@ fn a_stored_set_is_read_strictly() {
     silent["publishers"][0]["keys"][0].as_object_mut().unwrap().remove("status");
     assert!(read(&silent).is_err(), "a key without its status");
 }
+
+/// The way of a server that lets another process read the package first.
+#[test]
+fn a_file_copied_by_its_place_is_the_file_that_extract_writes() {
+    use koval_plugin_format::package::{copy_entry, Package};
+    for name in ["c", "swarog", "doctor", "chat-notifier"] {
+        let data = valid(name);
+        let folder = Folder::new();
+        let path = folder.file("p", &data);
+        let id = parts_publisher(&data);
+        let set = set_of(&[keys().publisher(&id)]).unwrap();
+        let mut package = Package::open(&path, &set, Purpose::Import).unwrap();
+        let all = package.extract(&folder.0.join("out")).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let copy = |file: &std::fs::File, i: usize| {
+            let mut out = Vec::new();
+            copy_entry(file, all.manifest(), all.manifest_bytes(), all.signatures(), i, &mut out).map(|()| out)
+        };
+        for (i, f) in all.files().iter().enumerate() {
+            assert_eq!(copy(&file, i).unwrap(), std::fs::read(folder.0.join("out").join(&f.stored)).unwrap(), "{name} {i}");
+        }
+        assert!(copy(&file, all.files().len()).is_err());
+        // One byte of the last file: only that one is refused.
+        let last = all.files().len() - 1;
+        let content = std::fs::read(folder.0.join("out").join(last.to_string())).unwrap();
+        let mut bad = data.clone();
+        let at = data.windows(content.len()).rposition(|w| w == content).unwrap();
+        bad[at] ^= 1;
+        let bad = std::fs::File::open(folder.file("bad", &bad)).unwrap();
+        assert!(copy(&bad, last).is_err() && copy(&bad, 0).is_ok(), "{name}");
+        let short = std::fs::File::open(folder.file("short", &data[..at])).unwrap();
+        assert!(copy(&short, last).is_err());
+    }
+}
+
+fn parts_publisher(data: &[u8]) -> String {
+    serde_json::from_slice::<serde_json::Value>(&parts(data).0).unwrap()["publisher"].as_str().unwrap().to_string()
+}

@@ -21,6 +21,7 @@ use super::run;
 use super::store::{is_digest, Store};
 use super::tables::{self, why, Grants, Policy, Row};
 use super::{begin, By, Refused, State};
+use crate::acts::act::quoted;
 use crate::rolemap::Bundle;
 use koval_lang::{text, Text};
 use koval_log::event::{Digest, Ident, Plugin as LogPlugin};
@@ -132,7 +133,8 @@ pub fn state(tx: &Connection, act: &Act) -> Result<Value, Refused> {
             if row.is_blocked() {
                 return Err(Refused::State(State::Blocked));
             }
-            let required = tables::policy(tx)?.names(&row.id);
+            // Unknown when the policy cannot be read: no reason not to block.
+            let required = tables::readable_policy(tx)?.map(|p| p.names(&row.id));
             Ok(json!({"do": "block", "digest": digest, "id": row.id, "version": row.version, "publisher": row.publisher, "from": row.state, "reason": reason, "required": required}))
         }
         Act::Remove { digest } => {
@@ -149,11 +151,16 @@ pub fn state(tx: &Connection, act: &Act) -> Result<Value, Refused> {
                 0 => {}
                 n => return Err(Refused::InUse(n)),
             }
-            Ok(json!({"do": "remove", "digest": digest, "id": row.id, "version": row.version, "publisher": row.publisher, "from": row.state}))
+            // Only a package that today's rules and keys let in comes back.
+            let returns = match readable(tx, digest)? {
+                Some(m) => tables::publishers(tx).is_ok_and(|set| tables::key_state(&set, &m) == KeyState::Active),
+                None => false,
+            };
+            Ok(json!({"do": "remove", "returns": returns, "digest": digest, "id": row.id, "version": row.version, "publisher": row.publisher, "from": row.state}))
         }
         Act::SetPolicy { policy } => {
             check_policy(tx, policy)?;
-            Ok(json!({"do": "policy", "before": tables::policy(tx)?, "after": policy}))
+            Ok(json!({"do": "policy", "before": tables::readable_policy(tx)?, "after": policy}))
         }
         Act::AddPublisher { id, .. } | Act::ReplacePublisher { id, .. } | Act::RenewPublisher { id, .. } | Act::RevokePublisher { id } => publisher_state(tx, act, id),
     }
@@ -161,6 +168,11 @@ pub fn state(tx: &Connection, act: &Act) -> Result<Value, Refused> {
 
 fn find(tx: &Connection, digest: &str) -> Result<Row, Refused> {
     tables::find(tx, digest)?.ok_or(Refused::NotFound)
+}
+
+/// The manifest of a record; `None` when the rules of today refuse it.
+pub fn readable(conn: &Connection, digest: &str) -> Result<Option<Manifest>, rusqlite::Error> {
+    Ok(Manifest::parse(&tables::papers(conn, digest)?.0).ok())
 }
 
 fn authorize_state(tx: &Connection, digest: &str, grants: &Grants) -> Result<Value, Refused> {
@@ -203,10 +215,7 @@ fn authorize_state(tx: &Connection, digest: &str, grants: &Grants) -> Result<Val
     let in_use = tables::in_use(tx, &m.id)?.filter(|r| r.digest != digest);
     let difference = match &in_use {
         None => None,
-        Some(r) => {
-            let old = Manifest::parse(&tables::papers(tx, &r.digest)?.0)?;
-            Some(difference(&old, &m))
-        }
+        Some(r) => readable(tx, &r.digest)?.map(|old| difference(&old, &m)),
     };
     let publisher = publishers.list().iter().find(|p| p.id == m.publisher).map(|p| p.name.clone());
     Ok(json!({
@@ -246,16 +255,16 @@ fn publishers_after(set: &Publishers, act: &Act) -> Result<Publishers, Refused> 
     Ok(set)
 }
 
-/// The plugins that a new set of publishers blocks. Every change of the set
-/// can revoke a key, not only a revocation.
-fn blocked_by(tx: &Connection, set: &Publishers) -> Result<Vec<Row>, Refused> {
-    let mut rows = tables::list(tx)?;
-    rows.retain(|r| !r.is_blocked());
+/// The plugins of `publisher` that the new set blocks, and whether their record
+/// cannot be read. Every change of the set can revoke a key, not only a
+/// revocation. A manifest that the rules of today refuse says nothing about its
+/// keys any more: it is blocked, and never stops the act.
+fn blocked_by(tx: &Connection, set: &Publishers, publisher: &str) -> Result<Vec<(Row, bool)>, Refused> {
     let mut blocked = Vec::new();
-    for row in rows {
-        let manifest = Manifest::parse(&tables::papers(tx, &row.digest)?.0)?;
-        if tables::key_state(set, &manifest) > KeyState::Retired {
-            blocked.push(row);
+    for row in tables::list(tx)?.into_iter().filter(|r| r.publisher == publisher && !r.is_blocked()) {
+        let manifest = readable(tx, &row.digest)?;
+        if manifest.as_ref().is_none_or(|m| tables::key_state(set, m) > KeyState::Retired) {
+            blocked.push((row, manifest.is_none()));
         }
     }
     Ok(blocked)
@@ -273,7 +282,7 @@ fn publisher_state(tx: &Connection, act: &Act, id: &str) -> Result<Value, Refuse
         return Err(Refused::NotFound);
     }
     let after = publishers_after(&before, act)?;
-    let blocks: Vec<Value> = blocked_by(tx, &after)?.into_iter().map(|r| json!({"digest": r.digest, "id": r.id, "version": r.version})).collect();
+    let blocks: Vec<Value> = blocked_by(tx, &after, id)?.into_iter().map(|(r, unreadable)| json!({"digest": r.digest, "id": r.id, "version": r.version, "unreadable": unreadable})).collect();
     let what = match act {
         Act::AddPublisher { .. } => "add_publisher",
         Act::ReplacePublisher { .. } => "replace_publisher",
@@ -284,12 +293,6 @@ fn publisher_state(tx: &Connection, act: &Act, id: &str) -> Result<Value, Refuse
 }
 
 // ------------------------------------------------------------------- text
-
-/// Words of an author or an administrator, in quotation marks. Nothing is
-/// cut; characters that hide something never got into a stored text.
-fn quoted(words: &str) -> String {
-    format!("\"{}\"", words.replace('"', "'"))
-}
 
 fn word<'a>(state: &'a Value, field: &str) -> &'a str {
     state[field].as_str().unwrap_or("")
@@ -315,13 +318,19 @@ pub fn text(state: &Value) -> Vec<Text> {
             out.push(text!("Builds that use it now are cancelled. No new one uses it. Programs built with it are not given out any more unless a person insists for one job."));
             if state["required"] == true {
                 out.push(text!("The policy requires this plugin: builds that need it will fail."));
+            } else if state["required"].is_null() {
+                out.push(text!("The stored policy cannot be read, so it is not known whether it requires this plugin."));
             }
             out.push(text!("The way back: authorize it again."));
         }
         "remove" => {
             out.push(text!("Remove the plugin {id} {version}, signed by {publisher}. Digest: {digest}", id, version, publisher, digest));
             out.push(text!("Its files are deleted. Its manifest and signatures are kept, so that old statements can be explained. Stored results of it are not used again."));
-            out.push(text!("The way back: import its package again and authorize it."));
+            out.push(if state["returns"] == true {
+                text!("The way back: import its package again and authorize it.")
+            } else {
+                text!("There is no way back: a key that signed it is no longer active, or its manifest breaks a rule of today, so its package would be refused.")
+            });
         }
         "policy" => policy_text(state, &mut out),
         _ => publisher_text(state, &mut out),
@@ -336,7 +345,10 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
         out.push(text!("ATTENTION: this package was blocked. The reason then: {reason}. Your consent takes the block back, also for the programs built with it.", reason = quoted(word(state, "reason"))));
     }
     let d = &state["difference"];
-    if d.is_object() {
+    if d.is_null() && state["in_use"].is_object() {
+        out.push(text!("It replaces the version in use, {version}, which is switched off.", version = word(&state["in_use"], "version")));
+        out.push(text!("ATTENTION: what is new against that version cannot be shown: the record of it breaks a rule of today."));
+    } else if d.is_object() {
         if d["older"] == true {
             out.push(text!("ATTENTION: it is OLDER than the version in use, {version}.", version = word(d, "version")));
         }
@@ -400,6 +412,10 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
 fn policy_text(state: &Value, out: &mut Vec<Text>) {
     out.push(text!("Change what builds must use."));
     for (side, after) in [(&state["before"], false), (&state["after"], true)] {
+        if side.is_null() {
+            out.push(text!("The policy until now cannot be read."));
+            continue;
+        }
         let list = |field: &str| match strings(side, field) {
             l if l.is_empty() => "-".to_string(),
             l => l.join(", "),
@@ -439,9 +455,14 @@ fn publisher_text(state: &Value, out: &mut Vec<Text>) {
             out.push(text!("Key: {keyid}, state: {status}", keyid = word(k, "keyid"), status = word(k, "status")));
         }
     }
-    let blocks: Vec<String> = items(state, "blocks").iter().map(|b| format!("{} {}", word(b, "id"), word(b, "version"))).collect();
-    if !blocks.is_empty() {
-        out.push(text!("These plugins are blocked by it: {blocks}", blocks = blocks.join(", ")));
+    let blocks = |unreadable: bool| -> Vec<String> {
+        items(state, "blocks").iter().filter(|b| b["unreadable"] == unreadable).map(|b| format!("{} {}", word(b, "id"), word(b, "version"))).collect()
+    };
+    if !blocks(false).is_empty() {
+        out.push(text!("These plugins are blocked by it: {blocks}", blocks = blocks(false).join(", ")));
+    }
+    if !blocks(true).is_empty() {
+        out.push(text!("The records of these plugins break a rule of today, so their keys cannot be told; they are blocked too: {blocks}", blocks = blocks(true).join(", ")));
     }
     if after.is_null() {
         out.push(text!("There is no way back: the publisher needs new keys and a new file."));
@@ -541,9 +562,9 @@ pub fn apply(tx: &Connection, act: &Act, seen: &Value, by: By, now: i64) -> Resu
         Act::SetPolicy { policy } => tables::store_policy(tx, policy, by, now)?,
         Act::AddPublisher { id, .. } | Act::ReplacePublisher { id, .. } | Act::RenewPublisher { id, .. } | Act::RevokePublisher { id } => {
             let set = publishers_after(&tables::publishers(tx)?, act)?;
-            let blocked = blocked_by(tx, &set)?;
+            let blocked = blocked_by(tx, &set, id)?;
             tables::store_publishers(tx, &set, id, by, now)?;
-            for row in blocked {
+            for (row, _) in blocked {
                 tables::set_blocked(tx, &row.digest, why::PUBLISHER, None, by, now)?;
                 after.at_once.extend(run::end_jobs(tx, &row.digest, BLOCKED)?);
             }

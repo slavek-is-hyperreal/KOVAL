@@ -1,0 +1,12 @@
+[Unit]
+Description=KOVAL Guard: the public advisories, every hour and after a start of the computer
+
+[Timer]
+OnBootSec=1min
+OnCalendar=hourly
+# not everybody at the full hour
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
