@@ -370,7 +370,8 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
                 let scope = if scope == ALL { LogScope::All } else { LogScope::Own };
                 match &caller.pass {
                     None => log.access(caller.id, name, scope, true, job.as_deref()),
-                    Some(p) if job.is_none() || p.job_id == job => log.access_by_pass(p.id, Some(p.owner), name, job.as_deref()),
+                    // Its own build, or a row that is about none.
+                    Some(p) if !about_a_build(row) || job.is_some() && p.job_id == job => log.access_by_pass(p.id, Some(p.owner), name, job.as_deref()),
                     // The handler answers "not found".
                     Some(p) => log.access_by_pass(p.id, None, name, None),
                 }
@@ -402,6 +403,10 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     response
 }
 
+fn about_a_build(row: &Route) -> bool {
+    row.path.trim_start_matches("/admin").starts_with("/build/:id/")
+}
+
 /// The job in the address, as the handler will read it: `%35` is `5`. A look
 /// for one job in everybody's log is a look at that job.
 async fn job_of(row: &Route, request: &mut Request) -> Option<String> {
@@ -409,7 +414,7 @@ async fn job_of(row: &Route, request: &mut Request) -> Option<String> {
         let axum::extract::Query(asked) = request.extract_parts::<axum::extract::Query<Vec<(String, String)>>>().await.ok()?;
         return asked.into_iter().find(|(name, _)| name == "job").map(|(_, id)| id);
     }
-    if !row.path.trim_start_matches("/admin").starts_with("/build/:id/") {
+    if !about_a_build(row) {
         return None;
     }
     let params = request.extract_parts::<RawPathParams>().await.ok()?;

@@ -336,6 +336,8 @@ async fn a_line_that_an_install_pass_made_says_so() {
     for id in [other.as_str(), MISSING] {
         assert_eq!(w.status(&format!("/build/{id}/binary"), &pass).await, 404);
     }
+    // An address that names no build at all.
+    assert_eq!(w.status("/build/%ff/binary", &pass).await, 400);
     // Another build than its own: nothing in that story, and nothing that Alice did.
     let story = w.all(&format!("/build/{other}/events"), ALICE).await;
     assert_eq!(names(&story), ["job.created", "access"], "{story:#?}");
@@ -344,7 +346,7 @@ async fn a_line_that_an_install_pass_made_says_so() {
     assert!(hers.iter().all(|e| e["action"] != "artifact.read"), "{hers:#?}");
     // It is written: refused, by the number of the pass, without the build.
     let refused = w.all("/admin/events?event=access&result=refused", ADMIN).await;
-    assert_eq!(refused.len(), 2);
+    assert_eq!(refused.len(), 3);
     for e in &refused {
         assert_eq!((&e["action"], &e["grant"], e.get("job"), e.get("person")), (&json!("artifact.read"), &json!(number), None, None), "{e:#}");
     }
