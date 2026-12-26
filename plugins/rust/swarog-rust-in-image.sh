@@ -1,6 +1,8 @@
 #!/bin/bash
 # Runs inside the Rust guest image while build-rust-image.sh builds it: compiles the SWARog plugin against
 # the LLVM sources of the image's rustc, compiles the RUSTC_WRAPPER, and tests both with the real cargo.
+# swarog-as, the assembler for the .s and .S files of build scripts, is built against Debian's LLVM 19
+# (rustc's LLVM is not installed as a library to link with); it does not touch what rustc compiles.
 # Any failure (the plugin does not load, does not lower, or changes a result) fails the image build.
 # Inputs: /tmp/sw/{swarog-src,fixture,llvm-src}.tar and the variables checked below.
 set -euo pipefail
@@ -11,6 +13,7 @@ for t in swarog-src fixture llvm-src; do tar -xf $t.tar; done
 D=/usr/lib/koval/swarog
 PLUGIN=$D/SWARogLower-rustc.so
 WRAPPER=$D/bin/swarog-rustc
+ASSEMBLER=$D/bin/swarog-as
 RUSTC=$(command -v rustc)
 die() { echo "swarog image build: $*" >&2; exit 1; }
 quiet() { "$@" > step.log 2>&1 || { tail -60 step.log >&2; die "failed: $*"; }; }
@@ -46,10 +49,21 @@ comm -23 plugin-needs.txt llvm-defined.txt > missing.txt
 [ ! -s missing.txt ] || { c++filt < missing.txt >&2; die "rustc's LLVM does not export these symbols of the plugin"; }
 quiet rustc --edition 2021 --test swarog/rustc-wrapper/src/main.rs -o wrapper-tests
 quiet ./wrapper-tests
-export KOVAL_IMAGE_RUSTC=$RUSTC KOVAL_IMAGE_PLUGIN=$PLUGIN
+export KOVAL_IMAGE_RUSTC=$RUSTC KOVAL_IMAGE_PLUGIN=$PLUGIN KOVAL_IMAGE_AS=$ASSEMBLER
 quiet rustc --edition 2021 --crate-name swarog_rustc -O -C strip=symbols --remap-path-prefix=/tmp/sw=. swarog/rustc-wrapper/src/main.rs -o $WRAPPER
-unset KOVAL_IMAGE_RUSTC KOVAL_IMAGE_PLUGIN
+unset KOVAL_IMAGE_RUSTC KOVAL_IMAGE_PLUGIN KOVAL_IMAGE_AS
 chmod 755 $WRAPPER
+# --- the assembler
+quiet cmake -S swarog -B build-as -DLLVM_DIR=/usr/lib/llvm-19/lib/cmake/llvm -DCMAKE_BUILD_TYPE=Release \
+  -DSWAROG_HELPER_RUSTC="$RUSTC" -DSWAROG_COMMIT="$COMMIT"
+quiet cmake --build build-as -j2 --target swarog-as
+install -m 755 build-as/swarog-as $ASSEMBLER
+# as/ is first on PATH in a SWARog build. The wrapper under this name reads the settings from the control
+# disk and starts swarog-as. A copy, not a link: its name says what it is, also after realpath.
+mkdir -p $D/as
+install -m 755 $WRAPPER $D/as/as
+ln -s as $D/as/x86_64-linux-gnu-as
+# --- end of the assembler
 
 # ---- 3. smoke test: the avx2-demo fixture for an Ivy Bridge, the way guest-build-rust.sh runs it ----
 T=x86_64-unknown-linux-gnu
@@ -102,6 +116,12 @@ for o in 0 3; do
   mv /run/in/swarog-report/*.json repf$o/ || die "FMA: no report"
   grep -Eq '"llvm.fma.f64","action":"lowered"' repf$o/*.json || die "llvm.fma.f64 was not lowered at opt-level $o"
 done
+# --- assembly: gcc and as by name, 64-bit and 32-bit; the environment must not change the settings
+SWAROG_TARGET_FEATURES=+avx,+bmi2,+movbe SWAROG_AS=/bin/false SWAROG_AS_IDENTITY=1 SWAROG_REPORT=/nowhere \
+  bash swarog/test/asm/image-smoke.sh $D /run/in/swarog-report || die "swarog-as does not work"
+mkdir repa
+mv /run/in/swarog-report/asm-*.json repa/ || die "no reports: swarog-as was not used"
+# --- end of assembly
 # The compiler must stay stable: #![feature] is refused with the plugin (E0725) and without it (E0554).
 printf '#![feature(core_intrinsics)]\n#![allow(internal_features)]\npub fn f() {}\n' > feat.rs
 for t in "--target $T:E0725" ":E0554"; do
@@ -129,7 +149,17 @@ cat > /etc/koval/swarog.json <<JSON
   "plugin_sha256": "$(sha256sum $PLUGIN | cut -d' ' -f1)",
   "wrapper_path": "$WRAPPER",
   "wrapper_sha256": "$(sha256sum $WRAPPER | cut -d' ' -f1)",
+  "assembler_sha256": "$(cat $ASSEMBLER $D/as/as | sha256sum | cut -d' ' -f1)",
   "rustc_unstable_flags": "-Z llvm-plugins, -Z allow-features= (RUSTC_BOOTSTRAP=<crate name>, target crates only)",
-  "smoke_test": "avx2-demo for Ivy Bridge at opt-level 0 and 3: 0 instructions outside ivb (check-isa.sh), result equal to scalar; f64 FMA through the bitcode helper: exact; #![feature] refused"
+  "smoke_test": "avx2-demo for Ivy Bridge at opt-level 0 and 3: 0 instructions outside ivb (check-isa.sh), result equal to scalar; f64 FMA through the bitcode helper: exact; swarog-as: gcc and as by name, 64-bit and 32-bit; #![feature] refused"
 }
 JSON
+
+# ---- 5. the build-only packages go, with what came for them: a crate must not find their libraries ----
+export DEBIAN_FRONTEND=noninteractive
+quiet apt-get -y -o APT::Sandbox::User=root purge --auto-remove llvm-19-dev
+grep '^Removing ' step.log
+dpkg --audit > audit.txt
+[ ! -s audit.txt ] || { cat audit.txt >&2; die "packages are broken after the purge"; }
+[ ! -e /usr/lib/llvm-19/include ] || die "LLVM's development files are still in the image"
+$ASSEMBLER --swarog-rules | grep -q shlx || die "swarog-as does not start without them"

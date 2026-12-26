@@ -172,6 +172,8 @@ export PATH=$SHIM:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 PKGS=bash,coreutils,tar,gzip,xz-utils,ca-certificates,git,build-essential,pkg-config,clang,lld,llvm,cmake
 PKGS+=,gcc-aarch64-linux-gnu,gcc-arm-linux-gnueabihf,libc6-dev-arm64-cross,libc6-dev-armhf-cross,musl-tools,iproute2,procps,python3
 # (python3: LLVM's and SWARog's CMake files need it)
+# llvm-19-dev: swarog-as is linked with Debian's LLVM 19. Build-only: swarog-rust-in-image.sh purges it.
+PKGS+=,llvm-19-dev
 # (libc6-dev-*-cross are only Recommends of the gcc cross packages; minbase skips Recommends, and linking needs crt1.o/libc)
 [ -z "${EXTRA_PACKAGES:-}" ] || PKGS+=,$EXTRA_PACKAGES
 rm -f "$OUT.tar"
