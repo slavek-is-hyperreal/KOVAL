@@ -3,11 +3,15 @@
 
 use koval_client::error::{ErrorCode, KovalError};
 use koval_client::text;
+use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 /// Longest answer, in bytes. Room from the start, so that a password leaves no
 /// copies behind while it grows.
 const MAX: usize = 4096;
+
+/// Longest wait for one answer: as long as the administrator's code is good.
+const PATIENCE: Duration = Duration::from_secs(600);
 
 fn no_person() -> KovalError {
     KovalError::new(ErrorCode::UsageGeneric, text!("this needs a person at a terminal"))
@@ -15,7 +19,7 @@ fn no_person() -> KovalError {
 }
 
 #[cfg(unix)]
-pub struct Terminal(std::fs::File);
+pub struct Terminal(std::fs::File, Duration);
 
 #[cfg(unix)]
 impl Terminal {
@@ -24,7 +28,7 @@ impl Terminal {
         if agent {
             return Err(no_person());
         }
-        std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").map(Terminal).map_err(|_| no_person())
+        std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").map(|tty| Terminal(tty, PATIENCE)).map_err(|_| no_person())
     }
 
     pub fn say(&mut self, line: &str) {
@@ -39,8 +43,12 @@ impl Terminal {
         let raw = Raw::start(&self.0).map_err(failed)?;
         write!(self.0, "{prompt} ").and_then(|()| self.0.flush()).map_err(failed)?;
         let mut line = Zeroizing::new(Vec::with_capacity(MAX));
+        let until = Instant::now() + self.1;
         let end = loop {
             let mut b = [0u8];
+            if !typed_before(&self.0, until).map_err(failed)? {
+                break End::Nobody;
+            }
             if self.0.read(&mut b).map_err(failed)? == 0 {
                 break End::Closed;
             }
@@ -79,6 +87,7 @@ impl Terminal {
         match end {
             End::Line => String::from_utf8(std::mem::take(&mut *line)).map(Zeroizing::new).map_err(|_| KovalError::new(ErrorCode::UsageGeneric, text!("what was typed is no text (UTF-8)"))),
             End::Closed => Err(no_person()),
+            End::Nobody => Err(KovalError::new(ErrorCode::Timeout, text!("nobody answered at the terminal for {minutes} minutes", minutes = self.1.as_secs() / 60))),
             End::Interrupt => Err(KovalError::new(ErrorCode::Interrupted, text!("interrupted"))),
         }
     }
@@ -103,6 +112,33 @@ enum End {
     Line,
     Closed,
     Interrupt,
+    Nobody,
+}
+
+/// Waits until there is something to read; false when `until` came first.
+#[cfg(unix)]
+fn typed_before(tty: &std::fs::File, until: Instant) -> std::io::Result<bool> {
+    use std::os::fd::AsRawFd as _;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        // Rounded up, so that the last part of a millisecond is no busy loop.
+        let ms = i32::try_from(left.as_micros().div_ceil(1000)).unwrap_or(i32::MAX);
+        let mut p = libc::pollfd { fd: tty.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one descriptor that is open, and its count.
+        match unsafe { libc::poll(&mut p, 1, ms) } {
+            0 if left.is_zero() => return Ok(false),
+            0 => {}
+            // A system that cannot wait for a terminal so says POLLNVAL: then it
+            // is read without a limit.
+            n if n > 0 => return Ok(true),
+            _ => {
+                let e = std::io::Error::last_os_error();
+                if e.kind() != std::io::ErrorKind::Interrupted {
+                    return Err(e);
+                }
+            }
+        }
+    }
 }
 
 /// The terminal without echo and line editing of its own, until it is dropped.
@@ -173,4 +209,66 @@ pub fn keep_memory_private() -> Result<(), KovalError> {
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::os::fd::{AsRawFd as _, FromRawFd as _};
+
+    /// The far end of a terminal, and the near one.
+    fn pair(patience: Duration) -> (std::fs::File, Terminal) {
+        let (mut far, mut near) = (0, 0);
+        // SAFETY: two places for descriptors, which are then ours alone.
+        unsafe {
+            assert_eq!(libc::openpty(&mut far, &mut near, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), 0);
+            (std::fs::File::from_raw_fd(far), Terminal(std::fs::File::from_raw_fd(near), patience))
+        }
+    }
+
+    fn shows(t: &Terminal) -> bool {
+        // SAFETY: a place for the answer, and an open terminal.
+        unsafe {
+            let mut now: libc::termios = std::mem::zeroed();
+            assert_eq!(libc::tcgetattr(t.0.as_raw_fd(), &mut now), 0);
+            now.c_lflag & libc::ECHO != 0
+        }
+    }
+
+    #[test]
+    fn a_question_nobody_answers_ends_and_gives_the_terminal_back() {
+        use std::io::Write as _;
+        let (mut far, mut near) = pair(Duration::from_millis(600));
+        let begun = Instant::now();
+        // A part of an answer is none, and does not start the time anew.
+        let types = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            far.write_all(b"abc").unwrap();
+            far
+        });
+        // On a thread, so that a question without an end fails here.
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let answer = near.ask("Password:", true).map(drop);
+            let _ = tell.send((answer, near));
+        });
+        let (answer, near) = told.recv_timeout(Duration::from_secs(5)).expect("it waits on");
+        assert_eq!(answer.unwrap_err().code, ErrorCode::Timeout);
+        assert!((Duration::from_millis(600)..Duration::from_secs(5)).contains(&begun.elapsed()), "{:?}", begun.elapsed());
+        assert!(shows(&near));
+        drop(types.join().unwrap());
+    }
+
+    #[test]
+    fn a_terminal_that_goes_away_ends_the_question() {
+        let (far, mut near) = pair(Duration::from_secs(60));
+        let closes = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(far);
+        });
+        let begun = Instant::now();
+        assert!(near.ask("Password:", true).is_err());
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        closes.join().unwrap();
+    }
 }
