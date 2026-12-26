@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Koval contributors
 //
 // Finding 6.1: half values on a 32-bit target without SSE2. The conversion functions of the run-time library return
-// a half in xmm0, code for such a target reads eax. CASE 1 to 8: a half is computed, SWARog must refuse. CASE 0:
+// a half in xmm0, code for such a target reads eax. CASE 1 to 9: a half is computed, SWARog must refuse. CASE 0:
 // what it takes is right (exit 0). The file is compiled for F16C or SSE2.
 #define __MM_MALLOC_H
 #if CASE == 1
@@ -21,6 +21,8 @@ void f(_Float16 *r, const _Float16 *x) { *r = __builtin_sqrtf16(*x); }
 void f(_Float16 *r, const long double *x) { *r = (_Float16)*x; }
 #elif CASE == 8
 void f(_Float16 *r, const _Float16 *x) { *r = __builtin_elementwise_max(x[0], x[1]); }
+#elif CASE == 9
+void f(_Float16 *r, _Atomic _Float16 *x) { *r = __c11_atomic_fetch_add(x, 1.0f16, 5); }
 #else
 #include <immintrin.h>
 int printf(const char *, ...);

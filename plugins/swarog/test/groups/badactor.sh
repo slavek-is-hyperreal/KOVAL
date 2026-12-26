@@ -128,7 +128,7 @@ badactor_round2() {
   done; done
   # 6.1 half values for a 32-bit target without SSE2: a library result would be read from the wrong register
   local k why="needs SSE2 on the target"
-  for k in 1 2 3 4 5 6 7 8; do for o in "-mf16c" "-msse2 -frounding-math"; do
+  for k in 1 2 3 4 5 6 7 8 9; do for o in "-mf16c" "-msse2 -frounding-math"; do
     check "badactor/6.1 a computed half on a target without SSE2 is refused, case $k: $o" bash -c "SWAROG_TARGET_CPU=pentium3 $CLANG -m32 -w -fpass-plugin=$PLUGIN -O2 -fno-math-errno $o -DCASE=$k -c $HERE/badactor6_nosse2.c -o $B/n6.o 2> $B/n6.err; [ \$? != 0 ] && grep -q '$why' $B/n6.err"
   done; done
   # what stays allowed there is right: extensions, compares, moves, and the F16C intrinsics

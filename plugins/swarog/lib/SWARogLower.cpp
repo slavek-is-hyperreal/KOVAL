@@ -1963,6 +1963,8 @@ const Instruction *halfResult(const Function &F) {
       continue;
     if (isa<BinaryOperator, UnaryOperator, FPTruncInst, SIToFPInst, UIToFPInst>(I))
       return &I;
+    if (auto *A = dyn_cast<AtomicRMWInst>(&I); A && A->getOperation() != AtomicRMWInst::Xchg)
+      return &I;
     if (auto *II = dyn_cast<IntrinsicInst>(&I))
       if (!II->getCalledFunction()->getName().starts_with("llvm.x86.") && !II->isAssumeLikeIntrinsic())
         return &I;
