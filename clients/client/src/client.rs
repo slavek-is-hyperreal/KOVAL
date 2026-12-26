@@ -775,6 +775,11 @@ mod tests {
 
     #[test]
     fn new_requires_server_and_token() {
+        // What stands before an @ is no host.
+        for url in ["https://localhost:x@k.example", "https://k.example@other.example", "http://127.0.0.1@other.example"] {
+            let e = ApiClient::new(Some(url.into()), &StaticToken(Some("t".into()))).err().unwrap();
+            assert_eq!(e.code, ErrorCode::UsageGeneric, "{url}");
+        }
         let e = ApiClient::new(None, &StaticToken(Some("t".into()))).err().unwrap();
         assert_eq!(e.code, ErrorCode::ServerNotConfigured);
         let e = ApiClient::new(Some("http://x".into()), &StaticToken(None)).err().unwrap();
