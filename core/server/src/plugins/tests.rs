@@ -1510,13 +1510,11 @@ fn the_consent_leaves_no_part_of_the_manifest_out() {
         }
     };
     let keyid = pairs()[0].ml.keyid();
-    said("c", &["It is a language", "4000 MiB of memory", "77 seconds", "i686-unknown-linux-gnu", "llvm-pass 19", "IT USES THINGS OF A BUILD", keyid, "\"A publisher\"", "Nobody may use these actions of it: c.tool.read"], |m| {
+    said("c", &["It is a language", "4000 MiB of memory", "77 seconds", "i686-unknown-linux-gnu", "llvm-pass 19", "has the address GET /tools, for whoever has the rights: c.tool.read", keyid, "\"A publisher\"", "Nobody may use these actions of it: c.tool.read"], |m| {
         m["resources"] = json!({"min_memory_mib": 4000, "default_timeout_secs": 77});
     });
     said("swarog", &["It is a compiler pass", "It is made for compilers with: llvm-pass 19, llvm-pass 23", "READS AND CHANGES YOUR SOURCE"], |_| {});
-    said("doctor", &["It is a scanner", "It reads files of the types", "uses no such plugin in builds yet", "example.org/look"], |m| {
-        m["renderers"] = json!([{"id": "oxiui", "min_version": "1.0", "required": false, "plugin": {"id": "doctor-view", "version": "1.0.0", "where": "https://example.org/look"}}]);
-    });
+    said("doctor", &["It is a scanner", "It reads files of the types", "uses no such plugin in builds yet", "IT USES THINGS OF A BUILD: job.read", "doctor-view 1.0, \"https://plugins.example.org/doctor-view\""], |_| {});
 }
 
 #[test]
@@ -1526,10 +1524,9 @@ fn wider_rights_of_an_update_are_new_and_ending_ones_are_named() {
     let grants = json!({"doctor.report.read": ["koval-read", "koval-build"]});
     w.act(PLUGIN, &old, json!({"do": "plugin", "grants": grants})).unwrap();
     let (data, digest) = package_with("doctor", "0.1.1", &pairs()[0], |m| {
-        for a in m["api"]["actions"].as_array_mut().unwrap() {
-            assert_eq!((a["name"].as_str(), a["scope"].as_str()), (Some("doctor.report.read"), Some("own")));
-            a["scope"] = json!("all");
-        }
+        let a = &mut m["api"]["actions"][0];
+        assert_eq!((a["name"].as_str(), a["scope"].as_str()), (Some("doctor.report.read"), Some("own")));
+        a["scope"] = json!("all");
     });
     w.put("doctor-0.1.1.kovalplugin", &data);
     w.import("doctor-0.1.1.kovalplugin").unwrap();
