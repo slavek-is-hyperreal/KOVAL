@@ -610,3 +610,25 @@ async fn asking_about_plugins_tells_nothing_and_does_nothing() {
         assert!(no["text"]["en"] != no["text"]["pl"], "{no}");
     }
 }
+
+/// Of a blocked account nothing is known here: its own sign-ins do not change
+/// that into something harmless.
+#[tokio::test]
+async fn what_is_not_known_of_a_blocked_account_stays_unknown() {
+    let n = net(true).await;
+    let id = n.row("mallory", &["koval-read"]).await;
+    {
+        let conn = locked(&n.conn);
+        crate::db::revoke_token(&conn, id).unwrap();
+        conn.execute("DELETE FROM act_people WHERE person = ?1", [id]).unwrap();
+    }
+    let anna = n.admin("koval-cli");
+    for roles in [&[][..], &["koval-read"]] {
+        for path in ["/whoami", "/access/request"] {
+            n.send("GET", path, &n.token("mallory", "koval-cli", roles), "", "").await;
+        }
+        let number = json_of(&n.send("POST", "/acts", &anna, "", &restore(id)).await.2)["number"].as_str().unwrap().to_string();
+        let (_, _, body) = n.send("POST", &format!("/acts/{number}/show"), &anna, "place open", "{}").await;
+        assert!(json_of(&body)["text"]["en"].as_str().unwrap().contains("NOT KNOWN"), "{roles:?}: {body}");
+    }
+}

@@ -76,6 +76,7 @@ pub fn read_settings(get: &dyn Fn(&str) -> Option<String>) -> Result<(crate::oid
              KOVAL_PUBLIC_URL to http(s)://host[:port]; do tego czasu instalator odpowiada 400."
         ));
     }
+    warnings.extend(crate::factors::address_warning(get).map(|w| crate::rolefile::both(&w)));
     Ok((oidc, warnings))
 }
 
@@ -222,26 +223,32 @@ pub fn run(args: &[String]) -> i32 {
             if (what.as_str(), person.as_str()) != ("code", "--person") {
                 return usage();
             }
-            by_root(&|conn| crate::factors::code_by_root(conn, subject))
+            by_root(&|conn, service| crate::factors::code_by_root(conn, subject, service))
         }
         Some("account") => {
             let [what, id] = &args[1..] else { return usage() };
             if what != "unblock" {
                 return usage();
             }
-            by_root(&|conn| crate::factors::unblock_by_root(conn, id).map(|said| vec![said]))
+            by_root(&|conn, _| crate::factors::unblock_by_root(conn, id).map(|said| vec![said]))
         }
         Some("provenance-keys") => crate::provenance::admin(&args[1..]),
         _ => usage(),
     }
 }
 
+/// What a command of root says, or why it did nothing.
+type Said = Result<Vec<Text>, Text>;
+
 /// A command of root on the server's own database, with its answer in the
-/// language of who types it.
-fn by_root(act: &dyn Fn(&rusqlite::Connection) -> Result<Vec<Text>, Text>) -> i32 {
+/// language of who types it. The command is told whose the database is.
+fn by_root(act: &dyn Fn(&rusqlite::Connection, u32) -> Said) -> i32 {
     koval_lang::set(koval_lang::Lang::from_env());
     let db_path = std::env::var("KOVAL_DB").unwrap_or_else(|_| "koval.db".to_string());
-    match open_existing(&db_path).map_err(|e| Text::verbatim(e.to_string())).and_then(|conn| act(&conn)) {
+    match open_existing(&db_path).map_err(|e| Text::verbatim(e.to_string())).and_then(|conn| {
+        let service = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&db_path).map_err(|e| koval_lang::io(&e))?);
+        act(&conn, service)
+    }) {
         Ok(said) => {
             said.iter().for_each(|t| println!("{}", t.show(koval_lang::current())));
             0

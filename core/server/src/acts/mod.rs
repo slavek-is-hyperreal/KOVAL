@@ -156,6 +156,11 @@ pub fn note_person_of(conn: &Connection, person: i64, admin: bool, by_file: bool
         .optional()?;
     let mut new = (admin, by_file, rights.to_string());
     let active: bool = conn.query_row("SELECT is_active FROM tokens WHERE id = ?1", [person], |r| r.get(0)).optional()?.unwrap_or(true);
+    if !active && known.is_none() {
+        // "Not known" is what the text says, and nothing the account does while
+        // it is blocked makes it known.
+        return Ok(());
+    }
     if let (false, Some(old)) = (active, &known) {
         // Somebody blocked cannot make the text about them harmless with a
         // sign-in that brings less.
@@ -182,10 +187,12 @@ fn wider(a: &str, b: &str) -> String {
 /// At the start and when the role file was read again: whoever is no
 /// administrator by it does not count as one that remains. `renumbered`:
 /// everybody has another number now, so nobody of before comes back.
-pub fn follow_file(conn: &Connection, map: Option<&crate::rolemap::RoleMap>, renumbered: bool) -> Result<(), rusqlite::Error> {
+/// `issuer`: the provider in force; people of another one cannot sign in.
+pub fn follow_file(conn: &Connection, issuer: &str, map: Option<&crate::rolemap::RoleMap>, renumbered: bool) -> Result<(), rusqlite::Error> {
     if renumbered {
         conn.execute("DELETE FROM act_people", [])?;
     }
+    conn.execute("UPDATE act_people SET admin = 0 WHERE admin = 1 AND person IN (SELECT id FROM tokens WHERE IFNULL(issuer, '') <> ?1)", [issuer])?;
     // Without a file only tokens give roles.
     let Some(map) = map else {
         return conn.execute("UPDATE act_people SET admin = 0 WHERE by_file = 1", []).map(drop);
@@ -195,8 +202,10 @@ pub fn follow_file(conn: &Connection, map: Option<&crate::rolemap::RoleMap>, ren
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<Result<_, _>>()?;
     for (person, subject, by_file) in rows {
-        // Without roles in the token only the file gives them.
-        if (by_file || !map.reads_roles()) && !map.is_admin_by_file(&subject) {
+        // Without a role in the token that gives it only the file does. Which
+        // role a token brought is not kept: when one of several stops giving
+        // it, the next sign-in shows it.
+        if (by_file || !map.gives_admin_by_token()) && !map.is_admin_by_file(&subject) {
             conn.execute("UPDATE act_people SET admin = 0 WHERE person = ?1", [person])?;
         }
     }
@@ -295,6 +304,14 @@ pub struct Shown {
     /// kept for ever, an address thirty days.
     pub address: String,
     pub until: i64,
+}
+
+/// Whether a change is in the database after COMMIT reported an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    Yes,
+    No,
+    Unknown,
 }
 
 /// What "Refuse" and "I did not ask for this" ended.
@@ -1004,8 +1021,15 @@ impl Engine {
         };
         if let Err(e) = tx.commit() {
             let why = e.to_string();
-            if !Self::kept(conn, wish.id) {
-                return Err(self.undone(conn, &wish, begun, &why, false, ending));
+            match Self::kept(conn, wish.id) {
+                Kept::Yes => {}
+                Kept::No => return Err(self.undone(conn, &wish, begun, &why, false, ending)),
+                Kept::Unknown => {
+                    // No ending in the log: the next start asks the database.
+                    // Until then nobody uses the wish again.
+                    locked(&self.broken).insert(wish.id);
+                    return Err(No::Failed(format!("{} (wish {}): the database does not say whether it was done; restart the server: {why}", wish.act, wish.id)));
+                }
             }
             // An error of COMMIT does not always mean that nothing was kept.
             eprintln!("{} (wish {}): done, though the database reported: {why}\n{} (życzenie {}): wykonane, choć baza danych zgłosiła: {why}", wish.act, wish.id, wish.act, wish.id);
@@ -1020,12 +1044,23 @@ impl Engine {
     }
 
     /// After a COMMIT that reported an error, with nothing left open.
-    fn kept(conn: &Connection, wish: i64) -> bool {
+    fn kept(conn: &Connection, wish: i64) -> Kept {
         if !conn.is_autocommit() {
             let _ = conn.execute_batch("ROLLBACK");
         }
-        let status: Result<String, _> = conn.query_row("SELECT status FROM acts WHERE id = ?1", [wish], |r| r.get(0));
-        matches!(status.as_deref(), Ok("approved"))
+        Self::stored(conn, wish)
+    }
+
+    fn stored(conn: &Connection, wish: i64) -> Kept {
+        // Inside a transaction one sees what is not committed.
+        if !conn.is_autocommit() {
+            return Kept::Unknown;
+        }
+        match conn.query_row("SELECT status = 'approved' FROM acts WHERE id = ?1", [wish], |r| r.get(0)) {
+            Ok(true) => Kept::Yes,
+            Ok(false) => Kept::No,
+            Err(_) => Kept::Unknown,
+        }
     }
 
     /// The change was taken back: the wish is `failed`, also when the
