@@ -140,6 +140,102 @@ msgstr "dowiązanie „{path}” prowadzi przez więcej niż {limit} innych"
 msgid "'{shown}' cannot be written ({e})"
 msgstr "nie da się zapisać „{shown}” ({e})"
 
+#: clients/cli/src/computer.rs
+msgid "koval computer list says whether the server knows it. If it does not, delete {file} and add this computer again."
+msgstr "koval computer list powie, czy serwer go zna. Jeśli nie, usuń {file} i dodaj ten komputer ponownie."
+
+#: clients/cli/src/computer.rs
+msgid "the server at {configured} says that its address is {named}"
+msgstr "serwer pod adresem {configured} podaje, że jego adres to {named}"
+
+#: clients/cli/src/computer.rs
+msgid "If that is the same server, set it here (koval config set-server) to the address it names, or have its administrator set KOVAL_PUBLIC_URL. Otherwise somebody stands between you and the server."
+msgstr "Jeśli to ten sam serwer, ustaw tutaj (koval config set-server) adres, który podaje, albo poproś jego administratora o ustawienie KOVAL_PUBLIC_URL. W przeciwnym razie ktoś stoi między Tobą a serwerem."
+
+#: clients/cli/src/computer.rs
+msgid "If {configured} is your own tunnel (ssh -L) to {named}, add --tunnel. Otherwise do not go on."
+msgstr "Jeśli {configured} to Twój własny tunel (ssh -L) do {named}, dodaj --tunnel. W przeciwnym razie nie idź dalej."
+
+#: clients/cli/src/computer.rs
+msgid "Through the tunnel {configured} to the server {server}."
+msgstr "Przez tunel {configured} do serwera {server}."
+
+#: clients/cli/src/computer.rs
+msgid "This makes a key on THIS COMPUTER for the server {server}. Choose a password for it, at least {least} characters."
+msgstr "Na TYM KOMPUTERZE powstanie klucz do serwera {server}. Wybierz do niego hasło, co najmniej {least} znaków."
+
+#: clients/cli/src/computer.rs
+msgid "koval never asks for your Google, Microsoft or Keycloak password."
+msgstr "koval nigdy nie pyta o hasło do Google, Microsoftu ani Keycloaka."
+
+#: clients/cli/src/computer.rs
+msgid "Password of the new key on this computer:"
+msgstr "Hasło nowego klucza na tym komputerze:"
+
+#: clients/cli/src/computer.rs
+msgid "The same password again:"
+msgstr "Jeszcze raz to samo hasło:"
+
+#: clients/cli/src/computer.rs
+msgid "the two passwords differ"
+msgstr "te dwa hasła się różnią"
+
+#: clients/cli/src/computer.rs
+msgid "no key could be made: {why}"
+msgstr "nie udało się utworzyć klucza: {why}"
+
+#: clients/cli/src/computer.rs
+msgid "One-time code from the server's administrator:"
+msgstr "Jednorazowy kod od administratora serwera:"
+
+#: clients/cli/src/computer.rs
+msgid "the name must be one line of at most 64 characters"
+msgstr "nazwa musi być jednym wierszem, najwyżej 64 znaki"
+
+#: clients/cli/src/computer.rs
+msgid "The server has just started; trying again in {s} s."
+msgstr "Serwer dopiero się uruchomił; następna próba za {s} s."
+
+#: clients/cli/src/computer.rs
+msgid "This code is not valid for you. A code works once, for 10 minutes, and only for the person it was made for."
+msgstr "Ten kod nie działa dla Ciebie. Kod działa raz, przez 10 minut i tylko dla osoby, dla której powstał."
+
+#: clients/cli/src/computer.rs
+msgid "this code is not valid for you; the key was deleted again"
+msgstr "ten kod nie działa dla Ciebie; klucz został usunięty"
+
+#: clients/cli/src/computer.rs
+msgid "Ask the server's administrator for a new code. If you are sure you typed it right, tell them: somebody else may have used it."
+msgstr "Poproś administratora serwera o nowy kod. Jeśli na pewno wpisujesz go dobrze, powiedz o tym: mógł go użyć ktoś inny."
+
+#: clients/cli/src/computer.rs
+msgid "the clock of this computer differs from the server's by {seconds} s"
+msgstr "zegar tego komputera różni się od zegara serwera o {seconds} s"
+
+#: clients/cli/src/computer.rs
+msgid "Set the clock of this computer, or tell the server's administrator. The code is still good."
+msgstr "Ustaw zegar tego komputera albo powiadom administratora serwera. Kod nadal działa."
+
+#: clients/cli/src/computer.rs
+msgid "the server does not take a new key now; the code is still good"
+msgstr "serwer nie przyjmuje teraz nowego klucza; kod nadal działa"
+
+#: clients/cli/src/computer.rs
+msgid "the server's answer was lost, so it is not known whether it took the key: {why}"
+msgstr "odpowiedź serwera nie dotarła, więc nie wiadomo, czy przyjął klucz: {why}"
+
+#: clients/cli/src/computer.rs
+msgid "Ask later: koval computer list. If this computer is not in the list, delete {file} and add it again."
+msgstr "Sprawdź później: koval computer list. Jeśli tego komputera nie ma na liście, usuń {file} i dodaj go ponownie."
+
+#: clients/cli/src/computer.rs
+msgid "ATTENTION: the key on this computer was made for {made_for}, but the server now says that its address is {now}. koval will not use the key there. Ask the server's administrator whether the address was changed."
+msgstr "UWAGA: klucz na tym komputerze powstał dla {made_for}, a serwer podaje teraz adres {now}. koval nie użyje tam tego klucza. Zapytaj administratora serwera, czy adres został zmieniony."
+
+#: clients/cli/src/computer.rs
+msgid "This computer has a key ({id}) that the server does not know as yours."
+msgstr "Na tym komputerze jest klucz ({id}), którego serwer nie zna jako Twojego."
+
 #: clients/cli/src/download.rs
 msgid "matches the server's"
 msgstr "zgodna z serwerem"
@@ -1351,6 +1447,40 @@ msgid "Withdrawn: {id}. A build it had started is being stopped.\n"
 msgstr "Wycofano: {id}. Zaczęte przez niego budowanie jest zatrzymywane.\n"
 
 #: clients/cli/src/render.rs
+msgid ""
+"This computer ({name}) is your second factor at {server} now.\n"
+"Key {key}\n"
+"It lies locked in {file}. Nobody can reset its password: if you forget it, add this computer again.\n"
+msgstr ""
+"Ten komputer ({name}) jest teraz Twoim drugim składnikiem na serwerze {server}.\n"
+"Klucz {key}\n"
+"Leży zamknięty hasłem w {file}. Nikt nie może zresetować tego hasła: jeśli je zapomnisz, dodaj ten komputer ponownie.\n"
+
+#: clients/cli/src/render.rs
+msgid "You have no second factor at {server}.\n"
+msgstr "Nie masz drugiego składnika na serwerze {server}.\n"
+
+#: clients/cli/src/render.rs
+msgid "this computer"
+msgstr "ten komputer"
+
+#: clients/cli/src/render.rs
+msgid "made for another address"
+msgstr "utworzony dla innego adresu"
+
+#: clients/cli/src/render.rs
+msgid "KIND"
+msgstr "RODZAJ"
+
+#: clients/cli/src/render.rs
+msgid "LAST USED"
+msgstr "OSTATNIO UŻYTY"
+
+#: clients/cli/src/render.rs
+msgid "Your number at the identity provider, which the server's administrator needs for a one-time code: {number}\n"
+msgstr "Twój numer u dostawcy tożsamości, którego administrator serwera potrzebuje do jednorazowego kodu: {number}\n"
+
+#: clients/cli/src/render.rs
 msgid "Webhook registered successfully.\n"
 msgstr "Dodano webhook.\n"
 
@@ -1825,6 +1955,30 @@ msgstr "Albo we własnym przepisie, dla `koval build --recipe PLIK`. Żeby go za
 #: clients/cli/src/suggest.rs
 msgid "The project is large and was not searched in full."
 msgstr "Projekt jest duży i nie został przeszukany w całości."
+
+#: clients/cli/src/tty.rs
+msgid "this needs a person at a terminal"
+msgstr "tu potrzebna jest osoba przy terminalu"
+
+#: clients/cli/src/tty.rs
+msgid "Run it in a terminal, without --json and --no-input. A password is never read from a pipe."
+msgstr "Uruchom to w terminalu, bez --json i --no-input. Hasło nigdy nie jest czytane z potoku."
+
+#: clients/cli/src/tty.rs
+msgid "the terminal cannot be used: {why}"
+msgstr "nie można użyć terminala: {why}"
+
+#: clients/cli/src/tty.rs
+msgid "what was typed is no text (UTF-8)"
+msgstr "to, co wpisano, nie jest tekstem (UTF-8)"
+
+#: clients/cli/src/tty.rs
+msgid "interrupted"
+msgstr "przerwano"
+
+#: clients/cli/src/tty.rs
+msgid "the system does not keep the memory of this program private"
+msgstr "system nie chroni pamięci tego programu"
 
 #: clients/cli/src/words.rs
 msgid "done"
@@ -2479,6 +2633,26 @@ msgstr "Twoje kody i przepustki: czekające, w użyciu i właśnie zakończone"
 #: koval --help
 msgid "End a code or pass of yours, and the build it made"
 msgstr "Zakończ swój kod albo przepustkę i budowanie, które z niej powstało"
+
+#: koval --help
+msgid "This computer as your second factor"
+msgstr "Ten komputer jako Twój drugi składnik"
+
+#: koval --help
+msgid "Make a key on this computer and add it as your second factor. Needs a one-time code from the server's administrator, and a terminal"
+msgstr "Tworzy klucz na tym komputerze i dodaje go jako Twój drugi składnik. Potrzebny jest jednorazowy kod od administratora serwera i terminal"
+
+#: koval --help
+msgid "How this computer is called in your list (default: its host name)"
+msgstr "Nazwa tego komputera na Twojej liście (domyślnie nazwa hosta)"
+
+#: koval --help
+msgid "The server is reached through an SSH tunnel, so it names another address than the one configured here. Both are shown"
+msgstr "Połączenie idzie tunelem SSH, więc serwer podaje inny adres niż ustawiony tutaj. Pokazywane są oba"
+
+#: koval --help
+msgid "Your second factors at this server, and whether this computer is one of them"
+msgstr "Twoje drugie składniki na tym serwerze i to, czy jest wśród nich ten komputer"
 
 #: koval --help
 msgid "Track and inspect compilation job histories"
