@@ -52,7 +52,7 @@ impl Guest {
         std::fs::write(ctl.join("env"), words(env)).unwrap();
         std::fs::write(ctl.join("args"), words(args)).unwrap();
         std::fs::write(ctl.join("collect"), "multi\0\0").unwrap();
-        let script = SCRIPT.replace("/run/", &format!("{}/", self.root.display())).replace("/etc/profile.d/", "/nonexistent/");
+        let script = SCRIPT.replace("/run/", &format!("{}/", self.root.display())).replace("/etc/profile.d/", "/nonexistent/").replace("/usr/lib/koval/", &format!("{}/koval/", self.root.display()));
         std::fs::write(self.root.join("build.sh"), script).unwrap();
         let o = Command::new("bash").arg(self.root.join("build.sh")).env_clear().env("PATH", PATH).env("HOME", self.root.join("in")).env("OUT", self.out()).output().unwrap();
         (o.status.success(), text(&o))
@@ -255,4 +255,24 @@ install(TARGETS foo prog RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
     assert_eq!(run_path(&program), "$ORIGIN/lib:$ORIGIN/../lib:/usr/lib");
     let o = Command::new(program).env_clear().output().unwrap();
     assert_eq!(text(&o), head);
+}
+
+/// Which "as" a SWARog build finds first depends on the target alone, not on a
+/// variable of the project that happens to be named like one of the script's.
+#[test]
+fn a_variable_of_the_project_does_not_choose_the_assembler() {
+    if !have(&["make", "gcc"]) {
+        return;
+    }
+    let g = Guest::new(&[("Makefile", "prog:\n\tcommand -v as > prog\n\techo $$I686 >> prog\n\tchmod +x prog\n")]);
+    let tools = g.root.join("koval/swarog");
+    std::fs::create_dir_all(tools.join("as")).unwrap();
+    std::fs::write(tools.join("SWARogLower-llvm19.so"), "").unwrap();
+    std::fs::write(tools.join("as/as"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(tools.join("as/as"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let gcc = text(&Command::new("sh").args(["-c", "command -v gcc g++ || true"]).env("PATH", PATH).output().unwrap());
+    let gcc = gcc.lines().next().unwrap().to_string();
+    let (ok, log) = g.build(&[&format!("CC={gcc}"), &format!("CXX={gcc}"), "KOVAL_SWAROG=1", "I686=1"], &["make"]);
+    assert!(ok, "{log}");
+    assert_eq!(std::fs::read_to_string(g.out().join("prog")).unwrap(), format!("{}\n1\n", tools.join("as/as").display()), "{log}");
 }
