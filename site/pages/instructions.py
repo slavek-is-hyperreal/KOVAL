@@ -24,8 +24,8 @@ N = len(x86map.RUNGS)
 
 # why no function leads to an instruction that the processor lacks: key -> text
 NO_CALL = {
-    "announced": ("Only announced: no processor on sale has it, and none of the calls we measured becomes it.",
-                  "Dopiero zapowiedziana: nie ma jej żaden procesor w sprzedaży i nie zamienia się w nią żadne ze zmierzonych wywołań."),
+    "announced": ("Only announced: no processor on sale has it yet.",
+                  "Dopiero zapowiedziana: nie ma jej jeszcze żaden procesor w sprzedaży."),
     "os": ("For the operating system. Ordinary programs do not call it, so there is nothing to replace.",
            "Dla systemu operacyjnego. Zwykłe programy jej nie wołają, więc nie ma czego zamieniać."),
     "amd": ("Only processors of AMD have or had it, and none of the calls we measured becomes it.", "Mają ją albo miały tylko procesory AMD i nie zamienia się w nią żadne ze zmierzonych wywołań."),
@@ -35,6 +35,7 @@ NO_CALL = {
                  "Nie zamienia się w nią żadne ze zmierzonych wywołań. Kompilator może ją wybrać sam, ale tylko dla procesora, który ją ma; dla innych wybiera coś innego. Zażądać jej może tylko asembler pisany ręcznie."),
     "elsewhere": ("Calls of another language lead to it, but none that we measured in this one.", "Prowadzą do niej wywołania w innym języku, ale żadne ze zmierzonych w tym."),
     "unmeasured": ("A function leads to it, but we could not measure what happens to that function, so we say nothing.", "Prowadzi do niej funkcja, której nie dało się zmierzyć, więc nic nie twierdzimy."),
+    "stay": ("SWARog does not replace it in .S files yet. It stays, and the check of the finished program finds it.", "SWARog nie zamienia jej jeszcze w plikach .S. Zostaje, a kontrola gotowego programu ją znajdzie."),
     "only64": ("Exists only in 64-bit programs.", "Istnieje tylko w programach 64-bitowych."),
 }
 OS = {"SYSTEM", "IO", "IOSTRINGOP", "INTERRUPT", "SYSCALL", "SYSRET", "VTX", "SMAP", "SGX", "TDX", "SEAM"}
@@ -117,7 +118,11 @@ class Map:
                 return "own", None
             if rung.endswith("m32") and self.only64(name):
                 return "none", "only64"
-            return ("ok", None) if name in self.asm and not isinstance(what, tuple) else ("stay", None)
+            if name in self.asm and not isinstance(what, tuple):
+                return "ok", None
+            if self.history.announced(name) or not isinstance(what, tuple) and self.history.category(name) & OS:
+                return "none", "announced" if self.history.announced(name) else "os"
+            return "stay", "stay"
         cell, why = self.counter.state(x.functions, i, what)
         if cell == "unk":
             return "unk", "unmeasured"
@@ -302,7 +307,7 @@ def legend(l):
             (MARKS["never"], ("nothing else would behave the same; the build stops and says so.", "nic innego nie zachowa się tak samo; budowanie zatrzymuje się i to mówi.")),
             (MARKS["bad"], ("a test found another result, a fault to repair.", "test znalazł inny wynik, błąd do naprawienia.")),
             (STAY, ("SWARog does not replace it in .S files. It stays, and the check of the finished program finds it.", "SWARog nie zamienia jej w plikach .S. Zostaje, a kontrola gotowego programu ją znajdzie.")),
-            (NONE, ("the processor lacks it, but none of the calls we measured asks for it. That is no fault of a program: the reason stands beside it.", "procesor jej nie ma, ale nie prosi o nią żadne ze zmierzonych wywołań. To nie wada programu: powód stoi obok.")),
+            (NONE, ("the processor lacks it, and programs like the ones we measured do not ask for it. That is no fault: the reason stands beside it.", "procesor jej nie ma, ale programy takie jak te, które mierzyliśmy, o nią nie proszą. To nie wada: powód stoi obok.")),
             (UNKNOWN, ("we could not measure it, so we say nothing.", "nie dało się tego zmierzyć, więc nic nie twierdzimy."))]
     return '<details class="legend"><summary>%s</summary><ul>%s</ul><p>%s</p></details>' % (
         t(l, "What the marks mean", "Co znaczą oznaczenia"), "".join('<li><b class="%s">%s</b>: %s</li>' % (x[0], x[1 + l], text[l]) for x, text in rows),
@@ -403,8 +408,8 @@ def overview(pages, m, dates, l, p):
     many = why_so_many(m, l)
     pages.add(l, ADDRESS, title, desc, [
         x86map.four_tables(m.ways[:-1], m, "x86", l, p), dates, '<h2 id="sum">%s</h2>' % t(l, "The sum", "Suma"),
-        "<p>%s</p>" % t(l, "A program can ask for an instruction in several ways: by a function of its language, or in an {{?assembly:assembly}} file (.S, only in projects in C and C++). Each way has its own row. The large number says how many work: the processor has the instruction itself, or a {{?replacement:replacement}} takes its place. The small one says how many of them are {{?sure:sure}}. <a href=\"/compat/how/\">How we measure</a>",
-                        "Program może zażądać instrukcji na kilka sposobów: funkcją swojego języka albo w pliku {{?assembly:asemblera}} (.S, tylko w projektach w C i C++). Każdy sposób ma swój wiersz. Duża liczba mówi, ile działa: procesor sam ma tę instrukcję albo jej miejsce zajmuje {{?replacement:zamiennik}}. Mała mówi, ile z nich jest {{?sure:pewnych}}. <a href=\"/pl/compat/how/\">Jak to mierzymy</a>"),
+        "<p>%s</p>" % t(l, "A program can ask for an instruction in several ways: by a function of its language, or in an {{?assembly:assembly}} file (.S, only in projects in C and C++; replacing there works in the development branch). Each way has its own row. The large number says how many work: the processor has the instruction itself, or a {{?replacement:replacement}} takes its place. The small one says how many of them are {{?sure:sure}}. <a href=\"/compat/how/\">How we measure</a>",
+                        "Program może zażądać instrukcji na kilka sposobów: funkcją swojego języka albo w pliku {{?assembly:asemblera}} (.S, tylko w projektach w C i C++; zamienianie w nich działa w gałęzi roboczej). Każdy sposób ma swój wiersz. Duża liczba mówi, ile działa: procesor sam ma tę instrukcję albo jej miejsce zajmuje {{?replacement:zamiennik}}. Mała mówi, ile z nich jest {{?sure:pewnych}}. <a href=\"/pl/compat/how/\">Jak to mierzymy</a>"),
         sum_table(m, names_all, l, p, True),
         '<div id="number"><p>%s</p><p>%s</p></div>' % many,
         "<p>%s</p>" % t(l, "The others are mostly no fault: for %s of the %s no call that we measured asks, in any language." % (x86map.number(sum(kinds.values()), l), total),

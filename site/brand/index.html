@@ -418,13 +418,14 @@ h1:has(.cut), h2:has(.cut) { max-width: none; }
 /* "?" beside a hard word: a finger wide, opens without a script. The box stands under the line, over the text. */
 .p, li:has(.q) { position: relative; }
 .q { display: inline; }
+.k-word { white-space: nowrap; }
 .q::details-content { display: contents; }
 .q:not([open]) > div, .q:not([open])::details-content { display: none; }
 .q > summary { display: inline-block; position: relative; width: 1.45em; height: 1.45em; margin: 0 .1em 0 .3em; background: var(--koval-paper-yellow); color: var(--koval-paper-ink);
   font-size: .82em; font-weight: 700; line-height: 1.45em; text-align: center; vertical-align: .08em; cursor: pointer; list-style: none; }
 .q > summary::-webkit-details-marker { display: none; }
 .q > summary::before { content: ""; position: absolute; top: -.75em; right: -.75em; bottom: -.75em; left: -.75em; }
-.q > div { position: absolute; z-index: 3; left: 0; right: 0; max-width: 40rem; margin-top: .35rem; padding: .7rem .9rem; background: var(--koval-paper-light); color: var(--koval-paper-ink); --link: var(--koval-paper-ink);
+.q > div { position: absolute; white-space: normal; z-index: 3; left: 0; right: 0; max-width: 40rem; margin-top: .35rem; padding: .7rem .9rem; background: var(--koval-paper-light); color: var(--koval-paper-ink); --link: var(--koval-paper-ink);
   border: 2px solid var(--koval-paper-ink); border-left-width: 6px; font-size: 1rem; font-weight: 400; line-height: 1.5; }
 .k-yellow .q > summary { background: var(--koval-paper-ink); color: var(--koval-paper-light); }
 .k-words { padding-top: 1rem !important; }
@@ -701,6 +702,8 @@ h1.k-head .cut { display: inline-block; font-size: clamp(2.3rem, 8vw, 4rem); }
   .x86map .list b { font-size: 1rem; }
   .x86map .list i { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); }
 }
+
+@media (max-width: 23rem) { .x86map .r p { gap: .1rem .15rem; padding-left: .3rem; padding-right: .3rem; } .x86map .list .cpus { padding-left: .3rem; padding-right: .3rem; } }
 
 /* colours of one's own: paper goes, words and lines stay */
 @media (forced-colors: active) {

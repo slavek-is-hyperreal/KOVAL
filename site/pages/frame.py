@@ -95,8 +95,9 @@ def explain(text, l):
             return said
         seen.add(key)
         question, short, _ = words.WORDS[key][l]
-        return ('%s\u2060<details class="q"><summary><span class="sr">%s</span><span aria-hidden="true">?</span></summary><div>%s <a href="%s/words/#%s">%s</a></div></details>'
-                % (said, question, short, PREFIX[l], key, ("More words", "Więcej słów")[l]))
+        first, _, last = said.rpartition(" ")  # the "?" stays on the line of the last word
+        return ('%s<span class="k-word">%s<details class="q"><summary><span class="sr">%s</span><span aria-hidden="true">?</span></summary><div>%s <a href="%s/words/#%s">%s</a></div></details></span>'
+                % (first + " " if first else "", last, question, short, PREFIX[l], key, ("More words", "Więcej słów")[l]))
 
     def paragraph(m):
         if "{{?" not in m.group(2):
