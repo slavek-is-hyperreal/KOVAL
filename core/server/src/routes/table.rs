@@ -4,7 +4,6 @@
 //! request through, so a route cannot be served without its row.
 
 use axum::extract::{DefaultBodyLimit, RawPathParams, Request, State};
-use axum::handler::Handler;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -75,8 +74,14 @@ pub struct Route {
     pub poll: bool,
     /// Room of its own in the rate limit for each address.
     pub by_address: bool,
+    /// Largest body, in bytes.
+    pub body: usize,
     pub(crate) handler: fn(MethodFilter) -> MethodRouter<AppState>,
 }
+
+/// Where a row says nothing else: a build with its hardware profile, the raw
+/// profiles of a program.
+pub const MAX_BODY: usize = 50 * 1024 * 1024;
 
 const fn route(
     method: MethodFilter,
@@ -85,7 +90,7 @@ const fn route(
     foreign: Foreign,
     handler: fn(MethodFilter) -> MethodRouter<AppState>,
 ) -> Route {
-    Route { method, path, access, foreign, again: Again::Nothing, contents: false, pass: false, people_only: false, poll: false, by_address: false, handler }
+    Route { method, path, access, foreign, again: Again::Nothing, contents: false, pass: false, people_only: false, poll: false, by_address: false, body: MAX_BODY, handler }
 }
 
 impl Route {
@@ -107,6 +112,10 @@ impl Route {
     }
     const fn by_address(mut self) -> Route {
         self.by_address = true;
+        self
+    }
+    const fn body(mut self, most: usize) -> Route {
+        self.body = most;
         self
     }
     const fn again(mut self, again: Again) -> Route {
@@ -136,69 +145,6 @@ async fn root() -> &'static str {
     "KOVAL server. The panel is the program koval-panel, the command line is koval.\n"
 }
 
-/// The exchange reads a small body from anybody.
-fn exchange(m: MethodFilter) -> MethodRouter<AppState> {
-    on(m, passes::exchange_handler.layer(DefaultBodyLimit::max(4096)))
-}
-
-/// A project and a ref.
-fn small_make(m: MethodFilter) -> MethodRouter<AppState> {
-    on(m, passes::make_handler.layer(DefaultBodyLimit::max(4096)))
-}
-
-/// A public key and its proof.
-fn factor_add(m: MethodFilter) -> MethodRouter<AppState> {
-    on(m, factors::add_computer_handler.layer(DefaultBodyLimit::max(32 * 1024)))
-}
-
-/// A hardware profile.
-fn profile(m: MethodFilter) -> MethodRouter<AppState> {
-    on(m, install::forge_install_handler.layer(DefaultBodyLimit::max(1024 * 1024)))
-}
-
-/// A password.
-fn small_ask(m: MethodFilter) -> MethodRouter<AppState> {
-    on(m, access::ask_handler.layer(DefaultBodyLimit::max(4096)))
-}
-
-/// A label.
-fn small_invite(m: MethodFilter) -> MethodRouter<AppState> {
-    on(m, access::invite_handler.layer(DefaultBodyLimit::max(4096)))
-}
-
-/// The name of a file.
-fn small_import(m: MethodFilter) -> MethodRouter<AppState> {
-    on(m, plugins::import_handler.layer(DefaultBodyLimit::max(4096)))
-}
-
-/// A wish for a dangerous act; a publisher's file is the longest.
-fn act_ask(m: MethodFilter) -> MethodRouter<AppState> {
-    on(m, acts::ask_handler.layer(DefaultBodyLimit::max(crate::acts::MAX_VALUES + 4096)))
-}
-
-/// A proof.
-fn act_show(m: MethodFilter) -> MethodRouter<AppState> {
-    on(m, acts::show_handler.layer(DefaultBodyLimit::max(64 * 1024)))
-}
-
-/// A proof, a word and a plugin's secrets.
-fn act_approve(m: MethodFilter) -> MethodRouter<AppState> {
-    on(m, acts::approve_handler.layer(DefaultBodyLimit::max(64 * 1024)))
-}
-
-fn act_refuse(m: MethodFilter) -> MethodRouter<AppState> {
-    on(m, acts::refuse_handler.layer(DefaultBodyLimit::max(64 * 1024)))
-}
-
-fn act_disown(m: MethodFilter) -> MethodRouter<AppState> {
-    on(m, acts::disown_handler.layer(DefaultBodyLimit::max(64 * 1024)))
-}
-
-/// An address and a secret.
-fn small_webhook(m: MethodFilter) -> MethodRouter<AppState> {
-    on(m, webhooks::register_webhook_handler.layer(DefaultBodyLimit::max(8192)))
-}
-
 /// An ordinary route gives only the caller's own things, also to an
 /// administrator; things of others have their own row under `/admin`, with
 /// the scope `all` ([`check`]).
@@ -210,7 +156,7 @@ pub static ROUTES: &[Route] = &[
     route(GET, "/log/checkpoint", Public("a tree size and a root hash"), NoObject, h!(provenance::checkpoint_handler)),
     route(GET, "/install/:project", Public("the installer script, without a secret"), NoObject, h!(install::install_script_handler)),
     route(GET, "/probe/static/:arch", Public("the probe program"), NoObject, h!(install::static_probe_handler)),
-    route(POST, "/install-pass", Public("the code in the body is the credential"), NoObject, exchange),
+    route(POST, "/install-pass", Public("the code in the body is the credential"), NoObject, h!(passes::exchange_handler)).body(4096),
     route(GET, "/whoami", Needs(&[("self.read", OWN)]), NoObject, h!(whoami::whoami_handler)),
     route(GET, "/jobs", Needs(&[("job.read", OWN)]), NoObject, h!(jobs::list_jobs_handler)),
     route(GET, "/build/:id/status", Needs(&[("job.read", OWN)]), NotFound, h!(status::status_handler)).with_pass().polled(),
@@ -227,35 +173,35 @@ pub static ROUTES: &[Route] = &[
     route(DELETE, "/guard/exceptions/:id", Needs(&[("job.create", OWN)]), NotFound, h!(guard::end_handler)),
     route(GET, "/build/:id/guard", Needs(&[("job.read", OWN)]), NotFound, h!(guard::build_handler)),
     route(POST, "/plan", Needs(&[("job.plan", OWN)]), NoObject, h!(plan::plan_handler)),
-    route(POST, "/forge/install", Needs(&[("job.create", OWN)]), NoObject, profile).with_pass().again(Again::WhenTheJobStarts),
+    route(POST, "/forge/install", Needs(&[("job.create", OWN)]), NoObject, h!(install::forge_install_handler)).body(1024 * 1024).with_pass().again(Again::WhenTheJobStarts),
     route(POST, "/build/:id/cancel", Needs(&[("job.cancel", OWN)]), NotFound, h!(cancel::cancel_handler)),
     // Uploading profiles starts the optimized build.
     route(POST, "/pgo/profiles/:instrument_job_id", Needs(&[("pgo.write", OWN), ("job.create", OWN)]), NotFound, h!(pgo::upload_profiles_handler)).again(Again::WhenTheJobStarts),
     route(GET, "/pgo/profiles/:instrument_job_id/merged.profdata", Needs(&[("pgo.read", OWN)]), NotFound, h!(pgo::get_merged_profile_handler)),
-    route(POST, "/webhooks", Needs(&[("webhook.create", OWN)]), NoObject, small_webhook),
+    route(POST, "/webhooks", Needs(&[("webhook.create", OWN)]), NoObject, h!(webhooks::register_webhook_handler)).body(8192),
     route(GET, "/webhooks", Needs(&[("webhook.read", OWN)]), NoObject, h!(webhooks::list_webhooks_handler)),
     route(DELETE, "/webhooks/:id", Needs(&[("webhook.delete", OWN)]), NotFound, h!(webhooks::delete_webhook_handler)),
     // A code starts a build later, so both actions.
-    route(POST, "/install-codes", Needs(&[("pair.create", OWN), ("job.create", OWN)]), NoObject, small_make).people_only(),
+    route(POST, "/install-codes", Needs(&[("pair.create", OWN), ("job.create", OWN)]), NoObject, h!(passes::make_handler)).body(4096).people_only(),
     // Seeing and withdrawing one's own codes needs no more than signing in, as
     // before; the design's `pair.revoke` would take it from readers.
     route(GET, "/install-codes", Needs(&[("self.read", OWN)]), NoObject, h!(passes::list_handler)).people_only(),
     route(DELETE, "/install-codes/:id", Needs(&[("self.read", OWN)]), NotFound, h!(passes::withdraw_handler)).people_only(),
     // Somebody without a role tells their number and uses an invitation password up.
     route(GET, "/access/request", Vouched("one's own number"), NoObject, h!(access::mine_handler)),
-    route(POST, "/access/request", Vouched("asks for a role and gives none"), NoObject, small_ask),
+    route(POST, "/access/request", Vouched("asks for a role and gives none"), NoObject, h!(access::ask_handler)).body(4096),
     // Dangerous acts: one's own wishes. The action itself stands in the body or
     // in the wish, so the handlers look at it, and at the proofs.
-    route(POST, "/acts", Needs(&[("self.read", OWN)]), NoObject, act_ask).people_only(),
+    route(POST, "/acts", Needs(&[("self.read", OWN)]), NoObject, h!(acts::ask_handler)).body(crate::acts::MAX_VALUES + 4096).people_only(),
     route(GET, "/acts", Needs(&[("self.read", OWN)]), NoObject, h!(acts::list_handler)).people_only(),
     route(GET, "/acts/:number", Needs(&[("self.read", OWN)]), NotFound, h!(acts::status_handler)).people_only().polled(),
-    route(POST, "/acts/:number/show", Needs(&[("self.read", OWN)]), NotFound, act_show).people_only(),
-    route(POST, "/acts/:number/approve", Needs(&[("self.read", OWN)]), NotFound, act_approve).people_only(),
-    route(POST, "/acts/:number/refuse", Needs(&[("self.read", OWN)]), NotFound, act_refuse).people_only(),
-    route(POST, "/acts/:number/disown", Needs(&[("self.read", OWN)]), NotFound, act_disown).people_only(),
+    route(POST, "/acts/:number/show", Needs(&[("self.read", OWN)]), NotFound, h!(acts::show_handler)).body(64 * 1024).people_only(),
+    route(POST, "/acts/:number/approve", Needs(&[("self.read", OWN)]), NotFound, h!(acts::approve_handler)).body(64 * 1024).people_only(),
+    route(POST, "/acts/:number/refuse", Needs(&[("self.read", OWN)]), NotFound, h!(acts::refuse_handler)).body(64 * 1024).people_only(),
+    route(POST, "/acts/:number/disown", Needs(&[("self.read", OWN)]), NotFound, h!(acts::disown_handler)).body(64 * 1024).people_only(),
     // One's own second factor.
     route(GET, "/factors", Needs(&[("self.read", OWN)]), NoObject, h!(factors::list_handler)).people_only().by_address(),
-    route(POST, "/factors/computers", Needs(&[("self.read", OWN)]), NoObject, factor_add).people_only().by_address(),
+    route(POST, "/factors/computers", Needs(&[("self.read", OWN)]), NoObject, h!(factors::add_computer_handler)).body(32 * 1024).people_only().by_address(),
     // Things of others.
     route(GET, "/admin/jobs", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(jobs::list_jobs_handler)),
     route(GET, "/admin/build/:id/status", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(status::status_handler)).polled(),
@@ -274,7 +220,7 @@ pub static ROUTES: &[Route] = &[
     route(DELETE, "/admin/tokens/:id", Needs(&[("account.block", ALL)]), NeedsScopeAll, h!(tokens::delete_token_handler)),
     // Dangerous: as before until KOVAL's own factor is there; then only `POST /acts`.
     route(POST, "/admin/tokens/:id/restore", Needs(&[("rights.grant", ALL)]), NeedsScopeAll, h!(tokens::restore_token_handler)),
-    route(POST, "/admin/access/invitations", Needs(&[("invite.write", ALL)]), NeedsScopeAll, small_invite).people_only(),
+    route(POST, "/admin/access/invitations", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::invite_handler)).body(4096).people_only(),
     route(GET, "/admin/access/invitations", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::invitations_handler)),
     route(DELETE, "/admin/access/invitations/:id", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::withdraw_handler)),
     route(GET, "/admin/access/requests", Needs(&[("invite.write", ALL)]), NeedsScopeAll, h!(access::requests_handler)),
@@ -283,7 +229,7 @@ pub static ROUTES: &[Route] = &[
     // acts and have no route of their own.
     route(GET, "/plugins", Needs(&[("plugin.read", Scope::Global)]), NoObject, h!(plugins::enabled_handler)),
     route(GET, "/admin/plugins", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::list_handler)),
-    route(POST, "/admin/plugins/import", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, small_import),
+    route(POST, "/admin/plugins/import", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::import_handler)).body(4096),
     route(GET, "/admin/plugins/:digest", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::show_handler)),
     route(DELETE, "/admin/plugins/:digest", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::throw_away_handler)),
     route(POST, "/admin/plugins/:digest/disable", Needs(&[("plugin.stop", ALL)]), NeedsScopeAll, h!(plugins::disable_handler)),
@@ -355,7 +301,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
         if let Err(e) = check(row) {
             panic!("route table: {e}");
         }
-        let mut handler = (row.handler)(row.method);
+        let mut handler = (row.handler)(row.method).layer(DefaultBodyLimit::max(row.body));
         if matches!(row.access, Needs(_)) {
             handler = handler.route_layer(axum::middleware::from_fn_with_state((state.clone(), row), gate));
         }

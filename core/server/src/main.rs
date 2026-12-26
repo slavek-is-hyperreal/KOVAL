@@ -172,7 +172,7 @@ fn router(state: AppState) -> Router {
     let routes = routes::table::router(&state);
     signin::guard(routes, &state)
         .fallback(apierr::not_found_fallback)
-        .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
+        .layer(axum::extract::DefaultBodyLimit::max(routes::table::MAX_BODY))
         .layer(axum::middleware::from_fn_with_state(state.clone(), routes::oidc_prefetch))
         .layer(axum::middleware::from_fn_with_state(state.clone(), routes::noted))
         .with_state(state)
