@@ -204,7 +204,9 @@ Works and is tested there; comes with `v0.1.0`.
 - **More C and C++ projects build as they are:** a project in a subfolder (`[c] source_dir`), programs of CMake projects find their own libraries, git works inside the build.
 - **Administrators apart:** things of others only under `/admin` and with `--all` in `koval`; the ordinary routes show only one's own (`api.md`). The panel has no screen for it yet.
 - **Suggested build options:** when a C or C++ build fails, KOVAL works out from the project's own files which options may help, and `koval` prints the command. The panel does not show it yet.
-- **Event log, writing:** the server writes down who did what, with a check of the files (`server admin log check`, `log.md`). While it cannot be written, no new job starts. There is no way to look at it in the panel or in `koval` yet.
+- **Event log, writing:** the server writes down who did what, with a check of the files (`server admin log check`, `log.md`). While it cannot be written, no new job starts.
+- **Event log, reading:** `koval log` and the panel show everybody their own lines and the story of their builds; administrators see everybody's (`koval log --all`, `log.md`).
+- **A recipe file:** `koval build --recipe FILE`, the format of `koval.toml` given from outside; `koval job status --write-recipe` writes one from the suggested options (`koval-toml.md`).
 - **Languages describe themselves:** the core no longer asks "is it C?"; Rust and C go through one interface.
 - **Package format for plugins,** with `koval plugin keygen`, `pack`, `sign` and `check` for authors. The server does not take such packages yet.
 - **More tests before a release:** GitHub builds the kernel and the images, runs the build machines and compares SWARog with Intel's emulator.
@@ -219,12 +221,12 @@ Works and is tested there; comes with `v0.1.0`.
 
 | What | State |
 |---|---|
-| Store for plugins in the server: take, authorize, switch off, remove | in progress |
+| Store for plugins in the server: take, authorize, switch off, remove | the core is written; **not usable** before the second factor below, and no build uses a plugin yet |
 | Dangerous acts: asked for anywhere, confirmed by a person in KOVAL's own panel or `koval` | in progress |
 | Guard G1 and G2 | **being connected**; it fetches the public lists by itself. What the server itself runs on is not compared yet |
-| Assembly A1 and A2: missing instructions in `.S` files and simple inline blocks | in progress |
-| A recipe file: `koval build --recipe FILE`, the format of `koval.toml` given from outside | in progress |
-| Looking at the event log, in `koval` and the panel | in progress |
+| Assembly A1 and A2 | `.S` files of C and C++ with ordinary instructions work in the development branch (needs a new image); vector instructions, inline blocks and Rust: **in progress** |
+| Dependencies named in `koval.toml` or a recipe and fetched before the build | in progress |
+| 16-bit floats (FP16) and AMX in SWARog (before `v0.1.0`; owner, 2026-12-25) | in progress |
 
 **Then, before `v0.1.0`, in this order**
 
@@ -240,7 +242,7 @@ Works and is tested there; comes with `v0.1.0`.
    [general causes](#popular-projects-build-as-they-are) why projects fail, measured by the suite of 20.
 10. Documents and pictures after the code, and a last complete test. Then the release. There is no date.
 
-**Beside it, holding nothing up:** 16-bit floats (FP16) and AMX in SWARog (written on branches of their own, not merged), [Runtime](#swarog-runtime) R3,
+**Beside it, holding nothing up:** [Runtime](#swarog-runtime) R3,
 [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP2 and CP3, random test programs every night. More
 instructions can wait; plugins cannot (owner, 2026-12-24).
 
