@@ -8,7 +8,7 @@ use crate::queue::Job;
 use crate::swarog::Enable;
 use crate::{forge, planning};
 use std::path::Path;
-use schema::plan::{BuildPlan, PlanCache, PlanFlag, PlanImage, PlanSubmodule, PlanSwarog, PlanTimeTravel, PLAN_SCHEMA};
+use schema::plan::{BuildPlan, PlanCache, PlanFlag, PlanImage, PlanPlugin, PlanSubmodule, PlanSwarog, PlanTimeTravel, PLAN_SCHEMA};
 
 /// What the build cache holds for the plan's key, as seen by the caller.
 pub fn cache_answer(job_type: &str, key: Option<&str>, stored: bool) -> PlanCache {
@@ -315,6 +315,7 @@ pub fn describe(
         let digest = |name: &str| d.iter().find(|(n, _)| n == name).and_then(|(_, set)| set.get("sha256")).cloned().unwrap_or_default();
         PlanImage { kernel: digest("kernel"), rootfs: digest("rootfs") }
     });
+    let plugins = plan.vm_cfg.plugin.iter().map(|p| PlanPlugin { id: p.id.clone(), version: p.version.clone(), digest: p.digest.clone() }).collect();
     Ok(BuildPlan {
         schema: PLAN_SCHEMA,
         kind: "build_plan".to_string(),
@@ -333,6 +334,7 @@ pub fn describe(
         target: job.target.clone(),
         sandbox: if plan.in_vm { "firecracker" } else { "host-unsafe-dev" }.to_string(),
         image,
+        plugins,
         toolchain: if plan.in_vm { None } else { plan.tool_versions.clone() },
         source_date_epoch: plan.source_date_epoch.clone(),
         flags: flags(job, plan)?,

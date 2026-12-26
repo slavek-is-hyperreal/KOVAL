@@ -514,16 +514,34 @@ fn read_in_child(sandbox: &Path, file: &File, ask: &Ask) -> Result<Found, Refuse
     // The running program, also after an upgrade replaced its file.
     let program = File::open("/proc/self/exe")?;
     let (program_fd, file_fd) = (program.as_raw_fd(), file.as_raw_fd());
+    let request = serde_json::to_vec(ask).map_err(|e| Refused::Failed(e.to_string()))?;
+    let call = [format!("/proc/self/fd/{program_fd}"), SUBCOMMAND.to_string(), file_fd.to_string()];
+    let ended = in_sandbox(sandbox, &[&program, file], &call, request, MAX_ANSWER, TIMEOUT)?;
+    if !ended.good {
+        return Err(Refused::Reader);
+    }
+    serde_json::from_slice::<Result<Found, Refused>>(&ended.answer).map_err(|_| Refused::Reader)?
+}
+
+/// How a program in the sandbox ended.
+struct Ended {
+    /// By itself, in time, with status 0 and no longer answer than allowed.
+    good: bool,
+    answer: Vec<u8>,
+}
+
+/// Runs `call` in the sandbox of [`sandbox_args`] with these open files, under
+/// the numbers they have here. Only a sandbox that cannot be made is an error.
+fn in_sandbox(sandbox: &Path, files: &[&File], call: &[String], request: Vec<u8>, most: u64, timeout: Duration) -> Result<Ended, Refused> {
     let mut command = Command::new(sandbox);
-    command.args(sandbox_args()).arg(format!("/proc/self/fd/{program_fd}")).args([SUBCOMMAND, &file_fd.to_string()]);
+    command.args(sandbox_args()).args(call);
     // For finding bwrap only: the sandbox clears what the program sees.
     command.env_clear().envs(std::env::var_os("PATH").map(|p| ("PATH", p))).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    hand_on(&mut command, vec![program_fd, file_fd]);
-    let request = serde_json::to_vec(ask).map_err(|e| Refused::Failed(e.to_string()))?;
+    hand_on(&mut command, files.iter().map(|f| f.as_raw_fd()).collect());
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) => {
-            eprintln!("plugin import: {}: {e}", sandbox.display());
+            eprintln!("plugin store: {}: {e}", sandbox.display());
             return Err(Refused::NoSandbox);
         }
         Err(e) => return Err(e.into()),
@@ -541,14 +559,14 @@ fn read_in_child(sandbox: &Path, file: &File, ask: &Ask) -> Result<Found, Refuse
         // A child that ended early is seen by its status.
         let _ = stdin.map(|mut i| i.write_all(&request));
         let mut answer = Vec::new();
-        let _ = stdout.map(|o| o.take(MAX_ANSWER + 1).read_to_end(&mut answer));
+        let _ = stdout.map(|o| o.take(most + 1).read_to_end(&mut answer));
         answer
     });
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() < TIMEOUT => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) if started.elapsed() < timeout => std::thread::sleep(Duration::from_millis(20)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -558,10 +576,28 @@ fn read_in_child(sandbox: &Path, file: &File, ask: &Ask) -> Result<Found, Refuse
     };
     let answer = reader.join().map_err(|_| Refused::Reader)?;
     let said = errors.join().unwrap_or_default();
-    if !status.is_some_and(|s| s.success()) || answer.len() as u64 > MAX_ANSWER {
+    let good = status.is_some_and(|s| s.success()) && answer.len() as u64 <= most;
+    if !good {
         let said = koval_plugin_format::text::clean_line(&String::from_utf8_lossy(&said), 300);
-        eprintln!("plugin import: the reading process ended with {status:?}: {said}");
-        return Err(if said.starts_with("bwrap:") { Refused::NoSandbox } else { Refused::Reader });
+        eprintln!("plugin store: the process in the sandbox ended with {status:?}: {said}");
+        if said.starts_with("bwrap:") {
+            return Err(Refused::NoSandbox);
+        }
     }
-    serde_json::from_slice::<Result<Found, Refused>>(&answer).map_err(|_| Refused::Reader)?
+    Ok(Ended { good, answer })
+}
+
+/// What `tool` (unsquashfs) prints for the file `name` of the squashfs image
+/// `image`, which a publisher made: read in the sandbox. `None`: no such file,
+/// or not to be read.
+pub(crate) fn file_of_image(tool: &str, image: &Path, name: &str, most: u64) -> Result<Option<Vec<u8>>, Refused> {
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(image)?;
+    if !file.metadata()?.is_file() {
+        return Err(Refused::Modified);
+    }
+    let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    // Small caches: the address space is limited.
+    let call = [tool, "-processors", "1", "-data-queue", "16", "-frag-queue", "16", "-cat", &path, name].map(String::from);
+    let ended = in_sandbox(Path::new("bwrap"), &[&file], &call, Vec::new(), most, Duration::from_secs(60))?;
+    Ok(Some(ended.answer).filter(|a| ended.good && !a.is_empty()))
 }

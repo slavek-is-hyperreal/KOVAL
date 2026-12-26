@@ -32,19 +32,7 @@ impl Ready {
     pub fn start(conn: &Mutex<Connection>, digest: &str, job: &str) -> Result<Ready, Refused> {
         let conn = locked(conn);
         let tx = begin(&conn)?;
-        let row = tables::find(&tx, digest)?.ok_or(Refused::NotFound)?;
-        if row.state != State::Enabled {
-            return Err(Refused::State(row.state));
-        }
-        let (manifest, signatures) = tables::papers(&tx, digest)?;
-        let publishers = tables::publishers(&tx)?;
-        let manifest = check_stored(&manifest, &signatures, &publishers, digest)?;
-        if tables::key_state(&publishers, &manifest) > KeyState::Retired {
-            return Err(Refused::Key);
-        }
-        if !manifest.sends_to.is_empty() {
-            return Err(Refused::Sends);
-        }
+        let manifest = allowed(&tx, digest)?;
         tx.execute("INSERT OR IGNORE INTO job_plugins (job_id, digest) VALUES (?1, ?2)", [job, digest])?;
         tx.commit()?;
         Ok(Ready { digest: digest.to_string(), manifest })
@@ -79,6 +67,26 @@ impl Ready {
         modified(&locked(conn), &self.digest, now)?;
         Err(Refused::Modified)
     }
+}
+
+/// The manifest of a plugin that may run now: enabled, its signatures right, its
+/// keys not revoked, nothing to send. It may be another moment before it does,
+/// so [`Ready::start`] asks again.
+pub(super) fn allowed(conn: &Connection, digest: &str) -> Result<Manifest, Refused> {
+    let row = tables::find(conn, digest)?.ok_or(Refused::NotFound)?;
+    if row.state != State::Enabled {
+        return Err(Refused::State(row.state));
+    }
+    let (manifest, signatures) = tables::papers(conn, digest)?;
+    let publishers = tables::publishers(conn)?;
+    let manifest = check_stored(&manifest, &signatures, &publishers, digest)?;
+    if tables::key_state(&publishers, &manifest) > KeyState::Retired {
+        return Err(Refused::Key);
+    }
+    if !manifest.sends_to.is_empty() {
+        return Err(Refused::Sends);
+    }
+    Ok(manifest)
 }
 
 /// `Ok(false)`: what lies there is not the file. An error is the disk's.

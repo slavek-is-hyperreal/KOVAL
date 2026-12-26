@@ -187,8 +187,12 @@ fn plan_human(plan: &schema::plan::BuildPlan, p: Painter) -> String {
     line(word!("Build:"), format!("{} ({}), {}", plan.backend, plan.build_system, plan.job_type));
     line(word!("Target:"), plan.target.clone().unwrap_or_else(|| tr!("the build host's architecture")));
     match (&plan.image, &plan.toolchain) {
+        (Some(i), _) if i.rootfs.is_empty() => line(word!("Image:"), format!("{} kernel sha256:{}", plan.sandbox, i.kernel)),
         (Some(i), _) => line(word!("Image:"), format!("{} kernel sha256:{} rootfs sha256:{}", plan.sandbox, i.kernel, i.rootfs)),
         (None, t) => line(word!("Sandbox:"), format!("{} {}", plan.sandbox, t.as_deref().unwrap_or("").replace('\n', " "))),
+    }
+    for p in &plan.plugins {
+        line(word!("Plugin:"), format!("{} {} {}", p.id, p.version, p.digest));
     }
     if let Some(r) = &plan.recipe {
         line(word!("Recipe:"), format!("sha384 {}", r.sha384));

@@ -191,7 +191,24 @@ pub fn plan(
     }
     // Each backend boots its own root filesystem; the cache key below must
     // name the same image, so both use this configuration.
-    let vm_cfg = sandbox_cfg.for_backend(backend.id()).map_err(Server)?;
+    let stop = |e| match e {
+        crate::plugins::build::Stop::Say(m) => Project(m),
+        crate::plugins::build::Stop::Failed(m) => Server(m),
+    };
+    crate::plugins::build::check_policy(ctx.conn).map_err(stop)?;
+    let plugin = match in_vm {
+        true => crate::plugins::build::choose(ctx.conn, sandbox_cfg.plugins.as_ref(), backend, sandbox_cfg.mem_mib).map_err(stop)?,
+        false => None,
+    };
+    let vm_cfg = match plugin {
+        Some(p) => sandbox_cfg.with_plugin(p),
+        None => sandbox_cfg.for_backend(backend.id()).map_err(Server)?,
+    };
+    let stored = vm_cfg.plugin.as_ref().map(|p| p.stored());
+    let image = match &stored {
+        Some(path) => crate::sandbox::Image { path, of_plugin: true },
+        None => (&vm_cfg.rootfs).into(),
+    };
     let language = backend.language();
     let cflags = backend.flags() == Flags::CFlags;
     if cflags {
@@ -234,7 +251,7 @@ pub fn plan(
     // the project's own rules. TODO: move cflags/ldflags into forge.
     let mut c_flags = crate::backend::c::CFlags::default();
     let mut c_flags_rules = String::new();
-    let swarog = swarog_plan(files.project(), job, &build_config.env, backend, in_vm, &vm_cfg.rootfs).map_err(|e| {
+    let swarog = swarog_plan(files.project(), job, &build_config.env, backend, in_vm, image).map_err(|e| {
         // Messages of the project's policy start with its file or a KV code;
         // the others come from reading the build image.
         if e.starts_with("KV-") || e.starts_with("koval.toml") || e.starts_with("recipe") || e.starts_with("swarog.allow") {
@@ -384,7 +401,7 @@ pub fn plan(
     let scan_image = swarog
         .as_ref()
         .filter(|p| p.policy.enable == crate::swarog::Enable::Scan)
-        .and_then(|_| crate::swarog::plugin_identity(&vm_cfg.rootfs).ok())
+        .and_then(|_| crate::swarog::plugin_identity(image).ok())
         .map(|p| p.is_some());
     Ok(Plan {
         target: job.target.clone(),

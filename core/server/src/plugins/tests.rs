@@ -12,7 +12,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha384};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+
+#[path = "build_tests.rs"]
+mod build;
 
 const NOW: i64 = 1_800_000_000;
 const ADMIN: By = By::Person(1);
@@ -108,8 +111,8 @@ pub(crate) fn sample(conn: &Connection, state: State) -> String {
 }
 
 struct World {
-    conn: Mutex<Connection>,
-    store: Store,
+    conn: Arc<Mutex<Connection>>,
+    store: Arc<Store>,
     dir: PathBuf,
 }
 
@@ -126,11 +129,16 @@ fn folder() -> PathBuf {
 }
 
 fn world_in(dir: PathBuf, database: &str) -> World {
-    let conn = crate::db::init_db(database).unwrap();
+    world_of(dir, Arc::new(Mutex::new(crate::db::init_db(database).unwrap())))
+}
+
+fn world_of(dir: PathBuf, shared: Arc<Mutex<Connection>>) -> World {
+    let conn = locked(&shared);
     crate::logbook::prepare(&conn).unwrap();
     conn.execute("INSERT OR IGNORE INTO tokens (id, token_hash, name, created_at, is_active) VALUES (1, 'x', 'admin', '', 1)", []).unwrap();
-    let store = Store::open_here(&dir, 0).unwrap();
-    World { conn: Mutex::new(conn), store, dir }
+    drop(conn);
+    let store = Arc::new(Store::open_here(&dir, 0).unwrap());
+    World { conn: shared, store, dir }
 }
 
 /// A server that knows our publisher.

@@ -376,6 +376,11 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
             None => text!("It may: {permission}. The plugin says why: {why}", permission = word(p, "name"), why = quoted(word(p, "why"))),
         });
     }
+    out.push(if word(state, "kind") == "language" && crate::backend::by_id(id).is_some() {
+        text!("From then on every build of {language} runs in the image of this plugin.", language = id)
+    } else {
+        text!("This version of KOVAL uses no such plugin in builds yet.")
+    });
     out.push(text!("It sends nothing to other servers."));
     if let Some(fetch) = state["fetch"].as_str().filter(|f| *f != "none") {
         // The one server that `crate::fetch` allows.
@@ -432,6 +437,10 @@ fn policy_text(state: &Value, out: &mut Vec<Text>) {
             (true, false) => text!("Afterwards a build may have executable files that no scanner has read."),
             (true, true) => text!("Afterwards a build fails when no scanner has read an executable file."),
         });
+    }
+    let after = &state["after"];
+    if !items(after, "scanners").is_empty() || after["every_file_scanned"] == true {
+        out.push(text!("ATTENTION: this version of KOVAL cannot run scanners yet. While the policy asks for one, EVERY BUILD FAILS."));
     }
     out.push(text!("The way back: set it as it was."));
 }
