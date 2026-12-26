@@ -58,6 +58,8 @@ const REPORT_MAX_TOTAL_BYTES: u64 = 64 << 20;
 const REPORT_MAX_VALUES: usize = 64;
 /// Places in assembly files kept from the reports.
 const REPORT_MAX_SITES: usize = 2000;
+/// Bytes of their texts: the record goes into the database and the signed statement.
+const REPORT_MAX_SITE_TEXT: usize = 512 << 10;
 /// Largest file the scanner reads.
 pub(crate) const SCAN_MAX_FILE_BYTES: u64 = 512 << 20;
 /// Violations listed per binary in errors and metadata.
@@ -1340,13 +1342,14 @@ impl AssemblySummary {
     pub fn left_text(&self) -> String {
         const SHOWN: usize = 10;
         let mut t = String::new();
-        let refused: Vec<_> = self.sites.iter().filter(|s| s.action != "replaced").collect();
-        if self.refused > 0 {
-            t += &format!("left in assembly files ({} instruction(s), as the build reports):\n", self.refused);
+        // `rep bsf` is no violation: it is written for processors with and without tzcnt.
+        let refused: Vec<_> = self.sites.iter().filter(|s| s.action != "replaced" && s.instruction != "rep bsf").collect();
+        if !refused.is_empty() {
+            t += "left in assembly files, as the build reports:\n";
             for s in refused.iter().take(SHOWN) {
                 t += &format!("  {}:{} {}: {}\n", s.file, s.line, s.instruction, s.reason);
             }
-            if self.refused > SHOWN as u64 {
+            if refused.len() > SHOWN {
                 t += "  ...\n";
             }
         }
@@ -1366,14 +1369,14 @@ impl AssemblySummary {
             .collect();
         if !left.is_empty() {
             w.push(format!(
-                "tzcnt written in assembly was not replaced and gives another result for 0 on the target CPU: {}{}",
+                "the build reports: tzcnt written in assembly was not replaced; it gives another result for 0 on the target CPU: {}{}",
                 left.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
                 if left.len() > 5 { ", ..." } else { "" }
             ));
         }
         if let Some(f) = self.files_not_read.first() {
             w.push(format!(
-                "{} assembly file(s) were not looked at by SWARog, the first is {}: {}",
+                "the build reports: {} assembly file(s) were not looked at by SWARog, the first is {}: {}",
                 self.files_not_read.len(),
                 f.file,
                 f.reason
@@ -1390,13 +1393,22 @@ pub struct IntrinsicCount {
     pub count: u64,
 }
 
+/// At most `max` bytes, cut between characters.
+fn cut(s: &str, max: usize) -> &str {
+    let mut end = s.len().min(max);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 fn short(s: &str) -> String {
-    s.chars().take(200).collect()
+    cut(s, 200).to_string()
 }
 
 /// The same for text that goes into messages for people.
 fn printable(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).take(300).collect()
+    cut(&s.chars().filter(|c| !c.is_control()).collect::<String>(), 300).to_string()
 }
 
 /// The pass's reports in `<out>/.koval-swarog/`, read in a child process.
@@ -1423,6 +1435,13 @@ pub fn read_report_files(out_dir: &Path) -> ReportSummary {
     let mut asm = AssemblySummary::default();
     let mut sites: BTreeMap<AssemblySite, u64> = BTreeMap::new();
     let mut not_read = BTreeSet::new();
+    let mut room = REPORT_MAX_SITE_TEXT;
+    let mut fits = |texts: &[&String]| {
+        let need: usize = texts.iter().map(|t| t.len()).sum();
+        let ok = need <= room;
+        room -= if ok { need } else { 0 };
+        ok
+    };
     let mut total = 0u64;
     for (n, e) in rd.flatten().enumerate() {
         let Ok(m) = e.path().symlink_metadata() else { continue };
@@ -1456,7 +1475,7 @@ pub fn read_report_files(out_dir: &Path) -> ReportSummary {
             asm.files_rewritten += u64::from(a.status == "rewritten");
             if a.status == "not_read" {
                 let f = AssemblyFile { file: printable(&r.source), reason: printable(&a.reason) };
-                kept &= not_read.contains(&f) || (not_read.len() < REPORT_MAX_SITES && not_read.insert(f));
+                kept &= not_read.contains(&f) || (not_read.len() < REPORT_MAX_SITES && fits(&[&f.file, &f.reason]) && not_read.insert(f));
             }
             kept &= a.sites_total <= a.sites.len() as u64;
             for s in a.sites {
@@ -1464,7 +1483,7 @@ pub fn read_report_files(out_dir: &Path) -> ReportSummary {
                 *(if replaced { &mut asm.replaced } else { &mut asm.refused }) += 1;
                 let key = AssemblySite {
                     file: printable(&s.file),
-                    line: s.line,
+                    line: s.line.min(u32::MAX.into()),
                     instruction: printable(&s.instruction),
                     action: if replaced { "replaced" } else { "refused" }.to_string(),
                     rule: printable(&s.rule),
@@ -1472,7 +1491,9 @@ pub fn read_report_files(out_dir: &Path) -> ReportSummary {
                     reason: printable(&s.reason),
                     count: 0,
                 };
-                if sites.len() < REPORT_MAX_SITES || sites.contains_key(&key) {
+                if sites.contains_key(&key)
+                    || (sites.len() < REPORT_MAX_SITES && fits(&[&key.file, &key.instruction, &key.rule, &key.test, &key.reason]))
+                {
                     *sites.entry(key).or_insert(0) += 1;
                 } else {
                     kept = false;
@@ -2093,6 +2114,34 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
         let a = s.assembly.unwrap();
         assert!(s.cut && a.sites.len() == REPORT_MAX_SITES && a.replaced == 3002, "{} {}", a.sites.len(), a.replaced);
+    }
+
+    #[test]
+    fn what_a_build_says_about_assembly_is_bounded() {
+        let d = std::env::temp_dir().join(format!("koval_rep_big_{}", uuid::Uuid::new_v4()));
+        let r = d.join(REPORT_SUBDIR);
+        std::fs::create_dir_all(&r).unwrap();
+        let long = "\u{1f528}".repeat(1000);
+        for f in 0..20 {
+            let sites: Vec<String> = (0..500)
+                .map(|i| format!(r#"{{"file":"{f}-{i}{long}","line":{},"instruction":"rep bsf","action":"refused","reason":"{long}"}}"#, u64::MAX))
+                .collect();
+            let text = format!(
+                r#"{{"schema":1,"swarog":"0.5","commit":"a","llvm":"19","source":"{f}{long}","target_cpu":"","target_features":"","allow":[],"functions":[],"assembly":{{"status":"unchanged","reason":"","sites_total":500,"sites":[{}]}}}}"#,
+                sites[..250].join(",")
+            );
+            std::fs::write(r.join(format!("{f}.json")), text).unwrap();
+        }
+        let s = read_reports(&d);
+        std::fs::remove_dir_all(&d).ok();
+        let a = s.assembly.clone().unwrap();
+        assert!(s.cut && s.rejected_files == 0 && !a.sites.is_empty(), "{} {}", s.rejected_files, a.sites.len());
+        assert!(a.sites.iter().all(|x| x.line == u64::from(u32::MAX) && x.file.len() <= 300));
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.len() < 1 << 20, "{}", json.len());
+        // Not an instruction the target lacks: no error names it.
+        assert_eq!(a.left_text(), "");
+        assert!(a.warnings().is_empty());
     }
 
     #[test]

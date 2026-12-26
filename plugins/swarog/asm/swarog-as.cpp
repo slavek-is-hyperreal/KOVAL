@@ -34,7 +34,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <new>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -64,6 +66,7 @@ constexpr uint64_t MaxInput = 256u << 20; // bytes
 struct Options {
   std::string In = "-", Out = "a.out", Unknown;
   std::vector<std::string> Includes, Defsyms;
+  bool Query = false, Verbose = false; // --version and the like; -v
   bool Is64 = sizeof(void *) == 8, NoExecStack = false, Debug = false, NoWarn = false, RelaxRelocs = true;
   int Dwarf = 5;
   std::string Compress;
@@ -88,6 +91,8 @@ Options parse(int argc, char **argv) {
       return "";
     };
     if (A == "-o") O.Out = value();
+    else if (A.starts_with("--version") || A == "--help" || A == "--target-help" || A == "--dump-config") O.Query = true;
+    else if (A == "-v" || A == "-version") O.Verbose = true; // says its version and does the work
     else if (A == "-I") O.Includes.push_back(value());
     else if (A.starts_with("-I")) O.Includes.push_back(A.drop_front(2).str());
     else if (A == "--defsym" || A == "-defsym") O.Defsyms.push_back(value());
@@ -323,13 +328,15 @@ bool pass(const Options &O, MemoryBufferRef Input, bool Write, bool Identity, Pl
     MCSymbol *M = Ctx.getOrCreateSymbol(Sym);
     M->setVariableValue(MCConstantExpr::create(V, Ctx));
   }
-  bool Failed = Parser->Run(/*NoInitialTextSection=*/false);
+  bool Failed = Parser->Run(/*NoInitialTextSection=*/false, /*NoFinalize=*/true);
+  if (!Failed && !Ctx.hadError())
+    static_cast<Rewriter *>(Str.get())->end();
   Failed |= Ctx.hadError() || !D.First.empty();
   if (Failed) {
     Why = D.First.empty() ? "LLVM's assembler does not accept it" : D.First;
     return false;
   }
-  if (!Write && !Identity)
+  if (!Identity)
     static_cast<Rewriter *>(Str.get())->finishPlan();
   if (Sites) {
     Places Where(SM, Input.getBufferIdentifier());
@@ -420,13 +427,20 @@ void report(const Options &O, StringRef Status, StringRef Why, ArrayRef<Listed> 
     break;
   }
   errs() << "swarog: cannot write a report to " << Dir << "\n";
+  if (std::string M = env("SWAROG_AS_MARK"); !M.empty()) // swarog-cc must not try again without us
+    close(open((M + ".lost").c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0644));
   _exit(1); // as the pass: a lost report must not go unnoticed
 }
 
-enum Exit { Wrote = 0, Ordinary = 10 };
+enum Exit { Wrote = 0, Ordinary = 10, NoMemory = 11 };
 
 /// The work, in a child process: a crash or an endless file does not break the build.
 int work(const Options &O) {
+  struct stat St;
+  if (O.In != "-" && stat(O.In.c_str(), &St) == 0 && S_ISREG(St.st_mode) && uint64_t(St.st_size) > MaxInput) {
+    report(O, "not_read", "the file is too large", {});
+    return Ordinary;
+  }
   auto Buf = O.In == "-" ? MemoryBuffer::getSTDIN() : MemoryBuffer::getFile(O.In);
   if (!Buf)
     return Ordinary; // the ordinary assembler says it
@@ -495,6 +509,8 @@ int work(const Options &O) {
     for (const std::string &I : O.Includes) A.push_back("-I" + I);
     for (const std::string &D : O.Defsyms) A.push_back("-Wa,-defsym," + D);
     if (O.NoExecStack) A.push_back("-Wa,--noexecstack");
+    if (O.NoWarn) A.push_back("-Wa,-W");
+    if (!O.RelaxRelocs) A.push_back("-Wa,-mrelax-relocations=no");
     if (O.Debug) A.push_back("-gdwarf-" + std::to_string(O.Dwarf));
     A.push_back(O.In);
   } else {
@@ -516,10 +532,15 @@ bool keepStdin() {
   int M = memfd_create("swarog-as", 0);
   if (M < 0)
     return false;
+  uint64_t Total = 0;
   char B[65536];
   for (ssize_t N; (N = read(0, B, sizeof B)) != 0;) {
     if (N < 0) {
       if (errno == EINTR) continue;
+      return false;
+    }
+    if ((Total += N) > MaxInput) {
+      errs() << "swarog-as: the standard input is larger than " << (MaxInput >> 20) << " MiB\n";
       return false;
     }
     for (char *P = B; N > 0;) {
@@ -528,7 +549,9 @@ bool keepStdin() {
       P += K, N -= K;
     }
   }
-  return dup2(M, 0) == 0 && lseek(0, 0, SEEK_SET) == 0;
+  bool Ok = dup2(M, 0) == 0 && lseek(0, 0, SEEK_SET) == 0;
+  close(M);
+  return Ok;
 }
 } // namespace
 
@@ -539,9 +562,10 @@ int main(int argc, char **argv) {
     return 0;
   }
   Options O = parse(argc, argv);
-  for (int I = 1; I < argc; ++I) // questions, not work
-    if (StringRef(argv[I]).starts_with("--version") || StringRef(argv[I]) == "--help" || StringRef(argv[I]) == "-v")
-      ordinary(argc, argv, O);
+  if (O.Query)
+    ordinary(argc, argv, O);
+  if (O.Verbose)
+    errs() << "GNU assembler version 2 (swarog-as " SWAROG_VERSION ", which runs the ordinary assembler)\n";
   if (!O.Unknown.empty()) {
     report(O, "not_read", "the assembler option " + O.Unknown + " is not known here", {});
     ordinary(argc, argv, O);
@@ -556,6 +580,14 @@ int main(int argc, char **argv) {
     alarm(TimeLimit);
     rlimit L{MemoryLimit, MemoryLimit}; // .incbin of an endless file
     setrlimit(RLIMIT_AS, &L);
+    // LLVM gives up by abort(): here that is an answer like any other, and never a core dump.
+    prctl(PR_SET_DUMPABLE, 0);
+    std::set_new_handler([] { _exit(NoMemory); });
+    install_bad_alloc_error_handler([](void *, const char *, bool) { _exit(NoMemory); });
+    install_fatal_error_handler([](void *Opts, const char *Why, bool) {
+      report(*static_cast<const Options *>(Opts), "not_read", std::string("LLVM gave up: ") + Why, {});
+      _exit(Ordinary);
+    }, &O);
     LLVMInitializeX86TargetInfo();
     LLVMInitializeX86TargetMC();
     LLVMInitializeX86AsmParser();
@@ -569,8 +601,12 @@ int main(int argc, char **argv) {
     return WEXITSTATUS(Status);
   if (O.In == "-")
     lseek(0, 0, SEEK_SET);
-  if (Child < 0 || !WIFEXITED(Status) || WEXITSTATUS(Status) != Ordinary)
-    report(O, "not_read",
-           Child > 0 && WIFSIGNALED(Status) && WTERMSIG(Status) == SIGALRM ? "it took too long" : "reading it failed inside LLVM", {});
+  if (Child < 0 || !WIFEXITED(Status) || WEXITSTATUS(Status) != Ordinary) {
+    const char *Why = Child > 0 && WIFSIGNALED(Status) && WTERMSIG(Status) == SIGALRM         ? "it took too long"
+                      : Child > 0 && WIFEXITED(Status) && WEXITSTATUS(Status) == NoMemory ? "it needs too much memory"
+                                                                                          : "reading it failed inside LLVM";
+    errs() << "swarog-as: " << O.In << ": " << Why << "; the ordinary assembler does the work\n";
+    report(O, "not_read", Why, {});
+  }
   ordinary(argc, argv, O);
 }

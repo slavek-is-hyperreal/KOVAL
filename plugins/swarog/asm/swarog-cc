@@ -3,11 +3,11 @@
 # Copyright (c) 2026 Koval contributors
 #
 # swarog-cc <clang> <arguments>: runs clang, and when the call assembles a .s or .S file, lets
-# swarog-as do that (docs/assembly.md). If swarog-as replaced nothing, or anything went wrong, the
-# original call runs unchanged, with clang's own assembler. So a call without such a file, or with
-# nothing to replace, gives exactly what it gave before.
+# swarog-as do that (docs/assembly.md). If swarog-as replaced nothing, the original call runs
+# unchanged, with clang's own assembler. So a call without such a file, or with nothing to
+# replace, gives exactly what it gave before.
 clang=$1
-skip= lang= asm=
+skip= lang= asm= stdin=
 for a in "$@"; do
     if [ -n "$skip" ]; then
         [ "$skip" = x ] && lang=$a
@@ -17,9 +17,12 @@ for a in "$@"; do
     case "$a" in
         -x) skip=x ;;
         -x*) lang=${a#-x} ;;
-        -o|-I|-D|-U|-L|-include|-imacros|-isystem|-iquote|-idirafter|-MF|-MT|-MQ|-Xclang|-Xlinker|-Xassembler|-Xpreprocessor|-mllvm|-target|-arch) skip=1 ;;
+        -o|-I|-D|-U|-L|-include|-imacros|-isystem|-iquote|-idirafter|-MF|-MT|-MQ|-Xclang|-Xlinker|-Xassembler|-Xpreprocessor|-mllvm|-target|-arch|-B) skip=1 ;;
         # These assemble nothing.
-        -E|-S|-M|-MM|-fsyntax-only|-emit-llvm|-|-\#\#\#) exec "$@" ;;
+        -E|-S|-M|-MM|-fsyntax-only|-emit-llvm|-\#\#\#) exec "$@" ;;
+        -) case "$lang" in assembler*) asm=1 stdin=1 ;; *) exec "$@" ;; esac ;;
+        # Arguments in a file: clang reads them itself; here only whether an assembly file is named.
+        @*) if grep -qE "\.(s|S|sx)([\"' ]|\$)|assembler" "${a#@}" 2> /dev/null; then asm=1; fi ;;
         -*) ;;
         *.s|*.S|*.sx) case "$lang" in ''|none|assembler*) asm=1 ;; esac ;;
         *) case "$lang" in assembler*) asm=1 ;; esac ;;
@@ -27,14 +30,63 @@ for a in "$@"; do
 done
 [ -n "$asm" ] || exec "$@"
 dir=${0%/*}
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/swarog-cc.XXXXXX") || exec "$@"
-if SWAROG_AS_CLANG=$clang SWAROG_AS_MARK=$tmp/mark "$@" -fno-integrated-as "-B$dir/../as/" > "$tmp/out" 2> "$tmp/err" && [ -e "$tmp/mark" ]; then
+tmp=
+clean() {
+    [ -n "$tmp" ] || return 0
+    rm -f "$tmp/out" "$tmp/err" "$tmp/mark" "$tmp/mark.lost" "$tmp/in" "$tmp"/reports/*
+    [ ! -d "$tmp/reports" ] || rmdir "$tmp/reports"
+    rmdir "$tmp"
+}
+fail() { echo "swarog-cc: $1" >&2; clean; exit 1; }
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/swarog-cc.XXXXXX") || fail "cannot make a temporary directory"
+if [ -n "$stdin" ]; then cat > "$tmp/in" || fail "cannot keep the standard input"; exec < "$tmp/in"; fi
+
+# Our directory comes before any -B of the project, and the assembler's option before "--".
+# A project that asks for clang's own assembler by name gets it in the second run only.
+with_ours() {
+    shift
+    n=$# end=
+    set -- "$@" "$clang" "-B$dir/../as/"
+    while [ "$n" -gt 0 ]; do
+        if [ -n "$end" ]; then set -- "$@" "$1"
+        else
+            case "$1" in
+                --) set -- "$@" -fno-integrated-as --; end=1 ;;
+                -integrated-as|-fintegrated-as) ;;
+                *) set -- "$@" "$1" ;;
+            esac
+        fi
+        shift
+        n=$((n - 1))
+    done
+    [ -n "$end" ] || set -- "$@" -fno-integrated-as
+    SWAROG_REPORT=${reports:+$tmp/reports} SWAROG_AS_CLANG=$clang SWAROG_AS_MARK=$tmp/mark "$@"
+}
+
+# The reports of this run count only if its result does; those on assembly files always.
+reports=${SWAROG_REPORT:-}
+keep() { # <pattern>
+    [ -n "$reports" ] || return 0
+    for f in "$tmp"/reports/$1; do
+        [ -f "$f" ] || continue
+        to=$(mktemp "$reports/cc-XXXXXXXXXX") && cat "$f" > "$to" && chmod 644 "$to" && mv "$to" "$to-${f##*/}" ||
+            fail "cannot write a report to $reports"
+    done
+}
+if [ -n "$reports" ]; then mkdir "$tmp/reports" || fail "cannot make a temporary directory"; fi
+with_ours "$@" > "$tmp/out" 2> "$tmp/err"
+code=$?
+if [ -e "$tmp/mark.lost" ]; then cat "$tmp/err" >&2; fail "a report was lost"; fi
+if [ "$code" = 0 ] && [ -e "$tmp/mark" ]; then
+    keep '*.json'
     cat "$tmp/out"
     cat "$tmp/err" >&2
-    rm -f "$tmp/out" "$tmp/err" "$tmp/mark"
-    rmdir "$tmp"
-    exit 0
+    again=
+else
+    keep 'asm-*.json'
+    again=1
 fi
-rm -f "$tmp/out" "$tmp/err" "$tmp/mark"
-rmdir "$tmp"
+if [ -n "$stdin" ]; then exec < "$tmp/in"; fi
+clean
+[ -n "$again" ] || exit 0
 exec "$@"

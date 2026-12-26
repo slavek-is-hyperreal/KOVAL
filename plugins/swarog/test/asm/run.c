@@ -90,7 +90,7 @@ __attribute__((used)) void asm_main(int argc, char **argv) {
   const int only = argc > 1 && argv[1][0] == 'x', sde = argc > 1 && argv[1][0] == 's';
   u64 known = 0;
   u64 runs = 0;
-  u32 bad = 0;
+  u32 bad = 0, residue = 0;
 #ifdef __x86_64__
   sys(158, 0x1001, (long)asm_buffer + 1024, 0); // arch_prctl(ARCH_SET_GS)
 #endif
@@ -143,6 +143,13 @@ __attribute__((used)) void asm_main(int argc, char **argv) {
           if (n[i] != asm_state[i] && n[i] >> 32 == in[i] >> 32 && n[i] << 32 == asm_state[i] << 32 && !(asm_state[i] >> 32))
             n[i] = asm_state[i], known++;
 #endif
+      // Below the red zone a replacement leaves zeros: no copy of a register or of the flags.
+      for (unsigned i = 0, end = in[4] - (word)stack - (BITS == 64 ? 128 : 0); i < end; i += 4) {
+        u32 now, old;
+        memcpy(&now, stack + i, 4);
+        memcpy(&old, stack0 + i, 4);
+        if (now && now != old) { if (!residue++) { put("LEFT ON THE STACK by "); put(k->text); put("\n"); flush(); } break; }
+      }
       // Everything from the red zone up; below it a signal handler could write as well.
       unsigned from = in[4] - (word)stack - (BITS == 64 ? 128 : 0);
       if (!only && (!same(n, asm_state, sizeof n) || !same(stackN + from, stack + from, SIZE - from) ||
@@ -159,9 +166,9 @@ __attribute__((used)) void asm_main(int argc, char **argv) {
       sum(asm_buffer, SIZE);
     }
   }
-  put(only ? "replacements only: " : "compared: "); hex(runs); put(" runs, "); hex(bad); put(" cases differ, ");
+  put(only ? "replacements only: " : "compared: "); hex(runs); put(" runs, "); hex(bad); put(" cases differ, "); hex(residue); put(" left something on the stack, ");
   if (sde) { hex(known); put(" upper halves kept by SDE, "); }
   put("checksum "); hex(crc); put("\n");
   flush();
-  sys(NR_EXIT, bad ? 1 : 0, 0, 0);
+  sys(NR_EXIT, bad || residue ? 1 : 0, 0, 0);
 }

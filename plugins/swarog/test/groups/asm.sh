@@ -41,13 +41,13 @@ run_asm() {
 # asm_test <name> <swarog-as>: checksum.txt holds the results of the replacements that were equal to
 # the real instructions; without them (no such processor, no SDE) the checksum still has to agree.
 asm_test() {
-  local b d want out
+  local b d want out rc
   for b in 64 32; do
     d=$WORK/asm-$1-$b
     if ! asm_build "$2" "$d" $b > "$WORK/asm.log" 2>&1; then bad "asm/$1 $b: build" "$(tail -c 300 "$WORK/asm.log")"; continue; fi
     want=$(sed -n "s/^$1 $b //p" "$HERE/asm/checksum.txt")
-    out=$("$d/run" x); echo "    $out"
-    if [ "${out##*checksum }" = "$want" ]; then ok "asm/$1 $b: replacements alone give the known results"
+    out=$("$d/run" x); rc=$?; echo "    $out"
+    if [ $rc = 0 ] && [ "${out##*checksum }" = "$want" ]; then ok "asm/$1 $b: replacements alone give the known results"
     else bad "asm/$1 $b: replacements alone" "checksum ${out##*checksum }, expected $want"; fi
     if [ $HAVE_SDE = 1 ]; then
       check "asm/$1 $b: $(cat "$d/count") forms equal the instructions of SDE Broadwell" asm_same "$want" "$([ $b = 64 ] && echo "$SDE" || echo "$SDE32")" -bdw -- "$d/run" sde

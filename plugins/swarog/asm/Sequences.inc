@@ -9,6 +9,7 @@
 //   ... read the operands, compute, patch the saved flags, write the result ...
 //   popf
 //   mov   slot, scratch
+//   mov   $0, every word used            it may have held a key; the instruction left none
 //   lea   (128 + slots)(%rsp), %rsp
 //
 // so nothing changes but the destination and the flags the SDM defines. Flags it calls
@@ -31,6 +32,12 @@ inline bool Rewriter::operands(const MCInst &I, unsigned From, Source &S) const 
   return S.Reg != NoGPR;
 }
 
+/// A register the caller expects back, and the file has not said where its value is: the
+/// unwinder takes it from the register itself.
+inline bool Rewriter::callersValue(int R) {
+  return (R == BX || R == BP || (C.Is64 ? R >= 12 : R == SI || R == DI)) && !is_contained(cfa().Ruled, dwarf(R));
+}
+
 inline void Rewriter::begin(ArrayRef<int> Scratch, ArrayRef<int> Dst, bool ExtraSlot) {
   unsigned W = ptr() / 8;
   Saved.clear();
@@ -39,21 +46,35 @@ inline void Rewriter::begin(ArrayRef<int> Scratch, ArrayRef<int> Dst, bool Extra
     if (!is_contained(Dst, R))
       Saved.push_back({R, Slot++});
   Depth = 0;
+  Captured = false;
   Frame = (C.Is64 ? 128 : 0) + int64_t(W) * Slot;
   put(sized("LEA", ptr(), "r"), cat({{r(SP, ptr())}, stack(-Frame)}));
   moved(Frame);
-  for (auto [R, K] : Saved)
+  Described = hasUnfinishedDwarfFrameInfo() && any_of(Saved, [&](auto &X) { return callersValue(X.first); });
+  if (Described)
+    MCELFStreamer::emitCFIRememberState(At);
+  for (auto [R, K] : Saved) {
     put(sized("MOV", ptr(), "mr"), cat({stack(K * W), {r(R, ptr())}}));
+    if (Described && callersValue(R))
+      MCELFStreamer::emitCFIRelOffset(dwarf(R), K * W, At);
+  }
   put(C.Is64 ? "PUSHF64" : "PUSHF32", {});
   moved(W);
 }
 
-inline void Rewriter::end() {
+inline void Rewriter::leave() {
   unsigned W = ptr() / 8;
+  if (Captured)
+    wipe(-int64_t(W));
   put(C.Is64 ? "POPF64" : "POPF32", {});
   moved(-int64_t(W));
   for (auto [R, K] : Saved)
     put(sized("MOV", ptr(), "rm"), cat({{r(R, ptr())}, stack(K * W)}));
+  if (Described) // at the depth where it was remembered
+    MCELFStreamer::emitCFIRestoreState(At);
+  wipe(-int64_t(W)); // the flags; a signal handler may have been there, that does no harm
+  for (auto [R, K] : Saved)
+    wipe(K * W);
   put(sized("LEA", ptr(), "r"), cat({{r(SP, ptr())}, stack(Frame)}));
   moved(-Frame);
 }
@@ -168,8 +189,8 @@ inline bool Rewriter::expand(const MCInst &I, const Site &S, bool Dry, std::stri
   ArrayRef<int> Pool = C.Is64 ? ArrayRef<int>(Pool64) : ArrayRef<int>(Pool32);
   // The register the unwinder computes the frame from is not used, only the stack pointer moves.
   int FrameReg = NoGPR;
-  if (hasUnfinishedDwarfFrameInfo() && cfa().first != spDwarf())
-    if (auto R = getContext().getRegisterInfo()->getLLVMRegNum(cfa().first, true))
+  if (hasUnfinishedDwarfFrameInfo() && cfa().Reg != spDwarf())
+    if (auto R = getContext().getRegisterInfo()->getLLVMRegNum(cfa().Reg, true))
       FrameReg = N.gpr(*R);
   bool Short = false;
   auto take = [&](bool Early) {
@@ -195,6 +216,16 @@ inline bool Rewriter::expand(const MCInst &I, const Site &S, bool Dry, std::stri
   int L[4] = {};
   for (unsigned K = 0; K < Extra; ++K)
     L[K] = take(false);
+  if (is_contained(Taken, FrameReg) && FrameReg != NoGPR) {
+    Why = "the unwinder finds the frame by a register the replacement needs";
+    return false;
+  }
+  if (FrameReg != NoGPR || (hasUnfinishedDwarfFrameInfo() && cfa().Reg != spDwarf()))
+    for (int R : Taken)
+      if (callersValue(R)) {
+        Why = "too few registers that the unwinder does not need";
+        return false;
+      }
   if (Short) {
     Why = "too few free registers";
     return false;
@@ -379,7 +410,7 @@ inline bool Rewriter::expand(const MCInst &I, const Site &S, bool Dry, std::stri
     read(W, U, B);
     zero(R);
     put("MOV32mi", cat({stack(P), {imm(W)}})); // above the saved flags
-    MCSymbol *Top = getContext().createTempSymbol();
+    MCSymbol *Top = getContext().createTempSymbol("swarog_loop");
     MCELFStreamer::emitLabel(Top);
     if (F == "pext") { // from the highest bit: append the bits the mask names
       rr("ADD", W, U, U);
@@ -407,7 +438,7 @@ inline bool Rewriter::expand(const MCInst &I, const Site &S, bool Dry, std::stri
     put("JCC_1", {MCOperand::createExpr(MCSymbolRefExpr::create(Top, getContext())), imm(CondNE)});
     result(R);
   }
-  end();
+  leave();
   return true;
 }
 } // namespace swarog_asm

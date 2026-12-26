@@ -30,7 +30,8 @@ report names the line of the `asm` where the compiler marks it (gcc does). Nothi
 is a stage of its own in the [roadmap](../../../docs/roadmap.md#assembly-automatic-replacement).
 
 With clang, a file goes through `swarog-as` first. If nothing was replaced, clang assembles the
-file itself, so the object is what it was before.
+file itself, so the object is what it was before. The wrapper also looks at the standard input
+(`-x assembler -`), at files of arguments (`@file`) and after `--`; if a report cannot be written, the call fails.
 
 ## How it works
 
@@ -54,7 +55,7 @@ mov   scratch registers, slots
 pushf
 ...   read the operands, compute, put the new flags into the saved ones, write the result
 popf
-mov   slots, scratch registers
+mov   slots, scratch registers; every word used is then set to 0
 lea   (128 + slots)(%rsp), %rsp
 ```
 
@@ -67,29 +68,42 @@ What it promises:
 - The 128 bytes below the stack pointer survive (System V ABI for x86-64, section 3.2.2, "The
   Stack Frame"). What is below them is overwritten, as a signal handler may do at any time. Code
   that switches to a stack with no room below it cannot be told apart and would break.
-- Where the function has `.cfi` directives, a debugger or an exception finds the caller after
-  every step.
+- Where the function has `.cfi` directives, a debugger or an exception finds the caller after every step, and the
+  values of the caller's registers: borrowed ones are described while they are on the stack.
 - It is slow: 10 to 40 instructions for one, and `pdep` and `pext` a loop of 32 or 64 turns.
 
 ## What is refused
 
-One place stays, with file and line in the report, when the instruction writes the stack pointer;
-raw bytes before it may be its prefix; the unwind information is written as raw bytes
-(`.cfi_escape`); the section is writable, or holds no code; the code is for another processor mode
-than the file; the displacement is near 2 GiB; or the instruction is itself written as raw bytes.
+One place stays, with file and line in the report, when
 
-The whole file stays when its text depends on the length of its code:
+- the instruction writes the stack pointer, or a register the unwinder finds the frame by would be needed;
+- raw bytes or a prefix before it may belong to it, or it is itself written as raw bytes;
+- the unwind information is written as raw bytes (`.cfi_escape`);
+- the section is writable, or holds no code, or the code is for another processor mode than the file;
+- it uses memory and its own address is stored in a table: a handler of faults may look for it there;
+- the displacement is near 2 GiB.
 
-- a number added to a label in code (`jmp a+3`, `. - 5`), or a distance from `rip`;
-- a jump to an address written as a number, or written as raw bytes (`.byte 0xeb, 7`);
-- raw bytes the program runs that are no instructions;
-- a jump through a register in a file that also takes the address of code: the distance between
-  the entries may be counted by hand;
-- after the replacement: a short jump that cannot reach (`jrcxz`, `loop`), `.org`, or a condition
-  on the size of code.
+The whole file stays when its text may depend on the length of its code:
 
-A table of data between functions is not taken for code. An indirect jump in one file to an
-address computed in another is not seen.
+- a number added to a label in code (`jmp a+3`, `. - 5`), a jump to a number, or an address relative to
+  `rip` that is not exactly one symbol;
+- anything the file chooses by the size of its code (`.if b - a > 16`): both passes must read the same file;
+- raw bytes the program runs or may run, when they hold a jump or an address out of themselves, or are no
+  instructions. Bytes count as run when the code runs into them or jumps to them, when only labels stand
+  between them and code that follows, and when their label is global or a function. A label with
+  `.type name, @object` says that they are data;
+- an address of code taken by an instruction, unless it is a function or has a name of its own;
+- a jump or call through a register, or a `ret` just after a push, together with any known address of code:
+  the distance between the entries may be counted by hand. A jump through a table in read-only memory
+  (`jmp *table(,%rax,8)`) is accepted, a position-independent table with an addition is not;
+- a return address read by the callee or after `call 1f; 1: pop`, unless a distance computed by the
+  assembler follows at once;
+- `.reloc`, subsections, a short jump that cannot reach (`jrcxz`, `loop`), `.org` relative to code.
+
+Not seen: a jump to an address computed in another file.
+
+`rep bsr` is reported as `lzcnt`. `rep bsf` is listed under its own name and stays: compilers and authors write
+it for processors with and without `tzcnt`; for a source of 0 the two give different results.
 
 ## Constant time
 
@@ -100,10 +114,10 @@ constant-time checker's of the pass ([guarantees.md](guarantees.md#crypto)): the
 some old processors it does. No timing was measured. `test/asm/check_code.py` checks the machine
 code of every form.
 
-**Secrets on the stack.** The replaced instruction wrote nothing to memory. The replacement saves
-registers below the red zone and does not clear them afterwards. Code that wipes its registers
-because they held a key can leave copies there, until something else uses that part of the stack.
-The host's scan does not show this; the list of places in the report does.
+**Keys on the stack.** The replaced instruction wrote nothing to memory, and a register that is
+saved for a moment may hold a key. So every replacement overwrites each word it used before it
+ends; the test looks for anything left. There is no option to turn it off. If a signal arrives in
+the middle, the kernel saves all registers on the stack anyway, with or without a replacement.
 
 ## Report
 
@@ -132,4 +146,4 @@ hand: it is replaced, and one that could not be is a warning.
   without any exception.
 - `test_asm.py`: what is replaced, refused and reported, hostile files, the compiler wrapper.
 - `unwind.c`: one instruction at a time, a signal handler looks for the caller.
-- Mutations 220 to 259.
+- Mutations 220 to 279.
