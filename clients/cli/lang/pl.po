@@ -2339,12 +2339,12 @@ msgid "the terminal cannot be used: {why}"
 msgstr "nie można użyć terminala: {why}"
 
 #: clients/cli/src/tty.rs
-msgid "nobody answered at the terminal for {minutes} minutes"
-msgstr "przez {minutes} minut nikt nie odpowiedział przy terminalu"
-
-#: clients/cli/src/tty.rs
 msgid "what was typed is no text (UTF-8)"
 msgstr "to, co wpisano, nie jest tekstem (UTF-8)"
+
+#: clients/cli/src/tty.rs
+msgid "nobody answered at the terminal for {minutes} minutes"
+msgstr "przez {minutes} minut nikt nie odpowiedział przy terminalu"
 
 #: clients/cli/src/tty.rs
 msgid "interrupted"
