@@ -48,7 +48,8 @@ pub fn run(config: &Config, api: &ApiClient, agent: bool, command: ComputerComma
             let view = api.factors()?;
             address_is_meant(&configured, &view.address, tunnel)?;
             if file.symlink_metadata().is_ok() {
-                return Err(key::KeyError::Exists.into());
+                return Err(KovalError::from(key::KeyError::Exists)
+                    .with_hint(text!("koval computer list says whether the server knows it. If it does not, delete {file} and add this computer again.", file = file.display())));
             }
             add(api, &mut person, &view, &configured, &file, &name.unwrap_or_else(host_name)).map_err(tty::pass_on_interrupt)
         }
@@ -150,8 +151,8 @@ fn add(api: &ApiClient, person: &mut Terminal, view: &FactorsView, configured: &
                     .with_hint(text!("Set the clock of this computer, or tell the server's administrator. The code is still good."))))
             }
             Ok(Added::Wait(_)) => return Err(gone(KovalError::new(ErrorCode::RateLimited, text!("the server does not take a new key now; the code is still good")))),
-            // The server has answered and did not take it.
-            Err(e) if e.http_status.is_some_and(|s| (400..500).contains(&s)) => return Err(gone(e)),
+            // The server has answered and did not take it. 503: it takes nothing now.
+            Err(e) if e.http_status.is_some_and(|s| (400..500).contains(&s) || s == 503) => return Err(gone(e)),
             // Nobody knows whether it was taken.
             Err(e) => match api.factors() {
                 Ok(v) if v.factors.iter().any(|f| f.key.as_deref() == Some(id.as_str())) => break,
@@ -189,7 +190,7 @@ impl Listed {
             .iter()
             .map(|f| serde_json::json!({"id": f.id, "kind": f.kind, "name": f.name, "key": f.key, "made_at": f.made_at, "used_at": f.used_at, "works": f.works, "this_computer": self.is_this(&f.key)}))
             .collect();
-        serde_json::json!({"address": self.view.address, "key_made_for": self.this_computer.as_ref().map(|k| &k.1), "count": factors.len(), "factors": factors})
+        serde_json::json!({"address": self.view.address, "person": self.view.person.subject, "key_made_for": self.this_computer.as_ref().map(|k| &k.1), "count": factors.len(), "factors": factors})
     }
 
     /// What has to be said beside the table.

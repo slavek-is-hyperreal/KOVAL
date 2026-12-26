@@ -112,9 +112,9 @@ impl Facts {
     /// The database belongs to the service, and root reads this on a terminal
     /// and copies a command from it.
     fn check(&self) -> Result<(), Text> {
-        let all = [&self.issuer, &self.subject_at, &self.address, &self.listens, &self.key_file, &self.key];
-        let plain = all.iter().all(|v| !v.chars().any(|c| crate::passes::invisible(c) && c != '\n'));
-        if plain && !self.issuer.contains('\n') && server_is_sound(&self.address) && (self.listens.is_empty() || self.listens.parse::<SocketAddr>().is_ok()) {
+        // Each is one line, but for the list of claims.
+        let lines = [&self.issuer, &self.address, &self.listens, &self.key_file, &self.key].into_iter().map(String::as_str).chain(self.subject_at.split('\n'));
+        if lines.flat_map(str::chars).all(|c| !crate::passes::invisible(c)) && server_is_sound(&self.address) && (self.listens.is_empty() || self.listens.parse::<SocketAddr>().is_ok()) {
             return Ok(());
         }
         Err(text!("what the database says about this server is damaged: start the server again, then ask again"))

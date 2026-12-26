@@ -417,7 +417,7 @@ impl Output {
             Output::ComputerAdded { name, server, key, file } => tr!("This computer ({name}) is your second factor at {server} now.\nKey {key}\nIt lies locked in {file}. Nobody can reset its password: if you forget it, add this computer again.\n", name, server, key, file),
             Output::Factors(l) => {
                 let mut out = if l.view.factors.is_empty() {
-                    tr!("You have no second factor at {server}.\n", server = l.view.address)
+                    tr!("You have no second factor at {server}.\nTo add this computer, ask the server's administrator for a one-time code. They need your number at the identity provider: {number}\n", server = l.view.address, number = crate::one_line(&l.view.person.subject))
                 } else {
                     let own = l.json();
                     let row = |f: &serde_json::Value| {

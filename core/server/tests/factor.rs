@@ -301,6 +301,12 @@ fn a_lost_key_is_said_and_not_replaced() {
     }
     put(&bytes);
     assert!(d.admin_bare(&["factor", "code", "--person", "ada-1"]).0);
+
+    // Gone for good, as docs/install.md says what to do then.
+    std::fs::remove_file(&key).unwrap();
+    d.db().execute("DELETE FROM server_facts WHERE name = 'key'", []).unwrap();
+    drop(Server::start(&d, &[]));
+    assert!(std::fs::read(&key).unwrap() != bytes && d.admin_bare(&["factor", "code", "--person", "ada-1"]).0);
 }
 
 /// Before the new server ran once, the database does not know its settings.

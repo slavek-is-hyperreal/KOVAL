@@ -1,0 +1,81 @@
+# Your computer as a second factor
+
+A sign-in can be stolen: from a browser, from a file, by a program that runs as you. KOVAL's own second factor is
+something a thief of the sign-in does not have: a key on your computer, locked with a password that never leaves it.
+It has nothing to do with the second factor of your identity provider (the six digits at the login of Keycloak, Google
+or Microsoft); that one stays as it is.
+
+**State: you can add your computer and see it in the list. Nothing asks for it yet.** What an administrator may do
+does not depend on it in this version; that comes with the approval of dangerous acts ([frontends.md](frontends.md)).
+
+## Adding your computer
+
+1. Sign in: `koval login`.
+2. Ask the server's administrator for a one-time code. They need your number at the identity provider: `koval computer
+   list` shows it.
+3. Within 10 minutes, in a terminal:
+
+```bash
+koval computer add --name laptop
+```
+
+`koval` shows which server the key is for, asks twice for a new password of at least 12 characters, then for the code. It
+never asks for your Google, Microsoft or Keycloak password. Right after a start of the server it waits some
+seconds and goes on by itself.
+
+`koval computer list` shows your computers and says which one you sit at. You can have ten.
+
+## Through a tunnel
+
+A key signs for one address of one server, so that nobody can use its signature elsewhere. The server says which address
+that is. If it is not the one your `koval` is configured for, `koval` shows both and stops:
+
+- **You opened the tunnel yourself** (`ssh -L`): look at both addresses, then add `--tunnel`.
+- **You did not**: do not go on. Either the server has another name (`koval config set-server`), or somebody stands
+  between you and the server.
+
+A server without a sound `KOVAL_PUBLIC_URL` (`https://NAME` or `https://NAME:PORT`) names itself `http://127.0.0.1:PORT`.
+Then a computer can be added only on the server itself or through a tunnel; the administrator's command prints the line for it.
+
+## When it does not work
+
+| `koval` says | What to do |
+|---|---|
+| this code is not valid for you | It is mistyped, older than 10 minutes, used, replaced by a newer one, or for somebody else. After three tries ask for a new one. You are sure it was right? Tell the administrator: somebody else may have used it |
+| the clock differs by so many seconds | Set the clock. The code is still good |
+| the server's answer was lost | `koval computer list`. Is this computer in it, all is well; if not, delete the file that `koval` names and add the computer again |
+| this computer already has a key for this server | The same: the list says whether the server knows it |
+| ATTENTION: the key was made for another address | The server's address was changed, or this is another server. Ask the administrator before you do anything else |
+
+## The key file
+
+It lies in the folder `keys` beside your configuration (`~/.config/koval/keys`), for you alone (0600, the folder 0700);
+`koval` takes neither if it is a link or if others have access. It is locked with AES-256-GCM under Argon2id (64 MiB, 3 rounds). **Nobody
+can reset the password.** Forgotten: delete the file and add the computer again. Do not copy the file to another
+computer; add that one with a code of its own.
+
+## For the administrator
+
+```bash
+sudo -u koval env KOVAL_DB=/srv/koval/db/koval.db /usr/local/lib/koval/koval-server admin factor code --person NUMBER
+```
+
+`NUMBER` is the person's number at the identity provider (`sub`, or what `subject_at` of the [role file](roles.md) names).
+Give the code to that person in a way that is not their sign-in here: by word or by telephone, after you have
+recognised them. The code works once, for 10 minutes, for this person alone; a new one ends the earlier one. The
+database keeps only a digest of it, under a key that lies elsewhere (`factor.key`, [install.md](install.md#signing-keys)).
+
+The next time you make a code for the same person, the command says what happened to the earlier ones:
+
+- **five or more wrong codes were typed**: if it was not the person, somebody else is signed in as them. Have them sign out
+  everywhere at the identity provider.
+- **somebody else typed the code**, with the number of that account: they got it from somewhere.
+
+The [event log](log.md) keeps `factor.code`, `factor.code_tried`, `factor.code_foreign` and `factor.added` (`first` for the first one
+of a person: ask them whether it was them).
+
+A blocked account that nobody can unblock any more, because it was the only administrator's:
+
+```bash
+sudo -u koval env KOVAL_DB=/srv/koval/db/koval.db /usr/local/lib/koval/koval-server admin account unblock ACCOUNT
+```

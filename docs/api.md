@@ -739,6 +739,35 @@ A change that was made while the log could not be written carries the header `ko
 
 ---
 
+### 3g. Your Second Factor
+What it is: [second-factor.md](second-factor.md). For people only: a service and break-glass get **403**. Both have a
+rate limit of their own for each address they are called from.
+
+| Address | Right | Gives |
+|---|---|---|
+| `GET /factors` | `self.read` (`koval-read`) | `address`: the one that stands in every proof for this server; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
+| `POST /factors/computers` | `self.read`, only through `koval` (client `koval-cli`) | **201** with the `id` of the new factor |
+
+A factor has `id`, `kind` (`computer`), `name`, `key` (its key id), `made_at`, `used_at` (or `null`) and `works`: `false`
+when it was made for another address than the server has now.
+
+`POST` takes `code` (from the server's administrator), `name` (one line, 1 to 64 characters), `key` (the public key of
+ML-DSA-87, base64) and `proof`: the new key's signature of person, name and server address, dated now
+(`koval_provenance::proof`, act `enrol`). The proof is checked first; a bad one does not use the code up.
+
+| Status | `reason` | Meaning |
+|---|---|---|
+| 403 | `code` | not valid for you: wrong, over, used, or made for somebody else. The answer does not say which |
+| 403 | `proof` | it does not fit this key, person, name and address |
+| 403 | `clock` | the computer's clock is `ahead` seconds before the server's (negative: behind) |
+| 403 | `program` | not sent through `koval` |
+| 409 | `known_key`, `too_many` | the key was added before; you have ten computers |
+| 422 | `form` | a field has not the right form |
+| 429 | `wait` | right after a start of the server: a new proof after `wait` seconds will do |
+| 503 | `unavailable` | the server's key for codes is missing or wrong; its log says why |
+
+---
+
 ### 4. Webhook Management
 
 Manage webhook notification channels. When build jobs complete (status transitions to `"done"`, `"failed"` or `"cancelled"`), the server POSTs a signed, secure JSON payload to the registered targets. Jobs that a restart of the server ends as `failed` are reported too, at most once, at the next start. Deliveries are not stored: what was on its way when the server stopped is lost. Nothing is sent for a principal that is revoked or has expired, and revoking deactivates its webhooks for good ([section C](#c-revoke-a-bearer-token)).
