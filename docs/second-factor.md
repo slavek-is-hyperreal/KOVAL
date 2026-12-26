@@ -20,7 +20,7 @@ koval computer add --name laptop
 ```
 
 `koval` shows which server the key is for, asks twice for a new password of at least 12 characters, then for the code. It
-never asks for your Google, Microsoft or Keycloak password. Right after a start of the server it waits some
+never asks for your Google, Microsoft or Keycloak password. A question that nobody answers for 10 minutes ends the command and leaves no key behind. Right after a start of the server it waits some
 seconds and goes on by itself.
 
 `koval computer list` shows your computers and says which one you sit at. You can have ten.
