@@ -71,7 +71,7 @@ pub enum Refused {
 
 /// For one line of a message.
 fn one_line(s: &str) -> String {
-    s.chars().take(300).map(|c| if c.is_control() || ('\u{202a}'..='\u{202e}').contains(&c) || ('\u{2066}'..='\u{2069}').contains(&c) { '?' } else { c }).collect()
+    s.chars().take(300).map(|c| if koval_lang::plain::invisible(c) { '?' } else { c }).collect()
 }
 
 /// In English, for the server; `koval` has its own texts.
