@@ -182,6 +182,8 @@
         "request.made",
         "request.closed",
         "break_glass.made",
+        "factor.code",
+        "account.unblocked",
         "roles.loaded",
         "roles.refused",
         "key.made",

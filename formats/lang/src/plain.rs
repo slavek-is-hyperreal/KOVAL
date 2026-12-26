@@ -3,8 +3,8 @@
 //! `koval`, the panel and the plugin tools all depend on this crate.
 
 /// What cannot be seen but changes how a line looks, compares or is read:
-/// marks of direction, line separators, zero-width and what Unicode calls
-/// default ignorable, and the blank sign of Braille. Without the control characters, which [`invisible`] adds.
+/// marks of direction, line separators, zero-width, the empty Braille pattern
+/// and what Unicode calls default ignorable. Without the control characters, which [`invisible`] adds.
 pub fn hides(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}'
         | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
@@ -37,14 +37,13 @@ mod tests {
 
     #[test]
     fn what_hides_is_known_and_letters_are_not() {
-        for c in "\u{ad}\u{61c}\u{180e}\u{200b}\u{200f}\u{2028}\u{202e}\u{2060}\u{2069}\u{206f}\u{feff}\u{e0041}".chars() {
+        for c in "\u{ad}\u{61c}\u{180e}\u{200b}\u{200f}\u{2028}\u{202e}\u{2060}\u{2069}\u{206f}\u{2800}\u{feff}\u{e0041}".chars() {
             assert!(hides(c) && invisible(c), "{:x}", u32::from(c));
         }
         for c in ['\n', '\t', '\u{1b}', '\u{7f}', '\u{9b}'] {
             assert!(!hides(c) && invisible(c));
         }
         assert!(!"aż ñ✓汉ע".chars().any(invisible));
-        assert!(hides('\u{2800}'), "the blank sign of Braille");
     }
 
     /// A second list would soon know less than this one. A file that needs to
@@ -53,7 +52,7 @@ mod tests {
     fn no_other_file_has_a_list_of_its_own() {
         // The table of the plugin format is made from the Unicode data and
         // holds more (its test compares the two).
-        const KNOWN: [&str; 3] = ["formats/lang/src/plain.rs", "formats/plugin/src/unicode.rs", "core/server/src/passes.rs"];
+        const KNOWN: [&str; 2] = ["formats/lang/src/plain.rs", "formats/plugin/src/unicode.rs"];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut dirs: Vec<_> = ["core", "formats", "clients"].iter().map(|d| root.join(d)).collect();
         let (mut read, mut found) = (0, Vec::new());
