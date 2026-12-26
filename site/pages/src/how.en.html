@@ -23,6 +23,7 @@
 <li>Functions with fractions run seven times: as usual, with rounding down, up and towards zero, and with extremely small numbers treated as zero in three ways.</li>
 <li>The real instruction is built with and without optimisation. When those two disagree with each other, the function gets no verdict and says “builds”.</li>
 <li>Left out of the comparison: bits that the function itself leaves undefined. Functions without a result (hints, waiting) cannot be compared at all.</li>
+<li>When a compiler crashes during a test, the run says what it is: our own fault, a test made to crash, or a possible fault of LLVM.</li>
 <li>C is tested with the compiler LLVM 18, the server builds with LLVM 19. Rust is tested with the very compiler and SWARog of the server. For C++ we check that the compiler makes the same of every call as in C.</li>
 </ul>
 <p>The whole method: <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage5-generator.md">stage5-generator.md</a>.</p>

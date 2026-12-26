@@ -40,7 +40,7 @@ def instructions_on(text):
     for name, rest in re.findall(r'<div class="r"(?: id="[^"]+")?><p class="wide"><code>(\w+)</code>(.*?)</div>', text, re.S):
         ways = {}
         for who, cells in re.findall(r"<p><span>([^<]*)</span>(.*?)</p>", rest):
-            marks = [(re.sub(r"<sup>.*?</sup>", "", x), "l-all" in c) for c, x in re.findall(r'<b class="([^"]+)">(.*?)</b>', cells)]
+            marks = [(re.sub(r"<sup>.*?</sup>|</?i>", "", x), "l-all" in c) for c, x in re.findall(r'<b class="([^"]+)">(.*?)</b>', cells)]
             marks = [marks[0][0].split(",")[0]] * N if marks and marks[0][1] else [x for x, _ in marks]
             for w in who.split(", "):
                 ways[w] = tuple(marks)
@@ -58,6 +58,7 @@ def problems(files, data):
     say = lambda *x: out.append(" ".join(map(str, x)))
     inventory = load(data, "inventory.json")
     catalogue = {c for s in inventory["isa_sets"].values() for c in s["iclasses"]}
+    plain = lambda text: re.sub(r"</?i>", "", text)
     for l, p in ((0, ""), (1, "pl/")):
         overview = files[p + "compat/index.html"]
         for slug, title in (("rust", "Rust"), ("c", "C"), ("cpp", "C++")):
@@ -124,6 +125,6 @@ def problems(files, data):
                     say(base, way, "differs from all x86 on the page of the language:", works, sums[2::3])
         for sign in {re.sub(r"^(\S \S+).*", r"\1", m) for _, x in rows for v in x.values() for m in v}:
             for k in files:
-                if k.startswith(base) and re.search(r'<b class="l-\w+[^"]*">%s' % re.escape(sign), files[k]) and not re.search(r'<li><b class="l-\w+">%s' % re.escape(sign), files[k]):
+                if k.startswith(base) and re.search(r'<b class="l-\w+[^"]*">%s' % re.escape(sign), plain(files[k])) and not re.search(r'<li><b class="l-\w+">%s' % re.escape(sign), files[k]):
                     say(k, "shows", sign, "without explaining it")
     return out

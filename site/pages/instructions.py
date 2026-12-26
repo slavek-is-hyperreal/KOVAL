@@ -171,7 +171,10 @@ def reason(key, l):
 def mark(cell, letter, l, wide=False):
     """One cell; wide stands for all five."""
     cls, *text = {"unk": UNKNOWN, "none": NONE, "stay": STAY}.get(cell) or MARKS[cell]
-    return '<b class="%s%s">%s%s%s</b>' % (cls, " l-all" if wide else "", text[l], t(l, ", on all five", ", na wszystkich pięciu") if wide else "", "<sup>%s</sup>" % letter if letter else "")
+    said = text[l]
+    if not wide and max(map(len, said.split())) > 6:  # too long for a fifth of a phone: there only the sign is seen
+        said = "%s <i>%s</i>" % tuple(said.split(" ", 1))
+    return '<b class="%s%s">%s%s%s</b>' % (cls, " l-all" if wide else "", said, t(l, ", on all five", ", na wszystkich pięciu") if wide else "", "<sup>%s</sup>" % letter if letter else "")
 
 
 def marks(cells, sign, l):
@@ -336,6 +339,28 @@ def why_so_many(m, l):
              "<b>Dlaczego tabele języków są dłuższe?</b> Bo do jednej instrukcji prowadzi kilka {{?function:funkcji}}: w C %s funkcji zamienia się w %s instrukcji. Do pozostałych nie znamy żadnej funkcji.") % (n(some), n(led))
 
 
+def not_working(m, names, l, p):
+    """Every name that does not work by a function on at least one of the five processors, under each of its reasons."""
+    why = collections.defaultdict(lambda: collections.defaultdict(list))
+    for c in names:
+        for xs, cells in m.lines(c):
+            for key in {w for k, w in cells if level(k) == "missing"}:
+                why[key][c] += [x for x in xs if x.slug != "s" and x not in why[key][c]]
+    groups = collections.defaultdict(list)
+    for key, found in why.items():
+        for c, xs in found.items():
+            if xs:
+                groups[key, titles(sorted(xs, key=m.ways.index), l)].append(c)
+    if not groups:
+        return ""
+    every = titles(m.ways[:-1], l)
+    return '<details class="legend k-not"><summary>%s</summary><p>%s</p>%s</details>' % (
+        t(l, "What does not work, and why", "Co nie działa i dlaczego"),
+        t(l, "On at least one of the five processors, when a program asks by a function. A name leads to its processors, one by one.", "Na co najmniej jednym z pięciu procesorów, gdy program prosi funkcją. Nazwa prowadzi do stanu na każdym procesorze."),
+        "".join('<p><b>%s%s</b> %s</p><p class="names">%s</p>' % (count(len(found), l), "" if who == every else ", " + who, reason(key, l), " ".join('<a href="%s#%s">%s</a>' % (m.page_of[c][len(ADDRESS):], c, c) for c in found))
+                for (key, who), found in sorted(groups.items(), key=lambda q: (-len(q[1]), q[0]))))
+
+
 def overview(pages, m, dates, l, p):
     names_all = sorted(m.counter.catalogue)
     title = t(l, "All x86 instructions", "Wszystkie instrukcje x86")
@@ -359,9 +384,10 @@ def overview(pages, m, dates, l, p):
                 rows.append("<tr>%s<td>%s</td>%s</tr>" % (head, titles(xs, l), "".join("<td>%s</td>" % x86map.number(works(s), l) for s in sums)))
         groups.append("""<details class="k-group" id="%s"><summary><span class="k-name"><b>%s</b> <small>%s</small></span>%s</summary>
 <p>%s</p>
-<div class="table-scroll" tabindex="0" role="region" aria-label="%s"><table class="k-subs"><tr><th scope="col">%s</th><th scope="col">%s</th>%s</tr>%s</table></div></details>""" % (
+<div class="table-scroll" tabindex="0" role="region" aria-label="%s"><table class="k-subs"><tr><th scope="col">%s</th><th scope="col">%s</th>%s</tr>%s</table></div>
+%s</details>""" % (
             slug, name[l], " · ".join(x for x in (count(len(together), l), when) if x), lines, what[l],
-            name[l], t(l, "Set (opens every instruction)", "Zestaw (otwiera każdą instrukcję)"), t(l, "Asked for in", "Żądana w"), "".join('<th scope="col">%s</th>' % r[1][l] for r in x86map.RUNGS), "".join(rows)))
+            name[l], t(l, "Set (opens every instruction)", "Zestaw (otwiera każdą instrukcję)"), t(l, "Asked for in", "Żądana w"), "".join('<th scope="col">%s</th>' % r[1][l] for r in x86map.RUNGS), "".join(rows), not_working(m, together, l, p)))
     kinds = collections.Counter(m.no_call(c) for c in names_all if c not in m.anywhere)
     band = """<section class="k-band k-yellow k-title k-with">
 <div>

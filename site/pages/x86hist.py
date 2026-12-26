@@ -11,7 +11,7 @@ import re
 # Processors of the catalogue that can be the first with something: name, year of the first ones.
 # Years: Wikipedia, read 26 December 2026: "List of Intel CPU microarchitectures", "AVX-512" (Xeon Phi, Cannon Lake), "VIA PadLock",
 # "X86 virtualization" (Pentium 4 of 2005), "F16C" (Piledriver), "3DNow!" (Zen), "Arrow Lake", "Zen 3" (INVLPGB is new there, so the
-# catalogue's AMD_FUTURE is that one or later), "Bulldozer (microarchitecture)", "Zen 2"; Panther Lake and Clearwater Forest:
+# catalogue's AMD_FUTURE is that one or later), "Bulldozer (microarchitecture)", "Zen 2", "Zen (first generation)", "AMD 10h", "Pentium"; Panther Lake and Clearwater Forest:
 # servethehome.com, theregister.com (5 January 2026). None: not on sale that day; Diamond Rapids and Nova Lake are expected in 2027
 # (tomshardware.com). FUTURE and FUTURE_AG are the catalogue's own names for the unknown.
 CHIPS = {
@@ -76,20 +76,20 @@ GROUPS = [
         ("avx2", SAME("AVX2"), "AVX2|AVX2GATHER", ("Whole numbers in 256 bits. Many programs ask for it today.", "Liczby całkowite w 256 bitach. Dziś chce tego wiele programów.")),
         ("avx-vnni", SAME("AVX-VNNI"), "AVX_VNNI.*", ("Short multiplications for AI.", "Krótkie mnożenia dla AI.")),
         ("avx-ifma-ne-convert", SAME("AVX-IFMA, AVX-NE-CONVERT"), "AVX_IFMA|AVX_NE_CONVERT", ("Long numbers for cryptography, and 16-bit fractions for AI.", "Długie liczby dla kryptografii i 16-bitowe ułamki dla AI.")),
-        ("xop-fma4", SAME("XOP, FMA4"), "XOP|FMA4", ("AMD’s own way, dropped again with Zen.", "Własna droga AMD, porzucona od Zen.")),
+        ("xop-fma4", SAME("XOP, FMA4"), "XOP|FMA4", ("AMD’s own way; its newer processors no longer have it.", "Własna droga AMD; jego nowsze procesory już tego nie mają.")),
     ]),
     ("bits", ("Bits and whole numbers", "Bity i liczby całkowite"), ("Small tools for single numbers: counting bits, cutting out a part, long additions.", "Małe narzędzia dla pojedynczych liczb: liczenie bitów, wycinanie części, długie dodawania."), [
         ("lzcnt-popcnt", SAME("LZCNT, POPCNT"), "LZCNT|POPCNT", ("Counting bits.", "Liczenie bitów.")),
         ("movbe", SAME("MOVBE"), "MOVBE", ("Reading numbers whose bytes stand the other way round.", "Czytanie liczb, których bajty stoją w odwrotnej kolejności.")),
         ("bmi", SAME("BMI1, BMI2"), "BMI1|BMI2", ("Cutting out, gathering and scattering bits.", "Wycinanie, zbieranie i rozkładanie bitów.")),
-        ("tbm", SAME("TBM"), "TBM", ("More of the same, only from AMD, dropped with Zen.", "Więcej tego samego, tylko u AMD, porzucone od Zen.")),
+        ("tbm", SAME("TBM"), "TBM", ("More of the same, only from AMD.", "Więcej tego samego, tylko u AMD.")),
         ("adx", SAME("ADX"), "ADOX_ADCX", ("Adding very long numbers in two chains at once.", "Dodawanie bardzo długich liczb w dwóch łańcuchach naraz.")),
         ("cmpccxadd-raoint", SAME("CMPccXADD, RAO-INT"), "CMPCCXADD|RAO_INT", ("Changing a number in memory that several cores share.", "Zmiana liczby w pamięci, której używa kilka rdzeni.")),
     ]),
     ("avx-512", ("AVX-512 family", "Rodzina AVX-512"), ("Registers of 512 bits and masks that leave out single elements. Mostly in servers.", "Rejestry po 512 bitów i maski, które pomijają pojedyncze elementy. Głównie w serwerach."), [
         ("avx-512-f-vl", SAME("AVX-512 F, VL"), r"AVX512F_\w+", ("The foundation, in 512, 256 and 128 bits.", "Fundament, w 512, 256 i 128 bitach.")),
         ("avx-512-cd", SAME("AVX-512 CD"), r"AVX512CD_\w+", ("Finding elements that would get in each other’s way.", "Szukanie elementów, które weszłyby sobie w drogę.")),
-        ("avx-512-phi", ("AVX-512 of the Xeon Phi", "AVX-512 z Xeon Phi"), r"AVX512ER_\w+|AVX512PF_\w+|AVX512_4\w+", ("Only for these special processors, which are no longer made.", "Tylko dla tych specjalnych procesorów, których już się nie robi.")),
+        ("avx-512-phi", ("AVX-512 of the Xeon Phi", "AVX-512 z Xeon Phi"), r"AVX512ER_\w+|AVX512PF_\w+|AVX512_4\w+", ("Only for these special processors.", "Tylko dla tych specjalnych procesorów.")),
         ("avx-512-bw", SAME("AVX-512 BW"), r"AVX512BW_\w+", ("Bytes and 16-bit numbers.", "Bajty i liczby 16-bitowe.")),
         ("avx-512-dq", SAME("AVX-512 DQ"), r"AVX512DQ_\w+", ("More for 32 and 64-bit numbers.", "Więcej dla liczb 32- i 64-bitowych.")),
         ("avx-512-vbmi", SAME("AVX-512 IFMA, VBMI, VBMI2, BITALG"), r"AVX512_(IFMA|VBMI|VBMI2|BITALG|VPOPCNTDQ|VP2INTERSECT)_\w+", ("Mixing bytes, counting bits, long numbers, common elements of two lists.", "Mieszanie bajtów, liczenie bitów, długie liczby, wspólne elementy dwóch list.")),
