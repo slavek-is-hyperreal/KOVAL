@@ -592,13 +592,13 @@ pub(crate) fn c_default_flags(profile: &schema::HardwareProfile, config: &KovalT
 /// SWARog policy (`[swarog]`) and plan of a job, for both backends; see
 /// `plugins/swarog/docs/koval-integration.md`. `None` without a VM: the plugin lives
 /// in the guest images.
-pub(crate) fn swarog_plan(
+pub(crate) fn swarog_plan<'a>(
     raw_toml: &str,
     job: &Job,
     env: &HashMap<String, String>,
     backend: &dyn BuildBackend,
     in_vm: bool,
-    rootfs: impl Into<crate::sandbox::Image<'_>>,
+    rootfs: impl Into<crate::sandbox::Image<'a>>,
 ) -> Result<Option<crate::swarog::Plan>, String> {
     use crate::swarog::{self, Enable};
     let mut policy = swarog::parse_policy_or(raw_toml, swarog::enable_of(&backend.language().pass_default))?;

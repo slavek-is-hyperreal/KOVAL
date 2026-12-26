@@ -74,7 +74,10 @@ impl Builds {
     }
 
     fn run_as(&self, kind: &str, config: Config) -> Done {
-        let job = self.add(kind);
+        self.run_job(self.add(kind), config)
+    }
+
+    fn run_job(&self, job: crate::queue::Job, config: Config) -> Done {
         let id = job.id.clone();
         crate::worker::process_job_with(&self.w.conn, job, &self.w.dir.join("artifacts"), move || Ok(config)).unwrap();
         self.done(id)
@@ -123,7 +126,10 @@ impl Builds {
     }
 
     fn ask(&self, method: &str, path: &str) -> (StatusCode, String) {
-        let r = Request::builder().method(method).uri(path).header("authorization", "Bearer alice").body(Body::empty()).unwrap();
+        self.send(Request::builder().method(method).uri(path).header("authorization", "Bearer alice").body(Body::empty()).unwrap())
+    }
+
+    fn send(&self, r: Request<Body>) -> (StatusCode, String) {
         let app = self.s.app.clone();
         tokio::runtime::Runtime::new().unwrap().block_on(async {
             let r = app.oneshot(r).await.unwrap();
@@ -180,7 +186,8 @@ fn a_blocked_plugin_meets_its_real_jobs() {
         let (_, status) = b.ask("GET", &format!("/build/{job}/status"));
         assert!(status.contains(&digest) && status.contains("stolen key"), "{status}");
     }
-    let (status, body) = b.ask("POST", &format!("/pgo/profiles/{}", instrumented.id));
+    let form = Request::post(format!("/pgo/profiles/{}", instrumented.id)).header("authorization", "Bearer alice").header("content-type", "multipart/form-data; boundary=x");
+    let (status, body) = b.send(form.body(Body::empty()).unwrap());
     assert!(status == StatusCode::CONFLICT && body.contains("blocked a plugin"), "{status} {body}");
     b.refuses("is blocked on this server");
     let (status, plan) = b.plan();
@@ -317,8 +324,13 @@ fn the_signed_statement_names_the_plugin() {
     crate::provenance::generate_keys(&keys, false, "t").unwrap();
     let b = builds();
     let digest = b.w.enabled("c", "0.1.0");
-    // Built, and from the cache.
-    for id in [b.builds(), b.builds()] {
+    // Built, from the cache, and one that has another plugin from its profile.
+    let (built, cached, more) = (b.builds(), b.builds(), b.add("standard"));
+    let doctor = b.w.enabled("doctor", "0.1.0");
+    locked(&b.w.conn).execute("INSERT INTO job_plugins (job_id, digest) VALUES (?1, ?2)", [&more.id, &doctor]).unwrap();
+    let more = b.run_job(more, b.config.clone());
+    assert_eq!(more.status, "done", "{}", more.error);
+    for (id, plugins) in [(built, vec!["plugin:c"]), (cached, vec!["plugin:c"]), (more.id, vec!["plugin:c", "plugin:doctor"])] {
         let bundle = std::fs::read(crate::provenance::bundle_path(&b.w.dir.join("artifacts"), &id)).unwrap();
         let bundle: koval_provenance::bundle::Bundle = serde_json::from_slice(&bundle).unwrap();
         let statement: Value = serde_json::from_slice(&bundle.dsse_envelope.payload_bytes().unwrap()).unwrap();
@@ -326,7 +338,7 @@ fn the_signed_statement_names_the_plugin() {
         let want = json!({"name": "plugin:c", "annotations": {"version": "0.1.0"}, "digest": {"sha384": digest[7..]}});
         assert!(all.contains(&want), "{all:?}");
         let names: Vec<&str> = all.iter().filter_map(|d| d["name"].as_str()).collect();
-        assert_eq!(names, ["image:kernel", "plugin:c"]);
+        assert_eq!((names[0], &names[1..]), ("image:kernel", &plugins[..]));
     }
     assert_eq!(b.booted().len(), 1);
     std::fs::write(keys.join("looked"), "").unwrap();

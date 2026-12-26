@@ -341,6 +341,14 @@ msgid "The message names the entry and the reason. Every entry has a name and ei
 msgstr "Komunikat podaje wpis i przyczynę. Każdy wpis ma nazwę oraz albo url z sha256, sha384 lub sha512, albo git z pełnym commitem."
 
 #: clients/client/src/error.rs
+msgid "The build needs a plugin that it cannot have: an administrator switched it off or blocked it, it does not fit this server, or the policy of plugins asks for a scanner."
+msgstr "Budowanie potrzebuje wtyczki, której nie może użyć: administrator ją wyłączył lub zablokował, nie pasuje do tego serwera albo zasady wtyczek wymagają skanera."
+
+#: clients/client/src/error.rs
+msgid "The message names the plugin and the reason. An administrator of the server can authorize a version of it, remove it, or change the policy."
+msgstr "Komunikat podaje wtyczkę i powód. Administrator serwera może zezwolić na którąś jej wersję, usunąć ją albo zmienić zasady."
+
+#: clients/client/src/error.rs
 msgid "The server reported an infrastructure error (HTTP 5xx or queue full)."
 msgstr "Serwer ma problem u siebie (HTTP 5xx albo pełna kolejka)."
 

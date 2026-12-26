@@ -617,6 +617,7 @@ pub fn disable_in(tx: &Connection, digest: &str, by: By, now: i64) -> Result<(),
 }
 
 /// [`disable_in`] in a transaction of its own.
+#[cfg(test)]
 pub fn disable(conn: &Connection, digest: &str, by: By, now: i64) -> Result<(), Refused> {
     let tx = begin(conn)?;
     disable_in(&tx, digest, by, now)?;

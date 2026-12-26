@@ -262,9 +262,12 @@ impl Refused {
     }
 }
 
-/// Points at which a test ends the process, to see what a crash leaves.
+/// Points at which a test ends the process, to see what a crash leaves, or does
+/// something in between.
 #[inline]
 pub(crate) fn step(_name: &str) {
+    #[cfg(test)]
+    tests::reached(_name);
     #[cfg(test)]
     if std::env::var("KOVAL_TEST_DIE_AT").is_ok_and(|at| at == _name) {
         // SAFETY: ends the process at once, without any destructor.

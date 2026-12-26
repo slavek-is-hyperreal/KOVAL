@@ -86,6 +86,7 @@ pub struct Imported {
     pub state: State,
 }
 
+#[derive(Debug)]
 pub struct Store {
     import: PathBuf,
     store: PathBuf,
