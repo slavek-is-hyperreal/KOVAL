@@ -38,8 +38,9 @@ fn server(answer: Answer) -> (String, Arc<Mutex<Vec<String>>>) {
             let mut b = [0u8; 8192];
             let n = c.read(&mut b).unwrap_or(0);
             let path = String::from_utf8_lossy(&b[..n]).split(' ').nth(1).unwrap_or("").to_string();
+            // Noted first: who has the answer may look at once.
+            log.lock().unwrap().push(path.clone());
             let _ = c.write_all(&answer(&path));
-            log.lock().unwrap().push(path);
         }
     });
     (url, seen)

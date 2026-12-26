@@ -1164,6 +1164,9 @@ fn the_reader_reaches_nothing_but_its_file() {
     // Open in this process, as the database and the keys are in the server.
     let secret = std::fs::File::open(&w.dir).unwrap();
     let fd = std::os::fd::AsRawFd::as_raw_fd(&file);
+    // One that every program started here gets, as from a careless parent.
+    // SAFETY: a copy of an open descriptor, owned by nothing else.
+    let inherited = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(libc::dup(std::os::fd::AsRawFd::as_raw_fd(&secret))) };
     let probe = |script: &str| {
         let mut c = std::process::Command::new("bwrap");
         c.args(store::sandbox_args()).args(["/usr/bin/bash", "-c", script]).env("SECRET", "x");
@@ -1175,7 +1178,7 @@ fn the_reader_reaches_nothing_but_its_file() {
     // Bash opens the folder itself to list it: one number more, gone after it.
     let open = probe("for f in /proc/self/fd/*; do [ -e \"$f\" ] && echo \"${f##*/}\"; done").1;
     let open: Vec<i32> = open.lines().map(|n| n.parse().unwrap()).filter(|n| *n > 2).collect();
-    assert_eq!(open, [fd], "secret is {}", std::os::fd::AsRawFd::as_raw_fd(&secret));
+    assert_eq!(open, [fd], "secret is {}, inherited {}", std::os::fd::AsRawFd::as_raw_fd(&secret), std::os::fd::AsRawFd::as_raw_fd(&inherited));
     let outside = w.dir.join("package");
     for gone in ["/home", "/etc", "/root", "/var", "/tmp", "/run", "/sys", "/dev", outside.to_str().unwrap()] {
         assert!(!probe(&format!("test -e {gone}")).0, "{gone}");
