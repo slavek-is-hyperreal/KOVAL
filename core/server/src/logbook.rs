@@ -335,8 +335,11 @@ dziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
     }
 
     /// Somebody asked for a program that a blocked plugin took part in.
-    pub fn blocked_result(&self, by: i64, others: bool, job: &str, given: bool) {
-        let entry = Entry { job: Uid::parse(job), ..person(by) };
+    /// `pass`: an install pass, for its own build; its refusal is no act of
+    /// the person who made it.
+    pub fn blocked_result(&self, by: i64, pass: Option<i64>, others: bool, job: &str, given: bool) {
+        let who = if pass.is_some() && !given { Entry::default() } else { person(by) };
+        let entry = Entry { job: Uid::parse(job), pass: pass.map(|p| p.max(0) as u64), ..who };
         self.record(&entry, Event::Access { action: Action::ArtifactRead, scope: if others { Scope::All } else { Scope::Own }, allowed: given, role: None, what: Ident::new("accept-blocked") });
     }
 

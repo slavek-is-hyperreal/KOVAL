@@ -158,7 +158,7 @@ pub fn may_give_out(state: &AppState, caller: &Caller, job: &str, accepted: bool
     if plugins.is_empty() {
         return Ok(());
     }
-    state.auth.signin.log.blocked_result(caller.id, caller.others, job, accepted);
+    state.auth.signin.log.blocked_result(caller.id, caller.pass.as_ref().map(|p| p.id), caller.others, job, accepted);
     if accepted {
         return Ok(());
     }

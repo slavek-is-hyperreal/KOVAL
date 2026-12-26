@@ -362,6 +362,38 @@ async fn a_line_that_an_install_pass_made_says_so() {
 }
 
 #[tokio::test]
+async fn a_pass_that_meets_a_blocked_plugin_is_named_too() {
+    let w = logged();
+    let job = w.build(ALICE).await;
+    let (pass, number) = pass_for(&w, &job);
+    let file = w.dir.join("result.tar.gz");
+    std::fs::write(&file, "result").unwrap();
+    {
+        let conn = w.conn.lock().unwrap();
+        crate::db::insert_artifact(&conn, &job, file.to_str().unwrap(), 6, "00").unwrap();
+        conn.execute(
+            "INSERT INTO plugins (digest, id, version, kind, publisher, manifest, signatures, bytes, state, imported_at, changed_at, blocked_at, reason)
+             VALUES ('d', 'doctor', '0.1.0', 'scanner', 'p', x'', x'', 1, 'blocked', 0, 0, 1, 'stolen key')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO job_plugins (job_id, digest) VALUES (?1, 'd')", [&job]).unwrap();
+    }
+    assert_eq!(w.status(&format!("/build/{job}/binary"), &pass).await, 409);
+    assert_eq!(w.status(&format!("/build/{job}/binary?accept_blocked=true"), &pass).await, 200);
+    let about: Vec<_> = w.all(&format!("/build/{job}/events?event=access"), ALICE).await.into_iter().filter(|e| e["what"] == "accept-blocked").collect();
+    assert_eq!(about.len(), 2, "{about:#?}");
+    assert!(about.iter().all(|e| e["grant"] == number), "{about:#?}");
+    assert_eq!((&about[0]["allowed"], about[0].get("person")), (&json!(false), None), "not her refusal");
+    assert_eq!((&about[1]["allowed"], &about[1]["person"]), (&json!(true), &json!(w.alice)));
+    assert!(w.all("/events?result=refused", ALICE).await.is_empty());
+    // She herself, without a pass.
+    assert_eq!(w.status(&format!("/build/{job}/binary"), ALICE).await, 409);
+    let hers = w.all("/events?result=refused", ALICE).await;
+    assert_eq!((hers.len(), hers[0].get("grant")), (1, None));
+}
+
+#[tokio::test]
 async fn an_owner_is_told_of_every_look_for_their_build() {
     let w = logged();
     let job = w.build(ALICE).await;
