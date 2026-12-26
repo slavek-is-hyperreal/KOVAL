@@ -94,7 +94,7 @@ if [ "${KOVAL_SWAROG:-}" = 1 ]; then
     if [ ! -e "$KOVAL_AS" ]; then
         echo "swarog: this build image has no swarog-as: assembly files are not changed" >&2
         KOVAL_AS=/usr/bin/as
-    elif [ -z "${I686:-}" ]; then
+    elif [ "${KOVAL_C_TARGET:-}" != i686-unknown-linux-gnu ]; then
         # In a 32-bit build the image's own "as" comes first and runs it with --32.
         export PATH="${KOVAL_AS%/*}:$PATH"
     fi

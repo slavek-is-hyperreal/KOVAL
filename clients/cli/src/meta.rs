@@ -182,7 +182,7 @@ mod tests {
         assert_eq!(plan["implemented"], true);
         let fields = OUTPUT_TYPES.iter().find(|(t, _, _)| *t == "build_plan").unwrap().2;
         // the contract lists every field of the document
-        let doc = serde_json::to_value(schema::plan::BuildPlan::default()).unwrap();
+        let doc = serde_json::to_value(schema::plan::BuildPlan { fetch: vec![Default::default()], ..Default::default() }).unwrap();
         let mut have: Vec<&str> = doc.as_object().unwrap().keys().map(String::as_str).filter(|k| !["schema", "type"].contains(k)).collect();
         let mut want = fields.to_vec();
         have.sort_unstable();

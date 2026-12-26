@@ -1041,7 +1041,8 @@ fn look(f: &Facts, foreign_cpu: &mut bool) -> Option<Suggestions> {
         named.extend(downloads.iter().filter(|d| d.problem.is_none()).filter_map(|d| {
             Some(schema::plan::FetchedSource { name: d.name.clone(), url: d.url.clone(), digest: d.digest.clone()?, subdir: None })
         }));
-        if !named.is_empty() {
+        // Without tables no recipe may be written (`recipe::tables_for`).
+        if !named.is_empty() && tables.is_object() {
             tables["fetch"] = named.iter().map(crate::fetched::as_table).collect();
         }
     }

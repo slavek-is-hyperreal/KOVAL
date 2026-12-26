@@ -104,7 +104,7 @@ pub async fn ask_handler(State(state): State<AppState>, peer: Option<ConnectInfo
     if !throttle.allowed(from, now) {
         return no(StatusCode::TOO_MANY_REQUESTS, "address", "Too many wrong invitation passwords from this address; wait a minute.", Some(60));
     }
-    let asked: Ask = match crate::routes::parse_json(&body) {
+    let asked: Ask = match crate::routes::parse_private_json(&body) {
         Ok(a) => a,
         Err(r) => return r,
     };

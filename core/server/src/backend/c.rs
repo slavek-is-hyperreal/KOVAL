@@ -371,6 +371,16 @@ pub fn rule_flags_by_rule(hardware: &HardwareProfile, parsed: &KovalToml, raw_to
     Ok(out)
 }
 
+/// Checks the flags of every rule, whichever CPU it is for.
+pub fn check_rule_flags(raw_toml: &str) -> Result<(), String> {
+    let file: CRuleFile = toml::from_str(raw_toml).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
+    for (i, r) in file.rules.into_iter().enumerate() {
+        let flags = CFlags { cflags: r.cflags.unwrap_or_default(), cxxflags: r.cxxflags.unwrap_or_default(), ldflags: r.ldflags.unwrap_or_default() };
+        flags.env_pairs().map_err(|e| format!("koval.toml [[rules]] #{}: {}", i + 1, e))?;
+    }
+    Ok(())
+}
+
 /// Clang PGO, instrumentation phase: raw profiles are written under `dir`.
 /// Both compile and link need the flag.
 pub fn pgo_instrument_flags(dir: &Path) -> CFlags {
@@ -384,6 +394,10 @@ pub fn pgo_optimize_flags(profdata: &Path) -> CFlags {
     let f = format!("-fprofile-instr-use={}", profdata.display());
     CFlags { cflags: vec![f.clone()], cxxflags: vec![], ldflags: vec![f] }
 }
+
+/// In a C/C++ build these come from `cflags`, `cxxflags` and `ldflags` alone: a
+/// rule's `env` would count or not depending on the CPU, and unchecked.
+pub const FLAG_VARIABLES: [&str; 3] = ["CFLAGS", "CXXFLAGS", "LDFLAGS"];
 
 /// Environment for the guest: the generic build-config environment plus the
 /// flag variables and the compiler choice (clang for PGO, gcc otherwise,
