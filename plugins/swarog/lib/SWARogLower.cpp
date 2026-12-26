@@ -3740,6 +3740,8 @@ std::string siteName(const Site &S) {
   return N;
 }
 
+#include "lower/inline.inc"
+
 // ---------------------------------------------------------------------------
 // Report (-swarog-report=<dir> / $SWAROG_REPORT=<dir>): one JSON file per
 // module, so that parallel compilations never write the same file. Written
@@ -3752,6 +3754,7 @@ struct Report {
   std::map<std::string, std::map<std::pair<std::string, std::string>, unsigned>> Calls;
   // function -> ISA features removed from its target-features
   std::map<std::string, std::vector<std::string>> Dropped;
+  InlineReport Inline;
   void add(const Function &F, StringRef Intr, StringRef Action) {
     if (!On)
       return;
@@ -3831,7 +3834,24 @@ std::string reportJson(const Module &M, const TargetInfo &T, StringRef Feats,
         O += (I ? "," : "") + jsonStr(Dt->second[I]);
     O += "]}";
   }
-  return O + "]}\n";
+  O += "]";
+  if (R.Inline.Kept || !R.Inline.Sites.empty()) {
+    O += ",\"inline_assembly\":{\"kept\":" + std::to_string(R.Inline.Kept) +
+         ",\"sites_total\":" + std::to_string(R.Inline.Sites.size()) + ",\"sites\":[";
+    for (size_t I = 0; I < std::min<size_t>(R.Inline.Sites.size(), 2000); ++I) {
+      const InlineSite &S = R.Inline.Sites[I];
+      O += (I ? ",{" : "{") + ("\"function\":" + jsonStr(S.Function)) + ",\"file\":" + jsonStr(S.File) +
+           ",\"line\":" + std::to_string(S.Line) + ",\"text\":" + jsonStr(StringRef(S.Text).take_front(200)) +
+           ",\"instruction\":" + jsonStr(S.Instruction);
+      if (S.Reason.empty())
+        O += ",\"action\":\"replaced\",\"rule\":" + jsonStr("inline." + S.Instruction) +
+             ",\"test\":\"inline/equal\",\"constant_time\":" + (S.ConstantTime ? "true" : "false") + "}";
+      else
+        O += ",\"action\":\"refused\",\"reason\":" + jsonStr(S.Reason) + "}";
+    }
+    O += "]}";
+  }
+  return O + "}\n";
 }
 
 // Creates <dir>/<pid>-<n>.json with O_EXCL (never overwrites another
@@ -4195,6 +4215,8 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
                    (I.getNumOperands() && I.getOperand(0)->getType()->getScalarType()->isHalfTy());
           }) && Had("f16c"))
         expandHalfOps(F);
+      // before the calls are collected: a replaced block can leave an intrinsic to lower
+      Changed |= inlineAssembly(F, TF, LowerAllNow, Rep.Inline, Rep.On);
       SmallVector<Instruction *, 16> Calls;
       for (BasicBlock &BB : F)
         for (Instruction &I : BB) {
@@ -4347,6 +4369,8 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         exit(1);
       }
     }
+    if (Rep.On)
+      moduleAssembly(M, T, Rep.Inline);
     if (!ReportDir.empty())
       writeReport(ReportDir, reportJson(M, T, Feats, Rep));
     // Drop unused declarations of lowered intrinsics.

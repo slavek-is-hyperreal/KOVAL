@@ -71,8 +71,26 @@ add_custom_command(
   COMMENT "Compiling the helpers to bitcode for LLVM ${LLVM_VERSION_MAJOR}"
   VERBATIM)
 
-add_library(SWARogLower MODULE lib/SWARogLower.cpp "${SWAROG_GEN}/SWARogRules.inc" "${SWAROG_GEN}/SWARogHelpers.inc")
+# The rules of layer asm and the features of the other instructions: for inline assembly in the
+# plugin and for swarog-as.
+add_custom_command(
+  OUTPUT "${SWAROG_GEN}/SWARogAsmRules.inc"
+  COMMAND Python3::Interpreter -I "${SWAROG_AUTOMAGICON}" asm -o "${SWAROG_GEN}/SWARogAsmRules.inc" ${SWAROG_RULES}
+  DEPENDS ${SWAROG_RULES} "${SWAROG_AUTOMAGICON}" "${CMAKE_CURRENT_SOURCE_DIR}/rules/automagicon.v0.schema.json"
+  COMMENT "Compiling the rules for assembly"
+  VERBATIM)
+set(SWAROG_INVENTORY "${CMAKE_CURRENT_SOURCE_DIR}/matrix/x86/inventory.json")
+add_custom_command(
+  OUTPUT "${SWAROG_GEN}/SWARogAsmNeeds.inc"
+  COMMAND Python3::Interpreter -I "${SWAROG_AUTOMAGICON}" needs -o "${SWAROG_GEN}/SWARogAsmNeeds.inc" "${SWAROG_INVENTORY}"
+  DEPENDS "${SWAROG_INVENTORY}" "${SWAROG_AUTOMAGICON}"
+  VERBATIM)
+
+add_custom_target(SWARogAsmTables DEPENDS "${SWAROG_GEN}/SWARogAsmRules.inc" "${SWAROG_GEN}/SWARogAsmNeeds.inc")
+add_library(SWARogLower MODULE lib/SWARogLower.cpp "${SWAROG_GEN}/SWARogRules.inc" "${SWAROG_GEN}/SWARogHelpers.inc"
+  "${SWAROG_GEN}/SWARogAsmRules.inc" "${SWAROG_GEN}/SWARogAsmNeeds.inc")
 target_include_directories(SWARogLower PRIVATE "${SWAROG_GEN}")
+add_dependencies(SWARogLower SWARogAsmTables)
 set_target_properties(SWARogLower PROPERTIES PREFIX ""
                       OUTPUT_NAME "SWARogLower-llvm${LLVM_VERSION_MAJOR}")
 # Source identity recorded in the report (-swarog-report); set by image builds.
@@ -94,21 +112,10 @@ endif()
 if(SWAROG_AS)
   file(STRINGS lib/SWARogLower.cpp version_line REGEX "^#define SWAROG_VERSION ")
   string(REGEX MATCH "\"[^\"]+\"" version_text "${version_line}")
-  add_custom_command(
-    OUTPUT "${SWAROG_GEN}/SWARogAsmRules.inc"
-    COMMAND Python3::Interpreter -I "${SWAROG_AUTOMAGICON}" asm -o "${SWAROG_GEN}/SWARogAsmRules.inc" ${SWAROG_RULES}
-    DEPENDS ${SWAROG_RULES} "${SWAROG_AUTOMAGICON}" "${CMAKE_CURRENT_SOURCE_DIR}/rules/automagicon.v0.schema.json"
-    COMMENT "Compiling the rules for assembly"
-    VERBATIM)
-  set(SWAROG_INVENTORY "${CMAKE_CURRENT_SOURCE_DIR}/matrix/x86/inventory.json")
-  add_custom_command(
-    OUTPUT "${SWAROG_GEN}/SWARogAsmNeeds.inc"
-    COMMAND Python3::Interpreter -I "${SWAROG_AUTOMAGICON}" needs -o "${SWAROG_GEN}/SWARogAsmNeeds.inc" "${SWAROG_INVENTORY}"
-    DEPENDS "${SWAROG_INVENTORY}" "${SWAROG_AUTOMAGICON}"
-    VERBATIM)
   set(SWAROG_ASM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/asm" CACHE PATH
       "directory of the sources of swarog-as (other than the default: mutation tests only)")
   add_executable(swarog-as "${SWAROG_ASM_DIR}/swarog-as.cpp" "${SWAROG_GEN}/SWARogAsmRules.inc" "${SWAROG_GEN}/SWARogAsmNeeds.inc")
+  add_dependencies(swarog-as SWARogAsmTables)
   target_include_directories(swarog-as PRIVATE "${SWAROG_GEN}")
   target_compile_definitions(swarog-as PRIVATE SWAROG_VERSION=${version_text})
   if(SWAROG_COMMIT)
