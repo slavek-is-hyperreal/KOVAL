@@ -14,6 +14,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use crate::logbook::Logbook;
+use crate::parts::Parts;
 use koval_lang::{text, Text};
 use koval_provenance::proof::{server_is_sound, Act, ActProof, Memory, Person, Refusal, PUBLIC_KEY_LEN};
 use ring::hmac;
@@ -382,6 +383,17 @@ impl From<rusqlite::Error> for No {
     }
 }
 
+impl From<Refusal> for No {
+    fn from(why: Refusal) -> No {
+        match why {
+            Refusal::Clock { ahead } => No::Clock { ahead },
+            Refusal::JustStarted { wait } => No::Wait(u32::try_from(wait).unwrap_or(60)),
+            Refusal::Busy => No::Wait(60),
+            _ => No::Proof,
+        }
+    }
+}
+
 pub struct NewComputer<'a> {
     /// The row of the person who is signed in.
     pub person: i64,
@@ -395,8 +407,10 @@ pub struct NewComputer<'a> {
 pub struct Service {
     address: String,
     key: Option<Key>,
-    /// Proofs that were taken, for requests and acts alike.
+    /// Proofs of new keys that were taken: whoever has only the sign-in can make
+    /// them, so they have no room among those of added computers.
     used: Memory,
+    pub parts: Parts,
 }
 
 impl Service {
@@ -405,7 +419,13 @@ impl Service {
     }
 
     pub fn started_at(address: String, key: Result<Key, Text>, started: i64) -> Service {
-        Service { address, key: key.ok(), used: Memory::new(started) }
+        Service { address, key: key.ok(), used: Memory::new(started), parts: Parts::started_at(started) }
+    }
+
+    #[cfg(test)]
+    pub fn with_clock(mut self, steady: crate::parts::Steady) -> Service {
+        self.parts.steady = steady;
+        self
     }
 
     /// No code can be checked, so no factor can be added.
@@ -431,12 +451,7 @@ impl Service {
         let (issuer, subject) = person(&locked(), new.person)?;
         let now = crate::clock::unix_now();
         let act = Act::Enrol { person: Person { issuer: &issuer, subject: &subject }, name: new.name };
-        let key_id = ActProof::read(new.proof).and_then(|p| p.verify(new.public_key, &act, &self.address, now, &self.used)).map_err(|why| match why {
-            Refusal::Clock { ahead } => No::Clock { ahead },
-            Refusal::JustStarted { wait } => No::Wait(u32::try_from(wait).unwrap_or(60)),
-            Refusal::Busy => No::Wait(60),
-            _ => No::Proof,
-        })?;
+        let key_id = ActProof::read(new.proof).and_then(|p| p.verify(new.public_key, &act, &self.address, now, &self.used))?;
 
         let conn = locked();
         let tx = begin(&conn)?;

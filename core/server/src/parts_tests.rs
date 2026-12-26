@@ -315,10 +315,10 @@ async fn the_body_is_read_late_and_only_so_far() {
 async fn right_after_a_start_a_part_is_waited_for() {
     let n = net_started(0).await;
     let key = FactorKey::generate().unwrap();
-    let late = n.body("anna", &key, &n.code("anna"), ADDRESS, now() + 10);
+    let late = n.body("anna", &key, &n.code("anna"), ADDRESS, now() + 11);
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     let anna = admin(&n, "anna");
-    n.send("POST", "/factors/computers", &anna, late.clone()).await;
+    assert_eq!(n.send("POST", "/factors/computers", &anna, late).await.0, 201);
     let (status, no) = n.send("POST", "/parts", &anna, opening(&n, &key, "anna", Level::Full, now()).1).await;
     assert_eq!((status, no["reason"].as_str()), (429, Some("wait")), "{no}");
     assert!((1..=15).contains(&no["wait"].as_i64().unwrap()));

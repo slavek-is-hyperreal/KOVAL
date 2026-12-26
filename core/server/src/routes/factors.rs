@@ -14,7 +14,9 @@ use serde_json::{json, Value};
 use crate::factors::{self, No};
 use crate::rights::Caller;
 use crate::routes::AppState;
+use crate::parts::{self, NotSigned, Sender, Signed};
 use koval_log::event::{Event, Why};
+use koval_provenance::proof::Refusal;
 
 fn private(status: StatusCode, body: Value) -> Response {
     (status, [(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
@@ -24,6 +26,16 @@ fn no(status: StatusCode, reason: &str, message: &str) -> Response {
     private(status, json!({"schema": 1, "code": crate::apierr::code_for(status), "reason": reason, "message": message}))
 }
 
+fn clock(ahead: i64) -> Response {
+    private(StatusCode::FORBIDDEN, json!({"schema": 1, "code": "KV-A0003", "reason": "clock", "ahead": ahead, "message": "The clock of this computer and that of the server differ too much."}))
+}
+
+fn waiting(s: u32) -> Response {
+    let mut r = private(StatusCode::TOO_MANY_REQUESTS, json!({"schema": 1, "code": "KV-R0001", "reason": "wait", "wait": s, "message": "Not now; send a new proof after so many seconds."}));
+    r.headers_mut().insert(header::RETRY_AFTER, s.into());
+    r
+}
+
 /// The answer to a refusal, and its one line in the event log.
 fn refused(state: &AppState, caller: &Caller, why: No) -> Response {
     let (word, mut answer) = match why {
@@ -31,18 +43,11 @@ fn refused(state: &AppState, caller: &Caller, why: No) -> Response {
         No::Unavailable => return no(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "This server cannot check codes now; its administrator finds the reason in its log."),
         No::Log => return super::table::log_down(),
         No::Failed(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
-        No::Wait(s) => {
-            let mut r = private(StatusCode::TOO_MANY_REQUESTS, json!({"schema": 1, "code": "KV-R0001", "reason": "wait", "wait": s, "message": "Not now; send a new proof after so many seconds."}));
-            r.headers_mut().insert(header::RETRY_AFTER, s.into());
-            return r;
-        }
+        No::Wait(s) => return waiting(s),
         No::TooMany => return no(StatusCode::CONFLICT, "too_many", "You have ten computers here; remove one first."),
         No::KnownKey => return no(StatusCode::CONFLICT, "known_key", "This key was added before; make a new one."),
-        No::Clock { ahead } => (
-            Why::WrongProof,
-            private(StatusCode::FORBIDDEN, json!({"schema": 1, "code": "KV-A0003", "reason": "clock", "ahead": ahead, "message": "The clock of this computer and that of the server differ too much."})),
-        ),
-        No::Program => (Why::NoPermission, no(StatusCode::FORBIDDEN, "program", "Only koval itself can add a computer.")),
+        No::Clock { ahead } => (Why::WrongProof, clock(ahead)),
+        No::Program => (Why::NoPermission, no(StatusCode::FORBIDDEN, "program", "Only koval itself can do this.")),
         No::Proof => (Why::WrongProof, no(StatusCode::FORBIDDEN, "proof", "The proof does not fit this key, person, name and server address.")),
         No::Code => (Why::WrongCode, no(StatusCode::FORBIDDEN, "code", "This code is not valid for you. Ask for a new one.")),
     };
@@ -98,4 +103,62 @@ pub async fn add_computer_handler(State(state): State<AppState>, Extension(calle
         Ok(Err(why)) => refused(&state, &caller, why),
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenPart {
+    /// The fresh public key, base64.
+    key: String,
+    /// `full` or `read`.
+    level: String,
+    proof: String,
+}
+
+/// `POST /parts`: from now on requests signed with this key are from `koval`
+/// on an added computer.
+pub async fn open_part_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, body: Bytes) -> Response {
+    if caller.client != "koval-cli" {
+        return refused(&state, &caller, No::Program);
+    }
+    let Ok(open) = serde_json::from_slice::<OpenPart>(&body) else { return refused(&state, &caller, No::Form("The JSON body has not the right form.")) };
+    let Some(level) = parts::level_of(&open.level) else { return refused(&state, &caller, No::Form("The level is full or read.")) };
+    let Ok(key) = base64::engine::general_purpose::STANDARD.decode(&open.key) else { return refused(&state, &caller, No::Form("The key is not base64.")) };
+    let (s, c) = (state.clone(), caller.clone());
+    let done = tokio::task::spawn_blocking(move || {
+        let service = &s.auth.signin.factors;
+        service.parts.open(&s.conn, Sender { person: c.id, client: &c.client }, &key, level, &open.proof, service.address(), &s.auth.signin.log)
+    })
+    .await;
+    match done {
+        Ok(Ok(())) => {
+            let until = crate::clock::Timestamp::from_second(crate::clock::unix_now() + parts::LONGEST_S).map(crate::clock::stored).unwrap_or_default();
+            private(StatusCode::CREATED, json!({"schema": 1, "level": parts::level_word(level), "until": until, "idle": parts::IDLE_S}))
+        }
+        Ok(Err(why)) => refused(&state, &caller, why),
+        Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// `DELETE /parts`: closes the part this request was signed with.
+pub async fn close_part_handler(State(state): State<AppState>, signed: Option<Extension<Signed>>) -> Response {
+    let Some(signed) = signed else { return unsigned(NotSigned::Part) };
+    state.auth.signin.factors.parts.close(&signed.key);
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// The answer to a request whose proof is not taken.
+pub fn unsigned(why: NotSigned) -> Response {
+    let wait = |s: i64| waiting(u32::try_from(s).unwrap_or(60));
+    match why {
+        NotSigned::Part => no(StatusCode::FORBIDDEN, "part", "The administrator's part is not open for this key; open it again."),
+        NotSigned::Proof(Refusal::Clock { ahead }) => clock(ahead),
+        NotSigned::Proof(Refusal::JustStarted { wait: s }) => wait(s),
+        NotSigned::Proof(Refusal::Busy) => wait(60),
+        NotSigned::Proof(_) => no(StatusCode::FORBIDDEN, "proof", "The proof does not fit this request, or was used before."),
+    }
+}
+
+pub fn read_only() -> Response {
+    no(StatusCode::FORBIDDEN, "read_only", "The administrator's part is open for reading lists and states only.")
 }

@@ -474,6 +474,12 @@ impl RequestProof {
         self.key
     }
 
+    /// Whether it is neither too old nor from the future. Not proven yet: for
+    /// refusing before the body of the request is read.
+    pub fn is_in_time(&self, now: i64) -> Result<(), Refusal> {
+        within_time(self.time, now)
+    }
+
     fn text(&self) -> String {
         let RequestProof { key, level, time, nonce, sig } = self;
         format!("{REQUEST_TAG}.{}.{}.{time}.{}.{}", URL64.encode(key.0), level.id(), URL64.encode(nonce), URL64.encode(&sig[..]))

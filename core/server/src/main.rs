@@ -71,6 +71,7 @@ pub mod event_log;
 pub mod logbook;
 pub mod rights;
 pub mod factors;
+pub mod parts;
 pub mod acts;
 #[cfg(test)]
 mod oidc_tests;

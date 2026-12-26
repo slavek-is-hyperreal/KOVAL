@@ -16,6 +16,9 @@ use crate::auth;
 use crate::passes::PASS_PREFIX;
 use crate::rights::{Caller, Kind, Rights, AS_TODAY};
 use crate::rolemap::{action, Scope};
+use crate::parts::{NotSigned, Right, Sender};
+use koval_provenance::digest::sha384;
+use koval_provenance::proof::{Level, Refusal as Refused, Request as Said, HEADER};
 use koval_log::event::{By, Entry, Event, Scope as LogScope, Uid};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,6 +205,8 @@ pub static ROUTES: &[Route] = &[
     // One's own second factor.
     route(GET, "/factors", Needs(&[("self.read", OWN)]), NoObject, h!(factors::list_handler)).people_only().by_address(),
     route(POST, "/factors/computers", Needs(&[("self.read", OWN)]), NoObject, h!(factors::add_computer_handler)).body(32 * 1024).people_only().by_address(),
+    route(POST, "/parts", Needs(&[("self.read", OWN)]), NoObject, h!(factors::open_part_handler)).body(32 * 1024).people_only().by_address(),
+    route(DELETE, "/parts", Needs(&[("self.read", OWN)]), NoObject, h!(factors::close_part_handler)).people_only(),
     // Things of others.
     route(GET, "/admin/jobs", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(jobs::list_jobs_handler)),
     route(GET, "/admin/build/:id/status", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(status::status_handler)).polled(),
@@ -315,6 +320,9 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     let from = caller_address(request.headers(), request.extensions());
     // Nobody outside can put this into a request.
     let proven = request.extensions().get::<crate::acts::factor::Standing>().is_some_and(|s| s.place);
+    // A proof is right in everything, or the request is refused.
+    let signed = if request.headers().contains_key(HEADER) { Some(signature(&state, row, &mut request).await) } else { None };
+    let proven = proven || matches!(signed, Some(Ok(_)));
     let room = match (proven, row.by_address) {
         (_, true) => auth::Room::At(crate::signin::address_key(from)),
         (true, _) => auth::Room::Proven,
@@ -331,6 +339,27 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
             return refusal;
         }
     };
+    let service = &state.auth.signin.factors;
+    let signed = signed.map(|s| {
+        s.and_then(|right| service.parts.take(&state.conn.lock().unwrap_or_else(|e| e.into_inner()), &right, service.address(), crate::clock::unix_now()).map_err(factors::unsigned))
+    });
+    match signed {
+        None => {}
+        Some(Err(refusal)) => {
+            // Also asked for something new after a start: that is no attack.
+            if refusal.status() == StatusCode::FORBIDDEN {
+                log.record(&crate::acts::by(caller.id), Event::FactorDenied { why: koval_log::event::Why::WrongProof });
+            }
+            return refusal;
+        }
+        Some(Ok(signed)) => {
+            if signed.level == Level::ReadOnly && row.foreign == NeedsScopeAll && (row.method != GET || row.contents) {
+                return factors::read_only();
+            }
+            request.extensions_mut().insert(signed);
+            request.extensions_mut().insert(crate::acts::factor::Standing { place: true, part_open: signed.level == Level::Full });
+        }
+    }
     let job = job_of(row, &mut request).await;
     if caller.kind != Kind::Pass {
         log.signed_in(caller.id, caller.until, from);
@@ -368,6 +397,33 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
         log.record(&entry, Event::Download { bytes, sha384: None });
     }
     response
+}
+
+/// Looks at the proof of a request. The body is read only for an open part of
+/// the token's person and program, and no further than the route reads.
+#[allow(clippy::result_large_err)]
+async fn signature(state: &AppState, row: &Route, request: &mut Request) -> Result<Right, Response> {
+    let mut proofs = request.headers().get_all(HEADER).iter();
+    let (Some(text), None) = (proofs.next().and_then(|p| p.to_str().ok()), proofs.next()) else { return Err(factors::unsigned(NotSigned::Proof(Refused::Malformed))) };
+    let token = request.headers().get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()).and_then(|s| s.strip_prefix("Bearer ")).unwrap_or("");
+    let who = auth::sender(&state.auth, &state.conn.lock().unwrap_or_else(|e| e.into_inner()), token);
+    // What is wrong with the token is said by `admit`.
+    let (person, client) = who.ok_or_else(|| factors::unsigned(NotSigned::Part))?;
+    let service = &state.auth.signin.factors;
+    let begun = service.parts.begin(text, Sender { person, client: &client }, crate::clock::unix_now()).map_err(factors::unsigned)?;
+    let token = sha384(token.as_bytes());
+    let body = std::mem::take(request.body_mut());
+    let bytes = axum::body::to_bytes(body, row.body).await.map_err(|_| crate::apierr::err(StatusCode::PAYLOAD_TOO_LARGE, "The body is too large for this route, or broke off"))?;
+    let said = Said {
+        method: request.method().as_str(),
+        path: request.uri().path_and_query().map_or("/", |p| p.as_str()),
+        body: sha384(&bytes),
+        token,
+        server: service.address(),
+    };
+    let right = begun.finish(&said, crate::clock::unix_now()).map_err(factors::unsigned);
+    *request.body_mut() = axum::body::Body::from(bytes);
+    right
 }
 
 /// The job in the address, as the handler will read it: `%35` is `5`.
