@@ -866,7 +866,9 @@ archive once, computes its SHA-256 and writes the final address, or asks the
 repository which commit the tag names today. The archive is only read;
 `--pin-dir DIR` keeps it in a folder. What you get this way is what the server at
 the address sends today: compare it with a digest the makers publish, if there
-is one.
+is one. Archives of a tag are made by the hosting service, not
+by the makers; should the service pack them differently one day, the digest no longer
+fits and the build is refused. `git` with `commit` does not depend on that.
 
 ### Time-travel test (Y2038 and other clock overflows): `[time_travel]`
 

@@ -679,7 +679,7 @@ fn time_travel_report(v: &VmJob, out_dir: &Path) -> Result<Option<crate::timetra
 
 /// Builds in a microVM, checks the result against the target (`build_checked`)
 /// and packages the returned artifacts.
-fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<VmBuilt, String> {
+pub(crate) fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<VmBuilt, String> {
     // The core runs the fetcher the language names (`language.fetch`), once,
     // also when the project is built twice. `cargo`: crates.io only, vendored
     // in a bwrap sandbox. `none`: the project brings its dependencies.
