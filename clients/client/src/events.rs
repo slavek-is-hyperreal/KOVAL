@@ -96,7 +96,7 @@ impl ApiClient {
     /// One page. The answer may be 429 while another page is read for the
     /// same person: ask again after `retry_after_s`.
     pub fn events(&self, q: &EventQuery, cursor: Option<&str>) -> Result<EventPage, KovalError> {
-        self.get(&q.address(cursor)?).map_err(|e| {
+        self.get(&q.address(cursor)?, crate::answer::LIST).map_err(|e| {
             // An older server knows no such address, and says no more than that.
             if e.http_status == Some(404) && q.job.is_none() {
                 KovalError::new(ErrorCode::NotFound, text!("the server has no event log to read")).with_hint(text!("The server is older than this program; update it."))

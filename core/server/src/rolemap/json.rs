@@ -53,9 +53,7 @@ pub(super) fn shown(s: &str) -> String {
 }
 
 /// Control characters, and signs that reorder or hide text on a screen.
-pub(super) fn unwanted(c: char) -> bool {
-    c.is_control() || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
-}
+pub(super) use koval_lang::plain::invisible as unwanted;
 
 #[derive(Debug)]
 pub(super) struct Node {
