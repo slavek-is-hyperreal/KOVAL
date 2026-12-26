@@ -518,6 +518,7 @@ fn run_in_vm(
             job_id: vm_id,
             src: v.build_dir,
             vendor: Some(vendor_dir),
+            fetched: None,
             meta_files,
             env: &env,
             cargo_args: &args,

@@ -25,6 +25,7 @@ The statement (`formats/provenance/src/statement.rs`) records:
 | `internalParameters.toolVersions` | toolchain versions, only for host builds without guest images |
 | `internalParameters.signing` | the signature context and the list of (algorithm, key id) pairs that sign this statement |
 | `runDetails.builder` | builder id (`KOVAL_BUILDER_ID`, default `urn:koval:builder:koval-server`) and the server version |
+| `resolvedDependencies`, `fetch:<name>` | each source of `[[fetch]]`: its address (`git+` in front of a repository) and the digest that was checked, `sha256`, `sha384`, `sha512` or `gitCommit` |
 | `runDetails.metadata` | job id (`invocationId`), start and finish time |
 | `runDetails.byproducts` | `koval:cache`: `built` or `cache_hit`; `koval:build-metadata`: the job's build metadata, i.e. the SWARog plugin identity and what it lowered (Rust and C/C++ builds; the plugin identity and the scan are host-side, the pass's own report is a claim from the build VM), the time-travel results (instants tested and the status of each run, claims from the build VM), the SWARog Ext link rules (each applied rule with the hashes of its files, every call site it changed or could not change, from the host's disassembly, and the oracle result, a claim from the build VM), the fetched submodules |
 
