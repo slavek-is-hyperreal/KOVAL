@@ -29,6 +29,10 @@ pub async fn build_handler(
         Err(r) => return r,
     };
 
+    if let Err(r) = super::guard::check_request(&state, &payload.options) {
+        return r;
+    }
+
     // An instrumented program writes profiles, which is a right of its own.
     if job_type == "pgo_instrument" {
         if let Err(r) = caller.require("pgo.write") {
@@ -66,6 +70,9 @@ pub async fn build_handler(
             return r;
         }
         if let Err(r) = crate::routes::still_written(&state) {
+            return r;
+        }
+        if let Err(r) = super::guard::keep_request(&conn, &job) {
             return r;
         }
         if let Err(e) = db::insert_job(

@@ -105,6 +105,22 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("POST",   "/admin/build/{job}/cancel",            "own",     [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
     ("POST",   "/admin/build/{job}/cancel",            "other",   [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
     ("POST",   "/admin/build/{job}/cancel",            "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    // Guard. The jobs here were never judged: 404 also for one's own.
+    ("GET",    "/guard/status",                         "",        [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
+    ("GET",    "/guard/alerts",                         "",        [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
+    ("GET",    "/guard/exceptions",                     "",        [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
+    ("POST",   "/guard/exceptions",                     "",        [401, 401, 403, 403, 422, 422, 422, 422, 422, 422, 403]),
+    ("DELETE", "/guard/exceptions/999999",              "",        [401, 401, 403, 403, 404, 404, 404, 404, 404, 404, 403]),
+    ("GET",    "/build/{job}/guard",                    "own",     [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
+    ("GET",    "/build/{job}/guard",                    "other",   [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
+    ("GET",    "/build/{job}/guard",                    "missing", [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
+    ("GET",    "/admin/build/{job}/guard",              "own",     [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("GET",    "/admin/build/{job}/guard",              "other",   [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("GET",    "/admin/build/{job}/guard",              "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("GET",    "/admin/guard/alerts",                   "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("GET",    "/admin/guard/exceptions",               "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
+    ("POST",   "/admin/guard/exceptions",               "",        [401, 401, 403, 403, 403, 422, 403, 403, 403, 422, 403]),
+    ("DELETE", "/admin/guard/exceptions/999999",        "",        [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
     ("GET",    "/access/request",                      "",        [401, 401, 200, 200, 200, 200, 403, 403, 200, 403, 403]),
     ("POST",   "/access/request",                      "",        [401, 401, 403, 409, 409, 409, 403, 403, 409, 403, 403]),
     ("POST",   "/admin/access/invitations",            "",        [401, 401, 403, 403, 403, 201, 403, 403, 403, 403, 403]),
@@ -464,6 +480,8 @@ fn the_matrix_holds_every_route_of_the_table() {
         let path = match path {
             "/install/p" => "/install/*",
             "/probe/static/mips" => "/probe/static/*",
+            "/guard/exceptions/999999" => "/guard/exceptions/*",
+            "/admin/guard/exceptions/999999" => "/admin/guard/exceptions/*",
             p => p,
         };
         path.split('/').map(|s| if s.starts_with(':') || s.starts_with('{') { "*" } else { s }).collect::<Vec<_>>().join("/")

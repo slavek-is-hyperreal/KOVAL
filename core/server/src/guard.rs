@@ -1,0 +1,434 @@
+//! KOVAL Guard in the running server (docs/guard.md): the policy, the copy of
+//! the advisories in memory, the verdict on a job, and the comparison of what
+//! was built with every new copy. What is compared with what is decided in
+//! [`crate::advisories`]; nothing here opens a connection to a source.
+//!
+//! - [`store`]: verdicts and part lists in the database;
+//! - [`exceptions`]: what is accepted for a time, and by whom;
+//! - [`alerts`]: known advisories in what was already built.
+
+use crate::advisories::check::{self, Basis, DbState, Finding, Kind, Policy, Report, Rules, Settings, Verdict, Why};
+use crate::advisories::components::{own_packages, Component, Inventory, Source};
+use crate::advisories::database::{clean, Database, DbError, Limits, Severity, MANIFEST};
+use crate::advisories::version::{self, Scheme};
+use crate::advisories::{check::Exception, update};
+use crate::queue::Job;
+use rusqlite::Connection;
+use schema::guard::{GuardAllowed, GuardDatabase, GuardFinding, GuardPart, GuardReport, GuardUpdate, GUARD_SCHEMA};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+
+pub mod alerts;
+pub mod exceptions;
+pub mod store;
+
+/// A list in a report; `refused` and the counts are of all of them.
+const MAX_FINDINGS: usize = 200;
+const MAX_PARTS: usize = 100;
+
+type Loaded = Arc<Result<Database, DbError>>;
+
+/// The folder a copy stands in, and the bytes of its manifest.
+type Seen = (PathBuf, Vec<u8>);
+
+pub struct Guard {
+    pub settings: Settings,
+    loaded: RwLock<Loaded>,
+    seen: Mutex<Option<Seen>>,
+    /// What the stored builds were last compared with, and when.
+    compared: Mutex<Option<(String, String)>>,
+}
+
+/// A verdict with nothing cut off.
+pub(crate) struct Whole {
+    pub report: GuardReport,
+    /// Names of parts about which the data here could not say yes or no.
+    pub undecided: BTreeSet<String>,
+}
+
+/// Not compared because of the data, and not because the part itself is of a
+/// kind that nobody compares (a directory, another registry).
+fn lacks_data(why: Why) -> bool {
+    matches!(
+        why,
+        Why::NoDataForEcosystem | Why::ReleaseNotInData | Why::NoDataForRepository | Why::CommitHistoryNeeded | Why::UnreadableVersion | Why::UnreadableRange | Why::UnreadableEntry
+    )
+}
+
+static SHARED: OnceLock<Arc<Guard>> = OnceLock::new();
+
+/// Sets the one Guard of this process.
+pub fn share(guard: Guard) -> Arc<Guard> {
+    SHARED.get_or_init(|| Arc::new(guard)).clone()
+}
+
+/// The Guard of the server that owns this database.
+pub fn of(conn: &Arc<Mutex<Connection>>) -> Arc<Guard> {
+    #[cfg(test)]
+    if let Some(g) = test_guards::of(conn) {
+        return g;
+    }
+    let _ = conn;
+    // A server that set none (tests of other things): no data, only a warning.
+    static NONE: OnceLock<Arc<Guard>> = OnceLock::new();
+    SHARED.get().unwrap_or_else(|| NONE.get_or_init(|| Arc::new(Guard::open(Settings::without_data())))).clone()
+}
+
+/// Tests run side by side in one process, each with its own database.
+#[cfg(test)]
+pub mod test_guards {
+    use super::*;
+    type Owned = (std::sync::Weak<Mutex<Connection>>, Arc<Guard>);
+    static ALL: Mutex<Vec<Owned>> = Mutex::new(Vec::new());
+
+    pub fn set(conn: &Arc<Mutex<Connection>>, settings: Settings) -> Arc<Guard> {
+        let guard = Arc::new(Guard::open(settings));
+        let mut all = ALL.lock().unwrap();
+        all.retain(|(c, _)| c.strong_count() > 0 && c.as_ptr() != Arc::as_ptr(conn));
+        all.push((Arc::downgrade(conn), guard.clone()));
+        guard
+    }
+
+    pub fn of(conn: &Arc<Mutex<Connection>>) -> Option<Arc<Guard>> {
+        ALL.lock().unwrap().iter().find(|(c, _)| c.as_ptr() == Arc::as_ptr(conn)).map(|(_, g)| g.clone())
+    }
+}
+
+impl Guard {
+    /// Reads the copy once, so that the first job is judged by it.
+    pub fn open(settings: Settings) -> Guard {
+        let missing = DbError::Missing("not read yet".to_string());
+        let guard = Guard { settings, loaded: RwLock::new(Arc::new(Err(missing))), seen: Mutex::default(), compared: Mutex::default() };
+        guard.refresh();
+        guard
+    }
+
+    pub fn database(&self) -> Loaded {
+        self.loaded.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Takes a copy that is not the one in memory. Cheap when nothing changed:
+    /// one link and one small file are read.
+    pub fn refresh(&self) {
+        let dir = &self.settings.dir;
+        let now = dir.canonicalize().ok().and_then(|root| Some((root.clone(), crate::advisories::database::read_bounded(&root.join(MANIFEST), 64 << 10).ok()??)));
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if now.is_some() && *seen == now {
+            return;
+        }
+        let before = self.database();
+        let new = Database::refreshed(before.as_ref().as_ref().ok(), dir, &Limits::compared());
+        match (&*before, &new) {
+            (Ok(old), Ok(db)) if old.revision == db.revision => {}
+            (_, Ok(db)) => eprintln!("Guard: advisories of {} loaded: {:?}", db.fetched_at, db.ecosystems),
+            // The words go to the server's own log: they name folders.
+            (Err(old), Err(e)) if old == e => {}
+            (_, Err(e)) => eprintln!("Guard: no usable copy of the advisories: {}\nGuard: brak użytecznej kopii ostrzeżeń: {}", e.text(), e.text()),
+        }
+        *self.loaded.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(new);
+        *seen = now;
+    }
+
+    /// The verdict on a list of parts.
+    pub(crate) fn check(&self, inventory: &Inventory, policy: Policy, allowed: &[Exception], now_unix: i64) -> GuardReport {
+        let mut report = self.check_whole(inventory, policy, allowed, now_unix).report;
+        report.findings.truncate(MAX_FINDINGS);
+        report
+    }
+
+    /// [`Guard::check`] with every finding, and what could not be decided.
+    pub(crate) fn check_whole(&self, inventory: &Inventory, policy: Policy, allowed: &[Exception], now_unix: i64) -> Whole {
+        let rules = Rules { policy, max_age_days: self.settings.max_age_days, now_unix, allowed, only_admins: self.settings.floor == Policy::Deny };
+        let loaded = self.database();
+        let report = check::check_by(inventory, loaded.as_ref().as_ref(), &rules, &check::NoHistory);
+        let undecided = report.not_compared.iter().filter(|n| lacks_data(n.why)).map(|n| n.component.name.clone()).collect();
+        Whole { report: said(&report, allowed, loaded.as_ref().as_ref().ok()), undecided }
+    }
+
+    /// The state of the data, as `koval guard status` shows it.
+    pub fn data(&self) -> GuardDatabase {
+        // `off` still reads the state of the copy.
+        self.check(&Inventory::default(), Policy::Off, &[], crate::clock::unix_now()).database
+    }
+
+    pub fn last_update(&self) -> Option<GuardUpdate> {
+        let o = update::last_outcome(&self.settings.dir)?;
+        let problems = o.problems.into_iter().map(|(source, p)| told(&source, p)).collect();
+        Some(GuardUpdate { tried_at: o.tried_at, ok: o.ok, problems, waiting: o.waiting })
+    }
+
+    pub fn compared_at(&self) -> Option<String> {
+        self.compared.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|c| c.1.clone())
+    }
+}
+
+/// `[guard]` of `koval.toml` or of a recipe. A file can only make the policy
+/// stricter, and it cannot accept anything: the project is the one that is
+/// judged, and a recipe may be a stranger's.
+pub fn file_policy(raw: &str) -> Result<Option<Policy>, String> {
+    let doc: toml::Table = toml::from_str(raw).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
+    let Some(guard) = doc.get("guard") else { return Ok(None) };
+    let table = guard.as_table().ok_or("koval.toml: [guard] must be a table")?;
+    if let Some(key) = table.keys().find(|k| *k != "policy") {
+        let key = clean(key, 40);
+        let hint = if key == "allow" { "; an exception is given by the person who builds, never by a file: koval guard allow" } else { "" };
+        return Err(format!("koval.toml: [guard] has no key {key:?}, only policy{hint}"));
+    }
+    let Some(value) = table.get("policy") else { return Ok(None) };
+    let word = value.as_str().ok_or("koval.toml: [guard] policy must be \"off\", \"warn\" or \"deny\"")?;
+    Policy::parse(word).map(Some).map_err(|e| format!("koval.toml: {e}"))
+}
+
+/// What a job is judged by, besides the job itself.
+pub struct Parts<'a> {
+    /// The checkout.
+    pub root: &'a Path,
+    pub backend: &'a dyn crate::backend::BuildBackend,
+    pub submodules: &'a [crate::submodules::SubmoduleInfo],
+    /// `[[fetch]]`: what else the server fetched for the build.
+    pub fetched: &'a [schema::plan::FetchedSource],
+    pub commit: &'a str,
+}
+
+fn inventory(job: &Job, parts: &Parts) -> Inventory {
+    let mut inv = Inventory::default();
+    if parts.backend.language().fetch == "cargo" {
+        inv.add_cargo_lock(crate::worker::read_project_file(&parts.root.join("Cargo.lock")), &own_packages(parts.root));
+    } else {
+        inv.add_copied_sources();
+    }
+    inv.add_submodules(parts.submodules);
+    for (name, address, algorithm, digest) in crate::fetched::materials(parts.fetched) {
+        // An archive has no name that an advisory knows: listed, not compared.
+        let source = match algorithm.as_str() {
+            "gitCommit" => Source::Submodule { repository: crate::advisories::components::repository(&address), commit: clean(&digest, 64) },
+            _ => Source::CopiedSource,
+        };
+        inv.components.push(Component { name: clean(&format!("[[fetch]] {name}"), 256), version: None, source });
+    }
+    inv.add_project(&job.project, parts.commit);
+    inv
+}
+
+fn judge(guard: &Guard, job: &Job, parts: &Parts, allowed: &[Exception]) -> Result<(GuardReport, Vec<Component>), String> {
+    let raw = crate::worker::read_project_file(&parts.root.join("koval.toml"))?.unwrap_or_default();
+    let asked = job.options.guard.as_ref().and_then(|g| g.policy.as_deref()).map(Policy::parse).transpose()?;
+    let recipe = file_policy(job.options.recipe.as_deref().unwrap_or_default()).map_err(crate::recipe::of_recipe)?;
+    let policy = [asked, recipe, file_policy(&raw)?].into_iter().flatten().fold(guard.settings.floor, Policy::max);
+    let inv = inventory(job, parts);
+    let report = guard.check(&inv, policy, allowed, crate::clock::unix_now());
+    Ok((report, inv.components))
+}
+
+/// The verdict on a job of the worker, stored with the list of its parts. It
+/// is made for every job, also for one that the cache answers: yesterday's
+/// verdict is not today's. `Err`: the job ends with this message.
+pub fn judge_job(conn: &Arc<Mutex<Connection>>, job: &Job, parts: &Parts) -> Result<serde_json::Value, String> {
+    let guard = of(conn);
+    let program = store::program_of(job);
+    let internal = |e: rusqlite::Error| format!("internal error: the Guard verdict cannot be stored: {e}");
+    let allowed = {
+        let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
+        exceptions::for_program(&conn, job.token_id, &program).map_err(internal)?
+    };
+    let (report, components) = judge(&guard, job, parts, &allowed)?;
+    {
+        let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
+        store::put(&conn, &job.id, &program, &report, &components).map_err(internal)?;
+    }
+    match refusal(&report) {
+        Some(why) => Err(why),
+        None => Ok(serde_json::json!(report)),
+    }
+}
+
+/// The same for `POST /plan`: nothing is stored, and a refusal is an answer.
+pub fn judge_plan(conn: &Arc<Mutex<Connection>>, job: &Job, parts: &Parts) -> Result<GuardReport, String> {
+    let guard = of(conn);
+    let mut allowed = {
+        let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
+        exceptions::for_program(&conn, job.token_id, &store::program_of(job)).map_err(|e| format!("internal error: {e}"))?
+    };
+    for a in job.options.guard.iter().flat_map(|g| &g.allow) {
+        allowed.push(exceptions::checked(a, false)?);
+    }
+    judge(&guard, job, parts, &allowed).map(|(report, _)| report)
+}
+
+/// What refuses about one part.
+#[derive(Default)]
+struct Refused<'a> {
+    ids: Vec<&'a str>,
+    update_to: Option<&'a str>,
+    malicious: bool,
+}
+
+/// The `error_msg` of a job that Guard refuses.
+fn refusal(r: &GuardReport) -> Option<String> {
+    let code = r.code.as_deref().filter(|_| r.refused)?;
+    if code == check::CODE_UNCHECKED {
+        let why: Vec<String> = r
+            .reasons
+            .iter()
+            .map(|reason| match reason.as_str() {
+                "database_missing" => "there are no advisories for it on this server".to_string(),
+                "database_damaged" => "the advisories on this server cannot be (completely) read".to_string(),
+                "database_stale" => format!("the advisories are of {} (at most {} days old, from a source that still changes)", r.database.fetched_at.as_deref().unwrap_or("?"), r.database.max_age_days),
+                "component_list_unreadable" => r.problems.join("; "),
+                other => other.to_string(),
+            })
+            .collect();
+        return Some(format!("{code}: KOVAL Guard could not check the program and the policy is {}: {}", r.policy, why.join("; ")));
+    }
+    let refusing: Vec<&GuardFinding> = r.findings.iter().filter(|f| f.refuses).collect();
+    let mut parts: BTreeMap<(&str, &str), Refused> = BTreeMap::new();
+    for f in &refusing {
+        let p = parts.entry((&f.component, f.version.as_deref().unwrap_or(""))).or_default();
+        p.ids.push(&f.id);
+        p.update_to = p.update_to.or(f.update_to.as_deref());
+        p.malicious |= f.kind == "malicious";
+    }
+    let one = |(&(name, version), p): (&(&str, &str), &Refused)| {
+        let ids = &p.ids;
+        let what = match (p.malicious, p.update_to) {
+            (true, _) => "listed as MALICIOUS: remove it; it cannot be allowed, and a machine that ran it should be examined".to_string(),
+            (_, Some(to)) => format!("update it to {to} or newer"),
+            _ => "no fixed version yet".to_string(),
+        };
+        let more = if ids.len() > 5 { format!(" and {} more", ids.len() - 5) } else { String::new() };
+        format!("{name} {version} ({}{more}): {what}", ids[..ids.len().min(5)].join(", "))
+    };
+    let more = if parts.len() > 5 { format!("; and {} more", parts.len() - 5) } else { String::new() };
+    let list: Vec<String> = parts.iter().take(5).map(one).collect();
+    Some(format!("{code}: refused by KOVAL Guard (policy {}): {}{more}", r.policy, list.join("; ")))
+}
+
+/// A problem of the updater for everybody who may read builds. What is about the
+/// source is passed on; the rest may name folders of the server, and only its
+/// kind is told.
+fn told(source: &str, p: update::OutcomeProblem) -> String {
+    if matches!(p.code.as_str(), "network" | "source" | "shrunk" | "busy") {
+        return format!("{}: {}", p.code, p.text);
+    }
+    let source = if source.is_empty() { String::new() } else { format!("{source}: ") };
+    format!("{}: {source}a problem on the server itself; its administrator reads more with: journalctl -u koval-advisories", p.code)
+}
+
+/// The word of a closed type, as `serde` writes it.
+fn word(v: impl serde::Serialize) -> String {
+    serde_json::to_value(v).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+
+fn severity(s: Severity) -> &'static str {
+    match s {
+        Severity::Critical => "critical",
+        Severity::High => "high",
+        Severity::Unrated => "unrated",
+        Severity::Medium => "medium",
+        Severity::Low => "low",
+    }
+}
+
+/// Where the advisory can be read. Made from its id, never from its text.
+fn url(id: &str) -> String {
+    match id.starts_with("RUSTSEC-") {
+        true => format!("https://rustsec.org/advisories/{id}.html"),
+        false => format!("https://osv.dev/vulnerability/{id}"),
+    }
+}
+
+/// The version that ends all the findings of one part that have an end.
+fn update_to(findings: &[Finding], of: &Finding) -> Option<String> {
+    let scheme = match of.component.source {
+        Source::CratesIo | Source::Git { .. } => Scheme::Semver,
+        Source::Debian { .. } => Scheme::Debian,
+        _ => return None,
+    };
+    of.fixed.first()?;
+    let same = findings.iter().filter(|f| f.component == of.component && f.kind != Kind::Notice);
+    same.filter_map(|f| f.fixed.first()).max_by(|a, b| version::compare(scheme, a, b).unwrap_or(Ordering::Equal)).cloned()
+}
+
+/// The report in the form that leaves the server.
+fn said(r: &Report, allowed: &[Exception], db: Option<&Database>) -> GuardReport {
+    let mut findings: Vec<&Finding> = r.findings.iter().collect();
+    // What refuses, then what is open, then the worst; at last by name.
+    findings.sort_by(|a, b| {
+        let rank = |f: &Finding| (!f.refuses, f.allowed.is_some(), f.kind, f.severity);
+        rank(a).cmp(&rank(b)).then_with(|| (&a.component, &a.id).cmp(&(&b.component, &b.id)))
+    });
+    let shown = |f: &&Finding| GuardFinding {
+        component: f.component.name.clone(),
+        version: f.component.version.clone(),
+        id: f.id.clone(),
+        aliases: f.aliases.iter().take(10).cloned().collect(),
+        kind: word(f.kind),
+        severity: severity(f.severity).to_string(),
+        summary: f.summary.clone(),
+        fixed: f.fixed.iter().take(10).cloned().collect(),
+        update_to: update_to(&r.findings, f),
+        possible: f.basis == Basis::SameNameAndVersion,
+        refuses: f.refuses,
+        allowed: f.allowed.and_then(|i| allowed.get(i)).map(|e| GuardAllowed { until: e.until.to_string(), reason: e.reason.clone(), by_admin: e.by_admin }),
+        url: url(&f.id),
+    };
+    GuardReport {
+        schema: GUARD_SCHEMA,
+        policy: word(r.policy),
+        verdict: word(r.verdict),
+        refused: r.refused,
+        code: r.code().map(str::to_string),
+        reasons: r.reasons.iter().map(word).collect(),
+        database: GuardDatabase {
+            state: word(r.database.state),
+            stale: r.database.stale,
+            fetched_at: r.database.fetched_at.clone(),
+            age_days: r.database.age_days,
+            max_age_days: r.database.max_age_days,
+            newest_at: r.database.newest_unix.and_then(|n| crate::clock::Timestamp::from_second(n).ok()).map(crate::clock::stored),
+            entries: r.database.ecosystems.clone(),
+            held: db.map(|d| d.held.clone()).unwrap_or_default(),
+            unreadable: r.database.unreadable,
+            unreadable_entries: r.database.unreadable_entries.clone(),
+            incomplete: r.database.incomplete.clone(),
+        },
+        compared: r.compared,
+        not_compared_count: r.not_compared.len(),
+        not_compared: r.not_compared.iter().take(MAX_PARTS).map(|n| GuardPart { component: n.component.name.clone(), version: n.component.version.clone(), why: word(n.why) }).collect(),
+        findings_count: r.findings.len(),
+        findings: findings.iter().map(shown).collect(),
+        problems: r.failed.iter().map(|f| f.why.clone()).collect(),
+        not_examined: r.not_examined.clone(),
+    }
+}
+
+/// `koval-server advisories-check <Cargo.lock> <directory>`: a lock file
+/// against a copy, without a server. For KOVAL's own CI. Prints the report as
+/// JSON; 0: nothing refuses, 5: `deny` would refuse, 2: it could not be done.
+pub fn check_lock_command(args: &[String]) -> i32 {
+    let [lock, dir] = args else {
+        eprintln!("usage: koval-server {CHECK_LOCK} <Cargo.lock> <directory of the advisories>\nużycie: koval-server {CHECK_LOCK} <Cargo.lock> <katalog ostrzeżeń>");
+        return 2;
+    };
+    let settings = Settings { floor: Policy::Deny, dir: PathBuf::from(dir), ..Settings::without_data() };
+    let mut inv = Inventory::default();
+    let root = Path::new(lock).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    inv.add_cargo_lock(std::fs::read_to_string(lock).map(Some).map_err(|e| e.to_string()), &own_packages(root));
+    let report = Guard::open(settings).check(&inv, Policy::Deny, &[], crate::clock::unix_now());
+    println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+    if report.database.state != word(DbState::Ok) || !report.problems.is_empty() || report.verdict == word(Verdict::NothingIdentified) {
+        return 2;
+    }
+    if report.refused {
+        5
+    } else {
+        0
+    }
+}
+
+pub const CHECK_LOCK: &str = "advisories-check";
+
+#[cfg(test)]
+mod tests;

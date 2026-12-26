@@ -220,9 +220,4 @@ impl Inventory {
     pub fn add_copied_sources(&mut self) {
         self.components.push(Component { name: "C and C++ code in the repository".to_string(), version: None, source: Source::CopiedSource });
     }
-
-    /// Libraries named by the SWARog Ext report (known only after a build).
-    pub fn add_shared_libraries<'a>(&mut self, names: impl IntoIterator<Item = &'a str>) {
-        self.components.extend(names.into_iter().map(|n| Component { name: clean(n, MAX_NAME_CHARS), version: None, source: Source::SharedLibrary }));
-    }
 }

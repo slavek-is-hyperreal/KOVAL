@@ -166,19 +166,84 @@ struct Head {
     signatures: Vec<u8>,
 }
 
-/// Opens one plain file and reads the header, the manifest and the signature
-/// part, unchecked.
-fn read_head(path: &Path, unsigned: bool) -> Result<Head> {
+/// Opens one plain file, never through a link.
+fn open_plain(path: &Path) -> Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
-    let mut file = std::fs::OpenOptions::new()
+    let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
         .map_err(|e| Error::io(&e))?;
+    if !file.metadata().map_err(|e| Error::io(&e))?.is_file() {
+        return Err(format_error(text!("not a plain file")));
+    }
+    Ok(file)
+}
+
+/// Opens the file `name` of the import folder and reads nothing of it. A name
+/// with a folder, a link, a device or a pipe is refused.
+pub fn open_file_in(folder: &Path, name: &str) -> Result<File> {
+    let plain = name.len() <= 200
+        && name.ends_with(SUFFIX)
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+    if !plain {
+        return Err(format_error(text!("not a name of a plugin package in the import folder")));
+    }
+    open_plain(&folder.join(name))
+}
+
+/// Whether `name` is `<id>-<version>.kovalplugin` of this manifest.
+pub fn check_name(name: &str, manifest: &Manifest) -> Result<()> {
+    if name != format!("{}-{}{SUFFIX}", manifest.id, manifest.version) {
+        return Err(format_error(text!("the name of the file is not the id and version of the plugin inside")));
+    }
+    Ok(())
+}
+
+/// Reads at a position of its own, so that nobody who shares the open file
+/// moves it.
+struct At<'a> {
+    file: &'a File,
+    at: u64,
+}
+
+impl Read for At<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = std::os::unix::fs::FileExt::read_at(self.file, buf, self.at)?;
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
+/// Copies file number `index` of the list out of the package `file`, whose
+/// manifest and signature part were verified ([`check_stored`]) and are given
+/// as they stand in it. Where the file lies follows from the signed list
+/// alone; nothing else of the package is read, and what is copied is compared
+/// with the list. On an error what was written is worthless.
+pub fn copy_entry(file: &File, manifest: &Manifest, manifest_bytes: &[u8], signatures: &[u8], index: usize, out: &mut impl Write) -> Result<()> {
+    let entry = manifest.files.get(index).ok_or_else(|| format_error(text!("not a plugin package")))?;
+    let header = |f: &FileEntry| zip::local_header(&f.path, f.bytes as u32, 0).len() as u64;
+    let before: u64 = manifest.files[..index].iter().map(|f| header(f) + f.bytes).sum();
+    let at = (HEADER_LEN + manifest_bytes.len() + signatures.len()) as u64 + before + header(entry);
+    let mut text_file = matches!(entry.role, Role::Docs | Role::Texts).then(Vec::new);
+    copy(&mut At { file, at }, entry, |part| {
+        if let Some(t) = &mut text_file {
+            t.extend_from_slice(part);
+        }
+        out.write_all(part)
+    })?;
+    text_file.map_or(Ok(()), |t| check_text(entry, &t))
+}
+
+/// Reads the header, the manifest and the signature part, unchecked.
+fn read_head(mut file: File, unsigned: bool) -> Result<Head> {
+    use std::io::{Seek, SeekFrom};
     let meta = file.metadata().map_err(|e| Error::io(&e))?;
     if !meta.is_file() {
         return Err(format_error(text!("not a plain file")));
     }
+    file.seek(SeekFrom::Start(0)).map_err(|e| Error::io(&e))?;
     if meta.len() < HEADER_LEN as u64 {
         return Err(format_error(text!("not a plugin package")));
     }
@@ -210,7 +275,7 @@ pub struct Unproven {
 
 impl Unproven {
     pub fn open(path: &Path) -> Result<Unproven> {
-        let Head { file, zip_at, header, manifest: manifest_bytes, signatures: signature_bytes } = read_head(path, true)?;
+        let Head { file, zip_at, header, manifest: manifest_bytes, signatures: signature_bytes } = read_head(open_plain(path)?, true)?;
         if !signature_bytes.is_empty() {
             read_signatures(&signature_bytes)?;
         }
@@ -311,24 +376,20 @@ impl Package {
     /// link, a device or a pipe is refused, and a name that is not
     /// `<id>-<version>.kovalplugin` of what is inside.
     pub fn open_in(folder: &Path, name: &str, publishers: &Publishers, purpose: Purpose) -> Result<Package> {
-        let plain = name.len() <= 200
-            && name.ends_with(SUFFIX)
-            && name.starts_with(|c: char| c.is_ascii_alphanumeric())
-            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
-        if !plain {
-            return Err(format_error(text!("not a name of a plugin package in the import folder")));
-        }
-        let p = Package::open(&folder.join(name), publishers, purpose)?;
-        if name != format!("{}-{}{SUFFIX}", p.manifest.id, p.manifest.version) {
-            return Err(format_error(text!("the name of the file is not the id and version of the plugin inside")));
-        }
+        let p = Package::from_file(open_file_in(folder, name)?, publishers, purpose)?;
+        check_name(name, &p.manifest)?;
         Ok(p)
     }
 
     /// Opens one plain file and checks everything but the zip. All later
     /// reading is from this open file.
     pub fn open(path: &Path, publishers: &Publishers, purpose: Purpose) -> Result<Package> {
-        let Head { file, zip_at, header, manifest: manifest_bytes, signatures: signature_bytes } = read_head(path, false)?;
+        Package::from_file(open_plain(path)?, publishers, purpose)
+    }
+
+    /// The same for a file that somebody else has opened.
+    pub fn from_file(file: File, publishers: &Publishers, purpose: Purpose) -> Result<Package> {
+        let Head { file, zip_at, header, manifest: manifest_bytes, signatures: signature_bytes } = read_head(file, false)?;
         let (manifest, digest) = check_signed(&manifest_bytes, &signature_bytes, publishers, purpose)?;
         if header.zip != manifest.zip_length() {
             return Err(zip_error(text!("the zip does not have the length that the file list gives")));

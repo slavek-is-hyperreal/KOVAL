@@ -37,7 +37,7 @@ proof, a program that may not) leaves `act.denied` with `why`. "Refuse" leaves `
 "I did not ask for this" `act.disowned` with the number of wishes that ended. An approved act has `act.begun`, with the factor
 and the digest of what the person has read, and then `act.done` or `act.not_done`.
 
-While the log cannot be written: no new job, no code, pass or invitation, no unblocking, and no role file that gives more
+While the log cannot be written: no new job, no code, pass or invitation, no unblocking, no advisory accepted for a time ([guard.md](guard.md)), and no role file that gives more
 than the one in force (`503` `KV-L0001`). Cancelling, blocking, withdrawing and a role file that only takes away go on; the
 answer then carries the header `koval-log: not-written` and the server's messages say it.
 
@@ -226,6 +226,11 @@ against the current schema.
 | `request.made` | ordinary | after |
 | `request.closed` | ordinary | always |
 | `break_glass.made` | lasting | reserve |
+| `guard.verdict` | ordinary | after |
+| `guard.alert` | ordinary | after |
+| `guard.alert_closed` | ordinary | after |
+| `guard.allowed` | lasting | gate |
+| `guard.allow_ended` | lasting | always |
 | `factor.code` | lasting | reserve |
 | `account.unblocked` | lasting | reserve |
 | `roles.loaded` | lasting | gate; `always` when it gives no more than before |

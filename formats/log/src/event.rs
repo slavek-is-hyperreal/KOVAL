@@ -332,6 +332,13 @@ events! {
     PasswordWrong {} => "password.wrong", Refused, Always;
     RequestMade { grant: u64 } => "request.made", Ordinary, After;
     RequestClosed { grant: u64 } => "request.closed", Ordinary, Always;
+    /// The word of the verdict; what was found stands in the job.
+    GuardVerdict { verdict: Ident } => "guard.verdict", Ordinary, After;
+    GuardAlert { alert: Ident } => "guard.alert", Ordinary, After;
+    GuardAlertClosed { alert: Ident } => "guard.alert_closed", Ordinary, After;
+    /// An advisory was accepted for a time: the number of the exception.
+    GuardAllowed { exception: Ident } => "guard.allowed", Lasting, Gate;
+    GuardAllowEnded { exception: Ident } => "guard.allow_ended", Lasting, Always;
     BreakGlass {} => "break_glass.made", Lasting, Reserve;
     /// A one-time code for setting up a second factor, by its number in the database.
     FactorCode { grant: u64 } => "factor.code", Lasting, Reserve;
@@ -468,6 +475,11 @@ impl Event {
             PasswordWrong {} => "a wrong invitation password",
             RequestMade { .. } => "a request for access was made",
             RequestClosed { .. } => "a request for access was closed",
+            GuardVerdict { .. } => "the parts of a program were compared with known advisories",
+            GuardAlert { .. } => "a built program has a known advisory",
+            GuardAlertClosed { .. } => "an alert about a built program is over",
+            GuardAllowed { .. } => "a known advisory was accepted for a time",
+            GuardAllowEnded { .. } => "the acceptance of a known advisory was withdrawn",
             BreakGlass {} => "a break-glass token was made",
             FactorCode { .. } => "a code for a second factor was made",
             AccountUnblocked { .. } => "root unblocked an account",
@@ -527,6 +539,8 @@ impl Event {
             Sign { key, sha384 } => (r.key, r.sha384) = (key.as_ref().and_then(text), sha384.as_ref().and_then(dig)),
             FactorCode { grant } | CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
             InvitationMade { grant } | InvitationWithdrawn { grant } | RequestMade { grant } | RequestClosed { grant } => r.grant = Some(*grant),
+            GuardVerdict { verdict: what } | GuardAlert { alert: what } | GuardAlertClosed { alert: what } => r.what = text(what),
+            GuardAllowed { exception } | GuardAllowEnded { exception } => r.what = text(exception),
             PasswordWrong {} | BreakGlass {} | RolesRefused {} => {}
             RolesLoaded { sha384, .. } => r.sha384 = sha384.as_ref().and_then(dig),
             KeyMade { key } | KeyRevoked { key } => r.key = text(key),

@@ -52,6 +52,9 @@ pub struct BuildPlan {
     pub time_travel: Option<PlanTimeTravel>,
     pub cache: PlanCache,
     pub warnings: Vec<String>,
+    /// The verdict of KOVAL Guard: with `refused` a build would end there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<crate::guard::GuardReport>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

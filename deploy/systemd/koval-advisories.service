@@ -1,0 +1,46 @@
+[Unit]
+Description=KOVAL Guard: brings the public advisories (OSV) up to date
+Documentation=https://google.github.io/osv.dev/data/
+After=network-online.target
+Wants=network-online.target
+
+# A user of its own, which cannot read the settings, the database or the builds and may start nothing as root.
+# It only writes its folder; koval.service reads the copy there and notices a new one by itself.
+[Service]
+Type=oneshot
+User=koval-advisories
+Group=koval-advisories
+ExecStart=/usr/local/lib/koval/koval-server advisories-update @DATA@/advisories
+UMask=0022
+TimeoutStartSec=30min
+Nice=10
+IOSchedulingClass=idle
+
+ProtectSystem=strict
+ReadWritePaths=@DATA@/advisories
+InaccessiblePaths=-/etc/koval -@DATA@/db -@DATA@/artifacts -@DATA@/jobs -@DATA@/jail -@DATA@/tmp -@DATA@/backup -@DATA@/keycloak
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+# names are looked up through systemd-resolved (AF_UNIX) or directly (AF_NETLINK lists the addresses)
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+LimitCORE=0
+MemoryMax=1500M
+TasksMax=32

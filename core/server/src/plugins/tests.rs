@@ -493,7 +493,7 @@ fn lasting() -> (World, String) {
 
 #[test]
 fn killed_at_each_step_of_an_import() {
-    for at in ["locked", "read", "renamed", "recorded"] {
+    for at in ["locked", "read", "copying", "renamed", "recorded"] {
         let (w, digest) = lasting();
         die(&w.dir, at, "import");
         let there = w.state(&digest);
@@ -512,7 +512,7 @@ fn killed_at_each_step_of_an_import() {
 
 #[test]
 fn killed_while_good_files_replace_modified_ones() {
-    for at in ["locked", "read", "aside", "renamed", "recorded"] {
+    for at in ["locked", "read", "copying", "aside", "renamed", "recorded"] {
         let (w, digest) = lasting();
         w.import("doctor-0.1.0.kovalplugin").unwrap();
         w.act(PLUGIN, &digest, consent()).unwrap();
@@ -540,24 +540,6 @@ fn killed_while_a_package_is_thrown_away() {
     assert!(w.stored().is_empty());
 }
 
-/// The server is gone, its reading child still writes: nobody cleans or
-/// imports until the child has ended.
-#[test]
-fn a_child_that_outlives_the_server_keeps_the_store_locked() {
-    let w = world();
-    let lock = w.store.lock().unwrap();
-    let mut command = std::process::Command::new("sleep");
-    store::hold_in(&mut command, &lock);
-    let mut child = command.arg("60").spawn().unwrap();
-    lock.killed();
-    w.put("doctor-0.1.0.kovalplugin", &package("doctor", "0.1.0").0);
-    assert_eq!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Busy));
-    assert_eq!(w.store.clean(&w.conn), Err(Refused::Busy));
-    child.kill().unwrap();
-    child.wait().unwrap();
-    w.import("doctor-0.1.0.kovalplugin").unwrap();
-}
-
 /// Another thread starts a program while an import ends: its copy of the
 /// lock's file blocks nobody.
 #[test]
@@ -565,7 +547,7 @@ fn a_program_started_meanwhile_does_not_keep_the_lock() {
     let w = world();
     let lock = w.store.lock().unwrap();
     let mut command = std::process::Command::new("sleep");
-    store::hold_in(&mut command, &lock);
+    store::hand_on(&mut command, vec![std::os::fd::AsRawFd::as_raw_fd(&lock.0)]);
     let mut child = command.arg("60").spawn().unwrap();
     drop(lock);
     let next = w.store.lock().map(drop);
@@ -604,8 +586,7 @@ fn links_pipes_and_folders_are_not_opened() {
         assert_eq!(w.import(&format!("doctor-0.1.{v}.kovalplugin")), Err(Refused::NoFile));
     }
     // The race: a plain file when it was looked at, a link when it is opened.
-    let read = store::read_package(&w.store.ask_too_late(&w.conn, "doctor-0.1.0.kovalplugin"));
-    assert!(read.is_err());
+    assert!(koval_plugin_format::package::open_file_in(&import, "doctor-0.1.0.kovalplugin").is_err());
     assert!(w.stored().is_empty());
 }
 
@@ -992,4 +973,286 @@ fn every_change_leaves_its_line() {
         let (entry, _) = tables::log_line(&masker, kind, *by, what.as_deref(), Some(&digest)).unwrap();
         assert_eq!(entry.plugin.is_some(), what.as_ref().is_some_and(|w| w.contains(' ')), "{kind}");
     }
+}
+
+// ------------------------------------------- old records, new rules (t6b)
+
+/// A record whose manifest today's rules refuse.
+fn old_record(w: &World, id: &str, publisher: &str, state: State) -> String {
+    let manifest = format!("{{\"id\":\"{id}\",\"publisher\":\"{publisher}\"}}").into_bytes();
+    let digest = format!("sha384:{}", sha(&manifest));
+    locked(&w.conn)
+        .execute(
+            "INSERT INTO plugins (digest, id, version, kind, publisher, manifest, signatures, bytes, state, consents, imported_at, changed_at)
+             VALUES (?1, ?2, '0.0.1', 'scanner', ?3, ?4, x'', 1, ?5, 1, 0, 0)",
+            rusqlite::params![digest, id, publisher, manifest, state.word()],
+        )
+        .unwrap();
+    digest
+}
+
+fn english(seen: &Value) -> String {
+    acts::text(seen).iter().map(|t| t.english()).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn an_old_record_does_not_save_a_stolen_publisher() {
+    for state in [State::Removed, State::Disabled, State::Waiting] {
+        for (what, file) in [("revoke", None), ("replace", Some(pairs()[1].file("koval-project", 2, "active")))] {
+            let w = world();
+            let good = w.enabled("doctor", "0.1.0");
+            let old = old_record(&w, "ancient", "koval-project", state);
+            let foreign = old_record(&w, "elsewhere", "somebody", State::Disabled);
+            let act = match &file {
+                None => acts::form(REMOVE, "koval-project", &json!({"do": "revoke_publisher"})),
+                Some(f) => acts::form(PLUGIN, "koval-project", &json!({"do": "replace_publisher", "file": f})),
+            }
+            .unwrap();
+            let seen = w.look(&act).unwrap_or_else(|e| panic!("{what} {state:?}: {e:?}"));
+            assert!(english(&seen).contains("ancient 0.0.1") && !english(&seen).contains("elsewhere"), "{}", english(&seen));
+            w.apply(&act, &seen).unwrap();
+            assert_eq!(w.state(&good), Some(State::Blocked));
+            assert!(w.row(&old).is_blocked(), "{what} {state:?}");
+            assert!(!w.row(&foreign).is_blocked(), "of another publisher");
+        }
+    }
+}
+
+#[test]
+fn an_unreadable_version_in_use_can_be_replaced() {
+    let w = world();
+    let old = old_record(&w, "doctor", "koval-project", State::Enabled);
+    let new = w.waiting("doctor", "0.1.1");
+    let seen = w.look(&acts::form(PLUGIN, &new, &consent()).unwrap()).unwrap();
+    let text = english(&seen);
+    assert!(text.contains("It replaces the version in use, 0.0.1") && text.contains("cannot be shown") && !text.contains("No other version"), "{text}");
+    w.act(PLUGIN, &new, consent()).unwrap();
+    assert_eq!((w.state(&old), w.state(&new)), (Some(State::Disabled), Some(State::Enabled)));
+}
+
+#[test]
+fn one_spoiled_row_stops_nothing_else() {
+    let w = world();
+    let good = w.enabled("doctor", "0.1.0");
+    let bad = old_record(&w, "ancient", "koval-project", State::Disabled);
+    std::fs::create_dir(w.files(&bad)).unwrap();
+    locked(&w.conn).execute("UPDATE plugins SET grants = 'nonsense' WHERE digest = ?1", [&bad]).unwrap();
+    w.store.clean(&w.conn).unwrap();
+    assert!(w.files(&bad).exists(), "a spoiled record keeps its files");
+    w.waiting("doctor", "0.1.1");
+    assert_eq!(tables::list(&locked(&w.conn)).unwrap().len(), 3);
+    assert!(w.row(&bad).grants.is_empty(), "it gives no right");
+    w.start(&good, &w.job("building")).unwrap();
+}
+
+#[test]
+fn an_unreadable_policy_stops_no_block_and_can_be_set_again() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    locked(&w.conn).execute("INSERT INTO plugin_policy (one, policy, changed_at) VALUES (1, 'nonsense', 0)", []).unwrap();
+    w.act(REMOVE, &digest, block()).unwrap();
+    assert_eq!(w.state(&digest), Some(State::Blocked));
+    w.act("policy.write", "policy", json!({"policy": {"every_file_scanned": true}})).unwrap();
+    assert!(tables::policy(&locked(&w.conn)).unwrap().every_file_scanned);
+}
+
+// ----------------------------------------------------- a retired key (t6b)
+
+impl World {
+    /// Our keys retire; new ones come.
+    fn retire(&self) {
+        let mut data: Value = serde_json::from_str(&pairs()[0].file("koval-project", 2, "retired")).unwrap();
+        let fresh: Value = serde_json::from_str(&pairs()[1].file("koval-project", 2, "active")).unwrap();
+        data["keys"].as_array_mut().unwrap().extend(fresh["keys"].as_array().unwrap().iter().cloned());
+        self.publisher("replace_publisher", &data.to_string()).unwrap();
+    }
+
+    /// Its files in the store change, and a job notices.
+    fn spoil(&self, digest: &str) {
+        std::fs::write(self.files(digest).join("3"), "x").unwrap();
+        let to = self.dir.join("spoiled");
+        assert_eq!(self.start(digest, &self.job("done")).unwrap().copy(&self.conn, &self.store, 3, &to, NOW), Err(Refused::Modified));
+    }
+}
+
+/// The very package that somebody agreed to, although its key has retired.
+#[test]
+fn good_files_come_back_after_the_key_retired() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    w.retire();
+    w.spoil(&digest);
+    assert_eq!(w.import("doctor-0.1.0.kovalplugin"), Ok(digest.clone()));
+    assert_eq!(w.state(&digest), Some(State::Disabled), "off until somebody agrees again");
+    w.act(PLUGIN, &digest, consent()).unwrap();
+    w.start(&digest, &w.job("building")).unwrap().copy(&w.conn, &w.store, 3, &w.dir.join("c"), NOW).unwrap();
+}
+
+#[test]
+fn a_retired_key_brings_nothing_else_in() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    w.retire();
+    // Another version, also while one waits to be mended.
+    w.spoil(&digest);
+    w.put("doctor-0.1.1.kovalplugin", &package("doctor", "0.1.1").0);
+    assert!(matches!(w.import("doctor-0.1.1.kovalplugin"), Err(Refused::Package(_))));
+    // What was removed, and the text of the removal says so beforehand.
+    let seen = w.look(&acts::form(REMOVE, &digest, &json!({"do": "remove"})).unwrap()).unwrap();
+    assert!(english(&seen).contains("There is no way back") && !english(&seen).contains("import its package again"), "{}", english(&seen));
+    w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap();
+    assert!(matches!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Package(_))));
+    assert!(w.stored().iter().all(|f| !f.starts_with('.')));
+}
+
+#[test]
+fn a_revoked_key_mends_nothing() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    w.spoil(&digest);
+    w.act(REMOVE, "koval-project", json!({"do": "revoke_publisher"})).unwrap();
+    assert!(matches!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Package(_))));
+    assert!(w.row(&digest).is_modified());
+}
+
+/// Publishers that cannot be read stop no removal, as before.
+#[test]
+fn unreadable_publishers_stop_no_removal() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    locked(&w.conn).execute("UPDATE plugin_publishers SET held = x'00'", []).unwrap();
+    let seen = w.look(&acts::form(REMOVE, &digest, &json!({"do": "remove"})).unwrap()).unwrap();
+    assert!(english(&seen).contains("There is no way back"));
+    w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap();
+}
+
+/// The format lets four marks on a letter pass, and scripts that are written
+/// from the right: such words change nothing outside their quotation marks.
+#[test]
+fn an_authors_words_stay_between_their_marks() {
+    let w = world();
+    let name = "\u{5d0}\u{5d1} 1.0";
+    let summary = "a\u{301}\u{301}\u{301}\u{301}b";
+    let (data, digest) = package_with("doctor", "0.1.0", &pairs()[0], |m| (m["name"], m["summary"]) = (json!(name), json!(summary)));
+    w.put("doctor-0.1.0.kovalplugin", &data);
+    w.import("doctor-0.1.0.kovalplugin").unwrap();
+    let text = english(&w.look(&acts::form(PLUGIN, &digest, &consent()).unwrap()).unwrap());
+    assert!(text.contains("\"\u{2068}\u{5d0}\u{5d1} 1.0\u{2069}\""), "{text}");
+    assert!(text.contains("\"a\u{301}\u{301}b\""), "{text}");
+}
+
+// ------------------------------------------------------------ the sandbox
+
+/// Some build containers do not allow user namespaces.
+fn no_bwrap() -> bool {
+    let ok = std::process::Command::new("bwrap").args(["--unshare-all", "--ro-bind", "/", "/", "true"]).status().is_ok_and(|s| s.success());
+    if !ok {
+        eprintln!("skipped: bwrap cannot make a sandbox here");
+    }
+    !ok
+}
+
+/// What a program in the reader's sandbox can reach, with one open file.
+#[test]
+fn the_reader_reaches_nothing_but_its_file() {
+    if no_bwrap() {
+        return;
+    }
+    let w = world();
+    std::fs::write(w.dir.join("package"), "the package").unwrap();
+    let file = std::fs::File::open(w.dir.join("package")).unwrap();
+    // Open in this process, as the database and the keys are in the server.
+    let secret = std::fs::File::open(&w.dir).unwrap();
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&file);
+    let probe = |script: &str| {
+        let mut c = std::process::Command::new("bwrap");
+        c.args(store::sandbox_args()).args(["/usr/bin/bash", "-c", script]).env("SECRET", "x");
+        store::hand_on(&mut c, vec![fd]);
+        let o = c.output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    assert_eq!(probe(&format!("read -r line <&{fd} || true; echo \"$line\"")).1, "the package");
+    // Bash opens the folder itself to list it: one number more, gone after it.
+    let open = probe("for f in /proc/self/fd/*; do [ -e \"$f\" ] && echo \"${f##*/}\"; done").1;
+    let open: Vec<i32> = open.lines().map(|n| n.parse().unwrap()).filter(|n| *n > 2).collect();
+    assert_eq!(open, [fd], "secret is {}", std::os::fd::AsRawFd::as_raw_fd(&secret));
+    let outside = w.dir.join("package");
+    for gone in ["/home", "/etc", "/root", "/var", "/tmp", "/run", "/sys", "/dev", outside.to_str().unwrap()] {
+        assert!(!probe(&format!("test -e {gone}")).0, "{gone}");
+    }
+    for closed in ["/", "/usr", "/usr/bin", "/proc/sys/kernel"] {
+        assert!(!probe(&format!(": > {closed}/koval-was-here")).0, "{closed}");
+    }
+    assert!(!probe("exec 9<>/dev/tcp/127.0.0.1/1 || exit 1").0);
+    assert_eq!(probe("grep -vc '^ *lo:\\|^Inter\\|^ face' /proc/net/dev").1, "0", "only a loopback of its own");
+    assert_eq!(probe("echo \"[$SECRET]\"").1, "[]");
+    assert!(!probe("kill -0 1000000").0);
+}
+
+/// The process that read a hostile file may say anything. (Its sandbox is a
+/// script here, which needs no namespaces and prints a chosen answer.)
+#[test]
+fn a_lying_reader_brings_nothing_in() {
+    use base64::Engine as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut w = world();
+    w.store = Store::open_with(&w.dir, w.dir.join("liar")).unwrap();
+    let name = "doctor-0.1.0.kovalplugin";
+    let papers = |package: &[u8]| {
+        let n = |at: usize| u32::from_le_bytes(package[at..at + 4].try_into().unwrap()) as usize;
+        let (m, s) = (n(12), n(16));
+        (package[32..32 + m].to_vec(), package[32 + m..32 + m + s].to_vec())
+    };
+    std::fs::write(w.dir.join("answer"), "").unwrap();
+    std::fs::write(w.dir.join("liar"), format!("#!/bin/sh\ncat > /dev/null\ncat '{}'\n", w.dir.join("answer").display())).unwrap();
+    std::fs::set_permissions(w.dir.join("liar"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    // A program that another thread starts may hold the script open for
+    // writing for a moment; until then it cannot run.
+    let mut tries = 0..500;
+    while let Err(e) = std::process::Command::new(w.dir.join("liar")).stdin(std::process::Stdio::null()).output() {
+        assert!(e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries.next().is_some(), "{e}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let says = |text: String| std::fs::write(w.dir.join("answer"), text).unwrap();
+    let found = |(manifest, signatures): (Vec<u8>, Vec<u8>)| {
+        let b = |v: &[u8]| base64::engine::general_purpose::STANDARD.encode(v);
+        json!({"Ok": {"manifest": b(&manifest), "signatures": b(&signatures)}}).to_string()
+    };
+    let refused = |what: &str| {
+        let e = w.import(name).expect_err(what);
+        assert!(w.stored().is_empty() && tables::list(&locked(&w.conn)).unwrap().is_empty(), "{what}");
+        e
+    };
+    let (good, digest) = package("doctor", "0.1.0");
+    w.put(name, &good);
+
+    let (mut manifest, signatures) = papers(&good);
+    let at = manifest.windows(6).position(|p| p == b"Doctor").unwrap();
+    manifest[at] ^= 1;
+    says(found((manifest, signatures)));
+    assert!(matches!(refused("one byte of the manifest"), Refused::Package(_)));
+
+    // Papers that are right, of another package.
+    says(found(papers(&package("doctor", "0.1.1").0)));
+    assert!(matches!(refused("another version"), Refused::Package(_)));
+    let foreign = package_with("doctor", "0.1.0", &pairs()[1], |m| m["publisher"] = json!("somebody")).0;
+    says(found(papers(&foreign)));
+    assert!(matches!(refused("an unknown publisher"), Refused::Package(_)));
+
+    // Papers that are right, and a file that is not.
+    let mut spoiled = good.clone();
+    let at = good.windows(10).rposition(|p| p == b"content of").unwrap();
+    spoiled[at] ^= 1;
+    w.put(name, &spoiled);
+    says(found(papers(&good)));
+    assert!(matches!(refused("one byte of a file"), Refused::Package(_)));
+    w.put(name, &good);
+
+    for nonsense in ["", "nonsense", "{\"Ok\": {}}", "{\"Ok\": {\"manifest\": \"*\", \"signatures\": \"\"}}"] {
+        says(nonsense.to_string());
+        assert_eq!(refused(nonsense), Refused::Reader);
+    }
+    // The script is no obstacle by itself: the truth comes in.
+    says(found(papers(&good)));
+    assert_eq!(w.import(name), Ok(digest));
 }

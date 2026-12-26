@@ -1324,6 +1324,10 @@ fn builder_features() -> BTreeSet<String> {
 
 /// For a failed job: the suggestions, if there are any.
 pub fn after_failure(job: &Job, checkout: &Path, meta_dir: &Path, artifacts_dir: &Path, error: &str) -> Option<Suggestions> {
+    // Refused by KOVAL Guard: nothing was built, and no option changes that.
+    if error.starts_with("KV-G") {
+        return None;
+    }
     if !checkout.is_dir() || !crate::backend::takes_build_options(checkout) {
         return None;
     }
