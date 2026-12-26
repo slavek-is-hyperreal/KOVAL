@@ -262,6 +262,11 @@ fn warnings(job: &Job, plan: &planning::Plan) -> Vec<String> {
     for &i in &matching {
         let rule = &config.rules[i];
         let mut blocked: Vec<&str> = rule.env.iter().flatten().map(|(k, _)| k.as_str()).filter(|k| forge::is_blocked_env(k)).collect();
+        if plan.backend.flags() == FlagKind::CFlags {
+            for name in crate::backend::c::FLAG_VARIABLES.iter().filter(|n| rule.env.iter().flatten().any(|(k, _)| k == *n)) {
+                w.push(format!("{file} [[rules]] #{}: {name} in env will not be set: use cflags, cxxflags or ldflags of the rule", i + 1));
+            }
+        }
         blocked.sort_unstable();
         for name in blocked {
             w.push(format!("{file} [[rules]] #{}: the environment variable {name} is blocked and will not be set", i + 1));
