@@ -801,7 +801,10 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     use crate::leftout::{self, Verdict};
     use crate::swarog::{self, Enable, OnViolation};
     // The places SWARog left in assembly files, read before the build is thrown away.
-    let left_in_assembly = |dir: &Path| swarog::read_reports(dir).assembly.map(|a| a.left_text()).unwrap_or_default();
+    let left_in_assembly = |dir: &Path| {
+        let r = swarog::read_reports(dir);
+        r.assembly.map(|a| a.left_text()).unwrap_or_default() + &r.inline_assembly.map(|a| a.left_text()).unwrap_or_default()
+    };
     let run = |vm_id: &str, with_swarog: bool| {
         let built = run(vm_id, with_swarog)?;
         crate::outputs::refuse_reserved(&built.out_dir).inspect_err(|_| built.cleanup())?;
@@ -901,7 +904,7 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
                 chosen.cleanup();
                 return Err(format!(
                     "{}: the binaries built with SWARog still contain instructions the target CPU cannot execute \
-                     (vector code in .S files, inline assembly and prebuilt objects are not lowered); set [swarog] on_violation = \"warn\" to accept:\n{}{}",
+                     (vector code in assembly files, most inline assembly and prebuilt objects are not lowered); set [swarog] on_violation = \"warn\" to accept:\n{}{}",
                     swarog::CODE_ISA, text, note_32_bit(plan)
                 ));
             }
@@ -1066,6 +1069,9 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     }
     debug_assert!(plan.policy.enable != Enable::Off);
     if let Some(a) = meta.guest_report.as_ref().and_then(|r| r.assembly.as_ref()) {
+        meta.warnings.extend(a.warnings());
+    }
+    if let Some(a) = meta.guest_report.as_ref().and_then(|r| r.inline_assembly.as_ref()) {
         meta.warnings.extend(a.warnings());
     }
     // An exception accepts nothing of a file that is not returned.

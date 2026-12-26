@@ -209,7 +209,7 @@ impl Hint {
             });
         }
         if let Some(toml) = &self.koval_toml {
-            t.push_str("\nSWARog does not reach inline assembly or prebuilt objects; in .S files it replaces only ordinary instructions and SSE3 to SSE4.2, if the build image has swarog-as.\nIn koval.toml (change the [swarog] table if the project has one):\n");
+            t.push_str("\nSWARog does not reach prebuilt objects. In .S files it replaces only ordinary instructions and SSE3 to SSE4.2, in inline assembly only blocks of one such instruction, if the build image is new enough.\nIn koval.toml (change the [swarog] table if the project has one):\n");
             t.push_str(toml);
             if let Some(option) = &self.build_option {
                 t.push_str(&format!("\nOr for one build: koval build <project> {option}"));

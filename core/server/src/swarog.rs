@@ -1254,6 +1254,38 @@ struct RawReport {
     /// Only in the reports of `swarog-as`, one per assembly file.
     #[serde(default)]
     assembly: Option<RawAssembly>,
+    /// Only in the reports of the pass, for a module with inline assembly.
+    #[serde(default)]
+    inline_assembly: Option<RawInline>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawInline {
+    /// Blocks with nothing the target lacks.
+    kept: u64,
+    sites_total: u64,
+    sites: Vec<RawInlineSite>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawInlineSite {
+    function: String,
+    file: String,
+    /// 0: not known, the module has no debug information.
+    line: u64,
+    text: String,
+    instruction: String,
+    action: String,
+    #[serde(default)]
+    rule: String,
+    #[serde(default)]
+    test: String,
+    #[serde(default)]
+    constant_time: Option<bool>,
+    #[serde(default)]
+    reason: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1323,6 +1355,81 @@ pub struct ReportSummary {
     /// What `swarog-as` did with assembly files; absent when it had nothing to do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assembly: Option<AssemblySummary>,
+    /// What the pass did with blocks of inline assembly (`asm` in C and C++, `asm!` in Rust);
+    /// absent when there were none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline_assembly: Option<InlineSummary>,
+}
+
+/// Blocks of inline assembly (guest claims).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InlineSummary {
+    /// Blocks with nothing the target lacks.
+    pub kept: u64,
+    pub replaced: u64,
+    /// Instructions the target lacks that stay.
+    pub refused: u64,
+    /// Every place, replaced or refused, at most `REPORT_MAX_SITES`.
+    pub sites: Vec<InlineSite>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct InlineSite {
+    pub file: String,
+    /// 0: not known, the program was built without debug information.
+    pub line: u64,
+    /// Empty: outside every function (`global_asm!`).
+    pub function: String,
+    /// The first 200 bytes of the block, with `$0` for its operands.
+    pub text: String,
+    pub instruction: String,
+    /// `replaced` or `refused`.
+    pub action: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rule: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub test: String,
+    /// Of a replacement: whether no branch and no address in it depends on the data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constant_time: Option<bool>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+    pub count: u64,
+}
+
+impl InlineSummary {
+    /// What was left in inline assembly, for the error of a failed build. Empty: nothing.
+    pub fn left_text(&self) -> String {
+        const SHOWN: usize = 10;
+        let refused: Vec<_> = self.sites.iter().filter(|s| s.action != "replaced" && s.instruction != "rep bsf").collect();
+        let mut t = String::new();
+        if !refused.is_empty() {
+            t += "left in inline assembly, as the build reports:\n";
+            for s in refused.iter().take(SHOWN) {
+                let line = if s.line > 0 { format!(":{}", s.line) } else { String::new() };
+                let function = if s.function.is_empty() { String::new() } else { format!(" in {}", s.function) };
+                t += &format!("  {}{line}{function} {}: {}\n", s.file, s.instruction, s.reason);
+            }
+            if refused.len() > SHOWN {
+                t += "  ...\n";
+            }
+        }
+        t
+    }
+
+    /// As for assembly files: the scan accepts `tzcnt` on a CPU without it.
+    pub fn warnings(&self) -> Vec<String> {
+        let left: Vec<String> =
+            (self.sites.iter()).filter(|s| s.action != "replaced" && s.instruction.starts_with("tzcnt")).map(|s| format!("{} ({})", s.function, s.file)).collect();
+        if left.is_empty() {
+            return Vec::new();
+        }
+        vec![format!(
+            "the build reports: tzcnt written in inline assembly was not replaced; it gives another result for 0 on the target CPU: {}{}",
+            left.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
+            if left.len() > 5 { ", ..." } else { "" }
+        )]
+    }
 }
 
 /// Instructions in assembly files that the target lacks (guest claims).
@@ -1462,6 +1569,8 @@ pub fn read_report_files(out_dir: &Path) -> ReportSummary {
     let mut asm = AssemblySummary::default();
     let mut sites: BTreeMap<AssemblySite, u64> = BTreeMap::new();
     let mut not_read = BTreeSet::new();
+    let mut inline: Option<InlineSummary> = None;
+    let mut blocks: BTreeMap<InlineSite, u64> = BTreeMap::new();
     let mut room = REPORT_MAX_SITE_TEXT;
     let mut fits = |texts: &[&String]| {
         let need: usize = texts.iter().map(|t| t.len()).sum();
@@ -1527,6 +1636,36 @@ pub fn read_report_files(out_dir: &Path) -> ReportSummary {
                 }
             }
         }
+        if let Some(a) = r.inline_assembly {
+            let all = inline.get_or_insert_with(InlineSummary::default);
+            all.kept = all.kept.saturating_add(a.kept.min(1 << 32));
+            kept &= a.sites_total <= a.sites.len() as u64;
+            for s in a.sites {
+                let replaced = s.action == "replaced";
+                *(if replaced { &mut all.replaced } else { &mut all.refused }) += 1;
+                let key = InlineSite {
+                    file: printable(&s.file),
+                    line: s.line.min(u32::MAX.into()),
+                    function: printable(&s.function),
+                    text: printable(&s.text),
+                    instruction: printable(&s.instruction),
+                    action: if replaced { "replaced" } else { "refused" }.to_string(),
+                    rule: printable(&s.rule),
+                    test: printable(&s.test),
+                    constant_time: s.constant_time.filter(|_| replaced),
+                    reason: printable(&s.reason),
+                    count: 0,
+                };
+                if blocks.contains_key(&key)
+                    || (blocks.len() < REPORT_MAX_SITES
+                        && fits(&[&key.file, &key.function, &key.text, &key.instruction, &key.rule, &key.test, &key.reason]))
+                {
+                    *blocks.entry(key).or_insert(0) += 1;
+                } else {
+                    kept = false;
+                }
+            }
+        }
         sum.cut |= !kept;
         for f in r.functions {
             if !f.dropped_features.is_empty() {
@@ -1552,6 +1691,7 @@ pub fn read_report_files(out_dir: &Path) -> ReportSummary {
     if asm != AssemblySummary::default() {
         sum.assembly = Some(asm);
     }
+    sum.inline_assembly = inline.map(|i| InlineSummary { sites: blocks.into_iter().map(|(s, count)| InlineSite { count, ..s }).collect(), ..i });
     sum
 }
 
@@ -2141,6 +2281,37 @@ mod tests {
         std::fs::remove_dir_all(&d).ok();
         let a = s.assembly.unwrap();
         assert!(s.cut && a.sites.len() == REPORT_MAX_SITES && a.replaced == 3002, "{} {}", a.sites.len(), a.replaced);
+    }
+
+    #[test]
+    fn every_block_of_inline_assembly_is_in_the_record() {
+        let d = std::env::temp_dir().join(format!("koval_inline_{}", uuid::Uuid::new_v4()));
+        let r = d.join(REPORT_SUBDIR);
+        std::fs::create_dir_all(&r).unwrap();
+        let module = |inline: &str| {
+            format!(r#"{{"schema":1,"swarog":"0.5","commit":"abc","llvm":"19.1.7","source":"m.c","target_cpu":"x86-64","target_features":"","allow":[],"functions":[],"inline_assembly":{inline}}}"#)
+        };
+        let site = |function: &str, line: u64, name: &str, rest: &str| {
+            format!(r#"{{"function":"{function}","file":"a.c","line":{line},"text":"{name} $1, $0","instruction":"{name}",{rest}}}"#)
+        };
+        let done = r#""action":"replaced","rule":"inline.lzcnt","test":"inline/equal","constant_time":true"#;
+        let no = r#""action":"refused","reason":"it needs avx2""#;
+        std::fs::write(r.join("1.json"), module(&format!(r#"{{"kept":2,"sites_total":2,"sites":[{},{}]}}"#, site("f", 7, "lzcnt", done), site("g", 0, "vpaddd", no)))).unwrap();
+        std::fs::write(r.join("2.json"), module(&format!(r#"{{"kept":1,"sites_total":3,"sites":[{},{}]}}"#, site("f", 7, "lzcnt", done), site("", 0, "tzcnt", no)))).unwrap();
+        let s = read_report_files(&d);
+        let i = s.inline_assembly.clone().unwrap();
+        assert_eq!((s.modules, s.rejected_files, s.cut), (2, 0, true), "one report names more places than it lists");
+        assert_eq!((i.kept, i.replaced, i.refused, i.sites.len()), (3, 2, 2, 3));
+        let f = i.sites.iter().find(|s| s.function == "f").unwrap();
+        assert_eq!((f.count, f.line, f.constant_time, f.rule.as_str()), (2, 7, Some(true), "inline.lzcnt"));
+        assert_eq!(i.left_text(), "left in inline assembly, as the build reports:\n  a.c tzcnt: it needs avx2\n  a.c in g vpaddd: it needs avx2\n");
+        assert!(i.warnings()[0].contains("tzcnt written in inline assembly"), "{:?}", i.warnings());
+        // a report without the member, and one with an unknown field
+        std::fs::write(r.join("1.json"), module("null")).unwrap();
+        std::fs::write(r.join("2.json"), module(r#"{"kept":1,"sites_total":0,"sites":[],"x":1}"#)).unwrap();
+        let s = read_report_files(&d);
+        assert_eq!((s.inline_assembly, s.rejected_files), (None, 1));
+        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]
