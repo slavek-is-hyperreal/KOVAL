@@ -25,8 +25,8 @@ TEXT = {
                    "Zgodne w zwykłym użyciu. Różni się, gdy program sam przełączy zaokrąglanie albo każe traktować skrajnie małe liczby jak zero."),
     "emulator": ("Equal in ordinary use. With extremely small numbers treated as zero Intel's emulator gives another result, but Intel's manual agrees with ours; not tried on a real processor.",
                  "Zgodne w zwykłym użyciu. Gdy skrajnie małe liczby mają być zerem, emulator Intela daje inny wynik, ale instrukcja Intela zgadza się z naszym; nie próbowano na prawdziwym procesorze."),
-    "emulzero": ("Equal except where the mask leaves an element out while rounding down: there Intel's emulator writes −0 and we write 0. A fault of the emulator, as far as we see.",
-                 "Zgodne, z jednym wyjątkiem: gdy maska pomija element, a zaokrąglanie jest w dół, emulator Intela wpisuje −0, a my 0. O ile wiemy, to błąd emulatora."),
+    "emulzero": ("Equal except where the mask leaves an element out while rounding down: there Intel's emulator writes −0 and we write 0. We are checking this again.",
+                 "Zgodne, z jednym wyjątkiem: gdy maska pomija element, a zaokrąglanie jest w dół, emulator Intela wpisuje −0, a my 0. Sprawdzamy to jeszcze raz."),
     "order": ("Equal for ordinary numbers. This function adds, multiplies or compares all elements in an order that is not fixed, so a list with NaN in it can end differently.",
               "Zgodne dla zwykłych liczb. Ta funkcja łączy wszystkie elementy w kolejności, która nie jest ustalona, więc lista z NaN w środku może dać inny wynik."),
     # builds, but not surely compared
@@ -92,13 +92,23 @@ NO_TEST = [  # what gentest.py says of a function it does not run -> key
 ]
 
 
+def only_there(where, row):
+    """Does the row differ only where a known difference is known to be? "daz": subnormal numbers read as zero;
+    "down": rounding down, by the mode of the processor or by the immediate 9, the third of [4, 8, 9, 10, 11]."""
+    pairs = [tuple(x) for x in row.get("real", [])] or [(v, m) for v in row.get("variants", []) for m in row.get("modes", [])]
+    if where is None:
+        return True
+    return bool(pairs) and all(m in (4, 6) if where == "daz" else m == 1 or v == 2 for v, m in pairs)
+
+
 def of_result(name, row, known):
     """The key for a row of the tests that is not "ok"."""
     r, why = row["r"], row.get("why", "")
-    if r in ("mismatch", "mismatch-mxcsr"):
+    if r in ("mismatch", "mismatch-mxcsr", "oracle-unstable"):
         for k in known:
-            if "reason" in k and r in k["results"] and (k.get("name") == name or "match" in k and re.search(k["match"], name)):
+            if "reason" in k and r in k["results"] and only_there(k.get("only"), row) and (k.get("name") == name or "match" in k and re.search(k["match"], name)):
                 return k["reason"]
+    if r in ("mismatch", "mismatch-mxcsr"):
         modes = {m for _, m in row["real"]} if "real" in row else set(row["modes"]) if r == "mismatch-mxcsr" else \
             set() if row.get("case", {}).get("nan_only") else {0}
         if 0 in modes:
