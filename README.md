@@ -1,304 +1,157 @@
-# Koval
+[Polski](README.pl.md)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
-  <img alt="KOVAL: a hammer strikes an anvil and sparks fly" src="docs/img/logo-light.svg" width="360">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo/koval-dark.svg">
+  <img alt="KOVAL: a hammer strikes an anvil and sparks fly" src="docs/brand/logo/koval-light.svg" width="260">
 </picture>
 
-> *Kowal* (Polish): a blacksmith. One who takes raw metal and forges it into something precise, purpose-built, and exactly right for the hand that will use it.
+**KOVAL measures your Linux computer and builds programs from source for its exact processor.** When a program asks for processor instructions your computer does not have, SWARog puts others in their place with the same results, or it stops and tells you which one is missing.
 
-**Koval is a hardware-aware build server.** A small probe (the `probe` crate; the install script names the binary `koval-probe`) measures the target machine (CPU features, cache topology, memory bandwidth, storage stack, GPU). The server turns that hardware profile into per-machine compiler flags, builds the project on a separate build host, and returns a binary made for that exact machine instead of a generic baseline.
+No release yet, and no public server. Everything here can be read and built from source under the MIT licence.
 
-Status: early development, no release yet. The core loop works end to end; several designed parts are only partly done or not started. See the [status table](#status) and [what builds today](#what-builds-today).
+<img alt="An Eee PC netbook running Microsoft bitnet.cpp compiled with SWARog: 900 MHz Celeron M processor, 989 MB of memory, the prompt continued by the model, 20 tokens at 7.5 s per token in 2 minutes 51 seconds." src="site/img/blog/eee-pc-bitnet.jpg" width="480">
 
----
+A 900 MHz Celeron M without SSE3 and with 1 GB of memory ran Microsoft's `bitnet.cpp` (compiled for AVX2) without changing a line of its source. SWARog replaced instructions in 1,794 places; in two 64-token runs the output matched a Core i5 byte for byte. At about 7.5 seconds per token it is too slow for chat, and this binary was built by hand, not through the KOVAL server. [Read the post.](site/blog/posts/2026-12-23-llm-computer-at-home/en.md)
 
-## The problem
-
-Rust gives you `target-cpu=native`, but only if you compile *on* the target machine. The moment you want a dedicated build box you lose that, and you are back to lowest-common-denominator binaries. For SIMD-heavy numerical code, tensor engines, or anything that dispatches differently on SSE2, AVX and AVX2 or sizes buffers to the cache, a generic binary can leave a lot of performance on the table.
-
-Koval separates **hardware knowledge** (collected on the target) from **compilation** (done on a build host), and runs the compilation, which executes untrusted build scripts, in a sandbox.
-
----
-
-## How it works
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/how-it-works-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/img/how-it-works-light.svg">
-  <img alt="How Koval works: koval-probe on the target machine sends a hardware profile (KHP JSON) to POST /build on the build host; koval.toml rules and defaults become compiler flags; fetch vendors dependencies in bwrap with an allow-listed network; the build runs in a Firecracker microVM with no network, and only declared outputs leave; a strict extractor collects them; the artifact and its SHA-256 go back to the koval CLI / HTTP. An exact repeat is served from the cache." src="docs/img/how-it-works-light.svg" width="960">
-</picture>
-
-1. **Probe.** The probe runs on the target and prints a JSON hardware profile. The format is specified in [docs/hardware-profile.md](docs/hardware-profile.md).
-2. **Submit.** The profile, a project Git URL, a ref, and optionally a binary name, a target triple and CMake arguments go to `POST /build`.
-3. **Flags.** The server maps the profile to compiler flags with the project's `koval.toml` rules. A project without `koval.toml` gets safe default rules derived from the profile's CPU features (flags that never change numeric results). See [docs/koval-toml.md](docs/koval-toml.md).
-4. **Cache key.** The key is a SHA-256 over canonical JSON of everything that affects the result: build backend, toolchain versions, resolved commit, effective flags/features/environment, normalised profile, target and selection. An exact repeat by the same user is served from that user's own cache.
-5. **Sandbox.** Dependencies are vendored in a separate fetch step. The build then runs in its own Firecracker microVM, started through the Firecracker jailer, with no network interface. Only declared outputs leave the VM, through a strict extractor.
-6. **Download.** Status, log and the packaged binary come back over the API or the CLI.
-
-### Build backends
-
-| Backend | Detected by | Notes |
-|---|---|---|
-| Rust (cargo) | `Cargo.toml` | Pinned Rust 1.101.0 toolchain in the guest image. The server accepts the `target` values `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf`, `arm-unknown-linux-gnueabihf` (ARMv6), `x86_64-unknown-linux-musl`, `i686-unknown-linux-musl` and `wasm32-unknown-unknown`; without `target` the build is for the build host's architecture. Dependencies (crates.io only, `Cargo.lock` required) are vendored before the build and built `--offline --locked`. PGO supported. |
-| C / C++ | `CMakeLists.txt`, `configure`, `Makefile` | gcc 14 / clang 19 / cmake 3.31 in the Debian guest image, x86_64 and 32-bit x86 (`i686-unknown-linux-gnu`, against Debian 12's libraries), no network and no fetch phase (the project must contain its dependencies). Flags come from the default hardware rules (`-m...` per CPU feature), followed by the project's `koval.toml` rules; `-ffp-contract=off` is added when FMA-capable flags are used, so results do not depend on the machine. `meson.build` is recognised but not supported. |
-
-Details: [docs/plugins.md](docs/plugins.md).
-
-### Sandbox and guest images
-
-Each job runs in a KVM microVM (2 vCPUs by default) started through Firecracker's jailer: own chroot, PID and network namespaces, its own uid, cgroup v2 limits, wall-clock timeout. Root is limited to one small helper (`deploy/firecracker/koval-jail`) that the dedicated `koval` service user may call through sudo.
-
-The guest images are our own: a **Debian 13 (trixie)** root filesystem built with `mmdebstrap` from the signed Debian archive, and a **Linux 6.18** guest kernel built from kernel.org sources with a verified signature and Firecracker's minimal microVM configuration (no modules, no network drivers). The Rust image adds a pinned toolchain whose release manifest signature is verified. The server fails closed: if the sandbox is not configured, jobs fail; there is no fallback to building on the host. See [docs/deployment-firecracker.md](docs/deployment-firecracker.md).
-
-### Users and roles (multi-user)
-
-- **Keycloak / OIDC.** The server is an OIDC resource server. Users, sign-up, login and roles come from Keycloak; the roles are `koval-read`, `koval-build` and `koval-admin`. Tokens are verified against the realm's JWKS. Only **ES384 (P-384)** signatures are accepted; 256-bit curves, `none` and `HS*` are refused. The repository ships a Keycloak deployment (`deploy/keycloak/`: pinned compose file, realm template, signing-key rotation: checked hourly, a new P-384 key every 6 hours).
-- **Auth modes.** `KOVAL_AUTH_MODE` is `legacy` (KOVAL API tokens only, the default), `both` (migration) or `oidc`. A local break-glass command creates a short-lived admin token on the server host when `oidc` is enforced.
-- **Per-user data.** Each OIDC subject maps to its own principal, so jobs, webhooks and rate limits are per user; other users' jobs return 404.
-- **Agents and CI** use Keycloak service accounts (client credentials), with no prompts.
-
-Details: [docs/auth-keycloak.md](docs/auth-keycloak.md).
-
-### CLI: human and agent modes
-
-The `koval` CLI has two renderers over the same typed data (`koval-core`):
-
-- **Human mode** is the default on a terminal: tables and short messages.
-- **Agent mode** (`--json` or `KOVAL_OUTPUT=json`, also automatic without a TTY for colour and progress): one JSON document per command, NDJSON for `job wait`; every object has `"schema": 1` and a `"type"`; errors are JSON with a stable code such as `KV-A0002`; the CLI never prompts.
-- **Stable exit codes** (0 ok, 1 build failed, 2 usage, 5 policy, 6 auth, 7 not found, 10 infrastructure, 11 rate limited, 12 timeout, ...).
-- **Discoverability:** `koval schema` describes commands, exit codes, errors and output types; `koval explain KV-A0002` explains one error code.
-- **Login:** `koval login` (Keycloak device flow with PKCE, works over SSH) and `koval logout`; service accounts via `KOVAL_OIDC_CLIENT_ID` and `KOVAL_OIDC_CLIENT_SECRET_FILE`.
-
-Full reference: [docs/cli.md](docs/cli.md).
-
-### Provenance and trust levels
-
-A server with signing keys signs an in-toto / SLSA statement for every finished build with two **post-quantum** signatures (ML-DSA-87 and SLH-DSA-SHA2-256s, both required), records it in its own append-only transparency log and serves it with the public keys; `koval verify` checks the signatures, the SHA-384/512 digests of the artifact and the log inclusion proof. Keys are created by an explicit admin command; without them builds finish unsigned. **Not done:** input trust levels in the statement, signed guest images, consistency proofs, a cryptographic bill of materials. See [docs/provenance.md](docs/provenance.md) and [docs/crypto-inventory.md](docs/crypto-inventory.md).
+**Where to go next:**
+[I have an old computer](#i-have-an-old-computer) ·
+[I publish programs](#i-publish-programs) ·
+[I want my own build server](#i-want-my-own-build-server) ·
+[Full status and details](docs/status.md)
 
 ---
 
-## Result: llama.cpp on an Ivy Bridge desktop
+## I have an old computer
 
-llama.cpp `b13418` built by Koval through the API, in a jailed microVM, for an Intel Core i5-3450 (SSE4.2/AVX/F16C, no AVX2 or FMA), compared with the official release binary's `ivybridge` variant on a ternary 1.5 B model (`llama-bench -t 4`):
+<img alt="Regi, a tired processor mascot with yellow replacement teeth on red paper" src="docs/brand/mascot/png/replaced-sheet-480.png" width="96" align="right">
 
-| | prompt (pp64) | generation (tg32) |
-|---|---|---|
-| official release | about 9.1 tok/s | about 6.5 tok/s |
-| built by Koval | about 21.9 tok/s | about 13.3 tok/s |
+**SWARog** (`swarog/`) is a deterministic LLVM pass that replaces x86 SIMD intrinsics (AVX2, AVX, SSE4, SSE3, BMI, AES-NI, SHA, and most of AVX-512) with instructions an older CPU can run. It works during compilation, one operation at a time, without rewriting source code.
 
-Output was byte-identical on four prompts at temperature 0. **Why:** the TQ2_0 dot product has hand-written kernels only for AVX2 and NEON, so both builds run the same portable code. The gain comes **mostly from building locally with a newer compiler** (GCC 14.2 versus 11.4 vectorised the generic loop better); it does **not** come from CPU-specific instruction selection, because the official variant uses the same ISA level. See the [report of 2026-12-17](archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md).
-
----
-
-## SWARog
-
-Koval's neighbour project in this repository, in [swarog/](swarog/README.md): a deterministic LLVM pass that lowers x86 SIMD intrinsics (AVX2, SSE4, BMI, AES-NI, ...) to code a weaker CPU can execute, one operation at a time, with no rewriting of source code. It exists so that code written for AVX2 can run on, say, an Ivy Bridge without falling back to scalar code. It is part of Koval's build pipeline for C/C++ and Rust on x86: the server scans the returned binaries against the target CPU and, depending on the `[swarog]` table, rebuilds with SWARog, fails the job or only warns. See [docs/koval-toml.md](docs/koval-toml.md) and [swarog/docs/koval-integration.md](swarog/docs/koval-integration.md).
-
----
-
-## Project integration
-
-A Rust or C/C++ project may add one file, `koval.toml`, declaring which hardware conditions enable which compiler flags and features. No server change is needed per project.
-
-```toml
-# koval.toml
-[[rules]]
-cpu_flags = ["avx2"]
-features  = ["avx2"]
-rustflags = ["-C", "target-feature=+avx2"]
-
-[[rules]]
-require_io_uring = true
-features = ["io_uring"]
-
-[[rules]]
-min_gpu_vram_gb = 4.0
-features = ["vulkan"]
-```
-
-Reference: [docs/koval-toml.md](docs/koval-toml.md).
-
----
-
-## Quick start
-
-On a Linux x86_64 host with KVM, as yourself:
+**Shortest way to try it** (needs LLVM 18/19/23 dev packages, CMake 3.16+, a C++17 compiler, Python 3, `objdump`):
 
 ```bash
-deploy/setup.sh --check    # only looks
-deploy/setup.sh            # from a fresh checkout to a running server and your own account
+cd swarog
+cmake -S . -B build-llvm18 -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm
+cmake --build build-llvm18
+
+SWAROG_TARGET_CPU=ivybridge clang-18 -O2 -mavx2 \
+  -fpass-plugin=build-llvm18/SWARogLower-llvm18.so -c kernel.c
 ```
 
-The wizard shows its plan before it changes anything. Guest images are not published: how to build them,
-unattended use and the manual way are in [docs/install.md](docs/install.md).
+With LLVM 19 or 23, build against that LLVM and use its `clang` and plugin (`SWARogLower-llvm19.so` / `SWARogLower-llvm23.so`). For Rust, go through bitcode with `opt` and `llc` ([swarog/README.md](swarog/README.md#how-it-works)).
+
+**Limits:**
+- x86 only; no inline assembly or external `.s`/`.S` files (use `scan-asm src` to find them).
+- FP16 arithmetic, AVX512ER, AMX and most of AVX10.2 are refused.
+- Lowered instructions are larger and slower than native ones; some approximations need an explicit opt-in (`SWAROG_ALLOW`).
+- Tested on LLVM 18, 19 and 23 only. Details: [swarog/README.md](swarog/README.md).
+
+---
+
+## I publish programs
+
+**`swarog doctor`** finds instructions in a finished x86 ELF binary (and its shared libraries) that a chosen target CPU cannot run, classifies them with SWARog's rules, and checks with static data-flow analysis whether each site sits behind a CPUID or `ifunc` guard.
+
+**Shortest way to try it** (needs Rust/Cargo):
+
+```bash
+cargo build -p swarog-doctor
+target/debug/swarog doctor path/to/binary --target x86-64-v2
+```
+
+Add `--json` for machine-readable output, `--no-closure` to skip shared libraries, or pass a KOVAL hardware profile `.json` instead of a CPU name.
+
+In GitHub Actions, [`action/doctor`](action/doctor/README.md) wraps `swarog doctor` (in this repository, not released yet; first run compiles it with `cargo`).
+
+**Limits:**
+- Static analysis only; no core files, source or IR input, no confirming Intel SDE run yet.
+- Guard proofs are x86-64 only. 32-bit binaries and static libraries are never proven.
+- Dispatch tables, heap/exported feature flags (such as OpenSSL's) and cross-module `ifunc` resolvers report `unknown`.
+- Default `fail-on: unguarded` lets `unknown` sites pass with a warning; pick `fail-on: unknown` for a stricter check. Details: [docs/swarog-doctor.md](docs/swarog-doctor.md).
+
+---
+
+## I want my own build server
+
+<img alt="Regi, a tired processor mascot with a tape measure across its mouth on orange paper" src="docs/brand/mascot/png/measuring-sheet-480.png" width="96" align="right">
+
+**KOVAL** separates hardware measurement from compilation. `koval-probe` measures the target machine (CPU features, caches, memory, storage, GPU). The server turns that profile into compiler flags, builds the project in a jailed Firecracker microVM with no network, and returns a binary for that exact machine. It supports Rust (`Cargo.toml`) and C/C++ (`CMakeLists.txt`, `configure`, `Makefile`).
+
+**Shortest way to try it** (Linux x86-64 with KVM, systemd, `rustup`, `git` 2.37+, and Docker with Compose if you want Keycloak accounts):
+
+```bash
+deploy/setup.sh --check    # looks around, changes nothing
+deploy/setup.sh            # shows its plan before changing anything
+```
+
+**Limits:**
+- **No prebuilt guest kernel or images are published.** You must build the Rust/C++ squashfs images yourself ([docs/install.md](docs/install.md#guest-kernel-and-images)), and the kernel build script is not in this repository yet. Without them the server starts, but no build runs.
+- Rust needs a `Cargo.lock` and crates.io dependencies only. C/C++ has no fetch phase (dependencies must be in the tree, or requested as git submodules); no Meson.
+- By default the server uses legacy API tokens (`KOVAL_AUTH_MODE=legacy`); optional multi-user sign-in uses Keycloak (`deploy/keycloak/`).
+- No web build launcher yet: the OxiUI panel lists builds, follows logs, cancels jobs, and manages webhooks and tokens ([docs/panel.md](docs/panel.md)).
 
 <details>
-<summary>The manual way</summary>
-
-The full procedure, including the guest images, is in [docs/deployment-firecracker.md](docs/deployment-firecracker.md). In short:
+<summary>Quick commands after setting up a server (CLI and manual build)</summary>
 
 ```bash
-# 1. Build the server, CLI and probe
+# Manual build (full steps in docs/install.md and docs/deployment-firecracker.md)
 cargo build --release
-
-# 2. One-time host setup (root): installs pinned Firecracker + jailer and the koval-jail helper
 sudo deploy/firecracker/setup-host.sh /path/to/firecracker-release-dir
-
-# 3. Install and start the service (loopback only, user `koval`).
-#    The guest kernel and root filesystems must already be in
-#    /usr/local/lib/koval/images (or KOVAL_IMAGES_DIR), and their names in
-#    /etc/koval/server.env must be right; see the deployment guide.
 sudo KOVAL_FETCH_SYSROOT=/path/to/pinned/rust/toolchain \
      deploy/systemd/install-service.sh target/release/server
-```
 
-Then, from any machine that can reach the server:
-
-```bash
-koval config set-server http://127.0.0.1:8090    # default of the systemd service
-koval config set-token <admin-token>             # written once to <data dir>/db/admin_token
-# or, with Keycloak deployed:  export KOVAL_OIDC_ISSUER=<realm URL>; koval login
-
-# On the target machine: build for this machine, follow the log, download the result
+# Client commands
+koval config set-server http://127.0.0.1:8090
+koval config set-token <admin-token>
 koval build https://github.com/you/my-project --output out
-
-# For another machine: measure it there, then build from anywhere
-koval probe --save machine.json
-koval build https://github.com/you/my-project --profile machine.json --output out
 ```
 
-`koval job download <job-id> --extract` fetches the result of an earlier build; see [docs/cli.md](docs/cli.md). The same request can be sent without the CLI ([docs/api.md](docs/api.md)).
+For another machine, run `koval probe --save machine.json` there, then `koval build <url> --profile machine.json --output out`. Development without the sandbox (Rust only, never for untrusted code): `KOVAL_SANDBOX=host-unsafe-dev cargo run -p server` (port 8080; Docker Compose uses 8731 and does not configure Firecracker). Full manual flow: [docs/status.md](docs/status.md#quick-start-the-manual-way).
 
 </details>
 
-**Development without the sandbox.** `KOVAL_SANDBOX=host-unsafe-dev cargo run -p server` builds on the host (Rust only, never for untrusted code). The server listens on port 8080 (all interfaces unless `KOVAL_BIND` is set) when run directly, on 127.0.0.1:8090 under the systemd unit and on 127.0.0.1:8731 in `docker-compose.yml`. The Docker image and compose file are meant for development and tests: they do not configure the Firecracker sandbox, so without `KOVAL_SANDBOX=host-unsafe-dev` jobs fail with "sandbox not configured". See [docs/development.md](docs/development.md).
-
 ---
 
-## Status
+## What is measured
 
-**Works**: implemented and tested. **Partial**: usable, with the gap named. **Planned**: not implemented. "Deployed" means: part of the server commit running on the author's build host (27780eb, 2026-12-25). There is no release and no public service.
-
-| Area | State |
-|---|---|
-| Installation wizard (`deploy/setup.sh`, [docs/install.md](docs/install.md)) | Working on a clean Ubuntu 26.04: `deploy/test-two-machines.sh` runs it in a fresh virtual machine, and a second one with an older CPU then installs a program from that server (passed 2026-12-23). The guest images still have to be built by hand |
-| Probe, hardware profile format (KHP v0), JSON Schema | Works |
-| One-command installer (`/install/{project}`, `/forge/install`) | Partial: works for projects the server can build; the served probes are prebuilt (CI checks that they belong to the probe source in the tree) and unsigned. Three measuring levels, up to 5 minutes. Deployed |
-| HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, SSRF-guarded), build cache | Works, deployed. Every user has an own cache |
-| Rust backend: vendored dependencies, cross targets, PGO, workspaces | Works for programs from crates.io dependencies, deployed |
-| C/C++ backend (CMake, autotools, make) | Partial: x86_64 and i686; [limits below](#what-builds-today). Deployed for both (i686 since 2026-12-23) |
-| Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works, deployed |
-| Default hardware rules for projects without `koval.toml` | Works, deployed |
-| Legacy bearer tokens, break-glass admin, Keycloak/OIDC (ES384 only), roles | Works, deployed. Partial: Google login and a production Keycloak setup are up to the operator and not tested here |
-| CLI: human and agent modes, `build`, `login`/`logout`, `schema`, `explain`, jobs and `job download`, `verify` | Works |
-| Dry run of a build (`POST /plan`, `koval plan`) | Works, deployed |
-| Live build log (SSE) and job cancel | Works, deployed. The dependency fetch is not shown |
-| SWARog in C/C++ and Rust builds (x86) | Partial: intrinsics only (no inline or external assembly); AVX-512 coverage is partial. Deployed |
-| CPUID-guard proofs in the ISA scan | Partial: x86-64 guards only; dispatch tables and some flags cannot be proven. Deployed |
-| Link-layer replacements (SWARog Ext, `[swarog_ext] link`) | Partial: C/C++, opt-in, two rules (`ct-memcmp`, `audit-unbounded-copy`). Deployed |
-| Cache parameters of the target (`[cache] defines`) | Partial: compile-time constants and GCC `--param`; `koval.toml` rules on cache sizes are planned. Deployed |
-| Time-travel test (`[time_travel]`, Y2038 and other clock overflows) | Works, deployed |
-| Post-quantum provenance, transparency log, `koval verify` | Partial: needs signing keys; no input trust levels, signed images or consistency proofs. Deployed |
-| Panel (`koval-panel`, [OxiUI](https://github.com/slavek-is-hyperreal/oxiterm)) | Partial: log in, list builds, follow and cancel one, webhooks, API tokens (administrators); no starting builds ([docs/panel.md](docs/panel.md)) |
-| `swarog doctor` | Partial: binaries and their libraries; no core files, source or IR ([docs/swarog-doctor.md](docs/swarog-doctor.md)) |
-| GitHub Action [`action/doctor`](action/doctor/README.md) | Partial: in the repository, not released |
-| Keycloak deployment files (compose, realm, key rotation, systemd) | Provided |
-| Popular projects building unchanged | Partial, deployed: libraries as results, `configure`, `make` and CMake options and submodules in the request. Planned: recipes and a compatibility suite ([roadmap](docs/roadmap.md#popular-projects-build-as-they-are)) |
-| Build images from blocks (meson and other tools) | Planned ([roadmap](docs/roadmap.md#build-images-from-blocks)) |
-| Out-of-process plugins, [OxiScript](https://github.com/slavek-is-hyperreal/oxiterm) plugin | Planned (contract agreed, see [docs/plugins.md](docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17)) |
-| Source allow-list, reproducible guest images, BOLT, incremental builds, Zig/Go/kernel plugins | Planned ([docs/roadmap.md](docs/roadmap.md)) |
-
----
-
-## What builds today
-
-Limits a new user meets first:
-
-- **What is returned.** Cargo binaries; or what a C/C++ project installs: programs, shared and static libraries, headers and pkg-config files (a Makefile without `install`: top-level executables only). Layout in [docs/api.md](docs/api.md). Static libraries with instructions the target lacks are left out of the result, with a warning (no guard can be proven in them).
-- **No network while building.** Rust dependencies come from crates.io only and need a `Cargo.lock`. A C/C++ project must contain its dependencies; git submodules are fetched only when its `koval.toml` or the request asks for them.
-- **C/C++ build systems:** CMake, autotools (`configure --prefix=/usr`) and plain Makefiles; their options come from `koval.toml` or the request (`cmake_args`, `configure_args`, `make_args`). No meson. x86_64 and i686 (Debian 12 and newer; see [docs/koval-toml.md](docs/koval-toml.md#32-bit-x86-i686-unknown-linux-gnu)).
-- **Compiler flags in Makefile and autotools projects:** the `CFLAGS` Koval sets replace a `CFLAGS ?= -O3` or `configure`'s default; `-O2` is added when no level is chosen in `koval.toml`. CMake builds are `Release`.
-- **Run-time CPU dispatch** can fail the ISA scan (`KV-B0002`) when the scan cannot prove the CPUID guard.
-- A build log over 4 MiB is cut in the middle: its beginning and its end are kept.
-
-Trials of 2026-12-21 to 23 for an Ivy Bridge CPU, on a test server with the current code; the failures partly on an earlier commit:
-
-| Result | Projects |
-|---|---|
-| Built with default options | llama.cpp `b13418`, whisper.cpp 1.9.6, lz4 1.10.0; xxHash 0.8.3 (2026-12-23, with SWARog) |
-| Built with options in the request | zstd 1.5.7 (`MOREFLAGS=-DDYNAMIC_BMI2=0`), OpenBLAS 0.3.34 (`TARGET=SANDYBRIDGE`, shared libraries) |
-| Failed, ISA scan | zstd 1.5.7 with default options |
-| Failed, other | BLIS 2.0 (`configure` needs a name), FFTW from git (generated sources missing), dav1d 1.5.5 (meson), BitNet (submodule, no `koval.toml`) |
-
----
-
-## Workspace
-
-```
-koval/
-├── probe/        runs on the target device, collects the hardware profile
-├── schema/       shared types between probe and server, and the profile JSON Schema
-├── server/       HTTP API, queue, worker, sandbox, auth, SQLite
-├── core/         koval-core: typed client, token sources, renderers
-├── lang/         texts for people in more than one language
-├── cli/          the koval command-line tool
-├── provenance/   statements, post-quantum signatures, transparency log proofs
-├── panel/        koval-panel, the App Server of the OxiUI panel
-├── doctor/       swarog doctor
-├── swarog/       SIMD laddering LLVM pass, its rules and tests
-├── cacheparams/  cache-parameters convention (CPC-1, Draft 2) and reference code
-├── action/       GitHub Action built on swarog doctor
-├── deploy/       firecracker helper, guest image scripts, systemd, keycloak
-├── scripts/      repository checks used by CI
-├── site/         the project's static website
-├── docs/         documentation
-└── ideas/        research notes (not commitments)
-```
-
----
-
-## Related projects
-
-Koval and the [OxiTerm / OxiUI / OxiScript](https://github.com/slavek-is-hyperreal/oxiterm) repository are developed
-side by side and use each other:
-
-| Direction | What | Where |
+| Test | Result | Context |
 |---|---|---|
-| Koval → OxiUI | Koval's main panel is an OxiUI application (an App Server over Koval's JSON API, Keycloak device-flow login). Koval depends on OxiUI here. | [docs/auth-keycloak.md](docs/auth-keycloak.md), [OxiUI App Server guide](https://github.com/slavek-is-hyperreal/oxiterm/blob/main/docs/app-server-guide.md) |
-| OxiScript → Koval | Planned: OxiScript builds run through Koval as a build plugin (`oxi build --json`, hardware-aware flags, sandbox, provenance). Koval will call the `oxi` tool as an external program; OxiScript itself never depends on Koval's code, it only reads the published hardware profile format. | [docs/plugins.md](docs/plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17) |
-| OxiScript → SWARog | OxiScript's native path (w2c2 → C → clang) can use SWARog to run SIMD code on older CPUs. Planned. | [swarog/README.md](swarog/README.md) |
-
-## Documentation
-
-- Installing: [docs/install.md](docs/install.md)
-- Running the probe on a target device: [docs/probe.md](docs/probe.md)
-- Hardware profile format (authoritative spec, JSON Schema): [docs/hardware-profile.md](docs/hardware-profile.md)
-- Adding Koval support to a project: [docs/koval-toml.md](docs/koval-toml.md)
-- HTTP API: [docs/api.md](docs/api.md)
-- CLI: [docs/cli.md](docs/cli.md)
-- How Koval works internally: [docs/architecture.md](docs/architecture.md)
-- Build backends and plugins: [docs/plugins.md](docs/plugins.md)
-- Deploying the Firecracker sandbox and guest images: [docs/deployment-firecracker.md](docs/deployment-firecracker.md)
-- Authentication and roles with Keycloak: [docs/auth-keycloak.md](docs/auth-keycloak.md)
-- Provenance and signatures: [docs/provenance.md](docs/provenance.md), [docs/crypto-inventory.md](docs/crypto-inventory.md)
-- Panel: [docs/panel.md](docs/panel.md)
-- Texts in other languages: [docs/translations.md](docs/translations.md)
-- `swarog doctor`: [docs/swarog-doctor.md](docs/swarog-doctor.md), GitHub Action [action/doctor](action/doctor/README.md)
-- Cache parameters convention: [cacheparams/SPEC.md](cacheparams/SPEC.md)
-- CI, branches and versions: [docs/ci.md](docs/ci.md), [docs/branches-and-releases.md](docs/branches-and-releases.md)
-- Measured results (dated reports, archived): [llama.cpp](archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md), [bitnet.cpp](archive/2026-12-18-results-bitnet-2026-12/results-bitnet-2026-12.md)
-- Security review: [December 2026, dated report](archive/2026-12-17-security-review-2026-12/security-review-2026-12.md), [SECURITY.md](SECURITY.md)
-- Roadmap: [docs/roadmap.md](docs/roadmap.md)
-- Development environment: [docs/development.md](docs/development.md), [CONTRIBUTING.md](CONTRIBUTING.md)
-- SWARog: [swarog/README.md](swarog/README.md)
+| SWARog test suite on Celeron M (900 MHz, no SSE3) | **84 of 84** | 28 32-bit programs built with LLVM 18, 19 and 23; byte-identical to Haswell under Intel SDE ([real-hardware.md](swarog/docs/real-hardware.md)) |
+| BitNet on Eee PC (Celeron M, 1 GB RAM) | **runs**, ~7.5 s per token | 1,794 replaced sites, no source edit; two 64-token runs byte-identical to Core i5. Falcon-E 1B ~7.5 s/tok (~5.2 s/tok faster mode), BitNet 2B ~35 s/tok. Built by hand ([post](site/blog/posts/2026-12-23-llm-computer-at-home/en.md)) |
+| BitNet on Ivy Bridge (i5-3450, clean runs 2026-12-19) | **???? → words**, 11.3 tok/s (tg32) | With `fma-unfused` opt-in (vs 2.0 tok/s exact FMA, 13.0 tok/s hand-written SSSE3; stock output was 64 `?` bytes). Built by hand ([report](archive/2026-12-18-results-bitnet-2026-12/results-bitnet-2026-12.md)) |
+| llama.cpp `b13418` on Core i5-3450 (TriLM 1.5 B) | pp64 **21.9** vs **9.1**; tg32 **13.3** vs **6.5** tok/s | Built by KOVAL in a microVM; byte-identical output. **Came mostly from a newer compiler** (GCC 14.2 vs 11.4), not CPU-specific instructions ([report](archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md)) |
+| x86 functions checked (site snapshot, 2026-12-24) | **87–88%** | Rust (6,317), C (6,775) and C++ (6,775) across Pentium M, x86-64, Core 2, Ivy Bridge, Haswell ([support-matrix.md](swarog/docs/support-matrix.md)) |
 
 ---
 
-## Name
+## What builds and what does not
 
-*Kowal* is the Polish word for blacksmith: someone who does not produce generic parts off a shelf, but shapes metal precisely for its intended use. A binary should be shaped for the machine that will run it, not the machine that compiled it.
+From trials on 2026-12-21 to 23 for an Ivy Bridge CPU (failures partly on an earlier commit):
 
-## License
+- **Built with default options:** llama.cpp `b13418`, whisper.cpp 1.9.6, lz4 1.10.0, xxHash 0.8.3 (with SWARog).
+- **Built with options in the request:** zstd 1.5.7 (`MOREFLAGS=-DDYNAMIC_BMI2=0`), OpenBLAS 0.3.34 (`TARGET=SANDYBRIDGE`, shared libraries).
+- **Failed:** zstd 1.5.7 with default options (ISA scan), BLIS 2.0 (`configure` needs a name), FFTW from git (missing generated files), dav1d 1.5.5 (Meson), BitNet (submodule, no `koval.toml`).
 
-MIT
+Full limits, workspace map, related projects and status table: [docs/status.md](docs/status.md).
+
+---
+
+## Where it stands
+
+The core loop works end to end in `main`: probe, Firecracker build, cache, CLI, provenance, SWARog for C/C++ and Rust, and `swarog doctor`. Many areas are partial or planned. There is no release yet and no public server. See the full [status table](docs/status.md#status) and [docs/roadmap.md](docs/roadmap.md).
+
+## Documents
+
+- Status, architecture diagram, workspace, `koval.toml` sample, full trials: [docs/status.md](docs/status.md)
+- Installing and Firecracker deployment: [docs/install.md](docs/install.md), [docs/deployment-firecracker.md](docs/deployment-firecracker.md)
+- Probe, hardware profile, `koval.toml`: [docs/probe.md](docs/probe.md), [docs/hardware-profile.md](docs/hardware-profile.md), [docs/koval-toml.md](docs/koval-toml.md)
+- CLI, HTTP API, panel: [docs/cli.md](docs/cli.md), [docs/api.md](docs/api.md), [docs/panel.md](docs/panel.md)
+- SWARog, `swarog doctor`, GitHub Action: [swarog/README.md](swarog/README.md), [docs/swarog-doctor.md](docs/swarog-doctor.md), [action/doctor/README.md](action/doctor/README.md)
+- Auth, provenance, crypto inventory: [docs/auth-keycloak.md](docs/auth-keycloak.md), [docs/provenance.md](docs/provenance.md), [docs/crypto-inventory.md](docs/crypto-inventory.md)
+- Roadmap, development, translations: [docs/roadmap.md](docs/roadmap.md), [docs/development.md](docs/development.md), [docs/translations.md](docs/translations.md)
+
+## Contributing and licence
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). *Kowal* is Polish for blacksmith: a binary shaped for the machine that runs it, not the one that compiled it.
+
+MIT licence, see [LICENSE](LICENSE).
