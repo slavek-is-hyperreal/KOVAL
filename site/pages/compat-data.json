@@ -1,0 +1,62 @@
+{
+ "cpp-llvm19.json": {
+  "measured": "2026-12-24",
+  "sha256": "d32ebb0141732e96b6ca0ddd06de624290d73e8e656c228caf26b4506d599c9e"
+ },
+ "instructions-llvm19.json": {
+  "measured": "2026-12-24",
+  "sha256": "ee95dec3fb38333d2464ee2ab1468232755cf0966229f2460cee46887a30253b"
+ },
+ "intrinsics-llvm18.json": {
+  "measured": "2026-12-24",
+  "sha256": "c79c6189899feefcb5fc451e748977d7aa13eb4038f751052839c97f26f906e3"
+ },
+ "intrinsics-llvm19.json": {
+  "measured": "2026-12-24",
+  "sha256": "1b85eb135f4d82e46c6d77690a7aa4de8bf12f4c5bc3d81459d1d6b616a0be87"
+ },
+ "intrinsics-llvm23.json": {
+  "measured": "2026-12-24",
+  "sha256": "7f42c1a2fbca1d5d2e69361b68f71499df6d56dd0e9a342d3983be93dc46fe01"
+ },
+ "inventory.json": {
+  "measured": "2026-12-22",
+  "sha256": "950e5145b5c3a52ac943c5cef3220269a712036ba3cecac9ca4df44e5a6ec5b5"
+ },
+ "known-mismatches-llvm18.json": {
+  "measured": "2026-12-25",
+  "sha256": "908d28633dc159d692658e9114ee9f8fe7d2c6f9977f2e619d22b477960110fb"
+ },
+ "rust-llvm23.json": {
+  "measured": "2026-12-25",
+  "sha256": "a4132b4a0c6cbced8a29e64b372ddd9d9d593501cf9bba0ba6bf06bb5bfdb6e6"
+ },
+ "states-llvm18.json": {
+  "measured": "2026-12-25",
+  "sha256": "458edbd074ff8d625101d9a332687b4c23ddc348fec6ec10aa7b54217db92a39"
+ },
+ "states-llvm19.json": {
+  "measured": "2026-12-24",
+  "sha256": "13d2fa6b79f82ccf59e201f19d775d8cc2f33915d61134bbdbfe5aed8e1bc9cd"
+ },
+ "states-rust-llvm23.json": {
+  "measured": "2026-12-24",
+  "sha256": "230692d3b1a987db7a922cf230fc236798c9b52b2af95abd8468843179f4d381"
+ },
+ "tested-llvm18.json, core2": {
+  "measured": "2026-12-25",
+  "sha256": "e755b5f1bf7c4e85e0e75102eb9b43cba7a60299f7ba08f40a449311b4ef935e"
+ },
+ "tested-llvm18.json, ivybridge": {
+  "measured": "2026-12-22",
+  "sha256": "b6b059f15a9ac885bc39c1381a61f6382389226251174d2c4fa5fdab63bf6e93"
+ },
+ "tested-llvm18.json, pentium-m-m32": {
+  "measured": "2026-12-25",
+  "sha256": "679789d30a776a96898d7fe8976d54ea330b9053225c12d7b897a23353315646"
+ },
+ "tested-rust-llvm23.json, core2": {
+  "measured": "2026-12-25",
+  "sha256": "59e41187d7272ac94acd8fc7df59f3b0eb8d5e42143b82e9489b594d2ceafa98"
+ }
+}

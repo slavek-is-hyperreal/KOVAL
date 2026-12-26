@@ -34,6 +34,9 @@ pub mod options;
 pub mod recipe;
 pub mod outputs;
 pub mod planning;
+// `run::Ready` waits for the worker (8).
+#[allow(dead_code)]
+pub mod plugins;
 pub mod plan_report;
 pub mod sandbox;
 pub mod swarog;
@@ -183,6 +186,10 @@ fn main() {
     if args.get(1).map(|s| s.as_str()) == Some("__isa-judge") {
         std::process::exit(isaguard::judge_main(&args[2..]));
     }
+    // Reads one plugin package for an import.
+    if args.get(1).map(|s| s.as_str()) == Some(plugins::store::SUBCOMMAND) {
+        std::process::exit(plugins::store::child_main());
+    }
     serve(args)
 }
 
@@ -328,13 +335,31 @@ async fn serve(args: Vec<String>) {
         facts.address
     };
 
+    // The store of plugins, and what a stopped import left in it.
+    let plugin_store = match plugins::store::Store::from_lookup(&|k| std::env::var(k).ok()) {
+        Ok(store) => Arc::new(store),
+        Err(e) => {
+            let why = match e {
+                plugins::Refused::Failed(why) => why,
+                e => e.said().en,
+            };
+            eprintln!("koval-server: the folder of the plugins cannot be used ({}): {why}\nkoval-server: nie można użyć folderu wtyczek ({}): {why}", plugins::store::SETTING, plugins::store::SETTING);
+            std::process::exit(1);
+        }
+    };
+    if let Err(e) = plugin_store.clean(&shared_conn) {
+        let said = e.said();
+        eprintln!("plugin store: {} The next import cleans it.\nmagazyn wtyczek: {} Posprząta następny import.", said.en, said.pl);
+    }
+
     // Dangerous acts. KOVAL's own factor does not exist yet, so people can be
     // asked and nothing can be approved.
     let panel = acts::panel_address(&|k| std::env::var(k).ok()).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });
-    let engine = Arc::new(acts::Engine::without_factor(&address).with_panel(panel));
+    let engine = acts::Engine::without_factor(&address).with_panel(panel);
+    let engine = Arc::new(engine.with_acts(acts::plugins::all(&plugin_store)));
     // After the event log was opened: it knows which acts were begun.
     engine.start(&shared_conn).expect("Failed to end the acts that waited");
 
@@ -428,7 +453,7 @@ async fn serve(args: Vec<String>) {
         plans: Default::default(),
     };
 
-    let app = router(state);
+    let app = router(state).layer(axum::Extension(plugin_store));
 
     println!("Koval API listening on http://{}...", addr);
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())

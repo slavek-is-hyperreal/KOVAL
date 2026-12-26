@@ -281,6 +281,10 @@ msgid "sign-in refused: {why}"
 msgstr "odmowa logowania: {why}"
 
 #: formats/log/src/tell.rs
+msgid "downloading a result that a blocked plugin took part in"
+msgstr "pobranie wyniku, w którym brała udział zablokowana wtyczka"
+
+#: formats/log/src/tell.rs
 msgid "request allowed: {what}"
 msgstr "dozwolono: {what}"
 
@@ -447,6 +451,38 @@ msgstr "NIE wykonane: {act}"
 #: formats/log/src/tell.rs
 msgid "account blocked"
 msgstr "konto zablokowane"
+
+#: formats/log/src/tell.rs
+msgid "plugin {plugin} imported; it does nothing before a consent"
+msgstr "zaimportowano wtyczkę {plugin}; bez zgody nic nie robi"
+
+#: formats/log/src/tell.rs
+msgid "plugin {plugin} authorized"
+msgstr "dopuszczono wtyczkę {plugin}"
+
+#: formats/log/src/tell.rs
+msgid "plugin {plugin} switched off"
+msgstr "wyłączono wtyczkę {plugin}"
+
+#: formats/log/src/tell.rs
+msgid "plugin {plugin} BLOCKED"
+msgstr "ZABLOKOWANO wtyczkę {plugin}"
+
+#: formats/log/src/tell.rs
+msgid "plugin {plugin} removed"
+msgstr "usunięto wtyczkę {plugin}"
+
+#: formats/log/src/tell.rs
+msgid "publisher of plugins added or renewed"
+msgstr "dodano lub odnowiono wydawcę wtyczek"
+
+#: formats/log/src/tell.rs
+msgid "publisher of plugins REVOKED"
+msgstr "UNIEWAŻNIONO wydawcę wtyczek"
+
+#: formats/log/src/tell.rs
+msgid "policy changed: which languages and scanners builds must use"
+msgstr "zmieniono zasady: jakich języków i skanerów muszą używać budowania"
 
 #: formats/log/src/tell.rs
 msgid "setting changed: {what}"

@@ -13,8 +13,14 @@ the sign-in of a person whose roles have the act.
 |---|---|---|
 | `rights.grant` | number of a blocked account: it works again | none |
 | `admin.lock` | number of an administrator's account: it is blocked; never the last one | none |
+| `plugin.authorize` | digest of a plugin: consent, on again, other grants | `{"do": "plugin", "grants": {"doctor.report.read": ["koval-read"]}}` |
+| `plugin.authorize` | id of a publisher | `{"do": "add_publisher", "file": "…"}`, `{"do": "replace_publisher", "file": "…"}` (no old key signed it), `{"do": "renew_publisher", "signed": "…"}` |
+| `plugin.remove` | digest of a plugin | `{"do": "block", "reason": "…"}`, `{"do": "remove"}` |
+| `plugin.remove` | id of a publisher | `{"do": "revoke_publisher"}` |
+| `policy.write` | `policy` | `{"policy": {"languages": [], "scanners": [], "every_file_scanned": false}}` |
 
-The acts about plugins, factors, keys, results of others and notices come later.
+`file` and `signed` are the text of the publisher's file. What a plugin is and how it gets to the server: [api.md](api.md#plugins).
+The acts about factors, keys, results of others and notices come later.
 
 ## Ask
 
