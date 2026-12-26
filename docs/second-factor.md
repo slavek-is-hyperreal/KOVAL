@@ -39,7 +39,7 @@ koval lock
 `koval unlock` starts a small process that stays. It holds a fresh key that the key of your computer has signed for
 this one purpose, and signs with it what only an administrator does: requests under `/admin` and about acts. It cannot
 confirm a dangerous act. The part ends after 15 minutes without use, after 8 hours, when the computer has slept, with
-`koval lock` and `koval logout`, and when the server restarts.
+`koval lock` and `koval logout`, when the identity provider does not renew your sign-in, and when the server restarts.
 
 - **Every program that runs as you can use an open part.** `--read-only` is meant for an AI agent. *In this version it
   does not hold one back:* a program that simply does not sign still has all the rights of your sign-in, because the

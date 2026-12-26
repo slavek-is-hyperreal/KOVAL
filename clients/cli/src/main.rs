@@ -1513,6 +1513,10 @@ fn main() {
         }
         Ok(None) => {}
         Err(e) => {
+            // The provider does not renew the sign-in: nothing is signed for it.
+            if e.code == ErrorCode::LoginRequired {
+                let _ = Config::load().map(|c| helper::lock(&c, None));
+            }
             renderer.emit_error(&e);
             std::process::exit(e.exit().code());
         }
