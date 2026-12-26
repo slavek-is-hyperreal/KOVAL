@@ -49,6 +49,12 @@ fn sha(data: &[u8]) -> String {
 
 /// One of the examples of the format as a real package.
 fn package_with(name: &str, version: &str, pair: &Pair, change: impl FnOnce(&mut Value)) -> (Vec<u8>, String) {
+    package_of(name, version, pair, None, change)
+}
+
+/// [`package_with`] with this root image.
+fn package_of(name: &str, version: &str, pair: &Pair, image: Option<Vec<u8>>, change: impl FnOnce(&mut Value)) -> (Vec<u8>, String) {
+    let mut image = image;
     let examples: Value = serde_json::from_str(include_str!("../../../../formats/plugin/tests/samples/examples.json")).unwrap();
     let mut m = examples["manifests"][name].clone();
     m["version"] = json!(version);
@@ -59,6 +65,7 @@ fn package_with(name: &str, version: &str, pair: &Pair, change: impl FnOnce(&mut
         let path = f["path"].as_str().unwrap().to_string();
         let data = match path.as_str() {
             "lang/pl.po" => "msgid \"\"\nmsgstr \"Language: pl\\n\"\n\nmsgid \"Name\"\nmsgstr \"Nazwa\"\n".into(),
+            "rootfs.squashfs" if image.is_some() => image.take().unwrap_or_default(),
             p if p.ends_with(".md") => "# Plugin\n\nText.\n".into(),
             p => format!("content of {p}\n").into_bytes(),
         };

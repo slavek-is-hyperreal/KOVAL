@@ -302,6 +302,37 @@ fn the_consent_says_whether_builds_use_the_plugin() {
     assert!(said("doctor").contains("uses no such plugin in builds yet"));
 }
 
+/// A real C image as a plugin, in a real microVM: nothing but the plugin can
+/// have built the program, because the server's own image is no image.
+/// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS_C=<C image> KOVAL_FC_BIN=...
+#[test]
+fn a_real_vm_builds_with_the_image_of_a_plugin() {
+    if std::env::var("KOVAL_TEST_FC").as_deref() != Ok("1") {
+        return eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+    }
+    let from = |k: &str| PathBuf::from(std::env::var(k).unwrap_or_else(|_| panic!("{k}")));
+    let mut b = builds();
+    let image = from("KOVAL_FC_ROOTFS_C");
+    let (data, digest) = package_of("c", "0.1.0", &pairs()[0], Some(std::fs::read(&image).unwrap()), |_| {});
+    b.w.put("c-0.1.0.kovalplugin", &data);
+    drop(data);
+    b.w.import("c-0.1.0.kovalplugin").unwrap();
+    b.w.act(PLUGIN, &digest, consent()).unwrap();
+    // What the image says of SWARog, read in the sandbox, is what it holds.
+    let stored = b.image_of(&digest);
+    let said = crate::swarog::plugin_identity(crate::sandbox::Image { path: &stored, of_plugin: true }).unwrap();
+    assert!(said.is_some() && said == crate::swarog::plugin_identity(&image).unwrap(), "{said:?}");
+    b.config.kernel = from("KOVAL_FC_KERNEL");
+    b.config.firecracker = from("KOVAL_FC_BIN");
+    b.url = remote(&b.w.dir, &[("Makefile", "all: prog\n"), ("prog.c", "#include <stdio.h>\nint main(void) { puts(\"from a plugin\"); return 0; }\n")]).0;
+    let id = b.builds();
+    assert_eq!(b.plugins_of(&id), [digest]);
+    let archive = b.w.dir.join(format!("artifacts/{id}.tar.gz"));
+    assert!(Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(&b.w.dir).arg("prog").status().unwrap().success());
+    let run = Command::new(b.w.dir.join("prog")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "from a plugin\n");
+}
+
 const SIGNED: &str = "KOVAL_TEST_SIGNED_PLUGIN";
 
 /// In a process of its own, because the folder of the keys comes from the
