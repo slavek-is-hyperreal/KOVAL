@@ -235,8 +235,9 @@ class Asm(unittest.TestCase):
         # instruction beside the call or the ret.
         hand = "computed: the distances"
         site = "pshufb %xmm1, %xmm0\n"
-        base = "ret\n.p2align 3\nbase: " + site + "ret\n.p2align 3\nmov $42, %eax\nret\n"
+        base = "ret\n.p2align 3\nbase: " + site + "ret\n.p2align 3\nmov $42, %eax\nud2\n"
         get = "f: .type f,@function\nlea base(%rip), %rax\nadd $8, %rax\n"
+        self.replaced(get + base, test="xmm", cpu="x86-64")   # so far nothing is wrong with it
         for text in (get + "push %rax\nxor %ecx, %ecx\n" + base,
                      get + "sub $8, %rsp\nmov %rax, (%rsp)\nxor %ecx, %ecx\n" + base,
                      get + "push %rax\njmp 1f\n2: nop\njmp 2b\n1: " + base,
@@ -252,6 +253,7 @@ class Asm(unittest.TestCase):
                      "f: call g\n" + site + "ret\ng: pop %rcx\nlea 5(%rcx), %rcx\npush %rcx\nret\n"):
             self.refused(text, hand, cpu="x86-64")
         after = "movl 9(%edx), %eax\nret\n.long 42\n"
+        self.replaced("1: " + site + after, "--32", test="xmm", cpu="pentium4")
         for text in ("call t\n" + site + after + "t: endbr32\nmovl (%esp), %edx\nret\n",
                      "call t\n" + site + after + "t: nop\nmovl (%esp), %edx\nret\n",
                      "call t\n" + site + after + "t: pushl %ebx\nmovl 4(%esp), %edx\npopl %ebx\nret\n",
@@ -259,7 +261,8 @@ class Asm(unittest.TestCase):
                      "call 1f\n1: popl %edx\nmovl v, %ecx\n" + site + after + ".data\nv: .long 1\n",
                      "call 1f\n1: popl %edx\nleal v-1b(%edx), %ecx\n" + site + after + "v: .long 42\n",
                      "call 1f\n1: popl %edx\naddl $OFF, %edx\n" + site + "movl (%edx), %eax\nret\n.long 42\n.set OFF, 15\n",
-                     "call 1f\n1: nop\npopl %edx\n" + site + after):
+                     "call 1f\n1: nop\npopl %edx\n" + site + after,
+                     "call 1f\n1: popl %edx\n" + site + "pushl 9(%edx,%ecx)\npopl %eax\nret\n.long 42\n"):
             self.refused(text, hand, "--32", cpu="pentium4")
 
     def test_ordinary_functions_are_followed(self):
