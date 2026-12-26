@@ -67,7 +67,7 @@
   <li><b>Suggested build options</b> <span class="pill pill-branch">in the development branch</span><br><span>When a C or C++ project does not build, KOVAL works out from the project's own files which options may help, and <code>koval</code> prints the command. The panel does not show it yet.</span></li>
   <li><b>SWARog in assembly files</b> <span class="pill pill-branch">in the development branch</span><br><span>Ordinary instructions that the processor lacks are replaced in the <code>.S</code> files of C and C++ projects. It needs a newly built image. Vector instructions, Rust and assembly inside other code come later.</span></li>
   <li><b>A recipe file</b> <span class="pill pill-branch">in the development branch</span><br><span>What a project needs, in the format of <code>koval.toml</code> but given from outside: <code>koval build --recipe</code>. KOVAL can write its suggestions into one: <code>--write-recipe</code>.</span></li>
-  <li><b>The event log is written</b> <span class="pill pill-branch">in the development branch</span><br><span>The server writes down who did what, and a command checks that the chain of its files is whole.</span></li>
+  <li><b>The event log</b> <span class="pill pill-branch">in the development branch</span><br><span>The server writes down who did what. Everybody reads what is theirs, administrators read all of it, in the panel and with <code>koval log</code>. <code>koval log check</code> tells whether a copy of the log is whole.</span></li>
   <li><b>Ground for plugins</b> <span class="pill pill-branch">in the development branch</span><br><span>Folders that show the design, languages that describe themselves, and a package format with tools for authors. The server does not take packages yet.</span></li>
 </ul>
 </section>
@@ -78,7 +78,6 @@
   <li><b>Store for plugins</b> <span class="pill pill-now">in progress</span><br><span>An administrator takes a plugin in, reads what it may do, allows it, switches it off or removes it.</span></li>
   <li><b>Confirming dangerous acts</b> <span class="pill pill-now">in progress</span><br><span>Any program may ask for one, but only a person confirms it, in KOVAL's own panel or in <code>koval</code>, after reading exactly what will happen.</span></li>
   <li><b>KOVAL Guard</b> <span class="pill pill-now">in progress</span><br><span>Compares the versions in your program with public lists of known vulnerabilities, which it fetches by itself: before a build, and again when a new one is published. It finds published problems, and is not a promise that a program is safe.</span></li>
-  <li><b>Looking at the event log</b> <span class="pill pill-now">in progress</span><br><span>In <code>koval</code> and in the panel. Writing it works already.</span></li>
 </ul>
 </section>
 
