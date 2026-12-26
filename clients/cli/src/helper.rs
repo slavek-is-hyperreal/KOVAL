@@ -292,6 +292,8 @@ mod part {
         let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
         // SAFETY: `t` is a place for the answer.
         unsafe { libc::clock_gettime(which, &mut t) };
+        // 32 bits on some systems.
+        #[allow(clippy::useless_conversion)]
         i64::from(t.tv_sec)
     }
 
