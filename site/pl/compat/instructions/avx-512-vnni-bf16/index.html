@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>AVX-512 VNNI, BF16: każda instrukcja - KOVAL</title>
+<meta name="description" content="7 instrukcji i stan każdej na pięciu procesorach, w C, C++, Ruście i plikach asemblera.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/compat/instructions/avx-512-vnni-bf16/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/instructions/avx-512-vnni-bf16/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/instructions/avx-512-vnni-bf16/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="pl_PL">
+<meta property="og:title" content="AVX-512 VNNI, BF16: każda instrukcja - KOVAL">
+<meta property="og:description" content="7 instrukcji i stan każdej na pięciu procesorach, w C, C++, Ruście i plikach asemblera.">
+<meta property="og:url" content="https://koval.slavekm.pl/pl/compat/instructions/avx-512-vnni-bf16/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-pl.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: na komputer, który masz">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Przejdź do treści</a>
+<header>
+  <a class="logo" href="/pl/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/pl/start/">Zacznij</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/pl/start/">Zacznij</a></li><li><a href="/pl/compat/" aria-current="true">Czy zadziała?</a></li><li><a href="/pl/trust/">Bezpieczeństwo</a></li><li><a href="/pl/blog/">Blog</a></li><li><a href="/compat/instructions/avx-512-vnni-bf16/" hreflang="en" lang="en">English</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<p class="crumbs"><a href="/pl/compat/">Czy zadziała?</a> › <a href="/pl/compat/instructions/">Wszystkie instrukcje x86</a></p>
+<h1 class="k-head"><span class="cut"><svg viewBox="-4 -108 400 136" width="160" height="54" aria-hidden="true"><path fill="currentColor" d="M-0 0L24 -73L39 -68L14 5ZM40 -72L64 2L50 6L25 -67ZM15 -25L47 -27L48 -17L15 -13ZM78 -84L108 -5L94 0L65 -79ZM135 -80L108 1L93 -3L119 -85ZM143 -83L196 -5L182 4L129 -74ZM190 -80L147 4L132 -3L175 -88ZM202 -34L226 -36L227 -25L203 -23ZM283 -73L260 -68L259 -43L241 -44L245 -82L282 -83ZM247 -50L270 -57L291 -41L289 -9L268 8L243 -4L248 -16L265 -10L274 -17L276 -34L267 -42L250 -38ZM297 -66L313 -83L323 -74L306 -57ZM326 -78L330 -2L313 -2L310 -77ZM342 -68L361 -85L387 -76L392 -54L376 -29L353 3L341 -6L364 -38L376 -57L374 -64L365 -68L352 -58ZM346 -8L388 -11L388 -1L347 4Z"/></svg> <svg viewBox="-4 -108 262 136" width="105" height="54" aria-hidden="true"><path fill="currentColor" d="M10 -74L36 -2L23 2L-4 -69ZM59 -70L36 4L22 -1L44 -75ZM69 3L64 -75L78 -75L84 2ZM76 -79L125 -4L114 4L64 -71ZM112 -0L108 -78L124 -79L127 -1ZM135 1L139 -76L154 -75L150 1ZM151 -81L195 -5L181 3L138 -74ZM181 -1L185 -76L199 -76L197 -1ZM221 -75L223 0L208 1L203 -74ZM254 -6L246 17L230 11L238 -11Z"/></svg> <svg viewBox="-4 -108 224 136" width="90" height="54" aria-hidden="true"><path fill="currentColor" d="M15 -73L16 -0L0 0L0 -73ZM7 -76L34 -78L50 -58L36 -34L11 -34L10 -44L28 -47L31 -57L28 -65L7 -66ZM35 -45L54 -26L46 3L9 3L8 -7L35 -11L37 -22L26 -35ZM85 -72L79 2L62 0L69 -74ZM75 -75L110 -73L110 -63L74 -65ZM73 -41L102 -40L101 -30L73 -32ZM117 -64L133 -82L143 -72L127 -54ZM145 -78L151 -1L136 -0L130 -77ZM209 -69L190 -51L177 -27L181 -10L188 -3L198 -9L199 -21L194 -32L184 -31L177 -22L167 -32L177 -43L201 -47L216 -25L211 1L187 12L167 -1L162 -29L177 -61L200 -80Z"/></svg></span><span class="sr">AVX-512 VNNI, BF16</span></h1>
+<p class="lead">Mnożenie i dodawanie dla AI.</p>
+<p>7 instrukcji. Pierwszy procesor: Cascade Lake, 2019.</p>
+<p class="dim">Co się buduje: zmierzone 24 grudnia 2026. Porównanie wyników: 26 grudnia 2026. Wydania jeszcze nie ma.</p>
+<table class="compat stack k-sums">
+<tr><th>Z 7</th><th scope="col">Pentium M</th><th scope="col">każdy x86-64</th><th scope="col">Core 2</th><th scope="col">Ivy Bridge</th><th scope="col">Haswell</th></tr>
+<tr><th scope="row">C, C++, Rust</th><td data-l="Pentium M"><b>7</b> <small>pewne 7</small></td><td data-l="każdy x86-64"><b>7</b> <small>pewne 7</small></td><td data-l="Core 2"><b>7</b> <small>pewne 7</small></td><td data-l="Ivy Bridge"><b>7</b> <small>pewne 7</small></td><td data-l="Haswell"><b>7</b> <small>pewne 7</small></td></tr>
+<tr><th scope="row">pliki .S</th><td data-l="Pentium M"><b>0</b> <small>pewne 0</small></td><td data-l="każdy x86-64"><b>0</b> <small>pewne 0</small></td><td data-l="Core 2"><b>0</b> <small>pewne 0</small></td><td data-l="Ivy Bridge"><b>0</b> <small>pewne 0</small></td><td data-l="Haswell"><b>0</b> <small>pewne 0</small></td></tr>
+</table>
+<details class="legend"><summary>Co znaczą oznaczenia</summary><ul><li><b class="l-sure">✓ własna</b>: procesor sam ma tę instrukcję.</li><li><b class="l-sure">✓ działa</b>: jest zamieniana, a wynik był taki sam jak z prawdziwej. W plikach .S jest jeden zamiennik dla wszystkich procesorów, porównany w programach 64- i 32-bitowych; bez postaci na starych rejestrach MMX.</li><li><b class="l-sure">✓ jak w C</b>: porównano w C, a Rust robi dokładnie te same wywołania.</li><li><b class="l-almost">≈ prawie</b>: takie samo w zwykłym użyciu; powód stoi obok.</li><li><b class="l-builds">~ buduje się</b>: program się buduje, ale nikt jeszcze pewnie nie porównał wyniku.</li><li><b class="l-missing">! na życzenie</b>: tylko gdy projekt o to poprosi.</li><li><b class="l-missing">✗ jeszcze nie</b>: nie ma zamiennika; budowanie zatrzymuje się i to mówi.</li><li><b class="l-missing">✗ odmowa</b>: nic innego nie zachowa się tak samo; budowanie zatrzymuje się i to mówi.</li><li><b class="l-missing">✗ zły wynik</b>: test znalazł inny wynik, błąd do naprawienia.</li><li><b class="l-missing">✗ zostaje</b>: SWARog nie zamienia jej w plikach .S. Zostaje, a kontrola gotowego programu ją znajdzie.</li><li><b class="l-none">– bez wywołań</b>: procesor jej nie ma, ale programy takie jak te, które mierzyliśmy, o nią nie proszą. To nie wada: powód stoi obok.</li><li><b class="l-none">? nie zmierzono</b>: nie dało się tego zmierzyć, więc nic nie twierdzimy.</li></ul><p>Instrukcja jest tak dobra, jak najlepsza funkcja, która do niej prowadzi. Kreski, znaki zapytania i krzyżyki liczą się razem jako „nie działa”, żeby sumy zgadzały się z innymi stronami.</p></details>
+<h2>Dlaczego nie „pewne”</h2><ul class="reasons"><li><b>a</b> SWARog nie zamienia jej jeszcze w plikach .S. Zostaje, a kontrola gotowego programu ją znajdzie.</li></ul><div class="x86map k-rows"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>każdy x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r" id="VCVTNE2PS2BF16"><p class="wide"><code>VCVTNE2PS2BF16</code> <small>Zamienia ułamki 32-bitowe na ułamki BF16, z dwóch rejestrów. Funkcje: <a href="/pl/compat/c/avx-512-bf16/#_mm256_cvtne2ps_pbh">C</a> 9, <a href="/pl/compat/cpp/avx-512-bf16/#_mm256_cvtne2ps_pbh">C++</a> 9, <a href="/pl/compat/rust/avx-512-bf16/#_mm256_cvtne2ps_pbh">Rust</a> 9.</small></p><p><span>C, C++, Rust</span><b class="l-sure l-all">✓ działa, na wszystkich pięciu</b></p><p><span>pliki .S</span><b class="l-missing l-all">✗ zostaje, na wszystkich pięciu<sup>a</sup></b></p></div>
+<div class="r" id="VCVTNEPS2BF16"><p class="wide"><code>VCVTNEPS2BF16</code> <small>Zamienia ułamki 32-bitowe na ułamki BF16. Funkcje: <a href="/pl/compat/c/avx-ne-convert/#_mm256_cvtneps_avx_pbh">C</a> 12, <a href="/pl/compat/cpp/avx-ne-convert/#_mm256_cvtneps_avx_pbh">C++</a> 12, <a href="/pl/compat/rust/avx-ne-convert/#_mm256_cvtneps_avx_pbh">Rust</a> 12.</small></p><p><span>C, C++, Rust</span><b class="l-sure l-all">✓ działa, na wszystkich pięciu</b></p><p><span>pliki .S</span><b class="l-missing l-all">✗ zostaje, na wszystkich pięciu<sup>a</sup></b></p></div>
+<div class="r" id="VDPBF16PS"><p class="wide"><code>VDPBF16PS</code> <small>Mnoży ułamki BF16, sąsiednie iloczyny dodaje do ułamków 32-bitowych. Funkcje: <a href="/pl/compat/c/avx-512-bf16/#_mm256_dpbf16_ps">C</a> 9, <a href="/pl/compat/cpp/avx-512-bf16/#_mm256_dpbf16_ps">C++</a> 9, <a href="/pl/compat/rust/avx-512-bf16/#_mm256_dpbf16_ps">Rust</a> 9.</small></p><p><span>C, C++, Rust</span><b class="l-sure l-all">✓ działa, na wszystkich pięciu</b></p><p><span>pliki .S</span><b class="l-missing l-all">✗ zostaje, na wszystkich pięciu<sup>a</sup></b></p></div>
+<div class="r" id="VPDPBUSD"><p class="wide"><code>VPDPBUSD</code> <small>Mnoży liczby 8-bitowe, dodaje po cztery iloczyny do 32 bitów: pierwsza bez znaku, druga ze znakiem. Funkcje: <a href="/pl/compat/c/avx-vnni/#_mm256_dpbusd_avx_epi32">C</a> 11, <a href="/pl/compat/cpp/avx-vnni/#_mm256_dpbusd_avx_epi32">C++</a> 11, <a href="/pl/compat/rust/avx-vnni/#_mm256_dpbusd_avx_epi32">Rust</a> 11.</small></p><p><span>C, C++, Rust</span><b class="l-sure l-all">✓ działa, na wszystkich pięciu</b></p><p><span>pliki .S</span><b class="l-missing l-all">✗ zostaje, na wszystkich pięciu<sup>a</sup></b></p></div>
+<div class="r" id="VPDPBUSDS"><p class="wide"><code>VPDPBUSDS</code> <small>Mnoży liczby 8-bitowe, dodaje po cztery iloczyny do 32 bitów: pierwsza bez znaku, druga ze znakiem; zatrzymuje się na granicy. Funkcje: <a href="/pl/compat/c/avx-vnni/#_mm256_dpbusds_avx_epi32">C</a> 11, <a href="/pl/compat/cpp/avx-vnni/#_mm256_dpbusds_avx_epi32">C++</a> 11, <a href="/pl/compat/rust/avx-vnni/#_mm256_dpbusds_avx_epi32">Rust</a> 11.</small></p><p><span>C, C++, Rust</span><b class="l-sure l-all">✓ działa, na wszystkich pięciu</b></p><p><span>pliki .S</span><b class="l-missing l-all">✗ zostaje, na wszystkich pięciu<sup>a</sup></b></p></div>
+<div class="r" id="VPDPWSSD"><p class="wide"><code>VPDPWSSD</code> <small>Mnoży liczby 16-bitowe, dodaje po dwa iloczyny do 32 bitów: obie ze znakiem. Funkcje: <a href="/pl/compat/c/avx-vnni/#_mm256_dpwssd_avx_epi32">C</a> 11, <a href="/pl/compat/cpp/avx-vnni/#_mm256_dpwssd_avx_epi32">C++</a> 11, <a href="/pl/compat/rust/avx-vnni/#_mm256_dpwssd_avx_epi32">Rust</a> 11.</small></p><p><span>C, C++, Rust</span><b class="l-sure l-all">✓ działa, na wszystkich pięciu</b></p><p><span>pliki .S</span><b class="l-missing l-all">✗ zostaje, na wszystkich pięciu<sup>a</sup></b></p></div>
+<div class="r" id="VPDPWSSDS"><p class="wide"><code>VPDPWSSDS</code> <small>Mnoży liczby 16-bitowe, dodaje po dwa iloczyny do 32 bitów: obie ze znakiem; zatrzymuje się na granicy. Funkcje: <a href="/pl/compat/c/avx-vnni/#_mm256_dpwssds_avx_epi32">C</a> 11, <a href="/pl/compat/cpp/avx-vnni/#_mm256_dpwssds_avx_epi32">C++</a> 11, <a href="/pl/compat/rust/avx-vnni/#_mm256_dpwssds_avx_epi32">Rust</a> 11.</small></p><p><span>C, C++, Rust</span><b class="l-sure l-all">✓ działa, na wszystkich pięciu</b></p><p><span>pliki .S</span><b class="l-missing l-all">✗ zostaje, na wszystkich pięciu<sup>a</sup></b></p></div></div></div>
+<p class="crumbs"><a href="/pl/compat/instructions/avx-512-vbmi/">‹ AVX-512 IFMA, VBMI, VBMI2, BITALG</a> · <a href="/pl/compat/instructions/fp16/">AVX-512 FP16 ›</a></p>
+</div>
+</main>
+<footer>
+<ul><li><a href="/pl/roadmap/">Roadmapa</a></li><li><a href="/pl/help/">Pomoc i zgłoszenia</a></li><li><a href="/pl/brand/">Księga znaku</a></li><li><a href="/pl/words/">Słowniczek</a></li><li><a href="/pl/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a> (po angielsku)</li></ul>
+<p>Inne projekty</p><ul class="others"><li><a href="https://slavekm.pl/pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a></li></ul>
+<p>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.</p>
+</footer>
+</body>
+</html>

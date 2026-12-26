@@ -1,4 +1,8 @@
 {
+ "asm.automagicon": {
+  "measured": "2026-12-26",
+  "sha256": "92d042b77a92fb415d532c03cb7430e1a2abfde76b6109a56c5c007ae6517308"
+ },
  "cpp-llvm19.json": {
   "measured": "2026-12-24",
   "sha256": "d32ebb0141732e96b6ca0ddd06de624290d73e8e656c228caf26b4506d599c9e"

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>80286: każda instrukcja - KOVAL</title>
+<meta name="description" content="16 instrukcji i stan każdej na pięciu procesorach, w C, C++, Ruście i plikach asemblera.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/compat/instructions/80286/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/instructions/80286/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/instructions/80286/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="pl_PL">
+<meta property="og:title" content="80286: każda instrukcja - KOVAL">
+<meta property="og:description" content="16 instrukcji i stan każdej na pięciu procesorach, w C, C++, Ruście i plikach asemblera.">
+<meta property="og:url" content="https://koval.slavekm.pl/pl/compat/instructions/80286/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-pl.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: na komputer, który masz">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Przejdź do treści</a>
+<header>
+  <a class="logo" href="/pl/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/pl/start/">Zacznij</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/pl/start/">Zacznij</a></li><li><a href="/pl/compat/" aria-current="true">Czy zadziała?</a></li><li><a href="/pl/trust/">Bezpieczeństwo</a></li><li><a href="/pl/blog/">Blog</a></li><li><a href="/compat/instructions/80286/" hreflang="en" lang="en">English</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<p class="crumbs"><a href="/pl/compat/">Czy zadziała?</a> › <a href="/pl/compat/instructions/">Wszystkie instrukcje x86</a></p>
+<h1 class="k-head"><span class="cut"><svg viewBox="-4 -108 293 136" width="117" height="54" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M26 -80L7 -69L7 -45L24 -31L46 -44L45 -69ZM26 -66L22 -60L22 -52L25 -47L32 -52L31 -61Z"/><path fill="currentColor" fill-rule="evenodd" d="M26 -47L4 -34L1 -9L25 8L49 -7L50 -34ZM26 -31L17 -26L16 -16L26 -8L36 -14L35 -25Z"/><path fill="currentColor" fill-rule="evenodd" d="M84 -86L65 -67L59 -36L63 -6L85 9L105 -7L114 -39L104 -69ZM84 -66L79 -59L73 -36L76 -14L85 -8L93 -15L97 -38L89 -59Z"/><path fill="currentColor" d="M119 -64L137 -84L160 -75L169 -53L152 -28L131 3L118 -7L140 -36L150 -55L149 -65L142 -68L130 -55ZM124 -8L166 -11L167 0L126 3Z"/><path fill="currentColor" fill-rule="evenodd" d="M196 -82L179 -70L179 -45L198 -33L218 -45L219 -72ZM198 -66L192 -63L193 -53L198 -49L205 -53L205 -63Z"/><path fill="currentColor" fill-rule="evenodd" d="M200 -49L179 -36L176 -11L199 7L224 -10L224 -36ZM200 -35L192 -28L191 -17L199 -9L210 -17L208 -27Z"/><path fill="currentColor" d="M274 -66L258 -52L247 -27L252 -10L258 -8L267 -13L269 -22L263 -32L252 -30L247 -21L236 -32L247 -42L267 -44L285 -26L279 -3L259 6L240 0L231 -29L246 -61L264 -77Z"/></svg></span><span class="sr">80286</span></h1>
+<p class="lead">Ochrona pamięci: programy nie mogą już nadpisywać się nawzajem. Głównie dla systemu operacyjnego.</p>
+<p>16 instrukcji. Pierwszy procesor: 80286, 1982.</p>
+<p class="dim">Co się buduje: zmierzone 24 grudnia 2026. Porównanie wyników: 26 grudnia 2026. Wydania jeszcze nie ma.</p>
+<table class="compat stack k-sums">
+<tr><th>Z 16</th><th scope="col">Pentium M</th><th scope="col">każdy x86-64</th><th scope="col">Core 2</th><th scope="col">Ivy Bridge</th><th scope="col">Haswell</th></tr>
+<tr><th scope="row">C, C++, Rust, pliki .S</th><td data-l="Pentium M"><b>16</b> <small>pewne 16</small></td><td data-l="każdy x86-64"><b>16</b> <small>pewne 16</small></td><td data-l="Core 2"><b>16</b> <small>pewne 16</small></td><td data-l="Ivy Bridge"><b>16</b> <small>pewne 16</small></td><td data-l="Haswell"><b>16</b> <small>pewne 16</small></td></tr>
+</table>
+<details class="legend"><summary>Co znaczą oznaczenia</summary><ul><li><b class="l-sure">✓ własna</b>: procesor sam ma tę instrukcję.</li><li><b class="l-sure">✓ działa</b>: jest zamieniana, a wynik był taki sam jak z prawdziwej. W plikach .S jest jeden zamiennik dla wszystkich procesorów, porównany w programach 64- i 32-bitowych; bez postaci na starych rejestrach MMX.</li><li><b class="l-sure">✓ jak w C</b>: porównano w C, a Rust robi dokładnie te same wywołania.</li><li><b class="l-almost">≈ prawie</b>: takie samo w zwykłym użyciu; powód stoi obok.</li><li><b class="l-builds">~ buduje się</b>: program się buduje, ale nikt jeszcze pewnie nie porównał wyniku.</li><li><b class="l-missing">! na życzenie</b>: tylko gdy projekt o to poprosi.</li><li><b class="l-missing">✗ jeszcze nie</b>: nie ma zamiennika; budowanie zatrzymuje się i to mówi.</li><li><b class="l-missing">✗ odmowa</b>: nic innego nie zachowa się tak samo; budowanie zatrzymuje się i to mówi.</li><li><b class="l-missing">✗ zły wynik</b>: test znalazł inny wynik, błąd do naprawienia.</li><li><b class="l-missing">✗ zostaje</b>: SWARog nie zamienia jej w plikach .S. Zostaje, a kontrola gotowego programu ją znajdzie.</li><li><b class="l-none">– bez wywołań</b>: procesor jej nie ma, ale programy takie jak te, które mierzyliśmy, o nią nie proszą. To nie wada: powód stoi obok.</li><li><b class="l-none">? nie zmierzono</b>: nie dało się tego zmierzyć, więc nic nie twierdzimy.</li></ul><p>Instrukcja jest tak dobra, jak najlepsza funkcja, która do niej prowadzi. Kreski, znaki zapytania i krzyżyki liczą się razem jako „nie działa”, żeby sumy zgadzały się z innymi stronami.</p></details>
+<div class="x86map k-rows"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>każdy x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r" id="ARPL"><p class="wide"><code>ARPL</code> <small>Poprawia poziom uprawnień.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="CLTS"><p class="wide"><code>CLTS</code> <small>Kasuje znacznik zmiany programu.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="LAR"><p class="wide"><code>LAR</code> <small>Czyta uprawnienia segmentu.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="LGDT"><p class="wide"><code>LGDT</code> <small>Wczytuje tabelę wszystkich segmentów.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="LIDT"><p class="wide"><code>LIDT</code> <small>Wczytuje tabelę przerwań.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="LLDT"><p class="wide"><code>LLDT</code> <small>Wczytuje tabelę segmentów jednego programu.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="LMSW"><p class="wide"><code>LMSW</code> <small>Wczytuje stan maszyny.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="LSL"><p class="wide"><code>LSL</code> <small>Czyta rozmiar segmentu.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="LTR"><p class="wide"><code>LTR</code> <small>Wczytuje opis zadania.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="SGDT"><p class="wide"><code>SGDT</code> <small>Zapisuje tabelę wszystkich segmentów.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="SIDT"><p class="wide"><code>SIDT</code> <small>Zapisuje tabelę przerwań.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="SLDT"><p class="wide"><code>SLDT</code> <small>Zapisuje tabelę segmentów jednego programu.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="SMSW"><p class="wide"><code>SMSW</code> <small>Zapisuje stan maszyny.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="STR"><p class="wide"><code>STR</code> <small>Zapisuje opis zadania.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="VERR"><p class="wide"><code>VERR</code> <small>Pyta, czy segment wolno czytać.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div>
+<div class="r" id="VERW"><p class="wide"><code>VERW</code> <small>Pyta, czy do segmentu wolno pisać; dziś także czyści ślady danych.</small></p><p><span>C, C++, Rust, pliki .S</span><b class="l-sure l-all">✓ własna, na wszystkich pięciu</b></p></div></div></div>
+<p class="crumbs"><a href="/pl/compat/instructions/80186/">‹ 80186</a> · <a href="/pl/compat/instructions/80386/">80386 ›</a></p>
+</div>
+</main>
+<footer>
+<ul><li><a href="/pl/roadmap/">Roadmapa</a></li><li><a href="/pl/help/">Pomoc i zgłoszenia</a></li><li><a href="/pl/brand/">Księga znaku</a></li><li><a href="/pl/words/">Słowniczek</a></li><li><a href="/pl/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a> (po angielsku)</li></ul>
+<p>Inne projekty</p><ul class="others"><li><a href="https://slavekm.pl/pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a></li></ul>
+<p>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.</p>
+</footer>
+</body>
+</html>

@@ -356,8 +356,28 @@ LANGUAGES = [
      "refused_in": ("kernel code; a <code>#![no_std]</code> program for Linux gets the system call too",
                     "w kodzie jądra; program <code>#![no_std]</code> pod Linuksem też dostaje wywołanie systemowe")},
     {"slug": "c", "title": "C", "load": load_c, "note": note_c, "docs": None, "refused_in": FREESTANDING},
-    {"slug": "cpp", "title": "C++", "lists": "c", "load": load_cpp, "note": note_cpp, "docs": None, "refused_in": FREESTANDING},
+    {"slug": "cpp", "title": "C++", "load": load_cpp, "note": note_cpp, "docs": None, "refused_in": FREESTANDING},
 ]
+
+
+# ---- the four tables, equal in rank -----------------------------------------------------------
+def four_tables(languages, m, here, l, p, full=False):
+    """Links to the four tables: C, C++, Rust and all of x86. `here` is the one whose page this is, `full` its page with
+    everything. @weight:...@ is filled in when all pages are there (compat.py)."""
+    rows = [(x.slug, x.title, ("%s functions", "Funkcji: %s")[l] % number(len(x.functions), l)) for x in languages]
+    rows.append(("x86", ("All of x86", "Cały x86")[l], ("%s instructions", "Instrukcji: %s")[l] % number(len(m.counter.catalogue), l)))
+    out = []
+    for slug, title, size in rows:
+        at = "%s/compat/%s/" % (p, "instructions" if slug == "x86" else slug)
+        now = lambda this: ' aria-current="page"' if slug == here and full == this else ""
+        out.append('<li><a class="k-table" href="%s"%s><b>%s</b> <span>%s</span></a><a href="%sall/"%s>%s</a></li>' % (
+            at, now(False), title, size, at, now(True), ("On one page<span class=\"sr\">, %s</span>, @weight:%s@", "Na jednej stronie<span class=\"sr\">, %s</span>, @weight:%s@")[l] % (title, slug)))
+    return '<nav class="k-four" aria-label="%s"><ul>%s</ul></nav>' % (("The four full tables", "Cztery pełne tabele")[l], "".join(out))
+
+
+def heavy(slug, lists, l, p):
+    return '<p class="draft">%s</p>' % ("This page weighs @weight:%s@. An old computer has a hard time with it; the <a href=\"%s%s\">short lists</a> hold the same.",
+                                        "Ta strona waży @weight:%s@. Stary komputer się z nią namęczy; w <a href=\"%s%s\">krótkich listach</a> jest to samo.")[l] % (slug, p, lists)
 
 
 # ---- HTML ------------------------------------------------------------------------------------
@@ -383,7 +403,7 @@ def number(n, l):
     return "{:,}".format(n) if l == 0 else str(n) if n < 10000 else "{:,}".format(n).replace(",", "\u00a0")
 
 
-def function_row(data, lang, name, feats, entry, vector, l, notes=(), letters=("",) * len(RUNGS)):
+def function_row(data, lang, name, feats, entry, vector, l, notes=(), letters=("",) * len(RUNGS), ids=False):
     text = x86desc.describe(name)
     links = list(notes)
     intel = intel_link(data, name, feats)
@@ -402,4 +422,4 @@ def function_row(data, lang, name, feats, entry, vector, l, notes=(), letters=("
     about = " ".join(([html.escape(text[l])] if text else []) + links)
     marks = "".join('<b class="mark-%s">%s%s</b>' % (STATES[x][0], re.sub(r"^(\S) (.*)", r"\1 <i>\2</i>", STATES[x][1 + l]), "<sup>%s</sup>" % a if a else "")
                     for x, a in zip(vector, letters))
-    return "<p><span><code>%s</code>%s</span>%s</p>" % (html.escape(name), "<small>%s</small>" % about if about else "", marks)
+    return "<p%s><span><code>%s</code>%s</span>%s</p>" % (' id="%s"' % name if ids else "", html.escape(name), "<small>%s</small>" % about if about else "", marks)
