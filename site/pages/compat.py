@@ -470,8 +470,8 @@ def language_page(pages, x, languages, dates, l, p):
         "<p>%s</p>" % t("How many functions a program cannot use there, or only on request. A processor in the table above leads to the reasons.", "Ilu funkcji program nie może tam użyć albo tylko na życzenie. Nazwa procesora w tabeli wyżej prowadzi do powodów."),
         missing_table(x, l),
         '<h2 id="lists">%s</h2>' % t("By extension, with every function", "Według rozszerzeń, z każdą funkcją"),
-        "<p>%s</p>" % t("The order is that of Intel's Intrinsics Guide. A name opens the list of its functions. The large number says how many a program can use there, the small one how many are sure. SVML is not listed: it is a library of Intel's, not functions of the compiler.",
-                        "Kolejność jak w Intel Intrinsics Guide. Nazwa otwiera listę funkcji. Duża liczba mówi, ilu z nich program może użyć, mała, ile jest pewnych. SVML tu nie ma: to biblioteka Intela, a nie funkcje kompilatora."),
+        "<p>%s</p>" % t("The order is that of Intel's Intrinsics Guide. A name opens the list of its functions. The large number says how many a program can use there, the small one how many are sure. SVML is not listed: it is a library of Intel's, not functions of the compiler. The descriptions in the lists are short and our own; the link Intel leads to the full one.",
+                        "Kolejność jak w Intel Intrinsics Guide. Nazwa otwiera listę funkcji. Duża liczba mówi, ilu z nich program może użyć, mała, ile jest pewnych. SVML tu nie ma: to biblioteka Intela, a nie funkcje kompilatora. Opisy na listach są krótkie i własne; odnośnik Intel prowadzi do pełnego."),
         '<div>%s</div>' % extension_rows(x, l, p, range(len(x86map.RUNGS)), "h3")])
 
 

@@ -36,8 +36,8 @@ NOT_YET = [
      "W obrazie do budowania brakuje pakietów deweloperskich, przede wszystkim OpenSSL. Bez szyfrowania się buduje, ale tego nie liczymy."),
     ("dav1d 0218c8d", "C", "It needs the build tool Meson, which is not there yet.", "Wymaga narzędzia Meson, którego jeszcze nie ma."),
     ("FFTW 7184fc7", "C", "Its git repository lacks files that its authors generate only for a release.", "W jego repozytorium git nie ma plików, które autorzy generują dopiero do wydania."),
-    ("BitNet 0b341e5", "C++", "It compiles to the end, but its own installation step asks for a file that was never made. Built by hand with SWARog it works.",
-     "Kompiluje się do końca, ale jego własny krok instalacji szuka pliku, który nigdy nie powstał. Zbudowany ręcznie ze SWARogiem działa."),
+    ("BitNet 0b341e5", "C++", "It compiles to the end, but its own installation step asks for a file that was never made. Built by hand with SWARog it works: 11.3 tokens a second on a processor without AVX2 with the faster option that rounds twice (fma-unfused), about 2 with exact arithmetic.",
+     "Kompiluje się do końca, ale jego własny krok instalacji szuka pliku, który nigdy nie powstał. Zbudowany ręcznie ze SWARogiem działa: 11,3 tokena na sekundę na procesorze bez AVX2 z szybszą opcją, która zaokrągla dwa razy (fma-unfused), około 2 z dokładną arytmetyką."),
 ]
 
 
