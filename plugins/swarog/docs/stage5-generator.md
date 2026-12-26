@@ -68,7 +68,7 @@ spread evenly over them; the row says so (`immediates`). `--break REGEX` spoils 
 FP16 and AMX have not been run.
 
 **Where the emulator is wrong.** Rounding down, SDE 10.17 writes -0 into the elements that zero-masking leaves out of a 256 or
-512-bit `vsubps`/`vsubpd`; an AMD EPYC (Genoa) writes 0, and so does the lowering. These functions were therefore compared with that
+512-bit `vsubps`/`vsubpd` (add, mul, div and the 128-bit forms are right); an AMD EPYC (Genoa) writes 0, and so does the lowering. These functions were therefore compared with that
 processor (2026-12-26), not with the emulator. When the two differ, a real processor decides.
 
 In a row, `real` lists [immediate, MXCSR mode] with a difference that is not one NaN for another.
