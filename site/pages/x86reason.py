@@ -92,13 +92,23 @@ NO_TEST = [  # what gentest.py says of a function it does not run -> key
 ]
 
 
+def only_there(where, row):
+    """Does the row differ only where a known difference is known to be? "daz": subnormal numbers read as zero;
+    "down": rounding down, by the mode of the processor or by the immediate 9, the third of [4, 8, 9, 10, 11]."""
+    pairs = [tuple(x) for x in row.get("real", [])] or [(v, m) for v in row.get("variants", []) for m in row.get("modes", [])]
+    if where is None:
+        return True
+    return bool(pairs) and all(m in (4, 6) if where == "daz" else m == 1 or v == 2 for v, m in pairs)
+
+
 def of_result(name, row, known):
     """The key for a row of the tests that is not "ok"."""
     r, why = row["r"], row.get("why", "")
-    if r in ("mismatch", "mismatch-mxcsr"):
+    if r in ("mismatch", "mismatch-mxcsr", "oracle-unstable"):
         for k in known:
-            if "reason" in k and r in k["results"] and (k.get("name") == name or "match" in k and re.search(k["match"], name)):
+            if "reason" in k and r in k["results"] and only_there(k.get("only"), row) and (k.get("name") == name or "match" in k and re.search(k["match"], name)):
                 return k["reason"]
+    if r in ("mismatch", "mismatch-mxcsr"):
         modes = {m for _, m in row["real"]} if "real" in row else set(row["modes"]) if r == "mismatch-mxcsr" else \
             set() if row.get("case", {}).get("nan_only") else {0}
         if 0 in modes:

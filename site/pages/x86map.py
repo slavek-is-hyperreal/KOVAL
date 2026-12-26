@@ -151,7 +151,7 @@ class Tests:
             if row["r"] == "ok":
                 return "ok", None
             key = x86reason.of_result(name, row, self.known)
-            if row["r"] in ("mismatch", "mismatch-mxcsr", "crash"):
+            if row["r"] in ("mismatch", "mismatch-mxcsr", "crash") or key.startswith("emul"):
                 return ("bad" if key in ("wrong", "nocode") else "diff"), key
             return "unt", key
         others = [t[name] for t in self.rungs.values() if name in t]

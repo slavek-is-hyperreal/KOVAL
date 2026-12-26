@@ -25,11 +25,11 @@
  },
  "known-mismatches-llvm18.json": {
   "measured": "2026-12-25",
-  "sha256": "5cf8cb50ed0aa4719b86b22a9155a645f8166faae4eb566dedf0f385fa421b7f"
+  "sha256": "908d28633dc159d692658e9114ee9f8fe7d2c6f9977f2e619d22b477960110fb"
  },
  "rust-llvm23.json": {
   "measured": "2026-12-25",
-  "sha256": "6c4912c08f487fce3fb03a6661d0f3068dc1ccbd75263226708ef03813f7ffd7"
+  "sha256": "a4132b4a0c6cbced8a29e64b372ddd9d9d593501cf9bba0ba6bf06bb5bfdb6e6"
  },
  "states-llvm18.json": {
   "measured": "2026-12-25",

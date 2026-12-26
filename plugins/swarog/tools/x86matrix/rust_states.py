@@ -67,7 +67,7 @@ def split_top(s):
 def candidates(body, name, type_):
     # conditions that only stdarch's own assertions state
     if "must be an even number in the range `0..=62`" in body:
-        return [0, 2, 16, 32, 62]
+        return list(range(0, 64, 2))
     if name in ("LEN", "IDX"):
         return [8]
     m = re.search(r"static_assert_uimm_bits!\(\s*%s\s*,\s*(\d+)" % name, body)
@@ -89,7 +89,8 @@ def candidates(body, name, type_):
         return list(range(4))
     if "MANTISSA_SIGN" in type_:
         return list(range(3))
-    return [0, 1, 2, 3]
+    # nothing limits it (shift counts, _mm512_alignr_epi8, the masked fpclass): every value of the immediate byte
+    return list(range(32 if name == "IMM5" else 256))
 
 
 def parse(stdarch):

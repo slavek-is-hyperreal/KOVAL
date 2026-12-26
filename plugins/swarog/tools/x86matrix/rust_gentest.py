@@ -11,8 +11,8 @@ The same operand values, MXCSR modes and comparison as for C (gen_runtime.h, gen
 are Rust. The lowered program is built the way the server builds: by rustc with the plugin loaded through
 -Z llvm-plugins, so RUSTC must be of the commit the plugin was built for. The reference is the same Rust
 without the plugin at opt-level 3 and 0, on this processor where it has the feature, else under Intel SDE.
-Every immediate that the function takes is tried, or 256 spread evenly over them (`immediates` in the
-row says how many of how many). --break spoils the result of the functions it matches: they must fail.
+Every immediate that core::arch accepts (its assertions; without one the whole byte) is tried, or 256
+spread evenly over them (`immediates` in the row says how many of how many). --break spoils the result of the functions it matches: they must fail.
 """
 import argparse
 import json
