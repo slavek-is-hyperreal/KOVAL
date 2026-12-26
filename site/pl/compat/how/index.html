@@ -61,6 +61,7 @@
 <li>Funkcje na ułamkach idą siedem razy: zwyczajnie, z zaokrąglaniem w dół, w górę i do zera oraz z traktowaniem liczb skrajnie małych jak zera na trzy sposoby.</li>
 <li>Prawdziwą instrukcję budujemy z optymalizacją i bez. Gdy te dwie wersje nie zgadzają się ze sobą, funkcja nie dostaje werdyktu i ma „buduje się”.</li>
 <li>Nie porównujemy bitów, które sama funkcja zostawia nieokreślone. Funkcji bez wyniku (podpowiedzi, czekanie) w ogóle nie da się porównać.</li>
+<li>Gdy w teście kompilator sam się zatrzyma, przebieg mówi, co to jest: nasz błąd, test zrobiony po to, by stanął, albo możliwy błąd LLVM.</li>
 <li>C sprawdzamy kompilatorem LLVM 18, a serwer buduje w LLVM 19. Rusta sprawdzamy dokładnie tym kompilatorem i tym SWARogiem, które ma serwer. Dla C++ sprawdzamy, czy kompilator robi z każdego wywołania to samo co w C.</li>
 </ul>
 <p>Cała metoda: <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/plugins/swarog/docs/stage5-generator.md">stage5-generator.md (po angielsku)</a>.</p>

@@ -378,6 +378,8 @@ h1.k-head .cut { display: inline-block; font-size: clamp(2.3rem, 8vw, 4rem); }
   .x86map .list i { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); }
 }
 
+@media (max-width: 23rem) { .x86map .r p { gap: .1rem .15rem; padding-left: .3rem; padding-right: .3rem; } .x86map .list .cpus { padding-left: .3rem; padding-right: .3rem; } }
+
 /* colours of one's own: paper goes, words and lines stay */
 @media (forced-colors: active) {
   .k-go a { border: 2px solid LinkText; }

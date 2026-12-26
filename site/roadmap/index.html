@@ -48,7 +48,7 @@
 <p>On the author's server.</p>
 <ul class="steps">
   <li><b>Builds for one machine</b> <span class="pill pill-done">on the author's server</span><br><span>Programs and libraries in C and C++, programs in Rust, also for 32-bit x86. Each build in its own virtual machine without a network.</span></li>
-  <li><b>SWARog</b> <span class="pill pill-done">on the author's server</span><br><span>Code for newer processors runs on older ones: SSE3 to AVX-512, except 16-bit floats. Random numbers and the processor number come from Linux where the instructions are missing. What builds, and how sure that is, stands on the <a href="/compat/">page “Will it work?”</a>.</span></li>
+  <li><b>SWARog</b> <span class="pill pill-done">on the author's server</span><br><span>Code for newer processors runs on older ones: SSE3 to AVX-512, except 16-bit floats. The gaps in them were filled in four packages: the oldest ones, 512-bit integers, instructions for AI and cryptography, floating point. Random numbers and the processor number come from Linux where the instructions are missing. What builds, and how sure that is, stands on the <a href="/compat/">page “Will it work?”</a>.</span></li>
   <li><b>Doctor</b> <span class="pill pill-done">on the author's server</span><br><span><code>swarog doctor</code> finds instructions in a finished program that your processor cannot run.</span></li>
   <li><b>Dry run, time travel, cache sizes</b> <span class="pill pill-done">on the author's server</span><br><span><code>koval plan</code> shows what a build would do, a program can be tested in the year 2038, and code can read the target's cache sizes.</span></li>
   <li><b>Signed results, panel and command line</b> <span class="pill pill-done">on the author's server</span><br><span><code>koval verify</code> checks two post-quantum signatures. Builds and their live log are in the panel and in <code>koval</code>.</span></li>
@@ -77,7 +77,7 @@
 <ul class="steps">
   <li><b>Store for plugins</b> <span class="pill pill-now">in progress</span><br><span>An administrator takes a plugin in, reads what it may do, allows it, switches it off or removes it.</span></li>
   <li><b>Confirming dangerous acts</b> <span class="pill pill-now">in progress</span><br><span>Any program may ask for one, but only a person confirms it, in KOVAL's own panel or in <code>koval</code>, after reading exactly what will happen.</span></li>
-  <li><b>KOVAL Guard</b> <span class="pill pill-now">in progress</span><br><span>Compares the versions in your program with public lists of known vulnerabilities, which it fetches by itself: before a build, and again when a new one is published. It finds published problems, and is not a promise that a program is safe.</span></li>
+  <li><b>KOVAL Guard</b> <span class="pill pill-now">in progress</span><br><span>Compares the versions in your program with public lists of known vulnerabilities, which it fetches by itself: before a build, and again when a new one is published. The list of what your program is made of stays on the server. It finds published problems, and is not a promise that a program is safe.</span></li>
 </ul>
 </section>
 
@@ -88,7 +88,7 @@
   <li><b>1. Emergency command on the server</b> <span class="pill pill-next">planned</span><br><span>For the administrator of the machine, with a red box and a page of its own.</span></li>
   <li><b>2. A second factor of KOVAL's own</b> <span class="pill pill-now">in progress</span><br><span>A key on your computer or a code from your phone, the same with every identity provider. Written in parts, not connected.</span></li>
   <li><b>3. The panel comes with the installation</b> <span class="pill pill-next">planned</span><br><span>Today it is set up by hand.</span></li>
-  <li><b>4. The new things in the panel and in <code>koval</code></b> <span class="pill pill-next">planned</span><br><span>Plugins, confirming, requests for access, builds of others for administrators, for people and with <code>--json</code> for scripts. Then notices, chosen by each administrator.</span></li>
+  <li><b>4. The new things in the panel and in <code>koval</code></b> <span class="pill pill-next">planned</span><br><span>Plugins, confirming, requests for access, builds of others for administrators, for people and with <code>--json</code> for scripts. Then notices, chosen by each administrator. The rule: a new feature is finished only when it is in the panel, in the command line for people, and in the one for agents and scripts.</span></li>
   <li><b>5. Languages, doctor and SWARog become real plugins</b> <span class="pill pill-next">planned</span><br><span>First C and C++, then Rust and a small example language, then the doctor and SWARog, and the API of plugins.</span></li>
   <li><b>6. A last complete test, documents and pictures</b> <span class="pill pill-next">planned</span><br><span>An outsider must be able to build a plugin from the guide alone.</span></li>
 </ul>
@@ -124,10 +124,11 @@
   <li><b>Proofs of the replacements</b> <span class="pill pill-next">planned</span><br><span>Every way a replacement can go gets a proof, or a run over all possible inputs, where the kind of instruction allows it. The comparison with the real instruction stays, and the page <a href="/compat/">Will it work?</a> will tell the four levels of certainty apart. A trial with 20 rules runs beside the release work. We do not promise 100%.</span></li>
   <li><b>Several identity providers at once</b> <span class="pill pill-next">planned</span><br><span>And sending the event log to another computer.</span></li>
   <li><b>Screens for plugins</b> <span class="pill pill-next">planned</span><br><span>The panel and <code>koval</code> draw them from what a plugin says it can do.</span></li>
+  <li><b>More in the panel</b> <span class="pill pill-next">planned</span><br><span>Starting a build, with a dry run first; the files and signatures of a result, and what SWARog replaced. The command line can start a build already: <code>koval build</code>.</span></li>
   <li><b>Guard for finished programs</b> <span class="pill pill-next">planned</span><br><span>And help with updating a vulnerable dependency, after you have seen the difference.</span></li>
   <li><b>Programs that should not run on an Eee PC</b> <span class="pill pill-next">planned</span><br><span>First a BitNet language model, with real times and proof that the results are right.</span></li>
   <li><b>More for SWARog</b> <span class="pill pill-next">planned</span><br><span>Rounding modes, a search for wrong results in old AMD instructions with a second emulator, and on request only: atomic operations and Key Locker without its protection.</span></li>
-  <li><b>CACHEPARAMS from the disk to the processor</b> <span class="pill pill-next">planned</span><br><span>A start from the measurement of your machine, matrices and images, data larger than RAM, and as an experiment packed data.</span></li>
+  <li><b>CACHEPARAMS from the disk to the processor</b> <span class="pill pill-next">planned</span><br><span>A start from the measurement of your machine, for which you choose the time: a few seconds, about 30 seconds, or at most 5 minutes. Then matrices and images, data larger than RAM, and as an experiment packed data.</span></li>
   <li><b>Installer creator, catalogue of blocks</b> <span class="pill pill-next">planned</span><br><span>Put together in the panel.</span></li>
   <li><b>Zig and the Linux kernel</b> <span class="pill pill-next">planned</span><br><span>As plugins.</span></li>
   <li><b>Experiment: Emu64</b> <span class="pill pill-next">planned</span><br><span>64-bit code on a 32-bit processor.</span></li>

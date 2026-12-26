@@ -48,7 +48,7 @@
 <p>Na serwerze autora.</p>
 <ul class="steps">
   <li><b>Budowanie pod konkretną maszynę</b> <span class="pill pill-done">na serwerze autora</span><br><span>Programy i biblioteki w C i C++, programy w Ruście, także na 32-bitowe x86. Każdy build w osobnej maszynie wirtualnej bez sieci.</span></li>
-  <li><b>SWARog</b> <span class="pill pill-done">na serwerze autora</span><br><span>Kod dla nowszych procesorów działa na starszych: od SSE3 do AVX-512, oprócz liczb 16-bitowych. Liczby losowe i numer procesora daje Linux, gdy brakuje do nich instrukcji. Co się buduje i jak bardzo to pewne, pokazuje strona <a href="/pl/compat/">Czy zadziała?</a>.</span></li>
+  <li><b>SWARog</b> <span class="pill pill-done">na serwerze autora</span><br><span>Kod dla nowszych procesorów działa na starszych: od SSE3 do AVX-512, oprócz liczb 16-bitowych. Luki w nich wypełniły cztery pakiety: najstarsze braki, liczby całkowite 512-bitowe, instrukcje dla AI i kryptografii, liczby zmiennoprzecinkowe. Liczby losowe i numer procesora daje Linux, gdy brakuje do nich instrukcji. Co się buduje i jak bardzo to pewne, pokazuje strona <a href="/pl/compat/">Czy zadziała?</a>.</span></li>
   <li><b>Doctor</b> <span class="pill pill-done">na serwerze autora</span><br><span><code>swarog doctor</code> znajduje w gotowym programie instrukcje, których Twój procesor nie wykona.</span></li>
   <li><b>Próba na sucho, podróż w czasie, rozmiary cache</b> <span class="pill pill-done">na serwerze autora</span><br><span><code>koval plan</code> pokazuje, co zrobi build, program można sprawdzić w roku 2038, a kod może poznać rozmiary pamięci podręcznej.</span></li>
   <li><b>Podpisane wyniki, panel i wiersz poleceń</b> <span class="pill pill-done">na serwerze autora</span><br><span><code>koval verify</code> sprawdza dwa podpisy postkwantowe. Buildy i ich log na żywo są w panelu i w <code>koval</code>.</span></li>
@@ -77,7 +77,7 @@
 <ul class="steps">
   <li><b>Magazyn wtyczek</b> <span class="pill pill-now">w toku</span><br><span>Administrator przyjmuje wtyczkę, czyta, co jej wolno, pozwala na nią, wyłącza ją albo usuwa.</span></li>
   <li><b>Potwierdzanie groźnych czynności</b> <span class="pill pill-now">w toku</span><br><span>Poprosić może każdy program, ale potwierdza tylko człowiek, w panelu KOVAL‑a albo w <code>koval</code>, gdy przeczyta, co dokładnie się stanie.</span></li>
-  <li><b>KOVAL Guard</b> <span class="pill pill-now">w toku</span><br><span>Porównuje wersje w programie z publicznymi listami znanych podatności, które sam pobiera: przed budowaniem i ponownie, gdy pojawi się nowa. Wykrywa opublikowane problemy i nie jest obietnicą, że program jest bezpieczny.</span></li>
+  <li><b>KOVAL Guard</b> <span class="pill pill-now">w toku</span><br><span>Porównuje wersje w programie z publicznymi listami znanych podatności, które sam pobiera: przed budowaniem i ponownie, gdy pojawi się nowa. Lista tego, z czego składa się Twój program, zostaje na serwerze. Wykrywa opublikowane problemy i nie jest obietnicą, że program jest bezpieczny.</span></li>
 </ul>
 </section>
 
@@ -88,7 +88,7 @@
   <li><b>1. Polecenie awaryjne na serwerze</b> <span class="pill pill-next">zaplanowane</span><br><span>Dla administratora maszyny, z czerwoną ramką i własną stroną.</span></li>
   <li><b>2. Własny drugi składnik KOVAL‑a</b> <span class="pill pill-now">w toku</span><br><span>Klucz na komputerze albo kod z telefonu, tak samo przy każdym dostawcy tożsamości. Części są napisane, niepodłączone.</span></li>
   <li><b>3. Panel razem z instalacją</b> <span class="pill pill-next">zaplanowane</span><br><span>Dziś stawia się go ręcznie.</span></li>
-  <li><b>4. Nowe rzeczy w panelu i w <code>koval</code></b> <span class="pill pill-next">zaplanowane</span><br><span>Wtyczki, potwierdzanie, prośby o dostęp, cudze buildy dla administratorów, dla ludzi i z <code>--json</code> dla skryptów. Potem powiadomienia, które wybiera każdy administrator.</span></li>
+  <li><b>4. Nowe rzeczy w panelu i w <code>koval</code></b> <span class="pill pill-next">zaplanowane</span><br><span>Wtyczki, potwierdzanie, prośby o dostęp, cudze buildy dla administratorów, dla ludzi i z <code>--json</code> dla skryptów. Potem powiadomienia, które wybiera każdy administrator. Zasada: nowa funkcja jest gotowa dopiero, gdy ma ją panel, wiersz poleceń dla ludzi oraz ten dla agentów i skryptów.</span></li>
   <li><b>5. Języki, doctor i SWARog stają się prawdziwymi wtyczkami</b> <span class="pill pill-next">zaplanowane</span><br><span>Najpierw C i C++, potem Rust i mały język na przykład, potem doctor i SWARog, i API wtyczek.</span></li>
   <li><b>6. Ostatni pełny test, dokumentacja i obrazki</b> <span class="pill pill-next">zaplanowane</span><br><span>Ktoś z zewnątrz musi umieć zrobić wtyczkę z samego przewodnika.</span></li>
 </ul>
@@ -124,10 +124,11 @@
   <li><b>Dowody zamienników</b> <span class="pill pill-next">zaplanowane</span><br><span>Każda droga, którą może pójść zamiennik, dostaje dowód albo sprawdzenie wszystkich możliwych danych, tam gdzie rodzaj instrukcji na to pozwala. Porównanie z prawdziwą instrukcją zostaje, a strona <a href="/pl/compat/">Czy zadziała?</a> pokaże osobno cztery stopnie pewności. Próba z 20 regułami idzie obok prac nad wydaniem. Stu procent nie obiecujemy.</span></li>
   <li><b>Kilku dostawców tożsamości naraz</b> <span class="pill pill-next">zaplanowane</span><br><span>A także wysyłanie dziennika zdarzeń na inny komputer.</span></li>
   <li><b>Ekrany wtyczek</b> <span class="pill pill-next">zaplanowane</span><br><span>Panel i <code>koval</code> rysują je z tego, co wtyczka mówi, że potrafi.</span></li>
+  <li><b>Więcej w panelu</b> <span class="pill pill-next">zaplanowane</span><br><span>Uruchomienie builda, najpierw na sucho; pliki i podpisy wyniku oraz to, co zamienił SWARog. Wiersz poleceń już umie uruchomić build: <code>koval build</code>.</span></li>
   <li><b>Guard dla gotowych programów</b> <span class="pill pill-next">zaplanowane</span><br><span>A także pomoc w aktualizacji podatnej zależności, gdy obejrzysz różnicę.</span></li>
   <li><b>Programy, które nie powinny działać na Eee PC</b> <span class="pill pill-next">zaplanowane</span><br><span>Najpierw model językowy BitNet, z prawdziwymi czasami i dowodem, że wyniki są poprawne.</span></li>
   <li><b>Więcej dla SWARoga</b> <span class="pill pill-next">zaplanowane</span><br><span>Tryby zaokrąglania, szukanie złych wyników w starych instrukcjach AMD z drugim emulatorem, a tylko na życzenie: operacje atomowe i Key Locker bez jego ochrony.</span></li>
-  <li><b>CACHEPARAMS od dysku do procesora</b> <span class="pill pill-next">zaplanowane</span><br><span>Start z pomiaru Twojej maszyny, macierze i obrazy, dane większe niż RAM, a na próbę dane spakowane.</span></li>
+  <li><b>CACHEPARAMS od dysku do procesora</b> <span class="pill pill-next">zaplanowane</span><br><span>Start z pomiaru Twojej maszyny, którego czas wybierasz: kilka sekund, około 30 sekund albo najwyżej 5 minut. Potem macierze i obrazy, dane większe niż RAM, a na próbę dane spakowane.</span></li>
   <li><b>Kreator instalatorów, katalog klocków</b> <span class="pill pill-next">zaplanowane</span><br><span>Składane w panelu.</span></li>
   <li><b>Zig i jądro Linuksa</b> <span class="pill pill-next">zaplanowane</span><br><span>Jako wtyczki.</span></li>
   <li><b>Eksperyment: Emu64</b> <span class="pill pill-next">zaplanowane</span><br><span>64-bitowy kod na 32-bitowym procesorze.</span></li>
