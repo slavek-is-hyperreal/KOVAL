@@ -96,8 +96,23 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         );
         CREATE TABLE IF NOT EXISTS act_proofs (proof TEXT PRIMARY KEY, used_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS act_work (id INTEGER PRIMARY KEY AUTOINCREMENT, act TEXT NOT NULL, work TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS act_people (person INTEGER PRIMARY KEY, admin INTEGER NOT NULL CHECK (admin IN (0, 1)), rights TEXT NOT NULL);",
-    )
+        CREATE TABLE IF NOT EXISTS act_people (
+            person INTEGER PRIMARY KEY,
+            admin INTEGER NOT NULL CHECK (admin IN (0, 1)),
+            rights TEXT NOT NULL,
+            by_file INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_acts_waiting ON acts(until_ms) WHERE status = 'waiting';
+        CREATE INDEX IF NOT EXISTS idx_acts_over ON acts(asked_at) WHERE status IN ('refused', 'expired');
+        CREATE INDEX IF NOT EXISTS idx_acts_address ON acts(asked_at) WHERE address <> '';
+        CREATE INDEX IF NOT EXISTS idx_act_proofs_used ON act_proofs(used_at);",
+    )?;
+    // The version before kept this table without the column.
+    let there: bool = conn.query_row("SELECT COUNT(*) > 0 FROM pragma_table_info('act_people') WHERE name = 'by_file'", [], |r| r.get(0))?;
+    if !there {
+        conn.execute("ALTER TABLE act_people ADD COLUMN by_file INTEGER NOT NULL DEFAULT 0", [])?;
+    }
+    Ok(())
 }
 
 /// An act of this snapshot was begun and its change was not made: the wish is
@@ -130,14 +145,60 @@ pub fn panel_address(get: &dyn Fn(&str) -> Option<String>) -> Result<Option<Stri
 /// program ([`crate::rolemap::Decision::gives`]). Who counts as an
 /// administrator: with this role *and* a factor that works.
 pub fn note_person(conn: &Connection, person: i64, admin: bool, rights: &str) -> Result<(), rusqlite::Error> {
+    note_person_of(conn, person, admin, false, rights)
+}
+
+/// `by_file`: the role comes from the line of the person in the role file
+/// alone, so it ends with that line ([`follow_file`]).
+pub fn note_person_of(conn: &Connection, person: i64, admin: bool, by_file: bool, rights: &str) -> Result<(), rusqlite::Error> {
+    let known: Option<(bool, bool, String)> = conn
+        .query_row("SELECT admin, by_file, rights FROM act_people WHERE person = ?1", [person], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()?;
+    let mut new = (admin, by_file, rights.to_string());
+    let active: bool = conn.query_row("SELECT is_active FROM tokens WHERE id = ?1", [person], |r| r.get(0)).optional()?.unwrap_or(true);
+    if let (false, Some(old)) = (active, &known) {
+        // Somebody blocked cannot make the text about them harmless with a
+        // sign-in that brings less.
+        new = (old.0 || admin, if old.0 { old.1 } else { by_file }, wider(&old.2, rights));
+    }
     // Asked first: this runs at every request, and a write costs a commit.
-    let same: bool = conn.query_row(
-        "SELECT COUNT(*) > 0 FROM act_people WHERE person = ?1 AND admin = ?2 AND rights = ?3",
-        params![person, admin, rights],
-        |r| r.get(0),
-    )?;
-    if !same {
-        conn.execute("INSERT OR REPLACE INTO act_people (person, admin, rights) VALUES (?1, ?2, ?3)", params![person, admin, rights])?;
+    if known.as_ref() != Some(&new) {
+        conn.execute("INSERT OR REPLACE INTO act_people (person, admin, by_file, rights) VALUES (?1, ?2, ?3, ?4)", params![person, new.0, new.1, new.2])?;
+    }
+    Ok(())
+}
+
+/// Both lines of rights together, each action with its widest scope.
+fn wider(a: &str, b: &str) -> String {
+    let mut all = std::collections::BTreeMap::new();
+    for (name, scope) in a.split(' ').chain(b.split(' ')).filter_map(|r| r.rsplit_once(':')) {
+        let Some(scope) = crate::rolemap::Scope::from_word(scope) else { continue };
+        let held = all.entry(name).or_insert(scope);
+        *held = (*held).max(scope);
+    }
+    all.iter().map(|(name, scope)| format!("{name}:{}", scope.word())).collect::<Vec<_>>().join(" ")
+}
+
+/// At the start and when the role file was read again: whoever is no
+/// administrator by it does not count as one that remains. `renumbered`:
+/// everybody has another number now, so nobody of before comes back.
+pub fn follow_file(conn: &Connection, map: Option<&crate::rolemap::RoleMap>, renumbered: bool) -> Result<(), rusqlite::Error> {
+    if renumbered {
+        conn.execute("DELETE FROM act_people", [])?;
+    }
+    // Without a file only tokens give roles.
+    let Some(map) = map else {
+        return conn.execute("UPDATE act_people SET admin = 0 WHERE by_file = 1", []).map(drop);
+    };
+    let rows: Vec<(i64, String, bool)> = conn
+        .prepare("SELECT person, IFNULL(subject, ''), by_file FROM act_people JOIN tokens ON id = person WHERE admin = 1")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    for (person, subject, by_file) in rows {
+        // Without roles in the token only the file gives them.
+        if (by_file || !map.reads_roles()) && !map.is_admin_by_file(&subject) {
+            conn.execute("UPDATE act_people SET admin = 0 WHERE person = ?1", [person])?;
+        }
     }
     Ok(())
 }
@@ -234,6 +295,14 @@ pub struct Shown {
     /// kept for ever, an address thirty days.
     pub address: String,
     pub until: i64,
+}
+
+/// What "Refuse" and "I did not ask for this" ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ended {
+    pub wishes: usize,
+    /// The program cannot ask this person again for a day.
+    pub stopped: bool,
 }
 
 /// A line of the list: what a stolen sign-in may read too.
@@ -564,12 +633,13 @@ impl Engine {
         Ok(Answer { number, sentence: act.sentence(), until: now + ASKED_MS / 1000 })
     }
 
-    /// Only the same person through the same program. Computes nothing.
+    /// Only the same person through the same program; a wish asked for with the
+    /// program's own key only with it. Computes nothing.
     pub fn status(&self, conn: &Connection, who: &Who, number: &str) -> Result<(String, Status), No> {
         let row: Option<(i64, String, String)> = conn
             .query_row(
-                "SELECT id, act, status FROM acts WHERE number = ?1 AND person = ?2 AND client = ?3 AND (ended_at IS NULL OR ended_at > ?4) ORDER BY id DESC LIMIT 1",
-                params![number, who.id, who.client, self.wall() - READABLE_S],
+                "SELECT id, act, status FROM acts WHERE number = ?1 AND person = ?2 AND client = ?3 AND place = ?5 AND (ended_at IS NULL OR ended_at > ?4) ORDER BY id DESC LIMIT 1",
+                params![number, who.id, who.client, self.wall() - READABLE_S, who.standing.place],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
@@ -602,8 +672,8 @@ impl Engine {
         if !who.standing.place {
             return Err(No::Place);
         }
-        let mut s = conn.prepare("SELECT number, act, client, place, address, asked_at FROM acts WHERE person = ?1 AND status = 'waiting' ORDER BY id DESC")?;
-        let rows = s.query_map([who.id], |r| {
+        let mut s = conn.prepare("SELECT number, act, client, place, address, asked_at FROM acts WHERE person = ?1 AND status = 'waiting' AND until_ms > ?2 ORDER BY id DESC")?;
+        let rows = s.query_map(params![who.id, self.steady()], |r| {
             Ok(Waiting { number: r.get(0)?, act: r.get(1)?, client: r.get(2)?, proven: r.get(3)?, address: r.get(4)?, asked_at: r.get(5)? })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -625,6 +695,11 @@ impl Engine {
         Ok(match wish {
             None => Err(No::NotFound),
             Some(w) if w.status != Status::Waiting => Err(No::Over(w.status)),
+            // Begun, and nothing could be stored about its end.
+            Some(w) if locked(&self.broken).contains(&w.id) => {
+                end(tx, w.id, Status::Failed, self.wall())?;
+                Err(No::Over(Status::Failed))
+            }
             Some(w) => Ok(w),
         })
     }
@@ -654,6 +729,18 @@ impl Engine {
         })
     }
 
+    /// How a wish ended is for whoever asked ([`Self::status`]) and for whoever
+    /// shows a factor; a sign-in alone learns nothing of it.
+    fn told(&self, tx: &Connection, who: &Who, number: &str, purpose: Purpose, proof: Option<&Proof>, no: No) -> Result<No, rusqlite::Error> {
+        Ok(match no {
+            No::Over(status) => match self.open(tx, who, number, purpose, proof)? {
+                Ok(()) => No::Over(status),
+                Err(no) => No::Proof(no),
+            },
+            no => no,
+        })
+    }
+
     fn asked(wish: &Wish, who: &Who) -> Result<Asked, Stop> {
         let values = serde_json::from_str(&wish.values).map_err(|e| Stop::Failed(e.to_string()))?;
         Ok(Asked { by: who.id, object: wish.object.clone(), values })
@@ -673,6 +760,11 @@ impl Engine {
     /// Looks, and keeps the text that is shown now.
     fn show_now(&self, tx: &Connection, who: &Who, act: &dyn DangerousAct, wish: &Wish) -> Result<Shown, Stop> {
         let asked = Self::asked(wish, who)?;
+        let steady = self.steady();
+        let until = (steady + SHOWN_MS).max(wish.asked_ms + ASKED_MS).min(wish.asked_ms + MOST_MS);
+        // Before the look: how long a wish waits must not tell the program
+        // that asked whether the act is possible.
+        tx.execute("UPDATE acts SET until_ms = ?2 WHERE id = ?1 AND status = 'waiting'", params![wish.id, until])?;
         let snapshot = act.look(tx, &asked)?;
         let digest = self.digest(wish, &asked, &snapshot)?;
         let word = word(&snapshot.name, &digest);
@@ -688,12 +780,10 @@ impl Engine {
         }));
         let join = |of: fn(&Line) -> &str| lines.iter().map(of).collect::<Vec<_>>().join("\n\n");
         let text = Line { en: join(|l| &l.en), pl: join(|l| &l.pl) };
-        let steady = self.steady();
-        let until = (steady + SHOWN_MS).max(wish.asked_ms + ASKED_MS).min(wish.asked_ms + MOST_MS);
         let hex = format!("sha384:{}", hex(&digest));
         tx.execute(
-            "UPDATE acts SET digest = ?2, word = ?3, en = ?4, pl = ?5, shown_ms = ?6, until_ms = ?7 WHERE id = ?1 AND status = 'waiting'",
-            params![wish.id, hex, word, text.en, text.pl, steady, until],
+            "UPDATE acts SET digest = ?2, word = ?3, en = ?4, pl = ?5, shown_ms = ?6 WHERE id = ?1 AND status = 'waiting'",
+            params![wish.id, hex, word, text.en, text.pl, steady],
         )?;
         let holds = (steady + SHOWN_MS).min(until);
         Ok(Shown { number: wish.number.clone(), digest: hex, word, text, address: wish.address.clone(), until: self.on_the_wall(holds) })
@@ -707,7 +797,7 @@ impl Engine {
         }
         let tx = begin(conn)?;
         let answer = match self.waiting(&tx, who, number)? {
-            Err(no) => Err(no),
+            Err(no) => Err(self.told(&tx, who, number, Purpose::Show, proof, no)?),
             Ok(wish) => {
                 let act = self.act(&wish.act)?;
                 if !may(act) {
@@ -726,17 +816,18 @@ impl Engine {
 
     /// "Refuse", or with `disown` "I did not ask for this": that ends all
     /// wishes of the program and stops it for a day, unless it is the panel or
-    /// a proven `koval`. Returns how many wishes ended.
-    pub fn refuse(&self, conn: &Mutex<Connection>, who: &Who, number: &str, proof: Option<&Proof>, disown: bool, log: &Logbook) -> Result<usize, No> {
+    /// a proven `koval`.
+    pub fn refuse(&self, conn: &Mutex<Connection>, who: &Who, number: &str, proof: Option<&Proof>, disown: bool, log: &Logbook) -> Result<Ended, No> {
         if !who.standing.place {
             return Err(No::Place);
         }
         let now = self.wall();
         let guard = locked(conn);
         let tx = begin(&guard)?;
+        let purpose = if disown { Purpose::Disown } else { Purpose::Refuse };
         let answer = match self.waiting(&tx, who, number)? {
-            Err(no) => Err(no),
-            Ok(wish) => match self.open(&tx, who, number, if disown { Purpose::Disown } else { Purpose::Refuse }, proof)? {
+            Err(no) => Err(self.told(&tx, who, number, purpose, proof, no)?),
+            Ok(wish) => match self.open(&tx, who, number, purpose, proof)? {
                 Err(no) => Err(No::Proof(no)),
                 Ok(()) if disown => {
                     let n = tx.execute(
@@ -759,7 +850,7 @@ impl Engine {
         if let Some(act) = LogAct::of_word(&wish.act) {
             log.record(&by(who.id), if disown { Event::ActDisowned { act, count: n as u64 } } else { Event::ActRefused { act } });
         }
-        Ok(n)
+        Ok(Ended { wishes: n, stopped: disown && !wish.place })
     }
 
     /// Does an act, once: everything from the first look to the new status in
@@ -813,6 +904,16 @@ impl Engine {
         let wish = match self.waiting(&tx, who, number)? {
             Ok(w) => w,
             Err(no) => {
+                // The signature was made over the text that was shown then.
+                let was: Option<(String, String, String)> = tx
+                    .query_row(
+                        "SELECT IFNULL(digest, ''), IFNULL(en, ''), IFNULL(pl, '') FROM acts WHERE number = ?1 AND person = ?2 ORDER BY id DESC LIMIT 1",
+                        params![number, who.id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                let (digest, en, pl) = was.unwrap_or_default();
+                let no = self.told(&tx, who, number, Purpose::Approve { digest: &digest, en: &en, pl: &pl }, Some(&sent.proof), no)?;
                 tx.commit()?;
                 return Err(no);
             }
@@ -820,11 +921,6 @@ impl Engine {
         let act = self.act(&wish.act)?;
         if !may(act) {
             return Err(No::Right(act.action()));
-        }
-        if locked(&self.broken).contains(&wish.id) {
-            end(&tx, wish.id, Status::Failed, now)?;
-            tx.commit()?;
-            return Err(No::Over(Status::Failed));
         }
         if matches!(sent.proof, Proof::Phone(_)) && !act.by_phone() {
             return Err(No::Proof(NoProof::NeedsComputer));
@@ -861,6 +957,8 @@ impl Engine {
             tx.commit()?;
             return Err(No::Word);
         }
+        // Before the line: from there on every way out has to end it.
+        tx.execute_batch("SAVEPOINT act")?;
         // Forced to disk before anything is changed; no line, no change. The
         // wish goes on waiting. Under the lock of the database, unlike the
         // ending: between the look and the change nothing may come in between.
@@ -873,7 +971,6 @@ impl Engine {
         };
         #[cfg(test)]
         self.cut_at(Cut::AfterBegun)?;
-        tx.execute_batch("SAVEPOINT act")?;
         let approval = Approval { asked: &asked, facts: &snapshot.facts, factor: used.factor, secrets: &sent.secrets };
         let done = catch_unwind(AssertUnwindSafe(|| act.apply(&tx, &approval))).unwrap_or_else(|_| Err("it panicked".into()));
         #[cfg(test)]
@@ -889,7 +986,9 @@ impl Engine {
                     Proof::Phone(_) => None,
                 };
                 tx.execute("UPDATE acts SET factor = ?2, proof = ?3 WHERE id = ?1", params![wish.id, used.factor.word(), signature])?;
-                end(&tx, wish.id, Status::Approved, now)?;
+                // Whatever the act did to waiting wishes, as when somebody blocks
+                // themselves: this one is done.
+                tx.execute("UPDATE acts SET status = 'approved', ended_at = ?2, values_json = '{}' WHERE id = ?1", params![wish.id, now])?;
                 crate::logbook::committed(&tx, &begun)?;
                 tx.execute_batch("RELEASE act")
             };
@@ -904,7 +1003,12 @@ impl Engine {
             }
         };
         if let Err(e) = tx.commit() {
-            return Err(self.undone(conn, &wish, begun, &e.to_string(), false, ending));
+            let why = e.to_string();
+            if !Self::kept(conn, wish.id) {
+                return Err(self.undone(conn, &wish, begun, &why, false, ending));
+            }
+            // An error of COMMIT does not always mean that nothing was kept.
+            eprintln!("{} (wish {}): done, though the database reported: {why}\n{} (życzenie {}): wykonane, choć baza danych zgłosiła: {why}", wish.act, wish.id, wish.act, wish.id);
         }
         #[cfg(test)]
         self.cut_at(Cut::AfterCommit)?;
@@ -915,23 +1019,21 @@ impl Engine {
         Ok(after.later.is_some())
     }
 
+    /// After a COMMIT that reported an error, with nothing left open.
+    fn kept(conn: &Connection, wish: i64) -> bool {
+        if !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK");
+        }
+        let status: Result<String, _> = conn.query_row("SELECT status FROM acts WHERE id = ?1", [wish], |r| r.get(0));
+        matches!(status.as_deref(), Ok("approved"))
+    }
+
     /// The change was taken back: the wish is `failed`, also when the
     /// transaction that should have said so is gone.
     fn undone(&self, conn: &Connection, wish: &Wish, begun: Option<Begun>, why: &str, marked: bool, ending: &mut Option<(Begun, bool)>) -> No {
         eprintln!("{} (wish {}): not done: {why}\n{} (życzenie {}): nie wykonano: {why}", wish.act, wish.id, wish.act, wish.id);
-        if !marked {
-            if !conn.is_autocommit() {
-                let _ = conn.execute_batch("ROLLBACK");
-            }
-            // An error of COMMIT does not always mean that nothing was kept.
-            let kept: Result<String, _> = conn.query_row("SELECT status FROM acts WHERE id = ?1", [wish.id], |r| r.get(0));
-            if matches!(kept.as_deref(), Ok("approved")) {
-                *ending = begun.map(|b| (b, true));
-                return No::Failed(format!("{}: committed with an error: {why}", wish.act));
-            }
-            if end(conn, wish.id, Status::Failed, self.wall()).is_err() {
-                locked(&self.broken).insert(wish.id);
-            }
+        if !marked && end(conn, wish.id, Status::Failed, self.wall()).is_err() {
+            locked(&self.broken).insert(wish.id);
         }
         *ending = begun.map(|b| (b, false));
         No::Undone
