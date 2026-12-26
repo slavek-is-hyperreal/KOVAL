@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Mom, I want a computer for LLMs - KOVAL</title>
 <meta name="description" content="My mom's laptop from the attic, a 900 MHz processor without SSE3, and a language model. One word every few seconds, but exactly the same text as on a faster computer.">
 <link rel="canonical" href="https://koval.slavekm.pl/blog/2026-12-23-llm-computer-at-home/">
@@ -13,18 +14,29 @@
 <link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
 <link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/logo/icon-180.png">
-<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="Mom, I want a computer for LLMs - KOVAL">
+<meta property="og:description" content="My mom's laptop from the attic, a 900 MHz processor without SSE3, and a language model. One word every few seconds, but exactly the same text as on a faster computer.">
+<meta property="og:url" content="https://koval.slavekm.pl/blog/2026-12-23-llm-computer-at-home/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<a class="skip" href="#main">Skip to the text</a>
 <header>
-  <a class="brand" href="/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
-  <nav><a href="/blog/" aria-current="true">Blog</a><a href="/compat/">Compatibility</a><a href="/roadmap/">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/blog/2026-12-23-llm-computer-at-home/" hreflang="pl" lang="pl">Polski</a></nav>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/" aria-current="true">Blog</a></li><li><a href="/pl/blog/2026-12-23-llm-computer-at-home/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
 </header>
-<main>
-<p class="crumbs"><a href="/blog/">Dev blog</a></p>
+<main id="main">
+<div class="k-flow"><p class="crumbs"><a href="/blog/">Dev blog</a></p>
 <h1>Mom, I want a computer for LLMs</h1>
 <p class="byline">Sławek Majcher &middot; <time datetime="2026-12-23T15:55:00+01:00">23 December 2026, 15:55</time></p>
 <article class="post-body">
@@ -42,7 +54,7 @@
 <p>What matters most is that the result stays the same. In two runs of 64 tokens the netbook wrote, byte for byte, what a computer with a Core i5 wrote.</p>
 <h2>How fast</h2>
 <p>Slow. A token is a word or a piece of one.</p>
-<div class="table-scroll" tabindex="0"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table"><table>
 <tr><th>Model</th><th>File size</th><th>Time per token</th></tr>
 <tr><td>Falcon-E 1B</td><td>666 MB</td><td>about 7.5 s</td></tr>
 <tr><td>Falcon-E 1B, faster mode</td><td>666 MB</td><td>about 5.2 s</td></tr>
@@ -55,8 +67,12 @@
 <p>What it does not prove: that the text will be identical for every prompt. Two were checked on the netbook.</p>
 <p>This version was built by hand, not yet by the KOVAL server. The state of the rest is on the <a href="/roadmap/">roadmap</a>.</p>
 </article>
-<p class="post-links"><a href="/blog/">All posts</a> &middot; <a class="feed" href="/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Atom feed</a> / <a class="feed" href="/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>RSS</a></p>
+<p class="post-links"><a href="/blog/">All posts</a> &middot; <a class="feed" href="/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Atom feed</a> / <a class="feed" href="/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>RSS</a></p></div>
 </main>
-<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
 </body>
 </html>

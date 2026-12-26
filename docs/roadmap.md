@@ -2,7 +2,15 @@
 
 This is the **binding plan** of the project: it holds the current version of every decision about direction, scope and policy. When an older plan, an issue or an idea note disagrees with it, this document wins; superseded decisions are replaced here, not kept side by side. Idea notes in `ideas/` are proposals until they appear here. MIT license: everything here is open for contribution.
 
-Status words: **done** is implemented and tested; **next** is what should exist before calling this v1; **later** is longer term or speculative.
+Status words, always about what a person can use:
+
+| Word | Meaning |
+|---|---|
+| **released** | in a version with a number. There is none yet |
+| **on the author's server** | works there today, tested |
+| **in the development branch** | works and is tested there; comes with `v0.1.0` |
+| **being connected** | written, but the server or a person cannot use it yet. **That is not done** |
+| **planned** | decided, not written |
 
 ---
 
@@ -31,8 +39,8 @@ The current version of each decision; the date is when it was last changed.
   (`koval-plugin detect|build`, JSON in and out, a manifest with supported
   KHP versions and capabilities), runs inside the same sandbox, and its image
   version and digest are part of the cache key. The current Rust and C/C++
-  backends are in-process; the out-of-process protocol is next
-  (`plugins.md`).
+  backends are in-process and describe themselves to the core; packages of
+  their own come before `v0.1.0` (`plugins.md`).
 - **Two layers for LLVM languages** (2026-12-16): a thin adapter per
   language (detection, CPU flags at the front end, bitcode for LTO) plus a
   shared LLVM link layer (LTO, PGO, later BOLT for the hardware profile),
@@ -108,14 +116,19 @@ The current version of each decision; the date is when it was last changed.
 
 **Users and interfaces**
 
-- **Multi-user from the start** (2026-12-17); identities, sign-up (including
-  Google) and roles come from Keycloak (2026-12-18), which runs next to Koval,
-  starts and stops with it, and is reachable only locally.
+- **Multi-user from the start** (2026-12-17). An identity provider is
+  required, and any that speaks OpenID Connect will do (2026-12-25); Keycloak
+  is what the installer sets up for those who have none. Which of its roles or
+  people may do what stands in a file on the server (`roles.md`).
 - **One `koval` CLI with two renderers** (2026-12-18): human and agent mode
   (`--json`, NDJSON, stable exit and error codes, no prompts); the human
   mode never shows data that is not in the JSON.
 - **The main panel is an OxiUI application** (2026-12-18), updated as OxiUI
   evolves.
+- **KOVAL is not made to fit particular projects** (2026-12-25). There are no
+  rules by project name. That a popular project builds must follow from general
+  work on KOVAL and SWARog; a list of projects is a measure, not a target.
+- **What is written but not connected is not done** (2026-12-25).
 
 **Relations with OxiScript** (2026-12-16, contract 2026-12-17)
 
@@ -158,6 +171,8 @@ The current version of each decision; the date is when it was last changed.
 
 ## Done
 
+### On the author's server
+
 - **Probe and hardware profile.** CPU flags, cache topology, memory bandwidth and latency, storage stack, GPU through Vulkan, NUMA, frequencies, kernel version. The format is specified in `hardware-profile.md` (KHP v0, with a JSON Schema).
 - **Server.** HTTP API, bounded queue, async worker, SQLite state, rate limiting, webhooks (HMAC-signed, SSRF-guarded), job history, build log endpoint.
 - **Build cache** keyed by backend, toolchains, resolved commit, effective flags, normalised profile, target and selection; one per user.
@@ -165,86 +180,118 @@ The current version of each decision; the date is when it was last changed.
 - **Rust backend** with vendored dependencies (fetch in a separate sandbox), `--offline --locked` builds, workspaces, binary selection, cross targets (x86_64 gnu/musl, i686, aarch64, armv7, armv6, wasm32) and PGO (instrument, upload, merge, optimize).
 - **C and C++ backend** for CMake, autotools and Makefile projects on x86_64 and 32-bit x86, with `[c] cmake_args`, `SOURCE_DATE_EPOCH`, and `-ffp-contract=off` for reproducible numerics.
 - **Default hardware rules** for projects without `koval.toml`, derived from the profile's CPU features.
-- **Multi-user authentication.** Keycloak/OIDC resource server (ES384 only), roles `koval-read` / `koval-build` / `koval-admin`, per-user principals, service accounts, break-glass admin, and a Keycloak deployment with key rotation. Legacy API tokens keep working.
+- **Multi-user authentication** through an identity provider: the roles `koval-read` / `koval-build` / `koval-admin`, an account per user, service accounts, an emergency administrator, and a Keycloak deployment with key rotation.
 - **CLI** with human and agent modes: `--json` and NDJSON, stable exit codes and error codes, `koval schema`, `koval explain`, `koval login` / `logout`, `koval build`, `job wait`, `job download`.
 - **Smart installer** (`/install/:project`, `/forge/install`) and prebuilt probes for x86_64, i686, aarch64 and armv6.
-- **Security review** of December 2026: findings fixed with regression tests and mutation checks (`../archive/2026-12-17-security-review-2026-12/security-review-2026-12.md`).
 - **SWARog in the build** (C/C++ and Rust, x86): host ISA scan of the returned binaries, rebuild with SWARog, CPUID-guard proofs (`plugins/swarog/docs/koval-integration.md`).
 - **Provenance, first slice:** signed statements, transparency log, `koval verify` (`provenance.md`).
-- **Dry run** (`POST /plan`, `koval plan`), **live build log** and **job cancel**, **time-travel test**, `[cache] defines`, and the first slice of the **panel** (`panel.md`).
+- **Dry run** (`POST /plan`, `koval plan`), **live build log** and **job cancel**, **time-travel test**, `[cache] defines`, and the first slice of the **panel** (`panel.md`): login, the list of builds, one build with its live log, cancel, webhooks.
+- **Doctor:** `swarog doctor --json` finds instructions that a processor cannot run in a program and its libraries, and proves which of them stand behind a check of the processor (`swarog-doctor.md`).
 - **Result:** llama.cpp built by Koval runs about 2x faster than the official release on an Ivy Bridge desktop, identical output; the gain is mostly from the newer compiler (`../archive/2026-12-17-results-llama-cpp-2026-12/results-llama-cpp-2026-12.md`).
-- **SWARog stages 1 to 4** (separate tool, `plugins/swarog/README.md`): SIMD intrinsic lowering for AVX2/AVX, SSE4, BMI and crypto, verified against Intel SDE.
+- **SWARog, instructions:** SSE3 to AVX2, FMA, BMI, AES and SHA (stages 1 to 4), then the full x86 matrix with a test generator (5A) and AVX-512 except 16-bit floats, with gather, scatter and BF16 (5B). Rules as data (`.automagicon`), a helper library, a support matrix, versions for LLVM 18, 19 and 23. What builds and what is proven: [stage5-matrix.md](../plugins/swarog/docs/stage5-matrix.md) and the compatibility page of the site.
+- **SWARog, runtime R2:** random numbers and the processor number come from the operating system (`plugins/swarog/docs/runtime.md`).
+- **SWARog Ext, link layer:** chosen library functions replaced at link time, with a comparison before the build (`plugins/swarog/docs/rules.md`).
+- **CACHEPARAMS:** draft 2 of the specification (CP1).
+
+### In the development branch
+
+Works and is tested there; comes with `v0.1.0`.
+
+- **Folders that show the design:** `core/`, `plugins/`, `clients/`, `formats/`, with a check of what may use what (`architecture.md`).
+- **Any OpenID Connect provider, and roles in a file:** own roles beside the three built-in ones, people listed by number for a provider without roles (`roles.md`).
+- **Requests for access,** the server's part: a signed-in person without a role enters an invitation password, and the administrators are told. The field for it in the panel and in `koval` is missing.
+- **Installer with a one-time code:** the new computer asks for a code that a signed-in person makes on another device (`install.md`).
+- **More C and C++ projects build as they are:** a project in a subfolder (`[c] source_dir`), programs of CMake projects find their own libraries, git works inside the build.
+- **Administrators apart:** things of others only under `/admin` and with `--all` in `koval`; the ordinary routes show only one's own (`api.md`). The panel has no screen for it yet.
+- **Suggested build options:** when a C or C++ build fails, KOVAL works out from the project's own files which options may help, and `koval` prints the command. The panel does not show it yet.
+- **Event log, writing:** the server writes down who did what, with a check of the files (`server admin log check`, `log.md`). While it cannot be written, no new job starts. There is no way to look at it in the panel or in `koval` yet.
+- **Languages describe themselves:** the core no longer asks "is it C?"; Rust and C go through one interface.
+- **Package format for plugins,** with `koval plugin keygen`, `pack`, `sign` and `check` for authors. The server does not take such packages yet.
+- **More tests before a release:** GitHub builds the kernel and the images, runs the build machines and compares SWARog with Intel's emulator.
 
 ---
 
 ## Next
 
-**Order of work** (2026-12-22). The sections below describe the items; this list is the order.
+**Order of work** (2026-12-25). This list is the order; the sections below describe the items.
 
-0. **Highest priority before `v0.1.0` (owner, 2026-12-24): [one API and equal plugins](#one-api-and-equal-plugins).** It starts
-   when the repairs of December 2026 that change the same server files are done.
-1. Before `v0.1.0`: the installer and the doctor; [popular projects](#popular-projects-build-as-they-are), items 1 to 4;
-   C and C++ builds for 32-bit x86 (done, deployed 2026-12-23);
-   [KOVAL Guard](#koval-guard-known-vulnerabilities) G1 and G2; the first [block](#build-images-from-blocks) (Meson); recipes and the suite of 20 projects.
-2. Next to it, without holding up the release: [SWARog Runtime](#swarog-runtime) R2 and R3, [assembly](#assembly-automatic-replacement) A1,
-   and [CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP1 to CP3. (Plugins P1 moved to item 0.)
-3. After `v0.1.0`: Guard G3 and G4; programs on an Eee PC; the first program on an Eee PC is a BitNet model, after the SSE3 and AVX replacements; Runtime R1, assembly A2, Runtime R7 (Key Locker, opt-in) and R4; plugins P2 to P4; the catalogue of
-   blocks; the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
-   The four packages of SWARog stage 5B (SSE3 to AVX, 512-bit integers, integer extensions, 512-bit
-   floating point) are done (2026-12-23). Next in SWARog, before Guard G1 and G2 (owner, 2026-12-23): what is still missing in AVX and
-   AVX-512 except FP16 (done with the packages mem512 and bf16; a few rare instructions such as AVX512ER are left), then
-   Runtime R6 (AMX). Its per-thread memory is designed so that virtual memory for Emu64 can use it later.
-   Faults of the server found in the audit are fixed beside it. No other large SWARog work starts before Guard.
-   **Random programs every night** (owner, 2026-12-23): small generated programs that mix replaced instructions with
-   ordinary code, compiled at several optimization levels and compared with the native result, beside the nightly SDE run.
-   Tests of single instructions cannot see an error that appears only when the optimizer works on the code around them.
-   Each failure prints its seed and becomes a permanent test. The generator of the second adversarial review is the start.
-   Beside R6 since 2026-12-23, AMX is merged first: AVX512-FP16 (owner). It starts with a trial of multiplication in two ways, through 32-bit floats
-   and in 16-bit integer lanes (twice as many per register), on a CPU without F16C; the faster exact way wins per target.
-   Every operation with two operands is checked for all 2^32 pairs of inputs, in **two complete runs** whose checksums
-   must agree, on two different machines where possible, so that a flipped bit in one run cannot pass as a result.
-   A small experiment beside it: one replacement proved equal for every input
-   ([building blocks](../ideas/swarog-building-blocks.md)).
-   Every crash of a compiler in the test runs is now sorted by itself (`plugins/swarog/tools/crash-sort.py`): a bug of SWARog, a
-   deliberate negative test, a refusal, or a possible LLVM bug.
-   After Guard: a search for wrong results in rarely used instructions (XOP, FMA4, TBM, SSE4a), where a second emulator
-   can stand in for the AMD processors that Intel's SDE does not know. It starts with a trial of half a day.
-4. Only after a separate decision: Runtime R5 (virtual `CPUID`).
-5. Beside all of this, as an experiment on its own branch that holds nothing up: [SWARog Emu64](../ideas/swarog-emu64.md),
-   64-bit x86 code on a 32-bit CPU, from single operations to finished programs (owner, 2026-12-22).
+**In progress now**
+
+| What | State |
+|---|---|
+| Store for plugins in the server: take, authorize, switch off, remove | in progress |
+| Dangerous acts: asked for anywhere, confirmed by a person in KOVAL's own panel or `koval` | in progress |
+| Guard G1 and G2 | **being connected**; it fetches the public lists by itself. What the server itself runs on is not compared yet |
+| Assembly A1 and A2: missing instructions in `.S` files and simple inline blocks | in progress |
+| A recipe file: `koval build --recipe FILE`, the format of `koval.toml` given from outside | in progress |
+| Looking at the event log, in `koval` and the panel | in progress |
+
+**Then, before `v0.1.0`, in this order**
+
+1. The emergency command on the server itself, clearly marked, with its page.
+2. KOVAL's own second factor (the parts for a computer's key and a phone code are written, **being connected**).
+3. The panel as part of the installation.
+4. In the panel and in `koval`: plugins, confirming, access requests; in the panel also other people's builds for administrators and the suggested options.
+5. C and C++ as a package of their own.
+6. Notices that each administrator chooses, Rust as a package, a toy language made from the guide alone, the server's messages in one form.
+7. The doctor in a machine of its own, then SWARog as a file of its own.
+8. The API of plugins.
+9. Beside these: [Guard](#koval-guard-known-vulnerabilities) G1 and G2, the first [block](#build-images-from-blocks) (Meson), and the
+   [general causes](#popular-projects-build-as-they-are) why projects fail, measured by the suite of 20.
+10. Documents and pictures after the code, and a last complete test. Then the release. There is no date.
+
+**Beside it, holding nothing up:** 16-bit floats (FP16) and AMX in SWARog (written on branches of their own, not merged), [Runtime](#swarog-runtime) R3,
+[CACHEPARAMS](#cache-aware-builds-and-cacheparams) CP2 and CP3, random test programs every night. More
+instructions can wait; plugins cannot (owner, 2026-12-24).
+
+**After `v0.1.0`:** [proofs of the replacements](#swarog-integration) (a trial with 20 rules runs before); several identity providers at once and sending the event log to another computer; screens drawn from what a plugin
+describes; Guard G3 and G4; programs on an Eee PC, first a BitNet model; Runtime R1, R7 (Key Locker, opt-in) and R4; plugins P2
+and P3; the catalogue of blocks; more of the [panel](#panel) and the [installer creator](#installer-creator); CACHEPARAMS CP4 to CP7; the smaller sections below.
+Runtime R5 (virtual `CPUID`) only after a separate decision. [SWARog Emu64](../ideas/swarog-emu64.md), 64-bit code on a 32-bit CPU, stays an
+experiment on its own branch.
+
+Rules for the SWARog work above:
+
+- **FP16:** every operation with two operands is checked for all 2^32 pairs of inputs, in **two complete runs** whose checksums must agree, on two
+  different machines where possible, so that a flipped bit in one run cannot pass as a result.
+- **Random programs every night:** small generated programs mix replaced instructions with ordinary code, at several optimization levels, compared
+  with the native result. Tests of single instructions cannot see an error that appears only when the optimizer works on the code around them. Each
+  failure prints its seed and becomes a permanent test.
+- **After Guard:** a search for wrong results in rarely used instructions (XOP, FMA4, TBM, SSE4a) with a second emulator; it starts with a trial of half a
+  day.
 
 ### Popular projects build as they are
 
-The first priority before the first release (2026-12-22). Goal: a widely used
-C, C++ or Rust project builds without changes to its source, and where that is
-impossible the error says why and what to do. A trial on 2026-12-21/22 failed for most
-of the C and C++ projects tried, for a few shared reasons. In this order:
+Goal: a widely used C, C++ or Rust project builds without changes to its source, and where that is impossible the error says why
+and what to do. KOVAL is not made to fit particular projects (owner, 2026-12-25): KOVAL ships no rules by project name. A project
+that starts to build is the result of a general repair, which helps others too. A person who knows what a project needs can give it in a file of the
+same format as `koval.toml`, from outside the project (`koval build --recipe`, in progress, before `v0.1.0`).
 
-1. **Installer end to end**: the probe the server hands out and the server
-   agree on the profile, tested with the very binary that is served, and
-   `curl ... | sh` installs a real program in a test.
-2. **Requests carry what upstream has no `koval.toml` for**: git submodules,
-   `configure` options, the choice of the build system.
-3. **Libraries are results too**, not only programs in `bin/`; a build log
-   over the limit is cut, never a reason to reject the build.
-4. **CPU-dispatched code** (zstd, whisper.cpp, xxHash): more guard proofs, and
-   build options that leave out versions the target cannot run. The ISA scan
-   is not relaxed to make a project pass.
-5. **Missing tools**: build images from blocks (next section).
-6. **Recipes** for known projects (for example the configuration name BLIS
-   asks for), as reviewed data in this repository.
-7. **Compatibility suite**: about 20 projects, built before every release; the
-   result is published as a table, failures included.
+The general causes that are left, from the runs of 25 December 2026:
 
-**Gate for `v0.1.0`** (owner, 2026-12-22): the installer works, and at least 15
-of the 20 projects of the suite build and pass their check, among them zstd,
-llama.cpp, whisper.cpp and OpenBLAS.
+| Cause | What removes it | State |
+|---|---|---|
+| Code in `.S` files and inline assembly uses instructions that the processor lacks | [assembly](#assembly-automatic-replacement) A1 and A2, before `v0.1.0` (owner, 2026-12-25) | in progress |
+| The program chooses its code while it runs, and the scan cannot prove the choice | more proofs in the doctor; the scan is not relaxed to make a project pass | some proofs work, more planned |
+| A build tool is missing (Meson) | tools as [blocks](#build-images-from-blocks) | planned |
+| Development packages are missing (OpenSSL) | packages as blocks | planned |
+| The project lies in a subfolder | `[c] source_dir` and the same field in a request | in the development branch |
+| A project needs options that nobody told the user about | suggestions worked out from the project's own options, printed with the failed build | in the development branch; not shown in the panel |
+| The build downloads its dependencies while it runs, and the build machine has no network | dependencies named in `koval.toml` or a recipe file and fetched before the build, with suggestions, before `v0.1.0` (owner, 2026-12-25) | planned |
+| git lacks files that the authors generate for a release | source from a release archive | open, not decided |
+
+**Compatibility suite:** 20 popular projects, built before every release; the result is published with the reason for each, failures included. The list
+is a measure, not a target. On 25 December 2026, 12 of 20 built as they are and 4 more with options found by hand; a build that
+leaves out what makes the program useful (curl without encryption) does not count.
+
+**Gate for `v0.1.0`** (owner, 2026-12-22, made exact on 2026-12-25): the installer works, and at least 15 of the 20 projects build and
+pass their check, among them zstd, llama.cpp, whisper.cpp and OpenBLAS. A project that needs options counts only when KOVAL itself suggests them.
 
 Builds that need the network while compiling stay out of scope.
 
 ### KOVAL Guard: known vulnerabilities
 
-Priority of the owner (2026-12-22). KOVAL compares the exact versions that go into a program with
+Priority of the owner (2026-12-22); G1 and G2 come before `v0.1.0`. State: G1 and G2 are being connected on a branch of their own; the comparison of what the server itself runs on is planned. KOVAL compares the exact versions that go into a program with
 public vulnerability databases, kept locally. Design: [ideas/koval-guard.md](../ideas/koval-guard.md).
 
 - **G1:** the check before a build (`off`, `warn`, `deny`), with the findings in the panel, the CLI and
@@ -261,7 +308,7 @@ public vulnerability databases, kept locally. Design: [ideas/koval-guard.md](../
 - **G3:** `swarog doctor` for finished files; the packages of the guest images.
 - **G4:** help with updating a vulnerable dependency; a minimum age for new versions.
 
-G1 and G2 come right after "Popular projects build as they are", items 1 to 4, and before the tools below.
+Guard fetches the public lists by itself and keeps them current (owner, 2026-12-25).
 It is not a promise that a program is safe: only published problems in identified components are found.
 
 ### Build images from blocks
@@ -289,7 +336,7 @@ and checked.
 
 Implement `provenance.md`: in-toto/SLSA attestations per artifact, SHA-384/512 digests, a composite post-quantum signature (ML-DSA-87 plus SLH-DSA-SHA2-256s), `GET /keys`, `koval verify`, input trust levels recorded per artifact, signed guest images. Then a cryptographic bill of materials. Inventory: `crypto-inventory.md`.
 
-Status (merged into dev 2026-12-19; deployed 2026-12-21, commit 80aa32d): first slice done: a signed in-toto/SLSA v1 statement per finished build (canonical JSON), SHA-384/512 artifact digests, ML-DSA-87 and SLH-DSA-SHA2-256s signatures (both required), keys from `server admin provenance-keys`, `GET /keys`, `GET /build/{id}/provenance`, the own Merkle log (SHA-512, inclusion proofs, signed checkpoints), `koval verify`. Still open: consistency proofs, input trust levels in the statement, signed guest images, the CBOM (`provenance.md`, "Deferred").
+Works on the author's server: a signed in-toto/SLSA v1 statement per finished build, both signatures, `GET /keys`, the own Merkle log with signed checkpoints, `koval verify`. Open: consistency proofs, input trust levels in the statement, signed guest images, the CBOM (`provenance.md`, "Deferred").
 
 ### Build identity note in binaries (`.note.koval`)
 
@@ -342,28 +389,17 @@ provenance records.
 
 ### Observability and agent workflow
 
-- **Done and deployed (2026-12-22): plan endpoint** (`POST /plan`, `koval plan`): flags with their origin, backend, SWARog mode, guest image and cache status of a build without running it (see [api.md](api.md)). The panel does not use it yet.
-- **Done (2026-12-20): SSE stream of build logs** (`GET /build/{id}/log/stream`,
-  `koval job log --follow`). Live lines come from the build VM's serial port,
-  rate-limited in the guest (about 32 KiB/s); the stored log stays the
-  reference. Needs the `koval-jail` of 2026-12-20 or later (it passes the
-  console through). Deployed and checked through the jailer (2026-12-22).
-- **Done (2026-12-20): job cancellation** (`POST /build/{id}/cancel`,
-  `koval job cancel`, status `cancelled`, exit 14, `KV-C0002` for finished
-  jobs). Deployed; cancelling a running VM checked through the jailer
-  (2026-12-22).
 - Open: the fetch and vendoring phases have no live output; the live view
   of a chatty build is partial.
 
 ### Panel
 
-A per-user OxiUI panel as a separate App Server process, authenticated through the Keycloak device flow, with live logs. Rules for the App Server are in `auth-keycloak.md`.
+A per-user OxiUI panel as a separate App Server process, with a sign-in through the identity provider and live logs. Rules for the App Server are in `auth-keycloak.md`.
 
-**First slice done (2026-12-19, merged):** `koval-panel` (`docs/panel.md`): login (device flow or API token), the build list, one build with its live log, cancel. Next: start a build, choose image blocks, personas, more admin screens (API tokens has one), then the log through OxiUI's list operations (U.PatchOps).
+Works today: login, the build list, one build with its live log, cancel, webhooks (`docs/panel.md`). Next, before `v0.1.0`: plugins and
+confirming, access requests, the event log. After it: start a build, choose blocks, personas, the log through OxiUI's list operations (U.PatchOps).
 
-**One panel only** (owner, 2026-12-22). The web page at `/` and `/ui`, older than the OxiUI panel, was removed on 2026-12-23.
-Webhooks (add, list, delete) and API tokens (create, revoke, restore; administrators) are in the command line and in the
-panel.
+**One panel only** (owner, 2026-12-22): there is no second web page beside it.
 
 **The panel and the CLI grow with the project** (owner, 2026-12-22). A new feature is finished only when its place is settled in all three: the panel, the CLI for people, and the CLI for agents (`--json`):
 
@@ -405,8 +441,7 @@ Run the deployment against a real realm with Google login configured by the oper
 
 ### Cache-aware builds and CACHEPARAMS
 
-**Done and deployed (2026-12-22):** structured `cpu.caches` in the profile (sysfs, CPUID fallback); opt-in `[cache] defines = true` gives
-the `CACHEPARAMS_*` values to C, C++ and Rust; GCC gets `--param` for the L1 and L2 sizes (never clang). See `docs/koval-toml.md`.
+Works today: the measured cache sizes reach C, C++ and Rust code with `[cache] defines = true` (`docs/koval-toml.md`).
 
 **CACHEPARAMS becomes one solution of three parts** (owner, 2026-12-22): the values, ready loops, and measurement on the target. The aim: an author
 does not adapt a program to hundreds of processors and disks and keeps no tables of them in the code. The probe measures, the library computes a
@@ -450,65 +485,28 @@ Later: `koval.toml` rules on cache sizes, BOLT for code layout, and profiles sam
 
 ### SWARog integration
 
-Exceptions (`[[swarog.exception]]`, 2026-12-18): named, reasoned, expiring exceptions to the host ISA scan. Since 2026-12-22 (deployed 2026-12-23) the scan accepts CPUID guards that `swarog doctor` level 2 proves, and the key is **deprecated**: it stays only for what cannot be proven (dispatch tables, flags in heap objects or exported variables, resolvers that ask another module, 32-bit code). Proofs through ifunc resolvers and `target_clones` are accepted too (deployed 2026-12-23). The key can be removed when the rest has another answer.
+Exceptions (`[[swarog.exception]]`, 2026-12-18): named, reasoned, expiring exceptions to the host ISA scan. The scan accepts CPUID guards that `swarog doctor` level 2 proves, and the key is **deprecated**: it stays only for what cannot be proven (dispatch tables, flags in heap objects or exported variables, resolvers that ask another module, 32-bit code). Proofs through ifunc resolvers and `target_clones` are accepted too. The key can be removed when the rest has another answer.
 
-Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. In this order (2026-12-18):
+Apply SWARog between the fetch and build phases when a project's intrinsics exceed the target's ISA: detect, lower, check with the ISA scanners, record in the provenance. C, C++ and Rust work this way today
+(design, limits and results: `plugins/swarog/docs/koval-integration.md`). Open:
 
-1. **Done (2026-12-18): port the plugin to LLVM 19 and 23 first**, the versions in Koval's guest images (clang 19 in the C/C++ image, LLVM 23 in Rust 1.100.1), with the full test suite on each. A pass plugin must match the compiler's LLVM version, so this is the real blocker.
-2. **Done and deployed (2026-12-18): C/C++ integration** through `clang -fpass-plugin` in the C/C++ guest image, with what was lowered recorded in the build's provenance. This is enough for the acceptance test (Microsoft's bitnet.cpp, C++) to run through Koval. Design and status: `plugins/swarog/docs/koval-integration.md`.
-3. **Done (2026-12-19): shared rule core.** SWARog's rules are
-   `.automagicon` files (`plugins/swarog/rules/`, format and checks in
-   `plugins/swarog/docs/rules.md`), compiled into the plugin; the tables in the C++
-   code are gone. Only the `ir` layer exists; signing and the per-rule
-   provenance record follow on the same format.
-4. **Rust integration** (route decided 2026-12-18). The "now" part is
-   **implemented (2026-12-19) and deployed**, with a Rust guest image that
-   carries the plugin. Design, limits and results: `plugins/swarog/docs/koval-integration.md`,
-   section 8.
-   - **Now (implemented):** a `RUSTC_WRAPPER` adds `-Z llvm-plugins` with the SWARog plugin
-     only to codegen units for `--target` crates (never build scripts or
-     proc-macros), with `RUSTC_BOOTSTRAP=<crate name>` scoped per crate and
-     `-Z allow-features=` so no unstable language feature is enabled; never a
-     global `RUSTC_BOOTSTRAP=1`. The plugin is built against the exact LLVM
-     commit of the image's rustc, with a smoke test in the image build.
-     Incremental compilation is off for SWARog builds (the plugin's settings
-     are not part of rustc's incremental hash). Measured on Rust 1.100.1:
-     real crates (regex, memchr, sha2, ...) byte-identical results, no
-     instruction outside the target, reproducible.
-   - **Target:** a rustc built in the image against the image's own LLVM 23
-     shared library with a small patch that loads the plugin directly: no
-     `RUSTC_BOOTSTRAP`, no ABI risk.
-   - **Not now:** linker-plugin LTO (`ld.lld --load-pass-plugin`): today the
-     plugin loads but lowers nothing there (it registers only at pipeline
-     start), and running at link time it would see optimised IR the tests do
-     not cover. Revisit after SWARog gains an LTO registration with tests.
-   - Open item: code behind `is_x86_feature_detected!` and `xgetbv` checks
-     (RustCrypto `cpufeatures`): the scan accepts it when the guard is proven;
-     an intrinsic the pass cannot lower still fails a SWARog build.
-5. **Helper library and support matrix** (2026-12-18), built on the rule core: each helper is an implementation that a rule names, and the matrix is generated from the rule files. **Matrix done, helper mechanism done (2026-12-19):** `plugins/swarog/docs/support-matrix.md`, `plugins/swarog/docs/helpers.md`; the first helper is the integer FMA. Next: helpers for the hard work packages.
-6. **Afterwards**, not blocking integration: the remaining LLVM versions (16 to 18, 20 to 22), the module split, and stage 5. Ivy Bridge class targets are already covered by stages 1 to 4.
-   **Stage 5 is the full x86 compatibility matrix** (owner, 2026-12-21): every x86 instruction set
-   extension from XED's tables (Apache-2.0), grouped by generation and CPU model; a generator that
-   writes one test program per intrinsic with edge-case inputs by type (C first, Rust through
-   `core::arch` later); the native result under Intel SDE for every generation up to AVX-512, AMX and
-   AVX10, compared bit for bit with the lowered program on every rung, with the Eee PC (Pentium M, no
-   SSE3) as the real-hardware floor; AVX-512 family by family, masked forms described once in the rule
-   core. Instructions the compiler emits from generic IR are LLVM's own legalisation; inline assembly
-   and `.S` files are out of the pass's reach (see Assembly and Binary insight). Speed is secondary: the goal is the principle
-   "runs everywhere, bit for bit".
-   **5A** is the matrix and the test generator (2026-12-22): `plugins/swarog/docs/stage5-matrix.md` (generated) and
-   `plugins/swarog/docs/stage5-generator.md`. **5B** (2026-12-23) fixed what it found and added the lowerings of four
-   packages; two more followed (gather, scatter and embedded rounding; BF16 with AVX-NE-CONVERT), see
-   `plugins/swarog/docs/stage5b-*.md`. FP16 arithmetic, AMX and a few smaller sets are still refused.
-
+- **Rust, target design:** a rustc built in the image against the image's own LLVM 23 shared library, with a small patch that loads the plugin directly:
+  no `RUSTC_BOOTSTRAP`, no ABI risk. Today a `RUSTC_WRAPPER` adds the plugin for the target's crates only.
+- **Linker-plugin LTO** (`ld.lld --load-pass-plugin`): not now; the plugin lowers nothing there until it has an LTO registration with tests.
+- **Code behind checks at run time** (`is_x86_feature_detected!`, `xgetbv`): accepted when the guard is proven; an instruction the pass cannot lower still
+  fails a SWARog build.
+- **Remaining LLVM versions** (16, 17, 20 to 22) and signed rule files with a record of every rule used.
+- **What is still refused:** 16-bit floats (FP16), AMX and a few smaller sets.
 
 Verification additions (2026-12-18):
 
-- **Formal proofs with Alive2** (translation validation, MIT/Apache-2.0
-  WITH LLVM-exception): for lowering rules whose source intrinsic Alive2
-  models (58 of the 190 table entries on LLVM 18), prove the lowering
-  equivalent for all inputs, in addition to the SDE equivalence tests on
-  sampled inputs. A column in the support matrix.
+- **Proofs of the replacements** (owner, 2026-12-25; after `v0.1.0`): every path a rule can take gets a proof for all
+  inputs, or a run over all inputs, where the kind of instruction allows it. The path is chosen by the set of CPU features,
+  not by the name of a processor, so a result holds for every processor with that set. The comparison with the real
+  instruction stays. The compatibility page tells the four levels of certainty apart. A trial with 20 rules runs beside the
+  release work and holds nothing up. There is no date, and 100% is not promised. One tool is Alive2 (translation validation,
+  MIT/Apache-2.0 WITH LLVM-exception), which models the source intrinsic of 58 of the 190 table entries on LLVM 18; small
+  proved parts that rules are put together from are another way ([building blocks](../ideas/swarog-building-blocks.md)).
 - **Debug-info preservation**: run LLVM's `debugify` checks after
   `swarog-lower`, so lowered code keeps correct source locations (needed by
   `swarog doctor` and the unified graph).
@@ -557,26 +555,10 @@ Stages:
    produces identical IR before and after on the whole test corpus and the
    full test suite passes on LLVM 18, 19 and 23. Signing and the
    per-rule provenance record follow on the same format.
-2. **Link layer** with the differential sandbox test: the first SWARog Ext
-   rules. **Done and deployed (merged 2026-12-21):** link
-   rules in the same format and tool (`plugins/swarog/docs/rules.md`, "Layer link"),
-   `[swarog_ext] link` in `koval.toml` (C/C++, opt-in), `--wrap` with the
-   replacement built in the VM, the oracle (driver kind `cmp3`) run in the
-   build VM before the project's code and judged by the server against its
-   own reference, the server's disassembly of every returned binary
-   (redirected and not redirected sites, the replacement compared with the
-   oracle's driver, both from the build VM), the record in `build_metadata.swarog_ext` and provenance. Rules:
-   `ct-memcmp` (replace) and `audit-unbounded-copy` (detect). Open: signing
-   of rule files (with the ir rules), `--defsym` (reserved), project-supplied
-   rules (needed for item 6 of "Binary insight"), an oracle run in a VM of its
-   own so that its result is not a claim of the VM that ran the build.
-   Decisions on the link layer (owner, 2026-12-21): the oracle stays in the
-   build VM for KOVAL's own rules, a separate oracle VM comes with rules from
-   others; a failing oracle stops the job before the build; rules supplied by
-   projects only after rule files are signed; Makefile projects also get
-   `make LDFLAGS=...` on the command line, as `CC` already is; new driver kinds
-   only for a concrete case (first candidate: the BitNet hot kernel). The early
-   stop and the `LDFLAGS` delivery are implemented and deployed (2026-12-22).
+2. **Link layer** with the differential sandbox test: works today (`plugins/swarog/docs/rules.md`, "Layer link"; `[swarog_ext] link` in
+   `koval.toml`, C/C++, opt-in). Open: signed rule files, `--defsym` (reserved), rules supplied by projects (only after rule files are signed), and a
+   machine of its own for the comparison, so that its result is not a claim of the machine that ran the build. New driver kinds only for a
+   concrete case (first candidate: the BitNet hot kernel).
 3. Build-flag rules with `abidiff` (this is where Y2038 `-D_TIME_BITS=64`
    belongs, together with the time-travel test), then ast-grep source rules,
    then Alive2 proofs, then an LLM that only proposes rules for review.
@@ -586,12 +568,12 @@ Stages:
 Each stage is a separate piece of work with its own tests and merge (owner,
 2026-12-22). The order follows the dependencies, not the numbers:
 
-1. **R2** done and deployed (2026-12-22, `plugins/swarog/docs/runtime.md`).
+1. **R2** works today (`plugins/swarog/docs/runtime.md`).
 2. **R3** after R2: small, and it needs no state.
 3. **R1** after stage 5A and before the AVX-512 families (5B), because many
    AVX-512 forms carry their own rounding mode.
 4. **R4** after R1 and the AVX-512 families, because it also needs state shared by the whole program and is only an opt-in.
-5. **R6** (AMX tiles) after the VNNI lowerings of stage 5B, whose dot products it uses; moved before Guard (owner, 2026-12-23), after a study of the design and its speed.
+5. **R6** (AMX tiles) after the VNNI lowerings of stage 5B, whose dot products it uses; written on a branch of its own, not merged; it holds nothing up (owner, 2026-12-24).
 6. **R7** (Key Locker without its protection, only on request) after R6 (owner, 2026-12-22).
 7. **R5** (virtual `CPUID`) last, and only after a separate decision.
 
@@ -723,7 +705,7 @@ stages. In every stage the replacement is one that SWARog already tests
 against the real instruction, and the scan of the finished binary checks that
 nothing was left.
 
-- **Stage A1, inline assembly in C, C++ and Rust** (after Runtime R3; starts as
+- **Stage A1, inline assembly in C, C++ and Rust** (before `v0.1.0`, owner, 2026-12-25; starts as
   a trial): blocks made only of instructions from an allow-list (for example
   `lzcnt`, `shlx`, `pdep`) become the matching intrinsic or plain IR, and
   SWARog lowers that. The block itself names its operands and the registers it
@@ -732,7 +714,7 @@ nothing was left.
   replaced (by what, and which test proves it), refused (why), or in need of a
   proposal. A person or an AI agent may write the proposal; the comparison with
   the real instruction decides, never the author of the proposal.
-- **Stage A2, `.S` files** (after Runtime R1): LLVM's assembler parser reads
+- **Stage A2, `.S` files** (before `v0.1.0`, owner, 2026-12-25; what needs the state of Runtime R1 comes later): LLVM's assembler parser reads
   the file; each instruction the target lacks is replaced by code that saves
   the registers and flags in use, calls a function with the lowered
   instruction, and restores them. The rest of the file is not interpreted.
@@ -748,8 +730,9 @@ or a refusal. Lifting whole programs from assembly back to IR is not planned.
 
 ### One API and equal plugins
 
-Planned (owner, 2026-12-24); not built yet. Today Rust and C/C++ are built into the server, the doctor is linked into it,
-the three roles are fixed names in the code, and the panel has only screens written by hand.
+Decided on 2026-12-24, the highest priority before `v0.1.0`. In the development branch: languages describe themselves, roles come from a file, every
+route stands in one table with its right, and plugins have a package format. Still open: Rust and C/C++ are built into the server, the doctor is
+linked into it, no package can be added, and the panel has only screens written by hand.
 
 - **A small core** holds what everybody must trust: queue, sandbox, cache, signatures, users and permissions. Security
   does not depend on a plugin.
@@ -766,34 +749,30 @@ the three roles are fixed names in the code, and the panel has only screens writ
   for agents and scripts.
 - **Every plugin brings its documentation and texts**, in English and, if possible, in a second language.
 
-Steps: (1) each language describes itself and the question "is it C?" goes (P1 below); (2) role mapping, finer
-permissions and a machine-readable description of the API; (3) one manifest for every plugin, with adding and removing;
-(4) APIs of plugins and the enforced list of servers; (5) the guide for authors with a working example; (6) after
-`v0.1.0`: screens drawn from the functional descriptions, in the panel and in `koval`. The descriptions themselves are
-part of the format from the first day. Documents that describe the architecture change with the code, not
-before it.
+The steps are in the [order of work](#next). Screens drawn from the functional descriptions, in the panel and in `koval`, come after `v0.1.0`; the
+descriptions themselves are part of the format from the first day. Documents that describe the architecture change with the code, not before it.
 
 ### Plugins: what is one and what is not
 
-Checked against the decision of 2026-12-16 ("Koval is a layer, a language is a plugin") on 2026-12-22:
+Checked against the decision of 2026-12-16 ("Koval is a layer, a language is a plugin"):
 
 | Part | State |
 |---|---|
 | SWARog | a real plugin: a file the compiler loads, one per LLVM major |
 | Rules (`.automagicon`) and blocks of a build image | data and tools, not plugins |
-| Rust, C and C++ | behind one interface, but built into the server; the core still asks "is it C?" in several places and takes everything else for Rust |
+| Rust, C and C++ | behind one interface through which each describes itself, but built into the server; packages of their own before `v0.1.0` |
 | Zig, Linux kernel, OxiScript, Go | planned as plugins |
 | Queue, sandbox, cache, signatures, KOVAL Guard | core, and they stay there: security must not depend on a plugin |
 
 Order (owner, 2026-12-22):
 
-- **P1, step 1 of [one API and equal plugins](#one-api-and-equal-plugins), before `v0.1.0` (planned on 2026-12-22 for the time right after the compatibility pack, not started then):** the question "is it C?" is replaced by a description that each language gives of itself: image, kind of flags, how
-  dependencies are fetched, SWARog mode, how cache values are passed. Rust and C first, with the same results and, for one fixed server identity, the same cache keys as before.
+- **P1, done in the development branch:** each language describes itself: image, kind of flags, how dependencies are fetched, SWARog mode, how cache values
+  are passed.
 - **P2:** the Linux kernel plugin (below), first without a kernel mode of SWARog.
 - **P3:** kernel mode in SWARog, after assembly A1 and A2, because most of these instructions are in assembly. Newer system instructions get older
   equivalents where the manuals allow it. Protection (SMEP, SMAP, CET), virtualisation and enclaves are never imitated. **Only the kernel plugin can switch
   this mode on, never a project.** The kernel already adapts itself to the CPU at start, so the gain is mostly in modules from outside.
-- **P4:** plugins as separate programs (`plugins.md`), when the first one from outside the server is ready, for example OxiScript.
+- **P4:** plugins as separate programs (`plugins.md`): moved before `v0.1.0` (owner, 2026-12-24), see the [order of work](#next).
 
 ### Languages: Zig and a Linux kernel plugin
 
@@ -881,19 +860,8 @@ Design: `ideas/swarog-doctor.md` and `ideas/code-graph.md`. In this order:
    a `guarded` site itself, and the exceptions (each with an `until` naming
    this item) should be removed. Also as
    `koval doctor <binary>` with the machine's hardware profile as target.
-   Status: MVP merged into dev (2026-12-19): binaries and their library
-   closure, rule classes, guard detection level 1 (ifunc only), JSON schema 1
-   (`docs/swarog-doctor.md`). Guard detection level 2 (CPUID tests proven by
-   data flow, x86-64) merged into dev (8d3ea62, deployed 2026-12-23). The host scan
-   accepts level-2 proofs (2026-12-22, deployed 2026-12-23). Soundness pass
-   before the first release of the Action (2026-12-22, merged, deployed
-   2026-12-23): ifunc resolvers proven for what they test (level
-   1 removed), the server accepts that proof, files that cannot be read in
-   full are `not analysed` (exit 3; the server's scan fails), JSON schema 2.
-   Not yet: core files, source/IR, the SDE run, `koval doctor`.
-   First step of item 8: the GitHub Action `action/doctor` (composite, `min-cpu`
-   and `fail-on`, job summary) is merged into dev, not released; its workflow
-   `.github/workflows/doctor-action.yml` runs on GitHub and passes.
+   Works today: programs and their libraries, proofs of checks by data flow (x86-64), JSON (`docs/swarog-doctor.md`).
+   Not yet: core files, source/IR, the SDE run, `koval doctor`, and the release of the GitHub Action `action/doctor` (first step of item 8).
 2. **Function graph per build** for C, C++ and Rust, from LLVM IR and DWARF:
    per-instance instruction mix (templates and generics as definition plus
    instances), `calls` and `inlined_into` edges, stored as shards per compile
@@ -974,7 +942,6 @@ The agreed plugin contract in `plugins.md`: `oxi.toml` detection, a pinned guest
 - Reproducible guest rootfs (snapshot.debian.org pin) and a pinned musl cross toolchain for i686.
 - Build Firecracker from its signed source tag instead of trusting the release `SHA256SUMS` alone.
 - A C backend `llvm-profdata` chosen per backend (the merge currently uses the Rust toolchain's LLVM).
-- **Done and deployed (2026-12-22): `chrono` replaced with `jiff` in the server** (`core/server/src/clock.rs`). The text stored in SQLite has the same form as before (`+00:00`, 0, 3, 6 or 9 fractional digits), so old and new rows compare correctly together; the dated ignore of RUSTSEC-2026-0543 is gone from `deny.toml`.
 
 ### GitHub Actions integration
 

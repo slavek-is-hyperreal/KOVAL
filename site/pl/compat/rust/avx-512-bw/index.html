@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>AVX-512 BW w Ruście - KOVAL</title>
+<meta name="description" content="840 funkcji i to, co się z każdą dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/compat/rust/avx-512-bw/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/rust/avx-512-bw/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/rust/avx-512-bw/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="pl_PL">
+<meta property="og:title" content="AVX-512 BW w Ruście - KOVAL">
+<meta property="og:description" content="840 funkcji i to, co się z każdą dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem.">
+<meta property="og:url" content="https://koval.slavekm.pl/pl/compat/rust/avx-512-bw/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-pl.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: na komputer, który masz">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Przejdź do treści</a>
+<header>
+  <a class="logo" href="/pl/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/pl/start/">Zacznij</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/pl/start/">Zacznij</a></li><li><a href="/pl/compat/" aria-current="true">Czy zadziała?</a></li><li><a href="/pl/trust/">Bezpieczeństwo</a></li><li><a href="/pl/blog/">Blog</a></li><li><a href="/compat/rust/avx-512-bw/" hreflang="en" lang="en">English</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<svg width="0" height="0" class="defs" aria-hidden="true"><defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hatch-ground" width="7" height="7"/><rect class="hatch-line" width="3" height="7"/></pattern></defs></svg>
+<p class="crumbs"><a href="/pl/compat/">Czy zadziała?</a> › <a href="/pl/compat/rust/">Rust</a></p>
+<h1>AVX-512 BW w Ruście</h1>
+<p class="lead">840 funkcji i to, co się z każdą dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem.</p>
+<p class="dim">Co się buduje: zmierzone 24 grudnia 2026. Porównanie wyników: 22 grudnia 2026 – 25 grudnia 2026. Wydania jeszcze nie ma.</p>
+<ul class="pick pick-small"><li><b>Pentium M</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 20%, Prawie 0%, Buduje się, bez pewnego porównania 80%, Nie działa 0%"><g><title>Pewne: 20%</title><rect class="bar-sure" x="0%" y="0" width="20%" height="12"/></g><g><title>Buduje się, bez pewnego porównania: 80%</title><rect class="bar-builds" x="20%" y="0" width="80%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> się buduje, <b>20%</b> pewne</span></li><li><b>każdy x86-64</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 0%, Prawie 0%, Buduje się, bez pewnego porównania 100%, Nie działa 0%"><g><title>Buduje się, bez pewnego porównania: 100%</title><rect class="bar-builds" x="0%" y="0" width="100%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> się buduje, <b>0%</b> pewne</span></li><li><b>Core 2</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 100%, Prawie 0%, Buduje się, bez pewnego porównania 0%, Nie działa 0%"><g><title>Pewne: 100%</title><rect class="bar-sure" x="0%" y="0" width="100%" height="12"/></g></svg><span class="nums"><b>100%</b> się buduje, <b>100%</b> pewne</span></li><li><b>Ivy Bridge</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 4%, Prawie 0%, Buduje się, bez pewnego porównania 96%, Nie działa 0%"><g><title>Pewne: 4%</title><rect class="bar-sure" x="0%" y="0" width="4%" height="12"/></g><g><title>Buduje się, bez pewnego porównania: 96%</title><rect class="bar-builds" x="4%" y="0" width="96%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> się buduje, <b>4%</b> pewne</span></li><li><b>Haswell</b><svg class="bar" width="100%" height="12" role="img" aria-label="Pewne 0%, Prawie 0%, Buduje się, bez pewnego porównania 100%, Nie działa 0%"><g><title>Buduje się, bez pewnego porównania: 100%</title><rect class="bar-builds" x="0%" y="0" width="100%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> się buduje, <b>0%</b> pewne</span></li></ul>
+<h2>Funkcje według rodzaju</h2><ul><li><a href="/pl/compat/rust/avx-512-bw/arithmetic/">Arytmetyka</a> <small>268 funkcji</small></li><li><a href="/pl/compat/rust/avx-512-bw/bit-manipulation/">Operacje na bitach</a> <small>1 funkcja</small></li><li><a href="/pl/compat/rust/avx-512-bw/compare/">Porównania</a> <small>192 funkcje</small></li><li><a href="/pl/compat/rust/avx-512-bw/convert/">Konwersje</a> <small>41 funkcji</small></li><li><a href="/pl/compat/rust/avx-512-bw/load/">Odczyt z pamięci</a> <small>18 funkcji</small></li><li><a href="/pl/compat/rust/avx-512-bw/logical/">Logiczne</a> <small>16 funkcji</small></li><li><a href="/pl/compat/rust/avx-512-bw/mask/">Maski</a> <small>52 funkcje</small></li><li><a href="/pl/compat/rust/avx-512-bw/miscellaneous/">Różne</a> <small>28 funkcji</small></li><li><a href="/pl/compat/rust/avx-512-bw/move/">Przenoszenie</a> <small>12 funkcji</small></li><li><a href="/pl/compat/rust/avx-512-bw/set/">Ustawianie wartości</a> <small>12 funkcji</small></li><li><a href="/pl/compat/rust/avx-512-bw/shift/">Przesunięcia</a> <small>82 funkcje</small></li><li><a href="/pl/compat/rust/avx-512-bw/store/">Zapis do pamięci</a> <small>21 funkcji</small></li><li><a href="/pl/compat/rust/avx-512-bw/swizzle/">Przestawianie elementów</a> <small>97 funkcji</small></li></ul>
+</div>
+</main>
+<footer>
+<ul><li><a href="/pl/roadmap/">Roadmapa</a></li><li><a href="/pl/help/">Pomoc i zgłoszenia</a></li><li><a href="/pl/brand/">Księga znaku</a></li><li><a href="/pl/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a> (po angielsku)</li></ul>
+<p>Inne projekty</p><ul class="others"><li><a href="https://slavekm.pl/pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a></li></ul>
+<p>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.</p>
+</footer>
+</body>
+</html>

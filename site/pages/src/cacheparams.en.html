@@ -1,0 +1,78 @@
+<section class="k-title">
+<h1>{{cut:CACHEPARAMS}}</h1>
+<p class="k-sub">Write it once, build it for every cache</p>
+<p class="draft">Draft 2, 2026-12-22. Comments welcome on GitHub.</p>
+<p class="lead">Code that blocks a matrix product, sizes a buffer or pads against false sharing needs the cache sizes of the machine it runs on. Today every project hard-codes its own guesses, or detects them at run time, sometimes wrongly. There is no common way for a build tool to tell a project what the target has.</p>
+<p class="lead">CACHEPARAMS is a small convention for that. A plain build with no build tool involved compiles and runs with sensible defaults. A build tool that knows the target, such as KOVAL, sets a few variables, and the same code gets the measured values at compile time. Nothing in the project's build commands changes.</p>
+
+</section>
+
+<section>
+<h2>Draft 2: one solution, three parts</h2>
+<p>You should not have to adapt a program to hundreds of processors and disks. The probe measures the target, the library computes a good plan when the program is built, and the program tunes itself while it works. No tables of hardware in your code. The plan will cover the whole path of the data: disk, RAM, L3, L2, L1. How long the probe measures is a choice: a few seconds, about 30 seconds, or at most 5 minutes.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table"><table>
+  <tr><th>Part</th><th>What it does</th><th>State</th></tr>
+  <tr><td><b>A. Values</b></td><td>The build tells the program the cache sizes of the target, with safe defaults.</td><td>works in C, C++ and Rust</td></tr>
+  <tr><td><b>B. Loops</b></td><td>You write what to do with one piece of data; the library cuts the work into pieces.</td><td>designed</td></tr>
+  <tr><td><b>C. Measurement</b></td><td>The best piece size is measured on the target. The program starts from that value and checks it while it works.</td><td>designed</td></tr>
+</table></div>
+
+<h2>What we measured</h2>
+<p>How many times faster a program is when it works in pieces of 32 KB instead of in one go. Medians of 3 to 5 runs on 22 December 2026; the results of the programs were identical. The EPYC is a shared virtual server, so its numbers are less exact.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table"><table>
+  <tr><th>Job</th><th>Celeron M (Eee PC)</th><th>i5-3450</th><th>i5-3450, four copies at once</th><th>AMD EPYC (Genoa)</th></tr>
+  <tr><td>Prime numbers up to 100 million (40 million on the Celeron)</td><td>12.2&times;</td><td>11.2&times;</td><td>33.6&times;</td><td>4.0&times;</td></tr>
+  <tr><td>Join of two tables</td><td>1.8&times;</td><td>2.0&times;</td><td>2.8&times;</td><td>1.5&times;</td></tr>
+  <tr><td>Repeated smoothing of a signal</td><td>1.1&times;</td><td>2.8&times;</td><td>7.7&times;</td><td>1.9&times;</td></tr>
+</table></div>
+<ul>
+  <li>The gain comes from the pieces, not from knowing the exact size. All three processors have 32 KB of L1 memory, so a plain guess of 32 KB was as good as our rule or better.</li>
+  <li>Pieces that are too large hurt: 48 KB instead of 32 KB took away 40 to 50% of the speed in the prime number test on the Celeron and the i5.</li>
+  <li>For a matrix product with good defaults, fitted sizes brought nothing on the Celeron; values of a much larger processor made it 6 to 12% slower.</li>
+  <li>Still missing: a processor whose L1 memory is not 32 KB. Do you have one? Write on GitHub.</li>
+</ul>
+
+<h2>Part A: the values</h2>
+<p>Integers, in bytes or counts, for one core. Set as environment variables and as <code>-D</code> macros with exactly these names.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Table"><table>
+  <tr><th>Name</th><th>Meaning</th><th>Default</th></tr>
+  <tr><td><code>CACHEPARAMS_VERSION</code></td><td>Version of the convention the provider used</td><td>1</td></tr>
+  <tr><td><code>CACHEPARAMS_LINE_BYTES</code></td><td>Cache line size of L1D, a power of two</td><td>64</td></tr>
+  <tr><td><code>CACHEPARAMS_PAD_BYTES</code></td><td>Distance that avoids false sharing, a multiple of the line</td><td>= line</td></tr>
+  <tr><td><code>CACHEPARAMS_L1D_BYTES</code>, <code>_L2_BYTES</code>, <code>_L3_BYTES</code></td><td>Size of one instance of that cache</td><td>32768, 262144, 2097152</td></tr>
+  <tr><td><code>CACHEPARAMS_L1D_WAYS</code>, <code>_L2_WAYS</code>, <code>_L3_WAYS</code></td><td>Associativity</td><td>8, 8, 16</td></tr>
+  <tr><td><code>CACHEPARAMS_L1D_SHARERS</code>, <code>_L2_SHARERS</code>, <code>_L3_SHARERS</code></td><td>Logical CPUs sharing one instance; one thread's share is bytes / sharers</td><td>1</td></tr>
+</table></div>
+
+<h2>Rules</h2>
+<ul>
+  <li><b>Unknown is not an error.</b> An unset value, or 0, means "unknown" and the default is used. An empty or non-decimal value is a compile error, so garbage never passes silently.</li>
+  <li><b>Speed only.</b> The values may change speed, never correctness, a public ABI or a file format. Apply them to the whole build tree, never to installed headers.</li>
+  <li><b>Hybrid CPUs</b> (performance and efficiency cores): the provider reports values safe for every core the program may run on, the smallest sizes and ways, the largest line, padding and sharing.</li>
+  <li><b>The target, not the build host.</b> Values describe the machine the program is built for. A project must not measure the build host in its build script.</li>
+  <li><b>Reproducible.</b> The values are build inputs like compiler flags. A build cache keys on the normalised set of values, so machines with the same caches share one build.</li>
+  <li><b>Versioning.</b> <code>CACHEPARAMS_VERSION</code> changes only when the meaning of an existing name changes. New names do not change it, and a name is never reused.</li>
+</ul>
+
+<h2>How a project uses it</h2>
+<p>C and C++: include one header that supplies the defaults.</p>
+<pre tabindex="0" role="region" aria-label="Code">#include "cacheparams.h"
+enum { KC = CACHEPARAMS_L1D_BYTES / 2 / sizeof(double) / 8 };
+struct alignas(CACHEPARAMS_PAD_BYTES) Counter { long n; };</pre>
+<p>Rust: a tiny crate with no dependencies and no build script. Cargo rebuilds by itself when the values change.</p>
+<pre tabindex="0" role="region" aria-label="Code">const KC: usize = cacheparams::L1D_BYTES / 2 / 8 / 8;
+struct Panel&lt;const K: usize&gt;([f64; K]);
+type P = Panel&lt;KC&gt;;</pre>
+<p><code>CACHEPARAMS_MEASURED</code> (C) and <code>cacheparams::MEASURED</code> (Rust) say whether a provider gave the values, so a library can fall back to its own run-time detection when it did not.</p>
+
+<h2>How a build tool provides it</h2>
+<ol>
+  <li>Environment variables with the names above. That is the whole interface for Rust.</li>
+  <li><code>-D</code> macros for C and C++, best through a compiler wrapper (<code>CC</code>, <code>CXX</code>). Plain <code>CFLAGS</code> are not reliable: CMake reads them only at the first configure and ignores <code>CPPFLAGS</code>, and <code>make CFLAGS=...</code> replaces them.</li>
+  <li>Optionally, the same values in the compiler's own terms: GCC <code>--param l1-cache-size</code> (in KiB) or LLVM Polly's cache options (in bytes).</li>
+</ol>
+
+<h2>Status</h2>
+<p>Draft 2. Part A is ready in the <a href="https://github.com/slavek-is-hyperreal/KOVAL/tree/main/cacheparams">KOVAL repository</a> under MIT or Apache-2.0, with a conformance test, and KOVAL gives the values to builds when a project asks for them. Everything written for Draft 1 stays valid. Parts B and C are built next, step by step; the steps are on the <a href="/roadmap/">roadmap</a>, the full text is in the <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/cacheparams/SPEC.md">specification</a>.</p>
+<p>The convention will be called stable when tuned loops stay within 5% of the best possible size on at least three processors, one of them with an L1 memory other than 32 KB. If a fixed 32 KB turns out to be as good everywhere, we will say so and reduce the convention to that advice.</p>
+</section>

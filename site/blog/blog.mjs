@@ -19,17 +19,15 @@ const SLUG = /^(\d{4}-\d{2}-\d{2})-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const T = {
   en: {
-    prefix: '', title: 'Dev blog', feedTitle: 'KOVAL dev blog', feed: 'Atom feed', rss: 'RSS', roadmap: 'Roadmap', compat: 'Compatibility', other: 'Polski', nav: 'Projects',
+    prefix: '', title: 'Dev blog', feedTitle: 'KOVAL dev blog', feed: 'Atom feed', rss: 'RSS', table: 'Table', code: 'Code',
     desc: 'Notes from the development of KOVAL and SWARog: what works, what was measured, and what did not get faster.',
-    back: 'All posts', home: '/', slavekm: 'https://slavekm.pl/', oxiui: 'https://oxiui.slavekm.pl/', oxiscript: 'https://oxiscript.slavekm.pl/',
-    footer: 'KOVAL and SWARog, MIT licence. No cookies, no trackers.',
+    back: 'All posts',
     months: ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
   },
   pl: {
-    prefix: '/pl', title: 'Blog deweloperski', feedTitle: 'KOVAL: blog deweloperski', feed: 'Kanał Atom', rss: 'Kanał RSS', roadmap: 'Roadmapa', compat: 'Zgodność', other: 'English', nav: 'Projekty',
+    prefix: '/pl', title: 'Blog deweloperski', feedTitle: 'KOVAL: blog deweloperski', feed: 'Kanał Atom', rss: 'Kanał RSS', table: 'Tabela', code: 'Kod',
     desc: 'Notatki z budowy KOVAL i SWARoga: co działa, co zmierzono i co nie przyspieszyło.',
-    back: 'Wszystkie wpisy', home: '/pl/', slavekm: 'https://slavekm.pl/pl/', oxiui: 'https://oxiui.slavekm.pl/pl/', oxiscript: 'https://oxiscript.slavekm.pl/pl/',
-    footer: 'KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.',
+    back: 'Wszystkie wpisy',
     months: ['stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września', 'października', 'listopada', 'grudnia'],
   },
 };
@@ -161,46 +159,24 @@ const ATOM_ICON = icon('<g fill="none" stroke="currentColor"><ellipse cx="8" cy=
 const RSS_ICON = icon('<g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/>');
 const feedLinks = (lang) => `<a class="feed" href="${feedUrl(lang)}">${ATOM_ICON}${T[lang].feed}</a> / <a class="feed" href="${rssUrl(lang)}">${RSS_ICON}${T[lang].rss}</a>`;
 
+/** On a page every box that scrolls has a name, for people who hear the page; the feeds do without. */
+const named = (lang, body) => body.replace(/<div class="table-scroll" tabindex="0">/g, `<div class="table-scroll" tabindex="0" role="region" aria-label="${T[lang].table}">`)
+  .replace(/<pre tabindex="0">/g, `<pre tabindex="0" role="region" aria-label="${T[lang].code}">`);
+
 const dateHtml = (lang, date, time) => {
   const [y, m, d] = date.split('-').map(Number);
   return `<time datetime="${warsawIso(date, time)}">${d} ${T[lang].months[m - 1]} ${y}, ${time}</time>`;
 };
 const byline = (lang, date, time) => `<p class="byline">${esc(AUTHOR)} &middot; ${dateHtml(lang, date, time)}</p>`;
 
+// Head, menu and footer of every page of the site, written by site/pages/pages.py (site/pages/frame.py).
+const FRAME = JSON.parse(fs.readFileSync(new URL('../pages/frame.json', import.meta.url), 'utf8'));
+
 function layout(lang, slug, title, desc, main) {
-  const t = T[lang];
-  const otherLang = lang === 'en' ? 'pl' : 'en';
-  return `<!doctype html>
-<html lang="${lang}">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title>
-<meta name="description" content="${esc(desc)}">
-<link rel="canonical" href="${ORIGIN}${blogUrl(lang, slug)}">
-${LANGS.map((l) => `<link rel="alternate" hreflang="${l}" href="${ORIGIN}${blogUrl(l, slug)}">`).join('\n')}
-<link rel="alternate" type="application/atom+xml" title="${esc(t.feedTitle)}" href="${feedUrl(lang)}">
-<link rel="alternate" type="application/rss+xml" title="${esc(t.feedTitle)} (RSS)" href="${rssUrl(lang)}">
-<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
-<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
-<link rel="apple-touch-icon" href="/logo/icon-180.png">
-<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
-<meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="/style.css">
-</head>
-<body>
-<nav class="projects" aria-label="${t.nav}">${t.nav}: <a href="${t.slavekm}">slavekm.pl</a><a href="${t.oxiui}">OxiUI</a><a href="${t.oxiscript}">OxiScript</a><a href="${t.home}" aria-current="true">KOVAL</a></nav>
-<header>
-  <a class="brand" href="${t.home}"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
-  <nav><a href="${blogUrl(lang)}" aria-current="${slug ? 'true' : 'page'}">Blog</a><a href="${t.home}compat/">${t.compat}</a><a href="${t.home}roadmap/">${t.roadmap}</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="${blogUrl(otherLang, slug)}" hreflang="${otherLang}" lang="${otherLang}">${t.other}</a></nav>
-</header>
-<main>
-${main}
-</main>
-<footer>${t.footer} <a href="${t.slavekm}">slavekm.pl</a></footer>
-</body>
-</html>
-`;
+  const values = { title: esc(title), desc: esc(desc), slug: slug ? `${slug}/` : '', kind: slug ? 'article' : 'website', main };
+  let page = FRAME[lang].replace(/\{\{(title|desc|slug|kind|main)\}\}/g, (_, k) => values[k]);
+  if (!slug) page = page.replace(' aria-current="true"', ' aria-current="page"');
+  return page;
 }
 
 /** ISO time in Warsaw, with that day's offset (CET or CEST). */
@@ -289,7 +265,7 @@ export function build(siteDir = SITE_DIR) {
       return `<article class="post-item"><h2><a href="${blogUrl(lang, p.slug)}">${esc(v.title)}</a></h2>${byline(lang, p.date, p.time)}<p>${esc(v.summary)}</p></article>`;
     });
     out.set(`${rel(blogUrl(lang))}index.html`, layout(lang, '', `${t.feedTitle}`, t.desc,
-      `<h1>${t.title}</h1>\n<p class="lead">${esc(t.desc)}</p>\n<p class="feeds">${feedLinks(lang)}</p>\n${items.join('\n')}`));
+      `<section class="k-title"><h1>${FRAME.headline[lang]}</h1>\n<p class="lead">${esc(t.desc)}</p>\n<p class="feeds">${feedLinks(lang)}</p>\n${items.join('\n')}</section>`));
     for (const p of posts) {
       const v = p.text[lang];
       const found = [];
@@ -297,7 +273,7 @@ export function build(siteDir = SITE_DIR) {
       links.push(...found.map((url) => ({ url, where: `${p.slug}/${lang}.md` })));
       bodies.set(`${lang}/${p.slug}`, body);
       out.set(`${rel(blogUrl(lang, p.slug))}index.html`, layout(lang, p.slug, `${v.title} - KOVAL`, v.summary,
-        `<p class="crumbs"><a href="${blogUrl(lang)}">${t.title}</a></p>\n<h1>${esc(v.title)}</h1>\n${byline(lang, p.date, p.time)}\n<article class="post-body">\n${body}\n</article>\n<p class="post-links"><a href="${blogUrl(lang)}">${t.back}</a> &middot; ${feedLinks(lang)}</p>`));
+        `<div class="k-flow"><p class="crumbs"><a href="${blogUrl(lang)}">${t.title}</a></p>\n<h1>${esc(v.title)}</h1>\n${byline(lang, p.date, p.time)}\n<article class="post-body">\n${named(lang, body)}\n</article>\n<p class="post-links"><a href="${blogUrl(lang)}">${t.back}</a> &middot; ${feedLinks(lang)}</p></div>`));
     }
     out.set(rel(feedUrl(lang)), feed(lang, posts, bodies));
     out.set(rel(rssUrl(lang)), rss(lang, posts, bodies));
