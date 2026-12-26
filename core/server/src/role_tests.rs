@@ -967,7 +967,7 @@ async fn names_in_the_list_of_accounts_are_one_clean_line() {
     let id = shown().await.0;
     assert_eq!(ask(&app, "DELETE", &format!("/admin/tokens/{id}"), &admin, Value::Null).await.status, 204);
     assert_eq!(get(&app, "/whoami", &named("other")).await.status, 401);
-    assert_eq!(shown().await.1, format!("oidc:{}", "x".repeat(64)));
+    assert_eq!(shown().await.1, format!("oidc:{}…", "x".repeat(63)));
     conn.lock().unwrap().execute("UPDATE tokens SET name = 'oidc:a' || char(27) || 'b' WHERE id = ?1", [id]).unwrap();
     assert_eq!(shown().await.1, "oidc:ab");
 }

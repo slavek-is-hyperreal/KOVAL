@@ -225,6 +225,8 @@ fn what(r: &Record) -> Text {
         "request.closed" => text!("request for access {n} closed", n = n(r.grant)),
         "password.wrong" => text!("wrong invitation password"),
         "break_glass.made" => text!("break-glass token made"),
+        "factor.code" => text!("one-time code for a second factor made"),
+        "account.unblocked" => about(text!("account unblocked on the server")),
         "roles.loaded" => text!("role file taken"),
         "roles.refused" => text!("role file refused"),
         "key.made" => text!("new signing key {key}", key = id(&r.key)),
