@@ -187,6 +187,11 @@ public:
     if (Q) {
       mix(1), mix(S);
       here().Pending.push_back(S);
+      if (!C.Write && isExec(getCurrentSectionOnly())) {
+        std::vector<Entry> &Code = Flow[getCurrentSectionOnly()];
+        if (LabelAt.try_emplace(S, std::make_pair(&Code, Code.size())).second)
+          LabelOrder.push_back(S);
+      }
       if (Subsections())
         refuseFile("the order of the code is changed by subsections", Loc);
     }
@@ -246,7 +251,7 @@ public:
   void emitNops(int64_t Bytes, int64_t Max, SMLoc Loc, const MCSubtargetInfo &ST) override {
     Outermost Q(*this);
     if (Q)
-      mix(8), mix(Bytes), mix(Max);
+      mix(8), mix(Bytes), mix(Max), padding();
     MCELFStreamer::emitNops(Bytes, Max, Loc, ST);
   }
 #if LLVM_VERSION_MAJOR >= 22
@@ -256,7 +261,7 @@ public:
 #endif
     Outermost Q(*this);
     if (Q)
-      mix(9), mix(A.value()), mix(V), mix(Len), mix(Max), here().Aligned = true;
+      mix(9), mix(A.value()), mix(V), mix(Len), mix(Max), here().Aligned = true, padding();
     MCELFStreamer::emitValueToAlignment(A, V, Len, Max);
   }
 #if LLVM_VERSION_MAJOR >= 22
@@ -266,7 +271,7 @@ public:
 #endif
     Outermost Q(*this);
     if (Q)
-      mix(10), mix(A.value()), mix(Max), here().Aligned = true;
+      mix(10), mix(A.value()), mix(Max), here().Aligned = true, padding();
     MCELFStreamer::emitCodeAlignment(A, ST, Max);
   }
   void emitValueToOffset(const MCExpr *O, unsigned char V, SMLoc Loc) override {
@@ -325,20 +330,28 @@ public:
     int64_t Reg = 0;
     bool Raw = false;
     SmallVector<int64_t, 6> Ruled; // registers the file has said where to find
+    SmallVector<std::pair<int64_t, int64_t>, 2> Moved; // the caller's value of the first is in the second
   };
-  void rule(int64_t R) { cfa().Ruled.push_back(R); }
+  void unrule(int64_t R) {
+    llvm::erase(cfa().Ruled, R);
+    llvm::erase_if(cfa().Moved, [&](auto &X) { return X.first == R; });
+  }
+  void rule(int64_t R) { unrule(R), cfa().Ruled.push_back(R); }
   void emitCFIOffset(int64_t R, int64_t O, SMLoc L = {}) override { rule(R), MCELFStreamer::emitCFIOffset(R, O, L); }
   void emitCFIRelOffset(int64_t R, int64_t O, SMLoc L) override { rule(R), MCELFStreamer::emitCFIRelOffset(R, O, L); }
-  void emitCFIRegister(int64_t R, int64_t O, SMLoc L = {}) override { rule(R), MCELFStreamer::emitCFIRegister(R, O, L); }
+  void emitCFIRegister(int64_t R, int64_t O, SMLoc L = {}) override {
+    rule(R), cfa().Moved.push_back({R, O});
+    MCELFStreamer::emitCFIRegister(R, O, L);
+  }
   void emitCFIUndefined(int64_t R, SMLoc L = {}) override { rule(R), MCELFStreamer::emitCFIUndefined(R, L); }
-  void emitCFISameValue(int64_t R, SMLoc L = {}) override { llvm::erase(cfa().Ruled, R), MCELFStreamer::emitCFISameValue(R, L); }
-  void emitCFIRestore(int64_t R, SMLoc L = {}) override { llvm::erase(cfa().Ruled, R), MCELFStreamer::emitCFIRestore(R, L); }
+  void emitCFISameValue(int64_t R, SMLoc L = {}) override { unrule(R), MCELFStreamer::emitCFISameValue(R, L); }
+  void emitCFIRestore(int64_t R, SMLoc L = {}) override { unrule(R), MCELFStreamer::emitCFIRestore(R, L); }
   /// The register of the current frame, and whether raw bytes may have changed it. A new
   /// frame starts at the stack pointer.
   CfaState &cfa() {
     if (size_t K = getDwarfFrameInfos().size(); K != Frames) {
       Frames = K;
-      Cfa = {spDwarf(), false, {}};
+      Cfa = {spDwarf(), false, {}, {}};
       CfaStack.clear();
     }
     return Cfa;
@@ -463,10 +476,7 @@ private:
   /// between a label and the instruction it names.
   struct Place {
     SmallVector<const MCSymbol *, 8> Pending, Open; // labels before nothing yet, before data only
-    int LastCall = -1;  // the call just before, in Calls
-    int Popped = -1;    // the call whose return address was just taken from the stack
     bool PrefixIsRep = false;
-    bool Pushed = false; // the instruction before put a value where `ret` takes its address
     bool Aligned = false; // since the last bytes
     Before Pred = Nothing;
     bool Falls = false; // control flow reaches what comes next
@@ -483,9 +493,30 @@ private:
     SMLoc Loc;
   };
   static constexpr size_t MaxRun = 1 << 16;
-  /// A call of a label. Its return address is an address of code: whoever reads it must
-  /// continue with a distance the assembler computes.
-  struct Call { const MCSymbol *To; SMLoc Loc; bool Read = false, Symbolic = false; };
+  /// What an instruction does to return addresses (Returns.inc).
+  struct Step {
+    enum Kind : uint8_t { Nothing, Uses, Copy, Push, Pop, Load, Store, Forget, Call, Jump, AnyJump, Ret, Stop } K = Nothing;
+    bool Falls = false, Out = false;
+    int Reg = NoGPR, Base = NoGPR; // Reg = Base + Off; or loaded from, stored to that address
+    int64_t Off = 0;
+    unsigned Kills = 0, Read = 0, Adjusted = 0; // registers by their bits
+    const MCExpr *E = nullptr;
+    const MCSymbol *To = nullptr;
+    SMLoc Loc;
+    int Id = 0;
+  };
+  /// One instruction, a piece of raw bytes, or padding.
+  struct Entry { std::vector<Step> Steps; int Run = -1; };
+  struct Val;
+  struct FlowState;
+  void padding() {
+    if (!C.Write && isExec(getCurrentSectionOnly()))
+      Flow[getCurrentSectionOnly()].emplace_back();
+  }
+  void steps(const MCInst &I, std::vector<Step> &Out);
+  int thunk(const MCSymbol *S) const;
+  bool fromThere(const MCExpr *E, const std::vector<Entry> &Code, size_t Here, int From);
+  void followReturns(const DenseSet<const MCSymbol *> &Taken);
   Place &here() { return Places[getCurrentSectionOnly()]; }
 
   const MCSectionELF *sectionELF() { return static_cast<const MCSectionELF *>(getCurrentSectionOnly()); }
@@ -518,6 +549,10 @@ private:
         R.Labels.append(H.Pending.begin(), H.Pending.end());
         R.Loc = getStartTokLoc();
         H.Run = Runs.size() - 1;
+        if (!C.Write) {
+          Flow[getCurrentSectionOnly()].emplace_back();
+          Flow[getCurrentSectionOnly()].back().Run = H.Run;
+        }
       }
       Run &R = Runs[H.Run];
       uint64_t Take = std::min<uint64_t>(Size, MaxRun - std::min(MaxRun, R.Bytes.size()));
@@ -535,8 +570,6 @@ private:
     bool Prefix = Last == 0x26 || Last == 0x2e || Last == 0x36 || Last == 0x3e || (Last >= 0x64 && Last <= 0x67) ||
                   Last == 0xf0 || Last == 0xf2 || Last == 0xf3 || (Last >= 0x40 && Last <= 0x4f);
     H.Pred = Prefix ? Data : Nothing;
-    H.LastCall = H.Popped = -1;
-    H.Pushed = false;
   }
   void use(const MCExpr *E, SMLoc Loc, Use::Kind K) {
     if (!C.Write)
@@ -549,7 +582,7 @@ private:
     }
   }
   static bool split(const MCExpr *E, Terms &T, int Sign, unsigned Depth);
-  void note(const MCInst &I, const MCInstrDesc &D, StringRef Name, Place &H);
+  void note(const MCInst &I, const MCInstrDesc &D);
   Site classify(const MCInst &I);
   void need(const MCInst &I, Site &S) const;
   static bool hasMemory(const MCInst &I) {
@@ -647,7 +680,8 @@ private:
   bool rewrite(const MCInst &I, const Site &S, bool Dry, std::string &Why) {
     return isXmmRule(*S.R) ? expandXmm(I, S, Dry, Why) : expand(I, S, Dry, Why);
   }
-  bool callersValue(int R);
+  SmallVector<int64_t, 2> callersValues(MCOperand Reg);
+  void describe(MCOperand Reg, int64_t Off);
   void begin(ArrayRef<int> Scratch, ArrayRef<int> Dst, bool ExtraSlot);
   void leave();
   void read(unsigned Bits, int To, const Source &S);
@@ -688,8 +722,10 @@ private:
   DenseMap<const MCSymbol *, Item> After;
   std::vector<Use> Uses;
   std::vector<Run> Runs;
-  std::vector<Call> Calls;
-  DenseSet<const MCSymbol *> ReadsReturn;           // labels where a return address is read
+  std::vector<const MCSymbol *> Calls;              // labels called
+  std::map<const MCSection *, std::vector<Entry>> Flow;
+  DenseMap<const MCSymbol *, std::pair<std::vector<Entry> *, size_t>> LabelAt; // the entry after a label
+  std::vector<const MCSymbol *> LabelOrder;
   DenseMap<const MCSymbol *, unsigned> MemorySites; // the label just before a site with an address
   DenseMap<const MCSymbol *, unsigned> Seen;
   DenseMap<const MCSection *, unsigned> Sections;
@@ -697,6 +733,8 @@ private:
   unsigned Nested = 0;
   SMLoc ComputedLoc;
   bool ComputedJump = false, ComputedCall = false;
+  bool Unproven = false;   // a `ret` with an address that could not be followed
+  bool ReturnRead = false; // a return address is taken from the stack
   CfaState Cfa;
   size_t Frames = 0;
   SmallVector<CfaState, 4> CfaStack;
@@ -709,7 +747,6 @@ private:
   int64_t Frame = 0;
   XPlan XP;
   bool Described = false; // the unwinder was told where saved registers are
-  int64_t dwarf(int G) const { return getContext().getRegisterInfo()->getDwarfRegNum(N.reg(G, C.Is64 ? 64 : 32), true); }
   bool Captured = false; // captureFlags left a word below the stack pointer
   SmallVector<std::pair<int, int>, 8> Saved;
 };
@@ -875,20 +912,20 @@ inline Site Rewriter::classify(const MCInst &I) {
   const char *Other = Form.contains("_EVEX") || Form.contains("_NF") || Form.contains("_ND") ? "egpr"
                       : Low == "bextri"                                                      ? "tbm"
                                                                                              : nullptr;
-  if (Other && (S.R || Low == "bextri")) {
+  if (Other && (S.R || Low == "bextri" || Low == "crc")) {
     S.R = nullptr;
     if (!C.Target.checkFeatures(std::string("+") + Other)) {
-      S.Mnemonic = Low;
+      S.Mnemonic = Low == "crc" ? "crc32" : Low;
       S.Refused = std::string("it needs ") + (Other[0] == 'e' ? "apxf" : Other) + " and has no replacement in assembly yet";
     }
     return S;
   }
   // Opcode names of vector instructions differ between versions of LLVM: by the mnemonic, and
-  // not for MMX registers. The register form of pextrw is SSE2.
+  // not for MMX registers. The register form of pextrw is SSE2, but its second encoding is SSE4.1.
   if (!S.R && !Name.starts_with("MMX_")) {
     StringRef M = mnemonic(I);
     for (const Rule &R : C.Rules)
-      if (isXmmRule(R) && M == R.Mnemonic && !(M == "pextrw" && I.getNumOperands() < 5))
+      if (isXmmRule(R) && M == R.Mnemonic && !(M == "pextrw" && I.getNumOperands() < 5 && !Name.contains("_REV")))
         S.R = &R;
     if (S.R) {
       Low = M.str();
@@ -909,11 +946,10 @@ inline Site Rewriter::classify(const MCInst &I) {
 }
 
 /// First pass: what an instruction says about addresses of code.
-inline void Rewriter::note(const MCInst &I, const MCInstrDesc &D, StringRef Name, Place &H) {
+inline void Rewriter::note(const MCInst &I, const MCInstrDesc &D) {
   const bool Branch = D.isBranch() || D.isCall();
   const bool Indirect = !D.isReturn() && Branch && I.getNumOperands() && !I.getOperand(0).isExpr() && !I.getOperand(0).isImm();
-  bool Symbolic = false, Through = false;
-  int This = -1;
+  bool Through = false;
   for (unsigned K = 0; K < I.getNumOperands(); ++K) {
     const MCOperand &O = I.getOperand(K);
     const bool Pc = O.isReg() && N.isPC(O.getReg()) && K + 3 < I.getNumOperands();
@@ -921,7 +957,6 @@ inline void Rewriter::note(const MCInst &I, const MCInstrDesc &D, StringRef Name
       refuseFile("an address is written as a distance from the instruction pointer", At);
     if (!O.isExpr())
       continue;
-    Symbolic = true;
     const bool FromPc = K >= 3 && I.getOperand(K - 3).isReg() && N.isPC(I.getOperand(K - 3).getReg());
     if (FromPc)
       use(O.getExpr(), At, Use::PcRelative);
@@ -932,39 +967,16 @@ inline void Rewriter::note(const MCInst &I, const MCInstrDesc &D, StringRef Name
       use(O.getExpr(), At, Branch ? Use::Jump : Use::Inst);
     }
     if (D.isCall() && !Indirect)
-      if (auto *E = dyn_cast<MCSymbolRefExpr>(O.getExpr())) {
-        This = Calls.size();
-        Calls.push_back({&E->getSymbol(), At});
-      }
+      if (auto *E = dyn_cast<MCSymbolRefExpr>(O.getExpr()))
+        Calls.push_back(&E->getSymbol());
   }
   if (Branch && !D.isReturn() && I.getNumOperands() && I.getOperand(0).isImm())
     refuseFile("a jump to an address written as a number", At);
-  auto top = [&](unsigned From) { // (%rsp)
-    return I.getNumOperands() >= From + 5 && I.getOperand(From).isReg() && N.gpr(I.getOperand(From).getReg()) == SP &&
-           I.getOperand(From + 3).isImm() && I.getOperand(From + 3).getImm() == 0 && !I.getOperand(From + 2).getReg();
-  };
-  const bool Returns = D.isReturn() && H.Pushed;
-  if ((Indirect && !Through) || Returns) {
-    (D.isCall() && !D.isReturn() ? ComputedCall : ComputedJump) = true;
+  if (Indirect && !Through) {
+    (D.isCall() ? ComputedCall : ComputedJump) = true;
     if (!ComputedLoc.isValid())
       ComputedLoc = At;
   }
-  H.Pushed = Name.starts_with("PUSH") || Name.starts_with("XCHG") || (Name.starts_with("MOV") && top(0)) ||
-             (Name.starts_with("ADD") && top(0)) || (Name.starts_with("SUB") && top(0));
-  // The return address of a call, read by the callee or just after it.
-  if (H.Popped >= 0)
-    Calls[H.Popped].Symbolic = Symbolic;
-  if (H.LastCall >= 0 && !Calls[H.LastCall].Read)
-    Calls[H.LastCall].Symbolic = Symbolic;
-  H.Popped = -1;
-  const bool Reads = Name.starts_with("POP") || (Name.starts_with("MOV") && top(1));
-  if (Reads && !H.Pending.empty()) {
-    for (const MCSymbol *S : H.Pending)
-      ReadsReturn.insert(S);
-    if (H.LastCall >= 0 && is_contained(H.Pending, Calls[H.LastCall].To))
-      Calls[H.LastCall].Read = true, H.Popped = H.LastCall;
-  }
-  H.LastCall = This;
 }
 
 inline void Rewriter::emitInstruction(const MCInst &I, const MCSubtargetInfo &ST) {
@@ -1008,7 +1020,11 @@ inline void Rewriter::emitInstruction(const MCInst &I, const MCSubtargetInfo &ST
   H.Run = -1;
   for (const MCSymbol *S : H.Pending)
     After[S].Code = true;
-  note(I, D, Name, H);
+  note(I, D);
+  if (isExec(Sec)) {
+    Flow[Sec].emplace_back();
+    steps(I, Flow[Sec].back().Steps);
+  }
 
   Site S = classify(I);
   // `rep bsr` is another spelling of lzcnt: compilers write it for nothing else. `rep bsf` is
@@ -1070,7 +1086,7 @@ inline void Rewriter::finishPlan() {
   const char *ByHand = "the address of code is computed: the distances in it may be counted by hand";
   // Addresses of code the program can get hold of.
   bool Known = false;
-  DenseSet<const MCSymbol *> Jumped;
+  DenseSet<const MCSymbol *> Jumped, Taken;
   auto exec = [](const MCSymbol *S) { return S->isInSection() && isExec(&S->getSection()); };
   auto code = [&](const MCSymbol *S) {
     auto F = After.find(S);
@@ -1089,6 +1105,13 @@ inline void Rewriter::finishPlan() {
         refuseFile("an address is written as a distance from the instruction pointer", U.Loc);
       continue; // the same expression is also there as Inst, Jump or Table
     }
+    // $_GLOBAL_OFFSET_TABLE_+(.-1b): the labels are a distance, not an address.
+    int Net = 0;
+    bool Got = false;
+    for (auto [S, Sign] : T.Syms)
+      Got |= S->getName() == "_GLOBAL_OFFSET_TABLE_" && Sign == 1, Net += exec(S) ? Sign : 0;
+    if (Got && Net == 0 && !T.Odd && T.K == 0 && U.K == Use::Inst)
+      continue;
     for (auto [S, Sign] : T.Syms) {
       if (U.K == Use::Table && S->isInSection() &&
           (static_cast<const MCSectionELF &>(S->getSection()).getFlags() & ELF::SHF_WRITE)) {
@@ -1104,6 +1127,8 @@ inline void Rewriter::finishPlan() {
         continue;
       if (U.K == Use::Jump)
         Jumped.insert(S);
+      else
+        Taken.insert(S);
       if (U.K == Use::Inst || U.K == Use::Table) {
         Known = true;
         if (type(S) != ELF::STT_FUNC && S->isTemporary())
@@ -1118,13 +1143,10 @@ inline void Rewriter::finishPlan() {
       }
     }
   }
-  for (const Call &X : Calls) {
-    const bool Read = X.Read || ReadsReturn.count(X.To);
-    if (Read && !X.Symbolic)
-      refuseFile(ByHand, X.Loc);
-    Known |= Read || (ComputedJump && X.To->isInSection());
-  }
-  if ((ComputedJump || ComputedCall) && Known)
+  followReturns(Taken);
+  const bool Named = Known; // an address of code has a name in the file
+  Known |= ReturnRead || (ComputedJump && any_of(Calls, [](const MCSymbol *S) { return S->isInSection(); }));
+  if (((ComputedJump || ComputedCall) && Known) || (Unproven && Named))
     refuseFile(ByHand, ComputedLoc);
 
   for (size_t K = Runs.size(); K-- > 0;) // they run into the ones that follow
@@ -1143,5 +1165,6 @@ inline void Rewriter::finishPlan() {
 }
 } // namespace swarog_asm
 
+#include "Returns.inc"
 #include "Sequences.inc"
 #include "Xmm.inc"

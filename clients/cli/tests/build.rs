@@ -403,6 +403,10 @@ fn extraction_refuses_what_leaves_the_directory_or_is_not_a_file() {
     let (d, o) = extract("trailing", &gzip(&tar));
     assert!(text(&o).contains("after its end"), "{}", text(&o));
     assert_eq!(files(&d), ["j1.tar.gz"]);
+    // Something else behind the end mark.
+    let (d, o) = extract("more", &gzip(&[good(), vec![0; 1024], entry("b", b'0', "", b"y")].concat()));
+    assert!(text(&o).contains("after its end"), "{}", text(&o));
+    assert_eq!(files(&d), ["j1.tar.gz"]);
     // Cut short: no end blocks.
     let (d, o) = extract("short", &gzip(&good()));
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));

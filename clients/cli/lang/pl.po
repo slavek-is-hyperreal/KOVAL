@@ -21,10 +21,6 @@ msgid "cannot run gzip, which unpacking needs: {e}"
 msgstr "nie da się uruchomić programu gzip, potrzebnego do rozpakowania: {e}"
 
 #: clients/cli/src/archive.rs
-msgid "there is data after its end"
-msgstr "są dane za jego końcem"
-
-#: clients/cli/src/archive.rs
 msgid "the compressed data is damaged"
 msgstr "skompresowane dane są uszkodzone"
 
@@ -55,6 +51,18 @@ msgstr "jedna z nazw jest za długa"
 #: clients/cli/src/archive.rs
 msgid "a pax header is malformed"
 msgstr "nagłówek pax jest błędny"
+
+#: clients/cli/src/archive.rs
+msgid "it holds a sparse file ('{key}'), which programs unpack differently"
+msgstr "zawiera plik rzadki ('{key}'), który programy rozpakowują różnie"
+
+#: clients/cli/src/archive.rs
+msgid "an entry has two records for its name"
+msgstr "jeden wpis ma dwa zapisy nazwy"
+
+#: clients/cli/src/archive.rs
+msgid "there is data after its end"
+msgstr "są dane za jego końcem"
 
 #: clients/cli/src/archive.rs
 msgid "a header has a wrong checksum"
@@ -1219,6 +1227,10 @@ msgid "the address is not https, or it has a user name"
 msgstr "adres nie jest https albo zawiera nazwę użytkownika"
 
 #: clients/cli/src/pin.rs
+msgid "the address is not written plainly: only ASCII characters, and the host as it is"
+msgstr "adres nie jest zapisany wprost: tylko znaki ASCII i nazwa serwera taka, jaka jest"
+
+#: clients/cli/src/pin.rs
 msgid "the name {host} cannot be resolved"
 msgstr "nie da się ustalić adresu IP nazwy {host}"
 
@@ -1247,12 +1259,8 @@ msgid "the download is redirected to a temporary address, which cannot be named;
 msgstr "pobieranie jest przekierowane na adres tymczasowy, którego nie da się wpisać; podaj źródło przez git i commit albo inny jego adres"
 
 #: clients/cli/src/pin.rs
-msgid "the download is too large or takes too long"
-msgstr "plik jest za duży albo pobieranie trwa za długo"
-
-#: clients/cli/src/pin.rs
-msgid "the archive cannot be kept: {e}"
-msgstr "nie da się zachować archiwum: {e}"
+msgid "the downloads are too large or take too long"
+msgstr "pobierane pliki są za duże albo pobieranie trwa za długo"
 
 #: clients/cli/src/pin.rs
 msgid "it is a zip archive, and the server unpacks tar archives only"
@@ -1263,12 +1271,20 @@ msgid "the address gives a web page or nothing, not an archive"
 msgstr "pod tym adresem jest strona internetowa albo nic, a nie archiwum"
 
 #: clients/cli/src/pin.rs
+msgid "the archive cannot be kept: {e}"
+msgstr "nie da się zachować archiwum: {e}"
+
+#: clients/cli/src/pin.rs
 msgid "the server redirects too often"
 msgstr "serwer przekierowuje zbyt wiele razy"
 
 #: clients/cli/src/pin.rs
 msgid "the name cannot be the name of a file"
 msgstr "ta nazwa nie może być nazwą pliku"
+
+#: clients/cli/src/pin.rs
+msgid "the address of a repository has no query"
+msgstr "adres repozytorium nie może mieć zapytania"
 
 #: clients/cli/src/pin.rs
 msgid "the name of the tag cannot be used"
@@ -1283,12 +1299,16 @@ msgid "this needs git 2.37 or newer"
 msgstr "potrzebny jest git 2.37 lub nowszy"
 
 #: clients/cli/src/pin.rs
-msgid "git cannot read the repository at the address"
-msgstr "git nie może odczytać repozytorium pod tym adresem"
+msgid "git cannot read the repository at the address, or not in time"
+msgstr "git nie może odczytać repozytorium pod tym adresem albo nie zdążył"
 
 #: clients/cli/src/pin.rs
 msgid "the repository has no tag or branch {git_ref}"
 msgstr "w repozytorium nie ma tagu ani gałęzi {git_ref}"
+
+#: clients/cli/src/pin.rs
+msgid "the build names {count} downloads, and a recipe can hold {max}"
+msgstr "budowanie wymienia {count} źródeł do pobrania, a przepis mieści najwyżej {max}"
 
 #: clients/cli/src/pin.rs
 msgid "the server at the address sends another content than the digest in the project says"

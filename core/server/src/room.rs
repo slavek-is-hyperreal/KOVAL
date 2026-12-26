@@ -69,16 +69,18 @@ impl Limits {
         dirs.iter().try_for_each(|d| self.room(d, 0)).map_err(|e| format!("{CODE_SERVER}: {e}"))
     }
 
+    /// The message for a source above the limit.
+    pub fn too_large(&self) -> String {
+        format!(
+            "{CODE_LIMIT}: the source with its submodules and dependencies is larger than this server allows \
+             ({} MiB, {} files); the administrator can raise {SOURCE_ENV}",
+            self.bytes / MIB,
+            self.files
+        )
+    }
+
     fn check_size(&self, dirs: &[&Path], stop: &AtomicBool) -> Result<(), String> {
-        if self.measure(dirs, stop) {
-            return Err(format!(
-                "{CODE_LIMIT}: the source with its submodules and dependencies is larger than this server allows \
-                 ({} MiB, {} files); the administrator can raise {SOURCE_ENV}",
-                self.bytes / MIB,
-                self.files
-            ));
-        }
-        Ok(())
+        if self.measure(dirs, stop) { Err(self.too_large()) } else { Ok(()) }
     }
 
     /// Whether the content of `dirs` reaches a limit. Links are not followed;

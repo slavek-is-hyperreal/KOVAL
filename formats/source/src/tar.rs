@@ -10,17 +10,21 @@ use std::path::{Component, Path, PathBuf};
 const BLOCK: usize = 512;
 /// Largest long-name or pax record read into memory.
 const MAX_RECORD: u64 = 64 * 1024;
+/// Keys of pax headers by which other programs give an entry another name,
+/// size or content than its header says (sparse files; libarchive 3.7.7,
+/// `pax_attribute`). An archive must be the same for everyone who looks at it.
+const LAYOUT: [&[u8]; 3] = [b"GNU.sparse", b"SCHILY.realsize", b"SUN.holesdata"];
 /// Name and link records in a row before an entry.
-const MAX_RECORDS_IN_A_ROW: u32 = 4;
+const MAX_RECORDS_IN_A_ROW: usize = 4;
 /// Links followed from a link to its file, as the server allows.
 pub const MAX_LINK_HOPS: usize = 8;
-/// Padding accepted after the end of the archive.
-pub const MAX_TRAILING: u64 = 1 << 20;
+/// Zeros accepted after the end of the archive.
+const MAX_TRAILING: u64 = 1 << 20;
 
 /// What unpacking may create at most.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
-    /// All files together.
+    /// All files together, with the records that carry long names.
     pub bytes: u64,
     pub entries: u64,
 }
@@ -49,6 +53,10 @@ pub enum Refused {
     CutShort,
     RecordTooLarge,
     BadPax,
+    /// A key of [`LAYOUT`].
+    Layout { key: String },
+    NamedByTwoRecords,
+    AfterEnd,
     BadChecksum,
     BadSize,
     BadMode,
@@ -88,6 +96,9 @@ impl fmt::Display for Refused {
             CutShort => f.write_str("it is cut short"),
             RecordTooLarge => f.write_str("a name record is too large"),
             BadPax => f.write_str("a pax header is malformed"),
+            Layout { key } => write!(f, "it holds a sparse file ('{}'), which programs unpack differently", n(key)),
+            NamedByTwoRecords => f.write_str("an entry has two records for its name"),
+            AfterEnd => f.write_str("there is data after its end"),
             BadChecksum => f.write_str("a header has a wrong checksum"),
             BadSize => f.write_str("a header has a bad size"),
             BadMode => f.write_str("a header has a bad mode"),
@@ -126,7 +137,8 @@ fn number(field: &[u8]) -> Option<u64> {
     if text.is_empty() {
         return Some(0);
     }
-    u64::from_str_radix(text, 8).ok()
+    // No sign: other readers do not know one.
+    text.bytes().all(|b| b.is_ascii_digit()).then(|| u64::from_str_radix(text, 8).ok())?
 }
 
 fn until_nul(b: &[u8]) -> &[u8] {
@@ -195,10 +207,25 @@ fn pax(data: &[u8], next: &mut Extended) -> Result<(), Refused> {
         }
         let pair = &rest[space + 1..len - 1];
         let eq = pair.iter().position(|c| *c == b'=').ok_or_else(bad)?;
-        match &pair[..eq] {
-            b"path" => next.name = Some(pair[eq + 1..].to_vec()),
-            b"linkpath" => next.link = Some(pair[eq + 1..].to_vec()),
-            b"size" => next.size = Some(std::str::from_utf8(&pair[eq + 1..]).ok().and_then(|s| s.parse().ok()).ok_or_else(bad)?),
+        let (key, value) = (&pair[..eq], &pair[eq + 1..]);
+        if LAYOUT.iter().any(|l| key.starts_with(l)) {
+            return Err(Refused::Layout { key: String::from_utf8_lossy(key).into_owned() });
+        }
+        // An empty value takes back what was said before; a repeated key too.
+        let once = |had: bool| if had || value.is_empty() { Err(bad()) } else { Ok(()) };
+        match key {
+            b"path" => {
+                once(next.name.is_some())?;
+                next.name = Some(value.to_vec());
+            }
+            b"linkpath" => {
+                once(next.link.is_some())?;
+                next.link = Some(value.to_vec());
+            }
+            b"size" => {
+                once(next.size.is_some() || !value.iter().all(u8::is_ascii_digit))?;
+                next.size = Some(std::str::from_utf8(value).ok().and_then(|s| s.parse().ok()).ok_or_else(bad)?);
+            }
             _ => {}
         }
         rest = &rest[len..];
@@ -219,6 +246,12 @@ impl Seen {
     fn below(&mut self, path: &Path) {
         self.parents.extend(path.ancestors().skip(1).map(Path::to_path_buf));
     }
+}
+
+/// Whether a link at `path` with this target stays inside the tree that `path`
+/// is relative to ([`Links::Inside`]).
+pub fn stays_inside(path: &Path, target: &str) -> bool {
+    target_ok(path, target, Links::Inside)
 }
 
 /// Whether the text of a link's target is permitted for the link at `path`.
@@ -288,13 +321,32 @@ fn make_links<H>(seen: &Seen, into: &Path, links: Links, step: &impl Fn() -> H) 
     Ok(())
 }
 
-/// Unpacks `tar` into the empty directory `into`, up to the end mark of the
-/// archive. On an error the caller removes `into`. `step` is called before each
+/// Reads on after the end mark: only zeros may follow, so that nobody finds
+/// more in the archive than was unpacked.
+fn end(tar: &mut impl Read) -> Result<(), Refused> {
+    let (mut chunk, mut all) = ([0u8; 8192], 0u64);
+    loop {
+        let n = match tar.read(&mut chunk) {
+            Ok(0) => return Ok(()),
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(Refused::Unreadable(e)),
+        };
+        all += n as u64;
+        if all > MAX_TRAILING || chunk[..n].iter().any(|b| *b != 0) {
+            return Err(Refused::AfterEnd);
+        }
+    }
+}
+
+/// Unpacks `tar`, read to its end, into the empty directory `into`. On an error the caller removes `into`. `step` is called before each
 /// entry; what it returns is dropped when the entry is complete.
 pub fn unpack<H>(tar: &mut impl Read, into: &Path, limits: Limits, links: Links, step: impl Fn() -> H) -> Result<(), Refused> {
     let mut next = Extended::default();
     let mut seen = Seen::default();
-    let (mut records, mut entries, mut total) = (0, 0u64, 0u64);
+    let (mut entries, mut total) = (0u64, 0u64);
+    // The kinds of the records before the next entry.
+    let mut records: Vec<u8> = Vec::new();
     loop {
         let entry = step();
         let mut h = [0u8; BLOCK];
@@ -302,6 +354,7 @@ pub fn unpack<H>(tar: &mut impl Read, into: &Path, limits: Limits, links: Links,
         tar.read_exact(&mut h).map_err(Refused::Unreadable)?;
         if h.iter().all(|b| *b == 0) {
             drop(entry);
+            end(tar)?;
             return make_links(&seen, into, links, &step);
         }
         if !checksum_matches(&h) {
@@ -309,9 +362,18 @@ pub fn unpack<H>(tar: &mut impl Read, into: &Path, limits: Limits, links: Links,
         }
         let mut size = number(&h[124..136]).ok_or(Refused::BadSize)?;
         if matches!(h[156], b'L' | b'K' | b'x' | b'g') {
-            records += 1;
-            if records > MAX_RECORDS_IN_A_ROW {
+            // Which of two records counts is not the same for every program.
+            let names = |k: &u8| matches!(k, b'L' | b'K' | b'x');
+            if names(&h[156]) && records.iter().any(|k| *k == h[156] || (names(k) && (*k == b'x' || h[156] == b'x'))) {
+                return Err(Refused::NamedByTwoRecords);
+            }
+            records.push(h[156]);
+            if records.len() > MAX_RECORDS_IN_A_ROW {
                 return Err(Refused::TooManyRecords);
+            }
+            total = total.saturating_add(size);
+            if total > limits.bytes {
+                return Err(Refused::TooLarge { bytes: limits.bytes });
             }
             let data = record(tar, size)?;
             match h[156] {
@@ -330,7 +392,7 @@ pub fn unpack<H>(tar: &mut impl Read, into: &Path, limits: Limits, links: Links,
             }
             continue;
         }
-        records = 0;
+        records.clear();
         let extended = std::mem::take(&mut next);
         size = extended.size.unwrap_or(size);
         let raw_name = extended.name.unwrap_or_else(|| {
@@ -446,6 +508,60 @@ mod tests {
             let (_, r) = read(&[entry("g", b'g', "", bad), entry("a", b'0', "", b"x")], Links::Inside);
             assert!(matches!(r, Err(Refused::BadPax)), "{r:?}");
         }
+    }
+
+    /// One `x` or `g` record with these keys.
+    fn keys(kind: u8, all: &[(&str, &str)]) -> Vec<u8> {
+        let mut data = Vec::new();
+        for (key, value) in all {
+            let body = format!(" {key}={value}\n");
+            let mut n = body.len() + 1;
+            while n.to_string().len() + body.len() != n {
+                n = n.to_string().len() + body.len();
+            }
+            data.extend(format!("{n}{body}").bytes());
+        }
+        entry("x", kind, "", &data)
+    }
+
+    /// Keys by which other readers give an entry another name, size or content.
+    #[test]
+    fn an_archive_that_other_readers_unpack_differently_is_refused() {
+        for (key, value) in [
+            ("GNU.sparse.name", "b"), ("GNU.sparse.size", "1"), ("GNU.sparse.realsize", "1"), ("GNU.sparse.map", "0,1"), ("GNU.sparse.major", "1"),
+            ("GNU.sparse", "1"), ("SCHILY.realsize", "1"), ("SUN.holesdata", "1 2"),
+        ] {
+            for kind in *b"xg" {
+                assert!(read(&[keys(kind, &[(key, value)]), entry("a", b'0', "", b"x")], Links::Inside).1.is_err(), "{key}");
+            }
+        }
+        // What ordinary programs write beside them.
+        let usual = [("mtime", "1.5"), ("SCHILY.dev", "1"), ("SCHILY.xattr.user.x", "y"), ("LIBARCHIVE.creationtime", "1"), ("hdrcharset", "BINARY")];
+        read(&[keys(b'x', &usual), entry("a", b'0', "", b"x")], Links::Inside).1.unwrap();
+    }
+
+    #[test]
+    fn an_entry_is_named_once() {
+        let (long, path) = (entry("L", b'L', "", b"from-l\0"), keys(b'x', &[("path", "from-x")]));
+        for before in [
+            vec![long.clone(), path.clone()], vec![path.clone(), long.clone()], vec![long.clone(), long.clone()], vec![path.clone(), path.clone()],
+            vec![keys(b'x', &[("path", "a"), ("path", "b")])], vec![keys(b'x', &[("path", "")])], vec![keys(b'x', &[("size", "+1")])],
+        ] {
+            let all = [before, vec![entry("h", b'0', "", b"x")]].concat();
+            assert!(read(&all, Links::Inside).1.is_err());
+        }
+        // A long name and a long link target belong to one entry.
+        let link = [entry("K", b'K', "", b"to\0"), long, entry("h", b'2', "x", b"")];
+        let (d, r) = read(&link, Links::Inside);
+        r.unwrap();
+        assert_eq!(std::fs::read_link(d.join("from-l")).unwrap(), Path::new("to"));
+    }
+
+    #[test]
+    fn records_count_as_size() {
+        let much = keys(b'x', &[("comment", &"c".repeat(600))]);
+        let two = [much.clone(), entry("a", b'0', "", b""), much, entry("b", b'0', "", b"")];
+        assert!(matches!(read(&two, Links::Inside).1, Err(Refused::TooLarge { .. })));
     }
 
     #[test]

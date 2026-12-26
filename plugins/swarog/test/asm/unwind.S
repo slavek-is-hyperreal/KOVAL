@@ -17,6 +17,15 @@ asm_unwind:
 	.cfi_offset %rbx, -16
 	mulxq (%rsp), %rbx, %r8
 	addq %r8, %rcx
+	# the caller's %rbx, kept in a register that a replacement borrows
+	movq (%rsp), %rax
+	.cfi_register %rbx, %rax
+	movq $0, (%rsp)
+	xorl %ebx, %ebx
+	ptest %xmm0, %xmm0
+	crc32b %cl, %r9d
+	movq %rax, (%rsp)
+	.cfi_offset %rbx, -16
 	movq %rsp, %r11
 	.cfi_def_cfa_register %r11
 	subq $40, %rsp

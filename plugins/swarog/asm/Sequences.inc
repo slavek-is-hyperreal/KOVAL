@@ -32,10 +32,25 @@ inline bool Rewriter::operands(const MCInst &I, unsigned From, Source &S) const 
   return S.Reg != NoGPR;
 }
 
-/// A register the caller expects back, and the file has not said where its value is: the
-/// unwinder takes it from the register itself.
-inline bool Rewriter::callersValue(int R) {
-  return (R == BX || R == BP || (C.Is64 ? R >= 12 : R == SI || R == DI)) && !is_contained(cfa().Ruled, dwarf(R));
+/// The registers of the caller whose value the unwinder takes from this register: itself, when the
+/// caller expects it back and the file has not said where its value is, and those the file says
+/// are kept in it (.cfi_register).
+inline SmallVector<int64_t, 2> Rewriter::callersValues(MCOperand Reg) {
+  SmallVector<int64_t, 2> Out;
+  const int R = N.gpr(Reg.getReg());
+  const int64_t Own = getContext().getRegisterInfo()->getDwarfRegNum(Reg.getReg(), true);
+  if ((R == BX || R == BP || (R != NoGPR && (C.Is64 ? R >= 12 : R == SI || R == DI))) && !is_contained(cfa().Ruled, Own))
+    Out.push_back(Own);
+  for (auto [Of, In] : cfa().Moved)
+    if (In == Own)
+      Out.push_back(Of);
+  return Out;
+}
+/// They are on the stack now, Off above the stack pointer.
+inline void Rewriter::describe(MCOperand Reg, int64_t Off) {
+  if (Described)
+    for (int64_t Of : callersValues(Reg))
+      MCELFStreamer::emitCFIRelOffset(Of, Off, At);
 }
 
 inline void Rewriter::begin(ArrayRef<int> Scratch, ArrayRef<int> Dst, bool ExtraSlot) {
@@ -50,13 +65,12 @@ inline void Rewriter::begin(ArrayRef<int> Scratch, ArrayRef<int> Dst, bool Extra
   Frame = (C.Is64 ? 128 : 0) + int64_t(W) * Slot;
   put(sized("LEA", ptr(), "r"), cat({{r(SP, ptr())}, stack(-Frame)}));
   moved(Frame);
-  Described = hasUnfinishedDwarfFrameInfo() && any_of(Saved, [&](auto &X) { return callersValue(X.first); });
+  Described = hasUnfinishedDwarfFrameInfo() && any_of(Saved, [&](auto &X) { return !callersValues(r(X.first, ptr())).empty(); });
   if (Described)
     MCELFStreamer::emitCFIRememberState(At);
   for (auto [R, K] : Saved) {
     put(sized("MOV", ptr(), "mr"), cat({stack(K * W), {r(R, ptr())}}));
-    if (Described && callersValue(R))
-      MCELFStreamer::emitCFIRelOffset(dwarf(R), K * W, At);
+    describe(r(R, ptr()), K * W);
   }
   put(C.Is64 ? "PUSHF64" : "PUSHF32", {});
   moved(W);
@@ -222,7 +236,7 @@ inline bool Rewriter::expand(const MCInst &I, const Site &S, bool Dry, std::stri
   }
   if (FrameReg != NoGPR || (hasUnfinishedDwarfFrameInfo() && cfa().Reg != spDwarf()))
     for (int R : Taken)
-      if (callersValue(R)) {
+      if (!callersValues(r(R, ptr())).empty()) {
         Why = "too few registers that the unwinder does not need";
         return false;
       }

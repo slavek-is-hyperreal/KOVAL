@@ -82,6 +82,7 @@ std::string env(const char *K) {
 Options parse(int argc, char **argv) {
   Options O;
   unsigned Files = 0;
+  bool OnlyFiles = false; // after "--"
   for (int I = 1; I < argc; ++I) {
     StringRef A = argv[I];
     auto value = [&]() -> std::string {
@@ -90,12 +91,18 @@ Options parse(int argc, char **argv) {
       O.Unknown = A.str();
       return "";
     };
-    if (A == "-o") O.Out = value();
+    if (OnlyFiles || A == "-" || !A.starts_with("-")) {
+      O.In = A.str();
+      if (++Files > 1) O.Unknown = "several input files";
+    } else if (A == "--") OnlyFiles = true;
+    else if (A == "-o") O.Out = value();
+    else if (A.starts_with("-o")) O.Out = A.drop_front(2).str();
     else if (A.starts_with("--version") || A == "--help" || A == "--target-help" || A == "--dump-config") O.Query = true;
     else if (A == "-v" || A == "-version") O.Verbose = true; // says its version and does the work
     else if (A == "-I") O.Includes.push_back(value());
     else if (A.starts_with("-I")) O.Includes.push_back(A.drop_front(2).str());
     else if (A == "--defsym" || A == "-defsym") O.Defsyms.push_back(value());
+    else if (A.consume_front("--defsym=") || A.consume_front("-defsym=")) O.Defsyms.push_back(A.str());
     else if (A == "--64") O.Is64 = true;
     else if (A == "--32") O.Is64 = false;
     else if (A == "--noexecstack") O.NoExecStack = true;
@@ -109,9 +116,6 @@ Options parse(int argc, char **argv) {
     // Speed, and which instructions GNU as accepts: no other meaning for the object.
     else if (A == "-mrelax-relocations=yes" || A.starts_with("-mtune=") || A.starts_with("-march=") || A == "-Qy" ||
              A == "-Qn" || A == "-K" || A == "-KPIC" || A == "-k" || A == "--warn" || A == "-s") {
-    } else if (A == "-" || !A.starts_with("-")) {
-      O.In = A.str();
-      if (++Files > 1) O.Unknown = "several input files";
     } else
       O.Unknown = A.str();
   }
