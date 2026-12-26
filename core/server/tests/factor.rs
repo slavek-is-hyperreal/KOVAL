@@ -475,7 +475,7 @@ fn a_command_started_as_root_goes_on_as_the_service() {
          chown -R 0:0 {root}",
         exe = env!("CARGO_BIN_EXE_server")
     );
-    let out = Command::new("unshare").args(["--map-auto", "--map-root-user", "sh", "-c", &script]).current_dir("/").output().unwrap();
+    let out = Command::new("unshare").args(["--map-auto", "--map-root-user", "sh", "-c", &script]).current_dir("/").env("KOVAL_LANG", "en").output().unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     code_in(&said);
     assert!(out.status.success() && said.matches("owner 5:5 ").count() == 2 && !said.contains("TAKEN") && said.contains("is a link"), "{said}");
