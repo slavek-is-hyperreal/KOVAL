@@ -225,6 +225,10 @@ msgid "wrong proof"
 msgstr "błędne potwierdzenie"
 
 #: formats/log/src/tell.rs
+msgid "wrong code"
+msgstr "błędny kod"
+
+#: formats/log/src/tell.rs
 msgid "by its owner"
 msgstr "przez właściciela"
 
@@ -395,6 +399,26 @@ msgstr "utworzony token awaryjny"
 #: formats/log/src/tell.rs
 msgid "one-time code for a second factor made"
 msgstr "utworzono jednorazowy kod do drugiego składnika"
+
+#: formats/log/src/tell.rs
+msgid "ATTENTION: wrong tries ended the one-time code for a second factor"
+msgstr "UWAGA: błędne próby zakończyły jednorazowy kod do drugiego składnika"
+
+#: formats/log/src/tell.rs
+msgid "ATTENTION: typed a one-time code for a second factor that was made for somebody else"
+msgstr "UWAGA: wpisano jednorazowy kod do drugiego składnika utworzony dla kogoś innego"
+
+#: formats/log/src/tell.rs
+msgid "FIRST second factor added"
+msgstr "dodano PIERWSZY drugi składnik"
+
+#: formats/log/src/tell.rs
+msgid "another second factor added"
+msgstr "dodano kolejny drugi składnik"
+
+#: formats/log/src/tell.rs
+msgid "second factor refused: {why}"
+msgstr "drugi składnik odrzucony: {why}"
 
 #: formats/log/src/tell.rs
 msgid "account unblocked on the server"

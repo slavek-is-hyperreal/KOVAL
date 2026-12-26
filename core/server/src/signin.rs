@@ -39,6 +39,8 @@ pub struct SignIn {
     pub mailer: Option<std::sync::Arc<crate::mail::Mailer>>,
     /// Dangerous acts: wishes and their approval.
     pub acts: std::sync::Arc<crate::acts::Engine>,
+    /// KOVAL's own second factor.
+    pub factors: std::sync::Arc<crate::factors::Service>,
     failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
 }
 
@@ -52,6 +54,7 @@ impl Default for SignIn {
             events: Default::default(),
             mailer: None,
             acts: std::sync::Arc::new(crate::acts::Engine::without_factor("")),
+            factors: std::sync::Arc::new(crate::factors::Service::without_key()),
             failures: Default::default(),
         }
     }
@@ -65,6 +68,12 @@ impl SignIn {
     /// The same, with the acts of this server.
     pub fn with_acts(mut self, acts: std::sync::Arc<crate::acts::Engine>) -> SignIn {
         self.acts = acts;
+        self
+    }
+
+    /// The same, with the second factor of this server.
+    pub fn with_factors(mut self, factors: std::sync::Arc<crate::factors::Service>) -> SignIn {
+        self.factors = factors;
         self
     }
 

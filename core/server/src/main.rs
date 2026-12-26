@@ -324,17 +324,17 @@ async fn serve(args: Vec<String>) {
     let addr = listener.local_addr().unwrap_or(addr);
 
     // KOVAL's own second factor: the address in its proofs, and its key.
-    let address = {
+    let (address, second_factor) = {
         let conn = shared_conn.lock().unwrap_or_else(|e| e.into_inner());
         let subject_at = oidc_cfg.role_file.as_ref().map_or_else(|| "sub".to_string(), |f| f.1.subject_at().join("\n"));
         let renumbered = factors::Facts::read(&conn).expect("Failed to read what the last start wrote").is_some_and(|f| f.subject_at != subject_at);
         let (facts, key) = factors::start(&conn, &provenance::keys_dir(), &oidc_cfg.issuer, &subject_at, addr.port(), &|k| std::env::var(k).ok())
             .expect("Failed to write what this server is");
-        if let Err(why) = key {
-            eprintln!("{}", rolefile::both(&koval_lang::text!("no code for a second factor can be made or used until this is put right: {why}", why = why)));
+        if let Err(why) = &key {
+            eprintln!("{}", rolefile::both(&koval_lang::text!("no code for a second factor can be made or used until this is put right: {why}", why = why.clone())));
         }
         acts::follow_file(&conn, oidc_cfg.role_file.as_ref().map(|f| &f.1), renumbered).expect("Failed to look at who is an administrator");
-        facts.address
+        (facts.address.clone(), Arc::new(factors::Service::new(facts.address, key)))
     };
 
     // The store of plugins, and what a stopped import left in it.
@@ -381,7 +381,7 @@ async fn serve(args: Vec<String>) {
     let sha384 = oidc_cfg.role_digest.clone();
     let auth = auth::AuthSettings {
         oidc: Arc::new(oidc::OidcVerifier::new(oidc_cfg)),
-        signin: Arc::new(signin::SignIn::with_mailer(mailer.clone()).logged(logbook.clone()).with_acts(engine.clone())),
+        signin: Arc::new(signin::SignIn::with_mailer(mailer.clone()).logged(logbook.clone()).with_acts(engine.clone()).with_factors(second_factor)),
     };
     if role_file.is_some() {
         logbook.record(&Default::default(), koval_log::event::Event::RolesLoaded { sha384, gives: false });

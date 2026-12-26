@@ -17,6 +17,7 @@ pub mod plugins;
 pub mod whoami;
 pub mod access;
 pub mod acts;
+pub mod factors;
 pub mod auth_config;
 pub mod log;
 pub mod cancel;

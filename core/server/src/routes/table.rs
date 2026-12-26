@@ -140,6 +140,11 @@ fn small_make(m: MethodFilter) -> MethodRouter<AppState> {
     on(m, passes::make_handler.layer(DefaultBodyLimit::max(4096)))
 }
 
+/// A public key and its proof.
+fn factor_add(m: MethodFilter) -> MethodRouter<AppState> {
+    on(m, factors::add_computer_handler.layer(DefaultBodyLimit::max(32 * 1024)))
+}
+
 /// A hardware profile.
 fn profile(m: MethodFilter) -> MethodRouter<AppState> {
     on(m, install::forge_install_handler.layer(DefaultBodyLimit::max(1024 * 1024)))
@@ -236,6 +241,9 @@ pub static ROUTES: &[Route] = &[
     route(POST, "/acts/:number/approve", Needs(&[("self.read", OWN)]), NotFound, act_approve).people_only(),
     route(POST, "/acts/:number/refuse", Needs(&[("self.read", OWN)]), NotFound, act_refuse).people_only(),
     route(POST, "/acts/:number/disown", Needs(&[("self.read", OWN)]), NotFound, act_disown).people_only(),
+    // One's own second factor.
+    route(GET, "/factors", Needs(&[("self.read", OWN)]), NoObject, h!(factors::list_handler)).people_only(),
+    route(POST, "/factors/computers", Needs(&[("self.read", OWN)]), NoObject, factor_add).people_only(),
     // Things of others.
     route(GET, "/admin/jobs", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(jobs::list_jobs_handler)),
     route(GET, "/admin/build/:id/status", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(status::status_handler)).polled(),

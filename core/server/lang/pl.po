@@ -105,6 +105,14 @@ msgid "the database failed: {why}"
 msgstr "błąd bazy danych: {why}"
 
 #: core/server/src/factors.rs
+msgid "ATTENTION: {wrong} wrong tries ended an earlier code of this person. If they did not mistype it, somebody else is signed in as them: ask them, and have them sign out everywhere at the identity provider."
+msgstr "UWAGA: {wrong} błędnych prób zakończyło wcześniejszy kod tej osoby. Jeśli to nie były jej pomyłki, ktoś inny jest zalogowany jako ona: zapytaj ją i poproś, żeby wylogowała się wszędzie u dostawcy tożsamości."
+
+#: core/server/src/factors.rs
+msgid "ATTENTION: an earlier code of this person was typed by account {account}. Whoever has it got it from somewhere."
+msgstr "UWAGA: wcześniejszy kod tej osoby wpisało konto {account}. Skądś go miało."
+
+#: core/server/src/factors.rs
 msgid "--person needs the person's number at the identity provider: one line of at most {most} characters"
 msgstr "--person wymaga numeru osoby u dostawcy tożsamości: jeden wiersz, najwyżej {most} znaków"
 

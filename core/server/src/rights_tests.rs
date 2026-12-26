@@ -132,6 +132,8 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("GET",    "/admin/build/{job}/events",             "own",     [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
     ("GET",    "/admin/build/{job}/events",             "other",   [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
     ("GET",    "/admin/build/{job}/events",             "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("GET",    "/factors",                             "",        [401, 401, 403, 200, 200, 200, 403, 403, 200, 403, 403]),
+    ("POST",   "/factors/computers",                   "",        [401, 401, 403, 422, 422, 422, 403, 403, 422, 403, 403]),
     // One's own wishes. Text and approval are only for a proven panel or koval, which nobody can be yet.
     ("POST",   "/acts",                               "",        [401, 401, 403, 403, 403, 202, 403, 403, 202, 403, 403]),
     ("GET",    "/acts",                               "",        [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
@@ -413,7 +415,7 @@ async fn cell(shared: &Shared, method: &str, path: &str, object: &str, caller: &
     let (kind, body) = match (method, path) {
         ("POST", "/build") => (json_type, build(Value::Null)),
         ("POST", "/build?instrument") => (json_type, build(json!("instrument"))),
-        ("POST", "/plan" | "/forge/install" | "/webhooks" | "/admin/access/invitations" | "/admin/plugins/import") => (json_type, "{}".to_string()),
+        ("POST", "/plan" | "/factors/computers" | "/forge/install" | "/webhooks" | "/admin/access/invitations" | "/admin/plugins/import") => (json_type, "{}".to_string()),
         ("POST", "/access/request") => (json_type, json!({"password": "AAAAA-AAAAA-AAAAA-AAAAA"}).to_string()),
         ("POST", "/install-codes") => (json_type, json!({"project": PROJECT, "ref": "main"}).to_string()),
         ("POST", "/acts") => (json_type, json!({"act": "rights.grant", "object": "5"}).to_string()),
