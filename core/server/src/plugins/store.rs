@@ -4,19 +4,26 @@
 //! packages; `<folder>/store/<digest>/<number>` is ours alone. A file of the
 //! import folder is asked for by name only, opened once, and never used again.
 //!
-//! **An import can be repeated.** Extract into `.new-…`, rename to the digest,
+//! **Who reads what.** The package is a stranger's file. The server opens it
+//! and gives the open file to a child in a sandbox (bwrap: no network, no file
+//! but the system's programs, read-only), which makes every check of the
+//! format and answers with the manifest and the signatures. The server
+//! verifies these itself, and then copies the files from the same open file:
+//! where they lie and what they hold follows from the signed list alone.
+//! **Without the sandbox nothing is imported.**
+//!
+//! **An import can be repeated.** Copy into `.new-…`, rename to the digest,
 //! record: in this order, so that a crash leaves a complete plugin with its
 //! record, or folders without one, which [`Store::clean`] deletes. All of it
-//! happens under a lock on `store/.lock`. The child that reads the package
-//! holds the same lock, so nobody cleans under a child that outlived a crash.
+//! happens under a lock on `store/.lock`. The child writes nothing.
 
 use super::tables::{self, Row};
 use super::{begin, locked, step, By, Refused, State};
 use base64::Engine as _;
 use koval_lang::text;
-use koval_plugin_format::package::{check_stored, Package};
+use koval_plugin_format::manifest::Manifest;
+use koval_plugin_format::package::{check_name, check_stored, copy_entry, open_file_in, Package};
 use koval_plugin_format::publisher::{Publishers, Purpose};
-use koval_plugin_format::Kind;
 use koval_provenance::keys::KeyState;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -39,44 +46,33 @@ pub const SETTING: &str = "KOVAL_PLUGIN_DIR";
 /// Limits of the child that reads a package.
 const TIMEOUT: Duration = Duration::from_secs(900);
 const CPU_SECONDS: u64 = 600;
-const ADDRESS_SPACE: u64 = 4 << 30;
+const ADDRESS_SPACE: u64 = 2 << 30;
 /// The largest answer: a manifest, the signatures, in base64.
 const MAX_ANSWER: u64 = 4 << 20;
+/// What is kept of the child's error messages.
+const MAX_SAID: u64 = 4096;
 /// The largest request: the set of publishers.
 const MAX_ASK: u64 = 64 << 20;
 
 const NEW: &str = ".new-";
 const OLD: &str = ".old-";
 
-/// What the child is asked.
+/// What the child is asked about the file it was given.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ask {
-    folder: PathBuf,
     name: String,
     publishers: String,
-    /// The new folder for the files.
-    dest: PathBuf,
-    /// Digests that are here, with their state.
-    here: Vec<(String, State)>,
-    /// Digests whose files are to be replaced by good ones.
-    mend: Vec<String>,
-    /// How many packages and bytes may still wait.
-    packages: u64,
-    bytes: u64,
-    /// Bytes that stay free on the disk.
-    reserve: u64,
-    /// Tests: as if the name had been a plain file a moment ago.
-    #[serde(default)]
-    looked_at: bool,
+    /// Digests that somebody has consented to and whose files are not the
+    /// right ones any more: good files for exactly these may also be signed
+    /// with a key that has retired since.
+    agreed: Vec<String>,
 }
 
-/// What the child found: a package whose signatures and files are right, its
-/// files in the folder that was named.
+/// What the child found: a package whose signatures and files are right.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Found {
-    digest: String,
     manifest: String,
     signatures: String,
 }
@@ -94,6 +90,8 @@ pub struct Store {
     import: PathBuf,
     store: PathBuf,
     pub(super) reserve: u64,
+    /// The program that makes the sandbox.
+    pub(super) sandbox: PathBuf,
     /// Tests read in their own process: there is no server binary to start.
     here: bool,
 }
@@ -101,21 +99,11 @@ pub struct Store {
 /// The held lock of the store. A program that another thread is starting has a
 /// copy of every open file for a moment, and a lock lasts as long as a copy:
 /// so it is given back in words, not only by closing the file.
-pub(super) struct Lock(Option<File>);
+pub(super) struct Lock(pub(super) File);
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        if let Some(file) = &self.0 {
-            let _ = file.unlock();
-        }
-    }
-}
-
-impl Lock {
-    /// As when the server is killed: the file is only closed.
-    #[cfg(test)]
-    pub(super) fn killed(mut self) {
-        self.0 = None;
+        let _ = self.0.unlock();
     }
 }
 
@@ -142,7 +130,7 @@ impl Store {
     /// this user that nobody else can enter, never a link.
     pub fn open(folder: &Path) -> Result<Store, Refused> {
         let reserve = crate::room::Limits::from_env().reserve;
-        let store = Store { import: folder.join("import"), store: folder.join("store"), reserve, here: false };
+        let store = Store { import: folder.join("import"), store: folder.join("store"), reserve, sandbox: "bwrap".into(), here: false };
         for (dir, mode) in [(folder, 0o750), (&store.import, 0o750), (&store.store, 0o700)] {
             match std::fs::DirBuilder::new().mode(mode).create(dir) {
                 Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
@@ -183,7 +171,7 @@ impl Store {
     pub(super) fn lock(&self) -> Result<Lock, Refused> {
         let file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NOFOLLOW).open(self.store.join(".lock"))?;
         match file.try_lock() {
-            Ok(()) => Ok(Lock(Some(file))),
+            Ok(()) => Ok(Lock(file)),
             Err(std::fs::TryLockError::WouldBlock) => Err(Refused::Busy),
             Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
         }
@@ -220,42 +208,36 @@ impl Store {
 
     fn ask(&self, conn: &Mutex<Connection>, name: &str) -> Result<Ask, Refused> {
         let conn = locked(conn);
-        let (packages, bytes) = tables::waiting(&conn)?;
-        let rows = tables::list(&conn)?;
-        let mend: Vec<String> = rows.iter().filter(|r| can_be_mended(r)).map(|r| r.digest.clone()).collect();
         let publishers = tables::publishers(&conn)?.to_bytes()?;
         Ok(Ask {
-            folder: self.import.clone(),
             name: name.to_string(),
             publishers: String::from_utf8(publishers).map_err(|e| Refused::Failed(e.to_string()))?,
-            dest: self.store.join(format!("{NEW}{}", uuid::Uuid::new_v4())),
-            here: rows.iter().filter(|r| r.state != State::Removed && !can_be_mended(r)).map(|r| (r.digest.clone(), r.state)).collect(),
-            mend,
-            packages: super::MAX_WAITING.saturating_sub(packages),
-            bytes: super::MAX_WAITING_BYTES.saturating_sub(bytes),
-            reserve: self.reserve,
-            looked_at: false,
+            agreed: tables::list(&conn)?.into_iter().filter(|r| can_be_mended(r) && r.consents > 0).map(|r| r.digest).collect(),
         })
     }
 
-    /// As if the name had been a plain file when it was looked at.
-    #[cfg(test)]
-    pub(super) fn ask_too_late(&self, conn: &Mutex<Connection>, name: &str) -> Ask {
-        Ask { looked_at: true, ..self.ask(conn, name).unwrap() }
+    fn open_package(&self, name: &str) -> Result<File, Refused> {
+        // A name with a folder in it is refused by the format, and not looked for.
+        let looked_for = !name.contains(['/', '\0']) && name.len() <= 200;
+        if looked_for && !std::fs::symlink_metadata(self.import.join(name)).is_ok_and(|m| m.is_file()) {
+            return Err(Refused::NoFile);
+        }
+        Ok(open_file_in(&self.import, name)?)
     }
 
     /// Takes the package `name` of the import folder into `waiting`. Takes
-    /// long (it reads up to 2 GiB) and holds the database only at both ends:
-    /// call it where a thread may wait.
+    /// long (it reads up to 2 GiB, twice) and holds the database only for
+    /// moments: call it where a thread may wait.
     pub fn import(&self, conn: &Mutex<Connection>, name: &str, by: By, now: i64) -> Result<Imported, Refused> {
         let lock = self.lock()?;
         self.clean_locked(conn, &lock)?;
         step("locked");
+        let file = self.open_package(name)?;
         let ask = self.ask(conn, name)?;
-        let found = if self.here { read_package(&ask) } else { read_in_child(&ask, &lock) };
+        let found = if self.here { read_package(&file, &ask) } else { read_in_child(&self.sandbox, &file, &ask) };
         let done = found.and_then(|found| {
             step("read");
-            self.take(conn, &ask, &found, by, now)
+            self.take(conn, &file, name, &found, by, now)
         });
         // Nothing of a refused package stays, and nothing of the files that
         // were replaced. What cannot be deleted now goes with the next import.
@@ -265,70 +247,65 @@ impl Store {
         done
     }
 
-    /// From the read files to the record. Everything that may have changed
-    /// while the package was read is looked at again.
-    fn take(&self, conn: &Mutex<Connection>, ask: &Ask, found: &Found, by: By, now: i64) -> Result<Imported, Refused> {
-        if !is_digest(&found.digest) {
-            return Err(Refused::Reader);
-        }
+    /// From the child's answer to the record. The answer is believed in
+    /// nothing: signatures and rules are looked at here, before the files are
+    /// copied and again when they are recorded.
+    fn take(&self, conn: &Mutex<Connection>, file: &File, name: &str, found: &Found, by: By, now: i64) -> Result<Imported, Refused> {
         let (manifest_bytes, signatures) = (from_base64(&found.manifest)?, from_base64(&found.signatures)?);
-        let folder = self.folder(&found.digest);
+        let digest = Manifest::digest(&manifest_bytes);
+        let m = {
+            let conn = locked(conn);
+            let m = check_stored(&manifest_bytes, &signatures, &tables::publishers(&conn)?, &digest)?;
+            check_name(name, &m)?;
+            admit(&conn, &m, &digest)?;
+            m
+        };
+        let bytes = unpacked(&m);
+        crate::room::Limits { bytes: 0, files: 0, reserve: self.reserve }.room(&self.store, bytes).map_err(|_| Refused::NoRoom)?;
+        let new = self.store.join(format!("{NEW}{}", uuid::Uuid::new_v4()));
+        copy_all(file, &m, &manifest_bytes, &signatures, &new)?;
+        let folder = self.folder(&digest);
         // Of a plugin whose files were found to be modified, or gone.
         if std::fs::symlink_metadata(&folder).is_ok() {
             std::fs::rename(&folder, self.store.join(format!("{OLD}{}", uuid::Uuid::new_v4())))?;
             step("aside");
         }
-        std::fs::rename(&ask.dest, &folder)?;
+        std::fs::rename(&new, &folder)?;
         self.sync()?;
         step("renamed");
 
         let conn = locked(conn);
         let tx = begin(&conn)?;
-        let publishers = tables::publishers(&tx)?;
-        let m = check_stored(&manifest_bytes, &signatures, &publishers, &found.digest)?;
-        if tables::key_state(&publishers, &m) != KeyState::Active {
-            return Err(Refused::Key);
-        }
-        if !m.sends_to.is_empty() {
-            return Err(Refused::Sends);
-        }
-        let owner: Vec<Row> = tables::list(&tx)?.into_iter().filter(|r| r.id == m.id && r.publisher != m.publisher).collect();
-        if let Some(first) = owner.into_iter().next() {
-            return Err(Refused::OtherPublisher(first.publisher));
-        }
-        let imported = |state| Imported { digest: found.digest.clone(), id: m.id.clone(), version: m.version.clone(), state };
-        let known = tables::find(&tx, &found.digest)?;
-        if known.as_ref().is_some_and(can_be_mended) {
-            // Off or blocked it stays.
-            tx.execute(
-                "UPDATE plugins SET files = 'good', why = CASE why WHEN 'modified' THEN NULL ELSE why END, changed_by = ?2, changed_at = ?3 WHERE digest = ?1",
-                params![found.digest, by.number(), now],
-            )?;
-            tx.commit()?;
-            step("recorded");
-            return Ok(imported(known.map_or(State::Disabled, |r| r.state)));
-        }
-        if let Some(row) = known.as_ref().filter(|r| r.state != State::Removed) {
-            return Err(Refused::Known(row.state));
-        }
-        let bytes = m.files.iter().fold(0u64, |n, f| n.saturating_add(f.bytes));
-        let (packages, waiting) = tables::waiting(&tx)?;
-        room_to_wait(super::MAX_WAITING.saturating_sub(packages), super::MAX_WAITING_BYTES.saturating_sub(waiting), bytes)?;
-        if known.is_some() {
-            tx.execute(
-                "UPDATE plugins SET state = 'waiting', why = NULL, files = 'good', grants = '{}', imported_at = ?2, changed_at = ?2, changed_by = ?3 WHERE digest = ?1",
-                params![found.digest, now, by.number()],
-            )?;
-        } else {
-            tx.execute(
-                "INSERT INTO plugins (digest, id, version, kind, publisher, manifest, signatures, bytes, state, imported_at, changed_at, changed_by)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'waiting', ?9, ?9, ?10)",
-                params![found.digest, m.id, m.version, tables::kind_word(m.kind), m.publisher, manifest_bytes, signatures, bytes, now, by.number()],
-            )?;
+        // A key may have been revoked while the files were copied.
+        check_stored(&manifest_bytes, &signatures, &tables::publishers(&tx)?, &digest)?;
+        let known = admit(&tx, &m, &digest)?;
+        let mut state = State::Waiting;
+        match &known {
+            Some(row) if row.state != State::Removed => {
+                // Off or blocked it stays.
+                state = row.state;
+                tx.execute(
+                    "UPDATE plugins SET files = 'good', why = CASE why WHEN 'modified' THEN NULL ELSE why END, changed_by = ?2, changed_at = ?3 WHERE digest = ?1",
+                    params![digest, by.number(), now],
+                )?;
+            }
+            Some(_) => {
+                tx.execute(
+                    "UPDATE plugins SET state = 'waiting', why = NULL, files = 'good', grants = '{}', imported_at = ?2, changed_at = ?2, changed_by = ?3 WHERE digest = ?1",
+                    params![digest, now, by.number()],
+                )?;
+            }
+            None => {
+                tx.execute(
+                    "INSERT INTO plugins (digest, id, version, kind, publisher, manifest, signatures, bytes, state, imported_at, changed_at, changed_by)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'waiting', ?9, ?9, ?10)",
+                    params![digest, m.id, m.version, tables::kind_word(m.kind), m.publisher, manifest_bytes, signatures, bytes, now, by.number()],
+                )?;
+            }
         }
         tx.commit()?;
         step("recorded");
-        Ok(imported(State::Waiting))
+        Ok(Imported { digest, id: m.id.clone(), version: m.version.clone(), state })
     }
 
     /// Throws a package away that waits. One that was authorized before keeps
@@ -364,95 +341,193 @@ fn can_be_mended(row: &Row) -> bool {
     matches!(row.state, State::Disabled | State::Blocked) && row.is_modified()
 }
 
-fn room_to_wait(packages: u64, bytes: u64, needed: u64) -> Result<(), Refused> {
-    if packages == 0 {
-        return Err(Refused::TooManyWaiting);
-    }
-    if needed > bytes {
-        return Err(Refused::TooMuchWaiting);
-    }
-    Ok(())
+fn unpacked(m: &Manifest) -> u64 {
+    m.files.iter().fold(0u64, |n, f| n.saturating_add(f.bytes))
 }
 
-/// Reads one hostile file: every check of the format, then the files into the
-/// new folder. Runs in the child.
-pub(super) fn read_package(ask: &Ask) -> Result<Found, Refused> {
-    let publishers = Publishers::from_bytes(ask.publishers.as_bytes())?;
-    // A name with a folder in it is refused by the format, and not looked for.
-    let looked_for = !ask.looked_at && !ask.name.contains(['/', '\0']) && ask.name.len() <= 200;
-    if looked_for && !std::fs::symlink_metadata(ask.folder.join(&ask.name)).is_ok_and(|m| m.is_file()) {
-        return Err(Refused::NoFile);
+/// The rules for a package whose signatures are right, against the database as
+/// it is now. Gives the record that is here already, which then gets good
+/// files or, removed before, waits again.
+fn admit(conn: &Connection, m: &Manifest, digest: &str) -> Result<Option<Row>, Refused> {
+    let known = tables::find(conn, digest)?;
+    let mend = known.as_ref().is_some_and(can_be_mended);
+    let key = tables::key_state(&tables::publishers(conn)?, m);
+    let agreed = mend && known.as_ref().is_some_and(|r| r.consents > 0);
+    if key != KeyState::Active && !(agreed && key == KeyState::Retired) {
+        return Err(Refused::Key);
     }
-    let mut package = Package::open_in(&ask.folder, &ask.name, &publishers, Purpose::Import)?;
-    let (id, version) = (&package.manifest().id, &package.manifest().version);
-    if !tables::can_be_logged(id, version) {
+    if !tables::can_be_logged(&m.id, &m.version) {
         return Err(Refused::Package(text!("The id or the version of this plugin looks like a secret, so the event log could not name it.").into()));
     }
-    if !package.manifest().sends_to.is_empty() {
+    if !m.sends_to.is_empty() {
         return Err(Refused::Sends);
     }
-    if let Some((_, state)) = ask.here.iter().find(|(d, _)| d == package.digest()) {
-        return Err(Refused::Known(*state));
+    if let Some(first) = tables::list(conn)?.into_iter().find(|r| r.id == m.id && r.publisher != m.publisher) {
+        return Err(Refused::OtherPublisher(first.publisher));
     }
-    let needed = package.unpacked_bytes();
-    if !ask.mend.iter().any(|d| d == package.digest()) {
-        room_to_wait(ask.packages, ask.bytes, needed)?;
+    if mend {
+        return Ok(known);
     }
-    let disk = crate::room::Limits { bytes: 0, files: 0, reserve: ask.reserve };
-    let store = ask.dest.parent().unwrap_or(Path::new("/"));
-    disk.room(store, needed).map_err(|_| Refused::NoRoom)?;
-    let verified = package.extract(&ask.dest).map_err(|e| {
+    if let Some(row) = known.as_ref().filter(|r| r.state != State::Removed) {
+        return Err(Refused::Known(row.state));
+    }
+    let (packages, waiting) = tables::waiting(conn)?;
+    if packages >= super::MAX_WAITING {
+        return Err(Refused::TooManyWaiting);
+    }
+    if unpacked(m) > super::MAX_WAITING_BYTES.saturating_sub(waiting) {
+        return Err(Refused::TooMuchWaiting);
+    }
+    Ok(known)
+}
+
+/// Every file into the new folder `new`, under its number, on the disk when
+/// this returns.
+fn copy_all(file: &File, m: &Manifest, manifest: &[u8], signatures: &[u8], new: &Path) -> Result<(), Refused> {
+    std::fs::DirBuilder::new().mode(0o700).create(new)?;
+    for index in 0..m.files.len() {
+        let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(new.join(index.to_string()))?;
+        let mut full = None;
+        let copied = copy_entry(file, m, manifest, signatures, index, &mut Noted { out: &mut out, failed: &mut full });
         // The format does not say which error of the disk it was.
-        if e.kind == Kind::Io && disk.room(store, needed).is_err() { Refused::NoRoom } else { e.into() }
-    })?;
-    Ok(Found { digest: verified.digest().to_string(), manifest: base64(verified.manifest_bytes()), signatures: base64(verified.signatures()) })
+        if let Some(e) = full {
+            return Err(e.into());
+        }
+        copied?;
+        out.sync_all()?;
+        step("copying");
+    }
+    Ok(File::open(new)?.sync_all()?)
 }
 
-/// Lets the program that `command` starts hold the lock too, until it ends.
-pub(super) fn hold_in(command: &mut Command, lock: &Lock) {
-    use std::os::unix::process::CommandExt;
-    let Some(fd) = lock.0.as_ref().map(File::as_raw_fd) else { return };
-    // SAFETY: fcntl may be called between fork and exec; the descriptor is
-    // open in the child, a copy of the one that `lock` keeps open here.
-    unsafe {
-        command.pre_exec(move || if libc::fcntl(fd, libc::F_SETFD, 0) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
+/// Writes, and keeps the error of the disk.
+struct Noted<'a> {
+    out: &'a mut File,
+    failed: &'a mut Option<std::io::Error>,
+}
+
+impl Write for Noted<'_> {
+    fn write(&mut self, part: &[u8]) -> std::io::Result<usize> {
+        self.out.write(part).map_err(|e| {
+            let kind = e.kind();
+            if kind != std::io::ErrorKind::Interrupted {
+                *self.failed = Some(e);
+            }
+            kind.into()
+        })
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.out.flush()
     }
 }
 
-/// The child: one [`Ask`] on its input, one answer on its output.
-pub fn child_main() -> i32 {
+/// Reads one hostile file: every check of the format, the files included.
+/// Writes nothing. Runs in the child.
+fn read_package(file: &File, ask: &Ask) -> Result<Found, Refused> {
+    let publishers = Publishers::from_bytes(ask.publishers.as_bytes())?;
+    let open = |purpose| Ok::<_, Refused>(Package::from_file(file.try_clone()?, &publishers, purpose));
+    let mut package = match open(Purpose::Import)? {
+        Ok(p) => p,
+        Err(e) => {
+            let mut found = Err(e);
+            for digest in &ask.agreed {
+                if let Ok(p) = open(Purpose::Authorized(digest))? {
+                    found = Ok(p);
+                    break;
+                }
+            }
+            found?
+        }
+    };
+    check_name(&ask.name, package.manifest())?;
+    let verified = package.verify_files()?;
+    Ok(Found { manifest: base64(verified.manifest_bytes()), signatures: base64(verified.signatures()) })
+}
+
+/// The child: descriptor number `args[0]` is the package, one [`Ask`] comes on
+/// its input, one answer goes to its output.
+pub fn child_main(args: &[String]) -> i32 {
+    use std::os::fd::FromRawFd;
+    let Some(fd) = args.first().and_then(|n| n.parse::<i32>().ok()).filter(|n| *n > 2) else { return 2 };
+    // SAFETY: fcntl only asks; the number is this process's own from here on.
+    if unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 {
+        return 2;
+    }
+    // SAFETY: open, as just seen, and nothing else in this program owns it.
+    let file = unsafe { File::from_raw_fd(fd) };
     let mut asked = Vec::new();
     if std::io::stdin().take(MAX_ASK).read_to_end(&mut asked).is_err() {
         return 1;
     }
     let Ok(ask) = serde_json::from_slice::<Ask>(&asked) else { return 2 };
-    let answer = read_package(&ask);
+    let answer = read_package(&file, &ask);
     match serde_json::to_vec(&answer) {
         Ok(a) if std::io::stdout().write_all(&a).is_ok() => 0,
         _ => 1,
     }
 }
 
-/// [`read_package`] in a process of its own, with limits of memory, time and
-/// file size, without the server's environment. An answer that is late, too
-/// long or not understood is [`Refused::Reader`].
-fn read_in_child(ask: &Ask, lock: &Lock) -> Result<Found, Refused> {
-    let mut line: Vec<String> = Vec::new();
-    let [prlimit, size, _, core, end] = crate::room::prlimit(&crate::room::Limits { bytes: koval_plugin_format::manifest::MAX_ZIP, files: 0, reserve: 0 });
-    if Path::new(&prlimit).is_file() {
-        line.extend([prlimit, size, format!("--as={ADDRESS_SPACE}"), format!("--cpu={CPU_SECONDS}"), core, end]);
+/// The sandbox, up to the program that runs in it: no network, no process and
+/// no file of this computer but its system folders, read-only; no capability;
+/// limits of memory and processor time; nothing can be written.
+pub(super) fn sandbox_args() -> Vec<String> {
+    let mut a: Vec<String> = ["--unshare-all", "--die-with-parent", "--clearenv", "--new-session", "--cap-drop", "ALL"].map(String::from).to_vec();
+    a.extend(crate::fetch::system_dirs());
+    // The program is started, and the package read, through /proc/self/fd.
+    a.extend(["--proc", "/proc", "--remount-ro", "/", "--chdir", "/", "--"].map(String::from));
+    let [prlimit, size, _, core, end] = crate::room::prlimit(&crate::room::Limits { bytes: 0, files: 0, reserve: 0 });
+    a.extend([prlimit, size, format!("--as={ADDRESS_SPACE}"), format!("--cpu={CPU_SECONDS}"), core, end]);
+    a
+}
+
+/// Hands open files on to the program that `command` starts, under the same
+/// numbers. Only there: no program that another thread starts gets them.
+pub(super) fn hand_on(command: &mut Command, fds: Vec<i32>) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: fcntl may be called between fork and exec; whoever calls keeps
+    // the files open until the program was started.
+    unsafe {
+        command.pre_exec(move || {
+            for fd in &fds {
+                if libc::fcntl(*fd, libc::F_SETFD, 0) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
     }
-    line.extend([format!("/proc/{}/exe", std::process::id()), SUBCOMMAND.to_string()]);
-    let mut command = Command::new(&line[0]);
-    command.args(&line[1..]).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    // The reserve is looked at on the disk of the database too.
-    if let Some(db) = std::env::var_os("KOVAL_DB") {
-        command.env("KOVAL_DB", db);
-    }
-    hold_in(&mut command, lock);
+}
+
+/// [`read_package`] in a process of its own, in the sandbox. An answer that is
+/// late, too long or not understood is [`Refused::Reader`]; a sandbox that
+/// cannot be made is [`Refused::NoSandbox`], and nothing is read without it.
+fn read_in_child(sandbox: &Path, file: &File, ask: &Ask) -> Result<Found, Refused> {
+    // The running program, also after an upgrade replaced its file.
+    let program = File::open("/proc/self/exe")?;
+    let (program_fd, file_fd) = (program.as_raw_fd(), file.as_raw_fd());
+    let mut command = Command::new(sandbox);
+    command.args(sandbox_args()).arg(format!("/proc/self/fd/{program_fd}")).args([SUBCOMMAND, &file_fd.to_string()]);
+    // For finding bwrap only: the sandbox clears what the program sees.
+    command.env_clear().envs(std::env::var_os("PATH").map(|p| ("PATH", p))).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    hand_on(&mut command, vec![program_fd, file_fd]);
     let request = serde_json::to_vec(ask).map_err(|e| Refused::Failed(e.to_string()))?;
-    let mut child = command.spawn()?;
-    let (stdin, stdout) = (child.stdin.take(), child.stdout.take());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) => {
+            eprintln!("plugin import: {}: {e}", sandbox.display());
+            return Err(Refused::NoSandbox);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let errors = std::thread::spawn(move || {
+        let mut said = Vec::new();
+        if let Some(mut e) = stderr {
+            let _ = (&mut e).take(MAX_SAID).read_to_end(&mut said);
+            let _ = std::io::copy(&mut e, &mut std::io::sink());
+        }
+        said
+    });
     let reader = std::thread::spawn(move || {
         // A child that ended early is seen by its status.
         let _ = stdin.map(|mut i| i.write_all(&request));
@@ -473,8 +548,11 @@ fn read_in_child(ask: &Ask, lock: &Lock) -> Result<Found, Refused> {
         }
     };
     let answer = reader.join().map_err(|_| Refused::Reader)?;
+    let said = errors.join().unwrap_or_default();
     if !status.is_some_and(|s| s.success()) || answer.len() as u64 > MAX_ANSWER {
-        return Err(Refused::Reader);
+        let said = koval_plugin_format::text::clean_line(&String::from_utf8_lossy(&said), 300);
+        eprintln!("plugin import: the reading process ended with {status:?}: {said}");
+        return Err(if said.starts_with("bwrap:") { Refused::NoSandbox } else { Refused::Reader });
     }
     serde_json::from_slice::<Result<Found, Refused>>(&answer).map_err(|_| Refused::Reader)?
 }

@@ -66,10 +66,10 @@ A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)
 
 | Request | Answer |
 |---|---|
-| `GET /plugins` (`plugin.read`) | the enabled plugins: `id`, `version`, `digest`, `kind`, `publisher`, `name`, `summary`, `license` |
+| `GET /plugins` (`plugin.read`) | the enabled plugins: `id`, `version`, `digest`, `kind`, `publisher`, `name`, `summary`, `license`. `"unreadable": true` in place of the last three: the record breaks a rule of this version, and the plugin does not start |
 | `GET /admin/plugins` | every plugin with its `state` (`waiting`, `enabled`, `disabled`, `blocked`, `removed`) and `why`; `publishers`; `policy` |
 | `GET /admin/plugins/{digest}` | one, with its `manifest`, the `difference` to the version in use and the newest 200 `jobs` it took part in |
-| `POST /admin/plugins/import` `{"file": "doctor-0.1.0.kovalplugin"}` | `201` with the `digest`. `file` is the name of a file that somebody has put into the import folder of the server (`KOVAL_PLUGIN_DIR/import`, by default `plugin-store/import` beside the database), never a path or an address. One import at a time; at most 4 packages and 4 GiB wait |
+| `POST /admin/plugins/import` `{"file": "doctor-0.1.0.kovalplugin"}` | `201` with the `digest`. `file` is the name of a file that somebody has put into the import folder of the server (`KOVAL_PLUGIN_DIR/import`, by default `plugin-store/import` beside the database), never a path or an address. One import at a time; at most 4 packages and 4 GiB wait. The package is read in a sandbox (bwrap); without it: `503`, `no_sandbox`. The identical package again gives good files back to a plugin whose files were found changed, also when its key has retired since |
 | `DELETE /admin/plugins/{digest}` | `204`: throws away a package that waits |
 | `POST /admin/plugins/{digest}/disable` | `204`: switched off; running jobs end with it, new ones do not get it |
 

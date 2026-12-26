@@ -1,6 +1,7 @@
 //! The handlers behind a stand-in gate, until their rows are in the table.
 
 use super::*;
+use koval_plugin_format::manifest::Manifest;
 use crate::queue::JobQueue;
 use axum::body::Body;
 use axum::http::Request;

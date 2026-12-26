@@ -154,6 +154,8 @@ pub enum Refused {
     Form,
     /// The process that reads the package did not end well.
     Reader,
+    /// The sandbox for that process cannot be made.
+    NoSandbox,
     /// The server's fault; the text is for its own messages only.
     Failed(String),
 }
@@ -207,6 +209,7 @@ impl Refused {
             Refused::Reason => "reason",
             Refused::Form => "form",
             Refused::Reader => "reader",
+            Refused::NoSandbox => "no_sandbox",
             Refused::Failed(_) => "failed",
         }
     }
@@ -217,7 +220,7 @@ impl Refused {
             Refused::NotFound | Refused::NoFile => 404,
             Refused::Package(_) | Refused::Sends | Refused::Reader => 422,
             Refused::Grant(_) | Refused::Policy(_) | Refused::Reason | Refused::Form => 400,
-            Refused::NoRoom => 503,
+            Refused::NoRoom | Refused::NoSandbox => 503,
             Refused::Failed(_) => 500,
             _ => 409,
         }
@@ -234,7 +237,7 @@ impl Refused {
             Refused::State(State::Enabled) => text!("This plugin is enabled."),
             Refused::State(State::Disabled) => text!("This plugin is switched off."),
             Refused::State(State::Blocked) => text!("This plugin is blocked."),
-            Refused::State(State::Removed) => text!("This plugin was removed. Import its file again."),
+            Refused::State(State::Removed) => text!("This plugin was removed. Only its package can bring it back, and only while the keys that signed it are active."),
             Refused::Busy => text!("Another package is being imported. Try again when it is done."),
             Refused::TooManyWaiting => text!("{count} packages wait for consent already. Authorize one or throw one away first.", count = MAX_WAITING),
             Refused::TooMuchWaiting => text!("The packages that wait for consent would take more than {gib} GiB. Authorize one or throw one away first.", gib = MAX_WAITING_BYTES >> 30),
@@ -250,6 +253,7 @@ impl Refused {
             Refused::Reason => text!("A block needs a reason: one line, at most {max} characters.", max = acts::MAX_REASON),
             Refused::Form => text!("The request does not have the right form."),
             Refused::Reader => text!("The package could not be read within the limits of time and memory."),
+            Refused::NoSandbox => text!("The server cannot make the sandbox (bwrap) in which it reads packages, and without it it imports nothing. Its administrator: deploy/setup.sh --check"),
             Refused::Failed(_) => text!("The server could not do this. Its own messages say why."),
         };
         text.into()

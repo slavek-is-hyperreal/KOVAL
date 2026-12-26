@@ -493,7 +493,7 @@ fn lasting() -> (World, String) {
 
 #[test]
 fn killed_at_each_step_of_an_import() {
-    for at in ["locked", "read", "renamed", "recorded"] {
+    for at in ["locked", "read", "copying", "renamed", "recorded"] {
         let (w, digest) = lasting();
         die(&w.dir, at, "import");
         let there = w.state(&digest);
@@ -512,7 +512,7 @@ fn killed_at_each_step_of_an_import() {
 
 #[test]
 fn killed_while_good_files_replace_modified_ones() {
-    for at in ["locked", "read", "aside", "renamed", "recorded"] {
+    for at in ["locked", "read", "copying", "aside", "renamed", "recorded"] {
         let (w, digest) = lasting();
         w.import("doctor-0.1.0.kovalplugin").unwrap();
         w.act(PLUGIN, &digest, consent()).unwrap();
@@ -540,24 +540,6 @@ fn killed_while_a_package_is_thrown_away() {
     assert!(w.stored().is_empty());
 }
 
-/// The server is gone, its reading child still writes: nobody cleans or
-/// imports until the child has ended.
-#[test]
-fn a_child_that_outlives_the_server_keeps_the_store_locked() {
-    let w = world();
-    let lock = w.store.lock().unwrap();
-    let mut command = std::process::Command::new("sleep");
-    store::hold_in(&mut command, &lock);
-    let mut child = command.arg("60").spawn().unwrap();
-    lock.killed();
-    w.put("doctor-0.1.0.kovalplugin", &package("doctor", "0.1.0").0);
-    assert_eq!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Busy));
-    assert_eq!(w.store.clean(&w.conn), Err(Refused::Busy));
-    child.kill().unwrap();
-    child.wait().unwrap();
-    w.import("doctor-0.1.0.kovalplugin").unwrap();
-}
-
 /// Another thread starts a program while an import ends: its copy of the
 /// lock's file blocks nobody.
 #[test]
@@ -565,7 +547,7 @@ fn a_program_started_meanwhile_does_not_keep_the_lock() {
     let w = world();
     let lock = w.store.lock().unwrap();
     let mut command = std::process::Command::new("sleep");
-    store::hold_in(&mut command, &lock);
+    store::hand_on(&mut command, vec![std::os::fd::AsRawFd::as_raw_fd(&lock.0)]);
     let mut child = command.arg("60").spawn().unwrap();
     drop(lock);
     let next = w.store.lock().map(drop);
@@ -604,8 +586,7 @@ fn links_pipes_and_folders_are_not_opened() {
         assert_eq!(w.import(&format!("doctor-0.1.{v}.kovalplugin")), Err(Refused::NoFile));
     }
     // The race: a plain file when it was looked at, a link when it is opened.
-    let read = store::read_package(&w.store.ask_too_late(&w.conn, "doctor-0.1.0.kovalplugin"));
-    assert!(read.is_err());
+    assert!(koval_plugin_format::package::open_file_in(&import, "doctor-0.1.0.kovalplugin").is_err());
     assert!(w.stored().is_empty());
 }
 
@@ -1158,4 +1139,52 @@ fn an_authors_words_stay_between_their_marks() {
     let text = english(&w.look(&acts::form(PLUGIN, &digest, &consent()).unwrap()).unwrap());
     assert!(text.contains("\"\u{2068}\u{5d0}\u{5d1} 1.0\u{2069}\""), "{text}");
     assert!(text.contains("\"a\u{301}\u{301}b\""), "{text}");
+}
+
+// ------------------------------------------------------------ the sandbox
+
+/// Some build containers do not allow user namespaces.
+fn no_bwrap() -> bool {
+    let ok = std::process::Command::new("bwrap").args(["--unshare-all", "--ro-bind", "/", "/", "true"]).status().is_ok_and(|s| s.success());
+    if !ok {
+        eprintln!("skipped: bwrap cannot make a sandbox here");
+    }
+    !ok
+}
+
+/// What a program in the reader's sandbox can reach, with one open file.
+#[test]
+fn the_reader_reaches_nothing_but_its_file() {
+    if no_bwrap() {
+        return;
+    }
+    let w = world();
+    std::fs::write(w.dir.join("package"), "the package").unwrap();
+    let file = std::fs::File::open(w.dir.join("package")).unwrap();
+    // Open in this process, as the database and the keys are in the server.
+    let secret = std::fs::File::open(w.dir.join("store/.lock")).unwrap();
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&file);
+    let probe = |script: &str| {
+        let mut c = std::process::Command::new("bwrap");
+        c.args(store::sandbox_args()).args(["/usr/bin/bash", "-c", script]).env("SECRET", "x");
+        store::hand_on(&mut c, vec![fd]);
+        let o = c.output().unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    assert_eq!(probe(&format!("read -r line <&{fd} || true; echo \"$line\"")).1, "the package");
+    // Bash opens the folder itself to list it: one number more, gone after it.
+    let open = probe("for f in /proc/self/fd/*; do [ -e \"$f\" ] && echo \"${f##*/}\"; done").1;
+    let open: Vec<i32> = open.lines().map(|n| n.parse().unwrap()).filter(|n| *n > 2).collect();
+    assert_eq!(open, [fd], "secret is {}", std::os::fd::AsRawFd::as_raw_fd(&secret));
+    let outside = w.dir.join("package");
+    for gone in ["/home", "/etc", "/root", "/var", "/tmp", "/run", "/sys", "/dev", outside.to_str().unwrap()] {
+        assert!(!probe(&format!("test -e {gone}")).0, "{gone}");
+    }
+    for closed in ["/", "/usr", "/usr/bin", "/proc/sys/kernel"] {
+        assert!(!probe(&format!(": > {closed}/koval-was-here")).0, "{closed}");
+    }
+    assert!(!probe("exec 9<>/dev/tcp/127.0.0.1/1 || exit 1").0);
+    assert_eq!(probe("grep -vc '^ *lo:\\|^Inter\\|^ face' /proc/net/dev").1, "0", "only a loopback of its own");
+    assert_eq!(probe("echo \"[$SECRET]\"").1, "[]");
+    assert!(!probe("kill -0 1000000").0);
 }
