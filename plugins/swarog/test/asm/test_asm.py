@@ -53,14 +53,14 @@ class Asm(unittest.TestCase):
             code = subprocess.run(["objdump", "-dr", "--no-show-raw-insn", *m, out], check=True, stdout=subprocess.PIPE).stdout.decode()
         return r.returncode, (reports[0] if reports else None), code
 
-    def replaced(self, text, *options, n=1, **k):
+    def replaced(self, text, *options, n=1, test="gpr", **k):
         rc, rep, code = self.run_as(text, *options, **k)
         self.assertEqual(rc, 0, rep)
         self.assertEqual(rep["assembly"]["status"], "rewritten")
         self.assertEqual(sum(s["action"] == "replaced" for s in rep["assembly"]["sites"]), n)
         for s in rep["assembly"]["sites"]:
             if s["action"] == "replaced":
-                self.assertEqual((s["rule"], s["test"]), ("asm." + s["instruction"], "asm/gpr"))
+                self.assertEqual((s["rule"], s["test"]), ("asm." + s["instruction"], "asm/" + test))
         return rep, code
 
     def refused(self, text, reason, *options, **k):
@@ -81,6 +81,26 @@ class Asm(unittest.TestCase):
             _, code = self.replaced(text + "\n")
             self.assertFalse([l for l in code.splitlines() if any(g in l for g in GONE)], code)
         self.replaced("shlx %eax, %ebx, %ecx\n", "--32")
+
+    def test_xmm(self):
+        def code(text, **k):
+            return self.replaced(text + "\n", test="xmm", cpu="x86-64", **k)[1]
+        # no frame where none is needed: one register, no stack
+        for text in ("movddup %xmm1, %xmm0", "movshdup (%rdi), %xmm0", "pmovzxbd %xmm3, %xmm2", "lddqu (%rax), %xmm9", "palignr $20, %xmm1, %xmm0"):
+            self.assertNotIn("rsp", code(text), text)
+        self.assertIn("rsp", code("palignr $2, %xmm1, %xmm0"))
+        # so .cfi_escape does not matter there
+        code(".cfi_startproc\n.cfi_escape 0x0f,3,0x77,0,6\nmovddup %xmm1, %xmm0\n.cfi_endproc")
+        # an address that is not aligned faults as before, and only where it did
+        self.assertRegex(code("pshufb (%rdi), %xmm1"), r"movdqa +\(%rdi\)")
+        self.assertRegex(code("movntdqa (%rdi), %xmm1"), r"movdqa +\(%rdi\)")
+        self.assertRegex(code("lddqu (%rdi), %xmm1"), r"movdqu +\(%rdi\)")
+        self.assertRegex(code("blendvps %xmm0, 8(%rsp), %xmm1"), r"movdqa +0x[0-9a-f]+\(%rsp\)")
+        # the target has some of them
+        rc, rep, _ = self.run_as("pshufb %xmm0, %xmm1\n", cpu="core2")
+        self.assertEqual((rc, rep), (7, None))
+        self.replaced("pshufb %xmm0, %xmm1\npmaxsd %xmm0, %xmm1\n", test="xmm", cpu="core2")
+        self.replaced("pshufb %xmm0, %xmm1\n", "--32", test="xmm", cpu="pentium4")
 
     def test_macros_and_lines(self):
         text = "\n.macro two a\n shlx \\a, \\a, \\a\n .rept 3\n andn \\a, \\a, \\a\n .endr\n.endm\n two %rax\n\n nop\n two %rbx\n"
@@ -126,8 +146,14 @@ class Asm(unittest.TestCase):
                           ("vpbroadcastd (%rax), %xmm1", "needs avx2"), ("vbroadcastss %xmm0, %xmm1", "needs avx2")):
             rep = self.refused(text + "\n", why)
             self.assertEqual(rep["assembly"]["sites_total"], 1, text)
-        self.refused("crc32q %rax, %rbx\n", "needs sse4.2", cpu="core2")
-        self.refused("pshufb %xmm0, %xmm1\n", "needs ssse3", cpu="x86-64")
+        for text, why in (("dpps $1, %xmm0, %xmm1", "needs sse4.1"), ("pcmpistri $1, %xmm0, %xmm1", "needs sse4.2"),
+                          ("pshufb %mm0, %mm1", "needs ssse3"), ("aesenc %xmm0, %xmm1", "needs aes"), ("crc32l %eax, %esp", "writes the stack pointer"),
+                          ("vpshufb %xmm0, %xmm1, %xmm2", "needs avx"), ("pextrd $1, %xmm1, %esp", "writes the stack pointer"),
+                          (".byte 0x66,0x0f,0x38,0,0xc1\nnop", "raw bytes"),
+                          (".cfi_startproc\n.cfi_escape 0x0f,3,0x77,0,6\nptest %xmm0, %xmm1\n.cfi_endproc", ".cfi_escape"),
+                          ("a: pshufb (%rdi), %xmm1\nret\n.section __ex_table,\"a\"\n.long a - .\n", "in a table")):
+            self.assertEqual(self.refused(text + "\n", why, cpu="x86-64")["assembly"]["sites_total"], 1, text)
+        self.refused("pshufb %xmm0, %xmm1\n", "no SSE2", "--32", cpu="pentium3")
 
     def test_native_is_silent(self):
         for text, cpu in (("shlx %rax, %rbx, %rcx\nvpaddd %ymm0, %ymm1, %ymm2", "haswell"),

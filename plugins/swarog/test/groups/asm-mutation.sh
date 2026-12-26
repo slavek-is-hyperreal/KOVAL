@@ -1,29 +1,30 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Koval contributors
 #
-# Mutations 220-279 of group asm: swarog-as built from a changed copy of asm/. Those of the
+# Mutations 220-314 of group asm: swarog-as built from a changed copy of asm/. Those of the
 # sequences must change the checksum of the results (which the control shows to be the known one,
 # compared with the real instructions by the test group); the others must fail test_asm.py, the
 # check of the machine code or the unwinder. Sourced by run-mutation.sh.
-echo "== mutations 220-279: assembly"
+echo "== mutations 220-314: assembly"
 asm_as=$(realpath "$(dirname "$PLUGIN")/swarog-as")
 eval "$(sed -n '/^asm_build()/,/^}/p' "$HERE/groups/asm.sh")"
-asm_sums() { # <swarog-as> <directory>: both checksums, or why there are none
+asm_sums() { # <swarog-as> <directory> [xmm]: both checksums, or why there are none
   local b
   for b in 64 32; do
-    asm_build "$1" "$2-$b" $b > "$2.log" 2>&1 || { echo "build failed"; continue; }
+    asm_build "$1" "$2-$b" $b ${3:-} > "$2.log" 2>&1 || { echo "build failed"; continue; }
     timeout 300 "$2-$b/run" x > "$2-$b/out" || echo "exit status $?"   # something left on the stack
     sed 's/.*checksum //' "$2-$b/out"
   done
 }
-asm_want=$(sed 's/.* //' "$HERE/asm/checksum.txt")
-if [ "$(asm_sums "$asm_as" "$WORK/asmctl")" = "$asm_want" ]; then echo "control: the replacements give the known results (ok)"; else echo "control FAILED"; fail=1; fi
+asm_want=$(sed -n 's/^gpr .* //p' "$HERE/asm/checksum.txt")
+asm_xwant=$(sed -n 's/^xmm .* //p' "$HERE/asm/checksum.txt")
+if [ "$(asm_sums "$asm_as" "$WORK/asmctl")" = "$asm_want" ] && [ "$(asm_sums "$asm_as" "$WORK/asmxctl" xmm)" = "$asm_xwant" ]; then echo "control: the replacements give the known results (ok)"; else echo "control FAILED"; fail=1; fi
 asm_behaves() { SWAROG_AS_BIN=$1 SWAROG_CC_FILE=${2:-} TMPDIR=$WORK python3 -I "$HERE/asm/test_asm.py" > "$WORK/asm-py.log" 2>&1; }
 asm_code() { objdump -d --no-show-raw-insn "$1/r.o" > "$1/r.dis" && python3 -I "$HERE/asm/check_code.py" "$1/r.dis" "$1/cases.s" > "$WORK/asm-code.log" 2>&1; }
 asm_unwinds() { SWAROG_LOWER_ALL=1 SWAROG_AS=/bin/false "$1" -o "$WORK/uw.o" "$HERE/asm/unwind.S" && $CLANG -O1 -o "$WORK/uw" "$HERE/asm/unwind.c" "$WORK/uw.o" && "$WORK/uw" > "$WORK/uw.log"; }
 if asm_behaves "$asm_as" && asm_code "$WORK/asmctl-64" && asm_unwinds "$asm_as"; then echo "control: behaviour, machine code, unwinding (ok)"; else echo "control FAILED (behaviour)"; fail=1; fi
 
-# asm_mutant <number> <sums|behaves|code|unwinds> <file> <python: old> <new>
+# asm_mutant <number> <sums|xsums|behaves|code|unwinds> <file> <python: old> <new>
 asm_mutant() {
   local d=$WORK/asm$1 as
   mkdir -p "$d/src"; cp "$ROOT"/asm/* "$d/src/"
@@ -37,6 +38,7 @@ open(p, "w").write(s.replace(a, b))' "$d/src/$3" "$4" "$5"; then echo "MUTATION 
   as=$d/build/swarog-as
   case $2 in
     sums) [ "$(asm_sums "$as" "$d/run")" != "$asm_want" ] ;;
+    xsums) [ "$(asm_sums "$as" "$d/run" xmm)" != "$asm_xwant" ] ;;
     behaves) ! asm_behaves "$as" "$d/src/swarog-cc" ;;
     code) asm_build "$as" "$d/run-64" 64 > /dev/null 2>&1; ! asm_code "$d/run-64" ;;
     unwinds) ! asm_unwinds "$as" ;;
@@ -126,3 +128,46 @@ asm_mutant 276 behaves swarog-cc '"$clang" "-B$dir/../as/"' '"$clang"'
 asm_mutant 277 behaves swarog-cc 'fail "a report was lost"' ':'
 asm_mutant 278 behaves swarog-cc 'stdin=1 ;; *)' ';; *)'
 asm_mutant 279 behaves swarog-as.cpp 'install_bad_alloc_error_handler([](void *, const char *, bool) { _exit(NoMemory); });' ''
+X=Xmm.inc # at least one per sequence
+asm_mutant 280 xsums $X 'Mn == "movshdup" ? 0xf5 : 0xa0' 'Mn == "movshdup" ? 0xa0 : 0xf5'
+asm_mutant 281 xsums $X 'vi(Z == 16 ? "PSRLW" : Z == 32 ? "PSRLD" : "PSRLQ", D, Z - A);' ';'
+asm_mutant 282 xsums $X 'v("PUNPCKLDQ", D, T(0));' 'v("PUNPCKLDQ", D, D);'
+asm_mutant 283 xsums $X 'low(A1); // 0 - 0 is -0 when rounding down' '// 0 - 0'
+asm_mutant 284 xsums $X 'put("SHUFPSrri", {x(H), x(B), imm(0xdd)});' 'put("SHUFPSrri", {x(H), x(B), imm(0x88)});'
+asm_mutant 285 xsums $X 'vi("PSLLD", R, 16), vi("PSRAD", R, 16);' 'vi("PSLLD", R, 16), vi("PSRLD", R, 16);'
+asm_mutant 286 xsums $X 'put("MOV32ri", {r(CX, 32), imm(16)});' 'put("MOV32ri", {r(CX, 32), imm(15)});'
+asm_mutant 287 xsums $X 'vi("PSLLW", B, 8), vi("PSRAW", B, 8);' 'vi("PSLLW", B, 8), vi("PSRLW", B, 8);'
+asm_mutant 288 xsums $X 'v("PSUBW", Lo, One);' ''
+asm_mutant 289 xsums $X 'v("PANDN", M, D);
+    copy(D, M);
+  } else if (F == "pabs")' 'copy(M, D);
+    copy(D, M);
+  } else if (F == "pabs")'
+asm_mutant 290 xsums $X 'Mn == "pabsb" ? "PMINUB" : "PMAXSW"' 'Mn == "pabsb" ? "PMAXUB" : "PMAXSW"'
+asm_mutant 291 xsums $X 'std::min(Imm - 16, 16u)' '(Imm - 16) & 15'
+asm_mutant 292 xsums $X '(3u << 2 * J)' '(1u << 2 * J)'
+asm_mutant 293 xsums $X 'shuf(M, M, 0xf5);
+    }' '}'
+asm_mutant 294 xsums $X 'v("POR", A, Over); // above' '// above'
+asm_mutant 295 xsums $X 'shuf(T(0), D, 0xb1);' 'shuf(T(0), D, 0xe4);'
+asm_mutant 296 xsums $X 'v("PSUBQ", L, D); // its' 'v("PSUBD", L, D); // its'
+asm_mutant 297 xsums $X 'v("PXOR", X, M), v("PXOR", Y, M);' ';'
+asm_mutant 298 xsums $X 'v("PSUBQ", D, A1);' ''
+asm_mutant 299 xsums $X 'shuf(A1, A1, 8);' 'shuf(A1, A1, 13);'
+asm_mutant 300 xsums $X 'ri("SHL", 32, Z, 6, "ri");' 'ri("SHL", 32, Z, 7, "ri");'
+asm_mutant 301 xsums $X 'slot(16 + 4 * (Imm >> 6))' 'slot(16)'
+asm_mutant 302 xsums $X 'slot(4 * (Imm & 3)), {r(G, 32)}' 'slot(4 * (Imm & 1)), {r(G, 32)}'
+asm_mutant 303 xsums $X 'slot(2 * (Imm & 7))' 'slot(2 * (Imm & 3))'
+asm_mutant 304 xsums $X '(Imm & 3) << 13' '(Imm & 1) << 13'
+asm_mutant 305 xsums $X 'imm(Imm & 8 ? 0x01 : 0x21)' 'imm(0x21)'
+asm_mutant 306 xsums $X 'v("POR", Y, S1);
+    v("PAND", Y, M);' 'v("PAND", Y, M);'
+asm_mutant 307 xsums $X 'v(("MUL" + Sfx).str(), M, Big);' ''
+asm_mutant 308 xsums $X '(2 * J + 1) << 16 | 2 * J' '(7 - 2 * J) << 16 | (6 - 2 * J)'
+asm_mutant 309 xsums $X 'vi("PSRLDQ", B, 4 * (Imm & 3));' 'vi("PSRLDQ", B, 4 * (Imm & 1));'
+asm_mutant 310 xsums $X '0x82f63b78' '0xedb88320'
+asm_mutant 311 xsums $X 'for (int64_t O = 0; O < Frame - (C.Is64 ? 128 : 0); O += W)' 'for (int64_t O = W; O < Frame - (C.Is64 ? 128 : 0); O += W)'
+asm_mutant 312 xsums $X 'vi("PSLLDQ", B, Pd ? 8 : 12);
+      vi("PSRLDQ", B, Pd ? 8 : 12);' ';'
+asm_mutant 313 behaves $X 'Aligned ? "MOVDQArm" : "MOVDQUrm"' '"MOVDQUrm"'
+asm_mutant 314 behaves $X 'if (!C.All && !C.Target.checkFeatures("+sse2"))' 'if (false)'

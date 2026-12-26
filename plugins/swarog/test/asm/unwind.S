@@ -24,6 +24,12 @@ asm_unwind:
 	bextrq %rsi, %rcx, %rax
 	lzcntq %rcx, %r9
 	popcntq %rcx, %r10
+	movq %rcx, %xmm0
+	pshufb %xmm0, %xmm0
+	crc32q %rcx, %r9
+	ptest %xmm0, %xmm0
+	pinsrq $1, %r9, %xmm0
+	roundpd $3, %xmm0, %xmm1
 	movq %r11, %rsp
 	.cfi_def_cfa_register %rsp
 	popq %rbx

@@ -11,7 +11,11 @@ stays. The host's scan of the finished binary decides as before; nothing here re
 | BMI2 | `bzhi mulx pdep pext rorx sarx shlx shrx` | replaced |
 | LZCNT, POPCNT, MOVBE | `lzcnt popcnt movbe` | replaced |
 | ADX | `adcx adox` | replaced |
-| SSE3 to AVX-512, AES, SHA and others with vector registers | | stay, listed in the report with what they need |
+| SSE3 | `addsubpd addsubps haddpd haddps hsubpd hsubps lddqu movddup movshdup movsldup` | replaced, target with SSE2 |
+| SSSE3 | all on xmm registers: `pshufb palignr phadd* phsub* pmaddubsw pmulhrsw psign* pabs*` | replaced, target with SSE2 |
+| SSE4.1 | `blend* pblend* extractps insertps mpsadbw movntdqa packusdw pcmpeqq pextr* pinsr* phminposuw pmax* pmin* pmovsx* pmovzx* pmuldq pmulld ptest round*` | replaced, target with SSE2 |
+| SSE4.2 | `crc32 pcmpgtq` | replaced, target with SSE2 |
+| `dppd dpps`, `pcmpestr* pcmpistr*`, the forms on mmx registers, AES, PCLMUL, SHA, everything of AVX and AVX-512 | | stay, listed in the report with what they need |
 | the same instructions in inline assembly (`asm` in C and C++, `asm!` in Rust) | | not reached (one exception below) |
 
 ## Which files it reads
@@ -59,6 +63,9 @@ mov   slots, scratch registers; every word used is then set to 0
 lea   (128 + slots)(%rsp), %rsp
 ```
 
+The replacements on xmm registers (`asm/Xmm.inc`) are made of SSE2. Many need no register of their own and
+then no frame at all; the others save xmm registers in the same way, and the flags only where they change them.
+
 What it promises:
 
 - Only the destination changes, and those flags the SDM defines for the instruction. Flags it
@@ -70,7 +77,13 @@ What it promises:
   that switches to a stack with no room below it cannot be told apart and would break.
 - Where the function has `.cfi` directives, a debugger or an exception finds the caller after every step, and the
   values of the caller's registers: borrowed ones are described while they are on the stack.
-- It is slow: 10 to 40 instructions for one, and `pdep` and `pext` a loop of 32 or 64 turns.
+- An operand of 16 bytes in memory must be aligned where the instruction asks for it: a wrong address
+  faults as before.
+- Floating point (`addsub*`, `hadd*`, `hsub*`, `round*`) gives the same bits, NaN included, in every rounding
+  mode, with denormals as zero and flushed or not, and raises the same exception flags. One difference: a
+  program that turned on traps for exceptions (`SIGFPE`) gets none from `round*`.
+- It is slow: 1 to 60 instructions for one; `pdep`, `pext` and `crc32` are loops of one turn per bit, `pshufb`
+  one of 16 turns.
 
 ## What is refused
 
@@ -108,7 +121,7 @@ it for processors with and without `tzcnt`; for a source of 0 the two give diffe
 ## Constant time
 
 Every rule says `constant_time`, and it means: no branch and no address depends on the data. The
-only jumps are those of the counted loops of `pdep` and `pext`. It is a weaker claim than the
+only jumps are those of the counted loops of `pdep`, `pext`, `crc32` and `pshufb` (which has no table). It is a weaker claim than the
 constant-time checker's of the pass ([guarantees.md](guarantees.md#crypto)): the sequences use
 `cmov`, shifts by `cl`, `mul`, `bsf` and `bsr`, whose time is taken not to depend on the data. On
 some old processors it does. No timing was measured. `test/asm/check_code.py` checks the machine
@@ -136,8 +149,9 @@ hand: it is replaced, and one that could not be is a warning.
 
 `GROUPS_RUN=asm test/run-tests.sh`:
 
-- Every rule in every size and operand form (44687 forms in 64-bit code, 12715 in 32-bit), 8 inputs each,
-  beside the real instruction: all registers, the flags, the memory, the red zone. The real one runs under
+- Every rule in every size and operand form (44687 and 8710 forms in 64-bit code, 12715 and 6550 in 32-bit),
+  8 inputs each, beside the real instruction: all registers, the flags, the memory, the red zone; for the second
+  group also xmm registers and MXCSR, and operands that end where the mapped memory ends. The real one runs under
   Intel SDE, and on the processor itself when it has all of them. `test/asm/checksum.txt` holds the
   results, so that a machine without either still checks the replacements.
 - Intel SDE 10.17 keeps the upper half of the destination of `adcx` and `adox` with 32-bit operands. The
@@ -146,4 +160,4 @@ hand: it is replaced, and one that could not be is a warning.
   without any exception.
 - `test_asm.py`: what is replaced, refused and reported, hostile files, the compiler wrapper.
 - `unwind.c`: one instruction at a time, a signal handler looks for the caller.
-- Mutations 220 to 279.
+- Mutations 220 to 314.
