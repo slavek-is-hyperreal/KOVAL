@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 pub struct Dir(pub PathBuf);
 impl Dir {
     pub fn new() -> Dir {
-// Counted: two tests can begin at the same moment.
+        // Counted: two tests can begin at the same moment.
         static MADE: AtomicUsize = AtomicUsize::new(0);
         let d = std::env::temp_dir().join(format!("koval-cli-computer-{}-{}", std::process::id(), MADE.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&d);

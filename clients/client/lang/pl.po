@@ -53,6 +53,10 @@ msgid "server URL is not set"
 msgstr "nie ustawiono adresu serwera"
 
 #: clients/client/src/client.rs
+msgid "the server's address must not hold a name or password before an @"
+msgstr "adres serwera nie może zawierać nazwy ani hasła przed @"
+
+#: clients/client/src/client.rs
 msgid "invalid token characters: {e}"
 msgstr "token ma niedozwolone znaki: {e}"
 

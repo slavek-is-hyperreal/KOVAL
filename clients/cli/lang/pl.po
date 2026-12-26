@@ -149,6 +149,10 @@ msgid "'{shown}' cannot be written ({e})"
 msgstr "nie da się zapisać „{shown}” ({e})"
 
 #: clients/cli/src/computer.rs
+msgid "the server does not say its identity; it is older than this program"
+msgstr "serwer nie podaje swojej tożsamości; jest starszy niż ten program"
+
+#: clients/cli/src/computer.rs
 msgid "koval computer list says whether the server knows it. If it does not, delete {file} and add this computer again."
 msgstr "koval computer list powie, czy serwer go zna. Jeśli nie, usuń {file} i dodaj ten komputer ponownie."
 
@@ -171,6 +175,10 @@ msgstr "Przez tunel {configured} do serwera {server}."
 #: clients/cli/src/computer.rs
 msgid "This makes a key on THIS COMPUTER for the server {server}. Choose a password for it, at least {least} characters."
 msgstr "Na TYM KOMPUTERZE powstanie klucz do serwera {server}. Wybierz do niego hasło, co najmniej {least} znaków."
+
+#: clients/cli/src/computer.rs
+msgid "The server's identity is {identity}. Go on only if the administrator's command shows the same."
+msgstr "Tożsamość serwera to {identity}. Idź dalej tylko wtedy, gdy polecenie administratora pokazuje taką samą."
 
 #: clients/cli/src/computer.rs
 msgid "koval never asks for your Google, Microsoft or Keycloak password."
@@ -237,8 +245,8 @@ msgid "Ask later: koval computer list. If this computer is not in the list, dele
 msgstr "Sprawdź później: koval computer list. Jeśli tego komputera nie ma na liście, usuń {file} i dodaj go ponownie."
 
 #: clients/cli/src/computer.rs
-msgid "ATTENTION: the key on this computer was made for {made_for}, but the server now says that its address is {now}. koval will not use the key there. Ask the server's administrator whether the address was changed."
-msgstr "UWAGA: klucz na tym komputerze powstał dla {made_for}, a serwer podaje teraz adres {now}. koval nie użyje tam tego klucza. Zapytaj administratora serwera, czy adres został zmieniony."
+msgid "ATTENTION: the key on this computer was made for {made_for}, but the server now says that it is {now}. koval will not use the key there. Ask the server's administrator whether its address or its database was changed."
+msgstr "UWAGA: klucz na tym komputerze powstał dla {made_for}, a serwer podaje się teraz za {now}. koval nie użyje tam tego klucza. Zapytaj administratora serwera, czy zmienił się jego adres albo baza danych."
 
 #: clients/cli/src/computer.rs
 msgid "This computer has a key ({id}) that the server does not know as yours."

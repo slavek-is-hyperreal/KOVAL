@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use crate::logbook::Logbook;
 use koval_lang::{text, Text};
-use koval_provenance::proof::{identity_is_sound, server_is_sound, server_name, server_parts, Act, ActProof, Person, Refusal, MAX_AGE_S, MAX_AHEAD_S, PUBLIC_KEY_LEN};
+use koval_provenance::proof::{identity_is_sound, server_is_sound, server_name, Act, ActProof, Person, Refusal, MAX_AGE_S, MAX_AHEAD_S, PUBLIC_KEY_LEN};
 use ring::hmac;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use rusqlite::{params, Connection, OptionalExtension as _, Transaction, TransactionBehavior};
@@ -446,18 +446,17 @@ impl Service {
         let now = Instant::now();
         all.retain(|_, m| now.duration_since(m.since).as_secs() < 60);
         let minute = all.entry(person).or_insert(Minute { since: now, at: Vec::new() });
-        match minute.at.iter_mut().find(|a| a.0 == from) {
-            Some(a) if a.1 >= limit => false,
-            Some(a) => {
-                a.1 += 1;
-                true
-            }
-            None if minute.at.len() >= ADDRESSES => false,
+        let place = match minute.at.iter().position(|a| a.0 == from) {
+            Some(place) => place,
+            None if minute.at.len() >= ADDRESSES => return false,
             None => {
-                minute.at.push((from, 1));
-                limit > 0
+                minute.at.push((from, 0));
+                minute.at.len() - 1
             }
-        }
+        };
+        let tries = &mut minute.at[place].1;
+        *tries += 1;
+        *tries <= limit
     }
 
     /// No code can be checked, so no factor can be added.
