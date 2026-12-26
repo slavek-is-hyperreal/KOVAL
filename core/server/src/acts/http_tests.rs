@@ -52,12 +52,15 @@ async fn net(factors: bool) -> Net {
     let log = Logbook::open(c, &conn).unwrap();
     let conn = Arc::new(Mutex::new(conn));
     let (queue, _jobs) = crate::queue::JobQueue::new(4);
+    std::fs::create_dir(dir.join("plugin-store")).unwrap();
+    let store = Arc::new(crate::plugins::tests::store_in(&dir.join("plugin-store")));
     let engine = if factors {
         let easy: Arc<dyn Factors> = Arc::new(Easy);
         Engine::new("https://koval.example", easy.clone(), accounts::all(easy))
     } else {
         Engine::without_factor("https://koval.example")
     }
+    .with_acts(plugins::all(&store))
     .with_panel(Some("https://panel.example".into()));
     let oidc = Arc::new(crate::oidc::OidcVerifier::new(cfg));
     let state = AppState {
@@ -76,6 +79,7 @@ async fn net(factors: bool) -> Net {
         }
         next.run(r).await
     }));
+    let app = app.layer(axum::Extension(store));
     Net { idp, key, app, conn, oidc, dir, _jobs }
 }
 
@@ -357,4 +361,175 @@ async fn a_refusal_is_one_true_line_in_the_log() {
     let all = lines();
     let r = all.iter().max_by_key(|r| (r.class == "refused", r.seq)).unwrap();
     assert_eq!((all.len(), r.event.as_str(), r.why.as_deref()), (before + 1, "act.denied", Some("blocked")));
+}
+
+/// Asks, reads the text and approves, as the proven koval does. The text is
+/// given to `between`, which may change something before the yes.
+async fn carry(n: &Net, act: &str, object: &str, values: Value, between: impl AsyncFnOnce(&Value)) -> (u16, Value) {
+    static CODE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let proof = || json!({"phone": format!("ok-plugin-{}", CODE.fetch_add(1, std::sync::atomic::Ordering::Relaxed))});
+    let koval = n.admin("koval-cli");
+    let (status, _, body) = n.send("POST", "/acts", &koval, "place", &json!({"act": act, "object": object, "values": values}).to_string()).await;
+    if status != 202 {
+        return (status, json_of(&body));
+    }
+    let number = json_of(&body)["number"].as_str().unwrap().to_string();
+    let (status, _, body) = n.send("POST", &format!("/acts/{number}/show"), &koval, "place", &json!({"proof": proof()}).to_string()).await;
+    let shown = json_of(&body);
+    if status != 200 {
+        return (status, shown);
+    }
+    assert_ne!(shown["text"]["en"], shown["text"]["pl"]);
+    between(&shown).await;
+    let yes = json!({"snapshot": shown["snapshot"], "word": shown["word"], "proof": proof()}).to_string();
+    let (status, _, body) = n.send("POST", &format!("/acts/{number}/approve"), &koval, "place", &yes).await;
+    (status, serde_json::from_str(&body).unwrap_or(Value::Null))
+}
+
+async fn nothing(_: &Value) {}
+
+impl Net {
+    async fn import(&self, version: &str) -> String {
+        let (package, digest) = crate::plugins::tests::real_package("doctor", version);
+        let name = format!("doctor-{version}.kovalplugin");
+        std::fs::write(self.dir.join("plugin-store/import").join(&name), package).unwrap();
+        let (status, _, body) = self.send("POST", "/admin/plugins/import", &self.admin("koval-cli"), "", &json!({"file": name}).to_string()).await;
+        assert_eq!((status, json_of(&body)["digest"].as_str()), (201, Some(digest.as_str())), "{body}");
+        digest
+    }
+
+    fn state(&self, digest: &str) -> String {
+        locked(&self.conn).query_row("SELECT state FROM plugins WHERE digest = ?1", [digest], |r| r.get(0)).unwrap()
+    }
+
+    async fn enabled(&self) -> Vec<String> {
+        let (_, _, body) = self.send("GET", "/plugins", &self.admin("koval-cli"), "", "").await;
+        json_of(&body)["plugins"].as_array().unwrap().iter().map(|p| p["version"].as_str().unwrap().to_string()).collect()
+    }
+}
+
+#[tokio::test]
+async fn a_plugin_from_its_publisher_to_its_removal() {
+    use crate::plugins::tests::publisher_file;
+    let n = net(true).await;
+    let anna = n.row("anna", &["koval-admin"]).await;
+    // Without a publisher nothing comes in.
+    let (package, _) = crate::plugins::tests::real_package("doctor", "0.1.0");
+    std::fs::write(n.dir.join("plugin-store/import/doctor-0.1.0.kovalplugin"), package).unwrap();
+    assert_eq!(n.send("POST", "/admin/plugins/import", &n.admin("koval-cli"), "", r#"{"file":"doctor-0.1.0.kovalplugin"}"#).await.0, 422);
+    let add = json!({"do": "add_publisher", "file": publisher_file(1, "active")});
+    assert_eq!(carry(&n, "plugin.authorize", "koval-project", add, nothing).await.0, 200);
+
+    let one = n.import("0.1.0").await;
+    let consent = json!({"do": "plugin", "grants": {"doctor.report.read": ["koval-read"]}});
+    let (status, _) = carry(&n, "plugin.authorize", &one, consent.clone(), async |shown| {
+        assert!(shown["word"].as_str().unwrap().starts_with("doctor 0.1.0 "), "{shown}");
+        for (lang, says) in [("en", "Authorize the plugin doctor 0.1.0"), ("pl", "Dopuść wtyczkę doctor 0.1.0")] {
+            let text = shown["text"][lang].as_str().unwrap();
+            assert!(text.contains(says) && text.contains(&one) && text.contains("artifact.read"), "{text}");
+        }
+        assert_eq!(n.state(&one), "waiting", "nothing has happened yet");
+        assert!(n.enabled().await.is_empty());
+    })
+    .await;
+    assert_eq!((status, n.state(&one)), (200, "enabled".into()));
+    assert_eq!(n.enabled().await, ["0.1.0"]);
+
+    let policy = |scanners: Value| json!({"policy": {"scanners": scanners}});
+    assert_eq!(carry(&n, "policy.write", "policy", policy(json!(["doctor"])), nothing).await.0, 200);
+    assert_eq!(crate::plugins::tables::policy(&locked(&n.conn)).unwrap().scanners, ["doctor"]);
+    let (status, no) = carry(&n, "plugin.remove", &one, json!({"do": "remove"}), nothing).await;
+    assert_eq!((status, &no["reason"]), (409, &json!("impossible")), "the policy needs it: {no}");
+    assert_eq!(carry(&n, "policy.write", "policy", policy(json!([])), nothing).await.0, 200);
+
+    // A block stops the running job in the same step.
+    let job = uuid::Uuid::new_v4().to_string();
+    {
+        let conn = locked(&n.conn);
+        conn.execute("INSERT INTO jobs (id, token_id, project, git_ref, hardware_json, status, queued_at) VALUES (?1, ?2, 'p', 'r', '{}', 'building', '')", params![job, anna]).unwrap();
+        conn.execute("INSERT INTO job_plugins (job_id, digest) VALUES (?1, ?2)", [&job, &one]).unwrap();
+    }
+    let (status, _) = carry(&n, "plugin.remove", &one, json!({"do": "block", "reason": "stolen key"}), async |shown| {
+        assert!(shown["text"]["en"].as_str().unwrap().contains("Builds that stop now: 1"), "{shown}");
+    })
+    .await;
+    let ended: String = locked(&n.conn).query_row("SELECT status FROM jobs WHERE id = ?1", [&job], |r| r.get(0)).unwrap();
+    assert_eq!((status, n.state(&one).as_str(), ended.as_str()), (200, "blocked", "cancelled"));
+
+    // The files go after the commit, by the engine's own last step.
+    let files = n.dir.join("plugin-store/store").join(&one[7..]);
+    assert!(files.exists());
+    assert_eq!(carry(&n, "plugin.remove", &one, json!({"do": "remove"}), nothing).await.0, 200);
+    assert_eq!((n.state(&one).as_str(), files.exists()), ("removed", false));
+    let left: i64 = locked(&n.conn).query_row("SELECT COUNT(*) FROM act_work", [], |r| r.get(0)).unwrap();
+    assert_eq!(left, 0);
+
+    assert_eq!(carry(&n, "plugin.remove", "koval-project", json!({"do": "revoke_publisher"}), nothing).await.0, 200);
+    let log: String = std::fs::read_dir(n.dir.join("log")).unwrap().flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok()).collect();
+    let begun: Vec<Value> = log.lines().filter(|l| l.contains(r#""event":"act.begun""#)).map(json_of).collect();
+    assert_eq!(begun.len(), 7, "{begun:?}");
+    assert_eq!(begun.iter().filter(|r| r["digest"] == json!(one) && r["plugin"] == "doctor").count(), 3);
+    assert_eq!(log.matches(r#""event":"act.done""#).count(), 7);
+}
+
+/// What was shown is what is done, or nothing.
+#[tokio::test]
+async fn a_consent_holds_only_for_what_was_shown() {
+    use crate::plugins::tests::publisher_file;
+    let n = net(true).await;
+    let add = json!({"do": "add_publisher", "file": publisher_file(1, "active")});
+    assert_eq!(carry(&n, "plugin.authorize", "koval-project", add, nothing).await.0, 200);
+    let (one, two) = (n.import("0.1.0").await, n.import("0.1.1").await);
+    let consent = || json!({"do": "plugin", "grants": {}});
+    assert_eq!(carry(&n, "plugin.authorize", &one, consent(), nothing).await.0, 200);
+    // The version in use is switched off between text and yes.
+    let (status, no) = carry(&n, "plugin.authorize", &two, consent(), async |_| {
+        assert_eq!(n.send("POST", &format!("/admin/plugins/{one}/disable"), &n.admin("koval-cli"), "", "").await.0, 204);
+    })
+    .await;
+    assert_eq!((status, &no["reason"], n.state(&two)), (409, &json!("changed"), "waiting".into()), "{no}");
+    // Its key is retired between text and yes.
+    let (status, no) = carry(&n, "plugin.authorize", &two, consent(), async |_| {
+        let retire = json!({"do": "replace_publisher", "file": publisher_file(2, "retired")});
+        assert_eq!(carry_plain(&n, "koval-project", retire).await, 200);
+    })
+    .await;
+    assert_eq!((status, &no["reason"], n.state(&two)), (409, &json!("impossible"), "waiting".into()), "{no}");
+}
+
+/// `carry` inside `carry`: a future may not hold itself.
+fn carry_plain<'a>(n: &'a Net, object: &'a str, values: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = u16> + 'a>> {
+    Box::pin(async move { carry(n, "plugin.authorize", object, values, nothing).await.0 })
+}
+
+#[tokio::test]
+async fn asking_about_plugins_tells_nothing_and_does_nothing() {
+    let n = net(false).await;
+    let sample = crate::plugins::tests::sample(&locked(&n.conn), crate::plugins::State::Waiting);
+    let missing = format!("sha384:{}", "0".repeat(96));
+    let koval = n.admin("koval-cli");
+    let mut seen = Vec::new();
+    for object in [&sample, &missing] {
+        let ask = json!({"act": "plugin.authorize", "object": object, "values": {"do": "plugin", "grants": {}}}).to_string();
+        let (status, _, body) = n.send("POST", "/acts", &koval, "", &ask).await;
+        let mut v = json_of(&body);
+        let number = v["number"].as_str().unwrap().to_string();
+        v["until"] = Value::Null;
+        seen.push((status, v.to_string().replace(&number, "N")));
+        // Without KOVAL's own factor nobody sees the text.
+        let (status, _, body) = n.send("POST", &format!("/acts/{number}/show"), &koval, "place", r#"{"proof":{"phone":"123456"}}"#).await;
+        assert_eq!((status, &json_of(&body)["reason"]), (403, &json!("no_factor")));
+    }
+    assert_eq!((seen[0].0, &seen[0]), (202, &seen[1]));
+    assert_eq!(n.state(&sample), "waiting");
+    for (act, object, values) in [
+        ("plugin.authorize", sample.as_str(), json!({"do": "plugin"})),
+        ("plugin.remove", &sample, json!({"do": "block", "reason": ""})),
+        ("plugin.remove", "../x", json!({"do": "remove"})),
+        ("policy.write", "policy", json!({"policy": {"more": 1}})),
+    ] {
+        let (status, no) = carry(&n, act, object, values, nothing).await;
+        assert_eq!(status, 422, "{act}");
+        assert!(no["text"]["en"] != no["text"]["pl"], "{no}");
+    }
 }

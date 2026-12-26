@@ -170,6 +170,11 @@ fn who(r: &Record, view: View) -> Text {
     }
 }
 
+/// `doctor 0.1.0`
+fn plugin(r: &Record) -> String {
+    format!("{} {}", id(&r.plugin), id(&r.version))
+}
+
 fn what(r: &Record) -> Text {
     let n = |v: Option<u64>| v.unwrap_or(0);
     let act = || action(r.act.as_deref().unwrap_or("?"));
@@ -184,6 +189,7 @@ fn what(r: &Record) -> Text {
         // answer may still have been "not found".
         "access" => {
             let what = match (&r.what, r.action.as_deref().unwrap_or("?")) {
+                (Some(what), _) if what == "accept-blocked" => text!("downloading a result that a blocked plugin took part in"),
                 (Some(what), "plugin.action") => Text::from(clean(what, 80)),
                 (_, word) => action(word),
             };
@@ -240,6 +246,14 @@ fn what(r: &Record) -> Text {
         "act.done" => text!("done: {act}", act = act()),
         "act.not_done" => text!("NOT done: {act}", act = act()),
         "account.block" => about(text!("account blocked")),
+        "plugin.import" => text!("plugin {plugin} imported; it does nothing before a consent", plugin = plugin(r)),
+        "plugin.authorize" => text!("plugin {plugin} authorized", plugin = plugin(r)),
+        "plugin.disable" => text!("plugin {plugin} switched off", plugin = plugin(r)),
+        "plugin.block" => text!("plugin {plugin} BLOCKED", plugin = plugin(r)),
+        "plugin.remove" => text!("plugin {plugin} removed", plugin = plugin(r)),
+        "publisher.add" => text!("publisher of plugins added or renewed"),
+        "publisher.revoke" => text!("publisher of plugins REVOKED"),
+        "changed" if r.what.as_deref() == Some("plugins") => text!("policy changed: which languages and scanners builds must use"),
         "changed" => text!("setting changed: {what}", what = id(&r.what)),
         "server.start" => text!("server started, version {version}", version = id(&r.version)),
         "server.stop" => text!("server stopped, version {version}", version = id(&r.version)),
@@ -254,7 +268,8 @@ fn what(r: &Record) -> Text {
         "file.closed" => text!("file of the log finished: {file}", file = id(&r.file)),
         "file.deleted" => text!("old file of the log deleted: {file}", file = id(&r.file)),
         "" => text!("a line that this version cannot read"),
-        // What a newer server writes, and plugins: the server's own sentence.
+        // What a newer server writes, and what a plugin does while it runs:
+        // the server's own sentence.
         other => {
             let said = if r.text.is_empty() { clean(other, 60) } else { clean(&r.text, 200) };
             match &r.plugin {
