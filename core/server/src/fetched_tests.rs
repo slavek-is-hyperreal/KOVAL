@@ -167,6 +167,11 @@ fn hostile_archives_leave_nothing() {
         ("mkdir p; ln -s ../../x p/l; tar -cz p", "points to"),
         ("mkdir p; echo x > p/f; tar -czP --transform 's,^p/f,../../evil,' p/f", "leaves the target"),
         ("mkdir p; echo x > p/f; ln p/f p/g; tar -cz p", "hard link"),
+        // The directory at the top goes away: a link may not need it.
+        ("mkdir p; echo x > p/f; ln -s ../other p/l; tar -cz p", "points to"),
+        ("mkdir p; echo x > p/f; ln -s .. p/l; tar -cz p", "points to"),
+        ("mkdir -p p/a; echo x > p/f; ln -s ../../other p/a/l; tar -cz p", "points to"),
+        ("mkdir p; echo x > p/f; tar -c p; echo more", "after its end"),
         ("mkfifo f; tar -cz f", "neither a file"),
         ("mkdir p; echo x > p/f; tar -cz p | head -c 60", "archive was not unpacked"),
         ("echo no archive", "archive was not unpacked"),
@@ -179,6 +184,14 @@ fn hostile_archives_leave_nothing() {
         let e = d.get(&[source(&url, &data)]).unwrap_err();
         assert!(e.starts_with(CODE) && e.contains(why), "{script}: {e}");
         assert!(!d.0.join("meta/fetched/lib").exists() && !d.0.join("evil").exists(), "{script}");
+        std::fs::remove_dir_all(d.0.join("meta")).unwrap();
+    }
+    // Links between directories stay, with and without a directory at the top.
+    for script in ["mkdir -p p/a p/b; echo x > p/b/f; ln -s ../b/f p/a/l; tar -cz p", "mkdir -p a b; echo x > b/f; ln -s ../b/f a/l; tar -cz a b"] {
+        let data = tar(script);
+        let served = data.clone();
+        let (url, _) = server(Box::new(move |_| ok(&served)));
+        assert_eq!(std::fs::read_to_string(d.get(&[source(&url, &data)]).unwrap().join("lib/a/l")).unwrap(), "x\n", "{script}");
         std::fs::remove_dir_all(d.0.join("meta")).unwrap();
     }
     // A bomb: 40 MiB of zeros in 40 KiB, against a limit of 10 MiB.

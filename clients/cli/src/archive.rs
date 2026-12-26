@@ -5,7 +5,7 @@
 use koval_client::error::{ErrorCode, KovalError};
 use koval_client::lang::{self, Text};
 use koval_client::text;
-use koval_source::tar::{self, Refused, MAX_LINK_HOPS, MAX_TRAILING};
+use koval_source::tar::{self, Refused, MAX_LINK_HOPS};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -47,14 +47,12 @@ pub fn extract(archive: &Path, into: &Path, limits: Limits) -> Result<(), KovalE
         .map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("cannot run gzip, which unpacking needs: {e}", e = lang::io(&e))))?;
     let mut out = gzip.stdout.take().expect("piped");
     let read = read_tar(&mut out, into, limits);
-    // The rest must be read, or gzip cannot finish and report a damaged file.
-    let drained = if read.is_ok() { std::io::copy(&mut (&mut out).take(MAX_TRAILING + 1), &mut std::io::sink()) } else { Ok(0) };
     drop(out);
+    if read.is_err() {
+        gzip.kill().ok();
+    }
     let status = gzip.wait().map_err(broken)?;
     read?;
-    if drained.map_err(broken)? > MAX_TRAILING {
-        return Err(refused(text!("there is data after its end")));
-    }
     if !status.success() {
         return Err(refused(text!("the compressed data is damaged")));
     }
@@ -83,6 +81,9 @@ fn said(r: Refused, limits: Limits) -> KovalError {
         Refused::CutShort => refused(text!("it is cut short")),
         Refused::RecordTooLarge => refused(text!("a name record is too large")),
         Refused::BadPax => refused(text!("a pax header is malformed")),
+        Refused::Layout { key } => refused(text!("it holds a sparse file ('{key}'), which programs unpack differently", key = line(&key))),
+        Refused::NamedByTwoRecords => refused(text!("an entry has two records for its name")),
+        Refused::AfterEnd => refused(text!("there is data after its end")),
         Refused::BadChecksum => refused(text!("a header has a wrong checksum")),
         Refused::BadSize => refused(text!("a header has a bad size")),
         Refused::BadMode => refused(text!("a header has a bad mode")),
