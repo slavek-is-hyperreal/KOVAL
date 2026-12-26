@@ -666,7 +666,7 @@ fn swarog_hint(h: &Value) -> Option<Vec<(usize, String)>> {
         lines.push((4, text));
     }
     if let Some((toml, option)) = hinted_table(h) {
-        lines.push((4, tr!("SWARog never reaches inline assembly, .S files or prebuilt objects.")));
+        lines.push((4, tr!("SWARog does not reach inline assembly or prebuilt objects; in .S files it replaces only ordinary instructions and SSE3 to SSE4.2, if the build image has swarog-as.")));
         lines.push((4, tr!("In koval.toml (change the [swarog] table if the project has one):")));
         let warns = toml.iter().any(|l| l.starts_with("on_violation"));
         lines.extend(toml.into_iter().map(|l| (6, l)));

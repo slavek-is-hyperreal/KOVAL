@@ -2187,8 +2187,8 @@ msgid "Some are in code without function names, so where they come from is unkno
 msgstr "Część leży w kodzie bez nazw funkcji, więc nie wiadomo, skąd pochodzi."
 
 #: clients/cli/src/render.rs
-msgid "SWARog never reaches inline assembly, .S files or prebuilt objects."
-msgstr "SWARog nigdy nie sięga do wstawek asemblerowych, plików .S ani gotowych plików obiektowych."
+msgid "SWARog does not reach inline assembly or prebuilt objects; in .S files it replaces only ordinary instructions and SSE3 to SSE4.2, if the build image has swarog-as."
+msgstr "SWARog nie sięga do wstawek asemblerowych ani gotowych plików obiektowych; w plikach .S zastępuje tylko zwykłe instrukcje oraz SSE3 do SSE4.2, jeśli obraz budowania ma swarog-as."
 
 #: clients/cli/src/render.rs
 msgid "In koval.toml (change the [swarog] table if the project has one):"
