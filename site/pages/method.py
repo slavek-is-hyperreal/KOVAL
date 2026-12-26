@@ -72,7 +72,7 @@ def add(pages, m, dates, data, l, p, tools):
         "bars": '<ol class="ways">%s</ol>' % "".join('<li><h3>%s</h3><p class="big">%d%% <small>%s</small></p>%s<p>%s</p></li>' % (q, s.works_pct, tools.of(s, l), tools.bar(s, l), text) for (q, _, text), s in zip(tools.measures(l, "Rust"), (f, ins, whole))),
         "comparisons": n(sum(v["r"] in COMPARED for x in tested.values() for r in x.values() for v in r.values())),
         "wrong": n(sum(x86count.LEVEL.get(c) == "missing" and c == "bad" for x in m.languages for y in x.functions.values() for c in y[1])),
-        "emulator": emulator(), "runs": runs(dates, data, tools.day, l), "files": "<ul>%s</ul>" % files, "raw": RAW, "asm": str(len(m.asm)),
+        "emulator": emulator(), "runs": runs(dates, data, tools.day, l), "files": "<ul>%s</ul>" % files, "raw": RAW, "asm": instructions.count(len(m.asm), l),
         "asm_day": tools.day(dates["asm.automagicon"]["measured"], l), "states_day": tools.day(max(dates[k]["measured"] for k in ("states-llvm19.json", "states-rust-llvm23.json")), l),
         "levels": '<ul class="levels">%s</ul>' % "".join('<li>%s<b>%s.</b> %s</li>' % (tools.swatch(c), name[l], text[l]) for c, name, text in tools.LEVELS), "hatch": tools.HATCH,
         "tables": x86map.four_tables(m.ways[:-1], m, "", l, p),

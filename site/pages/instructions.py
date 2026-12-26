@@ -41,6 +41,7 @@ OS = {"SYSTEM", "IO", "IOSTRINGOP", "INTERRUPT", "SYSCALL", "SYSRET", "VTX", "SM
 
 # the marks: cell -> class, text in English and Polish. The first class is the level that is counted.
 MARKS = {k: ("l-" + {"sure": "sure", "almost": "almost", "builds": "builds", "missing": "missing"}[x86count.LEVEL[k]], *x86map.STATES[k][1:]) for k in x86count.LEVEL}
+MARKS["own"] = ("l-sure", "✓ built in", "✓ własna")   # shorter than in the lists: five columns on a phone
 NONE = ("l-none", "– no call", "– bez wywołań")
 UNKNOWN = ("l-none", "? not measured", "? nie zmierzono")
 STAY = ("l-missing", "✗ stays", "✗ zostaje")
@@ -79,7 +80,7 @@ class Files:
     slug = "s"
 
     def title(self, l):
-        return t(l, ".S files", "Pliki .S")
+        return t(l, ".S files", "pliki .S")
 
 
 class Map:
@@ -309,11 +310,11 @@ def legend(l):
 def sum_table(m, names, l, p, link):
     """How many work and how many are sure, for each way and processor."""
     rows = []
-    for x in m.ways:
+    for xs, sums in [([x], m.sums(x, names)) for x in m.ways] if link else by_way(m, names):
         cells = "".join('<td data-l="%s"><b>%s</b> <small>%s %s</small></td>' % (r[1][l], x86map.number(works(s), l), t(l, "sure", "pewne"), x86map.number(s[0], l))
-                        for r, s in zip(x86map.RUNGS, m.sums(x, names)))
-        title = titles([x], l)
-        rows.append('<tr><th scope="row">%s</th>%s</tr>' % ('<a href="%s/compat/%s/">%s</a>' % (p, x.slug, title) if link and x.slug != "s" else title, cells))
+                        for r, s in zip(x86map.RUNGS, sums))
+        title = titles(xs, l)
+        rows.append('<tr><th scope="row">%s</th>%s</tr>' % ('<a href="%s/compat/%s/">%s</a>' % (p, xs[0].slug, title) if link and xs[0].slug != "s" else title, cells))
     return '<table class="compat stack k-sums">\n<tr><th>%s</th>%s</tr>\n%s\n</table>' % (
         t(l, "Of %s", "Z %s") % x86map.number(len(names), l), "".join('<th scope="col">%s</th>' % r[1][l] for r in x86map.RUNGS), "\n".join(rows))
 
@@ -368,7 +369,7 @@ def overview(pages, m, dates, l, p):
 <h1>%s</h1>
 <p class="lead">%s</p>
 </div>
-<img src="/img/parts/four-blocks.svg" alt="" width="180" height="180">
+<img src="/img/parts/finger.svg" alt="" width="553" height="159">
 </section>""" % (p, t(l, "Will it work?", "Czy zadziała?"), F.cut(title), t(
         l, "Every {{?instruction:processor instruction}} the PC ever got, from 1978 to those that are only announced: %s of them. Which can a program use on an old computer?" % total,
         "Każda {{?instruction:instrukcja procesora}}, jaką dostał pecet, od 1978 roku po te dopiero zapowiedziane. Razem: %s. Których program może użyć na starym komputerze?" % total))

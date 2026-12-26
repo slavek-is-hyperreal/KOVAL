@@ -92,13 +92,16 @@ h1:has(.cut), h2:has(.cut) { max-width: none; }
 }
 
 /* "?" beside a hard word: a finger wide, opens without a script. The box stands under the line, over the text. */
+.p, li:has(.q) { position: relative; }
 .q { display: inline; }
+.q::details-content { display: contents; }
+.q:not([open]) > div, .q:not([open])::details-content { display: none; }
 .q > summary { display: inline-block; position: relative; width: 1.45em; height: 1.45em; margin: 0 .1em 0 .3em; background: var(--koval-paper-yellow); color: var(--koval-paper-ink);
   font-size: .82em; font-weight: 700; line-height: 1.45em; text-align: center; vertical-align: .08em; cursor: pointer; list-style: none; }
 .q > summary::-webkit-details-marker { display: none; }
 .q > summary::before { content: ""; position: absolute; top: -.75em; right: -.6em; bottom: -.75em; left: -.6em; }
-.q > div { display: block; max-width: 40rem; margin: .5rem 0 .7rem; padding: .7rem .9rem; background: var(--koval-paper-light); color: var(--koval-paper-ink); --link: var(--koval-paper-ink);
-  border-left: 5px solid var(--koval-paper-ink); font-size: 1rem; font-weight: 400; line-height: 1.5; }
+.q > div { position: absolute; z-index: 3; left: 0; right: 0; max-width: 40rem; margin-top: .35rem; padding: .7rem .9rem; background: var(--koval-paper-light); color: var(--koval-paper-ink); --link: var(--koval-paper-ink);
+  border: 2px solid var(--koval-paper-ink); border-left-width: 6px; font-size: 1rem; font-weight: 400; line-height: 1.5; }
 .k-yellow .q > summary { background: var(--koval-paper-ink); color: var(--koval-paper-light); }
 .k-words { padding-top: 1rem !important; }
 .k-words > div { max-width: 44rem; padding: 1.25rem 0 .25rem; border-top: 1px solid var(--line); }
@@ -204,6 +207,7 @@ h1.k-head .cut { display: inline-block; font-size: clamp(2.3rem, 8vw, 4rem); }
 .k-head .k-rest { display: inline-block; margin-left: .4rem; font-size: 1.5rem; vertical-align: .5rem; }
 .k-five { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2rem 1.5rem; }
 .k-five .k-tile { height: 9rem; }
+@media (min-width: 52.01rem) { .k-five .q > div { right: auto; width: 20rem; } }
 
 /* the four tables, side by side and equal */
 .k-four ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; max-width: none; margin: 1.5rem 0; padding: 0; list-style: none; }
@@ -216,7 +220,7 @@ h1.k-head .cut { display: inline-block; font-size: clamp(2.3rem, 8vw, 4rem); }
 
 /* the map: groups that open, with the numbers in the closed line */
 .k-map { max-width: none; margin-top: 1rem; border-top: 1px solid var(--line); }
-.k-cols, .k-line { display: grid; grid-template-columns: 7.5rem repeat(5, minmax(0, 1fr)); gap: .5rem; }
+.k-cols, .k-line { display: grid; grid-template-columns: 10rem repeat(5, minmax(0, 1fr)); gap: .5rem; }
 .k-cols { max-width: none; margin: 0 0 0 40%; padding: .5rem 0; color: var(--dim); font-size: .85rem; }
 .k-group { border-bottom: 1px solid var(--line); }
 .k-group > summary { position: relative; display: block; min-height: 44px; padding: .8rem 0; cursor: pointer; list-style: none; }
@@ -342,7 +346,9 @@ h1.k-head .cut { display: inline-block; font-size: clamp(2.3rem, 8vw, 4rem); }
   .k-five .k-tile { height: 6.5rem; }
   .k-cols { display: none; }
   .k-name, .k-inner .k-name { float: none; display: block; width: auto; padding-bottom: .3rem; }
-  .k-line { margin-left: 1.4rem; grid-template-columns: 4.8rem repeat(5, minmax(0, 1fr)); gap: .25rem; font-size: .88rem; }
+  .k-line { margin-left: 1.4rem; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .25rem; font-size: .88rem; }
+  .k-line i { grid-column: 1 / 6; }
+  .k-line i:empty { display: none; }
   .k-inner, .k-group > :not(summary):not(.k-inner) { margin-left: 0; }
 }
 @media (max-width: 75rem) { .cpus.wide { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -362,6 +368,7 @@ h1.k-head .cut { display: inline-block; font-size: clamp(2.3rem, 8vw, 4rem); }
   .x86map .list p { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .1rem .4rem; padding: .4rem .8rem; }
   .x86map .list p:not(.cpus) > span { grid-column: 1 / -1; }
   .x86map .r p { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .k-sums small { display: inline; }
   .x86map .r p > span { font-size: .8rem; }
   .x86map .list .r b { font-size: .72rem; line-height: 1.25; }
   .x86map .r .l-all { grid-column: 1 / 7; font-size: .85rem !important; }

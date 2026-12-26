@@ -99,7 +99,7 @@
 <p>Każdy pasek i każda tabela używa tych samych czterech:</p>
 <ul class="levels"><li><svg class="swatch" width="16" height="16" aria-hidden="true"><rect class="bar-sure" x="0" y="0" width="16" height="16"/></svg><b>Pewne.</b> Procesor ma tę instrukcję sam albo wynik porównano na tym procesorze z prawdziwą instrukcją i był taki sam.</li><li><svg class="swatch" width="16" height="16" aria-hidden="true"><rect class="bar-almost" x="0" y="0" width="16" height="7"/><rect class="bar-almost" x="0" y="9" width="16" height="7"/></svg><b>Prawie.</b> Też porównane i takie samo w zwykłym użyciu. Wynik może się różnić przy nietypowych ustawieniach liczb zmiennoprzecinkowych albo dla wartości, które nie są liczbami (NaN).</li><li><svg class="swatch" width="16" height="16" aria-hidden="true"><rect class="bar-builds" x="0" y="0" width="16" height="16" fill="url(#hatch)"/></svg><b>Buduje się, bez pewnego porównania.</b> Program się buduje, ale na tym procesorze nikt jeszcze pewnie nie porównał wyniku.</li><li><svg class="swatch" width="16" height="16" aria-hidden="true"><rect class="bar-missing" x="0" y="13" width="16" height="3"/></svg><b>Nie działa.</b> Budowanie zatrzymuje się z komunikatem, który podaje nazwę funkcji. Kilka działa tylko na życzenie, ze słabszą gwarancją.</li></ul>
 <p>„Na tym procesorze” znaczy: zamiennik zbudowano dla niego. Program z zamiennikiem działał potem na naszym komputerze albo na starym procesorze, którego gra emulator i który staje na każdej instrukcji nieznanej temu procesorowi.</p>
-<div class="p">W plikach asemblera⁠<details class="q"><summary><span class="sr">Co to jest asembler?</span><span aria-hidden="true">?</span></summary><div>Sposób pisania programu, w którym człowiek podaje każdą instrukcję z nazwy. Rzadki, ale najszybsze części programów do filmów albo szyfrowania często powstają właśnie tak. <a href="/pl/words/#assembly">Więcej słów</a></div></details> SWARog zamienia instrukcje w liczbie 94, tym samym kodem dla każdego procesora. Ten kod porównano w programach 64- i 32-bitowych, na procesorze EPYC i w emulatorze, ostatnio 26 grudnia 2026.</div>
+<div class="p">W plikach asemblera⁠<details class="q"><summary><span class="sr">Co to jest asembler?</span><span aria-hidden="true">?</span></summary><div>Sposób pisania programu, w którym człowiek podaje każdą instrukcję z nazwy. Rzadki, ale najszybsze części programów do filmów albo szyfrowania często powstają właśnie tak. <a href="/pl/words/#assembly">Więcej słów</a></div></details> SWARog zamienia 94 instrukcje, tym samym kodem dla każdego procesora. Ten kod porównano w programach 64- i 32-bitowych, na procesorze EPYC i w emulatorze, ostatnio 26 grudnia 2026.</div>
 </section>
 
 <section>
@@ -108,7 +108,7 @@
 <li><b>Próbki to nie dowód.</b> Dwie liczby 64-bitowe mają więcej par, niż ktokolwiek zdoła sprawdzić. Zamiennik mógłby się mylić dla wartości, której nie wypróbowaliśmy. Dowody komputerowe, ważne dla każdej wartości, planujemy po wersji 0.1.0.</li>
 <li><b>Jedno wywołanie to nie program.</b> Tutaj każda funkcja stoi sama. W dużym programie kompilator wszystko miesza. Po to jest <a href="/pl/compat/#projects">20 projektów</a>.</li>
 <li><b>Dobrze to nie szybko.</b> Zamiennik to kilka instrukcji zamiast jednej. O szybkości te strony nic nie mówią.</li>
-<li><b>Nie każdy zamiennik działał na oczach kogoś z nas na samym starym procesorze.</b> Nie mamy po jednym z każdego rodzaju.</li>
+<li><b>Nie każdy zamiennik działał już na samym starym procesorze.</b> Nie mamy po jednym z każdego rodzaju.</li>
 </ul>
 </section>
 
@@ -143,7 +143,8 @@ cd KOVAL/plugins/swarog
 cmake -S . -B build -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm
 cmake --build build
 python3 -I tools/x86matrix/gentest.py run --llvm 18 \
-  --plugin build/SWARogLower-llvm18.so --work FOLDER --rung core2 --sde SDE/sde64</pre>
+  --plugin build/SWARogLower-llvm18.so --work FOLDER --rung core2 \
+  --sde SDE/sde64</pre>
 <p>W miejsce słów pisanych wielkimi literami wstaw pusty folder i folder z SDE. <code>--only NAZWA</code> sprawdza jedną funkcję w chwilę. Dla Rusta jest <code>rust_gentest.py</code>.</p>
 <h3>Wyniki jako dane</h3>
 <ul><li><a href="/compat/results-c.json">C: każda funkcja, jej stan i instrukcje</a> <small>396 kB</small></li><li><a href="/compat/results-cpp.json">C++: każda funkcja, jej stan i instrukcje</a> <small>396 kB</small></li><li><a href="/compat/results-rust.json">Rust: każda funkcja, jej stan i instrukcje</a> <small>373 kB</small></li><li><a href="/compat/results-instructions.json">Cały x86: każda instrukcja i jej stan, według sposobu</a> <small>233 kB</small></li><li><a href="/compat/reasons-c.json">C: powody wszystkiego, co nie jest pewne</a> <small>57 kB</small></li><li><a href="/compat/reasons-cpp.json">C++: powody wszystkiego, co nie jest pewne</a> <small>57 kB</small></li><li><a href="/compat/reasons-rust.json">Rust: powody wszystkiego, co nie jest pewne</a> <small>54 kB</small></li></ul>

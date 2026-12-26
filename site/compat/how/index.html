@@ -108,7 +108,7 @@
 <li><b>Samples are no proof.</b> Two 64-bit numbers have more pairs than anybody can try. A replacement could be wrong for a value that we did not try. Proofs by computer that hold for every value are planned after version 0.1.0.</li>
 <li><b>One call is no program.</b> Here every function stands alone. In a large program the compiler mixes everything. That is what the <a href="/compat/#projects">20 projects</a> are for.</li>
 <li><b>Right is not fast.</b> A replacement takes several instructions instead of one. These pages say nothing about speed.</li>
-<li><b>Not every replacement was seen to run on the old processor itself.</b> We do not have one of each.</li>
+<li><b>Not every replacement has run on the old processor itself yet.</b> We do not have one of each.</li>
 </ul>
 </section>
 
@@ -143,7 +143,8 @@ cd KOVAL/plugins/swarog
 cmake -S . -B build -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm
 cmake --build build
 python3 -I tools/x86matrix/gentest.py run --llvm 18 \
-  --plugin build/SWARogLower-llvm18.so --work DIR --rung core2 --sde SDE/sde64</pre>
+  --plugin build/SWARogLower-llvm18.so --work DIR --rung core2 \
+  --sde SDE/sde64</pre>
 <p>In place of the words in capitals put an empty folder and the folder of SDE. <code>--only NAME</code> tests a single function in a moment. For Rust it is <code>rust_gentest.py</code>.</p>
 <h3>The results as data</h3>
 <ul><li><a href="/compat/results-c.json">C: every function, its state and its instructions</a> <small>396 kB</small></li><li><a href="/compat/results-cpp.json">C++: every function, its state and its instructions</a> <small>396 kB</small></li><li><a href="/compat/results-rust.json">Rust: every function, its state and its instructions</a> <small>373 kB</small></li><li><a href="/compat/results-instructions.json">All x86: every instruction and its state, by way</a> <small>233 kB</small></li><li><a href="/compat/reasons-c.json">C: the reasons for everything that is not sure</a> <small>57 kB</small></li><li><a href="/compat/reasons-cpp.json">C++: the reasons for everything that is not sure</a> <small>57 kB</small></li><li><a href="/compat/reasons-rust.json">Rust: the reasons for everything that is not sure</a> <small>54 kB</small></li></ul>

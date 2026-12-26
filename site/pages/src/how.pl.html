@@ -61,7 +61,7 @@
 <p>Każdy pasek i każda tabela używa tych samych czterech:</p>
 {{data:levels}}
 <p>„Na tym procesorze” znaczy: zamiennik zbudowano dla niego. Program z zamiennikiem działał potem na naszym komputerze albo na starym procesorze, którego gra emulator i który staje na każdej instrukcji nieznanej temu procesorowi.</p>
-<p>W plikach {{?assembly:asemblera}} SWARog zamienia instrukcje w liczbie {{data:asm}}, tym samym kodem dla każdego procesora. Ten kod porównano w programach 64- i 32-bitowych, na procesorze EPYC i w emulatorze, ostatnio {{data:asm_day}}.</p>
+<p>W plikach {{?assembly:asemblera}} SWARog zamienia {{data:asm}}, tym samym kodem dla każdego procesora. Ten kod porównano w programach 64- i 32-bitowych, na procesorze EPYC i w emulatorze, ostatnio {{data:asm_day}}.</p>
 </section>
 
 <section>
@@ -70,7 +70,7 @@
 <li><b>Próbki to nie dowód.</b> Dwie liczby 64-bitowe mają więcej par, niż ktokolwiek zdoła sprawdzić. Zamiennik mógłby się mylić dla wartości, której nie wypróbowaliśmy. Dowody komputerowe, ważne dla każdej wartości, planujemy po wersji 0.1.0.</li>
 <li><b>Jedno wywołanie to nie program.</b> Tutaj każda funkcja stoi sama. W dużym programie kompilator wszystko miesza. Po to jest <a href="/pl/compat/#projects">20 projektów</a>.</li>
 <li><b>Dobrze to nie szybko.</b> Zamiennik to kilka instrukcji zamiast jednej. O szybkości te strony nic nie mówią.</li>
-<li><b>Nie każdy zamiennik działał na oczach kogoś z nas na samym starym procesorze.</b> Nie mamy po jednym z każdego rodzaju.</li>
+<li><b>Nie każdy zamiennik działał już na samym starym procesorze.</b> Nie mamy po jednym z każdego rodzaju.</li>
 </ul>
 </section>
 
@@ -93,7 +93,8 @@ cd KOVAL/plugins/swarog
 cmake -S . -B build -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm
 cmake --build build
 python3 -I tools/x86matrix/gentest.py run --llvm 18 \
-  --plugin build/SWARogLower-llvm18.so --work FOLDER --rung core2 --sde SDE/sde64</pre>
+  --plugin build/SWARogLower-llvm18.so --work FOLDER --rung core2 \
+  --sde SDE/sde64</pre>
 <p>W miejsce słów pisanych wielkimi literami wstaw pusty folder i folder z SDE. <code>--only NAZWA</code> sprawdza jedną funkcję w chwilę. Dla Rusta jest <code>rust_gentest.py</code>.</p>
 <h3>Wyniki jako dane</h3>
 {{data:files}}

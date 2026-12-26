@@ -36,7 +36,7 @@ PAGES = {  # source -> address, (title, description) in English and Polish
     "404": (None, ("Nothing here - KOVAL", "There is nothing at this address."), ("Nic tu nie ma - KOVAL", "Pod tym adresem nic nie ma.")),
 }
 PICTURES = ["mascot/%s" % n for n in ("replaced", "measuring", "notfound")] + ["parts/%s" % n for n in (
-    "tape", "hammer", "seal", "magnifier", "stamp", "code-raw", "code-done", "four-blocks", "scissors")]
+    "tape", "hammer", "seal", "magnifier", "stamp", "code-raw", "code-done", "four-blocks", "finger")]
 SHARE = ("For the|computer|you have", "Na komputer,|który masz")
 
 

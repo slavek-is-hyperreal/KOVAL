@@ -107,7 +107,7 @@ def problems(files, data):
             say(base, "does not hold every instruction of the catalogue once, or its page with everything differs: missing", sorted(catalogue - set(names))[:5])
         if 'href="/%s"' % base not in overview:
             say(base, "is not linked from /compat/")
-        ways = {"Rust": "rust", "C": "c", "C++": "cpp", (".S files", "Pliki .S")[l]: None}
+        ways = {"Rust": "rust", "C": "c", "C++": "cpp", (".S files", "pliki .S")[l]: None}
         table = re.search(r'<table class="compat stack k-sums">.*?</table>', files[base + "index.html"], re.S).group(0)
         for way, slug in ways.items():
             if any(len(x.get(way, ())) != N for _, x in rows):
