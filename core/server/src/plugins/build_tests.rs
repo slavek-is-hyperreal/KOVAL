@@ -276,6 +276,8 @@ fn a_rust_project_takes_the_plugin_rust() {
     let mut language = crate::backend::by_id("rust").unwrap().language().clone();
     language.pass_default = "auto".into();
     let (data, digest) = package_with("c", "0.1.0", &pairs()[0], |m| {
+        // The names of its actions begin with its id.
+        *m = serde_json::from_str(&m.to_string().replace("\"c.", "\"rust.")).unwrap();
         m["id"] = json!("rust");
         m["language"] = serde_json::to_value(&language).unwrap();
     });
