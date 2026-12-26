@@ -331,3 +331,65 @@ fn an_answer_lost_on_the_way_is_found_out() {
     let v = h.list(&desktop, server.port, "ada");
     assert_eq!((&v["count"], &v["factors"][1]["this_computer"]), (&json!(2), &json!(true)), "{v}");
 }
+
+/// Adds this home folder's computer.
+fn added(h: &Host, home: &Dir, port: u16, person: &str) {
+    let code = h.code(person).0;
+    let (exit, seen) = on_a_terminal(h.koval(home, port, person, &["computer", "add"]), &typed(&code));
+    assert_eq!(exit, Some(0), "{seen}");
+}
+
+fn said(mut c: Command) -> (Option<i32>, Value) {
+    let out = c.output().unwrap();
+    let both = [out.stdout, out.stderr].concat();
+    (out.status.code(), serde_json::from_slice(&both).unwrap_or_else(|_| String::from_utf8_lossy(&both).into()))
+}
+
+#[test]
+fn an_opened_part_signs_for_other_commands_until_it_is_locked() {
+    let (h, laptop, other) = (Host::new(), Dir::new(), Dir::new());
+    let server = h.start(&[]);
+    let port = server.port;
+    let run = |home: &Dir, args: &[&str]| said(h.koval(home, port, "ada", args));
+    // Not before the computer is added, and never without a person.
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["unlock"]), &[]);
+    assert!(exit != Some(0) && seen.contains("koval computer add"), "{seen}");
+    added(&h, &laptop, port, "ada");
+    assert_eq!(run(&laptop, &["unlock", "--json"]).0, Some(2));
+    // A wrong password opens nothing.
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["unlock"]), &[("Password", "another long password")]);
+    assert!(exit != Some(0) && !seen.contains("another long password"), "{seen}");
+    assert_eq!(run(&laptop, &["lock", "--json"]).1["was_open"], false);
+
+    // For reading: the server refuses contents of others to the signed request,
+    // so it is the open part that signs here.
+    assert_eq!(run(&laptop, &["log", "--all", "--json"]).0, Some(0));
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["unlock", "--read-only"]), &[("Password", PASSWORD)]);
+    assert!(exit == Some(0) && !seen.contains(PASSWORD), "{seen}");
+    assert_eq!(run(&laptop, &["token", "list", "--json"]).0, Some(0));
+    let (exit, v) = run(&laptop, &["log", "--all", "--json"]);
+    assert!(exit == Some(6) && v.to_string().contains("reading lists"), "{v}");
+    // Another home folder has another part, that is none.
+    assert_eq!(run(&other, &["log", "--all", "--json"]).0, Some(0));
+    assert_eq!(run(&other, &["lock", "--json"]).1["was_open"], false);
+
+    // Opened again, in its place.
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["unlock"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    assert_eq!(run(&laptop, &["log", "--all", "--json"]).0, Some(0));
+    assert!(h.log_has("\"part.opened\""));
+    // The socket is for its owner alone.
+    let folder = laptop.0.join("run");
+    assert_eq!(folder.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "nothing half-made stays");
+
+    // The server forgets it with a restart, and that is said, not passed over.
+    drop(server);
+    let server = h.start(&[("KOVAL_PORT", &port.to_string())]);
+    assert_eq!(server.port, port);
+    let (exit, v) = run(&laptop, &["token", "list", "--json"]);
+    assert!(exit == Some(6) && v.to_string().contains("koval unlock"), "{v}");
+    assert_eq!(run(&laptop, &["lock", "--json"]).1["was_open"], true);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    assert_eq!(run(&laptop, &["token", "list", "--json"]).0, Some(0));
+}

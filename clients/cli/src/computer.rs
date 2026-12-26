@@ -58,7 +58,7 @@ pub fn run(config: &Config, api: &ApiClient, agent: bool, command: ComputerComma
 
 /// Beside the configuration, in a folder of its own that is for this user
 /// alone; named after the server as it is configured here.
-fn key_file(configured: &str) -> PathBuf {
+pub fn key_file(configured: &str) -> PathBuf {
     let name: String = configured.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-') { c } else { '_' }).collect();
     Config::file_path().with_file_name("keys").join(format!("{name}.key"))
 }

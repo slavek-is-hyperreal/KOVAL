@@ -406,6 +406,12 @@ impl RequestSigner {
         self.level
     }
 
+    /// Where the expanded secret key lies, and its length, for keeping it out of
+    /// the swap. It stays there until the signer is dropped.
+    pub fn secret_place(&self) -> (*const u8, usize) {
+        (std::ptr::from_ref(&*self.signing.secret).cast(), std::mem::size_of::<ml_dsa_87::PrivateKey>())
+    }
+
     /// See [`FactorKey::sign_request`]; always of the level given at the start.
     pub fn sign(&self, request: &Request, now: i64) -> Result<String, String> {
         self.signing.request(request, self.level, now)

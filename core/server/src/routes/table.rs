@@ -354,6 +354,9 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
         }
         Some(Ok(signed)) => {
             if signed.level == Level::ReadOnly && row.foreign == NeedsScopeAll && (row.method != GET || row.contents) {
+                if let Needs(needs) = row.access {
+                    log.access(caller.id, needs[0].0, LogScope::All, false, None);
+                }
                 return factors::read_only();
             }
             request.extensions_mut().insert(signed);

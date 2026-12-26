@@ -34,6 +34,8 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("install_code_withdrawn", "install-code --withdraw", &["id"]),
     ("computer_added", "computer add", &["name", "server", "key", "file"]),
     ("factors", "computer list", &["address", "person", "key_made_for", "count", "factors"]),
+    ("unlocked", "unlock", &["server", "level", "until", "idle"]),
+    ("locked", "lock", &["was_open"]),
     ("webhooks", "webhook list", &["count", "webhooks"]),
     ("webhook_deleted", "webhook delete", &["id"]),
     ("pgo_submitted", "pgo instrument", &["job"]),

@@ -1,0 +1,447 @@
+//! `koval unlock` and `koval lock`: the administrator's part of this computer.
+//!
+//! `unlock` starts a second process of this program that stays: it opens the
+//! key file, makes a fresh key for requests, has the lasting key sign it, and
+//! forgets the lasting one (`koval_provenance::proof`). So it can never confirm
+//! a dangerous act. Every other `koval` of this user asks it through a socket
+//! for the signature of one request. The process that asks for the password
+//! never holds a key.
+
+use crate::render::Output;
+use koval_client::error::{ErrorCode, KovalError};
+use koval_client::{text, ApiClient, Config};
+use std::path::PathBuf;
+
+/// First argument of the process that stays. No command for people.
+pub const NAME: &str = "__helper";
+
+/// One place for each configuration and server.
+fn socket_of(configured: &str) -> PathBuf {
+    let config = Config::file_path();
+    let own = koval_provenance::hex(&koval_provenance::digest::sha384(format!("{}\0{configured}", config.display()).as_bytes())[..12]);
+    // The first one is emptied when the person's login on this computer ends.
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()).map_or_else(|| config.with_file_name("run"), |d| PathBuf::from(d).join("koval"));
+    dir.join(format!("{own}.sock"))
+}
+
+fn configured(config: &Config) -> String {
+    config.effective_server_url().unwrap_or_default().trim_end_matches('/').to_string()
+}
+
+#[cfg(not(unix))]
+mod part {
+    use super::*;
+    pub fn unlock(_: &Config, _: &ApiClient, _: bool, _: bool) -> Result<Output, KovalError> {
+        Err(KovalError::new(ErrorCode::UsageGeneric, text!("this needs Linux or another Unix")))
+    }
+    pub fn lock(_: &Config, _: Option<&ApiClient>) -> Result<Output, KovalError> {
+        Ok(Output::Locked { was_open: false })
+    }
+    pub fn signed(_: &Config, api: ApiClient) -> ApiClient {
+        api
+    }
+    pub fn run() -> i32 {
+        2
+    }
+}
+
+#[cfg(unix)]
+mod part {
+    use super::*;
+    use crate::tty::{self, Terminal};
+    use koval_client::client::{Opened, Signer};
+    use koval_client::key::{self, LockedKey};
+    use koval_client::lang::Text;
+    use koval_client::tr;
+    use koval_provenance::proof::{Level, Person, Request, RequestSigner};
+    use serde::{Deserialize, Serialize};
+    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::os::unix::process::CommandExt as _;
+    use std::path::Path;
+    use std::process::{Child, Command, Stdio};
+    use std::time::Duration;
+    use zeroize::Zeroizing;
+
+    /// The same times as the server's.
+    const IDLE_S: i64 = 15 * 60;
+    const LONGEST_S: i64 = 8 * 3600;
+    /// How long another process may take for its question.
+    const PATIENCE: Duration = Duration::from_secs(5);
+    /// Longest question: a path of at most 8 KiB and little more.
+    const MAX_ASKED: u64 = 32 * 1024;
+
+    /// What the staying process is told, once, through a pipe.
+    #[derive(Serialize, Deserialize)]
+    struct Start {
+        file: PathBuf,
+        socket: PathBuf,
+        issuer: String,
+        subject: String,
+        read_only: bool,
+        password: String,
+    }
+
+    impl Drop for Start {
+        fn drop(&mut self) {
+            zeroize::Zeroize::zeroize(&mut self.password);
+        }
+    }
+
+    /// What it says to that. The texts are in the person's language already.
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Said {
+        Proof { key: String, proof: String },
+        No { message: String, hint: Option<String> },
+        Ready,
+    }
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Ask {
+        Sign { method: String, path: String, body: String, token: String },
+        Lock,
+    }
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Answer {
+        Proof(String),
+        Locked,
+        No,
+    }
+
+    fn io(e: std::io::Error) -> KovalError {
+        KovalError::new(ErrorCode::LocalIo, text!("the process that holds the opened part cannot be reached: {why}", why = koval_client::lang::io(&e)))
+    }
+
+    fn unix_now() -> i64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().and_then(|d| i64::try_from(d.as_secs()).ok()).unwrap_or(0)
+    }
+
+    pub fn unlock(config: &Config, api: &ApiClient, agent: bool, read_only: bool) -> Result<Output, KovalError> {
+        let mut person = Terminal::open(agent)?;
+        tty::keep_memory_private()?;
+        let at = configured(config);
+        let file = crate::computer::key_file(&at);
+        if file.symlink_metadata().is_err() {
+            return Err(KovalError::new(ErrorCode::UsageGeneric, text!("this computer is not your second factor at {server} yet", server = at)).with_hint(text!("Add it first: koval computer add")));
+        }
+        let locked = LockedKey::read(&file)?;
+        let view = api.factors()?;
+        if locked.server() != view.address {
+            return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the key on this computer was made for {made_for}, but the server says that its address is {now}", made_for = locked.server(), now = &view.address))
+                .with_hint(text!("Ask the server's administrator whether the address was changed. koval will not use the key there.")));
+        }
+        person.say(&if read_only {
+            tr!("Opens the administrator's part of {server} for reading lists and states.", server = &view.address)
+        } else {
+            tr!("Opens the administrator's part of {server}. Every program you start can use it until it ends; for an AI agent: --read-only.", server = &view.address)
+        });
+        person.say(&tr!("koval never asks for your Google, Microsoft or Keycloak password."));
+        let mut password = person.ask(&tr!("Password of the key on this computer:"), true)?;
+        let socket = socket_of(&at);
+        let start = Start { file, socket, issuer: view.person.issuer.clone(), subject: view.person.subject.clone(), read_only, password: std::mem::take(&mut *password) };
+        let word = if read_only { "read" } else { "full" };
+        let mut waits = 0;
+        loop {
+            let mut helper = Helper::start(&start)?;
+            let (key, proof) = match helper.said()? {
+                Said::Proof { key, proof } => (key, proof),
+                Said::No { message, hint } => {
+                    let e = KovalError::new(ErrorCode::LocalIo, Text::verbatim(message));
+                    return Err(match hint {
+                        Some(h) => e.with_hint(Text::verbatim(h)),
+                        None => e,
+                    });
+                }
+                Said::Ready => return Err(io(std::io::ErrorKind::InvalidData.into())),
+            };
+            match api.open_part(&koval_provenance::unhex(&key).unwrap_or_default(), word, &proof)? {
+                Opened::Yes(part) => {
+                    helper.stays()?;
+                    return Ok(Output::Unlocked { server: view.address, part });
+                }
+                Opened::Wait(s) if waits < 3 => {
+                    waits += 1;
+                    drop(helper);
+                    person.say(&tr!("The server has just started; trying again in {s} s.", s));
+                    std::thread::sleep(Duration::from_secs(s.min(60)));
+                }
+                Opened::Wait(_) => return Err(KovalError::new(ErrorCode::RateLimited, text!("the server does not open the part now"))),
+                Opened::Clock(ahead) => {
+                    return Err(KovalError::new(ErrorCode::Forbidden, text!("the clock of this computer differs from the server's by {seconds} s", seconds = ahead.unsigned_abs()))
+                        .with_hint(text!("Set the clock of this computer, or tell the server's administrator.")))
+                }
+                Opened::NotKnown => {
+                    return Err(KovalError::new(ErrorCode::Forbidden, text!("the server does not know this computer as your second factor")).with_hint(text!("koval computer list shows those it knows. If this one was removed, delete its key file and add it again.")))
+                }
+            }
+        }
+    }
+
+    /// The staying process while it is not needed for sure: ended when dropped.
+    struct Helper {
+        child: Option<Child>,
+        answers: BufReader<std::process::ChildStdout>,
+    }
+
+    impl Drop for Helper {
+        fn drop(&mut self) {
+            if let Some(mut c) = self.child.take() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        }
+    }
+
+    impl Helper {
+        fn start(start: &Start) -> Result<Helper, KovalError> {
+            let mut c = Command::new(std::env::current_exe().map_err(io)?);
+            c.arg(NAME).env_clear().env("KOVAL_LANG", koval_client::lang::current().code()).current_dir("/");
+            c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+            // SAFETY: setsid may be called between fork and exec. The end of the
+            // terminal does not end it, and it cannot read what is typed there.
+            unsafe {
+                c.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+            }
+            let mut child = c.spawn().map_err(io)?;
+            let answers = BufReader::new(child.stdout.take().ok_or_else(|| io(std::io::ErrorKind::BrokenPipe.into()))?);
+            let mut helper = Helper { child: Some(child), answers };
+            let line = Zeroizing::new(serde_json::to_string(start).map_err(|e| io(e.into()))? + "\n");
+            helper.tell(&line)?;
+            Ok(helper)
+        }
+
+        fn tell(&mut self, line: &str) -> Result<(), KovalError> {
+            let pipe = self.child.as_mut().and_then(|c| c.stdin.as_mut()).ok_or_else(|| io(std::io::ErrorKind::BrokenPipe.into()))?;
+            pipe.write_all(line.as_bytes()).and_then(|()| pipe.flush()).map_err(io)
+        }
+
+        fn said(&mut self) -> Result<Said, KovalError> {
+            let mut line = String::new();
+            self.answers.read_line(&mut line).map_err(io)?;
+            serde_json::from_str(&line).map_err(|e| io(e.into()))
+        }
+
+        /// The server has opened the part: from here on it answers others.
+        fn stays(mut self) -> Result<(), KovalError> {
+            self.tell("go\n")?;
+            match self.said()? {
+                Said::Ready => {
+                    self.child = None;
+                    Ok(())
+                }
+                Said::No { message, .. } => Err(KovalError::new(ErrorCode::LocalIo, Text::verbatim(message))),
+                Said::Proof { .. } => Err(io(std::io::ErrorKind::InvalidData.into())),
+            }
+        }
+    }
+
+    /// Asks the staying process; `None`: there is none.
+    fn ask(socket: &Path, what: &Ask) -> Result<Option<Answer>, KovalError> {
+        let Some(dir) = socket.parent() else { return Ok(None) };
+        if socket.symlink_metadata().is_err() {
+            return Ok(None);
+        }
+        // Nobody else can have put it there.
+        key::private_folder(dir)?;
+        let Ok(mut s) = UnixStream::connect(socket) else { return Ok(None) };
+        s.set_read_timeout(Some(PATIENCE)).and_then(|()| s.set_write_timeout(Some(PATIENCE))).map_err(io)?;
+        let line = serde_json::to_string(what).map_err(|e| io(e.into()))? + "\n";
+        s.write_all(line.as_bytes()).map_err(io)?;
+        let mut said = String::new();
+        BufReader::new(s.take(MAX_ASKED)).read_line(&mut said).map_err(io)?;
+        serde_json::from_str(&said).map(Some).map_err(|e| io(e.into()))
+    }
+
+    struct Held(PathBuf);
+
+    impl Signer for Held {
+        fn sign(&self, method: &str, path: &str, body: [u8; 48], token: [u8; 48]) -> Result<Option<String>, KovalError> {
+            let hex = |b: [u8; 48]| koval_provenance::hex(&b);
+            match ask(&self.0, &Ask::Sign { method: method.into(), path: path.into(), body: hex(body), token: hex(token) })? {
+                Some(Answer::Proof(p)) => Ok(Some(p)),
+                None | Some(Answer::Locked) => Ok(None),
+                Some(Answer::No) => Err(KovalError::new(ErrorCode::LocalIo, text!("the key of the open part gave no proof"))),
+            }
+        }
+    }
+
+    /// The client signs with the open part, if there is one.
+    pub fn signed(config: &Config, api: ApiClient) -> ApiClient {
+        api.signed_by(std::sync::Arc::new(Held(socket_of(&configured(config)))))
+    }
+
+    /// Closes the part, at the server too when it can be reached.
+    pub fn lock(config: &Config, api: Option<&ApiClient>) -> Result<Output, KovalError> {
+        let socket = socket_of(&configured(config));
+        if socket.symlink_metadata().is_err() {
+            return Ok(Output::Locked { was_open: false });
+        }
+        // Without its key the part is of no use; the server forgets it by itself.
+        let _ = api.map(ApiClient::close_part);
+        let was_open = ask(&socket, &Ask::Lock)?.is_some();
+        Ok(Output::Locked { was_open })
+    }
+
+    fn clock(which: libc::clockid_t) -> i64 {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: `t` is a place for the answer.
+        unsafe { libc::clock_gettime(which, &mut t) };
+        t.tv_sec as i64
+    }
+
+    /// Goes on while the computer sleeps.
+    #[cfg(target_os = "linux")]
+    const ALWAYS: libc::clockid_t = libc::CLOCK_BOOTTIME;
+    #[cfg(not(target_os = "linux"))]
+    const ALWAYS: libc::clockid_t = libc::CLOCK_REALTIME;
+
+    /// The process that stays.
+    pub fn run() -> i32 {
+        koval_client::lang::set(koval_client::lang::Lang::from_env());
+        let say = |s: &Said| {
+            let line = serde_json::to_string(s).unwrap_or_default() + "\n";
+            let mut out = std::io::stdout();
+            out.write_all(line.as_bytes()).and_then(|()| out.flush()).is_ok()
+        };
+        let no = |e: KovalError| {
+            let lang = koval_client::lang::current();
+            say(&Said::No { message: e.message_text().show(lang), hint: Some(e.effective_hint_text().show(lang)).filter(|h| !h.is_empty()) });
+            1
+        };
+        let mut lines = std::io::stdin().lock();
+        // Room from the start, so that the password leaves no copies behind.
+        let mut first = Zeroizing::new(String::with_capacity(16 * 1024));
+        if lines.read_line(&mut first).is_err() {
+            return 2;
+        }
+        let Ok(start) = serde_json::from_str::<Start>(&first) else { return 2 };
+        drop(first);
+        let (signer, server, proof) = match open(&start) {
+            Ok(x) => x,
+            Err(e) => return no(e),
+        };
+        let (listener, waiting) = match listen(&start.socket) {
+            Ok(x) => x,
+            Err(e) => return no(e),
+        };
+        let socket = start.socket.clone();
+        drop(start);
+        if !say(&Said::Proof { key: koval_provenance::hex(signer.public_key()), proof }) {
+            let _ = std::fs::remove_file(&waiting);
+            return 1;
+        }
+        let mut go = String::new();
+        // In one step in the place of an earlier one, which then ends.
+        let placed = lines.read_line(&mut go).is_ok() && go == "go\n" && std::fs::rename(&waiting, &socket).is_ok();
+        if !placed {
+            let _ = std::fs::remove_file(&waiting);
+            return 1;
+        }
+        say(&Said::Ready);
+        serve(&listener, &socket, &signer, &server);
+        0
+    }
+
+    fn open(start: &Start) -> Result<(RequestSigner, String, String), KovalError> {
+        tty::keep_memory_private()?;
+        let locked = LockedKey::read(&start.file)?;
+        let server = locked.server().to_string();
+        let key = locked.unlock(&start.password)?;
+        let level = if start.read_only { Level::ReadOnly } else { Level::Full };
+        let (signer, proof) = key
+            .open_part(Person { issuer: &start.issuer, subject: &start.subject }, level, &server, unix_now())
+            .map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("no key could be made: {why}", why = e)))?;
+        let (place, len) = signer.secret_place();
+        // Not written to the swap. As far as the limits of this system let it.
+        // SAFETY: the memory is ours; locking does not change it.
+        unsafe {
+            libc::mlock(place.cast(), len);
+        }
+        Ok((signer, server, proof))
+    }
+
+    /// A socket under a name of its own beside the final one.
+    fn listen(socket: &Path) -> Result<(UnixListener, PathBuf), KovalError> {
+        let dir = socket.parent().unwrap_or(Path::new("."));
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(io)?;
+        key::private_folder(dir)?;
+        let waiting = socket.with_extension(format!("{}", std::process::id()));
+        let _ = std::fs::remove_file(&waiting);
+        Ok((UnixListener::bind(&waiting).map_err(io)?, waiting))
+    }
+
+    fn serve(listener: &UnixListener, socket: &Path, signer: &RequestSigner, server: &str) {
+        let which = |p: &Path| p.symlink_metadata().ok().map(|m| (m.dev(), m.ino()));
+        let own = which(socket);
+        let ours = || own.is_some() && which(socket) == own;
+        let (begun, slept) = (clock(ALWAYS), clock(ALWAYS) - clock(libc::CLOCK_MONOTONIC));
+        let mut used = begun;
+        let _ = listener.set_nonblocking(true);
+        loop {
+            let mut p = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: one open descriptor, and its count.
+            unsafe { libc::poll(&mut p, 1, 5000) };
+            let now = clock(ALWAYS);
+            let was_asleep = now - clock(libc::CLOCK_MONOTONIC) - slept > 5;
+            if !ours() || was_asleep || now - used >= IDLE_S || now - begun >= LONGEST_S {
+                break;
+            }
+            let Ok((mut c, _)) = listener.accept() else { continue };
+            if !is_me(&c) || c.set_nonblocking(false).is_err() || c.set_read_timeout(Some(PATIENCE)).is_err() || c.set_write_timeout(Some(PATIENCE)).is_err() {
+                continue;
+            }
+            let mut line = String::new();
+            let read = c.try_clone().map(|r| BufReader::new(r.take(MAX_ASKED)).read_line(&mut line));
+            let (answer, last) = match serde_json::from_str::<Ask>(&line) {
+                _ if !matches!(read, Ok(Ok(_))) => continue,
+                Err(_) => (Answer::No, false),
+                Ok(Ask::Lock) => (Answer::Locked, true),
+                Ok(Ask::Sign { method, path, body, token }) => match sign(signer, server, &method, &path, &body, &token) {
+                    Some(proof) => {
+                        used = now;
+                        (Answer::Proof(proof), false)
+                    }
+                    None => (Answer::No, false),
+                },
+            };
+            if last && ours() {
+                let _ = std::fs::remove_file(socket);
+            }
+            let _ = c.write_all((serde_json::to_string(&answer).unwrap_or_default() + "\n").as_bytes());
+            if last {
+                return;
+            }
+        }
+        if ours() {
+            let _ = std::fs::remove_file(socket);
+        }
+    }
+
+    /// Only requests, and only to the server the key was made for.
+    fn sign(signer: &RequestSigner, server: &str, method: &str, path: &str, body: &str, token: &str) -> Option<String> {
+        let digest = |hex: &str| <[u8; 48]>::try_from(koval_provenance::unhex(hex)?).ok();
+        signer.sign(&Request { method, path, body: digest(body)?, token: digest(token)?, server }, unix_now()).ok()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn is_me(c: &UnixStream) -> bool {
+        let mut who = libc::ucred { pid: 0, uid: u32::MAX, gid: 0 };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        // SAFETY: a place for the answer with its length; geteuid cannot fail.
+        unsafe { libc::getsockopt(c.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, std::ptr::from_mut(&mut who).cast(), &mut len) == 0 && who.uid == libc::geteuid() }
+    }
+
+    /// The folder is for this user alone, which is looked at before.
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    fn is_me(_: &UnixStream) -> bool {
+        true
+    }
+}
+
+pub use part::{lock, run, signed, unlock};

@@ -296,7 +296,7 @@ fn is_link(path: &Path) -> bool {
 
 /// Whoever can write into the folder can put another file in the place of the
 /// key. Looked at is the folder itself, not those above it.
-fn private_folder(dir: &Path) -> Result<(), KeyError> {
+pub fn private_folder(dir: &Path) -> Result<(), KeyError> {
     let meta = dir.symlink_metadata().map_err(io)?;
     if meta.file_type().is_symlink() {
         return Err(KeyError::Link(dir.to_path_buf()));

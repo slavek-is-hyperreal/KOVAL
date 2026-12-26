@@ -151,7 +151,7 @@ pub async fn close_part_handler(State(state): State<AppState>, signed: Option<Ex
 pub fn unsigned(why: NotSigned) -> Response {
     let wait = |s: i64| waiting(u32::try_from(s).unwrap_or(60));
     match why {
-        NotSigned::Part => no(StatusCode::FORBIDDEN, "part", "The administrator's part is not open for this key; open it again."),
+        NotSigned::Part => no(StatusCode::FORBIDDEN, "part", "The administrator's part is not open for this key (any more; a restart of the server closes it). Open it again: koval unlock. Without it: koval lock."),
         NotSigned::Proof(Refusal::Clock { ahead }) => clock(ahead),
         NotSigned::Proof(Refusal::JustStarted { wait: s }) => wait(s),
         NotSigned::Proof(Refusal::Busy) => wait(60),
