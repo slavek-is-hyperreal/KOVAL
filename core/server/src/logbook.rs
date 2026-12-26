@@ -257,9 +257,15 @@ impl Logbook {
     /// An act a crash left without an ending: the database says whether the
     /// change was made.
     fn resolve(&self, conn: &Connection, begun: Begun) -> bool {
-        let done = begun.id.as_ref().is_some_and(|id| {
-            conn.query_row("SELECT 1 FROM log_marks WHERE id = ?1", [id.as_str()], |_| Ok(())).optional().ok().flatten().is_some()
-        });
+        let mark = begun.id.as_ref().map(|id| conn.query_row("SELECT 1 FROM log_marks WHERE id = ?1", [id.as_str()], |_| Ok(())).optional()).transpose();
+        let done = match mark {
+            Ok(mark) => mark.flatten().is_some(),
+            Err(e) => {
+                // Not knowing is no ending: the next start asks again.
+                eprintln!("event log: {}: {e}\ndziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
+                return false;
+            }
+        };
         // What waited for this act is not tried again.
         if let (false, Some(snapshot)) = (done, &begun.sha384) {
             if let Err(e) = crate::acts::not_done(conn, snapshot) {
@@ -607,6 +613,17 @@ fn line_of(conn: &Connection, masker: &Masker, note: &Note) -> Option<(Entry, Ev
         "break_glass.made" => {
             entry = Entry { by: By::Root, ..Entry::default() };
             Event::BreakGlass {}
+        }
+        "factor.code" => {
+            // Without an administrator it was root.
+            if note.person.is_none() {
+                entry.by = By::Root;
+            }
+            Event::FactorCode { grant }
+        }
+        "account.unblocked" => {
+            entry = Entry { by: By::Root, ..Entry::default() };
+            Event::AccountUnblocked { target: note.person.unwrap_or(0).max(0) as u64 }
         }
         "cache.stored" => Event::CacheStored { bytes: note.job.as_deref().and_then(|id| ended(conn, id).1), sha384: None },
         "cache.hit" => Event::CacheHit { sha384: digest },

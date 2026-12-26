@@ -4,6 +4,7 @@
 use super::act::{quoted, After, Approval, Asked, DangerousAct, Line, Named, Snapshot, Stop};
 use super::factor::Factors;
 use crate::db;
+use crate::rolemap::{action, Bundle, Scope};
 use koval_lang::{text, Text};
 use koval_log::event::ForeignKey;
 use rusqlite::{Connection, OptionalExtension};
@@ -35,6 +36,8 @@ struct Account {
     issuer: String,
     subject: String,
     active: bool,
+    /// A program without a person: it has no second factor.
+    service: bool,
     /// What the roles gave at the newest sign-in, from the token and from the
     /// role file. `None`: not known since this server keeps it.
     rights: Option<String>,
@@ -44,7 +47,7 @@ struct Account {
 
 fn account(tx: &Connection, id: i64) -> Result<Option<Account>, rusqlite::Error> {
     tx.query_row(
-        "SELECT id, name, issuer, subject, is_active, rights, IFNULL(admin, 0)
+        "SELECT id, name, issuer, subject, is_active, rights, IFNULL(admin, 0), kind = 'service'
          FROM tokens LEFT JOIN act_people ON person = id WHERE id = ?1 AND issuer IS NOT NULL AND subject IS NOT NULL",
         [id],
         |r| {
@@ -56,6 +59,7 @@ fn account(tx: &Connection, id: i64) -> Result<Option<Account>, rusqlite::Error>
                 active: r.get(4)?,
                 rights: r.get(5)?,
                 admin: r.get(6)?,
+                service: r.get::<_, Option<bool>>(7)?.unwrap_or(false),
             })
         },
     )
@@ -73,6 +77,14 @@ impl Account {
         text!("Account {id}: {name}, number {subject} at {issuer}.", id, name, subject, issuer).into()
     }
 
+    /// Whether the roles give more than the bundle for building.
+    fn beyond_building(&self) -> bool {
+        self.rights.as_deref().unwrap_or_default().split(' ').filter_map(|r| r.rsplit_once(':')).any(|(name, scope)| {
+            let build = action(name).and_then(|a| a.in_bundle(Bundle::Build));
+            action(name).is_some() && Scope::from_word(scope) > build
+        })
+    }
+
     /// Never the name: that the person chose.
     fn word(&self) -> String {
         format!("account {}", self.id)
@@ -83,7 +95,7 @@ impl Account {
     }
 
     fn facts(&self) -> Value {
-        json!({"id": self.id, "name": self.name, "issuer": self.issuer, "subject": self.subject, "active": self.active, "rights": self.rights, "admin": self.admin})
+        json!({"id": self.id, "name": self.name, "issuer": self.issuer, "subject": self.subject, "active": self.active, "service": self.service, "rights": self.rights, "admin": self.admin})
     }
 }
 
@@ -109,6 +121,12 @@ impl DangerousAct for RightsGrant {
             return Err(Stop::Impossible(text!("This account is not blocked.").into()));
         }
         let mut lines = vec![text!("This blocked account can sign in and work again.").into(), a.who()];
+        if a.service {
+            lines.push(text!("This is a PROGRAM without a person: it works with its roles alone, no second factor stands before them.").into());
+        }
+        if a.beyond_building() {
+            lines.push(text!("Its roles go beyond building: they reach things of others or the server itself.").into());
+        }
         if a.admin {
             lines.push(text!("Its last sign-in came with the role of an ADMINISTRATOR.").into());
         }

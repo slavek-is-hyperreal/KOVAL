@@ -3,11 +3,11 @@
 //! `koval`, the panel and the plugin tools all depend on this crate.
 
 /// What cannot be seen but changes how a line looks, compares or is read:
-/// marks of direction, line separators, zero-width and what Unicode calls
-/// default ignorable. Without the control characters, which [`invisible`] adds.
+/// marks of direction, line separators, zero-width, the empty Braille pattern
+/// and what Unicode calls default ignorable. Without the control characters, which [`invisible`] adds.
 pub fn hides(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}'
-        | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+        | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
         | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
@@ -37,7 +37,7 @@ mod tests {
 
     #[test]
     fn what_hides_is_known_and_letters_are_not() {
-        for c in "\u{ad}\u{61c}\u{180e}\u{200b}\u{200f}\u{2028}\u{202e}\u{2060}\u{2069}\u{206f}\u{feff}\u{e0041}".chars() {
+        for c in "\u{ad}\u{61c}\u{180e}\u{200b}\u{200f}\u{2028}\u{202e}\u{2060}\u{2069}\u{206f}\u{2800}\u{feff}\u{e0041}".chars() {
             assert!(hides(c) && invisible(c), "{:x}", u32::from(c));
         }
         for c in ['\n', '\t', '\u{1b}', '\u{7f}', '\u{9b}'] {

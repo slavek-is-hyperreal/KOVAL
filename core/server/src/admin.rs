@@ -5,6 +5,7 @@
 
 use crate::clock::{self, secs, Duration, Timestamp};
 use crate::{auth, db};
+use koval_lang::Text;
 use std::path::{Path, PathBuf};
 
 /// Name of the file (in the data directory) that receives a break-glass token.
@@ -216,15 +217,50 @@ pub fn run(args: &[String]) -> i32 {
             koval_lang::set(koval_lang::Lang::from_env());
             log_command(&args[1..], &|k| std::env::var(k).ok(), &mut std::io::stdout())
         }
+        Some("factor") => {
+            let [what, person, subject] = &args[1..] else { return usage() };
+            if (what.as_str(), person.as_str()) != ("code", "--person") {
+                return usage();
+            }
+            by_root(&|conn| crate::factors::code_by_root(conn, subject))
+        }
+        Some("account") => {
+            let [what, id] = &args[1..] else { return usage() };
+            if what != "unblock" {
+                return usage();
+            }
+            by_root(&|conn| crate::factors::unblock_by_root(conn, id).map(|said| vec![said]))
+        }
         Some("provenance-keys") => crate::provenance::admin(&args[1..]),
-        _ => {
-            eprintln!("usage: server admin break-glass [--ttl 1h] [--print]");
-            eprintln!("       server admin roles check FILE");
-            eprintln!("       server admin log check [FOLDER] [--head CLASS:SEQ:DIGEST]...");
-            eprintln!("       server admin provenance-keys <generate|rotate|list|revoke <keyid>...> [--dir <directory>]");
-            2
+        _ => usage(),
+    }
+}
+
+/// A command of root on the server's own database, with its answer in the
+/// language of who types it.
+fn by_root(act: &dyn Fn(&rusqlite::Connection) -> Result<Vec<Text>, Text>) -> i32 {
+    koval_lang::set(koval_lang::Lang::from_env());
+    let db_path = std::env::var("KOVAL_DB").unwrap_or_else(|_| "koval.db".to_string());
+    match open_existing(&db_path).map_err(|e| Text::verbatim(e.to_string())).and_then(|conn| act(&conn)) {
+        Ok(said) => {
+            said.iter().for_each(|t| println!("{}", t.show(koval_lang::current())));
+            0
+        }
+        Err(why) => {
+            eprintln!("{}", why.show(koval_lang::current()));
+            1
         }
     }
+}
+
+fn usage() -> i32 {
+    eprintln!("usage: server admin break-glass [--ttl 1h] [--print]");
+    eprintln!("       server admin factor code --person NUMBER   (not usable yet)");
+    eprintln!("       server admin account unblock ACCOUNT");
+    eprintln!("       server admin roles check FILE");
+    eprintln!("       server admin log check [FOLDER] [--head CLASS:SEQ:DIGEST]...");
+    eprintln!("       server admin provenance-keys <generate|rotate|list|revoke <keyid>...> [--dir <directory>]");
+    2
 }
 
 #[cfg(test)]
