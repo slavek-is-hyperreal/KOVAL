@@ -144,10 +144,11 @@ fn authenticate_break_glass(conn: &Connection, raw_token: &str, now: Timestamp) 
 /// token's other requests.
 pub const POLL_LIMIT_FACTOR: usize = 6;
 
-/// Sliding window rate limit (last 60 seconds) per principal row. `poll`
+/// Sliding window rate limit (last 60 seconds) per principal row and `room`. `poll`
 /// selects the separate bucket of cheap status polls.
-pub(crate) fn rate_limit_check(conn: &Connection, token_id: i64, now: Timestamp, limit: usize, poll: bool) -> Result<(), AuthError> {
+pub(crate) fn rate_limit_check(conn: &Connection, token_id: i64, now: Timestamp, limit: usize, room: &str, poll: bool) -> Result<(), AuthError> {
     let limit = if poll { limit.saturating_mul(POLL_LIMIT_FACTOR) } else { limit };
+    let bucket = format!("{room}{}", if poll { db::POLL_BUCKET_SUFFIX } else { "" });
     let window_duration = crate::clock::secs(60);
     let since_time = now - window_duration;
     let since_str = crate::clock::stored(since_time);
@@ -156,18 +157,14 @@ pub(crate) fn rate_limit_check(conn: &Connection, token_id: i64, now: Timestamp,
     db::prune_rate_limits(conn, &since_str)?;
 
     // Calculate current sliding count
-    let current_requests = db::get_sliding_window_count(conn, token_id, &since_str, poll)?;
+    let current_requests = db::get_sliding_window_count(conn, token_id, &since_str, &bucket)?;
 
     if current_requests >= limit {
         return Err(AuthError::RateLimitExceeded);
     }
 
     // Increment count for current window (store with millisecond precision)
-    let mut now_str = crate::clock::millis_z(now);
-    if poll {
-        now_str.push_str(db::POLL_BUCKET_SUFFIX);
-    }
-    db::increment_rate_limit(conn, token_id, &now_str)?;
+    db::increment_rate_limit(conn, token_id, &(crate::clock::millis_z(now) + &bucket))?;
     Ok(())
 }
 
@@ -244,13 +241,25 @@ pub struct SignedIn {
 /// quotas and rate limits use its id. `poll` counts in the bucket of status
 /// polls.
 pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str, now: Timestamp, limit: usize, poll: bool) -> Result<SignedIn, AuthError> {
+    authenticate_from(settings, conn, raw_token, now, limit, poll, false)
+}
+
+/// Each program of a person has room of its own in the rate limit, so that one
+/// that floods does not take it from the others.
+fn room(client: &str, proven: bool) -> String {
+    format!("~{}:{client}", if proven { "proven" } else { "client" })
+}
+
+/// `proven`: the request was sent with the key of an added computer or of the
+/// panel. Whoever only uses the name of that program has other room.
+pub fn authenticate_from(settings: &AuthSettings, conn: &Connection, raw_token: &str, now: Timestamp, limit: usize, poll: bool, proven: bool) -> Result<SignedIn, AuthError> {
     // An install pass is known only to the routes that say so.
     if raw_token.starts_with(crate::passes::PASS_PREFIX) {
         return Err(AuthError::Forbidden("an install pass reaches only the build it was made for"));
     }
     if !oidc::looks_like_jwt(raw_token) {
         let (token, rights) = authenticate_break_glass(conn, raw_token, now)?;
-        rate_limit_check(conn, token.id, now, limit, poll)?;
+        rate_limit_check(conn, token.id, now, limit, "", poll)?;
         return Ok(SignedIn { token, kind: Kind::BreakGlass, client: String::new(), rights, until: None });
     }
     let known = verified(settings, raw_token)?;
@@ -281,7 +290,7 @@ pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str,
         settings.signin.log.sign_refused(token.id);
         return Err(AuthError::InactiveToken);
     }
-    rate_limit_check(conn, token.id, now, limit, poll)?;
+    rate_limit_check(conn, token.id, now, limit, &room(decision.client(), proven), poll)?;
     Ok(SignedIn { token, kind, client: decision.client().to_string(), rights: Rights::of_decision(decision, older.then_some(newest.rights.as_deref().unwrap_or(""))), until: known.exp })
 }
 
@@ -309,13 +318,14 @@ fn note_roles(conn: &Connection, row: i64, known: &Verified, newest: &db::Newest
         crate::access_request::note_invite_role(conn, row, d.roles_give("invite.write", Scope::All), known.iat, now)?;
     }
     let iat = known.iat.map(|t| i64::try_from(t).unwrap_or(i64::MAX).min(now + crate::passes::IAT_AHEAD_S));
-    let Some(iat) = iat else { return Ok(newest.iat.is_some()) };
-    if newest.iat.is_some_and(|n| iat < n) {
+    // Without a time a token is as new as any, unless others of the person say when.
+    if iat.is_none() && newest.iat.is_some() || iat.zip(newest.iat).is_some_and(|(i, n)| i < n) {
         return Ok(true);
     }
     // Before the ceiling: whoever is an administrator is one in every program.
     let admin = d.kind() == rolemap::Kind::Person && d.koval_roles().iter().any(|r| r == Bundle::Admin.role());
-    crate::acts::note_person(conn, row, admin, &d.gives())?;
+    crate::acts::note_person_of(conn, row, admin, admin && !d.admin_by_token(), &d.gives())?;
+    let Some(iat) = iat else { return Ok(false) };
     // Written once per token, not at each request.
     let brought = d.brought();
     if newest.iat != Some(iat) || newest.rights.as_deref() != Some(brought.as_str()) {

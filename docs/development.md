@@ -59,7 +59,7 @@ Server settings:
 | `KOVAL_ARTIFACTS_DIR` | `artifacts` | Artifacts, job logs, provenance bundles. |
 | `KOVAL_PORT` | `8080` | Listen port; `0` lets the system choose one, which the server prints. |
 | `KOVAL_QUEUE_CAPACITY` | `10` | Jobs that may wait; more are refused with 503. |
-| `KOVAL_RATE_LIMIT` | `20` | Requests per token per 60 s ([api.md](api.md#rate-limiting)). |
+| `KOVAL_RATE_LIMIT` | `20` | Requests per person and program per 60 s ([api.md](api.md#rate-limiting)). |
 | `KOVAL_LOG_STREAMS_PER_USER`, `KOVAL_LOG_STREAMS_TOTAL` | `4`, `64` | Open live-log streams. |
 | `KOVAL_MAX_CONCURRENT_BUILDS` | `1` | Builds that may run at the same time. Queued jobs wait for a free slot. |
 | `KOVAL_BUILD_TIMEOUT_SECS` | `3600` | Wall-clock limit of one build. On timeout the whole process group is killed. In a VM the limit is at least 30 s, and the jail helper accepts at most 7200 s. |

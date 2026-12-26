@@ -68,7 +68,7 @@ Keycloak client roles on the `koval-api` client (read from the token's
 Planned for `koval-admin`: users' quotas, sandbox health, images, cache
 management (not implemented yet).
 
-Rate limits stay in KOVAL, keyed by the principal row of the `sub`. A token
+Rate limits stay in KOVAL, keyed by the principal row of the `sub` and the program (`azp`). A token
 without any KOVAL role gets `403` `KV-A0003`; a bad token gets `401`. The
 per-endpoint role table is in [api.md](api.md#authentication).
 

@@ -84,6 +84,74 @@ msgstr "KOVAL: prośba o dostęp nr {id}"
 msgid "{at} cannot be read: {why}"
 msgstr "Nie można odczytać {at}: {why}"
 
+#: core/server/src/factors.rs
+msgid "{path} is not the key this server used before: put the old file back"
+msgstr "{path} to nie ten klucz, którego serwer używał wcześniej: przywróć poprzedni plik"
+
+#: core/server/src/factors.rs
+msgid "{path} is damaged: put the old file back"
+msgstr "Plik {path} jest uszkodzony: przywróć poprzedni"
+
+#: core/server/src/factors.rs
+msgid "{path} cannot be used: {why}"
+msgstr "Nie można użyć pliku {path}: {why}"
+
+#: core/server/src/factors.rs
+msgid "there is no random source"
+msgstr "brak źródła liczb losowych"
+
+#: core/server/src/factors.rs
+msgid "the database failed: {why}"
+msgstr "błąd bazy danych: {why}"
+
+#: core/server/src/factors.rs
+msgid "--person needs the person's number at the identity provider: one line of at most {most} characters"
+msgstr "--person wymaga numeru osoby u dostawcy tożsamości: jeden wiersz, najwyżej {most} znaków"
+
+#: core/server/src/factors.rs
+msgid "this version of the server has not run on this database yet: start it once, then ask again"
+msgstr "ta wersja serwera jeszcze nie działała z tą bazą danych: uruchom ją raz, potem spróbuj ponownie"
+
+#: core/server/src/factors.rs
+msgid "One-time code for the second factor of person {subject} at {issuer}:"
+msgstr "Jednorazowy kod do drugiego składnika osoby {subject} u {issuer}:"
+
+#: core/server/src/factors.rs
+msgid "It works once, for 10 minutes, and only for this person. An earlier code of theirs has ended."
+msgstr "Działa raz, przez 10 minut i tylko dla tej osoby. Jej wcześniejszy kod przestał działać."
+
+#: core/server/src/factors.rs
+msgid "NOT USABLE YET: koval has no command that takes this code. The command will be: koval computer add"
+msgstr "JESZCZE NIE DZIAŁA: koval nie ma polecenia, które przyjmuje ten kod. Będzie nim: koval computer add"
+
+#: core/server/src/factors.rs
+msgid "The server's address there: {address}"
+msgstr "Adres serwera na tym komputerze: {address}"
+
+#: core/server/src/factors.rs
+msgid "From another computer this needs a tunnel, open for as long as it is used: {command}"
+msgstr "Z innego komputera potrzebny jest tunel, otwarty tak długo, jak się z niego korzysta: {command}"
+
+#: core/server/src/factors.rs
+msgid "the number of an account is needed, as the list of accounts shows it"
+msgstr "potrzebny jest numer konta, taki jak na liście kont"
+
+#: core/server/src/factors.rs
+msgid "account {id} is not blocked"
+msgstr "konto {id} nie jest zablokowane"
+
+#: core/server/src/factors.rs
+msgid "{id} is no account of a person or a program: a token that was revoked stays revoked"
+msgstr "{id} to nie jest konto osoby ani programu: unieważniony token pozostaje unieważniony"
+
+#: core/server/src/factors.rs
+msgid "there is no account {id}"
+msgstr "nie ma konta {id}"
+
+#: core/server/src/factors.rs
+msgid "Account {id} (person {who}) can sign in again. Its earlier jobs, webhooks, codes and invitations stay ended."
+msgstr "Konto {id} (osoba {who}) znów może się logować. Jego dawne zadania, webhooki, kody i zaproszenia pozostają zakończone."
+
 #: core/server/src/mail.rs
 msgid "{name} has a wrong value"
 msgstr "{name} ma złą wartość"
@@ -171,6 +239,10 @@ msgstr "Poczta zatrzymała się na wysyłaniu: {why}."
 #: core/server/src/mail.rs
 msgid "The server stopped while it was sending."
 msgstr "Serwer zatrzymał się w trakcie wysyłania."
+
+#: core/server/src/main.rs
+msgid "no code for a second factor can be made or used until this is put right: {why}"
+msgstr "dopóki to nie zostanie naprawione, nie można tworzyć ani używać kodów do drugiego składnika: {why}"
 
 #: core/server/src/oidc.rs
 msgid "KOVAL_PUBLIC_URL is not set: no service of the role file can sign in, because its token must name that address"
@@ -281,6 +353,14 @@ msgstr "To konto nie jest zablokowane."
 #: core/server/src/acts/accounts.rs
 msgid "This blocked account can sign in and work again."
 msgstr "To zablokowane konto znów będzie mogło się logować i pracować."
+
+#: core/server/src/acts/accounts.rs
+msgid "This is a PROGRAM without a person: it works with its roles alone, no second factor stands before them."
+msgstr "To jest PROGRAM, za którym nie stoi osoba: działa samymi rolami, bez drugiego składnika."
+
+#: core/server/src/acts/accounts.rs
+msgid "Its roles go beyond building: they reach things of others or the server itself."
+msgstr "Jego role wykraczają poza budowanie: sięgają cudzych rzeczy albo samego serwera."
 
 #: core/server/src/acts/accounts.rs
 msgid "Its last sign-in came with the role of an ADMINISTRATOR."
