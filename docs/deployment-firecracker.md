@@ -224,8 +224,8 @@ sudo systemctl start koval.service
 ## Undo
 
 ```bash
-sudo systemctl disable --now koval.service      # if it was installed
-sudo rm /etc/systemd/system/koval.service /etc/koval/server.env
+sudo systemctl disable --now koval.service koval-advisories.timer      # if they were installed
+sudo rm /etc/systemd/system/koval.service /etc/systemd/system/koval-advisories.{service,timer} /etc/koval/server.env
 sudo systemctl disable --now koval-cgroup.service
 sudo rm /etc/systemd/system/koval-cgroup.service /etc/sudoers.d/koval-jail /etc/koval/jail.conf
 sudo rm -r /usr/local/libexec/koval /usr/local/lib/koval

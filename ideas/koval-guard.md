@@ -1,6 +1,7 @@
 # KOVAL Guard: known vulnerabilities in what is built
 
-Design, 2026-12-22. Priority set by the owner. Nothing here is implemented yet.
+Design, 2026-12-22. Priority set by the owner. G1 and G2 are in the server since December 2026; what is
+there is described in [docs/guard.md](../docs/guard.md). G3, G4 and the form **Allow until** in the panel are not.
 
 ## What it does
 

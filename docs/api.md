@@ -27,11 +27,11 @@ Required permission per endpoint (role, each role includes the one above it). A 
 |---|---|
 | public (no token) | `POST /install-pass` (the code is the credential), `GET /auth/config`, `GET /install/{project}`, `GET /probe/static/{arch}`, `GET /keys`, `GET /log/checkpoint`, `GET /` (one line of text) |
 | a person signed in at the provider, also without a role | `GET /access/request`, `POST /access/request` |
-| `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `/events`, `GET /events`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
+| `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `/events`, `/guard`, `GET /events`, `GET /guard/status`, `/guard/alerts`, `/guard/exceptions`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
 | `koval-build`, signed in as a person | `POST /install-codes` |
 | `koval-read`, signed in as a person | `GET /install-codes`, `DELETE /install-codes/{id}` |
-| `koval-build` | `POST /build`, `POST /plan`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
-| `koval-admin` | `GET /admin/jobs`, `GET /admin/build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `POST /admin/build/{id}/cancel`, `GET /admin/tokens`, `DELETE /admin/tokens/{id}`, `POST /admin/tokens/{id}/restore`, `GET /admin/access/invitations`, `DELETE /admin/access/invitations/{id}`, `GET /admin/access/requests`, `DELETE /admin/access/requests/{id}`, `GET /admin/events`, `GET /admin/build/{id}/events` |
+| `koval-build` | `POST /build`, `POST /plan`, `POST /guard/exceptions`, `DELETE /guard/exceptions/{id}`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
+| `koval-admin` | `GET /admin/jobs`, `GET /admin/build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `/guard`, `POST /admin/build/{id}/cancel`, `GET /admin/guard/alerts`, `/admin/guard/exceptions`, `POST /admin/guard/exceptions`, `DELETE /admin/guard/exceptions/{id}`, `GET /admin/tokens`, `DELETE /admin/tokens/{id}`, `POST /admin/tokens/{id}/restore`, `GET /admin/access/invitations`, `DELETE /admin/access/invitations/{id}`, `GET /admin/access/requests`, `DELETE /admin/access/requests/{id}`, `GET /admin/events`, `GET /admin/build/{id}/events` |
 | `koval-admin`, signed in as a person | `POST /admin/access/invitations` |
 
 ### Things of Others: `/admin`
@@ -40,9 +40,12 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 | Address | Action | Like |
 |---|---|---|
 | `GET /admin/jobs` | `job.read:all` | `GET /jobs`, of everybody |
-| `GET /admin/build/{id}/status`, `/log`, `/log/stream`, `/provenance` | `job.read:all` | the same address without `/admin` |
+| `GET /admin/build/{id}/status`, `/log`, `/log/stream`, `/provenance`, `/guard` | `job.read:all` | the same address without `/admin` |
 | `GET /admin/build/{id}/binary` | `artifact.read:all` | the same |
 | `POST /admin/build/{id}/cancel` | `job.cancel:all` | the same |
+| `GET /admin/guard/alerts`, `GET /admin/guard/exceptions` | `job.read:all` | the same, of everybody |
+| `POST /admin/guard/exceptions` | `job.cancel:all` | the same; it holds for everybody who builds the program, also under the policy `deny` |
+| `DELETE /admin/guard/exceptions/{id}` | `job.cancel:all` | the same |
 | `GET /admin/tokens` | `account.read:all` | |
 | `DELETE /admin/tokens/{id}` | `account.block:all` | |
 | `POST /admin/tokens/{id}/restore` | `rights.grant:all` | |
@@ -307,10 +310,12 @@ Says what `POST /build` with the same body would do, without building. It is wha
              "target_features": ["avx", "sse3"], "allow": [], "plugin": "<version> (<commit>, LLVM <n>)"},
   "link_rules": [], "time_travel": null,
   "cache": {"status": "miss", "key": "<64 hex digits>", "reason": "your cache holds no artifact for this key"},
-  "warnings": []
+  "warnings": [],
+  "guard": {"policy": "warn", "verdict": "none_known", "refused": false}
 }
 ```
 
+- `guard`: the verdict of [KOVAL Guard](#guard), shortened here. With `refused: true` a build would end there; the plan is still a `200`.
 - `flags[].kind`: `rustflags`, `cflags`, `cxxflags`, `ldflags`, `feature`, `env`, `cmake_arg`, `configure_arg`, `make_arg`, `source_dir`, `binary` (one of `binaries`) and `request` (`submodules` or `swarog` of the request). `source` is text for people. Host paths of PGO instrumentation are not shown.
 - `settings`: every table of `koval.toml` with those who had a say in it, the first one wins: `request`, `recipe`, `koval.toml`, or only `default`. In `swarog` a later one cannot weaken the check, so that entry also has `keys`: `key`, `value` and the `source` that decided it. `recipe`: the SHA-384 of the request's recipe, `null` without one.
 - `toolchain` (`rustc -vV`, `cargo -vV`) replaces `image` on a server without a VM sandbox.
@@ -354,6 +359,7 @@ Retrieves the current execution state, timing, and compilation outcome for a spe
   - **job_type** (String): Type of compilation job (e.g. `"standard"`, `"pgo_instrument"`, `"pgo_optimize"`).
   - **recipe** (Object, only for a job asked with a recipe): `{"sha384": "<96 hex digits>"}`.
   - **artifact_sha256** (String, only when status is `"done"`): The SHA-256 hash of the generated binary artifact; the field is absent otherwise.
+  - **guard** (Object, when the job got as far): the verdict of [KOVAL Guard](#guard) of the time of the job, also for a refused one. **guard_now** (Object, only when it is another one today): `{"compared_at", "report"}`.
   - **build_metadata** (Object, for `"done"` jobs that have metadata, and for `"failed"` jobs that have `suggestions`): `{"schema": 1, "swarog": {...}}` for C/C++ and Rust builds on x86. When nothing was checked against the target CPU, the document has `isa_scan: {"status": "not_run", "reason": "..."}` (for any target; `swarog` is then absent, or its `scan` holds no instructions). `isa_scan: {"status": "incomplete", "reason": "..."}` means that something was scanned but not everything: see `scan[].undecodable_reached` and `unread`. No `isa_scan` member means that x86 code was scanned, no path was found into code that cannot be decoded, and every file that was not read is a header, text or data; artifacts cached by an older server may lack it too. Fields of `swarog`:
     - `policy`: the `[swarog]` table in effect.
     - `applied`: whether the artifact was built with SWARog.
@@ -880,6 +886,19 @@ def verify(secret: bytes, ts: str, sig_header: str, body: bytes) -> bool:
 }
 ```
 
+A message with a member `event` is not about the end of a job. Today there is one, `guard.alert`: what was already built has a
+known vulnerability. One message for each comparison that opened alerts, with at most 50 of them (`count` is the number of all).
+Like the end of a job it is sent once at most; `GET /guard/alerts` has them all.
+
+```json
+{"schema": 1, "event": "guard.alert", "sent_at": "2026-12-25T10:00:00+00:00", "count": 1,
+ "alerts": [{"id": "GA-7f3a9c10", "state": "open", "project": "https://github.com/example/project", "package": null, "binary": null,
+   "finding": {"component": "fips204", "version": "0.5.1", "id": "RUSTSEC-2026-0707", "kind": "vulnerability", "severity": "low",
+               "update_to": "0.5.2", "...": "as in a verdict"},
+   "opened_at": "2026-12-25T10:00:00+00:00", "closed_at": null, "closed_why": null,
+   "builds": [{"job": "...", "git_ref": "main", "commit": "...", "target": null, "machine": "...", "finished_at": "..."}]}]}
+```
+
 ##### Delivery Retry Policy
 If the destination server fails to respond (or returns a status outside the `2xx` range), the orchestrator retries transmission with the following retry pattern:
 * **Attempt 1**: Immediate delivery attempt.
@@ -1263,3 +1282,40 @@ curl -X GET http://localhost:8080/pgo/profiles/00000000-0000-0000-0000-000000000
   -H "Authorization: Bearer $KOVAL_TOKEN" \
   -o merged.profdata
 ```
+
+---
+
+### Guard
+
+Known vulnerabilities in what is built: [guard.md](guard.md). Texts of advisories and names of parts are strangers' words; the server
+removes control and direction characters and cuts them, a client still has to treat them as data.
+
+| Address | Answer |
+|---|---|
+| `GET /guard/status` | The state of the data (`database`), the last update (`last_update`: `tried_at`, `ok`, `problems`; null when no update left a word), the server's `policy`, `builds_compared_at`, and for the caller `open_alerts` and `builds_without_list` |
+| `GET /build/{id}/guard` | `guard` and `guard_now` as in the status, and `components`: every part of the program |
+| `GET /guard/alerts` | The open alerts, the worst first, at most 500; `?closed=true` also those that are over (`closed_why`: `rebuilt`, `allowed` or `advisory_changed`) |
+| `GET /guard/exceptions` | What is accepted, with `reason`, `until`, `by_admin` and `active` |
+| `POST /guard/exceptions` | `{"project", "package"?, "binary"?, "advisory", "component", "version", "reason", "until"}`; `201` with the exception. `400`: a rule of [guard.md](guard.md#accepting-an-advisory-for-a-time) is broken. `403`: the server's policy is `deny` (then only under `/admin`) |
+| `DELETE /guard/exceptions/{id}` | `204` |
+
+**`guard` in the body of `POST /build` and `POST /plan`**: `{"policy": "deny", "allow": [{"advisory", "component", "version", "reason", "until"}]}`,
+both optional. The policy can only be stricter than the server's. What a build accepts is kept as an exception for the program; a plan keeps nothing.
+
+**A verdict**: `policy`, `verdict`, `refused`, `code` (`KV-G0001` or `KV-G0002`, when refused), `reasons`, `database`, `compared`,
+`not_compared_count` with the first 100 in `not_compared`, `findings_count` with at most 200 in `findings`, `problems` (lists that could
+not be read) and `not_examined` (what this version does not look at). `refused` and the counts are of all.
+
+| `verdict` | Meaning |
+|---|---|
+| `refused` | the policy stopped the build |
+| `found` | there are known advisories |
+| `allowed` | only accepted ones are left |
+| `none_known` | every part was compared, nothing is known |
+| `none_known_partial` | nothing is known, but some parts were not compared |
+| `nothing_identified` | no part was compared |
+| `not_checked` | policy `off`, or no usable data |
+
+`database.stale: true` says that the data are old, whatever the verdict. A `finding` has `component`, `version`, `id`, `aliases`, `kind`
+(`malicious`, `vulnerability`, `notice`), `severity` (`unrated` is not low), `summary`, `fixed`, `update_to` (the version that ends every
+finding of this part), `possible` (only name and version agree), `refuses`, `allowed` and `url`.

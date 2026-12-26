@@ -8,7 +8,7 @@
 //! <dir>/GIT/*.json
 //! ```
 //!
-//! The manifest is written by the mirror after a complete download; its
+//! The manifest is written by [`super::update`] after a complete download; its
 //! `fetched_at` is the date of the data. A copy that is not the one the
 //! manifest describes (a missing or extra file, a link, a wrong count) is
 //! damaged as a whole. Others write the entries, so one that cannot be read
@@ -44,11 +44,28 @@ pub struct Limits {
     /// thousand, whichever is more; never half of them).
     pub bad_files: usize,
     pub debian_releases: Vec<String>,
+    /// Ecosystems that are read; the others are only named ([`Database::held`]).
+    pub read: &'static [&'static str],
+}
+
+/// What a build is compared with today. Debian's entries wait for the package
+/// lists of the guest images; reading them would cost 340 MB of memory.
+pub const COMPARED: &[&str] = &["crates.io", "GIT"];
+
+impl Limits {
+    /// What the server reads.
+    pub fn compared() -> Self {
+        Limits { read: COMPARED, ..Self::everything() }
+    }
+
+    pub fn everything() -> Self {
+        Self::default()
+    }
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { file_bytes: 16 << 20, total_bytes: 4 << 30, files: 500_000, bad_files: 5, debian_releases: DEBIAN_RELEASES.iter().map(|r| r.to_string()).collect() }
+        Limits { file_bytes: 16 << 20, total_bytes: 4 << 30, files: 500_000, bad_files: 5, debian_releases: DEBIAN_RELEASES.iter().map(|r| r.to_string()).collect(), read: ECOSYSTEMS }
     }
 }
 
@@ -59,6 +76,14 @@ pub enum DbError {
     /// No copy was ever put there.
     Missing(String),
     Damaged(String),
+}
+
+impl DbError {
+    pub fn text(&self) -> &str {
+        match self {
+            DbError::Missing(t) | DbError::Damaged(t) => t,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -127,6 +152,11 @@ pub fn clean(s: &str, max: usize) -> String {
 
 fn id_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= MAX_ID_BYTES && s.bytes().all(|c| c.is_ascii_alphanumeric() || b"._:+-".contains(&c))
+}
+
+/// An id that may be the name of a file: it starts with a letter or digit.
+pub fn file_id_ok(s: &str) -> bool {
+    id_ok(s) && s.as_bytes()[0].is_ascii_alphanumeric()
 }
 
 #[derive(Deserialize)]
@@ -286,11 +316,70 @@ struct Manifest {
 #[derive(Deserialize)]
 struct ManifestEntry {
     files: usize,
+    /// When this part was last compared with the source; without it the date of
+    /// the whole.
+    checked_at: Option<String>,
+    /// The last change of its newest entry.
+    newest: Option<String>,
+    #[serde(default)]
+    revision: String,
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ`
+fn date(s: &str) -> Result<i64, String> {
+    s.strip_suffix('Z')
+        .filter(|s| s.len() == 19 && s.as_bytes().get(10) == Some(&b'T'))
+        .and_then(|s| crate::clock::utc_seconds(s).ok())
+        .ok_or_else(|| format!("{MANIFEST}: a date that is not YYYY-MM-DDTHH:MM:SSZ"))
+}
+
+impl Manifest {
+    fn open(root: &Path) -> Result<Manifest, String> {
+        let bytes = read_bounded(&root.join(MANIFEST), MAX_MANIFEST_BYTES)?.ok_or_else(|| format!("{MANIFEST}: too large"))?;
+        let m: Manifest = serde_json::from_slice(&bytes).map_err(|e| format!("{MANIFEST}: {e}"))?;
+        if m.schema != 1 {
+            return Err(format!("{MANIFEST}: schema {} is not read by this server", m.schema));
+        }
+        if m.ecosystems.is_empty() {
+            return Err(format!("{MANIFEST}: no ecosystem"));
+        }
+        if m.ecosystems.iter().any(|(name, e)| !ECOSYSTEMS.contains(&name.as_str()) || e.files == 0) {
+            return Err(format!("{MANIFEST}: unknown or empty ecosystem"));
+        }
+        Ok(m)
+    }
+
+    /// (date, its seconds, last change of the newest entry) of the parts read:
+    /// each the oldest of them.
+    fn dates(&self, read: &[&str]) -> Result<(String, i64, Option<i64>), String> {
+        let mut oldest: Option<(i64, &str)> = None;
+        let mut newest: Option<i64> = None;
+        for e in self.ecosystems.iter().filter(|(n, _)| read.contains(&n.as_str())).map(|(_, e)| e) {
+            let at = e.checked_at.as_deref().unwrap_or(&self.fetched_at);
+            let seconds = date(at)?;
+            if oldest.is_none_or(|o| seconds < o.0) {
+                oldest = Some((seconds, at));
+            }
+            if let Some(n) = &e.newest {
+                let n = crate::clock::parse_stored(n).ok_or_else(|| format!("{MANIFEST}: newest is not a time"))?.as_second();
+                newest = Some(newest.map_or(n, |o| o.min(n)));
+            }
+        }
+        let (seconds, at) = oldest.map_or_else(|| date(&self.fetched_at).map(|s| (s, self.fetched_at.as_str())), Ok)?;
+        Ok((at.to_string(), seconds, newest))
+    }
+
+    /// Which content the parts read have, whatever their dates.
+    fn revision(&self, root: &Path, read: &[&str]) -> String {
+        let parts = self.ecosystems.iter().filter(|(n, _)| read.contains(&n.as_str()));
+        let known: Vec<String> = parts.map(|(n, e)| if e.revision.is_empty() { format!("{n}@{}@{}", root.display(), self.fetched_at) } else { format!("{n}@{}", e.revision) }).collect();
+        known.join(" ")
+    }
 }
 
 /// A regular file, `None` when it is larger than `max` bytes; links, pipes and
 /// devices are refused.
-fn read_bounded(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read_bounded(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
     let shown = path.display();
     let meta = std::fs::symlink_metadata(path).map_err(|e| format!("{shown}: {e}"))?;
     if !meta.is_file() {
@@ -302,12 +391,18 @@ fn read_bounded(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
     Ok((out.len() as u64 <= max).then_some(out))
 }
 
-/// The loaded data.
-#[derive(Debug)]
+/// The loaded data. Cloning shares the entries.
+#[derive(Debug, Clone)]
 pub struct Database {
     /// As in the manifest: `YYYY-MM-DDTHH:MM:SSZ`.
     pub fetched_at: String,
     pub fetched_unix: i64,
+    /// The last change of the newest entry.
+    pub newest_unix: Option<i64>,
+    /// Names the content: the same after a run that found nothing new.
+    pub revision: String,
+    /// Ecosystems of the copy that were not read, with their entries.
+    pub held: BTreeMap<String, usize>,
     /// Ecosystem to number of entries.
     pub ecosystems: BTreeMap<String, usize>,
     /// Debian releases that any entry names (`13`).
@@ -317,6 +412,11 @@ pub struct Database {
     pub unreadable_entries: Vec<String>,
     /// Ecosystems with an unreadable entry that names nothing.
     pub incomplete: BTreeSet<String>,
+    entries: Arc<Entries>,
+}
+
+#[derive(Debug, Default)]
+struct Entries {
     suspect_packages: HashSet<(String, String)>,
     suspect_repos: HashSet<String>,
     advisories: Vec<Advisory>,
@@ -340,39 +440,28 @@ impl Database {
     }
 
     fn read(root: &Path, limits: &Limits) -> Result<Database, String> {
-        let manifest = read_bounded(&root.join(MANIFEST), MAX_MANIFEST_BYTES)?.ok_or_else(|| format!("{MANIFEST}: too large"))?;
-        let m: Manifest = serde_json::from_slice(&manifest).map_err(|e| format!("{MANIFEST}: {e}"))?;
-        if m.schema != 1 {
-            return Err(format!("{MANIFEST}: schema {} is not read by this server", m.schema));
-        }
-        let fetched_unix = m
-            .fetched_at
-            .strip_suffix('Z')
-            .filter(|s| s.len() == 19 && s.as_bytes().get(10) == Some(&b'T'))
-            .and_then(|s| crate::clock::utc_seconds(s).ok())
-            .ok_or_else(|| format!("{MANIFEST}: fetched_at is not YYYY-MM-DDTHH:MM:SSZ"))?;
-        if m.ecosystems.is_empty() {
-            return Err(format!("{MANIFEST}: no ecosystem"));
-        }
+        let m = Manifest::open(root)?;
+        let (fetched_at, fetched_unix, newest_unix) = m.dates(limits.read)?;
         let mut db = Database {
-            fetched_at: m.fetched_at,
+            fetched_at,
             fetched_unix,
+            newest_unix,
+            revision: m.revision(root, limits.read),
+            held: BTreeMap::new(),
             ecosystems: BTreeMap::new(),
             debian_releases: BTreeSet::new(),
             unreadable: 0,
             unreadable_entries: Vec::new(),
             incomplete: BTreeSet::new(),
-            suspect_packages: HashSet::new(),
-            suspect_repos: HashSet::new(),
-            advisories: Vec::new(),
-            by_package: HashMap::new(),
-            by_repo: HashMap::new(),
+            entries: Arc::default(),
         };
+        let mut entries = Entries::default();
         let (mut files, mut bytes) = (0usize, 0u64);
         let mut versions = HashSet::new();
         for (name, entry) in &m.ecosystems {
-            if !ECOSYSTEMS.contains(&name.as_str()) || entry.files == 0 {
-                return Err(format!("{MANIFEST}: unknown or empty ecosystem"));
+            if !limits.read.contains(&name.as_str()) {
+                db.held.insert(name.clone(), entry.files);
+                continue;
             }
             let dir = root.join(name);
             if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
@@ -395,15 +484,15 @@ impl Database {
                     return Err(format!("more than {} bytes", limits.total_bytes));
                 }
                 match data.as_deref().map(parse_advisory) {
-                    Some(Ok(a)) => db.add(a, &limits.debian_releases, &mut versions),
+                    Some(Ok(a)) => entries.add(a, &limits.debian_releases, &mut versions, &mut db.debian_releases),
                     _ => {
                         bad += 1;
                         let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
                         db.unreadable_entries.push(clean(&format!("{name}/{file}"), 2 * MAX_ID_BYTES));
                         match data.as_deref().and_then(salvage) {
                             Some((packages, repos)) => {
-                                db.suspect_packages.extend(packages);
-                                db.suspect_repos.extend(repos);
+                                entries.suspect_packages.extend(packages);
+                                entries.suspect_repos.extend(repos);
                             }
                             None => {
                                 db.incomplete.insert(name.clone());
@@ -424,10 +513,53 @@ impl Database {
         // The same report for the same data, whatever the directory order.
         db.unreadable_entries.sort();
         db.unreadable_entries.truncate(MAX_NAMED);
+        db.entries = Arc::new(entries);
         Ok(db)
     }
 
-    fn add(&mut self, mut a: Advisory, releases: &[String], versions: &mut HashSet<Arc<str>>) {
+    /// The copy in `dir` as it is now: `self` with other dates when its content
+    /// is still the one that `self` holds, else it is read.
+    pub fn refreshed(this: Option<&Database>, dir: &Path, limits: &Limits) -> Result<Database, DbError> {
+        if let (Some(db), Ok(root)) = (this, dir.canonicalize()) {
+            if let Ok(m) = Manifest::open(&root) {
+                if m.revision(&root, limits.read) == db.revision {
+                    let (fetched_at, fetched_unix, newest_unix) = m.dates(limits.read).map_err(DbError::Damaged)?;
+                    let held = m.ecosystems.iter().filter(|(n, _)| !limits.read.contains(&n.as_str())).map(|(n, e)| (n.clone(), e.files)).collect();
+                    return Ok(Database { fetched_at, fetched_unix, newest_unix, held, ..db.clone() });
+                }
+            }
+        }
+        Self::load_with(dir, limits)
+    }
+
+    pub fn of_package<'a>(&'a self, ecosystem: &str, name: &str) -> impl Iterator<Item = &'a Advisory> {
+        self.entries.by_package.get(&(ecosystem.to_string(), name.to_string())).into_iter().flatten().map(|&i| &self.entries.advisories[i])
+    }
+
+    /// (name, version) of a package that the test data call malicious.
+    #[cfg(test)]
+    pub fn of_malicious(&self) -> Option<(String, String)> {
+        let f = &self.entries.advisories.iter().find(|a| a.id.starts_with("MAL-"))?.affected[0];
+        Some((f.name.clone(), f.versions.first().map_or("1.0.0".to_string(), |v| v.to_string())))
+    }
+
+    /// Whether an unreadable entry names this package.
+    pub fn suspect_package(&self, ecosystem: &str, name: &str) -> bool {
+        self.entries.suspect_packages.contains(&(ecosystem.to_string(), name.to_string()))
+    }
+
+    pub fn suspect_repository(&self, repo: &str) -> bool {
+        self.entries.suspect_repos.contains(repo)
+    }
+
+    /// Advisories with commit ranges of this (normalised) repository.
+    pub fn of_repository<'a>(&'a self, repo: &str) -> impl Iterator<Item = &'a Advisory> {
+        self.entries.by_repo.get(repo).into_iter().flatten().map(|&i| &self.entries.advisories[i])
+    }
+}
+
+impl Entries {
+    fn add(&mut self, mut a: Advisory, releases: &[String], versions: &mut HashSet<Arc<str>>, found: &mut BTreeSet<String>) {
         a.affected.retain(|f| f.ecosystem.strip_prefix("Debian:").is_none_or(|r| releases.iter().any(|x| x == r)));
         if a.affected.is_empty() {
             return;
@@ -445,7 +577,7 @@ impl Database {
         let mut repos = BTreeSet::new();
         for f in &a.affected {
             if let Some(release) = f.ecosystem.strip_prefix("Debian:") {
-                self.debian_releases.insert(release.to_string());
+                found.insert(release.to_string());
             }
             if !f.ecosystem.is_empty() {
                 packages.insert((f.ecosystem.clone(), f.name.clone()));
@@ -459,23 +591,5 @@ impl Database {
             self.by_repo.entry(r).or_default().push(i);
         }
         self.advisories.push(a);
-    }
-
-    pub fn of_package<'a>(&'a self, ecosystem: &str, name: &str) -> impl Iterator<Item = &'a Advisory> {
-        self.by_package.get(&(ecosystem.to_string(), name.to_string())).into_iter().flatten().map(|&i| &self.advisories[i])
-    }
-
-    /// Whether an unreadable entry names this package.
-    pub fn suspect_package(&self, ecosystem: &str, name: &str) -> bool {
-        self.suspect_packages.contains(&(ecosystem.to_string(), name.to_string()))
-    }
-
-    pub fn suspect_repository(&self, repo: &str) -> bool {
-        self.suspect_repos.contains(repo)
-    }
-
-    /// Advisories with commit ranges of this (normalised) repository.
-    pub fn of_repository<'a>(&'a self, repo: &str) -> impl Iterator<Item = &'a Advisory> {
-        self.by_repo.get(repo).into_iter().flatten().map(|&i| &self.advisories[i])
     }
 }

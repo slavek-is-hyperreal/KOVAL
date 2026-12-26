@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 mod archive;
 mod download;
 mod eventlog;
+mod guard;
 mod help;
 mod interrupt;
 mod link;
@@ -79,7 +80,7 @@ enum Commands {
     Build {
         #[command(flatten)]
         request: RequestArgs,
-        /// Follow the live log, then show the final status. Exit 0 done, 1 failed, 14 cancelled
+        /// Follow the live log, then show the final status. Exit 0 done, 1 failed, 5 refused by KOVAL Guard, 14 cancelled
         #[arg(long)]
         wait: bool,
         /// Download the result into this directory when the build is done and unpack it there (implies --wait)
@@ -91,6 +92,8 @@ enum Commands {
     },
     /// Show what a build would do, without building: commit, flags and their origin, SWARog, cache
     Plan(RequestArgs),
+    /// Known vulnerabilities in what is built: the advisories, a check, alerts, exceptions
+    Guard(guard::GuardArgs),
     /// Hardware profile of this machine (measured now), or of a saved profile file
     Probe {
         /// How long to measure: quick (seconds), standard (about 30 s), full (at most 5 minutes)
@@ -166,7 +169,7 @@ enum Commands {
 
 /// The options that make a build request: the same for `build` and `plan`.
 #[derive(Args, Debug)]
-struct RequestArgs {
+pub struct RequestArgs {
     /// Project git URL
     project: String,
     /// Git reference (branch, tag, or commit SHA). HEAD is the project's default branch
@@ -212,6 +215,9 @@ struct RequestArgs {
     /// SWARog opt-in, such as fma-unfused (repeatable; some change results)
     #[arg(long = "swarog-allow", value_name = "KEY")]
     swarog_allow: Vec<String>,
+    /// What KOVAL Guard does with known vulnerabilities: warn, or refuse the build ("deny"). It can only be stricter than the server and the project
+    #[arg(long, value_name = "warn|deny", value_parser = ["warn", "deny"])]
+    guard: Option<String>,
     /// The instrumented build of PGO
     #[arg(long)]
     pgo_instrument: bool,
@@ -235,6 +241,7 @@ impl RequestArgs {
                 submodules: self.submodules,
                 binaries: self.binaries,
                 swarog: swarog_request(self.swarog, self.swarog_allow),
+                guard: self.guard.map(|policy| schema::guard::GuardRequest { policy: Some(policy), allow: Vec::new() }),
                 // The text of the file: see `read_recipe`.
                 recipe: None,
             },
@@ -314,7 +321,7 @@ enum JobSubcommands {
         #[arg(long)]
         all: bool,
     },
-    /// Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 10 lost to a restart of the server, 14 cancelled
+    /// Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 5 refused by KOVAL Guard, 10 lost to a restart of the server, 14 cancelled
     Log {
         job_id: String,
         /// Stream the log live (Server-Sent Events) until the job ends
@@ -352,7 +359,7 @@ enum JobSubcommands {
         #[arg(long)]
         all: bool,
     },
-    /// Wait until a job finishes (NDJSON events with --json). A server that does not answer is asked again until --timeout. Exit 0 done, 1 failed, 10 lost to a restart of the server, 12 timeout, 14 cancelled
+    /// Wait until a job finishes (NDJSON events with --json). A server that does not answer is asked again until --timeout. Exit 0 done, 1 failed, 5 refused by KOVAL Guard, 10 lost to a restart of the server, 12 timeout, 14 cancelled
     Wait {
         job_id: String,
         /// Give up after this many seconds (job keeps running on the server)
@@ -1020,7 +1027,8 @@ fn build(config: &Config, tokens: &dyn TokenSource, r: &Renderer, args: RequestA
         eprintln!("{}", tr!("Build queued: job {job}", job));
     }
     follow_and_fetch(config, tokens, r, &job, asked, after).map_err(|e| match e.code {
-        ErrorCode::BuildFailed | ErrorCode::Cancelled => e,
+        // Nothing was built: there is nothing to wait for or to fetch.
+        ErrorCode::BuildFailed | ErrorCode::Cancelled | ErrorCode::GuardRefused | ErrorCode::GuardUnchecked => e,
         // Fetching the same again is not the answer to a failed check.
         _ if e.exit() == ExitCode::VerifyFailed => e,
         _ => {
@@ -1400,6 +1408,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             }
             Output::Plan(Box::new(plan))
         }
+        Commands::Guard(g) => guard::run(client(&config, &tokens)?, g.command)?.into(),
         Commands::Build { request, wait, output, log } => {
             let after = After { wait, output, log, here: request.profile.is_none(), name: project_name(&request.project) };
             build(&config, &tokens, r, request, after)?
@@ -1467,6 +1476,10 @@ fn main() {
             // `plugin check` ends with what it found.
             if let Output::Plugin(done) = &out {
                 std::process::exit(done.exit_code());
+            }
+            // `guard check`: 5 when the policy would refuse.
+            if let Output::Guard(said) = &out {
+                std::process::exit(said.exit_code());
             }
             if let Output::Log(done) = &out {
                 std::process::exit(done.exit_code());

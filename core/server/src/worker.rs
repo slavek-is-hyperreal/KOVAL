@@ -267,6 +267,11 @@ fn run_job(
     if let Err(e) = recorded {
         return fail_job(&format!("internal error: cannot record the commit: {e}"));
     }
+    let guard = crate::guard::Parts { root: &build_dir, backend, submodules: &submodules, fetched: &fetch, commit: &resolved_sha };
+    let guard = match crate::guard::judge_job(conn_mutex, &job, &guard) {
+        Ok(verdict) => verdict,
+        Err(why) => return fail_job(&why),
+    };
     // Everything below builds, records and signs for the effective target.
     let job = Job { target, ..job.clone() };
     // With `run_project_toolchain` the plan always has them.
@@ -300,6 +305,7 @@ fn run_job(
         cache_key: ("sha256".to_string(), cache_key.clone()),
         pgo_profile_sha256: pgo_profile_sha256.clone(),
         started_on: Some(now_str.clone()),
+        guard: Some(guard),
         ..Default::default()
     };
     // Signs and stores the bundle. Without keys, or when signing fails, the

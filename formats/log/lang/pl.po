@@ -393,6 +393,50 @@ msgid "break-glass token made"
 msgstr "utworzony token awaryjny"
 
 #: formats/log/src/tell.rs
+msgid "KOVAL Guard refused the build"
+msgstr "KOVAL Guard odmówił budowania"
+
+#: formats/log/src/tell.rs
+msgid "known vulnerabilities in the program"
+msgstr "znane luki w programie"
+
+#: formats/log/src/tell.rs
+msgid "only accepted advisories in the program"
+msgstr "w programie tylko dopuszczone ostrzeżenia"
+
+#: formats/log/src/tell.rs
+msgid "no known advisory for the identified parts"
+msgstr "brak znanych ostrzeżeń dla rozpoznanych części"
+
+#: formats/log/src/tell.rs
+msgid "no known advisory for the identified parts; some were not identified"
+msgstr "brak znanych ostrzeżeń dla rozpoznanych części; niektórych nie rozpoznano"
+
+#: formats/log/src/tell.rs
+msgid "no part of the program was identified, nothing was compared"
+msgstr "nie rozpoznano żadnej części programu, nic nie porównano"
+
+#: formats/log/src/tell.rs
+msgid "the program was not compared with known advisories"
+msgstr "programu nie porównano ze znanymi ostrzeżeniami"
+
+#: formats/log/src/tell.rs
+msgid "alert {id}: a built program has a known vulnerability"
+msgstr "alarm {id}: zbudowany program ma znaną lukę"
+
+#: formats/log/src/tell.rs
+msgid "alert {id} is over"
+msgstr "alarm {id} jest zakończony"
+
+#: formats/log/src/tell.rs
+msgid "a known advisory was accepted for a time (exception {id})"
+msgstr "dopuszczono na jakiś czas znane ostrzeżenie (wyjątek {id})"
+
+#: formats/log/src/tell.rs
+msgid "exception {id} for a known advisory was ended"
+msgstr "zakończono wyjątek {id} dla znanego ostrzeżenia"
+
+#: formats/log/src/tell.rs
 msgid "one-time code for a second factor made"
 msgstr "utworzono jednorazowy kod do drugiego składnika"
 

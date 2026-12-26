@@ -357,6 +357,22 @@ msgid "An administrator of the server finds the reason in the server's own log (
 msgstr "Administrator serwera znajdzie przyczynę w jego własnym logu (docs/log.md)."
 
 #: clients/client/src/error.rs
+msgid "KOVAL Guard refused the build: a part of the program has a known vulnerability and the policy is \"deny\", or a public database lists it as malicious. Nothing was built."
+msgstr "KOVAL Guard odmówił budowania: część programu ma znaną lukę, a polityka to \"deny\", albo publiczna baza uznaje ją za złośliwą. Nic nie zostało zbudowane."
+
+#: clients/client/src/error.rs
+msgid "Update the part to the version the message names and commit the lock file. A vulnerability can be allowed for a time: koval guard allow --help. A malicious package cannot."
+msgstr "Zaktualizuj tę część do wersji podanej w komunikacie i zatwierdź plik blokady (Cargo.lock). Lukę można dopuścić na jakiś czas: koval guard allow --help. Złośliwego pakietu nie można."
+
+#: clients/client/src/error.rs
+msgid "KOVAL Guard could not check the program and the policy is \"deny\": the advisories on the server are missing, damaged or too old, or the list of parts cannot be read. Nothing was built."
+msgstr "KOVAL Guard nie mógł sprawdzić programu, a polityka to \"deny\": na serwerze brakuje ostrzeżeń, są uszkodzone lub za stare, albo nie da się odczytać listy części. Nic nie zostało zbudowane."
+
+#: clients/client/src/error.rs
+msgid "Look at: koval guard status. An administrator of the server finds the reason with: systemctl status koval-advisories."
+msgstr "Zobacz: koval guard status. Administrator serwera znajdzie powód poleceniem: systemctl status koval-advisories."
+
+#: clients/client/src/error.rs
 msgid "The server could not be reached."
 msgstr "Nie udało się połączyć z serwerem."
 

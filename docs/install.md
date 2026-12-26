@@ -167,6 +167,12 @@ After an update look at these (`deploy/setup.sh --check` prints them too):
 - `MAX_RUNS` and `MAX_TOTAL_MEM_MIB` of `/etc/koval/jail.conf` limit all VMs together
   ([deployment-firecracker.md](deployment-firecracker.md)); they come with the jail helper (`setup-host.sh`).
 
+## Known vulnerabilities
+
+The installation also starts `koval-advisories.timer`. Every hour it fetches the public lists of known vulnerabilities, as a user
+of its own without any right. Without it, or without a network, builds go on and every verdict says that the data are missing or old.
+Policy and trouble: [guard.md](guard.md).
+
 ## By hand
 
 The wizard runs these; you can too. First build the kernel and the images ([above](#guest-kernel-and-images)):

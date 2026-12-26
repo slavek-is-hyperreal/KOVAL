@@ -275,6 +275,7 @@ before you use it: they decide what program you get.
 | `[swarog]` | only stricter | `enable = true` or `"auto"`, `allow`, `on_violation = "error"`. Refused: `enable = false`, `enable = "scan"`, `on_violation = "warn"` and `[[swarog.exception]]`, which would let instructions through that your CPU does not have. Only the project's own file can do that. |
 | `[swarog_ext]` | yes | Names of rules that are part of the server. No table names a file today; if one ever does, it means a file of the project, never one beside the recipe. |
 | `[time_travel]` | yes | A test in the build VM; `run` is a program the build returns. It can take the place of the project's test; the plan warns. |
+| `[guard]` | only stricter | `policy = "warn"` or `"deny"`. Refused: `"off"`. The strictest of the server, the request, the recipe and the project holds; a recipe accepts no advisory. |
 | any other | no | Refused with its name, so that a new table is not open to recipes before somebody has decided it. |
 
 A recipe is checked before the job is stored: an invalid one is refused with
@@ -545,6 +546,8 @@ when it has that table, else `koval.toml`:
 | `submodules` | `[source] submodules` | the request wins (`true` or `false`); the depth stays the file's |
 | `swarog.enable` | `[swarog] enable` | the request wins, but it can only ask for more checking: `true` or `"auto"` (`"auto"` does not weaken the file's `true`) |
 | `swarog.allow` | `[swarog] allow` | the request's list replaces the file's |
+| `guard.policy` | `[guard] policy` | the strictest of the server, the request, the recipe and the file |
+| `guard.allow` | none | a project cannot accept an advisory for itself |
 | `binary`, `binaries`, `package`, `target` | none | |
 
 **Static libraries.** No CPUID guard can be proven in an `.a` (it is not
@@ -1010,6 +1013,16 @@ unless `on_unredirected = "warn"`; the second by library, as a warning
   gets 300 seconds more for compiling and running the oracles.
 - A rule without an oracle can only detect: the rule format does not allow
   a replacement without one.
+
+### Known vulnerabilities: `[guard]`
+
+```toml
+[guard]
+policy = "deny"   # off, warn or deny
+```
+
+Refuses a build of this project when a part of it has a known vulnerability. The file can only be stricter than the server and the
+request, and it cannot accept an advisory. `policy` is the only key; another one fails the job. See [guard.md](guard.md).
 
 ### Reproducible timestamps: `SOURCE_DATE_EPOCH`
 

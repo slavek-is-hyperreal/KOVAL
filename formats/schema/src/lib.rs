@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+pub mod guard;
 pub mod plan;
 
 // The hardware profile (docs/hardware-profile.md). Kept in its own file: the served probe binaries are
@@ -50,6 +51,9 @@ pub struct BuildOptions {
     pub binaries: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swarog: Option<SwarogRequest>,
+    /// The policy of KOVAL Guard for this build, and what is accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<guard::GuardRequest>,
     /// The text of a recipe: a `koval.toml` of the person who builds, between
     /// the other options and the project's own file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -150,6 +154,9 @@ pub struct JobSummary {
     pub queued_at: String,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
+    /// The verdict of KOVAL Guard, as of today; `None`: not judged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<guard::GuardSummary>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
