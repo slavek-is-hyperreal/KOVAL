@@ -15,7 +15,7 @@ pub async fn register_webhook_handler(
     body: axum::body::Bytes,
 ) -> Response {
     let now = crate::clock::now();
-    let payload: WebhookRequest = match crate::routes::parse_json(&body) {
+    let payload: WebhookRequest = match crate::routes::parse_private_json(&body) {
         Ok(p) => p,
         Err(r) => return r,
     };

@@ -32,6 +32,7 @@ const CONFIGURE_OWNED: &[&str] = &[
 const MAKE_OWNED: &[&str] = &[
     "SHELL", "MAKE", "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEOVERRIDES", "MAKEFILES", "MAKELEVEL",
     "DESTDIR", "PREFIX", "prefix", "exec_prefix", "CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS",
+    "PKG_CONFIG_LIBDIR",
 ];
 
 fn value_ok(v: &str) -> Result<(), String> {
@@ -83,7 +84,8 @@ fn make_name(a: &str) -> Result<&str, String> {
         return Err("not VAR=value".to_string());
     }
     value_ok(value)?;
-    if MAKE_OWNED.contains(&name) || name.starts_with("KOVAL_") || name.starts_with("SWAROG_") {
+    // Case counts here: make variables like `path` are the project's own.
+    if crate::forge::redirects_tools(name) || MAKE_OWNED.contains(&name) || name.starts_with("KOVAL_") || name.starts_with("SWAROG_") {
         return Err("Koval sets this variable (use koval.toml cflags, cxxflags or ldflags for flags)".to_string());
     }
     Ok(name)
@@ -337,6 +339,17 @@ mod tests {
             "LDFLAGS=-x", "KOVAL_LDFLAGS=x", "SWAROG_ALLOW=x", "A=$(shell id)", "A=a b", "1A=1", "A B=1", "=1", "A+=1", "a/b", "", "X=a\0b",
         ] {
             assert!(validate_make_args(&sv(&[bad])).is_err(), "{:?}", bad);
+        }
+        // Where the tools of the build image are found is not a make variable's to say.
+        for bad in [
+            "PATH=/usr/bin:/bin", "AS=/usr/bin/as", "LD_PRELOAD=/x.so", "LD_LIBRARY_PATH=/x", "COMPILER_PATH=/usr/bin", "GCC_EXEC_PREFIX=/x/",
+            "BASH_ENV=x", "PKG_CONFIG_LIBDIR=/usr/lib/pkgconfig",
+        ] {
+            assert!(validate_make_args(&sv(&[bad])).unwrap_err().contains("Koval sets this variable"), "{:?}", bad);
+        }
+        // Names of the project's own, also when they look alike.
+        for good in ["OUT=build", "path=x", "ASM=1", "CPPFLAGS=-DX=1", "LDLIBS=-lm", "ENV=release", "I686=0"] {
+            assert!(validate_make_args(&sv(&[good])).is_ok(), "{}", good);
         }
         let many: Vec<String> = (0..65).map(|i| format!("V{}=1", i)).collect();
         assert!(validate_make_args(&many[..64]).is_ok() && validate_make_args(&many).is_err());

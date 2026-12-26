@@ -46,6 +46,8 @@ struct World {
     short_tokens: Mutex<bool>,
     /// A refresh takes this long.
     slow_refresh_ms: Mutex<u64>,
+    /// The id of the build in the list, when not [`ID`].
+    job_id: Mutex<Option<String>>,
     /// Refreshes so far; the provider takes each refresh token once.
     refreshes: Mutex<u32>,
     /// Status and body of the next answers about the event log; without one, `events::usual`.
@@ -223,7 +225,7 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
         }))
         .route("/jobs", get(|State(w): W, h: HeaderMap| async move {
             user(&h).map(|u| Json(if u == "bob" { json!([]) } else {
-                json!([{"id": ID, "project": "https://example.org/a/widget.git", "git_ref": "main", "status": *w.status.lock().unwrap(),
+                json!([{"id": w.job_id.lock().unwrap().clone().unwrap_or(ID.into()), "project": "https://example.org/a/widget.git", "git_ref": "main", "status": *w.status.lock().unwrap(),
                         "queued_at": "2026-12-19T10:00:00Z", "started_at": "2026-12-19T10:00:01Z", "finished_at": null}])
             }))
         }))
@@ -360,6 +362,33 @@ async fn the_guard_screen_shows_alerts_and_old_data() {
     let s = r.click(1, "logout", json!({})).await;
     assert_eq!((&s["gd_alerts"], &s["gd_facts"]), (&json!([]), &json!("")));
     assert_eq!(r.click(2, "guard", json!({})).await["authed"], false);
+}
+
+#[tokio::test]
+async fn a_job_id_is_checked_before_it_is_part_of_an_address() {
+    let r = rig(true).await;
+    *r.world.job_id.lock().unwrap() = Some("../admin/tokens?".into());
+    r.login(1, "secret-alice").await;
+    let s = r.click(1, "open_build:../admin/tokens?", json!({})).await;
+    assert_eq!(r.calls("GET /admin/tokens"), 0, "another address was asked");
+    assert_eq!(s["screen"], "builds");
+    assert!(s["error"].as_str().unwrap().contains("bad job id"), "{}", s["error"]);
+
+    // Every other call about one build: nothing leaves the panel.
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = seen.clone();
+    let any = Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri| async move {
+        log.lock().unwrap().push(format!("{method} {uri}"));
+        "{}"
+    });
+    let koval = api::Koval::new(&listen(any).await).unwrap();
+    for bad in ["../admin/tokens/1/restore#", "..", "a/b", "a%2fb", "a?b", "a#b", "a\\b", ""] {
+        let ends = [koval.cancel(bad, "t").await.err(), koval.log(bad, "t").await.err(), koval.log_stream(bad, "t").await.err()];
+        assert_eq!(*seen.lock().unwrap(), Vec::<String>::new(), "{bad}");
+        assert!(ends.iter().all(|e| e.as_ref().is_some_and(|e| e.code == koval_client::ErrorCode::BadResponse)), "{bad}: {ends:?}");
+    }
+    koval.cancel(ID, "t").await.unwrap();
+    assert_eq!(*seen.lock().unwrap(), [format!("POST /build/{ID}/cancel")]);
 }
 
 #[tokio::test]

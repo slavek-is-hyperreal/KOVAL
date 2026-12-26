@@ -10,7 +10,7 @@ pub mod guard;
 use crate::api::{Koval, Oxiterm};
 use crate::view::{self, patch, LogTail, Patch};
 use koval_client::oidc::{self, DeviceAuthorization, DevicePoll, OidcSettings, StoredSession};
-use koval_client::{ErrorCode, JobStatusView, KovalError};
+use koval_client::{ErrorCode, KovalError};
 use schema::{AuthConfigResponse, JobSummary};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -456,7 +456,7 @@ impl Panel {
     }
 
     async fn status_patch(&self, s: &Session, job: &JobSummary) -> Res<(Patch, bool)> {
-        let st: JobStatusView = self.koval.get(&format!("/build/{}/status", job.id), Some(&self.token(s).await?)).await?;
+        let st = self.koval.status(&job.id, &self.token(s).await?).await?;
         let mut p = view::build(job, &st, now());
         p.extend(guard::facts(&st));
         let done = view::is_final(&st.status.status);

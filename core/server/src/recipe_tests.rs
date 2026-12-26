@@ -168,6 +168,8 @@ async fn a_hostile_recipe_is_refused_at_the_door() {
         ("an unknown key of [c]", "[c]\nmake_arg = [\"V=1\"]\n".into(), "the nearest known key is \"make_args\""),
         ("a rule file", "[swarog_ext]\nlink = [\"../../etc/passwd\"]\n".into(), "recipe [swarog_ext]: link: unknown rule"),
         ("a program with a path", "[time_travel]\nrun = [\"/bin/sh\"]\n".into(), "recipe [time_travel]"),
+        ("two flags in one", "[[rules]]\nmin_cores = 9999\ncflags = [\"-O2 -g\"]\n".into(), "recipe [[rules]] #1: invalid CFLAGS"),
+        ("an empty flag", "[[rules]]\n[[rules]]\nldflags = [\"\"]\n".into(), "recipe [[rules]] #2: invalid LDFLAGS"),
         ("too deep a tree", "[source]\nsubmodules = true\nsubmodule_depth = 99\n".into(), "recipe [source]"),
         ("the wrong shape", "c = 3\n".into(), "recipe"),
         ("rules of the wrong shape", "rules = 3\n".into(), "recipe"),
@@ -309,5 +311,36 @@ async fn the_tables_for_a_recipe_make_the_same_build() {
         let text = toml::to_string(&tables).unwrap();
         let by_recipe = plan_json(&s, &cooked(&url, &text)).await;
         assert_eq!(by_recipe["cache"]["key"], by_options["cache"]["key"], "{asked} {earlier:?}:\n{text}");
+    }
+}
+
+/// What Koval or its build script sets is not a rule's to set, and the plan
+/// says so; names of the project's own stay.
+#[tokio::test]
+async fn the_environment_of_a_rule_leaves_koval_s_own_variables_alone() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let own = "[[rules]]\nenv = { KOVAL_SOURCE_DIR = \"b\", KOVAL_AS = \"/x\", OUT = \"/x\", AS = \"/x\", BASH_ENV = \"x\", COMPILER_PATH = \"/x\", MAKEFLAGS = \"-n\", CFLAGS = \"-mfma\", CXXFLAGS = \"-mfma\", LDFLAGS = \"-s\", OWN = \"1\" }\n[defaults]\nhardware = false\n";
+    let (c, _) = remote(&d.0, &[MAKE]);
+    let v = plan_json(&s, &cooked(&c, own)).await;
+    let plan: BuildPlan = serde_json::from_value(v.clone()).unwrap();
+    assert_eq!(joined(&plan, "env"), "OWN=1");
+    assert_eq!(plan.warnings.iter().filter(|w| w.contains("will not be set")).count(), 10, "{:?}", plan.warnings);
+    // They change nothing, so they are not in the key either.
+    let same = plan_json(&s, &cooked(&c, "[[rules]]\nenv = { OWN = \"1\" }\n[defaults]\nhardware = false\n")).await;
+    assert_eq!(v["cache"]["key"], same["cache"]["key"]);
+    // In a Rust build nothing else gives C flags to the build scripts.
+    let (rust, _) = remote(&d.0, &[("Cargo.toml", RUST_MANIFEST), ("src/main.rs", "fn main() {}\n")]);
+    let plan: BuildPlan = serde_json::from_value(plan_json(&s, &cooked(&rust, "[[rules]]\nenv = { CFLAGS = \"-DX\" }\n")).await).unwrap();
+    assert_eq!(joined(&plan, "env"), "CFLAGS=-DX");
+}
+
+/// A `[c]` that a build would refuse is not passed on as a recipe.
+#[test]
+fn no_tables_are_made_from_a_table_that_is_refused() {
+    let tables = |own: &str| crate::recipe::tables_for(&crate::recipe::Files::new(own.into(), None).unwrap(), &["-DB=1".to_string()], &Default::default());
+    assert_eq!(tables("[c]\ncmake_args = [\"-DA=1\"]\n"), json!({ "c": { "cmake_args": ["-DA=1", "-DB=1"] } }));
+    for bad in ["cmake_args = [\"-DCMAKE_C_COMPILER=/x\"]", "make_args = [\"CC=/x\"]", "configure_args = [\"--prefix=/x\"]", "source_dir = \"..\"", "unknown = 1"] {
+        assert!(tables(&format!("[c]\n{bad}\n")).is_null(), "{bad}");
     }
 }
