@@ -119,11 +119,12 @@ static std::pair<StringRef, unsigned> plainName(StringRef M, function_ref<bool(S
 }
 
 /// What the target lacks for this instruction, by its name alone; "" when nothing, or when the
-/// name is not known. The scan of the finished binary looks at the encoding.
-static std::string lacks(const TargetInfo &T, StringRef M) {
+/// name is not known. The scan of the finished binary looks at the encoding. M loses its size letter.
+static std::string lacks(const TargetInfo &T, std::string &M) {
   auto InRules = [](StringRef N) { return llvm::any_of(AsmRules, [&](const AsmRule &R) { return N == R.Mnemonic; }); };
   auto InNeeds = [](StringRef N) { return llvm::any_of(AsmNeeds, [&](const AsmNeed &R) { return N == R.Mnemonic; }); };
-  auto [N, W] = plainName(M, [&](StringRef X) { return InRules(X) || InNeeds(X); });
+  M = plainName(M, [&](StringRef X) { return InRules(X) || InNeeds(X); }).first.str();
+  const StringRef N = M;
   std::string First;
   for (const AsmRule &R : AsmRules)
     if (N == R.Mnemonic && !featuresOK(T, R.Feature))
@@ -861,7 +862,7 @@ static bool inlineAssembly(Function &F, const TargetInfo &T, bool LowerAllNow, I
     if (Intel && Suffix) // Intel's names carry no size
       Base = Name, Suffix = 0;
     const InlineOp *O = Plain || !Why.empty() ? inlineOp(Base) : nullptr;
-    for (const std::string &S : statements(Text)) {
+    for (std::string S : statements(Text)) {
       if (S == "rep bsr" && !T.has("lzcnt"))
         Missing.push_back({S, "it is lzcnt on newer processors and bsr on this one"});
       else if (S == "rep bsf" && !T.has("bmi"))
@@ -919,7 +920,7 @@ static void moduleAssembly(const Module &M, const TargetInfo &T, InlineReport &R
   std::string Text = M.getModuleInlineAsm();
 #endif
   std::map<std::string, std::string> Seen;
-  for (const std::string &S : statements(Text)) {
+  for (std::string S : statements(Text)) {
     std::string L = S == "rep bsr" && !T.has("lzcnt") ? "lzcnt" : S == "rep bsf" && !T.has("bmi") ? "bmi" : lacks(T, S);
     if (!L.empty())
       Seen[S] = L;

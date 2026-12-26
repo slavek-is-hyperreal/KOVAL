@@ -45,7 +45,9 @@ for l in open(d + "/r.dis"):
         cur, seen = m[2] and names[int(m[2])], seen + bool(m[2])
     elif cur and "\t" in l:
         op = l.split("\t")[1].split()[0]
-        if re.fullmatch("(" + "|".join(ops) + ")[bwlq]?", op):
+        # rep bsf (of a value that is not 0) prints as tzcnt; an Ivy Bridge has popcnt
+        allowed = op == "tzcnt" or (op.startswith("popcnt") and "ivybridge" in d)
+        if re.fullmatch("(" + "|".join(ops) + ")[bwlq]?", op) and not allowed:
             bad.append((cur, op))
         if ops[cur] == "true" and re.match(r"j(?!mp)|loop|call|div|jmp\s+\*", op):
             bad.append((cur, op, "not constant time"))
@@ -64,6 +66,8 @@ run_inline() {
       d=$WORK/inline-$b-$a-$cpu$opt
       if ! inline_build "$d" $b $a $cpu $opt > "$WORK/inline.log" 2>&1; then bad "inline/equal $b $a $cpu $opt: build" "$(head -c 400 "$WORK/inline.log")"; continue; fi
       check "inline/$b $a $cpu $opt: all $(cat "$d/count") cases are replaced and reported" inline_all "$d"
+      # what LLVM makes for a Haswell needs one
+      if [ $cpu = haswell ] && [ $have = 0 ]; then skip "inline/$b $a $cpu $opt: the known results" "it lacks one of $flags"; continue; fi
       out=$("$d/run" x); rc=$?; echo "    $out"
       if [ $rc = 0 ] && [ "${out##*checksum }" = "$want" ]; then ok "inline/$b $a $cpu $opt: the known results"
       else bad "inline/$b $a $cpu $opt: the known results" "checksum ${out##*checksum }, expected $want"; fi
@@ -75,7 +79,7 @@ run_inline() {
     done
   done; done
   check "inline/what is replaced, refused and reported" env PLUGIN="$PLUGIN" CLANG="$CLANG" OPT="$OPT" TMPDIR="$WORK" python3 -I "$HERE/inline/test_inline.py"
-  tail -1 "$WORK/last.out" | grep -q '^OK' || cat "$WORK/last.out"
+  [ ! -e "$WORK/last.out" ] || tail -1 "$WORK/last.out" | grep -q '^OK' || cat "$WORK/last.out"
 }
 inline_same() { # <checksum> <command...>
   local want=$1 out rc; shift

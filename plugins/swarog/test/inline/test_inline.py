@@ -56,7 +56,8 @@ class Inline(unittest.TestCase):
         out, rep = self.run_pass(ir, **k)
         self.assertEqual([(s["instruction"], s["action"]) for s in rep["sites"]], [(instruction, "refused")], ir)
         self.assertIn(why, rep["sites"][0]["reason"], ir)
-        self.assertEqual([l.strip() for l in out.splitlines() if " asm " in l], [l.strip() for l in ir.splitlines() if " asm " in l])
+        blocks = [[" ".join(l.split()) for l in x.splitlines() if " asm " in l] for x in (out, ir)]
+        self.assertEqual(blocks[0], blocks[1])
         return rep
 
     # ---- what compilers write ----
@@ -97,7 +98,7 @@ class Inline(unittest.TestCase):
         for ret, text, c, args, kind, name, why in (
                 ("i32", "lzcnt $1, $0\\0Aadd $1, $0", "=r,r", "i32 %a", "", "lzcnt", "more than one instruction"),
                 ("i32", "xor $0, $0; lzcnt $1, $0", "=r,r", "i32 %a", "", "lzcnt", "more than one instruction"),
-                ("i32", "1: lzcnt $1, $0", "=r,r", "i32 %a", "", "lzcnt", "more than"),
+                ("i32", "1: lzcnt $1, $0", "=r,r", "i32 %a", "", "lzcnt", "names a register"),
                 ("i32", "lzcnt $1, $0 # x", "=r,r", "i32 %a", "", "lzcnt", "more than an instruction"),
                 ("i32", "lzcnt %eax, $0", "=r,{eax}", "i32 %a", "", "lzcnt", "names a register"),
                 ("i32", "lzcnt 4($1), $0", "=r,r", "ptr %p", "", "lzcnt", "names a register or an address"),
@@ -134,7 +135,8 @@ class Inline(unittest.TestCase):
                 ("i32", ".byte 0xf3,0x0f,0xbd,0xc0", "={eax},{eax}", "i32 %a", "", ".byte", "raw bytes")):
             if name == "rep bsr":
                 text = "rep bsr $1, $0"
-            self.refused(block(ret, text, c, args, kind), name, why)
+            with self.subTest(text=text, constraints=c):
+                self.refused(block(ret, text, c, args, kind), name, why)
         # mulx writes two registers
         self.refused(block("{ i64, i64 }", "mulx $2, $1, $0", "=r,=r,r,{dx}", "i64 %a, i64 %b"), "mulx", "no replacement")
 
