@@ -575,6 +575,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `install-code` | `<project> [--ref <ref>]`, `--list`, `--withdraw <id>` | A one-time code for the installer on another computer. |
 | `computer add` | `[--name <name>] [--tunnel]` | Makes a key on this computer and adds it as your second factor; needs a one-time code and a terminal. |
 | `computer list` | *(none)* | Your second factors at this server. |
+| `computer remove` | `<id>` | Removes one of your computers; needs `koval unlock`. The last one of the last administrator stays. |
 | `unlock` | `[--read-only]` | Opens the administrator's part with the key of this computer ([second-factor.md](second-factor.md#the-administrators-part)); needs a terminal. |
 | `lock` | *(none)* | Closes it. |
 | `token list` | *(none)* | Lists the users and service accounts, blocked ones too, and a live break-glass token (admin). |

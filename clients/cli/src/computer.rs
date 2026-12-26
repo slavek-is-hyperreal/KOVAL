@@ -29,6 +29,11 @@ pub enum ComputerCommand {
         #[arg(long)]
         tunnel: bool,
     },
+    /// Remove one of your computers. Needs the open administrator's part (koval unlock)
+    Remove {
+        /// Its number in `koval computer list`
+        id: i64,
+    },
     /// Your second factors at this server, and whether this computer is one of them
     List,
 }
@@ -41,6 +46,18 @@ pub fn run(config: &Config, api: &ApiClient, agent: bool, command: ComputerComma
             let view = api.factors()?;
             let mine = if file.symlink_metadata().is_ok() { Some(LockedKey::read(&file)?) } else { None };
             Ok(Output::Factors(Box::new(Listed { this_computer: mine.map(|k| (k.id().to_string(), k.server().to_string())), view })))
+        }
+        ComputerCommand::Remove { id } => {
+            // Asked before: afterwards the server does not know the key any more.
+            let key = api.factors()?.factors.into_iter().find(|f| f.id == id).and_then(|f| f.key);
+            api.remove_factor(id)?;
+            let mine = LockedKey::read(&file).is_ok_and(|k| Some(k.id().to_string()) == key);
+            let key_deleted = mine && std::fs::remove_file(&file).is_ok();
+            if mine {
+                // The server has closed its part already.
+                let _ = crate::helper::lock(config, None);
+            }
+            Ok(Output::ComputerRemoved { id, key_deleted })
         }
         ComputerCommand::Add { name, tunnel } => {
             let mut person = Terminal::open(agent)?;

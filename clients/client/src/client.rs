@@ -154,7 +154,7 @@ pub trait Signer: Send + Sync {
 
 /// Whether the part is of use for this path: things of others, and the acts.
 fn is_signed(path: &str) -> bool {
-    ["/admin/", "/acts", "/parts"].iter().any(|p| path.starts_with(p))
+    ["/admin/", "/acts", "/parts", "/factors/"].iter().any(|p| path.starts_with(p))
 }
 
 pub struct ApiClient {
@@ -602,6 +602,11 @@ impl ApiClient {
             Some("proof") => Ok(Opened::NotKnown),
             _ => Err(KovalError::from_http(status, &said, None)),
         }
+    }
+
+    /// `DELETE /factors/{id}`: needs the open part.
+    pub fn remove_factor(&self, id: i64) -> Result<(), KovalError> {
+        self.delete(&format!("/factors/{id}"))
     }
 
     /// `DELETE /parts`: closes the one this client signs with.

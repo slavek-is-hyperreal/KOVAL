@@ -205,6 +205,7 @@ pub static ROUTES: &[Route] = &[
     // One's own second factor.
     route(GET, "/factors", Needs(&[("self.read", OWN)]), NoObject, h!(factors::list_handler)).people_only().by_address(),
     route(POST, "/factors/computers", Needs(&[("self.read", OWN)]), NoObject, h!(factors::add_computer_handler)).body(32 * 1024).people_only().by_address(),
+    route(DELETE, "/factors/:id", Needs(&[("factor.remove", OWN)]), NotFound, h!(factors::remove_handler)).people_only(),
     route(POST, "/parts", Needs(&[("self.read", OWN)]), NoObject, h!(factors::open_part_handler)).body(32 * 1024).people_only().by_address(),
     route(DELETE, "/parts", Needs(&[("self.read", OWN)]), NoObject, h!(factors::close_part_handler)).people_only(),
     // Things of others.

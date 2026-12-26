@@ -25,6 +25,8 @@ never asks for your Google, Microsoft or Keycloak password. A question that nobo
 seconds and goes on by itself.
 
 `koval computer list` shows your computers and says which one you sit at. You can have ten.
+`koval computer remove ID` takes one away, after `koval unlock`: a stolen sign-in alone cannot do it. If you have lost your
+only computer, add a new one with a new code and remove the lost one from there. The last one of the last administrator stays.
 
 ## The administrator's part
 

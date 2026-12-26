@@ -45,6 +45,8 @@ fn refused(state: &AppState, caller: &Caller, why: No) -> Response {
         No::Failed(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
         No::Wait(s) => return waiting(s),
         No::TooMany => return no(StatusCode::CONFLICT, "too_many", "You have ten computers here; remove one first."),
+        No::NotFound => return no(StatusCode::NOT_FOUND, "not_found", "You have no second factor with this number."),
+        No::Last => return no(StatusCode::CONFLICT, "last", "This is the last second factor of the last administrator: add another one first."),
         No::KnownKey => return no(StatusCode::CONFLICT, "known_key", "This key was added before; make a new one."),
         No::Clock { ahead } => (Why::WrongProof, clock(ahead)),
         No::Program => (Why::NoPermission, no(StatusCode::FORBIDDEN, "program", "Only koval itself can do this.")),
@@ -145,6 +147,21 @@ pub async fn close_part_handler(State(state): State<AppState>, signed: Option<Ex
     let Some(signed) = signed else { return unsigned(NotSigned::Part) };
     state.auth.signin.factors.parts.close(&signed.key);
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// `DELETE /factors/:id`: one's own, with the administrator's part open. A
+/// stolen sign-in alone cannot take a person's computers away.
+pub async fn remove_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, signed: Option<Extension<Signed>>, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
+    let Some(signed) = signed else { return unsigned(NotSigned::Part) };
+    if signed.level != koval_provenance::proof::Level::Full {
+        return read_only();
+    }
+    let Ok(id) = id.parse::<i64>() else { return refused(&state, &caller, No::NotFound) };
+    let done = factors::remove(&state.conn.lock().unwrap_or_else(|e| e.into_inner()), caller.id, id, state.auth.signin.factors.address());
+    match done {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(why) => refused(&state, &caller, why),
+    }
 }
 
 /// The answer to a request whose proof is not taken.

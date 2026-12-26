@@ -164,6 +164,25 @@ pub fn is_administrator(tx: &Connection, factors: &dyn Factors, id: i64) -> Resu
     Ok(noted && factors.works(tx, id)?)
 }
 
+/// Whether an account has a factor that works.
+type Works<'a> = &'a dyn Fn(&Connection, i64) -> Result<bool, rusqlite::Error>;
+
+/// The administrators that remain without this account. Only of the same
+/// provider: people of another one cannot sign in.
+pub fn remaining(tx: &Connection, issuer: &str, without: i64, works: Works) -> Result<Vec<i64>, rusqlite::Error> {
+    let others: Vec<i64> = tx
+        .prepare("SELECT id FROM tokens WHERE is_active = 1 AND kind = 'person' AND issuer = ?1 AND id <> ?2 AND id IN (SELECT person FROM act_people WHERE admin = 1) ORDER BY id")?
+        .query_map(rusqlite::params![issuer, without], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut remain = Vec::new();
+    for id in others {
+        if works(tx, id)? {
+            remain.push(id);
+        }
+    }
+    Ok(remain)
+}
+
 impl DangerousAct for AdminLock {
     fn action(&self) -> &'static str {
         "admin.lock"
@@ -185,16 +204,9 @@ impl DangerousAct for AdminLock {
         if !is_administrator(tx, &*self.factors, a.id)? {
             return Err(Stop::Impossible(text!("This account is no administrator with a working factor: block it in the ordinary way.").into()));
         }
-        // Only of the same provider: people of another one cannot sign in.
-        let others: Vec<i64> = tx
-            .prepare("SELECT id FROM tokens WHERE is_active = 1 AND kind = 'person' AND issuer = ?1 AND id <> ?2 AND id IN (SELECT person FROM act_people WHERE admin = 1) ORDER BY id")?
-            .query_map(rusqlite::params![a.issuer, a.id], |r| r.get(0))?
-            .collect::<Result<_, _>>()?;
         let mut remain = Vec::new();
-        for id in others {
-            if self.factors.works(tx, id)? {
-                remain.extend(account(tx, id)?);
-            }
+        for id in remaining(tx, &a.issuer, a.id, &|tx, id| self.factors.works(tx, id))? {
+            remain.extend(account(tx, id)?);
         }
         if remain.is_empty() {
             return Err(Stop::Impossible(text!("This is the last administrator: only root on the server can block them.").into()));

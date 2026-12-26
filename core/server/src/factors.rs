@@ -371,6 +371,10 @@ pub enum No {
     Wait(u32),
     KnownKey,
     TooMany,
+    /// None of one's own with this number.
+    NotFound,
+    /// The last factor of the last administrator.
+    Last,
     /// The key that guards codes is missing or wrong.
     Unavailable,
     Log,
@@ -484,6 +488,31 @@ impl Service {
         tx.commit()?;
         Ok(id)
     }
+}
+
+/// Whether the person has an added computer that is good for this address.
+pub fn works(conn: &Connection, person: i64, address: &str) -> Result<bool, rusqlite::Error> {
+    conn.query_row("SELECT COUNT(*) > 0 FROM factors WHERE person = ?1 AND removed_at IS NULL AND address = ?2", params![person, address], |r| r.get(0))
+}
+
+/// Removes one's own factor; its public key stays, for proofs that are kept.
+/// Parts that were opened with it close at their next request.
+pub fn remove(conn: &Connection, person: i64, id: i64, address: &str) -> Result<(), No> {
+    let tx = begin(conn)?;
+    let worked = works(&tx, person, address)?;
+    let removed = tx.execute("UPDATE factors SET removed_at = ?3 WHERE id = ?1 AND person = ?2 AND removed_at IS NULL", params![id, person, crate::clock::unix_now()])?;
+    if removed != 1 {
+        return Err(No::NotFound);
+    }
+    if worked && !works(&tx, person, address)? {
+        let admin: bool = tx.query_row("SELECT COUNT(*) > 0 FROM act_people WHERE person = ?1 AND admin = 1", [person], |r| r.get(0))?;
+        let (issuer, _) = self::person(&tx, person)?;
+        if admin && crate::acts::accounts::remaining(&tx, &issuer, person, &|tx, id| works(tx, id, address))?.is_empty() {
+            return Err(No::Last);
+        }
+    }
+    note(&tx, "factor.removed", person, id, None)?;
+    Ok(tx.commit()?)
 }
 
 /// Issuer and number of a person, as proofs name them.
