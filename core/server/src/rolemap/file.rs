@@ -138,6 +138,10 @@ impl RoleMap {
     pub fn reads_roles(&self) -> bool {
         !self.provider.map.is_empty()
     }
+    /// Whether the line of this person in `people` gives `koval-admin`.
+    pub fn is_admin_by_file(&self, subject: &str) -> bool {
+        self.provider.people.get(subject).is_some_and(|roles| roles.iter().any(|r| r == Bundle::Admin.role()))
+    }
     /// Whether a service has to name this server's own address as audience.
     pub fn services_need_address(&self) -> bool {
         self.provider.token == TokenKind::Id && !self.provider.services.is_empty()

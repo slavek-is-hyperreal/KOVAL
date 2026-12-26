@@ -66,7 +66,7 @@ Every refusal has `code` and `message` (English); those named in the table also 
 
 | Status | `reason` | When |
 |---|---|---|
-| 422 | `form`, `unknown_act` | object or values have not the right form (`text` says it in both languages); no such act |
+| 422 | `body`, `form`, `unknown_act` | the JSON has not the right form; object or values have not the right form (`text` says it in both languages); no such act |
 | 403 | | the person's roles do not have this act; a service account, break-glass or a pass asks: nobody stands behind them |
 | 403 | `stopped` | the person said "I did not ask for this": your program cannot ask this person again for 24 hours |
 | 404 | `not_found` | not this person's, asked through another program, over for an hour, or never there: one answer for all |
@@ -83,7 +83,7 @@ These need a proof by the program's own key; for every other program they answer
 | `POST /acts/{number}/show` | `{}` with the administrator's part open, else `{"proof": …}` | `number`, `snapshot`, `word`, `text` (`en`, `pl`), `address`, `until` |
 | `POST /acts/{number}/approve` | `{"snapshot": …, "word": …, "proof": …}`, and `secrets` where the act takes them | 200 when it is done |
 | `POST /acts/{number}/refuse` | as `show` | this wish ends |
-| `POST /acts/{number}/disown` | as `show` | "I did not ask for this": all wishes of that program end, and it is stopped for a day |
+| `POST /acts/{number}/disown` | as `show` | "I did not ask for this": all wishes of that program end (`ended` says how many), and it is stopped for a day; `stopped` is `false` for the panel and `koval` with their key, which are never stopped |
 
 `proof` is `{"phone": "123456"}` or `{"computer": "koval1-act.…"}`.
 
@@ -93,5 +93,6 @@ These need a proof by the program's own key; for every other program they answer
 - 409 `changed`: something changed since the text was shown. Nothing was done; the answer holds the new text. 409 `impossible`:
   `text` says why. 409 `over`: `status` says how it ended. 422 `word`: the word does not fit.
 - 403 `no_factor`, `wrong_proof`, `needs_computer`; 429 `wait` with `Retry-After`. After every answer but `needs_computer`,
-  `place` and 404 take the proof for used.
+  `right`, `place`, 422 `body` and 404 take the proof for used.
+- 403 `right`: the roles of the person, through this program, do not have the act. How a wish ended (409 `over`) is told only with a factor.
 - 503 `KV-L0001`: the event log cannot be written, so nothing was done; the wish goes on waiting. 500 `failed`: nothing was changed.
