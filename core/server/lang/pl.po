@@ -117,6 +117,14 @@ msgid "the database failed: {why}"
 msgstr "błąd bazy danych: {why}"
 
 #: core/server/src/factors.rs
+msgid "ATTENTION: {wrong} wrong codes were typed in the name of this person. If they did not mistype theirs, somebody else is signed in as them: ask them, and have them sign out everywhere at the identity provider."
+msgstr "UWAGA: w imieniu tej osoby wpisano {wrong} błędnych kodów. Jeśli to nie były jej pomyłki, ktoś inny jest zalogowany jako ona: zapytaj ją i poproś, żeby wylogowała się wszędzie u dostawcy tożsamości."
+
+#: core/server/src/factors.rs
+msgid "ATTENTION: an earlier code of this person was typed by account {account}. Whoever has it got it from somewhere."
+msgstr "UWAGA: wcześniejszy kod tej osoby wpisało konto {account}. Skądś go miało."
+
+#: core/server/src/factors.rs
 msgid "--person needs the person's number at the identity provider: one line of at most {most} characters"
 msgstr "--person wymaga numeru osoby u dostawcy tożsamości: jeden wiersz, najwyżej {most} znaków"
 
@@ -133,8 +141,8 @@ msgid "It works once, for 10 minutes, and only for this person. An earlier code 
 msgstr "Działa raz, przez 10 minut i tylko dla tej osoby. Jej wcześniejszy kod przestał działać."
 
 #: core/server/src/factors.rs
-msgid "NOT USABLE YET: koval has no command that takes this code. The command will be: koval computer add"
-msgstr "JESZCZE NIE DZIAŁA: koval nie ma polecenia, które przyjmuje ten kod. Będzie nim: koval computer add"
+msgid "They sign in on their own computer (koval login), then type: koval computer add"
+msgstr "Ta osoba loguje się na swoim komputerze (koval login), a potem wpisuje: koval computer add"
 
 #: core/server/src/factors.rs
 msgid "The server's address there: {address}"

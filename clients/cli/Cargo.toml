@@ -32,3 +32,5 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 
 [dev-dependencies]
 base64 = "0.22"
+# Already in the lock file (client, server): signs the tokens of a stand-in provider.
+ring = "0.17"

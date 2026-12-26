@@ -107,7 +107,7 @@ words! {
         NotSignedIn => "not_signed_in", WrongRole => "wrong_role", NoPermission => "no_permission",
         NotListed => "not_listed", BadRequest => "bad_request", Expired => "expired", Size => "size",
         Rate => "rate", Blocked => "blocked", Disabled => "disabled", Timeout => "timeout",
-        Crash => "crash", NoFactor => "no_factor", WrongProof => "wrong_proof", ByOwner => "by_owner", ByAdmin => "by_admin", FullLog => "full_log", Other => "other"
+        Crash => "crash", NoFactor => "no_factor", WrongProof => "wrong_proof", WrongCode => "wrong_code", ByOwner => "by_owner", ByAdmin => "by_admin", FullLog => "full_log", Other => "other"
     }
     Limit { Time => "time", Memory => "memory", Size => "size", Count => "count", Rate => "rate" }
     Scope { Own => "own", All => "all", Global => "global" }
@@ -345,6 +345,14 @@ events! {
     BreakGlass {} => "break_glass.made", Lasting, Reserve;
     /// A one-time code for setting up a second factor, by its number in the database.
     FactorCode { grant: u64 } => "factor.code", Lasting, Reserve;
+    /// Many wrong codes in the name of a person who has an open one.
+    FactorCodeTried { grant: u64 } => "factor.code_tried", Lasting, Always;
+    /// Somebody else typed a code that was made for another person.
+    FactorCodeForeign { grant: u64 } => "factor.code_foreign", Lasting, Always;
+    /// `what`: `first` or `further`; the first one of a person is what somebody
+    /// with a stolen sign-in would need.
+    FactorAdded { grant: u64, what: Ident } => "factor.added", Lasting, Gate;
+    FactorDenied { why: Why } => "factor.denied", Refused, After;
     /// By root on the server.
     AccountUnblocked { target: u64 } => "account.unblocked", Lasting, Reserve;
     /// `gives`: the file gives more than the one in force before.
@@ -400,7 +408,7 @@ impl Event {
     pub fn severity(&self) -> Severity {
         use Event::*;
         match self {
-            Refused { .. } | ActDenied { .. } | ActDisowned { .. } | SendRefused { .. } | SignRefused { .. } | LimitHit { .. } | RefusalsCounted { .. } | Recovered { .. } | Restored { .. } => {
+            Refused { .. } | ActDenied { .. } | FactorDenied { .. } | FactorCodeTried { .. } | FactorCodeForeign { .. } | ActDisowned { .. } | SendRefused { .. } | SignRefused { .. } | LimitHit { .. } | RefusalsCounted { .. } | Recovered { .. } | Restored { .. } => {
                 Severity::Warn
             }
             Access { allowed: false, .. } | PluginBlock {} => Severity::Warn,
@@ -485,6 +493,10 @@ impl Event {
             GuardAllowEnded { .. } => "the acceptance of a known advisory was withdrawn",
             BreakGlass {} => "a break-glass token was made",
             FactorCode { .. } => "a code for a second factor was made",
+            FactorCodeTried { .. } => "many wrong codes were typed for a second factor",
+            FactorCodeForeign { .. } => "a code for a second factor was typed by somebody else",
+            FactorAdded { what, .. } => return format!("a second factor was added: {}", what.as_str()),
+            FactorDenied { why } => return format!("a second factor was refused: {}", why.word()),
             AccountUnblocked { .. } => "root unblocked an account",
             RolesLoaded { .. } => "the role file was taken",
             RolesRefused {} => "the role file was not taken",
@@ -540,7 +552,9 @@ impl Event {
             CacheStored { bytes, sha384 } | Download { bytes, sha384 } => (r.bytes, r.sha384) = (*bytes, sha384.as_ref().and_then(dig)),
             CachePurged { count, bytes } => (r.count, r.bytes) = (Some(*count), Some(*bytes)),
             Sign { key, sha384 } => (r.key, r.sha384) = (key.as_ref().and_then(text), sha384.as_ref().and_then(dig)),
-            FactorCode { grant } | CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
+            FactorAdded { grant, what } => (r.grant, r.what) = (Some(*grant), text(what)),
+            FactorDenied { why } => (r.why, r.result) = (word(why.word()), word("refused")),
+            FactorCode { grant } | FactorCodeTried { grant } | FactorCodeForeign { grant } | CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
             InvitationMade { grant } | InvitationWithdrawn { grant } | RequestMade { grant } | RequestClosed { grant } => r.grant = Some(*grant),
             GuardVerdict { verdict: what } | GuardAlert { alert: what } | GuardAlertClosed { alert: what } => r.what = text(what),
             GuardAllowed { exception } | GuardAllowEnded { exception } => r.what = text(exception),

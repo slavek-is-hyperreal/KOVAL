@@ -39,6 +39,8 @@ pub enum Output {
     InstallCode(koval_client::InstallCode),
     InstallCodes(Vec<koval_client::InstallGrant>),
     InstallWithdrawn { id: i64 },
+    ComputerAdded { name: String, server: String, key: String, file: String },
+    Factors(Box<crate::computer::Listed>),
     WebhookCreated(Value),
     Webhooks(Vec<WebhookRecord>),
     WebhookDeleted { id: i64 },
@@ -276,6 +278,8 @@ impl Output {
             Output::InstallCode(_) => "install_code",
             Output::InstallCodes(_) => "install_codes",
             Output::InstallWithdrawn { .. } => "install_code_withdrawn",
+            Output::ComputerAdded { .. } => "computer_added",
+            Output::Factors(_) => "factors",
             Output::WebhookCreated(_) => "webhook_created",
             Output::Webhooks(_) => "webhooks",
             Output::WebhookDeleted { .. } => "webhook_deleted",
@@ -318,6 +322,8 @@ impl Output {
             Output::InstallCode(c) => json!(c),
             Output::InstallCodes(v) => json!({ "count": v.len(), "codes": v }),
             Output::InstallWithdrawn { id } => json!({ "id": id }),
+            Output::ComputerAdded { name, server, key, file } => json!({ "name": name, "server": server, "key": key, "file": file }),
+            Output::Factors(l) => l.json(),
             Output::WebhookCreated(v) => json!({ "webhook": v }),
             Output::Webhooks(v) => json!({ "count": v.len(), "webhooks": v }),
             Output::WebhookDeleted { id } => json!({ "id": id }),
@@ -422,6 +428,27 @@ impl Output {
                 table(&["ID", word!("STATE"), word!("PROJECT"), "REF", word!("MINUTES"), word!("USED FROM"), word!("NOTE")], rows, &[0, 0, 40, 20, 0, 0, 60], p, |_, c| c.to_string())
             }
             Output::InstallWithdrawn { id } => tr!("Withdrawn: {id}. A build it had started is being stopped.\n", id),
+            Output::ComputerAdded { name, server, key, file } => tr!("This computer ({name}) is your second factor at {server} now.\nKey {key}\nIt lies locked in {file}. Nobody can reset its password: if you forget it, add this computer again.\n", name, server, key, file),
+            Output::Factors(l) => {
+                let mut out = if l.view.factors.is_empty() {
+                    tr!("You have no second factor at {server}.\n", server = l.view.address)
+                } else {
+                    let own = l.json();
+                    let row = |f: &serde_json::Value| {
+                        let s = |k: &str| crate::one_line(f[k].as_str().unwrap_or("-"));
+                        let note = if f["this_computer"] == true { word!("this computer") } else if f["works"] == false { word!("made for another address") } else { "" };
+                        vec![f["id"].to_string(), s("kind"), s("name"), s("made_at"), s("used_at"), note.to_string()]
+                    };
+                    let rows = own["factors"].as_array().into_iter().flatten().map(row).collect();
+                    table(&["ID", word!("KIND"), word!("NAME"), word!("CREATED AT"), word!("LAST USED"), word!("NOTE")], rows, &[0, 0, 40, 0, 0, 0], p, |_, c| c.to_string())
+                };
+                out.push_str(&tr!("Your number at the identity provider, which the server's administrator needs for a one-time code: {number}\n", number = crate::one_line(&l.view.person.subject)));
+                for remark in l.remarks() {
+                    out.push_str(&remark);
+                    out.push('\n');
+                }
+                out
+            }
             Output::WebhookCreated(_) => tr!("Webhook registered successfully.\n"),
             Output::Webhooks(v) if v.is_empty() => tr!("No webhooks registered.\n"),
             Output::Webhooks(v) => {
