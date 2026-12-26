@@ -946,6 +946,7 @@ A restored principal can use Koval again. Cancelled jobs stay cancelled and deac
 - **400 Bad Request** (`KV-U0004`): the row is no principal; a revoked token stays revoked.
 - **401 / 403**: not authenticated / not an administrator.
 - **404 Not Found**: no such row.
+- **409 Conflict** (`KV-U0004`): the account was blocked at this very moment; nothing was changed, ask again.
 
 ```bash
 curl -X POST http://localhost:8080/admin/tokens/7/restore -H "Authorization: Bearer $KOVAL_TOKEN"
