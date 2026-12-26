@@ -101,3 +101,17 @@ async fn switching_off_and_what_is_refused() {
     assert_eq!(w.ask("POST", "/admin/plugins/sha384:0/disable", "").await.0, 404);
     assert_eq!(w.ask("POST", "/admin/plugins/import", r#"{"path": "/etc/passwd"}"#).await.0, 422);
 }
+
+/// Its manifest is `{}`, which no rule of today lets pass.
+#[tokio::test]
+async fn an_unreadable_record_is_shown_as_what_it_is() {
+    let w = world();
+    let digest = Manifest::digest(b"{}");
+    let (status, list) = w.ask("GET", "/plugins", "").await;
+    assert_eq!((status, &list["plugins"][0]["id"], &list["plugins"][0]["unreadable"]), (200, &json!("doctor"), &json!(true)), "{list}");
+    let (status, one) = w.ask("GET", &format!("/admin/plugins/{digest}"), "").await;
+    assert_eq!((status, &one["plugin"]["version"], &one["manifest"], &one["unreadable"]), (200, &json!("0.1.0"), &Value::Null, &json!(true)), "{one}");
+    w.conn.lock().unwrap().execute("INSERT INTO plugin_publishers (one, held) VALUES (1, x'00')", []).unwrap();
+    let (status, all) = w.ask("GET", "/admin/plugins", "").await;
+    assert_eq!((status, &all["publishers"], all["plugins"].as_array().map(Vec::len)), (200, &Value::Null, Some(1)), "{all}");
+}

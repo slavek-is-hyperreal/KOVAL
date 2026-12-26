@@ -993,3 +993,143 @@ fn every_change_leaves_its_line() {
         assert_eq!(entry.plugin.is_some(), what.as_ref().is_some_and(|w| w.contains(' ')), "{kind}");
     }
 }
+
+// ------------------------------------------- old records, new rules (t6b)
+
+/// A record whose manifest today's rules refuse.
+fn old_record(w: &World, id: &str, publisher: &str, state: State) -> String {
+    let manifest = format!("{{\"id\":\"{id}\",\"publisher\":\"{publisher}\"}}").into_bytes();
+    let digest = format!("sha384:{}", sha(&manifest));
+    locked(&w.conn)
+        .execute(
+            "INSERT INTO plugins (digest, id, version, kind, publisher, manifest, signatures, bytes, state, consents, imported_at, changed_at)
+             VALUES (?1, ?2, '0.0.1', 'scanner', ?3, ?4, x'', 1, ?5, 1, 0, 0)",
+            rusqlite::params![digest, id, publisher, manifest, state.word()],
+        )
+        .unwrap();
+    digest
+}
+
+fn english(seen: &Value) -> String {
+    acts::text(seen).iter().map(|t| t.english()).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn an_old_record_does_not_save_a_stolen_publisher() {
+    for state in [State::Removed, State::Disabled, State::Waiting] {
+        for (what, file) in [("revoke", None), ("replace", Some(pairs()[1].file("koval-project", 2, "active")))] {
+            let w = world();
+            let good = w.enabled("doctor", "0.1.0");
+            let old = old_record(&w, "ancient", "koval-project", state);
+            let foreign = old_record(&w, "elsewhere", "somebody", State::Disabled);
+            let act = match &file {
+                None => acts::form(REMOVE, "koval-project", &json!({"do": "revoke_publisher"})),
+                Some(f) => acts::form(PLUGIN, "koval-project", &json!({"do": "replace_publisher", "file": f})),
+            }
+            .unwrap();
+            let seen = w.look(&act).unwrap_or_else(|e| panic!("{what} {state:?}: {e:?}"));
+            assert!(english(&seen).contains("ancient 0.0.1") && !english(&seen).contains("elsewhere"), "{}", english(&seen));
+            w.apply(&act, &seen).unwrap();
+            assert_eq!(w.state(&good), Some(State::Blocked));
+            assert!(w.row(&old).is_blocked(), "{what} {state:?}");
+            assert!(!w.row(&foreign).is_blocked(), "of another publisher");
+        }
+    }
+}
+
+#[test]
+fn an_unreadable_version_in_use_can_be_replaced() {
+    let w = world();
+    let old = old_record(&w, "doctor", "koval-project", State::Enabled);
+    let new = w.waiting("doctor", "0.1.1");
+    let seen = w.look(&acts::form(PLUGIN, &new, &consent()).unwrap()).unwrap();
+    let text = english(&seen);
+    assert!(text.contains("It replaces the version in use, 0.0.1") && text.contains("cannot be shown") && !text.contains("No other version"), "{text}");
+    w.act(PLUGIN, &new, consent()).unwrap();
+    assert_eq!((w.state(&old), w.state(&new)), (Some(State::Disabled), Some(State::Enabled)));
+}
+
+#[test]
+fn one_spoiled_row_stops_nothing_else() {
+    let w = world();
+    let good = w.enabled("doctor", "0.1.0");
+    let bad = old_record(&w, "ancient", "koval-project", State::Disabled);
+    std::fs::create_dir(w.files(&bad)).unwrap();
+    locked(&w.conn).execute("UPDATE plugins SET grants = 'nonsense' WHERE digest = ?1", [&bad]).unwrap();
+    w.store.clean(&w.conn).unwrap();
+    assert!(w.files(&bad).exists(), "a spoiled record keeps its files");
+    w.waiting("doctor", "0.1.1");
+    assert_eq!(tables::list(&locked(&w.conn)).unwrap().len(), 3);
+    assert!(w.row(&bad).grants.is_empty(), "it gives no right");
+    w.start(&good, &w.job("building")).unwrap();
+}
+
+#[test]
+fn an_unreadable_policy_stops_no_block_and_can_be_set_again() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    locked(&w.conn).execute("INSERT INTO plugin_policy (one, policy, changed_at) VALUES (1, 'nonsense', 0)", []).unwrap();
+    w.act(REMOVE, &digest, block()).unwrap();
+    assert_eq!(w.state(&digest), Some(State::Blocked));
+    w.act("policy.write", "policy", json!({"policy": {"every_file_scanned": true}})).unwrap();
+    assert!(tables::policy(&locked(&w.conn)).unwrap().every_file_scanned);
+}
+
+// ----------------------------------------------------- a retired key (t6b)
+
+impl World {
+    /// Our keys retire; new ones come.
+    fn retire(&self) {
+        let mut data: Value = serde_json::from_str(&pairs()[0].file("koval-project", 2, "retired")).unwrap();
+        let fresh: Value = serde_json::from_str(&pairs()[1].file("koval-project", 2, "active")).unwrap();
+        data["keys"].as_array_mut().unwrap().extend(fresh["keys"].as_array().unwrap().iter().cloned());
+        self.publisher("replace_publisher", &data.to_string()).unwrap();
+    }
+
+    /// Its files in the store change, and a job notices.
+    fn spoil(&self, digest: &str) {
+        std::fs::write(self.files(digest).join("3"), "x").unwrap();
+        let to = self.dir.join("spoiled");
+        assert_eq!(self.start(digest, &self.job("done")).unwrap().copy(&self.conn, &self.store, 3, &to, NOW), Err(Refused::Modified));
+    }
+}
+
+/// The very package that somebody agreed to, although its key has retired.
+#[test]
+fn good_files_come_back_after_the_key_retired() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    w.retire();
+    w.spoil(&digest);
+    assert_eq!(w.import("doctor-0.1.0.kovalplugin"), Ok(digest.clone()));
+    assert_eq!(w.state(&digest), Some(State::Disabled), "off until somebody agrees again");
+    w.act(PLUGIN, &digest, consent()).unwrap();
+    w.start(&digest, &w.job("building")).unwrap().copy(&w.conn, &w.store, 3, &w.dir.join("c"), NOW).unwrap();
+}
+
+#[test]
+fn a_retired_key_brings_nothing_else_in() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    w.retire();
+    // Another version, also while one waits to be mended.
+    w.spoil(&digest);
+    w.put("doctor-0.1.1.kovalplugin", &package("doctor", "0.1.1").0);
+    assert!(matches!(w.import("doctor-0.1.1.kovalplugin"), Err(Refused::Package(_))));
+    // What was removed, and the text of the removal says so beforehand.
+    let seen = w.look(&acts::form(REMOVE, &digest, &json!({"do": "remove"})).unwrap()).unwrap();
+    assert!(english(&seen).contains("There is no way back") && !english(&seen).contains("import its package again"), "{}", english(&seen));
+    w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap();
+    assert!(matches!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Package(_))));
+    assert!(w.stored().iter().all(|f| !f.starts_with('.')));
+}
+
+#[test]
+fn a_revoked_key_mends_nothing() {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    w.spoil(&digest);
+    w.act(REMOVE, "koval-project", json!({"do": "revoke_publisher"})).unwrap();
+    assert!(matches!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Package(_))));
+    assert!(w.row(&digest).is_modified());
+}
