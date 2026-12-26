@@ -19,17 +19,25 @@
 //! by the host. The environment is not trusted for them: a dependency's build
 //! script can set any variable for its own crate (`cargo:rustc-env=`).
 //!
+//! The same program under the name `as` (first on `PATH` in a SWARog build)
+//! starts `swarog-as` for the assembly that build scripts compile: gcc runs
+//! `as` for every file (`plugins/swarog/docs/assembly.md`). It hands on the
+//! arguments unchanged and gives the settings in the same way.
+//!
 //! Every refusal prints a line starting with `swarog: `, which the server
 //! reports as `KV-B0003`.
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{exit, Command};
 
 /// The image's rustc and plugin; the image build compiles the real paths in.
 const IMAGE_RUSTC: Option<&str> = option_env!("KOVAL_IMAGE_RUSTC");
 const IMAGE_PLUGIN: Option<&str> = option_env!("KOVAL_IMAGE_PLUGIN");
+/// The image's `swarog-as`, compiled in as well.
+const IMAGE_AS: Option<&str> = option_env!("KOVAL_IMAGE_AS");
 /// `KEY=VALUE\0...`, written by the host (read-only control disk).
 const CONFIG: &str = "/run/ctl/env";
 /// Directory of the per-module reports (created by `guest-build-rust.sh`).
@@ -271,7 +279,37 @@ fn inherited_to_remove(keys: impl Iterator<Item = OsString>) -> Vec<OsString> {
     keys.filter(|k| k == "RUSTC_BOOTSTRAP" || k.as_bytes().starts_with(b"SWAROG_")).collect()
 }
 
+/// Whether we were started as an assembler: `as`, or `x86_64-linux-gnu-as`.
+fn is_assembler(program: &OsStr) -> bool {
+    let name = Path::new(program).file_name().unwrap_or_default().as_bytes();
+    name == b"as" || name.ends_with(b"-as")
+}
+
+/// The settings of `swarog-as`. Every inherited `SWAROG_*` is removed first:
+/// `[env]` in the project's `.cargo/config.toml` reaches build scripts, and
+/// some of these variables choose which assembler runs or turn the work off.
+fn assembler_settings(config: &[u8]) -> Result<Vec<(&'static str, String)>, String> {
+    let mut set = parse_config(config).map_err(|e| format!("bad settings on the control disk: {}", e))?;
+    set.push(("SWAROG_REPORT", REPORT_DIR.to_string()));
+    Ok(set)
+}
+
+fn run_assembler() -> Result<(), String> {
+    let assembler = IMAGE_AS.ok_or("this wrapper was built without the image's paths")?;
+    let set = assembler_settings(&std::fs::read(CONFIG).map_err(|e| format!("{}: {}", CONFIG, e))?)?;
+    let mut cmd = Command::new(assembler);
+    cmd.args(std::env::args_os().skip(1));
+    for k in inherited_to_remove(std::env::vars_os().map(|(k, _)| k)) {
+        cmd.env_remove(k);
+    }
+    cmd.envs(set);
+    Err(format!("cannot run {}: {}", assembler, cmd.exec()))
+}
+
 fn run() -> Result<(), String> {
+    if std::env::args_os().next().is_some_and(|p| is_assembler(&p)) {
+        return run_assembler();
+    }
     let (Some(rustc), Some(plugin)) = (IMAGE_RUSTC, IMAGE_PLUGIN) else {
         return Err("this wrapper was built without the image's paths".to_string());
     };
@@ -458,5 +496,29 @@ mod tests {
         let e = check_rustc(OsStr::new("/run/in/src/evil"), "/nonexistent/rustc").unwrap_err();
         assert!(e.contains("evil"), "{}", e);
         assert!(check_rustc(OsStr::new("rustc"), "/nonexistent/rustc").is_err());
+    }
+
+    #[test]
+    fn the_name_decides_who_we_are() {
+        for name in ["as", "/usr/lib/koval/swarog/as/as", "x86_64-linux-gnu-as"] {
+            assert!(is_assembler(OsStr::new(name)), "{name}");
+        }
+        for name in ["swarog-rustc", "/usr/lib/koval/swarog/bin/swarog-rustc", "", "/as/rustc", "alias"] {
+            assert!(!is_assembler(OsStr::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_assembler_takes_its_settings_from_the_control_disk_only() {
+        let set: std::collections::BTreeMap<_, _> = assembler_settings(CONF).unwrap().into_iter().collect();
+        assert_eq!(set["SWAROG_TARGET_CPU"], "x86-64");
+        assert_eq!(set["SWAROG_TARGET_FEATURES"], "+avx");
+        assert_eq!(set["SWAROG_REPORT"], REPORT_DIR);
+        assert_eq!(set.len(), 3);
+        // what would choose another assembler, turn the work off or lose the report
+        let bad = ["SWAROG_AS", "SWAROG_AS_CLANG", "SWAROG_AS_IDENTITY", "SWAROG_AS_MARK", "SWAROG_LOWER_ALL", "SWAROG_REPORT", "SWAROG_TARGET_FEATURES"];
+        assert_eq!(inherited_to_remove(bad.iter().map(OsString::from)).len(), bad.len());
+        assert!(assembler_settings(b"KOVAL_SWAROG=1\0").unwrap_err().contains("control disk"));
+        assert!(assembler_settings(b"SWAROG_TARGET_CPU=x86-64\0SWAROG_TARGET_FEATURES=+avx\0").is_err());
     }
 }
