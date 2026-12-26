@@ -16,6 +16,9 @@ pub const CODE_UNCHECKED: &str = "KV-G0002";
 const MAX_GIT_EVENTS: usize = 2000;
 /// A clock of the mirror may run this far ahead.
 const MAX_SKEW_SECS: i64 = 86_400;
+/// Both sources change nearly every day. One that has been silent for longer
+/// may be held still by somebody, whatever date the last look has.
+pub const MAX_SILENCE_SECS: i64 = 14 * 86_400;
 
 // ---- policy -----------------------------------------------------------------
 
@@ -29,6 +32,14 @@ pub enum Policy {
 }
 
 impl Policy {
+    pub fn word(self) -> &'static str {
+        match self {
+            Policy::Off => "off",
+            Policy::Warn => "warn",
+            Policy::Deny => "deny",
+        }
+    }
+
     pub fn parse(s: &str) -> Result<Policy, String> {
         match s {
             "off" => Ok(Policy::Off),
@@ -56,12 +67,17 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// No copy, and only a warning.
+    pub fn without_data() -> Settings {
+        Settings { floor: Policy::Warn, max_age_days: DEFAULT_MAX_AGE_DAYS, dir: PathBuf::from("/nonexistent/advisories/current") }
+    }
+
     /// `policy`, `max_age`, `dir`: the three variables; `db`: `KOVAL_DB`.
     pub fn from_values(policy: Option<&str>, max_age: Option<&str>, dir: Option<&str>, db: &str) -> Result<Settings, String> {
         let set = |v: Option<&str>| v.map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
         let floor = set(policy).map_or(Ok(Policy::Warn), |p| Policy::parse(&p))?;
         let max_age_days = set(max_age).map_or(Ok(DEFAULT_MAX_AGE_DAYS), |a| a.parse().map_err(|_| "KOVAL_GUARD_MAX_AGE_DAYS is not a number of days".to_string()))?;
-        let beside_db = Path::new(db).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).join("advisories");
+        let beside_db = Path::new(db).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).join("advisories").join(super::update::CURRENT);
         Ok(Settings { floor, max_age_days, dir: set(dir).map_or(beside_db, PathBuf::from) })
     }
 
@@ -78,13 +94,14 @@ impl Settings {
 
 // ---- the report -------------------------------------------------------------
 
-/// The words of `ideas/panel-ux.md` section 4 (`allowed` comes with
-/// exceptions). Old data keeps the word and sets `database.stale`.
+/// The words of `ideas/panel-ux.md` section 4. Old data keeps the word and sets `database.stale`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
     Refused,
     Found,
+    /// Only findings that an exception covers are left.
+    Allowed,
     NoneKnown,
     NoneKnownPartial,
     NothingIdentified,
@@ -115,11 +132,13 @@ pub enum DbState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatabaseInfo {
     pub state: DbState,
-    /// Older than `max_age_days`.
+    /// Older than `max_age_days`, or its source is silent.
     pub stale: bool,
     pub fetched_at: Option<String>,
     pub age_days: Option<i64>,
     pub max_age_days: u32,
+    /// The last change of the newest entry, in seconds.
+    pub newest_unix: Option<i64>,
     /// Ecosystem to number of entries.
     pub ecosystems: BTreeMap<String, usize>,
     /// Entries of the data that could not be read; the first of them by name.
@@ -163,6 +182,41 @@ pub struct Finding {
     pub fixed: Vec<String>,
     pub basis: Basis,
     pub refuses: bool,
+    /// Its place in the list of exceptions.
+    pub allowed: Option<usize>,
+}
+
+/// One advisory that is accepted for one version of one part, for a time. A
+/// malicious package is never accepted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exception {
+    /// Any of its names.
+    pub advisory: String,
+    pub component: String,
+    pub version: String,
+    pub reason: String,
+    /// The last day.
+    pub until: crate::clock::Date,
+    pub by_admin: bool,
+}
+
+impl Exception {
+    fn covers(&self, f: &Finding) -> bool {
+        let named = f.id == self.advisory || f.aliases.contains(&self.advisory);
+        named && f.component.name == self.component && f.component.version.as_deref() == Some(&self.version)
+    }
+}
+
+/// What a check goes by.
+#[derive(Debug, Clone, Copy)]
+pub struct Rules<'a> {
+    pub policy: Policy,
+    pub max_age_days: u32,
+    pub now_unix: i64,
+    /// Those that hold for this program.
+    pub allowed: &'a [Exception],
+    /// The administrator's floor is `deny`: only their exceptions count.
+    pub only_admins: bool,
 }
 
 mod severity {
@@ -232,45 +286,6 @@ impl Report {
     pub fn code(&self) -> Option<&'static str> {
         let finding = |r: &Reason| matches!(r, Reason::Malicious | Reason::VulnerableFixed | Reason::VulnerableUnfixed);
         self.refused.then(|| if self.reasons.iter().any(finding) { CODE_REFUSED } else { CODE_UNCHECKED })
-    }
-
-    /// Lines for the job log. Every text in them was cleaned on reading.
-    pub fn log_lines(&self) -> Vec<String> {
-        if self.policy == Policy::Off {
-            return vec!["Guard: not checked (policy off)".to_string()];
-        }
-        let data = match (self.database.state, &self.database.fetched_at) {
-            (DbState::Ok, Some(d)) => format!("data of {d}{}", if self.database.stale { " (old data)" } else { "" }),
-            (DbState::Missing, _) => "no advisory data".to_string(),
-            _ => "advisory data damaged".to_string(),
-        };
-        let counts = match self.database.state {
-            DbState::Ok => format!("{} components compared, {} not identified", self.compared, self.not_compared.len()),
-            _ => "not checked".to_string(),
-        };
-        let mut out = vec![format!("Guard: {data}; {counts}")];
-        for f in &self.findings {
-            let c = &f.component;
-            let fixed = if f.fixed.is_empty() { "no fixed version".to_string() } else { format!("fixed in {}", f.fixed.join(", ")) };
-            let possible = if f.basis == Basis::Exact { "" } else { "possibly " };
-            out.push(format!("Guard: {possible}{} {}: {} ({:?}), {fixed}", c.name, c.version.as_deref().unwrap_or(""), f.id, f.kind));
-        }
-        if self.database.unreadable > 0 {
-            out.push(format!("Guard: {} advisory entries could not be read: {}", self.database.unreadable, self.database.unreadable_entries.join(", ")));
-        }
-        for f in &self.failed {
-            out.push(format!("Guard: {}: {}", f.list, f.why));
-        }
-        if self.findings.is_empty() && self.database.state == DbState::Ok && self.database.incomplete.is_empty() {
-            out.push(match self.compared {
-                0 => "Guard: nothing was identified, so nothing was compared".to_string(),
-                n => format!("Guard: no known advisory for the {n} components that were identified"),
-            });
-        }
-        if let Some(code) = self.code() {
-            out.push(format!("{code}: refused by the Guard policy ({:?})", self.reasons));
-        }
-        out
     }
 }
 
@@ -533,7 +548,7 @@ fn finding(c: &Component, names: BTreeSet<String>, hits: Vec<Hit>, policy: Polic
     let summary = hits.iter().find(|h| h.advisory.id == id).unwrap_or(&hits[0]).advisory.summary.clone();
     let refuses = basis == Basis::Exact && (kind == Kind::Malicious || (policy == Policy::Deny && kind == Kind::Vulnerability));
     let aliases = names.into_iter().filter(|n| *n != id).collect();
-    Finding { component: c.clone(), id, aliases, kind, severity, summary, fixed, basis, refuses }
+    Finding { component: c.clone(), id, aliases, kind, severity, summary, fixed, basis, refuses, allowed: None }
 }
 
 /// One component against the data: its hits, and why it is not completely
@@ -605,15 +620,22 @@ fn compare<'a>(c: &Component, db: &'a Database, history: &dyn History) -> (Vec<H
     (hits, done)
 }
 
-/// Compares `inventory` with the data as they are at `now_unix`.
+/// [`check_by`] without exceptions.
+#[cfg(test)]
 pub fn check(inventory: &Inventory, db: Result<&Database, &DbError>, policy: Policy, max_age_days: u32, now_unix: i64, history: &dyn History) -> Report {
+    check_by(inventory, db, &Rules { policy, max_age_days, now_unix, allowed: &[], only_admins: false }, history)
+}
+
+/// Compares `inventory` with the data as they are at `now_unix`.
+pub fn check_by(inventory: &Inventory, db: Result<&Database, &DbError>, rules: &Rules, history: &dyn History) -> Report {
+    let Rules { policy, max_age_days, now_unix, .. } = *rules;
     let mut r = Report {
         schema: 1,
         policy,
         verdict: Verdict::NotChecked,
         refused: false,
         reasons: Vec::new(),
-        database: DatabaseInfo { state: DbState::Missing, stale: false, fetched_at: None, age_days: None, max_age_days, ecosystems: BTreeMap::new(), unreadable: 0, unreadable_entries: Vec::new(), incomplete: Vec::new() },
+        database: DatabaseInfo { state: DbState::Missing, stale: false, fetched_at: None, age_days: None, max_age_days, newest_unix: None, ecosystems: BTreeMap::new(), unreadable: 0, unreadable_entries: Vec::new(), incomplete: Vec::new() },
         compared: 0,
         own: 0,
         not_compared: Vec::new(),
@@ -630,6 +652,7 @@ pub fn check(inventory: &Inventory, db: Result<&Database, &DbError>, policy: Pol
             r.database.unreadable = db.unreadable;
             r.database.unreadable_entries = db.unreadable_entries.clone();
             r.database.incomplete = db.incomplete.iter().cloned().collect();
+            r.database.newest_unix = db.newest_unix;
             // Data from the future: a wrong clock or a forged date.
             if age < -MAX_SKEW_SECS {
                 r.database.state = DbState::Damaged;
@@ -637,7 +660,8 @@ pub fn check(inventory: &Inventory, db: Result<&Database, &DbError>, policy: Pol
             } else {
                 r.database.state = DbState::Ok;
                 r.database.age_days = Some(age.max(0) / 86_400);
-                r.database.stale = age > i64::from(max_age_days) * 86_400;
+                let silent = db.newest_unix.is_some_and(|n| now_unix.saturating_sub(n) > MAX_SILENCE_SECS);
+                r.database.stale = age > i64::from(max_age_days) * 86_400 || silent;
                 Some(db)
             }
         }
@@ -665,6 +689,12 @@ pub fn check(inventory: &Inventory, db: Result<&Database, &DbError>, policy: Pol
             found.sort_by(|a, b| a.id.cmp(&b.id));
             r.findings.extend(found);
         }
+    }
+    let today = crate::clock::Timestamp::from_second(now_unix).map(crate::clock::date_of).ok();
+    for f in r.findings.iter_mut().filter(|f| f.kind != Kind::Malicious) {
+        let holds = |e: &Exception| e.covers(f) && today.is_some_and(|t| t <= e.until) && (e.by_admin || !rules.only_admins);
+        f.allowed = rules.allowed.iter().position(holds);
+        f.refuses &= f.allowed.is_none();
     }
     for f in r.findings.iter().filter(|f| f.refuses) {
         r.reasons.push(match f.kind {
@@ -702,8 +732,10 @@ pub fn check(inventory: &Inventory, db: Result<&Database, &DbError>, policy: Pol
         Verdict::Refused
     } else if db.is_none() {
         Verdict::NotChecked
-    } else if !r.findings.is_empty() {
+    } else if r.findings.iter().any(|f| f.allowed.is_none()) {
         Verdict::Found
+    } else if !r.findings.is_empty() {
+        Verdict::Allowed
     } else if r.compared == 0 {
         Verdict::NothingIdentified
     } else if unknown {
@@ -712,47 +744,4 @@ pub fn check(inventory: &Inventory, db: Result<&Database, &DbError>, policy: Pol
         Verdict::NoneKnown
     };
     r
-}
-
-/// One earlier list that a new advisory touches (G2).
-#[derive(Debug)]
-pub struct Touched<K> {
-    pub key: K,
-    pub affected: Vec<Component>,
-    /// May be affected: the data or the history does not decide.
-    pub undecided: Vec<Component>,
-}
-
-/// Which of these stored component lists does `advisory` touch?
-pub fn touched<'a, K>(advisory: &Advisory, lists: impl IntoIterator<Item = (K, &'a [Component])>, history: &dyn History) -> Vec<Touched<K>> {
-    if advisory.withdrawn {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    for (key, list) in lists {
-        let mut t = Touched { key, affected: Vec::new(), undecided: Vec::new() };
-        for c in list {
-            let named = match &c.source {
-                Source::CratesIo | Source::Debian { .. } | Source::Git { .. } => package(c).and_then(|(eco, scheme, v)| {
-                    let mut m = match_version(advisory, &eco, &c.name, scheme, v, false)?;
-                    if !version::readable(scheme, v) || (matches!(c.source, Source::Git { .. }) && m.affected == Some(true)) {
-                        m.affected = None;
-                    }
-                    Some(m.affected)
-                }),
-                _ => None,
-            };
-            let by_commit = commit_of(c).and_then(|(repo, commit)| match_commit(advisory, repo, commit, history)).map(|m| m.affected);
-            // A "no" of one does not take back a "perhaps" of the other.
-            match any([by_commit, named].into_iter().flatten()) {
-                Some(true) => t.affected.push(c.clone()),
-                None => t.undecided.push(c.clone()),
-                Some(false) => {}
-            }
-        }
-        if !t.affected.is_empty() || !t.undecided.is_empty() {
-            out.push(t);
-        }
-    }
-    out
 }

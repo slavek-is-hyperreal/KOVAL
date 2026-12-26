@@ -13,7 +13,6 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use koval_log::event::Act as LogAct;
-use koval_plugin_format::manifest::Manifest;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -45,20 +44,39 @@ pub async fn enabled_handler(State(state): State<AppState>) -> Response {
     let list = || -> Result<Value, Refused> {
         let mut plugins = Vec::new();
         for r in tables::list(&conn)?.into_iter().filter(|r| r.state == PluginState::Enabled) {
-            let m = Manifest::parse(&tables::papers(&conn, &r.digest)?.0)?;
-            plugins.push(json!({"id": r.id, "version": r.version, "digest": r.digest, "kind": r.kind, "publisher": r.publisher, "name": m.name, "summary": m.summary, "license": m.license}));
+            let mut one = json!({"id": r.id, "version": r.version, "digest": r.digest, "kind": r.kind, "publisher": r.publisher});
+            match acts::readable(&conn, &r.digest)? {
+                Some(m) => {
+                    (one["name"], one["summary"], one["license"]) = (json!(m.name), json!(m.summary), json!(m.license));
+                }
+                // It cannot start either ([`run::Ready`]).
+                None => one["unreadable"] = json!(true),
+            }
+            plugins.push(one);
         }
         Ok(json!({"schema": 1, "plugins": plugins}))
     };
     answer(list())
 }
 
+/// For a list; the server's own messages say why something is missing.
+fn shown<T>(read: Result<T, Refused>) -> Option<T> {
+    read.map_err(|e| {
+        let why = if let Refused::Failed(why) = &e { why.clone() } else { e.said().en };
+        eprintln!("plugins: {why}");
+    })
+    .ok()
+}
+
 /// `GET /admin/plugins`: all of them, with publishers and policy.
 pub async fn list_handler(State(state): State<AppState>) -> Response {
     let conn = locked(&state.conn);
     let list = || -> Result<Value, Refused> {
-        let publishers: Vec<Value> = tables::publishers(&conn)?.list().iter().map(|p| json!({"id": p.id, "name": p.name, "counter": p.counter, "keys": p.keys})).collect();
-        Ok(json!({"schema": 1, "plugins": tables::list(&conn)?, "publishers": publishers, "policy": tables::policy(&conn)?}))
+        // What cannot be read is `null` and does not hide the rest.
+        let publishers = shown(tables::publishers(&conn)).map(|set| -> Vec<Value> {
+            set.list().iter().map(|p| json!({"id": p.id, "name": p.name, "counter": p.counter, "keys": p.keys})).collect()
+        });
+        Ok(json!({"schema": 1, "plugins": tables::list(&conn)?, "publishers": publishers, "policy": shown(tables::policy(&conn))}))
     };
     answer(list())
 }
@@ -68,17 +86,15 @@ pub async fn show_handler(State(state): State<AppState>, Path(digest): Path<Stri
     let conn = locked(&state.conn);
     let show = || -> Result<Value, Refused> {
         let row = tables::find(&conn, &digest)?.ok_or(Refused::NotFound)?;
-        let m = Manifest::parse(&tables::papers(&conn, &digest)?.0)?;
+        let m = acts::readable(&conn, &digest)?;
         let old = tables::in_use(&conn, &row.id)?.filter(|r| r.digest != digest);
-        let new = match &old {
+        let before = match &old {
             None => None,
-            Some(r) => {
-                let old = Manifest::parse(&tables::papers(&conn, &r.digest)?.0)?;
-                Some(difference::difference(&old, &m))
-            }
+            Some(r) => acts::readable(&conn, &r.digest)?,
         };
+        let new = before.zip(m.as_ref()).map(|(old, new)| difference::difference(&old, new));
         let jobs: Vec<Value> = run::jobs_of(&conn, &digest, 200)?.into_iter().map(|(id, status)| json!({"id": id, "status": status})).collect();
-        Ok(json!({"schema": 1, "plugin": row, "manifest": &*m, "in_use": old.map(|r| r.digest), "difference": new, "jobs": jobs}))
+        Ok(json!({"schema": 1, "plugin": row, "manifest": m.as_deref(), "unreadable": m.is_none(), "in_use": old.map(|r| r.digest), "difference": new, "jobs": jobs}))
     };
     answer(show())
 }

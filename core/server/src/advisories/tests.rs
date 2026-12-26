@@ -3,7 +3,6 @@ use super::components::*;
 use super::database::*;
 use super::version::{self, Scheme};
 use std::cmp::Ordering;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const FETCHED: &str = "2026-12-24T03:00:00Z";
@@ -311,7 +310,7 @@ fn submodules_project_and_unknown_c_code() {
     i.add_submodules(&[crate::submodules::SubmoduleInfo { path: "a/b".into(), url: "https://x@github.com/example/libfoo.git".into(), commit: "1".repeat(40), level: 2 }]);
     i.add_project("https://example.org/me/app", &"a".repeat(40));
     i.add_copied_sources();
-    i.add_shared_libraries(["libz.so.1"]);
+    i.components.push(Component { name: "libz.so.1".into(), version: None, source: Source::SharedLibrary });
     let r = run(&i, Policy::Deny);
     assert_eq!(ids(&r), ["OSV-2099-7"]);
     assert_eq!((r.compared, r.own), (1, 1), "the project's own commit without data is not an unknown part");
@@ -332,7 +331,7 @@ fn a_project_can_only_make_the_policy_stricter() {
     assert_eq!(effective(Off, Some(Warn), None), Ok(Warn));
     assert!(effective(Warn, None, Some("Deny ")).is_err(), "a typo is an error, not the default");
     let s = Settings::from_values(None, None, None, "/srv/k/koval.db").unwrap();
-    assert_eq!((s.floor, s.max_age_days, s.dir), (Warn, 3, PathBuf::from("/srv/k/advisories")));
+    assert_eq!((s.floor, s.max_age_days, s.dir), (Warn, 3, PathBuf::from("/srv/k/advisories/current")));
     assert!(Settings::from_values(Some("denny"), None, None, "k.db").is_err());
     assert!(Settings::from_values(None, Some("never"), None, "k.db").is_err());
 }
@@ -402,13 +401,6 @@ fn git_dependency_is_compared_by_name_too() {
         source: Source::Git { repository: repository("https://github.com/example/libfoo"), commit: "3".repeat(40) },
     };
     assert_eq!(ids(&run(&inv(vec![c.clone()]), Policy::Warn)), ["RUSTSEC-2026-0707"]);
-    let a = parse_advisory(&std::fs::read(testdata().join("db/crates.io/RUSTSEC-2026-0707.json")).unwrap()).unwrap();
-    // The same advisory, naming the repository too, fixed at this commit.
-    let mut both = a.clone();
-    both.affected.extend(parse_advisory(&std::fs::read(testdata().join("db/GIT/OSV-2099-7.json")).unwrap()).unwrap().affected);
-    let list = [c];
-    let t = touched(&both, [(1, list.as_slice())], &NoHistory);
-    assert_eq!(t.first().map(|t| t.undecided.len()), Some(1));
 }
 
 /// Workspace members are the project itself; a vendored directory is not.
@@ -433,8 +425,7 @@ fn a_cut_or_empty_guest_list_and_no_data_are_said() {
     }
     let e = DbError::Missing(String::new());
     let r = check(&inv(vec![krate("itoa", "1.0.11")]), Err(&e), Policy::Warn, 3, now(), &NoHistory);
-    let text = r.log_lines().join("\n");
-    assert!(text.contains("not checked") && !text.contains("0 components"), "{text}");
+    assert_eq!((r.verdict, r.compared), (Verdict::NotChecked, 0));
 }
 
 // ---- damaged data -----------------------------------------------------------
@@ -516,7 +507,6 @@ fn one_unreadable_entry_is_counted_and_named() {
     assert_eq!((r.refused, r.reasons.clone()), (true, vec![Reason::DatabaseDamaged]));
     let r = on(&db, krate("itoa", "1.0.11"), Policy::Deny);
     assert_eq!((r.refused, r.verdict), (false, Verdict::NoneKnown));
-    assert!(r.log_lines().iter().any(|l| l.contains(one)), "{:?}", r.log_lines());
 
     // It names nothing: the whole ecosystem is not fully checked, never "fine",
     // and nobody's build stops.
@@ -647,25 +637,73 @@ fn real_git_entry_with_several_intervals() {
     assert!(on(&db, at(&"b".repeat(40)), &history).findings.is_empty());
 }
 
-// ---- G2 ---------------------------------------------------------------------
+// ---- exceptions ---------------------------------------------------------------
 
 #[test]
-fn which_earlier_lists_does_a_new_advisory_touch() {
-    let text = std::fs::read(testdata().join("db/crates.io/RUSTSEC-2026-0707.json")).unwrap();
-    let a = parse_advisory(&text).unwrap();
-    let lists: HashMap<&str, Vec<Component>> = HashMap::from([
-        ("old", vec![krate("fips204", "0.5.1"), krate("itoa", "1.0.11")]),
-        ("new", vec![krate("fips204", "0.5.2")]),
-        ("odd", vec![krate("fips204", "nonsense")]),
-        ("fork", vec![Component { name: "fips204".into(), version: Some("0.5.1".into()), source: Source::Path }]),
-    ]);
-    let mut t = touched(&a, lists.iter().map(|(k, v)| (*k, v.as_slice())), &NoHistory);
-    t.sort_by_key(|t| t.key);
-    let got: Vec<(&str, usize, usize)> = t.iter().map(|t| (t.key, t.affected.len(), t.undecided.len())).collect();
-    assert_eq!(got, [("odd", 0, 1), ("old", 1, 0)]);
-    let mut w = a.clone();
-    w.withdrawn = true;
-    assert!(touched(&w, lists.iter().map(|(k, v)| (*k, v.as_slice())), &NoHistory).is_empty());
+fn an_exception_is_for_one_advisory_one_version_and_a_time() {
+    let i = inv(vec![krate("fips204", "0.5.1")]);
+    let day = |s: &str| crate::clock::parse_date(s).unwrap();
+    let e = Exception { advisory: "RUSTSEC-2026-0707".into(), component: "fips204".into(), version: "0.5.1".into(), reason: "not our target".into(), until: day("2026-12-24"), by_admin: false };
+    let with = |e: &Exception, only_admins| {
+        let rules = Rules { policy: Policy::Deny, max_age_days: 3, now_unix: now(), allowed: std::slice::from_ref(e), only_admins };
+        check_by(&i, Ok(&db()), &rules, &NoHistory)
+    };
+    let r = with(&e, false);
+    assert_eq!((r.refused, r.verdict, r.findings[0].allowed), (false, Verdict::Allowed, Some(0)));
+    // By any of its names.
+    let alias = r.findings[0].aliases[0].clone();
+    assert!(!with(&Exception { advisory: alias, ..e.clone() }, false).refused);
+    for other in [
+        Exception { advisory: "RUSTSEC-2026-0708".into(), ..e.clone() },
+        Exception { version: "0.5.0".into(), ..e.clone() },
+        Exception { component: "itoa".into(), ..e.clone() },
+        Exception { until: day("2026-12-23"), ..e.clone() },
+    ] {
+        assert_eq!(with(&other, false).verdict, Verdict::Refused, "{other:?}");
+    }
+    // Under the administrator's `deny` only theirs count.
+    assert!(with(&e, true).refused);
+    assert!(!with(&Exception { by_admin: true, ..e.clone() }, true).refused);
+}
+
+#[test]
+fn nobody_can_allow_a_malicious_package() {
+    let database = db();
+    let bad = database.of_malicious().expect("the test data have one");
+    let i = inv(vec![krate(&bad.0, &bad.1)]);
+    let plain = run(&i, Policy::Warn);
+    assert!(plain.refused, "{plain:?}");
+    let allowed: Vec<Exception> = std::iter::once(&plain.findings[0].id)
+        .chain(&plain.findings[0].aliases)
+        .map(|n| Exception { advisory: n.clone(), component: bad.0.clone(), version: bad.1.clone(), reason: "x".into(), until: crate::clock::parse_date("2027-01-01").unwrap(), by_admin: true })
+        .collect();
+    let rules = Rules { policy: Policy::Warn, max_age_days: 3, now_unix: now(), allowed: &allowed, only_admins: false };
+    assert!(check_by(&i, Ok(&database), &rules, &NoHistory).refused);
+}
+
+/// The last look is of today, but the source has said nothing new for weeks.
+#[test]
+fn a_source_that_stands_still_is_old_data() {
+    let mut database = db();
+    database.newest_unix = Some(now() - MAX_SILENCE_SECS - 1);
+    let r = check(&inv(vec![krate("itoa", "1.0.11")]), Ok(&database), Policy::Deny, 3, now(), &NoHistory);
+    assert_eq!((r.refused, r.database.stale, r.reasons.as_slice()), (true, true, &[Reason::DatabaseStale][..]));
+}
+
+/// The real case of December 2026: what `cargo deny` found in KOVAL itself.
+/// The eleven entries are those of the source, cut to the fields that are read.
+#[test]
+fn lettre_of_november_2026() {
+    let database = Database::load(&testdata().join("lettre")).unwrap();
+    let at = |v: &str| check(&inv(vec![krate("lettre", v)]), Ok(&database), Policy::Deny, 3, database.fetched_unix, &NoHistory);
+    let r = at("0.11.23");
+    let first = ["RUSTSEC-2026-0560", "RUSTSEC-2026-0561", "RUSTSEC-2026-0562", "RUSTSEC-2026-0563", "RUSTSEC-2026-0564", "RUSTSEC-2026-0565"];
+    let second = ["RUSTSEC-2026-0665", "RUSTSEC-2026-0666", "RUSTSEC-2026-0667", "RUSTSEC-2026-0668", "RUSTSEC-2026-0669"];
+    assert_eq!(ids(&r), [&first[..], &second[..]].concat());
+    assert!(r.refused);
+    assert_eq!(ids(&at("0.11.24")), second);
+    let good = at("0.11.26");
+    assert_eq!((good.verdict, good.refused), (Verdict::NoneKnown, false));
 }
 
 #[test]
@@ -678,11 +716,6 @@ fn the_report_serializes_in_one_form() {
     assert_eq!(v["database"]["fetched_at"], FETCHED);
     assert_eq!(v["findings"][0]["kind"], "vulnerability");
     assert_eq!(serde_json::from_value::<Report>(v).unwrap(), r);
-    assert!(r.log_lines().iter().any(|l| l.contains("RUSTSEC-2026-0707") && l.contains("0.5.2")));
-    let none = run(&inv(vec![krate("itoa", "1.0.11")]), Policy::Warn).log_lines().join("\n").to_lowercase();
-    for word in ["safe", "secure", "clean"] {
-        assert!(!none.contains(word), "{none}");
-    }
 }
 
 // ---- a real copy ------------------------------------------------------------
@@ -712,7 +745,7 @@ fn real_copy_report() {
         let start = std::time::Instant::now();
         let r = check(&i, Ok(&db), Policy::Deny, 3, db.fetched_unix, &NoHistory);
         println!("own crates {own:?}; {} entries; checked in {:?}: {:?}, refused {}, reasons {:?}", i.components.len(), start.elapsed(), r.verdict, r.refused, r.reasons);
-        println!("{}", r.log_lines().join("\n"));
+        println!("{}", serde_json::to_string_pretty(&r.findings).unwrap());
         for n in &r.not_compared {
             println!("not compared: {} {:?} {:?}", n.component.name, n.component.version, n.why);
         }

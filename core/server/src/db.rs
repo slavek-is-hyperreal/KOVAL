@@ -370,6 +370,8 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
         conn.execute("ALTER TABLE jobs ADD COLUMN resolved_commit TEXT;", [])?;
     }
 
+    crate::guard::store::migrate(&conn)?;
+
     conn.execute(
         "CREATE TABLE IF NOT EXISTS pgo_profiles (
             instrument_job_id TEXT PRIMARY KEY,
@@ -1266,6 +1268,7 @@ pub fn get_recent_jobs(
             queued_at: row.get(4)?,
             started_at: row.get(5)?,
             finished_at: row.get(6)?,
+            guard: None,
         })
     })?;
     let mut list = Vec::new();
@@ -1295,6 +1298,7 @@ pub fn get_recent_jobs_all(
             queued_at: row.get(4)?,
             started_at: row.get(5)?,
             finished_at: row.get(6)?,
+            guard: None,
         })
     })?;
     let mut list = Vec::new();

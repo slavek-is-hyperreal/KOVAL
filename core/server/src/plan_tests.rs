@@ -10,9 +10,9 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 /// A temporary directory removed on drop.
-struct Dir(PathBuf);
+pub(crate) struct Dir(pub(crate) PathBuf);
 impl Dir {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let p = std::env::temp_dir().join(format!("koval_plan_test_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&p).unwrap();
         Dir(p)
@@ -38,7 +38,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 
 /// A repository with these files, served under a unique `https://` URL.
 /// Returns the URL and the commit.
-fn remote(root: &Path, files: &[(&str, &str)]) -> (String, String) {
+pub(crate) fn remote(root: &Path, files: &[(&str, &str)]) -> (String, String) {
     let repo = root.join(format!("repo-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
@@ -56,7 +56,7 @@ fn remote(root: &Path, files: &[(&str, &str)]) -> (String, String) {
 
 /// Sandbox configuration with stand-in images: enough for everything that
 /// happens before a VM starts (the image identity is their digests).
-fn vm_sandbox(root: &Path) -> crate::sandbox::Config {
+pub(crate) fn vm_sandbox(root: &Path) -> crate::sandbox::Config {
     for (name, content) in [("kernel", "kernel"), ("rootfs", "rust image"), ("rootfs-c", "c image"), ("koval-jail", "jail helper")] {
         std::fs::write(root.join(name), content).unwrap();
     }
@@ -233,7 +233,7 @@ fn hardware() -> schema::HardwareProfile {
     h
 }
 
-fn job(project: &str) -> Job {
+pub(crate) fn job(project: &str) -> Job {
     Job {
         id: uuid::Uuid::new_v4().to_string(),
         token_id: 1,
@@ -251,7 +251,7 @@ fn job(project: &str) -> Job {
 }
 
 /// Puts a finished job with an artifact into the cache under `key`.
-fn seed_cache(conn: &Connection, root: &Path, key: &str) {
+pub(crate) fn seed_cache(conn: &Connection, root: &Path, key: &str) {
     let id = uuid::Uuid::new_v4().to_string();
     let path = root.join(format!("{id}.tar.gz"));
     std::fs::write(&path, "cached").unwrap();
@@ -432,12 +432,12 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use tower::util::ServiceExt;
 
-struct Server {
-    app: Router,
-    state: AppState,
+pub(crate) struct Server {
+    pub(crate) app: Router,
+    pub(crate) state: AppState,
     /// Base directory of the plan checkouts.
     plans: PathBuf,
-    token: i64,
+    pub(crate) token: i64,
 }
 
 fn server(root: &Path, sandbox: Option<crate::sandbox::Config>, timeout: Duration, rate: usize) -> Server {
@@ -461,11 +461,11 @@ fn server(root: &Path, sandbox: Option<crate::sandbox::Config>, timeout: Duratio
     Server { app, state, plans, token }
 }
 
-fn vm_server(root: &Path) -> Server {
+pub(crate) fn vm_server(root: &Path) -> Server {
     server(root, Some(vm_sandbox(root)), Duration::from_secs(60), 100)
 }
 
-fn request(project: &str) -> Value {
+pub(crate) fn request(project: &str) -> Value {
     json!({ "project": project, "git_ref": "main", "hardware": hardware() })
 }
 
@@ -477,7 +477,7 @@ fn http(bearer: Option<&str>, body: String) -> Request<Body> {
     r.body(Body::from(body)).unwrap()
 }
 
-async fn send(s: &Server, bearer: Option<&str>, body: String) -> (StatusCode, Value) {
+pub(crate) async fn send(s: &Server, bearer: Option<&str>, body: String) -> (StatusCode, Value) {
     let r = s.app.clone().oneshot(http(bearer, body)).await.unwrap();
     let status = r.status();
     let bytes = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();

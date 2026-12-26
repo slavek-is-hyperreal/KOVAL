@@ -339,6 +339,11 @@ async fn while_the_log_is_down_the_routes_refuse_new_things() {
     assert!(body.contains("KV-L0001"), "{body}");
     let (status, ..) = w.ask("POST", &format!("/admin/tokens/{}/restore", w.user), ADMIN, "").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    // Accepting an advisory gives a right as well, for oneself and for all.
+    for (path, who) in [("/guard/exceptions", USER), ("/admin/guard/exceptions", ADMIN)] {
+        let (status, _, body) = w.ask("POST", path, who, "{}").await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
+    }
     let (status, headers, _) = w.ask("DELETE", &format!("/admin/tokens/{}", w.user), ADMIN, "").await;
     assert_eq!((status, headers["koval-log"].to_str().unwrap()), (StatusCode::NO_CONTENT, "not-written"));
     let (status, ..) = w.ask("GET", "/jobs", ADMIN, "").await;

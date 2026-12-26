@@ -15,9 +15,9 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("token_deleted", "token delete", &["id"]),
     ("token_restored", "token restore", &["id"]),
     ("jobs", "job list", &["count", "jobs"]),
-    ("job_status", "job status", &["job", "status", "queued_at", "started_at", "finished_at", "error_msg", "position", "job_type", "recipe", "artifact_sha256", "build_metadata"]),
+    ("job_status", "job status", &["job", "status", "queued_at", "started_at", "finished_at", "error_msg", "position", "job_type", "recipe", "artifact_sha256", "build_metadata", "guard", "guard_now"]),
     ("status", "build --wait, job wait, job log --follow (NDJSON event)", &["job", "status", "position"]),
-    ("result", "job wait (final NDJSON line), build --wait", &["job", "status", "queued_at", "finished_at", "error_msg", "recipe", "artifact_sha256", "build_metadata"]),
+    ("result", "job wait (final NDJSON line), build --wait", &["job", "status", "queued_at", "finished_at", "error_msg", "recipe", "artifact_sha256", "build_metadata", "guard", "guard_now"]),
     ("recipe_written", "job status --write-recipe", &["job", "path", "command"]),
     ("build_submitted", "build (with --wait the first NDJSON line)", &["job", "project", "git_ref", "recipe"]),
     ("downloaded", "job download, build --output", &["job", "file", "bytes", "sha256", "checked", "extracted", "programs", "verify_command", "signature"]),
@@ -46,7 +46,13 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("events", "log", &["count", "events", "more", "damaged", "log_writable"]),
     ("events_check", "log check (exit 0 whole, 20 broken or nothing to check)", &["folder", "result", "classes", "broken", "unfinished"]),
     ("hardware_profile", "probe", &["profile"]),
-    ("build_plan", "plan", &["project", "git_ref", "commit", "submodules", "fetch", "backend", "build_system", "job_type", "target", "sandbox", "image", "toolchain", "source_date_epoch", "flags", "settings", "recipe", "cache_defines", "swarog", "link_rules", "time_travel", "cache", "warnings"]),
+    ("build_plan", "plan", &["project", "git_ref", "commit", "submodules", "fetch", "backend", "build_system", "job_type", "target", "sandbox", "image", "toolchain", "source_date_epoch", "flags", "settings", "recipe", "cache_defines", "swarog", "link_rules", "time_travel", "cache", "warnings", "guard"]),
+    ("guard_status", "guard status", &["policy", "database", "last_update", "builds_compared_at", "builds_without_list", "open_alerts"]),
+    ("guard_check", "guard check (exit 5 when the policy would refuse the build)", &["project", "git_ref", "commit", "guard"]),
+    ("guard_alerts", "guard alerts", &["count", "alerts"]),
+    ("guard_exception", "guard allow", &["id", "project", "package", "binary", "advisory", "component", "version", "reason", "until", "made_at", "by_admin", "active"]),
+    ("guard_exceptions", "guard allowed", &["count", "exceptions"]),
+    ("guard_exception_ended", "guard disallow", &["id"]),
     ("verified", "verify", &["verified", "artifact", "bundle", "keys", "revocations", "checks", "skipped_keys", "statement"]),
     ("schema", "schema", &["cli", "commands", "exit_codes", "errors", "output_types"]),
     ("explain", "explain", &["code", "name", "class", "exit", "summary", "hint"]),
@@ -182,7 +188,7 @@ mod tests {
         assert_eq!(plan["implemented"], true);
         let fields = OUTPUT_TYPES.iter().find(|(t, _, _)| *t == "build_plan").unwrap().2;
         // the contract lists every field of the document
-        let doc = serde_json::to_value(schema::plan::BuildPlan { fetch: vec![Default::default()], ..Default::default() }).unwrap();
+        let doc = serde_json::to_value(schema::plan::BuildPlan { fetch: vec![Default::default()], guard: Some(Default::default()), ..Default::default() }).unwrap();
         let mut have: Vec<&str> = doc.as_object().unwrap().keys().map(String::as_str).filter(|k| !["schema", "type"].contains(k)).collect();
         let mut want = fields.to_vec();
         have.sort_unstable();

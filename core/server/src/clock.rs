@@ -66,8 +66,13 @@ pub fn parse_stored(s: &str) -> Option<Timestamp> {
     s.parse::<Timestamp>().ok()
 }
 
+/// The UTC day of `t`.
+pub fn date_of(t: Timestamp) -> Date {
+    utc(t).date()
+}
+
 pub fn today() -> Date {
-    utc(now()).date()
+    date_of(now())
 }
 
 /// Exactly `YYYY-MM-DD`, a date that exists.

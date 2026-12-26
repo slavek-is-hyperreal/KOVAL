@@ -1,0 +1,565 @@
+//! Guard in the real worker and behind the real routes.
+
+use super::*;
+use crate::plan_tests::{job, remote, request, seed_cache, send, vm_sandbox, vm_server, Dir, Server};
+use axum::body::Body;
+use axum::http::{header, Request, StatusCode};
+use serde_json::{json, Value};
+use tower::util::ServiceExt as _;
+
+const MANIFEST_TOML: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+const VULNERABLE: (&str, &str) = ("fips204", "0.5.1");
+const FIXED: (&str, &str) = ("fips204", "0.5.2");
+
+fn lock(crates: &[(&str, &str)]) -> String {
+    let source = "registry+https://github.com/rust-lang/crates.io-index";
+    let one = |(n, v): &(&str, &str)| format!("[[package]]\nname = \"{n}\"\nversion = \"{v}\"\nsource = \"{source}\"\n\n");
+    format!("version = 4\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n\n{}", crates.iter().map(one).collect::<String>())
+}
+
+/// A project with these crates and this `koval.toml`.
+fn project(root: &Path, crates: &[(&str, &str)], toml: &str) -> String {
+    remote(root, &[("Cargo.toml", MANIFEST_TOML), ("Cargo.lock", &lock(crates)), ("src/main.rs", "fn main() {}\n"), ("koval.toml", toml)]).0
+}
+
+/// A copy of the data with these entries of the test data, `days` old.
+fn copy(root: &Path, entries: &[&str], days: i64) -> PathBuf {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/advisories/testdata/db/crates.io");
+    let dir = root.join(format!("data-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(dir.join("crates.io")).unwrap();
+    for e in entries {
+        std::fs::copy(from.join(format!("{e}.json")), dir.join("crates.io").join(format!("{e}.json"))).unwrap();
+    }
+    let at = crate::clock::stored(crate::clock::now() - crate::clock::secs(86_400 * days));
+    let manifest = json!({ "schema": 1, "fetched_at": format!("{}Z", &at[..19]), "ecosystems": { "crates.io": { "files": entries.len() } } });
+    std::fs::write(dir.join(MANIFEST), manifest.to_string()).unwrap();
+    dir
+}
+
+/// Points `<root>/current` at a copy, as the updater does.
+fn publish(root: &Path, copy: &Path) -> PathBuf {
+    let (new, current) = (root.join("current.new"), root.join("current"));
+    std::os::unix::fs::symlink(copy, &new).unwrap();
+    std::fs::rename(&new, &current).unwrap();
+    current
+}
+
+const KNOWN: &[&str] = &["RUSTSEC-2026-0707", "RUSTSEC-2099-0001"];
+const NOT_YET: &[&str] = &["RUSTSEC-2099-0001"];
+
+fn settings(floor: Policy, dir: PathBuf) -> Settings {
+    Settings { floor, max_age_days: 3, dir }
+}
+
+struct Case {
+    dir: Dir,
+    server: Server,
+    guard: Arc<Guard>,
+}
+
+fn case(floor: Policy, entries: &[&str]) -> Case {
+    let dir = Dir::new();
+    let server = vm_server(&dir.0);
+    std::fs::create_dir_all(&server.state.artifacts_dir).unwrap();
+    let current = publish(&dir.0, &copy(&dir.0, entries, 0));
+    let guard = test_guards::set(&server.state.conn, settings(floor, current));
+    Case { dir, server, guard }
+}
+
+impl Case {
+    /// Runs a job through the worker. There is no VM here, so one that Guard
+    /// lets through fails later.
+    fn run(&self, url: &str, options: Value) -> (String, String) {
+        let mut j = job(url);
+        j.options = serde_json::from_value(options).unwrap();
+        self.run_job(j)
+    }
+
+    fn run_job(&self, j: Job) -> (String, String) {
+        let id = j.id.clone();
+        let conn = &self.server.state.conn;
+        crate::db::insert_job(&conn.lock().unwrap(), &id, self.server.token, &j.project, &j.git_ref, &j.hardware, &crate::clock::now_stored(), &j.job_type, None).unwrap();
+        let sandbox = vm_sandbox(&self.dir.0);
+        let (job, artifacts, conn_) = (Job { token_id: self.server.token, ..j }, self.server.state.artifacts_dir.clone(), conn.clone());
+        // A thread of its own, as in the server: the worker waits for commands.
+        std::thread::spawn(move || crate::worker::process_job_with(&conn_, job, &artifacts, move || Ok(sandbox)).map_err(|e| e.to_string())).join().unwrap().unwrap();
+        let s = crate::db::get_job_status(&conn.lock().unwrap(), &id).unwrap().unwrap();
+        (id, s.error_msg.unwrap_or_default())
+    }
+
+    /// The same, and then as if its build had succeeded.
+    fn built(&self, url: &str) -> String {
+        let (id, _) = self.run(url, json!({}));
+        self.server.state.conn.lock().unwrap().execute("UPDATE jobs SET status = 'done', error_msg = NULL, finished_at = ?2 WHERE id = ?1", rusqlite::params![id, crate::clock::now_stored()]).unwrap();
+        id
+    }
+
+    async fn call(&self, method: &str, path: &str, who: &str, body: Value) -> (StatusCode, Value) {
+        let r = Request::builder().method(method).uri(path).header(header::AUTHORIZATION, format!("Bearer {who}")).body(Body::from(body.to_string())).unwrap();
+        let r = self.server.app.clone().oneshot(r).await.unwrap();
+        let status = r.status();
+        let bytes = axum::body::to_bytes(r.into_body(), 1 << 22).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    fn tick(&self) -> Vec<alerts::Message> {
+        alerts::tick(&self.guard, &self.server.state.conn).unwrap()
+    }
+
+    fn alerts(&self) -> Vec<(String, Option<String>)> {
+        alerts::list(&self.server.state.conn.lock().unwrap(), Some(self.server.token), false, 100).unwrap().into_iter().map(|a| (a.finding.id, a.closed_why)).collect()
+    }
+}
+
+fn in_days(n: i64) -> String {
+    crate::clock::add_days(crate::clock::today(), n).to_string()
+}
+
+fn allow(url: &str, until: String) -> Value {
+    json!({ "project": url, "advisory": "RUSTSEC-2026-0707", "component": "fips204", "version": "0.5.1", "reason": "not on our target", "until": until })
+}
+
+#[test]
+fn a_vulnerable_project_is_refused_and_the_repaired_one_is_not() {
+    let c = case(Policy::Deny, KNOWN);
+    let (id, error) = c.run(&project(&c.dir.0, &[VULNERABLE], ""), json!({}));
+    assert!(error.starts_with("KV-G0001: refused by KOVAL Guard (policy deny): fips204 0.5.1 (RUSTSEC-2026-0707): update it to 0.5.2"), "{error}");
+    let conn = c.server.state.conn.lock().unwrap();
+    let (report, now) = store::reports(&conn, &id).unwrap().unwrap();
+    assert!(report.refused && now.is_none());
+    assert_eq!(store::components(&conn, &store::list_of(&conn, &id).unwrap().unwrap()).unwrap().len(), 3);
+    drop(conn);
+    let (_, error) = c.run(&project(&c.dir.0, &[FIXED], ""), json!({}));
+    assert!(!error.contains("KV-G"), "{error}");
+}
+
+#[test]
+fn the_project_can_only_make_the_policy_stricter() {
+    let warn = case(Policy::Warn, KNOWN);
+    let of = |c: &Case, toml: &str, options: Value| c.run(&project(&c.dir.0, &[VULNERABLE], toml), options).1;
+    assert!(!of(&warn, "", json!({})).contains("KV-G"));
+    assert!(of(&warn, "[guard]\npolicy = \"deny\"\n", json!({})).starts_with("KV-G0001"));
+    assert!(of(&warn, "", json!({ "guard": { "policy": "deny" } })).starts_with("KV-G0001"));
+    let deny = case(Policy::Deny, KNOWN);
+    for (toml, options) in [("[guard]\npolicy = \"off\"\n", json!({})), ("", json!({ "guard": { "policy": "off" } }))] {
+        assert!(of(&deny, toml, options).starts_with("KV-G0001"), "{toml}");
+    }
+    // The one that is judged accepts nothing for itself.
+    let e = of(&warn, "[guard]\nallow = [\"RUSTSEC-2026-0707\"]\n", json!({}));
+    assert!(e.contains("never by a file"), "{e}");
+    for bad in ["guard = 1\n", "[guard]\npolicy = 3\n", "[guard]\npolicy = \"none\"\n", "[guard]\nPolicy = \"deny\"\n"] {
+        assert!(of(&warn, bad, json!({})).contains("koval.toml"), "{bad}");
+    }
+}
+
+#[test]
+fn a_malicious_package_is_refused_under_warn() {
+    let c = case(Policy::Warn, &["MAL-2099-0004"]);
+    let (_, error) = c.run(&project(&c.dir.0, &[("evilcrate", "0.1.0")], ""), json!({}));
+    assert!(error.starts_with("KV-G0001") && error.contains("MALICIOUS"), "{error}");
+}
+
+#[test]
+fn old_missing_and_damaged_data_are_said_and_refuse_under_deny() {
+    let c = case(Policy::Warn, KNOWN);
+    let url = project(&c.dir.0, &[FIXED], "");
+    let verdict = |c: &Case, id: &str| store::reports(&c.server.state.conn.lock().unwrap(), id).unwrap().unwrap().0;
+    publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 5));
+    c.guard.refresh();
+    let (id, _) = c.run(&url, json!({}));
+    assert!(verdict(&c, &id).database.stale);
+    let deny = json!({ "guard": { "policy": "deny" } });
+    let (_, error) = c.run(&url, deny.clone());
+    assert!(error.starts_with("KV-G0002") && error.contains("at most 3 days"), "{error}");
+    let damaged = copy(&c.dir.0, KNOWN, 0);
+    std::fs::remove_file(damaged.join("crates.io/RUSTSEC-2099-0001.json")).unwrap();
+    publish(&c.dir.0, &damaged);
+    c.guard.refresh();
+    let (id, error) = c.run(&url, deny.clone());
+    assert_eq!(verdict(&c, &id).database.state, "damaged");
+    // No folder of the server in what a user reads.
+    assert!(error.starts_with("KV-G0002") && !error.contains("data-"), "{error}");
+    std::fs::remove_file(c.dir.0.join("current")).unwrap();
+    c.guard.refresh();
+    let (id, _) = c.run(&url, json!({}));
+    let r = verdict(&c, &id);
+    assert_eq!((r.verdict.as_str(), r.database.state.as_str()), ("not_checked", "missing"));
+    assert!(c.run(&url, deny).1.starts_with("KV-G0002"));
+}
+
+/// The cache answers with yesterday's program, never with yesterday's verdict.
+#[tokio::test]
+async fn a_cached_result_is_judged_again() {
+    let c = case(Policy::Warn, NOT_YET);
+    let url = project(&c.dir.0, &[VULNERABLE], "");
+    let key = |plan: &Value| plan["cache"]["key"].as_str().unwrap().to_string();
+    let (status, plan) = send(&c.server, Some("alice"), request(&url).to_string()).await;
+    assert_eq!((status, plan["guard"]["verdict"].as_str()), (StatusCode::OK, Some("none_known")), "{plan}");
+    // The policy is no part of the key.
+    for policy in ["off", "warn", "deny"] {
+        let mut r = request(&url);
+        r["guard"] = json!({ "policy": policy });
+        assert_eq!(key(&send(&c.server, Some("alice"), r.to_string()).await.1), key(&plan), "{policy}");
+    }
+    seed_cache(&c.server.state.conn.lock().unwrap(), &c.dir.0, &key(&plan));
+    let cc = &c;
+    let status_of = |id: String| async move { cc.call("GET", &format!("/build/{id}/status"), "alice", json!({})).await.1 };
+    let first = status_of(c.run(&url, json!({})).0).await;
+    assert_eq!((first["status"].as_str(), first["guard"]["verdict"].as_str()), (Some("done"), Some("none_known")), "{first}");
+    publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));
+    c.guard.refresh();
+    let second = status_of(c.run(&url, json!({})).0).await;
+    assert_eq!((second["status"].as_str(), second["guard"]["verdict"].as_str()), (Some("done"), Some("found")), "{second}");
+    let refused = status_of(c.run(&url, json!({ "guard": { "policy": "deny" } })).0).await;
+    assert_eq!((refused["status"].as_str(), refused["guard"]["refused"].as_bool()), (Some("failed"), Some(true)), "{refused}");
+}
+
+#[tokio::test]
+async fn a_plan_says_that_the_build_would_be_refused() {
+    let c = case(Policy::Deny, KNOWN);
+    let url = project(&c.dir.0, &[VULNERABLE], "");
+    let (status, plan) = send(&c.server, Some("alice"), request(&url).to_string()).await;
+    assert_eq!((status, plan["guard"]["code"].as_str()), (StatusCode::OK, Some("KV-G0001")), "{plan}");
+    let n: i64 = c.server.state.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM guard_jobs", [], |r| r.get(0)).unwrap();
+    assert_eq!(n, 0, "a plan stores nothing");
+    let mut r = request(&url);
+    r["guard"] = json!({ "policy": "none" });
+    assert_eq!(send(&c.server, Some("alice"), r.to_string()).await.0, StatusCode::BAD_REQUEST);
+    r["guard"] = json!({ "unknown": 1 });
+    assert_eq!(send(&c.server, Some("alice"), r.to_string()).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn who_may_allow_what_and_for_how_long() {
+    let c = case(Policy::Warn, KNOWN);
+    let url = project(&c.dir.0, &[VULNERABLE], "[guard]\npolicy = \"deny\"\n");
+    for (field, value) in [("reason", json!("short")), ("reason", json!("two\nlines of text")), ("until", json!(in_days(91))), ("until", json!(in_days(-1))), ("until", json!("soon")), ("advisory", json!("MAL-2099-0004")), ("advisory", json!("../x")), ("component", json!("")), ("project", json!("file:///etc"))] {
+        let mut a = allow(&url, in_days(30));
+        a[field] = value.clone();
+        assert_eq!(c.call("POST", "/guard/exceptions", "alice", a).await.0, StatusCode::BAD_REQUEST, "{field} {value}");
+    }
+    let (status, made) = c.call("POST", "/guard/exceptions", "alice", allow(&url, in_days(30))).await;
+    assert_eq!((status, made["by_admin"].as_bool()), (StatusCode::CREATED, Some(false)), "{made}");
+    let (id, error) = c.run(&url, json!({}));
+    assert!(!error.contains("KV-G"), "{error}");
+    let report = c.call("GET", &format!("/build/{id}/guard"), "alice", json!({})).await.1;
+    assert_eq!((report["guard"]["verdict"].as_str(), report["guard"]["findings"][0]["allowed"]["reason"].as_str()), (Some("allowed"), Some("not on our target")), "{report}");
+    // Another binary of the project is another program.
+    let mut j = job(&url);
+    j.binary = Some("app".into());
+    assert!(c.run_job(j).1.starts_with("KV-G0001"));
+    // Somebody else sees and ends nothing of it.
+    assert_eq!(c.call("GET", "/guard/exceptions", "bob", json!({})).await.1, json!([]));
+    let path = format!("/guard/exceptions/{}", made["id"]);
+    assert_eq!(c.call("DELETE", &path, "bob", json!({})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(c.call("GET", &format!("/build/{id}/guard"), "bob", json!({})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(c.call("DELETE", &path, "alice", json!({})).await.0, StatusCode::NO_CONTENT);
+    assert!(c.run(&url, json!({})).1.starts_with("KV-G0001"));
+}
+
+#[tokio::test]
+async fn under_the_administrators_deny_a_user_allows_nothing() {
+    let c = case(Policy::Deny, KNOWN);
+    let url = project(&c.dir.0, &[VULNERABLE], "");
+    assert_eq!(c.call("POST", "/guard/exceptions", "alice", allow(&url, in_days(1))).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(c.call("POST", "/admin/guard/exceptions", "alice", allow(&url, in_days(1))).await.0, StatusCode::FORBIDDEN);
+    let mut r = request(&url);
+    let mut a = allow(&url, in_days(1));
+    a.as_object_mut().unwrap().remove("project");
+    r["guard"] = json!({ "allow": [a] });
+    assert_eq!(send(&c.server, Some("alice"), r.to_string()).await.0, StatusCode::FORBIDDEN);
+    // One from before the policy was `deny` does not count any more.
+    let e = |by_admin| Exception { advisory: "RUSTSEC-2026-0707".into(), component: "fips204".into(), version: "0.5.1".into(), reason: "not on our target".into(), until: crate::clock::today(), by_admin };
+    let program = store::program(&url, None, None);
+    exceptions::add(&c.server.state.conn.lock().unwrap(), c.server.token, &program, &e(false)).unwrap();
+    assert!(c.run(&url, json!({})).1.starts_with("KV-G0001"));
+    exceptions::add(&c.server.state.conn.lock().unwrap(), 2, &program, &e(true)).unwrap();
+    assert!(!c.run(&url, json!({})).1.contains("KV-G"));
+}
+
+#[test]
+fn what_was_built_is_compared_with_every_new_copy() {
+    let c = case(Policy::Warn, NOT_YET);
+    let conn = &c.server.state.conn;
+    crate::db::insert_webhook(&conn.lock().unwrap(), c.server.token, "https://hook.invalid/x", &"s".repeat(32), "t").unwrap();
+    let old = project(&c.dir.0, &[VULNERABLE], "");
+    let id = c.built(&old);
+    assert!(c.tick().is_empty() && c.alerts().is_empty());
+    // The advisory is published; nobody restarts anything.
+    publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));
+    let sent = c.tick();
+    assert_eq!(sent.len(), 1);
+    let e = &sent[0].event;
+    assert_eq!((e.event.as_str(), e.count, e.alerts[0].finding.id.as_str(), e.alerts[0].builds[0].job.as_str()), ("guard.alert", 1, "RUSTSEC-2026-0707", id.as_str()));
+    assert!(e.alerts[0].id.starts_with("GA-") && e.alerts[0].id.len() == 11);
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), None)]);
+    // The build keeps the verdict of its time, and has today's beside it.
+    let (then, now) = store::reports(&conn.lock().unwrap(), &id).unwrap().unwrap();
+    assert_eq!((then.verdict.as_str(), now.unwrap().0.verdict.as_str()), ("none_known", "found"));
+    let mut list = crate::db::get_recent_jobs(&conn.lock().unwrap(), c.server.token, 5).unwrap();
+    store::fill(&conn.lock().unwrap(), &mut list);
+    assert_eq!(list[0].guard.as_ref().unwrap().verdict, "found");
+    // Told once.
+    assert!(c.tick().is_empty());
+    publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));
+    assert!(c.tick().is_empty());
+    // Without data nothing is over.
+    std::fs::remove_file(c.dir.0.join("current")).unwrap();
+    assert!(c.tick().is_empty());
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), None)]);
+    // The advisory is taken back.
+    publish(&c.dir.0, &copy(&c.dir.0, NOT_YET, 0));
+    c.tick();
+    assert_eq!(c.alerts()[0].1.as_deref(), Some("advisory_changed"));
+    publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));
+    assert_eq!(c.tick().len(), 1, "open again, told again");
+}
+
+#[test]
+fn an_alert_ends_with_a_repaired_build_or_an_exception() {
+    let c = case(Policy::Warn, KNOWN);
+    let conn = &c.server.state.conn;
+    let url = project(&c.dir.0, &[VULNERABLE], "");
+    c.built(&url);
+    c.tick();
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), None)]);
+    let program = store::program(&url, None, None);
+    let e = Exception { advisory: "RUSTSEC-2026-0707".into(), component: "fips204".into(), version: "0.5.1".into(), reason: "not on our target".into(), until: crate::clock::today(), by_admin: false };
+    let id = exceptions::add(&conn.lock().unwrap(), c.server.token, &program, &e).unwrap();
+    c.tick();
+    assert_eq!(c.alerts()[0].1.as_deref(), Some("allowed"));
+    // Its last day is over: the alert opens by itself.
+    conn.lock().unwrap().execute("UPDATE guard_exceptions SET until = '2026-01-01' WHERE id = ?1", [id]).unwrap();
+    c.tick();
+    assert_eq!(c.alerts()[0].1, None);
+    // The same program, repaired: another commit of the same address.
+    let repaired = project(&c.dir.0, &[FIXED], "");
+    let done = c.built(&repaired);
+    let conn_ = conn.lock().unwrap();
+    conn_.execute("UPDATE guard_jobs SET project = ?2 WHERE job_id = ?1", rusqlite::params![done, program.project]).unwrap();
+    drop(conn_);
+    c.tick();
+    assert_eq!(c.alerts()[0].1.as_deref(), Some("rebuilt"));
+}
+
+/// `koval build` measures the machine each time: free memory and speeds differ.
+#[test]
+fn the_same_machine_measured_twice_is_one_machine() {
+    let c = case(Policy::Warn, KNOWN);
+    let conn = &c.server.state.conn;
+    let program = store::program(&project(&c.dir.0, &[VULNERABLE], ""), None, None);
+    c.built(&program.project);
+    c.tick();
+    assert_eq!(c.alerts()[0].1, None);
+    let id = c.built(&project(&c.dir.0, &[FIXED], ""));
+    let mut hardware = job("x").hardware;
+    hardware.memory.available_bytes += 12_345;
+    conn.lock().unwrap().execute("UPDATE jobs SET hardware_json = ?2 WHERE id = ?1", rusqlite::params![id, serde_json::to_string(&hardware).unwrap()]).unwrap();
+    conn.lock().unwrap().execute("UPDATE guard_jobs SET project = ?2 WHERE job_id = ?1", rusqlite::params![id, program.project]).unwrap();
+    c.tick();
+    assert_eq!(c.alerts()[0].1.as_deref(), Some("rebuilt"));
+}
+
+#[test]
+fn off_is_off_also_later() {
+    let c = case(Policy::Off, KNOWN);
+    let id = c.built(&project(&c.dir.0, &[VULNERABLE], ""));
+    assert!(c.tick().is_empty() && c.alerts().is_empty());
+    let (then, now) = store::reports(&c.server.state.conn.lock().unwrap(), &id).unwrap().unwrap();
+    assert_eq!((then.verdict.as_str(), now), ("not_checked", None));
+}
+
+/// It was built: what is learned later is no refusal of it.
+#[test]
+fn a_package_called_malicious_later_does_not_unmake_the_build() {
+    let c = case(Policy::Warn, NOT_YET);
+    let id = c.built(&project(&c.dir.0, &[("evilcrate", "0.1.0")], ""));
+    publish(&c.dir.0, &copy(&c.dir.0, &["MAL-2099-0004"], 0));
+    c.tick();
+    assert_eq!(c.alerts(), [("MAL-2099-0004".to_string(), None)]);
+    let now = store::reports(&c.server.state.conn.lock().unwrap(), &id).unwrap().unwrap().1.unwrap().0;
+    assert_eq!((now.verdict.as_str(), now.refused, now.code), ("found", false, None));
+}
+
+/// A role that may cancel the builds of others is not the administrator.
+#[tokio::test]
+async fn only_a_whole_administrator_allows_for_everybody() {
+    let c = case(Policy::Deny, KNOWN);
+    let all = |names: &[&str]| crate::rights::Rights::for_test(names);
+    let ask = |rights| {
+        let caller = crate::rights::Caller { id: c.server.token, name: String::new(), kind: crate::rights::Kind::Person, rights, others: true, until: None, pass: None, client: Default::default() };
+        let body = allow("https://example.org/a/b", in_days(1)).to_string();
+        crate::routes::guard::allow_handler(axum::extract::State(c.server.state.clone()), axum::extract::Extension(caller), body.into())
+    };
+    assert_eq!(ask(all(&["job.cancel", "job.read"])).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(ask(crate::rights::Rights::of_bundle(crate::rolemap::Bundle::Admin)).await.status(), StatusCode::CREATED);
+}
+
+/// Not compared is not "over": an alert ends only when somebody looked.
+#[test]
+fn an_alert_stays_open_while_its_part_is_not_compared() {
+    let c = case(Policy::Warn, KNOWN);
+    c.built(&project(&c.dir.0, &[VULNERABLE], ""));
+    c.tick();
+    let open = [("RUSTSEC-2026-0707".to_string(), None)];
+    assert_eq!(c.alerts(), open);
+    // A copy without the crates of Rust.
+    let other = copy(&c.dir.0, &[], 0);
+    std::fs::remove_dir(other.join("crates.io")).unwrap();
+    std::fs::create_dir(other.join("GIT")).unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/advisories/testdata/db/GIT/OSV-2099-7.json"), other.join("GIT/OSV-2099-7.json")).unwrap();
+    let manifest = |eco: &str, n: usize| json!({ "schema": 1, "fetched_at": format!("{}Z", &crate::clock::now_stored()[..19]), "ecosystems": { eco: { "files": n } } }).to_string();
+    std::fs::write(other.join(MANIFEST), manifest("GIT", 1)).unwrap();
+    publish(&c.dir.0, &other);
+    c.tick();
+    assert_eq!(c.alerts(), open, "the source is missing");
+    // The advisory is there and cannot be read.
+    let broken = copy(&c.dir.0, &["RUSTSEC-2099-0001", "RUSTSEC-2099-0002", "RUSTSEC-2099-0003", "RUSTSEC-2026-0707"], 0);
+    let text = r#"{"id":"RUSTSEC-2026-0707","modified":"2026-12-25T00:00:00Z","aliases":3,"affected":[{"package":{"ecosystem":"crates.io","name":"fips204"},"versions":["0.5.1"]}]}"#;
+    std::fs::write(broken.join("crates.io/RUSTSEC-2026-0707.json"), text).unwrap();
+    publish(&c.dir.0, &broken);
+    assert!(c.tick().is_empty());
+    assert_eq!(c.guard.database().as_ref().as_ref().unwrap().unreadable, 1);
+    assert_eq!(c.alerts(), open, "its entry cannot be read");
+    // Nothing is opened or told a second time.
+    publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));
+    assert!(c.tick().is_empty());
+    // A list that cannot be read says nothing either.
+    c.server.state.conn.lock().unwrap().execute("UPDATE guard_lists SET components = 'x'", []).unwrap();
+    publish(&c.dir.0, &copy(&c.dir.0, NOT_YET, 0));
+    c.tick();
+    assert_eq!(c.alerts(), open, "its list cannot be read");
+}
+
+/// Everybody who may read builds sees how the last update ended: without the
+/// folders of the server. The whole text is in the updater's own journal.
+#[tokio::test]
+async fn a_failed_update_is_told_without_the_folders_of_the_server() {
+    let c = case(Policy::Warn, KNOWN);
+    let root = c.dir.0.display().to_string();
+    let outcome = |code: &str, text: String| json!({ "schema": 1, "tried_at": "2026-12-25T10:00:00Z", "ok": false, "problems": { "crates.io": { "code": code, "text": text } } }).to_string();
+    for (code, text, told) in [
+        ("disk", format!("{root}/copies/x: No space left on device"), "disk"),
+        ("damaged", format!("the new copy cannot be used: {root}/copies/x.part/crates.io: 3 files, the manifest says 4"), "damaged"),
+        ("later", format!("{root}: something new"), "later"),
+        ("network", "crates.io: crates.io/modified_id.csv: HTTP 503".to_string(), "HTTP 503"),
+        ("shrunk", "crates.io: the source lists 3 entries, here are 3366: not taken".to_string(), "3366"),
+    ] {
+        std::fs::write(c.dir.0.join(update::RESULT), outcome(code, text)).unwrap();
+        let (status, answer) = c.call("GET", "/guard/status", "alice", json!({})).await;
+        let problems = answer["last_update"]["problems"].to_string();
+        assert_eq!((status, answer["last_update"]["ok"].as_bool()), (StatusCode::OK, Some(false)), "{answer}");
+        assert!(problems.contains(told) && problems.contains("crates.io") && !problems.contains(&root) && !problems.contains("copies"), "{code}: {problems}");
+    }
+}
+
+/// `[[fetch]]` brings code into the program: a git source is compared by its
+/// commit, an archive is listed as not identified.
+#[test]
+fn fetched_sources_are_parts_of_the_program() {
+    let one = |name: &str, url: &str, digest: String| schema::plan::FetchedSource { name: name.into(), url: url.into(), digest, subdir: None };
+    let fetched = [one("foo", "https://github.com/example/libfoo.git", format!("gitCommit:{}", "1".repeat(40))), one("tar", "https://example.org/x.tar.gz", format!("sha256:{}", "a".repeat(64)))];
+    let d = Dir::new();
+    std::fs::write(d.0.join("Makefile"), "all:\n").unwrap();
+    let (backend, _) = crate::backend::select(&d.0, None, None).unwrap();
+    let inv = inventory(&job("https://example.org/a"), &Parts { root: &d.0, backend, submodules: &[], fetched: &fetched, commit: "c" });
+    let guard = Guard::open(settings(Policy::Deny, Path::new(env!("CARGO_MANIFEST_DIR")).join("src/advisories/testdata/db")));
+    let r = guard.check(&inv, Policy::Deny, &[], crate::clock::utc_seconds("2026-12-24T04:00:00").unwrap());
+    assert_eq!((r.findings[0].component.as_str(), r.findings[0].id.as_str()), ("[[fetch]] foo", "OSV-2099-7"), "{r:?}");
+    assert!(r.not_compared.iter().any(|n| n.component == "[[fetch]] tar" && n.why == "copied_source"), "{:?}", r.not_compared);
+}
+
+/// A recipe may be a stranger's: it makes Guard stricter, never softer, and
+/// never takes the place of the project's own table.
+#[tokio::test]
+async fn a_recipe_can_only_make_the_policy_stricter() {
+    let c = case(Policy::Warn, KNOWN);
+    let plan = |url: String, recipe: &str| {
+        let mut r = request(&url);
+        r["recipe"] = json!(recipe);
+        let s = &c.server;
+        async move { send(s, Some("alice"), r.to_string()).await }
+    };
+    let strict = project(&c.dir.0, &[VULNERABLE], "[guard]\npolicy = \"deny\"\n");
+    let open = project(&c.dir.0, &[VULNERABLE], "");
+    for soft in ["[guard]\npolicy = \"warn\"\n", "[guard]\n", "[defaults]\nhardware = false\n"] {
+        let (status, p) = plan(strict.clone(), soft).await;
+        assert_eq!((status, p["guard"]["code"].as_str()), (StatusCode::OK, Some("KV-G0001")), "{soft}: {p}");
+        assert!(!p["warnings"].to_string().contains("replaces the project's [guard]"), "{p}");
+    }
+    let (_, p) = plan(open.clone(), "[guard]\npolicy = \"deny\"\n").await;
+    assert_eq!((p["guard"]["policy"].as_str(), p["guard"]["refused"].as_bool()), (Some("deny"), Some(true)), "{p}");
+    let (_, error) = c.run(&open, json!({ "recipe": "[guard]\npolicy = \"deny\"\n" }));
+    assert!(error.starts_with("KV-G0001"), "{error}");
+    for bad in ["[guard]\nallow = [\"RUSTSEC-2026-0707\"]\n", "[guard]\npolicy = \"none\"\n"] {
+        let (status, p) = plan(open.clone(), bad).await;
+        assert!(status == StatusCode::BAD_REQUEST && p["message"].as_str().unwrap().contains("recipe"), "{bad}: {status} {p}");
+    }
+}
+
+/// A request over the limit is refused as a request, and leaves no job that
+/// waits for ever.
+#[tokio::test]
+async fn a_build_request_over_the_limit_of_exceptions_leaves_nothing() {
+    let c = case(Policy::Warn, KNOWN);
+    let url = "https://93.184.216.34/app";
+    let program = store::program(url, None, None);
+    for i in 0..exceptions::MAX_ACTIVE {
+        let e = Exception { advisory: "RUSTSEC-2026-0707".into(), component: format!("c{i}"), version: "1.0.0".into(), reason: "not on our target".into(), until: crate::clock::today(), by_admin: false };
+        exceptions::add(&c.server.state.conn.lock().unwrap(), c.server.token, &program, &e).unwrap();
+    }
+    let mut a = allow(url, in_days(1));
+    a.as_object_mut().unwrap().remove("project");
+    let mut r = request(url);
+    r["guard"] = json!({ "allow": [a] });
+    let (status, body) = c.call("POST", "/build", "alice", r).await;
+    let jobs: i64 = c.server.state.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0)).unwrap();
+    assert_eq!((status, jobs), (StatusCode::BAD_REQUEST, 0), "{body}");
+}
+
+/// The event log says who accepted an advisory.
+#[test]
+fn the_log_names_who_allowed() {
+    let c = case(Policy::Warn, KNOWN);
+    let conn = c.server.state.conn.lock().unwrap();
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS log_notes (seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, job TEXT, person INTEGER, num INTEGER, what TEXT, digest TEXT);").unwrap();
+    let e = Exception { advisory: "RUSTSEC-2026-0707".into(), component: "fips204".into(), version: "0.5.1".into(), reason: "not on our target".into(), until: crate::clock::today(), by_admin: false };
+    let id = exceptions::add(&conn, 1, &store::program("https://example.org/a", None, None), &e).unwrap();
+    exceptions::end(&conn, id, 2, true).unwrap();
+    let notes: Vec<(String, Option<i64>)> = conn.prepare("SELECT kind, person FROM log_notes ORDER BY seq").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap();
+    assert_eq!(notes, [("guard.allowed".to_string(), Some(1)), ("guard.allow_ended".to_string(), Some(2))]);
+    drop(conn);
+    // A verdict and an alert are about somebody's program: they read it in
+    // their own log.
+    c.built(&project(&c.dir.0, &[VULNERABLE], ""));
+    c.tick();
+    let conn = c.server.state.conn.lock().unwrap();
+    let whose = |kind: &str| conn.query_row("SELECT person FROM log_notes WHERE kind = ?1", [kind], |r| r.get::<_, Option<i64>>(0)).unwrap();
+    assert_eq!((whose("guard.verdict"), whose("guard.alert")), (Some(c.server.token), Some(c.server.token)));
+}
+
+/// Names in a lock file are chosen by strangers.
+#[test]
+fn a_hostile_lock_file_neither_breaks_nor_floods() {
+    let c = case(Policy::Deny, KNOWN);
+    let many: Vec<(String, String)> = (0..3000).map(|i| (format!("x{i}{}", "y".repeat(200)), "not a version".to_string())).collect();
+    let mut crates: Vec<(&str, &str)> = many.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    crates.push(VULNERABLE);
+    let (id, error) = c.run(&project(&c.dir.0, &crates, ""), json!({}));
+    assert!(error.starts_with("KV-G0001"), "{error}");
+    let (r, _) = store::reports(&c.server.state.conn.lock().unwrap(), &id).unwrap().unwrap();
+    assert_eq!((r.not_compared_count, r.not_compared.len()), (3000, MAX_PARTS));
+    let (_, error) = c.run(&project(&c.dir.0, &[("a\\u001b[2J", "1.0.0")], ""), json!({}));
+    assert!(error.starts_with("KV-G0002") && !error.contains('\u{1b}'), "{error}");
+}
+
+#[test]
+fn the_repair_named_is_the_one_that_ends_all_findings() {
+    let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/advisories/testdata/lettre");
+    let guard = Guard::open(settings(Policy::Deny, testdata));
+    let krate = Component { name: "lettre".into(), version: Some("0.11.23".into()), source: Source::CratesIo };
+    let r = guard.check(&Inventory { components: vec![krate], failed: vec![] }, Policy::Deny, &[], crate::clock::utc_seconds("2026-12-25T00:00:00").unwrap());
+    assert_eq!(r.findings_count, 11);
+    assert!(r.findings.iter().all(|f| f.update_to.as_deref() == Some("0.11.26")), "{:?}", r.findings);
+    assert!(refusal(&r).unwrap().contains("and 6 more): update it to 0.11.26 or newer"));
+}

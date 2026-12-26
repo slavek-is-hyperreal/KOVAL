@@ -787,6 +787,8 @@ s_check_config() {
 }
 s_settings() { server_settings; root "$REPO/deploy/setup-lib/root.sh" env-set --replace "${SETTINGS[@]}"; }
 s_service() {
+    note "also a timer that fetches the public list of known vulnerabilities (OSV, about 100 MB once, then hourly what changed), as a user without rights" \
+        "także zegar, który pobiera publiczną listę znanych luk (OSV, raz ok. 100 MB, potem co godzinę to, co się zmieniło), jako użytkownik bez uprawnień"
     root env "KOVAL_DATA_DIR=$DATA" "KOVAL_IMAGES_DIR=$IMAGES" "KOVAL_FETCH_SYSROOT=$LIBK/rust-$RUST_VERSION" \
         "$REPO/deploy/systemd/install-service.sh" "$SERVER_BIN"
     wait_for server_up "the KOVAL server" "serwer KOVAL"

@@ -192,7 +192,7 @@ msgstr "  Gotowe, uruchom tak: {command}\n"
 msgid "  Program: {command}\n"
 msgstr "  Program: {command}\n"
 
-#: clients/cli/src/download.rs
+#: clients/cli/src/download.rs clients/cli/src/guard.rs
 msgid "    and {count} more\n"
 msgstr "    i jeszcze: {count}\n"
 
@@ -319,6 +319,384 @@ msgstr "serwer nie może teraz pisać dziennika zdarzeń: do naprawy nie zaczyna
 #: clients/cli/src/eventlog.rs
 msgid "job"
 msgstr "zlecenie"
+
+#: clients/cli/src/guard.rs clients/cli/src/main.rs
+msgid "the server did not take the recipe: its plan is made without it"
+msgstr "serwer nie przyjął przepisu: ten plan go nie uwzględnia"
+
+#: clients/cli/src/guard.rs
+msgid "the server says nothing about advisories; it is older than KOVAL Guard"
+msgstr "serwer nic nie mówi o ostrzeżeniach; jest starszy niż KOVAL Guard"
+
+#: clients/cli/src/guard.rs
+msgid "--part needs a name and a version, such as fips204@0.5.1"
+msgstr "--part wymaga nazwy i wersji, na przykład fips204@0.5.1"
+
+#: clients/cli/src/guard.rs
+msgid ""
+"{project} @ {git_ref} ({commit})\n"
+"Nothing was built.\n"
+msgstr ""
+"{project} @ {git_ref} ({commit})\n"
+"Nic nie zostało zbudowane.\n"
+
+#: clients/cli/src/guard.rs
+msgid "No alerts. Only published advisories for identified parts are found.\n"
+msgstr "Brak alarmów. Znajdowane są tylko opublikowane ostrzeżenia dla rozpoznanych części.\n"
+
+#: clients/cli/src/guard.rs
+msgid ""
+"Allowed until {until}: {advisory} for {part} in {program}. This repairs nothing.\n"
+"To end it: koval guard disallow {id}\n"
+msgstr ""
+"Dopuszczone do {until}: {advisory} dla {part} w {program}. To niczego nie naprawia.\n"
+"Aby to zakończyć: koval guard disallow {id}\n"
+
+#: clients/cli/src/guard.rs
+msgid "Nothing is allowed.\n"
+msgstr "Nic nie jest dopuszczone.\n"
+
+#: clients/cli/src/guard.rs
+msgid "{until} (over)"
+msgstr "{until} (minęło)"
+
+#: clients/cli/src/guard.rs
+msgid "everybody"
+msgstr "wszyscy"
+
+#: clients/cli/src/guard.rs
+msgid "one person"
+msgstr "jedna osoba"
+
+#: clients/cli/src/guard.rs
+msgid "ADVISORY"
+msgstr "OSTRZEŻENIE"
+
+#: clients/cli/src/guard.rs
+msgid "PART"
+msgstr "CZĘŚĆ"
+
+#: clients/cli/src/guard.rs
+msgid "PROGRAM"
+msgstr "PROGRAM"
+
+#: clients/cli/src/guard.rs
+msgid "UNTIL"
+msgstr "DO"
+
+#: clients/cli/src/guard.rs
+msgid "FOR"
+msgstr "DLA"
+
+#: clients/cli/src/guard.rs
+msgid "WHY"
+msgstr "DLACZEGO"
+
+#: clients/cli/src/guard.rs
+msgid "Exception {id} is over: the next build is judged without it.\n"
+msgstr "Wyjątek {id} jest zakończony: następne budowanie będzie oceniane bez niego.\n"
+
+#: clients/cli/src/guard.rs
+msgid "critical"
+msgstr "krytyczne"
+
+#: clients/cli/src/guard.rs
+msgid "high"
+msgstr "wysokie"
+
+#: clients/cli/src/guard.rs
+msgid "medium"
+msgstr "średnie"
+
+#: clients/cli/src/guard.rs
+msgid "low"
+msgstr "niskie"
+
+#: clients/cli/src/guard.rs
+msgid "not rated"
+msgstr "bez oceny"
+
+#: clients/cli/src/guard.rs
+msgid "not checked"
+msgstr "niesprawdzone"
+
+#: clients/cli/src/guard.rs
+msgid "refused"
+msgstr "odmowa"
+
+#: clients/cli/src/guard.rs
+msgid "found {count}"
+msgstr "znalezione: {count}"
+
+#: clients/cli/src/guard.rs
+msgid "allowed {count}"
+msgstr "dopuszczone: {count}"
+
+#: clients/cli/src/guard.rs
+msgid "none known"
+msgstr "brak znanych"
+
+#: clients/cli/src/guard.rs
+msgid "{count} unknown"
+msgstr "nieznane: {count}"
+
+#: clients/cli/src/guard.rs
+msgid "all unknown"
+msgstr "same nieznane"
+
+#: clients/cli/src/guard.rs
+msgid "{said}, old data"
+msgstr "{said}, stare dane"
+
+#: clients/cli/src/guard.rs
+msgid "compared with the source on {date}"
+msgstr "porównane ze źródłem {date}"
+
+#: clients/cli/src/guard.rs
+msgid "OLD DATA (the limit is {days} days, and the source must still change)"
+msgstr "STARE DANE (limit to {days} dni, a źródło musi się nadal zmieniać)"
+
+#: clients/cli/src/guard.rs
+msgid "DAMAGED: nothing is compared"
+msgstr "USZKODZONE: nic nie jest porównywane"
+
+#: clients/cli/src/guard.rs
+msgid "MISSING: nothing is compared"
+msgstr "BRAK: nic nie jest porównywane"
+
+#: clients/cli/src/guard.rs
+msgid "from another registry"
+msgstr "z innego rejestru"
+
+#: clients/cli/src/guard.rs
+msgid "from a git repository without advisories by commit"
+msgstr "z repozytorium git, dla którego nie ma ostrzeżeń według commitów"
+
+#: clients/cli/src/guard.rs
+msgid "a directory, origin unknown"
+msgstr "katalog, pochodzenie nieznane"
+
+#: clients/cli/src/guard.rs
+msgid "origin unknown"
+msgstr "pochodzenie nieznane"
+
+#: clients/cli/src/guard.rs
+msgid "copied code is not recognised"
+msgstr "skopiowany kod nie jest rozpoznawany"
+
+#: clients/cli/src/guard.rs
+msgid "no advisories of its kind here"
+msgstr "brak tu ostrzeżeń dla takich części"
+
+#: clients/cli/src/guard.rs
+msgid "the advisory speaks of commits that cannot be ordered here"
+msgstr "ostrzeżenie mówi o commitach, których kolejności nie da się tu ustalić"
+
+#: clients/cli/src/guard.rs
+msgid "its version cannot be read"
+msgstr "nie da się odczytać wersji"
+
+#: clients/cli/src/guard.rs
+msgid "an advisory about it cannot be read completely"
+msgstr "nie da się w całości odczytać ostrzeżenia, które jej dotyczy"
+
+#: clients/cli/src/guard.rs
+msgid "an advisory about it cannot be read"
+msgstr "nie da się odczytać ostrzeżenia, które jej dotyczy"
+
+#: clients/cli/src/guard.rs
+msgid "REFUSED: it could not be checked, and the policy is {policy}"
+msgstr "ODMOWA: nie dało się sprawdzić, a polityka to {policy}"
+
+#: clients/cli/src/guard.rs
+msgid "REFUSED by the policy ({policy})"
+msgstr "ODMOWA według polityki ({policy})"
+
+#: clients/cli/src/guard.rs
+msgid "known advisories: {count}; policy: {policy}"
+msgstr "znane ostrzeżenia: {count}; polityka: {policy}"
+
+#: clients/cli/src/guard.rs
+msgid "only advisories that are allowed for a time"
+msgstr "tylko ostrzeżenia dopuszczone na jakiś czas"
+
+#: clients/cli/src/guard.rs
+msgid "no known advisory for the {count} parts that were identified"
+msgstr "brak znanych ostrzeżeń dla rozpoznanych części ({count})"
+
+#: clients/cli/src/guard.rs
+msgid "no known advisory for the {count} parts that were identified; {unknown} parts were not"
+msgstr "brak znanych ostrzeżeń dla rozpoznanych części ({count}); nierozpoznane: {unknown}"
+
+#: clients/cli/src/guard.rs
+msgid "no part was identified, so nothing was compared"
+msgstr "nie rozpoznano żadnej części, więc nic nie zostało porównane"
+
+#: clients/cli/src/guard.rs
+msgid "not checked (policy off)"
+msgstr "niesprawdzone (polityka off)"
+
+#: clients/cli/src/guard.rs
+msgid "Advisories:"
+msgstr "Ostrzeżenia:"
+
+#: clients/cli/src/guard.rs clients/cli/src/render.rs
+msgid "warning:"
+msgstr "uwaga:"
+
+#: clients/cli/src/guard.rs
+msgid "    Not compared: {count}\n"
+msgstr "    Nieporównane: {count}\n"
+
+#: clients/cli/src/guard.rs
+msgid "      and {count} more\n"
+msgstr "      i jeszcze {count}\n"
+
+#: clients/cli/src/guard.rs
+msgid "MALICIOUS PACKAGE {part}"
+msgstr "ZŁOŚLIWY PAKIET {part}"
+
+#: clients/cli/src/guard.rs
+msgid "Notice: {part}"
+msgstr "Uwaga: {part}"
+
+#: clients/cli/src/guard.rs
+msgid "Possibly vulnerable: {part}"
+msgstr "Być może podatne: {part}"
+
+#: clients/cli/src/guard.rs
+msgid "Vulnerable: {part}"
+msgstr "Podatne: {part}"
+
+#: clients/cli/src/guard.rs
+msgid "allowed until {until}: {reason}"
+msgstr "dopuszczone do {until}: {reason}"
+
+#: clients/cli/src/guard.rs
+msgid "Remove it. It cannot be allowed. A machine that ran it should be examined."
+msgstr "Usuń go. Nie można go dopuścić. Maszynę, na której działał, trzeba sprawdzić."
+
+#: clients/cli/src/guard.rs
+msgid "Repair: cargo update -p {name} --precise {to}"
+msgstr "Naprawa: cargo update -p {name} --precise {to}"
+
+#: clients/cli/src/guard.rs
+msgid "No repaired version yet."
+msgstr "Nie ma jeszcze poprawionej wersji."
+
+#: clients/cli/src/guard.rs
+msgid "open"
+msgstr "otwarty"
+
+#: clients/cli/src/guard.rs
+msgid "over: a newer build no longer has it"
+msgstr "zakończony: nowsze budowanie już tego nie ma"
+
+#: clients/cli/src/guard.rs
+msgid "over: allowed for a time"
+msgstr "zakończony: dopuszczone na jakiś czas"
+
+#: clients/cli/src/guard.rs
+msgid "over: the advisory was changed or withdrawn"
+msgstr "zakończony: ostrzeżenie zmieniono lub wycofano"
+
+#: clients/cli/src/guard.rs
+msgid "over"
+msgstr "zakończony"
+
+#: clients/cli/src/guard.rs
+msgid " and {count} more"
+msgstr " i jeszcze {count}"
+
+#: clients/cli/src/guard.rs
+msgid ""
+"{id}  {state}\n"
+"    Program: {program}\n"
+"    Builds:  {builds}{more}\n"
+msgstr ""
+"{id}  {state}\n"
+"    Program:    {program}\n"
+"    Budowania:  {builds}{more}\n"
+
+#: clients/cli/src/guard.rs
+msgid "off: nothing is checked unless a build or a project asks for it"
+msgstr "off: nic nie jest sprawdzane, chyba że poprosi o to budowanie lub projekt"
+
+#: clients/cli/src/guard.rs
+msgid "warn: builds are made, with a warning; only malicious packages are refused"
+msgstr "warn: buduje, z ostrzeżeniem; odmawia tylko przy złośliwych pakietach"
+
+#: clients/cli/src/guard.rs
+msgid "deny: a program with a known vulnerability is refused"
+msgstr "deny: odmawia budowania programu ze znaną luką"
+
+#: clients/cli/src/guard.rs
+msgid "Policy:"
+msgstr "Polityka:"
+
+#: clients/cli/src/guard.rs
+msgid "{name}: {count} entries"
+msgstr "{name}: wpisów {count}"
+
+#: clients/cli/src/guard.rs
+msgid "{name}: {count} entries, not compared with anything yet"
+msgstr "{name}: wpisów {count}, na razie z niczym nieporównywane"
+
+#: clients/cli/src/guard.rs
+msgid "Newest:"
+msgstr "Najnowsze:"
+
+#: clients/cli/src/guard.rs
+msgid "Not read:"
+msgstr "Nieczytelne:"
+
+#: clients/cli/src/guard.rs
+msgid "{count} entries"
+msgstr "wpisów: {count}"
+
+#: clients/cli/src/guard.rs
+msgid "{name}: {count} changed entries were listed but could not be fetched yet"
+msgstr "{name}: zmienionych wpisów, których jeszcze nie dało się pobrać: {count}"
+
+#: clients/cli/src/guard.rs
+msgid "Update:"
+msgstr "Aktualizacja:"
+
+#: clients/cli/src/guard.rs
+msgid "no word of any update: is koval-advisories.timer running on the server?"
+msgstr "brak śladu aktualizacji: czy na serwerze działa koval-advisories.timer?"
+
+#: clients/cli/src/guard.rs
+msgid "the last one, {at}, went well"
+msgstr "ostatnia, {at}, udała się"
+
+#: clients/cli/src/guard.rs
+msgid "the last one, {at}, FAILED; the older copy is in use"
+msgstr "ostatnia, {at}, NIE UDAŁA SIĘ; używana jest starsza kopia"
+
+#: clients/cli/src/guard.rs
+msgid "Alerts:"
+msgstr "Alarmy:"
+
+#: clients/cli/src/guard.rs
+msgid "{count} open: koval guard alerts"
+msgstr "otwarte: {count}, zobacz: koval guard alerts"
+
+#: clients/cli/src/guard.rs
+msgid "none open"
+msgstr "brak otwartych"
+
+#: clients/cli/src/guard.rs
+msgid "Builds:"
+msgstr "Budowania:"
+
+#: clients/cli/src/guard.rs
+msgid "{count} of your builds are from before Guard; nothing is known about their parts"
+msgstr "Twoje budowania sprzed Guarda: {count}; nic nie wiadomo o ich częściach"
+
+#: clients/cli/src/guard.rs
+msgid "  Known today (compared on {date}); at the time of the build it was: {then}\n"
+msgstr "  Stan na dziś (porównano {date}); w chwili budowania było: {then}\n"
 
 #: clients/cli/src/help.rs
 msgid "Arguments"
@@ -711,10 +1089,6 @@ msgstr "Wysyłam pliki .profraw: {count}..."
 #: clients/cli/src/main.rs
 msgid "The server has no plan endpoint; it is older than this CLI."
 msgstr "Ten serwer nie zna polecenia plan; jest starszy niż ten program."
-
-#: clients/cli/src/main.rs
-msgid "the server did not take the recipe: its plan is made without it"
-msgstr "serwer nie przyjął przepisu: ten plan go nie uwzględnia"
 
 #: clients/cli/src/main.rs
 msgid "The server is older than this program. The same can be said with options (--make-arg, --cmake-arg ...)."
@@ -1143,10 +1517,6 @@ msgstr "Flagi, zmienne i argumenty:"
 #: clients/cli/src/render.rs
 msgid "  none\n"
 msgstr "  brak\n"
-
-#: clients/cli/src/render.rs
-msgid "warning:"
-msgstr "uwaga:"
 
 #: clients/cli/src/render.rs
 msgid "Server URL successfully saved: {value}\n"
@@ -2521,8 +2891,8 @@ msgid "Cancel a job: a queued job never starts, a running job is stopped and end
 msgstr "Anuluj zlecenie: czekające nigdy nie ruszy, trwające zostanie zatrzymane i skończy ze stanem `cancelled`. KV-C0002, jeśli już się skończyło"
 
 #: koval --help
-msgid "Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 10 lost to a restart of the server, 14 cancelled"
-msgstr "Pokaż log budowania; --follow pokazuje go na żywo do końca zlecenia (z --json jako NDJSON). Kod wyjścia: 0 gotowe, 1 nieudane, 10 przerwane restartem serwera, 14 anulowane"
+msgid "Print a job's build log; --follow streams it live until the job ends (NDJSON with --json). Exit 0 done, 1 failed, 5 refused by KOVAL Guard, 10 lost to a restart of the server, 14 cancelled"
+msgstr "Pokaż log budowania; --follow pokazuje go na żywo do końca zlecenia (z --json jako NDJSON). Kod wyjścia: 0 gotowe, 1 nieudane, 5 odmowa KOVAL Guarda, 10 przerwane restartem serwera, 14 anulowane"
 
 #: koval --help
 msgid "Stream the log live (Server-Sent Events) until the job ends"
@@ -2561,8 +2931,8 @@ msgid "With pinned keys, accept a job that the server did not sign. A wrong sign
 msgstr "Przy przypiętych kluczach przyjmij zlecenie, którego serwer nie podpisał. Zły podpis nadal jest odrzucany"
 
 #: koval --help
-msgid "Wait until a job finishes (NDJSON events with --json). A server that does not answer is asked again until --timeout. Exit 0 done, 1 failed, 10 lost to a restart of the server, 12 timeout, 14 cancelled"
-msgstr "Czekaj, aż zlecenie się skończy (z --json zdarzenia NDJSON). Serwer, który nie odpowiada, jest pytany ponownie aż do --timeout. Kod wyjścia: 0 gotowe, 1 nieudane, 10 przerwane restartem serwera, 12 minął czas, 14 anulowane"
+msgid "Wait until a job finishes (NDJSON events with --json). A server that does not answer is asked again until --timeout. Exit 0 done, 1 failed, 5 refused by KOVAL Guard, 10 lost to a restart of the server, 12 timeout, 14 cancelled"
+msgstr "Czekaj, aż zlecenie się skończy (z --json zdarzenia NDJSON). Serwer, który nie odpowiada, jest pytany ponownie aż do --timeout. Kod wyjścia: 0 gotowe, 1 nieudane, 5 odmowa KOVAL Guarda, 10 przerwane restartem serwera, 12 minął czas, 14 anulowane"
 
 #: koval --help
 msgid "Give up after this many seconds (job keeps running on the server)"
@@ -2685,12 +3055,16 @@ msgid "SWARog opt-in, such as fma-unfused (repeatable; some change results)"
 msgstr "Zgoda dla SWARoga, np. fma-unfused (można powtarzać; niektóre zmieniają wyniki)"
 
 #: koval --help
+msgid "What KOVAL Guard does with known vulnerabilities: warn, or refuse the build (\"deny\"). It can only be stricter than the server and the project"
+msgstr "Co KOVAL Guard robi ze znanymi lukami: ostrzega (\"warn\") albo odmawia budowania (\"deny\"). Może być tylko surowszy niż serwer i projekt"
+
+#: koval --help
 msgid "The instrumented build of PGO"
 msgstr "Budowanie pomiarowe dla PGO"
 
 #: koval --help
-msgid "Follow the live log, then show the final status. Exit 0 done, 1 failed, 14 cancelled"
-msgstr "Pokazuj log na żywo, a na końcu stan. Kod wyjścia: 0 gotowe, 1 nieudane, 14 anulowane"
+msgid "Follow the live log, then show the final status. Exit 0 done, 1 failed, 5 refused by KOVAL Guard, 14 cancelled"
+msgstr "Pokazuj log na żywo, a na końcu stan. Kod wyjścia: 0 gotowe, 1 nieudane, 5 odmowa KOVAL Guarda, 14 anulowane"
 
 #: koval --help
 msgid "Download the result into this directory when the build is done and unpack it there (implies --wait)"
@@ -2703,6 +3077,78 @@ msgstr "Pokaż w terminalu cały log budowania zamiast jednego zmieniającego si
 #: koval --help
 msgid "Show what a build would do, without building: commit, flags and their origin, SWARog, cache"
 msgstr "Pokaż, co zrobiłoby budowanie, bez budowania: commit, flagi i ich źródło, SWARog, gotowe wyniki"
+
+#: koval --help
+msgid "Known vulnerabilities in what is built: the advisories, a check, alerts, exceptions"
+msgstr "Znane luki w tym, co budujesz: ostrzeżenia, sprawdzenie, alarmy, wyjątki"
+
+#: koval --help
+msgid "The advisories on the server: how old they are, how the last update ended, and the policy"
+msgstr "Ostrzeżenia na serwerze: jak są stare, jak skończyła się ostatnia aktualizacja i jaka jest polityka"
+
+#: koval --help
+msgid "Compare a project with the known advisories without building it. Exit 5 when the policy would refuse the build"
+msgstr "Porównuje projekt ze znanymi ostrzeżeniami, bez budowania. Kod 5, gdy polityka odmówiłaby budowania"
+
+#: koval --help
+msgid "Known advisories in programs that were already built"
+msgstr "Znane ostrzeżenia w programach, które już zbudowano"
+
+#: koval --help
+msgid "Alerts of every user (administrators only)"
+msgstr "Alarmy wszystkich użytkowników (tylko administratorzy)"
+
+#: koval --help
+msgid "Also those that are over"
+msgstr "Także te zakończone"
+
+#: koval --help
+msgid "Accept one advisory for one version of one package in one program, until a day at most 90 days ahead"
+msgstr "Dopuszcza jedno ostrzeżenie dla jednej wersji jednego pakietu w jednym programie, najwyżej na 90 dni"
+
+#: koval --help
+msgid "The advisory, by any of its names, such as RUSTSEC-2026-0707"
+msgstr "Ostrzeżenie, pod dowolną z jego nazw, na przykład RUSTSEC-2026-0707"
+
+#: koval --help
+msgid "The part it is about, with its version, such as fips204@0.5.1"
+msgstr "Część, której dotyczy, z wersją, na przykład fips204@0.5.1"
+
+#: koval --help
+msgid "The last day it is accepted, YYYY-MM-DD"
+msgstr "Ostatni dzień dopuszczenia, RRRR-MM-DD"
+
+#: koval --help
+msgid "Why (10 to 200 characters); kept with every build"
+msgstr "Dlaczego (od 10 do 200 znaków); zapisywane przy każdym budowaniu"
+
+#: koval --help
+msgid "Only for builds of this package (as in `koval build --package`)"
+msgstr "Tylko dla budowań tego pakietu (jak w `koval build --package`)"
+
+#: koval --help
+msgid "Only for builds of this binary (as in `koval build --binary`)"
+msgstr "Tylko dla budowań tego programu (jak w `koval build --binary`)"
+
+#: koval --help
+msgid "For everybody who builds this program (administrators only; the only way when the server's policy is \"deny\")"
+msgstr "Dla wszystkich, którzy budują ten program (tylko administratorzy; jedyny sposób, gdy polityka serwera to \"deny\")"
+
+#: koval --help
+msgid "What is accepted now, with reasons and last days"
+msgstr "Co jest teraz dopuszczone, z powodami i ostatnimi dniami"
+
+#: koval --help
+msgid "Exceptions of every user (administrators only)"
+msgstr "Wyjątki wszystkich użytkowników (tylko administratorzy)"
+
+#: koval --help
+msgid "End an exception now, by its number"
+msgstr "Kończy wyjątek od razu, po numerze"
+
+#: koval --help
+msgid "Also one of somebody else (administrators only)"
+msgstr "Także cudzy (tylko administratorzy)"
 
 #: koval --help
 msgid "Hardware profile of this machine (measured now), or of a saved profile file"

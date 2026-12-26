@@ -903,6 +903,10 @@ msgid "The policy requires this plugin: builds that need it will fail."
 msgstr "Zasady wymagają tej wtyczki: budowania, które jej potrzebują, nie udadzą się."
 
 #: core/server/src/plugins/acts.rs
+msgid "The stored policy cannot be read, so it is not known whether it requires this plugin."
+msgstr "Zapisanych zasad nie da się odczytać, więc nie wiadomo, czy wymagają tej wtyczki."
+
+#: core/server/src/plugins/acts.rs
 msgid "The way back: authorize it again."
 msgstr "Cofnięcie: dopuść ją jeszcze raz."
 
@@ -919,6 +923,10 @@ msgid "The way back: import its package again and authorize it."
 msgstr "Cofnięcie: zaimportuj jej paczkę jeszcze raz i ją dopuść."
 
 #: core/server/src/plugins/acts.rs
+msgid "There is no way back: a key that signed it is no longer active, or its manifest breaks a rule of today, so its package would be refused."
+msgstr "Nie ma cofnięcia: klucz, którym ją podpisano, nie jest już czynny albo jej manifest łamie dzisiejszą regułę, więc jej paczka zostałaby odrzucona."
+
+#: core/server/src/plugins/acts.rs
 msgid "Authorize the plugin {id} {version}, signed by {publisher}. Digest: {digest}"
 msgstr "Dopuść wtyczkę {id} {version}, którą podpisał wydawca {publisher}. Suma: {digest}"
 
@@ -927,12 +935,16 @@ msgid "ATTENTION: this package was blocked. The reason then: {reason}. Your cons
 msgstr "UWAGA: ta paczka była zablokowana. Ówczesny powód: {reason}. Twoja zgoda cofa blokadę, także dla programów zbudowanych z jej udziałem."
 
 #: core/server/src/plugins/acts.rs
-msgid "ATTENTION: it is OLDER than the version in use, {version}."
-msgstr "UWAGA: jest STARSZA niż używana wersja {version}."
-
-#: core/server/src/plugins/acts.rs
 msgid "It replaces the version in use, {version}, which is switched off."
 msgstr "Zastępuje używaną wersję {version}, która zostanie wyłączona."
+
+#: core/server/src/plugins/acts.rs
+msgid "ATTENTION: what is new against that version cannot be shown: the record of it breaks a rule of today."
+msgstr "UWAGA: nie da się pokazać, co jest nowe względem tamtej wersji: jej zapis łamie dzisiejszą regułę."
+
+#: core/server/src/plugins/acts.rs
+msgid "ATTENTION: it is OLDER than the version in use, {version}."
+msgstr "UWAGA: jest STARSZA niż używana wersja {version}."
 
 #: core/server/src/plugins/acts.rs
 msgid "NEW, it may also: {what}"
@@ -1019,6 +1031,10 @@ msgid "Change what builds must use."
 msgstr "Zmień to, czego budowania muszą używać."
 
 #: core/server/src/plugins/acts.rs
+msgid "The policy until now cannot be read."
+msgstr "Dotychczasowych zasad nie da się odczytać."
+
+#: core/server/src/plugins/acts.rs
 msgid "Afterwards: languages in this order: {languages}; required scanners: {scanners}"
 msgstr "Potem: języki w tej kolejności: {languages}; wymagane skanery: {scanners}"
 
@@ -1079,6 +1095,10 @@ msgid "These plugins are blocked by it: {blocks}"
 msgstr "To zablokuje wtyczki: {blocks}"
 
 #: core/server/src/plugins/acts.rs
+msgid "The records of these plugins break a rule of today, so their keys cannot be told; they are blocked too: {blocks}"
+msgstr "Zapisy tych wtyczek łamią dzisiejszą regułę, więc nie wiadomo, jakimi kluczami je podpisano; też zostaną zablokowane: {blocks}"
+
+#: core/server/src/plugins/acts.rs
 msgid "There is no way back: the publisher needs new keys and a new file."
 msgstr "Nie ma cofnięcia: wydawca potrzebuje nowych kluczy i nowego pliku."
 
@@ -1131,8 +1151,8 @@ msgid "This plugin is blocked."
 msgstr "Ta wtyczka jest zablokowana."
 
 #: core/server/src/plugins/mod.rs
-msgid "This plugin was removed. Import its file again."
-msgstr "Ta wtyczka została usunięta. Zaimportuj jej plik jeszcze raz."
+msgid "This plugin was removed. Only its package can bring it back, and only while the keys that signed it are active."
+msgstr "Ta wtyczka została usunięta. Przywrócić ją może tylko jej paczka, i tylko dopóki klucze, którymi ją podpisano, są czynne."
 
 #: core/server/src/plugins/mod.rs
 msgid "Another package is being imported. Try again when it is done."
@@ -1193,6 +1213,10 @@ msgstr "Prośba ma niewłaściwą postać."
 #: core/server/src/plugins/mod.rs
 msgid "The package could not be read within the limits of time and memory."
 msgstr "Paczki nie udało się przeczytać w granicach czasu i pamięci."
+
+#: core/server/src/plugins/mod.rs
+msgid "The server cannot make the sandbox (bwrap) in which it reads packages, and without it it imports nothing. Its administrator: deploy/setup.sh --check"
+msgstr "Serwer nie może zrobić piaskownicy (bwrap), w której czyta paczki, a bez niej niczego nie importuje. Dla jego administratora: deploy/setup.sh --check"
 
 #: core/server/src/plugins/mod.rs
 msgid "The server could not do this. Its own messages say why."

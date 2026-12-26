@@ -98,6 +98,7 @@ repository that the server and the images still reach into (the list above). The
 | API client | `clients/client/` | schema, provenance | cli, panel |
 | Texts for people in many languages | `formats/lang/` | | core, cli, probe, server (the install script); every part and plugin keeps its own `lang/<code>.po` ([translations.md](translations.md)) |
 | CLI for people and for agents (`--json`) | `clients/cli/` | core, schema, provenance, probe (`koval probe`) | |
+| Updater of the public advisories (`koval-server advisories-update`, its own user and systemd timer) | `core/server/src/advisories/update.rs`, `deploy/systemd/` | OSV | KOVAL Guard in the server (`core/server/src/guard.rs`), which only reads the copy ([guard.md](guard.md)) |
 | **The panel** (GUI) | `clients/panel/` | core, schema; drawn by OxiTerm | |
 | Signatures and transparency log | `formats/provenance/` | | server, core, cli |
 | `swarog doctor` (what instructions does this file need?) | `plugins/doctor/` | schema | server, as the scan after a build; people and CI (`action/doctor`) |
@@ -203,7 +204,8 @@ An embedded SQLite database (`KOVAL_DB`):
 5. **rate_limit**: request timestamps per principal and program.
 6. **webhooks**: receiver URLs and HMAC secrets per principal.
 7. **user_cache**: owner (a row of **tokens**) and cache key to a completed job id. Databases of earlier versions also keep `build_cache`, the cache that all users shared; it is not read.
-8. **transparency_log** and **log_checkpoints**: the append-only Merkle log of signed statements and its signed tree heads (`provenance.md`).
+8. **guard_jobs**, **guard_lists**, **guard_exceptions**, **guard_alerts**: the verdict of KOVAL Guard and the list of parts of every job, what is accepted for a time, and known advisories in finished builds ([guard.md](guard.md)).
+9. **transparency_log** and **log_checkpoints**: the append-only Merkle log of signed statements and its signed tree heads (`provenance.md`).
 
 `jobs.build_metadata_json` holds a finished job's build metadata (today the SWARog decision, the host ISA scan and what was lowered), returned as `build_metadata` by the status endpoint.
 
@@ -253,7 +255,7 @@ The cache key is the SHA-256 of canonical JSON over every input of a build. It i
 | the jail helper `koval-jail` and `/etc/koval/jail.conf` (jailed VM mode, the default) | their SHA-256 |
 | the `cargo` that vendors dependencies (`KOVAL_FETCH_SYSROOT`; Rust in a VM) | its SHA-256 |
 
-**Not in the key:** the host's own tools (`bwrap`, `git`, `tar`, `cp`, `python3`, `mkfs.ext4`, `unsquashfs`, `sudo`, `prlimit`), Firecracker and the jailer (the virtual machine monitor, not a compiler; `setup-host.sh` installs a pinned version), and the VM's size (`KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB`). Updating one of them alone keeps the cache.
+**Not in the key:** the policy and the verdict of KOVAL Guard (every job is judged, also one that the cache answers), the host's own tools (`bwrap`, `git`, `tar`, `cp`, `python3`, `mkfs.ext4`, `unsquashfs`, `sudo`, `prlimit`), Firecracker and the jailer (the virtual machine monitor, not a compiler; `setup-host.sh` installs a pinned version), and the VM's size (`KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB`). Updating one of them alone keeps the cache.
 
 **Every user has an own cache.** The owner is not an input of the key: the key is in the plan and in the signed statement, and says nothing about who asked. It is the first half of the primary key of **user_cache**, so a lookup cannot be made without it and one user's entry never replaces another's. The owner is the principal row that already owns jobs: one per Keycloak `sub`, one per legacy API token. The cost is that the same program is built once per user.
 

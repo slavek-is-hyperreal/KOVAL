@@ -49,6 +49,12 @@ impl Rights {
         out
     }
 
+    /// These actions for things of everybody.
+    #[cfg(test)]
+    pub fn for_test(names: &[&str]) -> Rights {
+        Rights { held: names.iter().map(|n| (action(n).expect("an action").name, Scope::All)).collect(), ..Default::default() }
+    }
+
     /// An install pass: its one build and what comes out of it.
     pub fn of_pass() -> Rights {
         Rights { held: ["job.create", "job.read", "artifact.read"].into_iter().map(|a| (a, Scope::Own)).collect(), ..Default::default() }

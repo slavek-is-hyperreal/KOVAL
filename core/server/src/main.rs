@@ -64,6 +64,7 @@ pub mod live;
 pub mod apierr;
 pub mod clock;
 pub mod advisories;
+pub mod guard;
 mod rolemap;
 #[allow(dead_code)]
 pub mod event_log;
@@ -195,9 +196,16 @@ fn main() {
     if args.get(1).map(|s| s.as_str()) == Some("__isa-judge") {
         std::process::exit(isaguard::judge_main(&args[2..]));
     }
+    // The updater of the advisories: another user, no settings, no database.
+    if args.get(1).map(|s| s.as_str()) == Some(advisories::update::SUBCOMMAND) {
+        std::process::exit(advisories::update::command(&args[2..]));
+    }
+    if args.get(1).map(|s| s.as_str()) == Some(guard::CHECK_LOCK) {
+        std::process::exit(guard::check_lock_command(&args[2..]));
+    }
     // Reads one plugin package for an import.
     if args.get(1).map(|s| s.as_str()) == Some(plugins::store::SUBCOMMAND) {
-        std::process::exit(plugins::store::child_main());
+        std::process::exit(plugins::store::child_main(&args[2..]));
     }
     serve(args)
 }
@@ -264,6 +272,15 @@ async fn serve(args: Vec<String>) {
         Err(e) => {
             eprintln!("{}", e.show(koval_lang::Lang::ENGLISH));
             eprintln!("{}", e.show(koval_lang::Lang::find("pl").unwrap_or(koval_lang::Lang::ENGLISH)));
+            std::process::exit(1);
+        }
+    };
+
+    // The copy of the advisories is read once now; a wrong setting ends the start.
+    let guard = match advisories::check::Settings::from_env() {
+        Ok(settings) => guard::share(guard::Guard::open(settings)),
+        Err(e) => {
+            eprintln!("{e}");
             std::process::exit(1);
         }
     };
@@ -449,6 +466,7 @@ async fn serve(args: Vec<String>) {
         tokio::spawn(m.clone().run(shared_conn.clone()));
     }
 
+    guard::alerts::watch(guard, shared_conn.clone());
     write_the_log(logbook.clone(), shared_conn.clone(), engine);
     stop_on_signal(logbook, shared_conn.clone());
 
