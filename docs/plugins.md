@@ -123,8 +123,11 @@ image or drives: run `check`. The VM is the protection, not this command.
 What works: an enabled plugin of the kind `language` whose id is `c` or `rust`
 gives the root image of every build of that language, in place of
 `KOVAL_FC_ROOTFS_C` or `KOVAL_FC_ROOTFS`. The image is copied for each VM and
-compared with the signed manifest on the way; a difference stops the job and
-switches the plugin off.
+compared with the signed manifest on the way; no VM starts with an image that
+differs, and the plugin is switched off. The job then fails, except where the
+image differs only at the second build of a job (with SWARog) and the project
+says `on_violation = "warn"`: the first build is the result then, with a
+warning, and it is not cached.
 
 - The job is written down as one of this plugin, so a block stops it, and its
   result is not given out or reused afterwards. The plugin's digest is in the
@@ -134,7 +137,8 @@ switches the plugin off.
   plugin is removed.
 - It must ask for `source.read`, `hardware.read` and `output.write`, use the
   `fetch` and `flags` of the built-in language, and need no more memory than
-  `KOVAL_FC_MEM_MIB`. Its `detect`, `targets`, `options`, `hooks` and
+  `KOVAL_FC_MEM_MIB`. Its `detect`, `targets`, `options`, `hooks`,
+  `cache_values`, `pgo`, `pass_default`, `hardware_profile_versions` and
   `default_timeout_secs` are not read yet: the server's own values hold.
 - KOVAL's start script runs in the image, as in the server's own images. The
   plugin's `entry` and the protocol of `formats/plugin/PROTOCOL.md` are not used

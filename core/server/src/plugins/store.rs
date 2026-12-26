@@ -47,8 +47,8 @@ pub const SETTING: &str = "KOVAL_PLUGIN_DIR";
 const TIMEOUT: Duration = Duration::from_secs(900);
 const CPU_SECONDS: u64 = 600;
 const ADDRESS_SPACE: u64 = 2 << 30;
-/// Threads and processes together. Counted for the sandbox alone since Linux
-/// 5.14, because it is a user namespace of its own.
+/// Threads and processes together. Tried on Linux 7.0: counted for the
+/// sandbox alone, because it is a user namespace of its own.
 const PROCESSES: u32 = 32;
 const OPEN_FILES: u32 = 64;
 /// The largest answer: a manifest, the signatures, in base64.
@@ -528,9 +528,9 @@ pub fn child_main(args: &[String]) -> i32 {
 /// The sandbox, up to the program that runs in it: no network, no process and
 /// no file of this computer but its system folders, read-only; no capability;
 /// limits of memory and processor time; no byte can be written. (It can empty
-/// the package it was given, by opening it again through /proc/self/fd. That
-/// loses the file in the import folder and brings nothing in: the server
-/// compares what it copies.)
+/// the file it was given, by opening it again through /proc/self/fd: a package
+/// of the import folder, or the stored image of a plugin. That loses the file
+/// and brings nothing in: the server compares what it copies.)
 pub(super) fn sandbox_args() -> Vec<String> {
     let mut a: Vec<String> = ["--unshare-all", "--die-with-parent", "--clearenv", "--new-session", "--cap-drop", "ALL"].map(String::from).to_vec();
     a.extend(crate::fetch::system_dirs());
