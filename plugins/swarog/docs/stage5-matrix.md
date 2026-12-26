@@ -892,116 +892,200 @@ under another rounding or denormal mode; for `generic` rows LLVM assumes the def
 difference is not a SWARog rule. `not run` is what is claimed and was not tested.
 Intrinsics in the state `crash` are not claimed and are not in these counts.
 
-LLVM 18 (lowered and helper intrinsics on core2, pentium-m-m32 and ivybridge, and those LLVM legalises from generic IR (generic) on core2 only; references on the host or SDE -dmr at -O2 and -O0):
+LLVM 18 (core2 of 2026-12-25, pentium-m-m32 of 2026-12-25, ivybridge of 2026-12-22; lowered, helper and generic intrinsics with the plugin of 2026-12-24; references on the host or Intel SDE at -O2 and -O0):
 
 | rung | origin | claimed | ok | mismatch | mismatch-mxcsr | crash | build-failed | oracle-unstable | no-oracle | refused | unsupported | skipped | n/a | not run |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| core2 | lowered, helper | 2406 | 394 | 8 | 125 | 0 | 0 | 56 | 33 | 0 | 2 | 0 | 0 | 1788 |
-| core2 | generic | 2915 | 2705 | 53 | 30 | 0 | 0 | 8 | 102 | 0 | 17 | 0 | 0 | 0 |
+| core2 | lowered, helper | 2406 | 2077 | 108 | 120 | 0 | 0 | 54 | 37 | 0 | 10 | 0 | 0 | 0 |
+| core2 | generic | 2915 | 2735 | 53 | 0 | 0 | 0 | 8 | 102 | 0 | 17 | 0 | 0 | 0 |
 | ivybridge | lowered, helper | 2164 | 267 | 0 | 116 | 0 | 0 | 56 | 9 | 0 | 2 | 0 | 0 | 1714 |
 | ivybridge | generic | 2881 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2881 |
-| pentium-m-m32 | lowered, helper | 2413 | 384 | 8 | 122 | 0 | 0 | 56 | 9 | 0 | 2 | 0 | 0 | 1832 |
-| pentium-m-m32 | generic | 2881 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2881 |
+| pentium-m-m32 | lowered, helper | 2413 | 2084 | 108 | 120 | 0 | 0 | 54 | 37 | 0 | 10 | 0 | 0 | 0 |
+| pentium-m-m32 | generic | 2881 | 2700 | 51 | 18 | 0 | 0 | 4 | 93 | 0 | 15 | 0 | 0 | 0 |
 
 Differences (reproducer of each in `matrix/x86/tested-llvm18.json`):
 
 | result | origin | intrinsic | rungs | NaN only | MXCSR modes |
 |---|---|---|---|---|---|
-| mismatch | generic | `_mm256_add_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm256_add_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm256_mask_add_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm256_mask_add_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm256_mask_mul_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm256_mask_mul_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm256_maskz_add_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm256_maskz_add_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm256_maskz_mul_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm256_maskz_mul_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm256_mul_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm256_mul_ps` | core2 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm256_add_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm256_add_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm256_mask_add_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm256_mask_add_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm256_mask_mul_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm256_mask_mul_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm256_maskz_add_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm256_maskz_add_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm256_maskz_mul_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm256_maskz_mul_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm256_mul_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm256_mul_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
 | mismatch | generic | `_mm256_reduce_add_ph` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm256_reduce_min_ph` | core2 |  | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm256_reduce_min_ph` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
 | mismatch | generic | `_mm256_reduce_mul_ph` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_add_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_add_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_mask_add_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_mask_add_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_mask_mul_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_mask_mul_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_mask_reduce_add_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_mask_reduce_add_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_mask_reduce_mul_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_mask_reduce_mul_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_maskz_add_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_maskz_add_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_maskz_mul_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_maskz_mul_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_mul_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_mul_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_reduce_add_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_reduce_add_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_reduce_min_ph` | core2 |  | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_reduce_mul_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm512_reduce_mul_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_mask_add_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_mask_add_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_mask_add_sd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_mask_add_ss` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_mask_mul_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_mask_mul_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_mask_mul_sd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_mask_mul_ss` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_maskz_add_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_maskz_add_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_maskz_add_sd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_maskz_add_ss` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_maskz_mul_pd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_maskz_mul_ps` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_maskz_mul_sd` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_maskz_mul_ss` | core2 | yes | 0 1 2 3 4 5 6 |
-| mismatch | generic | `_mm_reduce_min_ph` | core2 |  | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_add_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_add_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_mask_add_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_mask_add_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_mask_mul_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_mask_mul_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_mask_reduce_add_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_mask_reduce_add_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_mask_reduce_mul_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_mask_reduce_mul_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_maskz_add_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_maskz_add_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_maskz_mul_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_maskz_mul_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_mul_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_mul_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_reduce_add_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_reduce_add_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_reduce_min_ph` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_reduce_mul_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm512_reduce_mul_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_mask_add_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_mask_add_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_mask_add_sd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_mask_add_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_mask_mul_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_mask_mul_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_mask_mul_sd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_mask_mul_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_maskz_add_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_maskz_add_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_maskz_add_sd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_maskz_add_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_maskz_mul_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_maskz_mul_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_maskz_mul_sd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_maskz_mul_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | generic | `_mm_reduce_min_ph` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_add_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_fmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_fmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_fnmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_fnmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_mask3_fmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_mask3_fmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_mask3_fnmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_mask3_fnmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_mask_add_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_mask_fmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_mask_fmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_mask_fnmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_mask_fnmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_mask_mul_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_maskz_add_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_maskz_fmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_maskz_fmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_maskz_fnmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_maskz_fnmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_maskz_mul_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm256_mul_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_add_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_fmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_fmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_fnmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_fnmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_mask3_fmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_mask3_fmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_mask3_fnmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_mask3_fnmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_mask_add_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_mask_fmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_mask_fmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_mask_fnmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_mask_fnmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_mask_mul_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_maskz_add_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_maskz_fmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_maskz_fmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_maskz_fnmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_maskz_fnmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_maskz_mul_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm512_mul_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
 | mismatch | lowered | `_mm_add_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
 | mismatch | lowered | `_mm_dp_pd` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
 | mismatch | lowered | `_mm_dp_ps` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fmadd_round_sd` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fmadd_round_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fmadd_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fmsub_round_sd` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fmsub_round_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fmsub_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fnmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fnmadd_round_sd` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fnmadd_round_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fnmadd_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fnmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fnmsub_round_sd` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fnmsub_round_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_fnmsub_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask3_fmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask3_fmadd_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask3_fmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask3_fmsub_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask3_fnmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask3_fnmadd_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask3_fnmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask3_fnmsub_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
 | mismatch | lowered | `_mm_mask_add_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fmadd_round_sd` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fmadd_round_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fmadd_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fmsub_round_sd` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fmsub_round_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fmsub_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fnmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fnmadd_round_sd` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fnmadd_round_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fnmadd_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fnmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fnmsub_round_sd` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fnmsub_round_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_mask_fnmsub_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
 | mismatch | lowered | `_mm_mask_mul_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
 | mismatch | lowered | `_mm_maskz_add_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fmadd_round_sd` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fmadd_round_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fmadd_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fmsub_round_sd` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fmsub_round_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fmsub_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fnmadd_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fnmadd_round_sd` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fnmadd_round_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fnmadd_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fnmsub_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fnmsub_round_sd` | core2, pentium-m-m32 |  | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fnmsub_round_ss` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
+| mismatch | lowered | `_mm_maskz_fnmsub_sh` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
 | mismatch | lowered | `_mm_maskz_mul_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
 | mismatch | lowered | `_mm_mul_ph` | core2, pentium-m-m32 | yes | 0 1 2 3 4 5 6 |
-| mismatch-mxcsr | generic | `_mm256_cvtepu32_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm256_cvtepu32_ps` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm256_cvtepu64_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm256_mask_cvtepu32_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm256_mask_cvtepu32_ps` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm256_mask_cvtepu64_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm256_maskz_cvtepu32_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm256_maskz_cvtepu32_ps` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm256_maskz_cvtepu64_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_cvtepu32_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_cvtepu32_ps` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_cvtepu32lo_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_cvtepu64_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_mask_cvt_roundepu32_ps` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_mask_cvt_roundepu64_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_mask_cvtepu32_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_mask_cvtepu32_ps` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_mask_cvtepu32lo_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_mask_cvtepu64_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_maskz_cvt_roundepu32_ps` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_maskz_cvt_roundepu64_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_maskz_cvtepu32_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_maskz_cvtepu32_ps` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm512_maskz_cvtepu64_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm_cvtepu32_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm_cvtepu32_ps` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm_cvtepu64_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm_cvtu64_sd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm_mask_cvtepu32_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm_mask_cvtepu32_ps` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm_mask_cvtepu64_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm_maskz_cvtepu32_pd` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm_maskz_cvtepu32_ps` | core2 |  | 1 |
-| mismatch-mxcsr | generic | `_mm_maskz_cvtepu64_pd` | core2 |  | 1 |
+| mismatch-mxcsr | generic | `_mm256_mask_sqrt_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm256_maskz_sqrt_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm256_reduce_add_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm256_reduce_mul_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm256_sqrt_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm512_mask_sqrt_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm512_maskz_sqrt_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm512_reduce_add_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm512_reduce_mul_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm512_sqrt_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm_mask_sqrt_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm_mask_sqrt_sh` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm_maskz_sqrt_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm_maskz_sqrt_sh` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm_reduce_add_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm_reduce_mul_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm_sqrt_ph` | pentium-m-m32 |  | 1 2 3 |
+| mismatch-mxcsr | generic | `_mm_sqrt_sh` | pentium-m-m32 |  | 1 2 3 |
 | mismatch-mxcsr | helper | `_mm256_fmaddsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | helper | `_mm256_fmsubadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | helper | `_mm256_mask3_fmaddsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
@@ -1011,7 +1095,9 @@ Differences (reproducer of each in `matrix/x86/tested-llvm18.json`):
 | mismatch-mxcsr | helper | `_mm256_maskz_fmaddsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | helper | `_mm256_maskz_fmsubadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | helper | `_mm512_fmaddsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | helper | `_mm512_fmaddsub_round_pd` | core2, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | helper | `_mm512_fmsubadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | helper | `_mm512_fmsubadd_round_pd` | core2, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | helper | `_mm512_mask3_fmaddsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | helper | `_mm512_mask3_fmaddsub_round_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | helper | `_mm512_mask3_fmsubadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
@@ -1032,8 +1118,9 @@ Differences (reproducer of each in `matrix/x86/tested-llvm18.json`):
 | mismatch-mxcsr | helper | `_mm_mask_fmsubadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | helper | `_mm_maskz_fmaddsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | helper | `_mm_maskz_fmsubadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
-| mismatch-mxcsr | lowered | `_mm256_cvtepu32_ph` | core2, pentium-m-m32 |  | 1 |
-| mismatch-mxcsr | lowered | `_mm256_cvtps_ph` | core2, pentium-m-m32 |  | 4 6 |
+| mismatch-mxcsr | lowered | `_mm256_bcstnesh_ps` | core2, pentium-m-m32 |  | 4 6 |
+| mismatch-mxcsr | lowered | `_mm256_cvtneeph_ps` | core2, pentium-m-m32 |  | 4 6 |
+| mismatch-mxcsr | lowered | `_mm256_cvtneoph_ps` | core2, pentium-m-m32 |  | 4 6 |
 | mismatch-mxcsr | lowered | `_mm256_fmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm256_fmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm256_fnmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
@@ -1042,20 +1129,22 @@ Differences (reproducer of each in `matrix/x86/tested-llvm18.json`):
 | mismatch-mxcsr | lowered | `_mm256_mask3_fmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm256_mask3_fnmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm256_mask3_fnmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
-| mismatch-mxcsr | lowered | `_mm256_mask_cvtepu32_ph` | core2, pentium-m-m32 |  | 1 |
 | mismatch-mxcsr | lowered | `_mm256_mask_fmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm256_mask_fmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm256_mask_fnmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm256_mask_fnmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
-| mismatch-mxcsr | lowered | `_mm256_maskz_cvtepu32_ph` | core2, pentium-m-m32 |  | 1 |
 | mismatch-mxcsr | lowered | `_mm256_maskz_fmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm256_maskz_fmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm256_maskz_fnmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm256_maskz_fnmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm512_fmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | lowered | `_mm512_fmadd_round_pd` | core2, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm512_fmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | lowered | `_mm512_fmsub_round_pd` | core2, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm512_fnmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | lowered | `_mm512_fnmadd_round_pd` | core2, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm512_fnmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | lowered | `_mm512_fnmsub_round_pd` | core2, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm512_mask3_fmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm512_mask3_fmadd_round_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm512_mask3_fmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
@@ -1080,8 +1169,9 @@ Differences (reproducer of each in `matrix/x86/tested-llvm18.json`):
 | mismatch-mxcsr | lowered | `_mm512_maskz_fnmadd_round_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm512_maskz_fnmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm512_maskz_fnmsub_round_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
-| mismatch-mxcsr | lowered | `_mm_cvtps_ph` | core2, pentium-m-m32 |  | 4 6 |
-| mismatch-mxcsr | lowered | `_mm_cvtu32_sh` | pentium-m-m32 |  | 1 |
+| mismatch-mxcsr | lowered | `_mm_bcstnesh_ps` | core2, pentium-m-m32 |  | 4 6 |
+| mismatch-mxcsr | lowered | `_mm_cvtneeph_ps` | core2, pentium-m-m32 |  | 4 6 |
+| mismatch-mxcsr | lowered | `_mm_cvtneoph_ps` | core2, pentium-m-m32 |  | 4 6 |
 | mismatch-mxcsr | lowered | `_mm_fmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_fmadd_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_fmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
@@ -1101,28 +1191,28 @@ Differences (reproducer of each in `matrix/x86/tested-llvm18.json`):
 | mismatch-mxcsr | lowered | `_mm_mask3_fnmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_mask3_fnmsub_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_mask_fmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
-| mismatch-mxcsr | lowered | `_mm_mask_fmadd_round_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | lowered | `_mm_mask_fmadd_round_sd` | ivybridge |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_mask_fmadd_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_mask_fmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
-| mismatch-mxcsr | lowered | `_mm_mask_fmsub_round_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | lowered | `_mm_mask_fmsub_round_sd` | ivybridge |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_mask_fmsub_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_mask_fnmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
-| mismatch-mxcsr | lowered | `_mm_mask_fnmadd_round_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | lowered | `_mm_mask_fnmadd_round_sd` | ivybridge |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_mask_fnmadd_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_mask_fnmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
-| mismatch-mxcsr | lowered | `_mm_mask_fnmsub_round_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | lowered | `_mm_mask_fnmsub_round_sd` | ivybridge |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_mask_fnmsub_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_maskz_fmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
-| mismatch-mxcsr | lowered | `_mm_maskz_fmadd_round_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | lowered | `_mm_maskz_fmadd_round_sd` | ivybridge |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_maskz_fmadd_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_maskz_fmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
-| mismatch-mxcsr | lowered | `_mm_maskz_fmsub_round_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | lowered | `_mm_maskz_fmsub_round_sd` | ivybridge |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_maskz_fmsub_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_maskz_fnmadd_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
-| mismatch-mxcsr | lowered | `_mm_maskz_fnmadd_round_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | lowered | `_mm_maskz_fnmadd_round_sd` | ivybridge |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_maskz_fnmadd_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_maskz_fnmsub_pd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
-| mismatch-mxcsr | lowered | `_mm_maskz_fnmsub_round_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
+| mismatch-mxcsr | lowered | `_mm_maskz_fnmsub_round_sd` | ivybridge |  | 1 2 3 4 5 6 |
 | mismatch-mxcsr | lowered | `_mm_maskz_fnmsub_sd` | core2, ivybridge, pentium-m-m32 |  | 1 2 3 4 5 6 |
 
 LLVM 19: not run.

@@ -1,11 +1,11 @@
 {
-  "source_commit": "7c7bf519f915ea66df596f100af5213c7d127b3b",
-  "source_sha256": "91bf3633000ea11df0f6b56ef415d694a648eb8ed383a9b4eb6f50ab579db05c",
+  "source_commit": "38cb4ec1420c6b7672cba735b03a1f088464553c",
+  "source_sha256": "22e97bde14dc54fb995b9840f5e6b3a32539ccee17e7bac884c98cc952255feb",
   "toolchain": "cargo 1.101.0 (6b5fa4792 2026-12-16)",
   "binaries": {
-    "probe_aarch64": "541a4b62bcbe3033f4c1016a4aa4b68af957dc01074fa1bd7bf18760cd4ae5c0",
-    "probe_armv6": "058f6d6cdb0c069a0a25783daa60c182ab59e11ee2f41a4261b13282bc003802",
-    "probe_i686": "73f7d30d941c3adfbe5e01c314c4a3915e8b190f3d0a361a13a63b58a4e0b26f",
-    "probe_x86_64": "3f5636f3e13bf3b5ab28b4bf24244e6920dc78353ebb40ea1aab0d9c95c99940"
+    "probe_aarch64": "425b053dbc9e8fe9599387cdc90f496d42bcc039ba337665e6f7fc797ad15ba3",
+    "probe_armv6": "18e568c08e133f85f2835687484da0a2e668552883be7934af0944a8f4d65657",
+    "probe_i686": "2ae54c3fbfbcb9c134a9bcb56fe6a14af1a8d5e9cd66e655c40f0ac14637a14a",
+    "probe_x86_64": "1fea86f71058d3e47acda2c194b78f28dea8b56e4bd1315e370428cee60b4b2d"
   }
 }

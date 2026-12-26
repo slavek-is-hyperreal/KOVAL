@@ -47,6 +47,8 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 | `DELETE /admin/tokens/{id}` | `account.block:all` | |
 | `POST /admin/tokens/{id}/restore` | `rights.grant:all` | |
 | `/admin/access/invitations`, `/admin/access/requests` | `invite.write:all` | |
+| `GET /admin/plugins`, `GET` and `DELETE /admin/plugins/{digest}`, `POST /admin/plugins/import` | `plugin.import:all` | [Plugins](#plugins) |
+| `POST /admin/plugins/{digest}/disable` | `plugin.stop:all` | |
 
 - Any program may *ask* for a dangerous act with `POST /acts`, for a person whose roles have it: [frontends.md](frontends.md).
 - `koval-admin` has all of these; a role of your own can have some, such as an auditor with `job.read:all` ([roles.md](roles.md)).
@@ -58,6 +60,22 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 |---|---|---|
 | `GET /admin/events` | `audit.read:all` | `GET /events`, of everybody |
 | `GET /admin/build/{id}/events` | `audit.read:all` | `GET /build/{id}/events`, with what everybody did to it |
+
+### Plugins
+A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)). **An import gives it no right:** it waits until an administrator consents, and what waits never runs. Builds do not use such plugins yet. Consent, block, removal, publishers and the policy are dangerous acts: a program asks for them with `POST /acts`, and a person approves them in KOVAL itself ([frontends.md](frontends.md)). Nobody can approve yet, so a new server knows no publisher and refuses every import.
+
+| Request | Answer |
+|---|---|
+| `GET /plugins` (`plugin.read`) | the enabled plugins: `id`, `version`, `digest`, `kind`, `publisher`, `name`, `summary`, `license` |
+| `GET /admin/plugins` | every plugin with its `state` (`waiting`, `enabled`, `disabled`, `blocked`, `removed`) and `why`; `publishers`; `policy` |
+| `GET /admin/plugins/{digest}` | one, with its `manifest`, the `difference` to the version in use and the newest 200 `jobs` it took part in |
+| `POST /admin/plugins/import` `{"file": "doctor-0.1.0.kovalplugin"}` | `201` with the `digest`. `file` is the name of a file that somebody has put into the import folder of the server (`KOVAL_PLUGIN_DIR/import`, by default `plugin-store/import` beside the database), never a path or an address. One import at a time; at most 4 packages and 4 GiB wait |
+| `DELETE /admin/plugins/{digest}` | `204`: throws away a package that waits |
+| `POST /admin/plugins/{digest}/disable` | `204`: switched off; running jobs end with it, new ones do not get it |
+
+A refusal has two fields more: `reason`, one word for programs (`known`, `busy`, `too_many_waiting`, `no_room`, `package`, `other_publisher`, `state` ...), and `text` with `en` and `pl`. The status is `409` when the state of the server is the reason, `422` when the package is.
+
+The program of a build in which a plugin took part that is blocked now is answered with `409` and `reason` `blocked_plugin`. Whoever wants it all the same asks for that one job with `?accept_blocked=true`; this is written into the event log. `GET /build/{id}/status` names such plugins in `blocked_plugins`.
 
 ### Error Bodies
 Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
@@ -1101,7 +1119,7 @@ All values are validated before rendering and rejected with **400 Bad Request** 
   At most 10 names of each kind are shown, then a number; `l` shows all. Without a terminal nothing is installed, and the script prints the line that accepts: `curl ... | KOVAL_INSTALL_REPLACE='ls files:0123456789abcdef0123456789abcdef' sh`. Up to 10 commands stand there by their names; everything else is one word, made from the SHA-256 of exactly that list, the server and the project, so it accepts no other list. The files the script installs are written down (SHA-256, server, project, path) in `~/.local/state/koval/installed-files`, with `sudo` in `/var/lib/koval-installer/files`. What still agrees with a line there is updated without a question. An existing link is replaced, not written through; a directory in the place of a file, or the reverse, ends the script before anything is installed.
 - **Nothing is run.** While it installs, the script starts no program of the archive.
 - **Addresses.** Everything is asked for at the server's own address. A redirect ends the script. BusyBox `wget` follows redirects by itself, so there the first request holds no secret and must come back without a redirect; a server that redirects only later requests is not noticed before they were sent on. A BusyBox `wget` without the option `-S`, used with `http_proxy`, shows no redirect at all. `~/.curlrc` is not read; proxies are taken from the environment.
-- **An end in the middle.** A script that arrived in part does nothing. When it is stopped (Ctrl+C, a closed terminal, `kill`), it removes its temporary folder and ends with that signal.
+- **An end in the middle.** A script that arrived in part does nothing. When it is stopped (Ctrl+C, a closed terminal, `kill`), it removes its temporary folder and ends with that signal. When the shell is bash and no longer reacts to Ctrl+C, it is killed after 5 seconds; then a half-copied `*.koval-new` file can stay beside the target.
 - **Words of the server.** The message of a failed build and other answers are printed without control characters; characters other than ASCII and the letters U+00C0 to U+017F are shown as `?`.
 - **Restart of the server.** A status request that fails is repeated, up to 60 times with 2 seconds between them.
 

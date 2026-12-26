@@ -123,16 +123,17 @@ def operand_class(t):
 
 
 def index_param(name, entry):
-    """The parameter of a gather or scatter that holds indices: the first integer vector that is
-    not the pass-through, i.e. the one after the base pointer (and after the mask of a scatter)."""
+    """The parameter of a gather or scatter that holds indices: the first integer vector after the base
+    pointer, or, where the pointer comes last (AVX-512 gathers), the last one before it."""
     if not re.search(r"gather|scatter", name):
         return None
     ptr = next((i for i, p in enumerate(entry["params"]) if p["kind"] == "ptr"), None)
     if ptr is None:
         return None
-    for i in range(ptr + 1, len(entry["params"])):
+    for i in [*range(ptr + 1, len(entry["params"])), *range(ptr - 1, -1, -1)]:
         p = entry["params"][i]
-        if re.match(r"__m(64|128|256|512)i", p["type"].replace("const ", "")):
+        # clang 18 declares the indices of _mm512_i32gather_ps as floats
+        if re.match(r"__m(64|128|256|512)" + ("" if i < ptr else "i"), p["type"].replace("const ", "")):
             return i, "C_IDX64" if re.search(r"i64(gather|scatter)", name) else "C_IDX32"
     return None
 
@@ -416,7 +417,7 @@ def oracle_chip(entry, host, sde):
         return "native"
     if need & AMD_ONLY or not sde:
         return None
-    return NEWEST
+    return "tgl" if "avx512vp2intersect" in need else NEWEST  # the newest chips lost it
 
 
 def lane_width(name):
@@ -477,7 +478,7 @@ def compare(name, index, ran, lowered, refs, dumps):
     low, ref2, ref0 = (dumps(w, examined) for w in ("low", "ref2", "ref0"))
     width = lane_width(name)
     step = 2 * (width or 1)
-    failing, unstable_cases, nan_only, first = set(), 0, bool(width), None
+    failing, unstable_cases, nan_only, first, real = set(), 0, bool(width), None, {}
     for key in sorted(ref2):
         a, b, c = low.get(key), ref2[key], ref0.get(key)
         if a is None or c is None:
@@ -491,12 +492,14 @@ def compare(name, index, ran, lowered, refs, dumps):
             x, y, z = a["out"][k:k + step], b["out"][k:k + step], c["out"][k:k + step]
             if x != y and x != z:
                 bad = True
-                if nan_only and not (is_nan(x, width) and is_nan(y, width)):
+                if not (width and is_nan(x, width) and is_nan(y, width)):
                     nan_only = False
+                    real.setdefault(key[:2], key)
         if bad:
             failing.add(key)
             if a["mem"] != b["mem"]:
                 nan_only = False
+                real.setdefault(key[:2], key)
             # the reproducer: the default mode first
             if first is None or (key[1] != 0, key) < (first[1] != 0, first):
                 first = key
@@ -514,6 +517,12 @@ def compare(name, index, ran, lowered, refs, dumps):
            "variants": sorted({k[0] for k in (default or bad_keys)}), "modes": sorted({k[1] for k in bad_keys}),
            "failing_cases": len(failing), "keys_differing": len(differ), "keys_examined": len(examined),
            "_failing": failing | {(v, m, -1) for v, m in hidden}}
+    # [immediate variant, MXCSR mode] with a difference that is not one not-a-number for another, one case of the first
+    row["real"] = [list(k) for k in sorted(set(real) | set(hidden))][:40]
+    if real:
+        k = real[min(real, key=lambda q: (q[1] != 0, q))]
+        row["real_case"] = {"variant": k[0], "mxcsr_mode": k[1], "inputs": low[k]["in"],
+                            "lowered": low[k]["out"], "native": ref2[k]["out"]}
     if unstable_cases:
         row["unstable_cases"] = unstable_cases
     if first:

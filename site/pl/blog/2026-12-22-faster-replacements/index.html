@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Pięć szybszych zamienników brakujących instrukcji - KOVAL</title>
 <meta name="description" content="Zamienniki w SWARogu były poprawne, ale część z nich wolna. Co przyspieszyło, jak to sprawdzono i dlaczego dokładny BitNet nie ruszył z miejsca.">
 <link rel="canonical" href="https://koval.slavekm.pl/pl/blog/2026-12-22-faster-replacements/">
@@ -13,18 +14,29 @@
 <link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
 <link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/logo/icon-180.png">
-<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="pl_PL">
+<meta property="og:title" content="Pięć szybszych zamienników brakujących instrukcji - KOVAL">
+<meta property="og:description" content="Zamienniki w SWARogu były poprawne, ale część z nich wolna. Co przyspieszyło, jak to sprawdzono i dlaczego dokładny BitNet nie ruszył z miejsca.">
+<meta property="og:url" content="https://koval.slavekm.pl/pl/blog/2026-12-22-faster-replacements/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-pl.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: na komputer, który masz">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<nav class="projects" aria-label="Projekty">Projekty: <a href="https://slavekm.pl/pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a><a href="/pl/" aria-current="true">KOVAL</a></nav>
+<a class="skip" href="#main">Przejdź do treści</a>
 <header>
-  <a class="brand" href="/pl/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
-  <nav><a href="/pl/blog/" aria-current="true">Blog</a><a href="/pl/compat/">Zgodność</a><a href="/pl/roadmap/">Roadmapa</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/blog/2026-12-22-faster-replacements/" hreflang="en" lang="en">English</a></nav>
+  <a class="logo" href="/pl/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/pl/start/">Zacznij</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/pl/start/">Zacznij</a></li><li><a href="/pl/compat/">Czy zadziała?</a></li><li><a href="/pl/trust/">Bezpieczeństwo</a></li><li><a href="/pl/blog/" aria-current="true">Blog</a></li><li><a href="/blog/2026-12-22-faster-replacements/" hreflang="en" lang="en">English</a></li></ul></nav>
 </header>
-<main>
-<p class="crumbs"><a href="/pl/blog/">Blog deweloperski</a></p>
+<main id="main">
+<div class="k-flow"><p class="crumbs"><a href="/pl/blog/">Blog deweloperski</a></p>
 <h1>Pięć szybszych zamienników brakujących instrukcji</h1>
 <p class="byline">Sławek Majcher &middot; <time datetime="2026-12-22T08:07:00+01:00">22 grudnia 2026, 08:07</time></p>
 <article class="post-body">
@@ -38,7 +50,7 @@
 <li>Mnożenie z dodawaniem i jednym zaokrągleniem (FMA) na liczbach float: krótka ścieżka dla prawie wszystkich danych, wolna i dokładna tylko w rzadkich przypadkach.</li>
 </ol>
 <p>Wszystkie czasy zmierzono na jednym procesorze Ivy Bridge i5-3450 z LLVM 19. Wiersze dla Core 2 to kod zbudowany pod ten procesor i uruchomiony na i5, a nie pomiar prawdziwego Core 2.</p>
-<div class="table-scroll" tabindex="0"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabela"><table>
 <tr><th>Operacja, ns na instrukcję</th><th>Zbudowane pod</th><th>Przed</th><th>Po</th></tr>
 <tr><td><code>vpermd</code>, 256 bitów</td><td>Ivy Bridge</td><td>3,72</td><td>1,91</td></tr>
 <tr><td><code>psadbw</code>, 256 bitów</td><td>Core 2</td><td>6,16</td><td>0,97</td></tr>
@@ -51,7 +63,7 @@
 <p>Są też granice. Flagi wyjątków nie są odtwarzane. FMA jest dokładne w domyślnym trybie zaokrąglania, do najbliższej wartości. Pozostałe tryby zaokrąglania i ustawienie traktujące liczby zdenormalizowane jak zera nie są objęte tą gwarancją.</p>
 <h2>Gdzie nic nie przyspieszyło</h2>
 <p>Testem był model Microsoftu BitNet b1.58 2B-4T, generowanie 32 tokenów, pięć przeplatanych serii.</p>
-<div class="table-scroll" tabindex="0"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Tabela"><table>
 <tr><th>Wersja, tokeny na sekundę (mediana)</th><th>Przed</th><th>Po</th></tr>
 <tr><td>dokładne FMA</td><td>1,92 (od 1,85 do 1,93)</td><td>1,88 (od 1,86 do 1,90)</td></tr>
 <tr><td>opcja <code>fma-unfused</code></td><td>10,62 (od 10,32 do 11,71)</td><td>12,39 (od 11,43 do 12,52)</td></tr>
@@ -60,8 +72,12 @@
 <p>Opcja <code>fma-unfused</code> zaokrągla dwa razy zamiast raz, więc jej wyniki różnią się od wyników procesora z FMA. Trzeba ją włączyć ręcznie. Przy dokładnych obliczeniach model nie przyspieszył, choć zmienione funkcje mierzone osobno są od 1,6 do 1,7 raza szybsze. Przyczyna nie jest jeszcze znana.</p>
 <p>Pełne tabele są w pliku <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/4faacba/swarog/docs/fast-lowerings.md">fast-lowerings.md</a>.</p>
 </article>
-<p class="post-links"><a href="/pl/blog/">Wszystkie wpisy</a> &middot; <a class="feed" href="/pl/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Kanał Atom</a> / <a class="feed" href="/pl/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>Kanał RSS</a></p>
+<p class="post-links"><a href="/pl/blog/">Wszystkie wpisy</a> &middot; <a class="feed" href="/pl/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Kanał Atom</a> / <a class="feed" href="/pl/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>Kanał RSS</a></p></div>
 </main>
-<footer>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia. <a href="https://slavekm.pl/pl/">slavekm.pl</a></footer>
+<footer>
+<ul><li><a href="/pl/roadmap/">Roadmapa</a></li><li><a href="/pl/help/">Pomoc i zgłoszenia</a></li><li><a href="/pl/brand/">Księga znaku</a></li><li><a href="/pl/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a> (po angielsku)</li></ul>
+<p>Inne projekty</p><ul class="others"><li><a href="https://slavekm.pl/pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a></li></ul>
+<p>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.</p>
+</footer>
 </body>
 </html>

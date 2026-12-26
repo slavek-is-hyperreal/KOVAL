@@ -20,7 +20,7 @@ fn every_event_is_a_sentence_in_both_languages() {
     let mut log = Log::default();
     let mut own_words = Vec::new();
     for event in samples() {
-        let r: Record = serde_json::from_str(&log.add(&Entry { plugin: None, ..entry() }, &event)).unwrap();
+        let r: Record = serde_json::from_str(&log.add(&Entry { plugin: entry().plugin.filter(|_| event.name().starts_with("plugin.")), ..entry() }, &event)).unwrap();
         for view in [View::Own, View::Everybody] {
             let t = tell(&r, view);
             let (en, polish) = (counted(&t).show(Lang::ENGLISH), counted(&t).show(pl));
@@ -37,8 +37,8 @@ fn every_event_is_a_sentence_in_both_languages() {
     }
     own_words.sort();
     own_words.dedup();
-    // Events of plugins are told in the server's own words until they are written.
-    assert!(own_words.iter().all(|e| e.starts_with("plugin.") || e.starts_with("publisher.") || ["start", "end", "permission.used", "file.in", "file.out", "answer", "refused", "send.asked", "send.done", "send.refused", "limit.hit", "says", "says.dropped"].contains(&e.as_str())), "{own_words:?}");
+    // What a plugin does while it runs is told in the server's own words until it is written.
+    assert!(own_words.iter().all(|e| ["start", "end", "permission.used", "file.in", "file.out", "answer", "refused", "send.asked", "send.done", "send.refused", "limit.hit", "says", "says.dropped"].contains(&e.as_str())), "{own_words:?}");
 }
 
 fn view_names_nobody(r: &Record) -> bool {
@@ -96,4 +96,15 @@ fn the_same_question_again_is_told_once() {
     assert_eq!(told.iter().map(|t| t.times).collect::<Vec<_>>(), [3, 1, 1, 1, 1, 1]);
     assert_eq!(counted(&told[0]).show(Lang::ENGLISH), "request allowed: reading a build and its log (3 times)");
     assert_eq!(told[0].time, tell(&lines[2], View::Everybody).time);
+}
+
+#[test]
+fn a_plugin_is_named_with_its_version() {
+    let mut log = Log::default();
+    let r: Record = serde_json::from_str(&log.add(&entry(), &Event::PluginBlock {})).unwrap();
+    let (id, version) = (r.plugin.clone().unwrap(), r.version.clone().unwrap());
+    assert_eq!(tell(&r, View::Everybody).what.show(Lang::ENGLISH), format!("plugin {id} {version} BLOCKED"));
+    let policy = Event::Changed { kind: Subject::Policy, what: Ident::new("plugins").unwrap() };
+    let r: Record = serde_json::from_str(&log.add(&Entry { plugin: None, ..entry() }, &policy)).unwrap();
+    assert!(tell(&r, View::Everybody).what.show(Lang::ENGLISH).contains("policy"));
 }
