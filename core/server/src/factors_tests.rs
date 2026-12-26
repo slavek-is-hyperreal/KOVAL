@@ -230,7 +230,8 @@ impl Net {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_at_once_with_one_code() {
     let n = net().await;
-    for round in 1..=10 {
+    // One fewer than a person may have, so that the second one is refused for its code.
+    for round in 1..crate::factors::COMPUTERS {
         let code = n.code("anna");
         let (a, b) = (FactorKey::generate().unwrap(), FactorKey::generate().unwrap());
         let (x, y) = tokio::join!(n.add("anna", &a, &code), n.add("anna", &b, &code));
@@ -300,7 +301,7 @@ async fn right_after_a_start_a_new_proof_is_asked_for() {
     assert_eq!((status, no["reason"].as_str()), (429, Some("wait")), "{no}");
     let wait = no["wait"].as_i64().unwrap();
     assert!((1..=15).contains(&wait), "{no}");
-    let body = n.body("anna", &key, &code, ADDRESS, crate::clock::unix_now() + 10);
+    let body = n.body("anna", &key, &code, ADDRESS, crate::clock::unix_now() + 11);
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert_eq!(n.send("POST", "/factors/computers", &n.token("anna", &[]), body.clone()).await.0, 403, "no role, no factor");
     assert_eq!(n.send("POST", "/factors/computers", &n.token("anna", &["koval-admin"]), body).await.0, 201);

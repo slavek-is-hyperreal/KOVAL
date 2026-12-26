@@ -3,16 +3,19 @@
 //! signature.
 #![cfg(target_os = "linux")]
 
+#[path = "terminal/mod.rs"]
+mod terminal;
+
 use base64::Engine as _;
 use koval_provenance::proof::{Act, ActProof, Person};
-use std::io::{Read, Write};
-use std::os::fd::{FromRawFd as _, OwnedFd};
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::CommandExt as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use terminal::{on_a_terminal, request, Dir};
 
 const PASSWORD: &str = "correct horse battery";
 const CODE: &str = "ABCD-EFGH";
@@ -28,6 +31,8 @@ enum Next {
     Lost,
     /// The answer is lost and the key was not taken.
     Gone,
+    /// It answers that it takes nothing now.
+    Down,
 }
 
 struct World {
@@ -37,24 +42,6 @@ struct World {
     next: Arc<Mutex<Vec<Next>>>,
     bodies: Arc<Mutex<Vec<String>>>,
     keys: Arc<Mutex<Vec<String>>>,
-}
-
-fn request(c: &mut std::net::TcpStream) -> Option<(String, String)> {
-    let (mut buf, mut tmp) = (Vec::new(), [0u8; 4096]);
-    loop {
-        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            let head = String::from_utf8_lossy(&buf[..end]).to_string();
-            let length = head.to_lowercase().lines().find_map(|l| l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
-            if buf.len() >= end + 4 + length {
-                let first: Vec<&str> = head.split_whitespace().take(2).collect();
-                return Some((first.join(" "), String::from_utf8_lossy(&buf[end + 4..]).to_string()));
-            }
-        }
-        match c.read(&mut tmp) {
-            Ok(n) if n > 0 => buf.extend_from_slice(&tmp[..n]),
-            _ => return None,
-        }
-    }
 }
 
 impl World {
@@ -94,6 +81,7 @@ impl World {
                         match now {
                             Next::Wait => refused(429, "wait"),
                             Next::Gone => continue,
+                            Next::Down => (503, serde_json::json!({"schema": 1, "code": "KV-L0001", "message": "the event log cannot be written"})),
                             _ if !good => refused(403, "proof"),
                             _ if !right => refused(403, "code"),
                             _ => {
@@ -115,82 +103,11 @@ impl World {
     }
 }
 
-struct Dir(PathBuf);
-impl Dir {
-    fn new() -> Dir {
-        let d = std::env::temp_dir().join(format!("koval-cli-computer-{}-{:?}", std::process::id(), Instant::now()).replace([' ', '{', '}', ':', ','], ""));
-        std::fs::create_dir_all(&d).unwrap();
-        Dir(d)
-    }
-    /// The key files, with nothing else beside them.
-    fn keys(&self) -> Vec<PathBuf> {
-        std::fs::read_dir(self.0.join("keys")).map(|all| all.map(|f| f.unwrap().path()).collect()).unwrap_or_default()
-    }
-}
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn koval(d: &Path, w: &World, args: &[&str]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_koval"));
     c.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", d).env("KOVAL_LANG", "en").env("KOVAL_TOKEN", "a-token");
     c.env("KOVAL_CONFIG", d.join("config.json")).env("KOVAL_SERVER", &w.base).args(args);
     c
-}
-
-/// Runs `koval` with a terminal of its own. Each step waits for a text and
-/// then types. Returns the exit code and all that stood on the terminal.
-fn on_a_terminal(mut c: Command, steps: &[(&str, &str)]) -> (Option<i32>, String) {
-    let (mut master, mut slave) = (0, 0);
-    // SAFETY: both are places for one descriptor; the rest may be null.
-    assert_eq!(unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) }, 0);
-    // SAFETY: openpty has just given them to us alone.
-    let (master, slave) = unsafe { (std::fs::File::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    c.stdin(slave.try_clone().unwrap()).stdout(slave.try_clone().unwrap()).stderr(slave.try_clone().unwrap());
-    // SAFETY: only calls that are allowed between fork and exec.
-    unsafe {
-        c.pre_exec(|| if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
-    }
-    let mut child = c.spawn().unwrap();
-    drop((c, slave));
-    let seen = Arc::new(Mutex::new(String::new()));
-    let (mut from, into) = (master.try_clone().unwrap(), seen.clone());
-    let reader = std::thread::spawn(move || {
-        let mut buf = [0u8; 4096];
-        while let Ok(n @ 1..) = from.read(&mut buf) {
-            into.lock().unwrap().push_str(&String::from_utf8_lossy(&buf[..n]));
-        }
-    });
-    let (mut to, mut at) = (master, 0);
-    let end = Instant::now() + Duration::from_secs(60);
-    for (wait_for, typed) in steps {
-        loop {
-            let now = seen.lock().unwrap().clone();
-            if let Some(i) = now[at..].find(wait_for) {
-                at += i + wait_for.len();
-                break;
-            }
-            assert!(child.try_wait().unwrap().is_none() && Instant::now() < end, "no {wait_for:?} in {now}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        // The prompt stands before the terminal is read.
-        std::thread::sleep(Duration::from_millis(100));
-        to.write_all(typed.as_bytes()).unwrap();
-        to.write_all(b"\r").unwrap();
-    }
-    let status = loop {
-        if let Some(s) = child.try_wait().unwrap() {
-            break s;
-        }
-        assert!(Instant::now() < end, "it does not end: {}", seen.lock().unwrap());
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    drop(to);
-    let _ = reader.join();
-    let all = seen.lock().unwrap().clone();
-    (status.code(), all)
 }
 
 const ADD: &[(&str, &str)] = &[("Password", PASSWORD), ("again", PASSWORD), ("administrator:", "abcd efgh")];
@@ -223,6 +140,9 @@ fn this_computer_is_added() {
     // A second key for the same server is not made over the first one.
     let (code, seen) = on_a_terminal(koval(&d.0, &w, &["computer", "add"]), &[]);
     assert!(code != Some(0) && seen.contains("already has a key"), "{seen}");
+    // With what helps when that key is one the server never took.
+    let seen = seen.replace(['\r', '\n'], "");
+    assert!(seen.contains("koval computer list") && seen.contains(files[0].to_str().unwrap()), "{seen}");
 }
 
 /// An agent or a script gets an error at once, never a question.
@@ -300,6 +220,15 @@ fn a_lost_answer_does_not_lose_the_key() {
     w.next.lock().unwrap().push(Next::Gone);
     let (code, seen) = on_a_terminal(koval(&d.0, &w, &["computer", "add"]), ADD);
     assert!(code != Some(0) && d.keys().len() == 1 && seen.contains("koval computer list"), "{seen}");
+}
+
+/// A server that says it takes nothing has not taken the key.
+#[test]
+fn a_server_that_takes_nothing_now_leaves_no_key_behind() {
+    let (w, d) = (World::start(), Dir::new());
+    w.next.lock().unwrap().push(Next::Down);
+    let (code, seen) = on_a_terminal(koval(&d.0, &w, &["computer", "add"]), ADD);
+    assert!(code != Some(0) && d.keys().is_empty() && !seen.contains("koval computer list"), "{seen}");
 }
 
 /// Ctrl+C at a password ends the command and gives the terminal back.

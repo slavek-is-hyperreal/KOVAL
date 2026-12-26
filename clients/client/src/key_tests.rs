@@ -285,7 +285,8 @@ fn files_that_others_can_reach_and_no_files() {
         let r = LockedKey::read(&path);
         assert!(if fine { r.is_ok() } else { matches!(r, Err(KeyError::Open(_))) }, "{mode:o}");
     }
-    assert!(matches!(LockedKey::read(&d.0), Err(KeyError::Io(_))));
+    std::fs::create_dir(d.0.join("folder")).unwrap();
+    assert!(matches!(LockedKey::read(&d.0.join("folder")), Err(KeyError::Io(_))));
     assert!(matches!(LockedKey::read(&d.0.join("none")), Err(KeyError::Io(_))));
     // Root is not the owner of somebody's file.
     assert!(only_for(0o100600, 1000, 1000) && only_for(0o100400, 0, 0));

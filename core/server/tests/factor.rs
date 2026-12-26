@@ -357,6 +357,7 @@ fn the_command_shows_nothing_strange_from_the_database() {
         ("'address'", "http://evil.invalid"),
         ("'issuer'", "https://id.example/\u{1b}[31mred"),
         ("'issuer'", "https://id.example/\u{202e}der"),
+        ("'key_file'", "/keys\nevil line"),
     ] {
         let before = set(names, value);
         let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);

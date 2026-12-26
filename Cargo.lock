@@ -963,6 +963,7 @@ dependencies = [
  "koval-provenance",
  "libc",
  "probe",
+ "ring",
  "schema",
  "serde",
  "serde_json",
