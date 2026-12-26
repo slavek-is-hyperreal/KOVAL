@@ -531,7 +531,7 @@ mod tests {
             ("GNU.sparse.name", "b"), ("GNU.sparse.size", "1"), ("GNU.sparse.realsize", "1"), ("GNU.sparse.map", "0,1"), ("GNU.sparse.major", "1"),
             ("GNU.sparse", "1"), ("SCHILY.realsize", "1"), ("SUN.holesdata", "1 2"),
         ] {
-            for kind in [b'x', b'g'] {
+            for kind in *b"xg" {
                 assert!(read(&[keys(kind, &[(key, value)]), entry("a", b'0', "", b"x")], Links::Inside).1.is_err(), "{key}");
             }
         }

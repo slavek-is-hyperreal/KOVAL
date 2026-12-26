@@ -699,7 +699,7 @@ mod tests {
             } else if gm.contains("path = ../") || gm.contains("path = /") || gm.contains("path = a/../") || gm.contains(".git") {
                 Some("path")
             } else if !gm.contains("url = https://github.com") {
-                Some("url")
+                Some("address")
             } else {
                 None
             };
