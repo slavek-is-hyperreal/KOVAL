@@ -356,7 +356,7 @@ LANGUAGES = [
      "refused_in": ("kernel code; a <code>#![no_std]</code> program for Linux gets the system call too",
                     "w kodzie jądra; program <code>#![no_std]</code> pod Linuksem też dostaje wywołanie systemowe")},
     {"slug": "c", "title": "C", "load": load_c, "note": note_c, "docs": None, "refused_in": FREESTANDING},
-    {"slug": "cpp", "title": "C++", "lists": "c", "load": load_cpp, "note": note_cpp, "docs": None, "refused_in": FREESTANDING},
+    {"slug": "cpp", "title": "C++", "load": load_cpp, "note": note_cpp, "docs": None, "refused_in": FREESTANDING},
 ]
 
 
@@ -383,7 +383,7 @@ def number(n, l):
     return "{:,}".format(n) if l == 0 else str(n) if n < 10000 else "{:,}".format(n).replace(",", "\u00a0")
 
 
-def function_row(data, lang, name, feats, entry, vector, l, notes=(), letters=("",) * len(RUNGS)):
+def function_row(data, lang, name, feats, entry, vector, l, notes=(), letters=("",) * len(RUNGS), ids=False):
     text = x86desc.describe(name)
     links = list(notes)
     intel = intel_link(data, name, feats)
@@ -402,4 +402,4 @@ def function_row(data, lang, name, feats, entry, vector, l, notes=(), letters=("
     about = " ".join(([html.escape(text[l])] if text else []) + links)
     marks = "".join('<b class="mark-%s">%s%s</b>' % (STATES[x][0], re.sub(r"^(\S) (.*)", r"\1 <i>\2</i>", STATES[x][1 + l]), "<sup>%s</sup>" % a if a else "")
                     for x, a in zip(vector, letters))
-    return "<p><span><code>%s</code>%s</span>%s</p>" % (html.escape(name), "<small>%s</small>" % about if about else "", marks)
+    return "<p%s><span><code>%s</code>%s</span>%s</p>" % (' id="%s"' % name if ids else "", html.escape(name), "<small>%s</small>" % about if about else "", marks)
