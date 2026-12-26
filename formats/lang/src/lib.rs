@@ -28,6 +28,8 @@
 //! Arguments have names, because languages order them differently:
 //! `tr!("{count} files in {dir}", count = n, dir)`.
 
+pub mod plain;
+
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::sync::atomic::{AtomicU32, Ordering};

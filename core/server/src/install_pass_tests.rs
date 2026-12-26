@@ -5,7 +5,7 @@
 use crate::db;
 use crate::oidc_tests::{with, Idp, TestKey};
 use crate::queue::JobQueue;
-use crate::routes::install::script_tests::{archive, good, program, shells, Machine, Shell};
+use crate::routes::install::script_tests::{archive, finish, good, program, shells, Machine, Shell, LIMIT};
 use crate::routes::AppState;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -500,7 +500,7 @@ async fn install(r: &Rig, m: Machine, env: Vec<(String, String)>) -> (Machine, b
             Shell::Busybox => command.arg(program("busybox").unwrap()).arg("sh"),
             _ => command.arg(program("dash").unwrap()),
         };
-        let out = command
+        let child = command
             .stdin(std::fs::File::open(&path).unwrap())
             .env_clear()
             .env("PATH", m.root.join("bin"))
@@ -509,8 +509,11 @@ async fn install(r: &Rig, m: Machine, env: Vec<(String, String)>) -> (Machine, b
             .env("KOVAL_LANG", "en")
             .envs(env)
             .current_dir(&m.root)
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .unwrap();
+        let out = finish(child, LIMIT, "the installer");
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         (m, out.status.success(), said)
     })
@@ -603,7 +606,7 @@ async fn the_installer_reads_the_code_from_the_terminal() {
         let mut input = child.stdin.take().unwrap();
         // a wrong code, the right one, Enter to go on, Enter for no sudo
         input.write_all(format!("AAAA-AAAA\n{code}\n\n\n").as_bytes()).unwrap();
-        let out = child.wait_with_output().unwrap();
+        let out = finish(child, LIMIT, "the installer in a terminal");
         let said = String::from_utf8_lossy(&out.stdout).to_string();
         assert!(out.status.success() && m.installed("bin/prog"), "{said}");
         said

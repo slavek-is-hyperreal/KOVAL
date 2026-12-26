@@ -299,6 +299,12 @@ table's place. If the job already had a recipe, name it with `--recipe OLD`: its
 other tables are kept (its comments are not). The file must be new; `koval` never
 replaces one. A suggestion is not proven until a build with it passes.
 
+`koval` writes only the keys that a suggestion can have, and nothing at all when
+the server's answer holds others, characters that cannot be seen, or more than
+64 KiB. A SWARog opt-in (`[swarog] allow`) that the job asked for and your earlier
+recipe does not have is not put into the file: it can change what the program
+does, so it stands in the printed command as `--swarog-allow`.
+
 ### What is recorded
 
 - **Cache**: what the recipe changes is part of the key, not its text. A recipe
