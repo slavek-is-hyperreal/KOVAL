@@ -220,9 +220,23 @@ mod tests {
         for configured in ["https://evil.example", "http://192.168.1.5:8080", "http://127.0.0.1.evil.example", "http://localhost.evil.example:80", ""] {
             assert!(!ok(configured, "https://k.example", true), "{configured}");
         }
+        // What stands before an @ is no host.
+        for configured in ["https://localhost:x@evil.example", "https://127.0.0.1@evil.example", "https://[::1]@evil.example", "http://localhost:8080/x", "http://localhost:"] {
+            assert!(!ok(configured, "https://k.example", true), "{configured}");
+        }
         // Nor is every address one.
         assert!(!ok("http://127.0.0.1:9000", "http://k.example", true));
         assert!(!ok("http://k.example", "http://k.example", false), "plain http to another computer");
+    }
+
+    /// What a server says is shown as text; it cannot wipe a warning away.
+    #[test]
+    fn a_list_shows_no_sign_of_the_server_that_steers_the_terminal() {
+        let person = koval_client::client::PersonView { issuer: "i".into(), subject: "s\u{1b}[2K".into() };
+        let view = FactorsView { address: "https://evil\u{1b}[2K\r\n".into(), identity: "\u{1b}[1A".into(), person, factors: vec![] };
+        let l = Listed { this_computer: Some(("k".into(), "https://good.example#ABCD-EFGH-JKLM-NPQR".into())), view };
+        let shown = Output::Factors(Box::new(l)).to_human(crate::render::Painter::plain());
+        assert!(shown.contains("ATTENTION") && !shown.contains(['\u{1b}', '\r']), "{shown:?}");
     }
 
     #[test]

@@ -259,6 +259,22 @@ mod tests {
         drop(types.join().unwrap());
     }
 
+    /// Arrows and Delete are no part of a password nobody can see.
+    #[test]
+    fn keys_that_are_no_letters_are_not_typed_in() {
+        use std::io::Write as _;
+        for (typed, want) in [(&b"correct horse\x1b[D battery\r"[..], "correct horse battery"), (b"a\x1b[3~b\x1bOPc\r", "abc"), (b"a\x1b[1;5Cb\r", "ab")] {
+            let (mut far, mut near) = pair(Duration::from_secs(5));
+            let types = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                far.write_all(typed).unwrap();
+                far
+            });
+            assert_eq!(near.ask("Password:", true).unwrap().as_str(), want);
+            drop(types.join().unwrap());
+        }
+    }
+
     #[test]
     fn a_terminal_that_goes_away_ends_the_question() {
         let (far, mut near) = pair(Duration::from_secs(60));
