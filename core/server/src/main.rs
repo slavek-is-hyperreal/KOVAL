@@ -207,6 +207,9 @@ fn main() {
     if args.get(1).map(|s| s.as_str()) == Some(plugins::store::SUBCOMMAND) {
         std::process::exit(plugins::store::child_main(&args[2..]));
     }
+    if args.get(1).map(|s| s.as_str()) == Some(plugins::look::SUBCOMMAND) {
+        std::process::exit(plugins::look::child_main());
+    }
     serve(args)
 }
 

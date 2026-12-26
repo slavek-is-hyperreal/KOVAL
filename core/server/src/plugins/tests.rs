@@ -530,7 +530,7 @@ fn lasting() -> (World, String) {
 
 #[test]
 fn killed_at_each_step_of_an_import() {
-    for at in ["locked", "read", "copying", "renamed", "recorded"] {
+    for at in ["locked", "read", "copying", "looked", "renamed", "recorded"] {
         let (w, digest) = lasting();
         die(&w.dir, at, "import");
         let there = w.state(&digest);
@@ -1226,7 +1226,7 @@ fn the_reader_reaches_nothing_but_its_file() {
     let inherited = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(libc::dup(std::os::fd::AsRawFd::as_raw_fd(&secret))) };
     let probe = |script: &str| {
         let mut c = std::process::Command::new("bwrap");
-        c.args(store::sandbox_args()).args(["/usr/bin/bash", "-c", script]).env("SECRET", "x");
+        c.args(store::sandbox_args(&[])).args(["/usr/bin/bash", "-c", script]).env("SECRET", "x");
         store::hand_on(&mut c, vec![fd]);
         let o = c.output().unwrap();
         (o.status.success(), String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -1402,4 +1402,167 @@ fn good_files_that_are_refused_replace_nothing() {
     locked(&w.conn).execute_batch("DROP TRIGGER t").unwrap();
     w.import("doctor-0.1.0.kovalplugin").unwrap();
     assert!(!w.row(&digest).is_modified());
+}
+
+// ------------------------------------------------ what the consent shows
+
+use koval_plugin_check::report::{Item, Report};
+
+/// A report with so many findings of each kind.
+fn report(kinds: &[(&str, usize)]) -> String {
+    let findings = kinds.iter().flat_map(|(code, n)| (0..*n).map(|i| Item { code: code.to_string(), file: format!("image/{code}-{i}"), line: None, value: "x".into(), in_package_list: None }));
+    let totals = kinds.iter().map(|(code, n)| (code.to_string(), *n as u64)).collect();
+    serde_json::to_string(&Report { findings: findings.collect(), totals, hosts: 0 }.checked()).unwrap()
+}
+
+/// Every package that this server imports from now on holds this.
+fn holds(w: &mut World, kinds: &[(&str, usize)]) {
+    Arc::get_mut(&mut w.store).unwrap().found_here = Some(report(kinds));
+}
+
+fn consent_text(w: &World, digest: &str) -> String {
+    english(&w.look(&acts::form(PLUGIN, digest, &consent()).unwrap()).unwrap())
+}
+
+#[test]
+fn the_consent_shows_what_was_found() {
+    let mut w = world();
+    let nobody = w.waiting("doctor", "0.1.0");
+    assert!(consent_text(&w, &nobody).contains("NOT LOOKED INTO ITS FILES"));
+    w.act(PLUGIN, &nobody, consent()).unwrap();
+
+    holds(&mut w, &[]);
+    assert!(consent_text(&w, &w.waiting("doctor", "0.1.1")).contains("found nothing"));
+
+    holds(&mut w, &[("private_key", 12), ("packed", 5), ("dlopen", 7)]);
+    let bad = w.waiting("doctor", "0.1.2");
+    let text = consent_text(&w, &bad);
+    assert!(text.contains("Result: ERRORS"), "{text}");
+    let at = |words: &str| text.find(words).unwrap_or_else(|| panic!("no {words:?} in {text}"));
+    assert!(at("ERROR: a private key is inside: \"image/private_key-0\"") < at("WARNING: packed"), "errors first");
+    assert_eq!((text.matches("ERROR: ").count(), text.matches("WARNING: ").count()), (10, 3));
+    at("... and 2 more of the kind private_key");
+    at("... and 2 more of the kind packed");
+    at("load code (dlopen): 7");
+
+    // An update counts beside the version in use.
+    w.act(PLUGIN, &bad, consent()).unwrap();
+    holds(&mut w, &[("dlopen", 9)]);
+    let next = w.waiting("doctor", "0.1.3");
+    assert!(consent_text(&w, &next).contains("load code (dlopen): 9 (version in use: 7)"));
+}
+
+#[test]
+fn a_consent_is_to_the_findings_that_were_shown() {
+    let mut w = world();
+    holds(&mut w, &[("dlopen", 1)]);
+    let digest = w.waiting("doctor", "0.1.0");
+    let act = acts::form(PLUGIN, &digest, &consent()).unwrap();
+    let seen = w.look(&act).unwrap();
+    locked(&w.conn).execute("UPDATE plugins SET findings = ?1", [report(&[("dlopen", 1), ("packed", 1)])]).unwrap();
+    assert_eq!(w.apply(&act, &seen), Err(Refused::Changed));
+    // A record that cannot be read is no clean one.
+    locked(&w.conn).execute("UPDATE plugins SET findings = '{}'", []).unwrap();
+    assert!(consent_text(&w, &digest).contains("NOT LOOKED INTO ITS FILES"));
+}
+
+/// Good files in place of changed ones, and a package that comes back, are
+/// looked at anew.
+#[test]
+fn every_import_looks_again() {
+    let mut w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    let result = |w: &World| tables::findings(&locked(&w.conn), &digest).unwrap().map(|(r, _)| r.result());
+    assert_eq!(result(&w), None);
+    w.spoil(&digest);
+    holds(&mut w, &[("dlopen", 1)]);
+    w.import("doctor-0.1.0.kovalplugin").unwrap();
+    assert_eq!(result(&w), Some("warning"));
+    w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap();
+    holds(&mut w, &[("private_key", 1)]);
+    w.import("doctor-0.1.0.kovalplugin").unwrap();
+    assert_eq!(result(&w), Some("error"));
+}
+
+/// A field of the manifest is in the text, or here with the reason why not.
+#[test]
+fn the_consent_leaves_no_part_of_the_manifest_out() {
+    const SHOWN: &[&str] = &[
+        "id", "version", "kind", "name", "summary", "publisher", "signers", "permissions", "sends_to", "resources", "language", "provides", "scanner", "api", "renderers",
+    ];
+    // The form itself; the digest names them; words and drawings that decide nothing;
+    // settings belong to notifiers, which are refused while they send.
+    const NOT_SHOWN: &[&str] = &["format", "protocol", "created", "license", "files", "function", "hardware_profile_versions", "entry", "commands", "settings"];
+    let examples: Value = serde_json::from_str(include_str!("../../../../formats/plugin/tests/samples/examples.json")).unwrap();
+    for (name, m) in examples["manifests"].as_object().unwrap() {
+        for field in m.as_object().unwrap().keys() {
+            assert!(SHOWN.contains(&field.as_str()) != NOT_SHOWN.contains(&field.as_str()), "{name}: {field}");
+        }
+    }
+    let w = world();
+    let said = |name: &str, words: &[&str], change: fn(&mut Value)| {
+        let (data, digest) = package_with(name, "0.1.0", &pairs()[0], change);
+        w.put(&format!("{name}-0.1.0.kovalplugin"), &data);
+        w.import(&format!("{name}-0.1.0.kovalplugin")).unwrap();
+        let text = consent_text(&w, &digest);
+        for word in words {
+            assert!(text.contains(word), "{name}: no {word:?} in {text}");
+        }
+    };
+    let keyid = pairs()[0].ml.keyid();
+    said("c", &["It is a language", "4000 MiB of memory", "77 seconds", "i686-unknown-linux-gnu", "llvm-pass 19", "IT USES THINGS OF A BUILD", keyid, "\"A publisher\"", "Nobody may use these actions of it: c.tool.read"], |m| {
+        m["resources"] = json!({"min_memory_mib": 4000, "default_timeout_secs": 77});
+    });
+    said("swarog", &["It is a compiler pass", "It is made for compilers with: llvm-pass 19, llvm-pass 23", "READS AND CHANGES YOUR SOURCE"], |_| {});
+    said("doctor", &["It is a scanner", "It reads files of the types", "uses no such plugin in builds yet", "example.org/look"], |m| {
+        m["renderers"] = json!([{"id": "oxiui", "min_version": "1.0", "required": false, "plugin": {"id": "doctor-view", "version": "1.0.0", "where": "https://example.org/look"}}]);
+    });
+}
+
+#[test]
+fn wider_rights_of_an_update_are_new_and_ending_ones_are_named() {
+    let w = world();
+    let old = w.waiting("doctor", "0.1.0");
+    let grants = json!({"doctor.report.read": ["koval-read", "koval-build"]});
+    w.act(PLUGIN, &old, json!({"do": "plugin", "grants": grants})).unwrap();
+    let (data, digest) = package_with("doctor", "0.1.1", &pairs()[0], |m| {
+        for a in m["api"]["actions"].as_array_mut().unwrap() {
+            assert_eq!((a["name"].as_str(), a["scope"].as_str()), (Some("doctor.report.read"), Some("own")));
+            a["scope"] = json!("all");
+        }
+    });
+    w.put("doctor-0.1.1.kovalplugin", &data);
+    w.import("doctor-0.1.1.kovalplugin").unwrap();
+    let act = acts::form(PLUGIN, &digest, &json!({"do": "plugin", "grants": {"doctor.report.read": ["koval-read"]}})).unwrap();
+    let text = english(&w.look(&act).unwrap());
+    assert!(text.contains("FOR THINGS OF ALL PEOPLE: doctor.report.read"), "{text}");
+    assert!(text.contains("These rights of the version in use end: doctor.report.read (koval-build)"), "{text}");
+}
+
+#[test]
+fn a_database_from_before_the_findings_keeps_its_plugins() {
+    let dir = folder();
+    let file = dir.join("koval.db");
+    let conn = crate::db::init_db(&file).unwrap();
+    let digest = sample(&conn, State::Waiting);
+    conn.execute_batch("ALTER TABLE plugins DROP COLUMN findings; PRAGMA user_version = 1;").unwrap();
+    drop(conn);
+    for _ in 0..2 {
+        let conn = crate::db::init_db(&file).unwrap();
+        assert_eq!((tables::findings(&conn, &digest).unwrap(), tables::list(&conn).unwrap().len()), (None, 1));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// What a stopped look left behind: an image with folders that nobody may enter.
+#[test]
+fn closed_folders_of_a_stopped_look_go_too() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let w = world();
+    let left = w.dir.join("store/.new-left");
+    std::fs::create_dir_all(left.join("image-3/root/closed")).unwrap();
+    std::fs::write(left.join("image-3/root/closed/file"), "x").unwrap();
+    std::fs::set_permissions(left.join("image-3/root/closed"), std::fs::Permissions::from_mode(0o000)).unwrap();
+    w.store.clean(&w.conn).unwrap();
+    assert!(w.stored().is_empty());
 }

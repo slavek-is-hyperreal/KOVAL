@@ -26,6 +26,8 @@ use crate::acts::act::quoted;
 use crate::rolemap::Bundle;
 use koval_lang::{text, Text};
 use koval_log::event::{Digest, Ident, Plugin as LogPlugin};
+use koval_plugin_check::report::Item;
+use koval_plugin_check::{is_error, say, COUNTED, SINGLE};
 use koval_plugin_format::manifest::{is_id, Answer, Manifest, PluginKind};
 use koval_plugin_format::package::check_stored;
 use koval_plugin_format::publisher::{Publisher, Publishers};
@@ -34,7 +36,7 @@ use koval_provenance::keys::KeyState;
 use rusqlite::{params, Connection};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 /// The longest reason of a block, in characters.
@@ -237,8 +239,32 @@ fn authorize_state(tx: &Connection, digest: &str, grants: &Grants) -> Result<Val
         "permissions": m.permissions, "sends_to": m.sends_to, "fetch": m.language.as_ref().map(|l| &l.fetch),
         "reports": m.permission("findings.write") || m.api.routes.iter().any(|r| r.answer != Answer::File),
         "actions": m.api.actions, "grants_before": row.grants, "grants": grants,
+        "resources": m.resources, "language": m.language, "provides": m.provides, "scanner": m.scanner, "settings": m.settings,
+        "routes": m.api.routes, "renderers": m.renderers, "license": m.license,
+        "findings": found(tx, digest)?, "findings_in_use": match &in_use { Some(r) => found(tx, &r.digest)?, None => Value::Null },
         "in_use": in_use.map(|r| json!({"digest": r.digest, "version": r.version, "grants": r.grants})), "difference": difference,
     }))
+}
+
+/// How many findings of one kind the text names.
+const NAMED: usize = 3;
+const NAMED_ERRORS: usize = 10;
+
+/// What the text says of the findings, and the digest of all of them; `null`
+/// when nobody has looked.
+fn found(tx: &Connection, digest: &str) -> Result<Value, Refused> {
+    let Some((report, sha384)) = tables::findings(tx, digest)? else { return Ok(Value::Null) };
+    let mut named: BTreeMap<&str, usize> = BTreeMap::new();
+    let first: Vec<&Item> = report
+        .findings
+        .iter()
+        .filter(|i| {
+            let n = named.entry(&i.code).or_default();
+            *n += 1;
+            !COUNTED.contains(&i.code.as_str()) && *n <= if is_error(&i.code) { NAMED_ERRORS } else { NAMED }
+        })
+        .collect();
+    Ok(json!({"sha384": sha384, "result": report.result(), "totals": report.totals, "hosts": report.hosts, "first": first}))
 }
 
 fn check_policy(tx: &Connection, policy: &Policy) -> Result<(), Refused> {
@@ -358,6 +384,14 @@ pub fn text(state: &Value) -> Vec<Text> {
 fn authorize_text(state: &Value, out: &mut Vec<Text>) {
     let (id, version, digest, publisher) = (word(state, "id"), word(state, "version"), word(state, "digest"), word(state, "publisher"));
     out.push(text!("Authorize the plugin {id} {version}, signed by {publisher}. Digest: {digest}", id, version, publisher, digest));
+    out.push(match word(state, "kind") {
+        "language" => text!("It is a language: programs are built in its image, which holds the compilers."),
+        "compiler-pass" => text!("It is a compiler pass: it changes programs while they are compiled."),
+        "scanner" => text!("It is a scanner: it reads finished programs and reports what it finds."),
+        _ => text!("It is a notifier: it tells somebody that a build ended."),
+    });
+    let keys = items(state, "signers").iter().map(|s| word(s, "keyid")).collect::<Vec<_>>().join(", ");
+    out.push(text!("The publisher calls themselves {name}. Signed with the keys: {keys}", name = quoted(word(state, "publisher_name")), keys));
     if state["blocked_before"] == true {
         out.push(text!("ATTENTION: this package was blocked. The reason then: {reason}. Your consent takes the block back, also for the programs built with it.", reason = quoted(word(state, "reason"))));
     }
@@ -375,6 +409,8 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
             ("permissions_new", text!("NEW, it may also: {what}", what = list("permissions_new"))),
             ("permissions_gone", text!("It no longer asks for: {what}", what = list("permissions_gone"))),
             ("actions_new", text!("NEW, its interface can also: {what}", what = list("actions_new"))),
+            ("actions_wider", text!("NEW, until now only for one's own things, now FOR THINGS OF ALL PEOPLE: {what}", what = list("actions_wider"))),
+            ("routes_new", text!("New or changed addresses of its interface: {what}", what = list("routes_new"))),
             ("actions_gone", text!("Its interface no longer has: {what}", what = list("actions_gone"))),
             ("other", text!("These parts of its manifest differ: {what}", what = list("other"))),
         ] {
@@ -386,6 +422,7 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
     } else if state["from"] != "enabled" {
         out.push(text!("No other version of it is in use."));
     }
+    findings_text(state, out);
     out.push(text!("The plugin says of itself: {name}. {summary}", name = quoted(word(state, "name")), summary = quoted(word(state, "summary"))));
     for p in items(state, "permissions") {
         out.push(match word(p, "name").strip_prefix("change.build:") {
@@ -398,6 +435,7 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
     } else {
         text!("This version of KOVAL uses no such plugin in builds yet.")
     });
+    manifest_text(state, out);
     out.push(text!("It sends nothing to other servers."));
     if let Some(fetch) = state["fetch"].as_str().filter(|f| *f != "none") {
         // The one server that `crate::fetch` allows.
@@ -421,6 +459,22 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
     if grants.is_none_or(|g| g.is_empty()) {
         out.push(text!("No role may use its interface."));
     }
+    let given = |action: &str| grants.is_some_and(|g| g.contains_key(action));
+    let nobody: Vec<&str> = items(state, "actions").iter().map(|a| word(a, "name")).filter(|a| !given(a)).collect();
+    if !nobody.is_empty() {
+        out.push(text!("Nobody may use these actions of it: {actions}", actions = nobody.join(", ")));
+    }
+    // Rights of the version in use that this consent does not give again.
+    let mut ending = Vec::new();
+    for (action, roles) in state["in_use"]["grants"].as_object().into_iter().flatten() {
+        let now = grants.and_then(|g| g.get(action)).and_then(Value::as_array);
+        for role in roles.as_array().into_iter().flatten().filter(|r| !now.is_some_and(|n| n.contains(r))) {
+            ending.push(format!("{action} ({})", role.as_str().unwrap_or("?")));
+        }
+    }
+    if !ending.is_empty() {
+        out.push(text!("These rights of the version in use end: {rights}", rights = ending.join(", ")));
+    }
     if state["grants_before"] != state["grants"] && state["consented_before"] == true {
         out.push(text!("Until now these rights were given: {before}", before = state["grants_before"].to_string()));
     }
@@ -429,6 +483,82 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
     }
     out.push(text!("No check can prove that a plugin is harmless: a bad one can spoil every program it takes part in."));
     out.push(text!("The way back: switch it off, then build its programs again."));
+}
+
+/// What the look into the files at the import found.
+fn findings_text(state: &Value, out: &mut Vec<Text>) {
+    let found = &state["findings"];
+    out.push(match found["result"].as_str() {
+        None => return out.push(text!("ATTENTION: KOVAL has NOT LOOKED INTO ITS FILES. Import its package again, or examine it with koval plugin check.")),
+        Some("error") => text!("KOVAL looked into its files. Result: ERRORS."),
+        Some("incomplete") => text!("KOVAL looked into its files. Result: NOT ALL COULD BE JUDGED."),
+        Some("warning") => text!("KOVAL looked into its files. Result: warnings."),
+        Some(_) => text!("KOVAL looked into its files and found nothing."),
+    });
+    let total = |found: &Value, kind: &str| found["totals"][kind].as_u64().unwrap_or(0);
+    let first: Vec<Item> = Vec::deserialize(&found["first"]).unwrap_or_default();
+    let (errors, others): (Vec<&str>, Vec<&str>) = SINGLE.iter().partition(|k| is_error(k));
+    for kind in errors.into_iter().chain(others) {
+        let of: Vec<_> = first.iter().filter(|i| i.code == kind).filter_map(Item::finding).collect();
+        for f in &of {
+            let what = say::sentence(f);
+            out.push(if is_error(kind) { text!("ERROR: {what}", what) } else { text!("WARNING: {what}", what) });
+        }
+        let more = total(found, kind).saturating_sub(of.len() as u64);
+        if more > 0 {
+            out.push(text!("... and {count} more of the kind {kind}.", count = more, kind));
+        }
+    }
+    for kind in COUNTED {
+        let number = |found: &Value| if *kind == "address" { found["hosts"].as_u64().unwrap_or(0) } else { total(found, kind) };
+        if total(found, kind) == 0 {
+            continue;
+        }
+        let (what, count) = (say::counted(kind), number(found));
+        out.push(match &state["findings_in_use"] {
+            Value::Null => text!("Counted, not judged: {what}: {count}", what, count),
+            before => text!("Counted, not judged: {what}: {count} (version in use: {before})", what, count, before = number(before)),
+        });
+    }
+}
+
+/// The parts of the manifest that decide what it can do or needs, and that no
+/// permission names.
+fn manifest_text(state: &Value, out: &mut Vec<Text>) {
+    let join = |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+    let hooks = |v: &Value| v.as_array().into_iter().flatten().map(|h| format!("{} {}", word(h, "interface"), word(h, "llvm"))).collect::<Vec<_>>().join(", ");
+    if let (Some(memory), Some(seconds)) = (state["resources"]["min_memory_mib"].as_u64(), state["resources"]["default_timeout_secs"].as_u64()) {
+        out.push(text!("It wants at least {memory} MiB of memory and proposes a time limit of {seconds} seconds.", memory, seconds));
+    }
+    let language = &state["language"];
+    if language.is_object() {
+        out.push(text!("It names these targets: {targets}", targets = join(&language["targets"])));
+        if !items(language, "hooks").is_empty() {
+            out.push(text!("Its compilers can load passes of the kinds: {hooks}", hooks = hooks(&language["hooks"])));
+        }
+    }
+    if state["provides"].is_array() {
+        out.push(text!("It is made for compilers with: {hooks}", hooks = hooks(&state["provides"])));
+    }
+    if state["scanner"].is_object() {
+        out.push(text!("It reads files of the types: {types}", types = join(&state["scanner"]["file_types"])));
+    }
+    for r in items(state, "routes") {
+        let (address, needs) = (format!("{} {}", word(r, "method"), word(r, "path")), join(&r["needs"]));
+        out.push(match r["job_access"]["action"].as_str() {
+            Some(access) => text!("Its interface has the address {address}, for whoever has the rights: {needs}. IT USES THINGS OF A BUILD: {access}", address, needs, access),
+            None => text!("Its interface has the address {address}, for whoever has the rights: {needs}", address, needs),
+        });
+    }
+    for r in items(state, "renderers") {
+        let p = &r["plugin"];
+        let what = format!("{} {}, {}", word(p, "id"), word(p, "version"), quoted(word(p, "where")));
+        out.push(if r["required"] == true {
+            text!("It NEEDS a program for showing it that KOVAL has not checked and does not fetch: {what}", what)
+        } else {
+            text!("It would like a program for showing it that KOVAL has not checked and does not fetch: {what}", what)
+        });
+    }
 }
 
 fn policy_text(state: &Value, out: &mut Vec<Text>) {

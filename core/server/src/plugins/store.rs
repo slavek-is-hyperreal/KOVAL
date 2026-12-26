@@ -92,6 +92,9 @@ pub struct Imported {
     pub version: String,
     /// `waiting`, or the state that a plugin keeps which only got good files.
     pub state: State,
+    /// What the look into its files ended with; the findings stand with the
+    /// plugin.
+    pub result: Option<String>,
 }
 
 #[derive(Debug)]
@@ -103,6 +106,9 @@ pub struct Store {
     sandbox: PathBuf,
     /// Tests read in their own process: there is no server binary to start.
     here: bool,
+    /// What such a test finds in every package.
+    #[cfg(test)]
+    pub(super) found_here: Option<String>,
 }
 
 /// The held lock of the store. A program that another thread is starting has a
@@ -139,7 +145,7 @@ impl Store {
     /// this user that nobody else can enter, never a link.
     pub fn open(folder: &Path) -> Result<Store, Refused> {
         let reserve = crate::room::Limits::from_env().reserve;
-        let store = Store { import: folder.join("import"), store: folder.join("store"), reserve, sandbox: "bwrap".into(), here: false };
+        let store = Store { import: folder.join("import"), store: folder.join("store"), reserve, sandbox: "bwrap".into(), here: false, #[cfg(test)] found_here: None };
         for (dir, mode) in [(folder, 0o750), (&store.import, 0o750), (&store.store, 0o700)] {
             match std::fs::DirBuilder::new().mode(mode).create(dir) {
                 Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),
@@ -209,6 +215,8 @@ impl Store {
             }
             // A link is deleted itself, never what it leads to.
             if entry.file_type()?.is_dir() {
+                // An image that was being unpacked may hold closed folders.
+                koval_plugin_check::image::open_up(&entry.path());
                 std::fs::remove_dir_all(entry.path())?;
             } else {
                 std::fs::remove_file(entry.path())?;
@@ -279,6 +287,8 @@ impl Store {
         crate::room::Limits { bytes: 0, files: 0, reserve: self.reserve }.room(&self.store, bytes).map_err(|_| Refused::NoRoom)?;
         let new = self.store.join(format!("{NEW}{}", uuid::Uuid::new_v4()));
         copy_all(file, &m, &manifest_bytes, &signatures, &new)?;
+        let findings = self.look(&m, &manifest_bytes, &new)?;
+        step("looked");
 
         let conn = locked(conn);
         let tx = begin(&conn)?;
@@ -294,28 +304,40 @@ impl Store {
                 // Off or blocked it stays.
                 state = row.state;
                 tx.execute(
-                    "UPDATE plugins SET files = 'good', why = CASE why WHEN 'modified' THEN NULL ELSE why END, changed_by = ?2, changed_at = ?3 WHERE digest = ?1",
-                    params![digest, by.number(), now],
+                    "UPDATE plugins SET files = 'good', findings = ?4, why = CASE why WHEN 'modified' THEN NULL ELSE why END, changed_by = ?2, changed_at = ?3 WHERE digest = ?1",
+                    params![digest, by.number(), now, findings],
                 )?;
             }
             Some(_) => {
                 tx.execute(
-                    "UPDATE plugins SET state = 'waiting', why = NULL, files = 'good', grants = '{}', imported_at = ?2, changed_at = ?2, changed_by = ?3 WHERE digest = ?1",
-                    params![digest, now, by.number()],
+                    "UPDATE plugins SET state = 'waiting', why = NULL, files = 'good', findings = ?4, grants = '{}', imported_at = ?2, changed_at = ?2, changed_by = ?3 WHERE digest = ?1",
+                    params![digest, now, by.number(), findings],
                 )?;
             }
             None => {
                 tx.execute(
-                    "INSERT INTO plugins (digest, id, version, kind, publisher, manifest, signatures, bytes, state, imported_at, changed_at, changed_by)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'waiting', ?9, ?9, ?10)",
-                    params![digest, m.id, m.version, tables::kind_word(m.kind), m.publisher, manifest_bytes, signatures, bytes, now, by.number()],
+                    "INSERT INTO plugins (digest, id, version, kind, publisher, manifest, signatures, bytes, state, imported_at, changed_at, changed_by, findings)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'waiting', ?9, ?9, ?10, ?11)",
+                    params![digest, m.id, m.version, tables::kind_word(m.kind), m.publisher, manifest_bytes, signatures, bytes, now, by.number(), findings],
                 )?;
             }
         }
         tx.commit()?;
         placed.stay();
         step("recorded");
-        Ok(Imported { digest, id: m.id.clone(), version: m.version.clone(), state })
+        let result = tables::findings(&conn, &digest)?.map(|(r, _)| r.result().to_string());
+        Ok(Imported { digest, id: m.id.clone(), version: m.version.clone(), state, result })
+    }
+
+    /// The findings as they are stored. They refuse nothing.
+    fn look(&self, m: &Manifest, manifest: &[u8], files: &Path) -> Result<Option<String>, Refused> {
+        #[cfg(test)]
+        if self.here {
+            return Ok(self.found_here.clone());
+        }
+        let work = self.store.join(format!("{NEW}{}", uuid::Uuid::new_v4()));
+        let report = super::look::look(&self.sandbox, m, manifest, files, &work, self.reserve)?;
+        serde_json::to_string(&report).map(Some).map_err(|e| Refused::Failed(e.to_string()))
     }
 
     /// Throws a package away that waits. One that was authorized before keeps
@@ -530,14 +552,18 @@ pub fn child_main(args: &[String]) -> i32 {
 }
 
 /// The sandbox, up to the program that runs in it: no network, no process and
-/// no file of this computer but its system folders, read-only; no capability;
+/// no file of this computer but its system folders and `folders` (here, there),
+/// read-only; no capability;
 /// limits of memory and processor time; no byte can be written. (It can empty
 /// the file it was given, by opening it again through /proc/self/fd: a package
 /// of the import folder, or the stored image of a plugin. That loses the file
 /// and brings nothing in: the server compares what it copies.)
-pub(super) fn sandbox_args() -> Vec<String> {
+pub(super) fn sandbox_args(folders: &[(&Path, &str)]) -> Vec<String> {
     let mut a: Vec<String> = ["--unshare-all", "--die-with-parent", "--clearenv", "--new-session", "--cap-drop", "ALL"].map(String::from).to_vec();
     a.extend(crate::fetch::system_dirs());
+    for (from, to) in folders {
+        a.extend(["--ro-bind".to_string(), from.to_string_lossy().into_owned(), to.to_string()]);
+    }
     // The program is started, and the package read, through /proc/self/fd.
     a.extend(["--proc", "/proc", "--remount-ro", "/", "--chdir", "/", "--"].map(String::from));
     let [prlimit, size, _, core, end] = crate::room::prlimit(&crate::room::Limits { bytes: 0, files: 0, reserve: 0 });
@@ -583,7 +609,7 @@ fn read_in_child(sandbox: &Path, file: &File, ask: &Ask) -> Result<Found, Refuse
     let (program_fd, file_fd) = (program.as_raw_fd(), file.as_raw_fd());
     let request = serde_json::to_vec(ask).map_err(|e| Refused::Failed(e.to_string()))?;
     let call = [format!("/proc/self/fd/{program_fd}"), SUBCOMMAND.to_string(), file_fd.to_string()];
-    let ended = in_sandbox(sandbox, &[&program, file], &call, request, MAX_ANSWER, time_to_read(file.metadata()?.len()))?;
+    let ended = in_sandbox(sandbox, &[], &[&program, file], &call, request, MAX_ANSWER, time_to_read(file.metadata()?.len()))?;
     if !ended.good {
         return Err(Refused::Reader);
     }
@@ -597,20 +623,20 @@ fn time_to_read(bytes: u64) -> Duration {
 }
 
 /// How a program in the sandbox ended.
-struct Ended {
+pub(super) struct Ended {
     /// By itself, in time, with status 0 and no longer answer than allowed.
-    good: bool,
+    pub(super) good: bool,
     status: Option<i32>,
-    answer: Vec<u8>,
+    pub(super) answer: Vec<u8>,
     /// The beginning of its error output: its own words.
     said: Vec<u8>,
 }
 
 /// Runs `call` in the sandbox of [`sandbox_args`] with these open files, under
 /// the numbers they have here. Only a sandbox that cannot be made is an error.
-fn in_sandbox(sandbox: &Path, files: &[&File], call: &[String], request: Vec<u8>, most: u64, timeout: Duration) -> Result<Ended, Refused> {
+pub(super) fn in_sandbox(sandbox: &Path, folders: &[(&Path, &str)], files: &[&File], call: &[String], request: Vec<u8>, most: u64, timeout: Duration) -> Result<Ended, Refused> {
     let mut command = Command::new(sandbox);
-    command.args(sandbox_args()).args(call);
+    command.args(sandbox_args(folders)).args(call);
     // For finding bwrap only: the sandbox clears what the program sees.
     command.env_clear().envs(std::env::var_os("PATH").map(|p| ("PATH", p))).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     hand_on(&mut command, files.iter().map(|f| f.as_raw_fd()).collect());
@@ -669,7 +695,7 @@ fn in_sandbox(sandbox: &Path, files: &[&File], call: &[String], request: Vec<u8>
 /// failure: the words of what ran in it are a stranger's.
 fn can_be_made(sandbox: &Path) -> bool {
     let mut command = Command::new(sandbox);
-    command.args(sandbox_args()).arg("/usr/bin/true");
+    command.args(sandbox_args(&[])).arg("/usr/bin/true");
     command.env_clear().envs(std::env::var_os("PATH").map(|p| ("PATH", p))).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     hand_on(&mut command, Vec::new());
     command.status().is_ok_and(|s| s.success())
@@ -686,7 +712,7 @@ pub(crate) fn file_of_image(tool: &str, image: &Path, name: &str, most: u64) -> 
     let path = format!("/proc/self/fd/{}", file.as_raw_fd());
     // Small caches: the address space is limited.
     let call = [tool, "-processors", "1", "-data-queue", "16", "-frag-queue", "16", "-cat", &path, name].map(String::from);
-    let ended = in_sandbox(Path::new("bwrap"), &[&file], &call, Vec::new(), most, Duration::from_secs(60))?;
+    let ended = in_sandbox(Path::new("bwrap"), &[], &[&file], &call, Vec::new(), most, Duration::from_secs(60))?;
     match ended.good {
         true => Ok(Some(ended.answer)),
         // How unsquashfs says it (4.6.1; read in its answers, not documented).
