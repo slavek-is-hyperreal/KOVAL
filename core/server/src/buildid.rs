@@ -250,6 +250,7 @@ mod tests {
             (r#"swarog.rs"#, r#"tool"#, r#"unsquashfs: reads the plugin identity, which is in the key"#),
             (r#"isaguard.rs"#, r#"program"#, r#"the proof child: this same executable, through `prlimit` when the host has it"#),
             (r#"plugins/store.rs"#, r#"sandbox"#, r#"bwrap: isolates this same executable while it reads a plugin package at its import; builds use no such plugin yet"#),
+            (r#"plugins/tests.rs"#, r#""bwrap""#, r#"only in a test: what the sandbox of the package reader hides"#),
             (r#"plugins/tests.rs"#, r#""sleep""#, r#"only in a test: holds a lock"#),
             (r#"plugins/tests.rs"#, r#"std::env::current_exe().unwrap()"#, r#"only in a test: the tests' own executable, which is killed"#),
             (r#"sandbox/mod.rs"#, r#"program"#, r#"the runner behind `run_ok`: its callers are listed"#),
