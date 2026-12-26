@@ -119,9 +119,6 @@ pub fn validate_url(url: &str) -> Result<(), String> {
     if url.starts_with('-') || url.len() > 2048 {
         return Err("invalid URL".to_string());
     }
-    if url.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\') {
-        return Err("URL contains whitespace, control or backslash characters".to_string());
-    }
     if url.contains("::") {
         return Err("URL contains '::'".to_string());
     }
@@ -254,7 +251,7 @@ fn read_entries(git: &Git, dir: &Path) -> Result<Vec<Entry>, String> {
         let path = s.path.clone().ok_or_else(|| refused(format!(".gitmodules entry {:?} has no path", name)))?;
         let url = s.url.clone().ok_or_else(|| refused(format!(".gitmodules entry {:?} has no url", name)))?;
         validate_path(&path).map_err(|e| refused(format!("{:?}: path {:?}: {}", name, path, e)))?;
-        (git.opts.check_url)(&url).map_err(|e| refused(format!("{:?}: url {:?}: {}", name, url, e)))?;
+        (git.opts.check_url)(&url).map_err(|e| refused(format!("{:?}: its address is not shown, because it may hold a password: {}", name, e)))?;
         if let Some(u) = &s.update {
             if u != "checkout" {
                 return Err(refused(format!("{:?}: update = {:?} (only the default checkout is allowed)", name, u)));
@@ -546,6 +543,9 @@ mod tests {
             "https://github.com\\x",
             "https://github.com/a::b",
             "https://evil.com@github.com/x",
+            "https://github.com/x?token=y",
+            "https://github.com/x#y",
+            "https://github.com/\u{202e}x",
         ] {
             assert!(validate_url(bad).is_err(), "must be refused: {:?}", bad);
         }
@@ -640,6 +640,15 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// The reason and the name are said; an address with a password is not.
+    #[test]
+    fn a_refused_address_is_not_repeated() {
+        for url in ["https://ci:hunter2@example.com/r", "https://hunter2@example.com/r", "ci:hunter2@example.com:r", "http://example.com/r?hunter2"] {
+            let e = refused_case(&format!("[submodule \"lib\"]\n\tpath = lib\n\turl = {url}\n"), &[("lib", SHA)]);
+            assert!(e.starts_with(CODE_REFUSED) && e.contains("\"lib\"") && !e.contains("hunter2"), "{e}");
+        }
+    }
+
     fn refused_case(gitmodules: &str, links: &[(&str, &str)]) -> String {
         let root = tmp("bad");
         let p = parent_with(&root, gitmodules, links);
@@ -690,7 +699,7 @@ mod tests {
             } else if gm.contains("path = ../") || gm.contains("path = /") || gm.contains("path = a/../") || gm.contains(".git") {
                 Some("path")
             } else if !gm.contains("url = https://github.com") {
-                Some("url")
+                Some(if gm.contains("url = ") { "address" } else { "no url" })
             } else {
                 None
             };

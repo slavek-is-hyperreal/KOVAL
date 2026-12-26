@@ -81,6 +81,48 @@ pub struct JobSubmitted {
     pub recipe: Option<schema::RecipeUsed>,
 }
 
+/// `GET /factors`: one's own second factors.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactorsView {
+    /// What stands in every proof for this server, as the server says.
+    pub address: String,
+    /// Who the server takes one for, as a new key signs it.
+    pub person: PersonView,
+    pub factors: Vec<FactorView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersonView {
+    pub issuer: String,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactorView {
+    pub id: i64,
+    /// `computer` or `phone`.
+    pub kind: String,
+    pub name: String,
+    pub key: Option<String>,
+    pub made_at: String,
+    pub used_at: Option<String>,
+    /// False: made for another address than the server has now.
+    pub works: bool,
+}
+
+/// What the server says to a new key.
+#[derive(Debug, Clone)]
+pub enum Added {
+    Yes,
+    /// The server itself says that it did not take the key.
+    No(KovalError),
+    WrongCode,
+    /// The code is still good; a new proof in so many seconds will do.
+    Wait(u64),
+    /// The code is still good; this computer's clock is so many seconds ahead.
+    Clock(i64),
+}
+
 pub struct ApiClient {
     client: Client,
     /// Same headers, no total timeout: for the log stream, which stays open
@@ -464,6 +506,37 @@ impl ApiClient {
 
     pub fn list_install_codes(&self) -> Result<Vec<InstallGrant>, KovalError> {
         self.get("/install-codes", LIST)
+    }
+
+    pub fn factors(&self) -> Result<FactorsView, KovalError> {
+        self.get("/factors", LIST)
+    }
+
+    /// `POST /factors/computers`: what was typed goes only into the request.
+    pub fn add_computer(&self, code: &str, name: &str, public_key: &[u8], proof: &str) -> Result<Added, KovalError> {
+        use base64::Engine as _;
+        let key = base64::engine::general_purpose::STANDARD.encode(public_key);
+        let body = serde_json::json!({ "code": code, "name": name, "key": key, "proof": proof });
+        let resp = redirect::refuse(self.client.post(self.url("/factors/computers")).json(&body).send().map_err(net_err)?, Setting::Server)?;
+        if resp.status().is_success() {
+            return Ok(Added::Yes);
+        }
+        let status = resp.status().as_u16();
+        // Cut off or too long it is no JSON, and then nobody's word below.
+        let said = answer::refusal(resp);
+        let answer: serde_json::Value = serde_json::from_str(&said).unwrap_or_default();
+        match answer["reason"].as_str() {
+            Some("code") => Ok(Added::WrongCode),
+            Some("wait") => Ok(Added::Wait(answer["wait"].as_u64().unwrap_or(15))),
+            Some("clock") => Ok(Added::Clock(answer["ahead"].as_i64().unwrap_or(0))),
+            reason => {
+                let no = KovalError::from_http(status, &said, None).without_secret(code);
+                // Something on the way may answer in the server's place and know
+                // nothing; and after a 500 the server itself does not know.
+                let its_own = reason.is_some() || answer["code"].as_str().is_some_and(|c| c.starts_with("KV-"));
+                if its_own && ((400..500).contains(&status) || status == 503) { Ok(Added::No(no)) } else { Err(no) }
+            }
+        }
     }
 
     /// Ends a code or pass of one's own; the build it made stops.

@@ -158,8 +158,6 @@ fn root_makes_a_code_for_one_person() {
     let (good, polish) = d.admin(&["factor", "code", "--person", "ada-1"], &[("KOVAL_LANG", "pl")]);
     assert!(good && polish.contains("koval computer add") && !polish.contains("one-time"), "{polish}");
     let second = code_in(&polish);
-    // Until `koval computer add` exists nobody is sent to type it.
-    assert!(said.contains("NOT USABLE YET") && polish.contains("JESZCZE NIE DZIAŁA"), "{said}{polish}");
     assert_ne!(first, second);
 
     // One open code for a person, bound to them and their provider; the code
@@ -303,6 +301,36 @@ fn a_lost_key_is_said_and_not_replaced() {
     }
     put(&bytes);
     assert!(d.admin_bare(&["factor", "code", "--person", "ada-1"]).0);
+
+    // Gone for good, as docs/install.md says what to do then.
+    std::fs::remove_file(&key).unwrap();
+    d.db().execute("DELETE FROM server_facts WHERE name = 'key'", []).unwrap();
+    drop(Server::start(&d, &[]));
+    assert!(std::fs::read(&key).unwrap() != bytes);
+    let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
+    assert!(good, "{said}");
+}
+
+/// A server that was killed while it wrote leaves a half-written change, which
+/// the next one to open the database takes back. That may be root's command.
+#[test]
+fn a_server_killed_while_it_wrote_does_not_stop_root() {
+    let (d, after) = (Dir::new(), Dir::new());
+    drop(Server::start(&d, &[]));
+    let c = d.db();
+    // So little memory that a part of the change reaches the file before its end.
+    c.execute_batch("PRAGMA cache_size = 1; BEGIN IMMEDIATE; CREATE TABLE half (x); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) INSERT INTO half SELECT randomblob(1000) FROM n;")
+        .unwrap();
+    let journal = d.0.join("db/koval.db-journal");
+    assert!(std::fs::metadata(&journal).unwrap().len() > 0, "nothing was half-written");
+    for f in ["koval.db", "koval.db-journal"] {
+        std::fs::copy(d.0.join("db").join(f), after.0.join("db").join(f)).unwrap();
+    }
+    let (good, said) = after.admin_bare(&["factor", "code", "--person", "ada-1"]);
+    assert!(good, "{said}");
+    code_in(&said);
+    let half: i64 = after.db().query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'half'", [], |r| r.get(0)).unwrap();
+    assert_eq!(half, 0, "the half change was taken back");
 }
 
 /// Before the new server ran once, the database does not know its settings.
@@ -359,6 +387,7 @@ fn the_command_shows_nothing_strange_from_the_database() {
         ("'address'", "http://evil.invalid"),
         ("'issuer'", "https://id.example/\u{1b}[31mred"),
         ("'issuer'", "https://id.example/\u{202e}der"),
+        ("'key_file'", "/keys\nevil line"),
     ] {
         let before = set(names, value);
         let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);

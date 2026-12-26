@@ -548,3 +548,24 @@ fn proofs_of_another_implementation_hold() {
         assert_eq!(p.verify(k.public_key(), &act, &server, now, &memory()), Ok(k.id()), "{name}");
     }
 }
+
+/// The proof of a new key: for this person, this name and this server, and it
+/// stands for nothing else.
+#[test]
+fn a_new_key_proves_itself() {
+    let key = FactorKey::generate().unwrap();
+    let person = Person { issuer: "https://id.example", subject: "ada" };
+    let (server, now) = ("https://koval.example", 1_800_000_000);
+    let enrol = Act::Enrol { person, name: "laptop" };
+    let proof = ActProof::read(&key.sign_act(&enrol, server, now).unwrap()).unwrap();
+    assert_eq!(proof.signed_at(key.public_key(), &enrol, server), Ok(now));
+    for (act, server) in [
+        (Act::Enrol { person, name: "desktop" }, server),
+        (Act::Enrol { person: Person { subject: "eva", ..person }, name: "laptop" }, server),
+        (enrol, "https://other.example"),
+        (Act::ShowText { wish: "laptop", person }, server),
+    ] {
+        assert_eq!(proof.signed_at(key.public_key(), &act, server), Err(Refusal::Signature));
+    }
+    assert!(key.sign_act(&Act::Enrol { person, name: "" }, server, now).is_err());
+}

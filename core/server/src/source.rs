@@ -13,6 +13,7 @@
 use crate::webhook::{is_forbidden_ip, parse_host_ip};
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 /// The first `git` with `http.curloptResolve`.
 pub const MIN_GIT: (u32, u32) = (2, 37);
@@ -33,6 +34,8 @@ pub enum Denied {
     /// The name has no address: an ordinary failed fetch.
     Unresolved,
 }
+
+const QUERY: &str = "project URL must not have a query (?) or a fragment (#)";
 
 fn is_https(url: &str) -> bool {
     url.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"))
@@ -73,8 +76,12 @@ pub fn check(url: &str, allowed: &[String]) -> Result<reqwest::Url, String> {
     if !is_https(url) {
         return Err(HTTPS_ONLY.to_string());
     }
-    if url.len() > 2048 || url.chars().any(|c| c.is_control() || c.is_whitespace() || c == '\\') {
-        return Err("project URL is too long or contains whitespace, control or backslash characters".to_string());
+    if url.len() > 2048 || !url.bytes().all(|b| b.is_ascii_graphic() && b != b'\\') {
+        return Err("project URL is too long, or it contains whitespace, control, backslash or other characters than plain ASCII (write those as %XX)".to_string());
+    }
+    // The address is stored, shown and signed; a query may hold a secret.
+    if url.contains(['?', '#']) {
+        return Err(QUERY.to_string());
     }
     let parsed = reqwest::Url::parse(url).map_err(|_| "project URL is not a valid URL".to_string())?;
     let host = parsed.host_str().unwrap_or("");
@@ -99,6 +106,9 @@ pub fn check(url: &str, allowed: &[String]) -> Result<reqwest::Url, String> {
 pub fn check_request(project: &str) -> Result<(), String> {
     if has_credentials(project) {
         return Err(CREDENTIALS.to_string());
+    }
+    if project.contains(['?', '#']) {
+        return Err(QUERY.to_string());
     }
     if is_https(project) {
         check(project, &allowed_hosts())?;
@@ -144,8 +154,20 @@ pub fn is_redirect(stderr: &[u8]) -> bool {
     })
 }
 
+/// Longest wait for the addresses of one name. The system's resolver knows no
+/// cancel and no deadline of a job.
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(15);
+
 fn system_resolver(host: &str, port: u16) -> Vec<IpAddr> {
-    (host, port).to_socket_addrs().map(|a| a.map(|s| s.ip()).collect()).unwrap_or_default()
+    let host = host.to_string();
+    within(RESOLVE_TIMEOUT, move || (host.as_str(), port).to_socket_addrs().map(|a| a.map(|s| s.ip()).collect()).unwrap_or_default())
+}
+
+/// What `look_up` finds in this time, else nothing. The thread then ends by itself.
+fn within(time: Duration, look_up: impl FnOnce() -> Vec<IpAddr> + Send + 'static) -> Vec<IpAddr> {
+    let (found, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || found.send(look_up()));
+    wait.recv_timeout(time).unwrap_or_default()
 }
 
 /// The addresses of a host by name, when every one of them may be reached.
@@ -342,6 +364,27 @@ mod tests {
         for url in ["https://example.com:443/r", "HTTPS://Example.COM/a@b", "https://93.184.216.34/r"] {
             assert!(check(url, &[]).is_ok(), "{url}");
         }
+    }
+
+    /// An address is stored, shown and signed: what may hold a secret or
+    /// looks like another address has no place in it.
+    #[test]
+    fn source_address_has_no_query_and_only_plain_characters() {
+        for url in ["https://example.com/r?token=x", "https://example.com/r#x", "https://example.com/\u{202e}r", "https://example.com/é"] {
+            assert!(check(url, &[]).is_err(), "{url}");
+            assert!(check_request(url).is_err(), "{url}");
+        }
+        assert!(check_request("http://example.com/r?token=x").is_err());
+        assert!(check("https://example.com/%C3%A9/a~b_c-d.git", &[]).is_ok());
+    }
+
+    #[test]
+    fn a_resolver_that_does_not_answer_is_not_waited_for() {
+        let ip: IpAddr = "93.184.216.34".parse().unwrap();
+        assert_eq!(within(Duration::from_secs(5), move || vec![ip]), [ip]);
+        let start = std::time::Instant::now();
+        assert!(within(Duration::from_millis(50), || { std::thread::sleep(Duration::from_secs(5)); Vec::new() }).is_empty());
+        assert!(start.elapsed() < Duration::from_secs(3));
     }
 
     /// `git` really connects to the address it was given: the name exists nowhere.

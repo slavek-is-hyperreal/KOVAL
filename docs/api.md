@@ -220,11 +220,12 @@ Triggers a new background compilation job using a target hardware profile suppli
 
 #### Source addresses
 
-The same rules hold for the project, for each of its submodules and for every source of `[[fetch]]` ([koval-toml.md](koval-toml.md#sources-the-build-would-download-fetch); there an address also has no query and no fragment), in `POST /build`, `POST /plan`, `POST /forge/install` and `GET /install/{project}`:
+The same rules hold for the project, for each of its submodules and for every source of `[[fetch]]` ([koval-toml.md](koval-toml.md#sources-the-build-would-download-fetch)), in `POST /build`, `POST /plan`, `POST /forge/install` and `GET /install/{project}`:
 
 - **No user name or password** in the address. It is refused with **400** (`KV-U0004`) and not stored.
 - **The host is written plainly**: a name or an IP address, optionally with a port. A name with non-ASCII letters is written in its `xn--` form.
-- **A public address.** Loopback, private, link-local, CGNAT and other non-public addresses are refused: with **400** when the request names the address itself; when a name resolves to one, the job fails and `POST /plan` answers **400**. The server's administrator can name exceptions in `KOVAL_SOURCE_ALLOW_HOSTS` (hosts exactly as written in the address, separated by commas, without ports, e.g. `git.home.lan,10.0.0.5`); they still need `https`.
+- **Plain ASCII, no query and no fragment.** Other characters are written as `%XX`. The address is stored, shown and signed, and a query may hold a secret.
+- **A public address.** Loopback, private, link-local, CGNAT, documentation and other non-public addresses are refused: with **400** when the request names the address itself; when a name resolves to one, the job fails and `POST /plan` answers **400**. The server's administrator can name exceptions in `KOVAL_SOURCE_ALLOW_HOSTS` (hosts exactly as written in the address, separated by commas, without ports, e.g. `git.home.lan,10.0.0.5`); they still need `https`.
 - **No redirects.** `git` follows none, so give the address the repository really has (often the one ending in `.git`; a GitLab address without it, or the old address of a renamed repository, is redirected). The job, or `POST /plan` with **422**, says that the server answers with a redirect; where it points is not shown.
 
 The server resolves the name, checks every address and tells `git` to use those, which needs **git 2.37 or newer** on the server. With an older git, or one whose version cannot be read, a fetch by name is refused (the job says so; `POST /plan` answers **500** and the reason is in the server log), and the server warns at start. After updating git, restart the server. When the server's environment has `HTTPS_PROXY`, the proxy resolves the name again, so what it may reach is the proxy's own rule; the server must still be able to resolve the name itself.
@@ -714,7 +715,7 @@ What is in it, what each field and event means: [log.md](log.md).
 | `GET /admin/build/{id}/events` | `audit.read:all` | what happened to one build, with who did it |
 
 An install pass gets none of them. Every reading is a line of the log itself (`access`, `audit.read` with the scope `all`
-under `/admin`); who may only audit reads everything here and changes nothing.
+under `/admin`); who may only audit reads everything here and changes nothing. No answer is for a cache (`Cache-Control: no-store`).
 
 | Parameter | Meaning |
 |---|---|
@@ -734,16 +735,52 @@ An unknown, doubled or malformed parameter is **400**: nothing is answered that 
 
 - **`next` is not `null`: go on**, also when `events` is empty. The server reads at most 256 MiB or one second for a page.
   A cursor belongs to one person and one question and ends with a restart of the server (**400**: ask again without it).
-  Pages of a build end with what was there when the first one was asked for.
-- `damaged`: something in the part that was read is not a line of the log. `writable`: `false` while the server cannot write
+  Pages of a build end with what was there when the first one was asked for. An empty page with `next` says that the server
+  wrote much in that time, not who did.
+- `damaged`, only under `/admin`: something in the part that was read is not a line of the log. `writable`: `false` while the server cannot write
   its log (`KV-L0001`); reading goes on.
 - **Your own lines** have no `seq` and `prev`: they count everybody's lines. An administrator who looked at your build, or
   changed it, stands there as a line with the scope `all` and without a number; what other people asked for is not there.
+  A look at the lines of everybody that did not ask for this build (`GET /admin/events` without `job`) is not in its story.
+- `GET /events` says that you did something, also as an administrator, but not to what of somebody else's: no `job` that is not
+  yours now, no `target`, no words. Those stand under `/admin/events?person=`, for as long as you may read there.
+- A line that an install pass made has its number in `grant`. It belongs to the person who made the code, but another
+  computer asked. A pass that asks for a build that is not its own is a refusal without a `person` and without the build.
   Neither are the dangerous acts you asked for or refused: another program of yours would read them ([frontends.md](frontends.md)).
-- One page at a time for a person, two at once for people and two under `/admin`; more is **429** with `Retry-After`. Each page counts as
-  a request.
+- One page at a time for a person through one program, counted apart for `/events` and `/admin/events`. Two pages are read at once
+  for people, two for auditors, two for administrators; others wait for their turn, in the order of asking, up to four seconds.
+  Then, and for a second page beside the first, it is **429** with `Retry-After`. Each page counts as a request.
 
 A change that was made while the log could not be written carries the header `koval-log: not-written`.
+
+---
+
+### 3g. Your Second Factor
+What it is: [second-factor.md](second-factor.md). For people only: a service and break-glass get **403**. Both have a
+rate limit of their own for each address they are called from.
+
+| Address | Right | Gives |
+|---|---|---|
+| `GET /factors` | `self.read` (`koval-read`) | `address`: the one that stands in every proof for this server; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
+| `POST /factors/computers` | `self.read`, only through `koval` (client `koval-cli`) | **201** with the `id` of the new factor |
+
+A factor has `id`, `kind` (`computer`), `name`, `key` (its key id), `made_at`, `used_at` (or `null`) and `works`: `false`
+when it was made for another address than the server has now.
+
+`POST` takes `code` (from the server's administrator), `name` (one line, 1 to 64 characters), `key` (the public key of
+ML-DSA-87, base64) and `proof`: the new key's signature of person, name and server address, dated now
+(`koval_provenance::proof`, act `enrol`). The proof is checked first; a bad one does not use the code up.
+
+| Status | `reason` | Meaning |
+|---|---|---|
+| 403 | `code` | not valid for you: wrong, over, used, or made for somebody else. The answer does not say which |
+| 403 | `proof` | it does not fit this key, person, name and address |
+| 403 | `clock` | the computer's clock is `ahead` seconds before the server's (negative: behind) |
+| 403 | `program` | not sent through `koval` |
+| 409 | `known_key`, `too_many` | the key was added before; you have ten computers |
+| 422 | `form` | a field has not the right form |
+| 429 | `wait` | right after a start of the server: a new proof after `wait` seconds will do |
+| 503 | `unavailable` | the server's key for codes is missing or wrong; its log says why |
 
 ---
 

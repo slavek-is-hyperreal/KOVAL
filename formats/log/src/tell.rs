@@ -44,9 +44,10 @@ pub fn clean(s: &str, max: usize) -> String {
     out
 }
 
-/// In quotation marks; those inside, and backslashes, are marked.
+/// In quotation marks; those inside, and backslashes, are marked. To be shown
+/// as it is: cleaning it again would let words from the right turn others round.
 pub fn quoted(s: &str) -> String {
-    format!("\"{}\"", clean(s, 500).replace('\\', "\\\\").replace('"', "\\\""))
+    format!("\"{}\"", koval_lang::plain::contained(&clean(s, 500).replace('\\', "\\\\").replace('"', "\\\"")))
 }
 
 fn id(s: &Option<String>) -> String {
@@ -141,6 +142,7 @@ fn why(word: &Option<String>) -> Text {
         "crash" => text!("crashed"),
         "no_factor" => text!("no second factor"),
         "wrong_proof" => text!("wrong proof"),
+        "wrong_code" => text!("wrong code"),
         "by_owner" => text!("by its owner"),
         "by_admin" => text!("by an administrator"),
         "full_log" => text!("the log is full"),
@@ -157,6 +159,10 @@ fn about_a_thing(event: &str) -> bool {
 }
 
 fn who(r: &Record, view: View) -> Text {
+    // Somebody else holds the pass; it acts for the one who made it.
+    if let ("access" | "download", Some(n)) = (r.event.as_str(), r.grant) {
+        return text!("install pass {n}", n);
+    }
     match (r.by.as_deref(), r.person, view) {
         (Some("root"), ..) => text!("root"),
         (_, Some(n), View::Everybody) if about_a_thing(&r.event) => text!("belongs to {n}", n),
@@ -245,6 +251,13 @@ fn what(r: &Record) -> Text {
         "guard.allowed" => text!("a known advisory was accepted for a time (exception {id})", id = id(&r.what)),
         "guard.allow_ended" => text!("exception {id} for a known advisory was ended", id = id(&r.what)),
         "factor.code" => text!("one-time code for a second factor made"),
+        "factor.code_tried" => text!("ATTENTION: many wrong one-time codes for a second factor"),
+        "factor.code_foreign" => text!("ATTENTION: typed a one-time code for a second factor that was made for somebody else"),
+        "factor.added" => match r.what.as_deref() {
+            Some("first") => text!("FIRST second factor added"),
+            _ => text!("another second factor added"),
+        },
+        "factor.denied" => text!("second factor refused: {why}", why = why(&r.why)),
         "account.unblocked" => about(text!("account unblocked on the server")),
         "roles.loaded" => text!("role file taken"),
         "roles.refused" => text!("role file refused"),
@@ -322,7 +335,7 @@ pub fn story<'a>(lines: impl IntoIterator<Item = &'a Record>, view: View) -> Vec
     let mut out: Vec<Told> = Vec::new();
     let mut before: Option<&Record> = None;
     for (line, r) in lines.into_iter().enumerate() {
-        let key = |r: &'a Record| (&r.event, &r.by, r.person, &r.job, &r.action, &r.scope, r.allowed);
+        let key = |r: &'a Record| (&r.event, &r.by, r.person, r.grant, &r.job, &r.action, &r.scope, r.allowed);
         let again = r.event == "access" && before.is_some_and(|b| key(b) == key(r));
         match out.last_mut() {
             Some(last) if again => {
