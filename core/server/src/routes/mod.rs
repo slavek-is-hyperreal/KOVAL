@@ -33,6 +33,13 @@ pub fn parse_json<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, axum
     })
 }
 
+/// [`parse_json`] for a body that holds a secret: the parser's sentence repeats
+/// values of the body, so the answer is always the same one.
+pub fn parse_private_json<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, axum::response::Response> {
+    serde_json::from_slice(body)
+        .map_err(|_| crate::apierr::err(axum::http::StatusCode::UNPROCESSABLE_ENTITY, "Invalid JSON body: it has not the form this address takes"))
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub conn: Arc<Mutex<Connection>>,
