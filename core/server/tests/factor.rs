@@ -284,10 +284,14 @@ fn a_lost_key_is_said_and_not_replaced() {
     drop(Server::start(&d, &[]));
     let key = d.0.join("keys/factor.key");
     let bytes = std::fs::read(&key).unwrap();
+    let put = |b: &[u8]| {
+        std::fs::write(&key, b).unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    };
     for bad in [None, Some(vec![7u8; bytes.len()])] {
         match &bad {
             None => std::fs::remove_file(&key).unwrap(),
-            Some(b) => std::fs::write(&key, b).unwrap(),
+            Some(b) => put(b),
         }
         let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
         assert!(!good && said.contains("factor.key"), "{said}");
@@ -297,7 +301,7 @@ fn a_lost_key_is_said_and_not_replaced() {
         drop(server);
         assert_eq!(std::fs::read(&key).ok(), bad);
     }
-    std::fs::write(&key, &bytes).unwrap();
+    put(&bytes);
     assert!(d.admin_bare(&["factor", "code", "--person", "ada-1"]).0);
 }
 
