@@ -762,7 +762,6 @@ rate limit of their own for each address they are called from.
 |---|---|---|
 | `GET /factors` | `self.read` (`koval-read`) | `address`: the one that stands in every proof for this server; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
 | `POST /factors/computers` | `self.read`, only through `koval` (client `koval-cli`) | **201** with the `id` of the new factor |
-
 | `POST /parts` | `self.read`, only through `koval` | **201** with `level`, `until`, `idle` (seconds): the administrator's part is open for a fresh key |
 | `DELETE /parts` | a request signed by the part | **204**: this part is closed |
 
