@@ -1,0 +1,16 @@
+O dostęp prosi ktoś, kto jest zalogowany, ale nie ma w KOVALu żadnej roli.
+
+Numer: 000000000000000000001
+Dostawca: accounts.google.com
+Nazwa: Anna Przykładowa
+E-mail: anna@example.org (dostawca go NIE sprawdził)
+Zaproszenie: nr 1 (warsztat)
+Czas: 2026-06-21 08:15 UTC
+
+Nazwa i e-mail to tylko to, co ta osoba wpisała u dostawcy. Niczego nie dowodzą. Zapytaj ją drogą, której ufasz, czy to jej numer.
+
+Nic nie zostało przyznane i ta wiadomość niczego przyznać nie może. Dostęp daje tylko root na serwerze: w pliku ról trzeba dopisać ten wiersz do "people" i wpisać role w pustą listę. Z pustą listą serwer nie przyjmie pliku.
+
+{"subject":"000000000000000000001","koval_roles":[],"note":"request 1, invitation 1, 2026-06-21"}
+
+Jeśli nie znasz tej osoby, nic nie rób albo zamknij prośbę w panelu. Panel otwórz samodzielnie: KOVAL nigdy nie wysyła linku do zatwierdzania.

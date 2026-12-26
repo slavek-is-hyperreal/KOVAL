@@ -1,0 +1,16 @@
+Somebody who is signed in but has no role in KOVAL asks for access.
+
+Number: 000000000000000000001
+Provider: accounts.google.com
+Name: Ann Example
+E-mail: ann@example.org (NOT checked by the provider)
+Invitation: no. 1 (workshop)
+Time: 2026-06-21 08:15 UTC
+
+Name and e-mail are what the person wrote at the provider. They prove nothing. Ask the person, in a way you trust, whether this number is theirs.
+
+Nothing has been granted, and this message cannot grant anything. Access is given only by root on the server: in the role file, add this line to "people" and write the roles into the empty list. With an empty list the server refuses the file.
+
+{"subject":"000000000000000000001","koval_roles":[],"note":"request 1, invitation 1, 2026-06-21"}
+
+If you do not know this person, do nothing, or close the request in the panel. Open the panel yourself: KOVAL never sends a link to approve something.
