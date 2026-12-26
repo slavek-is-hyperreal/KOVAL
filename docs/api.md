@@ -65,7 +65,7 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 | `GET /admin/build/{id}/events` | `audit.read:all` | `GET /build/{id}/events`, with what everybody did to it |
 
 ### Plugins
-A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)). **An import gives it no right:** it waits until an administrator consents, and what waits never runs. Builds do not use such plugins yet. Consent, block, removal, publishers and the policy are dangerous acts: a program asks for them with `POST /acts`, and a person approves them in KOVAL itself ([frontends.md](frontends.md)). Nobody can approve yet, so a new server knows no publisher and refuses every import.
+A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)). **An import gives it no right:** it waits until an administrator consents, and what waits never runs. An enabled `language` plugin with the id `c` or `rust` gives the image that builds of this language run in ([plugins.md](plugins.md#a-plugin-in-a-build)); no build uses another kind yet. Consent, block, removal, publishers and the policy are dangerous acts: a program asks for them with `POST /acts`, and a person approves them in KOVAL itself ([frontends.md](frontends.md)). Nobody can approve yet, so a new server knows no publisher and refuses every import.
 
 | Request | Answer |
 |---|---|
@@ -79,6 +79,8 @@ A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)
 A refusal has two fields more: `reason`, one word for programs (`known`, `busy`, `too_many_waiting`, `no_room`, `package`, `other_publisher`, `state` ...), and `text` with `en` and `pl`. The status is `409` when the state of the server is the reason, `422` when the package is.
 
 The program of a build in which a plugin took part that is blocked now is answered with `409` and `reason` `blocked_plugin`. Whoever wants it all the same asks for that one job with `?accept_blocked=true`; this is written into the event log. `GET /build/{id}/status` names such plugins in `blocked_plugins`.
+
+A build that needs a plugin which is off, blocked or does not fit fails with `KV-B0013`, and `POST /plan` says so with `422`.
 
 ### Error Bodies
 Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
@@ -318,6 +320,7 @@ Says what `POST /build` with the same body would do, without building. It is wha
 - `guard`: the verdict of [KOVAL Guard](#guard), shortened here. With `refused: true` a build would end there; the plan is still a `200`.
 - `flags[].kind`: `rustflags`, `cflags`, `cxxflags`, `ldflags`, `feature`, `env`, `cmake_arg`, `configure_arg`, `make_arg`, `source_dir`, `binary` (one of `binaries`) and `request` (`submodules` or `swarog` of the request). `source` is text for people. Host paths of PGO instrumentation are not shown.
 - `settings`: every table of `koval.toml` with those who had a say in it, the first one wins: `request`, `recipe`, `koval.toml`, or only `default`. In `swarog` a later one cannot weaken the check, so that entry also has `keys`: `key`, `value` and the `source` that decided it. `recipe`: the SHA-384 of the request's recipe, `null` without one.
+- `plugins`: the plugins that take part, each with `id`, `version` and `digest` (`sha384:...` of its manifest); absent without one. The root image is then the plugin's, and `image.rootfs` is empty.
 - `toolchain` (`rustc -vV`, `cargo -vV`) replaces `image` on a server without a VM sandbox.
 - What only a build can tell is never guessed: `swarog.applied` is `yes`, `no` or `unknown` (`enable = "auto"` with a usable plugin: it depends on the ISA scan of the plain build), and the ISA scan result itself is not part of the plan.
 - `cache.status`: `hit`, `miss`, `not_cacheable` (PGO instrumentation) or `unknown` (a server without a VM, and a checkout with a `rust-toolchain` or `.cargo/config` file: the plan does not run the toolchain such a file selects, so there is no key). `hit` means your cache holds an artifact for the key; the job verifies its digest before serving it.
