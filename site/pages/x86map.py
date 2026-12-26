@@ -253,9 +253,10 @@ def load_rust(data):
             if tests.ran(n, rung) or cell == "bad":
                 return cell, key
             # a C test result counts only for the same llvm.x86.* calls; no calls on both sides is no evidence
-            if calls and n in c18 and sorted(calls) == sorted(c18[n]["llvm"]) and key == "never":
+            if calls and n in c18 and sorted(calls) == sorted(c18[n]["llvm"]) and (key == "never" or key == "elsewhere" and in_c.ran(n, rung)):
                 other, why = in_c.verdict(n, rung, feats)
-                return ("okc", None) if other == "ok" else (other, why if why in ("never", "fp16late") else "c+" + why)
+                if key == "never" or other in ("ok", "diff", "bad"):  # C on this processor before Rust on another one
+                    return ("okc", None) if other == "ok" else (other, why if why in ("never", "fp16late") else "c+" + why)
             if key != "never":
                 return cell, key
             if n not in c18:

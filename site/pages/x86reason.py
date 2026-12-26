@@ -25,6 +25,8 @@ TEXT = {
                    "Zgodne w zwykłym użyciu. Różni się, gdy program sam przełączy zaokrąglanie albo każe traktować skrajnie małe liczby jak zero."),
     "emulator": ("Equal in ordinary use. With extremely small numbers treated as zero Intel's emulator gives another result, but Intel's manual agrees with ours; not tried on a real processor.",
                  "Zgodne w zwykłym użyciu. Gdy skrajnie małe liczby mają być zerem, emulator Intela daje inny wynik, ale instrukcja Intela zgadza się z naszym; nie próbowano na prawdziwym procesorze."),
+    "emulzero": ("Equal except where the mask leaves an element out while rounding down: there Intel's emulator writes −0 and we write 0. A fault of the emulator, as far as we see.",
+                 "Zgodne, z jednym wyjątkiem: gdy maska pomija element, a zaokrąglanie jest w dół, emulator Intela wpisuje −0, a my 0. O ile wiemy, to błąd emulatora."),
     "order": ("Equal for ordinary numbers. This function adds, multiplies or compares all elements in an order that is not fixed, so a list with NaN in it can end differently.",
               "Zgodne dla zwykłych liczb. Ta funkcja łączy wszystkie elementy w kolejności, która nie jest ustalona, więc lista z NaN w środku może dać inny wynik."),
     # builds, but not surely compared

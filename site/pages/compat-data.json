@@ -25,7 +25,7 @@
  },
  "known-mismatches-llvm18.json": {
   "measured": "2026-12-25",
-  "sha256": "bb3e7b68359be930e7c5725ca407e73929f799ae44a5dd88fa98291e91ed1747"
+  "sha256": "5cf8cb50ed0aa4719b86b22a9155a645f8166faae4eb566dedf0f385fa421b7f"
  },
  "rust-llvm23.json": {
   "measured": "2026-12-25",
@@ -45,14 +45,18 @@
  },
  "tested-llvm18.json, core2": {
   "measured": "2026-12-25",
-  "sha256": "8032a47466a47b1361974f14ffe37b58bce610b8cbb5773e60d5667317ce317d"
+  "sha256": "e755b5f1bf7c4e85e0e75102eb9b43cba7a60299f7ba08f40a449311b4ef935e"
  },
  "tested-llvm18.json, ivybridge": {
   "measured": "2026-12-22",
   "sha256": "b6b059f15a9ac885bc39c1381a61f6382389226251174d2c4fa5fdab63bf6e93"
  },
  "tested-llvm18.json, pentium-m-m32": {
-  "measured": "2026-12-22",
-  "sha256": "ff209eacb06a1a1d62c1d7989e6e426828e0120e0d092d6246668c9d8bbb30e1"
+  "measured": "2026-12-25",
+  "sha256": "679789d30a776a96898d7fe8976d54ea330b9053225c12d7b897a23353315646"
+ },
+ "tested-rust-llvm23.json, core2": {
+  "measured": "2026-12-25",
+  "sha256": "59e41187d7272ac94acd8fc7df59f3b0eb8d5e42143b82e9489b594d2ceafa98"
  }
 }
