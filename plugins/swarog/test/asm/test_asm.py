@@ -147,6 +147,7 @@ class Asm(unittest.TestCase):
                           # raw bytes: under a global label; with only a label after them; reached by their address
                           ("ret\n.globl g\ng: .byte 0xeb,5\n.p2align 4\nL: " + site, "raw bytes: its distance"),
                           ("jmp f\nt: .byte 0xeb,0x07\nf: " + site, "raw bytes: its distance"),
+                          ("ret\n.globl g\ng: .byte 6,6\n.p2align 4\nL: " + site, "cannot be read"),
                           ("lea t(%rip), %rdx\nret\nt: .byte 0xeb,0x07\n.p2align 4\nf: " + site, "raw bytes: its distance"),
                           ("ret\n.globl g\ng: .byte 0x48,0x8b,5,9,0,0,0\n.p2align 4\n" + site, "raw bytes: its distance"),
                           # computed addresses
@@ -332,6 +333,20 @@ class Asm(unittest.TestCase):
         r = subprocess.run([cc, clang, "-c", "none2.s", "-o", "y.o"], cwd=self.d, env=dict(env, SWAROG_REPORT="/no/such"), stderr=subprocess.PIPE)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(b"report", r.stderr)
+        # nothing to replace: the second run reads the same standard input
+        with open(self.d + "/none.s") as f:
+            r = subprocess.run([cc, clang, "-x", "assembler", "-c", "-", "-o", "x.o"], cwd=self.d, env=env, stdin=f, stderr=subprocess.PIPE)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(code("x.o"), r"<g>:\n.*ret")
+        # an assembler that could not write its report ends the call
+        os.remove(self.d + "/sw/as/as")
+        self.file("sw/as/as", '#!/bin/sh\n: > "$SWAROG_AS_MARK.lost"\nexit 1\n')
+        os.chmod(self.d + "/sw/as/as", 0o755)
+        r = cc_run("-c", "none2.s", "-o", "y.o")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(b"a report was lost", r.stderr)
+        os.remove(self.d + "/sw/as/as")
+        os.symlink(BIN, self.d + "/sw/as/as")
         self.file("got.s", "mov foo@GOTPCREL(%rip), %rax\n")
         self.assertEqual(cc_run("-Wa,-mrelax-relocations=no", "-c", "none2.s", "got.s").returncode, 0)
         self.assertNotIn(b"GOTPCRELX", subprocess.run(["readelf", "-rW", self.d + "/got.o"], stdout=subprocess.PIPE).stdout)
