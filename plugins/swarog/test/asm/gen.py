@@ -133,12 +133,20 @@ for w in W16:
 with open(os.path.join(OUT, "cases.s"), "w") as f:
     # P##name by the assembler: --defsym cannot rename, so two prefixes are written as text.
     f.write("\t.text\n")
+    # Every case is entered by a jump, with a stack pointer of any value: (%rsp) is no return address.
+    f.write("@P@enter:\tmovq asm_state+32(%rip), %rsp\n\tjmp *@P@cases(,%rax,8)\n" if BITS == 64 else
+            "@P@enter:\tmovl asm_state+16, %esp\n\tjmp *@P@cases(,%eax,4)\n")
+    # And left by one way: a case may write to the top of its stack, and a jump to another file right after that
+    # looks like a function that ends by jumping to an address of its own.
+    f.write("@P@done:\txchg %{0}, @P@spare\n\txchg %{0}, @P@spare\n\tjmp asm_done\n".format("rsp" if BITS == 64 else "esp")
+            .replace("spare", "spare(%rip)" if BITS == 64 else "spare"))
     for i, c in enumerate(cases):
         # nop: an instruction with an operand in memory whose own address is in a table stays
-        f.write("@P@%d:\tnop\n\t%s\n\tjmp asm_done\n" % (i, c[0]))
+        f.write("@P@%d:\tnop\n\t%s\n\tjmp @P@done\n" % (i, c[0]))
     f.write("\t.section .rodata\n\t.p2align 3\n\t.globl @P@cases\n@P@cases:\n")
     for i in range(len(cases)):
         f.write("\t%s @P@%d\n" % (".quad" if BITS == 64 else ".long", i))
+    f.write("\t.data\n\t.p2align 3\n@P@spare:\t.quad 0\n")
     f.write("\t.section .note.GNU-stack,\"\",@progbits\n")
 with open(os.path.join(OUT, "cases.h"), "w") as f:
     f.write("#define CASES %d\nstatic const struct Case cases[CASES] = {\n" % len(cases))
