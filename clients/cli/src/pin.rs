@@ -473,7 +473,9 @@ mod tests {
             assert!(checked(url, &public).is_ok(), "{url:?}");
         }
         // The address of a repository is written into the table as it is.
-        assert!(commit("https://example.com/a?b=c", "v1", &public).is_err());
+        // Refused by the rule, not because git found nothing there.
+        let why = commit("https://example.com/a?b=c", "v1", &public).unwrap_err().english();
+        assert!(why.contains("has no query"), "{why}");
     }
 
     #[test]
