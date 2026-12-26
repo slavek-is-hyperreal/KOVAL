@@ -127,7 +127,7 @@ pub(super) fn tell_unwritten(s: &Session, p: &mut Patch) {
 }
 
 /// koval-client names the server's address in network errors; users do not get to see it.
-fn plain(e: KovalError) -> KovalError {
+pub(super) fn plain(e: KovalError) -> KovalError {
     match e.code {
         ErrorCode::Network | ErrorCode::Timeout => KovalError::new(e.code, "KOVAL does not answer"),
         ErrorCode::BadResponse => KovalError::new(e.code, "unexpected answer from KOVAL"),

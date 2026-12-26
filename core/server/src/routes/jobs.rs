@@ -23,7 +23,10 @@ pub async fn list_jobs_handler(
     let conn = state.conn.lock().unwrap();
     let list = if caller.others { db::get_recent_jobs_all(&conn, 50) } else { db::get_recent_jobs(&conn, caller.id, 50) };
     match list {
-        Ok(list) => (StatusCode::OK, Json(list)).into_response(),
+        Ok(mut list) => {
+            crate::guard::store::fill(&conn, &mut list);
+            (StatusCode::OK, Json(list)).into_response()
+        }
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {}", e)),
     }
 }

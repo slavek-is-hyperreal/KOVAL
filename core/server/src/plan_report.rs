@@ -353,6 +353,7 @@ pub fn describe(
         }),
         cache,
         warnings: all_warnings,
+        guard: None,
     })
 }
 

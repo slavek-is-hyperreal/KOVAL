@@ -31,19 +31,24 @@ static long sys(long n, long a, long b, long c) {
   return r;
 }
 #endif
-struct Case { const char *text; int width; u32 undef; int mem, base, index, scale, disp, how; };
+struct Case { const char *text; int width; u32 undef; int mem, base, index, scale, disp, how, size; };
 #include "cases.h"
 extern const word N_cases[], R_cases[];
 extern void asm_run(void);
 word asm_state[REGS + 1], asm_target, asm_stack;
+#ifdef XMM // all xmm registers and MXCSR are part of the state
+enum { XWORDS = REGS * 4 + 1 };
+u32 asm_xmm[XWORDS + 3] __attribute__((aligned(16)));
+#endif
 enum { SIZE = 4096, SPAT = 2048, FLAGS = 0x8d5, KEPT = 0x400 };
 // Addresses are results too (a base register that is also the destination). They are fixed, so
 // that the checksum does not depend on the compiler: ld --section-start=.asmdata=0x0c000000.
-u8 asm_buffer[2 * SIZE] __attribute__((section(".asmdata"), aligned(4096))) = {1};
+u8 asm_buffer[3 * SIZE] __attribute__((section(".asmdata"), aligned(4096))) = {1};
 #define stack (asm_buffer + SIZE)
-static u8 stack0[SIZE], buffer0[SIZE], stackN[SIZE], bufferN[SIZE];
+#define last (asm_buffer + 2 * SIZE) // nothing is mapped after it
+static u8 edge0[SIZE], edgeN[SIZE], stack0[SIZE], buffer0[SIZE], stackN[SIZE], bufferN[SIZE];
 
-static char line[512];
+static char line[4096];
 static unsigned at;
 static void put(const char *s) { while (*s && at < sizeof line) line[at++] = *s++; }
 static void hex(u64 v) {
@@ -55,6 +60,11 @@ static void flush(void) { sys(NR_WRITE, 1, (long)line, at); at = 0; }
 void *memcpy(void *d, const void *s, unsigned long n) { for (unsigned long i = 0; i < n; i++) ((u8 *)d)[i] = ((const u8 *)s)[i]; return d; }
 void *memset(void *d, int c, unsigned long n) { for (unsigned long i = 0; i < n; i++) ((u8 *)d)[i] = c; return d; }
 
+#ifdef XMM
+#define XDIFFERS (!same(xn, asm_xmm, sizeof xn) || !same(edgeN, last, SIZE))
+#else
+#define XDIFFERS 0
+#endif
 static u64 seed;
 static u64 rnd(void) { // splitmix64
   u64 z = (seed += 0x9e3779b97f4a7c15ull);
@@ -75,6 +85,27 @@ static u64 value(void) {
   default: return rnd();
   }
 }
+#ifdef XMM
+static u32 part(void) { // one dword of a vector
+  static const u32 f[] = {0, 0x80000000, 0x3f800000, 0xbf000000, 0x3f000000, 0x3effffff, 0x3fc00000, 0x40200000, 0xc0200000, 0x4b000000,
+                          0x4affffff, 0xcb000001, 0x4b7fffff, 0x7f800000, 0xff800000, 0x7fc00001, 0x7f800001, 0xff812345, 0xffc01234, 1,
+                          0x80000001, 0x007fffff, 0x7f7fffff, 0xff7fffff, 0x7fffffff, 0xffffffff, 0x80008000, 0x7fff7fff, 0x80808080, 0xffff};
+  static const u32 d[] = {0x43300000, 0x432fffff, 0xc3300001, 0x7ff00000, 0x7ff80000, 0xfff80000, 0x3fe00000, 0xbfe00000, 0x3ff80000, 0x40040000,
+                          0x43400000, 0x000fffff, 0x7fefffff};
+  switch ((u32)rnd() % 5) {
+  case 0: return f[(u32)rnd() % (sizeof f / sizeof *f)];
+  case 1: return d[(u32)rnd() % (sizeof d / sizeof *d)];
+  case 2: return 0x3f000000 + (rnd() & 0x8cffffff); // numbers that are not integers
+  case 3: return rnd() & 0x8f8f8f8f; // indices of a byte shuffle
+  default: return rnd();
+  }
+}
+static void vector(u32 *v) {
+  for (int i = 0; i < 4; i++) v[i] = part();
+  if ((u32)rnd() % 4 == 0) v[2] = v[0], v[3] = v[1];
+  if ((u32)rnd() % 4 == 0) v[0] = v[2] = 0;
+}
+#endif
 static u32 crc = 0;
 static void sum(const void *p, unsigned n) {
   const u8 *b = p;
@@ -105,10 +136,26 @@ __attribute__((used)) void asm_main(int argc, char **argv) {
       in[4] = (word)stack + SPAT + ((u32)rnd() % 8) * 8;
       in[REGS] = 0x202 | (rnd() & (FLAGS | KEPT));
       for (unsigned i = 0; i < SIZE; i += 8) { u64 v = rnd(); memcpy(stack0 + i, &v, 8); memcpy(buffer0 + i, &v, 8); }
+#ifdef XMM
+      u32 xin[XWORDS], xn[XWORDS];
+      for (int i = 0; i < REGS; i++) vector(xin + 4 * i);
+      if ((u32)rnd() % 4 == 0) memcpy(xin + 4 * ((u32)rnd() % REGS), xin + 4 * ((u32)rnd() % REGS), 16);
+      xin[XWORDS - 1] = 0x1f80 | (rnd() & 0xe07f); // rounding mode, FTZ, DAZ, exception flags
+      for (unsigned i = 0; i < SIZE; i += 8) { u64 v = rnd(); memcpy(edge0 + i, &v, 8); }
+#endif
       if (k->mem) {
+#ifdef XMM
+        in[4] &= ~(word)15;
+#endif
         word where = k->base == 4 ? in[4] + k->disp : (word)asm_buffer + (k->how == 2 ? k->disp : 1536 + (u32)rnd() % 64);
+#ifdef XMM // aligned; one time in two the operand ends where the mapped memory ends
+        if (k->base != 4 && k->how != 2) where = rnd() & 1 ? (word)last + SIZE - k->size : where & ~(word)15;
+#endif
         if (k->base == 4) {
           if (k->index >= 0) in[k->index] = (u32)rnd() % 16, where += in[k->index] * k->scale;
+#ifdef XMM
+          if (k->index >= 0) where -= in[k->index] * k->scale, in[k->index] &= ~(word)1, where += in[k->index] * k->scale;
+#endif
         } else if (k->how != 2) {
           word goal = where - k->disp - (k->how == 1 ? (word)asm_buffer + 1024 : 0);
           if (k->index < 0) in[k->base] = goal;
@@ -119,19 +166,35 @@ __attribute__((used)) void asm_main(int argc, char **argv) {
           if (k->how == 3) in[k->base] = (u32)in[k->base] | rnd() << 32;
 #endif
         }
+        u8 *spot = k->base == 4 ? stack0 + (where - (word)stack) : k->size && where >= (word)last ? edge0 + (where - (word)last)
+                                                                                                  : buffer0 + (where - (word)asm_buffer);
+#ifdef XMM
+        u32 v[4];
+        vector(v);
+        if ((u32)rnd() % 4 == 0) memcpy(v, xin + 4 * ((u32)rnd() % REGS), 16);
+        memcpy(spot, v, k->size);
+#else
         u64 v = value();
-        u8 *spot = k->base == 4 ? stack0 + (where - (word)stack) : buffer0 + (where - (word)asm_buffer);
         memcpy(spot, &v, 8);
+#endif
       }
       for (int pass = only; pass < 2; pass++) {
         memcpy(stack, stack0, SIZE);
         memcpy(asm_buffer, buffer0, SIZE);
         memcpy(asm_state, in, sizeof in);
+#ifdef XMM
+        memcpy(asm_xmm, xin, sizeof xin);
+        memcpy(last, edge0, SIZE);
+#endif
         asm_target = pass ? R_cases[c] : N_cases[c];
         asm_run();
         asm_state[REGS] &= (FLAGS | KEPT) & ~k->undef;
         if (!pass) {
           memcpy(n, asm_state, sizeof n);
+#ifdef XMM
+          memcpy(xn, asm_xmm, sizeof xn);
+          memcpy(edgeN, last, SIZE);
+#endif
           memcpy(stackN, stack, SIZE);
           memcpy(bufferN, asm_buffer, SIZE);
         }
@@ -153,15 +216,23 @@ __attribute__((used)) void asm_main(int argc, char **argv) {
       // Everything from the red zone up; below it a signal handler could write as well.
       unsigned from = in[4] - (word)stack - (BITS == 64 ? 128 : 0);
       if (!only && (!same(n, asm_state, sizeof n) || !same(stackN + from, stack + from, SIZE - from) ||
-                    !same(bufferN, asm_buffer, SIZE)) && !wrong++) {
+                    !same(bufferN, asm_buffer, SIZE) || XDIFFERS) && !wrong++) {
         if (bad++ < 40) {
           put("DIFFERENT "); put(k->text); put("\n");
           for (int i = 0; i <= REGS; i++)
             if (n[i] != asm_state[i]) { put("  register "); hex(i); put(": in "); hex(in[i]); put(" real "); hex(n[i]); put(" ours "); hex(asm_state[i]); put("\n"); }
+#ifdef XMM
+          for (int i = 0; i < XWORDS; i++)
+            if (xn[i] != asm_xmm[i]) { put("  xmm "); hex(i / 4); put("."); hex(i % 4); put(": in "); hex(xin[i]); put(" real "); hex(xn[i]); put(" ours "); hex(asm_xmm[i]); put(" mxcsr "); hex(xin[XWORDS - 1]); put("\n"); }
+#endif
           flush();
         } else { put("DIFFERENT "); put(k->text); put("\n"); flush(); }
       }
       sum(asm_state, sizeof asm_state);
+#ifdef XMM
+      sum(asm_xmm, XWORDS * 4);
+      sum(last, SIZE);
+#endif
       sum(stack + from, SIZE - from);
       sum(asm_buffer, SIZE);
     }

@@ -169,6 +169,19 @@ fn a_wrong_processor_in_the_request_is_replaced() {
     assert!(ask(&root, &worded, &["avx2"], REFUSED, "").is_none());
 }
 
+/// KOVAL Guard refused it: nothing was built, and no option changes that.
+#[test]
+fn a_refusal_of_guard_gets_no_build_options() {
+    let root = tree(&[("CMakeLists.txt", CHOOSES)]);
+    let mut wrong = job(IVY);
+    wrong.cmake_args = Some(vec!["-DTARGET=HASWELL".into()]);
+    let ask = |error: &str| after_failure(&wrong, &root, &root.join("meta"), &root, error);
+    assert!(ask(REFUSED).is_some(), "this project gets advice at another failure");
+    for error in ["KV-G0001: refused by KOVAL Guard (policy deny): x", "KV-G0002: KOVAL Guard could not check the program"] {
+        assert!(ask(error).is_none(), "{error}");
+    }
+}
+
 /// Nothing can be suggested, but the person still hears about it.
 #[test]
 fn a_foreign_processor_is_said_when_there_is_nothing_to_suggest() {

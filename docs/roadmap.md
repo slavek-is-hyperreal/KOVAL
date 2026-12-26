@@ -225,7 +225,7 @@ Works and is tested there; comes with `v0.1.0`.
 | Store for plugins in the server: take, authorize, switch off, remove | the core is written; **not usable** before the second factor below, and no build uses a plugin yet |
 | Dangerous acts: asked for anywhere, confirmed by a person in KOVAL's own panel or `koval` | in progress |
 | Guard G1 and G2 | **being connected**; it fetches the public lists by itself. What the server itself runs on is not compared yet |
-| Assembly A1 and A2 | `.S` files of C and C++ with ordinary instructions work in the development branch (needs a new image); vector instructions, inline blocks and Rust: **in progress** |
+| Assembly A1 and A2 | `.S` files of C and C++ with ordinary instructions and SSE3 to SSE4.2 work in the development branch (needs a new image); inline blocks and the assembly of Rust crates: **in progress** |
 | 16-bit floats (FP16) and AMX in SWARog (before `v0.1.0`; owner, 2026-12-25) | in progress |
 
 **Then, before `v0.1.0`, in this order**

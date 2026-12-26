@@ -86,6 +86,10 @@ pub fn check_config() -> i32 {
     match read_settings(&|k| std::env::var(k).ok()) {
         Ok((_, warnings)) => {
             warnings.iter().for_each(|w| eprintln!("{w}"));
+            if let Err(e) = crate::advisories::check::Settings::from_env() {
+                eprintln!("{e}");
+                return 1;
+            }
             println!("The settings are good.\nUstawienia są dobre.");
             0
         }

@@ -3,7 +3,7 @@
 //!
 //! The order is request, recipe, the project's `koval.toml`, defaults. A table
 //! the recipe has stands for the project's whole table of that name; the other
-//! tables stay the project's. `[swarog]` alone is laid over the project's,
+//! tables stay the project's. `[swarog]` and `[guard]` are laid over the project's,
 //! because a recipe may only add checking (`docs/koval-toml.md`, "Recipes").
 //!
 //! The person may have the recipe from a stranger, so it is read like a
@@ -29,7 +29,11 @@ const RECIPE: &str = "recipe";
 
 /// Every table of `koval.toml`. A new one is refused in a recipe until it is
 /// added here, with the decision whether it may come from outside.
-const TABLES: [&str; 9] = ["rules", "defaults", "c", "source", "fetch", "cache", "swarog", "swarog_ext", "time_travel"];
+const TABLES: [&str; 10] = ["rules", "defaults", "c", "source", "fetch", "cache", "swarog", "swarog_ext", "time_travel", "guard"];
+
+/// Laid over the project's table and never in its place: a recipe only adds
+/// checking (`[swarog]`: [`tighten`]; `[guard]`: `crate::guard`).
+const ONLY_STRICTER: [&str; 2] = ["swarog", "guard"];
 
 /// The two files of one job.
 #[derive(Debug, Clone, Default)]
@@ -47,7 +51,7 @@ fn tables(text: &str) -> Result<Vec<String>, String> {
 }
 
 /// The parsers name the project's file; this names the recipe instead.
-fn of_recipe(message: String) -> String {
+pub(crate) fn of_recipe(message: String) -> String {
     message.replacen(PROJECT, RECIPE, 1)
 }
 
@@ -97,7 +101,7 @@ impl Files {
 
     /// The tables of the project that the recipe takes the place of.
     pub fn replaced(&self) -> impl Iterator<Item = &str> {
-        self.recipe_has.iter().filter(|t| *t != "swarog" && self.project_has.contains(t)).map(String::as_str)
+        self.recipe_has.iter().filter(|t| !ONLY_STRICTER.contains(&t.as_str()) && self.project_has.contains(t)).map(String::as_str)
     }
 
     /// Each key of `[swarog]` with the one that decided it: the last of
@@ -148,10 +152,14 @@ impl Files {
             "c" => !o.configure_args.is_empty() || !o.make_args.is_empty() || o.source_dir.is_some() || job.cmake_args.as_ref().is_some_and(|a| !a.is_empty()),
             "source" => o.submodules.is_some(),
             "swarog" => o.swarog.is_some(),
+            "guard" => o.guard.as_ref().is_some_and(|g| g.policy.is_some()),
             _ => false,
         };
+        // The policy of Guard stands in the plan's own `guard`; here only who
+        // asked for one.
         TABLES
             .iter()
+            .filter(|t| **t != "guard" || asked(t) || self.by_recipe(t) || self.project_has.iter().any(|p| p == *t))
             .map(|&table| {
                 let mut sources = Vec::new();
                 if asked(table) {
@@ -160,7 +168,7 @@ impl Files {
                 if self.by_recipe(table) {
                     sources.push(RECIPE.to_string());
                 }
-                if self.project_has.iter().any(|t| t == table) && (table == "swarog" || !self.by_recipe(table)) {
+                if self.project_has.iter().any(|t| t == table) && (ONLY_STRICTER.contains(&table) || !self.by_recipe(table)) {
                     sources.push(PROJECT.to_string());
                 }
                 if sources.is_empty() {
@@ -208,6 +216,9 @@ fn check(text: &str) -> Result<(), String> {
         crate::cachedefs::parse_enabled(text)?;
         crate::extlink::parse_policy(text, &crate::extlink::builtin())?;
         crate::timetravel::parse_policy(text)?;
+        if crate::guard::file_policy(text)? == Some(crate::advisories::check::Policy::Off) {
+            return Err("koval.toml: [guard] policy = \"off\" is not allowed: a recipe can only add checking".to_string());
+        }
         Ok(())
     };
     each(text).map_err(|e| {

@@ -36,6 +36,7 @@ tr:hover  { background-color: #263445; }
       <text class="brand">KOVAL</text>
       <text class="dim" bind-show="screen=build" bind-state="d_title" style="margin-left: 2;"> </text>
       <text class="dim" bind-show="screen=builds" bind-state="title" style="margin-left: 2;"> </text>
+      <text class="dim" bind-show="screen=guard" style="margin-left: 2;">Guard: known vulnerabilities</text>
       <text class="dim" bind-show="screen=webhooks" style="margin-left: 2;">webhooks</text>
       <text class="dim" bind-show="screen=tokens" style="margin-left: 2;">Accounts</text>
       <text class="dim" bind-show="screen=install" style="margin-left: 2;">install on another computer</text>
@@ -73,14 +74,15 @@ tr:hover  { background-color: #263445; }
   <!-- ==== list of builds ==== -->
   <box bind-show="screen=builds" style="flex-direction: column; height: 20; padding-top: 1; padding-left: 1; padding-right: 1;">
     <text class="dim" bind-show="no_jobs" style="margin-top: 1;">No builds yet. Start one with: koval build</text>
-    <table rows="builds" row-action="open_build" max-col="36" style="width: 78; height: 18; overflow-y: auto;">
-      <tr><th width="11">STATUS</th><th>PROJECT</th><th>VERSION</th><th>WHEN</th></tr>
+    <table rows="builds" row-action="open_build" max-col="28" style="width: 78; height: 18; overflow-y: auto;">
+      <tr><th width="11">STATUS</th><th width="13">GUARD</th><th>PROJECT</th><th>VERSION</th><th>WHEN</th></tr>
     </table>
     <text class="wait" bind-show="log_warn" bind-state="log_warn" style="wrap: word;"> </text>
     <text class="err" bind-show="error" bind-state="error" style="margin-top: 1;"> </text>
   </box>
   <box bind-show="screen=builds" style="flex-direction: row; height: 3; padding-left: 1;">
     <box class="btn" event-htmx="refresh"><text class="txt">Refresh</text></box>
+    <box class="btn" event-htmx="guard"><text class="txt">Guard</text></box>
     <box class="btn" event-htmx="webhooks"><text class="txt">Webhooks</text></box>
     <box class="btn" event-htmx="install"><text class="txt">Install codes</text></box>
     <box class="btn" bind-show="is_admin" event-htmx="tokens"><text class="txt">Accounts</text></box>
@@ -104,6 +106,8 @@ tr:hover  { background-color: #263445; }
     <text class="wait" bind-show="log_warn" bind-state="log_warn" style="wrap: word;"> </text>
     <text class="err" bind-show="error" bind-state="error"> </text>
     <text class="err" bind-show="d_error" bind-state="d_error"> </text>
+    <text class="err" bind-show="d_guard_bad" bind-state="d_guard_bad"> </text>
+    <text class="txt" bind-show="d_guard" bind-state="d_guard" style="wrap: word;"> </text>
     <box style="flex: 1; flex-direction: column; overflow-y: scroll; scroll-anchor: end; border-style: rounded; border-color: #3d5166; padding-left: 1;">
       <text class="dim" bind-show="log_note" bind-state="log_note"> </text>
       <text class="logt mono" bind-state="log_text" style="wrap: word;"> </text>
@@ -117,6 +121,29 @@ tr:hover  { background-color: #263445; }
     <box class="btn" bind-show="d_st=done" event-htmx="ic_here"><text class="txt">Install on another computer</text></box>
     <box class="btn" bind-show="cancel=sure" event-htmx="cancel_no"><text class="txt">Keep building</text></box>
     <box class="btn-bad" bind-show="cancel=sure" event-htmx="cancel_yes"><text class="txt">Yes, cancel it</text></box>
+  </box>
+
+  <!-- ==== Guard ==== -->
+  <box bind-show="screen=guard" style="flex-direction: column; height: 20; padding-top: 1; padding-left: 1; padding-right: 1;">
+    <box bind-show="gd_view=list" style="flex-direction: column;">
+      <text class="txt" bind-state="gd_head"> </text>
+      <text class="dim" bind-show="gd_state" bind-state="gd_state" style="wrap: word;"> </text>
+      <text class="err" bind-show="gd_state_bad" bind-state="gd_state_bad"> </text>
+      <table rows="gd_alerts" row-action="gd_pick" max-col="34" style="width: 78; height: 12; overflow-y: auto; margin-top: 1;">
+        <tr><th width="10">SEVERITY</th><th width="35">DO THIS</th><th width="15">PROGRAM</th><th>ADVISORY</th></tr>
+      </table>
+      <text class="dim" bind-state="gd_note" style="wrap: word;"> </text>
+    </box>
+    <box bind-show="gd_view=one" style="flex-direction: column;">
+      <text class="wait" bind-state="gd_alert"> </text>
+      <text class="logt" bind-state="gd_facts" style="wrap: word; margin-top: 1;"> </text>
+    </box>
+    <text class="err" bind-show="error" bind-state="error"> </text>
+  </box>
+  <box bind-show="screen=guard" style="flex-direction: row; height: 3; padding-left: 1;">
+    <box class="btn" bind-show="gd_view=list" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
+    <box class="btn" bind-show="gd_view=list" event-htmx="guard"><text class="txt">Refresh</text></box>
+    <box class="btn" bind-show="gd_view=one" event-htmx="gd_back"><text class="txt">&lt; Guard</text></box>
   </box>
 
   <!-- ==== webhooks ==== -->

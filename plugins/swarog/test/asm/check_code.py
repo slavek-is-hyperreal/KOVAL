@@ -13,7 +13,10 @@ Shift counts and cmov conditions may: docs/assembly.md says so.
 """
 import re, sys
 
-GONE = re.compile(r"(andn|bextr|blsi|blsmsk|blsr|bzhi|mulx|pdep|pext|rorx|sarx|shlx|shrx|lzcnt|tzcnt|popcnt|movbe|adcx|adox)[wlq]?\b")
+GONE = re.compile(r"(andn|bextr|blsi|blsmsk|blsr|bzhi|mulx|pdep|pext|rorx|sarx|shlx|shrx|lzcnt|tzcnt|popcnt|movbe|adcx|adox|crc32|ptest|"
+                  r"addsubp[sd]|h(add|sub)p[sd]|lddqu|mov(d|sh|sl)dup|pshufb|ph(add|sub)s?[wd]|pmaddubsw|pmulhrsw|psign[bwd]|pabs[bwd]|palignr|"
+                  r"p?blendv?(p[sd]|b|w)|extractps|insertps|movntdqa|packusdw|pcmp(eq|gt)q|pextr[bdq]|pinsr[bdq]|pm(ax|in)(s[bd]|u[wd])|"
+                  r"pmov[sz]x[bwd]+q?|pmuldq|pmulld|round[ps][sd]|mpsadbw|phminposuw)[bwlq]?\b")
 STACK = re.compile(r"^(-?0x[0-9a-f]+)?\(%[re]sp\)$")
 lines = open(sys.argv[2]).read().split("\n")
 cases = [lines[i + 1].strip() for i, l in enumerate(lines) if re.match(r"@P@\d+:", l)]
@@ -44,6 +47,8 @@ for i, text in enumerate(cases):
         op = ins.split()[0]
         if GONE.match(op):
             say(i, "still has " + ins)
+        if op == "loop" and any(re.match(r"mov +\$0x10,%ecx", y) for y in c[:k]):
+            continue  # 16 turns
         if re.match(r"(j|div|idiv|call|loop|syscall|int\b)", op) and not (
                 op == "jne" and c[k - 1].startswith("subl") and STACK.match(c[k - 1].split(",", 1)[1])):
             say(i, "not straight-line code: " + ins)

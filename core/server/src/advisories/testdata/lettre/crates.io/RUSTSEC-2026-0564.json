@@ -1,0 +1,31 @@
+{
+ "id": "RUSTSEC-2026-0564",
+ "summary": "Panic on a mailbox display name containing CR or LF allows denial of service",
+ "modified": "2026-11-18T09:15:02.372549826Z",
+ "published": "2026-11-17T12:00:00Z",
+ "affected": [
+  {
+   "package": {
+    "name": "lettre",
+    "ecosystem": "crates.io",
+    "purl": "pkg:cargo/lettre"
+   },
+   "ranges": [
+    {
+     "type": "SEMVER",
+     "events": [
+      {
+       "introduced": "0.10.0-rc.5"
+      },
+      {
+       "fixed": "0.11.24"
+      }
+     ]
+    }
+   ],
+   "database_specific": {
+    "informational": null
+   }
+  }
+ ]
+}

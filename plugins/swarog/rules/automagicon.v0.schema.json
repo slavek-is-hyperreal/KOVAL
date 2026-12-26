@@ -44,7 +44,7 @@
             }
           }
         },
-        "requires": { "description": "One LLVM feature.", "type": "string", "pattern": "^[a-z0-9]+$" },
+        "requires": { "description": "One LLVM feature.", "type": "string", "pattern": "^[a-z0-9][a-z0-9.]*$" },
         "action": { "const": "lower" },
         "replace": {
           "type": "object",
@@ -52,10 +52,13 @@
           "additionalProperties": false,
           "properties": {
             "function": {
-              "description": "The sequence in asm/Sequences.inc.",
+              "description": "The sequence in asm/Sequences.inc or asm/Xmm.inc.",
               "type": "string",
-              "enum": ["adcx", "adox", "andn", "bextr", "blsi", "blsmsk", "blsr", "bzhi", "lzcnt", "movbe", "mulx",
-                       "pdep", "pext", "popcnt", "rorx", "shift", "tzcnt"]
+              "enum": ["adcx", "addsub", "adox", "andn", "bextr", "blend", "blendv", "blsi", "blsmsk", "blsr", "bzhi",
+                       "crc32", "hop", "hopw", "insertps", "lzcnt", "movbe", "move", "mpsadbw", "mulx", "pabs",
+                       "packusdw", "palignr", "pcmpeqq", "pcmpgtq", "pdep", "pext", "pextr", "phminposuw", "pinsr",
+                       "pmaddubsw", "pminmax", "pmovsx", "pmovzx", "pmuldq", "pmulhrsw", "pmulld", "popcnt", "pshufb",
+                       "psign", "ptest", "rorx", "round", "shift", "tzcnt"]
             }
           }
         },

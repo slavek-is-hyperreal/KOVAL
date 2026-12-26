@@ -614,6 +614,11 @@ fn line_of(conn: &Connection, masker: &Masker, note: &Note) -> Option<(Entry, Ev
             entry = Entry { by: By::Root, ..Entry::default() };
             Event::BreakGlass {}
         }
+        "guard.verdict" => Event::GuardVerdict { verdict: ident? },
+        "guard.alert" => Event::GuardAlert { alert: ident? },
+        "guard.alert_closed" => Event::GuardAlertClosed { alert: ident? },
+        "guard.allowed" => Event::GuardAllowed { exception: ident? },
+        "guard.allow_ended" => Event::GuardAllowEnded { exception: ident? },
         "factor.code" => {
             // Without an administrator it was root.
             if note.person.is_none() {

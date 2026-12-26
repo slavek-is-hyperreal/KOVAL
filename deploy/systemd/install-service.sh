@@ -1,5 +1,6 @@
 #!/bin/bash
-# Install and start koval.service. Run as root after setup-host.sh:
+# Install and start koval.service, and koval-advisories.timer, which fetches the public advisories for KOVAL Guard
+# (docs/guard.md) as a user of its own. Run as root after setup-host.sh:
 #   sudo [KOVAL_DATA_DIR=...] [KOVAL_IMAGES_DIR=...] KOVAL_FETCH_SYSROOT=... \
 #        deploy/systemd/install-service.sh <path-to-koval-server-binary>
 # KOVAL_DATA_DIR defaults to the directory configured by setup-host.sh
@@ -41,10 +42,11 @@ safe_path() { [[ "$1" =~ ^/[A-Za-z0-9._/+-]*$ ]]; }
 safe_path "$D" && safe_path "$IMAGES" || { echo "data/images dir must be a plain absolute path" >&2; exit 1; }
 [ -z "$SYSROOT" ] || safe_path "$SYSROOT" || { echo "KOVAL_FETCH_SYSROOT must be a plain absolute path" >&2; exit 1; }
 render() { sed -e "s|@DATA@|$D|g" -e "s|@IMAGES@|$IMAGES|g" -e "s|@SYSROOT@|$SYSROOT|g" "$1"; }
-TMP_ENV=$(mktemp); TMP_UNIT=$(mktemp); TMP_NEXT=$(mktemp)
-trap 'rm -f -- "$TMP_ENV" "$TMP_UNIT" "$TMP_NEXT"' EXIT
+TMP_ENV=$(mktemp); TMP_UNIT=$(mktemp); TMP_NEXT=$(mktemp); TMP_GUARD=$(mktemp)
+trap 'rm -f -- "$TMP_ENV" "$TMP_UNIT" "$TMP_NEXT" "$TMP_GUARD"' EXIT
 render "$HERE/server.env.example" > "$TMP_ENV"
 render "$HERE/koval.service" > "$TMP_UNIT"
+render "$HERE/koval-advisories.service" > "$TMP_GUARD"
 IMAGE_KEYS="KOVAL_FC_KERNEL KOVAL_FC_ROOTFS KOVAL_FC_ROOTFS_C"
 newest() {   # newest <name pattern>: the newest such file of $IMAGES, else nothing
     local f found=""
@@ -95,9 +97,20 @@ else
     done
 fi
 install -o root -g root -m 0644 "$TMP_UNIT" "$R/etc/systemd/system/koval.service"
+# The updater of the advisories: no rights of a build, no settings, no database.
+id -u koval-advisories >/dev/null 2>&1 ||
+    useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin koval-advisories
+install -d -o koval-advisories -g koval-advisories -m 0755 "$R$D/advisories"
+install -o root -g root -m 0644 "$TMP_GUARD" "$R/etc/systemd/system/koval-advisories.service"
+install -o root -g root -m 0644 "$HERE/koval-advisories.timer" "$R/etc/systemd/system/koval-advisories.timer"
 systemctl daemon-reload
 systemctl enable koval.service
 systemctl restart koval.service
+systemctl enable --now koval-advisories.timer
+# The first copy (about 100 MB) now and not in an hour; without a network the installation is still good.
+systemctl start --no-block koval-advisories.service ||
+    say "The advisories for KOVAL Guard could not be fetched now; the timer tries again every hour." \
+        "Nie udało się teraz pobrać ostrzeżeń dla KOVAL Guarda; zegar próbuje co godzinę."
 sleep 2
 systemctl --no-pager --lines=5 status koval.service || true
 TODO=0
