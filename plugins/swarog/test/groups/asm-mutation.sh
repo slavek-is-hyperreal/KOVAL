@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Koval contributors
 #
-# Mutations 220-314 of group asm: swarog-as built from a changed copy of asm/. Those of the
+# Mutations 220-325 of group asm: swarog-as built from a changed copy of asm/. Those of the
 # sequences must change the checksum of the results (which the control shows to be the known one,
 # compared with the real instructions by the test group); the others must fail test_asm.py, the
 # check of the machine code or the unwinder. Sourced by run-mutation.sh.
-echo "== mutations 220-314: assembly"
+echo "== mutations 220-325: assembly"
 asm_as=$(realpath "$(dirname "$PLUGIN")/swarog-as")
 eval "$(sed -n '/^asm_build()/,/^}/p' "$HERE/groups/asm.sh")"
 asm_sums() { # <swarog-as> <directory> [xmm]: both checksums, or why there are none
@@ -170,3 +170,19 @@ asm_mutant 312 xsums $X 'vi("PSLLDQ", B, Pd ? 8 : 12);
       vi("PSRLDQ", B, Pd ? 8 : 12);' ';'
 asm_mutant 313 behaves $X 'Aligned ? "MOVDQArm" : "MOVDQUrm"' '"MOVDQUrm"'
 asm_mutant 314 behaves $X 'if (!C.All && !C.Target.checkFeatures("+sse2"))' 'if (false)'
+# return addresses (Returns.inc), .cfi_register, other encodings, ways to name a file
+R=Returns.inc
+asm_mutant 315 behaves $R 'S.Overwritten = From != Val::Entry; // put back where it was' '// put back'
+asm_mutant 316 behaves $R 'if (G == NoGPR && (Use.Read || Use.Adjusted))
+      Out.push_back(Use);' ''
+asm_mutant 317 behaves $R 'return FromBack;
+  // The linker' 'return true;
+  // The linker'
+asm_mutant 318 behaves $R 'S.Slots.push_back({S.R[SP].Base, S.R[SP].Off, int(Here)});' ''
+asm_mutant 319 behaves $R 'Mask |= 1u << G, Changed = true;' 'Mask |= 0;'
+asm_mutant 320 behaves $R '!(X.consume_front("__x86.get_pc_thunk.") || X.consume_front("__i686.get_pc_thunk."))' 'true'
+asm_mutant 321 behaves $R 'S.R[SP].Off -= X.Off;' 'S.R[SP].Off += X.Off;'
+asm_mutant 322 unwinds Rewrite.h 'rule(R), cfa().Moved.push_back({R, O});' 'rule(R);'
+asm_mutant 323 behaves $X 'describe(x(P.X[K]), 16 * (P.Data + K));' ''
+asm_mutant 324 behaves Rewrite.h ' || Low == "crc")' ')'
+asm_mutant 325 behaves swarog-cc '|assembler|@"' '|assembler"'

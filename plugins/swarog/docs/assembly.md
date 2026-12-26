@@ -76,12 +76,18 @@ What it promises:
   Stack Frame"). What is below them is overwritten, as a signal handler may do at any time. Code
   that switches to a stack with no room below it cannot be told apart and would break.
 - Where the function has `.cfi` directives, a debugger or an exception finds the caller after every step, and the
-  values of the caller's registers: borrowed ones are described while they are on the stack.
+  values of the caller's registers: borrowed ones are described while they are on the stack, also when the
+  file says that a borrowed register holds the value of another (`.cfi_register`).
 - An operand of 16 bytes in memory must be aligned where the instruction asks for it: a wrong address
   faults as before.
 - Floating point (`addsub*`, `hadd*`, `hsub*`, `round*`) gives the same bits, NaN included, in every rounding
-  mode, with denormals as zero and flushed or not, and raises the same exception flags. One difference: a
-  program that turned on traps for exceptions (`SIGFPE`) gets none from `round*`.
+  mode, with denormals as zero and flushed or not, and raises the same exception flags. This holds while
+  exceptions are masked, as they are when a program starts. In a program that turned on traps (`SIGFPE`):
+  - `round*` never traps;
+  - `addsub*`, `hadd*` and `hsub*` trap when the instruction would, but they are several instructions: the
+    handler can be told another exception first (inexact of one half before invalid of the other), and it sees the
+    destination already changed and the stack pointer moved. A handler that repairs the operands and goes on
+    computes something else. Nobody can see in the file whether traps are on, so this is not reported.
 - It is slow: 1 to 60 instructions for one; `pdep`, `pext` and `crc32` are loops of one turn per bit, `pshufb`
   one of 16 turns.
 
@@ -106,14 +112,22 @@ The whole file stays when its text may depend on the length of its code:
   between them and code that follows, and when their label is global or a function. A label with
   `.type name, @object` says that they are data;
 - an address of code taken by an instruction, unless it is a function or has a name of its own;
-- a jump or call through a register, or a `ret` just after a push, together with any known address of code:
-  the distance between the entries may be counted by hand. A jump through a table in read-only memory
-  (`jmp *table(,%rax,8)`) is accepted, a position-independent table with an addition is not;
-- a return address read by the callee or after `call 1f; 1: pop`, unless a distance computed by the
-  assembler follows at once;
+- a jump or call through a register, or a `ret` to an address the caller did not put there, together with
+  any known address of code: the distance between the entries may be counted by hand. A jump through a table
+  in read-only memory (`jmp *table(,%rax,8)`) is accepted, a position-independent table with an addition is not;
+- a return address that is changed, or used in any other way than with a distance from exactly the place
+  behind its call that the assembler or the linker computes (`lea t-1b(%ebx)`,
+  `add $_GLOBAL_OFFSET_TABLE_, %ebx` right after the call);
 - `.reloc`, subsections, a short jump that cannot reach (`jrcxz`, `loop`), `.org` relative to code.
 
-Not seen: a jump to an address computed in another file.
+For the last two every path through the file is followed (`asm/Returns.inc`), with the stack pointer, the
+registers that hold a place on the stack or a return address, and what the functions of the file and the
+`__x86.get_pc_thunk.*` of compilers return. Where the stack pointer comes from a place that is not
+followed (memory, an unknown alignment), a `ret` counts as unproven and refuses the file only when the
+file also holds an address of code.
+
+Not seen: a jump to an address computed in another file, and a return address reached through a pointer
+to the stack that is not computed from the stack pointer by constants.
 
 `rep bsr` is reported as `lzcnt`. `rep bsf` is listed under its own name and stays: compilers and authors write
 it for processors with and without `tzcnt`; for a source of 0 the two give different results.
@@ -160,4 +174,4 @@ hand: it is replaced, and one that could not be is a warning.
   without any exception.
 - `test_asm.py`: what is replaced, refused and reported, hostile files, the compiler wrapper.
 - `unwind.c`: one instruction at a time, a signal handler looks for the caller.
-- Mutations 220 to 314.
+- Mutations 220 to 325.

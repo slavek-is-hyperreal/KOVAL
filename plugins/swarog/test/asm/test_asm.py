@@ -245,7 +245,7 @@ class Asm(unittest.TestCase):
                      get + "push %rax\ncmp %rdi, %rsi\njne h\n" + base,
                      get.replace("lea", "push %rbp\nmov %rsp, %rbp\nlea") + "mov %rax, 8(%rbp)\nleave\n" + base,
                      # the callee moves its return address, there or through a register
-                     "f: call g\n" + site + "ret\ng: nop\nadd $5, (%rsp)\nnop\nret\n",
+                     "f: call g\n" + site + "ret\ng: nop\naddq $5, (%rsp)\nnop\nret\n",
                      "f: call g\n" + site + "ret\ng: mov %rsp, %rdx\nmov (%rdx), %rcx\nadd $5, %rcx\nmov %rcx, (%rdx)\nret\n",
                      "f: call g\n" + site + "ret\ng: pop %rcx\nlea 5(%rcx), %rcx\npush %rcx\nret\n"):
             self.refused(text, hand, cpu="x86-64")

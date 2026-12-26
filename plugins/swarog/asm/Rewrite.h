@@ -1105,6 +1105,13 @@ inline void Rewriter::finishPlan() {
         refuseFile("an address is written as a distance from the instruction pointer", U.Loc);
       continue; // the same expression is also there as Inst, Jump or Table
     }
+    // $_GLOBAL_OFFSET_TABLE_+(.-1b): the labels are a distance, not an address.
+    int Net = 0;
+    bool Got = false;
+    for (auto [S, Sign] : T.Syms)
+      Got |= S->getName() == "_GLOBAL_OFFSET_TABLE_" && Sign == 1, Net += exec(S) ? Sign : 0;
+    if (Got && Net == 0 && !T.Odd && T.K == 0 && U.K == Use::Inst)
+      continue;
     for (auto [S, Sign] : T.Syms) {
       if (U.K == Use::Table && S->isInSection() &&
           (static_cast<const MCSectionELF &>(S->getSection()).getFlags() & ELF::SHF_WRITE)) {
