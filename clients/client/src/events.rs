@@ -40,9 +40,10 @@ pub struct EventPage {
     /// Where to go on. A page without lines may have one: the server reads
     /// only a part of a long log at a time.
     pub next: Option<String>,
-    /// Something in the part that was read is not a line of the log.
+    /// Something in the part that was read is not a line of the log. `None`:
+    /// the server says it only to those who read everybody's lines.
     #[serde(default)]
-    pub damaged: bool,
+    pub damaged: Option<bool>,
     /// Whether the server can write its log now.
     #[serde(default = "yes")]
     pub writable: bool,
@@ -123,7 +124,7 @@ mod tests {
     #[test]
     fn a_page_of_a_newer_server_is_read() {
         let p: EventPage = serde_json::from_str(r#"{"schema":1,"events":[{"event":"new.thing","person":"seven"}],"next":null,"more":1}"#).unwrap();
-        assert!(p.writable && !p.damaged);
+        assert!(p.writable && p.damaged.is_none());
         assert_eq!(record(&p.events[0]), Record::default());
     }
 }

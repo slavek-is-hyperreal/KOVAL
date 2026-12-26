@@ -380,7 +380,13 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
         if let Needs(needs) = row.access {
             for &(name, scope) in needs {
                 let scope = if scope == ALL { LogScope::All } else { LogScope::Own };
-                log.access(caller.id, name, scope, true, job.as_deref());
+                match &caller.pass {
+                    None => log.access(caller.id, name, scope, true, job.as_deref()),
+                    // Its own build, or a row that is about none.
+                    Some(p) if !about_a_build(row) || job.is_some() && p.job_id == job => log.access_by_pass(p.id, Some(p.owner), name, job.as_deref()),
+                    // The handler answers "not found".
+                    Some(p) => log.access_by_pass(p.id, None, name, None),
+                }
             }
         }
     }
@@ -388,26 +394,39 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
         return log_down();
     }
     let by = caller.id;
+    let pass = caller.pass.as_ref().map(|p| p.id);
     request.extensions_mut().insert(caller);
     let response = next.run(request).await;
     // What the handler itself refused has its line too.
     if response.status() == StatusCode::FORBIDDEN && response.extensions().get::<Told>().is_none() {
         if let Needs(needs) = row.access {
             let (name, scope) = response.extensions().get::<Refusal>().map_or(needs[0], |r| (r.0, r.1));
-            log.access(by, name, if scope == ALL { LogScope::All } else { LogScope::Own }, false, job.as_deref());
+            match pass {
+                None => log.access(by, name, if scope == ALL { LogScope::All } else { LogScope::Own }, false, job.as_deref()),
+                Some(pass) => log.access_by_pass(pass, None, name, None),
+            }
         }
     }
     if row.path.ends_with("/binary") && response.status().is_success() {
         let bytes = response.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
-        let entry = Entry { by: By::Person(by.max(0) as u64), job: job.as_deref().and_then(Uid::parse), ..Entry::default() };
+        let entry = Entry { by: By::Person(by.max(0) as u64), job: job.as_deref().and_then(Uid::parse), pass: pass.map(|p| p.max(0) as u64), ..Entry::default() };
         log.record(&entry, Event::Download { bytes, sha384: None });
     }
     response
 }
 
-/// The job in the address, as the handler will read it: `%35` is `5`.
+fn about_a_build(row: &Route) -> bool {
+    row.path.trim_start_matches("/admin").starts_with("/build/:id/")
+}
+
+/// The job in the address, as the handler will read it: `%35` is `5`. A look
+/// for one job in everybody's log is a look at that job.
 async fn job_of(row: &Route, request: &mut Request) -> Option<String> {
-    if !row.path.trim_start_matches("/admin").starts_with("/build/:id/") {
+    if row.path == "/admin/events" {
+        let axum::extract::Query(asked) = request.extract_parts::<axum::extract::Query<Vec<(String, String)>>>().await.ok()?;
+        return asked.into_iter().find(|(name, _)| name == "job").map(|(_, id)| id);
+    }
+    if !about_a_build(row) {
         return None;
     }
     let params = request.extract_parts::<RawPathParams>().await.ok()?;

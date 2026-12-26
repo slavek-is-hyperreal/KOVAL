@@ -108,3 +108,12 @@ fn a_plugin_is_named_with_its_version() {
     let r: Record = serde_json::from_str(&log.add(&Entry { plugin: None, ..entry() }, &policy)).unwrap();
     assert!(tell(&r, View::Everybody).what.show(Lang::ENGLISH).contains("policy"));
 }
+
+#[test]
+fn words_of_others_stay_between_their_marks() {
+    // Two accents are writing; a pile of them would cover other lines.
+    assert_eq!(quoted("a\u{300}\u{301}\u{302}\u{303}b"), "\"a\u{300}\u{301}b\"");
+    // Letters written from the right turn round nothing that stands beside them.
+    assert_eq!(quoted("\u{5d0}\u{5d1} x"), "\"\u{2068}\u{5d0}\u{5d1} x\u{2069}\"");
+    assert_eq!(quoted("za\u{17c}\u{f3}\u{142}\u{107}"), "\"za\u{17c}\u{f3}\u{142}\u{107}\"");
+}

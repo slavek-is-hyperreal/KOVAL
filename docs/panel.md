@@ -70,7 +70,7 @@ log is a line in it.
 |---|---|
 | Loading, empty, no line fits | each in its own words under the table |
 | A long log, not searched to the end | that it is not, and which button goes on; never "nothing found" |
-| Damaged, or the server cannot write it | a red line above the table; the lines that can be read stay |
+| The server cannot write it; damaged (only on `Event log`: owners of a build are not told) | a red line above the table; the lines that can be read stay |
 | No right, or taken away meanwhile | which right it is; nothing of the log stays on the page |
 | Too many requests, no answer | what to press |
 
