@@ -1,6 +1,7 @@
 //! The panel's calls: KOVAL's HTTP API with the user's own token, and state
 //! pushes into OxiTerm sessions.
 
+use koval_client::answer::{too_large, DOCUMENT, LOG, ONE};
 use koval_client::client::check_job_id;
 use koval_client::{ErrorCode, JobStatusView, KovalError};
 use serde::de::DeserializeOwned;
@@ -24,7 +25,33 @@ async fn check(resp: reqwest::Response) -> Result<reqwest::Response, KovalError>
     }
     let retry = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
     let status = resp.status().as_u16();
-    Err(KovalError::from_http(status, &resp.text().await.unwrap_or_default(), retry))
+    let (text, _) = start(resp, ONE).await;
+    Err(KovalError::from_http(status, &String::from_utf8_lossy(&text), retry))
+}
+
+/// The body up to a little more than `limit` bytes, and the error that ended it.
+async fn start(mut resp: reqwest::Response, limit: u64) -> (Vec<u8>, Option<reqwest::Error>) {
+    let mut all = Vec::new();
+    while all.len() as u64 <= limit {
+        match resp.chunk().await {
+            Ok(Some(part)) => all.extend_from_slice(&part),
+            Ok(None) => break,
+            Err(e) => return (all, Some(e)),
+        }
+    }
+    (all, None)
+}
+
+/// The whole body; `limit` as in [`koval_client::answer`].
+async fn whole(resp: reqwest::Response, limit: u64) -> Result<Vec<u8>, KovalError> {
+    if resp.content_length().is_some_and(|n| n > limit) {
+        return Err(too_large(limit));
+    }
+    match start(resp, limit).await {
+        (_, Some(e)) => Err(net(e)),
+        (all, None) if all.len() as u64 > limit => Err(too_large(limit)),
+        (all, None) => Ok(all),
+    }
 }
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -48,16 +75,22 @@ impl Koval {
     }
 
     /// `path` is one of the panel's own; an address with a job in it comes from [`job_path`].
+    /// For small answers; `/jobs` too, which has at most 50 of them.
     pub async fn get<T: DeserializeOwned>(&self, path: &str, token: Option<&str>) -> Result<T, KovalError> {
+        self.read(path, token, ONE).await
+    }
+
+    async fn read<T: DeserializeOwned>(&self, path: &str, token: Option<&str>, limit: u64) -> Result<T, KovalError> {
         let mut r = self.http.get(format!("{}{path}", self.base)).timeout(TIMEOUT);
         if let Some(t) = token {
             r = r.bearer_auth(t);
         }
-        check(r.send().await.map_err(net)?).await?.json().await.map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("unexpected answer: {}", e.without_url())))
+        let body = whole(check(r.send().await.map_err(net)?).await?, limit).await?;
+        serde_json::from_slice(&body).map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("unexpected answer: {e}")))
     }
 
     pub async fn status(&self, job: &str, token: &str) -> Result<JobStatusView, KovalError> {
-        self.get(&job_path(job, "status")?, Some(token)).await
+        self.read(&job_path(job, "status")?, Some(token), DOCUMENT).await
     }
 
     /// Whether it stands in KOVAL's event log.
@@ -70,7 +103,7 @@ impl Koval {
     pub async fn log(&self, job: &str, token: &str) -> Result<String, KovalError> {
         let path = job_path(job, "log")?;
         match check(self.http.get(format!("{}{path}", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await {
-            Ok(r) => r.text().await.map_err(net),
+            Ok(r) => Ok(String::from_utf8_lossy(&whole(r, LOG).await?).into_owned()),
             Err(e) if e.code == ErrorCode::NotFound => Ok(String::new()),
             Err(e) => Err(e),
         }

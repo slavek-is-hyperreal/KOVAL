@@ -43,9 +43,9 @@ pub const CUT_MARKER: &str = " [koval: line cut]";
 /// BEL|ESC \`, DCS/SOS/PM/APC strings up to `ESC \`, and other two-byte
 /// or three-byte `ESC x` sequences), the 8-bit C1 controls (U+0080 to U+009F, which
 /// include the single-character CSI), every other C0 control character and
-/// DEL. A tab becomes a space. Invalid UTF-8 becomes U+FFFD. Unicode
-/// direction overrides (U+202A to U+202E, U+2066 to U+2069) are removed too,
-/// so a line cannot reorder what is shown after it.
+/// DEL. A tab becomes a space. Invalid UTF-8 becomes U+FFFD. What hides or
+/// reorders text (`koval_lang::plain::hides`) is removed too, so a line cannot
+/// change what is shown after it.
 pub fn clean_line(raw: &[u8]) -> String {
     let text = String::from_utf8_lossy(raw);
     let mut out = String::with_capacity(text.len().min(MAX_LINE_BYTES + CUT_MARKER.len()));
@@ -89,7 +89,7 @@ pub fn clean_line(raw: &[u8]) -> String {
             },
             '\t' => push_capped(&mut out, ' ', &mut cut),
             c if c.is_control() => {}
-            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {}
+            c if koval_lang::plain::hides(c) => {}
             c => push_capped(&mut out, c, &mut cut),
         }
         if cut {

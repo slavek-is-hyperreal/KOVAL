@@ -1,3 +1,4 @@
+use crate::answer::{self, DOCUMENT, LIST, LOG, ONE};
 use crate::error::{ErrorCode, KovalError};
 use crate::redirect::{self, Setting};
 use crate::text;
@@ -261,14 +262,15 @@ fn check(resp: Response) -> Result<Response, KovalError> {
         .get(reqwest::header::RETRY_AFTER)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    let body = resp.text().unwrap_or_default();
+    let body = answer::refusal(resp);
     Err(KovalError::from_http(status, &body, retry_after))
 }
 
-fn parse<R: DeserializeOwned>(resp: Response) -> Result<R, KovalError> {
+/// `limit`: see [`answer`].
+fn parse<R: DeserializeOwned>(resp: Response, limit: u64) -> Result<R, KovalError> {
     // Read first: a body cut off on the way is a network fault, not an answer
     // that cannot be understood.
-    let body = resp.bytes().map_err(net_err)?;
+    let body = answer::whole(resp, limit, net_err)?;
     serde_json::from_slice(&body).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("failed to parse response JSON: {e}", e)))
 }
 
@@ -336,11 +338,11 @@ impl ApiClient {
     }
 
     fn post<T: Serialize, R: DeserializeOwned>(&self, path: &str, body: &T) -> Result<R, KovalError> {
-        parse(self.changed(self.client.post(self.url(path)).json(body).send().map_err(net_err)?)?)
+        parse(self.changed(self.client.post(self.url(path)).json(body).send().map_err(net_err)?)?, ONE)
     }
 
-    pub(crate) fn get<R: DeserializeOwned>(&self, path: &str) -> Result<R, KovalError> {
-        parse(check(self.client.get(self.url(path)).send().map_err(net_err)?)?)
+    pub(crate) fn get<R: DeserializeOwned>(&self, path: &str, limit: u64) -> Result<R, KovalError> {
+        parse(check(self.client.get(self.url(path)).send().map_err(net_err)?)?, limit)
     }
 
     fn delete(&self, path: &str) -> Result<(), KovalError> {
@@ -350,7 +352,7 @@ impl ApiClient {
     /// Principals of the identity provider (blocked ones too) and the live
     /// break-glass token (administrators only).
     pub fn list_tokens(&self) -> Result<Vec<TokenRecord>, KovalError> {
-        self.get("/admin/tokens")
+        self.get("/admin/tokens", LIST)
     }
 
     /// Unblocks a blocked principal (admin). Anything else is refused (400).
@@ -364,22 +366,23 @@ impl ApiClient {
 
     /// The last 50 jobs: one's own, or everybody's ([`Self::of_everybody`]).
     pub fn list_jobs(&self) -> Result<Vec<JobSummary>, KovalError> {
-        self.get(&format!("{}/jobs", self.jobs))
+        self.get(&format!("{}/jobs", self.jobs), LIST)
     }
 
     pub fn job_status(&self, job_id: &str) -> Result<JobStatusView, KovalError> {
-        self.get(&self.job_path(job_id, "status")?)
+        self.get(&self.job_path(job_id, "status")?, DOCUMENT)
     }
 
     /// `POST /build/{id}/cancel`.
     pub fn cancel_job(&self, job_id: &str) -> Result<CancelAnswer, KovalError> {
-        parse(self.changed(self.client.post(self.url(&self.job_path(job_id, "cancel")?)).send().map_err(net_err)?)?)
+        parse(self.changed(self.client.post(self.url(&self.job_path(job_id, "cancel")?)).send().map_err(net_err)?)?, ONE)
     }
 
     /// `GET /build/{id}/log`: the stored log of a job (text).
     pub fn job_log(&self, job_id: &str) -> Result<String, KovalError> {
         let resp = self.stream_client.get(self.url(&self.job_path(job_id, "log")?)).timeout(Duration::from_secs(120)).send().map_err(net_err)?;
-        check(resp)?.text().map_err(net_err)
+        let log = answer::whole(check(resp)?, LOG, net_err)?;
+        Ok(String::from_utf8(log).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
     }
 
     /// `GET /build/{id}/log/stream`, resuming after the event
@@ -410,7 +413,7 @@ impl ApiClient {
 
     /// `GET /build/{id}/provenance`: the signed provenance bundle of a job.
     pub fn provenance_bundle(&self, job_id: &str) -> Result<koval_provenance::bundle::Bundle, KovalError> {
-        self.get(&self.job_path(job_id, "provenance")?)
+        self.get(&self.job_path(job_id, "provenance")?, DOCUMENT)
     }
 
     /// Whatever the server answers, an error does not repeat `secret`.
@@ -424,7 +427,7 @@ impl ApiClient {
     }
 
     pub fn list_install_codes(&self) -> Result<Vec<InstallGrant>, KovalError> {
-        self.get("/install-codes")
+        self.get("/install-codes", LIST)
     }
 
     /// Ends a code or pass of one's own; the build it made stops.
@@ -433,7 +436,7 @@ impl ApiClient {
     }
 
     pub fn list_webhooks(&self) -> Result<Vec<WebhookRecord>, KovalError> {
-        self.get("/webhooks")
+        self.get("/webhooks", LIST)
     }
 
     pub fn delete_webhook(&self, id: i64) -> Result<(), KovalError> {
@@ -449,7 +452,7 @@ impl ApiClient {
     /// (at most after 600 s).
     pub fn plan(&self, req: &schema::JobRequest) -> Result<schema::plan::BuildPlan, KovalError> {
         let resp = self.client.post(self.url("/plan")).timeout(Duration::from_secs(630)).json(req).send().map_err(net_err)?;
-        parse(check(resp)?)
+        parse(check(resp)?, DOCUMENT)
     }
 
     pub fn upload_pgo_profiles(&self, instrument_job_id: &str, files: Vec<(String, Vec<u8>)>) -> Result<PgoUploadResponse, KovalError> {
@@ -464,7 +467,7 @@ impl ApiClient {
             .multipart(form)
             .send()
             .map_err(net_err)?;
-        parse(self.changed(resp)?)
+        parse(self.changed(resp)?, ONE)
     }
 }
 

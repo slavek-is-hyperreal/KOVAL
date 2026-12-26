@@ -118,7 +118,7 @@ pub fn list(dir: &Path, read: &BTreeSet<&str>) -> Result<Unread, String> {
 /// a line of the job log), no bidirectional or zero-width ones, bounded.
 fn clean(name: &str) -> String {
     name.chars()
-        .filter(|c| !matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'))
+        .filter(|c| !koval_lang::plain::hides(*c))
         .map(|c| if c.is_control() { '\u{fffd}' } else { c })
         .take(NAME_MAX)
         .collect()

@@ -35,8 +35,7 @@ pub struct Told {
 /// One line without control, bidirectional and zero-width characters, at most
 /// `max` characters.
 pub fn clean(s: &str, max: usize) -> String {
-    let hidden = |c: char| matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}');
-    let mut chars = s.chars().filter(|&c| !hidden(c)).map(|c| if c.is_control() { '\u{fffd}' } else { c });
+    let mut chars = s.chars().filter(|&c| !koval_lang::plain::hides(c)).map(|c| if c.is_control() { '\u{fffd}' } else { c });
     let mut out: String = chars.by_ref().take(max).collect();
     if chars.next().is_some() {
         out.pop();
