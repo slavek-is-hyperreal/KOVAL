@@ -29,7 +29,8 @@ is whose it is; who asked stands on the `access` line. `access` is written for r
 contents (programs, job logs), and for every refusal; lists and states that are only read are not, and status polls are a
 number per minute. Its `scope` follows the address: `all` under `/admin/`, also when an administrator looks at a job of their
 own there, else `own`. `allowed: true` with `own` says that the caller may do this with their own things; when the job was
-somebody else's or none, the answer was still "not found". The first request with a token is its `sign.in`. Not written yet: what a plugin does while it runs,
+somebody else's or none, the answer was still "not found". A look for one build in everybody's log (`/admin/events?job=`) names that
+build. A line that an install pass made has the number of the pass in `grant`; `person` is who made it. The first request with a token is its `sign.in`. Not written yet: what a plugin does while it runs,
 settings, how long a fetch took and what it fetched.
 
 A program that asks for a dangerous act ([frontends.md](frontends.md)) leaves `act.asked`. A step the server refused (no factor, a wrong
@@ -79,7 +80,8 @@ without its line end. The first line of a class has 96 zeros. A line is at most 
 
 `koval_log::check::check` reads the server's folder or a copy, however the lines were cut into files, and names the first
 broken place of each class: `missing`, `repeated`, `prev` (the line before was changed, or this `prev` was), `changed`,
-`cut off`, `start unrecorded`, `unreadable`, `too long`.
+`cut off`, `start unrecorded`, `unreadable`, `too long`, `too many records` (more than two million lines that speak of other
+lines: nothing was compared). Links, pipes and folders with the name of a file of the log are not read, and are told.
 
 **What a check without a known head cannot find.** Somebody who can write the folder can change, remove or add lines at the
 end of a class that no other record names, can rewrite a whole chain and every record that names it, and can append a
@@ -152,7 +154,8 @@ the clock was put back over midnight, lines that stand in the file of the later 
 
 `koval_log::read::query` reads a folder however it was cut into files, oldest first, in small memory. `read::shown` gives a
 line for `--json` and the API: without `foreign`, with `foreign_left_out`, unless asked. The sentences for people, in Polish
-and English, are `koval_log::tell`; `koval` and the panel show the same ones. New fields and event names may come at any time and readers skip unknown ones; a changed
+and English, are `koval_log::tell`; `koval` and the panel show the same ones. Words of strangers keep at most two accents on a
+letter, and those written from the right stand between isolates, so that they change nothing beside them. New fields and event names may come at any time and readers skip unknown ones; a changed
 meaning is `v: 2`.
 The closed lists of values in the schema (`action`, `why`, `act` and the like) may also grow within version 1, so check a line
 against the current schema.

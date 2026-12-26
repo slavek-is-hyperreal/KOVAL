@@ -114,6 +114,7 @@ pub fn entry() -> Entry {
         by: By::Person(7),
         run: Some(uid("run-1")),
         job: Some(uid("job-1")),
+        pass: None,
         plugin: Some(Plugin { id: id("doctor"), version: id("0.1.0"), digest: dg("plugin") }),
         foreign: Foreign::default().add(&m, ForeignKey::Project, "acme/tool").add(&m, ForeignKey::Ref, "main"),
     }

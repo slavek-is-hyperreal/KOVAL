@@ -108,6 +108,11 @@ fn time_of(line: &str) -> Option<&str> {
     line[at..].split('"').next()
 }
 
+/// Something else bears the name of a file of the log.
+fn not_a_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| !m.is_file())
+}
+
 struct Open {
     file: File,
     first: u64,
@@ -261,7 +266,7 @@ impl Stream<'_> {
                     self.at = if self.back { DONE_BACK } else { DONE_FORWARD };
                     return Ok(None);
                 };
-                self.open = self.open(&next)?;
+                self.open = self.open(&next, budget)?;
                 if let Some(o) = &self.open {
                     self.at = o.at();
                 }
@@ -303,10 +308,14 @@ impl Stream<'_> {
         }
     }
 
-    fn open(&self, f: &Named) -> io::Result<Option<Open>> {
-        let file = match File::open(&f.path) {
+    fn open(&self, f: &Named, budget: &mut Budget) -> io::Result<Option<Open>> {
+        let file = match read::open_regular(&f.path) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) if not_a_file(&f.path) => {
+                budget.damaged = true;
+                return Ok(None);
+            }
             Err(e) => return Err(e),
         };
         let size = file.metadata()?.len();
@@ -365,7 +374,7 @@ pub fn from_the_beginning(dir: &Path) -> io::Result<Place> {
     let mut end = [DONE_BACK; 4];
     for (end, files) in end.iter_mut().zip(named(dir)?) {
         if let Some(last) = files.last() {
-            match std::fs::metadata(&last.path) {
+            match std::fs::symlink_metadata(&last.path) {
                 Ok(m) => *end = At { file: last.first, byte: m.len() },
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
@@ -404,7 +413,8 @@ pub fn page(dir: &Path, query: &Query, place: &Place, limits: &Limits) -> io::Re
         }
         streams.push(Stream { class: class.name(), files, open: None, at: start, start, end, back, begun: false, query, marks: &marks });
     }
-    let mut budget = Budget { used: 0, most: limits.read, until: limits.until, damaged: false };
+    let damaged = !read::odd(dir)?.is_empty();
+    let mut budget = Budget { used: 0, most: limits.read, until: limits.until, damaged };
     let mut out = Page::default();
     // The place of each class before its waiting line.
     let mut places = starts;

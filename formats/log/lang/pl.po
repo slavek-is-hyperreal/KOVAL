@@ -241,6 +241,10 @@ msgid "another reason"
 msgstr "inny powód"
 
 #: formats/log/src/tell.rs
+msgid "install pass {n}"
+msgstr "przepustka instalacyjna {n}"
+
+#: formats/log/src/tell.rs
 msgid "root"
 msgstr "root"
 

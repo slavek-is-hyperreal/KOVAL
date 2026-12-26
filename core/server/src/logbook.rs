@@ -410,6 +410,15 @@ dziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
         self.record(&entry, Event::Access { action: known.unwrap_or(Action::Plugin), scope, allowed, role: None, what });
     }
 
+    /// A permission decision about an install pass, by its number. It acts for
+    /// `maker`, but only for its own build: `None` is a refusal, which nobody
+    /// known has asked for.
+    pub fn access_by_pass(&self, pass: i64, maker: Option<i64>, action: &str, job: Option<&str>) {
+        let Some(action) = Action::of_word(action) else { return };
+        let entry = Entry { pass: Some(pass.max(0) as u64), job: job.and_then(Uid::parse), ..maker.map(person).unwrap_or_default() };
+        self.record(&entry, Event::Access { action, scope: Scope::Own, allowed: maker.is_some(), role: None, what: None });
+    }
+
     /// A wrong invitation password, from somebody the provider vouches for.
     pub fn password_wrong(&self, name: Option<&str>, from: IpAddr) {
         let Some(log) = self.log() else { return };

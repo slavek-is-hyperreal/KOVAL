@@ -262,22 +262,6 @@ async fn a_question_that_is_not_understood_is_not_answered() {
 }
 
 #[tokio::test]
-async fn one_person_reads_one_page_at_a_time_and_nobody_keeps_the_others_out() {
-    let w = logged();
-    let reads = &w.signin.events;
-    let mine = reads.slot(false, w.alice).unwrap();
-    let (status, headers, _) = w.ask("GET", "/events", ALICE, String::new()).await;
-    assert_eq!((status, headers["retry-after"].to_str().unwrap()), (429, "2"));
-    assert_eq!(w.status("/events", BOB).await, 200);
-    let other = reads.slot(false, 999).unwrap();
-    assert_eq!(w.status("/events", BOB).await, 429, "two at once");
-    assert_eq!(w.status("/admin/events", ADMIN).await, 200, "an administrator is not kept out by people");
-    drop((mine, other));
-    assert_eq!(w.status("/events", ALICE).await, 200);
-    assert!(locked(&reads.busy).is_empty());
-}
-
-#[tokio::test]
 async fn it_is_read_also_when_it_cannot_be_written_or_is_damaged() {
     // A folder that was written by an earlier run and cannot be opened now.
     let w = world(|dir, conn| {
@@ -448,9 +432,21 @@ async fn damage_in_the_files_is_told_to_those_who_can_mend_it() {
     }
 }
 
+#[tokio::test]
+async fn a_second_page_of_one_person_waits_for_the_first() {
+    let w = logged();
+    let who = |room, person| Who { room, person, client: String::new(), proven: false };
+    let _held = w.signin.events.slot(who(Room::People, w.admin)).await.unwrap();
+    let (status, headers, _) = w.ask("GET", "/events", ADMIN, String::new()).await;
+    assert_eq!((status, headers["retry-after"].to_str().unwrap(), headers["cache-control"].to_str().unwrap()), (429, "2", "no-store"));
+    assert_eq!(w.status("/admin/events", ADMIN).await, 200, "the log of everybody is another room");
+    assert_eq!(w.status("/events", ALICE).await, 200);
+}
+
 /// The fields people see are fields of the log.
 #[test]
 fn own_fields_are_fields() {
+    assert!(BARE_FIELDS.iter().all(|f| OWN_FIELDS.contains(f)));
     for f in OWN_FIELDS.iter().filter(|f| **f != "foreign_left_out") {
         assert!(koval_log::record::FIELDS.iter().any(|x| x.0 == *f), "{f}");
     }

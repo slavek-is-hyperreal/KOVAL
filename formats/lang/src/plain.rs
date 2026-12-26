@@ -16,6 +16,39 @@ pub fn invisible(c: char) -> bool {
     c.is_control() || hides(c)
 }
 
+/// Accents on one letter that are writing; a pile of them reaches into other
+/// lines.
+const MARKS: usize = 2;
+
+/// `s` with at most two combining marks on a letter, and, when something in it
+/// is written from the right, between a first strong isolate and its end
+/// (Unicode Standard Annex 9, 2.6): it keeps its order inside and turns nothing
+/// round outside. The last step before a text is shown: [`hides`] knows these
+/// two signs, so cleaning afterwards takes them away.
+pub fn contained(s: &str) -> String {
+    let (mut out, mut marks, mut turns) = (String::with_capacity(s.len()), 0, false);
+    for c in s.chars() {
+        marks = if is_mark(c) { marks + 1 } else { 0 };
+        if marks <= MARKS {
+            out.push(c);
+        }
+        turns |= is_right_to_left(c);
+    }
+    if turns { format!("\u{2068}{out}\u{2069}") } else { out }
+}
+
+/// Combining marks of the general blocks, and those of Hebrew and Arabic.
+fn is_mark(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{483}'..='\u{489}' | '\u{591}'..='\u{5bd}' | '\u{5bf}' | '\u{5c1}'..='\u{5c2}' | '\u{5c4}'..='\u{5c5}' | '\u{610}'..='\u{61a}'
+        | '\u{64b}'..='\u{65f}' | '\u{670}' | '\u{6d6}'..='\u{6dc}' | '\u{6df}'..='\u{6e4}' | '\u{6e7}'..='\u{6e8}' | '\u{6ea}'..='\u{6ed}' | '\u{1ab0}'..='\u{1aff}'
+        | '\u{1dc0}'..='\u{1dff}' | '\u{20d0}'..='\u{20ff}' | '\u{fe20}'..='\u{fe2f}')
+}
+
+/// The blocks of scripts that are written from the right.
+fn is_right_to_left(c: char) -> bool {
+    matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefe}' | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}')
+}
+
 /// Longest text that becomes a word of a line to be copied.
 const WORD_MAX: usize = 2048;
 
@@ -56,5 +89,13 @@ mod tests {
         for bad in ["", "a\nb", "a\u{61c}b", "a\u{9b}b", &"x".repeat(WORD_MAX + 1)] {
             assert_eq!(shell_word(bad), None, "{bad:.20?}");
         }
+    }
+
+    #[test]
+    fn a_text_stays_in_its_place() {
+        assert_eq!(contained("zażółć ñ"), "zażółć ñ");
+        assert_eq!(contained("a\u{300}\u{301}\u{302}\u{303}b\u{300}"), "a\u{300}\u{301}b\u{300}");
+        assert_eq!(contained("x\u{5d0}"), "\u{2068}x\u{5d0}\u{2069}");
+        assert_eq!(contained(&format!("\u{628}{}", "\u{64b}".repeat(9))), "\u{2068}\u{628}\u{64b}\u{64b}\u{2069}");
     }
 }

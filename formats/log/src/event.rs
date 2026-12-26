@@ -215,6 +215,9 @@ pub struct Entry {
     pub run: Option<Uid>,
     pub job: Option<Uid>,
     pub plugin: Option<Plugin>,
+    /// The install pass that asked, by its number: on lines that have no
+    /// `grant` of their own.
+    pub pass: Option<u64>,
     pub foreign: Foreign,
 }
 
@@ -586,6 +589,7 @@ pub fn encode(masker: &Masker, entry: &Entry, event: &Event, at: &Place) -> Stri
     }
     r.run = entry.run.as_ref().map(|i| i.0.clone());
     r.job = entry.job.as_ref().map(|i| i.0.clone());
+    r.grant = entry.pass;
     if let Some(p) = &entry.plugin {
         (r.plugin, r.version, r.digest) = (Some(p.id.0.clone()), Some(p.version.0.clone()), Some(p.digest.0.clone()));
     }
