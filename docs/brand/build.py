@@ -524,7 +524,8 @@ def as_files(page_):
 
     def one(m):
         found = known.get(m.group(3))
-        if not found:
+        inside_another = page_.count("<svg", 0, m.start()) > page_.count("</svg>", 0, m.start())    # the logo in a poster stays a part of it
+        if not found or inside_another:
             return m.group(0)
         used[found[0]] = found[1]
         w, h = re.search(r'viewBox="\S+ \S+ (\S+) (\S+)"', m.group(1)).groups()
