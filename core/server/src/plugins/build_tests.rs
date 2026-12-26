@@ -213,7 +213,7 @@ fn a_block_stops_the_build_that_runs() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let after = b.w.act(REMOVE, &digest, block()).unwrap();
-    assert_eq!(after.at_once, [id.clone()]);
+    assert_eq!(after.at_once, std::slice::from_ref(&id));
     acts::stop_jobs(&locked(&b.w.conn), &after.at_once).unwrap();
     build.join().unwrap().unwrap();
     let d = b.done(id);
@@ -250,7 +250,8 @@ fn every_vm_of_a_job_gets_a_checked_copy() {
 
 #[test]
 fn a_plugin_that_does_not_fit_stops_the_build() {
-    let cases: [(&str, fn(&mut Value)); 4] = [
+    type Change = fn(&mut Value);
+    let cases: [(&str, Change); 4] = [
         ("does not ask for source.read", |m| drop(m["permissions"].as_array_mut().unwrap().remove(0))),
         ("in another way", |m| m["language"]["fetch"] = json!("cargo")),
         ("in another way", |m| m["language"]["flags"] = json!("rustflags")),

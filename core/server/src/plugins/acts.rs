@@ -20,7 +20,7 @@ use super::difference::difference;
 use super::run;
 use super::store::{is_digest, Store};
 use super::tables::{self, why, Grants, Policy, Row};
-use super::{begin, By, Refused, State};
+use super::{By, Refused, State};
 use crate::acts::act::quoted;
 use crate::rolemap::Bundle;
 use koval_lang::{text, Text};
@@ -619,7 +619,7 @@ pub fn disable_in(tx: &Connection, digest: &str, by: By, now: i64) -> Result<(),
 /// [`disable_in`] in a transaction of its own.
 #[cfg(test)]
 pub fn disable(conn: &Connection, digest: &str, by: By, now: i64) -> Result<(), Refused> {
-    let tx = begin(conn)?;
+    let tx = super::begin(conn)?;
     disable_in(&tx, digest, by, now)?;
     Ok(tx.commit()?)
 }
