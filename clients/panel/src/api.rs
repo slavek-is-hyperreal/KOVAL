@@ -1,7 +1,7 @@
 //! The panel's calls: KOVAL's HTTP API with the user's own token, and state
 //! pushes into OxiTerm sessions.
 
-use koval_client::answer::{too_large, DOCUMENT, LOG, ONE};
+use koval_client::answer::{too_large, Limit, DOCUMENT, LOG, ONE};
 use koval_client::client::check_job_id;
 use koval_client::{ErrorCode, JobStatusView, KovalError};
 use serde::de::DeserializeOwned;
@@ -29,10 +29,11 @@ async fn check(resp: reqwest::Response) -> Result<reqwest::Response, KovalError>
     Err(KovalError::from_http(status, &String::from_utf8_lossy(&text), retry))
 }
 
-/// The body up to a little more than `limit` bytes, and the error that ended it.
-async fn start(mut resp: reqwest::Response, limit: u64) -> (Vec<u8>, Option<reqwest::Error>) {
+/// The body up to a little more than `limit.bytes`, and the error that ended it.
+/// How long it may take is said by the request or by the caller.
+async fn start(mut resp: reqwest::Response, limit: Limit) -> (Vec<u8>, Option<reqwest::Error>) {
     let mut all = Vec::new();
-    while all.len() as u64 <= limit {
+    while all.len() as u64 <= limit.bytes {
         match resp.chunk().await {
             Ok(Some(part)) => all.extend_from_slice(&part),
             Ok(None) => break,
@@ -43,18 +44,20 @@ async fn start(mut resp: reqwest::Response, limit: u64) -> (Vec<u8>, Option<reqw
 }
 
 /// The whole body; `limit` as in [`koval_client::answer`].
-async fn whole(resp: reqwest::Response, limit: u64) -> Result<Vec<u8>, KovalError> {
-    if resp.content_length().is_some_and(|n| n > limit) {
+async fn whole(resp: reqwest::Response, limit: Limit) -> Result<Vec<u8>, KovalError> {
+    if resp.content_length().is_some_and(|n| n > limit.bytes) {
         return Err(too_large(limit));
     }
     match start(resp, limit).await {
         (_, Some(e)) => Err(net(e)),
-        (all, None) if all.len() as u64 > limit => Err(too_large(limit)),
+        (all, None) if all.len() as u64 > limit.bytes => Err(too_large(limit)),
         (all, None) => Ok(all),
     }
 }
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+/// For the live log to begin, or to be refused.
+const STREAM_ANSWER: Duration = if cfg!(test) { Duration::from_secs(3) } else { TIMEOUT };
 
 /// `/build/{id}/{what}`. The id is KOVAL's word, and one part of an address.
 fn job_path(job: &str, what: &str) -> Result<String, KovalError> {
@@ -80,7 +83,7 @@ impl Koval {
         self.read(path, token, ONE).await
     }
 
-    async fn read<T: DeserializeOwned>(&self, path: &str, token: Option<&str>, limit: u64) -> Result<T, KovalError> {
+    async fn read<T: DeserializeOwned>(&self, path: &str, token: Option<&str>, limit: Limit) -> Result<T, KovalError> {
         let mut r = self.http.get(format!("{}{path}", self.base)).timeout(TIMEOUT);
         if let Some(t) = token {
             r = r.bearer_auth(t);
@@ -113,7 +116,10 @@ impl Koval {
     pub async fn log_stream(&self, job: &str, token: &str) -> Result<EventStream, KovalError> {
         let path = job_path(job, "log/stream")?;
         let r = self.http.get(format!("{}{path}", self.base)).bearer_auth(token).header("accept", "text/event-stream");
-        Ok(EventStream { resp: check(r.send().await.map_err(net)?).await?, buf: Vec::new() })
+        // No time limit on the stream, so there is one on its beginning.
+        let begun = tokio::time::timeout(STREAM_ANSWER, async { check(r.send().await.map_err(net)?).await }).await;
+        let resp = begun.map_err(|_| KovalError::new(ErrorCode::Timeout, "KOVAL does not answer: the live log does not begin"))??;
+        Ok(EventStream { resp, buf: Vec::new() })
     }
 }
 

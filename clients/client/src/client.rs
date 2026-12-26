@@ -1,4 +1,4 @@
-use crate::answer::{self, DOCUMENT, LIST, LOG, ONE};
+use crate::answer::{self, Limit, DOCUMENT, LIST, LOG, ONE};
 use crate::error::{ErrorCode, KovalError};
 use crate::redirect::{self, Setting};
 use crate::text;
@@ -267,7 +267,7 @@ fn check(resp: Response) -> Result<Response, KovalError> {
 }
 
 /// `limit`: see [`answer`].
-fn parse<R: DeserializeOwned>(resp: Response, limit: u64) -> Result<R, KovalError> {
+fn parse<R: DeserializeOwned>(resp: Response, limit: Limit) -> Result<R, KovalError> {
     // Read first: a body cut off on the way is a network fault, not an answer
     // that cannot be understood.
     let body = answer::whole(resp, limit, net_err)?;
@@ -341,7 +341,7 @@ impl ApiClient {
         parse(self.changed(self.client.post(self.url(path)).json(body).send().map_err(net_err)?)?, ONE)
     }
 
-    pub(crate) fn get<R: DeserializeOwned>(&self, path: &str, limit: u64) -> Result<R, KovalError> {
+    pub(crate) fn get<R: DeserializeOwned>(&self, path: &str, limit: Limit) -> Result<R, KovalError> {
         parse(check(self.client.get(self.url(path)).send().map_err(net_err)?)?, limit)
     }
 
