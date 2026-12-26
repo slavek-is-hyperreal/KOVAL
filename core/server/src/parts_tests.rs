@@ -12,7 +12,7 @@ use tower::ServiceExt as _;
 
 const MINUTE: i64 = 60_000;
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     crate::clock::unix_now()
 }
 
@@ -25,7 +25,7 @@ fn same(key: &FactorKey) -> FactorKey {
     FactorKey::from_seed(key.seed())
 }
 
-fn admin(n: &Net, sub: &str) -> String {
+pub(crate) fn admin(n: &Net, sub: &str) -> String {
     n.token(sub, &["koval-admin"])
 }
 
@@ -34,7 +34,7 @@ fn said<'a>(method: &'a str, path: &'a str, token: &str, body: &str) -> Said<'a>
     Said { method, path, body: digest(body.as_bytes()), token: digest(token.as_bytes()), server: ADDRESS }
 }
 
-async fn raw(n: &Net, method: &str, path: &str, token: &str, body: Body, proofs: &[&str]) -> (u16, Value) {
+pub(crate) async fn raw(n: &Net, method: &str, path: &str, token: &str, body: Body, proofs: &[&str]) -> (u16, Value) {
     let mut r = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}")).header("content-type", "application/json");
     for p in proofs {
         r = r.header(HEADER, *p);
@@ -47,13 +47,13 @@ async fn raw(n: &Net, method: &str, path: &str, token: &str, body: Body, proofs:
     (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
-async fn signed(n: &Net, by: &RequestSigner, method: &str, path: &str, token: &str, body: &str) -> (u16, Value) {
+pub(crate) async fn signed(n: &Net, by: &RequestSigner, method: &str, path: &str, token: &str, body: &str) -> (u16, Value) {
     let proof = by.sign(&said(method, path, token, body), now()).unwrap();
     raw(n, method, path, token, Body::from(body.to_string()), &[&proof]).await
 }
 
 /// A person with an added computer.
-async fn computer(n: &Net, sub: &str) -> FactorKey {
+pub(crate) async fn computer(n: &Net, sub: &str) -> FactorKey {
     let key = FactorKey::generate().unwrap();
     assert_eq!(n.add(sub, &key, &n.code(sub)).await.0, 201);
     key
@@ -66,7 +66,7 @@ fn opening(n: &Net, key: &FactorKey, sub: &str, level: Level, time: i64) -> (Req
     (part, body)
 }
 
-async fn open(n: &Net, key: &FactorKey, sub: &str, level: Level) -> RequestSigner {
+pub(crate) async fn open(n: &Net, key: &FactorKey, sub: &str, level: Level) -> RequestSigner {
     let (part, body) = opening(n, key, sub, level, now());
     let (status, answer) = n.send("POST", "/parts", &admin(n, sub), body).await;
     assert_eq!(status, 201, "{answer}");

@@ -64,6 +64,8 @@ pub(crate) async fn net_with(started: i64, limit: usize) -> Net {
     let more = later.clone();
     let factors = crate::factors::Service::started_at(facts.address, factor_key, crate::clock::unix_now() - started)
         .with_clock(Arc::new(move || crate::acts::since_boot() + more.load(std::sync::atomic::Ordering::SeqCst)));
+    let factors = Arc::new(factors);
+    let engine = crate::acts::Engine::with_factors(ADDRESS, factors.clone());
     let conn = Arc::new(Mutex::new(conn));
     let (queue, _jobs) = JobQueue::new(4);
     let state = AppState {
@@ -73,7 +75,7 @@ pub(crate) async fn net_with(started: i64, limit: usize) -> Net {
         rate_limit_limit: limit,
         auth: crate::auth::AuthSettings {
             oidc: Arc::new(crate::oidc::OidcVerifier::new(idp.cfg())),
-            signin: Arc::new(crate::signin::SignIn::default().logged(log.clone()).with_factors(Arc::new(factors))),
+            signin: Arc::new(crate::signin::SignIn::default().logged(log.clone()).with_acts(Arc::new(engine)).with_factors(factors)),
         },
         streams: Default::default(),
         plans: Default::default(),
