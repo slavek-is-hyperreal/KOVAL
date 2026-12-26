@@ -61,6 +61,10 @@ msgid "failed to build HTTP client: {e}"
 msgstr "nie udało się przygotować połączenia HTTP: {e}"
 
 #: clients/client/src/client.rs
+msgid "the key of the open part gave no proof"
+msgstr "klucz otwartej części nie dał podpisu"
+
+#: clients/client/src/client.rs
 msgid "log stream: the server did not answer within {seconds} s"
 msgstr "strumień logu: serwer nie odpowiedział w ciągu {seconds} s"
 

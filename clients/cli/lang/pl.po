@@ -164,7 +164,7 @@ msgstr "Przez tunel {configured} do serwera {server}."
 msgid "This makes a key on THIS COMPUTER for the server {server}. Choose a password for it, at least {least} characters."
 msgstr "Na TYM KOMPUTERZE powstanie klucz do serwera {server}. Wybierz do niego hasło, co najmniej {least} znaków."
 
-#: clients/cli/src/computer.rs
+#: clients/cli/src/computer.rs clients/cli/src/helper.rs
 msgid "koval never asks for your Google, Microsoft or Keycloak password."
 msgstr "koval nigdy nie pyta o hasło do Google, Microsoftu ani Keycloaka."
 
@@ -180,7 +180,7 @@ msgstr "Jeszcze raz to samo hasło:"
 msgid "the two passwords differ"
 msgstr "te dwa hasła się różnią"
 
-#: clients/cli/src/computer.rs
+#: clients/cli/src/computer.rs clients/cli/src/helper.rs
 msgid "no key could be made: {why}"
 msgstr "nie udało się utworzyć klucza: {why}"
 
@@ -192,7 +192,7 @@ msgstr "Jednorazowy kod od administratora serwera:"
 msgid "the name must be one line of at most 64 characters"
 msgstr "nazwa musi być jednym wierszem, najwyżej 64 znaki"
 
-#: clients/cli/src/computer.rs
+#: clients/cli/src/computer.rs clients/cli/src/helper.rs
 msgid "The server has just started; trying again in {s} s."
 msgstr "Serwer dopiero się uruchomił; następna próba za {s} s."
 
@@ -208,7 +208,7 @@ msgstr "ten kod nie działa dla Ciebie; klucz został usunięty"
 msgid "Ask the server's administrator for a new code. If you are sure you typed it right, tell them: somebody else may have used it."
 msgstr "Poproś administratora serwera o nowy kod. Jeśli na pewno wpisujesz go dobrze, powiedz o tym: mógł go użyć ktoś inny."
 
-#: clients/cli/src/computer.rs
+#: clients/cli/src/computer.rs clients/cli/src/helper.rs
 msgid "the clock of this computer differs from the server's by {seconds} s"
 msgstr "zegar tego komputera różni się od zegara serwera o {seconds} s"
 
@@ -873,6 +873,62 @@ msgstr "nie ma polecenia {name}; może chodzi o {suggestion}?"
 #: clients/cli/src/help.rs
 msgid "there is no command {name}"
 msgstr "nie ma polecenia {name}"
+
+#: clients/cli/src/helper.rs
+msgid "this needs Linux or another Unix"
+msgstr "to wymaga Linuksa albo innego Uniksa"
+
+#: clients/cli/src/helper.rs
+msgid "the process that holds the opened part cannot be reached: {why}"
+msgstr "nie można połączyć się z procesem, który trzyma otwartą część: {why}"
+
+#: clients/cli/src/helper.rs
+msgid "this computer is not your second factor at {server} yet"
+msgstr "ten komputer nie jest jeszcze Twoim drugim składnikiem na serwerze {server}"
+
+#: clients/cli/src/helper.rs
+msgid "Add it first: koval computer add"
+msgstr "Najpierw go dodaj: koval computer add"
+
+#: clients/cli/src/helper.rs
+msgid "the key on this computer was made for {made_for}, but the server says that its address is {now}"
+msgstr "klucz na tym komputerze powstał dla {made_for}, a serwer podaje adres {now}"
+
+#: clients/cli/src/helper.rs
+msgid "Ask the server's administrator whether the address was changed. koval will not use the key there."
+msgstr "Zapytaj administratora serwera, czy adres został zmieniony. koval nie użyje tam tego klucza."
+
+#: clients/cli/src/helper.rs
+msgid "Opens the administrator's part of {server} for reading lists and states."
+msgstr "Otwiera część administratora na serwerze {server} do czytania list i stanów."
+
+#: clients/cli/src/helper.rs
+msgid "Opens the administrator's part of {server}. Every program you start can use it until it ends; for an AI agent: --read-only."
+msgstr "Otwiera część administratora na serwerze {server}. Do jej końca może z niej korzystać każdy program, który uruchomisz; dla agenta AI: --read-only."
+
+#: clients/cli/src/helper.rs
+msgid "Password of the key on this computer:"
+msgstr "Hasło klucza na tym komputerze:"
+
+#: clients/cli/src/helper.rs
+msgid "the server does not open the part now"
+msgstr "serwer nie otwiera teraz tej części"
+
+#: clients/cli/src/helper.rs
+msgid "Set the clock of this computer, or tell the server's administrator."
+msgstr "Ustaw zegar tego komputera albo powiadom administratora serwera."
+
+#: clients/cli/src/helper.rs
+msgid "the server does not know this computer as your second factor"
+msgstr "serwer nie zna tego komputera jako Twojego drugiego składnika"
+
+#: clients/cli/src/helper.rs
+msgid "koval computer list shows those it knows. If this one was removed, delete its key file and add it again."
+msgstr "koval computer list pokazuje te, które zna. Jeśli ten został usunięty, skasuj jego plik klucza i dodaj go ponownie."
+
+#: clients/cli/src/helper.rs
+msgid "the key of the open part gave no proof"
+msgstr "klucz otwartej części nie dał podpisu"
 
 #: clients/cli/src/interrupt.rs
 msgid "interrupted; job {job} goes on on the server"
@@ -1825,6 +1881,26 @@ msgstr ""
 "Ten komputer ({name}) jest teraz Twoim drugim składnikiem na serwerze {server}.\n"
 "Klucz {key}\n"
 "Leży zamknięty hasłem w {file}. Nikt nie może zresetować tego hasła: jeśli je zapomnisz, dodaj ten komputer ponownie.\n"
+
+#: clients/cli/src/render.rs
+msgid "Removed: {id}. The key on this computer is deleted.\n"
+msgstr "Usunięto: {id}. Klucz na tym komputerze jest skasowany.\n"
+
+#: clients/cli/src/render.rs
+msgid "Removed: {id}. Its key file, if there is one, opens nothing any more.\n"
+msgstr "Usunięto: {id}. Jego plik klucza, jeśli jeszcze istnieje, niczego już nie otwiera.\n"
+
+#: clients/cli/src/render.rs
+msgid "The administrator's part of {server} is open. It ends after {minutes} minutes without use, at {until} at the latest, or with: koval lock\n"
+msgstr "Część administratora na serwerze {server} jest otwarta. Zamknie się po {minutes} minutach bez użycia, najpóźniej {until}, albo poleceniem: koval lock\n"
+
+#: clients/cli/src/render.rs
+msgid "The administrator's part is closed.\n"
+msgstr "Część administratora jest zamknięta.\n"
+
+#: clients/cli/src/render.rs
+msgid "The administrator's part was not open.\n"
+msgstr "Część administratora nie była otwarta.\n"
 
 #: clients/cli/src/render.rs
 msgid "You have no second factor at {server}.\n"
@@ -3025,8 +3101,28 @@ msgid "The server is reached through an SSH tunnel, so it names another address 
 msgstr "Połączenie idzie tunelem SSH, więc serwer podaje inny adres niż ustawiony tutaj. Pokazywane są oba"
 
 #: koval --help
+msgid "Remove one of your computers. Needs the open administrator's part (koval unlock)"
+msgstr "Usuwa jeden z Twoich komputerów. Potrzebna jest otwarta część administratora (koval unlock)"
+
+#: koval --help
+msgid "Its number in `koval computer list`"
+msgstr "Jego numer w `koval computer list`"
+
+#: koval --help
 msgid "Your second factors at this server, and whether this computer is one of them"
 msgstr "Twoje drugie składniki na tym serwerze i to, czy jest wśród nich ten komputer"
+
+#: koval --help
+msgid "Open the administrator's part with the key of this computer, for 15 minutes without use and 8 hours at most. Needs a terminal"
+msgstr "Otwiera część administratora kluczem tego komputera: na 15 minut bez użycia i najwyżej 8 godzin. Potrzebny jest terminal"
+
+#: koval --help
+msgid "Only lists and states of others: no contents, no change"
+msgstr "Tylko listy i stany cudzych rzeczy: bez treści i bez zmian"
+
+#: koval --help
+msgid "Close the administrator's part"
+msgstr "Zamyka część administratora"
 
 #: koval --help
 msgid "Track and inspect compilation job histories"

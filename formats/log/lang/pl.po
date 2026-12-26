@@ -465,6 +465,10 @@ msgid "another second factor added"
 msgstr "dodano kolejny drugi składnik"
 
 #: formats/log/src/tell.rs
+msgid "second factor removed"
+msgstr "usunięto drugi składnik"
+
+#: formats/log/src/tell.rs
 msgid "administrator's part opened"
 msgstr "otwarto część administratora"
 
