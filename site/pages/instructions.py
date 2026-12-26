@@ -120,7 +120,7 @@ class Map:
                 return "none", "only64"
             if name in self.asm and not isinstance(what, tuple):
                 return "ok", None
-            if self.history.announced(name) or not isinstance(what, tuple) and self.history.category(name) & OS:
+            if self.history.announced(name) or not isinstance(what, tuple) and name not in self.anywhere and self.history.category(name) & OS:
                 return "none", "announced" if self.history.announced(name) else "os"
             return "stay", "stay"
         cell, why = self.counter.state(x.functions, i, what)

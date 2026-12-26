@@ -368,7 +368,8 @@ def overview(pages, languages, dates, m, l, p):
             "Mostly it does. It depends on two things: your computer, and the program.", "Zwykle tak. Zależy to od dwóch rzeczy: od komputera i od programu."),
         x86map.four_tables(m.ways[:-1], m, "", l, p),
         '<p class="k-jump">' + " ".join('<a href="#%s">%s</a>' % x for x in (
-            ("computer", t("My computer", "Mój komputer")), ("project", t("My program", "Mój program")), ("sure", t("The numbers", "Liczby")))) + ' <a href="%s/compat/how/">%s</a></p>' % (p, t("How we measure", "Jak to mierzymy")),
+            ("computer", t("My computer", "Mój komputer")), ("project", t("My program", "Mój program")), ("sure", t("The numbers", "Liczby")))) + ' <a href="%s/compat/how/">%s</a> <a href="%s/compat/instructions/a-z/">%s</a></p>' % (
+            p, t("How we measure", "Jak to mierzymy"), p, t("Find an instruction from A to Z", "Znajdź instrukcję od A do Z")),
         '<h2 id="computer">%s</h2>' % t("1. Your computer", "1. Twój komputer"),
         "<p>%s</p>" % t("A PC with Linux, {{?bits:32-bit or 64-bit}}. Programs in Rust also for ARM. The {{?replacement:replacements}} for missing {{?instruction:instructions}} were tried on a real Celeron M without SSE3; the installer has not been tried on a machine that old yet.",
                         "PC z Linuksem, {{?bits:32- albo 64-bitowy}}. Programy w Ruście także na ARM. {{?replacement:Zamienniki}} brakujących {{?instruction:instrukcji}} sprawdzono na prawdziwym Celeronie M bez SSE3; instalatora na tak starej maszynie jeszcze nie."),
