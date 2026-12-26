@@ -17,6 +17,10 @@ pub struct BuildPlan {
     /// The commit `git_ref` resolved to.
     pub commit: String,
     pub submodules: Vec<PlanSubmodule>,
+    /// `[[fetch]]`: what the server fetches before the build, sorted by name
+    /// (absent without the table). A plan fetches none of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fetch: Vec<FetchedSource>,
     /// `rust` or `c`.
     pub backend: String,
     pub build_system: String,
@@ -55,6 +59,20 @@ pub struct PlanSubmodule {
     pub path: String,
     pub url: String,
     pub commit: String,
+}
+
+/// A source of `[[fetch]]`, the same in the plan, the job's metadata and the
+/// cache key.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FetchedSource {
+    pub name: String,
+    pub url: String,
+    /// `sha256:`, `sha384:` or `sha512:` and the digest of the archive, or
+    /// `gitCommit:` and the full commit.
+    pub digest: String,
+    /// The directory of the source that the build is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subdir: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

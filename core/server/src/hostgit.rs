@@ -66,8 +66,9 @@ pub fn version() -> Option<String> {
 
 /// `git` for one source.
 pub struct Git<'a> {
-    /// The checkout of the project; its submodules are inside.
-    root: &'a Path,
+    /// The checkout of the project, its submodules inside; and what is fetched
+    /// beside it.
+    roots: Vec<&'a Path>,
     protocol: &'static str,
     limits: Limits,
     clock: &'a Clock,
@@ -75,7 +76,13 @@ pub struct Git<'a> {
 
 impl<'a> Git<'a> {
     pub fn new(root: &'a Path, protocol: &'static str, clock: &'a Clock) -> Git<'a> {
-        Git { root, protocol, limits: Limits::from_env(), clock }
+        Git { roots: vec![root], protocol, limits: Limits::from_env(), clock }
+    }
+
+    /// `dir` counts too: it is written into, and shares the limits.
+    pub fn and(mut self, dir: &'a Path) -> Git<'a> {
+        self.roots.push(dir);
+        self
     }
 
     /// Runs git in `dir`. An error ends the job: a limit, a cancel, or git
@@ -86,7 +93,7 @@ impl<'a> Git<'a> {
 
     /// [`Git::run`] for a command that writes into the checkout.
     pub fn write(&self, dir: &Path, args: &[&str]) -> Result<Output, String> {
-        self.limits.guard(&[self.root], |stop| self.start(dir, args, Some(stop)))?
+        self.limits.guard(&self.roots, |stop| self.start(dir, args, Some(stop)))?
     }
 
     fn start(&self, dir: &Path, args: &[&str], stop: Option<&AtomicBool>) -> Result<Output, String> {
