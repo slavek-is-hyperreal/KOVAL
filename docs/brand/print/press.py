@@ -12,7 +12,7 @@ MM = 72 / 25.4
 BLEED, OUT = 3, 12        # mm: colour past the trim; paper around the trim for the crop marks
 
 # Ink in percent (cyan, magenta, yellow, black) for every colour of the papers and the logos.
-# Read from the profile, then rounded by hand; COLOURS.md says how, and that nobody has proofed them.
+# Read from the profile, then rounded by hand; PRINTER.md says how, and that nobody has proofed them.
 COATED = {"#f1f3f5": (0, 0, 0, 0), "#ffffff": (0, 0, 0, 0), "#fff3e0": (2, 5, 15, 0), "#e9a800": (0, 35, 100, 7), "#e26a12": (0, 65, 100, 7),
           "#c9281c": (0, 95, 98, 15), "#1f4e9c": (96, 71, 0, 6), "#141414": (0, 0, 0, 100), "#000000": (0, 0, 0, 100), "#d3d8de": (20, 13, 12, 0)}
 UNCOATED = {**COATED, "#fff3e0": (0, 3, 11, 3), "#e9a800": (0, 27, 100, 8), "#e26a12": (0, 60, 100, 5), "#c9281c": (0, 92, 98, 8),
@@ -237,7 +237,8 @@ def pdf(sheets, title):
     intent = add("<< /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (%s) /RegistryName (http://www.color.org) /Info (%s) >>" % (condition, info))
     objects[catalog - 1] = "<< /Type /Catalog /Pages %d 0 R /OutputIntents [%d 0 R] >>" % (pages, intent)
     about = add("<< /Title %s /Creator (docs/brand/print/build.py) /Trapped /False >>" % string(title))
-    out, places = "%PDF-1.6\n%\u00e2\u00e3\u00cf\u00d3\n", []
+    # The second line has bytes over 127, as a PDF should; they are whole letters of UTF-8, so that grep can still search the file.
+    out, places = "%PDF-1.6\n%" + "ążźć".encode().decode("latin-1") + "\n", []
     for i, text in enumerate(objects, 1):
         places.append(len(out))
         out += "%d 0 obj\n%s\nendobj\n" % (i, text)

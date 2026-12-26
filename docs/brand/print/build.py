@@ -150,7 +150,7 @@ def poster(lang, width, height):
     s.ground(PAPER["red"])
     s.shapes(K.move(M.replaced(), 340 * k, 106 * k, -3, .395 * k), K)
     s.shapes(big(K.lines(w["sorted"], w["sorted-size"], "light", x=33, y=w["sorted-y"], gap=1.27)), K)
-    slip = K.cut_points(K.P(-60, 5900, 4770, 5800, 4800, 6480, -60, 6570), "pasek", 1.4)
+    slip = K.cut_points(K.P(-60, 5900, 4770, 5800, 4800, 6555, -60, 6645), "pasek", 1.4)
     s.shapes(big([([[(x / 10, y / 10) for x, y in slip]], "yellow", False)]), K)
     s.shapes(big(K.move(fit(cut_line(ADDRESS, 74, "ink", "adres"), 0, 0, 425), 34, 597, -1.1)), K, rich=False)
     s.logo(logo("koval-white"), 372 * k, height - 40.5 * k, 96 * k)
@@ -173,6 +173,7 @@ def tape_edge(s):
 def letter(lang):
     w = WORDS[lang]
     s = Sheet(w["letter"], 210, 297, "uncoated")
+    s.raw('<path fill="#ffffff" d="M-3 -3H213V300H-3Z"/>', "art")     # the paper itself, for the screen only
     tape_edge(s)
     s.logo(logo("koval-light"), 25, 15, 46)
     note(s, 128, 15, 62, 17, *w["empty"])
@@ -213,8 +214,8 @@ def slide_title(lang):
     w = WORDS[lang]
     s = Sheet(w["slide-1"], 320, 180, bleed=0)
     s.ground(PAPER["yellow"])
-    s.shapes(K.move(M.done(), 262, 118, -4, .135), K)
-    headline(s, w["headline"], w["slide-size"], "slajd", 17, 47, 1.5)
+    s.shapes(K.move(M.done(), 257, 121, -4, .108), K)
+    headline(s, w["headline"], w["slide-size"], "slajd", 17, w["slide-y"], 1.5)
     typed(s, 19, 116, 9.5, w["slide-subtitle"], True)
     typed(s, 19, 128, 7.5, w["slide-who"])
     s.logo(logo("koval-black"), 18, 151, 56)
@@ -226,10 +227,13 @@ def slide_text(lang):
     s = Sheet(w["slide-2"], 320, 180, bleed=0)
     s.ground(PAPER["light"])
     typed(s, 19, 34, 14, w["slide-heading"], True)
-    for i, line in enumerate(w["slide-lines"]):
-        s.rect(19, 57.2 + i * 25, 4.4, 4.4, PAPER["orange"])
-        for j, part in enumerate(line.split("|")):
-            typed(s, 29, 63 + i * 25 + j * 10, 8, part)
+    y = 63
+    for line in w["slide-lines"]:
+        s.rect(19, y - 5.2, 4.4, 4.4, PAPER["orange"])
+        for part in line.split("|"):
+            typed(s, 29, y, 8.5, part)
+            y += 11
+        y += 6
     s.shapes(fit(K.cut(K.P(0, 0, 1060, 0, 1060, 1060, 0, 1060), "orange", "slajd2", 1.2), 194, 22, 108), K)
     s.shapes(K.move(M.measuring(), 248, 75, 0, .078), K)
     typed(s, 196, 141, 5.5, w["slide-caption"])
@@ -241,8 +245,8 @@ def slide_end(lang):
     w = WORDS[lang]
     s = Sheet(w["slide-3"], 320, 180, bleed=0)
     s.ground(PAPER["red"])
-    s.shapes(K.move(M.replaced(), 244, 62, -3, .165), K)
-    s.shapes(K.lines(w["sorted"], w["sorted-size"] * .42, "light", x=17, y=64, gap=1.4), K)
+    s.shapes(K.move(M.replaced(), 254, 71, -3, .13), K)
+    s.shapes(K.lines(w["sorted"], w["sorted-size"] * .34, "light", x=17, y=58, gap=1.4), K)
     say(s, ADDRESS, 19, 134, 11, "Bold", "light")
     s.logo(logo("koval-white"), 18, 151, 56)
     return s
@@ -279,7 +283,7 @@ def sticker_sorted(lang):
 def sticker_case(lang):
     w = WORDS[lang]
     s = sticker(w["sticker-3"], 80, 54, "cream", "n3")
-    s.shapes(K.move(K.tape([(-60, 0), (900, 12)], 96, 50), 0, 8.6, 0, .1), K, rich=False)
+    s.shapes(K.move(K.tape([(-75, 0), (900, 12)], 96, 50), 0, 8.6, 0, .1), K, rich=False)
     s.shapes(fit(K.word(w["made"], 20, "ink", "miara"), 6.5, w["made-y"], 66), K, rich=False)
     say(s, w["made-small"], 6.8, 34.6, 3.1, "Bold")
     s.logo(logo("koval-light"), 6.8, 39.2, 32)
@@ -301,8 +305,8 @@ def sticker_old(lang):
 def sticker_hot(lang):
     w = WORDS[lang]
     s = sticker(w["sticker-5"], 92, 56, "yellow", "n5")
-    s.shapes(K.move(K.hammer(1, -34), 25, 32, 0, .2), K)
-    s.shapes(K.move(K.spark(160, 470, 60, "red") + K.spark(245, 494, 44, "orange", "i1") + K.spark(310, 468, 30, "red", "i2"), s=.1), K)
+    s.shapes(K.move(K.hammer(1, -34), 24, 31.5, 0, .172), K)
+    s.shapes(K.move(K.cut(K.P(66, 412, 366, 404, 370, 480, 62, 486), "red", "sztaba", .8), s=.1), K)
     headline(s, w["hot"], 9.6, "gorace", 45, 16.8, 1.52)
     return s
 
