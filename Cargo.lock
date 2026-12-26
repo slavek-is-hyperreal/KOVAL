@@ -965,6 +965,7 @@ dependencies = [
  "libc",
  "probe",
  "reqwest",
+ "ring",
  "schema",
  "serde",
  "serde_json",

@@ -638,6 +638,9 @@ fn line_of(conn: &Connection, masker: &Masker, note: &Note) -> Option<(Entry, Ev
             }
             Event::FactorCode { grant }
         }
+        "factor.code_tried" => Event::FactorCodeTried { grant },
+        "factor.code_foreign" => Event::FactorCodeForeign { grant },
+        "factor.added" => Event::FactorAdded { grant, what: ident? },
         "account.unblocked" => {
             entry = Entry { by: By::Root, ..Entry::default() };
             Event::AccountUnblocked { target: note.person.unwrap_or(0).max(0) as u64 }

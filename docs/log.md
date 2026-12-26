@@ -235,6 +235,10 @@ against the current schema.
 | `guard.allowed` | lasting | gate |
 | `guard.allow_ended` | lasting | always |
 | `factor.code` | lasting | reserve |
+| `factor.code_tried` | lasting | always |
+| `factor.code_foreign` | lasting | always |
+| `factor.added` | lasting | gate |
+| `factor.denied` | refused | after |
 | `account.unblocked` | lasting | reserve |
 | `roles.loaded` | lasting | gate; `always` when it gives no more than before |
 | `roles.refused` | lasting | always |
