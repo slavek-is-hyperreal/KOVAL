@@ -12,6 +12,7 @@ use std::io::IsTerminal;
 use std::time::{Duration, Instant};
 
 mod archive;
+mod computer;
 mod download;
 mod eventlog;
 mod help;
@@ -24,6 +25,7 @@ mod plugin;
 mod probecmd;
 mod render;
 mod suggest;
+mod tty;
 mod words;
 
 use mode::{ColorArg, EnvSnapshot, Mode};
@@ -68,6 +70,8 @@ enum Commands {
         #[arg(long, value_name = "ID", conflicts_with_all = ["project", "git_ref"])]
         withdraw: Option<i64>,
     },
+    /// This computer as your second factor
+    Computer(computer::ComputerArgs),
     /// Track and inspect compilation job histories
     Job(JobArgs),
     /// Manage active webhook notification endpoints
@@ -1295,6 +1299,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             }
         }
+        Commands::Computer(c) => computer::run(&config, &client(&config, &tokens)?, agent, c.command)?,
         Commands::InstallCode { project, git_ref, list, withdraw } => {
             let api = client(&config, &tokens)?;
             match (project, withdraw, list) {

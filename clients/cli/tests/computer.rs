@@ -193,7 +193,7 @@ fn on_a_terminal(mut c: Command, steps: &[(&str, &str)]) -> (Option<i32>, String
     (status.code(), all)
 }
 
-const ADD: &[(&str, &str)] = &[("Password", PASSWORD), ("again", PASSWORD), ("code", "abcd efgh")];
+const ADD: &[(&str, &str)] = &[("Password", PASSWORD), ("again", PASSWORD), ("administrator:", "abcd efgh")];
 
 #[test]
 fn this_computer_is_added() {
@@ -267,12 +267,12 @@ fn another_address_is_shown_and_refused() {
 #[test]
 fn a_refusal_leaves_no_key_behind() {
     let (w, d) = (World::start(), Dir::new());
-    let wrong = [("Password", PASSWORD), ("again", PASSWORD), ("code", "WRON-GONE"), ("code", "WRON-GTWO"), ("code", "WRON-GTRE")];
+    let wrong = [("Password", PASSWORD), ("again", PASSWORD), ("administrator:", "WRON-GONE"), ("administrator:", "WRON-GTWO"), ("administrator:", "WRON-GTRE")];
     let (code, seen) = on_a_terminal(koval(&d.0, &w, &["computer", "add"]), &wrong);
     assert!(code != Some(0) && d.keys().is_empty(), "{seen}");
     assert_eq!(w.bodies.lock().unwrap().len(), 3, "three tries, and two of the five are left");
     // A typing error costs no new password.
-    let once = [("Password", PASSWORD), ("again", PASSWORD), ("code", "WRON-GONE"), ("code", CODE)];
+    let once = [("Password", PASSWORD), ("again", PASSWORD), ("administrator:", "WRON-GONE"), ("administrator:", CODE)];
     let (code, seen) = on_a_terminal(koval(&d.0, &w, &["computer", "add"]), &once);
     assert!(code == Some(0) && d.keys().len() == 1, "{seen}");
 }
@@ -280,7 +280,7 @@ fn a_refusal_leaves_no_key_behind() {
 #[test]
 fn a_password_that_will_not_do_is_said_before_anything_is_sent() {
     let (w, d) = (World::start(), Dir::new());
-    for (steps, says) in [(&[("Password", "too short"), ("again", "too short")][..], "12"), (&[("Password", PASSWORD), ("again", "correct horse batterx")], "differ")] {
+    for (steps, says) in [(&[("Password", "too short"), ("again", "too short")][..], "too short"), (&[("Password", PASSWORD), ("again", "correct horse batterx")], "differ")] {
         let (code, seen) = on_a_terminal(koval(&d.0, &w, &["computer", "add"]), steps);
         assert!(code != Some(0) && seen.contains(says), "{seen}");
     }
@@ -316,4 +316,7 @@ fn an_interrupted_password_leaves_the_terminal_as_it_was() {
     let tail = &seen[seen.rfind("Password").unwrap()..];
     assert!(tail.contains(" echo ") && tail.contains(" icanon ") && !tail.contains("-echo ") && !tail.contains("-icanon"), "{seen}");
     assert!(d.keys().is_empty());
+    // At the code the key is there already, and goes again.
+    let (code, seen) = on_a_terminal(koval(&d.0, &w, &["computer", "add"]), &[("Password", PASSWORD), ("again", PASSWORD), ("administrator:", "ABC\u{3}")]);
+    assert!(code.is_none() && d.keys().is_empty(), "{code:?} {seen}");
 }

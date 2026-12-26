@@ -68,6 +68,46 @@ pub struct JobSubmitted {
     pub recipe: Option<schema::RecipeUsed>,
 }
 
+/// `GET /factors`: one's own second factors.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactorsView {
+    /// What stands in every proof for this server, as the server says.
+    pub address: String,
+    /// Who the server takes one for, as a new key signs it.
+    pub person: PersonView,
+    pub factors: Vec<FactorView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersonView {
+    pub issuer: String,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FactorView {
+    pub id: i64,
+    /// `computer` or `phone`.
+    pub kind: String,
+    pub name: String,
+    pub key: Option<String>,
+    pub made_at: String,
+    pub used_at: Option<String>,
+    /// False: made for another address than the server has now.
+    pub works: bool,
+}
+
+/// What the server says to a new key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Added {
+    Yes,
+    WrongCode,
+    /// The code is still good; a new proof in so many seconds will do.
+    Wait(u64),
+    /// The code is still good; this computer's clock is so many seconds ahead.
+    Clock(i64),
+}
+
 pub struct ApiClient {
     client: Client,
     /// Same headers, no total timeout: for the log stream, which stays open
@@ -425,6 +465,30 @@ impl ApiClient {
 
     pub fn list_install_codes(&self) -> Result<Vec<InstallGrant>, KovalError> {
         self.get("/install-codes")
+    }
+
+    pub fn factors(&self) -> Result<FactorsView, KovalError> {
+        self.get("/factors")
+    }
+
+    /// `POST /factors/computers`: what was typed goes only into the request.
+    pub fn add_computer(&self, code: &str, name: &str, public_key: &[u8], proof: &str) -> Result<Added, KovalError> {
+        use base64::Engine as _;
+        let key = base64::engine::general_purpose::STANDARD.encode(public_key);
+        let body = serde_json::json!({ "code": code, "name": name, "key": key, "proof": proof });
+        let resp = redirect::refuse(self.client.post(self.url("/factors/computers")).json(&body).send().map_err(net_err)?, Setting::Server)?;
+        if resp.status().is_success() {
+            return Ok(Added::Yes);
+        }
+        let status = resp.status().as_u16();
+        let said = resp.text().map_err(net_err)?;
+        let answer: serde_json::Value = serde_json::from_str(&said).unwrap_or_default();
+        match answer["reason"].as_str() {
+            Some("code") => Ok(Added::WrongCode),
+            Some("wait") => Ok(Added::Wait(answer["wait"].as_u64().unwrap_or(15))),
+            Some("clock") => Ok(Added::Clock(answer["ahead"].as_i64().unwrap_or(0))),
+            _ => Err(KovalError::from_http(status, &said, None).without_secret(code)),
+        }
     }
 
     /// Ends a code or pass of one's own; the build it made stops.

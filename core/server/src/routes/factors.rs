@@ -52,9 +52,14 @@ fn refused(state: &AppState, caller: &Caller, why: No) -> Response {
 /// `GET /factors`: one's own, and the address that stands in proofs.
 pub async fn list_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>) -> Response {
     let service = &state.auth.signin.factors;
-    let listed = factors::list(&state.conn.lock().unwrap_or_else(|e| e.into_inner()), caller.id, service.address());
+    let listed = {
+        let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+        factors::person(&conn, caller.id).and_then(|who| Ok((who, factors::list(&conn, caller.id, service.address())?)))
+    };
     match listed {
-        Ok(all) => private(StatusCode::OK, json!({"schema": 1, "address": service.address(), "factors": all})),
+        Ok(((issuer, subject), all)) => {
+            private(StatusCode::OK, json!({"schema": 1, "address": service.address(), "person": {"issuer": issuer, "subject": subject}, "factors": all}))
+        }
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }

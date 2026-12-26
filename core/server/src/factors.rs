@@ -346,8 +346,7 @@ impl Service {
             return Err(No::Form("The key is not a public key of ML-DSA-87."));
         }
         let locked = || conn.lock().unwrap_or_else(|e| e.into_inner());
-        let (issuer, subject): (String, String) =
-            locked().query_row("SELECT issuer, subject FROM tokens WHERE id = ?1", [new.person], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let (issuer, subject) = person(&locked(), new.person)?;
         let now = crate::clock::unix_now();
         let act = Act::Enrol { person: Person { issuer: &issuer, subject: &subject }, name: new.name };
         let key_id = ActProof::read(new.proof).and_then(|p| p.verify(new.public_key, &act, &self.address, now, &self.used)).map_err(|why| match why {
@@ -385,6 +384,11 @@ impl Service {
         tx.commit()?;
         Ok(id)
     }
+}
+
+/// Issuer and number of a person, as proofs name them.
+pub fn person(conn: &Connection, id: i64) -> Result<(String, String), rusqlite::Error> {
+    conn.query_row("SELECT issuer, subject FROM tokens WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
 }
 
 fn note(tx: &Connection, kind: &str, person: i64, num: i64, what: Option<&str>) -> Result<(), rusqlite::Error> {
@@ -480,7 +484,7 @@ pub fn code_by_root(conn: &Connection, subject: &str) -> Result<Vec<Text>, Text>
         text!("One-time code for the second factor of person {subject} at {issuer}:", subject, issuer = facts.issuer),
         Text::verbatim(format!("\n    {code}\n")),
         text!("It works once, for 10 minutes, and only for this person. An earlier code of theirs has ended."),
-        text!("NOT USABLE YET: koval has no command that takes this code. The command will be: koval computer add"),
+        text!("They sign in on their own computer (koval login), then type: koval computer add"),
         text!("The server's address there: {address}", address = facts.address),
     ];
     if let Some(command) = facts.tunnel {
