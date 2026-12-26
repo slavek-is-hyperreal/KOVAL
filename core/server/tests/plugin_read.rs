@@ -15,21 +15,23 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-fn ask(request: &[u8], limits: &[&str]) -> (Option<i32>, Value) {
+/// Starts the reading process on the open file `package`, without its sandbox.
+fn ask(package: &Path, request: &[u8], limits: &[&str]) -> (Option<i32>, Value) {
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::process::CommandExt as _;
     // No core file, also where they are off already and only root raises that.
     let mut core = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_CORE, &mut core) }, 0);
-    let core = format!("--core={}", core.rlim_max.min(1));
-    let server = env!("CARGO_BIN_EXE_server");
-    let mut child = Command::new("/usr/bin/prlimit")
-        .args(limits)
-        .arg(core)
-        .args(["--", server, "__plugin-read"])
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let file = std::fs::File::open(package).unwrap();
+    let fd = file.as_raw_fd();
+    let mut command = Command::new("/usr/bin/prlimit");
+    command.args(limits).arg(format!("--core={}", core.rlim_max.min(1)));
+    command.args(["--", env!("CARGO_BIN_EXE_server"), "__plugin-read", &fd.to_string()]);
+    command.env_clear().stdin(Stdio::piped()).stdout(Stdio::piped());
+    unsafe {
+        command.pre_exec(move || if libc::fcntl(fd, libc::F_SETFD, 0) == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) });
+    }
+    let mut child = command.spawn().unwrap();
     let _ = child.stdin.take().unwrap().write_all(request);
     let out = child.wait_with_output().unwrap();
     (out.status.code(), serde_json::from_slice(&out.stdout).unwrap_or(Value::Null))
@@ -76,28 +78,22 @@ const NAME: &str = "doctor-0.1.0.kovalplugin";
 fn the_server_binary_reads_a_package_in_a_process_of_its_own() {
     let dir = std::env::temp_dir().join(format!("koval_plugin_read_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let Sample { package, manifest, files, set } = sample();
+    let Sample { package, manifest, set, .. } = sample();
     std::fs::write(dir.join(NAME), &package).unwrap();
-    let request = |dest: &str, name: &str| {
+    let request = |name: &str| {
         let publishers = String::from_utf8(set.to_bytes().unwrap()).unwrap();
-        serde_json::to_vec(&json!({"folder": dir, "name": name, "publishers": publishers, "dest": dir.join(dest), "here": [], "mend": [], "packages": 4, "bytes": 1 << 30, "reserve": 0})).unwrap()
+        serde_json::to_vec(&json!({"name": name, "publishers": publishers, "agreed": []})).unwrap()
     };
-    let limits = ["--as=4294967296"];
-    let (code, found) = ask(&request("one", NAME), &limits);
+    let limits = ["--as=2147483648", "--fsize=0"];
+    let (code, found) = ask(&dir.join(NAME), &request(NAME), &limits);
     assert_eq!(code, Some(0));
-    assert_eq!(found["Ok"]["digest"], json!(Manifest::digest(&manifest)));
     assert_eq!(base64::engine::general_purpose::STANDARD.decode(found["Ok"]["manifest"].as_str().unwrap()).unwrap(), manifest);
-    for (i, f) in files.iter().enumerate() {
-        assert_eq!(std::fs::read(dir.join("one").join(i.to_string())).unwrap(), *f);
-    }
-
-    let (code, refused) = ask(&request("two", "../x.kovalplugin"), &limits);
+    let (code, refused) = ask(&dir.join(NAME), &request("doctor-9.9.9.kovalplugin"), &limits);
     assert_eq!((code, &refused["Err"]["refused"]), (Some(0), &json!("package")));
-    // Files larger than the limit: no answer that could be taken for one.
-    let (code, none) = ask(&request("three", NAME), &["--fsize=5"]);
-    assert!(code != Some(0) || none["Ok"].is_null(), "{code:?} {none}");
-    let (code, none) = ask(b"nonsense", &limits);
-    assert_eq!((code, none), (Some(2), Value::Null));
+    std::fs::write(dir.join("spoiled"), &package[..package.len() - 1]).unwrap();
+    assert_eq!(ask(&dir.join("spoiled"), &request(NAME), &limits).1["Err"]["refused"], json!("package"));
+    assert_eq!(ask(&dir.join(NAME), b"nonsense", &limits), (Some(2), Value::Null));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "it writes nothing");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -119,7 +115,11 @@ fn command(dir: &Path) -> Command {
 }
 
 fn start(dir: &Path) -> Server {
-    let mut child = command(dir).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    start_with(command(dir))
+}
+
+fn start_with(mut command: Command) -> Server {
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
     let out = BufReader::new(child.stdout.take().unwrap());
     let (sender, port) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -145,10 +145,23 @@ fn http(server: &Server, method: &str, path: &str, token: &str, body: &str) -> (
     (out.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0), out)
 }
 
-/// The running program from end to end: the store it makes, the child it
-/// starts, the route behind the gate, the line in the event log.
+/// Some build containers do not allow user namespaces.
+fn no_bwrap() -> bool {
+    let ok = Command::new("bwrap").args(["--unshare-all", "--ro-bind", "/", "/", "true"]).status().is_ok_and(|s| s.success());
+    if !ok {
+        eprintln!("skipped: bwrap cannot make a sandbox here");
+    }
+    !ok
+}
+
+/// The running program from end to end: the store it makes, the sandboxed
+/// child it starts, the route behind the gate, the line in the event log.
 #[test]
 fn the_running_server_imports_a_package_and_throws_it_away() {
+    // Where bwrap is there and may not make a sandbox, that is what is tested.
+    if no_bwrap() {
+        return refused_without_a_sandbox("forbidden", |_, _| ());
+    }
     let dir = std::env::temp_dir().join(format!("koval_plugin_server_{}", std::process::id()));
     for sub in ["db", "tmp", "jobs", "artifacts"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
@@ -201,4 +214,45 @@ fn the_running_server_imports_a_package_and_throws_it_away() {
     assert!(code == 200 && answer.contains("plugin.import") && answer.contains("plugin.remove"), "{answer}");
     drop(server);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A new folder with a server that has run once and knows the publisher.
+fn prepared(name: &str, sample: &Sample) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("koval_plugin_{name}_{}", std::process::id()));
+    for sub in ["db", "tmp", "jobs", "artifacts", "empty"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    drop(start(&dir));
+    let db = rusqlite::Connection::open(dir.join("db/koval.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(30)).unwrap();
+    db.execute("INSERT INTO plugin_publishers (one, held) VALUES (1, ?1)", [sample.set.to_bytes().unwrap()]).unwrap();
+    std::fs::write(dir.join("db/plugin-store/import").join(NAME), &sample.package).unwrap();
+    dir
+}
+
+fn glass(dir: &Path) -> String {
+    let out = command(dir).args(["admin", "break-glass", "--print"]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().last().unwrap().to_string()
+}
+
+/// Without the sandbox nothing of a package is read, and the answer says why.
+fn refused_without_a_sandbox(name: &str, change: impl FnOnce(&mut Command, &Path)) {
+    let sample = sample();
+    let dir = prepared(name, &sample);
+    let mut bare = command(&dir);
+    change(&mut bare, &dir);
+    let server = start_with(bare);
+    let (code, answer) = http(&server, "POST", "/admin/plugins/import", &glass(&dir), &json!({"file": NAME}).to_string());
+    assert!(code == 503 && answer.contains("no_sandbox") && answer.contains("piaskownicy"), "{answer}");
+    let left: Vec<_> = std::fs::read_dir(dir.join("db/plugin-store/store")).unwrap().flatten().map(|e| e.file_name()).filter(|n| n != ".lock").collect();
+    assert!(left.is_empty(), "{left:?}");
+    drop(server);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn without_a_sandbox_nothing_is_imported() {
+    refused_without_a_sandbox("bare", |c, dir| {
+        c.env("PATH", dir.join("empty"));
+    });
 }

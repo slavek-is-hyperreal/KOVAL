@@ -197,7 +197,7 @@ fn main() {
     }
     // Reads one plugin package for an import.
     if args.get(1).map(|s| s.as_str()) == Some(plugins::store::SUBCOMMAND) {
-        std::process::exit(plugins::store::child_main());
+        std::process::exit(plugins::store::child_main(&args[2..]));
     }
     serve(args)
 }
