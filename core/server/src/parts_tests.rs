@@ -1,0 +1,325 @@
+//! The administrator's part and requests signed with its key, over HTTP with
+//! tokens of a real (test) provider and real keys.
+
+use crate::factors_tests::{net, net_started, net_with, Net, ADDRESS};
+use crate::oidc_tests::with;
+use axum::body::Body;
+use axum::http::Request;
+use base64::Engine as _;
+use koval_provenance::proof::{FactorKey, Level, Person, Request as Said, RequestSigner, HEADER};
+use serde_json::{json, Value};
+use tower::ServiceExt as _;
+
+const MINUTE: i64 = 60_000;
+
+fn now() -> i64 {
+    crate::clock::unix_now()
+}
+
+fn digest(b: &[u8]) -> [u8; 48] {
+    koval_provenance::digest::sha384(b)
+}
+
+/// One more key object of the same key: opening a part uses one up.
+fn same(key: &FactorKey) -> FactorKey {
+    FactorKey::from_seed(key.seed())
+}
+
+fn admin(n: &Net, sub: &str) -> String {
+    n.token(sub, &["koval-admin"])
+}
+
+/// What koval signs for one request.
+fn said<'a>(method: &'a str, path: &'a str, token: &str, body: &str) -> Said<'a> {
+    Said { method, path, body: digest(body.as_bytes()), token: digest(token.as_bytes()), server: ADDRESS }
+}
+
+async fn raw(n: &Net, method: &str, path: &str, token: &str, body: Body, proofs: &[&str]) -> (u16, Value) {
+    let mut r = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}")).header("content-type", "application/json");
+    for p in proofs {
+        r = r.header(HEADER, *p);
+    }
+    let mut r = r.body(body).unwrap();
+    r.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([192, 0, 2, 1], 1))));
+    let answer = n.app.clone().oneshot(r).await.unwrap();
+    let status = answer.status().as_u16();
+    let body = axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+async fn signed(n: &Net, by: &RequestSigner, method: &str, path: &str, token: &str, body: &str) -> (u16, Value) {
+    let proof = by.sign(&said(method, path, token, body), now()).unwrap();
+    raw(n, method, path, token, Body::from(body.to_string()), &[&proof]).await
+}
+
+/// A person with an added computer.
+async fn computer(n: &Net, sub: &str) -> FactorKey {
+    let key = FactorKey::generate().unwrap();
+    assert_eq!(n.add(sub, &key, &n.code(sub)).await.0, 201);
+    key
+}
+
+fn opening(n: &Net, key: &FactorKey, sub: &str, level: Level, time: i64) -> (RequestSigner, Value) {
+    let (part, proof) = same(key).open_part(Person { issuer: &n.idp.issuer, subject: sub }, level, ADDRESS, time).unwrap();
+    let word = if level == Level::Full { "full" } else { "read" };
+    let body = json!({"key": base64::engine::general_purpose::STANDARD.encode(part.public_key()), "level": word, "proof": proof});
+    (part, body)
+}
+
+async fn open(n: &Net, key: &FactorKey, sub: &str, level: Level) -> RequestSigner {
+    let (part, body) = opening(n, key, sub, level, now());
+    let (status, answer) = n.send("POST", "/parts", &admin(n, sub), body).await;
+    assert_eq!(status, 201, "{answer}");
+    assert!(answer["until"].is_string() && answer["idle"] == 900, "{answer}");
+    part
+}
+
+#[tokio::test]
+async fn a_signed_request_is_from_a_proven_place() {
+    let n = net().await;
+    let part = open(&n, &computer(&n, "anna").await, "anna", Level::Full).await;
+    let anna = admin(&n, "anna");
+    // The list of all wishes is only for a proven koval.
+    assert_eq!(raw(&n, "GET", "/acts", &anna, Body::empty(), &[]).await.0, 403);
+    assert_eq!(signed(&n, &part, "GET", "/acts", &anna, "").await.0, 200);
+    assert_eq!(signed(&n, &part, "GET", "/whoami", &anna, "").await.1["part"]["level"], "full");
+    assert_eq!(raw(&n, "GET", "/whoami", &anna, Body::empty(), &[]).await.1["part"], Value::Null);
+    // The body is signed, and arrives.
+    let wish = json!({"act": "rights.grant", "object": "1"}).to_string();
+    let (status, answer) = signed(&n, &part, "POST", "/acts", &anna, &wish).await;
+    assert_eq!(status, 202, "{answer}");
+    assert_eq!(signed(&n, &part, "GET", "/acts", &anna, "").await.1["acts"][0]["proven"], true);
+    // Nothing is asked of whoever signs nothing.
+    assert_eq!(raw(&n, "GET", "/admin/jobs", &anna, Body::empty(), &[]).await.0, 200);
+    // It is told that a part was opened.
+    let lines = n.lines("part.opened");
+    assert_eq!((lines.len(), lines[0].what.as_deref(), lines[0].person), (1, Some("full"), Some(n.row("anna"))));
+}
+
+/// Whatever is not exactly the signed request is refused; it never counts as
+/// one without a proof.
+#[tokio::test]
+async fn a_proof_is_for_one_request() {
+    let n = net().await;
+    let key = computer(&n, "anna").await;
+    let part = open(&n, &key, "anna", Level::Full).await;
+    let anna = admin(&n, "anna");
+    let other = n.key.mint(&with(&with(&n.idp.claims(&["koval-admin"]), "sub", json!("anna")), "jti", json!("another")));
+    let of = |s: Said, time: i64| part.sign(&s, time).unwrap();
+    let good = said("GET", "/acts?x=1", &anna, "");
+    let stranger = opening(&n, &FactorKey::generate().unwrap(), "anna", Level::Full, now()).0;
+    for (why, proof, reason) in [
+        ("another method", of(said("POST", "/acts?x=1", &anna, ""), now()), "proof"),
+        ("another path", of(said("GET", "/whoami?x=1", &anna, ""), now()), "proof"),
+        ("another query", of(said("GET", "/acts?x=2", &anna, ""), now()), "proof"),
+        ("another body", of(said("GET", "/acts?x=1", &anna, "x"), now()), "proof"),
+        ("another token", of(said("GET", "/acts?x=1", &other, ""), now()), "proof"),
+        ("another server", of(Said { server: "https://other.example", ..good }, now()), "proof"),
+        ("61 seconds old", of(good, now() - 61), "clock"),
+        ("from the future", of(good, now() + 15), "clock"),
+        ("a key nobody opened a part for", stranger.sign(&good, now()).unwrap(), "part"),
+        ("the lasting key itself", key.sign_request(&good, Level::Full, now()).unwrap(), "part"),
+        ("no proof at all", "koval1-request.x".into(), "proof"),
+        ("nothing", String::new(), "proof"),
+    ] {
+        let (status, no) = raw(&n, "GET", "/acts?x=1", &anna, Body::empty(), &[&proof]).await;
+        assert_eq!((status, no["reason"].as_str()), (403, Some(reason)), "{why}: {no}");
+        // Also where the token alone would do.
+        assert_eq!(raw(&n, "GET", "/whoami", &anna, Body::empty(), &[&proof]).await.0, 403, "{why}");
+    }
+    let (one, two) = (of(good, now()), of(good, now()));
+    assert_eq!(raw(&n, "GET", "/acts?x=1", &anna, Body::empty(), &[&one, &two]).await.0, 403, "two of them");
+    assert_eq!(raw(&n, "GET", "/acts?x=1", &anna, Body::empty(), &[&one]).await.0, 200);
+    assert_eq!(raw(&n, "GET", "/acts?x=1", &anna, Body::empty(), &[&one]).await.0, 403, "once");
+    // A bad token stays a bad token.
+    assert_eq!(raw(&n, "GET", "/acts?x=1", "not-a-token", Body::empty(), &[&two]).await.0, 401);
+    assert!(n.lines("factor.denied").len() >= 10);
+}
+
+/// The part belongs to one person in one program.
+#[tokio::test]
+async fn a_part_is_of_one_person_through_koval() {
+    let n = net().await;
+    let part = open(&n, &computer(&n, "anna").await, "anna", Level::Full).await;
+    let eva = admin(&n, "eva");
+    assert_eq!(signed(&n, &part, "GET", "/acts", &eva, "").await.0, 403);
+    let claims = with(&n.idp.claims(&["koval-admin"]), "sub", json!("anna"));
+    let panel = n.key.mint(&with(&claims, "azp", json!("koval-panel")));
+    assert_eq!(signed(&n, &part, "GET", "/acts", &panel, "").await.0, 403);
+}
+
+#[tokio::test]
+async fn who_may_not_open_a_part() {
+    let n = net().await;
+    let key = computer(&n, "anna").await;
+    let anna = admin(&n, "anna");
+    let post = |token: String, body: Value| {
+        let n = &n;
+        async move { n.send("POST", "/parts", &token, body).await }
+    };
+    // Not added; of somebody else; signed for another level, key or person.
+    let strange = opening(&n, &FactorKey::generate().unwrap(), "anna", Level::Full, now()).1;
+    assert_eq!(post(anna.clone(), strange).await.0, 403);
+    assert_eq!(post(admin(&n, "eva"), opening(&n, &key, "eva", Level::Full, now()).1).await.0, 403);
+    let mut higher = opening(&n, &key, "anna", Level::ReadOnly, now()).1;
+    higher["level"] = json!("full");
+    assert_eq!(post(anna.clone(), higher).await.1["reason"], "proof");
+    let mut swapped = opening(&n, &key, "anna", Level::Full, now()).1;
+    swapped["key"] = opening(&n, &key, "anna", Level::Full, now()).1["key"].clone();
+    assert_eq!(post(anna.clone(), swapped).await.1["reason"], "proof");
+    assert_eq!(post(anna.clone(), opening(&n, &key, "eva", Level::Full, now()).1).await.1["reason"], "proof");
+    assert_eq!(post(anna.clone(), opening(&n, &key, "anna", Level::Full, now() - 61).1).await.1["reason"], "clock");
+    // Through another program.
+    let claims = with(&n.idp.claims(&["koval-admin"]), "sub", json!("anna"));
+    let panel = n.key.mint(&with(&claims, "azp", json!("koval-panel")));
+    let (part, body) = opening(&n, &key, "anna", Level::Full, now());
+    assert_eq!(post(panel, body.clone()).await.1["reason"], "program");
+    // Once.
+    assert_eq!(post(anna.clone(), body.clone()).await.0, 201);
+    assert_eq!(post(anna.clone(), body).await.0, 403);
+    assert_eq!(signed(&n, &part, "GET", "/acts", &anna, "").await.0, 200);
+    // While the event log cannot be written nobody gets one.
+    n.log.stop(&n.conn);
+    assert_eq!(post(anna, opening(&n, &key, "anna", Level::Full, now()).1).await.0, 503);
+}
+
+#[tokio::test]
+async fn a_read_only_part_reads_lists_and_states() {
+    let n = net().await;
+    let part = open(&n, &computer(&n, "anna").await, "anna", Level::ReadOnly).await;
+    let anna = admin(&n, "anna");
+    for path in ["/admin/jobs", "/admin/tokens", "/jobs", "/events"] {
+        assert_eq!(signed(&n, &part, "GET", path, &anna, "").await.0, 200, "{path}");
+    }
+    let row = n.row("anna");
+    for (method, path) in [("GET", "/admin/events".to_string()), ("GET", "/admin/build/x/log".into()), ("GET", "/admin/build/x/binary".into()), ("DELETE", format!("/admin/tokens/{row}"))] {
+        let (status, no) = signed(&n, &part, method, &path, &anna, "").await;
+        assert_eq!((status, no["reason"].as_str()), (403, Some("read_only")), "{path}: {no}");
+    }
+    // It is a place, and opens no text and ends no wish.
+    let wish = json!({"act": "rights.grant", "object": "1"}).to_string();
+    let number = signed(&n, &part, "POST", "/acts", &anna, &wish).await.1["number"].as_str().unwrap().to_string();
+    for what in ["show", "refuse", "disown"] {
+        let (status, no) = signed(&n, &part, "POST", &format!("/acts/{number}/{what}"), &anna, "{}").await;
+        assert_eq!((status, no["reason"].as_str()), (403, Some("no_factor")), "{what}: {no}");
+    }
+    // Whoever writes the other level into the proof does not get it.
+    let proof = part.sign(&said("GET", "/admin/events", &anna, ""), now()).unwrap().replacen(".read.", ".full.", 1);
+    assert_eq!(raw(&n, "GET", "/admin/events", &anna, Body::empty(), &[&proof]).await.1["reason"], "proof");
+}
+
+#[tokio::test]
+async fn a_part_ends() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let n = net().await;
+    let key = computer(&n, "anna").await;
+    let anna = admin(&n, "anna");
+    // Fifteen minutes without use; each use counts anew.
+    let part = open(&n, &key, "anna", Level::Full).await;
+    for _ in 0..3 {
+        n.later.fetch_add(14 * MINUTE, SeqCst);
+        assert_eq!(signed(&n, &part, "GET", "/acts", &anna, "").await.0, 200);
+    }
+    // A refused request is no use.
+    n.later.fetch_add(14 * MINUTE, SeqCst);
+    let wrong = part.sign(&said("GET", "/jobs", &anna, ""), now()).unwrap();
+    assert_eq!(raw(&n, "GET", "/acts", &anna, Body::empty(), &[&wrong]).await.0, 403);
+    n.later.fetch_add(2 * MINUTE, SeqCst);
+    assert_eq!(signed(&n, &part, "GET", "/acts", &anna, "").await.1["reason"], "part");
+    // Eight hours, however busy.
+    let part = open(&n, &key, "anna", Level::Full).await;
+    for _ in 0..47 {
+        n.later.fetch_add(10 * MINUTE, SeqCst);
+        assert_eq!(signed(&n, &part, "GET", "/acts", &anna, "").await.0, 200);
+    }
+    n.later.fetch_add(10 * MINUTE, SeqCst);
+    assert_eq!(signed(&n, &part, "GET", "/acts", &anna, "").await.1["reason"], "part");
+    // Closed by itself, and only this one.
+    let (one, two) = (open(&n, &key, "anna", Level::Full).await, open(&n, &key, "anna", Level::ReadOnly).await);
+    assert_eq!(raw(&n, "DELETE", "/parts", &anna, Body::empty(), &[]).await.0, 403, "a stolen sign-in closes nothing");
+    assert_eq!(signed(&n, &one, "DELETE", "/parts", &anna, "").await.0, 204);
+    assert_eq!(signed(&n, &one, "GET", "/acts", &anna, "").await.0, 403);
+    assert_eq!(signed(&n, &two, "GET", "/acts", &anna, "").await.0, 200);
+    // With the computer it was opened with.
+    n.conn.lock().unwrap().execute("UPDATE factors SET removed_at = 1", []).unwrap();
+    assert_eq!(signed(&n, &two, "GET", "/acts", &anna, "").await.1["reason"], "part");
+    assert_eq!(n.send("POST", "/parts", &anna, opening(&n, &key, "anna", Level::Full, now()).1).await.0, 403);
+}
+
+/// Four at a time; the one that was used longest ago makes room.
+#[tokio::test]
+async fn parts_of_one_person_are_few() {
+    let n = net().await;
+    let key = computer(&n, "anna").await;
+    let anna = admin(&n, "anna");
+    let mut all = Vec::new();
+    for _ in 0..4 {
+        all.push(open(&n, &key, "anna", Level::Full).await);
+        n.later.fetch_add(1000, std::sync::atomic::Ordering::SeqCst);
+    }
+    assert_eq!(signed(&n, &all[0], "GET", "/acts", &anna, "").await.0, 200);
+    n.later.fetch_add(1000, std::sync::atomic::Ordering::SeqCst);
+    all.push(open(&n, &key, "anna", Level::Full).await);
+    let mut open = Vec::new();
+    for p in &all {
+        open.push(signed(&n, p, "GET", "/acts", &anna, "").await.0 == 200);
+    }
+    assert_eq!(open, [true, false, true, true, true]);
+}
+
+/// Somebody with the sign-in alone, who sends what looks like proofs, uses up
+/// the room of the unproven, not that of the person's computer.
+#[tokio::test]
+async fn broken_proofs_do_not_use_up_the_proven_room() {
+    let n = net_with(1000, 6).await;
+    let part = open(&n, &computer(&n, "anna").await, "anna", Level::Full).await;
+    let anna = admin(&n, "anna");
+    let mut last = 0;
+    for _ in 0..12 {
+        last = raw(&n, "GET", "/whoami", &anna, Body::empty(), &["koval1-request.x"]).await.0;
+    }
+    assert_eq!(last, 429);
+    for _ in 0..6 {
+        assert_eq!(signed(&n, &part, "GET", "/whoami", &anna, "").await.0, 200);
+    }
+    assert_eq!(signed(&n, &part, "GET", "/whoami", &anna, "").await.0, 429, "it has a limit too");
+}
+
+/// Whoever has no open part cannot make the server read a large body, and
+/// nobody more than the route takes.
+#[tokio::test]
+async fn the_body_is_read_late_and_only_so_far() {
+    let n = net().await;
+    let part = open(&n, &computer(&n, "anna").await, "anna", Level::Full).await;
+    let anna = admin(&n, "anna");
+    let read = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let body = |read: &std::sync::Arc<std::sync::atomic::AtomicBool>| {
+        let read = read.clone();
+        Body::from_stream(futures_util::stream::once(async move {
+            read.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok::<_, std::io::Error>("{}")
+        }))
+    };
+    let old = part.sign(&said("POST", "/build", &anna, "{}"), now() - 61).unwrap();
+    let stranger = opening(&n, &FactorKey::generate().unwrap(), "anna", Level::Full, now()).0.sign(&said("POST", "/build", &anna, "{}"), now()).unwrap();
+    for proof in ["koval1-request.x", &old, &stranger] {
+        assert_eq!(raw(&n, "POST", "/build", &anna, body(&read), &[proof]).await.0, 403);
+        assert!(!read.load(std::sync::atomic::Ordering::SeqCst));
+    }
+    let long = format!("{{\"url\": \"{}\"}}", "x".repeat(9000));
+    assert_eq!(signed(&n, &part, "POST", "/webhooks", &anna, &long).await.0, 413);
+}
+
+/// Right after a start the server cannot know which proofs it took before.
+#[tokio::test]
+async fn right_after_a_start_a_part_is_waited_for() {
+    let n = net_started(0).await;
+    let key = FactorKey::generate().unwrap();
+    let late = n.body("anna", &key, &n.code("anna"), ADDRESS, now() + 10);
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    let anna = admin(&n, "anna");
+    n.send("POST", "/factors/computers", &anna, late.clone()).await;
+    let (status, no) = n.send("POST", "/parts", &anna, opening(&n, &key, "anna", Level::Full, now()).1).await;
+    assert_eq!((status, no["reason"].as_str()), (429, Some("wait")), "{no}");
+    assert!((1..=15).contains(&no["wait"].as_i64().unwrap()));
+}

@@ -92,6 +92,8 @@ mod revoke_tests;
 mod rights_tests;
 #[cfg(test)]
 mod factors_tests;
+#[cfg(test)]
+mod parts_tests;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 mod install_pass_tests;
 
