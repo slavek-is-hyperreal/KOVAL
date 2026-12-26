@@ -1196,8 +1196,7 @@ fn a_lying_reader_brings_nothing_in() {
     use base64::Engine as _;
     use std::os::unix::fs::PermissionsExt as _;
     let mut w = world();
-    w.store = Store { reserve: 0, ..Store::open(&w.dir).unwrap() };
-    w.store.sandbox = w.dir.join("liar");
+    w.store = Store::open_with(&w.dir, w.dir.join("liar")).unwrap();
     let name = "doctor-0.1.0.kovalplugin";
     let papers = |package: &[u8]| {
         let n = |at: usize| u32::from_le_bytes(package[at..at + 4].try_into().unwrap()) as usize;

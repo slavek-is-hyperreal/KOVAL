@@ -91,7 +91,7 @@ pub struct Store {
     store: PathBuf,
     pub(super) reserve: u64,
     /// The program that makes the sandbox.
-    pub(super) sandbox: PathBuf,
+    sandbox: PathBuf,
     /// Tests read in their own process: there is no server binary to start.
     here: bool,
 }
@@ -158,6 +158,12 @@ impl Store {
     #[cfg(test)]
     pub(super) fn open_here(folder: &Path, reserve: u64) -> Result<Store, Refused> {
         Ok(Store { here: true, reserve, ..Store::open(folder)? })
+    }
+
+    /// Reads in a process of its own, started by `sandbox`.
+    #[cfg(test)]
+    pub(super) fn open_with(folder: &Path, sandbox: PathBuf) -> Result<Store, Refused> {
+        Ok(Store { sandbox, reserve: 0, ..Store::open(folder)? })
     }
 
     fn folder(&self, digest: &str) -> PathBuf {

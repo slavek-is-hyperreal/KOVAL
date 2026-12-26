@@ -252,5 +252,7 @@ fn refused_without_a_sandbox(name: &str, change: impl FnOnce(&mut Command, &Path
 
 #[test]
 fn without_a_sandbox_nothing_is_imported() {
-    refused_without_a_sandbox("bare", |c, dir| drop(c.env("PATH", dir.join("empty"))));
+    refused_without_a_sandbox("bare", |c, dir| {
+        c.env("PATH", dir.join("empty"));
+    });
 }
