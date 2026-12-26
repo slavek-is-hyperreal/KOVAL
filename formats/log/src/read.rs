@@ -27,9 +27,20 @@ pub struct Lines<R> {
     offset: u64,
 }
 
+/// Opens a file of the log: an ordinary one, whatever took its name since the
+/// folder was read. A link is not followed and a pipe is not waited for.
+pub fn open_regular(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not an ordinary file"));
+    }
+    Ok(file)
+}
+
 impl Lines<BufReader<File>> {
     pub fn open(path: &Path) -> io::Result<Self> {
-        Ok(Lines::new(BufReader::new(File::open(path)?)))
+        Ok(Lines::new(BufReader::new(open_regular(path)?)))
     }
 }
 
