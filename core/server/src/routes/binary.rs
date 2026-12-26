@@ -14,6 +14,7 @@ pub async fn binary_handler(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     Path(job_id): Path<String>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
 ) -> Response {
     // Only the owner, the pass that made it and a request under /admin may
     // see a job; others get the same 404 as for a missing job.
@@ -21,6 +22,11 @@ pub async fn binary_handler(
         Ok(p) => p,
         Err(r) => return r,
     };
+
+    let accepted = query.as_deref().is_some_and(|q| q.split('&').any(|p| p == "accept_blocked=true"));
+    if let Err(r) = crate::routes::plugins::may_give_out(&state, &caller, &job_id, accepted) {
+        return r;
+    }
 
     // 2. Fetch artifact record from database
     let artifact_info = {
