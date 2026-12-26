@@ -2747,6 +2747,8 @@ fn main() {
             .collect();
         let mut ivy = schema::HardwareProfile::default();
         ivy.cpu.flags = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
+        let mut basic = schema::HardwareProfile::default();
+        basic.cpu.flags = "fpu cx8 cmov mmx fxsr sse sse2 syscall nx lm".split_whitespace().map(str::to_string).collect();
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c");
 
         // One job as the worker would run it, with the default SWARog policy.
@@ -2897,6 +2899,9 @@ fn main() {
             ("asm_cmake", "asm-cmake", &ivy, 64, 4),
             ("asm_make", "asm-make", &celeron, 32, 12),
             ("asm_cmake", "asm-cmake", &celeron, 32, 4),
+            // SSSE3 to SSE4.2 for processors that have SSE2 only
+            ("asm_sse", "asm-sse", &basic, 64, 6),
+            ("asm_sse", "asm-sse", &celeron, 32, 6),
         ] {
             let run_name = format!("{fixture}-{bits}");
             let (res, log, _) = build(&run_name, fixture, hardware, None, &[], "");
@@ -2908,7 +2913,7 @@ fn main() {
             eprintln!("[{run_name}] {before} instructions outside without SWARog; replaced {}, refused {}", asm.replaced, asm.refused);
             assert!(before > 0);
             assert_eq!((asm.replaced, asm.refused, asm.files_not_read.len()), (sites, 0, 0), "{run_name}: {asm:?}");
-            assert!(asm.sites.iter().all(|s| s.line > 0 && s.rule.starts_with("asm.") && s.test == "asm/gpr"), "{asm:?}");
+            assert!(asm.sites.iter().all(|s| s.line > 0 && s.rule.starts_with("asm.") && ["asm/gpr", "asm/xmm"].contains(&s.test.as_str())), "{asm:?}");
             let x = unpack(&run_name, &archive);
             let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(x.join("koval-swarog.json")).unwrap()).unwrap();
             assert_eq!(doc["swarog"]["guest_report"]["assembly"]["replaced"], sites);

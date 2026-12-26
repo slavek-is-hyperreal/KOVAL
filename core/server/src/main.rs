@@ -303,7 +303,11 @@ async fn serve(args: Vec<String>) {
         println!("Konta z poprzedniej wersji ({bound}) należą teraz do {}.", oidc_cfg.issuer);
     }
     // People of another provider cannot sign in any more.
-    auth::end_grants_of_others(&conn, Some(&oidc_cfg.issuer)).expect("Failed to end what people of another provider had open");
+    // With another number for everybody, nobody of before can.
+    let subject_at = oidc_cfg.role_file.as_ref().map_or_else(|| "sub".to_string(), |f| f.1.subject_at().join("\n"));
+    let renumbered = factors::Facts::read(&conn).expect("Failed to read what the last start wrote").is_some_and(|f| f.subject_at != subject_at);
+    auth::end_grants_of_others(&conn, (!renumbered).then_some(oidc_cfg.issuer.as_str())).expect("Failed to end what people of another provider had open");
+    acts::follow_file(&conn, &oidc_cfg.issuer, oidc_cfg.role_file.as_ref().map(|f| &f.1), renumbered).expect("Failed to look at who is an administrator");
 
     // 3. API tokens of earlier versions stop working, before their waiting
     // jobs could be put back into the queue.
@@ -333,14 +337,11 @@ async fn serve(args: Vec<String>) {
     // KOVAL's own second factor: the address in its proofs, and its key.
     let address = {
         let conn = shared_conn.lock().unwrap_or_else(|e| e.into_inner());
-        let subject_at = oidc_cfg.role_file.as_ref().map_or_else(|| "sub".to_string(), |f| f.1.subject_at().join("\n"));
-        let renumbered = factors::Facts::read(&conn).expect("Failed to read what the last start wrote").is_some_and(|f| f.subject_at != subject_at);
         let (facts, key) = factors::start(&conn, &provenance::keys_dir(), &oidc_cfg.issuer, &subject_at, addr.port(), &|k| std::env::var(k).ok())
             .expect("Failed to write what this server is");
         if let Err(why) = key {
             eprintln!("{}", rolefile::both(&koval_lang::text!("no code for a second factor can be made or used until this is put right: {why}", why = why)));
         }
-        acts::follow_file(&conn, oidc_cfg.role_file.as_ref().map(|f| &f.1), renumbered).expect("Failed to look at who is an administrator");
         facts.address
     };
 

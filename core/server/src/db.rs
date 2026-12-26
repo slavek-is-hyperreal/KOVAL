@@ -1081,7 +1081,7 @@ pub fn prune_rate_limits(conn: &Connection, before_window: &str) -> Result<(), r
 
 /// Marks `rate_limit.window_start` values of the status-poll bucket. A value
 /// is a time of 24 characters (`clock::millis_z`) and then its bucket.
-pub const POLL_BUCKET_SUFFIX: &str = "~poll";
+pub const POLL_BUCKET: &str = "~poll";
 
 pub fn get_sliding_window_count(conn: &Connection, token_id: i64, since_time: &str, bucket: &str) -> Result<usize, rusqlite::Error> {
     let count: usize = conn.query_row(

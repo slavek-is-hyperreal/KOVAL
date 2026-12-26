@@ -206,6 +206,7 @@ Works and is tested there; comes with `v0.1.0`.
 - **Suggested build options:** when a C or C++ build fails, KOVAL works out from the project's own files which options may help, and `koval` prints the command. The panel does not show it yet.
 - **Event log, writing:** the server writes down who did what, with a check of the files (`server admin log check`, `log.md`). While it cannot be written, no new job starts.
 - **Event log, reading:** `koval log` and the panel show everybody their own lines and the story of their builds; administrators see everybody's (`koval log --all`, `log.md`).
+- **Sources fetched before the build:** `[[fetch]]` in `koval.toml` or a recipe names what a C or C++ build would download, with a digest or a full commit; after a failed CMake build KOVAL names them itself and `koval job status --write-recipe --pin` writes the table (`koval-toml.md`). The panel does not show them yet.
 - **A recipe file:** `koval build --recipe FILE`, the format of `koval.toml` given from outside; `koval job status --write-recipe` writes one from the suggested options (`koval-toml.md`).
 - **Languages describe themselves:** the core no longer asks "is it C?"; Rust and C go through one interface.
 - **Package format for plugins,** with `koval plugin keygen`, `pack`, `sign` and `check` for authors. The server does not take such packages yet.
@@ -224,8 +225,7 @@ Works and is tested there; comes with `v0.1.0`.
 | Store for plugins in the server: take, authorize, switch off, remove | the core is written; **not usable** before the second factor below, and no build uses a plugin yet |
 | Dangerous acts: asked for anywhere, confirmed by a person in KOVAL's own panel or `koval` | in progress |
 | Guard G1 and G2 | **being connected**; it fetches the public lists by itself. What the server itself runs on is not compared yet |
-| Assembly A1 and A2 | `.S` files of C and C++ with ordinary instructions work in the development branch (needs a new image); vector instructions, inline blocks and Rust: **in progress** |
-| Dependencies named in `koval.toml` or a recipe and fetched before the build | in progress |
+| Assembly A1 and A2 | `.S` files of C and C++ with ordinary instructions and SSE3 to SSE4.2 work in the development branch (needs a new image); inline blocks and the assembly of Rust crates: **in progress** |
 | 16-bit floats (FP16) and AMX in SWARog (before `v0.1.0`; owner, 2026-12-25) | in progress |
 
 **Then, before `v0.1.0`, in this order**
@@ -279,7 +279,7 @@ The general causes that are left, from the runs of 25 December 2026:
 | Development packages are missing (OpenSSL) | packages as blocks | planned |
 | The project lies in a subfolder | `[c] source_dir` and the same field in a request | in the development branch |
 | A project needs options that nobody told the user about | suggestions worked out from the project's own options, printed with the failed build | in the development branch; not shown in the panel |
-| The build downloads its dependencies while it runs, and the build machine has no network | dependencies named in `koval.toml` or a recipe file and fetched before the build, with suggestions, before `v0.1.0` (owner, 2026-12-25) | planned |
+| The build downloads its dependencies while it runs, and the build machine has no network | dependencies named in `koval.toml` or a recipe file and fetched before the build, with suggestions, before `v0.1.0` (owner, 2026-12-25) | works in the development branch |
 | git lacks files that the authors generate for a release | source from a release archive | open, not decided |
 
 **Compatibility suite:** 20 popular projects, built before every release; the result is published with the reason for each, failures included. The list

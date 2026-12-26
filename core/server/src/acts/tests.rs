@@ -1173,9 +1173,10 @@ fn a_proven_wish_is_read_by_proven_requests() {
 fn a_program_without_a_person_is_called_one() {
     let w = World::new();
     let admin = w.admin("anna");
-    let bot = w.blocked("bot");
+    let bot = w.person("bot");
     locked(&w.conn).execute("UPDATE tokens SET kind = 'service' WHERE id = ?1", [bot]).unwrap();
     note_person(&locked(&w.conn), bot, false, "account.block:all job.read:all").unwrap();
+    crate::db::revoke_token(&locked(&w.conn), bot).unwrap();
     let n = w.wish(admin, "rights.grant", &bot.to_string());
     let shown = w.text(admin, &n);
     assert!(shown.text.en.contains("PROGRAM") && shown.text.pl.contains("PROGRAM"), "{}", shown.text.en);
@@ -1256,4 +1257,24 @@ fn an_older_table_of_people_is_completed() {
     note_person_of(&conn, 7, true, true, "job.read:own").unwrap();
     let row: (bool, bool, String) = conn.query_row("SELECT admin, by_file, rights FROM act_people", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
     assert_eq!(row, (true, true, "job.read:own".into()));
+}
+
+/// After a COMMIT that failed only a clear answer of the database counts.
+#[test]
+fn what_the_database_does_not_say_is_not_known() {
+    let w = World::new();
+    let admin = w.admin("anna");
+    let n = w.wish(admin, "policy.write", "new");
+    let conn = locked(&w.conn);
+    let id: i64 = conn.query_row("SELECT id FROM acts WHERE number = ?1", [&n], |r| r.get(0)).unwrap();
+    assert_eq!(Engine::kept(&conn, id), Kept::No);
+    conn.execute_batch("BEGIN; UPDATE acts SET status = 'approved';").unwrap();
+    assert_eq!(Engine::stored(&conn, id), Kept::Unknown, "not committed");
+    assert_eq!(Engine::kept(&conn, id), Kept::No, "rolled back");
+    conn.execute_batch("UPDATE acts SET status = 'approved';").unwrap();
+    assert_eq!(Engine::kept(&conn, id), Kept::Yes);
+    conn.execute_batch("ALTER TABLE acts RENAME TO elsewhere;").unwrap();
+    assert_eq!(Engine::kept(&conn, id), Kept::Unknown);
+    drop(conn);
+    clean(w);
 }
