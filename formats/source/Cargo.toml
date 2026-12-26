@@ -1,0 +1,8 @@
+[package]
+name = "koval-source"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "What KOVAL's server and client share about files and addresses of strangers: the strict tar reader and the list of addresses that are not public."
+
+[dependencies]

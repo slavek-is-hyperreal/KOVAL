@@ -41,7 +41,7 @@ Koval separates **hardware knowledge** (collected on the target) from **compilat
 | Backend | Detected by | Notes |
 |---|---|---|
 | Rust (cargo) | `Cargo.toml` | Pinned Rust 1.101.0 toolchain in the guest image. The server accepts the `target` values `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf`, `arm-unknown-linux-gnueabihf` (ARMv6), `x86_64-unknown-linux-musl`, `i686-unknown-linux-musl` and `wasm32-unknown-unknown`; without `target` the build is for the build host's architecture. Dependencies (crates.io only, `Cargo.lock` required) are vendored before the build and built `--offline --locked`. PGO supported. |
-| C / C++ | `CMakeLists.txt`, `configure`, `Makefile` | gcc 14 / clang 19 / cmake 3.31 in the Debian guest image, x86_64 and 32-bit x86 (`i686-unknown-linux-gnu`, against Debian 12's libraries), no network and no fetch phase (the project must contain its dependencies). Flags come from the default hardware rules (`-m...` per CPU feature), followed by the project's `koval.toml` rules; `-ffp-contract=off` is added when FMA-capable flags are used, so results do not depend on the machine. `meson.build` is recognised but not supported. |
+| C / C++ | `CMakeLists.txt`, `configure`, `Makefile` | gcc 14 / clang 19 / cmake 3.31 in the Debian guest image, x86_64 and 32-bit x86 (`i686-unknown-linux-gnu`, against Debian 12's libraries), no network while building (what a build would download is named in `[[fetch]]` and fetched before). Flags come from the default hardware rules (`-m...` per CPU feature), followed by the project's `koval.toml` rules; `-ffp-contract=off` is added when FMA-capable flags are used, so results do not depend on the machine. `meson.build` is recognised but not supported. |
 
 Details: [docs/plugins.md](docs/plugins.md).
 
@@ -215,7 +215,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 Limits a new user meets first:
 
 - **What is returned.** Cargo binaries; or what a C/C++ project installs: programs, shared and static libraries, headers and pkg-config files (a Makefile without `install`: top-level executables only). Layout in [docs/api.md](docs/api.md). Static libraries with instructions the target lacks are left out of the result, with a warning (no guard can be proven in them).
-- **No network while building.** Rust dependencies come from crates.io only and need a `Cargo.lock`. A C/C++ project must contain its dependencies; git submodules are fetched only when its `koval.toml` or the request asks for them.
+- **No network while building.** Rust dependencies come from crates.io only and need a `Cargo.lock`. The sources that a C/C++ build would download are named, with a digest, in `[[fetch]]` of `koval.toml` or of a recipe, and fetched before the build ([docs/koval-toml.md](docs/koval-toml.md)); git submodules are fetched only when its `koval.toml` or the request asks for them.
 - **C/C++ build systems:** CMake, autotools (`configure --prefix=/usr`) and plain Makefiles; their options come from `koval.toml` or the request (`cmake_args`, `configure_args`, `make_args`). No meson. x86_64 and i686 (Debian 12 and newer; see [docs/koval-toml.md](docs/koval-toml.md#32-bit-x86-i686-unknown-linux-gnu)).
 - **Compiler flags in Makefile and autotools projects:** the `CFLAGS` Koval sets replace a `CFLAGS ?= -O3` or `configure`'s default; `-O2` is added when no level is chosen in `koval.toml`. CMake builds are `Release`.
 - **Run-time CPU dispatch** can fail the ISA scan (`KV-B0002`) when the scan cannot prove the CPUID guard.

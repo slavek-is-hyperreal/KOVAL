@@ -219,6 +219,8 @@ pub struct VmBuild<'a> {
     pub src: &'a Path,
     /// Vendored dependencies (copied as `vendor/`), if any.
     pub vendor: Option<&'a Path>,
+    /// Sources of `[[fetch]]` (copied as `fetched/`), if any.
+    pub fetched: Option<&'a Path>,
     /// Extra server-provided files copied into `meta/` (name, host path).
     pub meta_files: Vec<(String, PathBuf)>,
     pub env: &'a HashMap<String, String>,
@@ -447,11 +449,14 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     let input = work.join("in");
     // The copy, the input disk with its headroom and the output disk: the
     // guest may fill both disks.
-    let needed = (dir_size(b.src) + b.vendor.map_or(0, dir_size)) * 3 + 7 * 1024 * 1024 * 1024;
+    let needed = (dir_size(b.src) + b.vendor.map_or(0, dir_size) + b.fetched.map_or(0, dir_size)) * 3 + 7 * 1024 * 1024 * 1024;
     crate::room::Limits::from_env().room(&cfg.jobs_dir, needed).map_err(|e| format!("{}: {}", crate::room::CODE_SERVER, e))?;
     copy_tree(b.src, &input.join("src"), work)?;
     if let Some(v) = b.vendor {
         copy_tree(v, &input.join("vendor"), work)?;
+    }
+    if let Some(f) = b.fetched {
+        copy_tree(f, &input.join("fetched"), work)?;
     }
     let meta = input.join("meta");
     std::fs::create_dir_all(&meta).map_err(|e| e.to_string())?;
@@ -1035,6 +1040,7 @@ printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/seen\"
                 job_id,
                 src,
                 vendor: None,
+                fetched: None,
                 meta_files: vec![],
                 env,
                 cargo_args: args,
@@ -1159,6 +1165,7 @@ printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/seen\"
                 job_id: &job_id,
                 src: &src,
                 vendor: None,
+                fetched: None,
                 meta_files: vec![],
                 env: &env,
                 cargo_args: &args,

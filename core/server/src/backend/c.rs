@@ -2,8 +2,8 @@
 //!
 //! Supported build systems: CMake, GNU make (a plain `Makefile`) and an
 //! autotools-style `./configure`. Meson is recognised but unsupported, because
-//! the guest image has no meson. There is no fetch phase: the guest has no
-//! network, so projects must vendor their dependencies in the repository.
+//! the guest image has no meson. The guest has no network: what a build would
+//! download is in the repository, or `[[fetch]]` names it ([`crate::fetched`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -139,18 +139,16 @@ impl BuildBackend for CBackend {
         &self,
         cfg: &Config,
         v: &VmJob,
-        _vendor: Option<&Path>,
+        fetched: Option<&Path>,
         vm_id: &str,
         with_swarog: bool,
     ) -> Result<VmRun, RunError> {
-        // No fetch phase: the guest has no network and the project vendors
-        // its dependencies. The guest script configures, builds and installs
-        // out of tree.
+        // The guest script configures, builds and installs out of tree.
         let c = match v.detection {
             Detection::C(c) => c,
             _ => return Err("C/C++ backend given a non-C detection".to_string().into()),
         };
-        run_in_vm(cfg, v, c, vm_id, with_swarog)
+        run_in_vm(cfg, v, c, fetched, vm_id, with_swarog)
     }
 
     fn cmake_args(&self, detection: &Detection, raw_toml: &str, request: &[String]) -> Result<Vec<String>, String> {
@@ -524,7 +522,7 @@ pub(crate) fn swarog_needs_fp_guard(flags: &crate::backend::c::CFlags) -> bool {
 
 /// One C/C++ build in a microVM, with or without SWARog. `vm_id` names the
 /// VM's job directories (the job id, or a fresh UUID for a rebuild).
-fn run_in_vm(cfg: &Config, v: &VmJob, c: &CDetection, vm_id: &str, with_swarog: bool) -> Result<VmRun, RunError> {
+fn run_in_vm(cfg: &Config, v: &VmJob, c: &CDetection, fetched: Option<&Path>, vm_id: &str, with_swarog: bool) -> Result<VmRun, RunError> {
     use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META};
 
     let mut flags = v.c_flags.clone();
@@ -563,6 +561,10 @@ fn run_in_vm(cfg: &Config, v: &VmJob, c: &CDetection, vm_id: &str, with_swarog: 
     if let Some(dir) = &v.arguments.source_dir {
         env.insert("KOVAL_SOURCE_DIR".to_string(), dir.path.clone());
     }
+    env.remove(crate::fetched::GUEST_ENV);
+    if fetched.is_some() {
+        env.insert(crate::fetched::GUEST_ENV.to_string(), crate::fetched::GUEST_DIR.to_string());
+    }
     if with_swarog {
         let plan = v.swarog.ok_or_else(|| "SWARog build without a plan".to_string())?;
         for (k, val) in plan.guest_env() {
@@ -574,6 +576,9 @@ fn run_in_vm(cfg: &Config, v: &VmJob, c: &CDetection, vm_id: &str, with_swarog: 
     // `system\0arg1\0arg2...`: the guest passes the arguments to the CMake
     // configure step only, as separate words.
     let mut args = vec![c.system.guest_name().to_string()];
+    if c.system == CBuildSystem::CMake {
+        args.extend(crate::fetched::cmake_args(v.fetch));
+    }
     args.extend(crate::worker::guest_arguments(v.cmake_args, v.arguments));
     let collect = match &c.binary {
         Some(n) => Collect::Single(n.clone()),
@@ -586,6 +591,7 @@ fn run_in_vm(cfg: &Config, v: &VmJob, c: &CDetection, vm_id: &str, with_swarog: 
             job_id: vm_id,
             src: v.build_dir,
             vendor: None,
+            fetched,
             meta_files,
             env: &env,
             cargo_args: &args,
