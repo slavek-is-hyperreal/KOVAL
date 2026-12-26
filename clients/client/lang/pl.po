@@ -541,6 +541,14 @@ msgid "other users of this computer have access to the key file {path}"
 msgstr "inni użytkownicy tego komputera mają dostęp do pliku klucza {path}"
 
 #: clients/client/src/key.rs
+msgid "{path} is a link; the key file and its folder must be the real ones"
+msgstr "{path} to dowiązanie; plik klucza i jego folder muszą być prawdziwe"
+
+#: clients/client/src/key.rs
+msgid "the folder of the key file is not yours alone: {path}"
+msgstr "folder pliku klucza nie należy tylko do Ciebie: {path}"
+
+#: clients/client/src/key.rs
 msgid "not enough free memory to open the key"
 msgstr "za mało wolnej pamięci, żeby otworzyć klucz"
 
@@ -571,6 +579,10 @@ msgstr "Zmień jego hasło albo najpierw usuń ten komputer."
 #: clients/client/src/key.rs
 msgid "Only you may have access: chmod 600. If others could read the file, add this computer again."
 msgstr "Dostęp możesz mieć tylko Ty: chmod 600. Jeśli inni mogli czytać ten plik, dodaj ten komputer ponownie."
+
+#: clients/client/src/key.rs
+msgid "Only you may have access: chmod 700. Then look whether every file in it is yours."
+msgstr "Dostęp możesz mieć tylko Ty: chmod 700. Potem sprawdź, czy każdy plik w nim jest Twój."
 
 #: clients/client/src/key.rs
 msgid "not a plain file"

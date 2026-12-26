@@ -117,6 +117,10 @@ pub enum KeyError {
     Exists,
     /// Other users of this computer may read or change the file.
     Open(PathBuf),
+    /// The file, or its folder, is a link. What it leads to may change.
+    Link(PathBuf),
+    /// Other users may look into the folder of the file, or change it.
+    Folder(PathBuf),
     /// No memory for the password function.
     Memory,
     /// The file cannot be read or written, or something else outside failed.
@@ -134,6 +138,8 @@ impl KeyError {
             KeyError::Server(server) => text!("the server's address cannot be used like this: {server}", server),
             KeyError::Exists => text!("this computer already has a key for this server"),
             KeyError::Open(path) => text!("other users of this computer have access to the key file {path}", path = path.display().to_string()),
+            KeyError::Link(path) => text!("{path} is a link; the key file and its folder must be the real ones", path = path.display().to_string()),
+            KeyError::Folder(path) => text!("the folder of the key file is not yours alone: {path}", path = path.display().to_string()),
             KeyError::Memory => text!("not enough free memory to open the key"),
             KeyError::Io(what) => text!("the key file cannot be read or written: {what}", what = what.clone()),
         }
@@ -162,6 +168,7 @@ impl From<KeyError> for KovalError {
             KeyError::Server(_) => err.with_hint(text!("Write it as https://NAME or https://NAME:PORT, in lower case and with nothing behind it.")),
             KeyError::Exists => err.with_hint(text!("Change its password, or remove this computer first.")),
             KeyError::Open(_) => err.with_hint(text!("Only you may have access: chmod 600. If others could read the file, add this computer again.")),
+            KeyError::Folder(_) => err.with_hint(text!("Only you may have access: chmod 700. Then look whether every file in it is yours.")),
             _ => err,
         }
     }
@@ -191,18 +198,19 @@ fn take<const N: usize>(rest: &mut &[u8]) -> Option<[u8; N]> {
 
 impl LockedKey {
     /// Reads the file. Refused: one that others may read or change, one that
-    /// belongs to somebody else, and what is not a plain file. A link is
-    /// followed.
+    /// belongs to somebody else, a link, one in a folder that others can reach,
+    /// and what is not a plain file.
     pub fn read(path: &Path) -> Result<Self, KeyError> {
+        private_folder(folder_of(path))?;
         let mut opts = std::fs::OpenOptions::new();
         opts.read(true);
         #[cfg(unix)]
         {
             // Opening a pipe would wait for its other end. For a file it changes nothing.
             use std::os::unix::fs::OpenOptionsExt as _;
-            opts.custom_flags(libc::O_NONBLOCK);
+            opts.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
         }
-        let file = opts.open(path).map_err(io)?;
+        let file = opts.open(path).map_err(|e| if is_link(path) { KeyError::Link(path.to_path_buf()) } else { io(e) })?;
         // Of the open file, so that nobody can change it for another one meanwhile.
         let meta = file.metadata().map_err(io)?;
         if !meta.is_file() {
@@ -273,6 +281,35 @@ impl LockedKey {
             Err(KeyError::Locked)
         }
     }
+}
+
+fn folder_of(path: &Path) -> &Path {
+    match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    }
+}
+
+fn is_link(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Whoever can write into the folder can put another file in the place of the
+/// key. Looked at is the folder itself, not those above it.
+fn private_folder(dir: &Path) -> Result<(), KeyError> {
+    let meta = dir.symlink_metadata().map_err(io)?;
+    if meta.file_type().is_symlink() {
+        return Err(KeyError::Link(dir.to_path_buf()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        // SAFETY: geteuid has no arguments and cannot fail.
+        if !only_for(meta.mode(), meta.uid(), unsafe { libc::geteuid() }) {
+            return Err(KeyError::Folder(dir.to_path_buf()));
+        }
+    }
+    Ok(())
 }
 
 /// Whether a file of `owner` with these permissions is for `me` alone. Root can
@@ -377,6 +414,9 @@ pub fn create(path: &Path, key: &FactorKey, server: &str, password: &str) -> Res
     if path.symlink_metadata().is_ok() {
         return Err(KeyError::Exists);
     }
+    if folder_of(path).symlink_metadata().is_ok() {
+        private_folder(folder_of(path))?;
+    }
     store(path, &lock(key, server, password, &WRITTEN)?, false)
 }
 
@@ -384,9 +424,6 @@ pub fn create(path: &Path, key: &FactorKey, server: &str, password: &str) -> Res
 /// Until the new file is complete on the disk the old one stays. Copies of the
 /// old file still open with the old password.
 pub fn change_password(path: &Path, old: &str, new: &str) -> Result<(), KeyError> {
-    // Through a link, the file it points to is the one read and replaced; asked
-    // once, so that it is the same for both.
-    let path = &std::fs::canonicalize(path).map_err(io)?;
     let locked = LockedKey::read(path)?;
     let key = locked.unlock(old)?;
     let bytes = lock(&key, &locked.server, new, &WRITTEN)?;
@@ -396,19 +433,17 @@ pub fn change_password(path: &Path, old: &str, new: &str) -> Result<(), KeyError
 /// Writes a file for the owner alone beside `path`, forces it to the disk and
 /// gives it the name `path` in one step.
 fn store(path: &Path, bytes: &[u8], replace: bool) -> Result<(), KeyError> {
-    let dir = match path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => Path::new("."),
-    };
+    let dir = folder_of(path);
     let mut folders = std::fs::DirBuilder::new();
     folders.recursive(true);
     #[cfg(unix)]
     {
-        // Folders that are there already stay as they are.
+        // Those that are there already stay as they are, and are looked at below.
         use std::os::unix::fs::DirBuilderExt as _;
         folders.mode(0o700);
     }
     folders.create(dir).map_err(io)?;
+    private_folder(dir)?;
     let name = path.file_name().ok_or_else(|| KeyError::Io(text!("not a plain file")))?;
     let mut tmp = std::ffi::OsString::from(".");
     tmp.push(name);

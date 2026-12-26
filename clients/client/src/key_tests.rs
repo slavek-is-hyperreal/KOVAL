@@ -16,6 +16,8 @@ impl Dir {
     fn new() -> Self {
         let d = std::env::temp_dir().join(format!("koval-key-{:016x}", u64::from_be_bytes(random().unwrap())));
         std::fs::create_dir(&d).unwrap();
+        #[cfg(unix)]
+        std::fs::set_permissions(&d, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
         Dir(d)
     }
     fn names(&self) -> Vec<String> {
@@ -316,7 +318,7 @@ fn a_file_written_in_place_replaces_nothing() {
 }
 
 /// Whoever reads while others write sees a whole file, old or new; nothing is
-/// left behind, also after a failure; a link stays a link.
+/// left behind, also after a failure.
 #[cfg(unix)]
 #[test]
 fn written_in_one_step() {
@@ -343,14 +345,9 @@ fn written_in_one_step() {
     assert!(store(&d.0.join("folder"), &a, true).is_err());
     assert_eq!(d.names(), ["folder", "key"]);
 
-    put(&path, include_bytes!("../tests/vectors/locked-key-v1.bin"));
-    let link = d.0.join("link");
-    std::os::unix::fs::symlink(&path, &link).unwrap();
-    change_password(&link, PASSWORD, "another long password").unwrap();
-    assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
-    assert!(LockedKey::read(&path).unwrap().unlock("another long password").is_ok());
     // A link that leads nowhere is not a free place.
-    std::fs::remove_file(&path).unwrap();
+    let link = d.0.join("link");
+    std::os::unix::fs::symlink(d.0.join("nowhere"), &link).unwrap();
     assert!(matches!(create(&link, &key(), SERVER, PASSWORD), Err(KeyError::Exists)));
 }
 
