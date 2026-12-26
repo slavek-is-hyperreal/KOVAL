@@ -80,6 +80,18 @@ async fn error_bodies_are_json_with_kv_codes() {
     assert_err(&v, "KV-U0004");
 }
 
+/// Whatever is wrong with the body, the answer repeats nothing of it.
+#[tokio::test]
+async fn a_webhook_body_of_a_wrong_form_is_not_repeated() {
+    let app = app(100);
+    for body in [r#""marker-7315""#, r#"{"url":"https://example.com/h","secret":7315}"#, r#"{"url":7315,"secret":"x"}"#, r#"{"url":"https://example.com/h","secret":"marker-7315""#] {
+        let (s, _, v) = call(&app, "POST", "/webhooks", Some("alice_bearer"), body).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_err(&v, "KV-U0004");
+        assert!(!v.to_string().contains("7315"), "{body}: {v}");
+    }
+}
+
 #[tokio::test]
 async fn bad_request_body_has_code() {
     let app = app(100);
