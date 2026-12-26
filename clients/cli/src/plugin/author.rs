@@ -4,9 +4,10 @@
 //! provenance-keys`): a folder with mode 0700, one file per secret key with
 //! mode 0600. A secret key is never an argument and never printed.
 
-use super::{inspect, io_error, refused, shown, Done, TempDir};
+use super::{io_error, not_checked, refused, shown, Done};
 use koval_client::error::{ErrorCode, KovalError};
 use koval_client::text;
+use koval_plugin_check::{inspect, TempDir};
 use koval_plugin_format::manifest::{Manifest, MAX_FILES, MAX_MANIFEST, MAX_ZIP};
 use koval_plugin_format::package::{self, Package, Unproven, SUFFIX};
 use koval_plugin_format::publisher::{Publisher, PublisherData, Publishers, Purpose, MAX_FILE};
@@ -292,7 +293,7 @@ pub fn sign(file: &Path, keys: &Path, output: &Path) -> Result<Done, KovalError>
     let publisher = read_publisher(&keys.join(PUBLISHER_FILE))?;
     let secrets = secrets(keys, &publisher, &manifest)?;
     let signers: Vec<&dyn Signer> = secrets.iter().map(|k| k as &dyn Signer).collect();
-    let temp = TempDir::new()?;
+    let temp = TempDir::new().map_err(not_checked)?;
     let files = temp.0.join("files");
     packed.extract(&files).map_err(refused)?;
     let numbers: BTreeMap<&str, usize> = manifest.files.iter().enumerate().map(|(i, f)| (f.path.as_str(), i)).collect();

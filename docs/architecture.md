@@ -101,6 +101,7 @@ repository that the server and the images still reach into (the list above). The
 | CLI for people and for agents (`--json`) | `clients/cli/` | core, schema, provenance, probe (`koval probe`) | |
 | Updater of the public advisories (`koval-server advisories-update`, its own user and systemd timer) | `core/server/src/advisories/update.rs`, `deploy/systemd/` | OSV | KOVAL Guard in the server (`core/server/src/guard.rs`), which only reads the copy ([guard.md](guard.md)) |
 | **The panel** (GUI) | `clients/panel/` | core, schema; drawn by OxiTerm | |
+| What a plugin package holds (`koval plugin check`): images unpacked in a sandbox, every file read, findings | `formats/plugin-check/` | provenance | cli |
 | Signatures and transparency log | `formats/provenance/` | | server, core, cli |
 | `swarog doctor` (what instructions does this file need?) | `plugins/doctor/` | schema | server, as the scan after a build; people and CI (`action/doctor`) |
 | SWARog (replaces missing x86 instructions, LLVM plugin) | `plugins/swarog/` | LLVM | the guest images |

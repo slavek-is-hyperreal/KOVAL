@@ -1,0 +1,9 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: formats/plugin-check/src/check.rs
+msgid "it is not signed, and a publisher file was given"
+msgstr "nie jest podpisana, a podano plik wydawcy"

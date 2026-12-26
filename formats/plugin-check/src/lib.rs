@@ -1,0 +1,131 @@
+//! What is in a plugin package, as findings: hints for whoever decides, never
+//! a proof. Everything in a package is hostile.
+//!
+//! - [`package`] looks at a package file, as `koval plugin check` does.
+//! - [`unpacked`] looks at files that somebody took out of a package already,
+//!   each under its number in the manifest's list: the store of the server.
+//! - [`changes`] compares two manifests.
+//!
+//! **Only for a process with one thread.** Files are read in a forked child
+//! ([`limited`]), which may do anything only when no other thread held a lock.
+//! A server therefore starts a process of its own for this. That process may
+//! not be in a sandbox without capabilities: [`image`] makes one itself.
+//!
+//! | Module | Holds |
+//! |---|---|
+//! | [`check`] | the order of the work, and which finding follows from what is seen |
+//! | [`image`] | unpacking a root image or drive: `unsquashfs` in `bwrap` |
+//! | [`limited`] | reading in a child with limits of memory and time |
+//! | [`inspect`], [`elf`] | what one file does, as far as its bytes tell |
+
+pub mod check;
+pub mod elf;
+pub mod image;
+pub mod inspect;
+pub mod limited;
+
+pub use check::{changes, package, unpacked, Checked, Older};
+
+use koval_lang::Text;
+use koval_plugin_format::text::clean_line;
+use std::path::{Path, PathBuf};
+
+koval_lang::languages!("pl");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Error,
+    Warning,
+}
+
+#[derive(Debug, Clone)]
+pub struct Finding {
+    pub level: Level,
+    /// Stable, one of [`SINGLE`] or [`COUNTED`], `unsigned` or
+    /// `signer_not_checked`.
+    pub code: &'static str,
+    pub file: String,
+    /// The path as it is, not shortened: what makes two findings one.
+    pub raw: String,
+    pub line: Option<u32>,
+    pub value: String,
+    /// Against the older version, when one was given.
+    pub new: Option<bool>,
+    /// Whether the image's own package list names the file.
+    pub package: Option<bool>,
+    /// The sentence of a refusal, in the reader's language.
+    pub text: Option<Text>,
+}
+
+impl Finding {
+    pub fn new(level: Level, code: &'static str, file: &str, value: &str) -> Finding {
+        Finding { level, code, file: clean_line(file, 8192), raw: file.to_string(), line: None, value: clean_line(value, 300), new: None, package: None, text: None }
+    }
+}
+
+/// The kinds that are shown one by one, errors first; all others are counted.
+pub const SINGLE: &[&str] = &[
+    "refused", "private_key", "entry_missing", "no_pass_hook", "wrong_llvm", "other_plugin", "publisher_changed", "not_read", "not_judged", "new_permission",
+    "new_destination", "older_version", "new_keys", "entry_network", "preload", "script_address", "raw_syscall", "packed", "fetch_script", "eval_decoded",
+    "unknown_llvm", "no_package_list", "new_action", "new_route", "changed_field", "removed_file", "c_library",
+];
+pub const COUNTED: &[&str] = &["network_imports", "dlopen", "ptrace", "mount", "unknown_syscall", "other_machine", "key_in_program", "setid", "fetcher", "unpackaged", "address", "omitted", "changed_file"];
+/// Kinds that say a part was not looked at or cannot be judged.
+pub const NOT_JUDGED: &[&str] = &["not_read", "not_judged"];
+
+/// The stable code with this name; signing and listing kinds are not sent by
+/// the reading child.
+pub fn code(name: &str) -> Option<&'static str> {
+    SINGLE.iter().chain(COUNTED).find(|c| **c == name).copied()
+}
+
+/// `error`, `incomplete`, `warning` or `nothing_found`; never "safe".
+pub fn result(findings: &[Finding]) -> &'static str {
+    if findings.iter().any(|f| f.level == Level::Error) {
+        "error"
+    } else if findings.iter().any(|f| NOT_JUDGED.contains(&f.code)) {
+        "incomplete"
+    } else if !findings.is_empty() {
+        "warning"
+    } else {
+        "nothing_found"
+    }
+}
+
+/// Why there are no findings.
+#[derive(Debug)]
+pub enum Error {
+    Io(PathBuf, std::io::Error),
+    /// The older package cannot be read as one.
+    OldUnreadable,
+    /// A signal came, see [`image::catch_interrupts`].
+    Interrupted,
+}
+
+impl Error {
+    fn io(path: &Path, e: std::io::Error) -> Error {
+        Error::Io(path.to_path_buf(), e)
+    }
+}
+
+/// A new folder for this run, removed when dropped.
+pub struct TempDir(pub PathBuf);
+
+impl TempDir {
+    pub fn new() -> Result<TempDir, Error> {
+        use std::os::unix::fs::DirBuilderExt;
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let base = std::env::temp_dir();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let dir = base.join(format!("koval-plugin-{}-{now}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| Error::io(&dir, e))?;
+        Ok(TempDir(dir))
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        image::open_up(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}

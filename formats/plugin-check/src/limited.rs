@@ -2,7 +2,7 @@
 //! The child hands over each finding as it makes it, one line each, so that
 //! what was found before a limit stays; how it ended is said apart.
 
-use super::image::STOP;
+use crate::image::STOP;
 use std::fs::File;
 use std::io::Read;
 use std::os::fd::FromRawFd;
@@ -22,8 +22,8 @@ fn memory() -> u64 {
     asked.map_or(MEMORY, |m| m.saturating_mul(1 << 20).min(MEMORY))
 }
 
-/// Runs `work` in a forked child. `koval plugin` has one thread here, so the
-/// child may do anything. Gives what the child wrote and whether it ended well.
+/// Runs `work` in a forked child. **The process must have one thread**, as
+/// `koval plugin` has: only then may the child do anything. Gives what the child wrote and whether it ended well.
 pub fn run(work: impl FnOnce(File)) -> (Vec<u8>, bool) {
     let mut ends = [0; 2];
     // SAFETY: pipe fills two descriptors.

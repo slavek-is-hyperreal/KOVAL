@@ -6,14 +6,10 @@ use clap::{Args, Subcommand};
 use koval_client::error::{ErrorCode, KovalError};
 use koval_client::lang;
 use koval_client::text;
-use std::path::PathBuf;
+use koval_plugin_format::publisher::Publishers;
+use std::path::{Path, PathBuf};
 
 mod author;
-mod check;
-mod elf;
-mod image;
-mod inspect;
-mod limited;
 mod screen;
 
 pub use screen::Done;
@@ -81,7 +77,29 @@ pub fn run(args: PluginArgs) -> Result<Done, KovalError> {
         PluginSubcommands::Keygen { publisher, name, keys } => author::keygen(&publisher, &name, &keys),
         PluginSubcommands::Pack { dir, publisher, output } => author::pack(&dir, &publisher, &output),
         PluginSubcommands::Sign { file, keys, output } => author::sign(&file, &keys, &output),
-        PluginSubcommands::Check { file, publisher, against, all } => check::run(&file, publisher.as_deref(), against.as_deref(), all),
+        PluginSubcommands::Check { file, publisher, against, all } => check(&file, publisher.as_deref(), against.as_deref(), all),
+    }
+}
+
+fn check(file: &Path, publisher: Option<&Path>, against: Option<&Path>, all: bool) -> Result<Done, KovalError> {
+    let publishers = match publisher {
+        Some(p) => {
+            let mut set = Publishers::new();
+            set.add(author::read_publisher(p)?).map_err(refused)?;
+            Some(set)
+        }
+        None => None,
+    };
+    let found = koval_plugin_check::package(file, publishers.as_ref(), against).map_err(not_checked)?;
+    Ok(Done::Check(Box::new(screen::Report::new(found, all))))
+}
+
+fn not_checked(e: koval_plugin_check::Error) -> KovalError {
+    use koval_plugin_check::Error;
+    match e {
+        Error::Io(path, e) => io_error(&path, &e),
+        Error::OldUnreadable => KovalError::new(ErrorCode::UsageGeneric, text!("the file given with --against is not a package that can be read")),
+        Error::Interrupted => KovalError::new(ErrorCode::Interrupted, text!("stopped before the check was done")),
     }
 }
 
@@ -98,26 +116,4 @@ fn shown(s: &str) -> String {
 fn refused(e: koval_plugin_format::Error) -> KovalError {
     let code = if e.kind == koval_plugin_format::Kind::Io { ErrorCode::LocalIo } else { ErrorCode::UsageGeneric };
     KovalError::new(code, e.text)
-}
-
-/// A new folder for this run, removed when dropped.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> Result<TempDir, KovalError> {
-        use std::os::unix::fs::DirBuilderExt;
-        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let base = std::env::temp_dir();
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let dir = base.join(format!("koval-plugin-{}-{now}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| io_error(&dir, &e))?;
-        Ok(TempDir(dir))
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        image::open_up(&self.0);
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
