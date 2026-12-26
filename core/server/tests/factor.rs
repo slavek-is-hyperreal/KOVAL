@@ -455,3 +455,28 @@ fn a_warning_stands_before_the_code() {
     let (_, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
     assert!(said.find("ATTENTION").unwrap() < said.find(&code_in(&said)).unwrap(), "{said}");
 }
+
+/// Started as root, the command goes on as the service: what it writes belongs
+/// to the service, and a link in the place of the database leads nowhere.
+#[test]
+#[ignore = "needs newuidmap and subordinate ids: a user namespace with more than one user"]
+fn a_command_started_as_root_goes_on_as_the_service() {
+    let d = Dir::new();
+    drop(Server::start(&d, &[]));
+    let root = d.0.display();
+    // The service is user 5 there. A journal that stays shows who wrote.
+    let script = format!(
+        "set -e; chown -R 5:5 {root}/db {root}/keys; chmod 755 {root} {root}/db; \
+         KOVAL_DB={root}/db/koval.db {exe} admin factor code --person ada-1; \
+         KOVAL_DB={root}/db/koval.db {exe} admin break-glass; \
+         stat -c 'owner %u:%g %n' {root}/db/koval.db {root}/db/break_glass_token; \
+         ln -s {root}/db/koval.db {root}/link.db; \
+         if KOVAL_DB={root}/link.db {exe} admin factor code --person ada-1; then echo TAKEN; fi; \
+         chown -R 0:0 {root}",
+        exe = env!("CARGO_BIN_EXE_server")
+    );
+    let out = Command::new("unshare").args(["--map-auto", "--map-root-user", "sh", "-c", &script]).current_dir("/").output().unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    code_in(&said);
+    assert!(out.status.success() && said.matches("owner 5:5 ").count() == 2 && !said.contains("TAKEN") && said.contains("is a link"), "{said}");
+}
