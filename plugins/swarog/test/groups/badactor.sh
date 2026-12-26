@@ -14,6 +14,10 @@ ba_implied_exact() {
   local w p; w=$(ba_attrs "$1.ll" without) && p=$(ba_attrs "$1.ll" plain) || return 1
   grep -q -- '-ssse3' <<<"$w" && ! grep -qE '[+](ssse3|sse4|avx)' <<<"$w" && ! grep -qE '[+](sse3|ssse3|sse4|avx)' <<<"$p"
 }
+ba_undef_table() { # <cpu> <output>
+  SWAROG_TARGET_CPU=$1 $OPT -load-pass-plugin="$PLUGIN" "-passes=swarog-lower,default<O2>" -S "$HERE/badactor_shuffle_undef.ll" -o "$2" &&
+    [ "$(grep -c '^  ret ' "$2")" = 4 ] && ! grep '^  ret ' "$2" | grep -E 'poison|undef'
+}
 run_badactor() {
   echo "== badactor: findings of the adversarial reviews"
   local B="$WORK/badactor" cpu o
@@ -29,6 +33,10 @@ run_badactor() {
   # 1.8 a function that names +avx2 alone (rustc 1.81), the target as a feature list
   check "badactor/1.8 implied features on x86-64 +avx: the functions compile" ba_implied_builds "$B/implied"
   check "badactor/1.8 implied features: nothing against the function's own minus, nothing for a plain function" ba_implied_exact "$B/implied"
+  # 1.9 undefined elements of a shuffle table that no index selects
+  for cpu in nocona core2; do
+    check "badactor/1.9 run-time shuffles of a partly undefined table: $cpu" ba_undef_table $cpu "$B/undef.ll"
+  done
   # 1.3 a feature taken away from a named CPU must not come back
   check "badactor/1.3 haswell with -avx2: no AVX2 instruction" bash -c "SWAROG_TARGET_CPU=haswell SWAROG_TARGET_FEATURES=-avx2 $CLANG -fpass-plugin=$PLUGIN -O2 -mavx2 -c $HERE/badactor_minus.c -o $B/minus.o && $CHECKISA $B/minus.o ivb"
   # 1.4 the backend must finish (LLVM 18)

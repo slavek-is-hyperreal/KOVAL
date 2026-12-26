@@ -204,7 +204,7 @@ static cl::opt<int> OptDbgBaMut(
     cl::desc("MUTATION TEST ONLY (test/groups/badactor-mutation.sh): 150 the rounding constant is visible, 151 no "
              "feature of another alternative, 152 a minus of the target is not written, 153 fast-math attributes stay, "
              "154 constants stay visible (LLVM 18), 155 256-bit min and max as compare and select, 156 wide variable arguments stay direct, "
-             "157 a feature implied by another one is lost"),
+             "157 a feature implied by another one is lost, 158 the table of a run-time shuffle is not frozen"),
     cl::init(0));
 static cl::opt<int> OptDbgF512Mut(
     "swarog-debug-f512-mutation", cl::Hidden,
@@ -653,6 +653,15 @@ SmallVector<int, 16> constantIndex(Value *Idx, unsigned N, unsigned ZeroBit) {
   return M;
 }
 
+// The table of a run-time shuffle whose lowering reads every element and masks away those not asked for. In LLVM
+// and/or with a poison element is poison, although the instruction (and shufflevector) ignores an element that no
+// index selects: a frozen table has some value there.
+Value *frozenTable(IRBuilder<> &B, Value *V) {
+  if (auto *C = dyn_cast<Constant>(V); C && !C->containsUndefOrPoisonElement() && !isa<UndefValue>(C))
+    return V;
+  return OptDbgBaMut == 158 || isa<FreezeInst>(V) ? V : B.CreateFreeze(V);
+}
+
 // OR over K of P[K] where D == K, with D = index ^ position. No address and no branch depends
 // on the index: the native instructions are constant time, and code relies on that.
 Value *selectXorPerm(IRBuilder<> &B, ArrayRef<Value *> P, Value *D) {
@@ -693,6 +702,7 @@ Value *pshufb128(Ctx &X, Value *A, Value *S) {
   }
   if (auto M = constantIndex(S, 16, 0x80); !M.empty())
     return shuf(B, A, Constant::getNullValue(VT), M);
+  A = frozenTable(B, A);
   Type *W = vty(B.getInt16Ty(), 8), *Dw = vty(B.getInt32Ty(), 4);
   auto Words = [&](Value *V) { V = B.CreateBitCast(V, W); return shuf(B, V, V, {1, 0, 3, 2, 5, 4, 7, 6}); };
   auto Dwords = [&](Value *V, ArrayRef<int> M) { V = B.CreateBitCast(V, Dw); return shuf(B, V, V, M); };
@@ -865,7 +875,7 @@ Value *lowerPermVar(Ctx &X) {
     return shuf(B, A, A, M);
   // As pshufb128: permutation K holds A[J ^ K] in element J.
   Type *IT = Idx->getType();
-  Value *Ai = B.CreateBitCast(A, IT);
+  Value *Ai = B.CreateBitCast(frozenTable(B, A), IT);
   SmallVector<Value *, 16> P;
   for (unsigned K = 0; K < N; ++K) {
     SmallVector<int, 16> M;

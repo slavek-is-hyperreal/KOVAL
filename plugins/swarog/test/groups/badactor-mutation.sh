@@ -35,7 +35,9 @@ ba_ir() { # <mutation> <cpu> <features> <passes> <input>
   SWAROG_TARGET_CPU=$2 SWAROG_TARGET_FEATURES=$3 $OPT -load-pass-plugin="$PLUGIN" -swarog-debug-review-mutation=$1 "-passes=$4" -S "$HERE/$5" -o ba.ll
 }
 ba_implied() { ba_ir $1 x86-64 +avx swarog-lower badactor_implied.ll && $LLC ba.ll -o ba.s; }
+ba_undef() { ba_ir $1 nocona "" "swarog-lower,default<O2>" badactor_shuffle_undef.ll && [ "$(grep -c '^  ret ' ba.ll)" = 4 ] && ! grep '^  ret ' ba.ll | grep -E 'poison|undef'; }
 ba_expect 157 "a feature that another one implies is lost" ba_implied
+ba_expect 158 "the table of a run-time shuffle is not frozen" ba_undef
 [ -z "$ba_unchecked" ] || { echo "control FAILED: $ba_unchecked"; fail=1; }
 if [ -n "${SDE:-}" ]; then
   BAFE="-mavx512f -mavx512vl -mavx512dq"
