@@ -488,6 +488,7 @@ fn the_matrix_holds_every_route_of_the_table() {
         let path = match path {
             "/install/p" => "/install/*",
             "/probe/static/mips" => "/probe/static/*",
+            "/factors/999999" => "/factors/*",
             "/guard/exceptions/999999" => "/guard/exceptions/*",
             "/admin/guard/exceptions/999999" => "/admin/guard/exceptions/*",
             p => p,

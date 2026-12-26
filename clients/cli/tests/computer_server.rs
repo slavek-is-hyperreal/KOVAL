@@ -52,12 +52,17 @@ impl Provider {
         let issuer = format!("http://{}", l.local_addr().unwrap());
         let point = key.public_key().as_ref();
         let keys = json!({"keys": [{"kty": "EC", "use": "sig", "kid": "k1", "crv": "P-384", "alg": "ES384", "x": B64.encode(&point[1..49]), "y": B64.encode(&point[49..])}]});
-        let about = json!({"issuer": issuer, "jwks_uri": format!("{issuer}/jwks")});
+        let about = json!({"issuer": issuer, "jwks_uri": format!("{issuer}/jwks"), "token_endpoint": format!("{issuer}/token")});
         std::thread::spawn(move || {
             for mut c in l.incoming().flatten() {
                 let Some((what, _)) = request(&mut c) else { continue };
-                let answer = if what == "GET /jwks" { &keys } else { &about }.to_string();
-                let _ = write!(c, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len());
+                // It renews no sign-in.
+                let (status, answer) = match what.as_str() {
+                    "GET /jwks" => ("200 OK", keys.to_string()),
+                    "POST /token" => ("400 Bad Request", r#"{"error":"invalid_grant"}"#.to_string()),
+                    _ => ("200 OK", about.to_string()),
+                };
+                let _ = write!(c, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len());
             }
         });
         Provider { issuer, key }
@@ -422,4 +427,24 @@ fn a_computer_is_removed_with_its_key() {
     assert_eq!((exit, &v["key_deleted"]), (Some(0), &json!(true)), "{v}");
     assert!(laptop.keys().is_empty());
     assert_eq!(run(&laptop, &["lock", "--json"]).1["was_open"], false);
+}
+
+/// The provider has ended the sign-in: nothing goes on being signed for it.
+#[test]
+fn a_sign_in_that_is_not_renewed_closes_the_part() {
+    let (h, laptop) = (Host::new(), Dir::new());
+    let server = h.start(&[]);
+    added(&h, &laptop, server.port, "ada");
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, server.port, "ada", &["unlock"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    let session = laptop.0.join("session.json");
+    std::fs::write(&session, json!({"issuer": h.provider.issuer, "client_id": "koval-cli", "access_token": "over", "access_expires_at": 1, "refresh_token": "gone"}).to_string()).unwrap();
+    std::fs::set_permissions(&session, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mut c = h.koval(&laptop, server.port, "ada", &["token", "list", "--json"]);
+    c.env_remove("KOVAL_TOKEN").env("KOVAL_OIDC_SESSION", &session).env("KOVAL_OIDC_ISSUER", &h.provider.issuer);
+    let (exit, v) = said(c);
+    assert!(exit == Some(6) && v.to_string().contains("KV-A0011"), "{v}");
+    assert_eq!(std::fs::read_dir(laptop.0.join("run")).unwrap().count(), 0);
+    let (_, v) = said(h.koval(&laptop, server.port, "ada", &["lock", "--json"]));
+    assert_eq!(v["was_open"], false);
 }

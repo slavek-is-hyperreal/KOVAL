@@ -292,7 +292,7 @@ mod part {
         let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
         // SAFETY: `t` is a place for the answer.
         unsafe { libc::clock_gettime(which, &mut t) };
-        t.tv_sec as i64
+        i64::from(t.tv_sec)
     }
 
     /// Goes on while the computer sleeps.
@@ -376,6 +376,11 @@ mod part {
         Ok((UnixListener::bind(&waiting).map_err(io)?, waiting))
     }
 
+    /// `slept`: seconds the computer has slept since the part was opened.
+    fn is_over(begun: i64, used: i64, now: i64, slept: i64) -> bool {
+        slept > 5 || now - used >= IDLE_S || now - begun >= LONGEST_S
+    }
+
     fn serve(listener: &UnixListener, socket: &Path, signer: &RequestSigner, server: &str) {
         let which = |p: &Path| p.symlink_metadata().ok().map(|m| (m.dev(), m.ino()));
         let own = which(socket);
@@ -388,8 +393,7 @@ mod part {
             // SAFETY: one open descriptor, and its count.
             unsafe { libc::poll(&mut p, 1, 5000) };
             let now = clock(ALWAYS);
-            let was_asleep = now - clock(libc::CLOCK_MONOTONIC) - slept > 5;
-            if !ours() || was_asleep || now - used >= IDLE_S || now - begun >= LONGEST_S {
+            if !ours() || is_over(begun, used, now, now - clock(libc::CLOCK_MONOTONIC) - slept) {
                 break;
             }
             let Ok((mut c, _)) = listener.accept() else { continue };
@@ -441,6 +445,54 @@ mod part {
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     fn is_me(_: &UnixStream) -> bool {
         true
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_part_ends_without_use_after_a_day_of_work_and_with_sleep() {
+            assert!(!is_over(0, 0, IDLE_S - 1, 0) && is_over(0, 0, IDLE_S, 0));
+            assert!(!is_over(0, LONGEST_S - 1, LONGEST_S - 1, 0) && is_over(0, LONGEST_S - 1, LONGEST_S, 0));
+            assert!(!is_over(0, 0, 1, 5) && is_over(0, 0, 10, 6));
+            assert_eq!((IDLE_S, LONGEST_S), (900, 28800), "as the server's");
+        }
+
+        /// Whoever asks gets requests signed, and only for this server.
+        #[test]
+        fn the_helper_signs_requests_for_its_server_alone() {
+            let key = koval_provenance::proof::FactorKey::generate().unwrap();
+            let person = Person { issuer: "https://id.example", subject: "ada" };
+            let (signer, _) = key.open_part(person, Level::Full, "https://k.example", unix_now()).unwrap();
+            let digest = koval_provenance::hex(&[7; 48]);
+            let proof = sign(&signer, "https://k.example", "GET", "/admin/jobs", &digest, &digest).unwrap();
+            let read = koval_provenance::proof::RequestProof::read(&proof).unwrap();
+            let request = |server| Request { method: "GET", path: "/admin/jobs", body: [7; 48], token: [7; 48], server };
+            let used = koval_provenance::proof::Memory::new(0);
+            assert!(read.verify(signer.public_key(), Level::Full, &request("https://other.example"), unix_now(), &used).is_err());
+            assert!(read.verify(signer.public_key(), Level::Full, &request("https://k.example"), unix_now(), &used).is_ok());
+            for bad in ["", "07", "zz"] {
+                assert!(sign(&signer, "https://k.example", "GET", "/admin/jobs", bad, &digest).is_none());
+            }
+        }
+
+        /// In the place of a socket could be anybody's.
+        #[test]
+        fn a_folder_that_others_can_change_is_not_used() {
+            use std::os::unix::fs::PermissionsExt as _;
+            let dir = std::env::temp_dir().join(format!("koval-helper-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+            let socket = dir.join("x.sock");
+            let listener = UnixListener::bind(&socket).unwrap();
+            assert!(ask(&socket, &Ask::Lock).is_err() && listen(&socket).is_err());
+            drop(listener);
+            // One that nobody listens at is no part.
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(ask(&socket, &Ask::Lock).unwrap().is_none());
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 }
 
