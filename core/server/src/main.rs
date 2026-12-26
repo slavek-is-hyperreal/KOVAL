@@ -361,7 +361,7 @@ async fn serve(args: Vec<String>) {
         if let Err(why) = &key {
             eprintln!("{}", rolefile::both(&koval_lang::text!("no code for a second factor can be made or used until this is put right: {why}", why = why.clone())));
         }
-        (facts.address.clone(), Arc::new(factors::Service::new(facts.address, key)))
+        (facts.address.clone(), Arc::new(factors::Service::new(facts.name(), key)))
     };
 
     // The store of plugins, and what a stopped import left in it.

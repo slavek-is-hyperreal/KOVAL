@@ -3,6 +3,7 @@
 
 use koval_client::error::{ErrorCode, KovalError};
 use koval_client::text;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -47,12 +48,14 @@ impl Terminal {
         let end = loop {
             let mut b = [0u8];
             if !typed_before(&self.0, until).map_err(failed)? {
-                break End::Nobody;
+                break if ENDED_BY.load(Ordering::SeqCst) != 0 { End::Interrupt } else { End::Nobody };
             }
             if self.0.read(&mut b).map_err(failed)? == 0 {
                 break End::Closed;
             }
             match b[0] {
+                // Arrows, Delete and the like: whole, for nobody sees them typed in.
+                27 => skip_key(&mut self.0).map_err(failed)?,
                 b'\r' | b'\n' => break End::Line,
                 3 => break End::Interrupt,
                 4 if line.is_empty() => break End::Closed,
@@ -85,7 +88,10 @@ impl Terminal {
         drop(raw);
         let _ = self.0.write_all(b"\n");
         match end {
-            End::Line => String::from_utf8(std::mem::take(&mut *line)).map(Zeroizing::new).map_err(|_| KovalError::new(ErrorCode::UsageGeneric, text!("what was typed is no text (UTF-8)"))),
+            End::Line => String::from_utf8(std::mem::take(&mut *line)).map(Zeroizing::new).map_err(|e| {
+                drop(Zeroizing::new(e.into_bytes()));
+                KovalError::new(ErrorCode::UsageGeneric, text!("what was typed is no text (UTF-8)"))
+            }),
             End::Closed => Err(no_person()),
             End::Nobody => Err(KovalError::new(ErrorCode::Timeout, text!("nobody answered at the terminal for {minutes} minutes", minutes = self.1.as_secs() / 60))),
             End::Interrupt => Err(KovalError::new(ErrorCode::Interrupted, text!("interrupted"))),
@@ -100,8 +106,12 @@ pub fn pass_on_interrupt(e: KovalError) -> KovalError {
     if e.code == ErrorCode::Interrupted {
         // SAFETY: plain calls with constants.
         unsafe {
-            libc::signal(libc::SIGINT, libc::SIG_DFL);
-            libc::raise(libc::SIGINT);
+            let by = match ENDED_BY.load(Ordering::SeqCst) {
+                0 => libc::SIGINT,
+                other => other,
+            };
+            libc::signal(by, libc::SIG_DFL);
+            libc::raise(by);
         }
     }
     e
@@ -115,14 +125,45 @@ enum End {
     Nobody,
 }
 
-/// Waits until there is something to read; false when `until` came first.
+/// The signal that told this program to end while it asked.
+#[cfg(unix)]
+static ENDED_BY: AtomicI32 = AtomicI32::new(0);
+
+#[cfg(unix)]
+extern "C" fn told_to_end(signal: libc::c_int) {
+    ENDED_BY.store(signal, Ordering::SeqCst);
+}
+
+/// The rest of a key that sends several bytes (ECMA-48, 5.4). After Escape
+/// alone nothing follows at once.
+#[cfg(unix)]
+fn skip_key(tty: &mut std::fs::File) -> std::io::Result<()> {
+    use std::io::Read as _;
+    let mut b = [0u8];
+    let mut next = |tty: &mut std::fs::File| -> std::io::Result<Option<u8>> {
+        Ok((typed_before(tty, Instant::now() + Duration::from_millis(50))? && tty.read(&mut b)? == 1).then_some(b[0]))
+    };
+    match next(tty)? {
+        Some(b'[') => while next(tty)?.is_some_and(|b| !(0x40..=0x7e).contains(&b)) {},
+        Some(b'O') => drop(next(tty)?),
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Waits until there is something to read; false when `until` came first, or
+/// the program was told to end.
 #[cfg(unix)]
 fn typed_before(tty: &std::fs::File, until: Instant) -> std::io::Result<bool> {
     use std::os::fd::AsRawFd as _;
     loop {
+        if ENDED_BY.load(Ordering::SeqCst) != 0 {
+            return Ok(false);
+        }
         let left = until.saturating_duration_since(Instant::now());
         // Rounded up, so that the last part of a millisecond is no busy loop.
-        let ms = i32::try_from(left.as_micros().div_ceil(1000)).unwrap_or(i32::MAX);
+        // At most a second, for a signal right before the wait.
+        let ms = i32::try_from(left.as_micros().div_ceil(1000)).unwrap_or(i32::MAX).min(1000);
         let mut p = libc::pollfd { fd: tty.as_raw_fd(), events: libc::POLLIN, revents: 0 };
         // SAFETY: one descriptor that is open, and its count.
         match unsafe { libc::poll(&mut p, 1, ms) } {
@@ -147,6 +188,7 @@ fn typed_before(tty: &std::fs::File, until: Instant) -> std::io::Result<bool> {
 struct Raw {
     fd: std::os::fd::RawFd,
     before: libc::termios,
+    signals: [(libc::c_int, libc::sighandler_t); 2],
 }
 
 #[cfg(unix)]
@@ -168,7 +210,11 @@ impl Raw {
         if unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &quiet) } != 0 {
             return Err(std::io::Error::last_os_error());
         }
-        Ok(Raw { fd, before })
+        // Told to end, the terminal is put back first.
+        let handler = told_to_end as extern "C" fn(libc::c_int);
+        // SAFETY: the handler only stores a number.
+        let signals = [libc::SIGTERM, libc::SIGHUP].map(|s| (s, unsafe { libc::signal(s, handler as libc::sighandler_t) }));
+        Ok(Raw { fd, before, signals })
     }
 }
 
@@ -178,6 +224,9 @@ impl Drop for Raw {
         // SAFETY: the terminal is still open: `Terminal::ask` drops this first.
         unsafe {
             libc::tcsetattr(self.fd, libc::TCSADRAIN, &self.before);
+            for (signal, before) in self.signals {
+                libc::signal(signal, before);
+            }
         }
     }
 }
@@ -200,6 +249,11 @@ impl Terminal {
 /// may read it there (PR_SET_DUMPABLE(2const)). Asked back, because the limit
 /// of core files alone does not hold where cores go to a program (core(5)).
 pub fn keep_memory_private() -> Result<(), KovalError> {
+    #[cfg(unix)]
+    // SAFETY: a plain call with a value. What fails here is asked below on Linux.
+    unsafe {
+        libc::setrlimit(libc::RLIMIT_CORE, &libc::rlimit { rlim_cur: 0, rlim_max: 0 });
+    }
     #[cfg(target_os = "linux")]
     // SAFETY: plain calls with constants.
     unsafe {

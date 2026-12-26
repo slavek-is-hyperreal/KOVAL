@@ -5,7 +5,7 @@
 
 use crate::clock::{self, secs, Duration, Timestamp};
 use crate::{auth, db};
-use koval_lang::Text;
+use koval_lang::{text, Text};
 use std::path::{Path, PathBuf};
 
 /// Name of the file (in the data directory) that receives a break-glass token.
@@ -126,7 +126,6 @@ pub(crate) fn open_existing(path: &str) -> Result<rusqlite::Connection, Box<dyn 
 /// is what shows a cut or rewritten end. 0 whole, 1 broken or nothing to
 /// check, 2 usage.
 pub fn log_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out: &mut dyn std::io::Write) -> i32 {
-    use koval_lang::text;
     use koval_log::report;
     let lang = koval_lang::current();
     let usage = || {
@@ -201,7 +200,7 @@ pub fn run(args: &[String]) -> i32 {
             }
             let db_path = std::env::var("KOVAL_DB").unwrap_or_else(|_| "koval.db".to_string());
             let secret_dir = Path::new(&db_path).parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
-            let result = open_existing(&db_path).and_then(|conn| break_glass(&conn, &secret_dir, ttl, clock::now()));
+            let result = as_the_service(&db_path).map_err(|t| t.english().into()).and_then(|()| open_existing(&db_path)).and_then(|conn| break_glass(&conn, &secret_dir, ttl, clock::now()));
             match result {
                 Ok((path, token, expires)) => {
                     println!("Break-glass admin token written to {} (mode 0600), valid until {}.", path.display(), clock::stored(expires));
@@ -211,7 +210,7 @@ pub fn run(args: &[String]) -> i32 {
                     0
                 }
                 Err(e) => {
-                    eprintln!("break-glass failed: {e}");
+                    eprintln!("break-glass failed: {}", shown(&e.to_string()));
                     1
                 }
             }
@@ -244,6 +243,39 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
+/// What stands in the database, and in errors of SQLite, belongs to the service:
+/// on a terminal it is text and nothing else.
+fn shown(s: &str) -> String {
+    let plain: String = s.chars().map(|c| if c != '\n' && crate::passes::invisible(c) { '\u{fffd}' } else { c }).collect();
+    koval_lang::plain::contained(&plain)
+}
+
+/// Whose rights to take on: nobody reads the service's files as root.
+fn owner_to_become(me: u32, link: bool, owner: u32) -> Result<Option<u32>, Text> {
+    match (me, owner) {
+        (0, _) if link => Err(text!("KOVAL_DB is a link; name the file itself")),
+        (0, 1..) => Ok(Some(owner)),
+        _ => Ok(None),
+    }
+}
+
+/// Before the database is opened: a command that was started as root goes on
+/// as the user the database belongs to, for good. What it writes is then the
+/// service's too.
+fn as_the_service(db_path: &str) -> Result<(), Text> {
+    use std::os::unix::fs::MetadataExt as _;
+    // What is not there is said by whoever opens it.
+    let Ok(meta) = std::fs::symlink_metadata(db_path) else { return Ok(()) };
+    // SAFETY: plain calls with values; null stands for no groups.
+    unsafe {
+        let Some(owner) = owner_to_become(libc::geteuid(), meta.file_type().is_symlink(), meta.uid())? else { return Ok(()) };
+        if libc::setgroups(0, std::ptr::null()) != 0 || libc::setgid(meta.gid()) != 0 || libc::setuid(owner) != 0 || libc::geteuid() != owner {
+            return Err(text!("this command cannot go on as the user the database belongs to: {why}", why = koval_lang::io(&std::io::Error::last_os_error())));
+        }
+    }
+    Ok(())
+}
+
 /// What a command of root says, or why it did nothing.
 type Said = Result<Vec<Text>, Text>;
 
@@ -252,16 +284,16 @@ type Said = Result<Vec<Text>, Text>;
 fn by_root(act: &dyn Fn(&rusqlite::Connection, u32) -> Said) -> i32 {
     koval_lang::set(koval_lang::Lang::from_env());
     let db_path = std::env::var("KOVAL_DB").unwrap_or_else(|_| "koval.db".to_string());
-    match open_existing(&db_path).map_err(|e| Text::verbatim(e.to_string())).and_then(|conn| {
+    match as_the_service(&db_path).and_then(|()| open_existing(&db_path).map_err(|e| Text::verbatim(e.to_string()))).and_then(|conn| {
         let service = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&db_path).map_err(|e| koval_lang::io(&e))?);
         act(&conn, service)
     }) {
         Ok(said) => {
-            said.iter().for_each(|t| println!("{}", t.show(koval_lang::current())));
+            said.iter().for_each(|t| println!("{}", shown(&t.show(koval_lang::current()))));
             0
         }
         Err(why) => {
-            eprintln!("{}", why.show(koval_lang::current()));
+            eprintln!("{}", shown(&why.show(koval_lang::current())));
             1
         }
     }
@@ -365,5 +397,13 @@ mod tests {
         assert_eq!(run(&[]), 2);
         assert_eq!(run(&["break-glass".into(), "--ttl".into(), "99h".into()]), 2);
         assert_eq!(run(&["break-glass".into(), "--bogus".into()]), 2);
+    }
+
+    #[test]
+    fn root_goes_on_as_the_owner_of_the_database() {
+        let become_ = |me, link, owner| owner_to_become(me, link, owner).map_err(|t| t.english().to_string());
+        assert_eq!(become_(0, false, 997), Ok(Some(997)));
+        assert!(become_(0, true, 997).is_err() && become_(0, true, 0).is_err(), "the service could point it anywhere");
+        assert_eq!((become_(0, false, 0), become_(997, false, 997), become_(1000, true, 997)), (Ok(None), Ok(None), Ok(None)));
     }
 }
