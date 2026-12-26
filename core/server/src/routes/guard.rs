@@ -35,6 +35,11 @@ pub async fn status_handler(State(state): State<AppState>, Extension(caller): Ex
         Ok(n) => n,
         Err(e) => return database(e),
     };
+    // It names parts of what others build.
+    let taken_back = match caller.rights.allows("job.read", crate::rolemap::Scope::All).then(|| guard::known::taken_back(&conn)).transpose() {
+        Ok(t) => t.unwrap_or_default(),
+        Err(e) => return database(e),
+    };
     Json(GuardStatus {
         schema: GUARD_SCHEMA,
         policy: guard.settings.floor.word().to_string(),
@@ -43,6 +48,7 @@ pub async fn status_handler(State(state): State<AppState>, Extension(caller): Ex
         builds_compared_at: guard.compared_at(),
         builds_without_list,
         open_alerts,
+        taken_back,
     })
     .into_response()
 }

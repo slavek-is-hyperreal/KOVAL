@@ -5,7 +5,8 @@
 //!
 //! - [`store`]: verdicts and part lists in the database;
 //! - [`exceptions`]: what is accepted for a time, and by whom;
-//! - [`alerts`]: known advisories in what was already built.
+//! - [`alerts`]: known advisories in what was already built;
+//! - [`known`]: what the data once said about parts here and say no more.
 
 use crate::advisories::check::{self, Basis, DbState, Finding, Kind, Policy, Report, Rules, Settings, Verdict, Why};
 use crate::advisories::components::{own_packages, Component, Inventory, Source};
@@ -22,6 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 pub mod alerts;
 pub mod exceptions;
+pub mod known;
 pub mod store;
 
 /// A list in a report; `refused` and the counts are of all of them.
@@ -156,7 +158,7 @@ impl Guard {
     pub fn last_update(&self) -> Option<GuardUpdate> {
         let o = update::last_outcome(&self.settings.dir)?;
         let problems = o.problems.into_iter().map(|(source, p)| told(&source, p)).collect();
-        Some(GuardUpdate { tried_at: o.tried_at, ok: o.ok, problems, waiting: o.waiting })
+        Some(GuardUpdate { tried_at: o.tried_at, ok: o.ok, problems, waiting: o.waiting, less: o.less })
     }
 
     pub fn compared_at(&self) -> Option<String> {
@@ -309,7 +311,7 @@ fn refusal(r: &GuardReport) -> Option<String> {
 /// source is passed on; the rest may name folders of the server, and only its
 /// kind is told.
 fn told(source: &str, p: update::OutcomeProblem) -> String {
-    if matches!(p.code.as_str(), "network" | "source" | "shrunk" | "busy") {
+    if matches!(p.code.as_str(), "network" | "source" | "shrunk" | "rewritten" | "busy") {
         return format!("{}: {}", p.code, p.text);
     }
     let source = if source.is_empty() { String::new() } else { format!("{source}: ") };

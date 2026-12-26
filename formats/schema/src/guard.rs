@@ -201,6 +201,23 @@ pub struct GuardStatus {
     pub builds_without_list: usize,
     /// Open alerts of the caller.
     pub open_alerts: usize,
+    /// Only for those who may read the builds of others: what was found here in
+    /// the last 30 days or before, and new data no longer say of the same part.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taken_back: Vec<GuardTakenBack>,
+}
+
+/// A finding that new data took back: the advisory was corrected, or somebody
+/// rewrote it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuardTakenBack {
+    pub id: String,
+    pub component: String,
+    pub version: Option<String>,
+    pub severity: String,
+    pub url: String,
+    /// When it was noticed.
+    pub at: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -211,6 +228,10 @@ pub struct GuardUpdate {
     /// Source to entries that it lists as changed and does not give out yet.
     #[serde(default)]
     pub waiting: BTreeMap<String, usize>,
+    /// Source to entries that came to say less within the last 30 days, and
+    /// were taken. More than 3 percent are not.
+    #[serde(default)]
+    pub less: BTreeMap<String, usize>,
 }
 
 /// One advisory in one program that was built here.

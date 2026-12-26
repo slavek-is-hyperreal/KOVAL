@@ -184,6 +184,7 @@
         "guard.verdict",
         "guard.alert",
         "guard.alert_closed",
+        "guard.taken_back",
         "guard.allowed",
         "guard.allow_ended",
         "break_glass.made",

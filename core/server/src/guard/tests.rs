@@ -563,3 +563,59 @@ fn the_repair_named_is_the_one_that_ends_all_findings() {
     assert!(r.findings.iter().all(|f| f.update_to.as_deref() == Some("0.11.26")), "{:?}", r.findings);
     assert!(refusal(&r).unwrap().contains("and 6 more): update it to 0.11.26 or newer"));
 }
+
+/// The advisory still says something: of a version below the one that is used.
+fn rewritten(root: &Path) -> PathBuf {
+    let dir = copy(root, KNOWN, 0);
+    let file = dir.join("crates.io/RUSTSEC-2026-0707.json");
+    let text = std::fs::read_to_string(&file).unwrap().replace("\"0.5.2\"", "\"0.0.1\"");
+    assert!(text.contains("0.0.1"));
+    std::fs::write(&file, text).unwrap();
+    dir
+}
+
+/// A source that takes a finding back does so before the administrator's eyes,
+/// also when the program was only ever refused; others learn no parts.
+#[tokio::test]
+async fn a_finding_that_the_data_take_back_is_told() {
+    let c = case(Policy::Deny, KNOWN);
+    c.server.state.conn.lock().unwrap().execute_batch("CREATE TABLE IF NOT EXISTS log_notes (seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, job TEXT, person INTEGER, num INTEGER, what TEXT, digest TEXT);").unwrap();
+    let url = project(&c.dir.0, &[VULNERABLE], "");
+    assert!(c.run(&url, json!({})).1.starts_with("KV-G0001"));
+    c.tick();
+    let told = || {
+        let conn = c.server.state.conn.lock().unwrap();
+        let notes: i64 = conn.query_row("SELECT COUNT(*) FROM log_notes WHERE kind = 'guard.taken_back' AND person IS NULL AND what = 'RUSTSEC-2026-0707'", [], |r| r.get(0)).unwrap();
+        (notes, known::taken_back(&conn).unwrap().len())
+    };
+    assert_eq!(told(), (0, 0));
+    publish(&c.dir.0, &rewritten(&c.dir.0));
+    c.tick();
+    assert_eq!(told(), (1, 1));
+    let caller = crate::rights::Caller { id: c.server.token, name: String::new(), kind: crate::rights::Kind::BreakGlass, rights: crate::rights::Rights::of_bundle(crate::rolemap::Bundle::Admin), others: false, until: None, pass: None, client: Default::default() };
+    let s = crate::routes::guard::status_handler(axum::extract::State(c.server.state.clone()), axum::extract::Extension(caller)).await;
+    let s: Value = serde_json::from_slice(&axum::body::to_bytes(s.into_body(), 1 << 20).await.unwrap()).unwrap();
+    assert_eq!((s["taken_back"][0]["component"].as_str(), s["taken_back"][0]["id"].as_str()), (Some("fips204"), Some("RUSTSEC-2026-0707")), "{s}");
+    let (status, s) = c.call("GET", "/guard/status", "alice", Value::Null).await;
+    assert_eq!((status, s.get("taken_back")), (StatusCode::OK, None));
+    // Told once; and no longer shown when the advisory is itself again.
+    publish(&c.dir.0, &rewritten(&c.dir.0));
+    c.tick();
+    assert_eq!(told(), (1, 1));
+    publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));
+    c.tick();
+    assert_eq!(told(), (1, 0));
+}
+
+/// A new build that still has the part is no repair, whatever the data say.
+#[test]
+fn why_an_alert_is_over_follows_the_part() {
+    let c = case(Policy::Warn, KNOWN);
+    c.built(&project(&c.dir.0, &[VULNERABLE], ""));
+    c.tick();
+    let url: String = c.server.state.conn.lock().unwrap().query_row("SELECT project FROM jobs", [], |r| r.get(0)).unwrap();
+    publish(&c.dir.0, &rewritten(&c.dir.0));
+    c.built(&url);
+    c.tick();
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), Some("advisory_changed".to_string()))]);
+}

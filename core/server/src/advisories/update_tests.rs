@@ -404,6 +404,104 @@ fn a_shorter_list_that_was_accepted_stays_accepted() {
     assert_eq!(run(&d, &f, 3), Ok(false));
 }
 
+/// An entry with this one range (JSON of the events) for its crate.
+fn ranged(f: &Fake, id: &str, modified: &str, krate: &str, events: &str) {
+    let text = format!(r#"{{"id":"{id}","modified":"{modified}","affected":[{{"package":{{"ecosystem":"crates.io","name":"{krate}"}},"ranges":[{{"type":"SEMVER","events":[{events}]}}]}}]}}"#);
+    f.entries.borrow_mut().insert(id.to_string(), (modified.to_string(), text));
+}
+
+/// Every entry still says something, and nearly nothing.
+#[test]
+fn many_entries_that_say_less_are_not_taken() {
+    let (d, f) = (Dir::new(), Fake::with(100));
+    run(&d, &f, 0).unwrap();
+    let whole = f.entries.borrow().clone();
+    let now = "2026-12-24T01:00:00Z";
+    type Rewrite = fn(&Fake, &str);
+    let ways: [Rewrite; 5] = [
+        |f, id| ranged(f, id, "2026-12-24T01:00:00Z", &format!("crate-{id}"), r#"{"introduced":"0"},{"fixed":"0.0.1"}"#),
+        |f, id| ranged(f, id, "2026-12-24T01:00:00Z", "another", r#"{"introduced":"0"},{"fixed":"9.0.0"}"#),
+        |f, id| ranged(f, id, "2026-12-24T01:00:00Z", &format!("crate-{id}"), r#"{"introduced":"0"},{"fixed":"nonsense"}"#),
+        |f, id| f.set(id, "2026-12-24T01:00:00Z", r#""database_specific":{"informational":"unmaintained"},"#),
+        // Guard cannot read it; the updater's own look at it can.
+        |f, id| f.set(id, "2026-12-24T01:00:00Z", r#""aliases":["not an id"],"#),
+    ];
+    for (n, rewrite) in ways.iter().enumerate() {
+        whole.keys().take(21).for_each(|id| rewrite(&f, id));
+        assert_eq!(code(run(&d, &f, 1)), "rewritten", "{n}");
+        assert_eq!(load(&d).of_package("crates.io", "crate-T-1").count(), 1);
+        *f.entries.borrow_mut() = whole.clone();
+    }
+    // As many that say the same or more are an ordinary day.
+    whole.keys().take(60).for_each(|id| ranged(&f, id, now, &format!("crate-{id}"), r#"{"introduced":"0"},{"fixed":"9.0.1"}"#));
+    assert_eq!(run(&d, &f, 1), Ok(true));
+    assert!(last_outcome(&d.0.join(CURRENT)).unwrap().less.is_empty());
+}
+
+/// A few each hour come to the same.
+#[test]
+fn entries_that_say_less_are_counted_for_a_month() {
+    let (d, f) = (Dir::new(), Fake::with(100));
+    run(&d, &f, 0).unwrap();
+    let narrow = |from: usize, hour: i64| (from..from + 8).for_each(|i| ranged(&f, &format!("T-{i}"), &format!("{}Z", &clock::stored(at(hour))[..19]), &format!("crate-T-{i}"), r#"{"introduced":"0"},{"fixed":"1.0.0"}"#));
+    let less = |d: &Dir| last_outcome(&d.0.join(CURRENT)).unwrap().less.get("crates.io").copied();
+    narrow(0, 1);
+    assert_eq!(run(&d, &f, 1), Ok(true));
+    // A run without news, and one that fails, forget nothing.
+    assert_eq!(run(&d, &f, 2), Ok(false));
+    *f.broken.borrow_mut() = Some("no route");
+    assert!(run(&d, &f, 3).is_err());
+    *f.broken.borrow_mut() = None;
+    assert_eq!(less(&d), Some(8));
+    narrow(8, 4);
+    assert_eq!(run(&d, &f, 4), Ok(true));
+    narrow(16, 5);
+    assert_eq!(code(run(&d, &f, 5)), "rewritten");
+    assert_eq!(less(&d), Some(16));
+    // Looked at and accepted: from there on it counts anew.
+    assert_eq!(run_with(&d, &f, 6, true), Ok(true));
+    assert_eq!(less(&d), None);
+    narrow(24, 7);
+    assert_eq!(run(&d, &f, 7), Ok(true));
+    // After a month they are ordinary changes of long ago.
+    narrow(32, 7 + 31 * 24);
+    assert_eq!(run(&d, &f, 7 + 31 * 24), Ok(true));
+    assert_eq!(less(&d), Some(8));
+}
+
+#[test]
+fn what_says_less_and_what_does_not() {
+    let entry = |rest: &str| database::parse_advisory(format!(r#"{{"id":"T-1","modified":"2026-12-24T01:00:00Z",{rest}}}"#).as_bytes()).unwrap();
+    let ranges = |events: &[&str]| entry(&format!(r#""affected":[{{"package":{{"ecosystem":"crates.io","name":"a"}},"ranges":[{}]}}]"#, events.iter().map(|e| format!(r#"{{"type":"SEMVER","events":[{e}]}}"#)).collect::<Vec<_>>().join(",")));
+    let (zero, open) = (r#"{"introduced":"0"},{"fixed":"2.0.0"}"#, r#"{"introduced":"0"}"#);
+    let old = ranges(&[zero]);
+    for less in [
+        &[r#"{"introduced":"0"},{"fixed":"1.9.9"}"#][..],
+        &[r#"{"introduced":"0.0.1"},{"fixed":"2.0.0"}"#],
+        &[r#"{"introduced":"0"},{"fixed":"1.0.0"}"#, r#"{"introduced":"1.0.1"},{"fixed":"2.0.0"}"#],
+        &[r#"{"introduced":"0"},{"last_affected":"1.9.9"}"#],
+        &[r#"{"introduced":"5.0.0"}"#],
+        &[],
+    ] {
+        assert!(check::says_less(&old, &ranges(less)), "{less:?}");
+    }
+    for same in [&[zero][..], &[open], &[r#"{"introduced":"0"},{"fixed":"1.0.0"}"#, r#"{"introduced":"1.0.0"},{"fixed":"2.0.0"}"#], &[r#"{"introduced":"0"},{"last_affected":"2.0.0"}"#]] {
+        assert!(!check::says_less(&old, &ranges(same)), "{same:?}");
+    }
+    // The first repaired version looks like a rewritten entry.
+    assert!(check::says_less(&ranges(&[open]), &old));
+    // Listed versions, commits, and the word "malicious".
+    let listed = |v: &str| entry(&format!(r#""aliases":["MAL-2026-1"],"affected":[{{"package":{{"ecosystem":"crates.io","name":"a"}},"versions":[{v}]}}]"#));
+    assert!(check::says_less(&listed(r#""1.0.0","1.0.1""#), &listed(r#""1.0.0""#)));
+    assert!(!check::says_less(&listed(r#""1.0.0""#), &listed(r#""1.0.0","1.0.1""#)));
+    let mut renamed = listed(r#""1.0.0""#);
+    renamed.aliases.clear();
+    assert!(check::says_less(&listed(r#""1.0.0""#), &renamed));
+    let git = |c: &str| entry(&format!(r#""affected":[{{"ranges":[{{"type":"GIT","repo":"https://example.invalid/r","events":[{{"introduced":"{c}"}}]}}]}}]"#));
+    assert!(check::says_less(&git(&"a".repeat(40)), &git(&"b".repeat(40))));
+    assert!(!check::says_less(&git(&"a".repeat(40)), &git(&"a".repeat(40))));
+}
+
 /// Listed as changed, and the file is missing, old or not readable.
 #[test]
 fn entries_that_could_not_be_had_are_counted() {

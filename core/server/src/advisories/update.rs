@@ -19,10 +19,12 @@
 //! then named `current`. Whatever goes wrong leaves the old copy with its date.
 //! The source is not believed blindly: a list that suddenly gets much shorter,
 //! entries that are mostly withdrawn or emptied, and entries older than those
-//! already here are refused, so that Guard cannot be switched off from outside
-//! without a word.
+//! already here are refused, and so are many entries that within a month speak of
+//! less than before ([`check::says_less`]), so that Guard cannot be switched off
+//! from outside without a word.
 
 use super::archive;
+use super::check;
 use super::database::{self, Database, Limits, MANIFEST};
 use crate::clock::{self, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -48,6 +50,11 @@ const MAX_ENTRIES: usize = 400_000;
 const MAX_TOTAL_BYTES: u64 = 3 << 30;
 /// Up to so many changed entries are fetched one by one.
 const MAX_SINGLE: usize = 500;
+/// Sources whose entries are watched for saying less than before. Debian's are
+/// not: each repair there ends an open range, and whole releases are written anew.
+const WATCHED: &[&str] = &["crates.io"];
+/// For so long an entry that says less is counted.
+const LESS_SECS: i64 = 30 * 86_400;
 /// The whole run; the unit stops it a little later.
 const RUN_TIME: Duration = Duration::from_secs(25 * 60);
 /// An entry may claim to be from this far ahead.
@@ -264,6 +271,9 @@ struct Part {
     /// measured from here.
     #[serde(default)]
     most: usize,
+    /// Entries that say less than before, with the second in which that came.
+    #[serde(default)]
+    less: BTreeMap<String, i64>,
 }
 
 /// How the last run ended, for the server and for people.
@@ -279,6 +289,10 @@ pub struct Outcome {
     /// not (yet) give out: a cache on the way, or something worse.
     #[serde(default)]
     pub waiting: BTreeMap<String, usize>,
+    /// Ecosystem to entries that within the last 30 days came to say less than
+    /// before, and were taken.
+    #[serde(default)]
+    pub less: BTreeMap<String, usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -320,7 +334,7 @@ struct Seen {
 enum Found {
     /// Nothing new. The list may still be another one.
     Same(Seen),
-    New { index: Index, seen: Seen },
+    New { index: Index, seen: Seen, less: BTreeMap<String, i64> },
 }
 
 pub struct Updater<'a> {
@@ -343,6 +357,13 @@ fn much_fewer(new: usize, old: usize) -> bool {
     old.saturating_sub(new) > (old / 50).max(20) || (old > 0 && new == 0)
 }
 
+/// More than 3 percent (and more than 20) that say less than a month ago. Of
+/// RustSec's 1100 advisories it was never more than 20 in 30 days since 2022;
+/// withdrawals at GitHub add up to 25.
+fn many_less(less: usize, entries: usize) -> bool {
+    less > (entries * 3 / 100).max(20)
+}
+
 impl Updater<'_> {
     /// One run. `Ok(true)`: there is a new copy; `Ok(false)`: the copy is
     /// still what the source has, and its date moved.
@@ -361,7 +382,7 @@ impl Updater<'_> {
             Ok((_, failed)) => failed.iter().map(|(eco, p)| (eco.clone(), OutcomeProblem { code: p.code.into(), text: p.text.clone() })).collect(),
             Err(p) => BTreeMap::from([(String::new(), OutcomeProblem { code: p.code.into(), text: p.text.clone() })]),
         };
-        let outcome = Outcome { schema: 1, tried_at: second(self.now), ok: problems.is_empty(), problems, waiting: self.waiting() };
+        let outcome = Outcome { schema: 1, tried_at: second(self.now), ok: problems.is_empty(), problems, waiting: self.counted(|p| p.waiting), less: self.counted(|p| self.lately(p).len()) };
         put_json(&self.root.join(RESULT), &outcome).map_err(|e| vec![e])?;
         match result {
             Ok((new, failed)) if failed.is_empty() => Ok(new),
@@ -370,9 +391,16 @@ impl Updater<'_> {
         }
     }
 
-    fn waiting(&self) -> BTreeMap<String, usize> {
+    /// A number of each part of the copy, where it is not 0.
+    fn counted(&self, number: impl Fn(&Part) -> usize) -> BTreeMap<String, usize> {
         let parts = self.old().map(|(_, m)| m.ecosystems).unwrap_or_default();
-        parts.into_iter().filter(|(_, p)| p.waiting > 0).map(|(name, p)| (name, p.waiting)).collect()
+        parts.into_iter().map(|(name, p)| (name, number(&p))).filter(|(_, n)| *n > 0).collect()
+    }
+
+    /// The entries of `part` that came to say less in the last 30 days.
+    fn lately(&self, part: &Part) -> BTreeMap<String, i64> {
+        let since = self.now.as_second() - LESS_SECS;
+        part.less.iter().filter(|(_, at)| **at > since).map(|(id, at)| (id.clone(), *at)).collect()
     }
 
     fn lock(&self) -> Res<std::fs::File> {
@@ -412,11 +440,11 @@ impl Updater<'_> {
             let old = old.as_ref().and_then(|(copy, m)| Some(Old { dir: copy.join(eco), part: m.ecosystems.get(eco)?.clone(), index: read_index(copy, eco)? }));
             let found = self.ecosystem(eco, old.as_ref(), &part);
             match (found, old) {
-                (Ok(Found::New { index, seen }), o) => {
+                (Ok(Found::New { index, seen, less }), o) => {
                     let newest = index.values().map(|k| k.modified).max().map(clock::stored).unwrap_or_default();
                     let now = second(self.now);
                     let before = o.as_ref().filter(|_| !self.accept_smaller).map_or(0, |o| o.part.most);
-                    manifest.ecosystems.insert(eco.to_string(), Part { files: index.len(), checked_at: now, newest, revision: name.clone(), list_etag: seen.etag, vanished: seen.vanished, waiting: seen.waiting, most: active(&index).max(before) });
+                    manifest.ecosystems.insert(eco.to_string(), Part { files: index.len(), checked_at: now, newest, revision: name.clone(), list_etag: seen.etag, vanished: seen.vanished, waiting: seen.waiting, most: active(&index).max(before), less });
                     write_index(&part, eco, &index)?;
                 }
                 (Ok(Found::Same(seen)), Some(o)) => {
@@ -532,9 +560,11 @@ impl Updater<'_> {
         let dir = part.join(eco);
         std::fs::create_dir(&dir).map_err(disk(&dir))?;
         let mut new = Index::new();
+        let mut less = old.map(|o| self.lately(&o.part)).unwrap_or_default();
+        let watched = WATCHED.contains(&eco);
         let latest = clock::unix_now().max(self.now.as_second()) + MAX_SKEW_SECS;
         // Takes an entry when it is newer than the one here.
-        let take = |new: &mut Index, id: &str, bytes: Vec<u8>| -> Result<(), String> {
+        let mut take = |new: &mut Index, id: &str, bytes: Vec<u8>| -> Result<(), String> {
             let before = known.get(id);
             let k = match facts(&bytes) {
                 Some((named, _)) if named != id => return Err(format!("{id}: the file holds the entry {}", database::clean(&named, 64))),
@@ -547,6 +577,14 @@ impl Updater<'_> {
             };
             if before.is_some_and(|b| b.modified >= k.modified) {
                 return Ok(());
+            }
+            if let Some(o) = old.filter(|_| watched && before.is_some_and(|b| b.active)) {
+                let read = |bytes: &[u8]| database::parse_advisory(bytes).ok();
+                let was = database::read_bounded(&o.dir.join(format!("{id}.json")), MAX_ENTRY_BYTES).ok().flatten().and_then(|b| read(&b));
+                // One that Guard cannot read any more says nothing.
+                if was.is_some_and(|was| read(&bytes).is_none_or(|new| check::says_less(&was, &new))) {
+                    less.insert(id.to_string(), self.now.as_second());
+                }
             }
             std::fs::write(dir.join(format!("{id}.json")), bytes).map_err(|e| format!("{id}: {e}"))?;
             new.insert(id.to_string(), k);
@@ -592,11 +630,17 @@ impl Updater<'_> {
         if !self.accept_smaller && much_fewer(active(&index), most) {
             return Err(problem("shrunk", format!("{} entries say something, there were {most}: not taken. If this is right: {SUBCOMMAND} <dir> --accept-smaller", active(&index))));
         }
+        if self.accept_smaller {
+            less.clear();
+        } else if many_less(less.len(), known.len()) {
+            let some: Vec<&str> = less.keys().take(5).map(String::as_str).collect();
+            return Err(problem("rewritten", format!("{} entries say less than 30 days ago ({}, ...): not taken. If this is right: {SUBCOMMAND} <dir> --accept-smaller", less.len(), some.join(", "))));
+        }
         // An older file than the list says (a cache on the way) is looked for
         // again next time: then the list must not count as seen.
         let waiting = missing(&index).len();
         let seen = Seen { etag: etag.filter(|_| waiting == 0), vanished: gone(&index), waiting };
-        Ok(Found::New { index, seen })
+        Ok(Found::New { index, seen, less })
     }
 }
 
@@ -625,6 +669,7 @@ pub fn last_outcome(dir: &Path) -> Option<Outcome> {
     let mut o: Outcome = serde_json::from_slice(&bytes).ok()?;
     o.tried_at = database::clean(&o.tried_at, 40);
     o.waiting = o.waiting.into_iter().take(10).map(|(k, n)| (database::clean(&k, 40), n)).collect();
+    o.less = o.less.into_iter().take(10).map(|(k, n)| (database::clean(&k, 40), n)).collect();
     o.problems = o.problems.into_iter().take(10).map(|(k, p)| (database::clean(&k, 40), OutcomeProblem { code: database::clean(&p.code, 40), text: database::clean(&p.text, 300) })).collect();
     Some(o)
 }

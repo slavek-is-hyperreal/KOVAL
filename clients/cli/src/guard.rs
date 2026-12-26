@@ -338,6 +338,9 @@ fn status(s: &GuardStatus, p: Painter) -> String {
     for (name, n) in s.last_update.iter().flat_map(|u| &u.waiting) {
         line("", p.yellow(&tr!("{name}: {count} changed entries were listed but could not be fetched yet", name = one_line(name), count = n)));
     }
+    for (name, n) in s.last_update.iter().flat_map(|u| &u.less) {
+        line("", tr!("{name}: {count} entries say less than 30 days ago; a few are usual, many are not taken", name = one_line(name), count = n));
+    }
     match &s.last_update {
         None => line(word!("Update:"), p.yellow(word!("no word of any update: is koval-advisories.timer running on the server?"))),
         Some(u) if u.ok => line(word!("Update:"), tr!("the last one, {at}, went well", at = one_line(&u.tried_at))),
@@ -347,6 +350,12 @@ fn status(s: &GuardStatus, p: Painter) -> String {
         }
     }
     line(word!("Alerts:"), if s.open_alerts > 0 { p.yellow(&tr!("{count} open: koval guard alerts", count = s.open_alerts)) } else { tr!("none open") });
+    if !s.taken_back.is_empty() {
+        line(word!("Taken back:"), p.red(word!("found here before, and the advisories no longer say it. Look whether that is right:")));
+        for t in &s.taken_back {
+            line("", one_line(&format!("{}  {} {}  {}  {}", t.at.get(..10).unwrap_or(""), t.component, t.version.as_deref().unwrap_or(""), t.id, t.url)));
+        }
+    }
     if s.builds_without_list > 0 {
         line(word!("Builds:"), tr!("{count} of your builds are from before Guard; nothing is known about their parts", count = s.builds_without_list));
     }

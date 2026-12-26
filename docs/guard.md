@@ -83,9 +83,21 @@ entries one by one, or the whole archive.
 A new copy is read completely before it replaces the old one. The old copy stays, with its date, when anything goes wrong, and also
 when the source looks manipulated: when more than 2 percent of the entries disappear or say nothing any more (counted from the most there ever were), or an entry is older
 than the one here. `koval guard status` and the panel show a failed update and old data; `koval guard status` also counts changed entries that the source
-lists but does not give out yet. **What this cannot notice:** a source that rewrites its entries so that they still say something, but something harmless: another
-range of versions, another package. That works for one entry and for all of them, and Guard would then find nothing. The entries
-are not signed, so the trust is https to the bucket of OSV.
+lists but does not give out yet.
+
+An entry can also be rewritten so that it still says something, but something harmless: another range of versions, another package. The
+entries are not signed, so the trust is https to the bucket of OSV, and two things watch it:
+
+- **Many at once.** When within 30 days more than 3 percent of the entries of crates.io (about 100) come to say less than before, the new copy is not taken.
+  Less means: a version, a commit or a package that was affected is not any more, or a vulnerability became a notice. A few such
+  corrections each month are usual; `koval guard status` counts them.
+- **One that matters here.** The server remembers what the advisories said about the parts of every build, refused builds included. When
+  they no longer say it of the very same part, the new data count, and it is told: under **Taken back** in `koval guard status` for whoever
+  may read the builds of others, for 30 days, and in the event log (`guard.taken_back`). Read the advisory at its address and compare.
+
+**What this cannot notice:** a small number of entries rewritten about parts that were never built here (the number is shown, not which), and data that were
+already false in the first copy. Entries of Debian are not counted.
+
 Data count as old after
 `KOVAL_GUARD_MAX_AGE_DAYS` (3), and when the source has published nothing new for 14 days.
 
@@ -95,7 +107,7 @@ sudo systemctl start koval-advisories.service  # try now
 sudo -u koval-advisories /usr/local/lib/koval/koval-server advisories-update /srv/koval/advisories --accept-smaller
 ```
 
-The last line is for an administrator who has looked and knows why the list became much shorter.
+The last line is for an administrator who has looked and knows why the list became much shorter, or why many entries say less.
 
 Without systemd, run `koval-server advisories-update <directory>` every hour by other means and set
 `KOVAL_ADVISORIES_DIR=<directory>/current`. The copy needs about 100 MB to download once and 1.5 GB of disk.

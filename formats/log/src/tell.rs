@@ -241,6 +241,7 @@ fn what(r: &Record) -> Text {
         },
         "guard.alert" => text!("alert {id}: a built program has a known vulnerability", id = id(&r.what)),
         "guard.alert_closed" => text!("alert {id} is over", id = id(&r.what)),
+        "guard.taken_back" => text!("the source no longer says what it said about a part that is used here: {id}", id = id(&r.what)),
         "guard.allowed" => text!("a known advisory was accepted for a time (exception {id})", id = id(&r.what)),
         "guard.allow_ended" => text!("exception {id} for a known advisory was ended", id = id(&r.what)),
         "factor.code" => text!("one-time code for a second factor made"),

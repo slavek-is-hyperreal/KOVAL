@@ -1292,7 +1292,7 @@ removes control and direction characters and cuts them, a client still has to tr
 
 | Address | Answer |
 |---|---|
-| `GET /guard/status` | The state of the data (`database`), the last update (`last_update`: `tried_at`, `ok`, `problems`; null when no update left a word), the server's `policy`, `builds_compared_at`, and for the caller `open_alerts` and `builds_without_list` |
+| `GET /guard/status` | The state of the data (`database`), the last update (`last_update`: `tried_at`, `ok`, `problems`, `waiting`, `less`; null when no update left a word), the server's `policy`, `builds_compared_at`, and for the caller `open_alerts` and `builds_without_list`. With `job.read:all` also `taken_back`, when there is any: findings about parts of builds here that new data no longer make |
 | `GET /build/{id}/guard` | `guard` and `guard_now` as in the status, and `components`: every part of the program |
 | `GET /guard/alerts` | The open alerts, the worst first, at most 500; `?closed=true` also those that are over (`closed_why`: `rebuilt`, `allowed` or `advisory_changed`) |
 | `GET /guard/exceptions` | What is accepted, with `reason`, `until`, `by_admin` and `active` |

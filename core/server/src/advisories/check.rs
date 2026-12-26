@@ -475,6 +475,66 @@ fn commit_of(c: &Component) -> Option<(&str, &str)> {
     }
 }
 
+/// So many bounds and versions of one entry are looked at; the longest real one
+/// has 1407.
+const MAX_PROBED: usize = 5_000;
+
+/// Whether the entry `new` speaks of less than `old` did, its earlier state: a
+/// version, a commit or a package that was affected and is not (or no longer
+/// readably) so, or a vulnerability that is now only a notice. An advisory that
+/// gets its first repaired version counts too: from outside it looks the same.
+pub fn says_less(old: &Advisory, new: &Advisory) -> bool {
+    let malicious = |a: &Advisory| a.id.starts_with("MAL-") || a.aliases.iter().any(|n| n.starts_with("MAL-"));
+    if old.withdrawn {
+        return false;
+    }
+    if new.withdrawn || (malicious(old) && !malicious(new)) {
+        return true;
+    }
+    let size = |a: &Advisory| a.affected.iter().map(|f| f.versions.len() + f.ranges.iter().map(|r| 1 + r.events.len()).sum::<usize>()).sum::<usize>();
+    if size(new) > MAX_PROBED {
+        return size(old) <= MAX_PROBED;
+    }
+    let less = |before: Option<Match>, after: Option<Match>| match (before, after) {
+        (Some(b), Some(a)) => b.affected == Some(true) && (a.affected != Some(true) || (a.notice && !b.notice)),
+        (Some(b), None) => b.affected == Some(true),
+        (None, _) => false,
+    };
+    let both = || old.affected.iter().chain(&new.affected);
+    let packages: BTreeSet<(&str, &str)> = old.affected.iter().filter(|f| !f.ecosystem.is_empty()).map(|f| (f.ecosystem.as_str(), f.name.as_str())).collect();
+    let narrower = packages.into_iter().any(|(eco, name)| {
+        let scheme = if eco.starts_with("Debian") { Scheme::Debian } else { Scheme::Semver };
+        // Where the answer can change: at a bound, just after a last affected
+        // version, before all and after all of them.
+        let mut probes: BTreeSet<String> = ["0.0.0-0", "999999999.0.0"].map(str::to_string).into();
+        for f in both().filter(|f| f.ecosystem == eco && f.name == name) {
+            for e in f.ranges.iter().filter(|r| r.kind != RangeKind::Git).flat_map(|r| &r.events) {
+                match e {
+                    Event::Introduced(v) | Event::Fixed(v) | Event::Limit(v) => drop(probes.insert(v.clone())),
+                    Event::LastAffected(v) => probes.extend([v.clone(), version::after(scheme, v)]),
+                    Event::Unknown => {}
+                }
+            }
+        }
+        for f in old.affected.iter().filter(|f| f.ecosystem == eco && f.name == name) {
+            probes.extend(f.versions.iter().map(|v| v.to_string()));
+        }
+        let at = |a: &Advisory, v: &str| match_version(a, eco, name, scheme, v, false);
+        probes.iter().any(|v| less(at(old, v), at(new, v)))
+    });
+    narrower || {
+        let git = || both().flat_map(|f| &f.ranges).filter(|r| r.kind == RangeKind::Git && r.events.len() <= MAX_GIT_EVENTS);
+        let probes: BTreeSet<(&str, &str)> = git()
+            .flat_map(|r| r.events.iter().map(move |e| (r.repo.as_deref().unwrap_or(""), e)))
+            .filter_map(|(repo, e)| match e {
+                Event::Introduced(c) | Event::Fixed(c) | Event::LastAffected(c) | Event::Limit(c) => Some((repo, c.as_str())),
+                Event::Unknown => None,
+            })
+            .collect();
+        probes.into_iter().any(|(repo, c)| less(match_commit(old, repo, c, &NoHistory), match_commit(new, repo, c, &NoHistory)))
+    }
+}
+
 struct Hit<'a> {
     advisory: &'a Advisory,
     found: Match,
