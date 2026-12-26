@@ -98,7 +98,7 @@ pub fn samples() -> Vec<Event> {
         RequestClosed { grant: 3 },
         BreakGlass {},
         FactorCode { grant: 4 },
-        FactorCodeEnded { grant: 4 },
+        FactorCodeTried { grant: 4 },
         FactorCodeForeign { grant: 4 },
         FactorAdded { grant: 5, what: id("first") },
         FactorDenied { why: Why::WrongCode },

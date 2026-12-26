@@ -270,7 +270,7 @@ fn a_refusal_leaves_no_key_behind() {
     let wrong = [("Password", PASSWORD), ("again", PASSWORD), ("administrator:", "WRON-GONE"), ("administrator:", "WRON-GTWO"), ("administrator:", "WRON-GTRE")];
     let (code, seen) = on_a_terminal(koval(&d.0, &w, &["computer", "add"]), &wrong);
     assert!(code != Some(0) && d.keys().is_empty(), "{seen}");
-    assert_eq!(w.bodies.lock().unwrap().len(), 3, "three tries, and two of the five are left");
+    assert_eq!(w.bodies.lock().unwrap().len(), 3);
     // A typing error costs no new password.
     let once = [("Password", PASSWORD), ("again", PASSWORD), ("administrator:", "WRON-GONE"), ("administrator:", CODE)];
     let (code, seen) = on_a_terminal(koval(&d.0, &w, &["computer", "add"]), &once);

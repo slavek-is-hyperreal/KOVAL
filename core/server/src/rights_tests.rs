@@ -133,7 +133,8 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("GET",    "/admin/build/{job}/events",             "other",   [401, 401, 403, 403, 403, 200, 403, 403, 403, 200, 403]),
     ("GET",    "/admin/build/{job}/events",             "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
     ("GET",    "/factors",                             "",        [401, 401, 403, 200, 200, 200, 403, 403, 200, 403, 403]),
-    ("POST",   "/factors/computers",                   "",        [401, 401, 403, 422, 422, 422, 403, 403, 422, 403, 403]),
+    // Only koval adds a computer: 403 for the panel ("build") and for others.
+    ("POST",   "/factors/computers",                   "",        [401, 401, 403, 422, 403, 422, 403, 403, 403, 403, 403]),
     // One's own wishes. Text and approval are only for a proven panel or koval, which nobody can be yet.
     ("POST",   "/acts",                               "",        [401, 401, 403, 403, 403, 202, 403, 403, 202, 403, 403]),
     ("GET",    "/acts",                               "",        [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),

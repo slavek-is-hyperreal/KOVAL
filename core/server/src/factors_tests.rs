@@ -8,10 +8,15 @@ use axum::body::Body;
 use axum::http::Request;
 use base64::Engine as _;
 use koval_provenance::proof::{Act, FactorKey, Person};
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt as _;
+
+fn me() -> u32 {
+    // SAFETY: geteuid has no arguments and cannot fail.
+    unsafe { libc::geteuid() }
+}
 
 const ADDRESS: &str = "https://koval.example";
 
@@ -37,10 +42,15 @@ async fn net() -> Net {
 
 /// `started`: how many seconds ago the server was started.
 async fn net_started(started: i64) -> Net {
+    net_with(started, 1000).await
+}
+
+async fn net_with(started: i64, limit: usize) -> Net {
     let key = TestKey::new("k1", true);
     let idp = Idp::start(&[&key]).await;
     let dir = std::env::temp_dir().join(format!("koval_factors_{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     let conn = crate::db::init_db(dir.join("koval.db")).unwrap();
     let mut c = crate::logbook::Settings::from_lookup(&|_| None).unwrap().config();
     (c.dir, c.reserve, c.free_floor) = (dir.join("log"), 4096, 0);
@@ -55,7 +65,7 @@ async fn net_started(started: i64) -> Net {
         conn: conn.clone(),
         queue: Arc::new(queue),
         artifacts_dir: dir.clone(),
-        rate_limit_limit: 1000,
+        rate_limit_limit: limit,
         auth: crate::auth::AuthSettings {
             oidc: Arc::new(crate::oidc::OidcVerifier::new(idp.cfg())),
             signin: Arc::new(crate::signin::SignIn::default().logged(log.clone()).with_factors(Arc::new(factors))),
@@ -72,8 +82,15 @@ impl Net {
     }
 
     async fn send(&self, method: &str, path: &str, token: &str, body: Value) -> (u16, Value) {
+        self.send_from(1, method, path, token, body).await
+    }
+
+    /// `from`: the last number of the sender's address.
+    async fn send_from(&self, from: u8, method: &str, path: &str, token: &str, body: Value) -> (u16, Value) {
         let r = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}")).header("content-type", "application/json");
-        let answer = self.app.clone().oneshot(r.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+        let mut r = r.body(Body::from(body.to_string())).unwrap();
+        r.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([192, 0, 2, from], 1))));
+        let answer = self.app.clone().oneshot(r).await.unwrap();
         let status = answer.status().as_u16();
         let body = axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap();
         (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
@@ -81,7 +98,7 @@ impl Net {
 
     /// Root's code for this person.
     fn code(&self, sub: &str) -> String {
-        let said = crate::factors::code_by_root(&self.conn.lock().unwrap(), sub).unwrap();
+        let said = crate::factors::code_by_root(&self.conn.lock().unwrap(), sub, me()).unwrap();
         said[1].english().trim().to_string()
     }
 
@@ -126,7 +143,7 @@ async fn a_computer_is_added_with_a_code_once() {
 
 /// One answer for a wrong code, one that is over, of somebody else, and none.
 #[tokio::test]
-async fn a_code_is_good_for_one_person_and_five_tries() {
+async fn a_code_is_good_for_one_person() {
     let n = net().await;
     let key = FactorKey::generate().unwrap();
     let none = n.add("anna", &key, "ABCD-EFGH").await;
@@ -139,16 +156,12 @@ async fn a_code_is_good_for_one_person_and_five_tries() {
     // It is still good for whom it was made.
     n.conn.lock().unwrap().execute("UPDATE factor_codes SET until = 0 WHERE subject = 'anna'", []).unwrap();
     assert_eq!(n.add("anna", &key, &annas).await, none, "its time is over");
+    // However many wrong ones somebody types in her name.
     let annas = n.code("anna");
-    for _ in 0..4 {
+    for _ in 0..12 {
         assert_eq!(n.add("anna", &key, "ABCD-EFGH").await, none);
     }
-    assert_eq!(n.add("anna", &key, &annas).await.0, 201, "four wrong ones");
-    let annas = n.code("anna");
-    for _ in 0..5 {
-        n.add("anna", &key, "ABCD-EFGH").await;
-    }
-    assert_eq!(n.add("anna", &FactorKey::generate().unwrap(), &annas).await, none, "the fifth wrong one ends it");
+    assert_eq!(n.add("anna", &key, &annas).await.0, 201);
 }
 
 /// A computer with a wrong clock, or one that means another server, is told
@@ -241,14 +254,14 @@ async fn a_factor_is_told_and_the_first_one_above_all() {
     }
 }
 
-/// Five wrong tries can be somebody who keeps a person from enrolling: root
-/// is told, in the log and with the next code.
+/// Five wrong tries can be somebody who is signed in as the person: root is
+/// told, in the log and with the next code.
 #[tokio::test]
-async fn an_ended_code_is_told_to_root() {
+async fn wrong_tries_are_told_to_root() {
     let n = net().await;
     let key = FactorKey::generate().unwrap();
     let said = |sub: &str| {
-        let all = crate::factors::code_by_root(&n.conn.lock().unwrap(), sub).unwrap();
+        let all = crate::factors::code_by_root(&n.conn.lock().unwrap(), sub, me()).unwrap();
         let pl = koval_lang::Lang::find("pl").unwrap();
         (all.iter().map(|t| t.english()).collect::<Vec<_>>().join("\n"), all.iter().map(|t| t.show(pl)).collect::<Vec<_>>().join("\n"))
     };
@@ -256,10 +269,10 @@ async fn an_ended_code_is_told_to_root() {
     for _ in 0..4 {
         n.add("anna", &key, "ABCD-EFGH").await;
     }
-    assert!(n.lines("factor.code_ended").is_empty());
+    assert!(n.lines("factor.code_tried").is_empty());
     n.add("anna", &key, "ABCD-EFGH").await;
-    let ended = n.lines("factor.code_ended");
-    assert_eq!((ended.len(), ended[0].class.as_str(), ended[0].person), (1, "lasting", Some(n.row("anna"))));
+    let tried = n.lines("factor.code_tried");
+    assert_eq!((tried.len(), tried[0].class.as_str(), tried[0].person), (1, "lasting", Some(n.row("anna"))));
     let (en, pl) = said("anna");
     assert!(en.contains("ATTENTION") && en.contains("5 wrong"), "{en}");
     assert!(pl.contains("UWAGA") && !pl.contains("ATTENTION"), "{pl}");
@@ -317,4 +330,49 @@ async fn a_name_is_one_plain_line() {
         assert_eq!(n.send("POST", "/factors/computers", &anna, body).await.0, 422, "{name:?}");
     }
     assert_eq!(n.add("anna", &key, &code).await.0, 201);
+}
+
+/// Whoever has stolen the sign-in and sends all it may, does not keep the
+/// person from adding their computer.
+#[tokio::test]
+async fn a_flood_in_the_name_of_a_person_does_not_stop_them() {
+    let n = net_with(1000, 6).await;
+    let (code, key, thief) = (n.code("anna"), FactorKey::generate().unwrap(), FactorKey::generate().unwrap());
+    let anna = n.token("anna", &["koval-admin"]);
+    let mut last = 0;
+    for _ in 0..20 {
+        n.send_from(66, "GET", "/whoami", &anna, Value::Null).await;
+        let body = n.body("anna", &thief, "ABCD-EFGH", ADDRESS, crate::clock::unix_now());
+        last = n.send_from(66, "POST", "/factors/computers", &anna, body).await.0;
+    }
+    assert_eq!(last, 429, "the thief has a limit");
+    assert_eq!(n.send_from(7, "GET", "/factors", &anna, Value::Null).await.0, 200);
+    let body = n.body("anna", &key, &code, ADDRESS, crate::clock::unix_now());
+    assert_eq!(n.send_from(7, "POST", "/factors/computers", &anna, body).await.0, 201);
+}
+
+/// A program that people also sign in through cannot take a code they type.
+#[tokio::test]
+async fn only_koval_adds_a_computer() {
+    let n = net().await;
+    let (code, key) = (n.code("anna"), FactorKey::generate().unwrap());
+    let claims = with(&n.idp.claims(&["koval-admin"]), "sub", json!("anna"));
+    let panel = n.key.mint(&with(&claims, "azp", json!("koval-panel")));
+    let body = n.body("anna", &key, &code, ADDRESS, crate::clock::unix_now());
+    let (status, no) = n.send("POST", "/factors/computers", &panel, body).await;
+    assert_eq!((status, no["reason"].as_str()), (403, Some("program")), "{no}");
+    assert_eq!(n.add("anna", &key, &code).await.0, 201, "the code is still good");
+}
+
+#[tokio::test]
+async fn a_person_has_ten_computers_at_most() {
+    let n = net().await;
+    for _ in 0..crate::factors::COMPUTERS {
+        assert_eq!(n.add("anna", &FactorKey::generate().unwrap(), &n.code("anna")).await.0, 201);
+    }
+    let code = n.code("anna");
+    let (status, no) = n.add("anna", &FactorKey::generate().unwrap(), &code).await;
+    assert_eq!((status, no["reason"].as_str()), (409, Some("too_many")));
+    n.conn.lock().unwrap().execute("UPDATE factors SET removed_at = 1 WHERE id = 1", []).unwrap();
+    assert_eq!(n.add("anna", &FactorKey::generate().unwrap(), &code).await.0, 201, "neither did that use the code up");
 }

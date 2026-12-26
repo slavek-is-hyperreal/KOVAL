@@ -227,7 +227,7 @@ against the current schema.
 | `request.closed` | ordinary | always |
 | `break_glass.made` | lasting | reserve |
 | `factor.code` | lasting | reserve |
-| `factor.code_ended` | lasting | always |
+| `factor.code_tried` | lasting | always |
 | `factor.code_foreign` | lasting | always |
 | `factor.added` | lasting | gate |
 | `factor.denied` | refused | after |

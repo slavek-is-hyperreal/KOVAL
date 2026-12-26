@@ -148,7 +148,8 @@ pub const POLL_LIMIT_FACTOR: usize = 6;
 /// selects the separate bucket of cheap status polls.
 pub(crate) fn rate_limit_check(conn: &Connection, token_id: i64, now: Timestamp, limit: usize, room: &str, poll: bool) -> Result<(), AuthError> {
     let limit = if poll { limit.saturating_mul(POLL_LIMIT_FACTOR) } else { limit };
-    let bucket = format!("{room}{}", if poll { db::POLL_BUCKET_SUFFIX } else { "" });
+    // In front: a program may be called anything.
+    let bucket = format!("{}{room}", if poll { db::POLL_BUCKET } else { "" });
     let window_duration = crate::clock::secs(60);
     let since_time = now - window_duration;
     let since_str = crate::clock::stored(since_time);
@@ -241,18 +242,31 @@ pub struct SignedIn {
 /// quotas and rate limits use its id. `poll` counts in the bucket of status
 /// polls.
 pub fn authenticate(settings: &AuthSettings, conn: &Connection, raw_token: &str, now: Timestamp, limit: usize, poll: bool) -> Result<SignedIn, AuthError> {
-    authenticate_from(settings, conn, raw_token, now, limit, poll, false)
+    authenticate_from(settings, conn, raw_token, now, limit, poll, Room::Client)
 }
 
 /// Each program of a person has room of its own in the rate limit, so that one
 /// that floods does not take it from the others.
-fn room(client: &str, proven: bool) -> String {
-    format!("~{}:{client}", if proven { "proven" } else { "client" })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Room {
+    Client,
+    /// The request was sent with the key of an added computer or of the panel.
+    /// Whoever only uses the name of that program has other room.
+    Proven,
+    /// Per address: for what a person has to reach although somebody else, who
+    /// has stolen their sign-in, sends all that the other rooms hold.
+    At(std::net::IpAddr),
 }
 
-/// `proven`: the request was sent with the key of an added computer or of the
-/// panel. Whoever only uses the name of that program has other room.
-pub fn authenticate_from(settings: &AuthSettings, conn: &Connection, raw_token: &str, now: Timestamp, limit: usize, poll: bool, proven: bool) -> Result<SignedIn, AuthError> {
+fn room(client: &str, room: Room) -> String {
+    match room {
+        Room::Client => format!("~client:{client}"),
+        Room::Proven => format!("~proven:{client}"),
+        Room::At(ip) => format!("~at:{ip}:{client}"),
+    }
+}
+
+pub fn authenticate_from(settings: &AuthSettings, conn: &Connection, raw_token: &str, now: Timestamp, limit: usize, poll: bool, of: Room) -> Result<SignedIn, AuthError> {
     // An install pass is known only to the routes that say so.
     if raw_token.starts_with(crate::passes::PASS_PREFIX) {
         return Err(AuthError::Forbidden("an install pass reaches only the build it was made for"));
@@ -290,7 +304,7 @@ pub fn authenticate_from(settings: &AuthSettings, conn: &Connection, raw_token: 
         settings.signin.log.sign_refused(token.id);
         return Err(AuthError::InactiveToken);
     }
-    rate_limit_check(conn, token.id, now, limit, &room(decision.client(), proven), poll)?;
+    rate_limit_check(conn, token.id, now, limit, &room(decision.client(), of), poll)?;
     Ok(SignedIn { token, kind, client: decision.client().to_string(), rights: Rights::of_decision(decision, older.then_some(newest.rights.as_deref().unwrap_or(""))), until: known.exp })
 }
 
@@ -413,6 +427,19 @@ mod tests {
         }
         assert_eq!(sign_in(&conn, raw_token, now + std::time::Duration::from_millis(30), 3), Err(AuthError::RateLimitExceeded));
         assert!(sign_in(&conn, raw_token, now + crate::clock::secs(61), 3).is_ok());
+    }
+
+    /// The polls of one program are not the requests of another one, however
+    /// the two are called.
+    #[test]
+    fn no_two_programs_share_a_room() {
+        let conn = setup_test_db();
+        let id = store_token(&conn, "koval_test_token_123", "x", &crate::clock::now_stored(), false).unwrap();
+        let now = crate::clock::now();
+        for _ in 0..POLL_LIMIT_FACTOR {
+            rate_limit_check(&conn, id, now, 1, &room("app", Room::Client), true).unwrap();
+        }
+        rate_limit_check(&conn, id, now, 1, &room("app~poll", Room::Client), false).unwrap();
     }
 
     #[test]

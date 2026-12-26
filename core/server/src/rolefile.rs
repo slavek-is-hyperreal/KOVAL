@@ -131,7 +131,11 @@ pub fn reload_logged(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &O
             eprintln!("role file: open codes and invitations of the people of before could not be ended: {e}");
         }
     }
-    if let Err(e) = crate::acts::follow_file(&conn, Some(&oidc.map()), renumbered) {
+    let in_force = oidc.map();
+    if let Err(e) = crate::factors::follow_provider(&conn, &issuer, &in_force.subject_at().join("\n")) {
+        eprintln!("role file: root's command `factor code` goes by the provider of before until the next start: {e}");
+    }
+    if let Err(e) = crate::acts::follow_file(&conn, &issuer, Some(&in_force), renumbered) {
         eprintln!("role file: who counts as an administrator could not be looked at again: {e}");
     }
     let polish = Lang::find("pl").unwrap_or(Lang::ENGLISH);

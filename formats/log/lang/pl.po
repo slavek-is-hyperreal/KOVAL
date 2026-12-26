@@ -401,8 +401,8 @@ msgid "one-time code for a second factor made"
 msgstr "utworzono jednorazowy kod do drugiego składnika"
 
 #: formats/log/src/tell.rs
-msgid "ATTENTION: wrong tries ended the one-time code for a second factor"
-msgstr "UWAGA: błędne próby zakończyły jednorazowy kod do drugiego składnika"
+msgid "ATTENTION: many wrong one-time codes for a second factor"
+msgstr "UWAGA: wiele błędnych jednorazowych kodów do drugiego składnika"
 
 #: formats/log/src/tell.rs
 msgid "ATTENTION: typed a one-time code for a second factor that was made for somebody else"

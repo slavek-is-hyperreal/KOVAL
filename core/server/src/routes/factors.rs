@@ -36,11 +36,13 @@ fn refused(state: &AppState, caller: &Caller, why: No) -> Response {
             r.headers_mut().insert(header::RETRY_AFTER, s.into());
             return r;
         }
+        No::TooMany => return no(StatusCode::CONFLICT, "too_many", "You have ten computers here; remove one first."),
         No::KnownKey => return no(StatusCode::CONFLICT, "known_key", "This key was added before; make a new one."),
         No::Clock { ahead } => (
             Why::WrongProof,
             private(StatusCode::FORBIDDEN, json!({"schema": 1, "code": "KV-A0003", "reason": "clock", "ahead": ahead, "message": "The clock of this computer and that of the server differ too much."})),
         ),
+        No::Program => (Why::NoPermission, no(StatusCode::FORBIDDEN, "program", "Only koval itself can add a computer.")),
         No::Proof => (Why::WrongProof, no(StatusCode::FORBIDDEN, "proof", "The proof does not fit this key, person, name and server address.")),
         No::Code => (Why::WrongCode, no(StatusCode::FORBIDDEN, "code", "This code is not valid for you. Ask for a new one.")),
     };
@@ -76,6 +78,11 @@ struct Add {
 
 /// `POST /factors/computers`: the key of this computer becomes a factor.
 pub async fn add_computer_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, body: Bytes) -> Response {
+    // Not through any other program: whoever takes the sign-in of one could
+    // enrol with a code that the person types there.
+    if caller.client != "koval-cli" {
+        return refused(&state, &caller, No::Program);
+    }
     // The parser's own message could repeat the code.
     let Ok(add) = serde_json::from_slice::<Add>(&body) else { return refused(&state, &caller, No::Form("The JSON body has not the right form.")) };
     let Ok(key) = base64::engine::general_purpose::STANDARD.decode(&add.key) else { return refused(&state, &caller, No::Form("The key is not base64.")) };

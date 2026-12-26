@@ -97,7 +97,7 @@ fn host_name() -> String {
     if name.trim().is_empty() { "computer".into() } else { name.trim().into() }
 }
 
-/// Tries at the code. The server ends a code after five wrong ones.
+/// Tries at the code; then the person had better ask for a new one.
 const TRIES: u32 = 3;
 
 fn add(api: &ApiClient, person: &mut Terminal, view: &FactorsView, configured: &str, file: &Path, name: &str) -> Result<Output, KovalError> {
@@ -170,7 +170,7 @@ fn now() -> i64 {
 }
 
 /// `koval computer list`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Listed {
     pub view: FactorsView,
     /// Id of the key here and the address it was made for.

@@ -111,7 +111,7 @@ impl SignIn {
 
 /// The key of a client address: IPv4 as it is, IPv6 by its /64 (one host
 /// usually has a whole /64).
-fn address_key(ip: IpAddr) -> IpAddr {
+pub(crate) fn address_key(ip: IpAddr) -> IpAddr {
     match ip.to_canonical() {
         IpAddr::V6(v6) => {
             let s = v6.segments();

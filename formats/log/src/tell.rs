@@ -233,7 +233,7 @@ fn what(r: &Record) -> Text {
         "password.wrong" => text!("wrong invitation password"),
         "break_glass.made" => text!("break-glass token made"),
         "factor.code" => text!("one-time code for a second factor made"),
-        "factor.code_ended" => text!("ATTENTION: wrong tries ended the one-time code for a second factor"),
+        "factor.code_tried" => text!("ATTENTION: many wrong one-time codes for a second factor"),
         "factor.code_foreign" => text!("ATTENTION: typed a one-time code for a second factor that was made for somebody else"),
         "factor.added" => match r.what.as_deref() {
             Some("first") => text!("FIRST second factor added"),

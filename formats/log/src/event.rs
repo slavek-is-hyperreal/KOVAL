@@ -335,8 +335,8 @@ events! {
     BreakGlass {} => "break_glass.made", Lasting, Reserve;
     /// A one-time code for setting up a second factor, by its number in the database.
     FactorCode { grant: u64 } => "factor.code", Lasting, Reserve;
-    /// Too many wrong tries of the person ended their code.
-    FactorCodeEnded { grant: u64 } => "factor.code_ended", Lasting, Always;
+    /// Many wrong codes in the name of a person who has an open one.
+    FactorCodeTried { grant: u64 } => "factor.code_tried", Lasting, Always;
     /// Somebody else typed a code that was made for another person.
     FactorCodeForeign { grant: u64 } => "factor.code_foreign", Lasting, Always;
     /// `what`: `first` or `further`; the first one of a person is what somebody
@@ -398,7 +398,7 @@ impl Event {
     pub fn severity(&self) -> Severity {
         use Event::*;
         match self {
-            Refused { .. } | ActDenied { .. } | FactorDenied { .. } | FactorCodeEnded { .. } | FactorCodeForeign { .. } | ActDisowned { .. } | SendRefused { .. } | SignRefused { .. } | LimitHit { .. } | RefusalsCounted { .. } | Recovered { .. } | Restored { .. } => {
+            Refused { .. } | ActDenied { .. } | FactorDenied { .. } | FactorCodeTried { .. } | FactorCodeForeign { .. } | ActDisowned { .. } | SendRefused { .. } | SignRefused { .. } | LimitHit { .. } | RefusalsCounted { .. } | Recovered { .. } | Restored { .. } => {
                 Severity::Warn
             }
             Access { allowed: false, .. } | PluginBlock {} => Severity::Warn,
@@ -478,7 +478,7 @@ impl Event {
             RequestClosed { .. } => "a request for access was closed",
             BreakGlass {} => "a break-glass token was made",
             FactorCode { .. } => "a code for a second factor was made",
-            FactorCodeEnded { .. } => "wrong tries ended a code for a second factor",
+            FactorCodeTried { .. } => "many wrong codes were typed for a second factor",
             FactorCodeForeign { .. } => "a code for a second factor was typed by somebody else",
             FactorAdded { what, .. } => return format!("a second factor was added: {}", what.as_str()),
             FactorDenied { why } => return format!("a second factor was refused: {}", why.word()),
@@ -539,7 +539,7 @@ impl Event {
             Sign { key, sha384 } => (r.key, r.sha384) = (key.as_ref().and_then(text), sha384.as_ref().and_then(dig)),
             FactorAdded { grant, what } => (r.grant, r.what) = (Some(*grant), text(what)),
             FactorDenied { why } => (r.why, r.result) = (word(why.word()), word("refused")),
-            FactorCode { grant } | FactorCodeEnded { grant } | FactorCodeForeign { grant } | CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
+            FactorCode { grant } | FactorCodeTried { grant } | FactorCodeForeign { grant } | CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
             InvitationMade { grant } | InvitationWithdrawn { grant } | RequestMade { grant } | RequestClosed { grant } => r.grant = Some(*grant),
             PasswordWrong {} | BreakGlass {} | RolesRefused {} => {}
             RolesLoaded { sha384, .. } => r.sha384 = sha384.as_ref().and_then(dig),

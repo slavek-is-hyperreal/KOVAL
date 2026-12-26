@@ -138,6 +138,10 @@ impl RoleMap {
     pub fn reads_roles(&self) -> bool {
         !self.provider.map.is_empty()
     }
+    /// Whether a role in a token can give `koval-admin`.
+    pub fn gives_admin_by_token(&self) -> bool {
+        self.provider.map.values().any(|roles| roles.iter().any(|r| r == Bundle::Admin.role()))
+    }
     /// Whether the line of this person in `people` gives `koval-admin`.
     pub fn is_admin_by_file(&self, subject: &str) -> bool {
         self.provider.people.get(subject).is_some_and(|roles| roles.iter().any(|r| r == Bundle::Admin.role()))

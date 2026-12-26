@@ -73,6 +73,8 @@ pub struct Route {
     pub people_only: bool,
     /// Counted in the bucket of cheap status polls.
     pub poll: bool,
+    /// Room of its own in the rate limit for each address.
+    pub by_address: bool,
     pub(crate) handler: fn(MethodFilter) -> MethodRouter<AppState>,
 }
 
@@ -83,7 +85,7 @@ const fn route(
     foreign: Foreign,
     handler: fn(MethodFilter) -> MethodRouter<AppState>,
 ) -> Route {
-    Route { method, path, access, foreign, again: Again::Nothing, contents: false, pass: false, people_only: false, poll: false, handler }
+    Route { method, path, access, foreign, again: Again::Nothing, contents: false, pass: false, people_only: false, poll: false, by_address: false, handler }
 }
 
 impl Route {
@@ -101,6 +103,10 @@ impl Route {
     }
     const fn polled(mut self) -> Route {
         self.poll = true;
+        self
+    }
+    const fn by_address(mut self) -> Route {
+        self.by_address = true;
         self
     }
     const fn again(mut self, again: Again) -> Route {
@@ -242,8 +248,8 @@ pub static ROUTES: &[Route] = &[
     route(POST, "/acts/:number/refuse", Needs(&[("self.read", OWN)]), NotFound, act_refuse).people_only(),
     route(POST, "/acts/:number/disown", Needs(&[("self.read", OWN)]), NotFound, act_disown).people_only(),
     // One's own second factor.
-    route(GET, "/factors", Needs(&[("self.read", OWN)]), NoObject, h!(factors::list_handler)).people_only(),
-    route(POST, "/factors/computers", Needs(&[("self.read", OWN)]), NoObject, factor_add).people_only(),
+    route(GET, "/factors", Needs(&[("self.read", OWN)]), NoObject, h!(factors::list_handler)).people_only().by_address(),
+    route(POST, "/factors/computers", Needs(&[("self.read", OWN)]), NoObject, factor_add).people_only().by_address(),
     // Things of others.
     route(GET, "/admin/jobs", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(jobs::list_jobs_handler)),
     route(GET, "/admin/build/:id/status", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(status::status_handler)).polled(),
@@ -351,7 +357,12 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     let from = caller_address(request.headers(), request.extensions());
     // Nobody outside can put this into a request.
     let proven = request.extensions().get::<crate::acts::factor::Standing>().is_some_and(|s| s.place);
-    let caller = match admit(&state, row, request.headers(), proven) {
+    let room = match (proven, row.by_address) {
+        (_, true) => auth::Room::At(crate::signin::address_key(from)),
+        (true, _) => auth::Room::Proven,
+        _ => auth::Room::Client,
+    };
+    let caller = match admit(&state, row, request.headers(), room) {
         Ok(caller) => caller,
         Err(refusal) => {
             // A valid token without any role is nobody KOVAL knows (401 is
@@ -428,7 +439,7 @@ struct NoRole;
 
 /// Signs the request in and checks its row, before the body is read.
 #[allow(clippy::result_large_err)]
-fn admit(state: &AppState, row: &Route, headers: &HeaderMap, proven: bool) -> Result<Caller, Response> {
+fn admit(state: &AppState, row: &Route, headers: &HeaderMap, room: auth::Room) -> Result<Caller, Response> {
     let Needs(needs) = row.access else { return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response()) };
     let raw = headers
         .get(header::AUTHORIZATION)
@@ -440,7 +451,7 @@ fn admit(state: &AppState, row: &Route, headers: &HeaderMap, proven: bool) -> Re
         let pass = passes::pass_of(state, &conn, raw, row.poll)?;
         Caller { id: pass.owner, name: String::new(), kind: Kind::Pass, client: String::new(), rights: Rights::of_pass(), others: false, until: None, pass: Some(pass) }
     } else {
-        let who = auth::authenticate_from(&state.auth, &conn, raw, crate::clock::now(), state.rate_limit_limit, row.poll, proven).map_err(|e| {
+        let who = auth::authenticate_from(&state.auth, &conn, raw, crate::clock::now(), state.rate_limit_limit, row.poll, room).map_err(|e| {
             let mut response = auth::error_response(&e);
             if matches!(e, auth::AuthError::Forbidden(_)) {
                 response.extensions_mut().insert(NoRole);
