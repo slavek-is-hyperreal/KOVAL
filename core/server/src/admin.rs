@@ -104,7 +104,10 @@ pub fn check_config() -> i32 {
 /// that no server reads would look like help and be none.
 pub(crate) fn open_existing(path: &str) -> Result<rusqlite::Connection, Box<dyn std::error::Error>> {
     let no = |why: String| format!("KOVAL_DB={path}: {why}. Name the database of the running server (KOVAL_DB in its settings).\nKOVAL_DB={path}: to nie jest baza działającego serwera. Podaj tę z jego ustawień (KOVAL_DB).");
-    let is_ours = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    // For writing, but never a new file: after a server that was killed while it
+    // wrote, SQLite first takes the half change back, and cannot do that when
+    // the file is opened for reading only.
+    let is_ours = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
         .and_then(|c| c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('tokens', 'jobs')", [], |r| r.get::<_, i64>(0)))
         .map_err(|e| no(e.to_string()))?;
     if is_ours != 2 {
