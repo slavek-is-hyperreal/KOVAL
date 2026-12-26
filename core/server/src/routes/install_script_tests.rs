@@ -70,7 +70,7 @@ fn alone(shell: Shell, before: &[&str]) -> Command {
 }
 
 /// A run on a busy machine takes some seconds. One that takes this long never ends.
-const LIMIT: Duration = Duration::from_secs(180);
+pub(crate) const LIMIT: Duration = Duration::from_secs(180);
 
 fn end_group(child: &mut Child) {
     Command::new("sh").args(["-c", &format!("kill -s KILL -- -{}", child.id())]).stderr(Stdio::null()).status().ok();
