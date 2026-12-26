@@ -763,6 +763,15 @@ rate limit of their own for each address they are called from.
 | `GET /factors` | `self.read` (`koval-read`) | `address`: the one that stands in every proof for this server; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
 | `POST /factors/computers` | `self.read`, only through `koval` (client `koval-cli`) | **201** with the `id` of the new factor |
 
+| `POST /parts` | `self.read`, only through `koval` | **201** with `level`, `until`, `idle` (seconds): the administrator's part is open for a fresh key |
+| `DELETE /parts` | a request signed by the part | **204**: this part is closed |
+
+**Signed requests.** `POST /parts` takes `key` (a fresh public key), `level` (`full` or `read`) and `proof` (of an added
+computer, act `open`). Requests may then carry the header `koval-proof` with that key's signature of method, path with
+query, body, time, token and server address. Without the header a request is what it always was. With it everything
+must be right, else **403**: `part` (not open), `proof` (does not fit, or used before), `clock`; `read_only` when the part
+was opened for reading. A signature is good once and for 60 seconds. `GET /whoami` shows the open part as `part`.
+
 A factor has `id`, `kind` (`computer`), `name`, `key` (its key id), `made_at`, `used_at` (or `null`) and `works`: `false`
 when it was made for another address than the server has now.
 
