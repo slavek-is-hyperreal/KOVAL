@@ -208,7 +208,7 @@ async fn no_filter_and_no_cursor_leads_to_lines_of_others() {
         (format!("/events?limit=1&event=job.created&cursor={mine}"), ALICE),
         (format!("/events?limit=1&foreign=1&cursor={mine}"), ALICE),
         (format!("/build/{job}/events?limit=1&cursor={mine}"), ALICE),
-        (format!("/events?cursor=A{}", &mine[1..]), ALICE),
+        (format!("/events?cursor={}{}", if mine.starts_with('A') { "B" } else { "A" }, &mine[1..]), ALICE),
         ("/events?cursor=".to_string(), ALICE),
         ("/events?cursor=%00".to_string(), ALICE),
     ] {
