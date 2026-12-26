@@ -1007,6 +1007,7 @@ dependencies = [
  "jiff",
  "koval-lang",
  "koval-plugin-format",
+ "libc",
  "serde",
  "serde_json",
  "sha2",

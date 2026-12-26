@@ -490,13 +490,24 @@ pub(super) fn sandbox_args() -> Vec<String> {
 }
 
 /// Hands open files on to the program that `command` starts, under the same
-/// numbers. Only there: no program that another thread starts gets them.
+/// numbers, and no other: also not one that this process got from the program
+/// that started it. Only there: no program that another thread starts gets them.
 pub(super) fn hand_on(command: &mut Command, fds: Vec<i32>) {
     use std::os::unix::process::CommandExt;
     // SAFETY: fcntl may be called between fork and exec; whoever calls keeps
     // the files open until the program was started.
     unsafe {
         command.pre_exec(move || {
+            if libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC) != 0 {
+                // Linux before 5.11.
+                let mut most = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+                if libc::getrlimit(libc::RLIMIT_NOFILE, &mut most) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                for fd in 3..i32::try_from(most.rlim_cur).unwrap_or(i32::MAX) {
+                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                }
+            }
             for fd in &fds {
                 if libc::fcntl(*fd, libc::F_SETFD, 0) != 0 {
                     return Err(std::io::Error::last_os_error());

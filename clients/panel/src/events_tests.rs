@@ -149,7 +149,7 @@ async fn the_owner_of_a_build_reads_its_events() {
         s = r.click(1, "ev_lang", json!({})).await;
     }
     assert_eq!((&s["ev_mode"], cell(&s, 0, 2), cell(&s, 1, 2)), (&json!("build"), "build queued".into(), "build done in 2 min 5 s (2.0 KiB)".into()));
-    assert!(s["ev_head"].as_str().unwrap().contains("a/widget"));
+    assert!(s["ev_head"].as_str().unwrap().contains("\"a/widget\""));
     // No way from here to the lines of others.
     let one = r.click(1, "ev_pick:0", json!({})).await;
     assert_eq!((&one["ev_has_person"], &one["ev_has_job"], &one["ev_has_kind"]), (&json!(false), &json!(false), &json!(false)));
