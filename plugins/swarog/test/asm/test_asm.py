@@ -262,7 +262,7 @@ class Asm(unittest.TestCase):
                      "call 1f\n1: popl %edx\nleal v-1b(%edx), %ecx\n" + site + after + "v: .long 42\n",
                      "call 1f\n1: popl %edx\naddl $OFF, %edx\n" + site + "movl (%edx), %eax\nret\n.long 42\n.set OFF, 15\n",
                      "call 1f\n1: nop\npopl %edx\n" + site + after,
-                     "call 1f\n1: popl %edx\n" + site + "pushl 9(%edx,%ecx)\npopl %eax\nret\n.long 42\n"):
+                     "call 1f\n1: popl %edx\n" + site + "pushl 9(%edx,%ecx)\npopl %edx\nmovl %edx, %eax\nret\n.long 42\n"):
             self.refused(text, hand, "--32", cpu="pentium4")
 
     def test_ordinary_functions_are_followed(self):
