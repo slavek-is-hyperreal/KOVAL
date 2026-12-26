@@ -192,6 +192,7 @@
         "factor.code_foreign",
         "factor.added",
         "factor.denied",
+        "part.opened",
         "account.unblocked",
         "roles.loaded",
         "roles.refused",
