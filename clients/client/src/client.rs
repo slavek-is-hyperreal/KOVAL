@@ -110,6 +110,55 @@ pub struct FactorView {
     pub works: bool,
 }
 
+/// A text of the server in both languages.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Both {
+    pub en: String,
+    pub pl: String,
+}
+
+/// `POST /acts`: a wish that waits.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskedAct {
+    pub act: String,
+    pub number: String,
+    pub status: String,
+    pub text: Both,
+    pub link: Option<String>,
+    pub until: String,
+}
+
+/// A line of `GET /acts`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WaitingAct {
+    pub number: String,
+    pub act: String,
+    /// The name its program gave, and whether the program proved it.
+    pub client: String,
+    pub proven: bool,
+    pub address: String,
+    pub asked_at: String,
+}
+
+/// The text a person approves, exactly as the server sent it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShownAct {
+    pub number: String,
+    pub snapshot: String,
+    pub word: String,
+    pub text: Both,
+    #[serde(default)]
+    pub address: String,
+    pub until: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum ApprovedAct {
+    Done,
+    /// Nothing was done: this is the text now.
+    Changed(Box<ShownAct>),
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Part {
     /// `full` or `read`.
@@ -358,6 +407,10 @@ fn check(resp: Response) -> Result<Response, KovalError> {
     Err(KovalError::from_http(status, &body, retry_after))
 }
 
+fn read_as<R: DeserializeOwned>(v: serde_json::Value) -> Result<R, KovalError> {
+    serde_json::from_value(v).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("failed to parse response JSON: {e}", e)))
+}
+
 /// `limit`: see [`answer`].
 fn parse<R: DeserializeOwned>(resp: Response, limit: Limit) -> Result<R, KovalError> {
     // Read first: a body cut off on the way is a network fault, not an answer
@@ -602,6 +655,68 @@ impl ApiClient {
             Some("proof") => Ok(Opened::NotKnown),
             _ => Err(KovalError::from_http(status, &said, None)),
         }
+    }
+
+    /// An answer about an act. A refusal is shown in the person's language
+    /// where the server says it in both.
+    fn of_act(&self, resp: Response) -> Result<Result<serde_json::Value, (serde_json::Value, KovalError)>, KovalError> {
+        let resp = redirect::refuse(resp, Setting::Server)?;
+        if resp.status().is_success() {
+            return parse(self.changed(resp)?, DOCUMENT).map(Ok);
+        }
+        let (status, retry) = (resp.status().as_u16(), resp.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()?.parse().ok()));
+        let said = answer::refusal(resp);
+        let v: serde_json::Value = serde_json::from_str(&said).unwrap_or_default();
+        let mut e = KovalError::from_http(status, &said, retry);
+        if let Some(t) = v["text"][crate::lang::current().code()].as_str().filter(|_| v["reason"] != "changed") {
+            e = e.shown_as(crate::lang::Text::verbatim(crate::text::plain(t)));
+        }
+        Ok(Err((v, e)))
+    }
+
+    pub fn ask_act(&self, act: &str, object: &str, values: &serde_json::Value) -> Result<AskedAct, KovalError> {
+        let body = serde_json::json!({ "act": act, "object": object, "values": values });
+        let v = self.of_act(self.send(self.client.post(self.url("/acts")).json(&body))?)?.map_err(|e| e.1)?;
+        read_as(v)
+    }
+
+    /// The word for how an act stands, for the program that asked.
+    pub fn act_status(&self, number: &str) -> Result<String, KovalError> {
+        let v: serde_json::Value = self.get(&format!("/acts/{number}"), ONE)?;
+        Ok(v["status"].as_str().unwrap_or_default().to_string())
+    }
+
+    /// What waits for this person; `None` without an open part.
+    pub fn waiting_acts(&self) -> Result<Option<Vec<WaitingAct>>, KovalError> {
+        match self.of_act(self.send(self.client.get(self.url("/acts")))?)? {
+            Ok(mut v) => read_as(v["acts"].take()).map(Some),
+            Err((v, _)) if v["reason"] == "place" => Ok(None),
+            Err((_, e)) => Err(e),
+        }
+    }
+
+    pub fn show_act(&self, number: &str) -> Result<ShownAct, KovalError> {
+        let resp = self.send(self.client.post(self.url(&format!("/acts/{number}/show"))).json(&serde_json::json!({})))?;
+        read_as(self.of_act(resp)?.map_err(|e| e.1)?)
+    }
+
+    /// `proof`: made over just the texts in `shown`.
+    pub fn approve_act(&self, number: &str, shown: &ShownAct, word: &str, proof: &str) -> Result<ApprovedAct, KovalError> {
+        let body = serde_json::json!({ "snapshot": shown.snapshot, "word": word, "proof": { "computer": proof } });
+        // It forces lines to disk and may move many files.
+        let resp = self.send(self.client.post(self.url(&format!("/acts/{number}/approve"))).timeout(Duration::from_secs(120)).json(&body))?;
+        match self.of_act(resp)? {
+            Ok(_) => Ok(ApprovedAct::Done),
+            Err((v, _)) if v["reason"] == "changed" => read_as(v).map(|s| ApprovedAct::Changed(Box::new(s))),
+            Err((_, e)) => Err(e),
+        }
+    }
+
+    /// "Refuse", or with `disown` "I did not ask for this".
+    pub fn end_act(&self, number: &str, disown: bool) -> Result<(), KovalError> {
+        let what = if disown { "disown" } else { "refuse" };
+        let resp = self.send(self.client.post(self.url(&format!("/acts/{number}/{what}"))).json(&serde_json::json!({})))?;
+        self.of_act(resp)?.map(drop).map_err(|e| e.1)
     }
 
     /// `DELETE /factors/{id}`: needs the open part.

@@ -182,7 +182,7 @@ fn add(api: &ApiClient, person: &mut Terminal, view: &FactorsView, configured: &
     Ok(Output::ComputerAdded { name: name.to_string(), server: server.clone(), key: id, file: file.display().to_string() })
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().and_then(|d| i64::try_from(d.as_secs()).ok()).unwrap_or(0)
 }
 

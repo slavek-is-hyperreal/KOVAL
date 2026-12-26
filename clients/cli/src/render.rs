@@ -42,6 +42,9 @@ pub enum Output {
     ComputerAdded { name: String, server: String, key: String, file: String },
     Factors(Box<crate::computer::Listed>),
     ComputerRemoved { id: i64, key_deleted: bool },
+    Acts(Vec<koval_client::client::WaitingAct>),
+    ActAsked(koval_client::client::AskedAct),
+    ActEnded(crate::approve::Ended),
     Unlocked { server: String, part: koval_client::client::Part },
     Locked { was_open: bool },
     WebhookCreated(Value),
@@ -280,6 +283,9 @@ impl Output {
             Output::ComputerAdded { .. } => "computer_added",
             Output::Factors(_) => "factors",
             Output::ComputerRemoved { .. } => "computer_removed",
+            Output::Acts(_) => "acts",
+            Output::ActAsked(_) => "act_asked",
+            Output::ActEnded(_) => "act_ended",
             Output::Unlocked { .. } => "unlocked",
             Output::Locked { .. } => "locked",
             Output::WebhookCreated(_) => "webhook_created",
@@ -327,6 +333,9 @@ impl Output {
             Output::ComputerAdded { name, server, key, file } => json!({ "name": name, "server": server, "key": key, "file": file }),
             Output::Factors(l) => l.json(),
             Output::ComputerRemoved { id, key_deleted } => json!({ "id": id, "key_deleted": key_deleted }),
+            Output::Acts(v) => json!({ "count": v.len(), "acts": v }),
+            Output::ActAsked(a) => json!(a),
+            Output::ActEnded(e) => json!({ "number": e.number, "status": e.status }),
             Output::Unlocked { server, part } => json!({ "server": server, "level": part.level, "until": part.until, "idle": part.idle }),
             Output::Locked { was_open } => json!({ "was_open": was_open }),
             Output::WebhookCreated(v) => json!({ "webhook": v }),
@@ -436,6 +445,14 @@ impl Output {
             Output::ComputerAdded { name, server, key, file } => tr!("This computer ({name}) is your second factor at {server} now.\nKey {key}\nIt lies locked in {file}. Nobody can reset its password: if you forget it, add this computer again.\n", name, server, key, file),
             Output::ComputerRemoved { id, key_deleted: true } => tr!("Removed: {id}. The key on this computer is deleted.\n", id),
             Output::ComputerRemoved { id, key_deleted: false } => tr!("Removed: {id}. Its key file, if there is one, opens nothing any more.\n", id),
+            Output::Acts(v) if v.is_empty() => tr!("Nothing waits for your approval.\n"),
+            Output::Acts(v) => {
+                let rows = v.iter().map(crate::approve::row).collect();
+                table(&[word!("NUMBER"), word!("ACT"), word!("PROGRAM"), word!("ADDRESS"), word!("ASKED AT")], rows, &[0, 0, 40, 0, 0], p, |_, c| c.to_string())
+                    + &tr!("A ? stands behind a program that has not proven its name. To read and decide: koval approve NUMBER\n")
+            }
+            Output::ActAsked(a) => crate::approve::asked_human(a),
+            Output::ActEnded(e) => e.to_human(),
             Output::Unlocked { server, part } => {
                 let (until, minutes) = (crate::one_line(&part.until), part.idle / 60);
                 tr!("The administrator's part of {server} is open. It ends after {minutes} minutes without use, at {until} at the latest, or with: koval lock\n", server, minutes, until)
