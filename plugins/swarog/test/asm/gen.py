@@ -134,7 +134,8 @@ with open(os.path.join(OUT, "cases.s"), "w") as f:
     # P##name by the assembler: --defsym cannot rename, so two prefixes are written as text.
     f.write("\t.text\n")
     for i, c in enumerate(cases):
-        f.write("@P@%d:\t%s\n\tjmp asm_done\n" % (i, c[0]))
+        # nop: an instruction with an operand in memory whose own address is in a table stays
+        f.write("@P@%d:\tnop\n\t%s\n\tjmp asm_done\n" % (i, c[0]))
     f.write("\t.section .rodata\n\t.p2align 3\n\t.globl @P@cases\n@P@cases:\n")
     for i in range(len(cases)):
         f.write("\t%s @P@%d\n" % (".quad" if BITS == 64 else ".long", i))
