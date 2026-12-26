@@ -1059,3 +1059,56 @@ async fn administrators_follow_the_role_file() {
     file.reload(&v, &conn).unwrap();
     assert_eq!(admins(), Vec::<i64>::new());
 }
+
+/// What root's command and the next start read about the provider follows a
+/// reload, so that a start after it takes nobody for renumbered.
+#[tokio::test]
+async fn a_reload_is_known_to_the_next_start() {
+    let mut content = google(json!([person("ada", &["koval-admin"])]));
+    let file = File::new(&content);
+    let v = file.verifier();
+    let conn = db::init_db(":memory:").unwrap();
+    crate::factors::start(&conn, &file.dir, GOOGLE, "sub", 8080, &|_| None).unwrap();
+    let conn = Mutex::new(conn);
+    content["providers"][0]["subject_at"] = json!(["employee"]);
+    content["providers"][0]["subject_never_reused"] = json!(true);
+    file.write(&content);
+    file.reload(&v, &conn).unwrap();
+    let conn = conn.into_inner().unwrap();
+    let id = db::upsert_principal(&conn, GOOGLE, "ada", db::KIND_PERSON, "oidc:x", "t").unwrap().0.id;
+    crate::acts::note_person(&conn, id, true, "rights.grant:all").unwrap();
+    let facts = crate::factors::Facts::read(&conn).unwrap().unwrap();
+    assert_eq!((facts.issuer.as_str(), facts.subject_at.as_str()), (GOOGLE, "employee"));
+}
+
+/// Only people of the provider in force, with a role that still gives it, are
+/// administrators that remain.
+#[tokio::test]
+async fn administrators_are_of_the_provider_and_the_map_in_force() {
+    let conn = Mutex::new(db::init_db(":memory:").unwrap());
+    let admin = |issuer: &str, sub: &str| {
+        let c = conn.lock().unwrap();
+        let id = db::upsert_principal(&c, issuer, sub, db::KIND_PERSON, "oidc:x", "t").unwrap().0.id;
+        crate::acts::note_person(&c, id, true, "rights.grant:all").unwrap();
+        id
+    };
+    let admins = || -> Vec<i64> {
+        let c = conn.lock().unwrap();
+        let mut s = c.prepare("SELECT person FROM act_people WHERE admin = 1 ORDER BY person").unwrap();
+        let rows = s.query_map([], |r| r.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    let mut content = microsoft();
+    let ours = content["providers"][0]["issuer"].as_str().unwrap().to_string();
+    let file = File::new(&content);
+    let v = file.verifier();
+    let (_old, ada) = (admin("https://old.example", "ada"), admin(&ours, "ada"));
+    file.reload(&v, &conn).unwrap();
+    assert_eq!(admins(), [ada], "the other provider's people cannot sign in");
+    // No role of the token gives it any more, only the file's line of eva.
+    content["providers"][0]["map"] = json!([{"provider_role": "Koval.Admin", "koval_roles": ["koval-build"]}]);
+    content["providers"][0]["people"] = json!([person("eva", &["koval-admin"])]);
+    file.write(&content);
+    file.reload(&v, &conn).unwrap();
+    assert_eq!(admins(), Vec::<i64>::new());
+}

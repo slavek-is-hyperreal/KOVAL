@@ -415,6 +415,19 @@ mod tests {
         assert!(sign_in(&conn, raw_token, now + crate::clock::secs(61), 3).is_ok());
     }
 
+    /// The polls of one program are not the requests of another one, however
+    /// the two are called.
+    #[test]
+    fn no_two_programs_share_a_room() {
+        let conn = setup_test_db();
+        let id = store_token(&conn, "koval_test_token_123", "x", &crate::clock::now_stored(), false).unwrap();
+        let now = crate::clock::now();
+        for _ in 0..POLL_LIMIT_FACTOR {
+            rate_limit_check(&conn, id, now, 1, &room("app", false), true).unwrap();
+        }
+        rate_limit_check(&conn, id, now, 1, &room("app~poll", false), false).unwrap();
+    }
+
     #[test]
     fn a_generated_token_carries_its_key_and_a_row_without_an_end_is_refused() {
         let conn = setup_test_db();

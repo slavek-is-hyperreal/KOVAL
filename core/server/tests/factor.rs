@@ -20,6 +20,7 @@ impl Dir {
         for sub in ["db", "tmp", "jobs", "artifacts", "keys"] {
             std::fs::create_dir_all(dir.join(sub)).unwrap();
         }
+        std::fs::set_permissions(dir.join("keys"), std::fs::Permissions::from_mode(0o700)).unwrap();
         Dir(dir)
     }
 
@@ -308,4 +309,74 @@ fn a_database_no_new_server_has_opened_is_said() {
     d.db().execute_batch("DROP TABLE IF EXISTS server_facts;").unwrap();
     let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
     assert!(!good && said.contains("start"), "{said}");
+}
+
+/// A key that somebody else could have put there, or can read, is not taken,
+/// neither by the first start nor by root's command.
+#[test]
+fn a_key_that_is_not_the_servers_alone_is_not_taken() {
+    let mode = |p: &std::path::Path, m| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    for how in ["readable by others", "a link", "in a folder others can write"] {
+        let d = Dir::new();
+        let (keys, key) = (d.0.join("keys"), d.0.join("keys/factor.key"));
+        let planted = d.0.join("planted");
+        std::fs::write(&planted, [7u8; 32]).unwrap();
+        mode(&planted, 0o600);
+        if how == "a link" {
+            std::os::unix::fs::symlink(&planted, &key).unwrap();
+        } else {
+            std::fs::copy(&planted, &key).unwrap();
+            mode(&key, if how == "readable by others" { 0o644 } else { 0o600 });
+            mode(&keys, if how == "readable by others" { 0o700 } else { 0o770 });
+        }
+        let (server, said) = Server::start(&d, &[]);
+        assert!(said.contains("factor.key"), "{how}: {said}");
+        let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
+        assert!(!good, "{how}: {said}");
+        drop(server);
+    }
+}
+
+/// The database belongs to the service, the command to root: what stands
+/// there is checked before root reads it on a terminal.
+#[test]
+fn the_command_shows_nothing_strange_from_the_database() {
+    let d = Dir::new();
+    drop(Server::start(&d, &[]));
+    let set = |names: &str, value: &str| {
+        let c = d.db();
+        let before: Vec<(String, String)> =
+            c.prepare("SELECT name, value FROM server_facts").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+        c.execute(&format!("UPDATE server_facts SET value = ?1 WHERE name IN ({names})"), [value]).unwrap();
+        before
+    };
+    for (names, value) in [
+        ("'tunnel', 'listens'", "ssh -o ProxyCommand=id SERVER"),
+        ("'address'", "http://evil.invalid"),
+        ("'issuer'", "https://id.example/\u{1b}[31mred"),
+        ("'issuer'", "https://id.example/\u{202e}der"),
+    ] {
+        let before = set(names, value);
+        let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
+        assert!(!said.contains("ProxyCommand") && !said.contains("evil") && !said.contains('\u{1b}') && !said.contains('\u{202e}'), "{names}: {said}");
+        assert!(!good, "{names}: {said}");
+        for (name, value) in before {
+            d.db().execute("UPDATE server_facts SET value = ?2 WHERE name = ?1", [name, value]).unwrap();
+        }
+    }
+    assert!(d.admin_bare(&["factor", "code", "--person", "ada-1"]).0);
+}
+
+/// An address that cannot stand in proofs is said, not passed over.
+#[test]
+fn an_address_that_proofs_cannot_name_is_said() {
+    let d = Dir::new();
+    for (address, said_it) in [("https://Koval.Example:443", true), ("http://192.168.1.5:8080", true), ("https://koval.example", false), ("http://localhost:8080", false)] {
+        let (server, said) = Server::start(&d, &[("KOVAL_PUBLIC_URL", address)]);
+        assert_eq!(said.contains("second factor"), said_it, "{address}: {said}");
+        drop(server);
+    }
+    // Any name of this computer needs a tunnel from another one.
+    let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
+    assert!(good && said.contains("http://localhost:8080") && said.contains("ssh -L"), "{said}");
 }
