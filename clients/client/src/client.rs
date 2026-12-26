@@ -1,3 +1,4 @@
+use crate::answer::{self, Limit, DOCUMENT, LIST, LOG, ONE};
 use crate::error::{ErrorCode, KovalError};
 use crate::redirect::{self, Setting};
 use crate::text;
@@ -273,14 +274,15 @@ fn check(resp: Response) -> Result<Response, KovalError> {
         .get(reqwest::header::RETRY_AFTER)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<u64>().ok());
-    let body = resp.text().unwrap_or_default();
+    let body = answer::refusal(resp);
     Err(KovalError::from_http(status, &body, retry_after))
 }
 
-fn parse<R: DeserializeOwned>(resp: Response) -> Result<R, KovalError> {
+/// `limit`: see [`answer`].
+fn parse<R: DeserializeOwned>(resp: Response, limit: Limit) -> Result<R, KovalError> {
     // Read first: a body cut off on the way is a network fault, not an answer
     // that cannot be understood.
-    let body = resp.bytes().map_err(net_err)?;
+    let body = answer::whole(resp, limit, net_err)?;
     serde_json::from_slice(&body).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("failed to parse response JSON: {e}", e)))
 }
 
@@ -348,11 +350,11 @@ impl ApiClient {
     }
 
     fn post<T: Serialize, R: DeserializeOwned>(&self, path: &str, body: &T) -> Result<R, KovalError> {
-        parse(self.changed(self.client.post(self.url(path)).json(body).send().map_err(net_err)?)?)
+        parse(self.changed(self.client.post(self.url(path)).json(body).send().map_err(net_err)?)?, ONE)
     }
 
-    pub(crate) fn get<R: DeserializeOwned>(&self, path: &str) -> Result<R, KovalError> {
-        parse(check(self.client.get(self.url(path)).send().map_err(net_err)?)?)
+    pub(crate) fn get<R: DeserializeOwned>(&self, path: &str, limit: Limit) -> Result<R, KovalError> {
+        parse(check(self.client.get(self.url(path)).send().map_err(net_err)?)?, limit)
     }
 
     fn delete(&self, path: &str) -> Result<(), KovalError> {
@@ -362,7 +364,7 @@ impl ApiClient {
     /// Principals of the identity provider (blocked ones too) and the live
     /// break-glass token (administrators only).
     pub fn list_tokens(&self) -> Result<Vec<TokenRecord>, KovalError> {
-        self.get("/admin/tokens")
+        self.get("/admin/tokens", LIST)
     }
 
     /// Unblocks a blocked principal (admin). Anything else is refused (400).
@@ -376,11 +378,11 @@ impl ApiClient {
 
     /// The last 50 jobs: one's own, or everybody's ([`Self::of_everybody`]).
     pub fn list_jobs(&self) -> Result<Vec<JobSummary>, KovalError> {
-        self.get(&format!("{}/jobs", self.jobs))
+        self.get(&format!("{}/jobs", self.jobs), LIST)
     }
 
     pub fn job_status(&self, job_id: &str) -> Result<JobStatusView, KovalError> {
-        self.get(&self.job_path(job_id, "status")?)
+        self.get(&self.job_path(job_id, "status")?, DOCUMENT)
     }
 
     /// `GET /guard/status`: the advisories on the server.
@@ -409,13 +411,14 @@ impl ApiClient {
 
     /// `POST /build/{id}/cancel`.
     pub fn cancel_job(&self, job_id: &str) -> Result<CancelAnswer, KovalError> {
-        parse(self.changed(self.client.post(self.url(&self.job_path(job_id, "cancel")?)).send().map_err(net_err)?)?)
+        parse(self.changed(self.client.post(self.url(&self.job_path(job_id, "cancel")?)).send().map_err(net_err)?)?, ONE)
     }
 
     /// `GET /build/{id}/log`: the stored log of a job (text).
     pub fn job_log(&self, job_id: &str) -> Result<String, KovalError> {
         let resp = self.stream_client.get(self.url(&self.job_path(job_id, "log")?)).timeout(Duration::from_secs(120)).send().map_err(net_err)?;
-        check(resp)?.text().map_err(net_err)
+        let log = answer::whole(check(resp)?, LOG, net_err)?;
+        Ok(String::from_utf8(log).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
     }
 
     /// `GET /build/{id}/log/stream`, resuming after the event
@@ -446,7 +449,7 @@ impl ApiClient {
 
     /// `GET /build/{id}/provenance`: the signed provenance bundle of a job.
     pub fn provenance_bundle(&self, job_id: &str) -> Result<koval_provenance::bundle::Bundle, KovalError> {
-        self.get(&self.job_path(job_id, "provenance")?)
+        self.get(&self.job_path(job_id, "provenance")?, DOCUMENT)
     }
 
     /// Whatever the server answers, an error does not repeat `secret`.
@@ -460,7 +463,7 @@ impl ApiClient {
     }
 
     pub fn list_install_codes(&self) -> Result<Vec<InstallGrant>, KovalError> {
-        self.get("/install-codes")
+        self.get("/install-codes", LIST)
     }
 
     /// Ends a code or pass of one's own; the build it made stops.
@@ -469,7 +472,7 @@ impl ApiClient {
     }
 
     pub fn list_webhooks(&self) -> Result<Vec<WebhookRecord>, KovalError> {
-        self.get("/webhooks")
+        self.get("/webhooks", LIST)
     }
 
     pub fn delete_webhook(&self, id: i64) -> Result<(), KovalError> {
@@ -485,7 +488,7 @@ impl ApiClient {
     /// (at most after 600 s).
     pub fn plan(&self, req: &schema::JobRequest) -> Result<schema::plan::BuildPlan, KovalError> {
         let resp = self.client.post(self.url("/plan")).timeout(Duration::from_secs(630)).json(req).send().map_err(net_err)?;
-        parse(check(resp)?)
+        parse(check(resp)?, DOCUMENT)
     }
 
     pub fn upload_pgo_profiles(&self, instrument_job_id: &str, files: Vec<(String, Vec<u8>)>) -> Result<PgoUploadResponse, KovalError> {
@@ -500,7 +503,7 @@ impl ApiClient {
             .multipart(form)
             .send()
             .map_err(net_err)?;
-        parse(self.changed(resp)?)
+        parse(self.changed(resp)?, ONE)
     }
 }
 
@@ -551,6 +554,136 @@ mod tests {
             assert_eq!(own.job_path(bad, "status").unwrap_err().code, ErrorCode::UsageGeneric, "{bad}");
         }
         assert_eq!(own.of_everybody(true).job_path("a-1", "log/stream").unwrap(), "/admin/build/a-1/log/stream");
+    }
+
+    /// A server that answers one request with `before`, blanks up to `size`
+    /// bytes and `after`. The second value: how many bytes it could send.
+    fn answers(status: &str, before: &'static str, size: usize, after: &'static str, with_length: bool) -> (String, std::thread::JoinHandle<usize>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let length = if with_length { format!("content-length: {size}\r\n") } else { String::new() };
+        let head = format!("HTTP/1.1 {status}\r\nconnection: close\r\n{length}\r\n");
+        let sender = std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            // Nobody reads and nobody hangs up: that is a failure, not a wait.
+            c.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            let gone = |e: &std::io::Error| assert!(!matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut), "the client kept the connection");
+            let mut asked = Vec::new();
+            while !asked.windows(4).any(|w| w == b"\r\n\r\n") {
+                let mut part = [0u8; 4096];
+                match c.read(&mut part).unwrap() {
+                    0 => return 0,
+                    n => asked.extend_from_slice(&part[..n]),
+                }
+            }
+            let blanks = vec![b' '; 64 * 1024];
+            let mut sent = 0;
+            if let Err(e) = c.write_all(head.as_bytes()).and_then(|()| c.write_all(before.as_bytes())) {
+                gone(&e);
+                return sent;
+            }
+            sent += before.len();
+            while sent < size - after.len() {
+                let n = blanks.len().min(size - after.len() - sent);
+                if let Err(e) = c.write_all(&blanks[..n]) {
+                    gone(&e);
+                    return sent;
+                }
+                sent += n;
+            }
+            c.write_all(after.as_bytes()).map_or(sent, |()| size)
+        });
+        (url, sender)
+    }
+
+    const MIB: usize = 1 << 20;
+
+    #[test]
+    fn an_answer_larger_than_any_real_one_is_not_read_to_its_end() {
+        type Call = fn(&ApiClient) -> Result<(), KovalError>;
+        let calls: [(&str, usize, Call); 5] = [
+            ("one thing", 1, |c| c.cancel_job("j1").map(drop)),
+            ("a list", 32, |c| c.list_webhooks().map(drop)),
+            ("a page of events", 32, |c| c.events(&Default::default(), None).map(drop)),
+            ("a document", 64, |c| c.job_status("j1").map(drop)),
+            ("a log", 16, |c| c.job_log("j1").map(drop)),
+        ];
+        for (what, limit, call) in calls {
+            for with_length in [true, false] {
+                let size = (limit + 24) * MIB;
+                let (url, sender) = answers("200 OK", "", size, "", with_length);
+                let e = call(&ApiClient::new(Some(url), &StaticToken(Some("t".into()))).unwrap()).unwrap_err();
+                assert_eq!(e.code, ErrorCode::BadResponse, "{what}: {e}");
+                assert!(e.message.contains(&format!("larger than {limit} MiB")), "{what}: {e}");
+                assert!(sender.join().unwrap() < size, "{what}");
+            }
+        }
+        let (url, sender) = answers("200 OK", "", 24 * MIB, "", false);
+        let e = crate::verify::fetch_key_list(&url).unwrap_err();
+        assert!(e.code == ErrorCode::BadResponse && e.message.contains("larger than 1 MiB"), "{e}");
+        assert!(sender.join().unwrap() < 24 * MIB);
+    }
+
+    #[test]
+    fn a_refusal_is_told_from_the_start_of_its_text() {
+        for of_keys in [false, true] {
+            let (url, sender) = answers("503 Service Unavailable", "the disk is full", 24 * MIB, "", false);
+            let e = match of_keys {
+                true => crate::verify::fetch_key_list(&url).unwrap_err(),
+                false => ApiClient::new(Some(url), &StaticToken(Some("t".into()))).unwrap().list_webhooks().unwrap_err(),
+            };
+            assert!(e.http_status == Some(503) && e.message.contains("the disk is full"), "{e}");
+            assert!(sender.join().unwrap() < 24 * MIB, "read to the end");
+        }
+    }
+
+    #[test]
+    fn a_large_answer_within_its_limit_is_read() {
+        let client = |url| ApiClient::new(Some(url), &StaticToken(Some("t".into()))).unwrap();
+        let (url, _) = answers("200 OK", "[", 24 * MIB, "]", true);
+        assert_eq!(client(url).list_webhooks().unwrap(), []);
+        let (url, _) = answers("200 OK", "start", 9 * MIB, "end", false);
+        let log = client(url).job_log("j1").unwrap();
+        assert!(log.len() == 9 * MIB && log.starts_with("start") && log.ends_with("end"));
+    }
+
+    /// The calls whose answer may take as long as it takes: their refusal may not.
+    #[test]
+    fn a_refusal_that_never_ends_holds_nobody() {
+        use std::io::{Read, Write};
+        type Call = fn(&ApiClient) -> Result<(), KovalError>;
+        let calls: [Call; 2] = [|c| c.artifact("j1").map(drop), |c| c.log_stream("j1", None).map(drop)];
+        for call in calls {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let (over, wait) = std::sync::mpsc::channel::<()>();
+            std::thread::spawn(move || {
+                let (mut c, _) = listener.accept().unwrap();
+                let _ = c.read(&mut [0u8; 4096]);
+                c.write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 100\r\n\r\nthe disk is full").unwrap();
+                let _ = wait.recv();
+            });
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tx.send(call(&ApiClient::new(Some(url), &StaticToken(Some("t".into()))).unwrap())));
+            let e = rx.recv_timeout(Duration::from_secs(8)).expect("the client waits for the end").unwrap_err();
+            assert!(e.http_status == Some(503) && e.message.contains("the disk is full"), "{e}");
+            drop(over);
+        }
+    }
+
+    #[test]
+    fn a_body_that_breaks_off_is_a_fault_of_the_network() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut c, _) = listener.accept().unwrap();
+            let _ = c.read(&mut [0u8; 4096]);
+            c.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n[").unwrap();
+        });
+        let e = ApiClient::new(Some(url), &StaticToken(Some("t".into()))).unwrap().list_webhooks().unwrap_err();
+        assert_eq!(e.code, ErrorCode::Network, "{e}");
     }
 
     #[test]

@@ -801,3 +801,8 @@ fn scan(dir: &Path) {
         println!("{n:>7}  {k}");
     }
 }
+
+#[test]
+fn a_summary_has_no_sign_that_hides() {
+    assert_eq!(super::database::clean("a\u{61c}\u{ad}b\nc\u{206a}", 99), "ab c");
+}
