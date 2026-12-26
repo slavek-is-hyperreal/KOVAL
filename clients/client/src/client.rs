@@ -387,16 +387,16 @@ impl ApiClient {
 
     /// `GET /guard/status`: the advisories on the server.
     pub fn guard_status(&self) -> Result<schema::guard::GuardStatus, KovalError> {
-        self.get("/guard/status")
+        self.get("/guard/status", ONE)
     }
 
     /// Alerts about programs that were built; `closed`: also those that are over.
     pub fn guard_alerts(&self, closed: bool) -> Result<Vec<schema::guard::GuardAlert>, KovalError> {
-        self.get(&format!("{}/guard/alerts?closed={closed}", self.jobs))
+        self.get(&format!("{}/guard/alerts?closed={closed}", self.jobs), LIST)
     }
 
     pub fn guard_exceptions(&self) -> Result<Vec<schema::guard::GuardException>, KovalError> {
-        self.get(&format!("{}/guard/exceptions", self.jobs))
+        self.get(&format!("{}/guard/exceptions", self.jobs), LIST)
     }
 
     /// For one's own builds; of everybody ([`Self::of_everybody`]) for all who
