@@ -1559,6 +1559,10 @@ msgid "Sandbox:"
 msgstr "Piaskownica:"
 
 #: clients/cli/src/render.rs
+msgid "Plugin:"
+msgstr "Wtyczka:"
+
+#: clients/cli/src/render.rs
 msgid "Recipe:"
 msgstr "Przepis:"
 
@@ -1589,10 +1593,6 @@ msgstr "Kontrola:"
 #: clients/cli/src/render.rs
 msgid "runs after the build; its result is unknown until then"
 msgstr "po zbudowaniu; wyniku jeszcze nie znamy"
-
-#: clients/cli/src/render.rs
-msgid "Plugin:"
-msgstr "Wtyczka:"
 
 #: clients/cli/src/render.rs
 msgid "Features:"
@@ -2526,15 +2526,11 @@ msgstr "'{path}' już istnieje: usuń go albo wybierz inne --output"
 msgid "this file is signed already: sign what `koval plugin pack` wrote"
 msgstr "ten plik jest już podpisany: podpisz to, co zapisał `koval plugin pack`"
 
-#: clients/cli/src/plugin/check.rs
-msgid "it is not signed, and a publisher file was given"
-msgstr "nie jest podpisana, a podano plik wydawcy"
-
-#: clients/cli/src/plugin/check.rs
+#: clients/cli/src/plugin/mod.rs
 msgid "the file given with --against is not a package that can be read"
 msgstr "pliku podanego w --against nie da się odczytać jako paczki"
 
-#: clients/cli/src/plugin/check.rs
+#: clients/cli/src/plugin/mod.rs
 msgid "stopped before the check was done"
 msgstr "przerwano przed końcem badania"
 

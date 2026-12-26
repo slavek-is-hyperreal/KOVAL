@@ -1,12 +1,9 @@
-//! `koval plugin check`: everything in a package is hostile, and the result is
-//! "error", "warnings" or "nothing found", never "safe".
+//! Everything in a package is hostile, and the result is "error", "warnings"
+//! or "nothing found", never "safe".
 
-use super::image;
-use super::inspect::{self, Seen};
-use super::screen::{Finding, Level, Report};
-use super::{author, io_error, limited, refused, Done, TempDir};
-use koval_client::error::{ErrorCode, KovalError};
-use koval_client::text;
+use crate::inspect::{self, Seen};
+use crate::{image, limited, Error, Finding, Level, TempDir};
+use koval_lang::text;
 use koval_plugin_format::manifest::{Manifest, ManifestData, PluginKind, Role};
 use koval_plugin_format::package::{Package, Unproven};
 use koval_plugin_format::publisher::{Publishers, Purpose};
@@ -76,7 +73,7 @@ impl Findings {
     fn take(&mut self, said: &[u8]) {
         for line in said.split(|b| *b == b'\n') {
             let Ok((code, file, value, at, package, error)) = serde_json::from_slice::<(String, String, String, Option<u32>, Option<bool>, bool)>(line) else { continue };
-            let Some(code) = super::screen::code(&code) else { continue };
+            let Some(code) = crate::code(&code) else { continue };
             let mut f = finding(if error { Level::Error } else { Level::Warning }, code, &file, &value);
             (f.line, f.package) = (at, package);
             self.add(f);
@@ -467,10 +464,10 @@ fn contents(manifest: &Manifest, files: &Path, temp: &Path, keys: &HashSet<Strin
     }
 }
 
-fn examine(path: &Path, publishers: Option<&Publishers>, temp: &Path, older: Option<HashSet<Key>>) -> Result<Examined, KovalError> {
+fn examine(path: &Path, publishers: Option<&Publishers>, temp: &Path, older: Option<HashSet<Key>>) -> Result<Examined, Error> {
     // A missing file is a mistake of the caller, not a finding about it.
-    std::fs::symlink_metadata(path).map_err(|e| io_error(path, &e))?;
-    std::fs::create_dir(temp).map_err(|e| io_error(temp, &e))?;
+    std::fs::symlink_metadata(path).map_err(|e| Error::io(path, e))?;
+    std::fs::create_dir(temp).map_err(|e| Error::io(temp, e))?;
     let mut findings = Findings { older, ..Findings::default() };
     let files = temp.join("files");
     let mut keys = HashSet::new();
@@ -532,7 +529,13 @@ fn numbers(version: &str) -> Vec<u64> {
 }
 
 /// What `new` asks for or is that `old` did not.
-fn changes(new: &Manifest, old: &Manifest, findings: &mut Findings) {
+pub fn changes(new: &Manifest, old: &Manifest) -> Vec<Finding> {
+    let mut findings = Findings::default();
+    compare(new, old, &mut findings);
+    findings.list
+}
+
+fn compare(new: &Manifest, old: &Manifest, findings: &mut Findings) {
     let mut add = |level, code, value: &str| {
         let mut f = finding(level, code, "", value);
         f.new = Some(true);
@@ -604,31 +607,44 @@ fn changes(new: &Manifest, old: &Manifest, findings: &mut Findings) {
     }
 }
 
-pub fn run(file: &Path, publisher: Option<&Path>, against: Option<&Path>, all: bool) -> Result<Done, KovalError> {
+/// The older package that a new one was compared with.
+#[derive(Debug, Clone)]
+pub struct Older {
+    pub version: String,
+    pub digest: String,
+    pub signature: &'static str,
+}
+
+/// What was found.
+#[derive(Debug)]
+pub struct Checked {
+    /// `None`: the file cannot be read as a package.
+    pub manifest: Option<Manifest>,
+    pub digest: Option<String>,
+    /// `verified`, `not_checked`, `unsigned` or `refused`.
+    pub signature: &'static str,
+    pub against: Option<Older>,
+    pub findings: Vec<Finding>,
+    /// Per kind, also those that are not kept in `findings`.
+    pub totals: BTreeMap<&'static str, usize>,
+    /// Servers whose addresses were found.
+    pub hosts: usize,
+}
+
+/// Looks at a package file, also at one that is not signed. With `publishers`
+/// what they did not sign is refused.
+pub fn package(file: &Path, publishers: Option<&Publishers>, against: Option<&Path>) -> Result<Checked, Error> {
     // The temporary folders are removed also after Ctrl+C.
     image::catch_interrupts();
-    let publishers = match publisher {
-        Some(p) => {
-            let mut set = Publishers::new();
-            set.add(author::read_publisher(p)?).map_err(refused)?;
-            Some(set)
-        }
-        None => None,
-    };
     let temp = TempDir::new()?;
-    let old = against.map(|p| examine(p, publishers.as_ref(), &temp.0.join("old"), None)).transpose()?;
+    let old = against.map(|p| examine(p, publishers, &temp.0.join("old"), None)).transpose()?;
     if old.as_ref().is_some_and(|o| o.manifest.is_none()) {
-        return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the file given with --against is not a package that can be read")));
+        return Err(Error::OldUnreadable);
     }
     let known = old.as_ref().map(|o| o.findings.keys.clone());
-    let stopped = || image::STOP.load(std::sync::atomic::Ordering::SeqCst).then(|| KovalError::new(ErrorCode::Interrupted, text!("stopped before the check was done")));
-    if let Some(e) = stopped() {
-        return Err(e);
-    }
-    let new = examine(file, publishers.as_ref(), &temp.0.join("new"), known)?;
-    if let Some(e) = stopped() {
-        return Err(e);
-    }
+    go_on()?;
+    let new = examine(file, publishers, &temp.0.join("new"), known)?;
+    go_on()?;
     let mut findings = new.findings;
     let mut older = None;
     if let Some(old) = old {
@@ -636,14 +652,29 @@ pub fn run(file: &Path, publisher: Option<&Path>, against: Option<&Path>, all: b
             findings.add(warning("not_read", "", "older"));
         }
         if let (Some(manifest), Some(before)) = (&new.manifest, &old.manifest) {
-            older = Some((before.version.clone(), old.digest.clone().unwrap_or_default(), old.signature));
-            changes(manifest, before, &mut findings);
+            older = Some(Older { version: before.version.clone(), digest: old.digest.clone().unwrap_or_default(), signature: old.signature });
+            compare(manifest, before, &mut findings);
         }
     }
-    let mut report = Report::new(new.manifest.as_ref(), new.digest, new.signature, all);
-    report.against = older;
-    report.hosts = findings.hosts.len();
-    report.findings = findings.list;
-    report.totals = findings.totals;
-    Ok(Done::Check(Box::new(report)))
+    Ok(checked(new.manifest, new.digest, new.signature, older, findings))
+}
+
+/// Looks at the files of a package whose signatures were verified by whoever
+/// took them out: `files` holds each under its number in the manifest's list.
+/// Images are unpacked below `work`, an empty folder of the caller, who also
+/// removes it (with [`image::open_up`] first).
+pub fn unpacked(manifest: &Manifest, files: &Path, work: &Path) -> Result<Checked, Error> {
+    let keys = manifest.signers.iter().map(|s| s.keyid.clone()).collect();
+    let mut findings = Findings::default();
+    contents(manifest, files, work, &keys, &mut findings);
+    go_on()?;
+    Ok(checked(Some(manifest.clone()), None, "verified", None, findings))
+}
+
+fn go_on() -> Result<(), Error> {
+    if image::STOP.load(std::sync::atomic::Ordering::SeqCst) { Err(Error::Interrupted) } else { Ok(()) }
+}
+
+fn checked(manifest: Option<Manifest>, digest: Option<String>, signature: &'static str, against: Option<Older>, findings: Findings) -> Checked {
+    Checked { manifest, digest, signature, against, hosts: findings.hosts.len(), findings: findings.list, totals: findings.totals }
 }

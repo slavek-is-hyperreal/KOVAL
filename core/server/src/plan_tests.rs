@@ -440,7 +440,7 @@ pub(crate) struct Server {
     pub(crate) token: i64,
 }
 
-fn server(root: &Path, sandbox: Option<crate::sandbox::Config>, timeout: Duration, rate: usize) -> Server {
+pub(crate) fn server(root: &Path, sandbox: Option<crate::sandbox::Config>, timeout: Duration, rate: usize) -> Server {
     let conn = db::init_db(":memory:").unwrap();
     let ts = crate::clock::now_stored();
     let token = crate::auth::store_token(&conn, "alice", "Alice", &ts, false).unwrap();

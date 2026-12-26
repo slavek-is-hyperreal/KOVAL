@@ -166,7 +166,12 @@ pub fn blocked_in(state: &AppState, job: &str) -> Result<Vec<Value>, rusqlite::E
     Ok(blocked.iter().map(|r| json!({"id": r.id, "version": r.version, "digest": r.digest, "reason": r.reason})).collect())
 }
 
-/// Before the program of `job` is given out. `accepted`: the person wrote
+/// Whether the query of a download holds the word for a blocked plugin.
+pub fn accepts_blocked(query: Option<&str>) -> bool {
+    query.is_some_and(|q| q.split('&').any(|p| p == "accept_blocked=true"))
+}
+
+/// Before the program of `job`, or a profile of it, is given out. `accepted`: the person wrote
 /// `accept_blocked=true` for this one job. Both answers get their line.
 #[allow(clippy::result_large_err)]
 pub fn may_give_out(state: &AppState, caller: &Caller, job: &str, accepted: bool) -> Result<(), Response> {

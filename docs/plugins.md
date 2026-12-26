@@ -58,9 +58,10 @@ Sandbox levels, in order of preference:
 ## Making and examining a package (`koval plugin`)
 
 Done: the `.kovalplugin` file and the commands for its author and for the
-administrator. The server imports packages ([api.md](api.md#plugins)); not
-done: consent to them, and builds that use them. All four commands work on
-local files and talk to no server.
+administrator. The server imports packages and asks for consent
+([api.md](api.md#plugins)), and builds use the image of a language plugin
+([below](#a-plugin-in-a-build)). All four commands work on local files and talk
+to no server.
 
 ```sh
 koval plugin keygen --publisher acme --name "Acme tools" --keys ~/acme-keys
@@ -116,6 +117,36 @@ line, and their system calls are not examined.
 for common signs and is not an analysis. A program that does its harm only in one
 case, or that hides what it does, can pass. `pack` does not look inside the root
 image or drives: run `check`. The VM is the protection, not this command.
+
+## A plugin in a build
+
+What works: an enabled plugin of the kind `language` whose id is `c` or `rust`
+gives the root image of every build of that language, in place of
+`KOVAL_FC_ROOTFS_C` or `KOVAL_FC_ROOTFS`. The image is copied for each VM and
+compared with the signed manifest on the way; no VM starts with an image that
+differs, and the plugin is switched off. The job then fails, except where the
+image differs only at the second build of a job (with SWARog) and the project
+says `on_violation = "warn"`: the first build is the result then, with a
+warning, and it is not cached.
+
+- The job is written down as one of this plugin, so a block stops it, and its
+  result is not given out or reused afterwards. The plugin's digest is in the
+  cache key and in the [signed statement](provenance.md).
+- Off or blocked, it does not quietly give way to the server's own image: builds
+  of the language fail with `KV-B0013` until a version is authorized or the
+  plugin is removed.
+- It must ask for `source.read`, `hardware.read` and `output.write`, use the
+  `fetch` and `flags` of the built-in language, and need no more memory than
+  `KOVAL_FC_MEM_MIB`. Its `detect`, `targets`, `options`, `hooks`,
+  `cache_values`, `pgo`, `pass_default`, `hardware_profile_versions` and
+  `default_timeout_secs` are not read yet: the server's own values hold.
+- KOVAL's start script runs in the image, as in the server's own images. The
+  plugin's `entry` and the protocol of `formats/plugin/PROTOCOL.md` are not used
+  yet, so a language that KOVAL does not know cannot be added.
+
+What does not work yet: scanners, compiler passes and notifiers can be
+authorized and take part in no build; the consent says so. While the policy asks
+for a scanner, every build fails, instead of passing unread.
 
 ## Plugin package
 

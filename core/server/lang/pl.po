@@ -995,6 +995,14 @@ msgid "It may: {permission}. The plugin says why: {why}"
 msgstr "Wolno jej: {permission}. Wtyczka mówi, po co: {why}"
 
 #: core/server/src/plugins/acts.rs
+msgid "From then on every build of {language} runs in the image of this plugin."
+msgstr "Od tej chwili każde budowanie w języku {language} odbywa się w obrazie tej wtyczki."
+
+#: core/server/src/plugins/acts.rs
+msgid "This version of KOVAL uses no such plugin in builds yet."
+msgstr "Ta wersja KOVAL-a nie używa jeszcze takich wtyczek przy budowaniu."
+
+#: core/server/src/plugins/acts.rs
 msgid "It sends nothing to other servers."
 msgstr "Niczego nie wysyła na inne serwery."
 
@@ -1065,6 +1073,10 @@ msgstr "Potem budowanie może mieć pliki wykonywalne, których nie przeczytał 
 #: core/server/src/plugins/acts.rs
 msgid "Afterwards a build fails when no scanner has read an executable file."
 msgstr "Potem budowanie się nie uda, gdy jakiegoś pliku wykonywalnego nie przeczyta żaden skaner."
+
+#: core/server/src/plugins/acts.rs
+msgid "ATTENTION: this version of KOVAL cannot run scanners yet. While the policy asks for one, EVERY BUILD FAILS."
+msgstr "UWAGA: ta wersja KOVAL-a nie umie jeszcze uruchamiać skanerów. Dopóki zasady wymagają skanera, KAŻDE BUDOWANIE SIĘ NIE UDA."
 
 #: core/server/src/plugins/acts.rs
 msgid "The way back: set it as it was."

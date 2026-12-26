@@ -262,11 +262,16 @@ pub fn sign_and_store(conn: &Arc<Mutex<Connection>>, artifacts_dir: &Path, keys_
 
 /// Image digests from the sandbox's identity string
 /// (`firecracker-vm kernel=<sha256> rootfs=<sha256>`); `None` for host builds.
+/// A plugin in place of `rootfs` (`plugin:c=sha384:<hex>`) is no image: the
+/// statement names it by itself.
 pub fn image_digests(tool_versions: &str) -> Option<Vec<(String, DigestSet)>> {
     let rest = tool_versions.strip_prefix("firecracker-vm ")?;
     let mut out = Vec::new();
     for part in rest.split_whitespace() {
         let (name, d) = part.split_once('=')?;
+        if name.starts_with("plugin:") {
+            continue;
+        }
         let mut set = DigestSet::new();
         set.insert("sha256".to_string(), d.to_string());
         out.push((name.to_string(), set));
@@ -476,5 +481,7 @@ mod tests {
         assert_eq!(d[0].0, "kernel");
         assert_eq!(d[1].1["sha256"], "bb");
         assert!(image_digests("rustc 1.80").is_none());
+        let d = image_digests("firecracker-vm kernel=aa plugin:c=sha384:bb").unwrap();
+        assert_eq!(d.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["kernel"]);
     }
 }

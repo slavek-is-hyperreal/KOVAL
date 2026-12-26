@@ -1,7 +1,7 @@
 //! What one file of a package or of its image does, as far as its bytes tell.
 //! A heuristic for the reader's attention, never a proof.
 
-use super::elf::{self, Elf};
+use crate::elf::{self, Elf};
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
 
 /// Something seen in one file.

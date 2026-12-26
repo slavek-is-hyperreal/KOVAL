@@ -38,6 +38,9 @@ pub struct BuildFacts {
     pub builder_version: String,
     /// Guest image name -> digest set (kernel, rootfs).
     pub images: Vec<(String, DigestSet)>,
+    /// (id, version, `sha384:<hex>` of the manifest) of each plugin that took
+    /// part.
+    pub plugins: Vec<(String, String, String)>,
     /// Toolchain description when no image digest exists (host builds).
     pub tool_versions: Option<String>,
     pub hardware_profile_digest: DigestSet,
@@ -95,6 +98,10 @@ pub fn build(f: &BuildFacts) -> Value {
     }
     for (name, d) in &f.images {
         deps.push(json!({ "name": format!("image:{name}"), "digest": d }));
+    }
+    for (id, version, digest) in &f.plugins {
+        let hex = digest.strip_prefix("sha384:").unwrap_or(digest);
+        deps.push(json!({ "name": format!("plugin:{id}"), "annotations": { "version": version }, "digest": { "sha384": hex } }));
     }
     if let Some(d) = &f.pgo_profile_sha256 {
         deps.push(json!({ "name": "pgo-profile", "digest": { "sha256": d } }));
@@ -218,6 +225,16 @@ mod tests {
         assert_eq!(deps[1], json!({ "name": "fetch:lib", "uri": "https://example.org/x", "digest": { "sha256": "aa" } }));
         assert_eq!(deps[2], json!({ "name": "fetch:lib", "uri": "git+https://example.org/x", "digest": { "gitCommit": "bb" } }));
         assert_eq!(source_commit(&v), Some("c"));
+    }
+
+    #[test]
+    fn a_plugin_is_a_material_with_its_digest() {
+        let f = BuildFacts { commit: "c".into(), plugins: vec![("c".into(), "0.1.0".into(), "sha384:ab".into())], ..Default::default() };
+        let v = build(&f);
+        let deps = &v["predicate"]["buildDefinition"]["resolvedDependencies"];
+        assert_eq!(deps[1], json!({ "name": "plugin:c", "annotations": { "version": "0.1.0" }, "digest": { "sha384": "ab" } }));
+        assert_eq!(source_commit(&v), Some("c"));
+        assert!(!build(&BuildFacts::default()).to_string().contains("plugin:"));
     }
 
     #[test]
