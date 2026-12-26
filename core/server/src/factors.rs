@@ -262,7 +262,7 @@ pub fn code_by_root(conn: &Connection, subject: &str) -> Result<Vec<Text>, Text>
         text!("One-time code for the second factor of person {subject} at {issuer}:", subject, issuer = facts.issuer),
         Text::verbatim(format!("\n    {code}\n")),
         text!("It works once, for 10 minutes, and only for this person. An earlier code of theirs has ended."),
-        text!("They sign in on their own computer (koval login), then type: koval computer add"),
+        text!("NOT USABLE YET: koval has no command that takes this code. The command will be: koval computer add"),
         text!("The server's address there: {address}", address = facts.address),
     ];
     if let Some(command) = facts.tunnel {

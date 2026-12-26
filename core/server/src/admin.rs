@@ -255,7 +255,7 @@ fn by_root(act: &dyn Fn(&rusqlite::Connection) -> Result<Vec<Text>, Text>) -> i3
 
 fn usage() -> i32 {
     eprintln!("usage: server admin break-glass [--ttl 1h] [--print]");
-    eprintln!("       server admin factor code --person NUMBER");
+    eprintln!("       server admin factor code --person NUMBER   (not usable yet)");
     eprintln!("       server admin account unblock ACCOUNT");
     eprintln!("       server admin roles check FILE");
     eprintln!("       server admin log check [FOLDER] [--head CLASS:SEQ:DIGEST]...");

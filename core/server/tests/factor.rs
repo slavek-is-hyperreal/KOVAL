@@ -157,6 +157,8 @@ fn root_makes_a_code_for_one_person() {
     let (good, polish) = d.admin(&["factor", "code", "--person", "ada-1"], &[("KOVAL_LANG", "pl")]);
     assert!(good && polish.contains("koval computer add") && !polish.contains("one-time"), "{polish}");
     let second = code_in(&polish);
+    // Until `koval computer add` exists nobody is sent to type it.
+    assert!(said.contains("NOT USABLE YET") && polish.contains("JESZCZE NIE DZIAŁA"), "{said}{polish}");
     assert_ne!(first, second);
 
     // One open code for a person, bound to them and their provider; the code

@@ -121,8 +121,8 @@ msgid "It works once, for 10 minutes, and only for this person. An earlier code 
 msgstr "Działa raz, przez 10 minut i tylko dla tej osoby. Jej wcześniejszy kod przestał działać."
 
 #: core/server/src/factors.rs
-msgid "They sign in on their own computer (koval login), then type: koval computer add"
-msgstr "Ta osoba loguje się na swoim komputerze (koval login), a potem wpisuje: koval computer add"
+msgid "NOT USABLE YET: koval has no command that takes this code. The command will be: koval computer add"
+msgstr "JESZCZE NIE DZIAŁA: koval nie ma polecenia, które przyjmuje ten kod. Będzie nim: koval computer add"
 
 #: core/server/src/factors.rs
 msgid "The server's address there: {address}"
