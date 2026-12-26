@@ -217,11 +217,12 @@ Triggers a new background compilation job using a target hardware profile suppli
 
 #### Source addresses
 
-The same rules hold for the project, for each of its submodules and for every source of `[[fetch]]` ([koval-toml.md](koval-toml.md#sources-the-build-would-download-fetch); there an address also has no query and no fragment), in `POST /build`, `POST /plan`, `POST /forge/install` and `GET /install/{project}`:
+The same rules hold for the project, for each of its submodules and for every source of `[[fetch]]` ([koval-toml.md](koval-toml.md#sources-the-build-would-download-fetch)), in `POST /build`, `POST /plan`, `POST /forge/install` and `GET /install/{project}`:
 
 - **No user name or password** in the address. It is refused with **400** (`KV-U0004`) and not stored.
 - **The host is written plainly**: a name or an IP address, optionally with a port. A name with non-ASCII letters is written in its `xn--` form.
-- **A public address.** Loopback, private, link-local, CGNAT and other non-public addresses are refused: with **400** when the request names the address itself; when a name resolves to one, the job fails and `POST /plan` answers **400**. The server's administrator can name exceptions in `KOVAL_SOURCE_ALLOW_HOSTS` (hosts exactly as written in the address, separated by commas, without ports, e.g. `git.home.lan,10.0.0.5`); they still need `https`.
+- **Plain ASCII, no query and no fragment.** Other characters are written as `%XX`. The address is stored, shown and signed, and a query may hold a secret.
+- **A public address.** Loopback, private, link-local, CGNAT, documentation and other non-public addresses are refused: with **400** when the request names the address itself; when a name resolves to one, the job fails and `POST /plan` answers **400**. The server's administrator can name exceptions in `KOVAL_SOURCE_ALLOW_HOSTS` (hosts exactly as written in the address, separated by commas, without ports, e.g. `git.home.lan,10.0.0.5`); they still need `https`.
 - **No redirects.** `git` follows none, so give the address the repository really has (often the one ending in `.git`; a GitLab address without it, or the old address of a renamed repository, is redirected). The job, or `POST /plan` with **422**, says that the server answers with a redirect; where it points is not shown.
 
 The server resolves the name, checks every address and tells `git` to use those, which needs **git 2.37 or newer** on the server. With an older git, or one whose version cannot be read, a fetch by name is refused (the job says so; `POST /plan` answers **500** and the reason is in the server log), and the server warns at start. After updating git, restart the server. When the server's environment has `HTTPS_PROXY`, the proxy resolves the name again, so what it may reach is the proxy's own rule; the server must still be able to resolve the name itself.
