@@ -473,7 +473,7 @@ impl ApiClient {
     }
 
     pub fn factors(&self) -> Result<FactorsView, KovalError> {
-        self.get("/factors")
+        self.get("/factors", LIST)
     }
 
     /// `POST /factors/computers`: what was typed goes only into the request.
@@ -486,7 +486,8 @@ impl ApiClient {
             return Ok(Added::Yes);
         }
         let status = resp.status().as_u16();
-        let said = resp.text().map_err(net_err)?;
+        // Cut off or too long it is no JSON, and then nobody's word below.
+        let said = answer::refusal(resp);
         let answer: serde_json::Value = serde_json::from_str(&said).unwrap_or_default();
         match answer["reason"].as_str() {
             Some("code") => Ok(Added::WrongCode),
