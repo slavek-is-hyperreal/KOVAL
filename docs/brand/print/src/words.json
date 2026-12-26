@@ -8,7 +8,7 @@
   "slide-subtitle": "Tytuł wystąpienia", "slide-who": "Imię i nazwisko, miejsce", "slide-heading": "Jedna myśl na slajd",
   "slide-lines": ["Pierwszy punkt, najwyżej|w dwóch linijkach", "Drugi punkt", "Trzeci punkt, a czwarty|już na następnym slajdzie"], "slide-caption": "Podpis pod obrazkiem",
   "sticker-1": "Naklejka: procesor", "sticker-2": "Naklejka: Załatwi się", "sticker-2-y": 6.5, "sticker-3": "Naklejka na obudowę", "sticker-4": "Naklejka: Stary, ale jary", "sticker-5": "Naklejka: Kuj, póki gorące",
-  "made": "Uszyte na miarę", "made-y": 17.6, "made-small": "Programy zbudowane na ten procesor", "old": "Stary,|ale|jary", "old-size": 7.8, "old-y": 23, "hot": "Kuj,|póki|gorące"
+  "made": "Uszyte na miarę", "made-y": 17.6, "made-small": "Programy zbudowane na ten procesor", "old": "Stary,|ale|jary", "old-size": 7.8, "old-y": 24, "hot": "Kuj,|póki|gorące"
  },
  "en": {
   "poster": "Poster: Consider it sorted", "sorted": "Consider|it sorted", "sorted-size": 74, "sorted-y": 449,
@@ -19,6 +19,6 @@
   "slide-subtitle": "Title of the talk", "slide-who": "Name, place", "slide-heading": "One thought on a slide",
   "slide-lines": ["The first point, in two|lines at most", "The second point", "The third point; a fourth|goes on the next slide"], "slide-caption": "A caption for the picture",
   "sticker-1": "Sticker: the processor", "sticker-2": "Sticker: Consider it sorted", "sticker-2-y": 9, "sticker-3": "Sticker for the case", "sticker-4": "Sticker: Old but gold", "sticker-5": "Sticker: Strike while it's hot",
-  "made": "Made to measure", "made-y": 17.6, "made-small": "Programs built for this processor", "old": "Old|but|gold", "old-size": 8.6, "old-y": 22.9, "hot": "Strike|while|it's hot"
+  "made": "Made to measure", "made-y": 17.6, "made-small": "Programs built for this processor", "old": "Old|but|gold", "old-size": 7.8, "old-y": 23.5, "hot": "Strike|while|it's hot"
  }
 }
