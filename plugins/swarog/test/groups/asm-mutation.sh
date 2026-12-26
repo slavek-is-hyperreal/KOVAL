@@ -146,8 +146,7 @@ asm_mutant 289 xsums $X 'v("PANDN", M, D);
 asm_mutant 290 xsums $X 'Mn == "pabsb" ? "PMINUB" : "PMAXSW"' 'Mn == "pabsb" ? "PMAXUB" : "PMAXSW"'
 asm_mutant 291 xsums $X 'std::min(Imm - 16, 16u)' '(Imm - 16) & 15'
 asm_mutant 292 xsums $X '(3u << 2 * J)' '(1u << 2 * J)'
-asm_mutant 293 xsums $X 'shuf(M, M, 0xf5);
-    }' '}'
+asm_mutant 293 xsums $X 'if (Mn == "blendvpd")' 'if (Mn == "")'
 asm_mutant 294 xsums $X 'v("POR", A, Over); // above' '// above'
 asm_mutant 295 xsums $X 'shuf(T(0), D, 0xb1);' 'shuf(T(0), D, 0xe4);'
 asm_mutant 296 xsums $X 'v("PSUBQ", L, D); // its' 'v("PSUBD", L, D); // its'
