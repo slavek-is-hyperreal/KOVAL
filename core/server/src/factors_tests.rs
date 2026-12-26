@@ -18,7 +18,8 @@ fn me() -> u32 {
     unsafe { libc::geteuid() }
 }
 
-const ADDRESS: &str = "https://koval.example";
+/// The address with the server's identity, as proofs name it.
+const ADDRESS: &str = "https://koval.example#ABCD-EFGH-JKLM-NPQR";
 
 struct Net {
     idp: Idp,
@@ -37,15 +38,10 @@ impl Drop for Net {
 }
 
 async fn net() -> Net {
-    net_started(1000).await
+    net_with(1000).await
 }
 
-/// `started`: how many seconds ago the server was started.
-async fn net_started(started: i64) -> Net {
-    net_with(started, 1000).await
-}
-
-async fn net_with(started: i64, limit: usize) -> Net {
+async fn net_with(limit: usize) -> Net {
     let key = TestKey::new("k1", true);
     let idp = Idp::start(&[&key]).await;
     let dir = std::env::temp_dir().join(format!("koval_factors_{}", uuid::Uuid::new_v4()));
@@ -55,10 +51,10 @@ async fn net_with(started: i64, limit: usize) -> Net {
     let mut c = crate::logbook::Settings::from_lookup(&|_| None).unwrap().config();
     (c.dir, c.reserve, c.free_floor) = (dir.join("log"), 4096, 0);
     let log = crate::logbook::Logbook::open(c, &conn).unwrap();
-    let get = |k: &str| (k == "KOVAL_PUBLIC_URL").then(|| ADDRESS.to_string());
+    let get = |k: &str| (k == "KOVAL_PUBLIC_URL").then(|| "https://koval.example".to_string());
+    conn.execute("INSERT INTO server_facts (name, value) VALUES ('identity', 'ABCD-EFGH-JKLM-NPQR')", []).unwrap();
     let (facts, factor_key) = crate::factors::start(&conn, &dir, &idp.issuer, "sub", 8080, &get).unwrap();
-    // Started long ago: a fresh start has its own test.
-    let factors = crate::factors::Service::started_at(facts.address, factor_key, crate::clock::unix_now() - started);
+    let factors = crate::factors::Service::new(facts.name(), factor_key);
     let conn = Arc::new(Mutex::new(conn));
     let (queue, _jobs) = JobQueue::new(4);
     let state = AppState {
@@ -99,7 +95,8 @@ impl Net {
     /// Root's code for this person.
     fn code(&self, sub: &str) -> String {
         let said = crate::factors::code_by_root(&self.conn.lock().unwrap(), sub, me()).unwrap();
-        said[1].english().trim().to_string()
+        // Warnings about earlier codes stand before it.
+        said.iter().map(|t| t.english().trim().to_string()).find(|t| t.len() == 9 && t.as_bytes()[4] == b'-').unwrap()
     }
 
     fn body(&self, sub: &str, key: &FactorKey, code: &str, address: &str, time: i64) -> Value {
@@ -124,7 +121,8 @@ async fn a_computer_is_added_with_a_code_once() {
     let (code, key) = (n.code("anna"), FactorKey::generate().unwrap());
     let anna = n.token("anna", &["koval-admin"]);
     let (status, before) = n.send("GET", "/factors", &anna, Value::Null).await;
-    assert_eq!((status, &before["address"], &before["factors"]), (200, &json!(ADDRESS), &json!([])));
+    assert_eq!((status, &before["address"], &before["factors"]), (200, &json!("https://koval.example"), &json!([])));
+    assert_eq!(before["identity"], "ABCD-EFGH-JKLM-NPQR");
     // What a new key signs beside the address.
     assert_eq!(before["person"], json!({"issuer": n.idp.issuer, "subject": "anna"}));
     // As people type it.
@@ -292,19 +290,84 @@ async fn wrong_tries_are_told_to_root() {
     assert!(n.lines("access").iter().all(|l| l.allowed == Some(true)));
 }
 
-/// Right after a start the server cannot know which proofs it took before.
+/// A key is added once for ever, so nothing has to be remembered about the
+/// proofs of new keys: neither a start nor a wrong code stands in the way.
 #[tokio::test]
-async fn right_after_a_start_a_new_proof_is_asked_for() {
-    let n = net_started(0).await;
+async fn a_proof_with_a_wrong_code_is_good_with_the_right_one() {
+    let n = net().await;
     let (code, key) = (n.code("anna"), FactorKey::generate().unwrap());
-    let (status, no) = n.add("anna", &key, &code).await;
-    assert_eq!((status, no["reason"].as_str()), (429, Some("wait")), "{no}");
-    let wait = no["wait"].as_i64().unwrap();
-    assert!((1..=15).contains(&wait), "{no}");
-    let body = n.body("anna", &key, &code, ADDRESS, crate::clock::unix_now() + 11);
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    assert_eq!(n.send("POST", "/factors/computers", &n.token("anna", &[]), body.clone()).await.0, 403, "no role, no factor");
-    assert_eq!(n.send("POST", "/factors/computers", &n.token("anna", &["koval-admin"]), body).await.0, 201);
+    let anna = n.token("anna", &["koval-admin"]);
+    let mut body = n.body("anna", &key, "ABCD-EFGH", ADDRESS, crate::clock::unix_now());
+    assert_eq!(n.send("POST", "/factors/computers", &anna, body.clone()).await.0, 403);
+    body["code"] = json!(code);
+    assert_eq!(n.send("POST", "/factors/computers", &anna, body.clone()).await.0, 201);
+    n.conn.lock().unwrap().execute("UPDATE factors SET removed_at = 1", []).unwrap();
+    body["code"] = json!(n.code("anna"));
+    assert_eq!(n.send("POST", "/factors/computers", &anna, body).await.1["reason"], "known_key", "also when it was removed");
+}
+
+/// However many addresses somebody has who took the sign-in: the person gets
+/// in with the right code, from a new address and from one of theirs, others
+/// notice nothing, and what they send leaves no trace of its own size.
+#[tokio::test]
+async fn many_addresses_keep_nobody_out() {
+    let n = net_with(6).await;
+    let (anna, thief) = (n.token("anna", &["koval-admin"]), FactorKey::generate().unwrap());
+    let mut taken = 0;
+    for from in 1..=60 {
+        for _ in 0..8 {
+            assert_eq!(n.send_from(from, "GET", "/factors", &anna, Value::Null).await.0, 200, "reading one's own costs nothing");
+            let body = n.body("anna", &thief, "ABCD-EFGH", ADDRESS, crate::clock::unix_now());
+            taken += usize::from(n.send_from(from, "POST", "/factors/computers", &anna, body).await.0 == 403);
+        }
+    }
+    assert_eq!(taken, 8 * 6, "eight addresses, each with its room");
+    for from in [200, 1, 60] {
+        let body = n.body("anna", &FactorKey::generate().unwrap(), &n.code("anna"), ADDRESS, crate::clock::unix_now());
+        assert_eq!(n.send_from(from, "POST", "/factors/computers", &anna, body).await.0, 201, "from {from}");
+    }
+    assert_eq!(n.send_from(1, "POST", "/factors/computers", &n.token("eva", &["koval-admin"]), n.body("eva", &FactorKey::generate().unwrap(), &n.code("eva"), ADDRESS, crate::clock::unix_now())).await.0, 201);
+    assert!(n.count("SELECT COUNT(*) FROM rate_limit") < 10);
+    assert!(n.lines("access").is_empty(), "adding has lines of its own");
+}
+
+/// Whether somebody has an open code, or a code is somebody's, stands only
+/// where administrators read.
+#[tokio::test]
+async fn ones_own_events_tell_nothing_about_codes() {
+    let n = net().await;
+    let (key, annas) = (FactorKey::generate().unwrap(), n.code("anna"));
+    for _ in 0..5 {
+        n.add("anna", &key, "ABCD-EFGH").await;
+    }
+    n.add("eva", &key, &annas).await;
+    for (who, event) in [("anna", "factor.code_tried"), ("eva", "factor.code_foreign")] {
+        assert_eq!(n.lines(event).len(), 1);
+        let (_, own) = n.send("GET", &format!("/events?event={event}"), &n.token(who, &["koval-read"]), Value::Null).await;
+        assert_eq!(own["events"], json!([]), "{event}");
+        let (_, all) = n.send("GET", &format!("/admin/events?event={event}"), &n.token("root", &["koval-admin"]), Value::Null).await;
+        assert_eq!(all["events"].as_array().unwrap().len(), 1, "{event}");
+    }
+    // Each further person who types it is told.
+    n.add("zoe", &key, &annas).await;
+    n.add("zoe", &key, &annas).await;
+    assert_eq!(n.lines("factor.code_foreign").len(), 2);
+}
+
+/// With another number for everybody, or another provider, no code of before
+/// is good for whoever has that number now.
+#[tokio::test]
+async fn codes_end_with_the_numbers_they_were_made_for() {
+    let n = net().await;
+    let open = || n.count("SELECT COUNT(*) FROM factor_codes WHERE used_at IS NULL AND ended_at IS NULL");
+    n.code("anna");
+    crate::auth::end_grants_of_others(&n.conn.lock().unwrap(), Some(&n.idp.issuer)).unwrap();
+    assert_eq!(open(), 1);
+    crate::auth::end_grants_of_others(&n.conn.lock().unwrap(), Some("https://other.example")).unwrap();
+    assert_eq!(open(), 0);
+    n.code("anna");
+    crate::auth::end_grants_of_others(&n.conn.lock().unwrap(), None).unwrap();
+    assert_eq!(open(), 0);
 }
 
 /// While the event log cannot be written nobody gets a factor.
@@ -337,7 +400,7 @@ async fn a_name_is_one_plain_line() {
 /// person from adding their computer.
 #[tokio::test]
 async fn a_flood_in_the_name_of_a_person_does_not_stop_them() {
-    let n = net_with(1000, 6).await;
+    let n = net_with(6).await;
     let (code, key, thief) = (n.code("anna"), FactorKey::generate().unwrap(), FactorKey::generate().unwrap());
     let anna = n.token("anna", &["koval-admin"]);
     let mut last = 0;

@@ -282,7 +282,10 @@ fn through_a_tunnel_both_addresses_are_shown_and_a_later_change_is_told() {
     assert!(exit != Some(0) && seen.contains(&here) && seen.contains(&there) && seen.contains("--tunnel"), "{seen}");
     let (exit, seen) = on_a_terminal(h.koval(&laptop, near, "ada", &["computer", "add", "--tunnel"]), &typed(&code));
     assert!(exit == Some(0) && seen.contains(&here) && seen.contains(&there), "{seen}");
-    assert_eq!(koval_client::key::LockedKey::read(&laptop.keys()[0]).unwrap().server(), there);
+    let made_for = koval_client::key::LockedKey::read(&laptop.keys()[0]).unwrap().server().to_string();
+    // The server's identity stands on both screens.
+    let identity = made_for.strip_prefix(&format!("{there}#")).unwrap();
+    assert!(seen.contains(identity) && said.contains(identity), "{seen}");
     assert_eq!(h.list(&laptop, near, "ada")["factors"][0]["works"], true);
 
     // The server has another address now: the key is of no use there.
@@ -292,7 +295,7 @@ fn through_a_tunnel_both_addresses_are_shown_and_a_later_change_is_told() {
     // The same place on this computer, so the same key file.
     std::fs::rename(&laptop.keys()[0], laptop.0.join(format!("keys/http___127.0.0.1_{near_again}.key"))).unwrap();
     let v = h.list(&laptop, near_again, "ada");
-    assert_eq!((&v["factors"][0]["works"], &v["key_made_for"], &v["address"]), (&json!(false), &json!(there), &json!("https://koval.example")), "{v}");
+    assert_eq!((&v["factors"][0]["works"], &v["key_made_for"], &v["address"]), (&json!(false), &json!(made_for), &json!("https://koval.example")), "{v}");
     let out = h.koval(&laptop, near_again, "ada", &["computer", "list"]).output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(said.contains("ATTENTION") && said.contains(&there) && said.contains("https://koval.example"), "{said}");
@@ -330,4 +333,21 @@ fn an_answer_lost_on_the_way_is_found_out() {
     std::fs::rename(&desktop.keys()[0], desktop.0.join(format!("keys/http___127.0.0.1_{}.key", server.port))).unwrap();
     let v = h.list(&desktop, server.port, "ada");
     assert_eq!((&v["count"], &v["factors"][1]["this_computer"]), (&json!(2), &json!(true)), "{v}");
+}
+
+/// Another server behind the same tunnel has the same loopback address, and is
+/// another one all the same.
+#[test]
+fn a_tunnel_to_another_server_is_noticed() {
+    let (one, two, laptop) = (Host::new(), Host::new(), Dir::new());
+    let server = one.start(&[]);
+    let port = server.port;
+    let code = one.code("ada").0;
+    let (exit, seen) = on_a_terminal(one.koval(&laptop, port, "ada", &["computer", "add"]), &typed(&code));
+    assert_eq!(exit, Some(0), "{seen}");
+    drop(server);
+    let server = two.start(&[("KOVAL_PORT", &port.to_string())]);
+    assert_eq!(server.port, port);
+    let out = two.koval(&laptop, port, "ada", &["computer", "list"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("ATTENTION"), "{out:?}");
 }

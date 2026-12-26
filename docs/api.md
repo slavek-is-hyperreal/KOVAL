@@ -761,19 +761,20 @@ A change that was made while the log could not be written carries the header `ko
 ---
 
 ### 3g. Your Second Factor
-What it is: [second-factor.md](second-factor.md). For people only: a service and break-glass get **403**. Both have a
-rate limit of their own for each address they are called from.
+What it is: [second-factor.md](second-factor.md). For people only: a service and break-glass get **403**.
+Reading is not counted in the rate limit. Adding has a limit of its own for each of a person's first eight addresses
+within a minute; beyond it only a right code is taken, so a flood in a person's name does not keep them out.
 
 | Address | Right | Gives |
 |---|---|---|
-| `GET /factors` | `self.read` (`koval-read`) | `address`: the one that stands in every proof for this server; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
-| `POST /factors/computers` | `self.read`, only through `koval` (client `koval-cli`) | **201** with the `id` of the new factor |
+| `GET /factors` | `self.read` (`koval-read`) | `address` and `identity`: in every proof this server is named `address#identity`; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
+| `POST /factors/computers` | `self.read`, only with a sign-in of the client `koval-cli` | **201** with the `id` of the new factor |
 
 A factor has `id`, `kind` (`computer`), `name`, `key` (its key id), `made_at`, `used_at` (or `null`) and `works`: `false`
 when it was made for another address than the server has now.
 
 `POST` takes `code` (from the server's administrator), `name` (one line, 1 to 64 characters), `key` (the public key of
-ML-DSA-87, base64) and `proof`: the new key's signature of person, name and server address, dated now
+ML-DSA-87, base64) and `proof`: the new key's signature of person, name and server (`address#identity`), dated now
 (`koval_provenance::proof`, act `enrol`). The proof is checked first; a bad one does not use the code up.
 
 | Status | `reason` | Meaning |
@@ -781,10 +782,10 @@ ML-DSA-87, base64) and `proof`: the new key's signature of person, name and serv
 | 403 | `code` | not valid for you: wrong, over, used, or made for somebody else. The answer does not say which |
 | 403 | `proof` | it does not fit this key, person, name and address |
 | 403 | `clock` | the computer's clock is `ahead` seconds before the server's (negative: behind) |
-| 403 | `program` | not sent through `koval` |
+| 403 | `program` | the sign-in was not made with the client `koval-cli` |
 | 409 | `known_key`, `too_many` | the key was added before; you have ten computers |
 | 422 | `form` | a field has not the right form |
-| 429 | `wait` | right after a start of the server: a new proof after `wait` seconds will do |
+| 429 | `crowded` | too many tries from this address, or from many, and this is no right code |
 | 503 | `unavailable` | the server's key for codes is missing or wrong; its log says why |
 
 ---
