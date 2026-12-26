@@ -10,6 +10,7 @@ koval_docs*.txt
 *.db
 *.db.lock
 artifacts/
+plugin-store/
 data/
 repos/
 __pycache__/

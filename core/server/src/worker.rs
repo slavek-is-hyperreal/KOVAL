@@ -333,7 +333,11 @@ fn run_job(
     if cacheable {
         let cached = {
             let conn = conn_mutex.lock().unwrap();
-            lookup_cached_artifact(&conn, job.token_id, &cache_key)
+            let found = lookup_cached_artifact(&conn, job.token_id, &cache_key);
+            if found.is_some() {
+                crate::plugins::run::take_from_cache(&conn, job.token_id, &cache_key, &job.id)?;
+            }
+            found
         };
         if let Some((cached_path, cached_sha, cached_meta)) = cached {
             let cached_meta = crate::suggest::for_job(cached_meta, &job);

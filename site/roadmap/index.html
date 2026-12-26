@@ -3,133 +3,143 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Roadmap - KOVAL</title>
-<meta name="description" content="What works in KOVAL and SWARog, what is being built, and what is planned.">
+<meta name="description" content="What in KOVAL and SWARog works, what is being built, and what comes before the first release.">
 <link rel="canonical" href="https://koval.slavekm.pl/roadmap/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/roadmap/">
 <link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/roadmap/">
 <link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
 <link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
 <link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
 <link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/logo/icon-180.png">
-<meta property="og:image" content="https://koval.slavekm.pl/logo/share.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="Roadmap - KOVAL">
+<meta property="og:description" content="What in KOVAL and SWARog works, what is being built, and what comes before the first release.">
+<meta property="og:url" content="https://koval.slavekm.pl/roadmap/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<nav class="projects" aria-label="Projects">Projects: <a href="https://slavekm.pl/">slavekm.pl</a><a href="https://oxiui.slavekm.pl/">OxiUI</a><a href="https://oxiscript.slavekm.pl/">OxiScript</a><a href="/" aria-current="true">KOVAL</a></nav>
+<a class="skip" href="#main">Skip to the text</a>
 <header>
-  <a class="brand" href="/"><img src="/logo/koval-dark.svg" alt="KOVAL" width="158" height="44"></a>
-  <nav><a href="/blog/">Blog</a><a href="/compat/">Compatibility</a><a href="/roadmap/" aria-current="page">Roadmap</a><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a><a href="/pl/roadmap/" hreflang="pl" lang="pl">Polski</a></nav>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/">Blog</a></li><li><a href="/pl/roadmap/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
 </header>
-<main>
-
-<h1>Roadmap</h1>
-<p class="lead">What works in KOVAL and SWARog, what is being built, and what is planned.</p>
-<p class="dim">As of <time datetime="2026-12-24">24 December 2026</time>. The order may change, and there are no dates.</p>
+<main id="main">
+<section class="k-title">
+<h1><span class="cut"><svg viewBox="-4 -108 443 136" width="177" height="54" aria-hidden="true"><path fill="currentColor" d="M16 -80L17 0L0 -0L1 -80ZM8 -81L38 -81L58 -62L38 -33L11 -35L11 -45L31 -47L39 -60L32 -69L8 -69ZM35 -45L61 -5L49 2L21 -36Z"/><path fill="currentColor" fill-rule="evenodd" d="M92 -59L72 -49L62 -25L71 -2L91 8L112 -0L120 -25L112 -48ZM91 -43L82 -40L80 -25L83 -12L91 -7L100 -11L103 -25L99 -37Z"/><path fill="currentColor" fill-rule="evenodd" d="M145 -55L124 -45L118 -23L126 2L146 8L166 -3L175 -26L165 -46ZM145 -41L137 -35L134 -23L139 -10L145 -7L154 -12L156 -25L154 -37Z"/><path fill="currentColor" d="M173 -53L176 2L160 2L158 -52Z"/><path fill="currentColor" fill-rule="evenodd" d="M209 -55L187 -45L181 -24L187 1L207 7L228 -3L234 -26L225 -47ZM209 -40L200 -35L199 -24L200 -10L206 -6L215 -13L217 -25L215 -37Z"/><path fill="currentColor" d="M237 -77L236 3L219 3L219 -77ZM258 -53L258 -2L243 -2L244 -53ZM245 -37L259 -59L277 -57L287 -40L288 0L272 0L272 -36L269 -44L265 -45L258 -29ZM272 -39L286 -58L305 -55L314 -38L318 -1L300 -1L299 -33L297 -44L293 -43L285 -31Z"/><path fill="currentColor" fill-rule="evenodd" d="M344 -58L326 -47L320 -23L329 -3L347 4L363 -6L373 -29L364 -52ZM345 -43L337 -39L336 -25L340 -14L346 -10L351 -16L357 -29L352 -40Z"/><path fill="currentColor" d="M373 -55L376 -1L360 -0L358 -54Z"/><path fill="currentColor" fill-rule="evenodd" d="M409 -54L389 -44L382 -23L391 3L412 9L430 -4L435 -25L427 -46ZM409 -40L400 -34L396 -23L403 -9L410 -5L418 -11L419 -24L417 -36Z"/><path fill="currentColor" d="M397 -50L401 26L384 27L380 -49Z"/></svg></span><span class="sr">Roadmap</span></h1>
+<p class="lead">What in KOVAL and SWARog works, what is being built, and what comes before the first release.</p>
+<p class="dim">As of <time datetime="2026-12-25">25 December 2026</time>. The order may change, and there are no dates.</p>
+<ul class="states"><li><span class="pill pill-released">released</span> In a version with a number. There is none yet.</li><li><span class="pill pill-done">on the author's server</span> Works there today, tested.</li><li><span class="pill pill-branch">in the development branch</span> Works and is tested there. Comes with v0.1.0.</li><li><span class="pill pill-now">in progress</span> Being written or connected. Nobody can use it yet, so it does not count as done.</li><li><span class="pill pill-next">planned</span> Decided, not written.</li></ul>
+</section>
 
 <section class="stage stage-done">
-<h2>Working today</h2>
-<p>In the <code>main</code> branch and running on the author's server.</p>
+<h2>Works today</h2>
+<p>On the author's server.</p>
 <ul class="steps">
-  <li><b>Builds for one machine</b> <span class="pill pill-done">done</span><br><span>Programs and libraries in C and C++, programs in Rust, each build in its own virtual machine without a network.</span></li>
-  <li><b>SWARog for SSE3 to AVX-512, FMA, AES and SHA</b> <span class="pill pill-done">done</span><br><span>Code for newer CPUs runs on older ones; every replacement is compared with the real instruction. Most of AVX-512 is covered too.</span></li>
-  <li><b>Dry run, time travel, cache sizes</b> <span class="pill pill-done">done</span><br><span><code>koval plan</code> shows what a build would do, a program can be tested in the year 2038, and code can read the target's cache sizes.</span></li>
+  <li><b>Builds for one machine</b> <span class="pill pill-done">on the author's server</span><br><span>Programs and libraries in C and C++, programs in Rust, also for 32-bit x86. Each build in its own virtual machine without a network.</span></li>
+  <li><b>SWARog</b> <span class="pill pill-done">on the author's server</span><br><span>Code for newer processors runs on older ones: SSE3 to AVX-512, except 16-bit floats. What builds and what is proven is on the <a href="/compat/">page “Will it work?”</a>.</span></li>
+  <li><b>Doctor</b> <span class="pill pill-done">on the author's server</span><br><span><code>swarog doctor</code> finds instructions in a finished program that your processor cannot run.</span></li>
+  <li><b>Dry run, time travel, cache sizes</b> <span class="pill pill-done">on the author's server</span><br><span><code>koval plan</code> shows what a build would do, a program can be tested in the year 2038, and code can read the target's cache sizes.</span></li>
+  <li><b>Signed results, panel and command line</b> <span class="pill pill-done">on the author's server</span><br><span><code>koval verify</code> checks two post-quantum signatures. Builds and their live log are in the panel and in <code>koval</code>.</span></li>
+</ul>
+</section>
+
+<section class="stage stage-branch">
+<h2>Ready for v0.1.0</h2>
+<p>Works in the development branch and is tested there.</p>
+<ul class="steps">
+  <li><b>Your own identity provider</b> <span class="pill pill-branch">in the development branch</span><br><span>Any that speaks OpenID Connect, Google and Microsoft too. A file on the server says who may do what, with roles of your own.</span></li>
+  <li><b>Requests for access, on the server</b> <span class="pill pill-branch">in the development branch</span><br><span>Somebody without a role enters an invitation password, and the administrators are told. The field for it in the panel and in <code>koval</code> is still missing.</span></li>
+  <li><b>Installer with a one-time code</b> <span class="pill pill-branch">in the development branch</span><br><span>The new computer asks for a code that you make on another device. Then it builds and installs.</span></li>
+  <li><b>More projects build as they are</b> <span class="pill pill-branch">in the development branch</span><br><span>Projects in a subfolder, and programs that find their own libraries after installing.</span></li>
+  <li><b>Administrators apart</b> <span class="pill pill-branch">in the development branch</span><br><span>Your own builds are all you see, also as an administrator. Things of others are reached only on purpose, with <code>koval --all</code>. The panel has no screen for it yet.</span></li>
+  <li><b>Suggested build options</b> <span class="pill pill-branch">in the development branch</span><br><span>When a C or C++ project does not build, KOVAL works out from the project's own files which options may help, and <code>koval</code> prints the command. The panel does not show it yet.</span></li>
+  <li><b>SWARog in assembly files</b> <span class="pill pill-branch">in the development branch</span><br><span>Ordinary instructions that the processor lacks are replaced in the <code>.S</code> files of C and C++ projects. It needs a newly built image. Vector instructions, Rust and assembly inside other code come later.</span></li>
+  <li><b>A recipe file</b> <span class="pill pill-branch">in the development branch</span><br><span>What a project needs, in the format of <code>koval.toml</code> but given from outside: <code>koval build --recipe</code>. KOVAL can write its suggestions into one: <code>--write-recipe</code>.</span></li>
+  <li><b>The event log</b> <span class="pill pill-branch">in the development branch</span><br><span>The server writes down who did what. Everybody reads what is theirs, administrators read all of it, in the panel and with <code>koval log</code>. <code>koval log check</code> tells whether a copy of the log is whole.</span></li>
+  <li><b>Ground for plugins</b> <span class="pill pill-branch">in the development branch</span><br><span>Folders that show the design, languages that describe themselves, and a package format with tools for authors. The server does not take packages yet.</span></li>
 </ul>
 </section>
 
 <section class="stage stage-now">
-<h2>Before the first release, v0.1.0</h2>
-<p>The gate: the installer works, and at least 15 of 20 popular projects build and pass their check, among them zstd, llama.cpp, whisper.cpp and OpenBLAS.</p>
+<h2>In progress now</h2>
 <ul class="steps">
-  <li><b>One-command installer</b> <span class="pill pill-now">in progress</span><br><span><code>curl ... | sh</code> measures the machine, builds the program and installs it. It runs on the author's server; next are more machines.</span></li>
-  <li><b>Doctor with fewer blind spots</b> <span class="pill pill-now">in progress</span><br><span>The scan of a finished program proves more kinds of CPU checks.</span></li>
-  <li><b>Popular projects build as they are</b> <span class="pill pill-now">in progress</span><br><span>llama.cpp and whisper.cpp build with no options, zstd and OpenBLAS with a few. Next: reviewed recipes and a set of 20 projects.</span></li>
-  <li><b>C and C++ for 32-bit x86</b> <span class="pill pill-done">done</span><br><span>The server builds C and C++ for 32-bit machines like the Eee PC, as it did for Rust. Next: the installer on such a machine.</span></li>
-  <li><b>Build images from blocks</b> <span class="pill pill-next">next</span><br><span>Missing tools are added as blocks. The first one is Meson, tested on dav1d.</span></li>
+  <li><b>Store for plugins</b> <span class="pill pill-now">in progress</span><br><span>An administrator takes a plugin in, reads what it may do, allows it, switches it off or removes it.</span></li>
+  <li><b>Confirming dangerous acts</b> <span class="pill pill-now">in progress</span><br><span>Any program may ask for one, but only a person confirms it, in KOVAL's own panel or in <code>koval</code>, after reading exactly what will happen.</span></li>
+  <li><b>KOVAL Guard</b> <span class="pill pill-now">in progress</span><br><span>Compares the versions in your program with public lists of known vulnerabilities, which it fetches by itself: before a build, and again when a new one is published. It finds published problems, and is not a promise that a program is safe.</span></li>
 </ul>
 </section>
 
 <section class="stage stage-next">
-<h2>One API and equal plugins</h2>
-<p>The highest priority before v0.1.0. A small core keeps what everybody must trust; everything else is a plugin, and every user interface talks to the same API.</p>
+<h2>Then, before v0.1.0, in this order</h2>
+<p>There is no date. The gate: the installer works, and at least 15 of 20 popular projects build and pass their check, among them zstd, llama.cpp, whisper.cpp and OpenBLAS. A project that needs options counts only when KOVAL suggests them itself.</p>
 <ul class="steps">
-  <li><b>Equal plugins</b> <span class="pill pill-next">next</span><br><span>Rust, C and C++, SWARog and the doctor become plugins like any other. An administrator adds and removes them; a plugin names every server it sends to, and KOVAL enforces that list.</span></li>
-  <li><b>Roles and permissions</b> <span class="pill pill-next">next</span><br><span>Finer permissions than three roles, and a file that maps the roles of your identity provider to those of KOVAL.</span></li>
-  <li><b>Any user interface</b> <span class="pill pill-next">next</span><br><span>The API says what can be done, not how it looks. The panel, <code>koval</code> for people and <code>koval --json</code> for agents each make their own shape of it, and you can write another.</span></li>
+  <li><b>1. Emergency command on the server</b> <span class="pill pill-next">planned</span><br><span>For the administrator of the machine, with a red box and a page of its own.</span></li>
+  <li><b>2. A second factor of KOVAL's own</b> <span class="pill pill-now">in progress</span><br><span>A key on your computer or a code from your phone, the same with every identity provider. Written in parts, not connected.</span></li>
+  <li><b>3. The panel comes with the installation</b> <span class="pill pill-next">planned</span><br><span>Today it is set up by hand.</span></li>
+  <li><b>4. The new things in the panel and in <code>koval</code></b> <span class="pill pill-next">planned</span><br><span>Plugins, confirming, requests for access, builds of others for administrators, for people and with <code>--json</code> for scripts. Then notices, chosen by each administrator.</span></li>
+  <li><b>5. Languages, doctor and SWARog become real plugins</b> <span class="pill pill-next">planned</span><br><span>First C and C++, then Rust and a small example language, then the doctor and SWARog, and the API of plugins.</span></li>
+  <li><b>6. A last complete test, documents and pictures</b> <span class="pill pill-next">planned</span><br><span>An outsider must be able to build a plugin from the guide alone.</span></li>
 </ul>
 </section>
 
 <section class="stage stage-next">
-<h2>KOVAL Guard: known vulnerabilities</h2>
-<p>A priority. KOVAL knows exactly which versions went into a program, so it can compare them with public vulnerability databases. The list of your dependencies stays on the server. This finds published problems in the parts that can be identified; it is not a promise that a program is safe.</p>
+<h2>Beside these, also before v0.1.0</h2>
+<p>KOVAL is not made to fit particular projects, and it ships no rules by project name. The 20 projects only measure the general work.</p>
 <ul class="steps">
-  <li><b>G1: before a build</b> <span class="pill pill-next">next</span><br><span>A vulnerable dependency gives a warning, or stops the build when you ask for it, and the safe version is named.</span></li>
-  <li><b>G2: after a build</b> <span class="pill pill-next">next</span><br><span>When a new vulnerability is published, you learn which of your earlier builds contain it and can build them again.</span></li>
-  <li><b>G3: finished programs</b> <span class="pill pill-later">later</span><br><span>The same check for files that already exist, in <code>swarog doctor</code>.</span></li>
-  <li><b>G4: help with the repair</b> <span class="pill pill-later">later</span><br><span>A build with the fixed version, after you have seen the difference.</span></li>
+  <li><b>Build tools as blocks</b> <span class="pill pill-next">planned</span><br><span>Missing tools and development packages are added as ready parts. The first block is Meson.</span></li>
+  <li><b>Dependencies fetched before the build</b> <span class="pill pill-next">planned</span><br><span>Some projects download parts while they build, and the build machine has no network. These parts will be named in <code>koval.toml</code> or in a recipe file, and KOVAL will suggest them.</span></li>
+  <li><b>16-bit floats (FP16) and AMX</b> <span class="pill pill-now">in progress</span><br><span>Written on branches of their own, not part of SWARog yet. FP16 operations are checked for every pair of numbers, twice.</span></li>
+  <li><b>Assembly inside other code</b> <span class="pill pill-next">planned</span><br><span>Simple blocks of assembly in C, C++ and Rust.</span></li>
+  <li><b>More proofs by the doctor</b> <span class="pill pill-next">planned</span><br><span>Programs that choose their code while they run pass the scan when each choice is proven. The scan is not relaxed.</span></li>
+  <li><b>The server watches itself</b> <span class="pill pill-next">planned</span><br><span>Guard compares also what KOVAL itself runs on, and shows who has access and has not used it for a long time.</span></li>
+  <li><b>The 20 projects again</b> <span class="pill pill-next">planned</span><br><span>Built before the release and published with the reason for each. Today's result is on the <a href="/compat/#projects">page “Will it work?”</a>.</span></li>
 </ul>
 </section>
 
 <section class="stage stage-next">
-<h2>Panel and command line</h2>
-<p>A rule from now on: a new feature is finished only when it is in all three places, the panel, the command line for people, and the command line for agents and scripts (<code>--json</code>). Each one starts with the question who needs it and what they do next.</p>
+<h2>Beside the release, holding nothing up</h2>
+<p>SWARog can grow for years; the release does not wait for it.</p>
 <ul class="steps">
-  <li><b>The server watches itself</b> <span class="pill pill-next">next</span><br><span>Every few hours KOVAL compares its own parts with the lists of known problems. Once a day it shows who still has access and has not used it for a long time, and whether the backup is fresh. It updates nothing by itself.</span></li>
-  <li><b>Guard in the panel and the command line</b> <span class="pill pill-next">next</span><br><span>Findings, exceptions with an end date, and alerts, together with G1 and G2.</span></li>
-  <li><b>Start a build</b> <span class="pill pill-next">next</span><br><span>From the panel, with a dry run first. The command line can do it already: <code>koval build</code>.</span></li>
-  <li><b>Results and signatures</b> <span class="pill pill-later">later</span><br><span>Files of a build, its signatures, and what SWARog replaced.</span></li>
+  <li><b>Memory ordering and cache control</b> <span class="pill pill-next">planned</span><br><span>Newer cache instructions replaced by older, stricter ones.</span></li>
+  <li><b>Random programs every night</b> <span class="pill pill-next">planned</span><br><span>They catch errors that show only after the optimizer has worked on a whole program.</span></li>
+  <li><b>CACHEPARAMS: ready loops</b> <span class="pill pill-next">planned</span><br><span>You say what to do with one piece of the data, the library cuts the work and finds the best size while the program runs. The <a href="/cacheparams/">specification</a> is ready.</span></li>
 </ul>
 </section>
 
-<section class="stage stage-now">
-<h2>SWARog Runtime and assembly</h2>
-<p>A small piece of code linked into the program for what a CPU cannot do at all. These stages run next to the release and do not hold it up.</p>
+<section class="stage stage-next">
+<h2>After v0.1.0</h2>
 <ul class="steps">
-  <li><b>R2: ask the system instead of the hardware</b> <span class="pill pill-done">done</span><br><span>Random numbers and the processor number come from Linux when the instructions are missing.</span></li>
-  <li><b>R3: memory ordering and cache control</b> <span class="pill pill-next">next</span><br><span>Newer cache instructions replaced by older, stricter ones.</span></li>
-  <li><b>A1: inline assembly</b> <span class="pill pill-next">next</span><br><span>Simple blocks inside C, C++ and Rust replaced automatically, with a report on every block.</span></li>
-  <li><b>R1: rounding modes</b> <span class="pill pill-later">later</span><br><span>Exact results also when a program changes how the CPU rounds.</span></li>
-  <li><b>A2: assembly files</b> <span class="pill pill-later">later</span><br><span>Each missing instruction in a <code>.S</code> file replaced by a tested one.</span></li>
-  <li><b>R6: AMX</b> <span class="pill pill-next">next</span><br><span>Matrix instructions of the newest server CPUs, kept in ordinary memory. Older CPUs can run such programs, but not faster.</span></li>
-  <li><b>R7: Key Locker without protection</b> <span class="pill pill-later">later</span><br><span>Only on request and with a loud warning: the program works, but its keys are not protected as they are in the hardware.</span></li>
-  <li><b>R4: missing atomic operations</b> <span class="pill pill-later">later</span><br><span>Only on request, because the guarantee is weaker than the hardware's.</span></li>
-  <li><b>Experiment: Emu64</b> <span class="pill pill-later">later</span><br><span>64-bit code on a 32-bit CPU: first single operations, then whole programs. It runs on the side and holds nothing up.</span></li>
+  <li><b>Proofs of the replacements</b> <span class="pill pill-next">planned</span><br><span>Every way a replacement can go gets a proof, or a run over all possible inputs, where the kind of instruction allows it. The comparison with the real instruction stays, and the page <a href="/compat/">Will it work?</a> will tell the four levels of certainty apart. A trial with 20 rules runs beside the release work. We do not promise 100%.</span></li>
+  <li><b>Several identity providers at once</b> <span class="pill pill-next">planned</span><br><span>And sending the event log to another computer.</span></li>
+  <li><b>Screens for plugins</b> <span class="pill pill-next">planned</span><br><span>The panel and <code>koval</code> draw them from what a plugin says it can do.</span></li>
+  <li><b>Guard for finished programs</b> <span class="pill pill-next">planned</span><br><span>And help with updating a vulnerable dependency, after you have seen the difference.</span></li>
+  <li><b>Programs that should not run on an Eee PC</b> <span class="pill pill-next">planned</span><br><span>First a BitNet language model, with real times and proof that the results are right.</span></li>
+  <li><b>More for SWARog</b> <span class="pill pill-next">planned</span><br><span>Rounding modes, and on request only: atomic operations and Key Locker without its protection.</span></li>
+  <li><b>CACHEPARAMS from the disk to the processor</b> <span class="pill pill-next">planned</span><br><span>A start from the measurement of your machine, matrices and images, data larger than RAM.</span></li>
+  <li><b>Installer creator, catalogue of blocks</b> <span class="pill pill-next">planned</span><br><span>Put together in the panel.</span></li>
+  <li><b>Zig and the Linux kernel</b> <span class="pill pill-next">planned</span><br><span>As plugins.</span></li>
+  <li><b>Experiment: Emu64</b> <span class="pill pill-next">planned</span><br><span>64-bit code on a 32-bit processor.</span></li>
 </ul>
 </section>
 
-<section class="stage stage-now">
-<h2>CACHEPARAMS: the probe measures, the library plans, the program tunes itself</h2>
-<p>No tables of processors and disks in your code. The plan covers the whole path of the data, from the disk to the fastest memory of the processor. These steps run next to the release and do not hold it up.</p>
-<ul class="steps">
-  <li><b>CP1: draft 2 of the specification</b> <span class="pill pill-done">done</span><br><span>Values, loops and measurement as <a href="/cacheparams/">one solution</a>.</span></li>
-  <li><b>CP2: ready loops</b> <span class="pill pill-next">next</span><br><span>You say what to do with one piece, the library cuts the work. C, C++ and Rust.</span></li>
-  <li><b>CP3: tuning while the program works</b> <span class="pill pill-next">next</span><br><span>The program finds the best piece size on its own.</span></li>
-  <li><b>CP4: a start from the measurement</b> <span class="pill pill-later">later</span><br><span>KOVAL measures the disk, the RAM and every cache of the target, and the program begins with a good plan. You or the author of the installer choose how long it measures: a few seconds, about 30 seconds, or at most 5 minutes.</span></li>
-  <li><b>CP5: matrices, images and grids</b> <span class="pill pill-later">later</span><br><span>Loops for rectangles and for many passes over the same data.</span></li>
-  <li><b>CP6: data larger than RAM</b> <span class="pill pill-later">later</span><br><span>The next part is read while the last one is being worked on.</span></li>
-  <li><b>CP7: packed data</b> <span class="pill pill-later">later</span><br><span>An experiment: more numbers in the same cache.</span></li>
-</ul>
-</section>
-
-<section class="stage stage-now">
-<h2>SWARog coverage and later plans</h2>
-<p>AVX and AVX-512 are covered, except for 16-bit floats and a few rare instructions. Next comes AMX, then KOVAL Guard.</p>
-<ul class="steps">
-  <li><b>A map of every x86 instruction</b> <span class="pill pill-done">done</span><br><span>Every function with its state on five processors, for Rust, C and C++, is on the <a href="/compat/">compatibility page</a>.</span></li>
-  <li><b>SSE3, AVX and AVX-512: filling the gaps</b> <span class="pill pill-done">done</span><br><span>Four packages: the oldest gaps, 512-bit integers, instructions for AI and cryptography, floating point.</span></li>
-  <li><b>Compiler crashes sorted by themselves</b> <span class="pill pill-done">done</span><br><span>A crash in the test runs is marked as our bug, a deliberate test or a possible LLVM bug.</span></li>
-  <li><b>Random programs every night</b> <span class="pill pill-next">next</span><br><span>Small generated programs mix replaced instructions with ordinary code. They catch errors that show only after the optimizer has worked on the whole program.</span></li>
-  <li><b>16-bit floats (FP16)</b> <span class="pill pill-now">in progress</span><br><span>In progress beside AMX. Operations on two numbers will be checked for all 4.3 billion pairs, in two complete runs that must agree, so that a memory error cannot pass as a result.</span></li>
-  <li><b>Wrong results in rarely used instructions</b> <span class="pill pill-later">later</span><br><span>A search in old AMD instructions, with a second emulator for comparison. After Guard.</span></li>
-  <li><b>A proof instead of tests</b> <span class="pill pill-later">later</span><br><span>A small trial: one replacement proved equal for every possible input.</span></li>
-  <li><b>Programs that should not run on an Eee PC</b> <span class="pill pill-later">later</span><br><span>First a BitNet language model, then a blog post with real times and proof that the results are right.</span></li>
-  <li><b>Catalogue of blocks</b> <span class="pill pill-later">later</span><br><span>Compose a build image in the panel.</span></li>
-</ul>
-</section>
-
-<p>The full list with the technical details: <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/docs/roadmap.md">docs/roadmap.md</a>.</p>
+<section><p>The full list with the technical details: <a href="https://github.com/slavek-is-hyperreal/KOVAL/blob/dev/docs/roadmap.md">docs/roadmap.md</a>.</p></section>
 </main>
-<footer>KOVAL and SWARog, MIT licence. No cookies, no trackers. <a href="https://slavekm.pl/">slavekm.pl</a></footer>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
 </body>
 </html>

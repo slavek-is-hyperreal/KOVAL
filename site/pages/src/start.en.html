@@ -1,0 +1,53 @@
+<section class="k-band k-orange k-title k-with">
+<div>
+<h1>{{cut:{{before}}Your own server{{/before}}{{after}}Two ways in{{/after}}}}</h1>
+{{before}}
+<p class="lead">There is no release yet, and no public server to try. What you can do today is set up a KOVAL server of your own from source, on Linux.</p>
+{{/before}}
+{{after}}
+<p class="lead">KOVAL needs a server, and there is no public one. Either somebody who has a server gives you a code, or you set up your own. Both need Linux.</p>
+<p class="k-go"><a class="k-main" href="#code">I have a code</a> <a href="#server">I want my own server</a></p>
+{{/after}}
+</div>
+{{pic:mascot/measuring}}
+</section>
+
+<section>
+<h2>Two computers are involved</h2>
+<div class="k-two">
+<div><h3>The one that builds</h3><ul><li>a 64-bit PC (x86-64)</li><li>Linux with systemd</li><li>a processor that can run virtual machines, switched on in the BIOS (Linux calls it KVM)</li><li>about 8 GB of free disk for each build, and more for the images</li><li><code>rustup</code>, and Docker with its compose plugin, unless you have an identity provider of your own for signing in</li></ul></div>
+<div><h3>The one that runs the program</h3><ul><li>Linux, on a PC of almost any age: <a href="/compat/">will it work on mine?</a></li><li>or ARM, for programs written in Rust</li><li>nothing to install beforehand but <code>curl</code></li></ul></div>
+</div>
+<p>They may be one and the same computer.</p>
+</section>
+
+{{after}}
+<section>
+<h2 id="code">I have a code</h2>
+<p>Whoever runs the server sends you a line and a code. The code works once, for ten minutes, for one program.</p>
+<ol class="k-steps">
+<li>Paste the line into a terminal on your Linux computer. It looks like this, with the address of that server and of the program:
+<pre tabindex="0" role="region" aria-label="The line to paste">curl -fsS 'https://SERVER/install/PROGRAM' | sh</pre></li>
+<li>Type the code. The installer shows who made it. That person will see what kind of computer you have.</li>
+<li>Wait. Your computer is measured, and the server builds the program for it. A small program takes minutes, a large one much longer.</li>
+</ol>
+<p>The program goes into your home folder, into <code>~/.local/bin</code>. The installer asks, with a list, before it replaces anything it did not put there itself.</p>
+<p>A line that ends in <code>| sh</code> runs whatever that server sends. Use it only with a server whose owner you know. You can also save the file first and read it.</p>
+</section>
+{{/after}}
+
+<section>
+<h2 id="server">{{after}}I want my own server{{/after}}{{before}}Step by step{{/before}}</h2>
+<ol class="k-steps">
+<li>Get the source and let the wizard look around. This changes nothing. It tells you what is there and what is missing.
+<pre tabindex="0" role="region" aria-label="Commands: get the source and look">git clone {{repo}}
+cd KOVAL
+deploy/setup.sh --check</pre></li>
+<li>Build the kernel and the images of the virtual machines. Nobody publishes them, so you make them yourself: one image for programs in Rust, one for C and C++. On our Core i5 of 2012 an image takes about a quarter of an hour. <a href="{{repo}}/blob/main/docs/install.md">How to build the images</a>.</li>
+<li>Run the wizard. It asks a few questions, shows its whole plan and asks once more before it does anything. It speaks English and Polish.
+<pre tabindex="0" role="region" aria-label="Command: the wizard">deploy/setup.sh</pre></li>
+</ol>
+<p>In the end you have an account with a second factor, the command <code>koval</code>, and a first program to try. If the wizard stops, run it again: it skips what is done. An existing installation is not overwritten.</p>
+<p>The wizard sets the server up for the computer it stands on. An address that others can reach needs a proxy with encryption, and that part is up to you.</p>
+<p>All details: <a href="{{repo}}/blob/main/docs/install.md">the installation guide</a>. Stuck? <a href="/help/">Help and reporting</a>.</p>
+</section>

@@ -223,6 +223,8 @@ fn migrate_jobs_status_check(conn: &Connection) -> Result<(), rusqlite::Error> {
 
 pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
     let conn = Connection::open(path)?;
+    // First of all: it refuses a database of a newer server.
+    crate::plugins::tables::migrate(&conn)?;
     
     // Enable foreign keys
     conn.execute("PRAGMA foreign_keys = ON;", [])?;
@@ -1305,14 +1307,16 @@ pub fn get_recent_jobs_all(
 
 // BUILD_CACHE QUERIES
 
-/// The job stored under `cache_key` in the cache of `owner`.
+/// The job stored under `cache_key` in the cache of `owner`, unless a plugin
+/// that took part in it is not enabled now.
 pub fn get_cache_entry(conn: &Connection, owner: i64, cache_key: &str) -> Result<Option<String>, rusqlite::Error> {
     conn.query_row(
         "SELECT job_id FROM user_cache WHERE token_id = ?1 AND cache_key = ?2",
         params![owner, cache_key],
         |row| row.get(0),
     )
-    .optional()
+    .optional()?
+    .map_or(Ok(None), |job: String| Ok(crate::plugins::run::cache_may_serve(conn, &job)?.then_some(job)))
 }
 
 /// Stores a job's result in the cache of the job's owner, taken from the job

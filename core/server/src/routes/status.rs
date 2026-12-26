@@ -32,6 +32,11 @@ pub async fn status_handler(
             }
             let mut val = serde_json::to_value(&status).unwrap_or(serde_json::Value::Null);
             if status.status == "done" {
+                if let (Ok(plugins), serde_json::Value::Object(map)) = (crate::routes::plugins::blocked_in(&state, &job_id), &mut val) {
+                    if !plugins.is_empty() {
+                        map.insert("blocked_plugins".to_string(), plugins.into());
+                    }
+                }
                 if let Ok(Some((_, _, sha256))) = {
                     let conn = state.conn.lock().unwrap();
                     db::get_artifact(&conn, &job_id)
