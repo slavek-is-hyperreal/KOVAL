@@ -382,3 +382,40 @@ fn errors_name_no_secret_and_have_a_hint() {
     let e: KovalError = KeyError::TooShort.into();
     assert!(e.message.contains("12"));
 }
+
+/// A link could lead to a place somebody else rules, now or later.
+#[cfg(unix)]
+#[test]
+fn a_key_is_never_reached_through_a_link() {
+    let d = Dir::new();
+    let (path, link) = (d.0.join("keys/key"), d.0.join("keys/link"));
+    create(&path, &key(), SERVER, PASSWORD).unwrap();
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    assert!(matches!(LockedKey::read(&link), Err(KeyError::Link(_))));
+    assert!(matches!(change_password(&link, PASSWORD, "another long password"), Err(KeyError::Link(_))));
+    assert!(LockedKey::read(&path).unwrap().unlock(PASSWORD).is_ok(), "nothing was changed");
+    // Nor is a folder that is a link taken for a new key.
+    let folder = d.0.join("elsewhere");
+    std::os::unix::fs::symlink(d.0.join("keys"), &folder).unwrap();
+    assert!(matches!(create(&folder.join("new"), &key(), SERVER, PASSWORD), Err(KeyError::Link(_))));
+    assert!(!d.0.join("keys/new").exists());
+}
+
+/// Whoever can write into the folder can put another file in its place.
+#[cfg(unix)]
+#[test]
+fn the_folder_of_a_key_is_for_its_owner_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let d = Dir::new();
+    let folder = d.0.join("keys");
+    std::fs::create_dir(&folder).unwrap();
+    for mode in [0o755, 0o770, 0o701] {
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        assert!(matches!(create(&folder.join("key"), &key(), SERVER, PASSWORD), Err(KeyError::Folder(_))), "{mode:o}");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "{mode:o}");
+    }
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    create(&folder.join("key"), &key(), SERVER, PASSWORD).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(LockedKey::read(&folder.join("key")), Err(KeyError::Folder(_))));
+}
