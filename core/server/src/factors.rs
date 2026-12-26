@@ -11,14 +11,24 @@
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::sync::Mutex;
 
+use crate::logbook::Logbook;
 use koval_lang::{text, Text};
-use koval_provenance::proof::server_is_sound;
+use koval_provenance::proof::{server_is_sound, Act, ActProof, Memory, Person, Refusal, PUBLIC_KEY_LEN};
 use ring::hmac;
 use ring::rand::{SecureRandom as _, SystemRandom};
 use rusqlite::{params, Connection, OptionalExtension as _, Transaction, TransactionBehavior};
 use zeroize::Zeroizing;
 
+/// So many wrong codes while one is open are told to root. They do not end it:
+/// 40 random bits in ten minutes need no such limit (a thief of the sign-in
+/// has some 200 tries in the rate limit), and it would let just that thief
+/// keep the person from enrolling.
+pub const TRIES: i64 = 5;
+/// Computers of one person at a time.
+pub const COMPUTERS: i64 = 10;
+const MAX_NAME: usize = 64;
 /// How long a code can be typed.
 pub const CODE_TTL_S: i64 = 600;
 /// 32 symbols, without 0, 1, I and O.
@@ -31,7 +41,7 @@ const KEY_LEN: usize = 32;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     // `wrong`: codes the person typed that were none; `typed_by`: somebody else
-    // who typed this one.
+    // who typed this one; `told`: root has read about it.
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS server_facts (name TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS factor_codes (
@@ -45,8 +55,22 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             used_at INTEGER,
             ended_at INTEGER,
             wrong INTEGER NOT NULL DEFAULT 0,
-            typed_by INTEGER REFERENCES tokens(id)
+            typed_by INTEGER REFERENCES tokens(id),
+            told INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS factors (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            person INTEGER NOT NULL REFERENCES tokens(id),
+            kind TEXT NOT NULL CHECK (kind IN ('computer', 'phone')),
+            name TEXT NOT NULL,
+            public_key BLOB,
+            key_id TEXT UNIQUE,
+            address TEXT NOT NULL,
+            made_at INTEGER NOT NULL,
+            used_at INTEGER,
+            removed_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_factors_person ON factors(person);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_factor_codes_open ON factor_codes(issuer, subject) WHERE used_at IS NULL AND ended_at IS NULL;",
     )
 }
@@ -88,9 +112,9 @@ impl Facts {
     /// The database belongs to the service, and root reads this on a terminal
     /// and copies a command from it.
     fn check(&self) -> Result<(), Text> {
-        let all = [&self.issuer, &self.subject_at, &self.address, &self.listens, &self.key_file, &self.key];
-        let plain = all.iter().all(|v| !v.chars().any(|c| crate::passes::invisible(c) && c != '\n'));
-        if plain && !self.issuer.contains('\n') && server_is_sound(&self.address) && (self.listens.is_empty() || self.listens.parse::<SocketAddr>().is_ok()) {
+        // Each is one line, but for the list of claims.
+        let lines = [&self.issuer, &self.address, &self.listens, &self.key_file, &self.key].into_iter().map(String::as_str).chain(self.subject_at.split('\n'));
+        if lines.flat_map(str::chars).all(|c| !crate::passes::invisible(c)) && server_is_sound(&self.address) && (self.listens.is_empty() || self.listens.parse::<SocketAddr>().is_ok()) {
             return Ok(());
         }
         Err(text!("what the database says about this server is damaged: start the server again, then ask again"))
@@ -135,6 +159,12 @@ pub fn start(conn: &Connection, keys: &Path, issuer: &str, subject_at: &str, por
     };
     facts.write(conn)?;
     Ok((facts, key))
+}
+
+/// Whether a file of `uid` with these permissions is `owner`'s and nobody
+/// else can read or change it.
+fn is_for(mode: u32, uid: u32, owner: u32) -> bool {
+    uid == owner && mode & 0o077 == 0
 }
 
 /// The user this process works as.
@@ -233,7 +263,7 @@ impl Key {
             _ => unusable(path, &e),
         })?;
         let meta = file.metadata().map_err(|e| unusable(path, &e))?;
-        if !meta.is_file() || meta.mode() & 0o077 != 0 || meta.uid() != owner {
+        if !meta.is_file() || !is_for(meta.mode(), meta.uid(), owner) {
             return Err(strange());
         }
         let mut bytes = Zeroizing::new(Vec::with_capacity(KEY_LEN + 1));
@@ -250,8 +280,19 @@ impl Key {
     }
 
     fn of_code(&self, code: &str) -> String {
-        let typed: String = code.chars().filter(|c| !matches!(c, '-' | ' ')).take(2 * CODE_LEN).collect::<String>().to_ascii_uppercase();
-        koval_provenance::hex(hmac::sign(&self.0, format!("code\0{typed}").as_bytes()).as_ref())
+        koval_provenance::hex(hmac::sign(&self.0, Key::typed(code).as_bytes()).as_ref())
+    }
+
+    /// Whether `stored` is of this code; takes as long for every wrong one.
+    fn is_code(&self, code: &str, stored: &str) -> bool {
+        koval_provenance::unhex(stored).is_some_and(|tag| hmac::verify(&self.0, Key::typed(code).as_bytes(), &tag).is_ok())
+    }
+
+    /// Capitals, without dashes and blanks, as the code was made.
+    fn typed(code: &str) -> Zeroizing<String> {
+        let mut typed = Zeroizing::new(String::from("code\0"));
+        typed.extend(code.chars().filter(|c| !matches!(c, '-' | ' ')).take(2 * CODE_LEN).map(|c| c.to_ascii_uppercase()));
+        typed
     }
 }
 
@@ -314,6 +355,202 @@ fn database(e: rusqlite::Error) -> Text {
     text!("the database failed: {why}", why = e)
 }
 
+/// Why a factor is not added.
+#[derive(Debug)]
+pub enum No {
+    Form(&'static str),
+    /// Not sent through `koval`.
+    Program,
+    /// Wrong, over, used, made for somebody else, or none at all: one answer.
+    Code,
+    Proof,
+    /// The computer's clock minus the server's, in seconds.
+    Clock { ahead: i64 },
+    /// A new proof in so many seconds will do.
+    Wait(u32),
+    KnownKey,
+    TooMany,
+    /// The key that guards codes is missing or wrong.
+    Unavailable,
+    Log,
+    Failed(String),
+}
+
+impl From<rusqlite::Error> for No {
+    fn from(e: rusqlite::Error) -> No {
+        No::Failed(e.to_string())
+    }
+}
+
+pub struct NewComputer<'a> {
+    /// The row of the person who is signed in.
+    pub person: i64,
+    pub code: &'a str,
+    pub name: &'a str,
+    pub public_key: &'a [u8],
+    pub proof: &'a str,
+}
+
+/// The second factor of this server while it runs.
+pub struct Service {
+    address: String,
+    key: Option<Key>,
+    /// Proofs that were taken, for requests and acts alike.
+    used: Memory,
+}
+
+impl Service {
+    pub fn new(address: String, key: Result<Key, Text>) -> Service {
+        Service::started_at(address, key, crate::clock::unix_now())
+    }
+
+    pub fn started_at(address: String, key: Result<Key, Text>, started: i64) -> Service {
+        Service { address, key: key.ok(), used: Memory::new(started) }
+    }
+
+    /// No code can be checked, so no factor can be added.
+    pub fn without_key() -> Service {
+        Service::new(String::new(), Err(Text::verbatim("")))
+    }
+
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    /// Adds the key of a computer. The proof is checked first and without the
+    /// database: a wrong clock or address does not use the code up.
+    pub fn add_computer(&self, conn: &Mutex<Connection>, new: &NewComputer, log: &Logbook) -> Result<i64, No> {
+        let guard = self.key.as_ref().ok_or(No::Unavailable)?;
+        if new.name.trim() != new.name || new.name.is_empty() || new.name.chars().count() > MAX_NAME || new.name.chars().any(crate::passes::invisible) {
+            return Err(No::Form("The name must be one line of 1 to 64 characters."));
+        }
+        if new.public_key.len() != PUBLIC_KEY_LEN {
+            return Err(No::Form("The key is not a public key of ML-DSA-87."));
+        }
+        let locked = || conn.lock().unwrap_or_else(|e| e.into_inner());
+        let (issuer, subject) = person(&locked(), new.person)?;
+        let now = crate::clock::unix_now();
+        let act = Act::Enrol { person: Person { issuer: &issuer, subject: &subject }, name: new.name };
+        let key_id = ActProof::read(new.proof).and_then(|p| p.verify(new.public_key, &act, &self.address, now, &self.used)).map_err(|why| match why {
+            Refusal::Clock { ahead } => No::Clock { ahead },
+            Refusal::JustStarted { wait } => No::Wait(u32::try_from(wait).unwrap_or(60)),
+            Refusal::Busy => No::Wait(60),
+            _ => No::Proof,
+        })?;
+
+        let conn = locked();
+        let tx = begin(&conn)?;
+        if !crate::db::principal_is_active(&tx, new.person, crate::clock::now())? {
+            return Err(No::Code);
+        }
+        // Asked before the code, which it does not use up.
+        if tx.query_row("SELECT COUNT(*) > 0 FROM factors WHERE key_id = ?1", [key_id.to_string()], |r| r.get(0))? {
+            return Err(No::KnownKey);
+        }
+        if tx.query_row("SELECT COUNT(*) >= ?2 FROM factors WHERE person = ?1 AND kind = 'computer' AND removed_at IS NULL", params![new.person, COMPUTERS], |r| r.get(0))? {
+            return Err(No::TooMany);
+        }
+        // Gives a right: no line, no factor.
+        if !log.may_give() {
+            return Err(No::Log);
+        }
+        if !use_code(&tx, guard, &issuer, &subject, new.person, new.code, now)? {
+            // The try counts.
+            tx.commit()?;
+            return Err(No::Code);
+        }
+        let first: bool = tx.query_row("SELECT COUNT(*) = 0 FROM factors WHERE person = ?1", [new.person], |r| r.get(0))?;
+        tx.execute(
+            "INSERT INTO factors (person, kind, name, public_key, key_id, address, made_at) VALUES (?1, 'computer', ?2, ?3, ?4, ?5, ?6)",
+            params![new.person, new.name, new.public_key, key_id.to_string(), self.address, now],
+        )?;
+        let id = tx.last_insert_rowid();
+        note(&tx, "factor.added", new.person, id, Some(if first { "first" } else { "further" }))?;
+        tx.commit()?;
+        Ok(id)
+    }
+}
+
+/// Issuer and number of a person, as proofs name them.
+pub fn person(conn: &Connection, id: i64) -> Result<(String, String), rusqlite::Error> {
+    conn.query_row("SELECT issuer, subject FROM tokens WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+}
+
+fn note(tx: &Connection, kind: &str, person: i64, num: i64, what: Option<&str>) -> Result<(), rusqlite::Error> {
+    tx.execute("INSERT INTO log_notes (kind, person, num, what) VALUES (?1, ?2, ?3, ?4)", params![kind, person, num, what]).map(drop)
+}
+
+/// Uses the person's open code up, or counts a wrong try. The caller commits
+/// in both cases.
+fn use_code(tx: &Connection, key: &Key, issuer: &str, subject: &str, person: i64, code: &str, now: i64) -> Result<bool, rusqlite::Error> {
+    let open: Option<(i64, String)> = tx
+        .query_row(
+            "SELECT id, code_hash FROM factor_codes WHERE issuer = ?1 AND subject = ?2 AND used_at IS NULL AND ended_at IS NULL AND until > ?3",
+            params![issuer, subject, now],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((id, _)) = open.as_ref().filter(|(_, stored)| key.is_code(code, stored)) {
+        tx.execute("UPDATE factor_codes SET used_at = ?2 WHERE id = ?1", params![id, now])?;
+        return Ok(true);
+    }
+    if let Some((id, _)) = open {
+        let wrong: i64 = tx.query_row("UPDATE factor_codes SET wrong = wrong + 1 WHERE id = ?1 RETURNING wrong", [id], |r| r.get(0))?;
+        if wrong == TRIES {
+            note(tx, "factor.code_tried", person, id, None)?;
+        }
+    }
+    // Made for somebody else: it stays good for them, and who made it is told.
+    // The stored form is under a key, so looking it up tells nobody anything.
+    let foreign: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM factor_codes WHERE code_hash = ?1 AND NOT (issuer = ?2 AND subject = ?3) AND used_at IS NULL AND ended_at IS NULL AND until > ?4 AND typed_by IS NULL",
+            params![key.of_code(code), issuer, subject, now],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = foreign {
+        tx.execute("UPDATE factor_codes SET typed_by = ?2 WHERE id = ?1", params![id, person])?;
+        note(tx, "factor.code_foreign", person, id, None)?;
+    }
+    Ok(false)
+}
+
+/// One's own factors, for `GET /factors`.
+pub fn list(conn: &Connection, person: i64, address: &str) -> Result<Vec<serde_json::Value>, rusqlite::Error> {
+    let time = |s: i64| crate::clock::Timestamp::from_second(s).map(crate::clock::stored).unwrap_or_default();
+    conn.prepare("SELECT id, kind, name, key_id, made_at, used_at, address FROM factors WHERE person = ?1 AND removed_at IS NULL ORDER BY id")?
+        .query_map([person], |r| {
+            let made_for: String = r.get(6)?;
+            Ok(serde_json::json!({
+                "id": r.get::<_, i64>(0)?, "kind": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?, "key": r.get::<_, Option<String>>(3)?,
+                "made_at": time(r.get(4)?), "used_at": r.get::<_, Option<i64>>(5)?.map(time),
+                // A key signs for one address; made for another one it is of no use here.
+                "works": made_for == address,
+            }))
+        })?
+        .collect()
+}
+
+/// What root has to know about the codes made for this person before, once.
+fn trouble(tx: &Connection, issuer: &str, subject: &str) -> Result<Vec<Text>, rusqlite::Error> {
+    let rows: Vec<(i64, Option<i64>)> = tx
+        .prepare("SELECT wrong, typed_by FROM factor_codes WHERE issuer = ?1 AND subject = ?2 AND told = 0 ORDER BY id")?
+        .query_map([issuer, subject], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    tx.execute("UPDATE factor_codes SET told = 1 WHERE issuer = ?1 AND subject = ?2", [issuer, subject])?;
+    let mut said = Vec::new();
+    for (wrong, typed_by) in rows {
+        if wrong >= TRIES {
+            said.push(text!("ATTENTION: {wrong} wrong codes were typed in the name of this person. If they did not mistype theirs, somebody else is signed in as them: ask them, and have them sign out everywhere at the identity provider.", wrong));
+        }
+        if let Some(account) = typed_by {
+            said.push(text!("ATTENTION: an earlier code of this person was typed by account {account}. Whoever has it got it from somewhere.", account));
+        }
+    }
+    Ok(said)
+}
+
 /// `server admin factor code --person NUMBER`: what root reads.
 /// `service`: the user of the server, to whom database and key belong.
 pub fn code_by_root(conn: &Connection, subject: &str, service: u32) -> Result<Vec<Text>, Text> {
@@ -327,18 +564,20 @@ pub fn code_by_root(conn: &Connection, subject: &str, service: u32) -> Result<Ve
     let tunnel = facts.tunnel();
     let key = Key::open(Path::new(&facts.key_file), &facts.key, service)?;
     let tx = begin(conn).map_err(database)?;
+    let trouble = trouble(&tx, &facts.issuer, subject).map_err(database)?;
     let code = make_code_in(&tx, &key, &facts.issuer, subject, None, crate::clock::unix_now())?;
     tx.commit().map_err(database)?;
     let mut said = vec![
         text!("One-time code for the second factor of person {subject} at {issuer}:", subject, issuer = facts.issuer),
         Text::verbatim(format!("\n    {code}\n")),
         text!("It works once, for 10 minutes, and only for this person. An earlier code of theirs has ended."),
-        text!("NOT USABLE YET: koval has no command that takes this code. The command will be: koval computer add"),
+        text!("They sign in on their own computer (koval login), then type: koval computer add"),
         text!("The server's address there: {address}", address = facts.address),
     ];
     if let Some(command) = tunnel {
         said.push(text!("From another computer this needs a tunnel, open for as long as it is used: {command}", command));
     }
+    said.extend(trouble);
     Ok(said)
 }
 
@@ -387,6 +626,18 @@ mod tests {
         }
     }
 
+    /// Without root a test cannot make a file of somebody else in a folder that
+    /// is right, so the rule is asked by itself.
+    #[test]
+    fn the_key_file_belongs_to_the_server_and_to_nobody_else() {
+        assert!(is_for(0o100600, 1000, 1000) && is_for(0o100400, 1000, 1000) && is_for(0o100600, 0, 0));
+        // Root may own the folder, but the file of root is not the server's.
+        assert!(!is_for(0o100600, 0, 1000) && !is_for(0o100600, 1001, 1000) && !is_for(0o100600, 1000, 0));
+        for mode in [0o100640, 0o100620, 0o100604, 0o100602, 0o100601] {
+            assert!(!is_for(mode, 1000, 1000), "{mode:o}");
+        }
+    }
+
     #[test]
     fn a_damaged_key_is_not_replaced() {
         let dir = std::env::temp_dir().join(format!("koval_factor_key_{}", uuid::Uuid::new_v4()));
@@ -397,7 +648,7 @@ mod tests {
         std::fs::write(&path, "short").unwrap();
         assert!(Key::first(&path, me()).is_err() && Key::open(&path, &first.fingerprint(), me()).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"short");
-        // Of another user; a pipe with nobody at its other end; without an end.
+        // In a folder of another user; a pipe with nobody at its other end; without an end.
         assert!(Key::read(&path, me() + 1).is_err());
         std::fs::remove_file(&path).unwrap();
         assert!(std::process::Command::new("mkfifo").args(["-m", "600"]).arg(&path).status().unwrap().success());

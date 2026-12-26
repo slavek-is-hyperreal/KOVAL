@@ -133,7 +133,7 @@ async fn an_owner_reads_what_happened_to_their_build_in_order() {
     let v = w.get(&format!("/build/{job}/events"), ALICE).await;
     let events = v["events"].as_array().unwrap();
     assert_eq!(names(events), ["job.created", "access", "job.cancelled", "access"], "{v:#}");
-    assert_eq!((&v["next"], &v["damaged"], &v["writable"]), (&Value::Null, &json!(false), &json!(true)));
+    assert_eq!((&v["next"], &v["writable"]), (&Value::Null, &json!(true)));
     // The administrator, without who; then the owner's own look.
     assert_eq!((&events[1]["scope"], events[1].get("person"), &events[1]["action"]), (&json!("all"), None, &json!("job.cancel")));
     assert_eq!((&events[3]["person"], &events[3]["action"]), (&json!(w.alice), &json!("job.read")));
@@ -196,6 +196,9 @@ async fn no_filter_and_no_cursor_leads_to_lines_of_others() {
     assert_eq!((mine.len(), &mine[0]["job"]), (1, &json!(job)));
     // The administrator's own act names whom, for the administrator.
     let acts = w.all("/events?event=act.begun", ADMIN).await;
+    assert_eq!(acts.len(), 2);
+    assert!(acts.iter().all(|a| a.get("target").is_none()), "only one's own things here: {acts:#?}");
+    let acts = w.all(&format!("/admin/events?event=act.begun&person={}", w.admin), ADMIN).await;
     assert_eq!((acts.len(), &acts[0]["target"], &acts[1]["target"]), (2, &json!(w.alice), &json!(w.bob)));
 
     // A cursor belongs to one person, one address and one question.
@@ -259,22 +262,6 @@ async fn a_question_that_is_not_understood_is_not_answered() {
 }
 
 #[tokio::test]
-async fn one_person_reads_one_page_at_a_time_and_nobody_keeps_the_others_out() {
-    let w = logged();
-    let reads = &w.signin.events;
-    let mine = reads.slot(false, w.alice).unwrap();
-    let (status, headers, _) = w.ask("GET", "/events", ALICE, String::new()).await;
-    assert_eq!((status, headers["retry-after"].to_str().unwrap()), (429, "2"));
-    assert_eq!(w.status("/events", BOB).await, 200);
-    let other = reads.slot(false, 999).unwrap();
-    assert_eq!(w.status("/events", BOB).await, 429, "two at once");
-    assert_eq!(w.status("/admin/events", ADMIN).await, 200, "an administrator is not kept out by people");
-    drop((mine, other));
-    assert_eq!(w.status("/events", ALICE).await, 200);
-    assert!(locked(&reads.busy).is_empty());
-}
-
-#[tokio::test]
 async fn it_is_read_also_when_it_cannot_be_written_or_is_damaged() {
     // A folder that was written by an earlier run and cannot be opened now.
     let w = world(|dir, conn| {
@@ -332,9 +319,168 @@ async fn wishes_are_not_told_to_the_other_programs_of_a_person() {
     }
 }
 
+/// A pass of Alice's, bound to `job`, and its number.
+fn pass_for(w: &World, job: &str) -> (String, i64) {
+    let (conn, now) = (w.conn.lock().unwrap(), crate::clock::unix_now());
+    let made = crate::passes::make(&conn, w.alice, PROJECT, "main", "192.0.2.9", now).unwrap();
+    let pass = crate::passes::exchange(&conn, &made.code, PROJECT, "main", "192.0.2.9", now).map_err(|e| e.0).unwrap().pass;
+    crate::passes::bind(&conn, made.id, Some(job), Some("h")).unwrap();
+    (pass, made.id)
+}
+
+#[tokio::test]
+async fn a_line_that_an_install_pass_made_says_so() {
+    let w = logged();
+    let (mine, other) = (w.build(ALICE).await, w.build(ALICE).await);
+    let (pass, number) = pass_for(&w, &mine);
+    for id in [other.as_str(), MISSING] {
+        assert_eq!(w.status(&format!("/build/{id}/binary"), &pass).await, 404);
+    }
+    // An address that names no build at all.
+    assert_eq!(w.status("/build/%ff/binary", &pass).await, 400);
+    // Another build than its own: nothing in that story, and nothing that Alice did.
+    let story = w.all(&format!("/build/{other}/events"), ALICE).await;
+    assert_eq!(names(&story), ["job.created", "access"], "{story:#?}");
+    assert_eq!(story[1]["action"], "job.read", "her own look");
+    let hers = w.all("/events?event=access", ALICE).await;
+    assert!(hers.iter().all(|e| e["action"] != "artifact.read"), "{hers:#?}");
+    // It is written: refused, by the number of the pass, without the build.
+    let refused = w.all("/admin/events?event=access&result=refused", ADMIN).await;
+    assert_eq!(refused.len(), 3);
+    for e in &refused {
+        assert_eq!((&e["action"], &e["grant"], e.get("job"), e.get("person")), (&json!("artifact.read"), &json!(number), None, None), "{e:#}");
+    }
+    // Its own build, with a result: both lines have the number.
+    let file = w.dir.join("result.tar.gz");
+    std::fs::write(&file, "result").unwrap();
+    crate::db::insert_artifact(&w.conn.lock().unwrap(), &mine, file.to_str().unwrap(), 6, "00").unwrap();
+    assert_eq!(w.status(&format!("/build/{mine}/binary"), &pass).await, 200);
+    let story = w.all(&format!("/build/{mine}/events"), ALICE).await;
+    let by_pass: Vec<_> = story.iter().filter(|e| e["grant"] == number).map(|e| e["event"].as_str().unwrap()).collect();
+    assert_eq!(by_pass, ["access", "download"], "{story:#?}");
+    assert_eq!(w.status(&format!("/build/{mine}/binary"), ALICE).await, 200);
+    let story = w.all(&format!("/build/{mine}/events?event=download"), ALICE).await;
+    assert_eq!((story.len(), story[1].get("grant")), (2, None), "she herself");
+}
+
+#[tokio::test]
+async fn a_pass_that_meets_a_blocked_plugin_is_named_too() {
+    let w = logged();
+    let job = w.build(ALICE).await;
+    let (pass, number) = pass_for(&w, &job);
+    let file = w.dir.join("result.tar.gz");
+    std::fs::write(&file, "result").unwrap();
+    {
+        let conn = w.conn.lock().unwrap();
+        crate::db::insert_artifact(&conn, &job, file.to_str().unwrap(), 6, "00").unwrap();
+        conn.execute(
+            "INSERT INTO plugins (digest, id, version, kind, publisher, manifest, signatures, bytes, state, imported_at, changed_at, blocked_at, reason)
+             VALUES ('d', 'doctor', '0.1.0', 'scanner', 'p', x'', x'', 1, 'blocked', 0, 0, 1, 'stolen key')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO job_plugins (job_id, digest) VALUES (?1, 'd')", [&job]).unwrap();
+    }
+    assert_eq!(w.status(&format!("/build/{job}/binary"), &pass).await, 409);
+    assert_eq!(w.status(&format!("/build/{job}/binary?accept_blocked=true"), &pass).await, 200);
+    let about: Vec<_> = w.all(&format!("/build/{job}/events?event=access"), ALICE).await.into_iter().filter(|e| e["what"] == "accept-blocked").collect();
+    assert_eq!(about.len(), 2, "{about:#?}");
+    assert!(about.iter().all(|e| e["grant"] == number), "{about:#?}");
+    assert_eq!((&about[0]["allowed"], about[0].get("person")), (&json!(false), None), "not her refusal");
+    assert_eq!((&about[1]["allowed"], &about[1]["person"]), (&json!(true), &json!(w.alice)));
+    assert!(w.all("/events?result=refused", ALICE).await.is_empty());
+    // She herself, without a pass.
+    assert_eq!(w.status(&format!("/build/{job}/binary"), ALICE).await, 409);
+    let hers = w.all("/events?result=refused", ALICE).await;
+    assert_eq!((hers.len(), hers[0].get("grant")), (1, None));
+}
+
+#[tokio::test]
+async fn an_owner_is_told_of_every_look_for_their_build() {
+    let w = logged();
+    let job = w.build(ALICE).await;
+    for uri in [format!("/admin/events?job={job}"), format!("/admin/events?foreign=1&job={}", job.replacen('-', "%2d", 1))] {
+        w.get(&uri, ADMIN).await;
+    }
+    let looks = w.all(&format!("/build/{job}/events?event=access"), ALICE).await;
+    let looks: Vec<_> = looks.iter().filter(|e| e["action"] == "audit.read").collect();
+    assert_eq!(looks.len(), 2, "{looks:#?}");
+    assert!(looks.iter().all(|e| e["scope"] == "all" && e.get("person").is_none()));
+    // Asking for it in one's own log is no look at the build.
+    w.get(&format!("/events?job={job}"), BOB).await;
+    assert!(w.all(&format!("/admin/events?person={}", w.bob), ADMIN).await.iter().all(|e| e.get("job").is_none()));
+}
+
+#[tokio::test]
+async fn ones_own_log_names_no_things_of_others() {
+    use koval_log::event::{Act, Foreign, ForeignKey};
+    let w = logged();
+    let (hers, his) = (w.build(ALICE).await, w.build(BOB).await);
+    // Alice was an administrator when these were written.
+    let words = Foreign::default().add(&koval_log::mask::Masker::new(), ForeignKey::Account, "Bob Example");
+    for job in [&his, &hers] {
+        let by = Entry { by: By::Person(w.alice as u64), job: Uid::parse(job), foreign: words.clone(), ..Entry::default() };
+        w.log.record(&by, Event::Access { action: Action::ArtifactRead, scope: LogScope::All, allowed: true, role: None, what: None });
+        w.log.record(&by, Event::Download { bytes: Some(5), sha384: None });
+    }
+    let begun = w.log.begun(w.alice, Act::AccountBlock, w.bob).unwrap();
+    assert!(w.log.finish(w.alice, begun, true));
+    let all = w.all("/events?foreign=1&limit=3", ALICE).await;
+    let text = json!(all).to_string();
+    assert!(!text.contains(&his) && !text.contains("target"), "{all:#?}");
+    // That she did it stays, and her own builds stay named.
+    for (event, with_job, without) in [("download", 1, 1), ("act.begun", 0, 1), ("act.done", 0, 1)] {
+        let (named, bare): (Vec<_>, Vec<_>) = all.iter().filter(|e| e["event"] == event).partition(|e| e.get("job").is_some());
+        assert_eq!((named.len(), bare.len()), (with_job, without), "{event}: {all:#?}");
+        assert!(bare.iter().all(|e| e.get("foreign").is_none()), "{event}: {bare:#?}");
+    }
+    let made = all.iter().find(|e| e["event"] == "job.created").unwrap();
+    assert_eq!((&made["job"], &made["foreign"]["project"]), (&json!(hers), &json!(PROJECT)));
+    // A build that is gone reads like one of somebody else.
+    w.log.record(&Entry { by: By::Person(w.alice as u64), job: Uid::parse(MISSING), ..Entry::default() }, Event::Download { bytes: Some(5), sha384: None });
+    let gone = w.get("/events?limit=1&event=download", ALICE).await;
+    assert!(gone["events"][0].get("job").is_none(), "{gone:#}");
+}
+
+#[tokio::test]
+async fn every_answer_about_the_log_is_kept_by_nobody() {
+    let w = logged();
+    let job = w.build(ALICE).await;
+    let paths = ["/events".into(), "/events?limit=0".into(), format!("/build/{job}/events"), format!("/build/{MISSING}/events"), "/build/x/events".into()];
+    for (uri, who) in paths.iter().map(|p: &String| (p.clone(), ALICE)).chain(["/admin/events".into(), format!("/admin/build/{job}/events")].map(|p: String| (p, ADMIN))) {
+        let (status, headers, _) = w.ask("GET", &uri, who, String::new()).await;
+        assert_eq!(headers.get("cache-control").map(|v| v.to_str().unwrap()), Some("no-store"), "{uri}: {status}");
+    }
+}
+
+#[tokio::test]
+async fn damage_in_the_files_is_told_to_those_who_can_mend_it() {
+    let w = logged();
+    let job = w.build(ALICE).await;
+    let file = koval_log::read::files(&w.dir).unwrap().into_iter().find(|p| p.to_str().unwrap().contains("ordinary")).unwrap();
+    use std::io::Write as _;
+    std::fs::OpenOptions::new().append(true).open(file).unwrap().write_all(b"not a line\n").unwrap();
+    assert_eq!(w.get("/admin/events", ADMIN).await["damaged"], true);
+    for uri in ["/events".to_string(), format!("/build/{job}/events")] {
+        assert!(w.get(&uri, ALICE).await.get("damaged").is_none(), "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_second_page_of_one_person_waits_for_the_first() {
+    let w = logged();
+    let who = |room, person| Who { room, person, client: String::new(), proven: false };
+    let _held = w.signin.events.slot(who(Room::People, w.admin)).await.unwrap();
+    let (status, headers, _) = w.ask("GET", "/events", ADMIN, String::new()).await;
+    assert_eq!((status, headers["retry-after"].to_str().unwrap(), headers["cache-control"].to_str().unwrap()), (429, "2", "no-store"));
+    assert_eq!(w.status("/admin/events", ADMIN).await, 200, "the log of everybody is another room");
+    assert_eq!(w.status("/events", ALICE).await, 200);
+}
+
 /// The fields people see are fields of the log.
 #[test]
 fn own_fields_are_fields() {
+    assert!(BARE_FIELDS.iter().all(|f| OWN_FIELDS.contains(f)));
     for f in OWN_FIELDS.iter().filter(|f| **f != "foreign_left_out") {
         assert!(koval_log::record::FIELDS.iter().any(|x| x.0 == *f), "{f}");
     }

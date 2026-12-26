@@ -1,0 +1,333 @@
+//! `koval computer` from end to end: the code is made by root's command, the
+//! server is the real program, and only the identity provider is a stand-in
+//! that signs tokens with a key of its own.
+#![cfg(target_os = "linux")]
+
+#[path = "terminal/mod.rs"]
+mod terminal;
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use base64::Engine as _;
+use ring::signature::{EcdsaKeyPair, KeyPair as _, ECDSA_P384_SHA384_FIXED_SIGNING};
+use serde_json::{json, Value};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{mpsc, Arc, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use terminal::{on_a_terminal, read_request, request, Dir};
+
+const PASSWORD: &str = "correct horse battery";
+
+/// The server's program lies beside `koval`: `cargo test --workspace` has
+/// built both. Without the server's own tests nobody has built it yet.
+fn server_program() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        let program = Path::new(env!("CARGO_BIN_EXE_koval")).with_file_name("server");
+        if !program.exists() {
+            let target = program.parent().and_then(Path::parent).unwrap();
+            let built = Command::new(env!("CARGO")).args(["build", "--locked", "-p", "server", "--bin", "server", "--target-dir"]).arg(target).status().unwrap();
+            assert!(built.success() && program.exists(), "build the server first: cargo build -p server");
+        }
+        program
+    })
+}
+
+/// An identity provider with one key.
+struct Provider {
+    issuer: String,
+    key: EcdsaKeyPair,
+}
+
+impl Provider {
+    fn start() -> Provider {
+        let rng = ring::rand::SystemRandom::new();
+        let made = EcdsaKeyPair::generate_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, made.as_ref(), &rng).unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let issuer = format!("http://{}", l.local_addr().unwrap());
+        let point = key.public_key().as_ref();
+        let keys = json!({"keys": [{"kty": "EC", "use": "sig", "kid": "k1", "crv": "P-384", "alg": "ES384", "x": B64.encode(&point[1..49]), "y": B64.encode(&point[49..])}]});
+        let about = json!({"issuer": issuer, "jwks_uri": format!("{issuer}/jwks")});
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let Some((what, _)) = request(&mut c) else { continue };
+                let answer = if what == "GET /jwks" { &keys } else { &about }.to_string();
+                let _ = write!(c, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len());
+            }
+        });
+        Provider { issuer, key }
+    }
+
+    /// What a sign-in with `koval login` brings.
+    fn token(&self, person: &str) -> String {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let claims = json!({
+            "iss": self.issuer, "aud": ["koval-api"], "sub": person, "azp": "koval-cli", "typ": "Bearer", "iat": now, "exp": now + 300,
+            "preferred_username": person, "resource_access": {"koval-api": {"roles": ["koval-admin"]}},
+        });
+        let signed = format!("{}.{}", B64.encode(json!({"alg": "ES384", "kid": "k1"}).to_string()), B64.encode(claims.to_string()));
+        let signature = self.key.sign(&ring::rand::SystemRandom::new(), signed.as_bytes()).unwrap();
+        format!("{signed}.{}", B64.encode(signature))
+    }
+}
+
+/// A server with its folders. Another start of it has the same ones.
+struct Host {
+    dir: Dir,
+    provider: Provider,
+}
+
+struct Running {
+    child: Child,
+    port: u16,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.child.kill().ok();
+        self.child.wait().ok();
+    }
+}
+
+impl Host {
+    fn new() -> Host {
+        let dir = Dir::new();
+        for sub in ["db", "tmp", "jobs", "artifacts", "keys"] {
+            std::fs::create_dir_all(dir.0.join(sub)).unwrap();
+        }
+        std::fs::set_permissions(dir.0.join("keys"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        Host { dir, provider: Provider::start() }
+    }
+
+    fn start(&self, more: &[(&str, &str)]) -> Running {
+        let at = |sub: &str| self.dir.0.join(sub);
+        let mut c = Command::new(server_program());
+        c.env_clear().env("PATH", "/usr/bin:/bin").env("TMPDIR", at("tmp")).env("KOVAL_DB", at("db/koval.db")).env("KOVAL_PROVENANCE_KEYS_DIR", at("keys"));
+        c.env("KOVAL_ARTIFACTS_DIR", at("artifacts")).env("KOVAL_FC_JOBS_DIR", at("jobs")).env("KOVAL_OIDC_ISSUER", &self.provider.issuer);
+        c.env("KOVAL_BIND", "127.0.0.1").env("KOVAL_PORT", "0").envs(more.iter().copied());
+        let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let (sender, lines) = mpsc::channel();
+        for out in [Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>, Box::new(child.stderr.take().unwrap())] {
+            let sender = sender.clone();
+            std::thread::spawn(move || BufReader::new(out).lines().map_while(Result::ok).for_each(|l| drop(sender.send(l))));
+        }
+        drop(sender);
+        let mut running = Running { child, port: 0 };
+        let mut said = String::new();
+        while running.port == 0 {
+            let line = lines.recv_timeout(Duration::from_secs(60)).unwrap_or_else(|_| panic!("the server does not start: {said}"));
+            if line.contains("API listening") {
+                let digits: String = line.rsplit(':').next().unwrap().chars().take_while(char::is_ascii_digit).collect();
+                running.port = digits.parse().unwrap_or_else(|_| panic!("no port in {line}"));
+            }
+            said += &line;
+            said.push('\n');
+        }
+        running
+    }
+
+    /// `server admin factor code` as root types it: the database, and nothing
+    /// else of the server's settings.
+    fn code(&self, person: &str) -> (String, String) {
+        let out = Command::new(server_program())
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("KOVAL_DB", self.dir.0.join("db/koval.db"))
+            .current_dir(self.dir.0.join("tmp"))
+            .args(["admin", "factor", "code", "--person", person])
+            .output()
+            .unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "{said}");
+        let code = said.split_whitespace().find(|w| w.len() == 9 && w.as_bytes()[4] == b'-' && w.bytes().all(|b| b == b'-' || b.is_ascii_uppercase() || b.is_ascii_digit()));
+        (code.unwrap_or_else(|| panic!("no code: {said}")).to_string(), said)
+    }
+
+    /// Everything the server keeps, but for its key of codes.
+    fn all_it_keeps(&self) -> Vec<u8> {
+        fn add(dir: &Path, all: &mut Vec<u8>) {
+            for f in std::fs::read_dir(dir).unwrap().flatten() {
+                if f.file_type().unwrap().is_dir() {
+                    add(&f.path(), all);
+                } else {
+                    all.extend(std::fs::read(f.path()).unwrap_or_default());
+                }
+            }
+        }
+        let mut all = Vec::new();
+        add(&self.dir.0.join("db"), &mut all);
+        all
+    }
+
+    fn log_has(&self, what: &str) -> bool {
+        (0..300).any(|_| {
+            let found = self.all_it_keeps().windows(what.len()).any(|w| w == what.as_bytes());
+            if !found {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            found
+        })
+    }
+
+    /// `koval` of this person on a computer of theirs, which reaches the server
+    /// at this port.
+    fn koval(&self, home: &Dir, port: u16, person: &str, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_koval"));
+        c.env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &home.0).env("KOVAL_LANG", "en").env("KOVAL_TOKEN", self.provider.token(person));
+        c.env("KOVAL_CONFIG", home.0.join("config.json")).env("KOVAL_SERVER", format!("http://127.0.0.1:{port}")).args(args);
+        c
+    }
+
+    fn list(&self, home: &Dir, port: u16, person: &str) -> Value {
+        let out = self.koval(home, port, person, &["computer", "list", "--json"]).output().unwrap();
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    }
+}
+
+/// What the tunnel does with the answer that a computer was added.
+const PASS: u8 = 0;
+/// It is lost, once.
+const LOSE: u8 = 1;
+/// It is lost, and from then on nothing goes through.
+const BREAK: u8 = 2;
+const BROKEN: u8 = 3;
+
+/// Another way to the server, as `ssh -L` makes one. Returns its near end.
+fn tunnel(to: u16, how: Arc<AtomicU8>) -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut c in l.incoming().flatten() {
+            if how.load(Ordering::SeqCst) == BROKEN {
+                continue;
+            }
+            // One request for each connection.
+            let Some((head, body)) = read_request(&mut c) else { continue };
+            let mut server = TcpStream::connect(("127.0.0.1", to)).unwrap();
+            server.write_all(format!("{head}\r\nconnection: close\r\n\r\n").as_bytes()).unwrap();
+            server.write_all(&body).unwrap();
+            let mut answer = Vec::new();
+            server.read_to_end(&mut answer).unwrap();
+            if answer.starts_with(b"HTTP/1.1 201") && how.load(Ordering::SeqCst) != PASS {
+                how.store(if how.load(Ordering::SeqCst) == BREAK { BROKEN } else { PASS }, Ordering::SeqCst);
+                continue;
+            }
+            let _ = c.write_all(&answer);
+        }
+    });
+    port
+}
+
+fn typed(code: &str) -> [(&'static str, &str); 3] {
+    [("Password", PASSWORD), ("again", PASSWORD), ("administrator:", code)]
+}
+
+#[test]
+fn from_roots_code_to_a_computer_in_the_list() {
+    let (h, laptop, other) = (Host::new(), Dir::new(), Dir::new());
+    let server = h.start(&[]);
+    let (code, said) = h.code("ada");
+    assert!(said.contains("koval computer add") && said.contains(&format!("http://127.0.0.1:{}", server.port)), "{said}");
+    assert!(!said.contains("NOT USABLE"), "{said}");
+    assert_eq!(h.list(&laptop, server.port, "ada")["count"], 0);
+    // What root's command wants to know about the person.
+    let out = h.koval(&laptop, server.port, "ada", &["computer", "list"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("one-time code: ada\n"), "{out:?}");
+
+    // One typing error, then the code as people type it.
+    let easy = code.to_lowercase().replace('-', " ");
+    let steps = [("Password", PASSWORD), ("again", PASSWORD), ("administrator:", "WRON-GONE"), ("administrator:", easy.as_str())];
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, server.port, "ada", &["computer", "add", "--name", "laptop"]), &steps);
+    assert_eq!(exit, Some(0), "{seen}");
+    assert!(!seen.contains(PASSWORD), "{seen}");
+    let v = h.list(&laptop, server.port, "ada");
+    let f = &v["factors"][0];
+    assert_eq!((&v["count"], &f["name"], &f["works"], &f["this_computer"]), (&json!(1), &json!("laptop"), &json!(true), &json!(true)), "{v}");
+    assert!(koval_client::key::LockedKey::read(&laptop.keys()[0]).unwrap().unlock(PASSWORD).is_ok());
+
+    // Nobody else sees it, and the code is used up.
+    assert_eq!(h.list(&other, server.port, "eva")["count"], 0);
+    let c = code.as_str();
+    let wrong = [("Password", PASSWORD), ("again", PASSWORD), ("administrator:", c), ("administrator:", c), ("administrator:", c)];
+    let (exit, seen) = on_a_terminal(h.koval(&other, server.port, "ada", &["computer", "add"]), &wrong);
+    assert!(exit != Some(0) && other.keys().is_empty(), "{seen}");
+    assert_eq!(h.list(&other, server.port, "ada")["count"], 1);
+
+    // It is told, and neither code nor password is kept anywhere.
+    assert!(h.log_has("\"factor.added\"") && h.log_has("\"factor.denied\""));
+    let kept = h.all_it_keeps();
+    for secret in [code.clone(), code.replace('-', ""), easy, PASSWORD.to_string()] {
+        assert!(!kept.windows(secret.len()).any(|w| w == secret.as_bytes()), "{secret}");
+    }
+    // Another start of the server knows the computer.
+    drop(server);
+    let server = h.start(&[]);
+    assert_eq!(h.list(&laptop, server.port, "ada")["factors"][0]["key"], f["key"]);
+}
+
+#[test]
+fn through_a_tunnel_both_addresses_are_shown_and_a_later_change_is_told() {
+    let (h, laptop) = (Host::new(), Dir::new());
+    let server = h.start(&[]);
+    let near = tunnel(server.port, Default::default());
+    let (here, there) = (format!("http://127.0.0.1:{near}"), format!("http://127.0.0.1:{}", server.port));
+    let (code, said) = h.code("ada");
+    assert!(said.contains("ssh -L"), "{said}");
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, near, "ada", &["computer", "add"]), &[]);
+    assert!(exit != Some(0) && seen.contains(&here) && seen.contains(&there) && seen.contains("--tunnel"), "{seen}");
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, near, "ada", &["computer", "add", "--tunnel"]), &typed(&code));
+    assert!(exit == Some(0) && seen.contains(&here) && seen.contains(&there), "{seen}");
+    assert_eq!(koval_client::key::LockedKey::read(&laptop.keys()[0]).unwrap().server(), there);
+    assert_eq!(h.list(&laptop, near, "ada")["factors"][0]["works"], true);
+
+    // The server has another address now: the key is of no use there.
+    drop(server);
+    let server = h.start(&[("KOVAL_PUBLIC_URL", "https://koval.example")]);
+    let near_again = tunnel(server.port, Default::default());
+    // The same place on this computer, so the same key file.
+    std::fs::rename(&laptop.keys()[0], laptop.0.join(format!("keys/http___127.0.0.1_{near_again}.key"))).unwrap();
+    let v = h.list(&laptop, near_again, "ada");
+    assert_eq!((&v["factors"][0]["works"], &v["key_made_for"], &v["address"]), (&json!(false), &json!(there), &json!("https://koval.example")), "{v}");
+    let out = h.koval(&laptop, near_again, "ada", &["computer", "list"]).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(said.contains("ATTENTION") && said.contains(&there) && said.contains("https://koval.example"), "{said}");
+}
+
+/// The code is not even asked for.
+#[test]
+fn a_server_of_another_address_gets_no_code() {
+    let (h, laptop) = (Host::new(), Dir::new());
+    let server = h.start(&[("KOVAL_PUBLIC_URL", "https://koval.example")]);
+    let (_, said) = h.code("ada");
+    assert!(said.contains("https://koval.example") && !said.contains("ssh -L"), "{said}");
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, server.port, "ada", &["computer", "add"]), &[]);
+    assert!(exit != Some(0) && seen.contains("https://koval.example") && seen.contains(&format!("http://127.0.0.1:{}", server.port)), "{seen}");
+    assert!(laptop.keys().is_empty());
+    assert_eq!(h.list(&laptop, server.port, "ada")["count"], 0);
+}
+
+#[test]
+fn an_answer_lost_on_the_way_is_found_out() {
+    let (h, laptop, desktop) = (Host::new(), Dir::new(), Dir::new());
+    let server = h.start(&[]);
+    let near = tunnel(server.port, Arc::new(AtomicU8::new(LOSE)));
+    let code = h.code("ada").0;
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, near, "ada", &["computer", "add", "--tunnel"]), &typed(&code));
+    assert!(exit == Some(0) && laptop.keys().len() == 1, "the server says that it has the key: {seen}");
+    assert_eq!(h.list(&laptop, near, "ada")["count"], 1);
+
+    // Nor can it be asked: the key stays, and the person is told what to do.
+    let near = tunnel(server.port, Arc::new(AtomicU8::new(BREAK)));
+    let code = h.code("ada").0;
+    let (exit, seen) = on_a_terminal(h.koval(&desktop, near, "ada", &["computer", "add", "--tunnel"]), &typed(&code));
+    assert!(exit != Some(0) && desktop.keys().len() == 1 && seen.contains("koval computer list"), "{seen}");
+    // Later it turns out that it was taken.
+    std::fs::rename(&desktop.keys()[0], desktop.0.join(format!("keys/http___127.0.0.1_{}.key", server.port))).unwrap();
+    let v = h.list(&desktop, server.port, "ada");
+    assert_eq!((&v["count"], &v["factors"][1]["this_computer"]), (&json!(2), &json!(true)), "{v}");
+}

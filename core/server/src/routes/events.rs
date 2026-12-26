@@ -6,7 +6,7 @@
 //! taken at all, and one page reads for a second at most.
 
 use crate::rights::Caller;
-use crate::rolemap::Scope;
+use crate::rolemap::{Bundle, Scope};
 use crate::routes::log::{authorize_job, is_job_id};
 use crate::routes::AppState;
 use axum::extract::{Extension, Path, Query, State};
@@ -34,9 +34,10 @@ const ANSWER: usize = 1 << 20;
 /// Of the files, for one page.
 const READ: u64 = 256 << 20;
 const TIME: Duration = Duration::from_secs(1);
-/// Pages read at once: those of people about their own things, and those of
-/// administrators. Neither can keep the other out.
+/// Pages read at once in each [`Room`].
 const AT_ONCE: usize = 2;
+/// How long a page waits for its turn; less than a client waits for an answer.
+const TURN: Duration = Duration::from_secs(4);
 
 const DAMAGED_CURSOR: &str = "this cursor is not from this query, or the server was restarted since: ask again without it";
 
@@ -44,40 +45,69 @@ const DAMAGED_CURSOR: &str = "this cursor is not from this query, or the server 
 pub struct Reads {
     /// Seals the cursors. New at each start.
     key: LessSafeKey,
-    /// (everybody's lines, who)
-    busy: Arc<Mutex<HashSet<(bool, i64)>>>,
+    /// Who reads or waits now.
+    busy: Arc<Mutex<HashSet<Who>>>,
+    rooms: [Arc<tokio::sync::Semaphore>; 3],
+}
+
+/// Nobody in one of them takes the place of somebody in another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Room {
+    /// People with their own things.
+    People,
+    /// Everybody's lines, for those who read and administer nothing.
+    Auditors,
+    Administrators,
+}
+
+/// One page at a time for a person in one room, through one program: another
+/// program with a sign-in of theirs does not stand in their way.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Who {
+    room: Room,
+    person: i64,
+    client: String,
+    proven: bool,
 }
 
 impl Default for Reads {
     fn default() -> Self {
         let mut key = [0; 32];
         SystemRandom::new().fill(&mut key).expect("the system gives random bytes");
-        Reads { key: LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, &key).expect("32 bytes")), busy: Default::default() }
+        Reads { key: LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, &key).expect("32 bytes")), busy: Default::default(), rooms: std::array::from_fn(|_| Arc::new(tokio::sync::Semaphore::new(AT_ONCE))) }
     }
 }
 
-fn locked(m: &Mutex<HashSet<(bool, i64)>>) -> MutexGuard<'_, HashSet<(bool, i64)>> {
+fn locked(m: &Mutex<HashSet<Who>>) -> MutexGuard<'_, HashSet<Who>> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Held by the thread that reads, also when whoever asked has hung up.
-struct Slot(Arc<Mutex<HashSet<(bool, i64)>>>, (bool, i64));
+/// Somebody reads or waits.
+struct Present(Arc<Mutex<HashSet<Who>>>, Who);
 
-impl Drop for Slot {
+/// Held by the thread that reads, also when whoever asked has hung up.
+struct Slot {
+    _present: Present,
+    _turn: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl Drop for Present {
     fn drop(&mut self) {
         locked(&self.0).remove(&self.1);
     }
 }
 
 impl Reads {
-    /// One page at a time for a person.
-    fn slot(&self, admin: bool, person: i64) -> Option<Slot> {
-        let mut busy = locked(&self.busy);
-        if busy.iter().any(|b| b.1 == person) || busy.iter().filter(|b| b.0 == admin).count() >= AT_ONCE {
+    /// A place to read, in the order of asking. `None`: this person already
+    /// reads here, or the turn did not come in time.
+    async fn slot(&self, who: Who) -> Option<Slot> {
+        let room = self.rooms[who.room as usize].clone();
+        if !locked(&self.busy).insert(who.clone()) {
             return None;
         }
-        busy.insert((admin, person));
-        Some(Slot(self.busy.clone(), (admin, person)))
+        let present = Present(self.busy.clone(), who);
+        let turn = tokio::time::timeout(TURN, room.acquire_owned()).await.ok()?.ok()?;
+        Some(Slot { _present: present, _turn: turn })
     }
 
     /// Always of one length: places count the bytes of everybody's lines.
@@ -194,6 +224,10 @@ fn by_an_administrator(r: &Record) -> bool {
     r.event == "access" && r.scope.as_deref() == Some(Scope::All.word()) && r.allowed == Some(true)
 }
 
+/// What stays of a line that is about somebody else's things: that the caller
+/// did it, and not to what. It may be from a time when they had more rights.
+const BARE_FIELDS: &[&str] = &["v", "class", "id", "time", "severity", "event", "by", "person", "action", "scope", "allowed", "result", "why", "act", "factor", "text"];
+
 /// What people see of a line about their own things. A list of what may be
 /// shown, so that a new field stays out until somebody puts it here; `seq`,
 /// `prev` and files count everybody's lines.
@@ -202,44 +236,71 @@ const OWN_FIELDS: &[&str] = &[
     "key", "bytes", "sha384", "ms", "memory", "exit", "count", "result", "why", "limit", "act", "factor", "grant", "minute", "text", "foreign", "foreign_left_out",
 ];
 
-fn line(of: &Of, me: u64, r: &Record, bytes: &[u8], foreign: bool) -> Option<Value> {
+/// `mine`: which of the jobs on the page belong to the caller. A job of
+/// somebody else and one that is not there are the same.
+fn line(of: &Of, me: u64, mine: &HashSet<String>, r: &Record, bytes: &[u8], foreign: bool) -> Option<Value> {
     let mut v = shown(bytes, foreign)?;
     if !of.everybody() {
         let fields = v.as_object_mut()?;
-        fields.retain(|name, _| OWN_FIELDS.contains(&name.as_str()));
+        let others = match &r.job {
+            Some(job) => *of == Of::Caller && !mine.contains(job),
+            None => r.act.is_some() || r.target.is_some() || r.foreign.is_some(),
+        };
+        let shown = if others { BARE_FIELDS } else { OWN_FIELDS };
+        fields.retain(|name, _| shown.contains(&name.as_str()));
         if r.person != Some(me) {
             fields.remove("person");
-        } else if let Some(target) = r.target {
-            fields.insert("target".into(), target.into());
         }
     }
     Some(v)
 }
 
+/// Those of `jobs` that belong to `owner`; one short look at the database.
+fn owned(state: &AppState, owner: i64, jobs: HashSet<String>) -> rusqlite::Result<HashSet<String>> {
+    let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+    let mut look = conn.prepare_cached("SELECT 1 FROM jobs WHERE id = ?1 AND token_id = ?2")?;
+    let mut out = HashSet::new();
+    for job in jobs {
+        if look.exists(rusqlite::params![job, owner])? {
+            out.insert(job);
+        }
+    }
+    Ok(out)
+}
+
+/// Whether KOVAL knows the program that asks, as the gate has put it there.
+type Proof = Option<Extension<crate::acts::factor::Standing>>;
+
+/// Lines of the log are not for a cache on the way.
+fn kept_by_nobody(mut answer: Response) -> Response {
+    answer.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    answer
+}
+
 /// `GET /events`: what the caller did and what is theirs, newest first.
-pub async fn own_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Query(q): Query<Vec<(String, String)>>) -> Response {
-    answer(state, caller, Of::Caller, q).await
+pub async fn own_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, proof: Proof, Query(q): Query<Vec<(String, String)>>) -> Response {
+    kept_by_nobody(answer(state, caller, proof, Of::Caller, q).await)
 }
 
 /// `GET /admin/events`: everybody's lines, newest first.
-pub async fn everybody_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Query(q): Query<Vec<(String, String)>>) -> Response {
-    answer(state, caller, Of::Everybody, q).await
+pub async fn everybody_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, proof: Proof, Query(q): Query<Vec<(String, String)>>) -> Response {
+    kept_by_nobody(answer(state, caller, proof, Of::Everybody, q).await)
 }
 
 /// `GET /build/:id/events` and the same under `/admin`: what happened to one
 /// build, in order.
-pub async fn build_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Path(id): Path<String>, Query(q): Query<Vec<(String, String)>>) -> Response {
+pub async fn build_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, proof: Proof, Path(id): Path<String>, Query(q): Query<Vec<(String, String)>>) -> Response {
     if !is_job_id(&id) {
-        return crate::apierr::err(StatusCode::NOT_FOUND, "Job not found");
+        return kept_by_nobody(crate::apierr::err(StatusCode::NOT_FOUND, "Job not found"));
     }
     if let Err(r) = authorize_job(&state, &caller, &id, "Job not found") {
-        return r;
+        return kept_by_nobody(r);
     }
     let of = if caller.others { Of::AnyBuild(id) } else { Of::Build(id) };
-    answer(state, caller, of, q).await
+    kept_by_nobody(answer(state, caller, proof, of, q).await)
 }
 
-async fn answer(state: AppState, caller: Caller, of: Of, params: Vec<(String, String)>) -> Response {
+async fn answer(state: AppState, caller: Caller, proof: Proof, of: Of, params: Vec<(String, String)>) -> Response {
     let mut asked = match asked(&of, params) {
         Ok(a) => a,
         Err(why) => return crate::apierr::err(StatusCode::BAD_REQUEST, why),
@@ -268,8 +329,14 @@ async fn answer(state: AppState, caller: Caller, of: Of, params: Vec<(String, St
             None => return crate::apierr::err(StatusCode::BAD_REQUEST, DAMAGED_CURSOR),
         },
     };
-    let Some(slot) = signin.events.slot(of.everybody(), caller.id) else {
-        return crate::apierr::err_retry(StatusCode::TOO_MANY_REQUESTS, "the event log is being read for you or for others; ask again in a moment", 2);
+    let room = match (of.everybody(), caller.rights.holds_bundle(Bundle::Admin)) {
+        (false, _) => Room::People,
+        (true, false) => Room::Auditors,
+        (true, true) => Room::Administrators,
+    };
+    let who = Who { room, person: caller.id, client: caller.client.clone(), proven: proof.is_some_and(|s| s.place) };
+    let Some(slot) = signin.events.slot(who).await else {
+        return crate::apierr::err_retry(StatusCode::TOO_MANY_REQUESTS, "the event log is being read for you, or others wait before you; ask again in a moment", 2);
     };
     let reads_jobs = caller.rights.allows("job.read", Scope::Own);
     let read = tokio::task::spawn_blocking(move || {
@@ -288,9 +355,18 @@ async fn answer(state: AppState, caller: Caller, of: Of, params: Vec<(String, St
                 pages::page(dir, &query, &from, &limits)?
             }
         };
-        let events: Vec<Value> = page.lines.iter().filter_map(|(r, bytes)| line(&of, me, r, bytes, asked.foreign)).collect();
+        let mine = match of {
+            Of::Caller => owned(&state, caller.id, page.lines.iter().filter_map(|(r, _)| r.job.clone()).collect()).map_err(std::io::Error::other)?,
+            _ => HashSet::new(),
+        };
+        let events: Vec<Value> = page.lines.iter().filter_map(|(r, bytes)| line(&of, me, &mine, r, bytes, asked.foreign)).collect();
         let next = page.next.and_then(|p| signin.events.seal(&p, &about));
-        std::io::Result::Ok(json!({ "schema": 1, "events": events, "next": next, "damaged": page.damaged, "writable": writable }))
+        let mut body = json!({ "schema": 1, "events": events, "next": next, "writable": writable });
+        // Of files that hold everybody's lines, for those who can mend them.
+        if of.everybody() {
+            body["damaged"] = page.damaged.into();
+        }
+        std::io::Result::Ok(body)
     });
     match read.await {
         Ok(Ok(body)) => (StatusCode::OK, Json(body)).into_response(),
@@ -302,3 +378,44 @@ async fn answer(state: AppState, caller: Caller, of: Of, params: Vec<(String, St
 #[cfg(test)]
 #[path = "events_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod rooms {
+    use super::*;
+
+    fn who(room: Room, person: i64) -> Who {
+        Who { room, person, client: "koval-cli".into(), proven: false }
+    }
+
+    #[tokio::test]
+    async fn everybody_gets_a_turn() {
+        let reads = Reads::default();
+        let alice = reads.slot(who(Room::People, 1)).await.unwrap();
+        assert!(reads.slot(who(Room::People, 1)).await.is_none(), "one page at a time");
+        // The same person elsewhere: another address, program or proof.
+        for other in [who(Room::Administrators, 1), Who { client: "gui".into(), ..who(Room::Administrators, 1) }] {
+            assert!(reads.slot(other).await.is_some());
+        }
+        assert!(reads.slot(Who { proven: true, ..who(Room::People, 1) }).await.is_some());
+        // Two auditors read; an administrator does not wait for them.
+        let auditors = (reads.slot(who(Room::Auditors, 2)).await.unwrap(), reads.slot(who(Room::Auditors, 3)).await.unwrap());
+        let begun = tokio::time::Instant::now();
+        assert!(reads.slot(who(Room::Administrators, 4)).await.is_some());
+        assert!(begun.elapsed() < TURN / 2);
+        // The third waits, and comes before whoever asks later.
+        let bob = reads.slot(who(Room::People, 5)).await.unwrap();
+        let (third, _) = tokio::join!(reads.slot(who(Room::People, 6)), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            drop(bob);
+        });
+        let third = third.expect("its turn came");
+        // Nobody leaves: an answer in time, and no place kept by who gave up.
+        let begun = tokio::time::Instant::now();
+        assert!(reads.slot(who(Room::People, 7)).await.is_none());
+        assert!(begun.elapsed() >= TURN);
+        assert_eq!(locked(&reads.busy).len(), 4);
+        drop((alice, third, auditors));
+        assert!(locked(&reads.busy).is_empty());
+        assert!(reads.rooms.iter().all(|r| r.available_permits() == AT_ONCE));
+    }
+}

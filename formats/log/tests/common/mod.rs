@@ -103,6 +103,10 @@ pub fn samples() -> Vec<Event> {
         GuardAllowEnded { exception: id("7") },
         BreakGlass {},
         FactorCode { grant: 4 },
+        FactorCodeTried { grant: 4 },
+        FactorCodeForeign { grant: 4 },
+        FactorAdded { grant: 5, what: id("first") },
+        FactorDenied { why: Why::WrongCode },
         AccountUnblocked { target: 9 },
         RolesLoaded { sha384: Some(dg("roles")), gives: true },
         RolesRefused {},
@@ -119,6 +123,7 @@ pub fn entry() -> Entry {
         by: By::Person(7),
         run: Some(uid("run-1")),
         job: Some(uid("job-1")),
+        pass: None,
         plugin: Some(Plugin { id: id("doctor"), version: id("0.1.0"), digest: dg("plugin") }),
         foreign: Foreign::default().add(&m, ForeignKey::Project, "acme/tool").add(&m, ForeignKey::Ref, "main"),
     }

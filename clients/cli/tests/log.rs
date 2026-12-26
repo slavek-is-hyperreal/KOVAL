@@ -158,3 +158,16 @@ fn a_copy_is_checked_without_a_server() {
     assert_eq!(koval(&["log", "check", "/nonexistent-koval-test"], "", "en").status.code(), Some(2));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// What the program really prints, not only what the sentence says.
+#[test]
+fn words_written_from_the_right_turn_nothing_round() {
+    let events = [event("job.created", 1, json!({"job": "j-1", "foreign": {"project": "\u{5d0}\u{5d1} 7"}})), event("access", 2, json!({"action": "artifact.read", "scope": "own", "allowed": true, "grant": 12}))];
+    let (srv, _) = server(vec![page(&events, None)]);
+    let en = text(&koval(&["log"], &srv, "en"));
+    let line = en.lines().find(|l| l.contains("build queued")).unwrap();
+    assert!(line.contains("\"\u{2068}\u{5d0}\u{5d1} 7\u{2069}\""), "{line:?}");
+    // After them nothing of KOVAL's own.
+    assert!(line.trim_end().ends_with('"') && line.contains("job j-1"), "{line:?}");
+    assert!(en.lines().any(|l| l.contains("install pass 12")), "{en}");
+}

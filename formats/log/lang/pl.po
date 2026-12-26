@@ -225,6 +225,10 @@ msgid "wrong proof"
 msgstr "błędne potwierdzenie"
 
 #: formats/log/src/tell.rs
+msgid "wrong code"
+msgstr "błędny kod"
+
+#: formats/log/src/tell.rs
 msgid "by its owner"
 msgstr "przez właściciela"
 
@@ -239,6 +243,10 @@ msgstr "dziennik jest pełny"
 #: formats/log/src/tell.rs
 msgid "another reason"
 msgstr "inny powód"
+
+#: formats/log/src/tell.rs
+msgid "install pass {n}"
+msgstr "przepustka instalacyjna {n}"
 
 #: formats/log/src/tell.rs
 msgid "root"
@@ -439,6 +447,26 @@ msgstr "zakończono wyjątek {id} dla znanego ostrzeżenia"
 #: formats/log/src/tell.rs
 msgid "one-time code for a second factor made"
 msgstr "utworzono jednorazowy kod do drugiego składnika"
+
+#: formats/log/src/tell.rs
+msgid "ATTENTION: many wrong one-time codes for a second factor"
+msgstr "UWAGA: wiele błędnych jednorazowych kodów do drugiego składnika"
+
+#: formats/log/src/tell.rs
+msgid "ATTENTION: typed a one-time code for a second factor that was made for somebody else"
+msgstr "UWAGA: wpisano jednorazowy kod do drugiego składnika utworzony dla kogoś innego"
+
+#: formats/log/src/tell.rs
+msgid "FIRST second factor added"
+msgstr "dodano PIERWSZY drugi składnik"
+
+#: formats/log/src/tell.rs
+msgid "another second factor added"
+msgstr "dodano kolejny drugi składnik"
+
+#: formats/log/src/tell.rs
+msgid "second factor refused: {why}"
+msgstr "drugi składnik odrzucony: {why}"
 
 #: formats/log/src/tell.rs
 msgid "account unblocked on the server"

@@ -8,7 +8,7 @@ use crate::view::{self, clean, patch, short_project, Patch};
 use koval_client::events::{record, EventPage, EventQuery};
 use koval_client::koval_log::pages::moment_or_ago;
 use koval_client::koval_log::record::Record;
-use koval_client::koval_log::tell::{counted, story, tell, Told, View};
+use koval_client::koval_log::tell::{counted, quoted, story, tell, Told, View};
 use koval_client::lang::{Lang, Text};
 use koval_client::{text, ErrorCode};
 use schema::JobSummary;
@@ -114,7 +114,7 @@ impl Shown {
             "ev_l_lang" => if self.lang == Lang::ENGLISH { "Polski" } else { "English" },
             "ev_said" => self.say(text!("Written by others, not by KOVAL, stands in quotation marks.")),
             "ev_head" => match &self.build {
-                Some(job) => self.say(text!("What happened to the build {id} of {project} (times: UTC)", id = clean(&job.id, 8).trim_end_matches('~'), project = clean(&short_project(&job.project), 30))),
+                Some(job) => self.say(text!("What happened to the build {id} of {project} (times: UTC)", id = clean(&job.id, 8).trim_end_matches('~'), project = quoted(&clean(&short_project(&job.project), 30)))),
                 None => self.say(text!("What everybody did (UTC). Search, e.g.: person=7 result=refused since=2h")),
             },
         }
@@ -321,13 +321,13 @@ impl Panel {
     async fn load(self: &Arc<Self>, s: &Arc<Session>) -> Patch {
         let nav = s.nav();
         let (query, mut cursor) = self.with_log(s, |l| (EventQuery { limit: Some(LINES), ..l.query.clone() }, l.began.last().cloned().flatten()));
-        let mut got: Res<EventPage> = Ok(EventPage { events: vec![], next: None, damaged: false, writable: true });
+        let mut got: Res<EventPage> = Ok(EventPage { events: vec![], next: None, damaged: None, writable: true });
         for _ in 0..PARTS {
             let (q, from) = (query.clone(), cursor.clone());
             let part = self.ask(s, move |c| c.events(&q, from.as_deref())).await;
             got = match (got, part) {
                 (Ok(before), Ok(mut page)) => {
-                    page.damaged |= before.damaged;
+                    page.damaged = page.damaged.max(before.damaged);
                     Ok(page)
                 }
                 // What is already found out is not lost: the next press goes on from there.
@@ -376,7 +376,7 @@ impl Panel {
                 l.told.reverse();
             }
             (l.next, l.picked) = (page.next, None);
-            let warn = match (page.damaged, page.writable) {
+            let warn = match (page.damaged == Some(true), page.writable) {
                 (true, true) => l.say(text!("THE LOG IS DAMAGED. On the server: server admin log check")),
                 (_, false) => l.say(text!("THE LOG CANNOT BE WRITTEN: no new build and no new right until repaired.")),
                 _ => String::new(),

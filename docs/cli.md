@@ -92,6 +92,20 @@ koval token restore 2   # unblock
 
 ---
 
+## 3c. This Computer as Your Second Factor
+
+What it is for and how it goes: [second-factor.md](second-factor.md).
+
+```bash
+koval computer add --name laptop   # asks for a password twice and for the administrator's one-time code
+koval computer list                # your second factors, and whether this computer is one of them
+```
+`computer add` needs a person at a terminal: it opens `/dev/tty`, whatever standard input is, and with `--json` or
+`--no-input` it ends at once with `KV-U0001` (exit 2). `computer list --json` gives `address` (the server's own), `person` (your number at the identity provider),
+`key_made_for` (the address in the key file here, or `null`) and `factors` with `works` and `this_computer`.
+
+---
+
 ## 3b. Installing on Another Computer
 
 ```bash
@@ -484,7 +498,7 @@ Filters: `--job`, `--event` (names in [log.md](log.md#events)), `--result ok|ref
 project's name may say anything. The same request again and again is one line with a number. `--all` is written into the log too.
 
 `--json` prints one document, `{"type": "events", "count", "events", "more", "damaged", "log_writable"}`; the lines are those of
-[api.md](api.md#3f-the-event-log), and the words of strangers only with `--foreign`. `more` says that `--limit` cut something off. A long log
+[api.md](api.md#3f-the-event-log), and the words of strangers only with `--foreign`. `more` says that `--limit` cut something off; `damaged` is `null` without `--all`. A long log
 is read in several requests; when the server asks to wait, `koval` does.
 
 `koval log check FOLDER` reads a copy of the log's files and says for each class whether its chain is whole. It needs no
@@ -559,6 +573,8 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `login` | `--accept-new-issuer` | Device-flow sign-in at the identity provider; issuer from env, config or the server (`/auth/config`). |
 | `logout` | *(none)* | Revokes and deletes the stored login. |
 | `install-code` | `<project> [--ref <ref>]`, `--list`, `--withdraw <id>` | A one-time code for the installer on another computer. |
+| `computer add` | `[--name <name>] [--tunnel]` | Makes a key on this computer and adds it as your second factor; needs a one-time code and a terminal. |
+| `computer list` | *(none)* | Your second factors at this server. |
 | `token list` | *(none)* | Lists the users and service accounts, blocked ones too, and a live break-glass token (admin). |
 | `token restore` | `<id>` | Unblocks an account blocked by `token delete` (admin). |
 | `token delete` | `<id>` | Blocks an account, or ends a break-glass token (admin). |

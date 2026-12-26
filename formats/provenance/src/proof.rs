@@ -30,7 +30,7 @@
 //! | Request, context `koval-proof-request-v1` | Act, context `koval-proof-act-v1` |
 //! |---|---|
 //! | key id: SHA-384 of the public key, 48 bytes | key id, 48 bytes |
-//! | level: `full` or `read` | kind: `approve`, `show` or `open` |
+//! | level: `full` or `read` | kind: `approve`, `show`, `open` or `enrol` |
 //! | method, as sent | SHA-384 of the fields of the act, 48 bytes |
 //! | path with query, as sent | time |
 //! | SHA-384 of the body (of nothing, when there is none) | one-time value |
@@ -46,6 +46,7 @@
 //!   have a signature for an act by showing another one.
 //! - `show`: wish, issuer, subject.
 //! - `open`: issuer, subject, level, id of the new key.
+//! - `enrol`: issuer, subject, name of the computer. Signed by the new key itself.
 //!
 //! # The text that is sent
 //!
@@ -239,6 +240,9 @@ pub enum Act<'a> {
     ShowText { wish: &'a str, person: Person<'a> },
     /// Opens the administrator's part for the key `session`.
     OpenPart { person: Person<'a>, level: Level, session: KeyId },
+    /// Adds the computer that holds this key, under a name. It says that the
+    /// sender has the key and means this server.
+    Enrol { person: Person<'a>, name: &'a str },
 }
 
 impl Act<'_> {
@@ -249,6 +253,7 @@ impl Act<'_> {
             Act::Approve { wish, person, en, pl, .. } => short(wish) && who(person) && [en, pl].iter().all(|t| (1..=MAX_SHOWN).contains(&t.len())),
             Act::ShowText { wish, person } => short(wish) && who(person),
             Act::OpenPart { person, .. } => who(person),
+            Act::Enrol { person, name } => who(person) && short(name),
         }
     }
 
@@ -261,6 +266,7 @@ impl Act<'_> {
             Act::OpenPart { person, level, session } => {
                 ("open", fields(&[person.issuer.as_bytes(), person.subject.as_bytes(), level.id().as_bytes(), &session.0]))
             }
+            Act::Enrol { person, name } => ("enrol", fields(&[person.issuer.as_bytes(), person.subject.as_bytes(), name.as_bytes()])),
         };
         fields(&[&key.0, kind.as_bytes(), &sha384(&all), &time.to_be_bytes(), nonce, server.as_bytes()])
     }
