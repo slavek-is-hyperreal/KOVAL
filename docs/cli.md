@@ -578,6 +578,9 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `computer remove` | `<id>` | Removes one of your computers; needs `koval unlock`. The last one of the last administrator stays. |
 | `unlock` | `[--read-only]` | Opens the administrator's part with the key of this computer ([second-factor.md](second-factor.md#the-administrators-part)); needs a terminal. |
 | `lock` | *(none)* | Closes it. |
+| `approve` | `[<number>] [--refuse \| --not-mine]` | Lists what waits for you, or decides about one dangerous act; needs a terminal ([second-factor.md](second-factor.md#dangerous-acts)). |
+| `act ask` | `<act> <object> [--values <json>]` | Asks for a dangerous act ([frontends.md](frontends.md)); exit 13: nothing has happened yet. |
+| `act wait` | `<number> [--timeout <s>]` | Waits for its end; exit 0, 5, 12, 1 or 13. |
 | `token list` | *(none)* | Lists the users and service accounts, blocked ones too, and a live break-glass token (admin). |
 | `token restore` | `<id>` | Unblocks an account blocked by `token delete` (admin). |
 | `token delete` | `<id>` | Blocks an account, or ends a break-glass token (admin). |
