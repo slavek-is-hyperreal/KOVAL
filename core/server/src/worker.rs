@@ -2952,6 +2952,12 @@ fn main() {
             let x = unpack(&run_name, &archive);
             let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(x.join("koval-swarog.json")).unwrap()).unwrap();
             assert_eq!(doc["swarog"]["guest_report"]["assembly"]["replaced"], sites);
+            // asm-cmake has the same instructions in inline assembly, for the compiler pass.
+            let blocks = &doc["swarog"]["guest_report"]["inline_assembly"];
+            if fixture == "asm-cmake" {
+                assert_eq!((blocks["replaced"].as_u64(), blocks["refused"].as_u64()), (Some(4), Some(0)), "{run_name}: {blocks}");
+                eprintln!("[{run_name}] inline: {}", blocks["sites"]);
+            }
             let out = Command::new(x.join(name)).output().unwrap();
             assert_eq!(String::from_utf8_lossy(&out.stdout), format!("bits={bits} match\n"), "{run_name}: {out:?}");
         }
@@ -4585,6 +4591,10 @@ fn main() {
             let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(x.join("koval-swarog.json")).unwrap()).unwrap();
             assert_eq!(doc["swarog"]["guest_report"]["assembly"]["replaced"], sites);
             assert_eq!(doc["swarog"]["plugin"]["assembler_sha256"], plugin.assembler_sha256.as_str());
+            let blocks = report.inline_assembly.as_ref().expect("inline assembly in the record");
+            eprintln!("[{name}] inline: {:?}", blocks.sites);
+            assert_eq!((blocks.replaced, blocks.refused), (4, 0), "{name}: {blocks:?}");
+            assert!(blocks.sites.iter().all(|s| s.function.contains("by_asm") && s.test == "inline/equal"), "{blocks:?}");
             let out = Command::new(x.join("asm-demo")).output().unwrap();
             assert_eq!(String::from_utf8_lossy(&out.stdout), format!("bits={bits} match\n"), "{name}: {out:?}");
         }

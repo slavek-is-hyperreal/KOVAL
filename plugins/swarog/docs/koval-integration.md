@@ -456,7 +456,8 @@ projects that choose `"auto"` or `true`.
   single instructions ([assembly.md](assembly.md)); AVX code there stays. Known limits in
   practice: the Montgomery files of `ring` are refused (raw bytes, `.cfi_escape`, a `jrcxz` that
   no longer reaches).
-- `asm!` and `global_asm!` are never lowered. This includes the few
+- Of `asm!` only blocks of one instruction from a list are replaced
+  ([assembly.md](assembly.md#inline-assembly)); other blocks and `global_asm!` stay. This includes the few
   `core::arch` functions written with `asm!`, such as `_mm256_stream_load_si256`. The host
   scan covers all of them.
 - 32-bit targets (`i686-*`) take the same path, with `SWAROG_TARGET_CPU=pentium-m` (`i686` without SSE2); SWARog's
