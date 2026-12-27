@@ -5,8 +5,42 @@
 <subtitle>Notatki z budowy KOVAL i SWARoga: co działa, co zmierzono i co nie przyspieszyło.</subtitle>
 <link rel="self" type="application/atom+xml" href="https://koval.slavekm.pl/pl/blog/feed.xml"/>
 <link rel="alternate" type="text/html" href="https://koval.slavekm.pl/pl/blog/"/>
-<updated>2026-12-25T06:10:00+01:00</updated>
+<updated>2026-12-27T04:07:00+01:00</updated>
 <author><name>Sławek Majcher</name></author>
+<entry>
+<id>tag:koval.slavekm.pl,2026-12-27:pl/2026-12-27-every-instruction-on-one-map</id>
+<title>2046 instrukcji na jednej mapie</title>
+<link rel="alternate" type="text/html" href="https://koval.slavekm.pl/pl/blog/2026-12-27-every-instruction-on-one-map/"/>
+<published>2026-12-27T04:07:00+01:00</published>
+<updated>2026-12-27T04:07:00+01:00</updated>
+<category term="koval"/>
+<category term="swarog"/>
+<category term="x86"/>
+<summary>Nowa strona KOVAL-a pokazuje każdą instrukcję x86 od 1978 roku i mówi, czy da się jej użyć na starym komputerze. Także wtedy, gdy odpowiedź brzmi „nie” albo „nie wiadomo”.</summary>
+<content type="html">&lt;p&gt;„Czy to zadziała na moim komputerze?” To proste pytanie, a odpowiedź zwykle brzmi „to zależy”. Nowa strona KOVAL-a próbuje powiedzieć, od czego.&lt;/p&gt;
+&lt;h2&gt;Od 1978 roku do jutra&lt;/h2&gt;
+&lt;p&gt;Procesory w pecetach uczą się nowych instrukcji od 1978 roku. Katalog Intela zna ich dziś 2046. Najstarsze rozumie każdy pecet. 228 jest dopiero zapowiedzianych i nie ma ich jeszcze żaden procesor w sprzedaży.&lt;/p&gt;
+&lt;p&gt;Wszystkie są teraz na &lt;a href=&quot;https://koval.slavekm.pl/pl/compat/instructions/&quot;&gt;jednej mapie&lt;/a&gt;. Przy każdej stoi, co się z nią stanie na pięciu rodzajach procesorów, od Pentium M z 2003 roku po Haswella z 2013:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;procesor sam ją zna,&lt;/li&gt;
+&lt;li&gt;SWARog, wtyczka KOVAL-a do kompilatora, wstawia w jej miejsce kilka starszych,&lt;/li&gt;
+&lt;li&gt;nie da się i wiadomo dlaczego.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Mapę można przejść po kolei, tak jak rosła, albo &lt;a href=&quot;https://koval.slavekm.pl/pl/compat/instructions/a-z/&quot;&gt;szukać od A do Z&lt;/a&gt;.&lt;/p&gt;
+&lt;h2&gt;Dlaczego nie 100%&lt;/h2&gt;
+&lt;p&gt;Na Core 2 z 2006 roku program w C może użyć 1362 z tych 2046 instrukcji. To dwie trzecie i brzmi słabo.&lt;/p&gt;
+&lt;p&gt;Tyle że o 857 instrukcji nie prosi żadne wywołanie, które zmierzyliśmy, w żadnym języku. Jedne są dla systemu operacyjnego, inne dopiero zapowiedziane, jeszcze inne wybiera sam kompilator. Dlatego jest też druga liczba: z funkcji, które program w C może na tym procesorze wywołać, buduje się 87%. Obie są prawdziwe. Odpowiadają na inne pytania.&lt;/p&gt;
+&lt;h2&gt;„Działa” i „na pewno działa”&lt;/h2&gt;
+&lt;p&gt;To, że program się zbuduje, nie znaczy jeszcze, że policzy dobrze. Dlatego zamiennik i prawdziwa instrukcja dostają te same liczby: zera, nieskończoności, wartości skrajne i losowe. Potem porównujemy każdy bit.&lt;/p&gt;
+&lt;p&gt;„Pewne” znaczy, że procesor sam zna instrukcję albo że wynik zamiennika był taki sam. Gdy nikt tego jeszcze pewnie nie porównał, strona mówi to wprost. To test, a nie dowód: wszystkich liczb nie da się sprawdzić. &lt;a href=&quot;https://koval.slavekm.pl/pl/compat/how/&quot;&gt;Jak to mierzymy, krok po kroku&lt;/a&gt;.&lt;/p&gt;
+&lt;h2&gt;Co jeszcze jest nowe&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;Wygląd z wycinanki&lt;/strong&gt; i Regi: zmęczony procesor, któremu SWARog wstawił nowe zęby.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Znaki zapytania&lt;/strong&gt; przy trudnych słowach. Nie trzeba wiedzieć, co to jest kompilator, żeby czytać dalej. Wszystkie wyjaśnienia są też w &lt;a href=&quot;https://koval.slavekm.pl/pl/words/&quot;&gt;słowniczku&lt;/a&gt;.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;20 popularnych programów&lt;/strong&gt;: 12 buduje się bez niczego, 3 potrzebują opcji, a 5 jeszcze się nie buduje. Przy każdym stoi &lt;a href=&quot;https://koval.slavekm.pl/pl/compat/#projects&quot;&gt;powód&lt;/a&gt;.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;Wydania nadal nie ma. Co działa, a co dopiero powstaje, jest na &lt;a href=&quot;https://koval.slavekm.pl/pl/roadmap/&quot;&gt;roadmapie&lt;/a&gt;.&lt;/p&gt;</content>
+</entry>
 <entry>
 <id>tag:koval.slavekm.pl,2026-12-25:pl/2026-12-25-one-installer-two-languages</id>
 <title>Kreator, dwa języki i spór z emulatorem Intela</title>
