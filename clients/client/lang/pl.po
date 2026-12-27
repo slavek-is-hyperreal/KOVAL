@@ -65,6 +65,10 @@ msgid "failed to build HTTP client: {e}"
 msgstr "nie udało się przygotować połączenia HTTP: {e}"
 
 #: clients/client/src/client.rs
+msgid "the key of the open part gave no proof"
+msgstr "klucz otwartej części nie dał podpisu"
+
+#: clients/client/src/client.rs
 msgid "log stream: the server did not answer within {seconds} s"
 msgstr "strumień logu: serwer nie odpowiedział w ciągu {seconds} s"
 
@@ -625,8 +629,8 @@ msgid "Change its password, or remove this computer first."
 msgstr "Zmień jego hasło albo najpierw usuń ten komputer."
 
 #: clients/client/src/key.rs
-msgid "Only you may have access: chmod 600. If others could read the file, add this computer again."
-msgstr "Dostęp możesz mieć tylko Ty: chmod 600. Jeśli inni mogli czytać ten plik, dodaj ten komputer ponownie."
+msgid "Only you may have access: chmod 600. If others could read the file, add this computer anew and remove the old one: koval computer remove."
+msgstr "Dostęp możesz mieć tylko Ty: chmod 600. Jeśli inni mogli czytać ten plik, dodaj ten komputer od nowa i usuń stary: koval computer remove."
 
 #: clients/client/src/key.rs
 msgid "Only you may have access: chmod 700. Then look whether every file in it is yours."

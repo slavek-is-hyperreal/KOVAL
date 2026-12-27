@@ -5,8 +5,9 @@ something a thief of the sign-in does not have: a key on your computer, locked w
 It has nothing to do with the second factor of your identity provider (the six digits at the login of Keycloak, Google
 or Microsoft); that one stays as it is.
 
-**State: you can add your computer and see it in the list. Nothing asks for it yet.** What an administrator may do
-does not depend on it in this version; that comes with the approval of dangerous acts ([frontends.md](frontends.md)).
+**State: you can add your computer, and open the administrator's part with it. Nothing asks for either yet.** What an
+administrator may do does not depend on it in this version; that comes with the approval of dangerous acts
+([frontends.md](frontends.md)).
 
 ## Adding your computer
 
@@ -24,6 +25,27 @@ never asks for your Google, Microsoft or Keycloak password. A question that nobo
 seconds and goes on by itself.
 
 `koval computer list` shows your computers and says which one you sit at. You can have ten.
+`koval computer remove ID` takes one away, after `koval unlock`: a stolen sign-in alone cannot do it. If you have lost your
+only computer, add a new one with a new code and remove the lost one from there. The last one of the last administrator stays.
+
+## The administrator's part
+
+```bash
+koval unlock              # asks for the password of the key on this computer
+koval unlock --read-only  # lists and states of others, no contents, no change
+koval lock
+```
+
+`koval unlock` starts a small process that stays. It holds a fresh key that the key of your computer has signed for
+this one purpose, and signs with it what only an administrator does: requests under `/admin` and about acts. It cannot
+confirm a dangerous act. The part ends after 15 minutes without use, after 8 hours, when the computer has slept, with
+`koval lock` and `koval logout`, when the identity provider does not renew your sign-in, and when the server restarts.
+
+- **Every program that runs as you can use an open part.** `--read-only` is meant for an AI agent. *In this version it
+  does not hold one back:* a program that simply does not sign still has all the rights of your sign-in, because the
+  server does not ask for signatures yet.
+- The key of the open part is locked into memory, away from the swap, as far as the limits of your system let it.
+- A second `koval unlock` takes the place of the first. The server keeps four open parts of one person.
 
 ## Through a tunnel
 

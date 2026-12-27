@@ -151,6 +151,11 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("GET",    "/factors",                             "",        [401, 401, 403, 200, 200, 200, 403, 403, 200, 403, 403]),
     // Only koval adds a computer: 403 for the panel ("build") and for others.
     ("POST",   "/factors/computers",                   "",        [401, 401, 403, 422, 403, 422, 403, 403, 403, 403, 403]),
+    // Only koval opens the administrator's part; closing needs a proof of the part.
+    ("POST",   "/parts",                               "",        [401, 401, 403, 422, 403, 422, 403, 403, 403, 403, 403]),
+    ("DELETE", "/parts",                               "",        [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    // Removing a computer needs an open part beside the right.
+    ("DELETE", "/factors/999999",                      "",        [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
     // One's own wishes. Text and approval are only for a proven panel or koval, which nobody can be yet.
     ("POST",   "/acts",                               "",        [401, 401, 403, 403, 403, 202, 403, 403, 202, 403, 403]),
     ("GET",    "/acts",                               "",        [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
@@ -483,6 +488,7 @@ fn the_matrix_holds_every_route_of_the_table() {
         let path = match path {
             "/install/p" => "/install/*",
             "/probe/static/mips" => "/probe/static/*",
+            "/factors/999999" => "/factors/*",
             "/guard/exceptions/999999" => "/guard/exceptions/*",
             "/admin/guard/exceptions/999999" => "/admin/guard/exceptions/*",
             p => p,

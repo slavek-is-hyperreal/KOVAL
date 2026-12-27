@@ -19,15 +19,17 @@ fn me() -> u32 {
 }
 
 /// The address with the server's identity, as proofs name it.
-const ADDRESS: &str = "https://koval.example#ABCD-EFGH-JKLM-NPQR";
+pub(crate) const ADDRESS: &str = "https://koval.example#ABCD-EFGH-JKLM-NPQR";
 
-struct Net {
-    idp: Idp,
-    key: TestKey,
-    app: axum::Router,
-    conn: Arc<Mutex<Connection>>,
-    log: crate::logbook::Logbook,
-    dir: std::path::PathBuf,
+pub(crate) struct Net {
+    pub idp: Idp,
+    pub key: TestKey,
+    pub app: axum::Router,
+    pub conn: Arc<Mutex<Connection>>,
+    pub log: crate::logbook::Logbook,
+    pub dir: std::path::PathBuf,
+    /// Added to the time since the computer started, in milliseconds.
+    pub later: Arc<std::sync::atomic::AtomicI64>,
     _jobs: tokio::sync::mpsc::Receiver<crate::queue::Job>,
 }
 
@@ -37,11 +39,20 @@ impl Drop for Net {
     }
 }
 
-async fn net() -> Net {
+pub(crate) async fn net() -> Net {
     net_with(1000).await
 }
 
-async fn net_with(limit: usize) -> Net {
+/// `started`: how many seconds ago the server was started.
+pub(crate) async fn net_started(started: i64) -> Net {
+    net_of(started, 1000).await
+}
+
+pub(crate) async fn net_with(limit: usize) -> Net {
+    net_of(1000, limit).await
+}
+
+async fn net_of(started: i64, limit: usize) -> Net {
     let key = TestKey::new("k1", true);
     let idp = Idp::start(&[&key]).await;
     let dir = std::env::temp_dir().join(format!("koval_factors_{}", uuid::Uuid::new_v4()));
@@ -54,7 +65,11 @@ async fn net_with(limit: usize) -> Net {
     let get = |k: &str| (k == "KOVAL_PUBLIC_URL").then(|| "https://koval.example".to_string());
     conn.execute("INSERT INTO server_facts (name, value) VALUES ('identity', 'ABCD-EFGH-JKLM-NPQR')", []).unwrap();
     let (facts, factor_key) = crate::factors::start(&conn, &dir, &idp.issuer, "sub", 8080, &get).unwrap();
-    let factors = crate::factors::Service::new(facts.name(), factor_key);
+    // Started long ago: a fresh start has its own test.
+    let later: Arc<std::sync::atomic::AtomicI64> = Default::default();
+    let more = later.clone();
+    let parts = crate::parts::Parts::started_at(crate::clock::unix_now() - started).with_clock(Arc::new(move || crate::acts::since_boot() + more.load(std::sync::atomic::Ordering::SeqCst)));
+    let factors = crate::factors::Service::new(facts.name(), factor_key).with_parts(parts);
     let conn = Arc::new(Mutex::new(conn));
     let (queue, _jobs) = JobQueue::new(4);
     let state = AppState {
@@ -69,20 +84,20 @@ async fn net_with(limit: usize) -> Net {
         streams: Default::default(),
         plans: Default::default(),
     };
-    Net { idp, key, app: crate::router(state), conn, log, dir, _jobs }
+    Net { idp, key, app: crate::router(state), conn, log, dir, later, _jobs }
 }
 
 impl Net {
-    fn token(&self, sub: &str, roles: &[&str]) -> String {
+    pub fn token(&self, sub: &str, roles: &[&str]) -> String {
         self.key.mint(&with(&with(&self.idp.claims(roles), "sub", json!(sub)), "preferred_username", json!(sub)))
     }
 
-    async fn send(&self, method: &str, path: &str, token: &str, body: Value) -> (u16, Value) {
+    pub async fn send(&self, method: &str, path: &str, token: &str, body: Value) -> (u16, Value) {
         self.send_from(1, method, path, token, body).await
     }
 
     /// `from`: the last number of the sender's address.
-    async fn send_from(&self, from: u8, method: &str, path: &str, token: &str, body: Value) -> (u16, Value) {
+    pub async fn send_from(&self, from: u8, method: &str, path: &str, token: &str, body: Value) -> (u16, Value) {
         let r = Request::builder().method(method).uri(path).header("authorization", format!("Bearer {token}")).header("content-type", "application/json");
         let mut r = r.body(Body::from(body.to_string())).unwrap();
         r.extensions_mut().insert(axum::extract::ConnectInfo(std::net::SocketAddr::from(([192, 0, 2, from], 1))));
@@ -93,24 +108,24 @@ impl Net {
     }
 
     /// Root's code for this person.
-    fn code(&self, sub: &str) -> String {
+    pub fn code(&self, sub: &str) -> String {
         let said = crate::factors::code_by_root(&self.conn.lock().unwrap(), sub, me()).unwrap();
         // Warnings about earlier codes stand before it.
         said.iter().map(|t| t.english().trim().to_string()).find(|t| t.len() == 9 && t.as_bytes()[4] == b'-').unwrap()
     }
 
-    fn body(&self, sub: &str, key: &FactorKey, code: &str, address: &str, time: i64) -> Value {
+    pub fn body(&self, sub: &str, key: &FactorKey, code: &str, address: &str, time: i64) -> Value {
         let person = Person { issuer: &self.idp.issuer, subject: sub };
         let proof = key.sign_act(&Act::Enrol { person, name: "laptop" }, address, time).unwrap();
         json!({"code": code, "name": "laptop", "key": base64::engine::general_purpose::STANDARD.encode(key.public_key()), "proof": proof})
     }
 
-    async fn add(&self, sub: &str, key: &FactorKey, code: &str) -> (u16, Value) {
+    pub async fn add(&self, sub: &str, key: &FactorKey, code: &str) -> (u16, Value) {
         let body = self.body(sub, key, code, ADDRESS, crate::clock::unix_now());
         self.send("POST", "/factors/computers", &self.token(sub, &["koval-admin"]), body).await
     }
 
-    fn count(&self, sql: &str) -> i64 {
+    pub fn count(&self, sql: &str) -> i64 {
         self.conn.lock().unwrap().query_row(sql, [], |r| r.get(0)).unwrap()
     }
 }
@@ -205,7 +220,7 @@ async fn who_may_not_add_a_computer() {
 }
 
 impl Net {
-    fn lines(&self, event: &str) -> Vec<koval_log::record::Record> {
+    pub fn lines(&self, event: &str) -> Vec<koval_log::record::Record> {
         self.log.drain(&self.conn);
         let mut all = Vec::new();
         for path in koval_log::read::files(&self.dir.join("log")).unwrap() {
@@ -219,7 +234,7 @@ impl Net {
         all
     }
 
-    fn row(&self, sub: &str) -> u64 {
+    pub fn row(&self, sub: &str) -> u64 {
         crate::db::principal_id_for_test(&self.conn.lock().unwrap(), sub) as u64
     }
 }

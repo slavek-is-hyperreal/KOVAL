@@ -311,6 +311,17 @@ pub fn authenticate_from(settings: &AuthSettings, conn: &Connection, raw_token: 
     Ok(SignedIn { token, kind, client: decision.client().to_string(), rights: Rights::of_decision(decision, older.then_some(newest.rights.as_deref().unwrap_or(""))), until: known.exp })
 }
 
+/// Person and program of a token, for finding the key of a signed request. It
+/// admits nobody, counts nothing and writes nothing.
+pub fn sender(settings: &AuthSettings, conn: &Connection, raw_token: &str) -> Option<(i64, String)> {
+    if !oidc::looks_like_jwt(raw_token) {
+        return None;
+    }
+    let known = verified(settings, raw_token).ok()?;
+    let (row, _) = db::principal_row(conn, known.decision.issuer(), known.decision.subject()).ok()??;
+    Some((row, known.decision.client().to_string()))
+}
+
 fn verified(settings: &AuthSettings, raw_token: &str) -> Result<Verified, AuthError> {
     settings.oidc.read(raw_token).map_err(|OidcError::Invalid(why)| AuthError::Oidc(why))
 }

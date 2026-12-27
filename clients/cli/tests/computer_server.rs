@@ -52,12 +52,17 @@ impl Provider {
         let issuer = format!("http://{}", l.local_addr().unwrap());
         let point = key.public_key().as_ref();
         let keys = json!({"keys": [{"kty": "EC", "use": "sig", "kid": "k1", "crv": "P-384", "alg": "ES384", "x": B64.encode(&point[1..49]), "y": B64.encode(&point[49..])}]});
-        let about = json!({"issuer": issuer, "jwks_uri": format!("{issuer}/jwks")});
+        let about = json!({"issuer": issuer, "jwks_uri": format!("{issuer}/jwks"), "token_endpoint": format!("{issuer}/token")});
         std::thread::spawn(move || {
             for mut c in l.incoming().flatten() {
                 let Some((what, _)) = request(&mut c) else { continue };
-                let answer = if what == "GET /jwks" { &keys } else { &about }.to_string();
-                let _ = write!(c, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len());
+                // It renews no sign-in.
+                let (status, answer) = match what.as_str() {
+                    "GET /jwks" => ("200 OK", keys.to_string()),
+                    "POST /token" => ("400 Bad Request", r#"{"error":"invalid_grant"}"#.to_string()),
+                    _ => ("200 OK", about.to_string()),
+                };
+                let _ = write!(c, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len());
             }
         });
         Provider { issuer, key }
@@ -333,6 +338,118 @@ fn an_answer_lost_on_the_way_is_found_out() {
     std::fs::rename(&desktop.keys()[0], desktop.0.join(format!("keys/http___127.0.0.1_{}.key", server.port))).unwrap();
     let v = h.list(&desktop, server.port, "ada");
     assert_eq!((&v["count"], &v["factors"][1]["this_computer"]), (&json!(2), &json!(true)), "{v}");
+}
+
+/// Adds this home folder's computer.
+fn added(h: &Host, home: &Dir, port: u16, person: &str) {
+    let code = h.code(person).0;
+    let (exit, seen) = on_a_terminal(h.koval(home, port, person, &["computer", "add"]), &typed(&code));
+    assert_eq!(exit, Some(0), "{seen}");
+}
+
+fn said(mut c: Command) -> (Option<i32>, Value) {
+    let out = c.output().unwrap();
+    let both = [out.stdout, out.stderr].concat();
+    (out.status.code(), serde_json::from_slice(&both).unwrap_or_else(|_| String::from_utf8_lossy(&both).into()))
+}
+
+#[test]
+fn an_opened_part_signs_for_other_commands_until_it_is_locked() {
+    let (h, laptop, other) = (Host::new(), Dir::new(), Dir::new());
+    let server = h.start(&[]);
+    let port = server.port;
+    let run = |home: &Dir, args: &[&str]| said(h.koval(home, port, "ada", args));
+    // Not before the computer is added, and never without a person.
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["unlock"]), &[]);
+    assert!(exit != Some(0) && seen.contains("koval computer add"), "{seen}");
+    added(&h, &laptop, port, "ada");
+    assert_eq!(run(&laptop, &["unlock", "--json"]).0, Some(2));
+    // A wrong password opens nothing.
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["unlock"]), &[("Password", "another long password")]);
+    assert!(exit != Some(0) && !seen.contains("another long password"), "{seen}");
+    assert_eq!(run(&laptop, &["lock", "--json"]).1["was_open"], false);
+
+    // For reading: the server refuses contents of others to the signed request,
+    // so it is the open part that signs here.
+    assert_eq!(run(&laptop, &["log", "--all", "--json"]).0, Some(0));
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["unlock", "--read-only"]), &[("Password", PASSWORD)]);
+    assert!(exit == Some(0) && !seen.contains(PASSWORD), "{seen}");
+    assert_eq!(run(&laptop, &["token", "list", "--json"]).0, Some(0));
+    let (exit, v) = run(&laptop, &["log", "--all", "--json"]);
+    assert!(exit == Some(6) && v.to_string().contains("reading lists"), "{v}");
+    // Another home folder has another part, that is none.
+    assert_eq!(run(&other, &["log", "--all", "--json"]).0, Some(0));
+    assert_eq!(run(&other, &["lock", "--json"]).1["was_open"], false);
+
+    // Opened again, in its place.
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["unlock"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    assert_eq!(run(&laptop, &["log", "--all", "--json"]).0, Some(0));
+    assert!(h.log_has("\"part.opened\""));
+    // The socket is for its owner alone.
+    let folder = laptop.0.join("run");
+    assert_eq!(folder.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "nothing half-made stays");
+
+    // The server forgets it with a restart, and that is said, not passed over.
+    drop(server);
+    let server = h.start(&[("KOVAL_PORT", &port.to_string())]);
+    assert_eq!(server.port, port);
+    let (exit, v) = run(&laptop, &["token", "list", "--json"]);
+    assert!(exit == Some(6) && v.to_string().contains("koval unlock"), "{v}");
+    assert_eq!(run(&laptop, &["lock", "--json"]).1["was_open"], true);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    assert_eq!(run(&laptop, &["token", "list", "--json"]).0, Some(0));
+}
+
+#[test]
+fn a_computer_is_removed_with_its_key() {
+    let (h, laptop, desktop) = (Host::new(), Dir::new(), Dir::new());
+    let server = h.start(&[]);
+    let run = |home: &Dir, args: &[&str]| said(h.koval(home, server.port, "ada", args));
+    added(&h, &laptop, server.port, "ada");
+    added(&h, &desktop, server.port, "ada");
+    let id = |home: &Dir| run(home, &["computer", "list", "--json"]).1["factors"].as_array().unwrap().iter().find(|f| f["this_computer"] == true).unwrap()["id"].to_string();
+    let (first, second) = (id(&laptop), id(&desktop));
+    // Not without the part, and what to do is said.
+    let (exit, v) = run(&laptop, &["computer", "remove", &second, "--json"]);
+    assert!(exit != Some(0) && v.to_string().contains("koval unlock"), "{v}");
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, server.port, "ada", &["unlock"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    // Another one of one's own: its file is not here.
+    let (exit, v) = run(&laptop, &["computer", "remove", &second, "--json"]);
+    assert_eq!((exit, &v["key_deleted"]), (Some(0), &json!(false)), "{v}");
+    assert_eq!(desktop.keys().len(), 1);
+    // This one is the last of the last administrator: it stays, with its key.
+    let (exit, v) = run(&laptop, &["computer", "remove", &first, "--json"]);
+    assert!(exit != Some(0) && laptop.keys().len() == 1, "{v}");
+    // With another one the key goes too, and the part is closed.
+    std::fs::remove_file(&desktop.keys()[0]).unwrap();
+    added(&h, &desktop, server.port, "ada");
+    let (exit, v) = run(&laptop, &["computer", "remove", &first, "--json"]);
+    assert_eq!((exit, &v["key_deleted"]), (Some(0), &json!(true)), "{v}");
+    assert!(laptop.keys().is_empty());
+    assert_eq!(run(&laptop, &["lock", "--json"]).1["was_open"], false);
+}
+
+/// The provider has ended the sign-in: nothing goes on being signed for it.
+#[test]
+fn a_sign_in_that_is_not_renewed_closes_the_part() {
+    let (h, laptop) = (Host::new(), Dir::new());
+    let server = h.start(&[]);
+    added(&h, &laptop, server.port, "ada");
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, server.port, "ada", &["unlock"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    let session = laptop.0.join("session.json");
+    std::fs::write(&session, json!({"issuer": h.provider.issuer, "client_id": "koval-cli", "access_token": "over", "access_expires_at": 1, "refresh_token": "gone"}).to_string()).unwrap();
+    std::fs::set_permissions(&session, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mut c = h.koval(&laptop, server.port, "ada", &["token", "list", "--json"]);
+    c.env_remove("KOVAL_TOKEN").env("KOVAL_OIDC_SESSION", &session).env("KOVAL_OIDC_ISSUER", &h.provider.issuer);
+    let (exit, v) = said(c);
+    assert!(exit == Some(6) && v.to_string().contains("KV-A0011"), "{v}");
+    assert_eq!(std::fs::read_dir(laptop.0.join("run")).unwrap().count(), 0);
+    let (_, v) = said(h.koval(&laptop, server.port, "ada", &["lock", "--json"]));
+    assert_eq!(v["was_open"], false);
 }
 
 /// Another server behind the same tunnel has the same loopback address, and is
