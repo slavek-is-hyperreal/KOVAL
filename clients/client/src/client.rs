@@ -441,6 +441,16 @@ impl ApiClient {
         self.get(&self.job_path(job_id, "status")?, DOCUMENT)
     }
 
+    /// [`Self::guard_alerts`] of everybody or one's own, whatever this client is set to.
+    pub fn guard_alerts_of(&self, everybody: bool, closed: bool) -> Result<Vec<schema::guard::GuardAlert>, KovalError> {
+        self.get(&format!("{}/guard/alerts?closed={closed}", if everybody { "/admin" } else { "" }), LIST)
+    }
+
+    /// [`Self::guard_allow`] for everybody or for one's own builds.
+    pub fn guard_allow_of(&self, everybody: bool, asked: &schema::guard::GuardExceptionRequest) -> Result<schema::guard::GuardException, KovalError> {
+        self.post(if everybody { "/admin/guard/exceptions" } else { "/guard/exceptions" }, asked)
+    }
+
     /// `GET /guard/status`: the advisories on the server.
     pub fn guard_status(&self) -> Result<schema::guard::GuardStatus, KovalError> {
         self.get("/guard/status", ONE)

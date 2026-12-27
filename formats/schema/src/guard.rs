@@ -319,6 +319,9 @@ pub struct GuardAlert {
     pub closed_why: Option<String>,
     /// The newest build for each machine and target that has the part.
     pub builds: Vec<GuardBuild>,
+    /// Only in the list of everybody's: the number and name of the account.
+    #[serde(default, skip_serializing_if = "none")]
+    pub owner: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

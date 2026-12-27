@@ -93,6 +93,14 @@ fn short(time: &str) -> &str {
 }
 
 impl Shown {
+    pub(super) fn lang(&self) -> Lang {
+        self.lang
+    }
+
+    pub(super) fn other_language(&mut self) {
+        self.lang = if self.lang == Lang::ENGLISH { Lang::find("pl").unwrap_or(Lang::ENGLISH) } else { Lang::ENGLISH };
+    }
+
     fn say(&self, t: Text) -> String {
         t.show(self.lang)
     }
@@ -240,7 +248,7 @@ impl Panel {
             }
             "ev_lang" => {
                 return Ok(self.with_log(s, |l| {
-                    l.lang = if l.lang == Lang::ENGLISH { Lang::find("pl").unwrap_or(Lang::ENGLISH) } else { Lang::ENGLISH };
+                    l.other_language();
                     let note = l.say(l.note());
                     match l.picked.and_then(|n| l.one(n)) {
                         Some(one) => l.labels().into_iter().chain(one).collect(),

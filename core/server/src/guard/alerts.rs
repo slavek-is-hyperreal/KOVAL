@@ -108,8 +108,8 @@ struct Row {
 
 fn rows(conn: &Connection, owner: Option<i64>, of: Option<&GuardProgram>, open_only: bool) -> Result<Vec<Row>, rusqlite::Error> {
     conn.prepare(
-        "SELECT owner, id, project, package, binary, finding, builds, opened_at, closed_at, closed_why FROM guard_alerts
-         WHERE (?1 IS NULL OR owner = ?1) AND (?2 = 0 OR closed_at IS NULL) AND (?3 IS NULL OR (project = ?3 AND package IS ?4 AND binary IS ?5)) ORDER BY closed_at IS NOT NULL, opened_at DESC, id",
+        "SELECT owner, guard_alerts.id, project, package, binary, finding, builds, opened_at, closed_at, closed_why, tokens.name FROM guard_alerts LEFT JOIN tokens ON tokens.id = owner
+         WHERE (?1 IS NULL OR owner = ?1) AND (?2 = 0 OR closed_at IS NULL) AND (?3 IS NULL OR (project = ?3 AND package IS ?4 AND binary IS ?5)) ORDER BY closed_at IS NOT NULL, opened_at DESC, guard_alerts.id",
     )?
     .query_map(params![owner, open_only, of.map(|p| &p.project), of.and_then(|p| p.package.as_ref()), of.and_then(|p| p.binary.as_ref())], |r| {
         let closed_at: Option<String> = r.get(8)?;
@@ -124,6 +124,10 @@ fn rows(conn: &Connection, owner: Option<i64>, of: Option<&GuardProgram>, open_o
             opened_at: r.get(7)?,
             closed_at,
             closed_why: r.get(9)?,
+            owner: match owner {
+                None => Some(format!("{} {}", r.get::<_, i64>(0)?, crate::advisories::database::clean(&r.get::<_, Option<String>>(10)?.unwrap_or_default(), 100))),
+                Some(_) => None,
+            },
         };
         Ok(Row { alert, open })
     })?

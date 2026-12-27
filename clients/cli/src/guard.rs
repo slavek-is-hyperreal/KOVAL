@@ -327,7 +327,8 @@ fn alert(a: &GuardAlert, p: Painter) -> String {
     };
     let builds: Vec<String> = a.builds.iter().take(5).map(|b| format!("{} ({})", b.job, b.git_ref)).collect();
     let more = if a.builds.len() > 5 { tr!(" and {count} more", count = a.builds.len() - 5) } else { String::new() };
-    tr!("{id}  {state}\n    Program: {program}\n    Builds:  {builds}{more}\n", id = p.bold(&one_line(&a.id)), state, program = program(&a.program), builds = one_line(&builds.join(", ")), more) + &finding(&a.finding, p) + "\n"
+    let whose = a.owner.as_ref().map(|who| tr!("    Account: {who}\n", who = one_line(who))).unwrap_or_default();
+    tr!("{id}  {state}\n    Program: {program}\n    Builds:  {builds}{more}\n", id = p.bold(&one_line(&a.id)), state, program = program(&a.program), builds = one_line(&builds.join(", ")), more) + &whose + &finding(&a.finding, p) + "\n"
 }
 
 /// What the server itself runs, apart from the builds; administrators see it.
