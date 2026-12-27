@@ -270,6 +270,8 @@ Value *w5Table(Ctx &X, ArrayRef<Value *> Srcs, Value *Idx) {
     }
     return B.CreateBitCast(w5Resize(B, concat128(B, R), ND), Idx->getType());
   }
+  for (Value *&P : Lanes) // the forms below join all lanes with or
+    P = frozenTable(B, P);
 
   if (X.T.has("ssse3") && !genericOnly()) {
     // pshufb on byte indices 0..127: for source lane k the index is xored with 16k
