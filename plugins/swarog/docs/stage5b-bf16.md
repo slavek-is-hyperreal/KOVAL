@@ -97,7 +97,15 @@ instructions:
 Operations that compute with a `bfloat` are first written the way the backend does them:
 operands become floats, the operation is done in float, the result is converted back with
 `__truncsfbf2` (`__truncdfbf2`, `__truncxfbf2`, `__trunctfbf2` from the wider types), or
-with `vcvtneps2bf16` in functions compiled for bf16 and on targets with AVX-NE-CONVERT.
+with an integer sequence in functions compiled for bf16 and on targets with AVX-NE-CONVERT.
+Both round to nearest even and keep denormals; the zero that `vcvtneps2bf16` gives for a denormal
+belongs to the intrinsics only ([guarantees.md](guarantees.md#bfloat16)). A native clang build for AVX512_BF16
+uses the instruction for ordinary casts and loses them
+([llvm-project#221052](https://github.com/llvm/llvm-project/issues/221052)); `fuzz-bf16` prints such a difference
+as `NATREF`, which is no error, and `bf16_ir.c`
+gives its native oracle no denormal float to cast. The generated comparisons (`matrix/x86/tested-*.json`) hold no such
+case: their conversions to bf16 are the intrinsics. The operations of AVX10.2 on `__m128bh` (`_mm_add_pbh` and the like) are ordinary
+arithmetic in clang's IR, so they keep denormals too, where the instructions give zero.
 `fneg`, `fabs` and `copysign` are bit operations. Strict operations
 (`-ffp-model=strict`: conversions from and to float, double and integers, arithmetic,
 compares; integers go to `bf16` through `float`, as in the native build of LLVM 23), `atomicrmw` `xchg`, `fadd`, `fsub`, `fmax`, `fmin`,
