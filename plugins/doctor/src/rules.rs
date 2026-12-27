@@ -9,7 +9,7 @@
 //! or no rule names the features, the class is `unknown`. A binary cannot
 //! show whether an instruction came from an intrinsic, from the compiler's
 //! own code generation (removed by a rebuild for the target) or from inline
-//! assembly (never lowered), so `lowerable` means "SWARog's rules lower
+//! assembly (mostly not lowered), so `lowerable` means "SWARog's rules lower
 //! every intrinsic of this feature", not a promise for this exact site.
 
 use serde::Serialize;
@@ -223,7 +223,7 @@ pub fn classify(rules: &[Rule], missing_llvm: &[Option<&str>]) -> Classification
         .collect();
     if matching.is_empty() {
         c.note = Some(format!(
-            "no SWARog rule requires {}: such instructions come from the compiler's own code generation (a build for the target does not emit them) or from inline assembly (never lowered)",
+            "no SWARog rule requires {}: such instructions come from the compiler's own code generation (a build for the target does not emit them) or from inline assembly (replaced only where a block is one instruction from a list)",
             c.llvm_features.join("+")
         ));
         return c;

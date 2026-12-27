@@ -2429,6 +2429,14 @@ msgid "the build reports {replaced} instruction(s) replaced, {left} left as they
 msgstr "według budowania zastąpiono instrukcji: {replaced}, zostawiono bez zmian: {left} (miejsca: --json)"
 
 #: clients/cli/src/render.rs
+msgid "Inline assembly:"
+msgstr "Wstawki asemblerowe:"
+
+#: clients/cli/src/render.rs
+msgid "{replaced} block(s) replaced, {left} instruction(s) the target lacks left as they were, {kept} block(s) with nothing found, as the build reports (places: --json)"
+msgstr "według budowania zastąpiono bloków: {replaced}, zostawiono instrukcji, których procesor nie ma: {left}, bloków, w których nic nie znaleziono: {kept} (miejsca: --json)"
+
+#: clients/cli/src/render.rs
 msgid "Exception:"
 msgstr "Wyjątek:"
 
@@ -2517,8 +2525,8 @@ msgid "Some are in code without function names, so where they come from is unkno
 msgstr "Część leży w kodzie bez nazw funkcji, więc nie wiadomo, skąd pochodzi."
 
 #: clients/cli/src/render.rs
-msgid "SWARog does not reach inline assembly or prebuilt objects; in .S files it replaces only ordinary instructions and SSE3 to SSE4.2, if the build image has swarog-as."
-msgstr "SWARog nie sięga do wstawek asemblerowych ani gotowych plików obiektowych; w plikach .S zastępuje tylko zwykłe instrukcje oraz SSE3 do SSE4.2, jeśli obraz budowania ma swarog-as."
+msgid "SWARog does not reach prebuilt objects. In .S files it replaces only ordinary instructions and SSE3 to SSE4.2, in inline assembly only blocks of one such instruction, if the build image is new enough."
+msgstr "SWARog nie sięga do gotowych plików obiektowych. W plikach .S zastępuje tylko zwykłe instrukcje oraz SSE3 do SSE4.2, a we wstawkach asemblerowych tylko bloki z jedną taką instrukcją, jeśli obraz budowania jest dość nowy."
 
 #: clients/cli/src/render.rs
 msgid "In koval.toml (change the [swarog] table if the project has one):"

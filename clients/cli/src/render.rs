@@ -625,6 +625,13 @@ fn metadata_human(m: &Value, job: &str, p: Painter) -> String {
             tr!("the build reports {replaced} instruction(s) replaced, {left} left as they were (places: --json)", replaced, left),
         );
     }
+    let inline = &sw["guest_report"]["inline_assembly"];
+    if let (Some(replaced), Some(left), Some(kept)) = (inline["replaced"].as_u64(), inline["refused"].as_u64(), inline["kept"].as_u64()) {
+        line(
+            word!("Inline assembly:"),
+            tr!("{replaced} block(s) replaced, {left} instruction(s) the target lacks left as they were, {kept} block(s) with nothing found, as the build reports (places: --json)", replaced, left, kept),
+        );
+    }
     for e in sw["exceptions"].as_array().into_iter().flatten() {
         let t = |k: &str| e[k].as_str().unwrap_or("?").to_string();
         line(word!("Exception:"), tr!("{file} until {date}: {reason}", file = t("file"), date = t("until"), reason = t("reason")));
@@ -691,7 +698,7 @@ fn swarog_hint(h: &Value) -> Option<Vec<(usize, String)>> {
         lines.push((4, text));
     }
     if let Some((toml, option)) = hinted_table(h) {
-        lines.push((4, tr!("SWARog does not reach inline assembly or prebuilt objects; in .S files it replaces only ordinary instructions and SSE3 to SSE4.2, if the build image has swarog-as.")));
+        lines.push((4, tr!("SWARog does not reach prebuilt objects. In .S files it replaces only ordinary instructions and SSE3 to SSE4.2, in inline assembly only blocks of one such instruction, if the build image is new enough.")));
         lines.push((4, tr!("In koval.toml (change the [swarog] table if the project has one):")));
         let warns = toml.iter().any(|l| l.starts_with("on_violation"));
         lines.extend(toml.into_iter().map(|l| (6, l)));
@@ -949,6 +956,9 @@ mod tests {
         assert!(!metadata_human(&table, "j1", Painter(false)).contains("not fully checked"));
         let asm = serde_json::json!({ "swarog": { "applied": true, "guest_report": { "assembly": { "replaced": 72, "refused": 3 } } } });
         assert!(metadata_human(&asm, "j1", Painter(false)).contains("reports 72 instruction(s) replaced, 3 left"));
+        let inline = json!({"swarog": {"applied": true, "guest_report": {"inline_assembly": {"replaced": 4, "refused": 1, "kept": 9, "sites": []}}}});
+        let text = metadata_human(&inline, "j1", Painter(false));
+        assert!(text.contains("4 block(s) replaced, 1 instruction(s)") && text.contains("9 block(s) with nothing found"), "{text}");
     }
 
     #[test]

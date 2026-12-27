@@ -12,7 +12,7 @@
 #           (tzcnt/lzcnt controls, fmaspecial on the processor): for testing them
 #   WORK    scratch directory           (default: $TMPDIR/swarog-test-$$-work)
 #   CLANG OPT LLC TBLGEN LLVM_CONFIG  single-tool overrides (default: from LLVM_BIN, else *-18)
-#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 asm badactor matrix
+#   GROUPS_RUN  space separated subset of: equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 asm inline badactor matrix
 #   SWAROG_MATRIX_UPDATE=1  the group matrix writes the support matrix instead of checking it
 #
 # Test groups are data driven. To add a stage, add a group function and one
@@ -38,7 +38,7 @@ SDE=${SDE:-}
 export TMPDIR=${TMPDIR:-$ROOT/build/tmp}
 mkdir -p "$TMPDIR"
 WORK=${WORK:-$TMPDIR/swarog-test-work}
-GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 asm badactor matrix"}
+GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 asm inline badactor matrix"}
 mkdir -p "$WORK"; cd "$WORK" || exit 2
 [ -f "$PLUGIN" ] || { echo "plugin not found: $PLUGIN"; exit 2; }
 HAVE_SDE=0; [ -n "$SDE" ] && [ -x "$SDE" ] && HAVE_SDE=1
@@ -362,7 +362,7 @@ run_scan() {
   printf 'fn f(){ unsafe { core::arch::asm!("nop"); } }\n' > srcs/a.rs
   check "scan src: .S, perlasm and Rust asm! found" bash -c "$SCAN src srcs | grep -c . | grep -q '^4$'"
   [ $HAVE_SDE = 1 ] || { skip "scan bin" "SDE unset"; return; }
-  swarog_cc core2 "" -O2 -c "$HERE/asm_inline.c" -o ai.o
+  $CLANG -O2 -c "$HERE/asm_inline.c" -o ai.o # by clang alone: the pass replaces such a block
   check "scan bin: crc32 asm flagged against core2 (SSE4.2)" bash -c "$SCAN bin ai.o --cpu core2 | grep -q 'ext=SSE4 isa=SSE42'"
   $CLANG -O2 -c "$HERE/asm_clean.c" -o ac.o
   check "scan bin: clean file, 0 findings" "$SCAN" bin ac.o --cpu core2
@@ -667,7 +667,7 @@ run_tzcnt() {
   fi
   # policy: unlike tzcnt there is NO NOTE tier: LLVM never emits lzcnt for a target without it,
   # so one in a binary is hand-written code and is a finding by default (both tools).
-  swarog_cc core2 "" -O2 -c "$HERE/asm_lzcnt.c" -o "$B/al.o"
+  $CLANG -O2 -c "$HERE/asm_lzcnt.c" -o "$B/al.o" # by clang alone: the pass replaces such a block
   check "lzcnt/check-isa core2: hand-written lzcnt is a finding by default" bash -c "$CHECKISA $B/al.o core2 > /dev/null; [ \$? = 1 ]"
   check "lzcnt/check-isa ivb: hand-written lzcnt is a finding by default" bash -c "$CHECKISA $B/al.o ivb > /dev/null; [ \$? = 1 ]"
   check "lzcnt/check-isa pentium-m: hand-written lzcnt is a finding by default" bash -c "$CHECKISA $B/al.o pentium-m > /dev/null; [ \$? = 1 ]"
@@ -683,8 +683,13 @@ run_tzcnt() {
   swarog_cc core2 "" -O2 -c "$HERE/feat_strip.c" -o "$B/fs.o"
   check "tzcnt/check-isa default: NOTE printed, exit 0" bash -c "$CHECKISA $B/fs.o core2 | grep -q 'NOTE: .* tzcnt-encoded'"
   check "tzcnt/check-isa --strict: counted, exit != 0" bash -c "$CHECKISA $B/fs.o core2 --strict > /dev/null; [ \$? = 1 ]"
-  # 3. hand-written tzcnt in inline asm: invisible to the IR pass; scan-asm sees it
-  swarog_cc core2 "" -O2 -c "$HERE/asm_tzcnt.c" -o "$B/at.o"
+  # 3. hand-written tzcnt in inline asm, compiled by clang alone: scan-asm sees it
+  $CLANG -O2 -c "$HERE/asm_tzcnt.c" -o "$B/at.o"
+  # with the pass the same blocks are replaced (group inline): right on every processor
+  swarog_cc core2 "" -O2 "$HERE/asm_tzcnt.c" "$HERE/tzcnt_hand_main.c" -o "$B/hand.sw.bin"
+  check "tzcnt/hand-written, with the pass: tzcnt(0)=32" bash -c "$B/hand.sw.bin | grep -q 'my_tzcnt(0)=32 my_tzcnt(8)=3\$'"
+  swarog_cc core2 "" -O2 "$HERE/asm_lzcnt.c" "$HERE/lzcnt_hand_main.c" -o "$B/lzhand.sw.bin"
+  check "lzcnt/hand-written, with the pass: lzcnt(8)=28, lzcnt(0)=32" bash -c "$B/lzhand.sw.bin | grep -q 'my_lzcnt(8)=28 my_lzcnt(0)=32'"
   check "tzcnt/source scan finds the inline asm" bash -c "$SCAN src $HERE/asm_tzcnt.c | grep -q 'inline-asm x1'"
   if [ $HAVE_SDE = 1 ]; then
     check "tzcnt/scan-asm default: tzcnt reported in a NOTE" bash -c "$SCAN bin $B/at.o --cpu core2 | grep -q 'NOTE: 1 TZCNT-encoded'"
@@ -1266,7 +1271,7 @@ for g in $GROUPS_RUN; do
     runtime) run_runtime ;; equiv) run_equiv ;; strip) run_strip ;; neg) run_neg ;; optin) run_optin ;; scan) run_scan ;;
     sse4) run_sse4 ;; bmi) run_bmi ;; feat) run_feat ;; tzcnt) run_tzcnt ;; table) run_table ;;
     crypto) run_crypto ;; ct) run_ct ;; fp) run_fp ;; helpers) run_helpers ;; matrix) run_matrix ;;
-    sse3avx|wide512|intext|float512|mem512|bf16|asm|badactor) "run_$g" ;;
+    sse3avx|wide512|intext|float512|mem512|bf16|asm|inline|badactor) "run_$g" ;;
     *) echo "unknown group $g"; exit 2 ;;
   esac
 done
