@@ -110,7 +110,7 @@ enum Unread {
 
 /// Reads a plain file of the unpacked package or image, without following a
 /// link; never more than `max` bytes.
-fn read(path: &Path, max: u64) -> Result<Vec<u8>, Unread> {
+fn read_file(path: &Path, max: u64) -> Result<Vec<u8>, Unread> {
     let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).map_err(|_| Unread::Failed)?;
     let meta = f.metadata().map_err(|_| Unread::Failed)?;
     if !meta.is_file() {
@@ -142,7 +142,7 @@ fn listed(root: &Path) -> Option<HashSet<String>> {
         if !entry.file_name().to_string_lossy().ends_with(".list") {
             continue;
         }
-        let Ok(data) = read(&entry.path(), left as u64) else { continue };
+        let Ok(data) = read_file(&entry.path(), left as u64) else { continue };
         left -= data.len();
         for line in String::from_utf8_lossy(&data).lines() {
             let p = line.trim_start_matches('/');
@@ -277,7 +277,7 @@ impl Look<'_> {
 
     /// Reads one file and looks into it.
     fn open(&mut self, path: &Path, name: &str, mode: u32, package: Option<bool>) {
-        match read(path, MAX_FILE.min(self.left)) {
+        match read_file(path, MAX_FILE.min(self.left)) {
             Ok(data) => {
                 self.left -= data.len() as u64;
                 self.file(name, &data, mode, package);
@@ -327,9 +327,6 @@ impl Look<'_> {
                     todo.push(relative);
                 } else if meta.is_file() {
                     let mode = meta.permissions().mode();
-                    if mode & 0o400 == 0 {
-                        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode | 0o400));
-                    }
                     let inner = spelled(&relative);
                     let package = packages.as_ref().map(|p| p.contains(&inner));
                     self.open(&path, &format!("{prefix}/{inner}"), mode, package);
@@ -376,21 +373,30 @@ fn why(unread: image::Unread) -> &'static str {
 }
 
 /// An image that was unpacked.
-struct Tree {
-    role: Role,
-    root: PathBuf,
-    complete: bool,
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tree {
+    /// Its number in the manifest's list of files.
+    pub index: usize,
+    pub complete: bool,
+}
+
+impl Tree {
+    /// Below the folder that [`images`] was given.
+    fn root(&self, work: &Path) -> PathBuf {
+        work.join(format!("image-{}", self.index)).join("root")
+    }
 }
 
 /// Reads what is below `files` and in the unpacked images: in the child.
-fn read_all(manifest: &Manifest, files: &Path, trees: &[Tree], keys: &HashSet<String>, findings: &mut Findings) {
+fn read_all(manifest: &Manifest, files: &Path, work: &Path, trees: &[Tree], keys: &HashSet<String>, findings: &mut Findings) {
     let mut look = Look { manifest, findings, hooks: Vec::new(), keys, left: MAX_READ, all: true };
     for (i, entry) in manifest.files.iter().enumerate() {
         let stored = files.join(i.to_string());
         match entry.role {
             Role::Data => look.open(&stored, &entry.path, 0, None),
             Role::Docs | Role::Texts => {
-                if let Ok(data) = read(&stored, MAX_FILE) {
+                if let Ok(data) = read_file(&stored, MAX_FILE) {
                     let mut scan = inspect::KeyScan::default();
                     scan.feed(&data);
                     if scan.found() {
@@ -403,11 +409,13 @@ fn read_all(manifest: &Manifest, files: &Path, trees: &[Tree], keys: &HashSet<St
     }
     let mut complete = true;
     for tree in trees {
+        let Some(role) = manifest.files.get(tree.index).map(|f| f.role) else { continue };
+        let root = tree.root(work);
         look.all = true;
-        look.tree(&tree.root, if tree.role == Role::Rootfs { "image" } else { "drive" });
+        look.tree(&root, if role == Role::Rootfs { "image" } else { "drive" });
         complete &= tree.complete && look.all;
-        if let (Some(started), Role::Rootfs, true) = (&manifest.entry, tree.role, tree.complete) {
-            if !exists_in(&tree.root, started) {
+        if let (Some(started), Role::Rootfs, true) = (&manifest.entry, role, tree.complete) {
+            if !exists_in(&root, started) {
                 look.findings.add(finding(Level::Error, "entry_missing", started, ""));
             }
         }
@@ -429,9 +437,9 @@ fn read_all(manifest: &Manifest, files: &Path, trees: &[Tree], keys: &HashSet<St
     }
 }
 
-/// Unpacks the images of a package that was extracted to `files` (each file
-/// under its number in the list), then reads everything in a limited child.
-fn contents(manifest: &Manifest, files: &Path, temp: &Path, keys: &HashSet<String>, findings: &mut Findings) {
+/// Unpacks the images of a package below `work`; `files` holds each file under
+/// its number in the list. Reads of them only the head.
+fn unpack_all(manifest: &Manifest, files: &Path, work: &Path, room: &image::Room, findings: &mut Findings) -> Vec<Tree> {
     let mut trees = Vec::new();
     for (i, entry) in manifest.files.iter().enumerate() {
         if !matches!(entry.role, Role::Rootfs | Role::Drive) {
@@ -441,11 +449,11 @@ fn contents(manifest: &Manifest, files: &Path, temp: &Path, keys: &HashSet<Strin
         for found in image::hidden(&stored) {
             findings.add(warning("not_judged", &entry.path, found));
         }
-        let work = temp.join(format!("image-{i}"));
-        let unpacked = std::fs::create_dir(&work).map_err(|_| image::Unread::Failed).and_then(|()| image::unpack(&stored, &work));
+        let own = work.join(format!("image-{i}"));
+        let unpacked = std::fs::create_dir(&own).map_err(|_| image::Unread::Failed).and_then(|()| image::unpack(&stored, &own, room));
         let unread = match unpacked {
             Ok(partly) => {
-                trees.push(Tree { role: entry.role, root: work.join("root"), complete: partly.is_none() });
+                trees.push(Tree { index: i, complete: partly.is_none() });
                 partly
             }
             Err(unread) => Some(unread),
@@ -454,14 +462,24 @@ fn contents(manifest: &Manifest, files: &Path, temp: &Path, keys: &HashSet<Strin
             findings.add(warning("not_read", &entry.path, why(unread)));
         }
     }
+    trees
+}
+
+/// Reads everything in a limited child.
+fn read_limited(manifest: &Manifest, files: &Path, work: &Path, trees: &[Tree], keys: &HashSet<String>, findings: &mut Findings) {
     let (said, good) = limited::run(|out| {
         let mut child = Findings { out: Some(out), ..Findings::default() };
-        read_all(manifest, files, &trees, keys, &mut child);
+        read_all(manifest, files, work, trees, keys, &mut child);
     });
     findings.take(&said);
     if !good {
         findings.add(warning("not_judged", "", "limit"));
     }
+}
+
+fn contents(manifest: &Manifest, files: &Path, temp: &Path, keys: &HashSet<String>, findings: &mut Findings) {
+    let trees = unpack_all(manifest, files, temp, &image::Room::default(), findings);
+    read_limited(manifest, files, temp, &trees, keys, findings);
 }
 
 fn examine(path: &Path, publishers: Option<&Publishers>, temp: &Path, older: Option<HashSet<Key>>) -> Result<Examined, Error> {
@@ -529,12 +547,6 @@ fn numbers(version: &str) -> Vec<u64> {
 }
 
 /// What `new` asks for or is that `old` did not.
-pub fn changes(new: &Manifest, old: &Manifest) -> Vec<Finding> {
-    let mut findings = Findings::default();
-    compare(new, old, &mut findings);
-    findings.list
-}
-
 fn compare(new: &Manifest, old: &Manifest, findings: &mut Findings) {
     let mut add = |level, code, value: &str| {
         let mut f = finding(level, code, "", value);
@@ -659,16 +671,23 @@ pub fn package(file: &Path, publishers: Option<&Publishers>, against: Option<&Pa
     Ok(checked(new.manifest, new.digest, new.signature, older, findings))
 }
 
-/// Looks at the files of a package whose signatures were verified by whoever
-/// took them out: `files` holds each under its number in the manifest's list.
-/// Images are unpacked below `work`, an empty folder of the caller, who also
-/// removes it (with [`image::open_up`] first).
-pub fn unpacked(manifest: &Manifest, files: &Path, work: &Path) -> Result<Checked, Error> {
+/// The first step for files that were taken out of a package: `files` holds
+/// each under its number in the manifest's list. The images are unpacked below
+/// `work`, an empty folder of the caller, who also removes it (with
+/// [`image::open_up`] first). Gives what [`read()`] needs, and what could not be
+/// unpacked.
+pub fn images(manifest: &Manifest, files: &Path, work: &Path, room: &image::Room) -> (Vec<Tree>, Vec<Finding>) {
+    let mut findings = Findings::default();
+    let trees = unpack_all(manifest, files, work, room, &mut findings);
+    (trees, findings.list)
+}
+
+/// The second step: reads the files and the unpacked images.
+pub fn read(manifest: &Manifest, files: &Path, work: &Path, trees: &[Tree]) -> Checked {
     let keys = manifest.signers.iter().map(|s| s.keyid.clone()).collect();
     let mut findings = Findings::default();
-    contents(manifest, files, work, &keys, &mut findings);
-    go_on()?;
-    Ok(checked(Some(manifest.clone()), None, "verified", None, findings))
+    read_limited(manifest, files, work, trees, &keys, &mut findings);
+    checked(Some(manifest.clone()), None, "verified", None, findings)
 }
 
 fn go_on() -> Result<(), Error> {

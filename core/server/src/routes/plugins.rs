@@ -81,7 +81,13 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
     answer(list())
 }
 
-/// `GET /admin/plugins/:digest`: with its manifest and what is new in it.
+/// `null`: nobody has looked into the package.
+fn shown_findings(conn: &rusqlite::Connection, digest: &str) -> Result<Value, Refused> {
+    Ok(tables::findings(conn, digest)?.map_or(Value::Null, |(r, sha384)| json!({"result": r.result(), "sha384": sha384, "totals": r.totals, "hosts": r.hosts, "list": r.findings})))
+}
+
+/// `GET /admin/plugins/:digest`: with its manifest, what is new in it and what
+/// was found in its files.
 pub async fn show_handler(State(state): State<AppState>, Path(digest): Path<String>) -> Response {
     let conn = locked(&state.conn);
     let show = || -> Result<Value, Refused> {
@@ -94,7 +100,7 @@ pub async fn show_handler(State(state): State<AppState>, Path(digest): Path<Stri
         };
         let new = before.zip(m.as_ref()).map(|(old, new)| difference::difference(&old, new));
         let jobs: Vec<Value> = run::jobs_of(&conn, &digest, 200)?.into_iter().map(|(id, status)| json!({"id": id, "status": status})).collect();
-        Ok(json!({"schema": 1, "plugin": row, "manifest": m.as_deref(), "unreadable": m.is_none(), "in_use": old.map(|r| r.digest), "difference": new, "jobs": jobs}))
+        Ok(json!({"schema": 1, "plugin": row, "manifest": m.as_deref(), "unreadable": m.is_none(), "in_use": old.map(|r| r.digest), "difference": new, "findings": shown_findings(&conn, &digest)?, "jobs": jobs}))
     };
     answer(show())
 }
@@ -115,7 +121,7 @@ pub async fn import_handler(State(state): State<AppState>, Extension(caller): Ex
     let conn = state.conn.clone();
     let work = move || store.import(&conn, &asked.file, By::Person(caller.id), crate::clock::unix_now());
     match tokio::task::spawn_blocking(work).await {
-        Ok(Ok(i)) => (StatusCode::CREATED, Json(json!({"schema": 1, "digest": i.digest, "id": i.id, "version": i.version, "state": i.state}))).into_response(),
+        Ok(Ok(i)) => (StatusCode::CREATED, Json(json!({"schema": 1, "digest": i.digest, "id": i.id, "version": i.version, "state": i.state, "result": i.result}))).into_response(),
         Ok(Err(e)) => refusal(&e),
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("plugin import: {e}")),
     }

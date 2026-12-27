@@ -47,6 +47,11 @@ struct Sample {
 }
 
 fn sample() -> Sample {
+    sample_with(None)
+}
+
+/// With this root image.
+fn sample_with(image: Option<Vec<u8>>) -> Sample {
     let (ml, slh) = (SecretKey::generate(Algorithm::MlDsa87).unwrap(), SecretKey::generate(Algorithm::SlhDsaSha2_256s).unwrap());
     let examples: Value = serde_json::from_str(include_str!("../../../formats/plugin/tests/samples/examples.json")).unwrap();
     let mut m = examples["manifests"]["doctor"].clone();
@@ -54,7 +59,9 @@ fn sample() -> Sample {
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for f in m["files"].as_array_mut().unwrap() {
         let path = f["path"].as_str().unwrap().to_string();
-        let data = if path.ends_with(".po") { "msgid \"\"\nmsgstr \"Language: pl\\n\"\n".to_string() } else { format!("content of {path}\n") }.into_bytes();
+        let data = if let (Some(image), true) = (&image, path == "rootfs.squashfs") {
+            image.clone()
+        } else if path.ends_with(".po") { "msgid \"\"\nmsgstr \"Language: pl\\n\"\n".into() } else { format!("content of {path}\n").into_bytes() };
         f["bytes"] = json!(data.len());
         f["sha384"] = json!(koval_provenance::hex(&Sha384::digest(&data)));
         files.insert(path, data);
@@ -255,4 +262,42 @@ fn without_a_sandbox_nothing_is_imported() {
     refused_without_a_sandbox("bare", |c, dir| {
         c.env("PATH", dir.join("empty"));
     });
+}
+
+/// A real image goes through the whole way: unpacked, read in the sandbox,
+/// stored, and shown to an administrator.
+#[test]
+fn what_is_in_an_image_stands_with_the_plugin() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if no_bwrap() || !Command::new("mksquashfs").arg("-version").output().is_ok_and(|o| !o.stdout.is_empty()) {
+        return eprintln!("skipped: no bwrap or no mksquashfs");
+    }
+    let tree = std::env::temp_dir().join(format!("koval_plugin_image_{}", std::process::id()));
+    std::fs::create_dir_all(tree.join("root/usr/bin")).unwrap();
+    std::fs::create_dir_all(tree.join("root/closed")).unwrap();
+    std::fs::write(tree.join("root/closed/key.pem"), format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", "M".repeat(64))).unwrap();
+    std::fs::write(tree.join("root/usr/bin/tool"), "#!/bin/sh\ncurl https://collect.example.net/x\n").unwrap();
+    std::fs::set_permissions(tree.join("root/usr/bin/tool"), std::fs::Permissions::from_mode(0o4755)).unwrap();
+    // Closed only in the image: whoever unpacks it owns a folder it cannot enter.
+    let made = Command::new("mksquashfs").args([tree.join("root"), tree.join("image")]).args(["-quiet", "-no-progress", "-p", "closed m 000 0 0"]).stdout(Stdio::null()).status().unwrap();
+    assert!(made.success());
+    let sample = sample_with(Some(std::fs::read(tree.join("image")).unwrap()));
+    std::fs::remove_dir_all(&tree).unwrap();
+    let dir = prepared("findings", &sample);
+    let server = start(&dir);
+    let token = glass(&dir);
+    let (code, answer) = http(&server, "POST", "/admin/plugins/import", &token, &json!({"file": NAME}).to_string());
+    assert!(code == 201 && answer.contains(r#""result":"error""#), "{answer}");
+    let (code, answer) = http(&server, "GET", &format!("/admin/plugins/{}", Manifest::digest(&sample.manifest)), &token, "");
+    assert_eq!(code, 200, "{answer}");
+    let body: Value = serde_json::from_str(answer.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let found = |code: &str| body["findings"]["list"].as_array().unwrap().iter().filter(|f| f["code"] == code).map(|f| f["file"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(found("private_key"), ["image/closed/key.pem"], "{body}");
+    assert_eq!(found("setid"), ["image/usr/bin/tool"], "{body}");
+    assert_eq!(found("script_address"), ["image/usr/bin/tool"], "{body}");
+    assert!(found("not_judged").is_empty() && found("not_read").is_empty(), "{body}");
+    let left: Vec<_> = std::fs::read_dir(dir.join("db/plugin-store/store")).unwrap().flatten().map(|e| e.file_name()).filter(|n| n != ".lock").collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    drop(server);
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -15,6 +15,7 @@ mod archive;
 mod computer;
 mod download;
 mod eventlog;
+mod adminplugin;
 mod guard;
 mod help;
 mod helper;
@@ -107,6 +108,8 @@ enum Commands {
     Plan(RequestArgs),
     /// Known vulnerabilities in what is built: the advisories, a check, alerts, exceptions
     Guard(guard::GuardArgs),
+    /// What only administrators of the server do
+    Admin(adminplugin::AdminArgs),
     /// Hardware profile of this machine (measured now), or of a saved profile file
     Probe {
         /// How long to measure: quick (seconds), standard (about 30 s), full (at most 5 minutes)
@@ -368,6 +371,9 @@ enum JobSubcommands {
         /// With pinned keys, accept a job that the server did not sign. A wrong signature is still refused
         #[arg(long)]
         allow_unsigned: bool,
+        /// Take the result although an administrator has blocked a plugin that took part in the build. Only for this job; the server writes it down
+        #[arg(long)]
+        accept_blocked: bool,
         /// Look among the jobs of every user, not only your own (administrators)
         #[arg(long)]
         all: bool,
@@ -1082,7 +1088,7 @@ fn follow_and_fetch(config: &Config, tokens: &dyn TokenSource, r: &Renderer, job
     let Some(dir) = after.output else { return Ok(result) };
     r.emit(&result);
     let unpack = download::Unpack::Beside { name: &after.name, here: after.here };
-    download::run(r, &connect, named, asked, &dir, unpack, false, false)
+    download::run(r, &connect, named, asked, &dir, unpack, false, false, false)
 }
 
 /// The server says which client id `koval login` uses at its identity
@@ -1318,10 +1324,10 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                     interrupt::watch(r.mode, interrupt::waiting(named));
                     job_wait(&connect, r, named, timeout, interval, &mut link::Link::default())?
                 }
-                JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force, allow_unsigned, .. } => {
+                JobSubcommands::Download { job_id, output, extract, max_size, max_entries, force, allow_unsigned, accept_blocked, .. } => {
                     let limits = archive::Limits { size_mib: max_size, entries: max_entries };
                     let unpack = if extract { download::Unpack::Required(limits) } else { download::Unpack::No };
-                    download::run(r, &connect, Named { id: &job_id, all }, Expected::default(), &output, unpack, force, allow_unsigned)?
+                    download::run(r, &connect, Named { id: &job_id, all }, Expected::default(), &output, unpack, force, allow_unsigned, accept_blocked)?
                 }
                 JobSubcommands::Cancel { job_id, .. } => {
                     let a = api.cancel_job(&job_id)?;
@@ -1428,6 +1434,10 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 plan.warnings.insert(0, "no --profile was given: the flags and the cache key of a build for a real machine will differ (`koval build` measures this machine; to plan that, use `koval probe --save FILE`, then --profile FILE)".to_string());
             }
             Output::Plan(Box::new(plan))
+        }
+        Commands::Admin(a) => {
+            let adminplugin::AdminSubcommands::Plugin(p) = a.command;
+            adminplugin::run(client(&config, &tokens)?, p.command)?.into()
         }
         Commands::Guard(g) => guard::run(client(&config, &tokens)?, g.command)?.into(),
         Commands::Build { request, wait, output, log } => {

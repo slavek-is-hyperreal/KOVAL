@@ -5,6 +5,7 @@
 //! |---|---|
 //! | [`tables`] | the tables, the version of the database, the lines of the event log |
 //! | [`store`] | import by file name, the store by digest, clean-up |
+//! | [`look`] | what is in a package: findings, made at the import |
 //! | [`acts`] | the dangerous acts: snapshot, do, way back; and switching off |
 //! | [`difference`] | what is new against the version in use |
 //! | [`run`] | the only way to the files of a plugin; which job used which plugin |
@@ -24,6 +25,7 @@
 pub mod acts;
 pub mod build;
 pub mod difference;
+pub mod look;
 pub mod run;
 pub mod store;
 pub mod tables;

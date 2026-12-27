@@ -69,6 +69,10 @@ msgid "the key of the open part gave no proof"
 msgstr "klucz otwartej części nie dał podpisu"
 
 #: clients/client/src/client.rs
+msgid "the server did not answer within {minutes} minutes; the import may still go on there"
+msgstr "serwer nie odpowiedział w ciągu {minutes} minut; import może tam nadal trwać"
+
+#: clients/client/src/client.rs
 msgid "log stream: the server did not answer within {seconds} s"
 msgstr "strumień logu: serwer nie odpowiedział w ciągu {seconds} s"
 

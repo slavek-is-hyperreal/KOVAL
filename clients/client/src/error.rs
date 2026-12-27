@@ -437,12 +437,23 @@ impl KovalError {
         });
         let body: String = body.trim().chars().take(500).collect();
         let message = if body.is_empty() { format!("server returned HTTP {status}") } else { format!("server returned HTTP {status}: {body}") };
+        // For programs: which refusal it is, and the plugins it is about.
+        let details = parsed.as_ref().filter(|v| v["reason"].is_string()).map(|v| {
+            let mut d = serde_json::json!({ "reason": v["reason"] });
+            if v["plugins"].is_array() {
+                d["plugins"] = v["plugins"].clone();
+            }
+            d
+        });
+        // Some refusals bring their sentence in both languages.
+        let own = parsed.as_ref().and_then(|v| v["text"]["pl"].as_str()).filter(|_| Some(crate::lang::current()) == crate::lang::Lang::find("pl"));
+        let body = own.map_or(body, |t| t.trim().chars().take(500).collect());
         // The server speaks English; the catalogue says what its answer means.
         let text = match body.is_empty() {
             true => text!("{what} (HTTP {status})", what = code.summary(), status),
             false => text!("{what} The server says: {body}", what = code.summary(), body),
         };
-        KovalError { code, message, shown: Box::new(Shown { message: text, hint: None }), hint: None, retry_after_s, http_status: Some(status), details: None, lasting: false }
+        KovalError { code, message, shown: Box::new(Shown { message: text, hint: None }), hint: None, retry_after_s, http_status: Some(status), details, lasting: false }
     }
 }
 

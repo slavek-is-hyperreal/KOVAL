@@ -1,0 +1,178 @@
+//! `koval admin plugin` and `job download --accept-blocked` as a program,
+//! against a server of one thread that notes what it was asked.
+
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+
+fn koval(args: &[&str], server: &str, lang: &str) -> Output {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_koval"));
+    for gone in ["KOVAL_OIDC_ISSUER", "KOVAL_OIDC_CLIENT_ID", "KOVAL_OIDC_CLIENT_SECRET_FILE", "KOVAL_OUTPUT", "NO_COLOR"] {
+        c.env_remove(gone);
+    }
+    c.args(args).env("KOVAL_LANG", lang).env("KOVAL_CONFIG", "/nonexistent-koval-test/config.json").env("KOVAL_SERVER", server).env("KOVAL_TOKEN", "t");
+    c.output().expect("run koval")
+}
+
+/// (method and path, body) of every request.
+type Asked = Arc<Mutex<Vec<(String, Value)>>>;
+
+/// Answers with the first entry whose beginning fits the request line.
+fn server(answers: Vec<(&'static str, &'static str, Value)>) -> (String, Asked) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let asked = Asked::default();
+    let log = asked.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let mut r = BufReader::new(s);
+            let (mut first, mut length) = (String::new(), 0);
+            r.read_line(&mut first).unwrap();
+            loop {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0; length];
+            r.read_exact(&mut body).unwrap();
+            let line = first.split(" HTTP").next().unwrap().to_string();
+            log.lock().unwrap().push((line.clone(), serde_json::from_slice(&body).unwrap_or(Value::Null)));
+            let (status, answer) = answers.iter().find(|a| line.starts_with(a.0)).map_or(("404 Not Found", json!({})), |a| (a.1, a.2.clone()));
+            let answer = if status.starts_with("204") { String::new() } else { answer.to_string() };
+            let _ = write!(r.get_mut(), "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len());
+        }
+    });
+    (format!("http://{addr}"), asked)
+}
+
+fn out(o: &Output) -> String {
+    assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    String::from_utf8(o.stdout.clone()).unwrap()
+}
+
+fn digest() -> String {
+    format!("sha384:{}", "ab".repeat(48))
+}
+
+fn row() -> Value {
+    json!({"digest": digest(), "id": "doctor", "version": "0.1.0", "kind": "scanner", "publisher": "acme", "state": "waiting", "reason": null})
+}
+
+fn one() -> Value {
+    json!({
+        "schema": 1, "plugin": row(), "unreadable": false, "in_use": null, "jobs": [],
+        "manifest": {"name": "Doctor", "summary": "Reads\u{1b}[2J programs", "permissions": [{"name": "artifact.read", "why": "It \"reads\" them."}]},
+        "difference": {"version": "0.0.9", "actions_wider": ["doctor.report.read"], "files_changed": ["rootfs.squashfs"]},
+        "findings": {"result": "error", "sha384": "00", "hosts": 2, "totals": {"private_key": 3, "dlopen": 7, "address": 9},
+            "list": [{"code": "private_key", "file": "image/a\nb", "line": null, "value": "", "in_package_list": null}, {"code": "dlopen", "file": "x", "line": null, "value": "", "in_package_list": null}]},
+    })
+}
+
+#[test]
+fn the_list_and_one_plugin_in_both_languages() {
+    let list = json!({"schema": 1, "plugins": [row()], "publishers": [{"id": "acme", "name": "Acme"}], "policy": {"languages": [], "scanners": ["doctor"], "every_file_scanned": false}});
+    let (s, _) = server(vec![("GET /admin/plugins/sha384", "200 OK", one()), ("GET /admin/plugins", "200 OK", list)]);
+    let said = out(&koval(&["admin", "plugin", "list"], &s, "en"));
+    for word in ["doctor", "waits for consent", &digest(), "Publisher: acme, who calls themselves \"Acme\"", "required scanners: doctor"] {
+        assert!(said.contains(word), "no {word:?} in {said}");
+    }
+    assert!(out(&koval(&["admin", "plugin", "list"], &s, "pl")).contains("czeka na zgodę"));
+    let v: Value = serde_json::from_str(&out(&koval(&["admin", "plugin", "list", "--json"], &s, "pl"))).unwrap();
+    assert_eq!((&v["type"], &v["plugins"][0]["state"]), (&json!("admin_plugins"), &json!("waiting")));
+
+    let said = out(&koval(&["admin", "plugin", "show", &digest()], &s, "en"));
+    for word in ["ERRORS", "ERROR a private key is inside", "... and 2 more of the kind private_key", "load code (dlopen): 7", "servers not in sends_to: 2", "now for things of all people: doctor.report.read", "Asks for: artifact.read"] {
+        assert!(said.contains(word), "no {word:?} in {said}");
+    }
+    assert!(!said.contains('\u{1b}') && !said.contains("a\nb"), "{said:?}");
+    assert!(out(&koval(&["admin", "plugin", "show", &digest()], &s, "pl")).contains("BŁĄD"));
+    let v: Value = serde_json::from_str(&out(&koval(&["admin", "plugin", "show", &digest(), "--json"], &s, "en"))).unwrap();
+    assert_eq!((&v["type"], &v["findings"]["totals"]["dlopen"]), (&json!("admin_plugin"), &json!(7)));
+}
+
+#[test]
+fn what_is_done_at_once() {
+    let imported = json!({"schema": 1, "digest": digest(), "id": "doctor", "version": "0.1.0", "state": "waiting", "result": "incomplete"});
+    let (s, asked) = server(vec![("POST /admin/plugins/import", "201 Created", imported), ("DELETE /admin/plugins/", "204 No Content", json!({})), ("POST /admin/plugins/sha384", "204 No Content", json!({}))]);
+    let said = out(&koval(&["admin", "plugin", "import", "doctor-0.1.0.kovalplugin"], &s, "en"));
+    assert!(said.contains("NOT ALL COULD BE JUDGED") && said.contains(&digest()), "{said}");
+    out(&koval(&["admin", "plugin", "throw-away", &digest()], &s, "en"));
+    out(&koval(&["admin", "plugin", "disable", &digest()], &s, "en"));
+    let lines: Vec<_> = asked.lock().unwrap().iter().map(|a| a.0.clone()).collect();
+    assert_eq!(lines, ["POST /admin/plugins/import".to_string(), format!("DELETE /admin/plugins/{}", digest()), format!("POST /admin/plugins/{}/disable", digest())]);
+    assert_eq!(asked.lock().unwrap()[0].1, json!({"file": "doctor-0.1.0.kovalplugin"}));
+    // Anything but a digest asks the server nothing.
+    assert_eq!(koval(&["admin", "plugin", "disable", "sha384:../../tokens/1"], &s, "en").status.code(), Some(2));
+    assert_eq!(asked.lock().unwrap().len(), 3);
+}
+
+/// Every dangerous thing is only asked for, and the answer says so.
+#[test]
+fn what_is_dangerous_is_a_wish() {
+    let answer = json!({"schema": 1, "act": "x", "number": "482913", "status": "waiting", "message": "Nothing has happened yet.", "text": {"en": "English", "pl": "Po polsku"}, "link": "https://panel.example/?act=482913", "koval": "koval approve 482913", "until": "2026-12-27T12:10:00+00:00", "interval": 2});
+    let (s, asked) = server(vec![("POST /acts", "202 Accepted", answer)]);
+    let d = digest();
+    let cases: Vec<(Vec<&str>, &str, &str, Value)> = vec![
+        (vec!["authorize", &d, "--grant", "doctor.report.read=koval-read"], "plugin.authorize", &d, json!({"do": "plugin", "grants": {"doctor.report.read": ["koval-read"]}})),
+        (vec!["authorize", &d], "plugin.authorize", &d, json!({"do": "plugin", "grants": {}})),
+        (vec!["block", &d, "--reason", "stolen key"], "plugin.remove", &d, json!({"do": "block", "reason": "stolen key"})),
+        (vec!["remove", &d], "plugin.remove", &d, json!({"do": "remove"})),
+        (vec!["policy", "--scanner", "doctor", "--every-file-scanned"], "policy.write", "policy", json!({"policy": {"languages": [], "scanners": ["doctor"], "every_file_scanned": true}})),
+        (vec!["publisher", "revoke", "acme"], "plugin.remove", "acme", json!({"do": "revoke_publisher"})),
+    ];
+    for (args, act, object, values) in cases {
+        let args: Vec<&str> = ["admin", "plugin"].into_iter().chain(args).collect();
+        let said = out(&koval(&args, &s, "en"));
+        assert!(said.starts_with("NOTHING HAS HAPPENED YET") && said.contains("482913") && said.contains("https://panel.example/"), "{said}");
+        assert_eq!(asked.lock().unwrap().last().unwrap(), &("POST /acts".to_string(), json!({"act": act, "object": object, "values": values})));
+    }
+    assert!(out(&koval(&["admin", "plugin", "remove", &d], &s, "pl")).contains("Po polsku"));
+    let v: Value = serde_json::from_str(&out(&koval(&["admin", "plugin", "remove", &d, "--json"], &s, "en"))).unwrap();
+    assert_eq!((&v["type"], &v["status"], &v["number"]), (&json!("act_asked"), &json!("waiting"), &json!("482913")));
+
+    // A publisher's file is read here first: its own id is the object.
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("adminplugin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let keys = dir.join("keys");
+    out(&koval(&["plugin", "keygen", "--publisher", "acme", "--name", "Acme", "--keys", keys.to_str().unwrap()], "", "en"));
+    let file = keys.join("publisher.json");
+    out(&koval(&["admin", "plugin", "publisher", "add", file.to_str().unwrap()], &s, "en"));
+    let (_, body) = asked.lock().unwrap().last().unwrap().clone();
+    assert_eq!((&body["object"], &body["values"]["do"], body["values"]["file"].as_str()), (&json!("acme"), &json!("add_publisher"), Some(&*std::fs::read_to_string(&file).unwrap())));
+    let before = asked.lock().unwrap().len();
+    std::fs::write(dir.join("no.json"), "{}").unwrap();
+    assert_eq!(koval(&["admin", "plugin", "publisher", "add", dir.join("no.json").to_str().unwrap()], &s, "en").status.code(), Some(2));
+    assert_eq!(asked.lock().unwrap().len(), before);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_result_of_a_blocked_plugin_needs_the_word() {
+    let refused = json!({"schema": 1, "code": "KV-U0004", "message": "blocked", "reason": "blocked_plugin", "text": {"en": "blocked", "pl": "zablokowana wtyczka"}, "plugins": [{"id": "c", "version": "0.1.0"}]});
+    let status = json!({"job": "j-1", "status": "done", "queued_at": "t"});
+    let (s, asked) = server(vec![
+        ("GET /build/j-1/binary?accept_blocked=true", "200 OK", json!("the program")),
+        ("GET /build/j-1/binary", "409 Conflict", refused),
+        ("GET /build/j-1/status", "200 OK", status),
+    ]);
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("blocked-{}", std::process::id()));
+    let args = ["job", "download", "j-1", "--output", dir.to_str().unwrap()];
+    let o = koval(&args, &s, "pl");
+    let said = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(!o.status.success() && said.contains("zablokowana wtyczka") && said.contains("koval job download j-1 --accept-blocked"), "{said}");
+    let o = koval(&[&args[..], &["--json"]].concat(), &s, "en");
+    let all = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+    assert!(all.contains("\"blocked_plugin\"") && all.contains("\"0.1.0\""), "{all}");
+    assert!(!dir.join("j-1.tar.gz").exists());
+    out(&koval(&[&args[..], &["--accept-blocked"]].concat(), &s, "en"));
+    assert_eq!(std::fs::read_to_string(dir.join("j-1.tar.gz")).unwrap(), "\"the program\"");
+    assert_eq!(asked.lock().unwrap().iter().filter(|a| a.0.ends_with("?accept_blocked=true")).count(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}

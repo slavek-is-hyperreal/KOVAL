@@ -2,15 +2,15 @@
 //! a proof. Everything in a package is hostile.
 //!
 //! - [`package`] looks at a package file, as `koval plugin check` does.
-//! - [`unpacked`] looks at files that somebody took out of a package already,
-//!   each under its number in the manifest's list: the store of the server.
-//! - [`changes`] compares two manifests.
+//! - [`images`] and [`read()`] do the same in two steps, for files that somebody
+//!   took out of a package already: the store of the server. [`images`] starts
+//!   programs in a sandbox and reads no file, so a server may call it itself.
+//!   [`read()`] reads hostile files with the rights of its process: a server
+//!   does it in a process of its own, in a sandbox that has only these files.
 //!
-//! **Only for a process with one thread.** Files are read in a forked child
-//! ([`limited`]), which may do anything only when no other thread held a lock.
-//! A server therefore starts a process of its own for this, and not inside the
-//! sandbox in which it reads packages: [`image`] makes a sandbox itself, and
-//! there bwrap ended with "Failed to mount tmpfs" (tried; cause not found).
+//! **[`read()`] and [`package`] need a process with one thread.** They fork a
+//! child ([`limited`]), which may do anything only when no other thread held a
+//! lock.
 //!
 //! | Module | Holds |
 //! |---|---|
@@ -18,14 +18,18 @@
 //! | [`image`] | unpacking a root image or drive: `unsquashfs` in `bwrap` |
 //! | [`limited`] | reading in a child with limits of memory and time |
 //! | [`inspect`], [`elf`] | what one file does, as far as its bytes tell |
+//! | [`report`] | the findings as they are stored: bounded, and checked when read |
+//! | [`say`] | the findings in words, in every language |
 
 pub mod check;
 pub mod elf;
 pub mod image;
 pub mod inspect;
 pub mod limited;
+pub mod report;
+pub mod say;
 
-pub use check::{changes, package, unpacked, Checked, Older};
+pub use check::{images, package, read, Checked, Older, Tree};
 
 use koval_lang::Text;
 use koval_plugin_format::text::clean_line;
@@ -74,10 +78,22 @@ pub const COUNTED: &[&str] = &["network_imports", "dlopen", "ptrace", "mount", "
 /// Kinds that say a part was not looked at or cannot be judged.
 pub const NOT_JUDGED: &[&str] = &["not_read", "not_judged"];
 
+/// Kinds that come from comparing two packages, or from the format's own
+/// refusal: reading files gives none of them.
+pub const NOT_FROM_FILES: &[&str] = &[
+    "refused", "other_plugin", "publisher_changed", "new_permission", "new_destination", "older_version", "new_keys", "new_action", "new_route", "changed_field", "removed_file",
+    "changed_file",
+];
+
 /// The stable code with this name; signing and listing kinds are not sent by
 /// the reading child.
 pub fn code(name: &str) -> Option<&'static str> {
     SINGLE.iter().chain(COUNTED).find(|c| **c == name).copied()
+}
+
+/// Whether a finding of this kind is an error.
+pub fn is_error(code: &str) -> bool {
+    ["refused", "private_key", "entry_missing", "no_pass_hook", "wrong_llvm", "other_plugin", "publisher_changed"].contains(&code)
 }
 
 /// `error`, `incomplete`, `warning` or `nothing_found`; never "safe".

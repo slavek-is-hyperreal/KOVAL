@@ -9,6 +9,7 @@ koval-lang = { path = "../../formats/lang" }
 schema = { path = "../../formats/schema" }
 koval-provenance = { path = "../../formats/provenance" }
 koval-plugin-format = { path = "../../formats/plugin" }
+koval-plugin-check = { path = "../../formats/plugin-check" }
 koval-log = { path = "../../formats/log" }
 koval-source = { path = "../../formats/source" }
 libc = "0.2"

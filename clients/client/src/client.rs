@@ -537,6 +537,39 @@ impl ApiClient {
         self.delete(&format!("{}/guard/exceptions/{id}", self.jobs))
     }
 
+    /// `GET /admin/plugins`: plugins, publishers and the policy.
+    pub fn admin_plugins(&self) -> Result<serde_json::Value, KovalError> {
+        self.get("/admin/plugins", LIST)
+    }
+
+    /// `digest` has been looked at by the caller: it goes into the address.
+    pub fn admin_plugin(&self, digest: &str) -> Result<serde_json::Value, KovalError> {
+        self.get(&format!("/admin/plugins/{digest}"), LIST)
+    }
+
+    /// A file of the server's import folder. The server unpacks and reads it
+    /// first, which takes minutes for a large one.
+    pub fn import_plugin(&self, file: &str) -> Result<serde_json::Value, KovalError> {
+        const PATIENCE: Duration = Duration::from_secs(45 * 60);
+        let req = self.stream_client.post(self.url("/admin/plugins/import")).json(&serde_json::json!({ "file": file }));
+        let resp = send_within(&self.stream_client, self.finished(req)?, PATIENCE, || KovalError::new(ErrorCode::Timeout, text!("the server did not answer within {minutes} minutes; the import may still go on there", minutes = PATIENCE.as_secs() / 60)))?;
+        parse(self.changed(resp)?, ONE)
+    }
+
+    pub fn throw_away_plugin(&self, digest: &str) -> Result<(), KovalError> {
+        self.delete(&format!("/admin/plugins/{digest}"))
+    }
+
+    pub fn disable_plugin(&self, digest: &str) -> Result<(), KovalError> {
+        self.changed(self.send(self.client.post(self.url(&format!("/admin/plugins/{digest}/disable"))))?).map(|_| ())
+    }
+
+    /// Asks for a dangerous act (`docs/frontends.md`). The answer says that
+    /// nothing has happened yet.
+    pub fn ask_act(&self, act: &str, object: &str, values: &serde_json::Value) -> Result<serde_json::Value, KovalError> {
+        self.post("/acts", &serde_json::json!({ "act": act, "object": object, "values": values }))
+    }
+
     /// `POST /build/{id}/cancel`.
     pub fn cancel_job(&self, job_id: &str) -> Result<CancelAnswer, KovalError> {
         parse(self.changed(self.send(self.client.post(self.url(&self.job_path(job_id, "cancel")?)))?)?, ONE)
@@ -565,8 +598,10 @@ impl ApiClient {
 
     /// `GET /build/{id}/binary`: the result of a finished job. There is no
     /// limit on the whole transfer; the answer must start within 120 s.
-    pub fn artifact(&self, job_id: &str) -> Result<ArtifactStream, KovalError> {
-        let req = self.stream_client.get(self.url(&self.job_path(job_id, "binary")?));
+    /// `accept_blocked`: also when a plugin of the build is blocked now.
+    pub fn artifact(&self, job_id: &str, accept_blocked: bool) -> Result<ArtifactStream, KovalError> {
+        let word = if accept_blocked { "?accept_blocked=true" } else { "" };
+        let req = self.stream_client.get(self.url(&format!("{}{word}", self.job_path(job_id, "binary")?)));
         let resp = send_within(&self.stream_client, self.finished(req)?, Duration::from_secs(120), || {
             KovalError::new(ErrorCode::Network, text!("download: the server did not answer within 120 s"))
         })?;
@@ -842,7 +877,7 @@ mod tests {
     fn a_refusal_that_never_ends_holds_nobody() {
         use std::io::{Read, Write};
         type Call = fn(&ApiClient) -> Result<(), KovalError>;
-        let calls: [Call; 2] = [|c| c.artifact("j1").map(drop), |c| c.log_stream("j1", None).map(drop)];
+        let calls: [Call; 2] = [|c| c.artifact("j1", false).map(drop), |c| c.log_stream("j1", None).map(drop)];
         for call in calls {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", listener.local_addr().unwrap());
