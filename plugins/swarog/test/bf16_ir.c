@@ -56,7 +56,10 @@ int main(void) {
     __m256bh wa = (__m256bh)_mm256_loadu_si256((const __m256i *)x.b), wb = (__m256bh)_mm256_loadu_si256((const __m256i *)y.b);
     __m512bh za = (__m512bh)_mm512_loadu_si512((const void *)x.b), zb = (__m512bh)_mm512_loadu_si512((const void *)y.b);
     float fl;
-    memcpy(&fl, &f.d[0], 4);
+    // The oracle converts with vcvtneps2bf16 here, too, and loses a denormal (llvm-project#221052); the lowered code
+    // keeps it on purpose. So none goes in: bf16_denormal.c checks them against computed values.
+    uint32_t fb = f.d[0] & 0x7f800000 ? f.d[0] : f.d[0] & 0x80000000;
+    memcpy(&fl, &fb, 4);
     unsigned m = MODES[i % NMODES];
     HASH(hs, s_pass(a, k & 1, b));
     HASH(hv, v128_pass(va, k & 2, vb));

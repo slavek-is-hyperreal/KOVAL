@@ -113,6 +113,7 @@ pub fn each<'a>(data: &'a [u8], bounds: &Bounds, mut take: impl FnMut(&'a str, V
     }
     let mut seen = std::collections::HashSet::new();
     let mut total = 0u64;
+    let mut packed_total = 0usize;
     for _ in 0..count {
         let (e, next) = entry(data, at)?;
         at = next;
@@ -132,6 +133,15 @@ pub fn each<'a>(data: &'a [u8], bounds: &Bounds, mut take: impl FnMut(&'a str, V
         total += e.size as u64;
         if total > bounds.total_bytes {
             return Err(format!("more than {} bytes in the zip file", bounds.total_bytes));
+        }
+        // Each byte of the archive is unpacked once: files that share their
+        // bytes would make endless work of a short archive.
+        packed_total = packed_total.saturating_add(e.packed);
+        if packed_total > data.len() {
+            return Err("the files of the zip file are larger than itself".to_string());
+        }
+        if e.method == 0 && e.packed != e.size {
+            return Err(format!("{}: the content is not what the zip file says", e.name));
         }
         let packed = part(data, e.local + 30 + names + extras, e.packed)?;
         let content = match e.method {

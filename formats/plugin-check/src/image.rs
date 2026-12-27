@@ -83,22 +83,40 @@ fn free(path: &Path) -> Option<(u64, u64)> {
     (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0).then(|| (s.f_bavail * s.f_frsize, if s.f_files == 0 { u64::MAX } else { s.f_favail }))
 }
 
-/// Gives the owner access to every folder and file below `dir`, so that it can
-/// be read and deleted. Links are not followed.
+/// Gives the owner access to every folder and plain file below `dir`, so that
+/// it can be read and deleted. Links are not followed.
 pub fn open_up(dir: &Path) {
     let mut todo = vec![dir.to_path_buf()];
     while let Some(d) = todo.pop() {
         let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700));
         for entry in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
                 todo.push(entry.path());
+            } else if meta.is_file() && meta.permissions().mode() & 0o400 == 0 {
+                let _ = std::fs::set_permissions(entry.path(), std::fs::Permissions::from_mode(meta.permissions().mode() | 0o400));
             }
         }
     }
 }
 
+/// What unpacking may take.
+#[derive(Debug, Clone, Copy)]
+pub struct Room {
+    /// Space that stays free on the file system of the folder.
+    pub reserve: u64,
+    /// When it has to be done.
+    pub until: Instant,
+}
+
+impl Default for Room {
+    fn default() -> Room {
+        Room { reserve: RESERVE, until: Instant::now() + TIMEOUT }
+    }
+}
+
 /// Unpacks `image` into `work/root`. `Ok(Some(..))`: only in part.
-pub fn unpack(image: &Path, work: &Path) -> Result<Option<Unread>, Unread> {
+pub fn unpack(image: &Path, work: &Path, room: &Room) -> Result<Option<Unread>, Unread> {
     // The superblock begins with the magic and the number of inodes.
     let mut head = [0u8; 8];
     let read = std::fs::File::open(image).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head));
@@ -130,9 +148,12 @@ pub fn unpack(image: &Path, work: &Path) -> Result<Option<Unread>, Unread> {
     let said = work.with_extension("errors");
     let errors = std::fs::File::create(&said).map_err(|_| Unread::Failed)?;
     sandbox.stdin(Stdio::null()).stdout(Stdio::null()).stderr(errors);
-    // SAFETY: setrlimit only, between fork and exec.
+    // SAFETY: setrlimit and close_range only, between fork and exec.
     unsafe {
         sandbox.pre_exec(|| {
+            // No open file of a server goes along (Linux 5.11; before that, what
+            // Rust opened is closed all the same).
+            libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC);
             for (what, max) in [(libc::RLIMIT_AS, MAX_MEMORY), (libc::RLIMIT_FSIZE, 4u64 << 30), (libc::RLIMIT_CPU, 600), (libc::RLIMIT_CORE, 1)] {
                 let limit = libc::rlimit { rlim_cur: max, rlim_max: max };
                 libc::setrlimit(what, &limit);
@@ -142,13 +163,12 @@ pub fn unpack(image: &Path, work: &Path) -> Result<Option<Unread>, Unread> {
     }
     let before = free(work).ok_or(Unread::Failed)?.0;
     let mut child = sandbox.spawn().map_err(|_| Unread::NoSandbox)?;
-    let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|_| Unread::Failed)? {
             break status;
         }
-        let over = free(work).is_none_or(|now| now.0 < RESERVE || before.saturating_sub(now.0) > MAX_BYTES || now.1 < INODE_RESERVE);
-        if over || started.elapsed() > TIMEOUT || STOP.load(std::sync::atomic::Ordering::SeqCst) {
+        let over = free(work).is_none_or(|now| now.0 < room.reserve || before.saturating_sub(now.0) > MAX_BYTES || now.1 < INODE_RESERVE);
+        if over || Instant::now() > room.until || STOP.load(std::sync::atomic::Ordering::SeqCst) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(Unread::TooLarge);

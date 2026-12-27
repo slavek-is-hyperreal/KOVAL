@@ -11,8 +11,10 @@ and describe the past. Where this page and the code disagree, find out which one
   and those of the target (an explicit `-aes`, for example)
   (`rewrittenFeatures` in `lib/SWARogLower.cpp`). An ISA feature the target lacks is never
   added or kept; a negation is never dropped.
-- One exception: where a rule accepts either of two features and the function has only the one
+- An exception: where a rule accepts either of two features and the function has only the one
   the target lacks, the other one is added (`otherAlternatives`).
+- A feature that the function has only by implication (`+avx2` alone means `ssse3`, too; rustc 1.81 writes it so) is
+  written out if the target has it and its CPU name does not bring it (`TargetInfo::Extra`).
 - `rdtscp` is not an LLVM feature. The pass derives it: SSE4.2 or SSE4a, the AMD CPUs listed in
   `hasRdtscp`, or an explicit `+rdtscp`. K8 counts as lacking it.
 - LLVM does not list `aes` for Westmere to Broadwell and Silvermont, although they have AES-NI;
@@ -43,6 +45,14 @@ and describe the past. Where this page and the code disagree, find out which one
   number.
 - TBM: Intel SDE does not emulate it, so the oracle is a reference implementation written from
   the AMD manual (`test/tbm_equiv.c`), anchored on the BMI1 `bextr` of real hardware or SDE.
+
+## bfloat16
+
+- An ordinary conversion to `__bf16`, `-x`, `fabs`, `copysign` and arithmetic keep denormal values, as C and IEEE 754
+  say, whatever the program was compiled for. Only the `vcvtne*2bf16` intrinsics give a signed zero for a denormal
+  float, as the instructions do. A native clang build for AVX512_BF16 (seen with LLVM 18, 19 and 23) also loses them in
+  ordinary casts, so results may differ from it there
+  ([llvm-project#221052](https://github.com/llvm/llvm-project/issues/221052)). Test: `test/bf16_denormal.c`.
 
 ## Crypto
 

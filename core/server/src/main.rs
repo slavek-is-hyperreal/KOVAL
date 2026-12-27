@@ -74,6 +74,8 @@ pub mod acts;
 #[cfg(test)]
 mod oidc_tests;
 #[cfg(test)]
+mod test_signer;
+#[cfg(test)]
 mod role_tests;
 #[cfg(test)]
 mod api_tests;
@@ -212,6 +214,9 @@ fn main() {
     if args.get(1).map(|s| s.as_str()) == Some(plugins::store::SUBCOMMAND) {
         std::process::exit(plugins::store::child_main(&args[2..]));
     }
+    if args.get(1).map(|s| s.as_str()) == Some(plugins::look::SUBCOMMAND) {
+        std::process::exit(plugins::look::child_main());
+    }
     serve(args)
 }
 
@@ -330,6 +335,8 @@ async fn serve(args: Vec<String>) {
     let renumbered = factors::Facts::read(&conn).expect("Failed to read what the last start wrote").is_some_and(|f| f.subject_at != subject_at);
     auth::end_grants_of_others(&conn, (!renumbered).then_some(oidc_cfg.issuer.as_str())).expect("Failed to end what people of another provider had open");
     acts::follow_file(&conn, &oidc_cfg.issuer, oidc_cfg.role_file.as_ref().map(|f| &f.1), renumbered).expect("Failed to look at who is an administrator");
+    let built_in = || oidc::built_in(&oidc_cfg);
+    guard::exceptions::follow_file(&conn, &oidc_cfg.role_file.as_ref().map_or_else(built_in, |f| f.1.clone())).expect("Failed to look at who may accept an advisory");
 
     // 3. API tokens of earlier versions stop working, before their waiting
     // jobs could be put back into the queue.

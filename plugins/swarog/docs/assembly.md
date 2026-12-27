@@ -16,7 +16,7 @@ stays. The host's scan of the finished binary decides as before; nothing here re
 | SSE4.1 | `blend* pblend* extractps insertps mpsadbw movntdqa packusdw pcmpeqq pextr* pinsr* phminposuw pmax* pmin* pmovsx* pmovzx* pmuldq pmulld ptest round*` | replaced, target with SSE2 |
 | SSE4.2 | `crc32 pcmpgtq` | replaced, target with SSE2 |
 | `dppd dpps`, `pcmpestr* pcmpistr*`, the forms on mmx registers, AES, PCLMUL, SHA, everything of AVX and AVX-512 | | stay, listed in the report with what they need |
-| the same instructions in inline assembly (`asm` in C and C++, `asm!` in Rust) | | not reached (one exception below) |
+| the same instructions in inline assembly (`asm` in C and C++, `asm!` in Rust) | | blocks of one instruction from a list: by the compiler pass ([below](#inline-assembly)) |
 
 ## Which files it reads
 
@@ -41,13 +41,12 @@ project set, and starts `swarog-as`. So the `.s` and `.S` files of crates are tr
 - Not reached: `.S` files compiled by clang (`CC=clang`; clang assembles them itself), an assembler called by
   its full path, and builds of a project that sets `PATH` for its build scripts in `.cargo/config.toml`. The
   scan of the result finds what is left.
-- `asm!` and `global_asm!` are compiled by rustc and never come here.
+- `asm!` and `global_asm!` are compiled by rustc and never come here (see [Inline assembly](#inline-assembly)).
 
 Two calls send more than assembly files through `swarog-as`: `gcc` called by name, because gcc
 always uses `as`, and a clang call that names a C file and an assembly file together. What the
 compiler wrote for the C files, inline assembly included, is then treated like a file, and the
-report names the line of the `asm` where the compiler marks it (gcc does). Nothing should rely on this: inline assembly
-is a stage of its own in the [roadmap](../../../docs/roadmap.md#assembly-automatic-replacement).
+report names the line of the `asm` where the compiler marks it (gcc does). Nothing should rely on this.
 
 With clang, a file goes through `swarog-as` first. If nothing was replaced, clang assembles the
 file itself, so the object is what it was before. The wrapper also looks at the standard input
@@ -175,6 +174,52 @@ The scan accepts `tzcnt` on a CPU without BMI1, because compilers write it as `r
 ([guarantees.md](guarantees.md#scalar-instructions)). In an assembly file it is known to be written by
 hand: it is replaced, and one that could not be is a warning.
 
+## Inline assembly
+
+`asm` in C and C++ and `asm!` in Rust reach the compiler pass as a text with operands. The pass
+(`lib/lower/inline.inc`) replaces a block when its whole text is **one instruction** of this list,
+in AT&T or Intel syntax, for 64-bit and 32-bit targets:
+
+- `lzcnt tzcnt popcnt blsi blsr blsmsk andn bextr bzhi sarx shlx shrx rorx pdep pext crc32 movbe`;
+- on xmm registers (target with SSE2): `pabs* phminposuw pmovsx* pmovzx* pshufb phadd* phsub* pmaddubsw
+  pmulhrsw psign* packusdw pcmpeqq pcmpgtq pmaxs* pmaxu* pmins* pminu* pmuldq pmulld palignr pblendw mpsadbw`.
+
+It becomes an intrinsic that a tested rule lowers, or plain IR. The compiler then keeps flags, red zone
+and unwind information right by itself, and the code is as fast as a lowered intrinsic.
+
+LLVM's manual ("Inline Assembler Expressions") says that correctness must rest on the constraints of a
+block and not on its text, because a program may change its code later. SWARog reads the text all the
+same. So a block of more than the one instruction (a label for such a change is more) stays, and all the
+constraints promise is kept: the operands and the result go through empty blocks with the same side effect,
+memory clobber and memory effects. The optimizer knows no more about the value than before.
+
+**What stays,** with the reason in the report:
+
+- two instructions or more, a label, a comment, a register or an address with an offset written in the text;
+- a flag as result (`=@ccc`), more than one result, constraints with alternatives, operands the text does not use;
+- a width that is not certain. The text decides what the instruction reads: `{0}` of a `u32` in Rust is a
+  64-bit register whose upper half is undefined, so it is refused; `{0:e}` is right;
+- `mulx`, `adcx`, `adox` (a register or a flag the text does not name), `ptest` (only flags), floating point (rounding
+  mode and exceptions are not visible there), an xmm operand in memory (its alignment check would be lost);
+- everything of AVX and later, and `global_asm!` and `asm` outside functions.
+
+Whether the target lacks an instruction is told by its name, the width of its operands and what only an
+AVX-512 encoding has. Raw bytes (`.byte`, `.long`) and names that are not written out are listed as
+`not read`, with a warning: hand-written `tzcnt` in such bytes gives a wrong result for 0 that the scan
+cannot see. A name that SWARog's tables do not know is not listed; the scan sees it.
+
+The compiler assembles what stays, as before, and the host's scan of the finished program decides.
+
+**Constant time.** The report says `constant_time` for each replaced block: no branch and no address
+depends on the data. Checked in the machine code of every form, alone and in a loop, as LLVM 18, 19 and 23
+make it for the targets of the test; another surrounding was not looked at, and the compiler gives no
+promise. It is **not** so for `pdep`, `pext` (a loop
+over the bits of the mask) and `crc32` (a table). The sequences for assembly files are; a program
+that needs that can put the instruction into a `.S` file.
+
+**Place.** The line is known when the program is built with debug information (`-g1` is enough; the front end's own
+mark, `!srcloc`, can be read by the front end only). Otherwise the report has file, function and text.
+
 ## Tests
 
 `GROUPS_RUN=asm test/run-tests.sh`:
@@ -191,3 +236,11 @@ hand: it is replaced, and one that could not be is a warning.
 - `test_asm.py`: what is replaced, refused and reported, hostile files, the compiler wrapper.
 - `unwind.c`: one instruction at a time, a signal handler looks for the caller.
 - Mutations 220 to 326.
+
+`GROUPS_RUN=inline test/run-tests.sh`, for inline assembly:
+
+- 531 and 523 forms in 64-bit code (AT&T, Intel), 382 and 376 in 32-bit code: registers, memory, tied and named
+  operands, wider variables, `volatile`; 200 inputs each beside the real instruction, for targets from
+  x86-64 to Ivy Bridge, with and without optimization. `test/inline/checksum.txt` holds the results.
+- `test_inline.py`: what is replaced, refused and reported, for blocks as clang and rustc write them.
+- Mutations 330 to 341.

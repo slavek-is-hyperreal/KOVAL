@@ -3,6 +3,21 @@
 #
 # Test group badactor: findings of the adversarial reviews (docs/development.md). A test here fails until its
 # finding is fixed. Mutations: badactor-mutation.sh. Sourced by run-tests.sh.
+ba_implied_builds() { # <output without suffix>
+  SWAROG_TARGET_CPU=x86-64 SWAROG_TARGET_FEATURES=+avx $OPT -load-pass-plugin="$PLUGIN" -passes=swarog-lower -S "$HERE/badactor_implied.ll" -o "$1.ll" &&
+    $LLC "$1.ll" -o "$1.s" && grep -q vpshufb "$1.s" && grep -q vroundps "$1.s"
+}
+ba_attrs() { # <file> <function>: the attribute line of a function
+  local n; n=$(sed -nE "s/^define .*@$2\\(.* #([0-9]+) .*/\\1/p" "$1"); [ -n "$n" ] && grep "^attributes #$n " "$1"
+}
+ba_implied_exact() {
+  local w p; w=$(ba_attrs "$1.ll" without) && p=$(ba_attrs "$1.ll" plain) || return 1
+  grep -q -- '-ssse3' <<<"$w" && ! grep -qE '[+](ssse3|sse4|avx)' <<<"$w" && ! grep -qE '[+](sse3|ssse3|sse4|avx)' <<<"$p"
+}
+ba_undef_table() { # <cpu> <output>
+  SWAROG_TARGET_CPU=$1 $OPT -load-pass-plugin="$PLUGIN" "-passes=swarog-lower,default<O2>" -S "$HERE/badactor_shuffle_undef.ll" -o "$2" &&
+    [ "$(grep -c '^  ret ' "$2")" = 4 ] && ! grep '^  ret ' "$2" | grep -E 'poison|undef'
+}
 run_badactor() {
   echo "== badactor: findings of the adversarial reviews"
   local B="$WORK/badactor" cpu o
@@ -15,6 +30,13 @@ run_badactor() {
   else skip "badactor/1.1 constant operands" "SDE unset or the oracle failed"; fi
   # 1.2 AVX512-VNNI code on x86-64 plus a feature list with AVX-VNNI (as the server names a target)
   check "badactor/1.2 AVX512-VNNI code on x86-64 +avxvnni compiles" bash -c "SWAROG_TARGET_CPU=x86-64 SWAROG_TARGET_FEATURES=+avx,+avx2,+avxvnni $CLANG -fpass-plugin=$PLUGIN -O2 -mavx512vnni -mavx512vl -c $HERE/badactor_vnni.c -o $B/vnni.o"
+  # 1.8 a function that names +avx2 alone (rustc 1.81), the target as a feature list
+  check "badactor/1.8 implied features on x86-64 +avx: the functions compile" ba_implied_builds "$B/implied"
+  check "badactor/1.8 implied features: nothing against the function's own minus, nothing for a plain function" ba_implied_exact "$B/implied"
+  # 1.9 undefined elements of a shuffle table that no index selects
+  for cpu in nocona core2; do
+    check "badactor/1.9 run-time shuffles of a partly undefined table: $cpu" ba_undef_table $cpu "$B/undef.ll"
+  done
   # 1.3 a feature taken away from a named CPU must not come back
   check "badactor/1.3 haswell with -avx2: no AVX2 instruction" bash -c "SWAROG_TARGET_CPU=haswell SWAROG_TARGET_FEATURES=-avx2 $CLANG -fpass-plugin=$PLUGIN -O2 -mavx2 -c $HERE/badactor_minus.c -o $B/minus.o && $CHECKISA $B/minus.o ivb"
   # 1.4 the backend must finish (LLVM 18)
@@ -126,4 +148,16 @@ badactor_round2() {
   for cpu in sierraforest arrowlake lunarlake; do for o in -O0 -O2; do
     check "badactor/3.4 the target's own vcvtneps2bf16 stays: $cpu $o" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN $o -mavx2 -mavxneconvert -c $HERE/badactor3_ne.c -o $B/ne3.o"
   done; done
+  # 6.1 half values for a 32-bit target without SSE2: a library result would be read from the wrong register
+  local k why="needs SSE2 on the target"
+  for k in 1 2 3 4 5 6 7 8 9; do for o in "-mf16c" "-msse2 -frounding-math"; do
+    check "badactor/6.1 a computed half on a target without SSE2 is refused, case $k: $o" bash -c "SWAROG_TARGET_CPU=pentium3 $CLANG -m32 -w -fpass-plugin=$PLUGIN -O2 -fno-math-errno $o -DCASE=$k -c $HERE/badactor6_nosse2.c -o $B/n6.o 2> $B/n6.err; [ \$? != 0 ] && grep -q '$why' $B/n6.err"
+  done; done
+  # what stays allowed there is right: extensions, compares, moves, and the F16C intrinsics
+  if $CLANG -m32 -c "$HERE/start32.s" -o "$B/start32.o" 2> /dev/null && [ -f /usr/lib32/libc.so.6 ]; then
+    n="badactor/6.1 F16C intrinsics and extensions of a half on a target without SSE2"
+    if ! SWAROG_TARGET_CPU=pentium3 $CLANG -m32 -w -fpass-plugin="$PLUGIN" -O2 -mf16c -DCASE=0 -c "$HERE/badactor6_nosse2.c" -o "$B/n6.o" 2> "$B/n6.err"; then bad "$n: build" "$(head -c 200 "$B/n6.err")"
+    elif nm -u "$B/n6.o" | grep -q __gnu_h2f_ieee; then skip "$n" "compiled, not run: libgcc has no __gnu_h2f_ieee, which LLVM $LLVM_MAJOR calls"
+    else check "$n" bash -c "ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 $B/n6.o $B/start32.o /usr/lib32/libc.so.6 /usr/lib32/libm.so.6 /usr/lib32/libgcc_s.so.1 -o $B/n6.x && timeout 60 $B/n6.x"; fi
+  else skip "badactor/6.1 F16C intrinsics without SSE2" "no 32-bit C library"; fi
 }

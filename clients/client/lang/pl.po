@@ -69,6 +69,10 @@ msgid "the key of the open part gave no proof"
 msgstr "klucz otwartej części nie dał podpisu"
 
 #: clients/client/src/client.rs
+msgid "the server did not answer within {minutes} minutes; the import may still go on there"
+msgstr "serwer nie odpowiedział w ciągu {minutes} minut; import może tam nadal trwać"
+
+#: clients/client/src/client.rs
 msgid "log stream: the server did not answer within {seconds} s"
 msgstr "strumień logu: serwer nie odpowiedział w ciągu {seconds} s"
 
@@ -387,6 +391,14 @@ msgstr "KOVAL Guard nie mógł sprawdzić programu, a polityka to \"deny\": na s
 #: clients/client/src/error.rs
 msgid "Look at: koval guard status. An administrator of the server finds the reason with: systemctl status koval-advisories."
 msgstr "Zobacz: koval guard status. Administrator serwera znajdzie powód poleceniem: systemctl status koval-advisories."
+
+#: clients/client/src/error.rs
+msgid "Your roles do not have the right guard.allow, which accepting a known advisory needs (HTTP 403). Building alone does not give it."
+msgstr "Twoje role nie dają uprawnienia guard.allow, potrzebnego do zgody na znane ostrzeżenie (HTTP 403). Samo prawo budowania go nie daje."
+
+#: clients/client/src/error.rs
+msgid "Update the part instead, or ask an administrator of the server: they have this right, and root can give it to a role in the role file (docs/roles.md)."
+msgstr "Zaktualizuj tę część albo poproś administratora serwera: administratorzy mają to uprawnienie, a root może je dać roli w pliku ról (docs/roles.md)."
 
 #: clients/client/src/error.rs
 msgid "The server could not be reached."

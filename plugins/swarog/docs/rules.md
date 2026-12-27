@@ -83,7 +83,9 @@ without it. `floorf` in a function without SSE4.1 stays what it is: the program 
 | `generic.half-to-float`, `generic.float-to-half` | F16C | `__extendhfsf2`, `__truncsfhf2` per element |
 | `generic.pdep`, `generic.pext` (LLVM 23) | any | - |
 
-`generic.round` and the half rules need SSE2 on the target; without it the library calls stay.
+`generic.round` and the half rules need SSE2 on the target. Without it the library calls of `generic.round`
+stay, and so does `__extendhfsf2`; a function that computes a half (`(_Float16)x`, `a + b` on `_Float16`) is
+refused: the library returns a half in `xmm0`, code without SSE2 reads it from `eax`.
 Arithmetic, compares and integer conversions on half are first written out as conversions and
 float operations, as the backend does. What stays a library call, as in the native build: double to
 half (`__truncdfhf2`). Not handled: constrained (`strictfp`) intrinsics, and math intrinsics

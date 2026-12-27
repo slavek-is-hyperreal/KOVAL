@@ -7,3 +7,283 @@ msgstr ""
 #: formats/plugin-check/src/check.rs
 msgid "it is not signed, and a publisher file was given"
 msgstr "nie jest podpisana, a podano plik wydawcy"
+
+#: formats/plugin-check/src/say.rs
+msgid "KOVAL does not take this package: {why}"
+msgstr "KOVAL nie przyjmie tej paczki: {why}"
+
+#: formats/plugin-check/src/say.rs
+msgid "a private key is inside: {file}"
+msgstr "w środku jest klucz prywatny: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "the program that KOVAL would start is not in the image: {file}"
+msgstr "programu, który KOVAL miałby uruchomić, nie ma w obrazie: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "no file on the drive is an LLVM pass plugin, though the plugin promises one for LLVM {value}"
+msgstr "żaden plik na dysku nie jest wtyczką przebiegu LLVM, choć wtyczka obiecuje ją dla LLVM {value}"
+
+#: formats/plugin-check/src/say.rs
+msgid "the pass plugin {file} is for another LLVM than promised (promised / found: {value})"
+msgstr "przebieg {file} jest dla innego LLVM niż obiecany (obiecany / znaleziony: {value})"
+
+#: formats/plugin-check/src/say.rs
+msgid "it cannot be told for which LLVM the pass plugin {file} was built (promised: {value})"
+msgstr "nie da się ustalić, dla którego LLVM zbudowano przebieg {file} (obiecany: {value})"
+
+#: formats/plugin-check/src/say.rs
+msgid "this is another plugin than the one compared with, {value}"
+msgstr "to inna wtyczka niż ta, z którą porównano: {value}"
+
+#: formats/plugin-check/src/say.rs
+msgid "ANOTHER PUBLISHER than before, which was {value}: an id belongs to its first publisher"
+msgstr "INNY WYDAWCA niż poprzednio (był {value}): identyfikator należy do pierwszego wydawcy"
+
+#: formats/plugin-check/src/say.rs
+msgid "signed with other keys than the older version"
+msgstr "podpisana innymi kluczami niż starsza wersja"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT NEWER than the version compared with, {value}"
+msgstr "NIE NOWSZA niż wersja porównywana: {value}"
+
+#: formats/plugin-check/src/say.rs
+msgid "not signed"
+msgstr "niepodpisana"
+
+#: formats/plugin-check/src/say.rs
+msgid "the signer was not checked"
+msgstr "nie sprawdzono, kto podpisał"
+
+#: formats/plugin-check/src/say.rs
+msgid "the older version was not fully looked at, so \"new\" may be wrong"
+msgstr "starszej wersji nie obejrzano w całości, więc oznaczenie \"nowe\" może być błędne"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT LOOKED AT, it is not a squashfs image: {file}"
+msgstr "NIE OBEJRZANO, to nie jest obraz squashfs: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT LOOKED AT, bwrap and unsquashfs are needed (packages bubblewrap, squashfs-tools): {file}"
+msgstr "NIE OBEJRZANO, potrzebne są bwrap i unsquashfs (pakiety bubblewrap, squashfs-tools): {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT LOOKED AT, the sandbox (bwrap) cannot start here: {file}"
+msgstr "NIE OBEJRZANO, piaskownica (bwrap) tu nie rusza: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT LOOKED AT, it is too large to unpack here: {file}"
+msgstr "NIE OBEJRZANO, za duży, by go tu rozpakować: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "only PARTLY LOOKED AT, some of it could not be unpacked or read: {file}"
+msgstr "obejrzano tylko CZĘŚCIOWO, części nie udało się rozpakować lub odczytać: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT LOOKED AT, it could not be unpacked: {file}"
+msgstr "NIE OBEJRZANO, nie udało się rozpakować: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT JUDGED, too large to read here: {file}"
+msgstr "NIEOCENIONE, za duży, by go tu przeczytać: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT JUDGED, the package holds more than is read; from here: {file}"
+msgstr "NIEOCENIONE, paczka ma więcej danych, niż się czyta; od tego miejsca: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT JUDGED, the reading stopped at a limit of memory or time: much was not looked at"
+msgstr "NIEOCENIONE, czytanie zatrzymał limit pamięci lub czasu: wiele nie zostało obejrzane"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT JUDGED, a program of a form that cannot be read: {file}"
+msgstr "NIEOCENIONE, program w postaci, której nie da się przeczytać: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT JUDGED, the program's symbol tables disagree or are cut: {file}"
+msgstr "NIEOCENIONE, tablice symboli programu są sprzeczne lub ucięte: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT JUDGED, the program's executable parts overlap or are cut: {file}"
+msgstr "NIEOCENIONE, wykonywalne części programu nachodzą na siebie lub są ucięte: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT JUDGED, there are bytes after the end of the file system: {file}"
+msgstr "NIEOCENIONE, za końcem systemu plików są jeszcze bajty: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT JUDGED, extended file attributes (such as capabilities) are not read: {file}"
+msgstr "NIEOCENIONE, rozszerzonych atrybutów plików (np. uprawnień capabilities) się nie czyta: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "NOT JUDGED, it could not be read: {file}"
+msgstr "NIEOCENIONE, nie dało się przeczytać: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "the program that KOVAL starts uses the network: {file}"
+msgstr "program uruchamiany przez KOVAL-a używa sieci: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "every program is made to load a library named in {file}"
+msgstr "każdy program ma ładować bibliotekę wskazaną w {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "the image has no list of its packages"
+msgstr "obraz nie ma listy swoich pakietów"
+
+#: formats/plugin-check/src/say.rs
+msgid "a script that uses the network names {value}, not in sends_to: {file}"
+msgstr "skrypt używający sieci wymienia {value}, spoza sends_to: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "a script starts {value}: {file}"
+msgstr "skrypt uruchamia {value}: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "a script runs text that it decodes: {file}"
+msgstr "skrypt wykonuje tekst, który sam dekoduje: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "network system call past the C library, number {value}: {file}"
+msgstr "sieciowe wywołanie systemowe z pominięciem biblioteki C, numer {value}: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "packed, or without section table, so it cannot be read: {file}"
+msgstr "spakowany albo bez tablicy sekcji, więc nie da się go odczytać: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "network system calls in a file that exports what a C library exports: {file}"
+msgstr "sieciowe wywołania systemowe w pliku eksportującym to, co biblioteka C: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "asks for a new permission: {value}"
+msgstr "prosi o nowe uprawnienie: {value}"
+
+#: formats/plugin-check/src/say.rs
+msgid "sends to a new or wider place: {value}"
+msgstr "wysyła w nowe lub szersze miejsce: {value}"
+
+#: formats/plugin-check/src/say.rs
+msgid "a new or wider action: {value}"
+msgstr "nowa lub szersza akcja: {value}"
+
+#: formats/plugin-check/src/say.rs
+msgid "a new or changed route: {value}"
+msgstr "nowa lub zmieniona trasa: {value}"
+
+#: formats/plugin-check/src/say.rs
+msgid "the manifest changed in: {value}"
+msgstr "manifest zmienił się w polu: {value}"
+
+#: formats/plugin-check/src/say.rs
+msgid "a file of the older version is gone: {value}"
+msgstr "zniknął plik starszej wersji: {value}"
+
+#: formats/plugin-check/src/say.rs
+msgid "more than are listed ({value}) in {file}"
+msgstr "więcej, niż wypisano ({value}), w {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "imports network functions: {file}"
+msgstr "importuje funkcje sieciowe: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "loads code while running: {file}"
+msgstr "ładuje kod w trakcie działania: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "can trace other programs: {file}"
+msgstr "może śledzić inne programy: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "can mount file systems: {file}"
+msgstr "może montować systemy plików: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "system calls with a number that cannot be read: {file}"
+msgstr "wywołania systemowe o nieczytelnym numerze: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "code for another processor: {file}"
+msgstr "kod na inny procesor: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "set-user-id or set-group-id: {file}"
+msgstr "set-user-id lub set-group-id: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "fetches from the network: {file}"
+msgstr "pobiera z sieci: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "in no distribution package: {file}"
+msgstr "spoza pakietów dystrybucji: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "address {value} in {file}"
+msgstr "adres {value} w {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "private key text inside a program: {file}"
+msgstr "tekst klucza prywatnego w programie: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "new or changed: {file}"
+msgstr "nowy lub zmieniony: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "a finding of the kind {kind}: {file}"
+msgstr "znalezisko rodzaju {kind}: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "import network functions"
+msgstr "importują funkcje sieciowe"
+
+#: formats/plugin-check/src/say.rs
+msgid "load code (dlopen)"
+msgstr "ładują kod (dlopen)"
+
+#: formats/plugin-check/src/say.rs
+msgid "trace programs (ptrace)"
+msgstr "śledzą programy (ptrace)"
+
+#: formats/plugin-check/src/say.rs
+msgid "mount file systems"
+msgstr "montują systemy plików"
+
+#: formats/plugin-check/src/say.rs
+msgid "unreadable system calls"
+msgstr "nieczytelne wywołania systemowe"
+
+#: formats/plugin-check/src/say.rs
+msgid "for another processor, not examined"
+msgstr "na inny procesor, niezbadane"
+
+#: formats/plugin-check/src/say.rs
+msgid "private key text inside a program"
+msgstr "tekst klucza prywatnego w programie"
+
+#: formats/plugin-check/src/say.rs
+msgid "set-user-id or set-group-id"
+msgstr "set-user-id lub set-group-id"
+
+#: formats/plugin-check/src/say.rs
+msgid "fetch from the network"
+msgstr "pobierają z sieci"
+
+#: formats/plugin-check/src/say.rs
+msgid "in no distribution package"
+msgstr "spoza pakietów dystrybucji"
+
+#: formats/plugin-check/src/say.rs
+msgid "files with more findings than listed"
+msgstr "pliki z większą liczbą znalezisk, niż wypisano"
+
+#: formats/plugin-check/src/say.rs
+msgid "new or changed files"
+msgstr "nowe lub zmienione pliki"
+
+#: formats/plugin-check/src/say.rs
+msgid "servers not in sends_to"
+msgstr "serwery spoza sends_to"

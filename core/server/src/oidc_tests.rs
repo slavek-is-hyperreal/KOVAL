@@ -9,7 +9,7 @@ use crate::rolemap::Bundle;
 use axum::{extract::State, routing::get, Json, Router};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
-use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use crate::test_signer::{self, Alg};
 use ring::rand::SystemRandom;
 use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING, ECDSA_P384_SHA384_FIXED_SIGNING};
 use serde_json::{json, Value};
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) struct TestKey {
     kid: String,
-    alg: Algorithm,
+    alg: Alg,
     pkcs8: Vec<u8>,
     public: Vec<u8>,
 }
@@ -32,7 +32,7 @@ impl TestKey {
         let kp = EcdsaKeyPair::from_pkcs8(a, &pkcs8, &rng).unwrap();
         TestKey {
             kid: kid.into(),
-            alg: if p384 { Algorithm::ES384 } else { Algorithm::ES256 },
+            alg: if p384 { Alg::ES384 } else { Alg::ES256 },
             pkcs8,
             public: kp.public_key().as_ref().to_vec(),
         }
@@ -48,7 +48,7 @@ impl TestKey {
             made.push((bits, out.stdout));
         }
         let der = made.iter().find(|m| m.0 == bits).unwrap().1.clone();
-        TestKey { kid: kid.into(), alg: Algorithm::RS256, pkcs8: der, public: Vec::new() }
+        TestKey { kid: kid.into(), alg: Alg::RS256, pkcs8: der, public: Vec::new() }
     }
     /// The two numbers of the public key, as `openssl` reads them.
     fn rsa_numbers(&self) -> (Vec<u8>, Vec<u8>) {
@@ -79,7 +79,7 @@ impl TestKey {
         format!("{signed}.{}", B64.encode(signature))
     }
     pub(crate) fn jwk(&self) -> Value {
-        if self.alg == Algorithm::RS256 {
+        if self.alg == Alg::RS256 {
             let (n, e) = self.rsa_numbers();
             return json!({"kty": "RSA", "use": "sig", "kid": self.kid, "alg": "RS256", "n": B64.encode(n), "e": B64.encode(e)});
         }
@@ -92,10 +92,7 @@ impl TestKey {
         })
     }
     pub(crate) fn mint(&self, claims: &Value) -> String {
-        let mut h = Header::new(self.alg);
-        h.kid = Some(self.kid.clone());
-        let key = if self.alg == Algorithm::RS256 { EncodingKey::from_rsa_der(&self.pkcs8) } else { EncodingKey::from_ec_der(&self.pkcs8) };
-        jsonwebtoken::encode(&h, claims, &key).unwrap()
+        test_signer::mint(self.alg, &self.kid, &self.pkcs8, claims)
     }
 }
 
@@ -285,9 +282,7 @@ async fn alg_none_hs256_and_es256_are_rejected() {
     let p = B64.encode(claims.to_string());
     assert!(check(&v, &format!("{h}.{p}.")).await.is_err());
     // HS256 using the public key as the HMAC secret
-    let mut hh = Header::new(Algorithm::HS256);
-    hh.kid = Some("k1".into());
-    let hs = jsonwebtoken::encode(&hh, &claims, &EncodingKey::from_secret(&k.public)).unwrap();
+    let hs = test_signer::mint(Alg::HS256, "k1", &k.public, &claims);
     assert_eq!(check(&v, &hs).await, Err(OidcError::Invalid("algorithm not allowed")));
     // the P-256 key is in the JWKS, but ES256 is not on the allow-list
     assert_eq!(check(&v, &p256.mint(&claims)).await, Err(OidcError::Invalid("algorithm not allowed")));
@@ -366,9 +361,7 @@ async fn unknown_kid_flood_is_rate_limited() {
     let v = OidcVerifier::with_clock(idp.cfg(), clock);
     let stranger = TestKey::new("stranger", true);
     for i in 0..40 {
-        let mut h = Header::new(Algorithm::ES384);
-        h.kid = Some(format!("bogus-{i}"));
-        let t = jsonwebtoken::encode(&h, &idp.claims(&["koval-read"]), &EncodingKey::from_ec_der(&stranger.pkcs8)).unwrap();
+        let t = test_signer::mint(Alg::ES384, &format!("bogus-{i}"), &stranger.pkcs8, &idp.claims(&["koval-read"]));
         assert!(check(&v, &t).await.is_err());
     }
     assert_eq!(idp.jwks_hits(), 1, "40 bogus kids must cause one fetch");
@@ -383,9 +376,7 @@ async fn disallowed_algorithm_or_missing_kid_never_fetches() {
     let idp = Idp::start(&[&k]).await;
     let v = OidcVerifier::new(idp.cfg());
     for i in 0..5 {
-        let mut hh = Header::new(Algorithm::HS256);
-        hh.kid = Some(format!("x{i}"));
-        let t = jsonwebtoken::encode(&hh, &idp.claims(&["koval-read"]), &EncodingKey::from_secret(b"s")).unwrap();
+        let t = test_signer::mint(Alg::HS256, &format!("x{i}"), b"s", &idp.claims(&["koval-read"]));
         let _ = check(&v, &t).await;
     }
     assert_eq!(idp.jwks_hits(), 0);

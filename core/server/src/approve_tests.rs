@@ -198,3 +198,39 @@ async fn a_removed_computer_approves_nothing() {
     assert_eq!((status, no["reason"].as_str()), (403, Some("wrong_proof")), "{no}");
     assert!(!works(&n, eva));
 }
+
+/// What the factor itself keeps and answers, without a request around it.
+#[tokio::test]
+async fn a_proof_leaves_its_time() {
+    use crate::acts::factor::{Confirm, Factors as _, NoProof, Proof, Purpose};
+    let n = net().await;
+    let key = computer(&n, "anna").await;
+    n.send("GET", "/whoami", &admin(&n, "eva"), Value::Null).await;
+    let (person, evas) = (n.row("anna") as i64, n.row("eva") as i64);
+    let conn = n.conn.lock().unwrap();
+    let service = |started: i64| crate::factors::Service::new(ADDRESS.into(), Err(koval_lang::Text::verbatim(""))).with_parts(crate::parts::Parts::started_at(started));
+    let show = |time: i64| {
+        let act = Act::ShowText { wish: "482913", person: Person { issuer: &n.idp.issuer, subject: "anna" } };
+        Proof::Computer(key.sign_act(&act, ADDRESS, time).unwrap())
+    };
+    let what = |person| Confirm { person, issuer: &n.idp.issuer, subject: "anna", wish: "482913", purpose: Purpose::Show };
+    let kept = |conn: &rusqlite::Connection| -> (i64, i64) {
+        let until = conn.query_row("SELECT COALESCE(MAX(CAST(value AS INTEGER)), 0) FROM server_facts WHERE name = 'proofs_until'", [], |r| r.get(0)).unwrap();
+        (until, conn.query_row("SELECT COALESCE(MAX(used_at), 0) FROM factors", [], |r| r.get(0)).unwrap())
+    };
+    conn.execute("DELETE FROM server_facts WHERE name = 'proofs_until'", []).unwrap();
+    // Somebody without a computer; a server that has just started; a wrong clock.
+    let running = service(now() - 1000);
+    assert_eq!(running.confirm(&conn, &what(evas), &show(now())).unwrap(), Err(NoProof::NoFactor));
+    assert!(matches!(service(now()).confirm(&conn, &what(person), &show(now())).unwrap(), Err(NoProof::Wait(1..=60))));
+    assert!(matches!(running.confirm(&conn, &what(person), &show(now() - 100)).unwrap(), Err(NoProof::Clock { ahead: ..=-99 })));
+    assert_eq!(kept(&conn).1, 0, "nothing was used");
+    conn.execute("DELETE FROM server_facts WHERE name = 'proofs_until'", []).unwrap();
+    // The next start knows until when proofs were taken, and the person when
+    // the computer was last used.
+    let running = service(now() - 1000);
+    let begun = now();
+    assert!(running.confirm(&conn, &what(person), &show(now())).unwrap().is_ok());
+    let (until, used) = kept(&conn);
+    assert!(until > begun && used >= begun, "{until} {used} {begun}");
+}

@@ -61,6 +61,10 @@ msgid "cancelling a build"
 msgstr "anulowanie budowania"
 
 #: formats/log/src/tell.rs
+msgid "accepting a known advisory"
+msgstr "zgoda na znane ostrzeżenie"
+
+#: formats/log/src/tell.rs
 msgid "reading a profile"
 msgstr "odczyt profilu"
 
@@ -435,6 +439,10 @@ msgstr "alarm {id}: zbudowany program ma znaną lukę"
 #: formats/log/src/tell.rs
 msgid "alert {id} is over"
 msgstr "alarm {id} jest zakończony"
+
+#: formats/log/src/tell.rs
+msgid "the source no longer says what it said about a part that is used here: {id}"
+msgstr "źródło nie mówi już tego, co mówiło o części używanej tutaj: {id}"
 
 #: formats/log/src/tell.rs
 msgid "a known advisory was accepted for a time (exception {id})"

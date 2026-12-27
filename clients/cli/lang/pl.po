@@ -84,6 +84,218 @@ msgstr "NIC SIĘ JESZCZE NIE STAŁO. Zatwierdź to przed {until}: koval approve 
 msgid "Or in the panel: {link}\n"
 msgstr "Albo w panelu: {link}\n"
 
+#: clients/cli/src/adminplugin.rs
+msgid "a digest is sha384: and 96 hex digits, as koval admin plugin list shows it"
+msgstr "skrót to sha384: i 96 cyfr szesnastkowych, tak jak pokazuje go koval admin plugin list"
+
+#: clients/cli/src/adminplugin.rs clients/cli/src/plugin/mod.rs
+msgid "'{path}': {e}"
+msgstr "'{path}': {e}"
+
+#: clients/cli/src/adminplugin.rs
+msgid "the publisher file is too large"
+msgstr "plik wydawcy jest za duży"
+
+#: clients/cli/src/adminplugin.rs
+msgid "--grant needs an action and a role, such as doctor.report.read=koval-read"
+msgstr "--grant wymaga czynności i roli, na przykład doctor.report.read=koval-read"
+
+#: clients/cli/src/adminplugin.rs
+msgid "waits for consent"
+msgstr "czeka na zgodę"
+
+#: clients/cli/src/adminplugin.rs
+msgid "in use"
+msgstr "w użyciu"
+
+#: clients/cli/src/adminplugin.rs
+msgid "switched off"
+msgstr "wyłączona"
+
+#: clients/cli/src/adminplugin.rs
+msgid "BLOCKED"
+msgstr "ZABLOKOWANA"
+
+#: clients/cli/src/adminplugin.rs
+msgid "removed"
+msgstr "usunięta"
+
+#: clients/cli/src/adminplugin.rs
+msgid "ERRORS"
+msgstr "BŁĘDY"
+
+#: clients/cli/src/adminplugin.rs
+msgid "NOT ALL COULD BE JUDGED"
+msgstr "NIE WSZYSTKO DAŁO SIĘ OCENIĆ"
+
+#: clients/cli/src/adminplugin.rs
+msgid "warnings"
+msgstr "ostrzeżenia"
+
+#: clients/cli/src/adminplugin.rs
+msgid "nothing found"
+msgstr "nic nie znaleziono"
+
+#: clients/cli/src/adminplugin.rs
+msgid "NOBODY HAS LOOKED"
+msgstr "NIKT NIE ZAJRZAŁ"
+
+#: clients/cli/src/adminplugin.rs
+msgid "Thrown away: {digest}\n"
+msgstr "Wyrzucono: {digest}\n"
+
+#: clients/cli/src/adminplugin.rs
+msgid "Switched off: {digest}. Builds that run now end with it.\n"
+msgstr "Wyłączono: {digest}. Trwające budowania skończą się jeszcze z nią.\n"
+
+#: clients/cli/src/adminplugin.rs
+msgid "There are no plugins on the server."
+msgstr "Na serwerze nie ma wtyczek."
+
+#: clients/cli/src/adminplugin.rs
+msgid "VERSION"
+msgstr "WERSJA"
+
+#: clients/cli/src/adminplugin.rs clients/cli/src/render.rs
+msgid "STATE"
+msgstr "STAN"
+
+#: clients/cli/src/adminplugin.rs clients/cli/src/render.rs
+msgid "KIND"
+msgstr "RODZAJ"
+
+#: clients/cli/src/adminplugin.rs
+msgid "PUBLISHER"
+msgstr "WYDAWCA"
+
+#: clients/cli/src/adminplugin.rs
+msgid "DIGEST"
+msgstr "SKRÓT"
+
+#: clients/cli/src/adminplugin.rs
+msgid "The stored publishers cannot be read; the server's own messages say why.\n"
+msgstr "Zapisanych wydawców nie da się odczytać; powód jest w komunikatach samego serwera.\n"
+
+#: clients/cli/src/adminplugin.rs
+msgid "The server knows no publisher, so it takes no plugin.\n"
+msgstr "Serwer nie zna żadnego wydawcy, więc nie przyjmie żadnej wtyczki.\n"
+
+#: clients/cli/src/adminplugin.rs
+msgid "Publisher: {id}, who calls themselves {name}\n"
+msgstr "Wydawca: {id}, przedstawia się jako {name}\n"
+
+#: clients/cli/src/adminplugin.rs
+msgid "The stored policy cannot be read; the server's own messages say why.\n"
+msgstr "Zapisanych zasad nie da się odczytać; powód jest w komunikatach samego serwera.\n"
+
+#: clients/cli/src/adminplugin.rs
+msgid "Policy: languages: {languages}; required scanners: {scanners}; every executable file scanned: {every}\n"
+msgstr "Zasady: języki: {languages}; wymagane skanery: {scanners}; każdy plik wykonywalny przeskanowany: {every}\n"
+
+#: clients/cli/src/adminplugin.rs clients/cli/src/probecmd.rs clients/cli/src/render.rs
+msgid "yes"
+msgstr "tak"
+
+#: clients/cli/src/adminplugin.rs clients/cli/src/probecmd.rs clients/cli/src/render.rs
+msgid "no"
+msgstr "nie"
+
+#: clients/cli/src/adminplugin.rs clients/cli/src/plugin/screen.rs
+msgid "Digest: {digest}"
+msgstr "Skrót: {digest}"
+
+#: clients/cli/src/adminplugin.rs
+msgid "Reason: {reason}"
+msgstr "Powód: {reason}"
+
+#: clients/cli/src/adminplugin.rs
+msgid "It says of itself: {name}. {summary}"
+msgstr "Mówi o sobie: {name}. {summary}"
+
+#: clients/cli/src/adminplugin.rs
+msgid "Asks for: {permission}, because: {why}"
+msgstr "Prosi o: {permission}, bo: {why}"
+
+#: clients/cli/src/adminplugin.rs
+msgid "Its record breaks a rule of this version of KOVAL, so it cannot be shown."
+msgstr "Jej zapis łamie regułę tej wersji KOVAL-a, więc nie da się go pokazać."
+
+#: clients/cli/src/adminplugin.rs
+msgid "Compared with the version in use, {version}:"
+msgstr "W porównaniu z używaną wersją {version}:"
+
+#: clients/cli/src/adminplugin.rs
+msgid "new permissions"
+msgstr "nowe uprawnienia"
+
+#: clients/cli/src/adminplugin.rs
+msgid "new actions"
+msgstr "nowe czynności"
+
+#: clients/cli/src/adminplugin.rs
+msgid "now for things of all people"
+msgstr "teraz do rzeczy wszystkich ludzi"
+
+#: clients/cli/src/adminplugin.rs
+msgid "new or changed addresses"
+msgstr "nowe lub zmienione adresy"
+
+#: clients/cli/src/adminplugin.rs
+msgid "permissions no longer asked for"
+msgstr "uprawnienia, o które już nie prosi"
+
+#: clients/cli/src/adminplugin.rs
+msgid "actions that are gone"
+msgstr "czynności, których już nie ma"
+
+#: clients/cli/src/adminplugin.rs
+msgid "new files"
+msgstr "nowe pliki"
+
+#: clients/cli/src/adminplugin.rs
+msgid "changed files"
+msgstr "zmienione pliki"
+
+#: clients/cli/src/adminplugin.rs
+msgid "files that are gone"
+msgstr "pliki, których już nie ma"
+
+#: clients/cli/src/adminplugin.rs
+msgid "other parts that differ"
+msgstr "inne części, które się różnią"
+
+#: clients/cli/src/adminplugin.rs
+msgid "What KOVAL found in its files: {result}"
+msgstr "Co KOVAL znalazł w jej plikach: {result}"
+
+#: clients/cli/src/adminplugin.rs clients/cli/src/plugin/screen.rs
+msgid "ERROR"
+msgstr "BŁĄD"
+
+#: clients/cli/src/adminplugin.rs clients/cli/src/plugin/screen.rs
+msgid "WARNING"
+msgstr "UWAGA"
+
+#: clients/cli/src/adminplugin.rs
+msgid "  ... and {count} more of the kind {kind}"
+msgstr "  ... i jeszcze {count} rodzaju {kind}"
+
+#: clients/cli/src/adminplugin.rs
+msgid "Builds it took part in (at most 200): {count}"
+msgstr "Budowania, w których brała udział (najwyżej 200): {count}"
+
+#: clients/cli/src/adminplugin.rs
+msgid "NOTHING HAS HAPPENED YET. A person must approve this in KOVAL.\n"
+msgstr "NIC SIĘ JESZCZE NIE STAŁO. Człowiek musi to zatwierdzić w KOVAL-u.\n"
+
+#: clients/cli/src/adminplugin.rs
+msgid "Number: {number}, until {until}\n"
+msgstr "Numer: {number}, do {until}\n"
+
+#: clients/cli/src/adminplugin.rs
+msgid "To approve it: {link}\n"
+msgstr "Aby to zatwierdzić: {link}\n"
+
 #: clients/cli/src/archive.rs
 msgid "archive not unpacked: {what}"
 msgstr "nie rozpakowano archiwum: {what}"
@@ -429,6 +641,10 @@ msgid "Do not use the artifact. Try the download again."
 msgstr "Spróbuj pobrać jeszcze raz."
 
 #: clients/cli/src/download.rs
+msgid "Only if you know why it was blocked: koval job download {job} --accept-blocked"
+msgstr "Tylko jeśli wiesz, dlaczego ją zablokowano: koval job download {job} --accept-blocked"
+
+#: clients/cli/src/download.rs
 msgid "job {job} is not signed: the server has no provenance bundle for it, and keys are pinned in {path}; nothing was downloaded"
 msgstr "zlecenie {job} nie jest podpisane: serwer nie ma dla niego paczki provenance, a klucze są przypięte w {path}; niczego nie pobrano"
 
@@ -545,12 +761,32 @@ msgid "{until} (over)"
 msgstr "{until} (minęło)"
 
 #: clients/cli/src/guard.rs
+msgid "over: who gave it lost the right"
+msgstr "koniec: osoba, która wydała zgodę, straciła uprawnienie"
+
+#: clients/cli/src/guard.rs
+msgid "over: the account of who gave it is blocked"
+msgstr "koniec: konto osoby, która wydała zgodę, jest zablokowane"
+
+#: clients/cli/src/guard.rs
+msgid "over: the break-glass token is over"
+msgstr "koniec: token awaryjny stracił ważność"
+
+#: clients/cli/src/guard.rs
+msgid "over: who gave it can no longer sign in"
+msgstr "koniec: osoba, która wydała zgodę, nie może się już zalogować"
+
+#: clients/cli/src/guard.rs
 msgid "everybody"
 msgstr "wszyscy"
 
 #: clients/cli/src/guard.rs
 msgid "one person"
 msgstr "jedna osoba"
+
+#: clients/cli/src/guard.rs
+msgid "{who}, given by account {by}"
+msgstr "{who}, zgoda konta {by}"
 
 #: clients/cli/src/guard.rs
 msgid "ADVISORY"
@@ -753,6 +989,10 @@ msgid "Vulnerable: {part}"
 msgstr "Podatne: {part}"
 
 #: clients/cli/src/guard.rs
+msgid "Only the tests of the project use it: it does not get into the program."
+msgstr "Używają tego tylko testy projektu: nie trafia do programu."
+
+#: clients/cli/src/guard.rs
 msgid "allowed until {until}: {reason}"
 msgstr "dopuszczone do {until}: {reason}"
 
@@ -843,6 +1083,10 @@ msgid "{name}: {count} changed entries were listed but could not be fetched yet"
 msgstr "{name}: zmienionych wpisów, których jeszcze nie dało się pobrać: {count}"
 
 #: clients/cli/src/guard.rs
+msgid "{name}: {count} entries say less than 30 days ago; a few are usual, many are not taken"
+msgstr "{name}: wpisów, które mówią mniej niż 30 dni temu: {count}; kilka to rzecz zwykła, duża liczba nie jest przyjmowana"
+
+#: clients/cli/src/guard.rs
 msgid "Update:"
 msgstr "Aktualizacja:"
 
@@ -869,6 +1113,14 @@ msgstr "otwarte: {count}, zobacz: koval guard alerts"
 #: clients/cli/src/guard.rs
 msgid "none open"
 msgstr "brak otwartych"
+
+#: clients/cli/src/guard.rs
+msgid "Taken back:"
+msgstr "Wycofane:"
+
+#: clients/cli/src/guard.rs
+msgid "found here before, and the advisories no longer say it. Look whether that is right:"
+msgstr "znaleziono to tu wcześniej, a ostrzeżenia już tego nie mówią. Sprawdź, czy słusznie:"
 
 #: clients/cli/src/guard.rs
 msgid "Builds:"
@@ -1466,14 +1718,6 @@ msgstr "nie da się zapisać „{path}”: {e}"
 msgid "unknown"
 msgstr "nieznane"
 
-#: clients/cli/src/probecmd.rs clients/cli/src/render.rs
-msgid "yes"
-msgstr "tak"
-
-#: clients/cli/src/probecmd.rs clients/cli/src/render.rs
-msgid "no"
-msgstr "nie"
-
 #: clients/cli/src/probecmd.rs
 msgid "Processor:"
 msgstr "Procesor:"
@@ -1815,10 +2059,6 @@ msgid "TYPE"
 msgstr "RODZAJ"
 
 #: clients/cli/src/render.rs
-msgid "STATE"
-msgstr "STAN"
-
-#: clients/cli/src/render.rs
 msgid "CREATED AT"
 msgstr "UTWORZONO"
 
@@ -2029,10 +2269,6 @@ msgstr "ten komputer"
 #: clients/cli/src/render.rs
 msgid "made for another address"
 msgstr "utworzony dla innego adresu"
-
-#: clients/cli/src/render.rs
-msgid "KIND"
-msgstr "RODZAJ"
 
 #: clients/cli/src/render.rs
 msgid "LAST USED"
@@ -2271,6 +2507,14 @@ msgid "the build reports {replaced} instruction(s) replaced, {left} left as they
 msgstr "według budowania zastąpiono instrukcji: {replaced}, zostawiono bez zmian: {left} (miejsca: --json)"
 
 #: clients/cli/src/render.rs
+msgid "Inline assembly:"
+msgstr "Wstawki asemblerowe:"
+
+#: clients/cli/src/render.rs
+msgid "{replaced} block(s) replaced, {left} instruction(s) the target lacks left as they were, {kept} block(s) with nothing found, as the build reports (places: --json)"
+msgstr "według budowania zastąpiono bloków: {replaced}, zostawiono instrukcji, których procesor nie ma: {left}, bloków, w których nic nie znaleziono: {kept} (miejsca: --json)"
+
+#: clients/cli/src/render.rs
 msgid "Exception:"
 msgstr "Wyjątek:"
 
@@ -2359,8 +2603,8 @@ msgid "Some are in code without function names, so where they come from is unkno
 msgstr "Część leży w kodzie bez nazw funkcji, więc nie wiadomo, skąd pochodzi."
 
 #: clients/cli/src/render.rs
-msgid "SWARog does not reach inline assembly or prebuilt objects; in .S files it replaces only ordinary instructions and SSE3 to SSE4.2, if the build image has swarog-as."
-msgstr "SWARog nie sięga do wstawek asemblerowych ani gotowych plików obiektowych; w plikach .S zastępuje tylko zwykłe instrukcje oraz SSE3 do SSE4.2, jeśli obraz budowania ma swarog-as."
+msgid "SWARog does not reach prebuilt objects. In .S files it replaces only ordinary instructions and SSE3 to SSE4.2, in inline assembly only blocks of one such instruction, if the build image is new enough."
+msgstr "SWARog nie sięga do gotowych plików obiektowych. W plikach .S zastępuje tylko zwykłe instrukcje oraz SSE3 do SSE4.2, a we wstawkach asemblerowych tylko bloki z jedną taką instrukcją, jeśli obraz budowania jest dość nowy."
 
 #: clients/cli/src/render.rs
 msgid "In koval.toml (change the [swarog] table if the project has one):"
@@ -2706,10 +2950,6 @@ msgstr "pliku podanego w --against nie da się odczytać jako paczki"
 msgid "stopped before the check was done"
 msgstr "przerwano przed końcem badania"
 
-#: clients/cli/src/plugin/mod.rs
-msgid "'{path}': {e}"
-msgstr "'{path}': {e}"
-
 #: clients/cli/src/plugin/screen.rs
 msgid "Plugin {id} {version}, {kind}, publisher {publisher} (its own words)"
 msgstr "Wtyczka {id} {version}, {kind}, wydawca {publisher} (jej słowa)"
@@ -2733,10 +2973,6 @@ msgstr "Podpisy: brak, ten plik nie jest podpisany."
 #: clients/cli/src/plugin/screen.rs
 msgid "Signatures: REFUSED."
 msgstr "Podpisy: ODRZUCONE."
-
-#: clients/cli/src/plugin/screen.rs
-msgid "Digest: {digest}"
-msgstr "Skrót: {digest}"
 
 #: clients/cli/src/plugin/screen.rs
 msgid "Result: ERROR."
@@ -2775,16 +3011,8 @@ msgid "The signatures of that older file are NOT verified."
 msgstr "Podpisy tego starszego pliku NIE są sprawdzone."
 
 #: clients/cli/src/plugin/screen.rs
-msgid "ERROR"
-msgstr "BŁĄD"
-
-#: clients/cli/src/plugin/screen.rs
 msgid "NEW"
 msgstr "NOWE"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "WARNING"
-msgstr "UWAGA"
 
 #: clients/cli/src/plugin/screen.rs
 msgid "This is not a proof of safety: choices made while running are not seen."
@@ -2807,284 +3035,8 @@ msgid "{count} more of the kind {kind} were not kept: too many"
 msgstr "jeszcze {count} rodzaju {kind} nie zachowano: za dużo"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "import network functions"
-msgstr "importują funkcje sieciowe"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "load code (dlopen)"
-msgstr "ładują kod (dlopen)"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "trace programs (ptrace)"
-msgstr "śledzą programy (ptrace)"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "mount file systems"
-msgstr "montują systemy plików"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "unreadable system calls"
-msgstr "nieczytelne wywołania systemowe"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "for another processor, not examined"
-msgstr "na inny procesor, niezbadane"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "private key text inside a program"
-msgstr "tekst klucza prywatnego w programie"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "set-user-id or set-group-id"
-msgstr "set-user-id lub set-group-id"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "fetch from the network"
-msgstr "pobierają z sieci"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "in no distribution package"
-msgstr "spoza pakietów dystrybucji"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "files with more findings than listed"
-msgstr "pliki z większą liczbą znalezisk, niż wypisano"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "new or changed files"
-msgstr "nowe lub zmienione pliki"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "servers not in sends_to"
-msgstr "serwery spoza sends_to"
-
-#: clients/cli/src/plugin/screen.rs
 msgid "Counted, not judged; in brackets those of distribution packages, says the image (--all lists them): {counts}"
 msgstr "Policzone, bez oceny; w nawiasie z pakietów dystrybucji, według obrazu (--all je wypisze): {counts}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "KOVAL does not take this package: {why}"
-msgstr "KOVAL nie przyjmie tej paczki: {why}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "a private key is inside: {file}"
-msgstr "w środku jest klucz prywatny: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "the program that KOVAL would start is not in the image: {file}"
-msgstr "programu, który KOVAL miałby uruchomić, nie ma w obrazie: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "no file on the drive is an LLVM pass plugin, though the plugin promises one for LLVM {value}"
-msgstr "żaden plik na dysku nie jest wtyczką przebiegu LLVM, choć wtyczka obiecuje ją dla LLVM {value}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "the pass plugin {file} is for another LLVM than promised (promised / found: {value})"
-msgstr "przebieg {file} jest dla innego LLVM niż obiecany (obiecany / znaleziony: {value})"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "it cannot be told for which LLVM the pass plugin {file} was built (promised: {value})"
-msgstr "nie da się ustalić, dla którego LLVM zbudowano przebieg {file} (obiecany: {value})"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "this is another plugin than the one compared with, {value}"
-msgstr "to inna wtyczka niż ta, z którą porównano: {value}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "ANOTHER PUBLISHER than before, which was {value}: an id belongs to its first publisher"
-msgstr "INNY WYDAWCA niż poprzednio (był {value}): identyfikator należy do pierwszego wydawcy"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "signed with other keys than the older version"
-msgstr "podpisana innymi kluczami niż starsza wersja"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT NEWER than the version compared with, {value}"
-msgstr "NIE NOWSZA niż wersja porównywana: {value}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "not signed"
-msgstr "niepodpisana"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "the signer was not checked"
-msgstr "nie sprawdzono, kto podpisał"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "the older version was not fully looked at, so \"new\" may be wrong"
-msgstr "starszej wersji nie obejrzano w całości, więc oznaczenie \"nowe\" może być błędne"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT LOOKED AT, it is not a squashfs image: {file}"
-msgstr "NIE OBEJRZANO, to nie jest obraz squashfs: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT LOOKED AT, bwrap and unsquashfs are needed (packages bubblewrap, squashfs-tools): {file}"
-msgstr "NIE OBEJRZANO, potrzebne są bwrap i unsquashfs (pakiety bubblewrap, squashfs-tools): {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT LOOKED AT, the sandbox (bwrap) cannot start here: {file}"
-msgstr "NIE OBEJRZANO, piaskownica (bwrap) tu nie rusza: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT LOOKED AT, it is too large to unpack here: {file}"
-msgstr "NIE OBEJRZANO, za duży, by go tu rozpakować: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "only PARTLY LOOKED AT, some of it could not be unpacked or read: {file}"
-msgstr "obejrzano tylko CZĘŚCIOWO, części nie udało się rozpakować lub odczytać: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT LOOKED AT, it could not be unpacked: {file}"
-msgstr "NIE OBEJRZANO, nie udało się rozpakować: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT JUDGED, too large to read here: {file}"
-msgstr "NIEOCENIONE, za duży, by go tu przeczytać: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT JUDGED, the package holds more than is read; from here: {file}"
-msgstr "NIEOCENIONE, paczka ma więcej danych, niż się czyta; od tego miejsca: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT JUDGED, the reading stopped at a limit of memory or time: much was not looked at"
-msgstr "NIEOCENIONE, czytanie zatrzymał limit pamięci lub czasu: wiele nie zostało obejrzane"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT JUDGED, a program of a form that cannot be read: {file}"
-msgstr "NIEOCENIONE, program w postaci, której nie da się przeczytać: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT JUDGED, the program's symbol tables disagree or are cut: {file}"
-msgstr "NIEOCENIONE, tablice symboli programu są sprzeczne lub ucięte: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT JUDGED, the program's executable parts overlap or are cut: {file}"
-msgstr "NIEOCENIONE, wykonywalne części programu nachodzą na siebie lub są ucięte: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT JUDGED, there are bytes after the end of the file system: {file}"
-msgstr "NIEOCENIONE, za końcem systemu plików są jeszcze bajty: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT JUDGED, extended file attributes (such as capabilities) are not read: {file}"
-msgstr "NIEOCENIONE, rozszerzonych atrybutów plików (np. uprawnień capabilities) się nie czyta: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "NOT JUDGED, it could not be read: {file}"
-msgstr "NIEOCENIONE, nie dało się przeczytać: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "the program that KOVAL starts uses the network: {file}"
-msgstr "program uruchamiany przez KOVAL-a używa sieci: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "every program is made to load a library named in {file}"
-msgstr "każdy program ma ładować bibliotekę wskazaną w {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "the image has no list of its packages"
-msgstr "obraz nie ma listy swoich pakietów"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "a script that uses the network names {value}, not in sends_to: {file}"
-msgstr "skrypt używający sieci wymienia {value}, spoza sends_to: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "a script starts {value}: {file}"
-msgstr "skrypt uruchamia {value}: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "a script runs text that it decodes: {file}"
-msgstr "skrypt wykonuje tekst, który sam dekoduje: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "network system call past the C library, number {value}: {file}"
-msgstr "sieciowe wywołanie systemowe z pominięciem biblioteki C, numer {value}: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "packed, or without section table, so it cannot be read: {file}"
-msgstr "spakowany albo bez tablicy sekcji, więc nie da się go odczytać: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "network system calls in a file that exports what a C library exports: {file}"
-msgstr "sieciowe wywołania systemowe w pliku eksportującym to, co biblioteka C: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "asks for a new permission: {value}"
-msgstr "prosi o nowe uprawnienie: {value}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "sends to a new or wider place: {value}"
-msgstr "wysyła w nowe lub szersze miejsce: {value}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "a new or wider action: {value}"
-msgstr "nowa lub szersza akcja: {value}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "a new or changed route: {value}"
-msgstr "nowa lub zmieniona trasa: {value}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "the manifest changed in: {value}"
-msgstr "manifest zmienił się w polu: {value}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "a file of the older version is gone: {value}"
-msgstr "zniknął plik starszej wersji: {value}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "more than are listed ({value}) in {file}"
-msgstr "więcej, niż wypisano ({value}), w {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "imports network functions: {file}"
-msgstr "importuje funkcje sieciowe: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "loads code while running: {file}"
-msgstr "ładuje kod w trakcie działania: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "can trace other programs: {file}"
-msgstr "może śledzić inne programy: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "can mount file systems: {file}"
-msgstr "może montować systemy plików: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "system calls with a number that cannot be read: {file}"
-msgstr "wywołania systemowe o nieczytelnym numerze: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "code for another processor: {file}"
-msgstr "kod na inny procesor: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "set-user-id or set-group-id: {file}"
-msgstr "set-user-id lub set-group-id: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "fetches from the network: {file}"
-msgstr "pobiera z sieci: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "in no distribution package: {file}"
-msgstr "spoza pakietów dystrybucji: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "address {value} in {file}"
-msgstr "adres {value} w {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "private key text inside a program: {file}"
-msgstr "tekst klucza prywatnego w programie: {file}"
-
-#: clients/cli/src/plugin/screen.rs
-msgid "new or changed: {file}"
-msgstr "nowy lub zmieniony: {file}"
 
 #: clients/cli/src/plugin/screen.rs
 msgid "(was there before)"
@@ -3361,6 +3313,10 @@ msgid "With pinned keys, accept a job that the server did not sign. A wrong sign
 msgstr "Przy przypiętych kluczach przyjmij zlecenie, którego serwer nie podpisał. Zły podpis nadal jest odrzucany"
 
 #: koval --help
+msgid "Take the result although an administrator has blocked a plugin that took part in the build. Only for this job; the server writes it down"
+msgstr "Weź wynik, choć administrator zablokował wtyczkę, która brała udział w budowaniu. Tylko dla tego zadania; serwer to zapisuje"
+
+#: koval --help
 msgid "Wait until a job finishes (NDJSON events with --json). A server that does not answer is asked again until --timeout. Exit 0 done, 1 failed, 5 refused by KOVAL Guard, 10 lost to a restart of the server, 12 timeout, 14 cancelled"
 msgstr "Czekaj, aż zlecenie się skończy (z --json zdarzenia NDJSON). Serwer, który nie odpowiada, jest pytany ponownie aż do --timeout. Kod wyjścia: 0 gotowe, 1 nieudane, 5 odmowa KOVAL Guarda, 10 przerwane restartem serwera, 12 minął czas, 14 anulowane"
 
@@ -3533,8 +3489,8 @@ msgid "Also those that are over"
 msgstr "Także te zakończone"
 
 #: koval --help
-msgid "Accept one advisory for one version of one package in one program, until a day at most 90 days ahead"
-msgstr "Dopuszcza jedno ostrzeżenie dla jednej wersji jednego pakietu w jednym programie, najwyżej na 90 dni"
+msgid "Accept one advisory for one version of one package in one program, until a day at most 90 days ahead. Needs the right guard.allow"
+msgstr "Zgódź się na jedno ostrzeżenie dla jednej wersji jednego pakietu w jednym programie, najdłużej na 90 dni. Wymaga uprawnienia guard.allow"
 
 #: koval --help
 msgid "The advisory, by any of its names, such as RUSTSEC-2026-0707"
@@ -3561,8 +3517,8 @@ msgid "Only for builds of this binary (as in `koval build --binary`)"
 msgstr "Tylko dla budowań tego programu (jak w `koval build --binary`)"
 
 #: koval --help
-msgid "For everybody who builds this program (administrators only; the only way when the server's policy is \"deny\")"
-msgstr "Dla wszystkich, którzy budują ten program (tylko administratorzy; jedyny sposób, gdy polityka serwera to \"deny\")"
+msgid "For everybody who builds this program (needs the right guard.allow:all, as administrators have; the only way when the server's policy is \"deny\")"
+msgstr "Dla każdego, kto buduje ten program (wymaga uprawnienia guard.allow:all, które mają administratorzy; jedyny sposób, gdy polityka serwera to \"deny\")"
 
 #: koval --help
 msgid "What is accepted now, with reasons and last days"
@@ -3579,6 +3535,110 @@ msgstr "Kończy wyjątek od razu, po numerze"
 #: koval --help
 msgid "Also one of somebody else (administrators only)"
 msgstr "Także cudzy (tylko administratorzy)"
+
+#: koval --help
+msgid "What only administrators of the server do"
+msgstr "To, co robią tylko administratorzy serwera"
+
+#: koval --help
+msgid "The plugins on the server"
+msgstr "Wtyczki na serwerze"
+
+#: koval --help
+msgid "Every plugin with its state, the publishers and the policy"
+msgstr "Wszystkie wtyczki ze stanem, wydawcy i zasady"
+
+#: koval --help
+msgid "One plugin: what it asks for, what is new in it and what KOVAL found in its files"
+msgstr "Jedna wtyczka: o co prosi, co w niej nowego i co KOVAL znalazł w jej plikach"
+
+#: koval --help
+msgid "The digest, sha384:..., as `list` shows it"
+msgstr "Skrót, sha384:..., tak jak pokazuje go `list`"
+
+#: koval --help
+msgid "Take a package from the import folder of the server. It gets no right by that; this can take minutes"
+msgstr "Weź paczkę z folderu importu na serwerze. Nie daje jej to żadnych praw; może potrwać kilka minut"
+
+#: koval --help
+msgid "The name of the file in that folder, not a path"
+msgstr "Nazwa pliku w tym folderze, nie ścieżka"
+
+#: koval --help
+msgid "Throw away a package that waits for consent"
+msgstr "Wyrzuć paczkę, która czeka na zgodę"
+
+#: koval --help
+msgid "Switch a plugin off at once: running builds end with it, new ones do not get it"
+msgstr "Wyłącz wtyczkę od razu: trwające budowania skończą się z nią, nowe jej nie dostaną"
+
+#: koval --help
+msgid "Ask for consent to a plugin, also to switch it on again. A person approves it in KOVAL"
+msgstr "Poproś o zgodę na wtyczkę, także aby włączyć ją ponownie. Zatwierdza to człowiek w KOVAL-u"
+
+#: koval --help
+msgid "Let a role use an action of the plugin, such as doctor.report.read=koval-read (repeatable). What is not named here is not given"
+msgstr "Pozwól roli używać czynności wtyczki, na przykład doctor.report.read=koval-read (można powtarzać). Czego tu nie ma, tego się nie daje"
+
+#: koval --help
+msgid "Ask for a block: builds that use the plugin are stopped, its programs are held back. A person approves it in KOVAL"
+msgstr "Poproś o blokadę: budowania z tą wtyczką zostaną zatrzymane, a jej programy wstrzymane. Zatwierdza to człowiek w KOVAL-u"
+
+#: koval --help
+msgid "Why, in one line; shown to whoever asks for one of its programs"
+msgstr "Dlaczego, w jednym wierszu; zobaczy to każdy, kto poprosi o któryś z jej programów"
+
+#: koval --help
+msgid "Ask for the removal of a plugin's files. A person approves it in KOVAL"
+msgstr "Poproś o usunięcie plików wtyczki. Zatwierdza to człowiek w KOVAL-u"
+
+#: koval --help
+msgid "Ask for a new policy in place of the whole old one. A person approves it in KOVAL"
+msgstr "Poproś o nowe zasady w miejsce całych dotychczasowych. Zatwierdza to człowiek w KOVAL-u"
+
+#: koval --help
+msgid "A language, in the order in which they are asked (repeatable)"
+msgstr "Język, w kolejności, w jakiej mają być pytane (można powtarzać)"
+
+#: koval --help
+msgid "A scanner without which a build fails (repeatable)"
+msgstr "Skaner, bez którego budowanie się nie uda (można powtarzać)"
+
+#: koval --help
+msgid "A build fails when no scanner has read an executable file"
+msgstr "Budowanie się nie uda, gdy pliku wykonywalnego nie przeczytał żaden skaner"
+
+#: koval --help
+msgid "Whose plugins the server takes"
+msgstr "Czyje wtyczki serwer przyjmuje"
+
+#: koval --help
+msgid "Ask to believe a new publisher. Compare the key ids over a second way first"
+msgstr "Poproś o zaufanie nowemu wydawcy. Najpierw porównaj identyfikatory kluczy inną drogą"
+
+#: koval --help
+msgid "The publisher.json of the publisher"
+msgstr "Plik publisher.json tego wydawcy"
+
+#: koval --help
+msgid "Ask to give a publisher new keys that no old key signed, after a theft"
+msgstr "Poproś o nowe klucze dla wydawcy, których nie podpisał żaden stary, po kradzieży"
+
+#: koval --help
+msgid "Ask to take a new file that the publisher signed with the old keys"
+msgstr "Poproś o przyjęcie nowego pliku, który wydawca podpisał starymi kluczami"
+
+#: koval --help
+msgid "The publisher's id"
+msgstr "Identyfikator wydawcy"
+
+#: koval --help
+msgid "The signed file"
+msgstr "Podpisany plik"
+
+#: koval --help
+msgid "Ask to revoke a publisher for good: every plugin of theirs is blocked"
+msgstr "Poproś o unieważnienie wydawcy na stałe: każda jego wtyczka zostanie zablokowana"
 
 #: koval --help
 msgid "Hardware profile of this machine (measured now), or of a saved profile file"

@@ -389,3 +389,22 @@ async fn a_start_does_not_take_what_the_last_one_took() {
     assert!(after.proofs.take(&key.id(), &[1; 24], now() + 505, now() + 500).is_err());
     assert!(after.proofs.take(&key.id(), &[1; 24], now() + 511, now() + 505).is_ok());
 }
+
+/// The same for a request: that it was signed is noted before it is answered,
+/// not only that a part was opened.
+#[tokio::test]
+async fn the_time_of_a_signed_request_is_kept_too() {
+    let n = net().await;
+    let part = open(&n, &computer(&n, "anna").await, "anna", Level::Full).await;
+    let anna = admin(&n, "anna");
+    let (parts, conn) = (&n.factors.parts, n.conn.lock().unwrap());
+    // Longer after the opening than its note reaches ahead.
+    let later = now() + 60;
+    let request = said("GET", "/acts", &anna, "");
+    let proof = part.sign(&request, later).unwrap();
+    let person = crate::db::principal_id_for_test(&conn, "anna");
+    let right = parts.begin(&proof, crate::parts::Sender { person, client: "koval-cli" }, later).and_then(|b| b.finish(&request, later));
+    assert!(parts.take(&conn, &right.ok().unwrap(), ADDRESS, later).is_ok());
+    let until: i64 = conn.query_row("SELECT CAST(value AS INTEGER) FROM server_facts WHERE name = 'proofs_until'", [], |r| r.get(0)).unwrap();
+    assert!(until >= later, "{until} {later}");
+}

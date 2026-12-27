@@ -2,7 +2,7 @@
 //! reads this first, so nothing that differs may be missing: what has no
 //! field of its own here is named in `other`.
 
-use koval_plugin_format::manifest::ManifestData;
+use koval_plugin_format::manifest::{ManifestData, Scope};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +16,10 @@ pub struct Difference {
     pub permissions_gone: Vec<String>,
     pub actions_new: Vec<String>,
     pub actions_gone: Vec<String>,
+    /// There before for one's own things, now for the things of all people.
+    pub actions_wider: Vec<String>,
+    /// New addresses of its interface, and those that answer in another way.
+    pub routes_new: Vec<String>,
     pub files_new: Vec<String>,
     pub files_changed: Vec<String>,
     pub files_gone: Vec<String>,
@@ -66,6 +70,8 @@ pub fn difference(old: &ManifestData, new: &ManifestData) -> Difference {
         permissions_gone: only_in(&names(&old_permissions), &names(&new_permissions)),
         actions_new: only_in(&actions(new), &actions(old)),
         actions_gone: only_in(&actions(old), &actions(new)),
+        actions_wider: new.api.actions.iter().filter(|a| a.scope == Scope::All && old.api.actions.iter().any(|o| o.name == a.name && o.scope != Scope::All)).map(|a| a.name.clone()).collect(),
+        routes_new: new.api.routes.iter().filter(|r| !old.api.routes.contains(r)).map(|r| format!("{} {}", r.method, r.path)).collect(),
         files_new: only_in(&new_paths, &old_paths),
         files_changed: new_files.iter().filter(|(p, d)| old_files.get(*p).is_some_and(|o| o != *d)).map(|(p, _)| p.to_string()).collect(),
         files_gone: only_in(&old_paths, &new_paths),

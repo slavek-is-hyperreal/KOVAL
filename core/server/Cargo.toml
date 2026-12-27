@@ -9,6 +9,7 @@ koval-lang = { path = "../../formats/lang" }
 schema = { path = "../../formats/schema" }
 koval-provenance = { path = "../../formats/provenance" }
 koval-plugin-format = { path = "../../formats/plugin" }
+koval-plugin-check = { path = "../../formats/plugin-check" }
 koval-log = { path = "../../formats/log" }
 koval-source = { path = "../../formats/source" }
 libc = "0.2"
@@ -40,7 +41,5 @@ base64 = "0.22"
 lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
 
 [dev-dependencies]
-# Makes the tokens of the tests, so that src/jwt.rs is not measured by itself.
-jsonwebtoken = { version = "9.3", default-features = false }
 # The stand-in mail server of the tests.
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

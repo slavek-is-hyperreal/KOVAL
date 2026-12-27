@@ -138,6 +138,9 @@ pub fn reload_logged(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &O
     if let Err(e) = crate::acts::follow_file(&conn, &issuer, Some(&in_force), renumbered) {
         eprintln!("role file: who counts as an administrator could not be looked at again: {e}");
     }
+    if let Err(e) = crate::guard::exceptions::follow_file(&conn, &in_force) {
+        eprintln!("role file: exceptions of KOVAL Guard could not be compared with it: {e}");
+    }
     let polish = Lang::find("pl").unwrap_or(Lang::ENGLISH);
     let unwritten = |lang| if written { String::new() } else { "\n".to_string() + &text!("The event log could not be written: this change stands in no line of it.").show(lang) };
     let of = |lang| text!("the role file was read again and is in force.").show(lang) + &unwritten(lang) + "\n" + changes.show_changes(lang).trim_end();

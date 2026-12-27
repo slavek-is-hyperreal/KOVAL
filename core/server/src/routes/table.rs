@@ -174,7 +174,8 @@ pub static ROUTES: &[Route] = &[
     route(GET, "/guard/status", Needs(&[("job.read", OWN)]), NoObject, h!(guard::status_handler)),
     route(GET, "/guard/alerts", Needs(&[("job.read", OWN)]), NoObject, h!(guard::alerts_handler)),
     route(GET, "/guard/exceptions", Needs(&[("job.read", OWN)]), NoObject, h!(guard::exceptions_handler)),
-    route(POST, "/guard/exceptions", Needs(&[("job.create", OWN)]), NoObject, h!(guard::allow_handler)),
+    route(POST, "/guard/exceptions", Needs(&[("guard.allow", OWN)]), NoObject, h!(guard::allow_handler)),
+    // To take back one's own needs no right of its own: it makes nothing weaker.
     route(DELETE, "/guard/exceptions/:id", Needs(&[("job.create", OWN)]), NotFound, h!(guard::end_handler)),
     route(GET, "/build/:id/guard", Needs(&[("job.read", OWN)]), NotFound, h!(guard::build_handler)),
     route(POST, "/plan", Needs(&[("job.plan", OWN)]), NoObject, h!(plan::plan_handler)),
@@ -223,8 +224,8 @@ pub static ROUTES: &[Route] = &[
     route(GET, "/admin/guard/alerts", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(guard::alerts_handler)),
     route(GET, "/admin/guard/exceptions", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(guard::exceptions_handler)),
     // An exception for everybody changes how the builds of others end.
-    route(POST, "/admin/guard/exceptions", Needs(&[("job.cancel", ALL)]), NeedsScopeAll, h!(guard::allow_handler)),
-    route(DELETE, "/admin/guard/exceptions/:id", Needs(&[("job.cancel", ALL)]), NeedsScopeAll, h!(guard::end_handler)),
+    route(POST, "/admin/guard/exceptions", Needs(&[("guard.allow", ALL)]), NeedsScopeAll, h!(guard::allow_handler)),
+    route(DELETE, "/admin/guard/exceptions/:id", Needs(&[("guard.allow", ALL)]), NeedsScopeAll, h!(guard::end_handler)),
     route(GET, "/admin/tokens", Needs(&[("account.read", ALL)]), NeedsScopeAll, h!(tokens::list_tokens_handler)),
     route(DELETE, "/admin/tokens/:id", Needs(&[("account.block", ALL)]), NeedsScopeAll, h!(tokens::delete_token_handler)),
     // Dangerous: as before until KOVAL's own factor is there; then only `POST /acts`.
@@ -465,8 +466,7 @@ async fn job_of(row: &Route, request: &mut Request) -> Option<String> {
 /// Routes whose POST gives a right, starts a job or brings a plugin in.
 fn gives(row: &Route) -> bool {
     let Needs(needs) = row.access else { return false };
-    // To accept an advisory is a right too, whatever action the row names.
-    row.path.ends_with("/guard/exceptions") || needs.iter().any(|n| matches!(n.0, "job.create" | "pair.create" | "invite.write" | "rights.grant" | "plugin.import"))
+    needs.iter().any(|n| matches!(n.0, "job.create" | "guard.allow" | "pair.create" | "invite.write" | "rights.grant" | "plugin.import"))
 }
 
 /// The answer while the event log cannot be written.

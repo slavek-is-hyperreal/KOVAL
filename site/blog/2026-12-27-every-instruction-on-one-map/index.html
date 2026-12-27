@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>2,046 instructions on one map - KOVAL</title>
+<meta name="description" content="KOVAL's new site shows every x86 instruction since 1978 and says whether an old computer can use it. Also when the answer is &quot;no&quot; or &quot;nobody knows&quot;.">
+<link rel="canonical" href="https://koval.slavekm.pl/blog/2026-12-27-every-instruction-on-one-map/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/2026-12-27-every-instruction-on-one-map/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/2026-12-27-every-instruction-on-one-map/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="2,046 instructions on one map - KOVAL">
+<meta property="og:description" content="KOVAL's new site shows every x86 instruction since 1978 and says whether an old computer can use it. Also when the answer is &quot;no&quot; or &quot;nobody knows&quot;.">
+<meta property="og:url" content="https://koval.slavekm.pl/blog/2026-12-27-every-instruction-on-one-map/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css?v=32eed72bca49">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/" aria-current="true">Blog</a></li><li><a href="/pl/blog/2026-12-27-every-instruction-on-one-map/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow"><p class="crumbs"><a href="/blog/">Dev blog</a></p>
+<h1>2,046 instructions on one map</h1>
+<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-27T04:07:00+01:00">27 December 2026, 04:07</time></p>
+<article class="post-body">
+<p>&quot;Will it work on my computer?&quot; The question is simple, and the answer is usually &quot;it depends&quot;. KOVAL's new site tries to say on what.</p>
+<h2>From 1978 to tomorrow</h2>
+<p>PC processors have been learning new instructions since 1978. Intel's catalogue knows 2,046 of them today. The oldest ones are understood by every PC. 228 are only announced, and no processor on sale has them yet.</p>
+<p>All of them are now on <a href="/compat/instructions/">one map</a>. Beside each one stands what happens to it on five kinds of processor, from the Pentium M of 2003 to the Haswell of 2013:</p>
+<ul>
+<li>the processor knows it itself,</li>
+<li>SWARog, KOVAL's plugin for the compiler, puts a few older ones in its place,</li>
+<li>it cannot be done, and why.</li>
+</ul>
+<p>You can walk through the map in the order in which it grew, or <a href="/compat/instructions/a-z/">search from A to Z</a>.</p>
+<h2>Why not 100%</h2>
+<p>On a Core 2 of 2006 a program in C can use 1,362 of these 2,046 instructions. That is two thirds, and it sounds poor.</p>
+<p>But no call that we measured, in any language, asks for 857 of them. Some are for the operating system, some are only announced, some are chosen by the compiler itself. So there is a second number: of the functions that a program in C can call on this processor, 87% build. Both numbers are true. They answer different questions.</p>
+<h2>&quot;Works&quot; and &quot;surely works&quot;</h2>
+<p>That a program builds does not mean yet that it calculates correctly. So the replacement and the real instruction get the same numbers: zeros, infinities, extreme values and random ones. Then we compare every bit.</p>
+<p>&quot;Sure&quot; means that the processor knows the instruction itself, or that the result of the replacement was the same. Where nobody has compared it reliably yet, the site says so. It is a test, not a proof: not every number can be tried. <a href="/compat/how/">How we measure, step by step</a>.</p>
+<h2>What else is new</h2>
+<ul>
+<li><strong>A look made of paper cut-outs</strong>, and Regi: a tired processor that got new teeth from SWARog.</li>
+<li><strong>Question marks</strong> beside difficult words. You do not have to know what a compiler is to read on. All the explanations are also in the <a href="/words/">list of words</a>.</li>
+<li><strong>20 popular programs</strong>: 12 build as they are, 3 need options and 5 do not build yet. Each has its <a href="/compat/#projects">reason</a>.</li>
+</ul>
+<p>There is still no release. What works and what is being built is on the <a href="/roadmap/">roadmap</a>.</p>
+</article>
+<p class="post-links"><a href="/blog/">All posts</a> &middot; <a class="feed" href="/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Atom feed</a> / <a class="feed" href="/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>RSS</a></p></div>
+</main>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/words/">Words explained</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
+</body>
+</html>

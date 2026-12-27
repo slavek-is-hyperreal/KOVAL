@@ -481,6 +481,10 @@ fails with `KV-V0001` (exit 20); each comparison is a `statement.job`,
 
 `koval plugin keygen|pack|sign|check` make, sign and examine `.kovalplugin` files. They work on local files and need no server, token or configuration. How they work and what `check` cannot find: [plugins.md](plugins.md#making-and-examining-a-package-koval-plugin).
 
+`koval admin plugin` works on the plugins of the server. What is dangerous there is only asked for: the answer (`act_asked`) says that nothing has happened yet and `koval` ends with exit 13; the person approves it with `koval approve NUMBER` ([second-factor.md](second-factor.md#dangerous-acts)). Neither `--json` nor a pipe confirms anything.
+
+`koval job download` refuses the result of a build in which a plugin took part that is blocked now (`details.reason` is `blocked_plugin`). `--accept-blocked` takes it all the same, for this one job; the server writes that into its event log.
+
 `koval plugin check` ends with exit 0 (nothing found), 5 (warnings), 20 (errors, also a package that is refused) or 21 (a part was not looked at or cannot be judged); with `--json` it prints one `plugin_check` document whatever the exit code. A file that does not exist is exit 2.
 
 ## 8e. The event log
@@ -590,13 +594,23 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `job wait` | `<job_id> [--timeout <s>] [--interval <s>] [--all]` | (interval default 4) Waits for a job to finish; NDJSON events with `--json`. |
 | `job cancel` | `<job_id> [--all]` | Cancels a queued or running job; `KV-C0002` when it already finished. |
 | `job log` | `<job_id> [--follow] [--raw] [--all]` | Prints the build log; `--follow` streams it live until the job ends (exit 0 done, 1 failed, 5 refused by KOVAL Guard, 10 lost to a restart of the server, 14 cancelled); `--raw` keeps control characters. |
-| `job download` | `<job_id> [--output <dir>] [--extract] [--max-size <mib>] [--max-entries <n>] [--force] [--allow-unsigned] [--all]` | Downloads the result, checks its SHA-256 and, with pinned keys, its signature, optionally unpacks it. |
+| `job download` | `<job_id> [--output <dir>] [--extract] [--max-size <mib>] [--max-entries <n>] [--force] [--allow-unsigned] [--accept-blocked] [--all]` | Downloads the result, checks its SHA-256 and, with pinned keys, its signature, optionally unpacks it. |
 | `webhook create` | `--url <url> --secret-file <file>` | Registers a webhook with a signing secret (one line, at least 32 bytes; `-`: standard input). |
 | `webhook list` | *(none)* | Lists webhook subscriptions. |
 | `webhook delete` | `<id>` | Disables a webhook. |
 | `pgo instrument` | `<project> [--git-ref <ref>] [--profile <file>] [--target <triple>]` | Submits a PGO instrumentation build job (`--git-ref` default `HEAD`; without `--profile` for this machine). |
 | `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiles, merges them and triggers the optimization build. |
 | `verify` | `<artifact> [--bundle <file> \| --job <id> [--all]] [--keys <file> \| --fetch-keys] [--project <url>] [--commit <sha>]` | Verifies both post-quantum signatures, the artifact digest and the log inclusion proof; exit 20 on failure. |
+| `admin plugin list` | | Plugins of the server, publishers, policy (administrators, as all of `admin`). |
+| `admin plugin show` | `<digest>` | One plugin, what is new in it, and what KOVAL found in its files. |
+| `admin plugin import` | `<file>` | Takes a package from the server's import folder; it gets no right by that. Can take minutes. |
+| `admin plugin throw-away`, `disable` | `<digest>` | Throws away what waits; switches off at once. |
+| `admin plugin authorize` | `<digest> [--grant <action>=<role>]...` | **Asks** for consent. |
+| `admin plugin block` | `<digest> --reason <text>` | **Asks** for a block. |
+| `admin plugin remove` | `<digest>` | **Asks** for the removal. |
+| `admin plugin policy` | `[--language <id>]... [--scanner <id>]... [--every-file-scanned]` | **Asks** for this policy in place of the whole old one. |
+| `admin plugin publisher add`, `replace` | `<publisher.json>` | **Asks** to believe a publisher, or new keys of one. |
+| `admin plugin publisher renew`, `revoke` | `<id> <signed file>`, `<id>` | **Asks** to take a signed new file; to revoke a publisher for good. |
 | `plugin keygen` | `--publisher <id> --name <name> --keys <dir>` | Makes the two signing keys of a publisher and `publisher.json`. |
 | `plugin pack` | `<dir> --publisher <file> [--output <dir>]` | One unsigned file from a folder; the same files give the same bytes. |
 | `plugin sign` | `<file> --keys <dir> [--output <dir>]` | Signs a packed file with both post-quantum keys. |

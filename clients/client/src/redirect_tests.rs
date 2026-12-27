@@ -106,7 +106,7 @@ fn api_calls(base: &str) -> Calls {
         ("jobs", api.list_jobs().map(drop)),
         ("log", api.job_log("j").map(drop)),
         ("log stream", api.log_stream("j", None).map(drop)),
-        ("download", api.artifact("j").map(drop)),
+        ("download", api.artifact("j", false).map(drop)),
         ("provenance", api.provenance_bundle("j").map(drop)),
     ]
 }

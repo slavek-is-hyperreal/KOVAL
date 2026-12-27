@@ -538,6 +538,16 @@ fn an_act_is_refused_or_disowned() {
     assert_eq!(v["count"], 0, "{v}");
     let (exit, v) = said(h.koval(&laptop, port, "ada", &["act", "wait", &number, "--json"]));
     assert_eq!((exit, &v["status"]), (Some(5), &json!("refused")), "{v}");
+    // The part that `koval approve` opens for itself ends with it: a server
+    // keeps four of a person, and more would close the one opened by hand.
+    let (_, v) = said(h.koval(&laptop, port, "ada", &["act", "ask", "rights.grant", &eva, "--json"]));
+    let number = number_of(&v);
+    for _ in 0..4 {
+        let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number]), &[("Password", PASSWORD), ("Enter alone", "")]);
+        assert_eq!(exit, Some(0), "{seen}");
+    }
+    let (exit, v) = said(h.koval(&laptop, port, "ada", &["approve", "--json"]));
+    assert_eq!((exit, &v["count"]), (Some(0), &json!(1)), "{v}");
 }
 
 /// Another server behind the same tunnel has the same loopback address, and is

@@ -128,7 +128,7 @@ Limitations:
 - x86 only. The AVX-512 ladder is partial: most of it is lowered since stage 5B, but FP16 arithmetic and AVX512ER are refused; so are AMX and most of AVX10.2 (per feature: [stage5-matrix.md](docs/stage5-matrix.md)).
 - Lowerings cost instructions and speed (for example a software AES round is about 250 to 440 instructions; a `pclmulqdq` is about 215 instructions with 32 multiplies; `pdep`/`pext` with a runtime mask loop over the set bits and are not constant time).
 - Exception flags are not reproduced in general; NaN payloads are outside the exactness claim of some float lowerings (`dpps`).
-- The IR pass cannot see assembly. In `.s` and `.S` files of C and C++ projects and of Rust crates `swarog-as` replaces general-purpose instructions and SSE3 to SSE4.2 ([docs/assembly.md](docs/assembly.md)); AVX and later there and all inline assembly stay; `scan-asm src` finds them.
+- The IR pass cannot see assembly. In `.s` and `.S` files of C and C++ projects and of Rust crates `swarog-as` replaces general-purpose instructions and SSE3 to SSE4.2 ([docs/assembly.md](docs/assembly.md)); in inline assembly the pass replaces blocks of one such instruction; AVX and later and all other blocks stay; `scan-asm src` finds them.
 - Tested on LLVM 18, 19 and 23 only; 20 to 22 build but are not tested, 16 and 17 do not build (see [docs/llvm-versions.md](docs/llvm-versions.md)).
 
 Bugs found by the matrix and the doc cross-check. The first five were fixed on 2026-12-18 and are described, with their regression tests and mutation checks, in [fixes-2026-12.md](../../archive/2026-12-18-fixes-2026-12/fixes-2026-12.md) (dated); the matrix numbers below and in `rust-matrix/RESULTS.md` still show the state **before** the fixes.
@@ -161,7 +161,7 @@ Requirements: an LLVM with its CMake files, `clang`, `opt`, `llc`, `llvm-tblgen`
 One build directory per LLVM major; `LLVM_DIR` selects the LLVM, and the tests of that build use the clang/opt/llc/llvm-tblgen of the same LLVM (never a mix):
 
 ```bash
-cd swarog
+cd plugins/swarog
 cmake -S . -B build-llvm18 -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm -DSDE=$SDE_DIR/sde64
 cmake -S . -B build-llvm23 -DLLVM_DIR=$LLVM23/lib/cmake/llvm -DSDE=$SDE_DIR/sde64
 cmake --build build-llvm23            # -> build-llvm23/SWARogLower-llvm23.so

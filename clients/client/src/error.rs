@@ -96,6 +96,7 @@ pub enum ErrorCode {
     LogDown,
     GuardRefused,
     GuardUnchecked,
+    GuardNoRight,
     Network,
     BadResponse,
     Timeout,
@@ -207,6 +208,9 @@ const CATALOG: &[(ErrorCode, CodeInfo)] = &[
     (ErrorCode::GuardUnchecked, CodeInfo { code: "KV-G0002", name: "guard_unchecked", exit: ExitCode::Policy,
         summary: "KOVAL Guard could not check the program and the policy is \"deny\": the advisories on the server are missing, damaged or too old, or the list of parts cannot be read. Nothing was built.",
         hint: "Look at: koval guard status. An administrator of the server finds the reason with: systemctl status koval-advisories." }),
+    (ErrorCode::GuardNoRight, CodeInfo { code: "KV-G0003", name: "guard_no_right", exit: ExitCode::Auth,
+        summary: "Your roles do not have the right guard.allow, which accepting a known advisory needs (HTTP 403). Building alone does not give it.",
+        hint: "Update the part instead, or ask an administrator of the server: they have this right, and root can give it to a role in the role file (docs/roles.md)." }),
     (ErrorCode::Network, CodeInfo { code: "KV-I0002", name: "network", exit: ExitCode::Infra,
         summary: "The server could not be reached.", hint: "Check the server URL and network." }),
     (ErrorCode::BadResponse, CodeInfo { code: "KV-I0003", name: "bad_response", exit: ExitCode::Infra,
@@ -433,12 +437,23 @@ impl KovalError {
         });
         let body: String = body.trim().chars().take(500).collect();
         let message = if body.is_empty() { format!("server returned HTTP {status}") } else { format!("server returned HTTP {status}: {body}") };
+        // For programs: which refusal it is, and the plugins it is about.
+        let details = parsed.as_ref().filter(|v| v["reason"].is_string()).map(|v| {
+            let mut d = serde_json::json!({ "reason": v["reason"] });
+            if v["plugins"].is_array() {
+                d["plugins"] = v["plugins"].clone();
+            }
+            d
+        });
+        // Some refusals bring their sentence in both languages.
+        let own = parsed.as_ref().and_then(|v| v["text"]["pl"].as_str()).filter(|_| Some(crate::lang::current()) == crate::lang::Lang::find("pl"));
+        let body = own.map_or(body, |t| t.trim().chars().take(500).collect());
         // The server speaks English; the catalogue says what its answer means.
         let text = match body.is_empty() {
             true => text!("{what} (HTTP {status})", what = code.summary(), status),
             false => text!("{what} The server says: {body}", what = code.summary(), body),
         };
-        KovalError { code, message, shown: Box::new(Shown { message: text, hint: None }), hint: None, retry_after_s, http_status: Some(status), details: None, lasting: false }
+        KovalError { code, message, shown: Box::new(Shown { message: text, hint: None }), hint: None, retry_after_s, http_status: Some(status), details, lasting: false }
     }
 }
 

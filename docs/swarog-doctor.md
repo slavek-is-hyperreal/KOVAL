@@ -155,7 +155,7 @@ alternative containing that whole set.
 
 A binary cannot show whether an instruction came from an intrinsic, from the
 compiler's own code generation (a build for the target does not emit it) or
-from inline assembly (never lowered). `lowerable` therefore means "SWARog's
+from inline assembly (only blocks of one instruction from a list are replaced). `lowerable` therefore means "SWARog's
 rules lower every intrinsic of this feature", not a promise for the exact
 site.
 

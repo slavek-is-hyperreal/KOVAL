@@ -244,7 +244,7 @@ pub fn act(signed: &ApiClient, bare: &ApiClient, command: ActCommand) -> Result<
 pub fn asked_human(a: &AskedAct) -> String {
     let text = if koval_client::lang::current().code() == "pl" { &a.text.pl } else { &a.text.en };
     let (number, until) = (one_line(&a.number), one_line(&a.until));
-    let mut out = one_line(text) + "\n" + &tr!("NOTHING HAS HAPPENED YET. Approve it before {until}: koval approve {number}\n", until, number);
+    let mut out = tr!("NOTHING HAS HAPPENED YET. Approve it before {until}: koval approve {number}\n", until, number) + &one_line(text) + "\n";
     if let Some(link) = &a.link {
         out += &tr!("Or in the panel: {link}\n", link = one_line(link));
     }

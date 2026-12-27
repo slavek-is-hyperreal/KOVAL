@@ -30,6 +30,7 @@ pub(crate) struct Net {
     pub dir: std::path::PathBuf,
     /// Added to the time since the computer started, in milliseconds.
     pub later: Arc<std::sync::atomic::AtomicI64>,
+    pub factors: Arc<crate::factors::Service>,
     _jobs: tokio::sync::mpsc::Receiver<crate::queue::Job>,
 }
 
@@ -80,12 +81,12 @@ async fn net_of(started: i64, limit: usize) -> Net {
         rate_limit_limit: limit,
         auth: crate::auth::AuthSettings {
             oidc: Arc::new(crate::oidc::OidcVerifier::new(idp.cfg())),
-            signin: Arc::new(crate::signin::SignIn::default().logged(log.clone()).with_acts(Arc::new(engine)).with_factors(factors)),
+            signin: Arc::new(crate::signin::SignIn::default().logged(log.clone()).with_acts(Arc::new(engine)).with_factors(factors.clone())),
         },
         streams: Default::default(),
         plans: Default::default(),
     };
-    Net { idp, key, app: crate::router(state), conn, log, dir, later, _jobs }
+    Net { idp, key, app: crate::router(state), conn, log, dir, later, factors, _jobs }
 }
 
 impl Net {

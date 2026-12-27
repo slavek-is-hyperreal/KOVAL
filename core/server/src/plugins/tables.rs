@@ -4,18 +4,21 @@
 use super::{By, Refused, State};
 use koval_log::event::{Digest, Entry, Event, Foreign, ForeignKey, Ident, Plugin as LogPlugin, Subject};
 use koval_log::mask::Masker;
+use koval_plugin_check::report::Report;
 use koval_plugin_format::manifest::{Manifest, PluginKind};
 use koval_plugin_format::publisher::Publishers;
 use koval_provenance::keys::{KeyList, KeyState};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha384};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What this server knows of the database, kept in `PRAGMA user_version`. A
 /// server older than its database does not start: it would not know what a
 /// block or a consent means. Raise it with every table or meaning that an
 /// older server must not pass over. 0: before plugins. 1: plugins.
-pub const DATABASE_VERSION: i64 = 1;
+/// 2: findings, which a consent has to show.
+pub const DATABASE_VERSION: i64 = 2;
 
 /// Refuses a database of a newer server, before anything in it is changed;
 /// then makes the tables. The first thing after opening it.
@@ -51,7 +54,8 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             changed_by INTEGER,
             consents INTEGER NOT NULL DEFAULT 0,
             authorized_at INTEGER,
-            blocked_at INTEGER
+            blocked_at INTEGER,
+            findings TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_plugins_id ON plugins(id);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_plugins_in_use ON plugins(id) WHERE state = 'enabled';
@@ -77,6 +81,10 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         );
         CREATE INDEX IF NOT EXISTS idx_job_plugins ON job_plugins(digest);",
     )?;
+    let there: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info('plugins') WHERE name = 'findings')", [], |r| r.get(0))?;
+    if !there {
+        tx.execute_batch("ALTER TABLE plugins ADD COLUMN findings TEXT;")?;
+    }
     tx.execute_batch(&format!("PRAGMA user_version = {DATABASE_VERSION};"))?;
     tx.commit()
 }
@@ -184,6 +192,13 @@ pub fn in_use(conn: &Connection, id: &str) -> Result<Option<Row>, rusqlite::Erro
 /// The manifest and the signature part, as they were signed.
 pub fn papers(conn: &Connection, digest: &str) -> Result<(Vec<u8>, Vec<u8>), rusqlite::Error> {
     conn.query_row("SELECT manifest, signatures FROM plugins WHERE digest = ?1", [digest], |r| Ok((r.get(0)?, r.get(1)?)))
+}
+
+/// What was found in its files at the import, and the SHA-384 of the record.
+/// `None`: nobody has looked, or the record cannot be read.
+pub fn findings(conn: &Connection, digest: &str) -> Result<Option<(Report, String)>, rusqlite::Error> {
+    let text: Option<String> = conn.query_row("SELECT findings FROM plugins WHERE digest = ?1", [digest], |r| r.get(0))?;
+    Ok(text.and_then(|t| Some((serde_json::from_str::<Report>(&t).ok()?.checked(), koval_provenance::hex(&Sha384::digest(t.as_bytes()))))))
 }
 
 /// How many packages wait, and their unpacked bytes.

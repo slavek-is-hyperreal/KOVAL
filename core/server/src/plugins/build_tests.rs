@@ -198,6 +198,52 @@ fn a_blocked_plugin_meets_its_real_jobs() {
     assert_eq!((b.booted()[2..].to_vec(), b.plugins_of(&own).len()), (vec!["c image".to_string()], 0));
 }
 
+/// After an update: what happens to builds when the version in use goes.
+#[test]
+fn after_an_update_the_removed_version_leaves_a_way_on() {
+    let b = builds();
+    let remove = |digest: &str| {
+        let act = acts::form(REMOVE, digest, &json!({"do": "remove"})).unwrap();
+        let seen = b.w.look(&act).unwrap();
+        b.w.apply(&act, &seen).unwrap();
+        english(&seen)
+    };
+    let (old, new) = (b.w.enabled("c", "0.1.0"), b.w.enabled("c", "0.1.1"));
+    // Removing what an update replaced changes no build.
+    assert!(!remove(&old).contains("Afterwards builds of c"));
+    b.w.import("c-0.1.0.kovalplugin").unwrap();
+    b.w.act(PLUGIN, &old, consent()).unwrap();
+    b.w.act(PLUGIN, &new, consent()).unwrap();
+    // The replaced version does not come back by itself, and stops nothing.
+    assert!(remove(&new).contains("Afterwards builds of c run in the server's own image"));
+    assert_eq!(b.w.state(&old), Some(State::Disabled));
+    let own = b.builds();
+    assert_eq!((b.booted(), b.plugins_of(&own).len()), (vec!["c image".to_string()], 0));
+
+    // A version that somebody switched off or blocked still stops them, and both
+    // the act and the build say which one.
+    b.w.import("c-0.1.1.kovalplugin").unwrap();
+    for stop in ["off", "blocked"] {
+        b.w.act(PLUGIN, &old, consent()).unwrap();
+        if stop == "off" {
+            acts::disable(&locked(&b.w.conn), &old, ADMIN, NOW).unwrap();
+        } else {
+            b.w.act(REMOVE, &old, block()).unwrap();
+        }
+        if b.w.state(&new) == Some(State::Removed) {
+            b.w.import("c-0.1.1.kovalplugin").unwrap();
+        }
+        b.w.act(PLUGIN, &new, consent()).unwrap();
+        assert!(remove(&new).contains("Afterwards builds of c fail, because of the version 0.1.0"), "{stop}");
+        b.refuses("c 0.1.0");
+    }
+    // Off or blocked itself, the version in use stops them too.
+    b.w.import("c-0.1.1.kovalplugin").unwrap();
+    b.w.act(PLUGIN, &new, consent()).unwrap();
+    acts::disable(&locked(&b.w.conn), &new, ADMIN, NOW).unwrap();
+    b.refuses("switched off");
+}
+
 #[test]
 fn a_block_stops_the_build_that_runs() {
     let b = builds();

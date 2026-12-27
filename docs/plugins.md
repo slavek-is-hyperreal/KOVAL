@@ -118,6 +118,25 @@ for common signs and is not an analysis. A program that does its harm only in on
 case, or that hides what it does, can pass. `pack` does not look inside the root
 image or drives: run `check`. The VM is the protection, not this command.
 
+## What the server looks at
+
+At every import the server looks into the package as `koval plugin check` does,
+and the text of the consent shows what it found: errors first, then warnings,
+then counts beside those of the version in use. It also names every part of the
+manifest that decides what the plugin can do or needs. A finding refuses
+nothing: the person decides.
+
+- The images are unpacked in one sandbox (`bwrap`, `unsquashfs`) and read in
+  another, which sees only these files, has no network and can write nothing.
+- What could not be unpacked or read is said ("not all could be judged"), never
+  passed over. Without `unsquashfs` on the server that holds for every image.
+- An import has a time that grows with the package, 14 minutes in all for one
+  of 2 GiB. No other import runs meanwhile, and nothing can be thrown away. When
+  the look runs out of time, the consent says that not all could be judged.
+- The consent holds for the findings that were shown: when the record changes in
+  between, nothing is done.
+- The limits are those of the command: it is a hint for a person, no proof.
+
 ## A plugin in a build
 
 What works: an enabled plugin of the kind `language` whose id is `c` or `rust`
@@ -133,8 +152,10 @@ warning, and it is not cached.
   result is not given out or reused afterwards. The plugin's digest is in the
   cache key and in the [signed statement](provenance.md).
 - Off or blocked, it does not quietly give way to the server's own image: builds
-  of the language fail with `KV-B0013` until a version is authorized or the
-  plugin is removed.
+  of the language fail with `KV-B0013` until a version is authorized or this one
+  is removed. Then the server's own image is used again. A version that an
+  update replaced stops nothing and does not come back by itself; whoever wants
+  it again authorizes it. The text of a removal says which of these follows.
 - It must ask for `source.read`, `hardware.read` and `output.write`, use the
   `fetch` and `flags` of the built-in language, and need no more memory than
   `KOVAL_FC_MEM_MIB`. Its `detect`, `targets`, `options`, `hooks`,

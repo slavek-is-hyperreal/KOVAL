@@ -3,6 +3,7 @@
 
 use koval_client::lang;
 use koval_client::{tr, word};
+use koval_plugin_check::say::{self, quoted, quoted_path};
 use koval_plugin_check::{Checked, Finding, Level, Older, COUNTED, SINGLE};
 use koval_plugin_format::manifest::PluginKind;
 use koval_plugin_format::text::clean_line;
@@ -224,21 +225,7 @@ impl Report {
                 continue;
             }
             let count = if *kind == "address" { self.hosts } else { self.totals.get(kind).copied().unwrap_or(0).max(of.len()) };
-            let name = match *kind {
-                "network_imports" => word!("import network functions"),
-                "dlopen" => word!("load code (dlopen)"),
-                "ptrace" => word!("trace programs (ptrace)"),
-                "mount" => word!("mount file systems"),
-                "unknown_syscall" => word!("unreadable system calls"),
-                "other_machine" => word!("for another processor, not examined"),
-                "key_in_program" => word!("private key text inside a program"),
-                "setid" => word!("set-user-id or set-group-id"),
-                "fetcher" => word!("fetch from the network"),
-                "unpackaged" => word!("in no distribution package"),
-                "omitted" => word!("files with more findings than listed"),
-                "changed_file" => word!("new or changed files"),
-                _ => word!("servers not in sends_to"),
-            };
+            let name = say::counted(kind).show(lang::current());
             let listed = of.iter().filter(|f| f.package == Some(true)).count();
             let listed = if listed > 0 && *kind != "address" { format!(" ({listed})") } else { String::new() };
             parts.push(format!("{name}: {count}{listed}"));
@@ -253,27 +240,6 @@ impl Report {
             }
         }
     }
-}
-
-/// A value from outside, short, in quotes it cannot close.
-fn quoted(s: &str) -> String {
-    let s = s.replace('"', "'");
-    let count = s.chars().count();
-    let short = if count > 60 {
-        // The end of a path says more than its start.
-        let tail: String = s.chars().skip(count - 28).collect();
-        format!("{}...{}", clean_line(&s, 28), clean_line(&tail, 28))
-    } else {
-        clean_line(&s, 60)
-    };
-    format!("\"{short}\"")
-}
-
-/// A path of an image: what is not ASCII is shown by its number, so that no
-/// name looks like another.
-fn quoted_path(s: &str) -> String {
-    let plain: String = s.chars().map(|c| if c.is_ascii() { c.to_string() } else { c.escape_unicode().to_string() }).collect();
-    quoted(&plain)
 }
 
 /// Columns of a character, rather too many than too few.
@@ -336,74 +302,7 @@ fn line(out: &mut String, head: &str, body: &str) {
 }
 
 fn sentence(f: &Finding) -> String {
-    let file = match f.line {
-        Some(n) => format!("{}:{n}", quoted_path(&f.file)),
-        None => quoted_path(&f.file),
-    };
-    let value = quoted(&f.value);
-    let said = match f.code {
-        "refused" => tr!("KOVAL does not take this package: {why}", why = f.text.as_ref().map_or_else(|| f.value.clone(), |t| t.show(lang::current()))),
-        "private_key" => tr!("a private key is inside: {file}", file),
-        "entry_missing" => tr!("the program that KOVAL would start is not in the image: {file}", file),
-        "no_pass_hook" => tr!("no file on the drive is an LLVM pass plugin, though the plugin promises one for LLVM {value}", value),
-        "wrong_llvm" => tr!("the pass plugin {file} is for another LLVM than promised (promised / found: {value})", file, value),
-        "unknown_llvm" => tr!("it cannot be told for which LLVM the pass plugin {file} was built (promised: {value})", file, value),
-        "other_plugin" => tr!("this is another plugin than the one compared with, {value}", value),
-        "publisher_changed" => tr!("ANOTHER PUBLISHER than before, which was {value}: an id belongs to its first publisher", value),
-        "new_keys" => tr!("signed with other keys than the older version"),
-        "older_version" => tr!("NOT NEWER than the version compared with, {value}", value),
-        "unsigned" => tr!("not signed"),
-        "signer_not_checked" => tr!("the signer was not checked"),
-        "not_read" => match f.value.as_str() {
-            "older" => tr!("the older version was not fully looked at, so \"new\" may be wrong"),
-            "not_squashfs" => tr!("NOT LOOKED AT, it is not a squashfs image: {file}", file),
-            "no_tools" => tr!("NOT LOOKED AT, bwrap and unsquashfs are needed (packages bubblewrap, squashfs-tools): {file}", file),
-            "no_sandbox" => tr!("NOT LOOKED AT, the sandbox (bwrap) cannot start here: {file}", file),
-            "too_large" => tr!("NOT LOOKED AT, it is too large to unpack here: {file}", file),
-            "partly" => tr!("only PARTLY LOOKED AT, some of it could not be unpacked or read: {file}", file),
-            _ => tr!("NOT LOOKED AT, it could not be unpacked: {file}", file),
-        },
-        "not_judged" => match f.value.as_str() {
-            "too_large" => tr!("NOT JUDGED, too large to read here: {file}", file),
-            "total" => tr!("NOT JUDGED, the package holds more than is read; from here: {file}", file),
-            "limit" => tr!("NOT JUDGED, the reading stopped at a limit of memory or time: much was not looked at"),
-            "format" => tr!("NOT JUDGED, a program of a form that cannot be read: {file}", file),
-            "symbols" => tr!("NOT JUDGED, the program's symbol tables disagree or are cut: {file}", file),
-            "overlap" => tr!("NOT JUDGED, the program's executable parts overlap or are cut: {file}", file),
-            "trailing" => tr!("NOT JUDGED, there are bytes after the end of the file system: {file}", file),
-            "attributes" => tr!("NOT JUDGED, extended file attributes (such as capabilities) are not read: {file}", file),
-            _ => tr!("NOT JUDGED, it could not be read: {file}", file),
-        },
-        "entry_network" => tr!("the program that KOVAL starts uses the network: {file}", file),
-        "preload" => tr!("every program is made to load a library named in {file}", file),
-        "no_package_list" => tr!("the image has no list of its packages"),
-        "script_address" => tr!("a script that uses the network names {value}, not in sends_to: {file}", value, file),
-        "fetch_script" => tr!("a script starts {value}: {file}", value, file),
-        "eval_decoded" => tr!("a script runs text that it decodes: {file}", file),
-        "raw_syscall" => tr!("network system call past the C library, number {value}: {file}", value = clean_line(&f.value, 60), file),
-        "packed" => tr!("packed, or without section table, so it cannot be read: {file}", file),
-        "c_library" => tr!("network system calls in a file that exports what a C library exports: {file}", file),
-        "new_permission" => tr!("asks for a new permission: {value}", value),
-        "new_destination" => tr!("sends to a new or wider place: {value}", value),
-        "new_action" => tr!("a new or wider action: {value}", value),
-        "new_route" => tr!("a new or changed route: {value}", value),
-        "changed_field" => tr!("the manifest changed in: {value}", value),
-        "removed_file" => tr!("a file of the older version is gone: {value}", value),
-        "omitted" => tr!("more than are listed ({value}) in {file}", value, file),
-        "network_imports" => tr!("imports network functions: {file}", file),
-        "dlopen" => tr!("loads code while running: {file}", file),
-        "ptrace" => tr!("can trace other programs: {file}", file),
-        "mount" => tr!("can mount file systems: {file}", file),
-        "unknown_syscall" => tr!("system calls with a number that cannot be read: {file}", file),
-        "other_machine" => tr!("code for another processor: {file}", file),
-        "setid" => tr!("set-user-id or set-group-id: {file}", file),
-        "fetcher" => tr!("fetches from the network: {file}", file),
-        "unpackaged" => tr!("in no distribution package: {file}", file),
-        "address" => tr!("address {value} in {file}", value, file),
-        "key_in_program" => tr!("private key text inside a program: {file}", file),
-        "changed_file" => tr!("new or changed: {file}", file),
-        _ => format!("{} {file} {value}", f.code),
-    };
+    let said = say::sentence(f).show(lang::current());
     if f.new == Some(false) {
         said + " " + word!("(was there before)")
     } else {
