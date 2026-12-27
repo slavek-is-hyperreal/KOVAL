@@ -3,7 +3,7 @@
 //! image. The kernel of the VMs, Firecracker and the Rust compiler are named with
 //! their versions; the data here do not speak of them.
 //!
-//! Debian lists every weakness, also the thousand of a fresh image that it has
+//! Debian lists every weakness, also the hundreds of a fresh image that it has
 //! not repaired. Only one that has a repair is an alert: a new image ends it. The
 //! others are counted.
 //!

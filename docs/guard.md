@@ -97,7 +97,7 @@ the builds of others sees the answer apart from the builds, under **Server** in 
 
 - **Alert:** a known vulnerability for which Debian has a repair. New images end it ([deployment-firecracker.md](deployment-firecracker.md)). It is told
   once: event log and webhook to administrators (`guard.server_alert`).
-- **Only counted:** what Debian lists and has not repaired. A new image changes nothing about it; a fresh one has about a thousand of these.
+- **Only counted:** what Debian lists and has not repaired. A new image changes nothing about it; a fresh one has some hundred of these.
 - **Named with their version and not compared:** the kernel of the VMs, Firecracker, the Rust compiler with its LLVM. The data here do not speak of
   them. Look for newer versions yourself.
 - Not looked at: the images of plugins, SWARog, and the programs of the host.

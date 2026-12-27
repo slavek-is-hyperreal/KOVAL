@@ -685,6 +685,10 @@ msgid "      and {count} more\n"
 msgstr "      i jeszcze {count}\n"
 
 #: clients/cli/src/guard.rs
+msgid "Has the name and version of a MALICIOUS PACKAGE: {part}"
+msgstr "Ma nazwę i wersję ZŁOŚLIWEGO PAKIETU: {part}"
+
+#: clients/cli/src/guard.rs
 msgid "MALICIOUS PACKAGE {part}"
 msgstr "ZŁOŚLIWY PAKIET {part}"
 
@@ -707,6 +711,14 @@ msgstr "Używają tego tylko testy projektu: nie trafia do programu."
 #: clients/cli/src/guard.rs
 msgid "allowed until {until}: {reason}"
 msgstr "dopuszczone do {until}: {reason}"
+
+#: clients/cli/src/guard.rs
+msgid "Look where this copy comes from. If it is that package: remove it, and examine a machine that ran it."
+msgstr "Sprawdź, skąd jest ta kopia. Jeśli to ten pakiet: usuń go i zbadaj komputer, na którym działał."
+
+#: clients/cli/src/guard.rs
+msgid "Repaired in {to}. Whether this copy is, only its source shows."
+msgstr "Naprawione w {to}. Czy ta kopia też, widać tylko w jej źródle."
 
 #: clients/cli/src/guard.rs
 msgid "Remove it. It cannot be allowed. A machine that ran it should be examined."
@@ -745,6 +757,10 @@ msgid " and {count} more"
 msgstr " i jeszcze {count}"
 
 #: clients/cli/src/guard.rs
+msgid "    Account: {who}\n"
+msgstr "    Konto:   {who}\n"
+
+#: clients/cli/src/guard.rs
 msgid ""
 "{id}  {state}\n"
 "    Program: {program}\n"
@@ -753,6 +769,50 @@ msgstr ""
 "{id}  {state}\n"
 "    Program:    {program}\n"
 "    Budowania:  {builds}{more}\n"
+
+#: clients/cli/src/guard.rs
+msgid "no known vulnerability with a repair in {count} packages of its build images"
+msgstr "żadnej znanej podatności z gotową poprawką w pakietach obrazów budowania (pakietów: {count})"
+
+#: clients/cli/src/guard.rs
+msgid "{count} known vulnerabilities that have a repair: build new images (docs/deployment-firecracker.md)"
+msgstr "znane podatności z gotową poprawką: {count}; zbuduj nowe obrazy (docs/deployment-firecracker.md)"
+
+#: clients/cli/src/guard.rs
+msgid "Server:"
+msgstr "Serwer:"
+
+#: clients/cli/src/guard.rs
+msgid "and {count} more: koval guard status --json"
+msgstr "i jeszcze {count}: koval guard status --json"
+
+#: clients/cli/src/guard.rs
+msgid "{count} more are known and not repaired by Debian; new images change nothing about them"
+msgstr "znane i jeszcze nienaprawione przez Debiana: {count}; nowe obrazy nic tu nie zmienią"
+
+#: clients/cli/src/guard.rs
+msgid "image for C and C++"
+msgstr "obraz dla C i C++"
+
+#: clients/cli/src/guard.rs
+msgid "image for Rust"
+msgstr "obraz dla Rusta"
+
+#: clients/cli/src/guard.rs
+msgid "kernel of the VMs"
+msgstr "jądro maszyn wirtualnych"
+
+#: clients/cli/src/guard.rs
+msgid "{name}: could not be read: {why}"
+msgstr "{name}: nie udało się odczytać: {why}"
+
+#: clients/cli/src/guard.rs
+msgid "{name}: {count} packages"
+msgstr "{name}: pakietów: {count}"
+
+#: clients/cli/src/guard.rs
+msgid "{name}: not compared, look for a newer version yourself"
+msgstr "{name}: nie porównano, sprawdź samodzielnie, czy jest nowsza wersja"
 
 #: clients/cli/src/guard.rs
 msgid "off: nothing is checked unless a build or a project asks for it"
@@ -775,8 +835,8 @@ msgid "{name}: {count} entries"
 msgstr "{name}: wpisów {count}"
 
 #: clients/cli/src/guard.rs
-msgid "{name}: {count} entries, not compared with anything yet"
-msgstr "{name}: wpisów {count}, na razie z niczym nieporównywane"
+msgid "{name}: {count} entries, for what the server itself runs"
+msgstr "{name}: wpisów: {count}, dla tego, czego używa sam serwer"
 
 #: clients/cli/src/guard.rs
 msgid "Newest:"
@@ -839,8 +899,8 @@ msgid "Builds:"
 msgstr "Budowania:"
 
 #: clients/cli/src/guard.rs
-msgid "{count} of your builds are from before Guard; nothing is known about their parts"
-msgstr "Twoje budowania sprzed Guarda: {count}; nic nie wiadomo o ich częściach"
+msgid "{count} of your builds have no list of parts here: they are from before Guard, or old and replaced by newer ones"
+msgstr "twoje budowania bez listy części: {count}; są sprzed Guarda albo stare i zastąpione nowszymi"
 
 #: clients/cli/src/guard.rs
 msgid "  Known today (compared on {date}); at the time of the build it was: {then}\n"

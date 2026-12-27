@@ -332,7 +332,7 @@ impl In {
             None => String::new(),
             Some(Said::Checking) => self.say(text!("The newest commit is being fetched and compared. Nothing is built.")),
             Some(Said::Checked { commit, report }) => {
-                let mut lines = vec![format!("{} {}", self.say(text!("Newest commit {commit}:", commit = clean(commit, 12))), self.verdict(report).0)];
+                let mut lines = vec![format!("{} {}", self.say(text!("Newest commit {commit}:", commit = clean(&commit.chars().take(12).collect::<String>(), 12))), self.verdict(report).0)];
                 lines.extend(self.findings(report));
                 lines.join("\n")
             }
@@ -557,7 +557,7 @@ mod tests {
         let a = GuardAlert { id: "GA-00000001".into(), finding: finding(), owner: Some("7 x".into()), ..Default::default() };
         let g = State { picked: Some(row_id(&a)), alerts: vec![a], said: Some(Said::Checked { commit: "abc".into(), report: Default::default() }), ..Default::default() };
         let all = format!("{:?}{:?}{:?}", l.one(&g), l.list(&g), facts(&status(Some(GuardReport { verdict: "found".into(), ..Default::default() })), l.0));
-        for english in ["Program", "Person", "Severity", "Newest", "commit Cargo.lock and", "Policy", "advisories", "Refresh", "Allow", "Loading", "not rated", "update "] {
+        for english in ["Says", "Person", "Severity", "Newest", "commit Cargo.lock and", "Policy", "advisories", "Refresh", "Allow", "Loading", "not rated", "update "] {
             assert!(!all.contains(english), "{english}: {all}");
         }
         assert!(all.contains("Odśwież") && all.contains("\"gd_table\": String(\"pl\")"), "{all}");
