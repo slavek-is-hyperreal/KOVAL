@@ -65,7 +65,10 @@ msgid ""
 "Imported: {id} {version}, {state}.\n"
 "What KOVAL found in its files: {result}\n"
 "Look at it: koval admin plugin show {digest}\n"
-msgstr "Zaimportowano: {id} {version}, {state}.\nCo KOVAL znalazł w jej plikach: {result}\nObejrzyj ją: koval admin plugin show {digest}\n"
+msgstr ""
+"Zaimportowano: {id} {version}, {state}.\n"
+"Co KOVAL znalazł w jej plikach: {result}\n"
+"Obejrzyj ją: koval admin plugin show {digest}\n"
 
 #: clients/cli/src/adminplugin.rs
 msgid "Thrown away: {digest}\n"
