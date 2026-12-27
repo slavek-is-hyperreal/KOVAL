@@ -499,9 +499,11 @@ Value *permuteBytes(Ctx &X, ArrayRef<Value *> Sources, Value *Idx) {
       return B.CreateShuffleVector(All, M);
   }
   SmallVector<Value *, 8> Table;
-  for (Value *S : Sources)
+  for (Value *S : Sources) {
+    S = frozenTable(B, S);
     for (unsigned K = 0; K < N / 16; ++K)
       Table.push_back(piece(B, S, 16 * K, 16));
+  }
   unsigned Width = intWidth(X);
   return chunked(B, {Idx}, Width, [&](ArrayRef<Value *> P) -> Value * {
     Value *I = B.CreateAnd(P[0], splatOf(P[0], Top));
@@ -539,7 +541,7 @@ Value *laneByteIndex(IRBuilder<> &B, Value *Index) {
 // ctrl[J] & 63, wrapping around.
 Value *lowerMultishift(Ctx &X) {
   IRBuilder<> &B = X.B;
-  Value *C = bitsAs(B, X.arg(0), 8), *D = bitsAs(B, X.arg(1), 8);
+  Value *C = bitsAs(B, X.arg(0), 8), *D = frozenTable(B, bitsAs(B, X.arg(1), 8));
   Value *R = chunked(B, {C, D}, 128, [&](ArrayRef<Value *> P) -> Value * {
     Value *Ctl = B.CreateAnd(P[0], splatOf(P[0], 63));
     if (X.T.has("ssse3") && !genericOnly()) {
@@ -587,7 +589,7 @@ Value *lowerMultishift(Ctx &X) {
 // vpshufbitqmb(data, ctrl): mask bit J is bit ctrl[J] & 63 of the quadword of data of byte J.
 Value *lowerShufBitQMB(Ctx &X) {
   IRBuilder<> &B = X.B;
-  Value *D = bitsAs(B, X.arg(0), 8), *C = bitsAs(B, X.arg(1), 8);
+  Value *D = frozenTable(B, bitsAs(B, X.arg(0), 8)), *C = bitsAs(B, X.arg(1), 8);
   Value *R = chunked(B, {D, C}, 128, [&](ArrayRef<Value *> P) -> Value * {
     Value *Ctl = B.CreateAnd(P[1], splatOf(P[1], 63));
     Value *Bytes;

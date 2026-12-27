@@ -161,7 +161,7 @@ Requirements: an LLVM with its CMake files, `clang`, `opt`, `llc`, `llvm-tblgen`
 One build directory per LLVM major; `LLVM_DIR` selects the LLVM, and the tests of that build use the clang/opt/llc/llvm-tblgen of the same LLVM (never a mix):
 
 ```bash
-cd swarog
+cd plugins/swarog
 cmake -S . -B build-llvm18 -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm -DSDE=$SDE_DIR/sde64
 cmake -S . -B build-llvm23 -DLLVM_DIR=$LLVM23/lib/cmake/llvm -DSDE=$SDE_DIR/sde64
 cmake --build build-llvm23            # -> build-llvm23/SWARogLower-llvm23.so

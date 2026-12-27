@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>2046 instrukcji na jednej mapie - KOVAL</title>
+<meta name="description" content="Nowa strona KOVAL-a pokazuje każdą instrukcję x86 od 1978 roku i mówi, czy da się jej użyć na starym komputerze. Także wtedy, gdy odpowiedź brzmi „nie” albo „nie wiadomo”.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/blog/2026-12-27-every-instruction-on-one-map/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/blog/2026-12-27-every-instruction-on-one-map/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/blog/2026-12-27-every-instruction-on-one-map/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="pl_PL">
+<meta property="og:title" content="2046 instrukcji na jednej mapie - KOVAL">
+<meta property="og:description" content="Nowa strona KOVAL-a pokazuje każdą instrukcję x86 od 1978 roku i mówi, czy da się jej użyć na starym komputerze. Także wtedy, gdy odpowiedź brzmi „nie” albo „nie wiadomo”.">
+<meta property="og:url" content="https://koval.slavekm.pl/pl/blog/2026-12-27-every-instruction-on-one-map/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-pl.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: na komputer, który masz">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css?v=32eed72bca49">
+</head>
+<body>
+<a class="skip" href="#main">Przejdź do treści</a>
+<header>
+  <a class="logo" href="/pl/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/pl/start/">Zacznij</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/pl/start/">Zacznij</a></li><li><a href="/pl/compat/">Czy zadziała?</a></li><li><a href="/pl/trust/">Bezpieczeństwo</a></li><li><a href="/pl/blog/" aria-current="true">Blog</a></li><li><a href="/blog/2026-12-27-every-instruction-on-one-map/" hreflang="en" lang="en">English</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow"><p class="crumbs"><a href="/pl/blog/">Blog deweloperski</a></p>
+<h1>2046 instrukcji na jednej mapie</h1>
+<p class="byline">Sławek Majcher &middot; <time datetime="2026-12-27T04:07:00+01:00">27 grudnia 2026, 04:07</time></p>
+<article class="post-body">
+<p>„Czy to zadziała na moim komputerze?” To proste pytanie, a odpowiedź zwykle brzmi „to zależy”. Nowa strona KOVAL-a próbuje powiedzieć, od czego.</p>
+<h2>Od 1978 roku do jutra</h2>
+<p>Procesory w pecetach uczą się nowych instrukcji od 1978 roku. Katalog Intela zna ich dziś 2046. Najstarsze rozumie każdy pecet. 228 jest dopiero zapowiedzianych i nie ma ich jeszcze żaden procesor w sprzedaży.</p>
+<p>Wszystkie są teraz na <a href="/pl/compat/instructions/">jednej mapie</a>. Przy każdej stoi, co się z nią stanie na pięciu rodzajach procesorów, od Pentium M z 2003 roku po Haswella z 2013:</p>
+<ul>
+<li>procesor sam ją zna,</li>
+<li>SWARog, wtyczka KOVAL-a do kompilatora, wstawia w jej miejsce kilka starszych,</li>
+<li>nie da się i wiadomo dlaczego.</li>
+</ul>
+<p>Mapę można przejść po kolei, tak jak rosła, albo <a href="/pl/compat/instructions/a-z/">szukać od A do Z</a>.</p>
+<h2>Dlaczego nie 100%</h2>
+<p>Na Core 2 z 2006 roku program w C może użyć 1362 z tych 2046 instrukcji. To dwie trzecie i brzmi słabo.</p>
+<p>Tyle że o 857 instrukcji nie prosi żadne wywołanie, które zmierzyliśmy, w żadnym języku. Jedne są dla systemu operacyjnego, inne dopiero zapowiedziane, jeszcze inne wybiera sam kompilator. Dlatego jest też druga liczba: z funkcji, które program w C może na tym procesorze wywołać, buduje się 87%. Obie są prawdziwe. Odpowiadają na inne pytania.</p>
+<h2>„Działa” i „na pewno działa”</h2>
+<p>To, że program się zbuduje, nie znaczy jeszcze, że policzy dobrze. Dlatego zamiennik i prawdziwa instrukcja dostają te same liczby: zera, nieskończoności, wartości skrajne i losowe. Potem porównujemy każdy bit.</p>
+<p>„Pewne” znaczy, że procesor sam zna instrukcję albo że wynik zamiennika był taki sam. Gdy nikt tego jeszcze pewnie nie porównał, strona mówi to wprost. To test, a nie dowód: wszystkich liczb nie da się sprawdzić. <a href="/pl/compat/how/">Jak to mierzymy, krok po kroku</a>.</p>
+<h2>Co jeszcze jest nowe</h2>
+<ul>
+<li><strong>Wygląd z wycinanki</strong> i Regi: zmęczony procesor, któremu SWARog wstawił nowe zęby.</li>
+<li><strong>Znaki zapytania</strong> przy trudnych słowach. Nie trzeba wiedzieć, co to jest kompilator, żeby czytać dalej. Wszystkie wyjaśnienia są też w <a href="/pl/words/">słowniczku</a>.</li>
+<li><strong>20 popularnych programów</strong>: 12 buduje się bez niczego, 3 potrzebują opcji, a 5 jeszcze się nie buduje. Przy każdym stoi <a href="/pl/compat/#projects">powód</a>.</li>
+</ul>
+<p>Wydania nadal nie ma. Co działa, a co dopiero powstaje, jest na <a href="/pl/roadmap/">roadmapie</a>.</p>
+</article>
+<p class="post-links"><a href="/pl/blog/">Wszystkie wpisy</a> &middot; <a class="feed" href="/pl/blog/feed.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor"><ellipse cx="8" cy="8" rx="7" ry="2.8"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="7" ry="2.8" transform="rotate(120 8 8)"/></g><circle cx="8" cy="8" r="1.4" fill="currentColor"/></svg>Kanał Atom</a> / <a class="feed" href="/pl/blog/rss.xml"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7a7 7 0 0 1 7 7"/><path d="M2 2.5A11.5 11.5 0 0 1 13.5 14"/></g><circle cx="3.5" cy="12.5" r="1.5" fill="currentColor"/></svg>Kanał RSS</a></p></div>
+</main>
+<footer>
+<ul><li><a href="/pl/roadmap/">Roadmapa</a></li><li><a href="/pl/help/">Pomoc i zgłoszenia</a></li><li><a href="/pl/brand/">Księga znaku</a></li><li><a href="/pl/words/">Słowniczek</a></li><li><a href="/pl/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a> (po angielsku)</li></ul>
+<p>Inne projekty</p><ul class="others"><li><a href="https://slavekm.pl/pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a></li></ul>
+<p>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.</p>
+</footer>
+</body>
+</html>

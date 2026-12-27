@@ -75,17 +75,6 @@ def dictionary(l):
         "Nikt nie musi znać tych słów. Tu stoją po ludzku, tak samo jak pod każdym znakiem zapytania na tej stronie."), one)
 
 
-def style():
-    with open(os.path.join(F.BRAND, "tokens.css"), encoding="utf-8") as f:
-        tokens = f.read()
-    # without the fixed appearances, which only the brand book needs
-    tokens = re.sub(r"^\.koval-(light|dark) \{.*?^\}\n", "", tokens, flags=re.S | re.M)
-    with open(os.path.join(F.HERE, "src", "style.css"), encoding="utf-8") as f:
-        own = f.read()
-    own = re.sub(r"\{\{edge:([^}]+)\}\}", lambda m: F.edge(m.group(1)), own)
-    return "/* Made by site/pages/pages.py from docs/brand/tokens.json and site/pages/src/style.css. */\n" + re.sub(r"/\*.*?\*/\n?", "", tokens, flags=re.S) + own
-
-
 def share(l):
     """1200 x 630: one sheet, the same words as the home page, the logo small and straight."""
     K = F.K
@@ -97,7 +86,7 @@ def share(l):
 
 
 def files():
-    out = {"style.css": style()}
+    out = {"style.css": F.style()}
     for name in PICTURES:
         out["img/%s.svg" % name] = brand(name)
     for l in (0, 1):

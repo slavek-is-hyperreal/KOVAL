@@ -203,7 +203,8 @@ static cl::opt<int> OptDbgBaMut(
     "swarog-debug-review-mutation", cl::Hidden,
     cl::desc("MUTATION TEST ONLY (test/groups/badactor-mutation.sh): 150 the rounding constant is visible, 151 no "
              "feature of another alternative, 152 a minus of the target is not written, 153 fast-math attributes stay, "
-             "154 constants stay visible (LLVM 18), 155 256-bit min and max as compare and select, 156 wide variable arguments stay direct"),
+             "154 constants stay visible (LLVM 18), 155 256-bit min and max as compare and select, 156 wide variable arguments stay direct, "
+             "157 a feature implied by another one is lost, 158 the table of a run-time shuffle is not frozen"),
     cl::init(0));
 static cl::opt<int> OptDbgF512Mut(
     "swarog-debug-f512-mutation", cl::Hidden,
@@ -284,6 +285,7 @@ struct TargetInfo {
   std::string CPU;
   StringSet<> Features; // without the leading '+'
   std::vector<std::string> Sorted;
+  std::vector<std::string> Extra;   // features that CPU does not bring: only the function attributes can
   std::vector<std::string> Without; // taken away from the CPU by the explicit feature list
   bool has(StringRef F) const { return Features.count(F); }
   void finish() {
@@ -436,6 +438,11 @@ TargetInfo makeTarget(StringRef CPUIn, StringRef ExplicitFeaturesIn,
     if (K.size() > 1 && K[0] == '-' && K != "-rdtscp" && !T.has(StringRef(K).drop_front()))
       T.Without.push_back(K.substr(1));
   T.finish();
+  TargetInfo Bare;
+  targetFromMC(Bare, CPU, "", TT, nullptr);
+  for (const std::string &F : T.Sorted)
+    if (F != "rdtscp" && !Bare.has(F))
+      T.Extra.push_back(F);
   return T;
 }
 
@@ -646,6 +653,15 @@ SmallVector<int, 16> constantIndex(Value *Idx, unsigned N, unsigned ZeroBit) {
   return M;
 }
 
+// The table of a run-time shuffle whose lowering reads every element and masks away those not asked for. In LLVM
+// and/or with a poison element is poison, although the instruction (and shufflevector) ignores an element that no
+// index selects: a frozen table has some value there.
+Value *frozenTable(IRBuilder<> &B, Value *V) {
+  if (auto *C = dyn_cast<Constant>(V); C && !C->containsUndefOrPoisonElement() && !isa<UndefValue>(C))
+    return V;
+  return OptDbgBaMut == 158 || isa<FreezeInst>(V) ? V : B.CreateFreeze(V);
+}
+
 // OR over K of P[K] where D == K, with D = index ^ position. No address and no branch depends
 // on the index: the native instructions are constant time, and code relies on that.
 Value *selectXorPerm(IRBuilder<> &B, ArrayRef<Value *> P, Value *D) {
@@ -686,6 +702,7 @@ Value *pshufb128(Ctx &X, Value *A, Value *S) {
   }
   if (auto M = constantIndex(S, 16, 0x80); !M.empty())
     return shuf(B, A, Constant::getNullValue(VT), M);
+  A = frozenTable(B, A);
   Type *W = vty(B.getInt16Ty(), 8), *Dw = vty(B.getInt32Ty(), 4);
   auto Words = [&](Value *V) { V = B.CreateBitCast(V, W); return shuf(B, V, V, {1, 0, 3, 2, 5, 4, 7, 6}); };
   auto Dwords = [&](Value *V, ArrayRef<int> M) { V = B.CreateBitCast(V, Dw); return shuf(B, V, V, M); };
@@ -858,7 +875,7 @@ Value *lowerPermVar(Ctx &X) {
     return shuf(B, A, A, M);
   // As pshufb128: permutation K holds A[J ^ K] in element J.
   Type *IT = Idx->getType();
-  Value *Ai = B.CreateBitCast(A, IT);
+  Value *Ai = B.CreateBitCast(frozenTable(B, A), IT);
   SmallVector<Value *, 16> P;
   for (unsigned K = 0; K < N; ++K) {
     SmallVector<int, 16> M;
@@ -1951,6 +1968,25 @@ Value *lowerFpExtHalf(Ctx &X) {
     IT = vty(IT, VT->getNumElements());
   Value *R = inChunks(B, B.CreateBitCast(V, IT), 4, [&](Value *P) { return halfToFloat4(B, P); });
   return B.CreateFPExt(R, X.CI.getType()); // no-op for float; double: cvtps2pd, exact
+}
+
+// The first instruction of F whose result is a computed half (not a moved one), or null. On a target without
+// SSE2 the backend calls __truncsfhf2 or __truncdfhf2 for it and reads the result from eax; the library is
+// compiled with SSE2 (no compiler has _Float16 without it) and returns it in xmm0. Extensions of a half are right:
+// the operand is on the stack, the result in st(0).
+const Instruction *halfResult(const Function &F) {
+  for (const Instruction &I : instructions(F)) {
+    if (!I.getType()->getScalarType()->isHalfTy())
+      continue;
+    if (isa<BinaryOperator, UnaryOperator, FPTruncInst, SIToFPInst, UIToFPInst>(I))
+      return &I;
+    if (auto *A = dyn_cast<AtomicRMWInst>(&I); A && A->getOperation() != AtomicRMWInst::Xchg)
+      return &I;
+    if (auto *II = dyn_cast<IntrinsicInst>(&I))
+      if (!II->getCalledFunction()->getName().starts_with("llvm.x86.") && !II->isAssumeLikeIntrinsic())
+        return &I;
+  }
+  return nullptr;
 }
 
 // Arithmetic, compares and integer conversions written directly on half: the backend does
@@ -3622,6 +3658,12 @@ void rewriteAttributes(Function &F, const TargetInfo &T, const TargetInfo &Had) 
   FnFeatures FF = parseFnFeatures(F);
   for (std::string &P : otherAlternatives(Had, T))
     FF.Pos.push_back(std::move(P));
+  // The function may name +avx2 alone (rustc does) and mean ssse3 as well. The lowered code uses what the
+  // target has of that; with a target given as a feature list no target-cpu brings it.
+  if (OptDbgBaMut != 157)
+    for (const std::string &P : T.Extra)
+      if (Had.has(P))
+        FF.Pos.push_back(P);
   F.addFnAttr("target-features", rewrittenFeatures(FF, T));
   F.addFnAttr("target-cpu", T.CPU);
 }
@@ -4138,6 +4180,13 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       // at this point of the pipeline come from intrinsics, and the intrinsics' own wrappers
       bool Wrapper = F.hasFnAttribute(Attribute::AlwaysInline) &&
                      (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage());
+      if (!TF.has("sse2") && Had("sse2"))
+        if (const Instruction *I = halfResult(F)) {
+          auto *II = dyn_cast<IntrinsicInst>(I);
+          Fail(II ? II->getCalledFunction()->getName() : StringRef(I->getOpcodeName()), F,
+               "a computed half value (_Float16) needs SSE2 on the target");
+          continue;
+        }
       if (TF.has("sse2") && !TF.has("avx512f") && Had("avx512f"))
         f512FixIntToFP(F, Triple(M.getTargetTriple()).isArch32Bit(), Wrapper);
       if (TF.has("sse2") && (!TF.has("f16c") || LowerAllNow) &&
