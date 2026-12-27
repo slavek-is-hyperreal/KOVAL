@@ -124,6 +124,11 @@ impl Server {
             said += &line;
             said.push('\n');
         }
+        // Two pipes, two threads: what it said on the other one before may come now.
+        while let Ok(line) = lines.recv_timeout(Duration::from_millis(500)) {
+            said += &line;
+            said.push('\n');
+        }
         (server, said)
     }
 }
