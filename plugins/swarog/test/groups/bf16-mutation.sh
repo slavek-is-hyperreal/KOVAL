@@ -23,6 +23,7 @@
 #  208. MemorySanitizer checks the empty asm between half and i16
 #  209. x86 instructions on bfloat taken for unknown operations
 #  210. asm outputs that come as a struct become vectors of half
+#  390. an ordinary cast to bfloat gives zero for a denormal, as the instruction does
 # The control builds every program for core2 and compares it with the native instructions: on
 # SDE, or without SDE on a processor that has AVX512_BF16 (NE-CONVERT needs SDE there).
 # 200 to 206 compare with a native build, or look at the IR or the build, and need neither.
@@ -124,3 +125,10 @@ if $CLANG -O0 -w -fsanitize=memory "$HERE/badactor3_msan.c" -o bf.msan.n 2> /dev
 else echo "note: bf16 mutation 208 skipped: no MemorySanitizer runtime"; fi
 bf_build 209 "native x86 instruction refused" sierraforest -O2 -mavx2 -mavxneconvert -c "$HERE/badactor3_ne.c"
 bf_build 210 "asm struct result as half" core2 -O2 -mavx512bf16 -mavx512vl -DCASE=1 -c "$HERE/badactor3_asm.c"
+bf_denormal() { bf_sw core2 -O2 -ffp-contract=off ${BFF[dp]} "$HERE/bf16_denormal.c" -o bf.den "$@" 2> bf.err || return 2; ./bf.den > bf.den.out; }
+if ! bf_denormal; then echo "control FAILED (bf16_denormal)"; fail=1
+else
+  bf_denormal -mllvm -swarog-debug-bf16-mutation=390; rc=$?
+  if [ $rc = 1 ] && grep -q '^bf16_denormal: [1-9]' bf.den.out; then echo "detected (390, denormals lost in ordinary casts): $(tail -1 bf.den.out)"
+  else echo "MUTATION NOT DETECTED (390, denormals lost in ordinary casts), rc=$rc"; fail=1; fi
+fi

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Koval contributors
 // main.c <kernels> <iterations> <0|1: other MXCSR modes too>: compares three builds of a generated program.
 // DIFF: the tested build differs from both the native and the reference build. NATREF: it differs from the
-// native build but not from the reference (a denormal or NaN that the native build changes; not an error).
+// native build but not from the reference (a NaN or, llvm-project#221052, a denormal that the native build changes; not an error).
 // CSR: MXCSR changed. Exit: bit 0 DIFF, bit 1 CSR.
 #define __MM_MALLOC_H
 #include <xmmintrin.h>

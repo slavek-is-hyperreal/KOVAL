@@ -18,7 +18,8 @@ static cl::opt<int> OptDbgBf16Mut(
              "203: values cross the calling convention without the empty asm; 204: bfloat kept with "
              "AVX-NE-CONVERT; 205: intrinsics keep their bfloat form; 206: asm operands as vectors of half; 207: local "
              "functions keep half in their signature; 208: MemorySanitizer checks the empty asm; 209: x86 "
-             "instructions on bfloat taken for unknown operations; 210: asm outputs in a struct as half"));
+             "instructions on bfloat taken for unknown operations; 210: asm outputs in a struct as half; "
+             "390: an ordinary cast to bfloat gives zero for a denormal, as the instruction does"));
 
 // ---- bf16 and half elements, in integers --------------------------------------
 // The bits of <N x i32> (N a multiple of 4) as far as the optimizer knows: an empty asm.
@@ -44,14 +45,17 @@ Value *bf16Opaque(IRBuilder<> &B, Value *V) {
 }
 
 // <N x i32> float bits -> the bf16 value in the low 16 bits of each lane: round to nearest
-// even, denormal input is a zero of its sign, NaN keeps its top bits and is quieted.
-Value *bf16FromFloatBits(IRBuilder<> &B, Value *X) {
+// even, NaN keeps its top bits and is quieted. Instruction: a denormal input is a zero of its sign, as
+// vcvtneps2bf16 has it. Else (an fptrunc of the program) it is rounded like any other number: the carry
+// is right there, too. clang's own code for AVX512_BF16 loses it (llvm-project#221052).
+Value *bf16FromFloatBits(IRBuilder<> &B, Value *X, bool Instruction) {
   auto C = [&](uint32_t V) { return ConstantInt::get(X->getType(), V); };
   Value *Abs = B.CreateAnd(X, C(0x7fffffff)), *Top = B.CreateLShr(X, C(16));
   // the carry of the bias rounds up; it may reach the exponent and give infinity
   Value *Lsb = OptDbgBf16Mut == 196 ? (Value *)C(1) : B.CreateAnd(Top, C(1));
   Value *R = B.CreateLShr(B.CreateAdd(X, B.CreateAdd(Lsb, C(0x7fff))), C(16));
-  R = B.CreateSelect(B.CreateICmpULT(Abs, C(0x00800000)), B.CreateAnd(Top, C(0x8000)), R);
+  if (Instruction || OptDbgBf16Mut == 390)
+    R = B.CreateSelect(B.CreateICmpULT(Abs, C(0x00800000)), B.CreateAnd(Top, C(0x8000)), R);
   Value *Quiet = B.CreateSelect(B.CreateICmpUGT(Abs, C(0x7f800000)), C(OptDbgBf16Mut == 197 ? 0 : 0x40), C(0));
   return B.CreateSelect(B.CreateICmpUGE(Abs, C(0x7f800000)), B.CreateOr(Top, Quiet), R);
 }
@@ -226,7 +230,7 @@ Value *lowerBf16Cvt(Ctx &X) {
   auto Conv = [&](Value *V) {
     Value *Bits = bitsAs(B, V, 32);
     // _mm_cvtness_sbh converts <4 x float>: always a multiple of 4 lanes
-    Value *R = bf16FromFloatBits(B, bf16Opaque(B, Bits));
+    Value *R = bf16FromFloatBits(B, bf16Opaque(B, Bits), /*Instruction=*/true);
     return B.CreateTrunc(R, vty(B.getInt16Ty(), nelts(R)));
   };
   Type *Ty = X.CI.getType();
@@ -536,7 +540,7 @@ struct Bf16Retype {
         W = B.CreateBitCast(W, vty(B.getInt32Ty(), N));
         if (Wide != N)
           W = shuf(B, W, Constant::getNullValue(W->getType()), Up);
-        W = B.CreateTrunc(bf16FromFloatBits(B, bf16Opaque(B, W)), vty(B.getInt16Ty(), Wide));
+        W = B.CreateTrunc(bf16FromFloatBits(B, bf16Opaque(B, W), /*Instruction=*/false), vty(B.getInt16Ty(), Wide));
         if (Wide != N)
           W = shuf(B, W, W, Down);
         if (!Vector)

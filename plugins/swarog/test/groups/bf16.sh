@@ -58,6 +58,21 @@ run_bf16() {
       done
     done
   done
+  # ordinary casts and sign operations keep denormals in code compiled for bf16 instructions, only the intrinsics give
+  # zero; the program knows the right values (a native build is no oracle here: llvm-project#221052)
+  local d
+  for d in "core2|-O0|" "core2|-O2|" "haswell|-O2|-hsw" "core2|-O2 -ffp-model=strict|" "sierraforest|-O2|-srf"; do
+    local cpu=${d%%|*} o=${d#*|} chip=${d##*|} X="$BF16_DP_F"; o=${o%|*}
+    [ $cpu = sierraforest ] && X="$BF16_NE_F -DNATIVE_NE"
+    name="bf16/denormals in casts and sign operations: $cpu $o"
+    if ! swarog_cc $cpu "" $o $PF $X -w "$HERE/bf16_denormal.c" -o denormal.bin 2> denormal.err; then bad "$name" "$(head -c 200 denormal.err)"
+    elif [ -z "$chip" ]; then check "$name" ./denormal.bin
+    elif [ $HAVE_SDE = 1 ]; then check "$name" sde "$chip" ./denormal.bin
+    else skip "$name" "SDE unset"; fi
+  done
+  if $CLANG -O2 $PF -w "$HERE/bf16_denormal.c" -c -o denormal.n.o 2> denormal.err && $CLANG denormal.n.o -o denormal.n && [ $HAVE_SDE = 1 ]; then
+    check "bf16/denormals: a native build without bf16 instructions agrees with the program's values" sde -spr ./denormal.n
+  fi
   # loops with inlined __bf16 helpers vectorize (no empty asm left behind)
   for name in core2 haswell; do
     check "bf16/loops with inlined __bf16 helpers vectorize on $name" bash -c "[ \$(SWAROG_TARGET_CPU=$name $HERE/bf16-loops.sh $CLANG -fpass-plugin=$PLUGIN) = 3 ]"
