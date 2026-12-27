@@ -126,13 +126,13 @@ For another machine, run `koval probe --save machine.json` there, then `koval bu
 
 ## What builds and what does not
 
-From trials on 2026-12-21 to 23 for an Ivy Bridge CPU (failures partly on an earlier commit):
+Twenty popular projects, built on 25 December 2026 for an Ivy Bridge CPU without changes to their source, each with a short check of the result:
 
-- **Built with default options:** llama.cpp `b13418`, whisper.cpp 1.9.6, lz4 1.10.0, xxHash 0.8.3 (with SWARog).
-- **Built with options in the request:** zstd 1.5.7 (`MOREFLAGS=-DDYNAMIC_BMI2=0`), OpenBLAS 0.3.34 (`TARGET=SANDYBRIDGE`, shared libraries).
-- **Failed:** zstd 1.5.7 with default options (ISA scan), BLIS 2.0 (`configure` needs a name), FFTW from git (missing generated files), dav1d 1.5.5 (Meson), BitNet (submodule, no `koval.toml`).
+- **12 build as they are:** llama.cpp, whisper.cpp, xxHash, lz4, brotli, SQLite, OpenBLAS (only a static library; for another CPU it needs an option), hexyl, ripgrep, fd, bat (the last three with a warning), libjpeg-turbo (its programs have to be told where their library is).
+- **3 need options:** zstd, BLIS, ncnn.
+- **5 do not build yet:** curl (no OpenSSL development package in the image), x265 (the project lies in a subfolder), dav1d (Meson), FFTW (its git repository lacks generated files), BitNet (its installation step asks for a file that was never made; built by hand it works).
 
-Full limits, workspace map, related projects and status table: [docs/status.md](docs/status.md).
+Earlier trials with versions and options, all limits, the workspace map and the status table: [docs/status.md](docs/status.md).
 
 ---
 

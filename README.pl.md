@@ -126,13 +126,13 @@ Dla innego komputera wystarczy uruchomić na nim `koval probe --save machine.jso
 
 ## Co się buduje, a co jeszcze nie
 
-Z prób z 21–23 grudnia 2026 dla procesora Ivy Bridge (część niepowodzeń na wcześniejszej wersji kodu):
+Dwadzieścia popularnych projektów, zbudowanych 25 grudnia 2026 dla procesora Ivy Bridge bez zmian w źródłach, każdy z krótkim sprawdzeniem wyniku:
 
-- **Z domyślnymi opcjami:** llama.cpp `b13418`, whisper.cpp 1.9.6, lz4 1.10.0, xxHash 0.8.3 (ze SWARogiem).
-- **Z opcjami w żądaniu:** zstd 1.5.7 (`MOREFLAGS=-DDYNAMIC_BMI2=0`), OpenBLAS 0.3.34 (`TARGET=SANDYBRIDGE`, biblioteki współdzielone).
-- **Nie powiodło się:** zstd 1.5.7 z domyślnymi opcjami (skan ISA), BLIS 2.0 (`configure` wymaga nazwy), FFTW z gita (brak generowanych plików), dav1d 1.5.5 (Meson), BitNet (submoduł, brak `koval.toml`).
+- **12 buduje się bez niczego:** llama.cpp, whisper.cpp, xxHash, lz4, brotli, SQLite, OpenBLAS (tylko biblioteka statyczna; na inny procesor potrzebuje opcji), hexyl, ripgrep, fd, bat (ostatnie trzy z ostrzeżeniem), libjpeg-turbo (jego programom trzeba wskazać, gdzie leży ich biblioteka).
+- **3 wymagają opcji:** zstd, BLIS, ncnn.
+- **5 jeszcze się nie buduje:** curl (w obrazie brakuje pakietu deweloperskiego OpenSSL), x265 (projekt leży w podfolderze), dav1d (Meson), FFTW (w jego repozytorium git brakuje generowanych plików), BitNet (krok instalacji szuka pliku, który nigdy nie powstał; zbudowany ręcznie działa).
 
-Pełne ograniczenia, układ katalogów, powiązane projekty i tabela stanu: [docs/status.md](docs/status.md).
+Wcześniejsze próby z wersjami i opcjami, wszystkie ograniczenia, układ katalogów i tabela stanu: [docs/status.md](docs/status.md).
 
 ---
 
