@@ -1953,6 +1953,25 @@ Value *lowerFpExtHalf(Ctx &X) {
   return B.CreateFPExt(R, X.CI.getType()); // no-op for float; double: cvtps2pd, exact
 }
 
+// The first instruction of F whose result is a computed half (not a moved one), or null. On a target without
+// SSE2 the backend calls __truncsfhf2 or __truncdfhf2 for it and reads the result from eax; the library is
+// compiled with SSE2 (no compiler has _Float16 without it) and returns it in xmm0. Extensions of a half are right:
+// the operand is on the stack, the result in st(0).
+const Instruction *halfResult(const Function &F) {
+  for (const Instruction &I : instructions(F)) {
+    if (!I.getType()->getScalarType()->isHalfTy())
+      continue;
+    if (isa<BinaryOperator, UnaryOperator, FPTruncInst, SIToFPInst, UIToFPInst>(I))
+      return &I;
+    if (auto *A = dyn_cast<AtomicRMWInst>(&I); A && A->getOperation() != AtomicRMWInst::Xchg)
+      return &I;
+    if (auto *II = dyn_cast<IntrinsicInst>(&I))
+      if (!II->getCalledFunction()->getName().starts_with("llvm.x86.") && !II->isAssumeLikeIntrinsic())
+        return &I;
+  }
+  return nullptr;
+}
+
 // Arithmetic, compares and integer conversions written directly on half: the backend does
 // them in float with a conversion before and after. Writes these conversions out, so that the
 // two rules above see them. Shuffles, element moves and selects of half vectors are done on
@@ -4138,6 +4157,13 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       // at this point of the pipeline come from intrinsics, and the intrinsics' own wrappers
       bool Wrapper = F.hasFnAttribute(Attribute::AlwaysInline) &&
                      (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage());
+      if (!TF.has("sse2") && Had("sse2"))
+        if (const Instruction *I = halfResult(F)) {
+          auto *II = dyn_cast<IntrinsicInst>(I);
+          Fail(II ? II->getCalledFunction()->getName() : StringRef(I->getOpcodeName()), F,
+               "a computed half value (_Float16) needs SSE2 on the target");
+          continue;
+        }
       if (TF.has("sse2") && !TF.has("avx512f") && Had("avx512f"))
         f512FixIntToFP(F, Triple(M.getTargetTriple()).isArch32Bit(), Wrapper);
       if (TF.has("sse2") && (!TF.has("f16c") || LowerAllNow) &&
