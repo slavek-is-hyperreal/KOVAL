@@ -17,7 +17,7 @@ use crate::queue::Job;
 use rusqlite::Connection;
 use schema::guard::{GuardAllowed, GuardDatabase, GuardFinding, GuardPart, GuardReport, GuardUpdate, GUARD_SCHEMA};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
@@ -39,8 +39,11 @@ pub struct Guard {
     pub settings: Settings,
     loaded: RwLock<Loaded>,
     seen: Mutex<Option<Seen>>,
-    /// What the stored builds were last compared with, and when.
+    /// The data all stored builds were last compared with, and when. Not when a
+    /// single program was: that would tell everybody when somebody builds.
     compared: Mutex<Option<(String, String)>>,
+    /// What each program was last compared by.
+    marks: Mutex<HashMap<(i64, schema::guard::GuardProgram), alerts::Mark>>,
 }
 
 /// A verdict with nothing cut off.
@@ -102,7 +105,7 @@ impl Guard {
     /// Reads the copy once, so that the first job is judged by it.
     pub fn open(settings: Settings) -> Guard {
         let missing = DbError::Missing("not read yet".to_string());
-        let guard = Guard { settings, loaded: RwLock::new(Arc::new(Err(missing))), seen: Mutex::default(), compared: Mutex::default() };
+        let guard = Guard { settings, loaded: RwLock::new(Arc::new(Err(missing))), seen: Mutex::default(), compared: Mutex::default(), marks: Mutex::default() };
         guard.refresh();
         guard
     }

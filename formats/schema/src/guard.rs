@@ -207,7 +207,7 @@ pub struct GuardStatus {
     pub database: GuardDatabase,
     /// How the last run of the updater ended; `None`: it left no word.
     pub last_update: Option<GuardUpdate>,
-    /// When the stored builds were last compared with the data.
+    /// Since when the stored builds are compared with the present data.
     pub builds_compared_at: Option<String>,
     /// Finished builds of the caller from before Guard: nothing is known of their parts.
     pub builds_without_list: usize,
@@ -275,6 +275,18 @@ pub struct GuardBuild {
     /// The machine it was built for: the start of its profile's digest.
     pub machine: String,
     pub finished_at: Option<String>,
+}
+
+/// The body of the webhook `guard.taken_back`, for administrators.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuardTakenBackEvent {
+    pub schema: u32,
+    /// `guard.taken_back`
+    pub event: String,
+    pub sent_at: String,
+    /// The number of them; `findings` holds at most 50.
+    pub count: usize,
+    pub findings: Vec<GuardTakenBack>,
 }
 
 /// The body of the webhook `guard.alert`: every alert that one comparison
