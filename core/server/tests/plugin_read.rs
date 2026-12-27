@@ -61,7 +61,7 @@ fn sample_with(image: Option<Vec<u8>>) -> Sample {
         let path = f["path"].as_str().unwrap().to_string();
         let data = if let (Some(image), true) = (&image, path == "rootfs.squashfs") {
             image.clone()
-        } else if path.ends_with(".po") { "msgid \"\"\nmsgstr \"Language: pl\\n\"\n".to_string() } else { format!("content of {path}\n") }.into_bytes();
+        } else if path.ends_with(".po") { "msgid \"\"\nmsgstr \"Language: pl\\n\"\n".into() } else { format!("content of {path}\n").into_bytes() };
         f["bytes"] = json!(data.len());
         f["sha384"] = json!(koval_provenance::hex(&Sha384::digest(&data)));
         files.insert(path, data);

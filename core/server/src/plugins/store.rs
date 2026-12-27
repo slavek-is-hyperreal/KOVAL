@@ -618,7 +618,7 @@ fn read_in_child(sandbox: &Path, file: &File, ask: &Ask) -> Result<Found, Refuse
 
 /// The lock of the store is held meanwhile, so a child that only waits may not
 /// have long: a minute, and more for what is large (2 GiB: 8 minutes).
-fn time_to_read(bytes: u64) -> Duration {
+pub(super) fn time_to_read(bytes: u64) -> Duration {
     READ_AT_LEAST + Duration::from_secs(bytes.min(koval_plugin_format::manifest::MAX_ZIP) / READ_RATE)
 }
 

@@ -1410,7 +1410,7 @@ use koval_plugin_check::report::{Item, Report};
 
 /// A report with so many findings of each kind.
 fn report(kinds: &[(&str, usize)]) -> String {
-    let findings = kinds.iter().flat_map(|(code, n)| (0..*n).map(|i| Item { code: code.to_string(), file: format!("image/{code}-{i}"), line: None, value: "x".into(), in_package_list: None }));
+    let findings = kinds.iter().flat_map(|(code, n)| (0..*n).map(move |i| Item { code: code.to_string(), file: format!("image/{code}-{i}"), line: None, value: "x".into(), in_package_list: None }));
     let totals = kinds.iter().map(|(code, n)| (code.to_string(), *n as u64)).collect();
     serde_json::to_string(&Report { findings: findings.collect(), totals, hosts: 0 }.checked()).unwrap()
 }
