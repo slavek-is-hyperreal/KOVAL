@@ -78,6 +78,13 @@ pub const COUNTED: &[&str] = &["network_imports", "dlopen", "ptrace", "mount", "
 /// Kinds that say a part was not looked at or cannot be judged.
 pub const NOT_JUDGED: &[&str] = &["not_read", "not_judged"];
 
+/// Kinds that come from comparing two packages, or from the format's own
+/// refusal: reading files gives none of them.
+pub const NOT_FROM_FILES: &[&str] = &[
+    "refused", "other_plugin", "publisher_changed", "new_permission", "new_destination", "older_version", "new_keys", "new_action", "new_route", "changed_field", "removed_file",
+    "changed_file",
+];
+
 /// The stable code with this name; signing and listing kinds are not sent by
 /// the reading child.
 pub fn code(name: &str) -> Option<&'static str> {

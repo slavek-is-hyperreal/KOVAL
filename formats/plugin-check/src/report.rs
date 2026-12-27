@@ -1,7 +1,7 @@
 //! Findings as a server stores and shows them: a bounded number of each kind,
 //! with the whole count beside it.
 
-use crate::{code, is_error, Checked, Finding, Level, COUNTED, NOT_JUDGED, SINGLE};
+use crate::{code, is_error, Checked, Finding, Level, COUNTED, NOT_FROM_FILES, NOT_JUDGED, SINGLE};
 use koval_plugin_format::text::clean_line;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -37,6 +37,21 @@ impl Item {
     }
 }
 
+/// The value as a sentence may show it: the number of a system call stands there
+/// without quotes, so only its exact form passes.
+fn value(i: &Item) -> String {
+    let call = || {
+        let (number, rest) = i.value.split_once(" at 0x")?;
+        let (address, bits) = rest.split_once(' ')?;
+        let good = |s: &str, of: fn(&u8) -> bool| (1..=16).contains(&s.len()) && s.as_bytes().iter().all(of);
+        (good(number, u8::is_ascii_digit) && good(address, u8::is_ascii_hexdigit) && matches!(bits, "(32-bit)" | "(64-bit)")).then_some(())
+    };
+    if i.code == "raw_syscall" && call().is_none() {
+        return "?".into();
+    }
+    clean_line(&i.value, MAX_VALUE)
+}
+
 /// What was found in one package.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,19 +82,19 @@ impl Report {
     }
 
     /// The same with nothing in it that this crate would not write: known
-    /// kinds in their order, clean words, bounded numbers. For a report that
+    /// kinds that files can give, in their order, clean words, bounded numbers. For a report that
     /// comes from a process that read hostile files, or from a database.
     pub fn checked(self) -> Report {
         let mut findings = Vec::new();
         let mut totals = BTreeMap::new();
         for (kinds, keep) in [(SINGLE, KEEP_SINGLE), (COUNTED, KEEP_COUNTED)] {
-            for kind in kinds {
+            for kind in kinds.iter().filter(|k| !NOT_FROM_FILES.contains(k)) {
                 let of: Vec<&Item> = self.findings.iter().filter(|i| i.code == *kind).collect();
                 let total = self.totals.get(*kind).copied().unwrap_or(0).max(of.len() as u64).min(1 << 32);
                 if total > 0 {
                     totals.insert(kind.to_string(), total);
                 }
-                findings.extend(of.into_iter().take(keep).map(|i| Item { file: clean_line(&i.file, MAX_FILE), value: clean_line(&i.value, MAX_VALUE), ..i.clone() }));
+                findings.extend(of.into_iter().take(keep).map(|i| Item { file: clean_line(&i.file, MAX_FILE), value: value(i), ..i.clone() }));
             }
         }
         findings.sort_by_key(|i| !is_error(&i.code));

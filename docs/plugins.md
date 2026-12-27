@@ -130,8 +130,9 @@ nothing: the person decides.
   another, which sees only these files, has no network and can write nothing.
 - What could not be unpacked or read is said ("not all could be judged"), never
   passed over. Without `unsquashfs` on the server that holds for every image.
-- The whole look has two minutes and more for a large package (2 GiB: 19
-  minutes); no other import runs meanwhile, and nothing can be thrown away.
+- An import has a time that grows with the package, 14 minutes in all for one
+  of 2 GiB. No other import runs meanwhile, and nothing can be thrown away. When
+  the look runs out of time, the consent says that not all could be judged.
 - The consent holds for the findings that were shown: when the record changes in
   between, nothing is done.
 - The limits are those of the command: it is a hint for a person, no proof.

@@ -213,13 +213,11 @@ impl Store {
             if !left {
                 continue;
             }
-            // A link is deleted itself, never what it leads to.
-            if entry.file_type()?.is_dir() {
-                // An image that was being unpacked may hold closed folders.
-                koval_plugin_check::image::open_up(&entry.path());
-                std::fs::remove_dir_all(entry.path())?;
-            } else {
-                std::fs::remove_file(entry.path())?;
+            // A link is deleted itself, never what it leads to. What cannot be
+            // deleted takes room and nothing else: it stops no import.
+            let gone = if entry.file_type()?.is_dir() { remove_tree(&entry.path()) } else { std::fs::remove_file(entry.path()) };
+            if let Err(e) = gone {
+                eprintln!("plugin store: {} cannot be deleted, an administrator has to do it: {e}", entry.path().display());
             }
         }
         Ok(())
@@ -427,6 +425,13 @@ fn can_be_mended(row: &Row) -> bool {
 
 fn unpacked(m: &Manifest) -> u64 {
     m.files.iter().fold(0u64, |n, f| n.saturating_add(f.bytes))
+}
+
+/// Also a folder with an image that was being unpacked, which may hold closed
+/// folders.
+pub(super) fn remove_tree(dir: &Path) -> std::io::Result<()> {
+    koval_plugin_check::image::open_up(dir);
+    std::fs::remove_dir_all(dir)
 }
 
 /// The rules for a package whose signatures are right, against the database as

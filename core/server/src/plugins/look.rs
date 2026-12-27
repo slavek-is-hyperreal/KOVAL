@@ -10,9 +10,9 @@
 //! **Nothing here refuses a package.** What could not be looked at is a finding
 //! itself, so a crash never looks like "nothing found"; whoever consents reads
 //! it. The child read hostile files: one that was taken over can hide what it
-//! saw, never more.
+//! saw or name files that are not there, and has no sentence of its own.
 
-use super::store::{in_sandbox, Ended};
+use super::store::{in_sandbox, remove_tree, Ended};
 use super::Refused;
 use koval_plugin_check::report::Report;
 use koval_plugin_check::{check, image, Finding, Level, Tree};
@@ -30,7 +30,9 @@ pub const SUBCOMMAND: &str = "__plugin-look";
 
 /// Time for the whole look. The lock of the store is held meanwhile.
 const AT_LEAST: Duration = Duration::from_secs(120);
-const RATE: u64 = 2 << 20;
+/// Bytes of the package a second. Measured: 870 MB in 52 s with the import
+/// itself. A look that has no time left says so and refuses nothing.
+const RATE: u64 = 8 << 20;
 const MAX_ANSWER: u64 = 8 << 20;
 const MAX_ASK: u64 = 4 << 20;
 
@@ -61,8 +63,11 @@ pub(super) fn look(sandbox: &Path, m: &Manifest, manifest: &[u8], files: &Path, 
     std::fs::DirBuilder::new().mode(0o700).create(work)?;
     let (trees, unread) = check::images(m, files, work, &image::Room { reserve, until });
     let read = read_in_child(sandbox, manifest, files, work, trees, until.saturating_duration_since(Instant::now()));
-    image::open_up(work);
-    std::fs::remove_dir_all(work)?;
+    // An image may be made so that it cannot be deleted; the findings count
+    // all the same, and the clean-up tries again.
+    if let Err(e) = remove_tree(work) {
+        eprintln!("plugin store: {} cannot be deleted now: {e}", work.display());
+    }
     let report = match read {
         Ok(Some(report)) => report,
         Ok(None) => Report::default().with(&[not_looked_at("limit")]),
