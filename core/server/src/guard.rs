@@ -344,7 +344,7 @@ fn url(id: &str) -> String {
 /// The version that ends all the findings of one part that have an end.
 fn update_to(findings: &[Finding], of: &Finding) -> Option<String> {
     let scheme = match of.component.source {
-        Source::CratesIo | Source::Git { .. } => Scheme::Semver,
+        Source::CratesIo | Source::Git { .. } | Source::Path | Source::Own => Scheme::Semver,
         Source::Debian { .. } => Scheme::Debian,
         _ => return None,
     };

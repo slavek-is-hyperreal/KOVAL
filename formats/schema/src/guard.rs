@@ -92,7 +92,8 @@ pub struct GuardFinding {
     pub fixed: Vec<String>,
     /// The version that ends every finding of this part that can be ended.
     pub update_to: Option<String>,
-    /// Only the name and version agree (a git dependency).
+    /// Only the name and version agree (a git dependency, or a crate that lies in
+    /// the project).
     pub possible: bool,
     pub refuses: bool,
     /// Only the tests of the project use this part (a dev-dependency): it does

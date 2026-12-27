@@ -888,3 +888,23 @@ fn ranges_and_names_as_the_data_mean_them() {
     };
     assert_eq!((debian("0~rc1"), debian("0"), debian("0.1")), (Some(true), Some(false), Some(false)));
 }
+
+/// A copy among the project's own crates is compared by name and version, and
+/// no name of an own crate ever refuses.
+#[test]
+fn a_crate_in_the_project_is_compared_and_never_refuses() {
+    let lying = |name: &str, version: &str, source: Source| Component { source, ..krate(name, version) };
+    for source in [Source::Own, Source::Path] {
+        let r = run(&inv(vec![lying("fips204", "0.5.1", source.clone()), lying("evilcrate", "0.1.0", source.clone()), krate("itoa", "1.0.11")]), Policy::Deny);
+        assert_eq!(ids(&r), ["MAL-2099-0004", "RUSTSEC-2026-0707"], "{source:?}");
+        assert!(!r.refused && r.verdict == Verdict::Found && r.findings.iter().all(|f| f.basis == Basis::SameNameAndVersion && !f.refuses), "{r:?}");
+        // One without a known name, or of an odd version, is as before.
+        let r = run(&inv(vec![lying("app", "1.x", source.clone()), lying("fips204", "0.5.2", source.clone()), krate("itoa", "1.0.11")]), Policy::Deny);
+        assert!(!r.refused && r.findings.is_empty(), "{r:?}");
+        assert_eq!(r.not_compared.len(), if source == Source::Path { 2 } else { 0 });
+    }
+    // Names that no registry has.
+    let lock = |name: &str, from: &str| cargo_lock(&format!("[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\n{from}"), &[], &Default::default());
+    let registry = "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    assert!(lock("a;b", registry).is_err() && lock("a b", registry).is_err() && lock("a_b-C9", registry).is_ok() && lock("żółw", "").is_ok());
+}

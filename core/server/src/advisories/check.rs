@@ -163,8 +163,9 @@ pub enum Kind {
 pub enum Basis {
     /// The advisory speaks of this very component.
     Exact,
-    /// A git dependency with the name and version of an affected crate. It may
-    /// be repaired without a new version number: told, never refused.
+    /// A git dependency, or a crate that lies in the project, with the name and
+    /// version of an affected crate. It may be repaired without a new version
+    /// number, or be another one: told, never refused.
     SameNameAndVersion,
 }
 
@@ -465,7 +466,7 @@ fn match_commit(a: &Advisory, repo: &str, commit: &str, history: &dyn History) -
 fn package(c: &Component) -> Option<(String, Scheme, &str)> {
     let v = c.version.as_deref()?;
     match &c.source {
-        Source::CratesIo | Source::Git { .. } => Some(("crates.io".to_string(), Scheme::Semver, v)),
+        Source::CratesIo | Source::Git { .. } | Source::Path | Source::Own => Some(("crates.io".to_string(), Scheme::Semver, v)),
         Source::Debian { release } => Some((format!("Debian:{release}"), Scheme::Debian, v)),
         _ => None,
     }
@@ -686,15 +687,21 @@ fn compare<'a>(c: &Component, db: &'a Database, history: &dyn History) -> (Vec<H
         Source::Submodule { .. } => commits(&mut take),
         // Without data, the project's own commit is not an unknown part.
         Source::Project { .. } => commits(&mut take).map_err(|_| None),
-        Source::Own => Err(None),
-        Source::Path => Err(Some(Why::LocalPath)),
+        // A copy of a crate that lies in the project, among its own crates or not:
+        // only its name and version can be compared, so that is told and never
+        // refuses. A crate of the project may bear any name.
+        Source::Own | Source::Path => {
+            let _ = versions(Basis::SameNameAndVersion, &mut take);
+            Err((c.source == Source::Path).then_some(Why::LocalPath))
+        }
         Source::OtherRegistry { .. } => Err(Some(Why::OtherRegistry)),
         Source::GuestBinary => Err(Some(Why::NoSourcePackage)),
         Source::SharedLibrary => Err(Some(Why::UnknownLibrary)),
         Source::CopiedSource => Err(Some(Why::CopiedSource)),
     };
     let mut done = done.and_then(|()| undecided.map_or(Ok(()), |w| Err(Some(w))));
-    let suspect = package(c).is_some_and(|(eco, ..)| db.suspect_package(&eco, &c.name)) || commit_of(c).is_some_and(|(repo, _)| db.suspect_repository(repo));
+    let in_project = matches!(c.source, Source::Own | Source::Path);
+    let suspect = !in_project && package(c).is_some_and(|(eco, ..)| db.suspect_package(&eco, &c.name)) || commit_of(c).is_some_and(|(repo, _)| db.suspect_repository(repo));
     if suspect {
         done = Err(Some(Why::UnreadableEntry));
     }

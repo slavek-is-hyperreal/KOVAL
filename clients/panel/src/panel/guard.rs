@@ -59,6 +59,7 @@ fn severity(f: &GuardFinding) -> String {
 /// What a person can do about it.
 fn todo(f: &GuardFinding) -> String {
     match (f.kind.as_str(), &f.update_to) {
+        _ if f.possible => format!("look at the copy of {}", part(f)),
         ("malicious", _) => format!("REMOVE {}", part(f)),
         (_, Some(to)) => clean(&format!("update {} > {to}", part(f)), 60),
         ("notice", None) => format!("notice: {}", part(f)),
@@ -171,8 +172,9 @@ fn one(a: &GuardAlert) -> Patch {
     match (f.kind.as_str(), &f.update_to) {
         ("malicious", _) => lines.push("Remove the package. It cannot be allowed. Examine a machine that ran this program.".into()),
         (_, Some(to)) => {
+            let word = |s: &str, n| koval_client::lang::plain::shell_word(&clean(s, n)).unwrap_or_default();
             lines.push("In the project, then commit Cargo.lock and build again:".into());
-            lines.push(format!("  cargo update -p {} --precise {}", clean(&f.component, 60), clean(to, 30)));
+            lines.push(format!("  cargo update -p {} --precise {}", word(&f.component, 60), word(to, 30)));
         }
         _ => lines.push("No repaired version yet.".into()),
     }
@@ -258,6 +260,8 @@ mod tests {
         let a = GuardAlert { id: "GA-00000001".into(), finding: finding(), ..Default::default() };
         let p = one(&a);
         assert!(p["gd_facts"].as_str().unwrap().contains("--precise 0.11.26"));
+        let odd = GuardAlert { finding: GuardFinding { component: "foo;id".into(), ..finding() }, ..Default::default() };
+        assert!(one(&odd)["gd_facts"].as_str().unwrap().contains("-p 'foo;id' --precise"));
         assert!(!p["gd_facts"].as_str().unwrap().chars().any(|c| c == '\u{1b}' || c == '\u{202e}'));
         let many = vec![a; 1000];
         assert!(serde_json::to_string(&screen(&GuardStatus::default(), &many)).unwrap().len() < 64 * 1024);

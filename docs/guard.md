@@ -67,8 +67,8 @@ koval guard disallow 7       # end it
 The server keeps the list of parts of every build and compares all lists again after each change of the data (it notices a new
 copy within 20 seconds, without a restart), after each finished build and after each change of an exception. An **alert** is one
 advisory in one program. It stays open while the data about its part are missing or cannot be read. It closes when the newest build for every machine and target no longer has the part, when the advisory
-is accepted, or when it is withdrawn. A crate that you replace by your own fork or directory also closes it: such a part is not
-compared, and the build says so. A new build does not change copies that are already installed.
+is accepted, or when it is withdrawn. A crate that you replace by your own fork or directory also closes it: of such a part only name and
+version are compared, and the build shows it as "possibly vulnerable". A new build does not change copies that are already installed.
 
 Your webhooks get `guard.alert`, once for each comparison that opened alerts ([api.md](api.md#guard)). Builds from before Guard have
 no list; `koval guard status` counts them.
@@ -79,7 +79,8 @@ no list; `koval guard status` counts them.
 |---|---|---|
 | Rust crates of crates.io | `Cargo.lock`, name and version | exact. The lock file also names crates that this build leaves out; they are compared too |
 | Rust crates from git, submodules, git sources of `[[fetch]]`, the project itself | the commit | only where an advisory names that very commit |
-| Rust crates from another registry or a directory | | listed as not compared |
+| Rust crates that lie in the project, among its own crates or in another directory | name and version | shown as "possibly", never refused: a copy may be repaired, and an own crate may bear any name. A copy under another name is not recognised |
+| Rust crates from another registry | | listed as not compared |
 | C and C++ code copied into a repository, archives of `[[fetch]]` | | listed as not identified |
 | libc, the compiler runtime and the compilers of the build images | | **not looked at yet** |
 

@@ -129,6 +129,11 @@ pub fn cargo_lock(text: &str, own: &[String], tests: &BTreeSet<Package>) -> Resu
                 return Err("Cargo.lock has a name or version that is not text".to_string());
             }
             let source = lock_source(&p.name, p.source.as_deref(), own);
+            // Cargo takes no other names from a registry, and they are shown in
+            // commands to copy.
+            if source == Source::CratesIo && !p.name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) {
+                return Err("Cargo.lock has a name that crates.io cannot have".to_string());
+            }
             let of_lock = (p.name, p.version, p.source);
             let tests_only = tests.contains(&of_lock);
             Ok(Component { tests_only, name: of_lock.0, version: Some(of_lock.1), source })

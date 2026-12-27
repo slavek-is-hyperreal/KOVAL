@@ -5,6 +5,7 @@
 use crate::render::{table, Output, Painter};
 use clap::{Args, Subcommand};
 use koval_client::error::{ErrorCode, KovalError};
+use koval_client::lang::plain::shell_word;
 use koval_client::text::one_line;
 use koval_client::{text, tr, word, ApiClient};
 use schema::guard::{GuardAlert, GuardDatabase, GuardException, GuardExceptionRequest, GuardFinding, GuardProgram, GuardReport, GuardStatus, GuardSummary};
@@ -284,6 +285,7 @@ pub fn report_human(r: &GuardReport, p: Painter) -> String {
 fn finding(f: &GuardFinding, p: Painter) -> String {
     let part = one_line(&format!("{} {}", f.component, f.version.as_deref().unwrap_or("")));
     let head = match f.kind.as_str() {
+        "malicious" if f.possible => p.red(&tr!("Has the name and version of a MALICIOUS PACKAGE: {part}", part)),
         "malicious" => p.red(&tr!("MALICIOUS PACKAGE {part}", part)),
         "notice" => tr!("Notice: {part}", part),
         _ if f.possible => tr!("Possibly vulnerable: {part}", part),
@@ -299,9 +301,14 @@ fn finding(f: &GuardFinding, p: Painter) -> String {
     }
     let todo = match (f.kind.as_str(), &f.update_to, &f.allowed) {
         (_, _, Some(a)) => tr!("allowed until {until}: {reason}", until = a.until, reason = a.reason),
+        ("malicious", ..) if f.possible => tr!("Look where this copy comes from. If it is that package: remove it, and examine a machine that ran it."),
+        (_, Some(to), _) if f.possible => tr!("Repaired in {to}. Whether this copy is, only its source shows.", to),
         ("malicious", ..) => tr!("Remove it. It cannot be allowed. A machine that ran it should be examined."),
         ("notice", None, _) => String::new(),
-        (_, Some(to), _) => tr!("Repair: cargo update -p {name} --precise {to}", name = f.component, to),
+        (_, Some(to), _) => match (shell_word(&f.component), shell_word(to)) {
+            (Some(name), Some(to)) => tr!("Repair: cargo update -p {name} --precise {to}", name, to),
+            _ => String::new(),
+        },
         _ => tr!("No repaired version yet."),
     };
     if !todo.is_empty() {
@@ -421,6 +428,18 @@ mod tests {
         assert!(text.contains("REFUSED") && text.contains("cargo update -p lettre --precise 0.11.26") && text.contains("RUSTSEC-2026-0560"), "{text}");
         assert!(!text.contains('\u{1b}') && !text.contains("thing\nsecond"), "{text}");
         assert_eq!(said.to_json()["guard"]["findings"][0]["update_to"], "0.11.26");
+    }
+
+    /// A line to copy holds one word for the part, whatever its name; and of a
+    /// copy in the project no command is said to repair it.
+    #[test]
+    fn a_command_to_copy_is_quoted() {
+        let of = |name: &str, possible: bool, kind: &str| finding(&GuardFinding { component: name.into(), possible, kind: kind.into(), update_to: Some("1.0.0".into()), ..Default::default() }, Painter(false));
+        assert!(of("foo;id", false, "vulnerability").contains("cargo update -p 'foo;id' --precise 1.0.0"));
+        assert!(!of("foo\u{200b}", false, "vulnerability").contains("cargo update"));
+        let copy = of("lettre", true, "vulnerability");
+        assert!(copy.contains("Possibly") && !copy.contains("cargo update"), "{copy}");
+        assert!(!of("evil", true, "malicious").contains("Remove it. It cannot"));
     }
 
     /// Nothing that was compared is called safe, and old data say so.
