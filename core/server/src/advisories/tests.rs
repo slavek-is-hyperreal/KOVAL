@@ -556,7 +556,7 @@ fn real_rustsec_entry_with_two_intervals() {
 fn real_github_entry_with_a_short_version() {
     let db = real(&["12", "13"]);
     let a = db.of_package("crates.io", "boa_engine").next().expect("boa_engine");
-    assert_eq!(a.affected[0].ranges[0].events, [Event::Introduced("0.16.0".into()), Event::Fixed("0.19.0".into())]);
+    assert_eq!(a.affected[0].ranges[0].events, [Event::Introduced("0.16.0-0".into()), Event::Fixed("0.19.0".into())]);
     assert_eq!(on(&db, krate("boa_engine", "0.15.0"), &NoHistory).verdict, Verdict::NoneKnown);
     let r = on(&db, krate("boa_engine", "0.16.0"), &NoHistory);
     assert_eq!((r.verdict, r.findings[0].fixed.clone()), (Verdict::Found, vec!["0.19.0".to_string()]));
