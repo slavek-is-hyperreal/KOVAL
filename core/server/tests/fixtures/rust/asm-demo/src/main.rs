@@ -20,6 +20,7 @@ fn plain(x: u32, y: u32) -> u32 {
     ((x << (y & 31)) ^ packed).wrapping_add(y.leading_zeros()).wrapping_add(first_byte).swap_bytes()
 }
 
+#[inline(never)] // the report names the function of each block
 fn by_asm(x: u32, y: u32) -> u32 {
     let (a, b, c, r): (u32, u32, u32, u32);
     // SAFETY: each block writes its own output only; the last one reads `sum`.
