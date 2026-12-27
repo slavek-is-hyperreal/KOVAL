@@ -6,6 +6,8 @@ RELEASE is the one place that knows about the release. Empty: there is none yet.
 here, such as "0.1.0", and run `python3 -I site/pages/build.py`: every text that depends on it changes. The roadmap's own
 list (roadmap.py) is news, not a state: whoever makes the release brings it up to date as before.
 """
+import functools
+import hashlib
 import os
 import re
 import sys
@@ -130,8 +132,27 @@ def released(text):
     return text
 
 
-def page(l, path, title, desc, main, other=None, extra="", kind="website", style='<link rel="stylesheet" href="/style.css">', index=True):
+@functools.lru_cache
+def style():
+    """The stylesheet of the site."""
+    with open(os.path.join(BRAND, "tokens.css"), encoding="utf-8") as f:
+        tokens = f.read()
+    # without the fixed appearances, which only the brand book needs
+    tokens = re.sub(r"^\.koval-(light|dark) \{.*?^\}\n", "", tokens, flags=re.S | re.M)
+    with open(os.path.join(HERE, "src", "style.css"), encoding="utf-8") as f:
+        own = f.read()
+    own = re.sub(r"\{\{edge:([^}]+)\}\}", lambda m: edge(m.group(1)), own)
+    return "/* Made by site/pages/pages.py from docs/brand/tokens.json and site/pages/src/style.css. */\n" + re.sub(r"/\*.*?\*/\n?", "", tokens, flags=re.S) + own
+
+
+def style_link():
+    """Its address changes with it: a browser that still has the old one must not put it on a new page."""
+    return '<link rel="stylesheet" href="/style.css?v=%s">' % hashlib.sha256(style().encode()).hexdigest()[:12]
+
+
+def page(l, path, title, desc, main, other=None, extra="", kind="website", style=None, index=True):
     """One whole page. path is its address without /pl; title is finished, with the name of the site in it."""
+    style = style_link() if style is None else style
     here = ORIGIN + PREFIX[l] + path
     feed = ("KOVAL dev blog", "KOVAL: blog deweloperski")[l]
     links = ('<link rel="canonical" href="%s">\n' % here + "".join('<link rel="alternate" hreflang="%s" href="%s%s%s">\n' % (LANG[i], ORIGIN, PREFIX[i], path) for i in (0, 1))

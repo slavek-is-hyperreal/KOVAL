@@ -312,6 +312,7 @@ class Pages:
                 yield "%s: a script or a style attribute; the site's policy blocks both" % k
             for href in set(re.findall(r'href="([^"]*)"', text)):
                 target, _, anchor = href.partition("#")
+                target = target.partition("?")[0]
                 if target and not re.match(r"[a-z]+:|/", target):  # relative to this page
                     target = os.path.normpath(os.path.join("/", os.path.dirname(k), target)) + "/" * target.endswith("/")
                 if not target:

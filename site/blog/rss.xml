@@ -6,7 +6,41 @@
 <description>Notes from the development of KOVAL and SWARog: what works, what was measured, and what did not get faster.</description>
 <language>en</language>
 <atom:link rel="self" type="application/rss+xml" href="https://koval.slavekm.pl/blog/rss.xml"/>
-<lastBuildDate>Fri, 25 Dec 2026 05:10:00 GMT</lastBuildDate>
+<lastBuildDate>Sun, 27 Dec 2026 03:07:00 GMT</lastBuildDate>
+<item>
+<title>2,046 instructions on one map</title>
+<link>https://koval.slavekm.pl/blog/2026-12-27-every-instruction-on-one-map/</link>
+<guid isPermaLink="false">tag:koval.slavekm.pl,2026-12-27:en/2026-12-27-every-instruction-on-one-map</guid>
+<pubDate>Sun, 27 Dec 2026 03:07:00 GMT</pubDate>
+<dc:creator>Sławek Majcher</dc:creator>
+<category>koval</category>
+<category>swarog</category>
+<category>x86</category>
+<description>KOVAL's new site shows every x86 instruction since 1978 and says whether an old computer can use it. Also when the answer is &quot;no&quot; or &quot;nobody knows&quot;.</description>
+<content:encoded>&lt;p&gt;&amp;quot;Will it work on my computer?&amp;quot; The question is simple, and the answer is usually &amp;quot;it depends&amp;quot;. KOVAL's new site tries to say on what.&lt;/p&gt;
+&lt;h2&gt;From 1978 to tomorrow&lt;/h2&gt;
+&lt;p&gt;PC processors have been learning new instructions since 1978. Intel's catalogue knows 2,046 of them today. The oldest ones are understood by every PC. 228 are only announced, and no processor on sale has them yet.&lt;/p&gt;
+&lt;p&gt;All of them are now on &lt;a href=&quot;https://koval.slavekm.pl/compat/instructions/&quot;&gt;one map&lt;/a&gt;. Beside each one stands what happens to it on five kinds of processor, from the Pentium M of 2003 to the Haswell of 2013:&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;the processor knows it itself,&lt;/li&gt;
+&lt;li&gt;SWARog, KOVAL's plugin for the compiler, puts a few older ones in its place,&lt;/li&gt;
+&lt;li&gt;it cannot be done, and why.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;You can walk through the map in the order in which it grew, or &lt;a href=&quot;https://koval.slavekm.pl/compat/instructions/a-z/&quot;&gt;search from A to Z&lt;/a&gt;.&lt;/p&gt;
+&lt;h2&gt;Why not 100%&lt;/h2&gt;
+&lt;p&gt;On a Core 2 of 2006 a program in C can use 1,362 of these 2,046 instructions. That is two thirds, and it sounds poor.&lt;/p&gt;
+&lt;p&gt;But no call that we measured, in any language, asks for 857 of them. Some are for the operating system, some are only announced, some are chosen by the compiler itself. So there is a second number: of the functions that a program in C can call on this processor, 87% build. Both numbers are true. They answer different questions.&lt;/p&gt;
+&lt;h2&gt;&amp;quot;Works&amp;quot; and &amp;quot;surely works&amp;quot;&lt;/h2&gt;
+&lt;p&gt;That a program builds does not mean yet that it calculates correctly. So the replacement and the real instruction get the same numbers: zeros, infinities, extreme values and random ones. Then we compare every bit.&lt;/p&gt;
+&lt;p&gt;&amp;quot;Sure&amp;quot; means that the processor knows the instruction itself, or that the result of the replacement was the same. Where nobody has compared it reliably yet, the site says so. It is a test, not a proof: not every number can be tried. &lt;a href=&quot;https://koval.slavekm.pl/compat/how/&quot;&gt;How we measure, step by step&lt;/a&gt;.&lt;/p&gt;
+&lt;h2&gt;What else is new&lt;/h2&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;A look made of paper cut-outs&lt;/strong&gt;, and Regi: a tired processor that got new teeth from SWARog.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;Question marks&lt;/strong&gt; beside difficult words. You do not have to know what a compiler is to read on. All the explanations are also in the &lt;a href=&quot;https://koval.slavekm.pl/words/&quot;&gt;list of words&lt;/a&gt;.&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;20 popular programs&lt;/strong&gt;: 12 build as they are, 3 need options and 5 do not build yet. Each has its &lt;a href=&quot;https://koval.slavekm.pl/compat/#projects&quot;&gt;reason&lt;/a&gt;.&lt;/li&gt;
+&lt;/ul&gt;
+&lt;p&gt;There is still no release. What works and what is being built is on the &lt;a href=&quot;https://koval.slavekm.pl/roadmap/&quot;&gt;roadmap&lt;/a&gt;.&lt;/p&gt;</content:encoded>
+</item>
 <item>
 <title>A wizard, two languages and a disagreement with Intel's emulator</title>
 <link>https://koval.slavekm.pl/blog/2026-12-25-one-installer-two-languages/</link>

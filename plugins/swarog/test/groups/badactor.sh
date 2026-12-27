@@ -126,4 +126,16 @@ badactor_round2() {
   for cpu in sierraforest arrowlake lunarlake; do for o in -O0 -O2; do
     check "badactor/3.4 the target's own vcvtneps2bf16 stays: $cpu $o" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN $o -mavx2 -mavxneconvert -c $HERE/badactor3_ne.c -o $B/ne3.o"
   done; done
+  # 6.1 half values for a 32-bit target without SSE2: a library result would be read from the wrong register
+  local k why="needs SSE2 on the target"
+  for k in 1 2 3 4 5 6 7 8 9; do for o in "-mf16c" "-msse2 -frounding-math"; do
+    check "badactor/6.1 a computed half on a target without SSE2 is refused, case $k: $o" bash -c "SWAROG_TARGET_CPU=pentium3 $CLANG -m32 -w -fpass-plugin=$PLUGIN -O2 -fno-math-errno $o -DCASE=$k -c $HERE/badactor6_nosse2.c -o $B/n6.o 2> $B/n6.err; [ \$? != 0 ] && grep -q '$why' $B/n6.err"
+  done; done
+  # what stays allowed there is right: extensions, compares, moves, and the F16C intrinsics
+  if $CLANG -m32 -c "$HERE/start32.s" -o "$B/start32.o" 2> /dev/null && [ -f /usr/lib32/libc.so.6 ]; then
+    n="badactor/6.1 F16C intrinsics and extensions of a half on a target without SSE2"
+    if ! SWAROG_TARGET_CPU=pentium3 $CLANG -m32 -w -fpass-plugin="$PLUGIN" -O2 -mf16c -DCASE=0 -c "$HERE/badactor6_nosse2.c" -o "$B/n6.o" 2> "$B/n6.err"; then bad "$n: build" "$(head -c 200 "$B/n6.err")"
+    elif nm -u "$B/n6.o" | grep -q __gnu_h2f_ieee; then skip "$n" "compiled, not run: libgcc has no __gnu_h2f_ieee, which LLVM $LLVM_MAJOR calls"
+    else check "$n" bash -c "ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 $B/n6.o $B/start32.o /usr/lib32/libc.so.6 /usr/lib32/libm.so.6 /usr/lib32/libgcc_s.so.1 -o $B/n6.x && timeout 60 $B/n6.x"; fi
+  else skip "badactor/6.1 F16C intrinsics without SSE2" "no 32-bit C library"; fi
 }
