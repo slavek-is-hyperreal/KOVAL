@@ -4,86 +4,6 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: clients/cli/src/approve.rs
-msgid "{number}: approved, and it is done.\n"
-msgstr "{number}: zatwierdzone i wykonane.\n"
-
-#: clients/cli/src/approve.rs
-msgid "{number}: refused. Nothing has happened.\n"
-msgstr "{number}: odrzucone. Nic się nie stało.\n"
-
-#: clients/cli/src/approve.rs
-msgid "{number}: its time is over. Nothing has happened.\n"
-msgstr "{number}: minął czas. Nic się nie stało.\n"
-
-#: clients/cli/src/approve.rs
-msgid "{number}: approved, but it failed. Nothing was changed; ask for it anew.\n"
-msgstr "{number}: zatwierdzone, ale się nie udało. Nic nie zostało zmienione; poproś o to od nowa.\n"
-
-#: clients/cli/src/approve.rs
-msgid "{number}: nothing was done, it still waits.\n"
-msgstr "{number}: nic nie zrobiono, nadal czeka.\n"
-
-#: clients/cli/src/approve.rs
-msgid "the number of an act has six digits"
-msgstr "numer czynności ma sześć cyfr"
-
-#: clients/cli/src/approve.rs clients/cli/src/helper.rs
-msgid "the key of the open part gave no proof"
-msgstr "klucz otwartej części nie dał podpisu"
-
-#: clients/cli/src/approve.rs clients/cli/src/helper.rs
-msgid "Password of the key on this computer:"
-msgstr "Hasło klucza na tym komputerze:"
-
-#: clients/cli/src/approve.rs clients/cli/src/computer.rs clients/cli/src/helper.rs
-msgid "no key could be made: {why}"
-msgstr "nie udało się utworzyć klucza: {why}"
-
-#: clients/cli/src/approve.rs clients/cli/src/computer.rs clients/cli/src/helper.rs
-msgid "The server has just started; trying again in {s} s."
-msgstr "Serwer dopiero się uruchomił; następna próba za {s} s."
-
-#: clients/cli/src/approve.rs
-msgid "Type {word} to approve this. Enter alone does nothing:"
-msgstr "Wpisz {word}, żeby to zatwierdzić. Sam Enter nic nie robi:"
-
-#: clients/cli/src/approve.rs
-msgid "To refuse it: koval approve {number} --refuse. If you did not ask for it: koval approve {number} --not-mine"
-msgstr "Żeby odrzucić: koval approve {number} --refuse. Jeśli to nie Ty o to prosisz: koval approve {number} --not-mine"
-
-#: clients/cli/src/approve.rs
-msgid "This is not the word."
-msgstr "To nie jest to słowo."
-
-#: clients/cli/src/approve.rs
-msgid "the server sent no digest of the text"
-msgstr "serwer nie przysłał skrótu tekstu"
-
-#: clients/cli/src/approve.rs
-msgid "Something changed meanwhile. Nothing was done; this is the text now:"
-msgstr "Coś się w międzyczasie zmieniło. Nic nie zrobiono; teraz tekst brzmi tak:"
-
-#: clients/cli/src/approve.rs
-msgid "nothing was done; ask again: koval approve {number}"
-msgstr "nic nie zrobiono; spróbuj ponownie: koval approve {number}"
-
-#: clients/cli/src/approve.rs
-msgid "The request came from the address {address}."
-msgstr "Prośba przyszła z adresu {address}."
-
-#: clients/cli/src/approve.rs
-msgid "--values is no JSON: {why}"
-msgstr "--values to nie JSON: {why}"
-
-#: clients/cli/src/approve.rs
-msgid "NOTHING HAS HAPPENED YET. Approve it before {until}: koval approve {number}\n"
-msgstr "NIC SIĘ JESZCZE NIE STAŁO. Zatwierdź to przed {until}: koval approve {number}\n"
-
-#: clients/cli/src/approve.rs
-msgid "Or in the panel: {link}\n"
-msgstr "Albo w panelu: {link}\n"
-
 #: clients/cli/src/adminplugin.rs
 msgid "a digest is sha384: and 96 hex digits, as koval admin plugin list shows it"
 msgstr "skrót to sha384: i 96 cyfr szesnastkowych, tak jak pokazuje go koval admin plugin list"
@@ -139,6 +59,16 @@ msgstr "nic nie znaleziono"
 #: clients/cli/src/adminplugin.rs
 msgid "NOBODY HAS LOOKED"
 msgstr "NIKT NIE ZAJRZAŁ"
+
+#: clients/cli/src/adminplugin.rs
+msgid ""
+"Imported: {id} {version}, {state}.\n"
+"What KOVAL found in its files: {result}\n"
+"Look at it: koval admin plugin show {digest}\n"
+msgstr ""
+"Zaimportowano: {id} {version}, {state}.\n"
+"Co KOVAL znalazł w jej plikach: {result}\n"
+"Obejrzyj ją: koval admin plugin show {digest}\n"
 
 #: clients/cli/src/adminplugin.rs
 msgid "Thrown away: {digest}\n"
@@ -284,17 +214,85 @@ msgstr "  ... i jeszcze {count} rodzaju {kind}"
 msgid "Builds it took part in (at most 200): {count}"
 msgstr "Budowania, w których brała udział (najwyżej 200): {count}"
 
-#: clients/cli/src/adminplugin.rs
-msgid "NOTHING HAS HAPPENED YET. A person must approve this in KOVAL.\n"
-msgstr "NIC SIĘ JESZCZE NIE STAŁO. Człowiek musi to zatwierdzić w KOVAL-u.\n"
+#: clients/cli/src/approve.rs
+msgid "{number}: approved, and it is done.\n"
+msgstr "{number}: zatwierdzone i wykonane.\n"
 
-#: clients/cli/src/adminplugin.rs
-msgid "Number: {number}, until {until}\n"
-msgstr "Numer: {number}, do {until}\n"
+#: clients/cli/src/approve.rs
+msgid "{number}: refused. Nothing has happened.\n"
+msgstr "{number}: odrzucone. Nic się nie stało.\n"
 
-#: clients/cli/src/adminplugin.rs
-msgid "To approve it: {link}\n"
-msgstr "Aby to zatwierdzić: {link}\n"
+#: clients/cli/src/approve.rs
+msgid "{number}: its time is over. Nothing has happened.\n"
+msgstr "{number}: minął czas. Nic się nie stało.\n"
+
+#: clients/cli/src/approve.rs
+msgid "{number}: approved, but it failed. Nothing was changed; ask for it anew.\n"
+msgstr "{number}: zatwierdzone, ale się nie udało. Nic nie zostało zmienione; poproś o to od nowa.\n"
+
+#: clients/cli/src/approve.rs
+msgid "{number}: nothing was done, it still waits.\n"
+msgstr "{number}: nic nie zrobiono, nadal czeka.\n"
+
+#: clients/cli/src/approve.rs
+msgid "the number of an act has six digits"
+msgstr "numer czynności ma sześć cyfr"
+
+#: clients/cli/src/approve.rs clients/cli/src/helper.rs
+msgid "the key of the open part gave no proof"
+msgstr "klucz otwartej części nie dał podpisu"
+
+#: clients/cli/src/approve.rs clients/cli/src/helper.rs
+msgid "Password of the key on this computer:"
+msgstr "Hasło klucza na tym komputerze:"
+
+#: clients/cli/src/approve.rs clients/cli/src/computer.rs clients/cli/src/helper.rs
+msgid "no key could be made: {why}"
+msgstr "nie udało się utworzyć klucza: {why}"
+
+#: clients/cli/src/approve.rs clients/cli/src/computer.rs clients/cli/src/helper.rs
+msgid "The server has just started; trying again in {s} s."
+msgstr "Serwer dopiero się uruchomił; następna próba za {s} s."
+
+#: clients/cli/src/approve.rs
+msgid "Type {word} to approve this. Enter alone does nothing:"
+msgstr "Wpisz {word}, żeby to zatwierdzić. Sam Enter nic nie robi:"
+
+#: clients/cli/src/approve.rs
+msgid "To refuse it: koval approve {number} --refuse. If you did not ask for it: koval approve {number} --not-mine"
+msgstr "Żeby odrzucić: koval approve {number} --refuse. Jeśli to nie Ty o to prosisz: koval approve {number} --not-mine"
+
+#: clients/cli/src/approve.rs
+msgid "This is not the word."
+msgstr "To nie jest to słowo."
+
+#: clients/cli/src/approve.rs
+msgid "the server sent no digest of the text"
+msgstr "serwer nie przysłał skrótu tekstu"
+
+#: clients/cli/src/approve.rs
+msgid "Something changed meanwhile. Nothing was done; this is the text now:"
+msgstr "Coś się w międzyczasie zmieniło. Nic nie zrobiono; teraz tekst brzmi tak:"
+
+#: clients/cli/src/approve.rs
+msgid "nothing was done; ask again: koval approve {number}"
+msgstr "nic nie zrobiono; spróbuj ponownie: koval approve {number}"
+
+#: clients/cli/src/approve.rs
+msgid "The request came from the address {address}."
+msgstr "Prośba przyszła z adresu {address}."
+
+#: clients/cli/src/approve.rs
+msgid "--values is no JSON: {why}"
+msgstr "--values to nie JSON: {why}"
+
+#: clients/cli/src/approve.rs
+msgid "NOTHING HAS HAPPENED YET. Approve it before {until}: koval approve {number}\n"
+msgstr "NIC SIĘ JESZCZE NIE STAŁO. Zatwierdź to przed {until}: koval approve {number}\n"
+
+#: clients/cli/src/approve.rs
+msgid "Or in the panel: {link}\n"
+msgstr "Albo w panelu: {link}\n"
 
 #: clients/cli/src/archive.rs
 msgid "archive not unpacked: {what}"
