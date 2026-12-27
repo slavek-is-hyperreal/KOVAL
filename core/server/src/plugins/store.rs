@@ -47,6 +47,10 @@ pub const SETTING: &str = "KOVAL_PLUGIN_DIR";
 const TIMEOUT: Duration = Duration::from_secs(900);
 const CPU_SECONDS: u64 = 600;
 const ADDRESS_SPACE: u64 = 2 << 30;
+/// Threads and processes together. Tried on Linux 7.0: counted for the
+/// sandbox alone, because it is a user namespace of its own.
+const PROCESSES: u32 = 32;
+const OPEN_FILES: u32 = 64;
 /// The largest answer: a manifest, the signatures, in base64.
 const MAX_ANSWER: u64 = 4 << 20;
 /// What is kept of the child's error messages.
@@ -86,6 +90,7 @@ pub struct Imported {
     pub state: State,
 }
 
+#[derive(Debug)]
 pub struct Store {
     import: PathBuf,
     store: PathBuf,
@@ -270,21 +275,15 @@ impl Store {
         crate::room::Limits { bytes: 0, files: 0, reserve: self.reserve }.room(&self.store, bytes).map_err(|_| Refused::NoRoom)?;
         let new = self.store.join(format!("{NEW}{}", uuid::Uuid::new_v4()));
         copy_all(file, &m, &manifest_bytes, &signatures, &new)?;
-        let folder = self.folder(&digest);
-        // Of a plugin whose files were found to be modified, or gone.
-        if std::fs::symlink_metadata(&folder).is_ok() {
-            std::fs::rename(&folder, self.store.join(format!("{OLD}{}", uuid::Uuid::new_v4())))?;
-            step("aside");
-        }
-        std::fs::rename(&new, &folder)?;
-        self.sync()?;
-        step("renamed");
 
         let conn = locked(conn);
         let tx = begin(&conn)?;
-        // A key may have been revoked while the files were copied.
+        // A key may have been revoked while the files were copied. Only what is
+        // still let in takes the place of the files that are there.
         check_stored(&manifest_bytes, &signatures, &tables::publishers(&tx)?, &digest)?;
         let known = admit(&tx, &m, &digest)?;
+        let placed = Placed::put(self, &new, &digest)?;
+        step("renamed");
         let mut state = State::Waiting;
         match &known {
             Some(row) if row.state != State::Removed => {
@@ -310,6 +309,7 @@ impl Store {
             }
         }
         tx.commit()?;
+        placed.stay();
         step("recorded");
         Ok(Imported { digest, id: m.id.clone(), version: m.version.clone(), state })
     }
@@ -338,6 +338,58 @@ impl Store {
         }
         step("thrown_away");
         self.clean_locked(conn, &lock)
+    }
+}
+
+/// The folder of a plugin with new files. Until [`Placed::stay`] it goes back to
+/// what it was when this is dropped, so that files and record change together.
+/// A crash in between leaves good files with the old record, which switches
+/// nothing on.
+struct Placed<'a> {
+    store: &'a Store,
+    folder: PathBuf,
+    /// Where the files are that were there before.
+    old: Option<PathBuf>,
+    /// The new files are at their place.
+    came: bool,
+    stays: bool,
+}
+
+impl<'a> Placed<'a> {
+    fn put(store: &'a Store, new: &Path, digest: &str) -> Result<Placed<'a>, Refused> {
+        let mut placed = Placed { store, folder: store.folder(digest), old: None, came: false, stays: false };
+        // Of a plugin whose files were found to be modified, or gone.
+        if std::fs::symlink_metadata(&placed.folder).is_ok() {
+            let old = store.store.join(format!("{OLD}{}", uuid::Uuid::new_v4()));
+            std::fs::rename(&placed.folder, &old)?;
+            placed.old = Some(old);
+            step("aside");
+        }
+        std::fs::rename(new, &placed.folder)?;
+        placed.came = true;
+        store.sync()?;
+        Ok(placed)
+    }
+
+    fn stay(mut self) {
+        self.stays = true;
+    }
+}
+
+impl Drop for Placed<'_> {
+    fn drop(&mut self) {
+        if self.stays {
+            return;
+        }
+        if self.came {
+            // Under a name that the clean-up knows.
+            let _ = std::fs::rename(&self.folder, self.store.store.join(format!("{NEW}{}", uuid::Uuid::new_v4())));
+        }
+        if let Some(old) = &self.old {
+            if let Err(e) = std::fs::rename(old, &self.folder).map_err(Refused::from).and_then(|()| self.store.sync()) {
+                eprintln!("plugin store: the files of a plugin could not be put back: {e:?}");
+            }
+        }
     }
 }
 
@@ -476,16 +528,16 @@ pub fn child_main(args: &[String]) -> i32 {
 /// The sandbox, up to the program that runs in it: no network, no process and
 /// no file of this computer but its system folders, read-only; no capability;
 /// limits of memory and processor time; no byte can be written. (It can empty
-/// the package it was given, by opening it again through /proc/self/fd. That
-/// loses the file in the import folder and brings nothing in: the server
-/// compares what it copies.)
+/// the file it was given, by opening it again through /proc/self/fd: a package
+/// of the import folder, or the stored image of a plugin. That loses the file
+/// and brings nothing in: the server compares what it copies.)
 pub(super) fn sandbox_args() -> Vec<String> {
     let mut a: Vec<String> = ["--unshare-all", "--die-with-parent", "--clearenv", "--new-session", "--cap-drop", "ALL"].map(String::from).to_vec();
     a.extend(crate::fetch::system_dirs());
     // The program is started, and the package read, through /proc/self/fd.
     a.extend(["--proc", "/proc", "--remount-ro", "/", "--chdir", "/", "--"].map(String::from));
     let [prlimit, size, _, core, end] = crate::room::prlimit(&crate::room::Limits { bytes: 0, files: 0, reserve: 0 });
-    a.extend([prlimit, size, format!("--as={ADDRESS_SPACE}"), format!("--cpu={CPU_SECONDS}"), core, end]);
+    a.extend([prlimit, size, format!("--as={ADDRESS_SPACE}"), format!("--cpu={CPU_SECONDS}"), format!("--nproc={PROCESSES}"), format!("--nofile={OPEN_FILES}"), core, end]);
     a
 }
 
@@ -525,16 +577,37 @@ fn read_in_child(sandbox: &Path, file: &File, ask: &Ask) -> Result<Found, Refuse
     // The running program, also after an upgrade replaced its file.
     let program = File::open("/proc/self/exe")?;
     let (program_fd, file_fd) = (program.as_raw_fd(), file.as_raw_fd());
+    let request = serde_json::to_vec(ask).map_err(|e| Refused::Failed(e.to_string()))?;
+    let call = [format!("/proc/self/fd/{program_fd}"), SUBCOMMAND.to_string(), file_fd.to_string()];
+    let ended = in_sandbox(sandbox, &[&program, file], &call, request, MAX_ANSWER, TIMEOUT)?;
+    if !ended.good {
+        return Err(Refused::Reader);
+    }
+    serde_json::from_slice::<Result<Found, Refused>>(&ended.answer).map_err(|_| Refused::Reader)?
+}
+
+/// How a program in the sandbox ended.
+struct Ended {
+    /// By itself, in time, with status 0 and no longer answer than allowed.
+    good: bool,
+    status: Option<i32>,
+    answer: Vec<u8>,
+    /// The beginning of its error output: its own words.
+    said: Vec<u8>,
+}
+
+/// Runs `call` in the sandbox of [`sandbox_args`] with these open files, under
+/// the numbers they have here. Only a sandbox that cannot be made is an error.
+fn in_sandbox(sandbox: &Path, files: &[&File], call: &[String], request: Vec<u8>, most: u64, timeout: Duration) -> Result<Ended, Refused> {
     let mut command = Command::new(sandbox);
-    command.args(sandbox_args()).arg(format!("/proc/self/fd/{program_fd}")).args([SUBCOMMAND, &file_fd.to_string()]);
+    command.args(sandbox_args()).args(call);
     // For finding bwrap only: the sandbox clears what the program sees.
     command.env_clear().envs(std::env::var_os("PATH").map(|p| ("PATH", p))).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    hand_on(&mut command, vec![program_fd, file_fd]);
-    let request = serde_json::to_vec(ask).map_err(|e| Refused::Failed(e.to_string()))?;
+    hand_on(&mut command, files.iter().map(|f| f.as_raw_fd()).collect());
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) => {
-            eprintln!("plugin import: {}: {e}", sandbox.display());
+            eprintln!("plugin store: {}: {e}", sandbox.display());
             return Err(Refused::NoSandbox);
         }
         Err(e) => return Err(e.into()),
@@ -548,18 +621,19 @@ fn read_in_child(sandbox: &Path, file: &File, ask: &Ask) -> Result<Found, Refuse
         }
         said
     });
+    // Asked and heard at the same time: it may answer before it has read all.
+    // A child that ended early is seen by its status.
+    let asker = std::thread::spawn(move || drop(stdin.map(|mut i| i.write_all(&request))));
     let reader = std::thread::spawn(move || {
-        // A child that ended early is seen by its status.
-        let _ = stdin.map(|mut i| i.write_all(&request));
         let mut answer = Vec::new();
-        let _ = stdout.map(|o| o.take(MAX_ANSWER + 1).read_to_end(&mut answer));
+        let _ = stdout.map(|o| o.take(most + 1).read_to_end(&mut answer));
         answer
     });
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() < TIMEOUT => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) if started.elapsed() < timeout => std::thread::sleep(Duration::from_millis(20)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -567,12 +641,46 @@ fn read_in_child(sandbox: &Path, file: &File, ask: &Ask) -> Result<Found, Refuse
             }
         }
     };
+    let _ = asker.join();
     let answer = reader.join().map_err(|_| Refused::Reader)?;
     let said = errors.join().unwrap_or_default();
-    if !status.is_some_and(|s| s.success()) || answer.len() as u64 > MAX_ANSWER {
-        let said = koval_plugin_format::text::clean_line(&String::from_utf8_lossy(&said), 300);
-        eprintln!("plugin import: the reading process ended with {status:?}: {said}");
-        return Err(if said.starts_with("bwrap:") { Refused::NoSandbox } else { Refused::Reader });
+    let good = status.is_some_and(|s| s.success()) && answer.len() as u64 <= most;
+    if !good {
+        let words = koval_plugin_format::text::clean_line(&String::from_utf8_lossy(&said), 300);
+        eprintln!("plugin store: the process in the sandbox ended with {status:?}: {words}");
+        if !can_be_made(sandbox) {
+            return Err(Refused::NoSandbox);
+        }
     }
-    serde_json::from_slice::<Result<Found, Refused>>(&answer).map_err(|_| Refused::Reader)?
+    Ok(Ended { good, status: status.and_then(|s| s.code()), answer, said })
+}
+
+/// Whether the sandbox can start a program that does nothing. Asked after a
+/// failure: the words of what ran in it are a stranger's.
+fn can_be_made(sandbox: &Path) -> bool {
+    let mut command = Command::new(sandbox);
+    command.args(sandbox_args()).arg("/usr/bin/true");
+    command.env_clear().envs(std::env::var_os("PATH").map(|p| ("PATH", p))).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    hand_on(&mut command, Vec::new());
+    command.status().is_ok_and(|s| s.success())
+}
+
+/// What `tool` (unsquashfs) prints for the file `name` of the squashfs image
+/// `image`, which a publisher made: read in the sandbox. `None`: there is no
+/// such file in it. An image that cannot be read is an error.
+pub(crate) fn file_of_image(tool: &str, image: &Path, name: &str, most: u64) -> Result<Option<Vec<u8>>, Refused> {
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(image)?;
+    if !file.metadata()?.is_file() {
+        return Err(Refused::Modified);
+    }
+    let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    // Small caches: the address space is limited.
+    let call = [tool, "-processors", "1", "-data-queue", "16", "-frag-queue", "16", "-cat", &path, name].map(String::from);
+    let ended = in_sandbox(Path::new("bwrap"), &[&file], &call, Vec::new(), most, Duration::from_secs(60))?;
+    match ended.good {
+        true => Ok(Some(ended.answer)),
+        // How unsquashfs says it (4.6.1; read in its answers, not documented).
+        false if ended.status == Some(2) && ended.answer.is_empty() && ended.said.starts_with(b"cat: no matches for ") => Ok(None),
+        false => Err(Refused::Reader),
+    }
 }

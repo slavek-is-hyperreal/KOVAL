@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>RDRAND, RDSEED: every instruction - KOVAL</title>
+<meta name="description" content="2 instructions and the state of each on five processors, in C, C++, Rust and assembly files.">
+<link rel="canonical" href="https://koval.slavekm.pl/compat/instructions/rdrand/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/instructions/rdrand/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/instructions/rdrand/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="RDRAND, RDSEED: every instruction - KOVAL">
+<meta property="og:description" content="2 instructions and the state of each on five processors, in C, C++, Rust and assembly files.">
+<meta property="og:url" content="https://koval.slavekm.pl/compat/instructions/rdrand/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/" aria-current="true">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/">Blog</a></li><li><a href="/pl/compat/instructions/rdrand/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<p class="crumbs"><a href="/compat/">Will it work?</a> › <a href="/compat/instructions/">All x86 instructions</a></p>
+<h1 class="k-head"><span class="cut"><svg viewBox="-4 -108 428 136" width="171" height="54" aria-hidden="true"><path fill="currentColor" d="M11 -73L18 1L2 2L-4 -72ZM3 -75L34 -80L50 -56L35 -33L9 -31L8 -40L27 -45L33 -56L28 -67L4 -65ZM31 -41L58 -5L48 3L18 -32ZM79 -72L80 2L66 2L62 -71ZM70 -71L92 -75L116 -58L123 -32L114 -8L92 4L74 5L74 -5L89 -7L102 -17L108 -33L105 -50L88 -62L71 -61ZM150 -76L148 -2L131 -3L133 -76ZM142 -79L172 -79L188 -57L172 -32L144 -31L143 -43L165 -45L171 -57L166 -66L142 -68ZM166 -42L190 -2L177 6L154 -35ZM194 -2L218 -83L232 -79L208 2ZM233 -84L265 -4L251 2L217 -77ZM208 -31L245 -37L247 -25L210 -19ZM266 -2L267 -76L282 -76L282 -2ZM281 -79L323 -4L311 3L268 -71ZM307 -2L312 -76L327 -75L324 -1ZM352 -72L352 -1L336 -2L339 -73ZM346 -75L367 -74L391 -58L394 -30L383 -6L362 4L343 1L344 -8L360 -7L373 -15L380 -32L378 -51L363 -63L345 -66ZM420 -4L415 16L400 12L405 -8Z"/></svg> <svg viewBox="-4 -108 369 136" width="148" height="54" aria-hidden="true"><path fill="currentColor" d="M18 -77L17 -1L2 -1L2 -77ZM9 -80L41 -81L60 -57L40 -33L11 -33L11 -44L33 -46L40 -57L35 -69L9 -69ZM38 -41L59 -2L47 5L25 -33ZM86 -73L81 2L66 1L69 -74ZM75 -73L98 -75L123 -58L126 -29L116 -4L94 7L74 5L74 -5L91 -5L104 -14L108 -31L109 -50L94 -63L76 -63ZM181 -54L166 -65L154 -58L153 -53L165 -43L188 -30L189 -4L160 10L135 -4L141 -15L160 -5L174 -12L174 -22L158 -32L137 -46L141 -68L168 -80L189 -65ZM207 -72L210 4L193 4L193 -71ZM201 -75L235 -76L236 -66L202 -64ZM200 -42L229 -45L230 -33L201 -30ZM201 -6L235 -8L236 2L202 5ZM264 -74L265 3L249 3L249 -74ZM257 -77L292 -79L292 -67L258 -66ZM258 -44L286 -46L287 -34L258 -33ZM256 -6L294 -9L295 2L256 5ZM316 -73L322 -1L304 -0L302 -73ZM308 -75L329 -78L355 -63L361 -35L352 -9L332 2L313 2L312 -8L329 -9L340 -19L346 -36L342 -54L325 -65L309 -65Z"/></svg></span><span class="sr">RDRAND, RDSEED</span></h1>
+<p class="lead">Random numbers from the processor.</p>
+<p>2 instructions. First processor: Ivy Bridge, 2012.</p>
+<p class="dim">What builds: measured on 24 December 2026. Results compared: 26 December 2026. There is no release yet.</p>
+<table class="compat stack k-sums">
+<tr><th>Of 2</th><th scope="col">Pentium M</th><th scope="col">any x86-64</th><th scope="col">Core 2</th><th scope="col">Ivy Bridge</th><th scope="col">Haswell</th></tr>
+<tr><th scope="row">C, C++, Rust</th><td data-l="Pentium M"><b>1</b> <small>sure 0</small></td><td data-l="any x86-64"><b>1</b> <small>sure 0</small></td><td data-l="Core 2"><b>1</b> <small>sure 0</small></td><td data-l="Ivy Bridge"><b>1</b> <small>sure 1</small></td><td data-l="Haswell"><b>1</b> <small>sure 1</small></td></tr>
+<tr><th scope="row">.S files</th><td data-l="Pentium M"><b>0</b> <small>sure 0</small></td><td data-l="any x86-64"><b>0</b> <small>sure 0</small></td><td data-l="Core 2"><b>0</b> <small>sure 0</small></td><td data-l="Ivy Bridge"><b>1</b> <small>sure 1</small></td><td data-l="Haswell"><b>1</b> <small>sure 1</small></td></tr>
+</table>
+<details class="legend"><summary>What the marks mean</summary><ul><li><b class="l-sure">✓ built in</b>: the processor has the instruction itself.</li><li><b class="l-sure">✓ works</b>: it is replaced, and the result was the same as that of the real one. In .S files there is one replacement for all processors, compared in 64-bit and in 32-bit programs; forms on the old MMX registers are not among them.</li><li><b class="l-sure">✓ as in C</b>: compared in C, and Rust makes exactly the same calls.</li><li><b class="l-almost">≈ almost</b>: the same in ordinary use; the reason stands beside it.</li><li><b class="l-builds">~ builds</b>: the program builds, but nobody has compared the result surely yet.</li><li><b class="l-missing">! on request</b>: only when the project asks for it.</li><li><b class="l-missing">✗ not yet</b>: there is no replacement; the build stops and says so.</li><li><b class="l-missing">✗ refused</b>: nothing else would behave the same; the build stops and says so.</li><li><b class="l-missing">✗ wrong result</b>: a test found another result, a fault to repair.</li><li><b class="l-missing">✗ stays</b>: SWARog does not replace it in .S files. It stays, and the check of the finished program finds it.</li><li><b class="l-none">– no call</b>: the processor lacks it, and programs like the ones we measured do not ask for it. That is no fault: the reason stands beside it.</li><li><b class="l-none">? not measured</b>: we could not measure it, so we say nothing.</li></ul><p>An instruction is as good as the best function that leads to it. Dashes, question marks and crosses are counted together as “does not work”, so that the sums agree with the other pages.</p></details>
+<h2>Why not sure</h2><ul class="reasons"><li><b>a</b> SWARog does not replace it in .S files yet. It stays, and the check of the finished program finds it.</li><li><b>b</b> Only on request (<code>[swarog] allow = ["rdseed-getrandom"]</code> in koval.toml); the numbers then come from the system's random generator, not raw entropy.</li><li><b>c</b> Gives another value every time (random number, clock, processor number), so two runs cannot be compared.</li></ul><div class="x86map k-rows"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>any x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r" id="RDRAND"><p class="wide"><code>RDRAND</code> <small>Gives a random number. Functions: <a href="/compat/c/rdrand-rdseed/#_rdrand16_step">C</a> 3, <a href="/compat/cpp/rdrand-rdseed/#_rdrand16_step">C++</a> 3, <a href="/compat/rust/rdrand-rdseed/#_rdrand16_step">Rust</a> 3.</small></p><p><span>C, C++, Rust</span><b class="l-builds">~ builds<sup>c</sup></b><b class="l-builds">~ builds<sup>c</sup></b><b class="l-builds">~ builds<sup>c</sup></b><b class="l-sure">✓ built in</b><b class="l-sure">✓ built in</b></p><p><span>.S files</span><b class="l-missing">✗ stays<sup>a</sup></b><b class="l-missing">✗ stays<sup>a</sup></b><b class="l-missing">✗ stays<sup>a</sup></b><b class="l-sure">✓ built in</b><b class="l-sure">✓ built in</b></p></div>
+<div class="r" id="RDSEED"><p class="wide"><code>RDSEED</code> <small>Gives a random number straight from the source of randomness. Functions: <a href="/compat/c/rdrand-rdseed/#_rdseed16_step">C</a> 3, <a href="/compat/cpp/rdrand-rdseed/#_rdseed16_step">C++</a> 3, <a href="/compat/rust/rdrand-rdseed/#_rdseed16_step">Rust</a> 3.</small></p><p><span>C, C++, Rust</span><b class="l-missing l-all">! on request, on all five<sup>b</sup></b></p><p><span>.S files</span><b class="l-missing l-all">✗ stays, on all five<sup>a</sup></b></p></div></div></div>
+<p class="crumbs"><a href="/compat/instructions/pclmulqdq/">‹ PCLMULQDQ</a> · <a href="/compat/instructions/sha/">SHA-1, SHA-256, SHA-512 ›</a></p>
+</div>
+</main>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/words/">Words explained</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
+</body>
+</html>

@@ -1,9 +1,10 @@
 //! What the four commands print. Words from outside are cleaned, quoted and
 //! never begin a line: every further line of a long one starts with a mark.
 
-use koval_client::lang::{self, Text};
+use koval_client::lang;
 use koval_client::{tr, word};
-use koval_plugin_format::manifest::{Manifest, PluginKind};
+use koval_plugin_check::{Checked, Finding, Level, Older, COUNTED, SINGLE};
+use koval_plugin_format::manifest::PluginKind;
 use koval_plugin_format::text::clean_line;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -11,53 +12,8 @@ use std::collections::BTreeMap;
 const WIDTH: usize = 78;
 const MARK: &str = "    | ";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Level {
-    Error,
-    Warning,
-}
-
-#[derive(Debug, Clone)]
-pub struct Finding {
-    pub level: Level,
-    /// Stable, for `--json`.
-    pub code: &'static str,
-    pub file: String,
-    /// The path as it is, not shortened: what makes two findings one.
-    pub raw: String,
-    pub line: Option<u32>,
-    pub value: String,
-    /// Against the older version, when one was given.
-    pub new: Option<bool>,
-    /// Whether the image's own package list names the file.
-    pub package: Option<bool>,
-    /// The sentence of a refusal, in the reader's language.
-    pub text: Option<Text>,
-}
-
-impl Finding {
-    pub fn new(level: Level, code: &'static str, file: &str, value: &str) -> Finding {
-        Finding { level, code, file: clean_line(file, 8192), raw: file.to_string(), line: None, value: clean_line(value, 300), new: None, package: None, text: None }
-    }
-}
-
-/// The kinds that are shown one by one, errors first; all others are counted.
-const SINGLE: &[&str] = &[
-    "refused", "private_key", "entry_missing", "no_pass_hook", "wrong_llvm", "other_plugin", "publisher_changed", "not_read", "not_judged", "new_permission",
-    "new_destination", "older_version", "new_keys", "entry_network", "preload", "script_address", "raw_syscall", "packed", "fetch_script", "eval_decoded",
-    "unknown_llvm", "no_package_list", "new_action", "new_route", "changed_field", "removed_file", "c_library",
-];
-const COUNTED: &[&str] = &["network_imports", "dlopen", "ptrace", "mount", "unknown_syscall", "other_machine", "key_in_program", "setid", "fetcher", "unpackaged", "address", "omitted", "changed_file"];
-/// Kinds that say a part was not looked at or cannot be judged.
-const NOT_JUDGED: &[&str] = &["not_read", "not_judged"];
 /// Lines of permissions or servers that are named; the rest are counted.
 const NAMED: usize = 4;
-
-/// The stable code with this name; signing and listing kinds are not sent by
-/// the reading child.
-pub fn code(name: &str) -> Option<&'static str> {
-    SINGLE.iter().chain(COUNTED).find(|c| **c == name).copied()
-}
 
 #[derive(Debug, Clone)]
 pub struct Report {
@@ -66,17 +22,19 @@ pub struct Report {
     sends_to: Vec<String>,
     digest: Option<String>,
     signature: &'static str,
-    pub against: Option<(String, String, &'static str)>,
-    pub findings: Vec<Finding>,
-    pub totals: BTreeMap<&'static str, usize>,
+    against: Option<Older>,
+    findings: Vec<Finding>,
+    totals: BTreeMap<&'static str, usize>,
     /// Servers whose addresses were found.
-    pub hosts: usize,
+    hosts: usize,
     all: bool,
 }
 
 impl Report {
-    /// The head of a report; what was found is put in afterwards.
-    pub fn new(manifest: Option<&Manifest>, digest: Option<String>, signature: &'static str, all: bool) -> Report {
+    /// `all`: every finding is shown, not only the first screen.
+    pub fn new(found: Checked, all: bool) -> Report {
+        let Checked { manifest, digest, signature, against, findings, totals, hosts } = found;
+        let manifest = manifest.as_ref();
         let kind = |k| match k {
             PluginKind::Language => "language",
             PluginKind::CompilerPass => "compiler-pass",
@@ -92,24 +50,16 @@ impl Report {
                 .collect(),
             digest,
             signature,
-            against: None,
-            findings: Vec::new(),
-            totals: BTreeMap::new(),
-            hosts: 0,
+            against,
+            findings,
+            totals,
+            hosts,
             all,
         }
     }
 
     pub fn result(&self) -> &'static str {
-        if self.findings.iter().any(|f| f.level == Level::Error) {
-            "error"
-        } else if self.findings.iter().any(|f| NOT_JUDGED.contains(&f.code)) {
-            "incomplete"
-        } else if !self.findings.is_empty() {
-            "warning"
-        } else {
-            "nothing_found"
-        }
+        koval_plugin_check::result(&self.findings)
     }
 
     fn json(&self) -> Value {
@@ -135,7 +85,7 @@ impl Report {
             "plugin": self.plugin.as_ref().map(|(id, version, kind, publisher)| json!({"id": id, "version": version, "kind": kind, "publisher": publisher,
                 "digest": self.digest, "permissions": self.asks, "sends_to": self.sends_to})),
             "signature": self.signature,
-            "against": self.against.as_ref().map(|(version, digest, signature)| json!({"version": version, "digest": digest, "signature": signature})),
+            "against": self.against.as_ref().map(|o| json!({"version": o.version, "digest": o.digest, "signature": o.signature})),
             "truncated": truncated,
             "totals": self.totals,
             "findings": findings,
@@ -190,7 +140,7 @@ impl Report {
             };
             line(&mut out, "", &tr!("Asks for: {permissions}. Sends to: {servers}.", permissions = list(&self.asks), servers = list(&self.sends_to)));
         }
-        if let Some((version, _, signature)) = &self.against {
+        if let Some(Older { version, signature, .. }) = &self.against {
             let mut said = tr!("Compared with version {version}.", version = quoted(version));
             if *signature != "verified" {
                 said.push(' ');

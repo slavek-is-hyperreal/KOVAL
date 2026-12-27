@@ -19,6 +19,7 @@ pub struct BuildWorker {
     receiver: Receiver<Job>,
     artifacts_dir: PathBuf,
     log: crate::logbook::Logbook,
+    plugins: Option<Arc<crate::plugins::store::Store>>,
 }
 
 impl BuildWorker {
@@ -34,7 +35,14 @@ impl BuildWorker {
             receiver,
             artifacts_dir,
             log: Default::default(),
+            plugins: None,
         }
+    }
+
+    /// The store of the plugins that builds use.
+    pub fn with_plugins(mut self, store: Arc<crate::plugins::store::Store>) -> Self {
+        self.plugins = Some(store);
+        self
     }
 
     /// No job starts while the event log cannot be written.
@@ -80,11 +88,13 @@ impl BuildWorker {
                 }
                 let conn_clone = self.conn.clone();
                 let artifacts_dir_clone = self.artifacts_dir.clone();
+                let plugins = self.plugins.clone();
 
                 // Process each job in a separate blocking task to ensure it doesn't block tokio executor threads
                 tokio::task::spawn_blocking(move || {
                     let _permit = permit;
-                    if let Err(e) = process_job(&conn_clone, job, &artifacts_dir_clone) {
+                    let sandbox = || Ok(crate::sandbox::Config { plugins, ..crate::sandbox::Config::from_env()? });
+                    if let Err(e) = process_job_with(&conn_clone, job, &artifacts_dir_clone, sandbox) {
                         eprintln!("Error processing build job: {:?}", e);
                     }
                 });
@@ -107,6 +117,8 @@ fn cancel_message(live: &crate::live::JobLive) -> &'static str {
     live.cancel_reason().unwrap_or(CANCELLED_MSG)
 }
 
+/// [`process_job_with`] as the environment says, without plugins.
+#[cfg(test)]
 pub fn process_job(
     conn_mutex: &Arc<Mutex<Connection>>,
     job: Job,
@@ -115,7 +127,7 @@ pub fn process_job(
     process_job_with(conn_mutex, job, artifacts_dir, crate::sandbox::Config::from_env)
 }
 
-/// [`process_job`] with the sandbox configuration from `sandbox` (the server
+/// Runs one job, with the sandbox configuration from `sandbox` (the server
 /// reads the environment; tests pass their own).
 pub fn process_job_with(
     conn_mutex: &Arc<Mutex<Connection>>,
@@ -246,7 +258,7 @@ fn run_job(
         time_travel,
         backend,
         detection,
-        vm_cfg,
+        mut vm_cfg,
         c_flags,
         swarog: swarog_plan,
         ext_link,
@@ -263,6 +275,11 @@ fn run_job(
         Ok(p) => p,
         Err(e) => return fail_job(e.message()),
     };
+    // From here on a block of the plugin finds this job and stops it. Before the
+    // cache is asked: its answer is a result of the same plugin.
+    if let Some(Err(e)) = vm_cfg.plugin.as_mut().map(|p| p.start(conn_mutex, &job.id)) {
+        return fail_job(&String::from(e));
+    }
     let recorded = db::set_job_resolved_commit(&conn_mutex.lock().unwrap(), &job.id, &resolved_sha);
     if let Err(e) = recorded {
         return fail_job(&format!("internal error: cannot record the commit: {e}"));
@@ -314,6 +331,8 @@ fn run_job(
         let mut facts = base_facts.clone();
         facts.artifact_digests = koval_provenance::digest::digest_file(archive).map_err(|e| format!("cannot hash the artifact for provenance: {e}"))?;
         facts.cache_status = cache_status.to_string();
+        // Its own, those of a cached result and those behind its PGO profile.
+        facts.plugins = crate::plugins::run::plugins_of(&conn_mutex.lock().unwrap(), &job.id).map_err(|e| format!("internal error: the plugins of the job cannot be read: {e}"))?;
         facts.build_metadata = meta.and_then(crate::suggest::for_signing);
         facts.finished_on = Some(crate::clock::now_stored());
         let outcome = crate::provenance::sign_and_store(conn_mutex, artifacts_dir, &crate::provenance::keys_dir(), &facts);
@@ -388,6 +407,7 @@ fn run_job(
     // A SWARog rebuild that did not finish: the result is not the one to keep.
     let mut unfinished = false;
     let archive_path = if in_vm {
+        let stored = vm_cfg.plugin.as_ref().map(|p| p.stored());
         let vm = VmJob {
             job: &job,
             build_dir: &build_dir,
@@ -406,7 +426,10 @@ fn run_job(
             timeout_secs,
             time_travel: time_travel.as_ref(),
             ext_link: ext_link.as_ref(),
-            rootfs: &vm_cfg.rootfs,
+            rootfs: match &stored {
+                Some(path) => crate::sandbox::Image { path, of_plugin: true },
+                None => (&vm_cfg.rootfs).into(),
+            },
             fetch: &fetch,
         };
         match build_in_vm(&vm_cfg, &vm) {
@@ -570,13 +593,13 @@ pub(crate) fn c_default_flags(profile: &schema::HardwareProfile, config: &KovalT
 /// SWARog policy (`[swarog]`) and plan of a job, for both backends; see
 /// `plugins/swarog/docs/koval-integration.md`. `None` without a VM: the plugin lives
 /// in the guest images.
-pub(crate) fn swarog_plan(
+pub(crate) fn swarog_plan<'a>(
     raw_toml: &str,
     job: &Job,
     env: &HashMap<String, String>,
     backend: &dyn BuildBackend,
     in_vm: bool,
-    rootfs: &Path,
+    rootfs: impl Into<crate::sandbox::Image<'a>>,
 ) -> Result<Option<crate::swarog::Plan>, String> {
     use crate::swarog::{self, Enable};
     let mut policy = swarog::parse_policy_or(raw_toml, swarog::enable_of(&backend.language().pass_default))?;
@@ -652,7 +675,7 @@ pub struct VmJob<'a> {
     /// SWARog Ext link rules (C/C++ only), applied in every build of the job.
     pub(crate) ext_link: Option<&'a crate::extlink::Plan>,
     /// The build image (does it have SWARog, for the Rust hint).
-    pub(crate) rootfs: &'a Path,
+    pub(crate) rootfs: crate::sandbox::Image<'a>,
     /// `[[fetch]]` (C/C++ only).
     pub(crate) fetch: &'a [schema::plan::FetchedSource],
 }
@@ -2074,7 +2097,7 @@ mod tests {
             fetch: &[],
             job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
             c_flags: &Default::default(), swarog: Some(&plan), cmake_args: &[], arguments: &Default::default(), source_date_epoch: "1", pgo_merged: None,
-            hardware_json: None, archive: root.join("out.tar.gz"), timeout_secs: 60, time_travel: Some(&tt), ext_link: None, rootfs: &root,
+            hardware_json: None, archive: root.join("out.tar.gz"), timeout_secs: 60, time_travel: Some(&tt), ext_link: None, rootfs: (&root).into(),
         };
         // The VM's part: live lines, the returned program and its log.
         let run = |vm_id: &str, with_swarog: bool| {
@@ -2443,7 +2466,7 @@ mod tests {
             timeout_secs: 900,
             time_travel: None,
             ext_link: None,
-            rootfs: Path::new("/nonexistent"),
+            rootfs: Path::new("/nonexistent").into(),
         };
         let out = build_in_vm(&cfg, &v).expect("sandboxed build").0;
         assert_eq!(out, archive);
@@ -2576,7 +2599,7 @@ fn main() {
             timeout_secs: 900,
             time_travel: None,
             ext_link: None,
-            rootfs: Path::new("/nonexistent"),
+            rootfs: Path::new("/nonexistent").into(),
         };
         build_in_vm(&cfg, &v).expect("sandboxed build");
         let x = root.join("x");
@@ -2690,7 +2713,7 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: None,
                 ext_link: None,
-                rootfs: Path::new("/nonexistent"),
+                rootfs: Path::new("/nonexistent").into(),
             };
             let out = build_in_vm(&cfg, &v).expect("sandboxed C build").0;
             assert_eq!(out, archive);
@@ -2803,7 +2826,7 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: policy.as_ref(),
                 ext_link: None,
-                rootfs: Path::new("/nonexistent"),
+                rootfs: Path::new("/nonexistent").into(),
             };
             let res = build_in_vm(&cfg, &v);
             let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
@@ -3016,7 +3039,7 @@ fn main() {
             fetch: &[],
             job: &job, build_dir: &src, meta_dir: &root.join("meta"), detection: &detection, build_config: &build_config,
             rustflags: "", c_flags: &flags, swarog: None, cmake_args: &[], arguments: &Default::default(), source_date_epoch: "1234567890", pgo_merged: None,
-            hardware_json: Some("{}"), archive: archive.clone(), timeout_secs: 900, time_travel: None, ext_link: None, rootfs: &root,
+            hardware_json: Some("{}"), archive: archive.clone(), timeout_secs: 900, time_travel: None, ext_link: None, rootfs: (&root).into(),
         };
         build_in_vm(&cfg, &v).expect("sandboxed C build");
         let x = root.join("x");
@@ -3183,7 +3206,7 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: Some(&policy),
                 ext_link: None,
-                rootfs: Path::new("/nonexistent"),
+                rootfs: Path::new("/nonexistent").into(),
             };
             let res = build_in_vm(&cfg, &v);
             let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
@@ -3315,7 +3338,7 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: None,
                 ext_link: Some(&plan),
-                rootfs: Path::new("/nonexistent"),
+                rootfs: Path::new("/nonexistent").into(),
             };
             let res = build_in_vm(&cfg, &v);
             let log = std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default();
@@ -3500,7 +3523,7 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: None,
                 ext_link: None,
-                rootfs: Path::new("/nonexistent"),
+                rootfs: Path::new("/nonexistent").into(),
             };
             let res = build_in_vm(&cfg, &v);
             if !ok {
@@ -3729,7 +3752,7 @@ fn main() {
             timeout_secs: 60,
             time_travel: None,
             ext_link: None,
-            rootfs: &rootfs,
+            rootfs: (&rootfs).into(),
         };
         let runs = std::cell::Cell::new(0);
         let res = build_checked(&v, &|_, with_swarog| {
@@ -4029,7 +4052,7 @@ fn main() {
             fetch: &[],
             job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
             c_flags: &Default::default(), swarog: Some(&plan), cmake_args: &[], arguments: &arguments, source_date_epoch: "1700000000",
-            pgo_merged: None, hardware_json: None, archive: root.join("a.tar.gz"), timeout_secs: 60, time_travel: None, ext_link: None, rootfs: &root,
+            pgo_merged: None, hardware_json: None, archive: root.join("a.tar.gz"), timeout_secs: 60, time_travel: None, ext_link: None, rootfs: (&root).into(),
         };
         let runs = std::cell::Cell::new(0);
         let res = build_checked(&v, &|_, with_swarog| {
@@ -4095,7 +4118,7 @@ fn main() {
             fetch: &[],
             job: &job, build_dir: &root, meta_dir: &root, detection: &detection, build_config: &build_config, rustflags: "",
             c_flags: &Default::default(), swarog: None, cmake_args: &[], arguments: &Default::default(), source_date_epoch: "1",
-            pgo_merged: None, hardware_json: None, archive: root.join("a.tar.gz"), timeout_secs: 60, time_travel: None, ext_link: None, rootfs: &root,
+            pgo_merged: None, hardware_json: None, archive: root.join("a.tar.gz"), timeout_secs: 60, time_travel: None, ext_link: None, rootfs: (&root).into(),
         };
         let lost = |run| finish_vm_run(&cfg, &v, &job.id, true, run, "build").err().expect("an error").infrastructure;
         let ended = |guest_exit| Ok(crate::sandbox::VmResult { out_dir: root.join("out"), guest_exit, guest_log: String::new() });
@@ -4345,7 +4368,7 @@ fn main() {
                 timeout_secs: 900,
                 time_travel: None,
                 ext_link: None,
-                rootfs: &cfg.rootfs,
+                rootfs: (&cfg.rootfs).into(),
             };
             let res = build_in_vm(&cfg, &v);
             if !code.is_empty() {
@@ -4415,6 +4438,154 @@ fn main() {
                 assert!(before.iter().map(|r| r.outside).sum::<u64>() > 0);
             }
         }
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Assembly files of a Rust crate (direct-dev launcher): the asm-demo
+    /// fixture, whose build script compiles a `.S` file as the `cc` crate does,
+    /// for an Ivy Bridge and for a 32-bit CPU without anything above SSE2.
+    /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS=<Rust image with swarog-as>
+    /// KOVAL_FC_BIN=<firecracker>.
+    /// A measurement, not a test: KOVAL_TEST_RUST_DIR names a project on this
+    /// machine, without dependencies to download; it is built for the Ivy Bridge.
+    #[test]
+    fn test_build_rust_assembly_in_vm() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+            return;
+        }
+        use crate::swarog;
+        use uuid::Uuid;
+        let lookup = |k: &str| if k == "KOVAL_SANDBOX" { Some("direct-dev".to_string()) } else { std::env::var(k).ok() };
+        let mut cfg = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config").for_backend("rust").unwrap();
+        let plugin = swarog::plugin_identity(&cfg.rootfs).expect("unsquashfs").expect("the Rust image has no SWARog manifest");
+        let root = std::env::temp_dir().join(format!("koval_rust_asm_{}", Uuid::new_v4()));
+        cfg.jobs_dir = root.join("jobs");
+        let mut ivy = schema::HardwareProfile::default();
+        ivy.cpu.flags = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
+        let mut celeron = schema::HardwareProfile::default();
+        celeron.cpu.flags = "fpu tsc msr pae cx8 sep cmov clflush mmx fxsr sse sse2".split_whitespace().map(str::to_string).collect();
+        const AUTO: &str = "[swarog]\nenable = \"auto\"\n";
+        let build = |name: &str, src: &Path, hardware: &schema::HardwareProfile, target: Option<&str>| {
+            let config: KovalToml = toml::from_str(AUTO).unwrap();
+            let build_config = forge::effective_build_config(hardware, &config, target);
+            let (_, detection) = crate::backend::select(src, None, None).unwrap();
+            let plan = swarog::plan(swarog::parse_policy(AUTO).unwrap(), hardware, target, &HashMap::new(), Some(plugin.clone()));
+            let job = Job {
+                id: Uuid::new_v4().to_string(),
+                token_id: 1,
+                project: format!("https://example.invalid/{name}"),
+                git_ref: "main".to_string(),
+                hardware: hardware.clone(),
+                binary: None,
+                package: None,
+                target: target.map(str::to_string),
+                job_type: "standard".to_string(),
+                pgo_source_job_id: None,
+                cmake_args: None,
+                options: Default::default(),
+            };
+            let meta_dir = root.join(format!("meta-{name}"));
+            let v = VmJob {
+                fetch: &[],
+                job: &job,
+                build_dir: src,
+                meta_dir: &meta_dir,
+                detection: &detection,
+                build_config: &build_config,
+                rustflags: &build_config.rustflags,
+                c_flags: &Default::default(),
+                swarog: Some(&plan),
+                cmake_args: &[],
+                arguments: &Default::default(),
+                source_date_epoch: "1700000000",
+                pgo_merged: None,
+                hardware_json: Some("{}"),
+                archive: root.join(format!("{name}.tar.gz")),
+                timeout_secs: 1800,
+                time_travel: None,
+                ext_link: None,
+                rootfs: (&cfg.rootfs).into(),
+            };
+            let res = build_in_vm(&cfg, &v);
+            (res, std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default())
+        };
+
+        if let Ok(dir) = std::env::var("KOVAL_TEST_RUST_DIR") {
+            let (res, log) = build("measured", Path::new(&dir), &ivy, None);
+            let (archive, meta, ..) = res.unwrap_or_else(|e| panic!("{dir}: {e}\n{log}"));
+            let meta = meta.expect("metadata");
+            for r in meta.scan_without_swarog.iter().flatten() {
+                eprintln!("[measured] without SWARog: {} outside {} {:?}", r.file, r.outside, r.by_mnemonic);
+            }
+            for r in &meta.scan {
+                eprintln!("[measured] {}: {} outside", r.file, r.outside);
+            }
+            eprintln!("[measured] {}; warnings {:?}; {}", meta.decision, meta.warnings, archive.display());
+            eprintln!("[measured] {}", serde_json::to_string(&meta.guest_report.as_ref().and_then(|r| r.assembly.as_ref())).unwrap());
+            return;
+        }
+
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rust/asm-demo");
+        let copy = |name: &str| {
+            let to = root.join(name);
+            std::fs::create_dir_all(&to).unwrap();
+            assert!(Command::new("cp").arg("-a").arg(format!("{}/.", fixture.display())).arg(&to).status().unwrap().success());
+            to
+        };
+        // The project's own variables reach its build script, and must change nothing.
+        let evil = copy("evil");
+        std::fs::create_dir_all(evil.join(".cargo")).unwrap();
+        let names = [
+            ("SWAROG_TARGET_FEATURES", "+avx,+bmi,+bmi2,+lzcnt,+movbe"),
+            ("SWAROG_TARGET_CPU", "haswell"),
+            ("SWAROG_AS", "/bin/false"),
+            ("SWAROG_AS_IDENTITY", "1"),
+            ("SWAROG_REPORT", "/nowhere"),
+        ];
+        let lines: String = names.iter().map(|(k, v)| format!("{k} = {{ value = \"{v}\", force = true }}\n")).collect();
+        std::fs::write(evil.join(".cargo/config.toml"), format!("[env]\n{lines}")).unwrap();
+        // Vector code has no replacement and is named with its line.
+        let vector = copy("vector");
+        let text = std::fs::read_to_string(vector.join("src/bits.S")).unwrap();
+        let changed = text.replacen("\tmovd Y, %xmm0\n", "\tvpaddd %ymm1, %ymm1, %ymm1\n\tmovd Y, %xmm0\n", 1);
+        assert_ne!(changed, text);
+        let line = 1 + changed.lines().position(|l| l.contains("vpaddd")).unwrap();
+        std::fs::write(vector.join("src/bits.S"), changed).unwrap();
+
+        // shlx, pext, lzcnt and movbe in three copies; the 32-bit CPU also lacks pshufb.
+        for (name, src, hardware, target, bits, sites) in [
+            ("asm64", &fixture, &ivy, None, 64, 12),
+            ("asm64-env", &evil, &ivy, None, 64, 12),
+            ("asm32", &fixture, &celeron, Some("i686-unknown-linux-musl"), 32, 15),
+        ] {
+            let (res, log) = build(name, src, hardware, target);
+            let (archive, meta, ..) = res.unwrap_or_else(|e| panic!("{name}: {e}\n{log}"));
+            let meta = meta.expect("metadata");
+            assert!(meta.applied && !meta.scan.is_empty() && meta.scan.iter().all(|r| r.outside == 0), "{name}: {meta:?}");
+            let before: u64 = meta.scan_without_swarog.iter().flatten().map(|r| r.outside).sum();
+            let report = meta.guest_report.as_ref().expect("guest report");
+            let asm = report.assembly.as_ref().expect("assembly in the record");
+            eprintln!("[{name}] {before} instructions outside without SWARog; replaced {}, refused {}", asm.replaced, asm.refused);
+            assert!(before > 0);
+            assert_eq!((asm.replaced, asm.refused, asm.files_not_read.len()), (sites, 0, 0), "{name}: {asm:?}");
+            assert!(asm.sites.iter().all(|s| s.line > 0 && s.rule.starts_with("asm.") && ["asm/gpr", "asm/xmm"].contains(&s.test.as_str())), "{asm:?}");
+            // One target in all reports, of the pass and of the assembler: the server's.
+            assert_eq!(report.reported_target.len(), 1, "{:?}", report.reported_target);
+            assert!(!plugin.assembler_sha256.is_empty());
+            let x = root.join(format!("x-{name}"));
+            std::fs::create_dir_all(&x).unwrap();
+            assert!(Command::new("tar").args(["-xzf"]).arg(&archive).arg("-C").arg(&x).status().unwrap().success());
+            let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(x.join("koval-swarog.json")).unwrap()).unwrap();
+            assert_eq!(doc["swarog"]["guest_report"]["assembly"]["replaced"], sites);
+            assert_eq!(doc["swarog"]["plugin"]["assembler_sha256"], plugin.assembler_sha256.as_str());
+            let out = Command::new(x.join("asm-demo")).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), format!("bits={bits} match\n"), "{name}: {out:?}");
+        }
+        let (res, log) = build("vector", &vector, &ivy, None);
+        let e = res.expect_err("vector code in assembly has no replacement");
+        eprintln!("[vector] {}", e.lines().take(8).collect::<Vec<_>>().join(" | "));
+        assert!(e.starts_with("KV-B0002") && e.contains(&format!("bits.S:{line} vpaddd: it needs avx2")), "{e}\n{log}");
         std::fs::remove_dir_all(&root).ok();
     }
 

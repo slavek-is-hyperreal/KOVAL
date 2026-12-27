@@ -1,0 +1,12 @@
+# Assembly files compiled by a build script, for the SWARog tests of the server
+# (core/server/src/worker.rs). The build script calls the compiler as the `cc`
+# crate does; the crate itself would need a download.
+[package]
+name = "asm-demo"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+build = "build.rs"
+
+[workspace]

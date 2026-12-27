@@ -1623,6 +1623,10 @@ msgid "Sandbox:"
 msgstr "Piaskownica:"
 
 #: clients/cli/src/render.rs
+msgid "Plugin:"
+msgstr "Wtyczka:"
+
+#: clients/cli/src/render.rs
 msgid "Recipe:"
 msgstr "Przepis:"
 
@@ -1653,10 +1657,6 @@ msgstr "Kontrola:"
 #: clients/cli/src/render.rs
 msgid "runs after the build; its result is unknown until then"
 msgstr "po zbudowaniu; wyniku jeszcze nie znamy"
-
-#: clients/cli/src/render.rs
-msgid "Plugin:"
-msgstr "Wtyczka:"
 
 #: clients/cli/src/render.rs
 msgid "Features:"
@@ -2271,8 +2271,8 @@ msgid "Some are in code without function names, so where they come from is unkno
 msgstr "Część leży w kodzie bez nazw funkcji, więc nie wiadomo, skąd pochodzi."
 
 #: clients/cli/src/render.rs
-msgid "SWARog never reaches inline assembly, .S files or prebuilt objects."
-msgstr "SWARog nigdy nie sięga do wstawek asemblerowych, plików .S ani gotowych plików obiektowych."
+msgid "SWARog does not reach inline assembly or prebuilt objects; in .S files it replaces only ordinary instructions and SSE3 to SSE4.2, if the build image has swarog-as."
+msgstr "SWARog nie sięga do wstawek asemblerowych ani gotowych plików obiektowych; w plikach .S zastępuje tylko zwykłe instrukcje oraz SSE3 do SSE4.2, jeśli obraz budowania ma swarog-as."
 
 #: clients/cli/src/render.rs
 msgid "In koval.toml (change the [swarog] table if the project has one):"
@@ -2610,15 +2610,11 @@ msgstr "'{path}' już istnieje: usuń go albo wybierz inne --output"
 msgid "this file is signed already: sign what `koval plugin pack` wrote"
 msgstr "ten plik jest już podpisany: podpisz to, co zapisał `koval plugin pack`"
 
-#: clients/cli/src/plugin/check.rs
-msgid "it is not signed, and a publisher file was given"
-msgstr "nie jest podpisana, a podano plik wydawcy"
-
-#: clients/cli/src/plugin/check.rs
+#: clients/cli/src/plugin/mod.rs
 msgid "the file given with --against is not a package that can be read"
 msgstr "pliku podanego w --against nie da się odczytać jako paczki"
 
-#: clients/cli/src/plugin/check.rs
+#: clients/cli/src/plugin/mod.rs
 msgid "stopped before the check was done"
 msgstr "przerwano przed końcem badania"
 

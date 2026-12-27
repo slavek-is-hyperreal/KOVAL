@@ -34,8 +34,6 @@ pub mod options;
 pub mod recipe;
 pub mod outputs;
 pub mod planning;
-// `run::Ready` waits for the worker (8).
-#[allow(dead_code)]
 pub mod plugins;
 pub mod plan_report;
 pub mod sandbox;
@@ -463,7 +461,7 @@ async fn serve(args: Vec<String>) {
     }
 
     // 7. Spawn background compilation worker loop
-    let worker = BuildWorker::new(shared_conn.clone(), receiver, artifacts_dir.clone()).logged(logbook.clone());
+    let worker = BuildWorker::new(shared_conn.clone(), receiver, artifacts_dir.clone()).logged(logbook.clone()).with_plugins(plugin_store.clone());
     worker.start(recovered.backlog);
     println!("Background build worker pipeline started successfully.");
 

@@ -43,10 +43,9 @@ pub async fn upload_profiles_handler(
     }
 
     // The profile of a program that a blocked plugin made starts nothing.
-    match crate::plugins::run::blocked_plugins(&state.conn.lock().unwrap(), &instrument_job_id) {
-        Ok(blocked) if blocked.is_empty() => {}
-        Ok(_) => return crate::apierr::err(StatusCode::CONFLICT, "An administrator blocked a plugin that took part in the instrumented build. Start a new instrumented build."),
-        Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}")),
+    // Asked again when the job is written: the upload may take long.
+    if let Err(r) = no_blocked_plugin(&state.conn.lock().unwrap(), &instrument_job_id) {
+        return r;
     }
 
     // A job stored by an older server may have an address that is refused now.
@@ -182,8 +181,8 @@ pub async fn upload_profiles_handler(
         target: request.target,
         job_type: "pgo_optimize".to_string(),
         pgo_source_job_id: Some(instrument_job_id.clone()),
-        cmake_args: inherited_cmake_args.clone(),
-        options: inherited_options.clone(),
+        cmake_args: inherited_cmake_args,
+        options: inherited_options,
     };
 
     {
@@ -194,28 +193,14 @@ pub async fn upload_profiles_handler(
         if let Err(r) = crate::routes::still_written(&state) {
             return r;
         }
-        if let Err(e) = db::insert_job(
-            &conn,
-            &opt_job.id,
-            opt_job.token_id,
-            &opt_job.project,
-            &opt_job.git_ref,
-            &opt_job.hardware,
-            &crate::clock::now_stored(),
-            &opt_job.job_type,
-            opt_job.pgo_source_job_id.as_deref(),
-        ) {
-            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e));
+        let tx = match crate::plugins::begin(&conn) {
+            Ok(tx) => tx,
+            Err(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e)),
+        };
+        if let Err(r) = no_blocked_plugin(&tx, &instrument_job_id) {
+            return r;
         }
-        if let Some(args) = &inherited_cmake_args {
-            if let Err(e) = db::set_job_cmake_args(&conn, &opt_job.id, args) {
-                return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e));
-            }
-        }
-        if let Err(e) = db::set_job_options(&conn, &opt_job.id, &inherited_options) {
-            return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e));
-        }
-        if let Err(e) = db::set_job_request(&conn, &opt_job) {
+        if let Err(e) = write_job(&tx, &opt_job, &instrument_job_id).and_then(|()| tx.commit()) {
             return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to insert optimization job: {}", e));
         }
     }
@@ -249,10 +234,33 @@ pub async fn upload_profiles_handler(
     }
 }
 
+/// The profile of a program that a blocked plugin made starts nothing.
+#[allow(clippy::result_large_err)]
+fn no_blocked_plugin(conn: &rusqlite::Connection, instrument_job: &str) -> Result<(), Response> {
+    match crate::plugins::run::blocked_plugins(conn, instrument_job) {
+        Ok(blocked) if blocked.is_empty() => Ok(()),
+        Ok(_) => Err(crate::apierr::err(StatusCode::CONFLICT, "An administrator blocked a plugin that took part in the instrumented build. Start a new instrumented build.")),
+        Err(e) => Err(crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, format!("Database error: {e}"))),
+    }
+}
+
+/// The optimized job with all its settings, as a result of the plugins that
+/// took part in the instrumented one.
+fn write_job(tx: &rusqlite::Connection, job: &Job, instrument_job: &str) -> Result<(), rusqlite::Error> {
+    db::insert_job(tx, &job.id, job.token_id, &job.project, &job.git_ref, &job.hardware, &crate::clock::now_stored(), &job.job_type, job.pgo_source_job_id.as_deref())?;
+    if let Some(args) = &job.cmake_args {
+        db::set_job_cmake_args(tx, &job.id, args)?;
+    }
+    db::set_job_options(tx, &job.id, &job.options)?;
+    db::set_job_request(tx, job)?;
+    crate::plugins::run::take_from_job(tx, instrument_job, &job.id)
+}
+
 pub async fn get_merged_profile_handler(
     State(state): State<AppState>,
     Extension(caller): Extension<Caller>,
     Path(instrument_job_id): Path<String>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
 ) -> Response {
 
     let profile = {
@@ -279,6 +287,9 @@ pub async fn get_merged_profile_handler(
         Some(path) => PathBuf::from(path),
         None => return crate::apierr::err(StatusCode::NOT_FOUND, "Merged profile data not generated yet"),
     };
+    if let Err(r) = crate::routes::plugins::may_give_out(&state, &caller, &instrument_job_id, crate::routes::plugins::accepts_blocked(query.as_deref())) {
+        return r;
+    }
 
     match crate::routes::binary::file_body(&merged_path).await {
         Ok((length, body)) => (

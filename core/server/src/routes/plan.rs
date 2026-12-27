@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use crate::live::{JobLive, StreamSlots};
 use crate::planning::{self, PlanError};
+use crate::plugins::store::Store;
 use crate::queue::Job;
 use crate::rights::Caller;
 use crate::routes::AppState;
@@ -64,7 +65,7 @@ impl Drop for PlanDir {
     }
 }
 
-pub async fn plan_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, body: axum::body::Bytes) -> Response {
+pub async fn plan_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, plugins: Option<Extension<Arc<Store>>>, body: axum::body::Bytes) -> Response {
     // The same checks as a build.
     let payload: JobRequest = match super::parse_json(&body) {
         Ok(p) => p,
@@ -108,7 +109,7 @@ pub async fn plan_handler(State(state): State<AppState>, Extension(caller): Exte
         // `run_with_timeout` on this thread watches the cancel flag of `live`.
         let _registration = crate::live::enter(&job.id, live);
         let dir = PlanDir(state.plans.dir.join(format!("koval_plan_{}", job.id)));
-        run(&state, &job, &dir.0)
+        run(&state, &job, &dir.0, plugins.map(|Extension(p)| p))
     });
     match tokio::time::timeout(timeout, task).await {
         Ok(Ok(Ok(plan))) => Json(plan).into_response(),
@@ -122,7 +123,7 @@ pub async fn plan_handler(State(state): State<AppState>, Extension(caller): Exte
     }
 }
 
-fn run(state: &AppState, job: &Job, dir: &std::path::Path) -> Result<schema::plan::BuildPlan, PlanError> {
+fn run(state: &AppState, job: &Job, dir: &std::path::Path, plugins: Option<Arc<Store>>) -> Result<schema::plan::BuildPlan, PlanError> {
     let checkout = planning::checkout(job, dir)?;
     let context = planning::Context {
         conn: &state.conn,
@@ -130,9 +131,12 @@ fn run(state: &AppState, job: &Job, dir: &std::path::Path) -> Result<schema::pla
         artifacts_dir: &state.artifacts_dir,
         run_project_toolchain: false,
     };
-    let sandbox = || match &state.plans.sandbox {
-        Some(c) => Ok(c.clone()),
-        None => crate::sandbox::Config::from_env(),
+    let sandbox = || {
+        let config = match &state.plans.sandbox {
+            Some(c) => c.clone(),
+            None => crate::sandbox::Config::from_env()?,
+        };
+        Ok(crate::sandbox::Config { plugins, ..config })
     };
     let plan = planning::plan(job, checkout, &context, sandbox)?;
     // Looked up only now, after the caller's own fetch succeeded. Only

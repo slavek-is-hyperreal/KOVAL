@@ -32,6 +32,9 @@ pub struct BuildPlan {
     pub sandbox: String,
     /// Digests of the guest images (in the VM).
     pub image: Option<PlanImage>,
+    /// The plugins that take part (absent without one).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<PlanPlugin>,
     /// `rustc -vV` and `cargo -vV` (without a VM).
     pub toolchain: Option<String>,
     /// Committer time of the commit, as `SOURCE_DATE_EPOCH`.
@@ -81,7 +84,17 @@ pub struct FetchedSource {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PlanImage {
     pub kernel: String,
+    /// Empty when the root image is that of a plugin.
     pub rootfs: String,
+}
+
+/// A plugin that takes part in the build.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanPlugin {
+    pub id: String,
+    pub version: String,
+    /// `sha384:<hex>` of its manifest.
+    pub digest: String,
 }
 
 /// Who had a say in one table of `koval.toml`.

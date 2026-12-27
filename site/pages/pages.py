@@ -20,6 +20,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import frame as F  # noqa: E402
 import projects  # noqa: E402
+import words  # noqa: E402
 
 PAGES = {  # source -> address, (title, description) in English and Polish
     "home": ("/", ("KOVAL: programs for the computer you have", "KOVAL measures your Linux computer and builds a program from source for exactly that processor. Where instructions are missing, it puts others in their place."),
@@ -34,7 +35,8 @@ PAGES = {  # source -> address, (title, description) in English and Polish
                     ("CACHEPARAMS: konwencja buildów dopasowanych do pamięci podręcznej (szkic 2)", "Mała konwencja: ten sam kod buduje się wszędzie z rozsądnymi wartościami domyślnymi, a ze zmierzonymi rozmiarami pamięci podręcznej docelowej maszyny, gdy poda je narzędzie budujące.")),
     "404": (None, ("Nothing here - KOVAL", "There is nothing at this address."), ("Nic tu nie ma - KOVAL", "Pod tym adresem nic nie ma.")),
 }
-PICTURES = ["mascot/%s" % n for n in ("replaced", "measuring", "notfound")] + ["parts/%s" % n for n in ("tape", "hammer", "seal")]
+PICTURES = ["mascot/%s" % n for n in ("replaced", "measuring", "notfound")] + ["parts/%s" % n for n in (
+    "tape", "hammer", "seal", "magnifier", "stamp", "code-raw", "code-done", "four-blocks", "finger")]
 SHARE = ("For the|computer|you have", "Na komputer,|który masz")
 
 
@@ -56,6 +58,21 @@ def source(name, l):
     for key, rows in (("as_is", projects.AS_IS), ("asked", projects.WITH_OPTIONS), ("no", projects.NOT_YET)):
         text = text.replace("{{%s}}" % key, str(projects.many(rows)))
     return F.fill(text, l)
+
+
+def dictionary(l):
+    """/words/: every hard word of the site, with the picture from daily life."""
+    t = lambda en, pl: (en, pl)[l]
+    one = "".join('<div id="%s"><h2>%s</h2><p>%s</p><p>%s</p></div>' % (key, *w[l]) for key, w in words.WORDS.items())
+    return """<section class="k-band k-yellow k-title">
+<h1>%s</h1>
+<p class="lead">%s</p>
+</section>
+<section class="k-words">
+%s
+</section>""" % (F.cut(t("Words explained", "Słowniczek")), t(
+        "Nobody has to know these words. Here they are in plain language, the same as behind every question mark on this site.",
+        "Nikt nie musi znać tych słów. Tu stoją po ludzku, tak samo jak pod każdym znakiem zapytania na tej stronie."), one)
 
 
 def style():
@@ -91,6 +108,10 @@ def files():
                 out[os.path.join(p, path.strip("/"), "index.html")] = F.page(l, path, title, desc, source(name, l))
             else:
                 out[os.path.join(p, "404.html")] = F.page(l, "/404.html", title, desc, source(name, l), other=F.PREFIX[1 - l] + "/", index=False)
+        title = ("Words explained - KOVAL", "Słowniczek - KOVAL")[l]
+        desc = ("What is a processor instruction, an emulator, source code? The hard words of this site in plain language.",
+                "Co to jest instrukcja procesora, emulator, kod źródłowy? Trudne słowa z tej strony po ludzku.")[l]
+        out[os.path.join(p, "words/index.html")] = F.page(l, "/words/", title, desc, dictionary(l))
         out["pages/share.%s.svg" % F.LANG[l]] = share(l)
     # {{...}} is filled in by blog.mjs
     blog = {F.LANG[l]: F.page(l, "/blog/{{slug}}", "{{title}}", "{{desc}}", "{{main}}", kind="{{kind}}") for l in (0, 1)}

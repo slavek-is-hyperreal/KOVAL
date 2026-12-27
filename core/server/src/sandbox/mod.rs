@@ -9,7 +9,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use crate::plugins::{build::Image as PluginImage, store::Store};
 use crate::worker::{run_with_timeout, run_with_timeout_ex, StdoutSink, StopHook};
 
 /// Feeds the VM's console output (Firecracker's stdout) into the live view
@@ -87,6 +89,25 @@ pub struct Config {
     pub firecracker: PathBuf,
     pub vcpus: u32,
     pub mem_mib: u32,
+    /// The store of plugins, for choosing `plugin`.
+    pub plugins: Option<Arc<Store>>,
+    /// The root image is that of this plugin; `rootfs` is then empty.
+    pub plugin: Option<PluginImage>,
+}
+
+/// Where a root image lies, for reading what it says of itself.
+#[derive(Debug, Clone, Copy)]
+pub struct Image<'a> {
+    pub path: &'a Path,
+    /// Made by a publisher, not by this server's administrator: read it only
+    /// in a sandbox.
+    pub of_plugin: bool,
+}
+
+impl<'a, P: AsRef<Path> + ?Sized> From<&'a P> for Image<'a> {
+    fn from(path: &'a P) -> Image<'a> {
+        Image { path: path.as_ref(), of_plugin: false }
+    }
 }
 
 impl Config {
@@ -121,6 +142,8 @@ impl Config {
                 .unwrap_or_else(|| PathBuf::from("/usr/local/lib/koval/firecracker/firecracker")),
             vcpus: num("KOVAL_FC_VCPUS", 2, 1, 4)?,
             mem_mib: num("KOVAL_FC_MEM_MIB", 2048, 128, 8192)?,
+            plugins: None,
+            plugin: None,
         };
         if cfg.mode != Mode::HostUnsafeDev {
             for (name, p) in [("KOVAL_FC_KERNEL", &cfg.kernel), ("KOVAL_FC_ROOTFS", &cfg.rootfs)] {
@@ -149,6 +172,11 @@ impl Config {
             }
         }
         Ok(c)
+    }
+
+    /// The same configuration with the root image of a plugin.
+    pub fn with_plugin(&self, plugin: PluginImage) -> Config {
+        Config { rootfs: PathBuf::new(), plugin: Some(plugin), ..self.clone() }
     }
 }
 
@@ -186,13 +214,15 @@ pub(crate) fn cached_sha256(p: &Path) -> Result<String, String> {
 }
 
 /// Identifies the guest toolchain for the cache key: SHA-256 of the kernel
-/// and of the root filesystem (which contains the language toolchain).
+/// and of the root filesystem (which contains the language toolchain). A
+/// plugin is named by its digest: what lies in the store is not asked.
 pub fn image_identity(cfg: &Config) -> Result<String, String> {
-    let mut parts = Vec::new();
-    for (label, p) in [("kernel", &cfg.kernel), ("rootfs", &cfg.rootfs)] {
-        parts.push(format!("{}={}", label, cached_sha256(p)?));
-    }
-    Ok(format!("firecracker-vm {}", parts.join(" ")))
+    let kernel = cached_sha256(&cfg.kernel)?;
+    let root = match &cfg.plugin {
+        Some(p) => format!("plugin:{}={}", p.id, p.digest),
+        None => format!("rootfs={}", cached_sha256(&cfg.rootfs)?),
+    };
+    Ok(format!("firecracker-vm kernel={kernel} {root}"))
 }
 
 /// What to copy out of the guest after a successful build.
@@ -449,7 +479,7 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     let input = work.join("in");
     // The copy, the input disk with its headroom and the output disk: the
     // guest may fill both disks.
-    let needed = (dir_size(b.src) + b.vendor.map_or(0, dir_size) + b.fetched.map_or(0, dir_size)) * 3 + 7 * 1024 * 1024 * 1024;
+    let needed = (dir_size(b.src) + b.vendor.map_or(0, dir_size) + b.fetched.map_or(0, dir_size)) * 3 + 7 * 1024 * 1024 * 1024 + cfg.plugin.as_ref().map_or(0, |p| p.bytes);
     crate::room::Limits::from_env().room(&cfg.jobs_dir, needed).map_err(|e| format!("{}: {}", crate::room::CODE_SERVER, e))?;
     copy_tree(b.src, &input.join("src"), work)?;
     if let Some(v) = b.vendor {
@@ -475,8 +505,14 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         .and_then(|f| f.set_len(1024 * 1024 * 1024))
         .map_err(|e| format!("create out.img: {}", e))?;
 
-    // 3. Kernel and root filesystem: hard links when possible.
-    for (src, name) in [(&cfg.kernel, "vmlinux"), (&cfg.rootfs, "rootfs.squashfs")] {
+    // 3. Kernel and root filesystem: hard links when possible. A plugin's
+    // image is copied and compared at every start.
+    let mut linked = vec![(&cfg.kernel, "vmlinux")];
+    match &cfg.plugin {
+        Some(p) => p.copy(&job_dir.join("rootfs.squashfs"))?,
+        None => linked.push((&cfg.rootfs, "rootfs.squashfs")),
+    }
+    for (src, name) in linked {
         let dst = job_dir.join(name);
         if std::fs::hard_link(src, &dst).is_err() {
             std::fs::copy(src, &dst).map_err(|e| format!("copy {}: {}", name, e))?;
