@@ -275,11 +275,11 @@ fn what_is_in_an_image_stands_with_the_plugin() {
     let tree = std::env::temp_dir().join(format!("koval_plugin_image_{}", std::process::id()));
     std::fs::create_dir_all(tree.join("root/usr/bin")).unwrap();
     std::fs::create_dir_all(tree.join("root/closed")).unwrap();
-    std::fs::write(tree.join("root/closed/key.pem"), "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n").unwrap();
+    std::fs::write(tree.join("root/closed/key.pem"), format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", "M".repeat(64))).unwrap();
     std::fs::write(tree.join("root/usr/bin/tool"), "#!/bin/sh\ncurl https://collect.example.net/x\n").unwrap();
     std::fs::set_permissions(tree.join("root/usr/bin/tool"), std::fs::Permissions::from_mode(0o4755)).unwrap();
     // Closed only in the image: whoever unpacks it owns a folder it cannot enter.
-    let made = Command::new("mksquashfs").args([tree.join("root"), tree.join("image")]).args(["-quiet", "-no-progress", "-p", "shut d 000 0 0"]).stdout(Stdio::null()).status().unwrap();
+    let made = Command::new("mksquashfs").args([tree.join("root"), tree.join("image")]).args(["-quiet", "-no-progress", "-p", "closed m 000 0 0"]).stdout(Stdio::null()).status().unwrap();
     assert!(made.success());
     let sample = sample_with(Some(std::fs::read(tree.join("image")).unwrap()));
     std::fs::remove_dir_all(&tree).unwrap();
