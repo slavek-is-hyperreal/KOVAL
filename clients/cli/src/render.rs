@@ -55,6 +55,7 @@ pub enum Output {
     Document(Value),
     Plugin(Box<crate::plugin::Done>),
     Guard(Box<crate::guard::Said>),
+    AdminPlugin(Box<crate::adminplugin::Said>),
     Log(Box<crate::eventlog::Done>),
 }
 
@@ -292,6 +293,7 @@ impl Output {
             Output::Profile(_) => "hardware_profile",
             Output::Plugin(done) => done.kind(),
             Output::Guard(said) => said.kind(),
+            Output::AdminPlugin(said) => said.kind(),
             Output::Log(done) => done.kind(),
             Output::Verified(_) => "verified",
             Output::Document(v) => v.get("type").and_then(|t| t.as_str()).unwrap_or("document"),
@@ -346,6 +348,7 @@ impl Output {
             Output::Profile(profile) => json!({ "profile": profile }),
             Output::Plugin(done) => done.to_json(),
             Output::Guard(said) => said.to_json(),
+            Output::AdminPlugin(said) => said.to_json(),
             Output::Log(done) => done.to_json(),
             Output::Document(v) => return v.clone(),
         };
@@ -460,6 +463,7 @@ impl Output {
             Output::Profile(profile) => crate::probecmd::human(profile),
             Output::Plugin(done) => done.to_human(),
             Output::Guard(said) => said.to_human(p),
+            Output::AdminPlugin(said) => said.to_human(p),
             Output::Log(done) => done.to_human(p),
             Output::PgoSubmitted { job } => {
                 let bar = "=".repeat(55);

@@ -206,8 +206,8 @@ fn require_done(api: &ApiClient, named: crate::Named) -> Result<Option<String>, 
 
 /// Streams the body into `part`; returns its length and SHA-256 after
 /// comparing both with what the server stated.
-fn fetch(api: &ApiClient, job: &str, part: &Path, status_sha: Option<String>) -> Result<(u64, String, bool), KovalError> {
-    let mut stream = api.artifact(job)?;
+fn fetch(api: &ApiClient, job: &str, accept_blocked: bool, part: &Path, status_sha: Option<String>) -> Result<(u64, String, bool), KovalError> {
+    let mut stream = api.artifact(job, accept_blocked)?;
     interrupt::unfinished(part.to_path_buf());
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(part).map_err(|e| local("create", part, e))?;
     let mut hash = Sha256::new();
@@ -228,6 +228,14 @@ fn fetch(api: &ApiClient, job: &str, part: &Path, status_sha: Option<String>) ->
             .with_hint(text!("Do not use the artifact. Try the download again.")));
     }
     Ok((bytes, got, !stated.is_empty()))
+}
+
+/// The word that takes the result of a blocked plugin all the same.
+fn blocked_hint(e: KovalError, named: crate::Named) -> KovalError {
+    if e.details.as_ref().is_some_and(|d| d["reason"] == "blocked_plugin") {
+        return e.with_hint(text!("Only if you know why it was blocked: koval job download {job} --accept-blocked", job = named.typed()));
+    }
+    e
 }
 
 /// Gives the complete file its name. Without `force` an existing file is never
@@ -267,7 +275,7 @@ fn bundle_of(api: &ApiClient, job: &str) -> Result<Option<Bundle>, KovalError> {
 /// `asked` is what this client itself requested of the build, if it did; the
 /// job is always the one downloaded.
 #[allow(clippy::too_many_arguments)]
-pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, named: crate::Named, asked: Expected, dir: &str, unpack: Unpack, force: bool, allow_unsigned: bool) -> Result<Output, KovalError> {
+pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, named: crate::Named, asked: Expected, dir: &str, unpack: Unpack, force: bool, allow_unsigned: bool, accept_blocked: bool) -> Result<Output, KovalError> {
     let job = named.id;
     crate::check_job_id(job)?;
     let api = connect()?;
@@ -332,7 +340,7 @@ pub fn run(r: &Renderer, connect: &dyn Fn() -> Result<ApiClient, KovalError>, na
     };
     interrupt::watch(r.mode, interrupt::downloading(named));
     let part = dir.join(format!(".{job}.tar.gz.{}.partial", std::process::id()));
-    let fetched = fetch(&api, job, &part, status_sha).and_then(|f| check(&part).and_then(|()| publish(&part, &target, force)).map(|()| f));
+    let fetched = fetch(&api, job, accept_blocked, &part, status_sha).map_err(|e| blocked_hint(e, named)).and_then(|f| check(&part).and_then(|()| publish(&part, &target, force)).map(|()| f));
     interrupt::remove(&part);
     let (bytes, sha256, checked) = fetched?;
     let extracted = if let Some(limits) = limits {
