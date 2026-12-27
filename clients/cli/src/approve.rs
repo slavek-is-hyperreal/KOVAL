@@ -114,7 +114,7 @@ pub fn approve(config: &Config, signed: &ApiClient, bare: ApiClient, agent: bool
     let key = locked.unlock(&password)?;
     drop(password);
     let me = Person { issuer: &view.person.issuer, subject: &view.person.subject };
-    let server = view.address.as_str();
+    let server = &view.server();
     let api = open(bare, &mut person, &key, me, server)?;
     let done = match &a.number {
         None => api.waiting_acts().map(|all| Output::Acts(all.unwrap_or_default())),

@@ -1347,8 +1347,8 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             }
         }
-        Commands::Unlock { read_only } => helper::unlock(&config, &unsigned(&config, &tokens)?, agent, read_only)?,
-        Commands::Approve(a) => approve::approve(&config, &client(&config, &tokens)?, unsigned(&config, &tokens)?, agent, a)?,
+        Commands::Unlock { read_only } => helper::unlock(&config, &unsigned(&config, &tokens)?, agent, read_only).map_err(tty::pass_on_interrupt)?,
+        Commands::Approve(a) => approve::approve(&config, &client(&config, &tokens)?, unsigned(&config, &tokens)?, agent, a).map_err(tty::pass_on_interrupt)?,
         Commands::Act(a) => approve::act(&client(&config, &tokens)?, &unsigned(&config, &tokens)?, a.command)?,
         Commands::Lock => helper::lock(&config, client(&config, &tokens).ok().as_ref())?,
         Commands::Computer(c) => computer::run(&config, &client(&config, &tokens)?, agent, c.command)?,

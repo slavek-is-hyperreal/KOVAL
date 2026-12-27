@@ -369,6 +369,9 @@ RUSTC_BOOTSTRAP=<crate name> rustc ... -Z llvm-plugins=<plugin> -Z allow-feature
   do reach rustc's environment. The wrapper therefore drops every inherited `SWAROG_*`
   variable and reads the settings from the read-only control disk, as data, with a fixed
   list of keys.
+- The same variables reach build scripts, and from there gcc and `as`. The `as` that is first on
+  `PATH` is the wrapper under another name and does the same before it starts `swarog-as`
+  ([assembly.md](assembly.md)). A `PATH` in `[env]` can go around it; then the host scan finds what is left.
 
 This protects the settings from mistakes and from ordinary project configuration. The
 build runs project code as root in the VM, so it is not a security boundary: the verdict
@@ -392,8 +395,13 @@ on a binary is still the host scan's.
   `#![feature]` must be refused. Any failure stops the image build.
 - SWARog's `ctest` is not run here: it needs a clang of the same LLVM. The plugin source
   is tested with the upstream LLVM 23 release.
-- `/etc/koval/swarog.json` has the fields of section 1 plus the wrapper's sha256, which is
-  part of the plugin identity in the cache key.
+- **`swarog-as`** is built in the image against Debian's LLVM 19 (`llvm-19-dev`), because rustc's LLVM
+  has no library to link with there. It replaces instructions in assembly files and has nothing to do with
+  the code rustc makes. `llvm-19-dev` and what came with it are purged at the end, so that a crate does
+  not find their libraries. The smoke test assembles by `as` and `gcc`, 64-bit and 32-bit, with
+  variables in the environment that must change nothing. Its reports name LLVM 19, those of the pass rustc's.
+- `/etc/koval/swarog.json` has the fields of section 1 plus the wrapper's sha256. Both it and
+  `assembler_sha256` (`swarog-as` and its launcher) are part of the plugin identity in the cache key.
 
 ### 8.5 The precompiled standard library
 
@@ -444,7 +452,11 @@ projects that choose `"auto"` or `true`.
 ### 8.7 Other limits
 
 - C code compiled by a build script (the `cc` crate) is built by the image's gcc without
-  SWARog, and `asm!` and `global_asm!` are never lowered. This includes the few
+  the pass. What gcc writes, and the `.s` and `.S` files of crates, go through `swarog-as`, which replaces
+  single instructions ([assembly.md](assembly.md)); AVX code there stays. Known limits in
+  practice: the Montgomery files of `ring` are refused (raw bytes, `.cfi_escape`, a `jrcxz` that
+  no longer reaches).
+- `asm!` and `global_asm!` are never lowered. This includes the few
   `core::arch` functions written with `asm!`, such as `_mm256_stream_load_si256`. The host
   scan covers all of them.
 - 32-bit targets (`i686-*`) take the same path, with `SWAROG_TARGET_CPU=pentium-m` (`i686` without SSE2); SWARog's
@@ -479,6 +491,11 @@ direct-dev mode, an image built by the script above from commit `e81cec3b30de`
 | `enable = true` with `-C no-prepopulate-passes` | `KV-B0003` |
 | Project replaces `rustc` and both wrappers in `.cargo/config.toml`, `enable = false` (control) | The project's wrapper runs, as intended by the control |
 | The same project, `enable = true` | The project's wrapper does not run; same result as `enable = true`; the target and opt-ins in the reports are the server's |
+
+**Assembly files, `test_build_rust_assembly_in_vm`** (2026-12-26): the `asm-demo` fixture compiles a `.S` file
+in three ways (`cc`, the target's gcc, `as`), for an Ivy Bridge and, as `i686-unknown-linux-musl`, for a CPU with
+SSE2 only; with variables in `.cargo/config.toml` that try to change the settings; and with an AVX2 instruction,
+which must fail with its file and line.
 
 The other VM tests (C fixtures, C/C++ SWARog, vendored Rust crate, hardware flags, time
 travel) pass with the same server code.

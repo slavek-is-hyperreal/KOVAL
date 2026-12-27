@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>80486: every instruction - KOVAL</title>
+<meta name="description" content="10 instructions and the state of each on five processors, in C, C++, Rust and assembly files.">
+<link rel="canonical" href="https://koval.slavekm.pl/compat/instructions/80486/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/instructions/80486/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/instructions/80486/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="80486: every instruction - KOVAL">
+<meta property="og:description" content="10 instructions and the state of each on five processors, in C, C++, Rust and assembly files.">
+<meta property="og:url" content="https://koval.slavekm.pl/compat/instructions/80486/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/" aria-current="true">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/">Blog</a></li><li><a href="/pl/compat/instructions/80486/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<p class="crumbs"><a href="/compat/">Will it work?</a> › <a href="/compat/instructions/">All x86 instructions</a></p>
+<h1 class="k-head"><span class="cut"><svg viewBox="-4 -108 296 136" width="118" height="54" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M23 -83L3 -70L5 -45L26 -34L43 -47L44 -73ZM24 -69L18 -63L19 -55L25 -50L30 -54L29 -64Z"/><path fill="currentColor" fill-rule="evenodd" d="M25 -52L4 -36L-2 -11L26 6L48 -12L48 -38ZM25 -35L16 -28L14 -18L25 -10L35 -18L33 -29Z"/><path fill="currentColor" fill-rule="evenodd" d="M85 -88L63 -66L58 -36L66 -6L85 7L107 -6L114 -41L104 -69ZM84 -67L77 -58L72 -37L78 -15L86 -9L95 -14L96 -39L89 -60Z"/><path fill="currentColor" d="M159 -75L132 -21L117 -29L145 -82ZM124 -31L168 -33L169 -22L125 -20ZM162 -52L162 0L147 0L146 -52Z"/><path fill="currentColor" fill-rule="evenodd" d="M202 -80L183 -66L183 -44L201 -33L225 -43L220 -66ZM202 -64L195 -60L196 -51L202 -48L210 -51L208 -59Z"/><path fill="currentColor" fill-rule="evenodd" d="M202 -47L179 -36L176 -7L203 8L228 -7L225 -34ZM201 -33L193 -26L191 -14L203 -6L214 -14L212 -25Z"/><path fill="currentColor" d="M278 -70L260 -54L253 -30L254 -14L262 -10L269 -15L271 -26L266 -34L257 -34L252 -24L240 -30L249 -46L272 -47L288 -29L282 -5L263 2L241 -2L235 -31L248 -63L267 -82Z"/></svg></span><span class="sr">80486</span></h1>
+<p class="lead">First steps for programs on several processors at once.</p>
+<p>10 instructions. First processor: 80486, 1989.</p>
+<p class="dim">What builds: measured on 24 December 2026. Results compared: 26 December 2026. There is no release yet.</p>
+<table class="compat stack k-sums">
+<tr><th>Of 10</th><th scope="col">Pentium M</th><th scope="col">any x86-64</th><th scope="col">Core 2</th><th scope="col">Ivy Bridge</th><th scope="col">Haswell</th></tr>
+<tr><th scope="row">C, C++, Rust, .S files</th><td data-l="Pentium M"><b>10</b> <small>sure 10</small></td><td data-l="any x86-64"><b>10</b> <small>sure 10</small></td><td data-l="Core 2"><b>10</b> <small>sure 10</small></td><td data-l="Ivy Bridge"><b>10</b> <small>sure 10</small></td><td data-l="Haswell"><b>10</b> <small>sure 10</small></td></tr>
+</table>
+<details class="legend"><summary>What the marks mean</summary><ul><li><b class="l-sure">✓ built in</b>: the processor has the instruction itself.</li><li><b class="l-sure">✓ works</b>: it is replaced, and the result was the same as that of the real one. In .S files there is one replacement for all processors, compared in 64-bit and in 32-bit programs; forms on the old MMX registers are not among them.</li><li><b class="l-sure">✓ as in C</b>: compared in C, and Rust makes exactly the same calls.</li><li><b class="l-almost">≈ almost</b>: the same in ordinary use; the reason stands beside it.</li><li><b class="l-builds">~ builds</b>: the program builds, but nobody has compared the result surely yet.</li><li><b class="l-missing">! on request</b>: only when the project asks for it.</li><li><b class="l-missing">✗ not yet</b>: there is no replacement; the build stops and says so.</li><li><b class="l-missing">✗ refused</b>: nothing else would behave the same; the build stops and says so.</li><li><b class="l-missing">✗ wrong result</b>: a test found another result, a fault to repair.</li><li><b class="l-missing">✗ stays</b>: SWARog does not replace it in .S files. It stays, and the check of the finished program finds it.</li><li><b class="l-none">– no call</b>: the processor lacks it, and programs like the ones we measured do not ask for it. That is no fault: the reason stands beside it.</li><li><b class="l-none">? not measured</b>: we could not measure it, so we say nothing.</li></ul><p>An instruction is as good as the best function that leads to it. Dashes, question marks and crosses are counted together as “does not work”, so that the sums agree with the other pages.</p></details>
+<div class="x86map k-rows"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>any x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r" id="BSWAP"><p class="wide"><code>BSWAP</code> <small>Turns the order of the bytes round. Functions: <a href="/compat/c/basic-x86/#__bswapd">C</a> 4, <a href="/compat/cpp/basic-x86/#__bswapd">C++</a> 4, <a href="/compat/rust/basic-x86/#_bswap">Rust</a> 2.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="CMPXCHG"><p class="wide"><code>CMPXCHG</code> <small>Replaces a value in memory, but only if it is still the expected one.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="CMPXCHG_LOCK"><p class="wide"><code>CMPXCHG_LOCK</code> <small>Replaces a value in memory, but only if it is still the expected one; in one step that no other core can interrupt.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="CPUID"><p class="wide"><code>CPUID</code> <small>Asks the processor what it can do.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="INVD"><p class="wide"><code>INVD</code> <small>Empties the cache without saving it.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="INVLPG"><p class="wide"><code>INVLPG</code> <small>Forgets one stored translation of an address.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="RSM"><p class="wide"><code>RSM</code> <small>Returns from the firmware’s own mode.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="WBINVD"><p class="wide"><code>WBINVD</code> <small>Saves the whole cache to memory and empties it. Functions: <a href="/compat/c/basic-x86/#_wbinvd">C</a> 2, <a href="/compat/cpp/basic-x86/#_wbinvd">C++</a> 2.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="XADD"><p class="wide"><code>XADD</code> <small>Adds and hands back the old value.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div>
+<div class="r" id="XADD_LOCK"><p class="wide"><code>XADD_LOCK</code> <small>Adds and hands back the old value; in one step that no other core can interrupt.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-sure l-all">✓ built in, on all five</b></p></div></div></div>
+<p class="crumbs"><a href="/compat/instructions/80386/">‹ 80386</a> · <a href="/compat/instructions/pentium/">Pentium to Pentium 4 ›</a></p>
+</div>
+</main>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/words/">Words explained</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
+</body>
+</html>

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ADX: każda instrukcja - KOVAL</title>
+<meta name="description" content="2 instrukcje i stan każdej na pięciu procesorach, w C, C++, Ruście i plikach asemblera.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/compat/instructions/adx/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/instructions/adx/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/instructions/adx/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="pl_PL">
+<meta property="og:title" content="ADX: każda instrukcja - KOVAL">
+<meta property="og:description" content="2 instrukcje i stan każdej na pięciu procesorach, w C, C++, Ruście i plikach asemblera.">
+<meta property="og:url" content="https://koval.slavekm.pl/pl/compat/instructions/adx/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-pl.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: na komputer, który masz">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Przejdź do treści</a>
+<header>
+  <a class="logo" href="/pl/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/pl/start/">Zacznij</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/pl/start/">Zacznij</a></li><li><a href="/pl/compat/" aria-current="true">Czy zadziała?</a></li><li><a href="/pl/trust/">Bezpieczeństwo</a></li><li><a href="/pl/blog/">Blog</a></li><li><a href="/compat/instructions/adx/" hreflang="en" lang="en">English</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<p class="crumbs"><a href="/pl/compat/">Czy zadziała?</a> › <a href="/pl/compat/instructions/">Wszystkie instrukcje x86</a></p>
+<h1 class="k-head"><span class="cut"><svg viewBox="-4 -108 205 136" width="82" height="54" aria-hidden="true"><path fill="currentColor" d="M-2 -4L23 -84L39 -78L13 1ZM41 -82L71 -3L56 3L25 -76ZM13 -30L50 -35L51 -25L15 -17ZM89 -70L85 3L71 2L76 -71ZM81 -72L102 -72L125 -55L129 -29L119 -2L95 7L79 4L80 -7L94 -5L109 -12L114 -30L112 -48L98 -61L81 -62ZM149 -82L196 -4L182 4L137 -75ZM197 -73L147 4L134 -4L183 -82Z"/></svg></span><span class="sr">ADX</span></h1>
+<p class="lead">Dodawanie bardzo długich liczb w dwóch łańcuchach naraz.</p>
+<p>2 instrukcje. Pierwszy procesor: Broadwell, 2014.</p>
+<p class="dim">Co się buduje: zmierzone 24 grudnia 2026. Porównanie wyników: 26 grudnia 2026. Wydania jeszcze nie ma.</p>
+<table class="compat stack k-sums">
+<tr><th>Z 2</th><th scope="col">Pentium M</th><th scope="col">każdy x86-64</th><th scope="col">Core 2</th><th scope="col">Ivy Bridge</th><th scope="col">Haswell</th></tr>
+<tr><th scope="row">C, C++, Rust</th><td data-l="Pentium M"><b>0</b> <small>pewne 0</small></td><td data-l="każdy x86-64"><b>0</b> <small>pewne 0</small></td><td data-l="Core 2"><b>0</b> <small>pewne 0</small></td><td data-l="Ivy Bridge"><b>0</b> <small>pewne 0</small></td><td data-l="Haswell"><b>0</b> <small>pewne 0</small></td></tr>
+<tr><th scope="row">pliki .S</th><td data-l="Pentium M"><b>2</b> <small>pewne 2</small></td><td data-l="każdy x86-64"><b>2</b> <small>pewne 2</small></td><td data-l="Core 2"><b>2</b> <small>pewne 2</small></td><td data-l="Ivy Bridge"><b>2</b> <small>pewne 2</small></td><td data-l="Haswell"><b>2</b> <small>pewne 2</small></td></tr>
+</table>
+<details class="legend"><summary>Co znaczą oznaczenia</summary><ul><li><b class="l-sure">✓ własna</b>: procesor sam ma tę instrukcję.</li><li><b class="l-sure">✓ działa</b>: jest zamieniana, a wynik był taki sam jak z prawdziwej. W plikach .S jest jeden zamiennik dla wszystkich procesorów, porównany w programach 64- i 32-bitowych; bez postaci na starych rejestrach MMX.</li><li><b class="l-sure">✓ jak w C</b>: porównano w C, a Rust robi dokładnie te same wywołania.</li><li><b class="l-almost">≈ prawie</b>: takie samo w zwykłym użyciu; powód stoi obok.</li><li><b class="l-builds">~ buduje się</b>: program się buduje, ale nikt jeszcze pewnie nie porównał wyniku.</li><li><b class="l-missing">! na życzenie</b>: tylko gdy projekt o to poprosi.</li><li><b class="l-missing">✗ jeszcze nie</b>: nie ma zamiennika; budowanie zatrzymuje się i to mówi.</li><li><b class="l-missing">✗ odmowa</b>: nic innego nie zachowa się tak samo; budowanie zatrzymuje się i to mówi.</li><li><b class="l-missing">✗ zły wynik</b>: test znalazł inny wynik, błąd do naprawienia.</li><li><b class="l-missing">✗ zostaje</b>: SWARog nie zamienia jej w plikach .S. Zostaje, a kontrola gotowego programu ją znajdzie.</li><li><b class="l-none">– bez wywołań</b>: procesor jej nie ma, ale programy takie jak te, które mierzyliśmy, o nią nie proszą. To nie wada: powód stoi obok.</li><li><b class="l-none">? nie zmierzono</b>: nie dało się tego zmierzyć, więc nic nie twierdzimy.</li></ul><p>Instrukcja jest tak dobra, jak najlepsza funkcja, która do niej prowadzi. Kreski, znaki zapytania i krzyżyki liczą się razem jako „nie działa”, żeby sumy zgadzały się z innymi stronami.</p></details>
+<h2>Dlaczego nie „pewne”</h2><ul class="reasons"><li><b>a</b> Nie zamienia się w nią żadne ze zmierzonych wywołań. Kompilator może ją wybrać sam, ale tylko dla procesora, który ją ma; dla innych wybiera coś innego. Zażądać jej może tylko asembler pisany ręcznie.</li></ul><div class="x86map k-rows"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>każdy x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r" id="ADCX"><p class="wide"><code>ADCX</code> <small>Dodaje z własnym przeniesieniem, dla jednego z dwóch łańcuchów.</small></p><p><span>C, C++, Rust</span><b class="l-none l-all">– bez wywołań, na wszystkich pięciu<sup>a</sup></b></p><p><span>pliki .S</span><b class="l-sure l-all">✓ działa, na wszystkich pięciu</b></p></div>
+<div class="r" id="ADOX"><p class="wide"><code>ADOX</code> <small>Dodaje z drugim przeniesieniem, dla drugiego łańcucha.</small></p><p><span>C, C++, Rust</span><b class="l-none l-all">– bez wywołań, na wszystkich pięciu<sup>a</sup></b></p><p><span>pliki .S</span><b class="l-sure l-all">✓ działa, na wszystkich pięciu</b></p></div></div></div>
+<p class="crumbs"><a href="/pl/compat/instructions/tbm/">‹ TBM</a> · <a href="/pl/compat/instructions/cmpccxadd-raoint/">CMPccXADD, RAO-INT ›</a></p>
+</div>
+</main>
+<footer>
+<ul><li><a href="/pl/roadmap/">Roadmapa</a></li><li><a href="/pl/help/">Pomoc i zgłoszenia</a></li><li><a href="/pl/brand/">Księga znaku</a></li><li><a href="/pl/words/">Słowniczek</a></li><li><a href="/pl/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a> (po angielsku)</li></ul>
+<p>Inne projekty</p><ul class="others"><li><a href="https://slavekm.pl/pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a></li></ul>
+<p>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.</p>
+</footer>
+</body>
+</html>

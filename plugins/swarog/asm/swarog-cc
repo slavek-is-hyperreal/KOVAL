@@ -21,8 +21,9 @@ for a in "$@"; do
         # These assemble nothing.
         -E|-S|-M|-MM|-fsyntax-only|-emit-llvm|-\#\#\#) exec "$@" ;;
         -) case "$lang" in assembler*) asm=1 stdin=1 ;; *) exec "$@" ;; esac ;;
-        # Arguments in a file: clang reads them itself; here only whether an assembly file is named.
-        @*) if grep -qE "\.(s|S|sx)([\"' ]|\$)|assembler" "${a#@}" 2> /dev/null; then asm=1; fi ;;
+        # Arguments in a file: clang reads them itself; here only whether an assembly file
+        # may be named, also in a file that this one names. A file that cannot be read counts as one.
+        @*) grep -qE "\.(s|S|sx)([\"'[:space:]]|\$)|assembler|@" "${a#@}" 2> /dev/null; [ $? = 1 ] || asm=1 ;;
         -*) ;;
         *.s|*.S|*.sx) case "$lang" in ''|none|assembler*) asm=1 ;; esac ;;
         *) case "$lang" in assembler*) asm=1 ;; esac ;;

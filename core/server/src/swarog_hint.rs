@@ -209,7 +209,7 @@ impl Hint {
             });
         }
         if let Some(toml) = &self.koval_toml {
-            t.push_str("\nSWARog never reaches inline assembly, .S files or prebuilt objects.\nIn koval.toml (change the [swarog] table if the project has one):\n");
+            t.push_str("\nSWARog does not reach inline assembly or prebuilt objects; in .S files it replaces only ordinary instructions and SSE3 to SSE4.2, if the build image has swarog-as.\nIn koval.toml (change the [swarog] table if the project has one):\n");
             t.push_str(toml);
             if let Some(option) = &self.build_option {
                 t.push_str(&format!("\nOr for one build: koval build <project> {option}"));
@@ -394,7 +394,8 @@ mod tests {
             }
             let file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             for rule in file["rules"].as_array().unwrap() {
-                // Rust code goes through the compiler pass only, not through swarog-as.
+                // These work in assembly files only. The compiler pass, which Rust code goes
+                // through, has nothing for them, and the feature does not say where the code is from.
                 if rule["layer"] == "asm" {
                     continue;
                 }

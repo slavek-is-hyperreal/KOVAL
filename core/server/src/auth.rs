@@ -253,16 +253,16 @@ pub enum Room {
     /// The request was sent with the key of an added computer or of the panel.
     /// Whoever only uses the name of that program has other room.
     Proven,
-    /// Per address: for what a person has to reach although somebody else, who
-    /// has stolen their sign-in, sends all that the other rooms hold.
-    At(std::net::IpAddr),
+    /// Not counted here: the route has a limit of its own, or costs no more
+    /// than a refusal.
+    Free,
 }
 
 fn room(client: &str, room: Room) -> String {
     match room {
         Room::Client => format!("~client:{client}"),
         Room::Proven => format!("~proven:{client}"),
-        Room::At(ip) => format!("~at:{ip}:{client}"),
+        Room::Free => String::new(),
     }
 }
 
@@ -304,7 +304,9 @@ pub fn authenticate_from(settings: &AuthSettings, conn: &Connection, raw_token: 
         settings.signin.log.sign_refused(token.id);
         return Err(AuthError::InactiveToken);
     }
-    rate_limit_check(conn, token.id, now, limit, &room(decision.client(), of), poll)?;
+    if of != Room::Free {
+        rate_limit_check(conn, token.id, now, limit, &room(decision.client(), of), poll)?;
+    }
     Ok(SignedIn { token, kind, client: decision.client().to_string(), rights: Rights::of_decision(decision, older.then_some(newest.rights.as_deref().unwrap_or(""))), until: known.exp })
 }
 
@@ -372,7 +374,7 @@ pub fn end_grants_of_others(conn: &Connection, issuer: Option<&str>) -> Result<(
         crate::passes::note_build_role(conn, row, false, None, now)?;
         crate::access_request::note_invite_role(conn, row, false, None, now)?;
     }
-    Ok(())
+    crate::factors::end_codes_of_others(conn, issuer)
 }
 
 /// A person the provider vouches for, also without any role here: for the one

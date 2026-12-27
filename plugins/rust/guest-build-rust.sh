@@ -13,6 +13,8 @@
 # reads its settings from /run/ctl/env itself. The pass writes one JSON report
 # per module; they are returned in $OUT/.koval-swarog/ (not part of the
 # artifact; the host treats them as claims and scans the binaries itself).
+# An "as" that replaces missing instructions is then first on PATH: gcc finds
+# it there when a build script compiles .s, .S or C files (the cc crate does).
 set -euo pipefail
 
 for f in /etc/profile.d/*.sh; do [ -r "$f" ] && . "$f"; done
@@ -34,6 +36,11 @@ if [ "${KOVAL_SWAROG:-}" = 1 ]; then
     export RUSTC RUSTC_WRAPPER="$SW/bin/swarog-rustc" RUSTC_WORKSPACE_WRAPPER=
     # The pass's settings are not part of rustc's incremental hash.
     export CARGO_INCREMENTAL=0
+    if [ -e "$SW/as/as" ]; then
+        export PATH="$SW/as:$PATH"
+    else
+        echo "swarog: this build image has no swarog-as: assembly files are not changed" >&2
+    fi
     mkdir -p /run/in/swarog-report
     echo "koval: building with SWARog, target ${SWAROG_TARGET_CPU:-} ${SWAROG_TARGET_FEATURES:-}, allow '${SWAROG_ALLOW:-}'"
 fi

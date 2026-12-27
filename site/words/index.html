@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Words explained - KOVAL</title>
+<meta name="description" content="What is a processor instruction, an emulator, source code? The hard words of this site in plain language.">
+<link rel="canonical" href="https://koval.slavekm.pl/words/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/words/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/words/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="Words explained - KOVAL">
+<meta property="og:description" content="What is a processor instruction, an emulator, source code? The hard words of this site in plain language.">
+<meta property="og:url" content="https://koval.slavekm.pl/words/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/">Blog</a></li><li><a href="/pl/words/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
+</header>
+<main id="main">
+<section class="k-band k-yellow k-title">
+<h1><span class="cut"><svg viewBox="-4 -108 297 136" width="119" height="54" aria-hidden="true"><path fill="currentColor" d="M14 -80L31 -3L15 1L-2 -76ZM54 -70L32 2L16 -3L38 -76ZM56 -75L73 -0L58 3L38 -71ZM97 -76L73 4L57 -0L81 -80Z"/><path fill="currentColor" fill-rule="evenodd" d="M120 -55L100 -44L90 -22L98 -1L118 7L138 -1L149 -22L137 -43ZM119 -39L111 -35L106 -22L110 -11L118 -7L128 -11L132 -22L127 -34Z"/><path fill="currentColor" d="M165 -49L167 -0L152 0L149 -48ZM152 -31L163 -49L178 -54L181 -43L172 -39L165 -24Z"/><path fill="currentColor" fill-rule="evenodd" d="M208 -58L190 -47L182 -24L193 -1L212 8L230 -6L239 -27L230 -49ZM209 -42L202 -38L198 -25L206 -13L211 -7L218 -15L221 -27L218 -38Z"/><path fill="currentColor" d="M234 -80L243 -0L225 1L220 -79ZM281 -33L270 -39L264 -35L263 -33L271 -27L288 -21L289 -2L270 8L250 2L254 -10L268 -6L275 -10L274 -11L266 -16L247 -24L251 -44L270 -53L286 -44Z"/></svg> <svg viewBox="-4 -108 463 136" width="185" height="54" aria-hidden="true"><path fill="currentColor" d="M7 -30L39 -32L37 -39L28 -44L18 -39L13 -25L19 -13L29 -8L42 -14L47 -3L29 6L7 -1L-3 -25L7 -50L29 -56L49 -49L56 -20L7 -19ZM70 -51L103 -2L91 6L58 -43ZM105 -42L67 4L56 -4L93 -51Z"/><path fill="currentColor" fill-rule="evenodd" d="M135 -59L116 -46L110 -25L117 -3L137 5L156 -5L163 -30L154 -48ZM136 -42L129 -36L125 -25L128 -13L136 -9L144 -14L145 -28L143 -38Z"/><path fill="currentColor" d="M121 -52L129 22L112 24L106 -51ZM184 -77L186 -12L192 -6L185 4L171 -5L170 -77Z"/><path fill="currentColor" fill-rule="evenodd" d="M226 -58L202 -48L196 -22L204 2L227 10L245 -4L253 -27L244 -48ZM224 -43L215 -37L213 -23L216 -9L224 -7L231 -13L235 -26L232 -38Z"/><path fill="currentColor" d="M252 -52L254 3L239 3L236 -51ZM282 -48L278 -0L260 -2L265 -50ZM280 -72L281 -62L265 -62L263 -71ZM300 -53L304 1L287 3L285 -52ZM289 -33L303 -55L326 -60L337 -41L341 -1L324 0L321 -36L318 -43L311 -43L303 -25ZM352 -30L380 -32L377 -38L372 -42L363 -37L359 -24L362 -11L371 -8L385 -14L391 -1L371 8L352 -1L340 -25L353 -48L373 -55L390 -48L395 -21L353 -19Z"/><path fill="currentColor" fill-rule="evenodd" d="M427 -57L407 -45L399 -26L406 -5L424 8L442 -5L452 -24L443 -45ZM426 -40L417 -37L417 -26L418 -13L423 -9L430 -15L437 -25L433 -37Z"/><path fill="currentColor" d="M455 -75L450 1L435 -0L441 -75Z"/></svg></span><span class="sr">Words explained</span></h1>
+<p class="lead">Nobody has to know these words. Here they are in plain language, the same as behind every question mark on this site.</p>
+</section>
+<section class="k-words">
+<div id="instruction"><h2>What is a processor instruction?</h2><p>One single move that a processor knows: add two numbers, compare them, copy one to another place. A program is a very long list of such moves. Newer processors know more of them.</p><p>Think of a dance. An old dancer knows the simple steps, a young one also knows a turn that does three steps at once. If the music asks for that turn, the old dancer would have to stop. SWARog writes the turn out as several simple steps.</p></div><div id="extension"><h2>What is an extension such as AVX2 or SSE4.2?</h2><p>A set of new moves that processors learned together, in one year. AVX2, for example, came in 2013. A program that asks for AVX2 stops on an older processor.</p><p>Like a new chapter in a cookbook: whoever has only the old edition cannot cook from it. The name tells which chapter a program needs.</p></div><div id="function"><h2>What is a function here?</h2><p>A name by which a programmer asks for a special instruction, for example <code>_mm_shuffle_epi8</code>. Programmers call it an intrinsic. Several functions can lead to the same instruction.</p><p>Like dishes on a menu: two names may well come out of the same pan. That is why there are more functions than instructions.</p></div><div id="replacement"><h2>What is a replacement?</h2><p>Several old instructions that together do what one missing instruction does. SWARog, a part of KOVAL, puts them in while the program is being built. They are slower than the real one, but the program runs.</p><p>No screwdriver at hand? A knife does it too, only it takes a few moves more. The screw ends up just as tight, and that is what we check.</p></div><div id="emulator"><h2>What is an emulator?</h2><p>A program that pretends to be another processor. Intel’s emulator plays processors that we do not have. It is slow, and it can be wrong; then the real processor decides.</p><p>Like a flight simulator: good for practice, but in the end the aeroplane is right.</p></div><div id="bits"><h2>What do 32-bit and 64-bit mean?</h2><p>How long a number a processor takes in one bite. PCs from about 2003 on are mostly 64-bit, small netbooks and older ones often 32-bit. A 64-bit program does not run on a 32-bit processor.</p><p>Like the width of a road: on the wide one twice as much passes at once, but a wide lorry does not fit on the narrow one. Whether yours is 64-bit is shown by the letters <code>lm</code> in the line “Flags” of <code>lscpu</code>.</p></div><div id="sure"><h2>What does “sure” mean here?</h2><p>The processor has the instruction itself, or we built the replacement for this processor and compared its result with that of the real instruction, bit by bit, and it was the same. We compared samples and special cases, not every possible number, so it is a test and not a proof.</p><p>Like a scale checked with a set of weights: if it is right for all of them we trust it, although nobody has weighed everything in the world.</p></div><div id="source"><h2>What is source code?</h2><p>The program as people write it, as text. A computer cannot run it like that yet; it has to be built first. The source of many programs is open to everybody.</p><p>The recipe, not the cake. Whoever has the recipe can bake the cake for their own oven.</p></div><div id="build"><h2>What does it mean to build a program?</h2><p>To turn the source code into a file that a processor can run. A program called a compiler does that. While it works it can fit the result to one particular processor, and that is what KOVAL is about.</p><p>Like a tailor: the same pattern can become a suit off the peg or one made to measure.</p></div><div id="assembly"><h2>What is assembly?</h2><p>A way of writing a program in which a person names every single instruction. It is rare, but the fastest parts of programs that handle films or encryption are often written like that.</p><p>Usually you tell the taxi driver the address. In assembly you say: left, right, stop, go. More work, and it only fits this one town.</p></div>
+</section>
+</main>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/words/">Words explained</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
+</body>
+</html>

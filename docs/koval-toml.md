@@ -821,12 +821,14 @@ commit = "0123456789abcdef0123456789abcdef01234567"
 | `subdir` | Optional: hand over only this directory of the source. |
 
 - **Addresses** follow the [rules of project addresses](api.md#source-addresses): `https`, a
-  public address, no user name, no redirect. They also have no query and no
-  fragment. When an address redirects, the error names the final one if it can
+  public address, no user name, no query, no redirect. When an address redirects, the error names the final one if it can
   stand in the table. Release files of GitHub redirect to a temporary address
   with a query, so they cannot be named: take the archive of the tag or `git`.
-- **Archives** may hold files, directories and symbolic links that stay inside. Hard
-  links, devices, paths out of the archive and `zip` are refused.
+- **Archives** may hold files, directories and symbolic links that stay inside the
+  source, without the single directory at the top. Hard links, devices, paths out of
+  the archive and `zip` are refused, and so is what programs unpack differently:
+  sparse files, two names for one entry, data behind the end. A `git` source is taken
+  as the commit has it, links included.
 - At most 32 entries. They share the limits of size, files and time with the
   project and its submodules (`KV-B0011`).
 - Only for C and C++ in the build VM. Anything wrong is `KV-B0012` (`fetch_refused`);

@@ -64,6 +64,9 @@ pub fn run(config: &Config, api: &ApiClient, agent: bool, command: ComputerComma
             tty::keep_memory_private()?;
             let view = api.factors()?;
             address_is_meant(&configured, &view.address, tunnel)?;
+            if !koval_provenance::proof::identity_is_sound(&view.identity) {
+                return Err(KovalError::new(ErrorCode::BadResponse, text!("the server does not say its identity; it is older than this program")));
+            }
             if file.symlink_metadata().is_ok() {
                 return Err(KovalError::from(key::KeyError::Exists)
                     .with_hint(text!("koval computer list says whether the server knows it. If it does not, delete {file} and add this computer again.", file = file.display())));
@@ -81,9 +84,11 @@ pub fn key_file(configured: &str) -> PathBuf {
 }
 
 fn on_this_computer(address: &str) -> bool {
-    let host = address.strip_prefix("http://").or_else(|| address.strip_prefix("https://")).unwrap_or("");
-    let host = if host.starts_with('[') { host.split_inclusive(']').next().unwrap_or("") } else { host.split(':').next().unwrap_or("") };
-    matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+    let Some(rest) = address.strip_prefix("http://").or_else(|| address.strip_prefix("https://")) else { return false };
+    // Nothing but a port may follow: what stands before an @ is no host.
+    ["localhost", "127.0.0.1", "[::1]"].iter().any(|h| {
+        rest.strip_prefix(h).is_some_and(|p| p.is_empty() || p.strip_prefix(':').is_some_and(|p| p.parse::<u16>().is_ok_and(|n| n.to_string() == p)))
+    })
 }
 
 /// The address a server names is not simply believed: a proof made for the
@@ -119,11 +124,12 @@ fn host_name() -> String {
 const TRIES: u32 = 3;
 
 fn add(api: &ApiClient, person: &mut Terminal, view: &FactorsView, configured: &str, file: &Path, name: &str) -> Result<Output, KovalError> {
-    let server = &view.address;
-    if configured != server {
-        person.say(&tr!("Through the tunnel {configured} to the server {server}.", configured, server));
+    let server = &view.server();
+    if configured != view.address {
+        person.say(&tr!("Through the tunnel {configured} to the server {server}.", configured = one_line(configured), server = &view.address));
     }
-    person.say(&tr!("This makes a key on THIS COMPUTER for the server {server}. Choose a password for it, at least {least} characters.", server, least = key::MIN_PASSWORD));
+    person.say(&tr!("This makes a key on THIS COMPUTER for the server {server}. Choose a password for it, at least {least} characters.", server = &view.address, least = key::MIN_PASSWORD));
+    person.say(&tr!("The server's identity is {identity}. Go on only if the administrator's command shows the same.", identity = &view.identity));
     person.say(&tr!("koval never asks for your Google, Microsoft or Keycloak password."));
     let password = person.ask(&tr!("Password of the new key on this computer:"), true)?;
     let again = person.ask(&tr!("The same password again:"), true)?;
@@ -179,7 +185,7 @@ fn add(api: &ApiClient, person: &mut Terminal, view: &FactorsView, configured: &
             },
         }
     }
-    Ok(Output::ComputerAdded { name: name.to_string(), server: server.clone(), key: id, file: file.display().to_string() })
+    Ok(Output::ComputerAdded { name: name.to_string(), server: view.address.clone(), key: id, file: file.display().to_string() })
 }
 
 pub fn now() -> i64 {
@@ -206,17 +212,17 @@ impl Listed {
             .iter()
             .map(|f| serde_json::json!({"id": f.id, "kind": f.kind, "name": f.name, "key": f.key, "made_at": f.made_at, "used_at": f.used_at, "works": f.works, "this_computer": self.is_this(&f.key)}))
             .collect();
-        serde_json::json!({"address": self.view.address, "person": self.view.person.subject, "key_made_for": self.this_computer.as_ref().map(|k| &k.1), "count": factors.len(), "factors": factors})
+        serde_json::json!({"address": self.view.address, "identity": self.view.identity, "person": self.view.person.subject, "key_made_for": self.this_computer.as_ref().map(|k| &k.1), "count": factors.len(), "factors": factors})
     }
 
     /// What has to be said beside the table.
     pub fn remarks(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if let Some((_, made_for)) = self.this_computer.as_ref().filter(|k| k.1 != self.view.address) {
-            out.push(tr!("ATTENTION: the key on this computer was made for {made_for}, but the server now says that its address is {now}. koval will not use the key there. Ask the server's administrator whether the address was changed.", made_for, now = self.view.address));
+        if let Some((_, made_for)) = self.this_computer.as_ref().filter(|k| k.1 != self.view.server()) {
+            out.push(tr!("ATTENTION: the key on this computer was made for {made_for}, but the server now says that it is {now}. koval will not use the key there. Ask the server's administrator whether its address or its database was changed.", made_for = one_line(made_for), now = one_line(&self.view.server())));
         }
         if let Some((id, _)) = self.this_computer.as_ref().filter(|_| !self.view.factors.iter().any(|f| self.is_this(&f.key))) {
-            out.push(tr!("This computer has a key ({id}) that the server does not know as yours.", id));
+            out.push(tr!("This computer has a key ({id}) that the server does not know as yours.", id = one_line(id)));
         }
         out
     }
@@ -237,9 +243,23 @@ mod tests {
         for configured in ["https://evil.example", "http://192.168.1.5:8080", "http://127.0.0.1.evil.example", "http://localhost.evil.example:80", ""] {
             assert!(!ok(configured, "https://k.example", true), "{configured}");
         }
+        // What stands before an @ is no host.
+        for configured in ["https://localhost:x@evil.example", "https://127.0.0.1@evil.example", "https://[::1]@evil.example", "http://localhost:8080/x", "http://localhost:"] {
+            assert!(!ok(configured, "https://k.example", true), "{configured}");
+        }
         // Nor is every address one.
         assert!(!ok("http://127.0.0.1:9000", "http://k.example", true));
         assert!(!ok("http://k.example", "http://k.example", false), "plain http to another computer");
+    }
+
+    /// What a server says is shown as text; it cannot wipe a warning away.
+    #[test]
+    fn a_list_shows_no_sign_of_the_server_that_steers_the_terminal() {
+        let person = koval_client::client::PersonView { issuer: "i".into(), subject: "s\u{1b}[2K".into() };
+        let view = FactorsView { address: "https://evil\u{1b}[2K\r\n".into(), identity: "\u{1b}[1A".into(), person, factors: vec![] };
+        let l = Listed { this_computer: Some(("k".into(), "https://good.example#ABCD-EFGH-JKLM-NPQR".into())), view };
+        let shown = Output::Factors(Box::new(l)).to_human(crate::render::Painter(false));
+        assert!(shown.contains("ATTENTION") && !shown.contains(['\u{1b}', '\r']), "{shown:?}");
     }
 
     #[test]

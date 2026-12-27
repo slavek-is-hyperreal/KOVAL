@@ -65,7 +65,7 @@ impl World {
                 let (status, answer) = match what.as_str() {
                     "GET /factors" => {
                         let all: Vec<_> = keys.lock().unwrap().iter().enumerate().map(|(i, k)| serde_json::json!({"id": i + 1, "kind": "computer", "name": "laptop", "key": k, "made_at": "2026-12-26T01:00:00+00:00", "used_at": null, "works": true})).collect();
-                        (200, serde_json::json!({"schema": 1, "address": address, "person": {"issuer": ME.issuer, "subject": ME.subject}, "factors": all}))
+                        (200, serde_json::json!({"schema": 1, "address": address, "identity": "ABCD-EFGH-JKLM-NPQR", "person": {"issuer": ME.issuer, "subject": ME.subject}, "factors": all}))
                     }
                     "POST /factors/computers" => {
                         bodies.lock().unwrap().push(body.clone());
@@ -77,7 +77,7 @@ impl World {
                         let key = base64::engine::general_purpose::STANDARD.decode(v["key"].as_str().unwrap()).unwrap();
                         let proof = ActProof::read(v["proof"].as_str().unwrap()).unwrap();
                         let act = Act::Enrol { person: ME, name: v["name"].as_str().unwrap() };
-                        let good = proof.signed_at(&key, &act, &address).is_ok();
+                        let good = proof.signed_at(&key, &act, &format!("{address}#ABCD-EFGH-JKLM-NPQR")).is_ok();
                         let right = v["code"].as_str().unwrap().replace(['-', ' '], "").eq_ignore_ascii_case(&CODE.replace('-', ""));
                         let refused = |status, reason: &str| (status, serde_json::json!({"schema": 1, "code": "KV-A0003", "reason": reason, "message": "no", "wait": 1}));
                         match now {
@@ -129,7 +129,7 @@ fn this_computer_is_added() {
     assert_eq!(files[0].metadata().unwrap().permissions().mode() & 0o777, 0o600);
     assert_eq!(files[0].parent().unwrap().metadata().unwrap().permissions().mode() & 0o777, 0o700);
     let locked = koval_client::key::LockedKey::read(&files[0]).unwrap();
-    assert_eq!((locked.server(), locked.id().to_string()), (w.base.as_str(), w.keys.lock().unwrap()[0].clone()));
+    assert_eq!((locked.server(), locked.id().to_string()), (format!("{}#ABCD-EFGH-JKLM-NPQR", w.base).as_str(), w.keys.lock().unwrap()[0].clone()));
     assert!(locked.unlock(PASSWORD).is_ok());
     let bodies = w.bodies.lock().unwrap().clone();
     assert_eq!(bodies.len(), 2);
@@ -178,7 +178,7 @@ fn another_address_is_shown_and_refused() {
     let (code, seen) = on_a_terminal(koval(&d.0, &w, &["computer", "add", "--tunnel"]), ADD);
     assert!(code == Some(0) && seen.contains(&w.base) && seen.contains("https://other.example"), "{seen}");
     let locked = koval_client::key::LockedKey::read(&d.keys()[0]).unwrap();
-    assert_eq!(locked.server(), "https://other.example");
+    assert_eq!(locked.server(), "https://other.example#ABCD-EFGH-JKLM-NPQR");
     // From then on a difference is never silent, tunnel or not.
     *w.address.lock().unwrap() = "https://third.example".into();
     let out = koval(&d.0, &w, &["computer", "list"]).output().unwrap();
@@ -259,4 +259,18 @@ fn an_interrupted_password_leaves_the_terminal_as_it_was() {
     // At the code the key is there already, and goes again.
     let (code, seen) = on_a_terminal(koval(&d.0, &w, &["computer", "add"]), &[("Password", PASSWORD), ("again", PASSWORD), ("administrator:", "ABC\u{3}")]);
     assert!(code.is_none() && d.keys().is_empty(), "{code:?} {seen}");
+}
+
+/// Ended from outside, it gives the terminal back too.
+#[test]
+fn a_command_that_is_told_to_end_leaves_the_terminal_as_it_was() {
+    let (w, d) = (World::start(), Dir::new());
+    let script = format!("S=$$; (sleep 2; pkill -TERM -P $S -x koval) & {} computer add; stty -a", env!("CARGO_BIN_EXE_koval"));
+    let envs: Vec<_> = koval(&d.0, &w, &[]).get_envs().filter_map(|(k, v)| v.map(|v| (k.to_owned(), v.to_owned()))).collect();
+    let mut c = Command::new("sh");
+    c.env_clear().envs(envs).args(["-c", &script]);
+    let (_, seen) = on_a_terminal(c, &[("Password", "abc")]);
+    let tail = &seen[seen.rfind("Password").unwrap()..];
+    assert!(tail.contains(" echo ") && !tail.contains("-icanon"), "{seen}");
+    assert!(d.keys().is_empty());
 }

@@ -57,7 +57,7 @@ ok()   { TOTAL=$((TOTAL+1)); printf '  %-58s PASS\n' "$1"; }
 ok_()  { ok "$1"; }
 bad()  { TOTAL=$((TOTAL+1)); FAILS=$((FAILS+1)); printf '  %-58s FAIL %s\n' "$1" "${2:-}"; }
 skip() { SKIPPED=$((SKIPPED+1)); printf '  %-58s SKIP (%s)\n' "$1" "$2"; }
-check() { local n=$1; shift; if "$@" > "$WORK/last.out" 2>&1; then ok "$n"; else bad "$n" "$(head -c 300 "$WORK/last.out" | tr '\n' ' ')"; fi; }
+check() { local n=$1; shift; if "$@" > "$WORK/last.$$.out" 2>&1; then ok "$n"; else bad "$n" "$(head -c 300 "$WORK/last.$$.out" | tr '\n' ' ')"; fi; }
 
 # swarog_cc <cpu> <allow> <clang args...>
 swarog_cc() { local cpu=$1 allow=$2; shift 2; SWAROG_TARGET_CPU=$cpu SWAROG_ALLOW=$allow $CLANG -fpass-plugin="$PLUGIN" "$@"; }
@@ -103,10 +103,10 @@ group_equiv() {
     for R in "${RUNGS[@]}"; do printf 'rung\t%s\n' "${R//|/$'\t'}"; done; } > "$EV"
   # a rule may name this test as its oracle only if the program calls its intrinsics
   # (front-end IR, before any LLVM pass, as the pass sees it)
-  if $CLANG -O2 $FE -Xclang -disable-llvm-passes -S -emit-llvm "$src" -o "$gname.front.ll" 2> "$gname.front.err"; then
+  if $CLANG -O2 $FE -Xclang -disable-llvm-passes -S -emit-llvm "$src" -o "$GROUP.$gname.front.ll" 2> "$GROUP.$gname.front.err"; then
     check "equiv/$gname: calls every intrinsic whose rule names it as oracle" \
-      python3 -I "$AUTOMAGICON" cover --llvm "$LLVM_MAJOR" --oracle "$GROUP/$gname" --ir "$gname.front.ll" "$ROOT"/rules/*.automagicon
-  else bad "equiv/$gname front end" "$(head -c 200 "$gname.front.err")"; fi
+      python3 -I "$AUTOMAGICON" cover --llvm "$LLVM_MAJOR" --oracle "$GROUP/$gname" --ir "$GROUP.$gname.front.ll" "$ROOT"/rules/*.automagicon
+  else bad "equiv/$gname front end" "$(head -c 200 "$GROUP.$gname.front.err")"; fi
   if [ $HAVE_SDE = 0 ]; then skip "equiv/$gname" "SDE unset"; return; fi
   echo "== equiv/$gname: native oracle under sde $oracle"
   $CLANG -O2 $FE ${ORACLE_FE:-} "$src" -o "$gname.oracle" -lm || { bad "equiv/$gname oracle build"; return; }
@@ -117,7 +117,7 @@ group_equiv() {
   # the front end must leave intrinsic calls for the pass: a newer clang that folds
   # them (constant operands) or turns them into generic IR would make the group
   # test LLVM instead of SWARog without failing
-  local nx; nx=$(grep -c -E 'call .*@llvm\.(x86\.|pdep\.|pext\.|fma\.)' "$gname.front.ll" 2> /dev/null)
+  local nx; nx=$(grep -c -E 'call .*@llvm\.(x86\.|pdep\.|pext\.|fma\.)' "$GROUP.$gname.front.ll" 2> /dev/null)
   [ "${nx:-0}" -gt 0 ] && ok "equiv/$gname: front end leaves intrinsic calls for the pass ($nx)" ||
     bad "equiv/$gname: no llvm.x86.* (or llvm.fma) call left after the front end (folded or generic)"
   local rungs_used=() name cpu flags mode

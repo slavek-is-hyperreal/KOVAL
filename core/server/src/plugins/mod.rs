@@ -8,6 +8,7 @@
 //! | [`acts`] | the dangerous acts: snapshot, do, way back; and switching off |
 //! | [`difference`] | what is new against the version in use |
 //! | [`run`] | the only way to the files of a plugin; which job used which plugin |
+//! | [`build`] | which plugin a build uses, and what it takes from it |
 //!
 //! **Nothing here gives a right by itself.** An import ends in `waiting`, and
 //! nothing that waits can run: [`run::Ready`] is made only from an `enabled`
@@ -21,6 +22,7 @@
 //! plugin off (`disabled`, why `modified`); only a new import mends that.
 
 pub mod acts;
+pub mod build;
 pub mod difference;
 pub mod run;
 pub mod store;
@@ -260,9 +262,12 @@ impl Refused {
     }
 }
 
-/// Points at which a test ends the process, to see what a crash leaves.
+/// Points at which a test ends the process, to see what a crash leaves, or does
+/// something in between.
 #[inline]
 pub(crate) fn step(_name: &str) {
+    #[cfg(test)]
+    tests::reached(_name);
     #[cfg(test)]
     if std::env::var("KOVAL_TEST_DIE_AT").is_ok_and(|at| at == _name) {
         // SAFETY: ends the process at once, without any destructor.

@@ -12,7 +12,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha384};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
+
+#[path = "build_tests.rs"]
+mod build;
 
 const NOW: i64 = 1_800_000_000;
 const ADMIN: By = By::Person(1);
@@ -46,6 +49,12 @@ fn sha(data: &[u8]) -> String {
 
 /// One of the examples of the format as a real package.
 fn package_with(name: &str, version: &str, pair: &Pair, change: impl FnOnce(&mut Value)) -> (Vec<u8>, String) {
+    package_of(name, version, pair, None, change)
+}
+
+/// [`package_with`] with this root image.
+fn package_of(name: &str, version: &str, pair: &Pair, image: Option<Vec<u8>>, change: impl FnOnce(&mut Value)) -> (Vec<u8>, String) {
+    let mut image = image;
     let examples: Value = serde_json::from_str(include_str!("../../../../formats/plugin/tests/samples/examples.json")).unwrap();
     let mut m = examples["manifests"][name].clone();
     m["version"] = json!(version);
@@ -56,6 +65,7 @@ fn package_with(name: &str, version: &str, pair: &Pair, change: impl FnOnce(&mut
         let path = f["path"].as_str().unwrap().to_string();
         let data = match path.as_str() {
             "lang/pl.po" => "msgid \"\"\nmsgstr \"Language: pl\\n\"\n\nmsgid \"Name\"\nmsgstr \"Nazwa\"\n".into(),
+            "rootfs.squashfs" if image.is_some() => image.take().unwrap_or_default(),
             p if p.ends_with(".md") => "# Plugin\n\nText.\n".into(),
             p => format!("content of {p}\n").into_bytes(),
         };
@@ -107,9 +117,26 @@ pub(crate) fn sample(conn: &Connection, state: State) -> String {
     digest
 }
 
+type Meanwhile = (&'static str, Box<dyn FnOnce()>);
+
+thread_local! {
+    /// What this thread does when it first comes to a step.
+    static MEANWHILE: std::cell::RefCell<Option<Meanwhile>> = const { std::cell::RefCell::new(None) };
+}
+
+fn meanwhile(step: &'static str, what: impl FnOnce() + 'static) {
+    MEANWHILE.with(|m| *m.borrow_mut() = Some((step, Box::new(what))));
+}
+
+pub(super) fn reached(step: &str) {
+    if let Some((_, what)) = MEANWHILE.with(|m| m.borrow_mut().take_if(|(at, _)| *at == step)) {
+        what();
+    }
+}
+
 struct World {
-    conn: Mutex<Connection>,
-    store: Store,
+    conn: Arc<Mutex<Connection>>,
+    store: Arc<Store>,
     dir: PathBuf,
 }
 
@@ -126,11 +153,16 @@ fn folder() -> PathBuf {
 }
 
 fn world_in(dir: PathBuf, database: &str) -> World {
-    let conn = crate::db::init_db(database).unwrap();
+    world_of(dir, Arc::new(Mutex::new(crate::db::init_db(database).unwrap())))
+}
+
+fn world_of(dir: PathBuf, shared: Arc<Mutex<Connection>>) -> World {
+    let conn = locked(&shared);
     crate::logbook::prepare(&conn).unwrap();
     conn.execute("INSERT OR IGNORE INTO tokens (id, token_hash, name, created_at, is_active) VALUES (1, 'x', 'admin', '', 1)", []).unwrap();
-    let store = Store::open_here(&dir, 0).unwrap();
-    World { conn: Mutex::new(conn), store, dir }
+    drop(conn);
+    let store = Arc::new(Store::open_here(&dir, 0).unwrap());
+    World { conn: shared, store, dir }
 }
 
 /// A server that knows our publisher.
@@ -141,6 +173,11 @@ fn world() -> World {
 }
 
 impl World {
+    /// The same server, for another thread or a later moment.
+    fn again(&self) -> World {
+        World { conn: self.conn.clone(), store: self.store.clone(), dir: "/nonexistent/koval-test".into() }
+    }
+
     fn put(&self, name: &str, data: &[u8]) {
         std::fs::write(self.dir.join("import").join(name), data).unwrap();
     }
@@ -638,7 +675,7 @@ fn a_file_that_changes_while_it_is_read() {
 fn a_full_disk_keeps_nothing() {
     let mut w = world();
     w.put("doctor-0.1.0.kovalplugin", &package("doctor", "0.1.0").0);
-    w.store.reserve = u64::MAX;
+    Arc::get_mut(&mut w.store).unwrap().reserve = u64::MAX;
     let refused = w.import("doctor-0.1.0.kovalplugin").unwrap_err();
     assert_eq!((refused.clone(), refused.status()), (Refused::NoRoom, 503));
     assert!(w.stored().is_empty());
@@ -1190,6 +1227,7 @@ fn the_reader_reaches_nothing_but_its_file() {
     assert_eq!(probe("grep -vc '^ *lo:\\|^Inter\\|^ face' /proc/net/dev").1, "0", "only a loopback of its own");
     assert_eq!(probe("echo \"[$SECRET]\"").1, "[]");
     assert!(!probe("kill -0 1000000").0);
+    assert_eq!(probe("ulimit -u; ulimit -n").1, "32\n64");
 }
 
 /// The process that read a hostile file may say anything. (Its sandbox is a
@@ -1199,7 +1237,7 @@ fn a_lying_reader_brings_nothing_in() {
     use base64::Engine as _;
     use std::os::unix::fs::PermissionsExt as _;
     let mut w = world();
-    w.store = Store::open_with(&w.dir, w.dir.join("liar")).unwrap();
+    w.store = Arc::new(Store::open_with(&w.dir, w.dir.join("liar")).unwrap());
     let name = "doctor-0.1.0.kovalplugin";
     let papers = |package: &[u8]| {
         let n = |at: usize| u32::from_le_bytes(package[at..at + 4].try_into().unwrap()) as usize;
@@ -1258,4 +1296,83 @@ fn a_lying_reader_brings_nothing_in() {
     // The script is no obstacle by itself: the truth comes in.
     says(found(papers(&good)));
     assert_eq!(w.import(name), Ok(digest));
+}
+
+/// A program in place of the sandbox.
+fn stand_in(w: &mut World, script: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = w.dir.join("liar");
+    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Another thread's new program may hold it open for writing for a moment.
+    let mut tries = 0..500;
+    while let Err(e) = std::process::Command::new(&path).arg("/usr/bin/true").stdin(std::process::Stdio::null()).output() {
+        assert!(e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries.next().is_some(), "{e}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    w.store = Arc::new(Store::open_with(&w.dir, path).unwrap());
+}
+
+/// What the reader writes to its error output decides nothing.
+#[test]
+fn only_a_sandbox_that_cannot_be_made_is_said_to_be_missing() {
+    let mut w = world();
+    let name = "doctor-0.1.0.kovalplugin";
+    w.put(name, &package("doctor", "0.1.0").0);
+    let words = "echo 'bwrap: no permission' >&2; exit 1";
+    stand_in(&mut w, &format!("for last; do :; done; [ \"$last\" != /usr/bin/true ] || exit 0; {words}"));
+    assert_eq!(w.import(name), Err(Refused::Reader));
+    stand_in(&mut w, words);
+    assert_eq!(w.import(name), Err(Refused::NoSandbox));
+}
+
+/// Both sides write more than a pipe holds before they read.
+#[test]
+fn a_reader_that_answers_before_it_listens_holds_nobody_up() {
+    let mut w = world();
+    let name = "doctor-0.1.0.kovalplugin";
+    w.put(name, &package("doctor", "0.1.0").0);
+    // A long question: a thousand plugins that wait for good files.
+    let digest = sample(&locked(&w.conn), State::Disabled);
+    let more = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+        INSERT INTO plugins (digest, id, version, kind, publisher, manifest, signatures, bytes, state, files, consents, imported_at, changed_at)
+        SELECT substr(digest, 1, 99) || printf('%04d', i), 'x' || i, version, kind, publisher, manifest, signatures, bytes, 'disabled', 'modified', 1, 0, 0 FROM plugins, n WHERE digest = ?1";
+    locked(&w.conn).execute(more, [&digest]).unwrap();
+    stand_in(&mut w, "for last; do :; done; [ \"$last\" != /usr/bin/true ] || exit 0; head -c 1000000 /dev/zero; cat > /dev/null");
+    let (other, (done, end)) = (w.again(), std::sync::mpsc::channel());
+    std::thread::spawn(move || done.send(other.import(name)));
+    assert_eq!(end.recv_timeout(std::time::Duration::from_secs(60)), Ok(Err(Refused::Reader)));
+}
+
+/// `files/3` was found changed, so the plugin is off and waits for good files.
+fn spoiled() -> (World, String) {
+    let w = world();
+    let digest = w.enabled("doctor", "0.1.0");
+    std::fs::write(w.files(&digest).join("3"), "bad").unwrap();
+    w.start(&digest, &w.job("building")).unwrap().copy(&w.conn, &w.store, 3, &w.dir.join("c"), NOW).unwrap_err();
+    (w, digest)
+}
+
+/// The record and the files change together or not at all.
+#[test]
+fn good_files_that_are_refused_replace_nothing() {
+    let untouched = |w: &World, digest: &str| {
+        assert!(w.row(digest).is_modified());
+        assert_eq!(std::fs::read(w.files(digest).join("3")).unwrap(), b"bad");
+        assert_eq!(w.stored(), [digest[7..].to_string()]);
+    };
+    let (w, digest) = spoiled();
+    let other = w.again();
+    meanwhile("copying", move || drop(other.act(REMOVE, "koval-project", json!({"do": "revoke_publisher"})).unwrap()));
+    assert!(w.import("doctor-0.1.0.kovalplugin").is_err());
+    assert_eq!(w.state(&digest), Some(State::Blocked), "the key was revoked meanwhile");
+    untouched(&w, &digest);
+
+    let (w, digest) = spoiled();
+    locked(&w.conn).execute_batch("CREATE TRIGGER t BEFORE UPDATE ON plugins WHEN NEW.files = 'good' BEGIN SELECT RAISE(ABORT, 'x'); END;").unwrap();
+    assert!(matches!(w.import("doctor-0.1.0.kovalplugin"), Err(Refused::Failed(_))));
+    untouched(&w, &digest);
+    locked(&w.conn).execute_batch("DROP TRIGGER t").unwrap();
+    w.import("doctor-0.1.0.kovalplugin").unwrap();
+    assert!(!w.row(&digest).is_modified());
 }

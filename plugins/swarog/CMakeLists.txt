@@ -139,6 +139,12 @@ foreach(g equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp help
            COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV} GROUPS_RUN=${g}
                    ${CMAKE_CURRENT_SOURCE_DIR}/test/run-tests.sh)
 endforeach()
+# With SDE the groups build and run programs of the same names in one folder: one group at a time.
+if(SDE)
+  foreach(g equiv sse4 bmi crypto fp sse3avx wide512 intext float512 mem512 bf16)
+    set_tests_properties(swarog-${g} PROPERTIES RESOURCE_LOCK swarog-work)
+  endforeach()
+endif()
 # the support matrix is checked against the results of the equivalence groups
 set_tests_properties(swarog-matrix PROPERTIES DEPENDS "swarog-equiv;swarog-sse4;swarog-bmi;swarog-crypto;swarog-fp;swarog-sse3avx;swarog-wide512;swarog-intext;swarog-float512;swarog-mem512;swarog-bf16")
 # stage 5: the full x86 matrix and the generated intrinsic tests (docs/stage5-generator.md)

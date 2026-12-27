@@ -285,3 +285,85 @@ async fn assert_refused_as_old(s: &mut Server, job: &str) {
     assert!(s.jobs.try_recv().is_err(), "a build was started");
     assert!(!s.state.artifacts_dir.join("pgo_profiles").exists());
 }
+
+/// `job` was built with an enabled plugin.
+fn with_plugin(s: &Server, job: &str) -> String {
+    let conn = s.state.conn.lock().unwrap();
+    let digest = crate::plugins::tests::sample(&conn, crate::plugins::State::Enabled);
+    conn.execute("INSERT INTO job_plugins (job_id, digest) VALUES (?1, ?2)", [job, &digest]).unwrap();
+    digest
+}
+
+fn block(conn: &rusqlite::Connection) {
+    conn.execute("UPDATE plugins SET state = 'blocked', blocked_at = 1", []).unwrap();
+}
+
+/// The optimized build is a result of the plugins of its profile too.
+#[tokio::test]
+async fn the_optimized_build_keeps_the_plugins_of_its_profile() {
+    if no_bwrap() {
+        return;
+    }
+    let mut s = server();
+    let id = instrumented(&mut s, json!({})).await;
+    let digest = with_plugin(&s, &id);
+    let (status, v) = upload(&s, &id, &[("a.profraw", profile("f_a"))]).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{v}");
+    let job = s.jobs.try_recv().unwrap().id;
+    let conn = s.state.conn.lock().unwrap();
+    let kept: Vec<String> = conn.prepare("SELECT digest FROM job_plugins WHERE job_id = ?1").unwrap().query_map([&job], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(kept, [digest]);
+    block(&conn);
+    assert_eq!(crate::plugins::run::blocked_plugins(&conn, &job).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_plugin_blocked_during_the_upload_starts_no_build() {
+    if no_bwrap() {
+        return;
+    }
+    let mut s = server();
+    let id = instrumented(&mut s, json!({})).await;
+    with_plugin(&s, &id);
+    let mut last = parts(&[("a.profraw", profile("f_a"))]);
+    last.extend(format!("--{BOUNDARY}--\r\n").into_bytes());
+    let conn = s.state.conn.clone();
+    // The body is asked for only after the first look at the job.
+    let body = Body::from_stream(futures_util::stream::once(async move {
+        block(&conn.lock().unwrap());
+        Ok::<_, std::io::Error>(last)
+    }));
+    let request = Request::post(format!("/pgo/profiles/{id}"))
+        .header(header::CONTENT_TYPE, format!("multipart/form-data; boundary={BOUNDARY}"))
+        .header(header::AUTHORIZATION, "Bearer alice_bearer")
+        .body(body)
+        .unwrap();
+    assert_eq!(s.app.clone().oneshot(request).await.unwrap().status(), StatusCode::CONFLICT);
+    assert!(s.jobs.try_recv().is_err());
+    let jobs: i64 = s.state.conn.lock().unwrap().query_row("SELECT COUNT(*) FROM jobs", [], |r| r.get(0)).unwrap();
+    assert_eq!(jobs, 1, "no job is left behind");
+}
+
+/// The same rule as for the program of the job.
+#[tokio::test]
+async fn the_profile_of_a_blocked_plugin_needs_a_word() {
+    let mut s = server();
+    let id = instrumented(&mut s, json!({})).await;
+    with_plugin(&s, &id);
+    let file = s.root.join("merged");
+    std::fs::write(&file, "profile").unwrap();
+    {
+        let conn = s.state.conn.lock().unwrap();
+        db::insert_pgo_profile(&conn, &id, "x", "t").unwrap();
+        db::update_pgo_merged_path(&conn, &id, file.to_str().unwrap()).unwrap();
+    }
+    let get = |more: &str| {
+        let r = Request::get(format!("/pgo/profiles/{id}/merged.profdata{more}")).header(header::AUTHORIZATION, "Bearer alice_bearer").body(Body::empty()).unwrap();
+        let app = s.app.clone();
+        async move { app.oneshot(r).await.unwrap().status() }
+    };
+    assert_eq!(get("").await, StatusCode::OK);
+    block(&s.state.conn.lock().unwrap());
+    assert_eq!(get("").await, StatusCode::CONFLICT);
+    assert_eq!(get("?accept_blocked=true").await, StatusCode::OK);
+}

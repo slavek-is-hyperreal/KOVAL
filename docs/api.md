@@ -65,7 +65,7 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 | `GET /admin/build/{id}/events` | `audit.read:all` | `GET /build/{id}/events`, with what everybody did to it |
 
 ### Plugins
-A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)). **An import gives it no right:** it waits until an administrator consents, and what waits never runs. Builds do not use such plugins yet. Consent, block, removal, publishers and the policy are dangerous acts: a program asks for them with `POST /acts`, and a person approves them in KOVAL itself ([frontends.md](frontends.md)). Nobody can approve yet, so a new server knows no publisher and refuses every import.
+A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)). **An import gives it no right:** it waits until an administrator consents, and what waits never runs. An enabled `language` plugin with the id `c` or `rust` gives the image that builds of this language run in ([plugins.md](plugins.md#a-plugin-in-a-build)); no build uses another kind yet. Consent, block, removal, publishers and the policy are dangerous acts: a program asks for them with `POST /acts`, and a person approves them in KOVAL itself ([frontends.md](frontends.md)). Nobody can approve yet, so a new server knows no publisher and refuses every import.
 
 | Request | Answer |
 |---|---|
@@ -79,6 +79,10 @@ A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)
 A refusal has two fields more: `reason`, one word for programs (`known`, `busy`, `too_many_waiting`, `no_room`, `package`, `other_publisher`, `state` ...), and `text` with `en` and `pl`. The status is `409` when the state of the server is the reason, `422` when the package is.
 
 The program of a build in which a plugin took part that is blocked now is answered with `409` and `reason` `blocked_plugin`. Whoever wants it all the same asks for that one job with `?accept_blocked=true`; this is written into the event log. `GET /build/{id}/status` names such plugins in `blocked_plugins`.
+
+An optimized build is a result of the plugins of its instrumented build too: a block stops it, and a profile of a blocked plugin starts no build (`409`).
+
+A build that needs a plugin which is off, blocked or does not fit fails with `KV-B0013`, and `POST /plan` says so with `422`.
 
 ### Error Bodies
 Every error response (any 4xx or 5xx) is JSON with the same shape; the HTTP status is unchanged:
@@ -220,11 +224,12 @@ Triggers a new background compilation job using a target hardware profile suppli
 
 #### Source addresses
 
-The same rules hold for the project, for each of its submodules and for every source of `[[fetch]]` ([koval-toml.md](koval-toml.md#sources-the-build-would-download-fetch); there an address also has no query and no fragment), in `POST /build`, `POST /plan`, `POST /forge/install` and `GET /install/{project}`:
+The same rules hold for the project, for each of its submodules and for every source of `[[fetch]]` ([koval-toml.md](koval-toml.md#sources-the-build-would-download-fetch)), in `POST /build`, `POST /plan`, `POST /forge/install` and `GET /install/{project}`:
 
 - **No user name or password** in the address. It is refused with **400** (`KV-U0004`) and not stored.
 - **The host is written plainly**: a name or an IP address, optionally with a port. A name with non-ASCII letters is written in its `xn--` form.
-- **A public address.** Loopback, private, link-local, CGNAT and other non-public addresses are refused: with **400** when the request names the address itself; when a name resolves to one, the job fails and `POST /plan` answers **400**. The server's administrator can name exceptions in `KOVAL_SOURCE_ALLOW_HOSTS` (hosts exactly as written in the address, separated by commas, without ports, e.g. `git.home.lan,10.0.0.5`); they still need `https`.
+- **Plain ASCII, no query and no fragment.** Other characters are written as `%XX`. The address is stored, shown and signed, and a query may hold a secret.
+- **A public address.** Loopback, private, link-local, CGNAT, documentation and other non-public addresses are refused: with **400** when the request names the address itself; when a name resolves to one, the job fails and `POST /plan` answers **400**. The server's administrator can name exceptions in `KOVAL_SOURCE_ALLOW_HOSTS` (hosts exactly as written in the address, separated by commas, without ports, e.g. `git.home.lan,10.0.0.5`); they still need `https`.
 - **No redirects.** `git` follows none, so give the address the repository really has (often the one ending in `.git`; a GitLab address without it, or the old address of a renamed repository, is redirected). The job, or `POST /plan` with **422**, says that the server answers with a redirect; where it points is not shown.
 
 The server resolves the name, checks every address and tells `git` to use those, which needs **git 2.37 or newer** on the server. With an older git, or one whose version cannot be read, a fetch by name is refused (the job says so; `POST /plan` answers **500** and the reason is in the server log), and the server warns at start. After updating git, restart the server. When the server's environment has `HTTPS_PROXY`, the proxy resolves the name again, so what it may reach is the proxy's own rule; the server must still be able to resolve the name itself.
@@ -318,6 +323,7 @@ Says what `POST /build` with the same body would do, without building. It is wha
 - `guard`: the verdict of [KOVAL Guard](#guard), shortened here. With `refused: true` a build would end there; the plan is still a `200`.
 - `flags[].kind`: `rustflags`, `cflags`, `cxxflags`, `ldflags`, `feature`, `env`, `cmake_arg`, `configure_arg`, `make_arg`, `source_dir`, `binary` (one of `binaries`) and `request` (`submodules` or `swarog` of the request). `source` is text for people. Host paths of PGO instrumentation are not shown.
 - `settings`: every table of `koval.toml` with those who had a say in it, the first one wins: `request`, `recipe`, `koval.toml`, or only `default`. In `swarog` a later one cannot weaken the check, so that entry also has `keys`: `key`, `value` and the `source` that decided it. `recipe`: the SHA-384 of the request's recipe, `null` without one.
+- `plugins`: the plugins that take part, each with `id`, `version` and `digest` (`sha384:...` of its manifest); absent without one. The root image is then the plugin's, and `image.rootfs` is empty.
 - `toolchain` (`rustc -vV`, `cargo -vV`) replaces `image` on a server without a VM sandbox.
 - What only a build can tell is never guessed: `swarog.applied` is `yes`, `no` or `unknown` (`enable = "auto"` with a usable plugin: it depends on the ISA scan of the plain build), and the ISA scan result itself is not part of the plan.
 - `cache.status`: `hit`, `miss`, `not_cacheable` (PGO instrumentation) or `unknown` (a server without a VM, and a checkout with a `rust-toolchain` or `.cargo/config` file: the plan does not run the toolchain such a file selects, so there is no key). `hit` means your cache holds an artifact for the key; the job verifies its digest before serving it.
@@ -755,20 +761,21 @@ A change that was made while the log could not be written carries the header `ko
 ---
 
 ### 3g. Your Second Factor
-What it is: [second-factor.md](second-factor.md). For people only: a service and break-glass get **403**. Both have a
-rate limit of their own for each address they are called from.
+What it is: [second-factor.md](second-factor.md). For people only: a service and break-glass get **403**.
+Reading is not counted in the rate limit. Adding has a limit of its own for each of a person's first eight addresses
+within a minute; beyond it only a right code is taken, so a flood in a person's name does not keep them out.
 
 | Address | Right | Gives |
 |---|---|---|
-| `GET /factors` | `self.read` (`koval-read`) | `address`: the one that stands in every proof for this server; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
-| `POST /factors/computers` | `self.read`, only through `koval` (client `koval-cli`) | **201** with the `id` of the new factor |
+| `GET /factors` | `self.read` (`koval-read`) | `address` and `identity`: in every proof this server is named `address#identity`; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
+| `POST /factors/computers` | `self.read`, only with a sign-in of the client `koval-cli` | **201** with the `id` of the new factor |
 | `DELETE /factors/{id}` | `factor.remove` (`koval-admin`), signed by a part opened as `full` | **204**. One of your own; **404** for any other; **409** `last`: the last factor of the last administrator |
-| `POST /parts` | `self.read`, only through `koval` | **201** with `level`, `until`, `idle` (seconds): the administrator's part is open for a fresh key |
+| `POST /parts` | `self.read`, only with a sign-in of the client `koval-cli` | **201** with `level`, `until`, `idle` (seconds): the administrator's part is open for a fresh key |
 | `DELETE /parts` | a request signed by the part | **204**: this part is closed |
 
 **Signed requests.** `POST /parts` takes `key` (a fresh public key), `level` (`full` or `read`) and `proof` (of an added
 computer, act `open`). Requests may then carry the header `koval-proof` with that key's signature of method, path with
-query, body, time, token and server address. Without the header a request is what it always was. With it everything
+query, body, time, token and server. Without the header a request is what it always was. With it everything
 must be right, else **403**: `part` (not open), `proof` (does not fit, or used before), `clock`; `read_only` when the part
 was opened for reading. A signature is good once and for 60 seconds. `GET /whoami` shows the open part as `part`.
 
@@ -776,7 +783,7 @@ A factor has `id`, `kind` (`computer`), `name`, `key` (its key id), `made_at`, `
 when it was made for another address than the server has now.
 
 `POST` takes `code` (from the server's administrator), `name` (one line, 1 to 64 characters), `key` (the public key of
-ML-DSA-87, base64) and `proof`: the new key's signature of person, name and server address, dated now
+ML-DSA-87, base64) and `proof`: the new key's signature of person, name and server (`address#identity`), dated now
 (`koval_provenance::proof`, act `enrol`). The proof is checked first; a bad one does not use the code up.
 
 | Status | `reason` | Meaning |
@@ -784,10 +791,10 @@ ML-DSA-87, base64) and `proof`: the new key's signature of person, name and serv
 | 403 | `code` | not valid for you: wrong, over, used, or made for somebody else. The answer does not say which |
 | 403 | `proof` | it does not fit this key, person, name and address |
 | 403 | `clock` | the computer's clock is `ahead` seconds before the server's (negative: behind) |
-| 403 | `program` | not sent through `koval` |
+| 403 | `program` | the sign-in was not made with the client `koval-cli` |
 | 409 | `known_key`, `too_many` | the key was added before; you have ten computers |
 | 422 | `form` | a field has not the right form |
-| 429 | `wait` | right after a start of the server: a new proof after `wait` seconds will do |
+| 429 | `crowded` | too many tries from this address, or from many, and this is no right code |
 | 503 | `unavailable` | the server's key for codes is missing or wrong; its log says why |
 
 ---
@@ -1306,7 +1313,7 @@ curl -X POST http://localhost:8080/pgo/profiles/00000000-0000-0000-0000-00000000
 #### B. Download Merged PGO Profile
 `GET /pgo/profiles/{instrument_job_id}/merged.profdata`
 
-Downloads the merged binary profile data (`merged.profdata`) compiled from the raw uploads.
+Downloads the merged binary profile data (`merged.profdata`) compiled from the raw uploads. When a plugin that took part in the instrumented build is blocked now: `409`, as for its program, unless the request says `?accept_blocked=true`.
 
 ##### Request Headers
 - `Authorization: Bearer <token>` (Required)
