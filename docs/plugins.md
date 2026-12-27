@@ -111,7 +111,10 @@ What it looks for:
 
 A C library is known by what it exports, never by its name or by the package
 list of the image (which is the author's word); such files are named on one
-line, and their system calls are not examined.
+line, and their system calls are not examined. A program is never taken for one:
+a file linked as a program, one in a folder `bin` or `sbin`, and the file that
+`entry` leads to, also through links. What is taken
+for one is not examined, so all of them are named.
 
 **What it cannot find.** The reading of programs and scripts is rough: it looks
 for common signs and is not an analysis. A program that does its harm only in one
@@ -129,10 +132,16 @@ nothing: the person decides.
 - The images are unpacked in one sandbox (`bwrap`, `unsquashfs`) and read in
   another, which sees only these files, has no network and can write nothing.
 - What could not be unpacked or read is said ("not all could be judged"), never
-  passed over. Without `unsquashfs` on the server that holds for every image.
+  passed over; without `unsquashfs` on the server that holds for every image.
+  What the server saw itself (an image that could not be unpacked,
+  attributes that are not read, a reading that did not end) stands first, as
+  "KOVAL SAW ITSELF", and no number of other findings shortens it. Of the rest a
+  few of each kind are named, first those that say different things, and the
+  number of all.
 - An import has a time that grows with the package, 14 minutes in all for one
-  of 2 GiB. No other import runs meanwhile, and nothing can be thrown away. When
-  the look runs out of time, the consent says that not all could be judged.
+  of 2 GiB, for all images together. No other import runs
+  meanwhile, and nothing can be thrown away. When the look runs out of time, the consent says that not all could be judged, and
+  shows what was found until then. A compiler pass has at most 16 drives.
 - The consent holds for the findings that were shown: when the record changes in
   between, nothing is done.
 - The limits are those of the command: it is a hint for a person, no proof.
