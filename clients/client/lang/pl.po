@@ -613,8 +613,8 @@ msgid "Change its password, or remove this computer first."
 msgstr "Zmień jego hasło albo najpierw usuń ten komputer."
 
 #: clients/client/src/key.rs
-msgid "Only you may have access: chmod 600. If others could read the file, add this computer again."
-msgstr "Dostęp możesz mieć tylko Ty: chmod 600. Jeśli inni mogli czytać ten plik, dodaj ten komputer ponownie."
+msgid "Only you may have access: chmod 600. If others could read the file, add this computer anew and remove the old one: koval computer remove."
+msgstr "Dostęp możesz mieć tylko Ty: chmod 600. Jeśli inni mogli czytać ten plik, dodaj ten komputer od nowa i usuń stary: koval computer remove."
 
 #: clients/client/src/key.rs
 msgid "Only you may have access: chmod 700. Then look whether every file in it is yours."

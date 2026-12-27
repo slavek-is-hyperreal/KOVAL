@@ -193,6 +193,14 @@ mod part {
     impl Drop for Helper {
         fn drop(&mut self) {
             if let Some(mut c) = self.child.take() {
+                // At the end of its pipe it takes its socket away and ends.
+                drop(c.stdin.take());
+                for _ in 0..40 {
+                    if !matches!(c.try_wait(), Ok(None)) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
                 let _ = c.kill();
                 let _ = c.wait();
             }

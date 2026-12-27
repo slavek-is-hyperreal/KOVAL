@@ -907,12 +907,12 @@ msgid "Add it first: koval computer add"
 msgstr "Najpierw go dodaj: koval computer add"
 
 #: clients/cli/src/helper.rs
-msgid "the key on this computer was made for {made_for}, but the server says that its address is {now}"
-msgstr "klucz na tym komputerze powstał dla {made_for}, a serwer podaje adres {now}"
+msgid "the key on this computer was made for {made_for}, but the server says that it is {now}"
+msgstr "klucz na tym komputerze powstał dla {made_for}, a serwer podaje się za {now}"
 
 #: clients/cli/src/helper.rs
-msgid "Ask the server's administrator whether the address was changed. koval will not use the key there."
-msgstr "Zapytaj administratora serwera, czy adres został zmieniony. koval nie użyje tam tego klucza."
+msgid "Ask the server's administrator whether its address or its database was changed. koval will not use the key there."
+msgstr "Zapytaj administratora serwera, czy zmienił się jego adres albo baza danych. koval nie użyje tam tego klucza."
 
 #: clients/cli/src/helper.rs
 msgid "Opens the administrator's part of {server} for reading lists and states."
