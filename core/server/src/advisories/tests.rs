@@ -816,8 +816,10 @@ fn a_summary_has_no_sign_that_hides() {
 fn every_answer_of_a_real_copy() {
     let (Some(copy), Some(out)) = (std::env::var_os("KOVAL_GUARD_COPY"), std::env::var_os("KOVAL_GUARD_OUT")) else { return };
     let db = Database::load_with(Path::new(&copy), &Limits::compared()).unwrap();
-    let mut probes = std::collections::BTreeSet::new();
-    for f in db.all().iter().flat_map(|a| &a.affected).filter(|f| f.ecosystem == "crates.io") {
+    // `KOVAL_GUARD_PROBES`: a fixed list instead, to compare two versions of this code.
+    let given = std::env::var_os("KOVAL_GUARD_PROBES").map(|p| std::fs::read_to_string(p).unwrap()).unwrap_or_default();
+    let mut probes: std::collections::BTreeSet<(String, String)> = given.lines().filter_map(|l| l.split_once(' ')).map(|(n, v)| (n.to_string(), v.to_string())).collect();
+    for f in db.all().iter().flat_map(|a| &a.affected).filter(|f| given.is_empty() && f.ecosystem == "crates.io") {
         let mut probe = |v: &str| probes.insert((f.name.clone(), if v == "0" { "0.0.0".to_string() } else { v.to_string() }));
         for v in ["0.0.0-0", "0.0.0", "999999999.0.0"].into_iter().chain(f.versions.iter().map(|v| v.as_ref())) {
             probe(v);
@@ -842,4 +844,47 @@ fn every_answer_of_a_real_copy() {
     undecided.iter().take(20).for_each(|l| println!("{l}"));
     println!("{} answers, {} undecided, {} entries unreadable", lines.len(), undecided.len(), db.unreadable);
     std::fs::write(out, lines.join("\n")).unwrap();
+}
+
+/// Events at one version, bounds that are written short, "0", and names that
+/// crates.io takes for the same.
+#[test]
+fn ranges_and_names_as_the_data_mean_them() {
+    let load = |name: &str, events: &[(&str, &str)]| {
+        let events: Vec<_> = events.iter().map(|(k, v)| serde_json::json!({ *k: v })).collect();
+        let entry = serde_json::json!({ "id": "T-1", "affected": [{ "package": { "ecosystem": "crates.io", "name": name }, "ranges": [{ "type": "SEMVER", "events": events }] }] });
+        let dir = std::env::temp_dir().join(format!("koval_guard_ranges_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("crates.io")).unwrap();
+        std::fs::write(dir.join("crates.io/T-1.json"), entry.to_string()).unwrap();
+        std::fs::write(dir.join(MANIFEST), serde_json::json!({ "schema": 1, "fetched_at": FETCHED, "ecosystems": { "crates.io": { "files": 1 } } }).to_string()).unwrap();
+        let db = Database::load(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        db
+    };
+    let hit = |name: &str, events: &[(&str, &str)], v: &str| finds(&load("a", events), "T-1", name, v);
+    let (i, f, l) = ("introduced", "fixed", "last_affected");
+    for (events, inside, outside) in [
+        (&[(i, "1.0.0"), (l, "1.0.0")][..], &["1.0.0"][..], &["1.0.1", "0.9.9"][..]),
+        (&[(i, "0.10.0"), (f, "0.10.0")], &[], &["0.10.0", "0.10.1", "1.0.0"]),
+        (&[(i, "0"), (f, "1.0.0"), (i, "1.0.0"), (f, "2.0.0")], &["0.5.0", "1.0.0", "1.5.0"], &["2.0.0"]),
+        (&[(i, "0"), (l, "1.0.0"), (i, "1.0.0")], &["0.5.0", "1.0.0", "3.0.0"], &[]),
+        (&[(i, "0.0"), (f, "1.0")], &["0.0.0-alpha.1", "0.9.9"], &["1.0.0"]),
+        (&[(i, "0.65"), (l, "0.66")], &["0.65.0-rc.1", "0.65.0", "0.66.7"], &["0.64.9", "0.67.0-a"]),
+        (&[(i, "1"), (l, "1")], &["1.0.0", "1.9.9"], &["0.9.9", "2.0.0"]),
+    ] {
+        inside.iter().for_each(|v| assert!(hit("a", events, v), "{events:?} {v}"));
+        outside.iter().for_each(|v| assert!(!hit("a", events, v), "{events:?} {v}"));
+    }
+    for (entry, lock) in [("inflector", "Inflector"), ("serde-yaml", "serde_yaml"), ("ic_cdk", "ic-cdk")] {
+        assert!(finds(&load(entry, &[(i, "0")]), "T-1", lock, "1.0.0"), "{entry} {lock}");
+    }
+    assert!(!finds(&load("serde-yaml", &[(i, "0")]), "T-1", "serdeyaml", "1.0.0"));
+    // Names of Debian are exact, and "0" is a version there but for a beginning.
+    assert!(same_name("crates.io", "A-b", "a_B") && !same_name("Debian:13", "A-b", "a_B"));
+    let debian = |v: &str| {
+        let entry = r#"{"id":"D-1","affected":[{"package":{"ecosystem":"Debian:13","name":"x"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0~alpha"},{"fixed":"0"}]}]}]}"#;
+        let a = parse_advisory(entry.as_bytes()).unwrap();
+        says_at(&a, "Debian:13", "x", v)
+    };
+    assert_eq!((debian("0~rc1"), debian("0"), debian("0.1")), (Some(true), Some(false), Some(false)));
 }

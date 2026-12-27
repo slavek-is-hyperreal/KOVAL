@@ -1,7 +1,7 @@
 //! The policy, the matching and the report.
 
 use super::components::{Component, Failure, Inventory, Source};
-use super::database::{Advisory, Database, DbError, Event, Range, RangeKind, Severity};
+use super::database::{same_name, Advisory, Database, DbError, Event, Range, RangeKind, Severity};
 use super::version::{self, Scheme};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -323,13 +323,10 @@ fn any(answers: impl IntoIterator<Item = Answer>) -> Answer {
 
 /// The OSV evaluation of one version range.
 fn in_range(scheme: Scheme, v: &str, events: &[Event]) -> Answer {
-    // "0" stands before every version.
-    let order = |a: &str, b: &str| match (a, b) {
-        ("0", "0") => Some(Ordering::Equal),
-        ("0", _) => Some(Ordering::Less),
-        (_, "0") => Some(Ordering::Greater),
-        _ => version::compare(scheme, a, b),
-    };
+    // A beginning at "0" stands before every version. Elsewhere "0" is that only
+    // for crates; for Debian it is a version, and `0~rc1` comes before it.
+    let first = |x: &str, e: &Event| x == "0" && (scheme == Scheme::Semver || matches!(e, Event::Introduced(_)));
+    let against = |v: &str, x: &str, e: &Event| if first(x, e) { Some(Ordering::Greater) } else { version::compare(scheme, v, x) };
     let at = |e: &Event| match e {
         Event::Introduced(x) | Event::Fixed(x) | Event::LastAffected(x) | Event::Limit(x) => Some(x.clone()),
         Event::Unknown => None,
@@ -349,12 +346,18 @@ fn in_range(scheme: Scheme, v: &str, events: &[Event]) -> Answer {
     if !sorted.iter().any(|(_, e)| matches!(e, Event::Introduced(_))) {
         return None;
     }
-    // At one version the events take effect in this order.
-    let rank = |e: &Event| matches!(e, Event::Introduced(_));
-    sorted.sort_by(|a, b| order(&a.0, &b.0).unwrap_or(Ordering::Equal).then_with(|| rank(a.1).cmp(&rank(b.1))));
+    // The specification does not say what holds when two events have the same
+    // version: they stay in the order of the entry. `introduced 1, fixed 1` is
+    // nothing at all (RustSec writes that), `fixed 1, introduced 1` goes on.
+    sorted.sort_by(|a, b| match (first(&a.0, a.1), first(&b.0, b.1)) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        _ => version::compare(scheme, &a.0, &b.0).unwrap_or(Ordering::Equal),
+    });
     let mut affected = false;
     for (x, e) in &sorted {
-        let o = order(v, x)?;
+        let o = against(v, x, e)?;
         match e {
             Event::Introduced(_) if o.is_ge() => affected = true,
             Event::Fixed(_) if o.is_ge() => affected = false,
@@ -362,7 +365,7 @@ fn in_range(scheme: Scheme, v: &str, events: &[Event]) -> Answer {
             _ => {}
         }
     }
-    let below_a_limit = limits.is_empty() || limits.iter().any(|l| l == "*" || order(v, l).is_some_and(Ordering::is_lt));
+    let below_a_limit = limits.is_empty() || limits.iter().any(|l| l == "*" || against(v, l, &Event::Limit(l.clone())).is_some_and(Ordering::is_lt));
     Some(affected && below_a_limit)
 }
 
@@ -409,7 +412,7 @@ struct Match {
 }
 
 fn match_version(a: &Advisory, ecosystem: &str, name: &str, scheme: Scheme, v: &str, collect_fixed: bool) -> Option<Match> {
-    let entries: Vec<_> = a.affected.iter().filter(|f| f.ecosystem == ecosystem && f.name == name).collect();
+    let entries: Vec<_> = a.affected.iter().filter(|f| f.ecosystem == ecosystem && same_name(ecosystem, &f.name, name)).collect();
     if entries.is_empty() {
         return None;
     }
@@ -475,6 +478,12 @@ fn commit_of(c: &Component) -> Option<(&str, &str)> {
     }
 }
 
+#[cfg(test)]
+pub fn says_at(a: &Advisory, ecosystem: &str, name: &str, v: &str) -> Option<bool> {
+    let scheme = if ecosystem == "crates.io" { Scheme::Semver } else { Scheme::Debian };
+    match_version(a, ecosystem, name, scheme, v, false)?.affected
+}
+
 /// Whether the entry `id` speaks of this version of a crate, as a build would
 /// be told.
 pub fn finds(db: &Database, id: &str, name: &str, v: &str) -> bool {
@@ -517,7 +526,7 @@ pub fn says_less(old: &Advisory, new: &Advisory) -> bool {
         // Where the answer can change: at a bound, just after a last affected
         // version, before all and after all of them.
         let mut probes: BTreeSet<String> = ["0.0.0-0", "999999999.0.0"].map(str::to_string).into();
-        for f in both().filter(|f| f.ecosystem == eco && f.name == name) {
+        for f in both().filter(|f| f.ecosystem == eco && same_name(eco, &f.name, name)) {
             for e in f.ranges.iter().filter(|r| r.kind != RangeKind::Git).flat_map(|r| &r.events) {
                 match e {
                     Event::Introduced(v) | Event::Fixed(v) | Event::Limit(v) => drop(probes.insert(v.clone())),
@@ -526,7 +535,7 @@ pub fn says_less(old: &Advisory, new: &Advisory) -> bool {
                 }
             }
         }
-        for f in old.affected.iter().filter(|f| f.ecosystem == eco && f.name == name) {
+        for f in old.affected.iter().filter(|f| f.ecosystem == eco && same_name(eco, &f.name, name)) {
             probes.extend(f.versions.iter().map(|v| v.to_string()));
         }
         let at = |a: &Advisory, v: &str| match_version(a, eco, name, scheme, v, false);
