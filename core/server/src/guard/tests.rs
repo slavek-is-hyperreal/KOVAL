@@ -788,7 +788,9 @@ fn old_lists_are_removed_and_the_newest_builds_stay() {
     c.tick();
     let count = |sql: &str| -> i64 { conn.lock().unwrap().query_row(sql, [], |r| r.get(0)).unwrap() };
     let at = |job: &str, days: i64| conn.lock().unwrap().execute("UPDATE jobs SET finished_at = ?2 WHERE id = ?1", [job, &crate::clock::stored(crate::clock::now() - crate::clock::secs(86_400 * days))]).unwrap();
-    [(&first, 400), (&failed, 399), (&newest, 398), (&other, 500)].iter().for_each(|(job, days)| drop(at(job, *days)));
+    for (job, days) in [(&first, 400), (&failed, 399), (&newest, 398), (&other, 500)] {
+        at(job, days);
+    }
     assert_eq!(alerts::clean_up(conn, crate::clock::now()).unwrap(), 2);
     let left = |job: &str| store::reports(&conn.lock().unwrap(), job).unwrap().is_some();
     assert_eq!([&first, &failed, &newest, &other].map(|j| left(j)), [false, false, true, true]);
