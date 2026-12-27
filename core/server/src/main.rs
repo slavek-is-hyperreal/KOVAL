@@ -69,9 +69,12 @@ pub mod event_log;
 pub mod logbook;
 pub mod rights;
 pub mod factors;
+pub mod parts;
 pub mod acts;
 #[cfg(test)]
 mod oidc_tests;
+#[cfg(test)]
+mod test_signer;
 #[cfg(test)]
 mod role_tests;
 #[cfg(test)]
@@ -90,6 +93,8 @@ mod revoke_tests;
 mod rights_tests;
 #[cfg(test)]
 mod factors_tests;
+#[cfg(test)]
+mod parts_tests;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 mod install_pass_tests;
 
@@ -170,7 +175,7 @@ fn router(state: AppState) -> Router {
     let routes = routes::table::router(&state);
     signin::guard(routes, &state)
         .fallback(apierr::not_found_fallback)
-        .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
+        .layer(axum::extract::DefaultBodyLimit::max(routes::table::MAX_BODY))
         .layer(axum::middleware::from_fn_with_state(state.clone(), routes::oidc_prefetch))
         .layer(axum::middleware::from_fn_with_state(state.clone(), routes::noted))
         .with_state(state)
@@ -328,6 +333,8 @@ async fn serve(args: Vec<String>) {
     let renumbered = factors::Facts::read(&conn).expect("Failed to read what the last start wrote").is_some_and(|f| f.subject_at != subject_at);
     auth::end_grants_of_others(&conn, (!renumbered).then_some(oidc_cfg.issuer.as_str())).expect("Failed to end what people of another provider had open");
     acts::follow_file(&conn, &oidc_cfg.issuer, oidc_cfg.role_file.as_ref().map(|f| &f.1), renumbered).expect("Failed to look at who is an administrator");
+    let built_in = || oidc::built_in(&oidc_cfg);
+    guard::exceptions::follow_file(&conn, &oidc_cfg.role_file.as_ref().map_or_else(built_in, |f| f.1.clone())).expect("Failed to look at who may accept an advisory");
 
     // 3. API tokens of earlier versions stop working, before their waiting
     // jobs could be put back into the queue.
@@ -362,7 +369,7 @@ async fn serve(args: Vec<String>) {
         if let Err(why) = &key {
             eprintln!("{}", rolefile::both(&koval_lang::text!("no code for a second factor can be made or used until this is put right: {why}", why = why.clone())));
         }
-        (facts.address.clone(), Arc::new(factors::Service::new(facts.name(), key)))
+        (facts.address.clone(), Arc::new(factors::Service::new(facts.name(), key).with_parts(parts::Parts::after(&conn).expect("Failed to read when the last proof was taken"))))
     };
 
     // The store of plugins, and what a stopped import left in it.

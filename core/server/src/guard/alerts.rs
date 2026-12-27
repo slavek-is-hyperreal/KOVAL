@@ -6,9 +6,9 @@
 //! while the newest build for any machine and target has the part, and closes
 //! by a build without it, by an exception, or when the advisory is taken back.
 
-use super::{exceptions, store, Guard, Whole, MAX_FINDINGS};
+use super::{exceptions, known, store, Guard, Whole, MAX_FINDINGS};
 use crate::advisories::check::Policy;
-use crate::advisories::components::Inventory;
+use crate::advisories::components::{Component, Inventory};
 use crate::clock;
 use rusqlite::{params, Connection};
 use schema::guard::{GuardAlert, GuardAlertEvent, GuardBuild, GuardFinding, GuardProgram, GuardReport};
@@ -79,12 +79,12 @@ fn names(f: &GuardFinding) -> impl Iterator<Item = &String> {
     std::iter::once(&f.id).chain(&f.aliases)
 }
 
-fn same_problem(a: &GuardFinding, b: &GuardFinding) -> bool {
+pub(super) fn same_problem(a: &GuardFinding, b: &GuardFinding) -> bool {
     a.component == b.component && names(a).any(|n| names(b).any(|m| n == m))
 }
 
 /// What an alert is about: neither a notice nor a mere "possibly".
-fn alarming(f: &GuardFinding) -> bool {
+pub(super) fn alarming(f: &GuardFinding) -> bool {
     f.kind != "notice" && !f.possible
 }
 
@@ -143,9 +143,7 @@ fn locked(conn: &Mutex<Connection>) -> std::sync::MutexGuard<'_, Connection> {
 /// and the exceptions that hold today.
 fn state(conn: &Connection, revision: &str) -> Result<String, rusqlite::Error> {
     let builds: (i64, Option<String>) = conn.query_row("SELECT COUNT(*), MAX(j.finished_at) FROM guard_jobs g JOIN jobs j ON j.id = g.job_id WHERE j.status = 'done'", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let allowed: (i64, Option<i64>) =
-        conn.query_row("SELECT COUNT(*), MAX(id) FROM guard_exceptions WHERE ended_at IS NULL AND until >= ?1", [clock::today().to_string()], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    Ok(format!("{revision}|{builds:?}|{allowed:?}"))
+    Ok(format!("{revision}|{builds:?}|{}", exceptions::in_force(conn)?))
 }
 
 /// Compares when something changed. Returns what to send: per person their
@@ -160,6 +158,7 @@ pub fn tick(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>
     if compared.as_ref().is_some_and(|c| c.0 == now) {
         return Ok(Vec::new());
     }
+    known::compare(guard, &locked(conn))?;
     let messages = compare(guard, conn)?;
     *compared = Some((now, clock::now_stored()));
     Ok(messages)
@@ -173,7 +172,7 @@ pub struct Message {
 fn compare(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>, rusqlite::Error> {
     let all = finished(&locked(conn))?;
     // The same parts in the same program are compared once.
-    let mut reports: HashMap<(Whose, String), Whole> = HashMap::new();
+    let mut reports: HashMap<(Whose, String), (Whole, Vec<Component>)> = HashMap::new();
     let mut newest: BTreeMap<Whose, BTreeMap<(String, Option<String>), usize>> = BTreeMap::new();
     for (i, b) in all.iter().enumerate() {
         let whose = (b.owner, b.program.clone());
@@ -188,13 +187,16 @@ fn compare(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>,
             let Ok(components) = store::components(&conn, &b.list) else { continue };
             (components, exceptions::for_program(&conn, b.owner, &b.program)?)
         };
-        let report = guard.check_whole(&Inventory { components, failed: Vec::new() }, Policy::Warn, &allowed, clock::unix_now());
-        reports.insert(key, report);
+        let report = guard.check_whole(&Inventory { components: components.clone(), failed: Vec::new() }, Policy::Warn, &allowed, clock::unix_now());
+        reports.insert(key, (report, components));
     }
     let conn = locked(conn);
     let tx = conn.unchecked_transaction()?;
+    for (whole, components) in reports.values() {
+        known::keep(&tx, components, &whole.report.findings)?;
+    }
     for b in &all {
-        if let Some(whole) = reports.get(&((b.owner, b.program.clone()), b.list.clone())) {
+        if let Some((whole, _)) = reports.get(&((b.owner, b.program.clone()), b.list.clone())) {
             note_today(&tx, &b.build.job, whole)?;
         }
     }
@@ -212,7 +214,7 @@ fn compare(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>,
         let mut unread = false;
         let mut undecided: BTreeSet<&str> = BTreeSet::new();
         for b in builds.values().map(|&i| &all[i]) {
-            let Some(Whole { report, undecided: names }) = reports.get(&(whose.clone(), b.list.clone())) else {
+            let Some((Whole { report, undecided: names }, _)) = reports.get(&(whose.clone(), b.list.clone())) else {
                 unread = true;
                 continue;
             };
@@ -221,8 +223,9 @@ fn compare(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>,
                 match problems.iter_mut().find(|(p, _)| same_problem(p, f)) {
                     Some((p, list)) => {
                         list.push(b.build.clone());
-                        // Two versions of one part: open as long as one is.
-                        if p.allowed.is_some() && f.allowed.is_none() {
+                        // Two versions of one part: open as long as one is, and
+                        // the one in the program before that of the tests.
+                        if (p.allowed.is_some(), p.tests_only) > (f.allowed.is_some(), f.tests_only) {
                             *p = f.clone();
                         }
                     }
@@ -258,16 +261,16 @@ fn compare(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>,
                 "INSERT OR REPLACE INTO guard_alerts (owner, id, project, package, binary, component, finding, builds, opened_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![owner, id, program.project, program.package, program.binary, finding.component, text.0, text.1, now],
             )?;
-            exceptions::note(&tx, "guard.alert", *owner, None, &id);
+            exceptions::note(&tx, "guard.alert", Some(*owner), None, &id);
             opened.entry(*owner).or_default().push(GuardAlert { id, state: "open".into(), program: program.clone(), finding, opened_at: now, closed_at: None, closed_why: None, builds: list });
         }
         for r in known.iter().filter(|r| r.open && !seen.contains(&(*owner, r.alert.id.clone()))) {
             if unread || undecided.contains(r.alert.finding.component.as_str()) {
                 continue;
             }
-            // The same builds, and yet nothing: the data changed, not the program.
-            let jobs: BTreeSet<&str> = builds.values().map(|&i| all[i].build.job.as_str()).collect();
-            let same = r.alert.builds.iter().all(|b| jobs.contains(b.job.as_str()));
+            // The part is still there, and yet nothing: the data changed, not the program.
+            let part = |c: &Component| c.name == r.alert.finding.component && c.version == r.alert.finding.version;
+            let same = builds.values().any(|&i| reports.get(&(whose.clone(), all[i].list.clone())).is_some_and(|(_, parts)| parts.iter().any(part)));
             close(&tx, *owner, &r.alert.id, if same { "advisory_changed" } else { "rebuilt" })?;
         }
     }
@@ -288,7 +291,7 @@ fn compare(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>,
 
 fn close(conn: &Connection, owner: i64, id: &str, why: &str) -> Result<(), rusqlite::Error> {
     conn.execute("UPDATE guard_alerts SET closed_at = ?3, closed_why = ?4 WHERE owner = ?1 AND id = ?2 AND closed_at IS NULL", params![owner, id, clock::now_stored(), why])?;
-    exceptions::note(conn, "guard.alert_closed", owner, None, id);
+    exceptions::note(conn, "guard.alert_closed", Some(owner), None, id);
     Ok(())
 }
 

@@ -98,6 +98,7 @@ pub fn facts(s: &JobStatusView) -> Patch {
     let mut lines = vec![format!("{head}{since} {}.", data(&r.database))];
     for f in r.findings.iter().take(SHOWN) {
         let allowed = f.allowed.as_ref().map(|a| format!(", allowed until {}", clean(&a.until, 10))).unwrap_or_default();
+        let allowed = if f.tests_only { format!(", only for tests{allowed}") } else { allowed };
         lines.push(format!("  {}  {} ({}{allowed})", todo(f), clean(&f.id, 24), severity(f)));
     }
     if r.findings_count > SHOWN {
@@ -121,8 +122,11 @@ fn screen(s: &GuardStatus, alerts: &[GuardAlert]) -> Patch {
         Some(u) if u.ok => format!("Last look at the source: {} UTC.", clean(&u.tried_at.replace('T', " "), 16)),
         Some(u) => format!("The last update FAILED ({}); the older copy is in use.", clean(&u.problems.join("; "), 90)),
     };
-    let wrong = s.database.stale || s.database.state != "ok" || s.last_update.as_ref().is_none_or(|u| !u.ok);
-    let state = format!("{}. {update}", data(&s.database));
+    let wrong = s.database.stale || s.database.state != "ok" || s.last_update.as_ref().is_none_or(|u| !u.ok) || !s.taken_back.is_empty();
+    let mut state = format!("{}. {update}", data(&s.database));
+    if !s.taken_back.is_empty() {
+        state += &format!(" The advisories took back {} of what was found here: look with koval guard status.", s.taken_back.len());
+    }
     let rows: Vec<Value> = alerts
         .iter()
         .take(MAX_ROWS)
@@ -161,6 +165,9 @@ fn one(a: &GuardAlert) -> Patch {
         lines.push(format!("  {}  {}  {}", clean(b.finished_at.as_deref().unwrap_or(""), 10), clean(view::short_ref(&b.git_ref), 24), clean(&b.job, 36)));
     }
     lines.push(" ".into());
+    if f.tests_only {
+        lines.push("Only the tests of the project use this part: it does not get into the program.".into());
+    }
     match (f.kind.as_str(), &f.update_to) {
         ("malicious", _) => lines.push("Remove the package. It cannot be allowed. Examine a machine that ran this program.".into()),
         (_, Some(to)) => {
@@ -254,6 +261,8 @@ mod tests {
         assert!(!p["gd_facts"].as_str().unwrap().chars().any(|c| c == '\u{1b}' || c == '\u{202e}'));
         let many = vec![a; 1000];
         assert!(serde_json::to_string(&screen(&GuardStatus::default(), &many)).unwrap().len() < 64 * 1024);
+        let back = GuardStatus { taken_back: vec![Default::default()], ..Default::default() };
+        assert!(screen(&back, &[])["gd_state_bad"].as_str().unwrap().contains("took back 1"));
         assert!(screen(&GuardStatus::default(), &[])["gd_state_bad"].as_str().unwrap().contains("NO advisories"));
     }
 }

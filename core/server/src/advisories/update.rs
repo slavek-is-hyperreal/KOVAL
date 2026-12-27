@@ -19,10 +19,12 @@
 //! then named `current`. Whatever goes wrong leaves the old copy with its date.
 //! The source is not believed blindly: a list that suddenly gets much shorter,
 //! entries that are mostly withdrawn or emptied, and entries older than those
-//! already here are refused, so that Guard cannot be switched off from outside
-//! without a word.
+//! already here are refused, and so are many entries that within a month speak of
+//! less than before ([`check::says_less`]), so that Guard cannot be switched off
+//! from outside without a word.
 
 use super::archive;
+use super::check;
 use super::database::{self, Database, Limits, MANIFEST};
 use crate::clock::{self, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -48,6 +50,28 @@ const MAX_ENTRIES: usize = 400_000;
 const MAX_TOTAL_BYTES: u64 = 3 << 30;
 /// Up to so many changed entries are fetched one by one.
 const MAX_SINGLE: usize = 500;
+/// Sources whose entries are watched for saying less than before. Debian's are
+/// not: each repair there ends an open range, and whole releases are written anew.
+const WATCHED: &[&str] = &["crates.io"];
+/// For so long an entry that says less is counted.
+const LESS_SECS: i64 = 30 * 86_400;
+/// Old advisories about much used crates that no honest copy is without: entry,
+/// crate, a version it speaks of. Only a first copy is held against them; later
+/// ones are compared with the copy before.
+const WELL_KNOWN: &[(&str, &str, &str)] = &[
+    ("RUSTSEC-2019-0009", "smallvec", "0.6.6"),
+    ("RUSTSEC-2020-0071", "time", "0.1.43"),
+    ("RUSTSEC-2020-0159", "chrono", "0.4.19"),
+    ("RUSTSEC-2021-0003", "smallvec", "1.6.0"),
+    ("RUSTSEC-2021-0078", "hyper", "0.14.9"),
+    ("RUSTSEC-2022-0013", "regex", "1.5.4"),
+    ("RUSTSEC-2022-0093", "ed25519-dalek", "1.0.1"),
+    ("RUSTSEC-2023-0018", "remove_dir_all", "0.7.0"),
+    ("RUSTSEC-2024-0003", "h2", "0.4.1"),
+    ("RUSTSEC-2024-0336", "rustls", "0.21.10"),
+];
+/// So many of them may have been withdrawn since.
+const WELL_KNOWN_GONE: usize = 2;
 /// The whole run; the unit stops it a little later.
 const RUN_TIME: Duration = Duration::from_secs(25 * 60);
 /// An entry may claim to be from this far ahead.
@@ -183,6 +207,21 @@ fn write_index(copy: &Path, ecosystem: &str, index: &Index) -> Res<()> {
     std::fs::write(&path, text).map_err(disk(&path))
 }
 
+/// Entries that the source lists and does not give out, each with the second in
+/// which that was first seen.
+type Waits = BTreeMap<String, i64>;
+
+/// Beside the index and not in the manifest, which has to stay small.
+fn read_waits(copy: &Path, ecosystem: &str) -> Waits {
+    let text = std::fs::read_to_string(copy.join(format!("{ecosystem}.waiting"))).unwrap_or_default();
+    text.lines().filter_map(|l| l.split_once('\t')).filter(|(id, _)| database::file_id_ok(id)).filter_map(|(id, at)| Some((id.to_string(), at.parse().ok()?))).collect()
+}
+
+fn write_waits(copy: &Path, ecosystem: &str, waits: &Waits) -> Res<()> {
+    let text: String = waits.iter().map(|(id, at)| format!("{id}\t{at}\n")).collect();
+    put(&copy.join(format!("{ecosystem}.waiting")), text.as_bytes())
+}
+
 /// `id`, last change and whether it says anything; `None`: not an entry.
 fn facts(bytes: &[u8]) -> Option<(String, Known)> {
     #[derive(Deserialize)]
@@ -203,10 +242,10 @@ fn facts(bytes: &[u8]) -> Option<(String, Known)> {
     #[derive(Deserialize)]
     struct Range {
         #[serde(default)]
-        events: Vec<serde::de::IgnoredAny>,
+        events: Vec<BTreeMap<String, serde::de::IgnoredAny>>,
     }
     let e: Entry = serde_json::from_slice(bytes).ok()?;
-    let says = |a: &Affected| !a.versions.is_empty() || a.ranges.iter().any(|r| !r.events.is_empty());
+    let says = |a: &Affected| !a.versions.is_empty() || a.ranges.iter().any(|r| r.events.iter().any(|e| e.contains_key("introduced")));
     let active = e.withdrawn.is_none() && e.affected.iter().any(says);
     Some((e.id, Known { modified: clock::parse_stored(&e.modified)?, active }))
 }
@@ -264,6 +303,9 @@ struct Part {
     /// measured from here.
     #[serde(default)]
     most: usize,
+    /// Entries that say less than before, with the second in which that came.
+    #[serde(default)]
+    less: BTreeMap<String, i64>,
 }
 
 /// How the last run ended, for the server and for people.
@@ -279,6 +321,10 @@ pub struct Outcome {
     /// not (yet) give out: a cache on the way, or something worse.
     #[serde(default)]
     pub waiting: BTreeMap<String, usize>,
+    /// Ecosystem to entries that within the last 30 days came to say less than
+    /// before, and were taken.
+    #[serde(default)]
+    pub less: BTreeMap<String, usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -306,6 +352,7 @@ struct Old {
     dir: PathBuf,
     part: Part,
     index: Index,
+    waits: Waits,
 }
 
 /// What the manifest keeps of one look at the list.
@@ -313,14 +360,14 @@ struct Old {
 struct Seen {
     etag: Option<String>,
     vanished: usize,
-    waiting: usize,
+    waits: Waits,
 }
 
 /// What a run found for one ecosystem.
 enum Found {
     /// Nothing new. The list may still be another one.
     Same(Seen),
-    New { index: Index, seen: Seen },
+    New { index: Index, seen: Seen, less: BTreeMap<String, i64> },
 }
 
 pub struct Updater<'a> {
@@ -332,6 +379,8 @@ pub struct Updater<'a> {
     pub ecosystems: &'a [&'a str],
     /// The fewest entries of a first copy.
     pub least: &'a [(&'a str, usize)],
+    /// What a first copy of crates.io has to find ([`WELL_KNOWN`]).
+    pub well_known: &'a [(&'a str, &'a str, &'a str)],
 }
 
 fn active(index: &Index) -> usize {
@@ -341,6 +390,13 @@ fn active(index: &Index) -> usize {
 /// More than 2 percent (and more than 20) fewer.
 fn much_fewer(new: usize, old: usize) -> bool {
     old.saturating_sub(new) > (old / 50).max(20) || (old > 0 && new == 0)
+}
+
+/// More than 3 percent (and more than 20) that say less than a month ago. Of
+/// RustSec's 1100 advisories it was never more than 20 in 30 days since 2022;
+/// withdrawals at GitHub add up to 25.
+fn many_less(less: usize, entries: usize) -> bool {
+    less > (entries * 3 / 100).max(20)
 }
 
 impl Updater<'_> {
@@ -361,7 +417,7 @@ impl Updater<'_> {
             Ok((_, failed)) => failed.iter().map(|(eco, p)| (eco.clone(), OutcomeProblem { code: p.code.into(), text: p.text.clone() })).collect(),
             Err(p) => BTreeMap::from([(String::new(), OutcomeProblem { code: p.code.into(), text: p.text.clone() })]),
         };
-        let outcome = Outcome { schema: 1, tried_at: second(self.now), ok: problems.is_empty(), problems, waiting: self.waiting() };
+        let outcome = Outcome { schema: 1, tried_at: second(self.now), ok: problems.is_empty(), problems, waiting: self.counted(|p| p.waiting), less: self.counted(|p| self.lately(p).len()) };
         put_json(&self.root.join(RESULT), &outcome).map_err(|e| vec![e])?;
         match result {
             Ok((new, failed)) if failed.is_empty() => Ok(new),
@@ -370,9 +426,25 @@ impl Updater<'_> {
         }
     }
 
-    fn waiting(&self) -> BTreeMap<String, usize> {
+    /// A number of each part of the copy, where it is not 0.
+    fn counted(&self, number: impl Fn(&Part) -> usize) -> BTreeMap<String, usize> {
         let parts = self.old().map(|(_, m)| m.ecosystems).unwrap_or_default();
-        parts.into_iter().filter(|(_, p)| p.waiting > 0).map(|(name, p)| (name, p.waiting)).collect()
+        parts.into_iter().map(|(name, p)| (name, number(&p))).filter(|(_, n)| *n > 0).collect()
+    }
+
+    /// The entries of `part` that came to say less in the last 30 days.
+    fn lately(&self, part: &Part) -> BTreeMap<String, i64> {
+        let since = self.now.as_second() - LESS_SECS;
+        part.less.iter().filter(|(_, at)| **at > since).map(|(id, at)| (id.clone(), *at)).collect()
+    }
+
+    /// Until when a part is current: never past the first look at a change that
+    /// the source still keeps back, so that such a copy grows old. A new entry
+    /// that is here and cannot be read is told by the server itself.
+    fn current_until(&self, waits: &Waits, index: &Index) -> String {
+        let unread = |id: &String| index.get(id).is_some_and(|k| k.modified == Timestamp::UNIX_EPOCH);
+        let first = waits.iter().filter(|(id, _)| !unread(id)).filter_map(|(_, at)| Timestamp::from_second(*at).ok()).min();
+        second(first.map_or(self.now, |f| f.min(self.now)))
     }
 
     fn lock(&self) -> Res<std::fs::File> {
@@ -408,20 +480,27 @@ impl Updater<'_> {
         let mut manifest = Manifest { schema: 1, ..Default::default() };
         let mut failed = BTreeMap::new();
         let mut unchanged = Vec::new();
+        let mut firsts = false;
         for eco in self.ecosystems.iter().copied() {
-            let old = old.as_ref().and_then(|(copy, m)| Some(Old { dir: copy.join(eco), part: m.ecosystems.get(eco)?.clone(), index: read_index(copy, eco)? }));
+            let old = old.as_ref().and_then(|(copy, m)| Some(Old { dir: copy.join(eco), part: m.ecosystems.get(eco)?.clone(), index: read_index(copy, eco)?, waits: read_waits(copy, eco) }));
+            let first = old.is_none();
             let found = self.ecosystem(eco, old.as_ref(), &part);
             match (found, old) {
-                (Ok(Found::New { index, seen }), o) => {
-                    let newest = index.values().map(|k| k.modified).max().map(clock::stored).unwrap_or_default();
-                    let now = second(self.now);
+                (Ok(Found::New { index, seen, less }), o) => {
+                    let changed = |active: bool| index.values().filter(|k| k.active || !active).map(|k| k.modified).max();
+                    // A change of what was withdrawn is no sign of life.
+                    let newest = changed(true).or(changed(false)).map(clock::stored).unwrap_or_default();
+                    let now = self.current_until(&seen.waits, &index);
+                    firsts |= first && eco == "crates.io";
                     let before = o.as_ref().filter(|_| !self.accept_smaller).map_or(0, |o| o.part.most);
-                    manifest.ecosystems.insert(eco.to_string(), Part { files: index.len(), checked_at: now, newest, revision: name.clone(), list_etag: seen.etag, vanished: seen.vanished, waiting: seen.waiting, most: active(&index).max(before) });
+                    manifest.ecosystems.insert(eco.to_string(), Part { files: index.len(), checked_at: now, newest, revision: name.clone(), list_etag: seen.etag, vanished: seen.vanished, waiting: seen.waits.len(), most: active(&index).max(before), less });
                     write_index(&part, eco, &index)?;
+                    write_waits(&part, eco, &seen.waits)?;
                 }
-                (Ok(Found::Same(seen)), Some(o)) => {
-                    let p = Part { checked_at: second(self.now), list_etag: seen.etag, vanished: seen.vanished, waiting: seen.waiting, ..o.part.clone() };
+                (Ok(Found::Same(seen)), Some(mut o)) => {
+                    let p = Part { checked_at: self.current_until(&seen.waits, &o.index), list_etag: seen.etag, vanished: seen.vanished, waiting: seen.waits.len(), ..o.part.clone() };
                     manifest.ecosystems.insert(eco.to_string(), p);
+                    o.waits = seen.waits;
                     unchanged.push((eco, o));
                 }
                 (Ok(Found::Same(_)), None) => return Err(problem("source", format!("{eco}: \"not modified\" without a copy here"))),
@@ -453,6 +532,9 @@ impl Updater<'_> {
             self.remove(&part)?;
             // A new date only for a copy that the server can read.
             Database::load_with(copy, &Limits::everything()).map_err(|e| problem("damaged", format!("the copy here cannot be used: {}", e.text())))?;
+            for (eco, o) in &unchanged {
+                write_waits(copy, eco, &o.waits)?;
+            }
             put_json(&copy.join(MANIFEST), &manifest)?;
             return Ok((false, failed));
         }
@@ -463,10 +545,18 @@ impl Updater<'_> {
                 link(&o.dir, &to, id)?;
             }
             write_index(&part, eco, &o.index)?;
+            write_waits(&part, eco, &o.waits)?;
         }
         put_json(&part.join(MANIFEST), &manifest)?;
         // Read back exactly as the server will, before it can be seen.
-        Database::load_with(&part, &Limits::everything()).map_err(|e| problem("damaged", format!("the new copy cannot be used: {}", e.text())))?;
+        let db = Database::load_with(&part, &Limits::everything()).map_err(|e| problem("damaged", format!("the new copy cannot be used: {}", e.text())))?;
+        if firsts && !self.accept_smaller {
+            let lost: Vec<&str> = self.well_known.iter().filter(|(id, name, version)| !check::finds(&db, id, name, version)).map(|w| w.0).collect();
+            if lost.len() > WELL_KNOWN_GONE {
+                return Err(problem("rewritten", format!("old, well-known advisories do not say any more what they said ({}): not taken. If this is right: {SUBCOMMAND} <dir> --accept-smaller", lost.join(", "))));
+            }
+        }
+        drop(db);
         sync(&part)?;
         std::fs::rename(&part, &made).map_err(disk(&made))?;
         let link = self.root.join("current.new");
@@ -511,7 +601,7 @@ impl Updater<'_> {
         let source = |e: String| problem("source", e);
         let etag = old.and_then(|o| o.part.list_etag.as_deref());
         let (bytes, etag) = match self.origin.get(&format!("{eco}/modified_id.csv"), etag, MAX_LIST_BYTES).map_err(|e| problem("network", e))? {
-            Answer::NotModified => return Ok(Found::Same(old.map(|o| Seen { etag: o.part.list_etag.clone(), vanished: o.part.vanished, waiting: o.part.waiting }).unwrap_or_default())),
+            Answer::NotModified => return Ok(Found::Same(old.map(|o| Seen { etag: o.part.list_etag.clone(), vanished: o.part.vanished, waits: o.waits.clone() }).unwrap_or_default())),
             Answer::Missing => return Err(source("the source has no list of this ecosystem".into())),
             Answer::Body { bytes, etag } => (bytes, etag),
         };
@@ -523,18 +613,24 @@ impl Updater<'_> {
         }
         let missing = |index: &Index| -> Vec<String> { list.iter().filter(|(id, t)| index.get(*id).is_none_or(|k| k.modified < **t)).map(|(id, _)| id.clone()).collect() };
         let gone = |index: &Index| index.keys().filter(|id| !list.contains_key(*id)).count();
+        let waits = |index: &Index| -> Waits {
+            let first = |id: &String| old.filter(|_| !self.accept_smaller).and_then(|o| o.waits.get(id)).copied().unwrap_or(self.now.as_second());
+            missing(index).into_iter().map(|id| (id.clone(), first(&id))).collect()
+        };
         let wanted = missing(known);
         // An accepted shorter list also drops here what the source has not.
         let drop = self.accept_smaller && gone(known) > 0;
         if wanted.is_empty() && old.is_some() && !drop {
-            return Ok(Found::Same(Seen { etag, vanished: gone(known), waiting: 0 }));
+            return Ok(Found::Same(Seen { etag, vanished: gone(known), waits: Waits::new() }));
         }
         let dir = part.join(eco);
         std::fs::create_dir(&dir).map_err(disk(&dir))?;
         let mut new = Index::new();
+        let mut less = old.map(|o| self.lately(&o.part)).unwrap_or_default();
+        let watched = WATCHED.contains(&eco);
         let latest = clock::unix_now().max(self.now.as_second()) + MAX_SKEW_SECS;
         // Takes an entry when it is newer than the one here.
-        let take = |new: &mut Index, id: &str, bytes: Vec<u8>| -> Result<(), String> {
+        let mut take = |new: &mut Index, id: &str, bytes: Vec<u8>| -> Result<(), String> {
             let before = known.get(id);
             let k = match facts(&bytes) {
                 Some((named, _)) if named != id => return Err(format!("{id}: the file holds the entry {}", database::clean(&named, 64))),
@@ -547,6 +643,14 @@ impl Updater<'_> {
             };
             if before.is_some_and(|b| b.modified >= k.modified) {
                 return Ok(());
+            }
+            if let Some(o) = old.filter(|_| watched && before.is_some_and(|b| b.active)) {
+                let read = |bytes: &[u8]| database::parse_advisory(bytes).ok();
+                let was = database::read_bounded(&o.dir.join(format!("{id}.json")), MAX_ENTRY_BYTES).ok().flatten().and_then(|b| read(&b));
+                // One that Guard cannot read any more says nothing.
+                if was.is_some_and(|was| read(&bytes).is_none_or(|new| check::says_less(&was, &new))) {
+                    less.insert(id.to_string(), self.now.as_second());
+                }
             }
             std::fs::write(dir.join(format!("{id}.json")), bytes).map_err(|e| format!("{id}: {e}"))?;
             new.insert(id.to_string(), k);
@@ -574,7 +678,7 @@ impl Updater<'_> {
         }
         if new.is_empty() && old.is_some() && !drop {
             self.remove(&dir)?;
-            return Ok(Found::Same(Seen { etag: None, vanished: gone(known), waiting: missing(known).len() }));
+            return Ok(Found::Same(Seen { etag: None, vanished: gone(known), waits: waits(known) }));
         }
         let least = self.least.iter().find(|l| l.0 == eco).map_or(1, |l| l.1);
         if old.is_none() && active(&new) < least {
@@ -592,11 +696,17 @@ impl Updater<'_> {
         if !self.accept_smaller && much_fewer(active(&index), most) {
             return Err(problem("shrunk", format!("{} entries say something, there were {most}: not taken. If this is right: {SUBCOMMAND} <dir> --accept-smaller", active(&index))));
         }
+        if self.accept_smaller {
+            less.clear();
+        } else if many_less(less.len(), known.len()) {
+            let some: Vec<&str> = less.keys().take(5).map(String::as_str).collect();
+            return Err(problem("rewritten", format!("{} entries say less than 30 days ago ({}, ...): not taken. If this is right: {SUBCOMMAND} <dir> --accept-smaller", less.len(), some.join(", "))));
+        }
         // An older file than the list says (a cache on the way) is looked for
         // again next time: then the list must not count as seen.
-        let waiting = missing(&index).len();
-        let seen = Seen { etag: etag.filter(|_| waiting == 0), vanished: gone(&index), waiting };
-        Ok(Found::New { index, seen })
+        let waits = waits(&index);
+        let seen = Seen { etag: etag.filter(|_| waits.is_empty()), vanished: gone(&index), waits };
+        Ok(Found::New { index, seen, less })
     }
 }
 
@@ -625,6 +735,7 @@ pub fn last_outcome(dir: &Path) -> Option<Outcome> {
     let mut o: Outcome = serde_json::from_slice(&bytes).ok()?;
     o.tried_at = database::clean(&o.tried_at, 40);
     o.waiting = o.waiting.into_iter().take(10).map(|(k, n)| (database::clean(&k, 40), n)).collect();
+    o.less = o.less.into_iter().take(10).map(|(k, n)| (database::clean(&k, 40), n)).collect();
     o.problems = o.problems.into_iter().take(10).map(|(k, p)| (database::clean(&k, 40), OutcomeProblem { code: database::clean(&p.code, 40), text: database::clean(&p.text, 300) })).collect();
     Some(o)
 }
@@ -652,7 +763,7 @@ pub fn command(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let updater = Updater { root: PathBuf::from(dir), origin: &origin, now: clock::now(), accept_smaller, ecosystems: FETCHED, least: LEAST };
+    let updater = Updater { root: PathBuf::from(dir), origin: &origin, now: clock::now(), accept_smaller, ecosystems: FETCHED, least: LEAST, well_known: WELL_KNOWN };
     match updater.run() {
         Ok(true) => both("There is a new copy of the advisories.", "Jest nowa kopia ostrzeżeń."),
         Ok(false) => both("The copy of the advisories is up to date.", "Kopia ostrzeżeń jest aktualna."),

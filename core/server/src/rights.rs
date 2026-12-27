@@ -149,6 +149,11 @@ pub fn others_until(others: bool, until: Option<u64>, now: i64) -> bool {
 
 /// The 403 for a missing right, naming the built-in role that has it.
 fn refused(name: &str, scope: Scope) -> axum::response::Response {
+    if name == "guard.allow" {
+        let (right, whom) = if scope == Scope::All { ("guard.allow:all", "for everybody") } else { ("guard.allow:own", "") };
+        let why = format!("the right {right} is missing: without it nobody accepts an advisory {whom}").trim_end().to_string();
+        return crate::apierr::err_code(axum::http::StatusCode::FORBIDDEN, "KV-G0003", why);
+    }
     let role = Bundle::ALL.into_iter().find(|b| action(name).and_then(|a| a.in_bundle(*b)).is_some_and(|s| s >= scope));
     let why = match role {
         Some(Bundle::Admin) | None => "Access denied: Admin privileges required".to_string(),

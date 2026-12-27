@@ -128,7 +128,7 @@ words! {
     // plugin's own action, named in `what`.
     Action {
         SelfRead => "self.read", JobRead => "job.read", ArtifactRead => "artifact.read", JobPlan => "job.plan",
-        JobCreate => "job.create", JobCancel => "job.cancel", PgoRead => "pgo.read", PgoWrite => "pgo.write",
+        JobCreate => "job.create", JobCancel => "job.cancel", GuardAllow => "guard.allow", PgoRead => "pgo.read", PgoWrite => "pgo.write",
         WebhookCreate => "webhook.create", WebhookRead => "webhook.read", WebhookDelete => "webhook.delete",
         AccountRead => "account.read", AccountBlock => "account.block", PluginRead => "plugin.read",
         PluginImport => "plugin.import", PluginStop => "plugin.stop", CachePurge => "cache.purge",
@@ -339,6 +339,8 @@ events! {
     GuardVerdict { verdict: Ident } => "guard.verdict", Ordinary, After;
     GuardAlert { alert: Ident } => "guard.alert", Ordinary, After;
     GuardAlertClosed { alert: Ident } => "guard.alert_closed", Ordinary, After;
+    /// New data no longer say what was found here: the advisory.
+    GuardTakenBack { advisory: Ident } => "guard.taken_back", Lasting, After;
     /// An advisory was accepted for a time: the number of the exception.
     GuardAllowed { exception: Ident } => "guard.allowed", Lasting, Gate;
     GuardAllowEnded { exception: Ident } => "guard.allow_ended", Lasting, Always;
@@ -352,7 +354,11 @@ events! {
     /// `what`: `first` or `further`; the first one of a person is what somebody
     /// with a stolen sign-in would need.
     FactorAdded { grant: u64, what: Ident } => "factor.added", Lasting, Gate;
+    /// By its own person.
+    FactorRemoved { grant: u64 } => "factor.removed", Lasting, Always;
     FactorDenied { why: Why } => "factor.denied", Refused, After;
+    /// The administrator's part, with the computer `grant`; `what`: `full` or `read`.
+    PartOpened { grant: u64, what: Ident } => "part.opened", Lasting, Gate;
     /// By root on the server.
     AccountUnblocked { target: u64 } => "account.unblocked", Lasting, Reserve;
     /// `gives`: the file gives more than the one in force before.
@@ -489,6 +495,7 @@ impl Event {
             GuardVerdict { .. } => "the parts of a program were compared with known advisories",
             GuardAlert { .. } => "a built program has a known advisory",
             GuardAlertClosed { .. } => "an alert about a built program is over",
+            GuardTakenBack { .. } => "the source took back an advisory about a part that is used here",
             GuardAllowed { .. } => "a known advisory was accepted for a time",
             GuardAllowEnded { .. } => "the acceptance of a known advisory was withdrawn",
             BreakGlass {} => "a break-glass token was made",
@@ -496,6 +503,8 @@ impl Event {
             FactorCodeTried { .. } => "many wrong codes were typed for a second factor",
             FactorCodeForeign { .. } => "a code for a second factor was typed by somebody else",
             FactorAdded { what, .. } => return format!("a second factor was added: {}", what.as_str()),
+            FactorRemoved { .. } => "a second factor was removed",
+            PartOpened { what, .. } => return format!("the administrator's part was opened: {}", what.as_str()),
             FactorDenied { why } => return format!("a second factor was refused: {}", why.word()),
             AccountUnblocked { .. } => "root unblocked an account",
             RolesLoaded { .. } => "the role file was taken",
@@ -552,11 +561,11 @@ impl Event {
             CacheStored { bytes, sha384 } | Download { bytes, sha384 } => (r.bytes, r.sha384) = (*bytes, sha384.as_ref().and_then(dig)),
             CachePurged { count, bytes } => (r.count, r.bytes) = (Some(*count), Some(*bytes)),
             Sign { key, sha384 } => (r.key, r.sha384) = (key.as_ref().and_then(text), sha384.as_ref().and_then(dig)),
-            FactorAdded { grant, what } => (r.grant, r.what) = (Some(*grant), text(what)),
+            FactorAdded { grant, what } | PartOpened { grant, what } => (r.grant, r.what) = (Some(*grant), text(what)),
             FactorDenied { why } => (r.why, r.result) = (word(why.word()), word("refused")),
-            FactorCode { grant } | FactorCodeTried { grant } | FactorCodeForeign { grant } | CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
+            FactorRemoved { grant } | FactorCode { grant } | FactorCodeTried { grant } | FactorCodeForeign { grant } | CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
             InvitationMade { grant } | InvitationWithdrawn { grant } | RequestMade { grant } | RequestClosed { grant } => r.grant = Some(*grant),
-            GuardVerdict { verdict: what } | GuardAlert { alert: what } | GuardAlertClosed { alert: what } => r.what = text(what),
+            GuardVerdict { verdict: what } | GuardAlert { alert: what } | GuardAlertClosed { alert: what } | GuardTakenBack { advisory: what } => r.what = text(what),
             GuardAllowed { exception } | GuardAllowEnded { exception } => r.what = text(exception),
             PasswordWrong {} | BreakGlass {} | RolesRefused {} => {}
             RolesLoaded { sha384, .. } => r.sha384 = sha384.as_ref().and_then(dig),

@@ -95,6 +95,7 @@ fn action(word: &str) -> Text {
         "job.plan" => text!("planning a build"),
         "job.create" => text!("starting a build"),
         "job.cancel" => text!("cancelling a build"),
+        "guard.allow" => text!("accepting a known advisory"),
         "pgo.read" => text!("reading a profile"),
         "pgo.write" => text!("sending a profile"),
         "webhook.create" => text!("adding a webhook"),
@@ -247,6 +248,7 @@ fn what(r: &Record) -> Text {
         },
         "guard.alert" => text!("alert {id}: a built program has a known vulnerability", id = id(&r.what)),
         "guard.alert_closed" => text!("alert {id} is over", id = id(&r.what)),
+        "guard.taken_back" => text!("the source no longer says what it said about a part that is used here: {id}", id = id(&r.what)),
         "guard.allowed" => text!("a known advisory was accepted for a time (exception {id})", id = id(&r.what)),
         "guard.allow_ended" => text!("exception {id} for a known advisory was ended", id = id(&r.what)),
         "factor.code" => text!("one-time code for a second factor made"),
@@ -255,6 +257,11 @@ fn what(r: &Record) -> Text {
         "factor.added" => match r.what.as_deref() {
             Some("first") => text!("FIRST second factor added"),
             _ => text!("another second factor added"),
+        },
+        "factor.removed" => text!("second factor removed"),
+        "part.opened" => match r.what.as_deref() {
+            Some("full") => text!("administrator's part opened"),
+            _ => text!("administrator's part opened for reading"),
         },
         "factor.denied" => text!("second factor refused: {why}", why = why(&r.why)),
         "account.unblocked" => about(text!("account unblocked on the server")),

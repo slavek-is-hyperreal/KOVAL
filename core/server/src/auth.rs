@@ -1,6 +1,7 @@
 use crate::clock::Timestamp;
 use rusqlite::Connection;
 use schema::Token;
+use crate::guard::exceptions;
 use crate::db;
 use crate::oidc::{self, OidcError, OidcVerifier, Verified};
 use crate::rights::{Kind, Rights};
@@ -310,6 +311,17 @@ pub fn authenticate_from(settings: &AuthSettings, conn: &Connection, raw_token: 
     Ok(SignedIn { token, kind, client: decision.client().to_string(), rights: Rights::of_decision(decision, older.then_some(newest.rights.as_deref().unwrap_or(""))), until: known.exp })
 }
 
+/// Person and program of a token, for finding the key of a signed request. It
+/// admits nobody, counts nothing and writes nothing.
+pub fn sender(settings: &AuthSettings, conn: &Connection, raw_token: &str) -> Option<(i64, String)> {
+    if !oidc::looks_like_jwt(raw_token) {
+        return None;
+    }
+    let known = verified(settings, raw_token).ok()?;
+    let (row, _) = db::principal_row(conn, known.decision.issuer(), known.decision.subject()).ok()??;
+    Some((row, known.decision.client().to_string()))
+}
+
 fn verified(settings: &AuthSettings, raw_token: &str) -> Result<Verified, AuthError> {
     settings.oidc.read(raw_token).map_err(|OidcError::Invalid(why)| AuthError::Oidc(why))
 }
@@ -335,7 +347,13 @@ fn note_roles(conn: &Connection, row: i64, known: &Verified, newest: &db::Newest
     }
     let iat = known.iat.map(|t| i64::try_from(t).unwrap_or(i64::MAX).min(now + crate::passes::IAT_AHEAD_S));
     // Without a time a token is as new as any, unless others of the person say when.
-    if iat.is_none() && newest.iat.is_some() || iat.zip(newest.iat).is_some_and(|(i, n)| i < n) {
+    let older = iat.is_none() && newest.iat.is_some() || iat.zip(newest.iat).is_some_and(|(i, n)| i < n);
+    // One without a time proves nothing newer, and still takes away.
+    if !older || iat.is_none() {
+        let held = exceptions::Held { own: d.roles_give("guard.allow", Scope::Own), all: d.roles_give("guard.allow", Scope::All) };
+        exceptions::follow_right(conn, row, held, exceptions::RIGHT_LOST)?;
+    }
+    if older {
         return Ok(true);
     }
     // Before the ceiling: whoever is an administrator is one in every program.
@@ -362,6 +380,7 @@ pub fn end_grants_of_others(conn: &Connection, issuer: Option<&str>) -> Result<(
     for row in rows {
         crate::passes::note_build_role(conn, row, false, None, now)?;
         crate::access_request::note_invite_role(conn, row, false, None, now)?;
+        exceptions::follow_right(conn, row, Default::default(), exceptions::PROVIDER_CHANGED)?;
     }
     crate::factors::end_codes_of_others(conn, issuer)
 }

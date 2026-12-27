@@ -109,7 +109,7 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("GET",    "/guard/status",                         "",        [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
     ("GET",    "/guard/alerts",                         "",        [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
     ("GET",    "/guard/exceptions",                     "",        [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
-    ("POST",   "/guard/exceptions",                     "",        [401, 401, 403, 403, 422, 422, 422, 422, 422, 422, 403]),
+    ("POST",   "/guard/exceptions",                     "",        [401, 401, 403, 403, 403, 422, 403, 403, 403, 422, 403]),
     ("DELETE", "/guard/exceptions/999999",              "",        [401, 401, 403, 403, 404, 404, 404, 404, 404, 404, 403]),
     ("GET",    "/build/{job}/guard",                    "own",     [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
     ("GET",    "/build/{job}/guard",                    "other",   [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
@@ -151,6 +151,11 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("GET",    "/factors",                             "",        [401, 401, 403, 200, 200, 200, 403, 403, 200, 403, 403]),
     // Only koval adds a computer: 403 for the panel ("build") and for others.
     ("POST",   "/factors/computers",                   "",        [401, 401, 403, 422, 403, 422, 403, 403, 403, 403, 403]),
+    // Only koval opens the administrator's part; closing needs a proof of the part.
+    ("POST",   "/parts",                               "",        [401, 401, 403, 422, 403, 422, 403, 403, 403, 403, 403]),
+    ("DELETE", "/parts",                               "",        [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
+    // Removing a computer needs an open part beside the right.
+    ("DELETE", "/factors/999999",                      "",        [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
     // One's own wishes. Text and approval are only for a proven panel or koval, which nobody can be yet.
     ("POST",   "/acts",                               "",        [401, 401, 403, 403, 403, 202, 403, 403, 202, 403, 403]),
     ("GET",    "/acts",                               "",        [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
@@ -483,6 +488,7 @@ fn the_matrix_holds_every_route_of_the_table() {
         let path = match path {
             "/install/p" => "/install/*",
             "/probe/static/mips" => "/probe/static/*",
+            "/factors/999999" => "/factors/*",
             "/guard/exceptions/999999" => "/guard/exceptions/*",
             "/admin/guard/exceptions/999999" => "/admin/guard/exceptions/*",
             p => p,
@@ -840,6 +846,104 @@ async fn a_route_with_two_actions_starts_nothing_with_one() {
     let code = json!({"project": PROJECT, "ref": "main"}).to_string();
     assert_eq!(send(&w, "POST", "/install-codes", Some(&pairer), "application/json", code).await.status, 403);
     assert_eq!(grants(), 0);
+}
+
+/// Building gives no right to accept an advisory: not at its own address, not
+/// inside a build and not inside a plan. What was accepted ends with the right.
+#[tokio::test]
+async fn to_accept_an_advisory_is_a_right_of_its_own() {
+    let shared = shared().await;
+    let map = |people: Value| {
+        let file = json!({
+            "schema": 1,
+            "roles": { "accepter": {"allow": ["guard.allow:own"]}, "keeper": {"allow": ["guard.allow:all"]}, "stopper": {"allow": ["job.cancel:all", "job.read:all"]} },
+            "providers": [{
+                "issuer": shared.auth.config().issuer, "audience": "koval-api",
+                "map": [{"provider_role": "koval-build", "koval_roles": ["koval-build"]}, {"provider_role": "accept", "koval_roles": ["accepter"]}, {"provider_role": "stop", "koval_roles": ["stopper"]}],
+                "people": people,
+                "clients": {"koval-cli": {"ceiling": ["koval-admin"]}, "koval-panel": {"ceiling": ["koval-build"]}},
+            }],
+        })
+        .to_string();
+        let checks = crate::rolemap::Checks { env_issuer: None, allow_no_admin: true, plugins: &Default::default() };
+        crate::rolemap::read(file.as_bytes()).unwrap().check(&checks).unwrap()
+    };
+    let keeper = json!([{"subject": "kim", "koval_roles": ["koval-build", "keeper"], "note": "n"}]);
+    shared.auth.set_map(map(keeper));
+    let w = world(&shared);
+    let day = crate::clock::today().to_string();
+    let allow = json!({"advisory": "RUSTSEC-2026-0707", "component": "fips204", "version": "0.5.1", "reason": "not on our target", "until": day});
+    let mut alone = allow.clone();
+    alone["project"] = json!(PROJECT);
+    let build = json!({"project": PROJECT, "git_ref": "main", "hardware": schema::HardwareProfile::default(), "guard": {"allow": [allow]}}).to_string();
+    let post = |path: &'static str, token: String, body: String| {
+        let w = &w;
+        async move { send(w, "POST", path, Some(&token), "application/json", body).await }
+    };
+    let count = |sql: &str| -> i64 { w.state.conn.lock().unwrap().query_row(sql, [], |r| r.get(0)).unwrap() };
+    let builder = shared.jwt("bea", "koval-cli", &["koval-build"]);
+    // The ceiling of a program cuts this right as it cuts others.
+    let below = shared.jwt("ann", "koval-panel", &["koval-build", "accept"]);
+    for token in [&builder, &below] {
+        for (path, body) in [("/guard/exceptions", alone.to_string()), ("/build", build.clone()), ("/plan", build.clone()), ("/admin/guard/exceptions", alone.to_string())] {
+            let a = post(path, token.clone(), body).await;
+            assert!(a.status == 403 && a.body.contains("KV-G0003") && a.body.contains("guard.allow"), "{path}: {} {}", a.status, a.body);
+        }
+    }
+    assert_eq!((count("SELECT COUNT(*) FROM jobs"), count("SELECT COUNT(*) FROM guard_exceptions")), (0, 0));
+    let accepter = shared.jwt("ann", "koval-cli", &["koval-build", "accept"]);
+    assert_eq!(post("/build", accepter.clone(), build.clone()).await.status, 202);
+    assert_eq!(post("/guard/exceptions", accepter.clone(), alone.to_string()).await.status, 201);
+    assert_eq!(post("/admin/guard/exceptions", accepter.clone(), alone.to_string()).await.status, 403, "own is not all");
+    let kim = shared.jwt("kim", "koval-cli", &[]);
+    assert_eq!(post("/admin/guard/exceptions", kim.clone(), alone.to_string()).await.status, 201);
+    let open = "SELECT COUNT(*) FROM guard_exceptions WHERE ended_at IS NULL";
+    assert_eq!(count(open), 2);
+    // Whoever may stop the builds of everybody neither gives nor ends one of others.
+    let stopper = shared.jwt("sue", "koval-cli", &["koval-build", "stop"]);
+    assert_eq!(send(&w, "GET", "/admin/guard/exceptions", Some(&stopper), "", String::new()).await.status, 200);
+    let of_kim = format!("/admin/guard/exceptions/{}", count("SELECT MAX(id) FROM guard_exceptions WHERE by_admin = 1"));
+    for (method, path, body) in [("POST", "/admin/guard/exceptions", alone.to_string()), ("DELETE", of_kim.as_str(), String::new())] {
+        let a = send(&w, method, path, Some(&stopper), "application/json", body).await;
+        assert!(a.status == 403 && a.body.contains("KV-G0003"), "{method}: {} {}", a.status, a.body);
+    }
+    assert_eq!(count(open), 2);
+
+    // The next sign-in without the role ends Ann's. She sees why, and nobody else.
+    let ann = shared.jwt("ann", "koval-cli", &["koval-build"]);
+    let list = send(&w, "GET", "/guard/exceptions", Some(&ann), "", String::new()).await.body;
+    assert!(list.contains("right_lost") && list.contains(r#""active":false"#) && !list.contains("given_by"), "{list}");
+    assert_eq!(count(open), 1);
+    // To end one's own needs only what builders have.
+    let id = count("SELECT MAX(id) FROM guard_exceptions WHERE by_admin = 0");
+    assert_eq!(send(&w, "DELETE", &format!("/guard/exceptions/{id}"), Some(&ann), "", String::new()).await.status, 404, "it is over");
+    // Root takes Kim's line out of the file: Kim need not come back for that.
+    let same = map(json!([{"subject": "kim", "koval_roles": ["koval-build", "keeper"], "note": "other"}]));
+    crate::guard::exceptions::follow_file(&w.state.conn.lock().unwrap(), &same).unwrap();
+    assert_eq!(count(open), 1);
+    crate::guard::exceptions::follow_file(&w.state.conn.lock().unwrap(), &map(json!([]))).unwrap();
+    assert_eq!(count(open), 0);
+}
+
+/// The first start after the upgrade: what is kept of the last sign-in does not
+/// name the right yet. An administrator's exception stays, a builder's ends.
+#[tokio::test]
+async fn the_upgrade_keeps_what_an_administrator_accepted() {
+    let shared = shared().await;
+    let w = world(&shared);
+    for (who, role) in [("ada", "koval-admin"), ("bea", "koval-build")] {
+        assert_eq!(send(&w, "GET", "/whoami", Some(&shared.jwt(who, "koval-cli", &[role])), "", String::new()).await.status, 200);
+    }
+    let conn = w.state.conn.lock().unwrap();
+    let program = crate::guard::store::program(PROJECT, None, None);
+    for (who, by_admin) in [("ada", true), ("bea", false)] {
+        let e = crate::advisories::check::Exception { advisory: "RUSTSEC-2026-0707".into(), component: "fips204".into(), version: "0.5.1".into(), reason: "not on our target".into(), until: crate::clock::today(), by_admin };
+        crate::guard::exceptions::add(&conn, db::principal_id_for_test(&conn, who), &program, &e).unwrap();
+    }
+    conn.execute("UPDATE tokens SET newest_rights = REPLACE(newest_rights, 'guard.allow:all', '') WHERE newest_rights IS NOT NULL", []).unwrap();
+    crate::guard::exceptions::follow_file(&conn, &shared.auth.map()).unwrap();
+    let open: Vec<bool> = conn.prepare("SELECT by_admin FROM guard_exceptions WHERE ended_at IS NULL").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+    assert_eq!(open, [true]);
 }
 
 #[test]

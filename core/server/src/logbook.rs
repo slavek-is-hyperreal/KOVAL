@@ -629,6 +629,7 @@ fn line_of(conn: &Connection, masker: &Masker, note: &Note) -> Option<(Entry, Ev
         "guard.verdict" => Event::GuardVerdict { verdict: ident? },
         "guard.alert" => Event::GuardAlert { alert: ident? },
         "guard.alert_closed" => Event::GuardAlertClosed { alert: ident? },
+        "guard.taken_back" => Event::GuardTakenBack { advisory: ident? },
         "guard.allowed" => Event::GuardAllowed { exception: ident? },
         "guard.allow_ended" => Event::GuardAllowEnded { exception: ident? },
         "factor.code" => {
@@ -640,6 +641,7 @@ fn line_of(conn: &Connection, masker: &Masker, note: &Note) -> Option<(Entry, Ev
         }
         "factor.code_tried" => Event::FactorCodeTried { grant },
         "factor.code_foreign" => Event::FactorCodeForeign { grant },
+        "factor.removed" => Event::FactorRemoved { grant },
         "factor.added" => Event::FactorAdded { grant, what: ident? },
         "account.unblocked" => {
             entry = Entry { by: By::Root, ..Entry::default() };

@@ -30,8 +30,8 @@ Required permission per endpoint (role, each role includes the one above it). A 
 | `koval-read` | `GET /whoami`, `GET /jobs`, `GET /build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `/events`, `/guard`, `GET /events`, `GET /guard/status`, `/guard/alerts`, `/guard/exceptions`, `GET /webhooks`, `DELETE /webhooks/{id}`, `GET /pgo/profiles/{id}/merged.profdata` |
 | `koval-build`, signed in as a person | `POST /install-codes` |
 | `koval-read`, signed in as a person | `GET /install-codes`, `DELETE /install-codes/{id}` |
-| `koval-build` | `POST /build`, `POST /plan`, `POST /guard/exceptions`, `DELETE /guard/exceptions/{id}`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
-| `koval-admin` | `GET /admin/jobs`, `GET /admin/build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `/guard`, `POST /admin/build/{id}/cancel`, `GET /admin/guard/alerts`, `/admin/guard/exceptions`, `POST /admin/guard/exceptions`, `DELETE /admin/guard/exceptions/{id}`, `GET /admin/tokens`, `DELETE /admin/tokens/{id}`, `POST /admin/tokens/{id}/restore`, `GET /admin/access/invitations`, `DELETE /admin/access/invitations/{id}`, `GET /admin/access/requests`, `DELETE /admin/access/requests/{id}`, `GET /admin/events`, `GET /admin/build/{id}/events` |
+| `koval-build` | `POST /build`, `POST /plan`, `DELETE /guard/exceptions/{id}`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
+| `koval-admin` | `GET /admin/jobs`, `GET /admin/build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `/guard`, `POST /admin/build/{id}/cancel`, `POST /guard/exceptions`, `GET /admin/guard/alerts`, `/admin/guard/exceptions`, `POST /admin/guard/exceptions`, `DELETE /admin/guard/exceptions/{id}`, `GET /admin/tokens`, `DELETE /admin/tokens/{id}`, `POST /admin/tokens/{id}/restore`, `GET /admin/access/invitations`, `DELETE /admin/access/invitations/{id}`, `GET /admin/access/requests`, `DELETE /admin/access/requests/{id}`, `GET /admin/events`, `GET /admin/build/{id}/events` |
 | `koval-admin`, signed in as a person | `POST /admin/access/invitations` |
 
 ### Things of Others: `/admin`
@@ -44,8 +44,8 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 | `GET /admin/build/{id}/binary` | `artifact.read:all` | the same |
 | `POST /admin/build/{id}/cancel` | `job.cancel:all` | the same |
 | `GET /admin/guard/alerts`, `GET /admin/guard/exceptions` | `job.read:all` | the same, of everybody |
-| `POST /admin/guard/exceptions` | `job.cancel:all` | the same; it holds for everybody who builds the program, also under the policy `deny` |
-| `DELETE /admin/guard/exceptions/{id}` | `job.cancel:all` | the same |
+| `POST /admin/guard/exceptions` | `guard.allow:all` | the same; it holds for everybody who builds the program, also under the policy `deny` |
+| `DELETE /admin/guard/exceptions/{id}` | `guard.allow:all` | the same |
 | `GET /admin/tokens` | `account.read:all` | |
 | `DELETE /admin/tokens/{id}` | `account.block:all` | |
 | `POST /admin/tokens/{id}/restore` | `rights.grant:all` | |
@@ -769,6 +769,15 @@ within a minute; beyond it only a right code is taken, so a flood in a person's 
 |---|---|---|
 | `GET /factors` | `self.read` (`koval-read`) | `address` and `identity`: in every proof this server is named `address#identity`; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
 | `POST /factors/computers` | `self.read`, only with a sign-in of the client `koval-cli` | **201** with the `id` of the new factor |
+| `DELETE /factors/{id}` | `factor.remove` (`koval-admin`), signed by a part opened as `full` | **204**. One of your own; **404** for any other; **409** `last`: the last factor of the last administrator |
+| `POST /parts` | `self.read`, only with a sign-in of the client `koval-cli` | **201** with `level`, `until`, `idle` (seconds): the administrator's part is open for a fresh key |
+| `DELETE /parts` | a request signed by the part | **204**: this part is closed |
+
+**Signed requests.** `POST /parts` takes `key` (a fresh public key), `level` (`full` or `read`) and `proof` (of an added
+computer, act `open`). Requests may then carry the header `koval-proof` with that key's signature of method, path with
+query, body, time, token and server. Without the header a request is what it always was. With it everything
+must be right, else **403**: `part` (not open), `proof` (does not fit, or used before), `clock`; `read_only` when the part
+was opened for reading. A signature is good once and for 60 seconds. `GET /whoami` shows the open part as `part`.
 
 A factor has `id`, `kind` (`computer`), `name`, `key` (its key id), `made_at`, `used_at` (or `null`) and `works`: `false`
 when it was made for another address than the server has now.
@@ -1335,11 +1344,11 @@ removes control and direction characters and cuts them, a client still has to tr
 
 | Address | Answer |
 |---|---|
-| `GET /guard/status` | The state of the data (`database`), the last update (`last_update`: `tried_at`, `ok`, `problems`; null when no update left a word), the server's `policy`, `builds_compared_at`, and for the caller `open_alerts` and `builds_without_list` |
-| `GET /build/{id}/guard` | `guard` and `guard_now` as in the status, and `components`: every part of the program |
+| `GET /guard/status` | The state of the data (`database`), the last update (`last_update`: `tried_at`, `ok`, `problems`, `waiting`, `less`; null when no update left a word), the server's `policy`, `builds_compared_at`, and for the caller `open_alerts` and `builds_without_list`. With `job.read:all` also `taken_back`, when there is any: findings about parts of builds here that new data no longer make |
+| `GET /build/{id}/guard` | `guard` and `guard_now` as in the status, and `components`: every part of the program, with `tests_only: true` for one that only the tests use; a finding has the same member |
 | `GET /guard/alerts` | The open alerts, the worst first, at most 500; `?closed=true` also those that are over (`closed_why`: `rebuilt`, `allowed` or `advisory_changed`) |
-| `GET /guard/exceptions` | What is accepted, with `reason`, `until`, `by_admin` and `active` |
-| `POST /guard/exceptions` | `{"project", "package"?, "binary"?, "advisory", "component", "version", "reason", "until"}`; `201` with the exception. `400`: a rule of [guard.md](guard.md#accepting-an-advisory-for-a-time) is broken. `403`: the server's policy is `deny` (then only under `/admin`) |
+| `GET /guard/exceptions` | What is accepted, with `reason`, `until`, `by_admin` and `active`. For 30 days also what ended with the right of the one who gave it (`ended_why`: `right_lost`, `account_blocked`, `provider_changed` or `token_over`). Under `/admin` with `given_by`, the number and name of the account |
+| `POST /guard/exceptions` | `{"project", "package"?, "binary"?, "advisory", "component", "version", "reason", "until"}`; `201` with the exception. `400`: a rule of [guard.md](guard.md#accepting-an-advisory-for-a-time) is broken. `403` with `KV-G0003`: the right `guard.allow` is missing (`koval-build` does not have it); this holds also for `allow` in the body of `POST /build` and `POST /plan`. `403`: the server's policy is `deny` (then only under `/admin`) |
 | `DELETE /guard/exceptions/{id}` | `204` |
 
 **`guard` in the body of `POST /build` and `POST /plan`**: `{"policy": "deny", "allow": [{"advisory", "component", "version", "reason", "until"}]}`,

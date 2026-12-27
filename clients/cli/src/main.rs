@@ -18,6 +18,7 @@ mod eventlog;
 mod adminplugin;
 mod guard;
 mod help;
+mod helper;
 mod interrupt;
 mod link;
 mod live;
@@ -75,6 +76,14 @@ enum Commands {
     },
     /// This computer as your second factor
     Computer(computer::ComputerArgs),
+    /// Open the administrator's part with the key of this computer, for 15 minutes without use and 8 hours at most. Needs a terminal
+    Unlock {
+        /// Only lists and states of others: no contents, no change
+        #[arg(long)]
+        read_only: bool,
+    },
+    /// Close the administrator's part
+    Lock,
     /// Track and inspect compilation job histories
     Job(JobArgs),
     /// Manage active webhook notification endpoints
@@ -536,6 +545,11 @@ fn token_chain(config: &mut Config) -> ChainTokenSource {
 }
 
 fn client(config: &Config, tokens: &dyn TokenSource) -> Result<ApiClient, KovalError> {
+    Ok(helper::signed(config, unsigned(config, tokens)?))
+}
+
+/// Without the key of an open part.
+fn unsigned(config: &Config, tokens: &dyn TokenSource) -> Result<ApiClient, KovalError> {
     Ok(ApiClient::new(config.effective_server_url(), tokens)?.noting(eventlog::UNWRITTEN.clone()))
 }
 
@@ -1334,6 +1348,8 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             }
         }
+        Commands::Unlock { read_only } => helper::unlock(&config, &unsigned(&config, &tokens)?, agent, read_only).map_err(tty::pass_on_interrupt)?,
+        Commands::Lock => helper::lock(&config, client(&config, &tokens).ok().as_ref())?,
         Commands::Computer(c) => computer::run(&config, &client(&config, &tokens)?, agent, c.command)?,
         Commands::InstallCode { project, git_ref, list, withdraw } => {
             let api = client(&config, &tokens)?;
@@ -1446,6 +1462,8 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
         Commands::Explain { code } => meta::explain(&code)?,
         Commands::Login { accept_new_issuer } => login(agent, &mut config, accept_new_issuer)?,
         Commands::Logout => {
+            // While the sign-in still holds. What fails here does not keep it.
+            let _ = helper::lock(&config, client(&config, &tokens).ok().as_ref());
             let had = oidc::logout(&oidc::http_client()?, &oidc::session_path())?;
             Output::LoggedOut { had_session: had }
         }
@@ -1457,6 +1475,9 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|a| a == helper::NAME) {
+        std::process::exit(helper::run());
+    }
     let env = EnvSnapshot::capture();
     let stdout_tty = std::io::stdout().is_terminal();
     let stderr_tty = std::io::stderr().is_terminal();
@@ -1502,6 +1523,10 @@ fn main() {
         }
         Ok(None) => {}
         Err(e) => {
+            // The provider does not renew the sign-in: nothing is signed for it.
+            if e.code == ErrorCode::LoginRequired {
+                let _ = Config::load().map(|c| helper::lock(&c, None));
+            }
             renderer.emit_error(&e);
             std::process::exit(e.exit().code());
         }

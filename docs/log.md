@@ -232,13 +232,16 @@ against the current schema.
 | `guard.verdict` | ordinary | after |
 | `guard.alert` | ordinary | after |
 | `guard.alert_closed` | ordinary | after |
+| `guard.taken_back` | lasting | after |
 | `guard.allowed` | lasting | gate |
 | `guard.allow_ended` | lasting | always |
 | `factor.code` | lasting | reserve |
 | `factor.code_tried` | lasting | always |
 | `factor.code_foreign` | lasting | always |
 | `factor.added` | lasting | gate |
+| `factor.removed` | lasting | always |
 | `factor.denied` | refused | after |
+| `part.opened` | lasting | gate |
 | `account.unblocked` | lasting | reserve |
 | `roles.loaded` | lasting | gate; `always` when it gives no more than before |
 | `roles.refused` | lasting | always |

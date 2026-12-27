@@ -41,6 +41,9 @@ pub enum Output {
     InstallWithdrawn { id: i64 },
     ComputerAdded { name: String, server: String, key: String, file: String },
     Factors(Box<crate::computer::Listed>),
+    ComputerRemoved { id: i64, key_deleted: bool },
+    Unlocked { server: String, part: koval_client::client::Part },
+    Locked { was_open: bool },
     WebhookCreated(Value),
     Webhooks(Vec<WebhookRecord>),
     WebhookDeleted { id: i64 },
@@ -281,6 +284,9 @@ impl Output {
             Output::InstallWithdrawn { .. } => "install_code_withdrawn",
             Output::ComputerAdded { .. } => "computer_added",
             Output::Factors(_) => "factors",
+            Output::ComputerRemoved { .. } => "computer_removed",
+            Output::Unlocked { .. } => "unlocked",
+            Output::Locked { .. } => "locked",
             Output::WebhookCreated(_) => "webhook_created",
             Output::Webhooks(_) => "webhooks",
             Output::WebhookDeleted { .. } => "webhook_deleted",
@@ -326,6 +332,9 @@ impl Output {
             Output::InstallWithdrawn { id } => json!({ "id": id }),
             Output::ComputerAdded { name, server, key, file } => json!({ "name": name, "server": server, "key": key, "file": file }),
             Output::Factors(l) => l.json(),
+            Output::ComputerRemoved { id, key_deleted } => json!({ "id": id, "key_deleted": key_deleted }),
+            Output::Unlocked { server, part } => json!({ "server": server, "level": part.level, "until": part.until, "idle": part.idle }),
+            Output::Locked { was_open } => json!({ "was_open": was_open }),
             Output::WebhookCreated(v) => json!({ "webhook": v }),
             Output::Webhooks(v) => json!({ "count": v.len(), "webhooks": v }),
             Output::WebhookDeleted { id } => json!({ "id": id }),
@@ -432,6 +441,14 @@ impl Output {
             }
             Output::InstallWithdrawn { id } => tr!("Withdrawn: {id}. A build it had started is being stopped.\n", id),
             Output::ComputerAdded { name, server, key, file } => tr!("This computer ({name}) is your second factor at {server} now.\nKey {key}\nIt lies locked in {file}. Nobody can reset its password: if you forget it, add this computer again.\n", name, server, key, file),
+            Output::ComputerRemoved { id, key_deleted: true } => tr!("Removed: {id}. The key on this computer is deleted.\n", id),
+            Output::ComputerRemoved { id, key_deleted: false } => tr!("Removed: {id}. Its key file, if there is one, opens nothing any more.\n", id),
+            Output::Unlocked { server, part } => {
+                let (until, minutes) = (crate::one_line(&part.until), part.idle / 60);
+                tr!("The administrator's part of {server} is open. It ends after {minutes} minutes without use, at {until} at the latest, or with: koval lock\n", server, minutes, until)
+            }
+            Output::Locked { was_open: true } => tr!("The administrator's part is closed.\n"),
+            Output::Locked { was_open: false } => tr!("The administrator's part was not open.\n"),
             Output::Factors(l) => {
                 let mut out = if l.view.factors.is_empty() {
                     tr!("You have no second factor at {server}.\n", server = crate::one_line(&l.view.address))
