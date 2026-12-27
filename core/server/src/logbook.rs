@@ -642,6 +642,7 @@ fn line_of(conn: &Connection, masker: &Masker, note: &Note) -> Option<(Entry, Ev
         }
         "factor.code_tried" => Event::FactorCodeTried { grant },
         "factor.code_foreign" => Event::FactorCodeForeign { grant },
+        "factor.removed" => Event::FactorRemoved { grant },
         "factor.added" => Event::FactorAdded { grant, what: ident? },
         "account.unblocked" => {
             entry = Entry { by: By::Root, ..Entry::default() };

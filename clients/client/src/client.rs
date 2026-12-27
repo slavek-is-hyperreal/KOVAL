@@ -120,6 +120,27 @@ pub struct FactorView {
     pub works: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    /// `full` or `read`.
+    pub level: String,
+    /// It ends then, however busy.
+    pub until: String,
+    /// It ends after so many seconds without use.
+    pub idle: u64,
+}
+
+/// What the server says to the opening of a part.
+#[derive(Debug, Clone)]
+pub enum Opened {
+    Yes(Part),
+    /// It does not know this computer as one of this person.
+    NotKnown,
+    Wait(u64),
+    /// This computer's clock is so many seconds ahead.
+    Clock(i64),
+}
+
 /// What the server says to a new key.
 #[derive(Debug, Clone)]
 pub enum Added {
@@ -133,7 +154,23 @@ pub enum Added {
     Clock(i64),
 }
 
+/// Signs what only an administrator does, while the administrator's part is
+/// open (`koval unlock`). It never holds up a build.
+pub trait Signer: Send + Sync {
+    /// The value of [`koval_provenance::proof::HEADER`], or `None` while no part
+    /// is open. `path`: with the query, as it is sent. The digests are SHA-384.
+    fn sign(&self, method: &str, path: &str, body: [u8; 48], token: [u8; 48]) -> Result<Option<String>, KovalError>;
+}
+
+/// Whether the part is of use for this path: things of others, and the acts.
+fn is_signed(path: &str) -> bool {
+    ["/admin/", "/acts", "/parts", "/factors/"].iter().any(|p| path.starts_with(p))
+}
+
 pub struct ApiClient {
+    /// SHA-384 of the bearer token.
+    token: [u8; 48],
+    signer: Option<std::sync::Arc<dyn Signer>>,
     client: Client,
     /// Same headers, no total timeout: for the log stream, which stays open
     /// for the whole build (silence is watched by [`LogStream`] instead).
@@ -296,10 +333,11 @@ impl LogStream {
 
 /// Sends a request of the client without a total timeout, and waits `patience`
 /// for the answer to begin.
-fn send_within(req: reqwest::blocking::RequestBuilder, patience: Duration, late: impl FnOnce() -> KovalError) -> Result<Response, KovalError> {
+fn send_within(client: &Client, req: reqwest::blocking::Request, patience: Duration, late: impl FnOnce() -> KovalError) -> Result<Response, KovalError> {
     let (tx, rx) = std::sync::mpsc::channel();
+    let client = client.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(req.send());
+        let _ = tx.send(client.execute(req));
     });
     rx.recv_timeout(patience).map_err(|_| late())?.map_err(net_err)
 }
@@ -348,6 +386,7 @@ impl ApiClient {
             return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the server's address must not hold a name or password before an @")));
         }
         let token = tokens.token()?;
+        let digest = koval_provenance::digest::sha384(token.as_bytes());
         let mut auth = HeaderValue::from_str(&format!("Bearer {token}"))
             .map_err(|e| KovalError::new(ErrorCode::UsageGeneric, text!("invalid token characters: {e}", e)))?;
         auth.set_sensitive(true);
@@ -364,7 +403,7 @@ impl ApiClient {
             .timeout(None)
             .build()
             .map_err(|e| KovalError::new(ErrorCode::Network, text!("failed to build HTTP client: {e}", e)))?;
-        Ok(Self { client, stream_client, server_url: server_url.trim_end_matches('/').to_string(), jobs: "", unwritten: Default::default() })
+        Ok(Self { token: digest, signer: None, client, stream_client, server_url: server_url.trim_end_matches('/').to_string(), jobs: "", unwritten: Default::default() })
     }
 
     /// With `all` the job calls reach the jobs of everybody (`/admin/...`):
@@ -379,6 +418,39 @@ impl ApiClient {
     pub fn noting(mut self, unwritten: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
         self.unwritten = unwritten;
         self
+    }
+
+    pub fn signed_by(mut self, signer: std::sync::Arc<dyn Signer>) -> Self {
+        self.signer = Some(signer);
+        self
+    }
+
+    /// The finished request, with a proof where one is of use.
+    fn finished(&self, req: reqwest::blocking::RequestBuilder) -> Result<reqwest::blocking::Request, KovalError> {
+        let mut req = req.build().map_err(net_err)?;
+        let Some(signer) = self.signer.as_ref().filter(|_| is_signed(req.url().path())) else { return Ok(req) };
+        let path = match req.url().query() {
+            Some(q) => format!("{}?{q}", req.url().path()),
+            None => req.url().path().to_string(),
+        };
+        let body = match req.body() {
+            None => &[][..],
+            // A body that is read while it is sent cannot be signed.
+            Some(b) => match b.as_bytes() {
+                Some(b) => b,
+                None => return Ok(req),
+            },
+        };
+        if let Some(proof) = signer.sign(req.method().as_str(), &path, koval_provenance::digest::sha384(body), self.token)? {
+            let mut value = HeaderValue::from_str(&proof).map_err(|_| KovalError::new(ErrorCode::LocalIo, text!("the key of the open part gave no proof")))?;
+            value.set_sensitive(true);
+            req.headers_mut().insert(koval_provenance::proof::HEADER, value);
+        }
+        Ok(req)
+    }
+
+    fn send(&self, req: reqwest::blocking::RequestBuilder) -> Result<Response, KovalError> {
+        self.client.execute(self.finished(req)?).map_err(net_err)
     }
 
     /// Whether a change of this client is missing in the server's event log.
@@ -406,15 +478,15 @@ impl ApiClient {
     }
 
     fn post<T: Serialize, R: DeserializeOwned>(&self, path: &str, body: &T) -> Result<R, KovalError> {
-        parse(self.changed(self.client.post(self.url(path)).json(body).send().map_err(net_err)?)?, ONE)
+        parse(self.changed(self.send(self.client.post(self.url(path)).json(body))?)?, ONE)
     }
 
     pub(crate) fn get<R: DeserializeOwned>(&self, path: &str, limit: Limit) -> Result<R, KovalError> {
-        parse(check(self.client.get(self.url(path)).send().map_err(net_err)?)?, limit)
+        parse(check(self.send(self.client.get(self.url(path)))?)?, limit)
     }
 
     fn delete(&self, path: &str) -> Result<(), KovalError> {
-        self.changed(self.client.delete(self.url(path)).send().map_err(net_err)?).map(|_| ())
+        self.changed(self.send(self.client.delete(self.url(path)))?).map(|_| ())
     }
 
     /// Principals of the identity provider (blocked ones too) and the live
@@ -425,7 +497,7 @@ impl ApiClient {
 
     /// Unblocks a blocked principal (admin). Anything else is refused (400).
     pub fn restore_token(&self, id: i64) -> Result<(), KovalError> {
-        self.changed(self.client.post(self.url(&format!("/admin/tokens/{id}/restore"))).send().map_err(net_err)?).map(|_| ())
+        self.changed(self.send(self.client.post(self.url(&format!("/admin/tokens/{id}/restore"))))?).map(|_| ())
     }
 
     pub fn delete_token(&self, id: i64) -> Result<(), KovalError> {
@@ -477,12 +549,13 @@ impl ApiClient {
 
     /// `POST /build/{id}/cancel`.
     pub fn cancel_job(&self, job_id: &str) -> Result<CancelAnswer, KovalError> {
-        parse(self.changed(self.client.post(self.url(&self.job_path(job_id, "cancel")?)).send().map_err(net_err)?)?, ONE)
+        parse(self.changed(self.send(self.client.post(self.url(&self.job_path(job_id, "cancel")?)))?)?, ONE)
     }
 
     /// `GET /build/{id}/log`: the stored log of a job (text).
     pub fn job_log(&self, job_id: &str) -> Result<String, KovalError> {
-        let resp = self.stream_client.get(self.url(&self.job_path(job_id, "log")?)).timeout(Duration::from_secs(120)).send().map_err(net_err)?;
+        let req = self.finished(self.stream_client.get(self.url(&self.job_path(job_id, "log")?)).timeout(Duration::from_secs(120)))?;
+        let resp = self.stream_client.execute(req).map_err(net_err)?;
         let log = answer::whole(check(resp)?, LOG, net_err)?;
         Ok(String::from_utf8(log).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
     }
@@ -494,7 +567,7 @@ impl ApiClient {
         if let Some(id) = last_event_id {
             req = req.header("last-event-id", id);
         }
-        let rx = read_on_a_thread(check(send_within(req, STREAM_ANSWER, || {
+        let rx = read_on_a_thread(check(send_within(&self.stream_client, self.finished(req)?, STREAM_ANSWER, || {
             KovalError::new(ErrorCode::Timeout, text!("log stream: the server did not answer within {seconds} s", seconds = STREAM_ANSWER.as_secs()))
         })?)?);
         Ok(LogStream { rx, buf: Vec::new(), closed: false })
@@ -504,7 +577,7 @@ impl ApiClient {
     /// limit on the whole transfer; the answer must start within 120 s.
     pub fn artifact(&self, job_id: &str) -> Result<ArtifactStream, KovalError> {
         let req = self.stream_client.get(self.url(&self.job_path(job_id, "binary")?));
-        let resp = send_within(req, Duration::from_secs(120), || {
+        let resp = send_within(&self.stream_client, self.finished(req)?, Duration::from_secs(120), || {
             KovalError::new(ErrorCode::Network, text!("download: the server did not answer within 120 s"))
         })?;
         let resp = check(resp)?;
@@ -534,6 +607,35 @@ impl ApiClient {
 
     pub fn factors(&self) -> Result<FactorsView, KovalError> {
         self.get("/factors", LIST)
+    }
+
+    /// `POST /parts`: opens the administrator's part for a fresh key.
+    pub fn open_part(&self, public_key: &[u8], level: &str, proof: &str) -> Result<Opened, KovalError> {
+        use base64::Engine as _;
+        let key = base64::engine::general_purpose::STANDARD.encode(public_key);
+        let resp = redirect::refuse(self.send(self.client.post(self.url("/parts")).json(&serde_json::json!({ "key": key, "level": level, "proof": proof })))?, Setting::Server)?;
+        if resp.status().is_success() {
+            return parse(resp, ONE).map(Opened::Yes);
+        }
+        let status = resp.status().as_u16();
+        let said = answer::refusal(resp);
+        let answer: serde_json::Value = serde_json::from_str(&said).unwrap_or_default();
+        match answer["reason"].as_str() {
+            Some("wait") => Ok(Opened::Wait(answer["wait"].as_u64().unwrap_or(15))),
+            Some("clock") => Ok(Opened::Clock(answer["ahead"].as_i64().unwrap_or(0))),
+            Some("proof") => Ok(Opened::NotKnown),
+            _ => Err(KovalError::from_http(status, &said, None)),
+        }
+    }
+
+    /// `DELETE /factors/{id}`: needs the open part.
+    pub fn remove_factor(&self, id: i64) -> Result<(), KovalError> {
+        self.delete(&format!("/factors/{id}"))
+    }
+
+    /// `DELETE /parts`: closes the one this client signs with.
+    pub fn close_part(&self) -> Result<(), KovalError> {
+        self.delete("/parts")
     }
 
     /// `POST /factors/computers`: what was typed goes only into the request.

@@ -769,6 +769,15 @@ within a minute; beyond it only a right code is taken, so a flood in a person's 
 |---|---|---|
 | `GET /factors` | `self.read` (`koval-read`) | `address` and `identity`: in every proof this server is named `address#identity`; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
 | `POST /factors/computers` | `self.read`, only with a sign-in of the client `koval-cli` | **201** with the `id` of the new factor |
+| `DELETE /factors/{id}` | `factor.remove` (`koval-admin`), signed by a part opened as `full` | **204**. One of your own; **404** for any other; **409** `last`: the last factor of the last administrator |
+| `POST /parts` | `self.read`, only with a sign-in of the client `koval-cli` | **201** with `level`, `until`, `idle` (seconds): the administrator's part is open for a fresh key |
+| `DELETE /parts` | a request signed by the part | **204**: this part is closed |
+
+**Signed requests.** `POST /parts` takes `key` (a fresh public key), `level` (`full` or `read`) and `proof` (of an added
+computer, act `open`). Requests may then carry the header `koval-proof` with that key's signature of method, path with
+query, body, time, token and server. Without the header a request is what it always was. With it everything
+must be right, else **403**: `part` (not open), `proof` (does not fit, or used before), `clock`; `read_only` when the part
+was opened for reading. A signature is good once and for 60 seconds. `GET /whoami` shows the open part as `part`.
 
 A factor has `id`, `kind` (`computer`), `name`, `key` (its key id), `made_at`, `used_at` (or `null`) and `works`: `false`
 when it was made for another address than the server has now.

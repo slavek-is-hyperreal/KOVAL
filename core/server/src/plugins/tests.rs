@@ -1335,7 +1335,7 @@ fn a_reader_that_answers_before_it_listens_holds_nobody_up() {
     // A long question: a thousand plugins that wait for good files.
     let digest = sample(&locked(&w.conn), State::Disabled);
     let more = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
-        INSERT INTO plugins (digest, id, version, kind, publisher, manifest, signatures, bytes, state, files, consents, imported_at, changed_at)
+        INSERT OR IGNORE INTO plugins (digest, id, version, kind, publisher, manifest, signatures, bytes, state, files, consents, imported_at, changed_at)
         SELECT substr(digest, 1, 99) || printf('%04d', i), 'x' || i, version, kind, publisher, manifest, signatures, bytes, 'disabled', 'modified', 1, 0, 0 FROM plugins, n WHERE digest = ?1";
     locked(&w.conn).execute(more, [&digest]).unwrap();
     stand_in(&mut w, "for last; do :; done; [ \"$last\" != /usr/bin/true ] || exit 0; head -c 1000000 /dev/zero; cat > /dev/null");

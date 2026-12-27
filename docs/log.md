@@ -240,7 +240,9 @@ against the current schema.
 | `factor.code_tried` | lasting | always |
 | `factor.code_foreign` | lasting | always |
 | `factor.added` | lasting | gate |
+| `factor.removed` | lasting | always |
 | `factor.denied` | refused | after |
+| `part.opened` | lasting | gate |
 | `account.unblocked` | lasting | reserve |
 | `roles.loaded` | lasting | gate; `always` when it gives no more than before |
 | `roles.refused` | lasting | always |

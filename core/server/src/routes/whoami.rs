@@ -13,7 +13,7 @@ use crate::routes::AppState;
 /// request has an administrator's rights, and every action it may do with its
 /// scope (a role of the role file need not be one of the three built-in ones). Used by the web UI to decide what to
 /// show; every admin action is still authorised server-side.
-pub async fn whoami_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>) -> Response {
+pub async fn whoami_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, signed: Option<Extension<crate::parts::Signed>>) -> Response {
     let conn = state.conn.lock().unwrap();
     (
         StatusCode::OK,
@@ -23,6 +23,7 @@ pub async fn whoami_handler(State(state): State<AppState>, Extension(caller): Ex
             "sub": db::principal_subject(&conn, caller.id).unwrap_or_default(),
             "kind": caller.kind.word(),
             "rights": caller.rights.words(),
+            "part": signed.map(|s| serde_json::json!({"level": crate::parts::level_word(s.level)})),
         })),
     )
         .into_response()

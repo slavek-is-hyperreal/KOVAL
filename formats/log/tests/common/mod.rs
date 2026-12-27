@@ -109,6 +109,8 @@ pub fn samples() -> Vec<Event> {
         FactorCodeForeign { grant: 4 },
         FactorAdded { grant: 5, what: id("first") },
         FactorDenied { why: Why::WrongCode },
+        FactorRemoved { grant: 5 },
+        PartOpened { grant: 5, what: id("read") },
         AccountUnblocked { target: 9 },
         RolesLoaded { sha384: Some(dg("roles")), gives: true },
         RolesRefused {},
