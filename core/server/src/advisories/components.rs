@@ -5,7 +5,9 @@
 //! no credentials and no host paths.
 
 use super::database::clean;
+use super::testparts::{only_for_tests, Package};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 pub const MAX_LOCK_BYTES: usize = 16 << 20;
@@ -46,6 +48,10 @@ pub struct Component {
     pub version: Option<String>,
     #[serde(flatten)]
     pub source: Source,
+    /// Only tests of the project use it ([`super::testparts`]): it does not get
+    /// into the program.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tests_only: bool,
 }
 
 /// A list that should have been read and could not be.
@@ -94,8 +100,9 @@ fn lock_source(name: &str, source: Option<&str>, own: &[String]) -> Source {
 
 /// The packages of a `Cargo.lock`. It also lists packages that a build leaves
 /// out (other systems, features that are off); they are compared too.
-/// `own`: names of the project's workspace members.
-pub fn cargo_lock(text: &str, own: &[String]) -> Result<Vec<Component>, String> {
+/// `own`: names of the project's workspace members; `tests`: what only its
+/// tests use.
+pub fn cargo_lock(text: &str, own: &[String], tests: &BTreeSet<Package>) -> Result<Vec<Component>, String> {
     #[derive(Deserialize)]
     struct Lock {
         package: Vec<Package>,
@@ -122,7 +129,9 @@ pub fn cargo_lock(text: &str, own: &[String]) -> Result<Vec<Component>, String> 
                 return Err("Cargo.lock has a name or version that is not text".to_string());
             }
             let source = lock_source(&p.name, p.source.as_deref(), own);
-            Ok(Component { name: p.name, version: Some(p.version), source })
+            let of_lock = (p.name, p.version, p.source);
+            let tests_only = tests.contains(&of_lock);
+            Ok(Component { tests_only, name: of_lock.0, version: Some(of_lock.1), source })
         })
         .collect()
 }
@@ -140,8 +149,8 @@ pub fn guest_packages(text: &str, release: &str) -> Vec<Component> {
             let f: Vec<&str> = l.split('\t').map(str::trim).collect();
             let part = |i: usize| f.get(i).map(|s| clean(s, MAX_NAME_CHARS)).filter(|s| !s.is_empty());
             match (part(2), part(3)) {
-                (Some(name), Some(version)) => Component { name, version: Some(version), source: Source::Debian { release: release.to_string() } },
-                _ => Component { name: part(0).unwrap_or_else(|| "?".to_string()), version: part(1), source: Source::GuestBinary },
+                (Some(name), Some(version)) => Component { tests_only: false, name, version: Some(version), source: Source::Debian { release: release.to_string() } },
+                _ => Component { tests_only: false, name: part(0).unwrap_or_else(|| "?".to_string()), version: part(1), source: Source::GuestBinary },
             }
         })
         .collect();
@@ -194,9 +203,10 @@ impl Inventory {
         self.components.extend(guest_packages(text, release));
     }
 
-    /// Takes the result of reading `Cargo.lock` (`Ok(None)`: there is none).
-    pub fn add_cargo_lock(&mut self, read: Result<Option<String>, String>, own: &[String]) {
-        let parsed = read.and_then(|t| t.ok_or_else(|| "there is no Cargo.lock".to_string())).and_then(|t| cargo_lock(&t, own));
+    /// Takes the result of reading `Cargo.lock` (`Ok(None)`: there is none) of
+    /// the checkout `root`.
+    pub fn add_cargo_lock(&mut self, read: Result<Option<String>, String>, root: &Path) {
+        let parsed = read.and_then(|t| t.ok_or_else(|| "there is no Cargo.lock".to_string())).and_then(|t| cargo_lock(&t, &own_packages(root), &only_for_tests(root, &t)));
         match parsed {
             Ok(c) => self.components.extend(c),
             Err(why) => self.failed.push(Failure { list: "cargo_lock".to_string(), why: clean(&why, 300) }),
@@ -205,6 +215,7 @@ impl Inventory {
 
     pub fn add_submodules(&mut self, subs: &[crate::submodules::SubmoduleInfo]) {
         self.components.extend(subs.iter().map(|s| Component {
+            tests_only: false,
             name: clean(&s.path, 1024),
             version: None,
             source: Source::Submodule { repository: repository(&s.url), commit: clean(&s.commit, 64) },
@@ -213,11 +224,11 @@ impl Inventory {
 
     pub fn add_project(&mut self, url: &str, commit: &str) {
         let repo = repository(url);
-        self.components.push(Component { name: repo.clone(), version: None, source: Source::Project { repository: repo, commit: clean(commit, 64) } });
+        self.components.push(Component { tests_only: false, name: repo.clone(), version: None, source: Source::Project { repository: repo, commit: clean(commit, 64) } });
     }
 
     /// C and C++ projects: code copied into the repository is not identified.
     pub fn add_copied_sources(&mut self) {
-        self.components.push(Component { name: "C and C++ code in the repository".to_string(), version: None, source: Source::CopiedSource });
+        self.components.push(Component { tests_only: false, name: "C and C++ code in the repository".to_string(), version: None, source: Source::CopiedSource });
     }
 }

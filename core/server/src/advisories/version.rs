@@ -30,6 +30,18 @@ pub fn readable(scheme: Scheme, v: &str) -> bool {
     compare(scheme, v, v).is_some()
 }
 
+/// The version that comes right after `v`.
+pub fn after(scheme: Scheme, v: &str) -> String {
+    let Some(SemVer { core: [major, minor, patch], pre }) = (scheme == Scheme::Semver).then(|| semver(v)).flatten() else { return format!("{v}+~") };
+    if !pre.is_empty() {
+        return format!("{major}.{minor}.{patch}-{}.0", pre.join("."));
+    }
+    match patch.parse::<u64>().ok().and_then(|p| p.checked_add(1)) {
+        Some(p) => format!("{major}.{minor}.{p}-0"),
+        None => v.to_string(),
+    }
+}
+
 /// Two runs of ASCII digits as numbers.
 fn digits(a: &str, b: &str) -> Ordering {
     let (a, b) = (a.trim_start_matches('0'), b.trim_start_matches('0'));

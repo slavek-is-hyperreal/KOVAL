@@ -128,7 +128,7 @@ words! {
     // plugin's own action, named in `what`.
     Action {
         SelfRead => "self.read", JobRead => "job.read", ArtifactRead => "artifact.read", JobPlan => "job.plan",
-        JobCreate => "job.create", JobCancel => "job.cancel", PgoRead => "pgo.read", PgoWrite => "pgo.write",
+        JobCreate => "job.create", JobCancel => "job.cancel", GuardAllow => "guard.allow", PgoRead => "pgo.read", PgoWrite => "pgo.write",
         WebhookCreate => "webhook.create", WebhookRead => "webhook.read", WebhookDelete => "webhook.delete",
         AccountRead => "account.read", AccountBlock => "account.block", PluginRead => "plugin.read",
         PluginImport => "plugin.import", PluginStop => "plugin.stop", CachePurge => "cache.purge",
@@ -339,6 +339,8 @@ events! {
     GuardVerdict { verdict: Ident } => "guard.verdict", Ordinary, After;
     GuardAlert { alert: Ident } => "guard.alert", Ordinary, After;
     GuardAlertClosed { alert: Ident } => "guard.alert_closed", Ordinary, After;
+    /// New data no longer say what was found here: the advisory.
+    GuardTakenBack { advisory: Ident } => "guard.taken_back", Lasting, After;
     /// An advisory was accepted for a time: the number of the exception.
     GuardAllowed { exception: Ident } => "guard.allowed", Lasting, Gate;
     GuardAllowEnded { exception: Ident } => "guard.allow_ended", Lasting, Always;
@@ -489,6 +491,7 @@ impl Event {
             GuardVerdict { .. } => "the parts of a program were compared with known advisories",
             GuardAlert { .. } => "a built program has a known advisory",
             GuardAlertClosed { .. } => "an alert about a built program is over",
+            GuardTakenBack { .. } => "the source took back an advisory about a part that is used here",
             GuardAllowed { .. } => "a known advisory was accepted for a time",
             GuardAllowEnded { .. } => "the acceptance of a known advisory was withdrawn",
             BreakGlass {} => "a break-glass token was made",
@@ -556,7 +559,7 @@ impl Event {
             FactorDenied { why } => (r.why, r.result) = (word(why.word()), word("refused")),
             FactorCode { grant } | FactorCodeTried { grant } | FactorCodeForeign { grant } | CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
             InvitationMade { grant } | InvitationWithdrawn { grant } | RequestMade { grant } | RequestClosed { grant } => r.grant = Some(*grant),
-            GuardVerdict { verdict: what } | GuardAlert { alert: what } | GuardAlertClosed { alert: what } => r.what = text(what),
+            GuardVerdict { verdict: what } | GuardAlert { alert: what } | GuardAlertClosed { alert: what } | GuardTakenBack { advisory: what } => r.what = text(what),
             GuardAllowed { exception } | GuardAllowEnded { exception } => r.what = text(exception),
             PasswordWrong {} | BreakGlass {} | RolesRefused {} => {}
             RolesLoaded { sha384, .. } => r.sha384 = sha384.as_ref().and_then(dig),

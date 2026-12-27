@@ -259,6 +259,23 @@ pub(super) struct Limit<'a> {
 }
 
 impl RoleMap {
+    fn give(&self, roles: Vec<Source>, action: &str, scope: Scope) -> bool {
+        self.union(&roles, &PluginActions::new()).get(action).is_some_and(|(held, _)| *held >= scope)
+    }
+
+    /// Whether the line of this person or program in `people` or `services`
+    /// gives the action. A service that is known by its client alone may be any.
+    pub fn file_gives(&self, subject: &str, action: &str, scope: Scope) -> bool {
+        let services = self.provider.services.iter().filter(|s| s.subject.as_deref().is_none_or(|own| own == subject));
+        let roles = self.provider.people.get(subject).into_iter().flatten().map(|r| (r, By::People)).chain(services.flat_map(|s| s.roles.iter().map(|r| (r, By::Service))));
+        self.give(roles.map(|(role, by)| Source { role: role.clone(), by }).collect(), action, scope)
+    }
+
+    /// Whether any role in a token can give the action.
+    pub fn token_can_give(&self, action: &str, scope: Scope) -> bool {
+        self.give(self.provider.map.values().flatten().map(|role| Source { role: role.clone(), by: By::People }).collect(), action, scope)
+    }
+
     /// The union of the rights of the roles, without any ceiling.
     fn union(&self, roles: &[Source], plugins: &PluginActions) -> Scoped {
         let mut out = Scoped::new();

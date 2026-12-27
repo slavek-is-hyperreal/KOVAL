@@ -473,12 +473,32 @@ msgid "{until} (over)"
 msgstr "{until} (minęło)"
 
 #: clients/cli/src/guard.rs
+msgid "over: who gave it lost the right"
+msgstr "koniec: osoba, która wydała zgodę, straciła uprawnienie"
+
+#: clients/cli/src/guard.rs
+msgid "over: the account of who gave it is blocked"
+msgstr "koniec: konto osoby, która wydała zgodę, jest zablokowane"
+
+#: clients/cli/src/guard.rs
+msgid "over: the break-glass token is over"
+msgstr "koniec: token awaryjny stracił ważność"
+
+#: clients/cli/src/guard.rs
+msgid "over: who gave it can no longer sign in"
+msgstr "koniec: osoba, która wydała zgodę, nie może się już zalogować"
+
+#: clients/cli/src/guard.rs
 msgid "everybody"
 msgstr "wszyscy"
 
 #: clients/cli/src/guard.rs
 msgid "one person"
 msgstr "jedna osoba"
+
+#: clients/cli/src/guard.rs
+msgid "{who}, given by account {by}"
+msgstr "{who}, zgoda konta {by}"
 
 #: clients/cli/src/guard.rs
 msgid "ADVISORY"
@@ -681,6 +701,10 @@ msgid "Vulnerable: {part}"
 msgstr "Podatne: {part}"
 
 #: clients/cli/src/guard.rs
+msgid "Only the tests of the project use it: it does not get into the program."
+msgstr "Używają tego tylko testy projektu: nie trafia do programu."
+
+#: clients/cli/src/guard.rs
 msgid "allowed until {until}: {reason}"
 msgstr "dopuszczone do {until}: {reason}"
 
@@ -771,6 +795,10 @@ msgid "{name}: {count} changed entries were listed but could not be fetched yet"
 msgstr "{name}: zmienionych wpisów, których jeszcze nie dało się pobrać: {count}"
 
 #: clients/cli/src/guard.rs
+msgid "{name}: {count} entries say less than 30 days ago; a few are usual, many are not taken"
+msgstr "{name}: wpisów, które mówią mniej niż 30 dni temu: {count}; kilka to rzecz zwykła, duża liczba nie jest przyjmowana"
+
+#: clients/cli/src/guard.rs
 msgid "Update:"
 msgstr "Aktualizacja:"
 
@@ -797,6 +825,14 @@ msgstr "otwarte: {count}, zobacz: koval guard alerts"
 #: clients/cli/src/guard.rs
 msgid "none open"
 msgstr "brak otwartych"
+
+#: clients/cli/src/guard.rs
+msgid "Taken back:"
+msgstr "Wycofane:"
+
+#: clients/cli/src/guard.rs
+msgid "found here before, and the advisories no longer say it. Look whether that is right:"
+msgstr "znaleziono to tu wcześniej, a ostrzeżenia już tego nie mówią. Sprawdź, czy słusznie:"
 
 #: clients/cli/src/guard.rs
 msgid "Builds:"
@@ -3305,8 +3341,8 @@ msgid "Also those that are over"
 msgstr "Także te zakończone"
 
 #: koval --help
-msgid "Accept one advisory for one version of one package in one program, until a day at most 90 days ahead"
-msgstr "Dopuszcza jedno ostrzeżenie dla jednej wersji jednego pakietu w jednym programie, najwyżej na 90 dni"
+msgid "Accept one advisory for one version of one package in one program, until a day at most 90 days ahead. Needs the right guard.allow"
+msgstr "Zgódź się na jedno ostrzeżenie dla jednej wersji jednego pakietu w jednym programie, najdłużej na 90 dni. Wymaga uprawnienia guard.allow"
 
 #: koval --help
 msgid "The advisory, by any of its names, such as RUSTSEC-2026-0707"
@@ -3333,8 +3369,8 @@ msgid "Only for builds of this binary (as in `koval build --binary`)"
 msgstr "Tylko dla budowań tego programu (jak w `koval build --binary`)"
 
 #: koval --help
-msgid "For everybody who builds this program (administrators only; the only way when the server's policy is \"deny\")"
-msgstr "Dla wszystkich, którzy budują ten program (tylko administratorzy; jedyny sposób, gdy polityka serwera to \"deny\")"
+msgid "For everybody who builds this program (needs the right guard.allow:all, as administrators have; the only way when the server's policy is \"deny\")"
+msgstr "Dla każdego, kto buduje ten program (wymaga uprawnienia guard.allow:all, które mają administratorzy; jedyny sposób, gdy polityka serwera to \"deny\")"
 
 #: koval --help
 msgid "What is accepted now, with reasons and last days"

@@ -678,6 +678,7 @@ fn end_work_of(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
     conn.execute("UPDATE webhooks SET is_active = 0 WHERE token_id = ?1", params![id])?;
     crate::passes::end_all_of(conn, id, crate::clock::unix_now())?;
     crate::access_request::end_all_of(conn, id, crate::clock::unix_now())?;
+    crate::guard::exceptions::follow_right(conn, id, Default::default(), crate::guard::exceptions::ACCOUNT_BLOCKED)?;
     conn.execute("UPDATE acts SET status = 'expired', ended_at = ?2, values_json = '{}' WHERE person = ?1 AND status = 'waiting'", params![id, crate::clock::unix_now()])?;
     Ok(())
 }

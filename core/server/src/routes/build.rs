@@ -29,7 +29,7 @@ pub async fn build_handler(
         Err(r) => return r,
     };
 
-    if let Err(r) = super::guard::check_request(&state, &payload.options) {
+    if let Err(r) = super::guard::check_request(&state, &caller, &payload.options) {
         return r;
     }
 

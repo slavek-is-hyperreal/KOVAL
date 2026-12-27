@@ -28,7 +28,7 @@ pub const MAX_TEXT_FILE: u64 = 1 << 20;
 /// compares its table with this list exactly.
 pub const CORE_ACTIONS: &[&str] = &[
     "account.block", "account.read", "admin.lock", "artifact.read", "audit.read", "cache.purge", "data.purge", "factor.enrol", "factor.read",
-    "factor.remove", "invite.write", "job.cancel", "job.create", "job.plan", "job.read", "key.revoke", "notice.lower", "notice.write", "pair.create",
+    "factor.remove", "invite.write", "job.cancel", "guard.allow", "job.create", "job.plan", "job.read", "key.revoke", "notice.lower", "notice.write", "pair.create",
     "pair.revoke", "pgo.read", "pgo.write", "plugin.authorize", "plugin.import", "plugin.read", "plugin.remove", "plugin.stop", "policy.write",
     "rights.grant", "self.read", "webhook.create", "webhook.delete", "webhook.read",
 ];

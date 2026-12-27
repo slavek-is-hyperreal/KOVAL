@@ -94,6 +94,8 @@ pub const ACTIONS: &[Action] = &[
     row("job.plan", O, BUILDERS, false),
     row("job.create", O, BUILDERS, false),
     row("job.cancel", OA, [N, OWN, ALL], false),
+    // To accept a known advisory for a time: for one's own builds, or for everybody.
+    row("guard.allow", OA, ADMIN_ALL, false),
     row("pgo.read", O, EVERYBODY, false),
     row("pgo.write", O, BUILDERS, false),
     row("webhook.create", O, BUILDERS, false),

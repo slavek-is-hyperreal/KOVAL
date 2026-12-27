@@ -35,6 +35,11 @@ pub async fn status_handler(State(state): State<AppState>, Extension(caller): Ex
         Ok(n) => n,
         Err(e) => return database(e),
     };
+    // It names parts of what others build.
+    let taken_back = match caller.rights.allows("job.read", crate::rolemap::Scope::All).then(|| guard::known::taken_back(&conn)).transpose() {
+        Ok(t) => t.unwrap_or_default(),
+        Err(e) => return database(e),
+    };
     Json(GuardStatus {
         schema: GUARD_SCHEMA,
         policy: guard.settings.floor.word().to_string(),
@@ -43,6 +48,7 @@ pub async fn status_handler(State(state): State<AppState>, Extension(caller): Ex
         builds_compared_at: guard.compared_at(),
         builds_without_list,
         open_alerts,
+        taken_back,
     })
     .into_response()
 }
@@ -78,7 +84,7 @@ pub async fn exceptions_handler(State(state): State<AppState>, Extension(caller)
 
 /// Checks the `guard` member of a request before anything is stored.
 #[allow(clippy::result_large_err)]
-pub fn check_request(state: &AppState, options: &schema::BuildOptions) -> Result<(), Response> {
+pub fn check_request(state: &AppState, caller: &Caller, options: &schema::BuildOptions) -> Result<(), Response> {
     let Some(g) = &options.guard else { return Ok(()) };
     let bad = |m: String| err(StatusCode::BAD_REQUEST, m);
     if let Some(p) = &g.policy {
@@ -91,6 +97,7 @@ pub fn check_request(state: &AppState, options: &schema::BuildOptions) -> Result
         exceptions::checked(a, false).map_err(bad)?;
     }
     if !g.allow.is_empty() {
+        caller.require("guard.allow").map_err(|r| crate::routes::refused_as(r, "guard.allow", crate::rolemap::Scope::Own))?;
         may_allow(state, false)?;
     }
     Ok(())
@@ -128,17 +135,12 @@ fn keep(conn: &rusqlite::Connection, job: &crate::queue::Job) -> Result<(), Stri
 }
 
 /// `POST /guard/exceptions`: for the caller's own builds. Under `/admin`: for
-/// everybody who builds the program.
+/// everybody who builds the program. Each needs `guard.allow` in its scope.
 pub async fn allow_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, body: axum::body::Bytes) -> Response {
     let q: GuardExceptionRequest = match crate::routes::parse_json(&body) {
         Ok(q) => q,
         Err(r) => return r,
     };
-    // An exception for everybody is the administrator's: not of any role that
-    // may cancel the builds of others.
-    if caller.others && !caller.rights.holds_bundle(crate::rolemap::Bundle::Admin) {
-        return err(StatusCode::FORBIDDEN, "Only an administrator can allow an advisory for everybody");
-    }
     if let Err(e) = crate::worker::validate_project_url(&q.program.project).and_then(|()| crate::source::check_request(&q.program.project)) {
         return err(StatusCode::BAD_REQUEST, e);
     }
@@ -172,6 +174,11 @@ pub async fn allow_handler(State(state): State<AppState>, Extension(caller): Ext
 
 pub async fn end_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Path(id): Path<i64>) -> Response {
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+    // Not asked: whether the log can be written. What ends an exception makes
+    // the server stricter, and that always works (docs/log.md).
+    if let Err(r) = crate::routes::still_active(&conn, caller.id) {
+        return r;
+    }
     match exceptions::end(&conn, id, caller.id, caller.others) {
         Ok(true) => StatusCode::NO_CONTENT.into_response(),
         Ok(false) => err(StatusCode::NOT_FOUND, "Exception not found"),

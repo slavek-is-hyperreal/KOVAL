@@ -4,6 +4,7 @@
 //! data ([`update`]), the server only reads it ([`crate::guard`]).
 //!
 //! - [`components`]: what goes into a program, and what cannot be named;
+//! - [`testparts`]: which of it only the tests of a project use;
 //! - [`database`]: the local copy, read whole or not at all;
 //! - [`version`]: the orders of Semantic Versioning and of Debian;
 //! - [`check`]: the policy, the matching and the one report type.
@@ -16,6 +17,7 @@ pub mod check;
 pub mod components;
 pub mod database;
 pub mod inflate;
+pub mod testparts;
 pub mod update;
 pub mod version;
 

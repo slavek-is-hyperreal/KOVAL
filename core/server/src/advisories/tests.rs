@@ -21,7 +21,7 @@ fn now() -> i64 {
 }
 
 fn krate(name: &str, version: &str) -> Component {
-    Component { name: name.into(), version: Some(version.into()), source: Source::CratesIo }
+    Component { tests_only: false, name: name.into(), version: Some(version.into()), source: Source::CratesIo }
 }
 
 fn inv(c: Vec<Component>) -> Inventory {
@@ -208,7 +208,7 @@ fn unreadable_range_is_undecided_not_clean() {
 
 #[test]
 fn debian_release_and_source_package() {
-    let deb = |name: &str, v: &str, release: &str| Component { name: name.into(), version: Some(v.into()), source: Source::Debian { release: release.into() } };
+    let deb = |name: &str, v: &str, release: &str| Component { tests_only: false, name: name.into(), version: Some(v.into()), source: Source::Debian { release: release.into() } };
     let r = run(&inv(vec![deb("glibc", "2.41-12+deb13u1", "13")]), Policy::Warn);
     assert_eq!(r.findings[0].fixed, ["2.41-12+deb13u2"]);
     let r = run(&inv(vec![deb("glibc", "2.41-12+deb13u2", "13")]), Policy::Warn);
@@ -243,7 +243,7 @@ impl History for Line {
 }
 
 fn sub(commit: char, url: &str) -> Component {
-    Component { name: "3rdparty/libfoo".into(), version: None, source: Source::Submodule { repository: repository(url), commit: commit.to_string().repeat(40) } }
+    Component { tests_only: false, name: "3rdparty/libfoo".into(), version: None, source: Source::Submodule { repository: repository(url), commit: commit.to_string().repeat(40) } }
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn commits_need_history_except_at_the_named_ones() {
 #[test]
 fn cargo_lock_sources_are_told_apart() {
     let text = std::fs::read_to_string(testdata().join("Cargo.lock")).unwrap();
-    let c = cargo_lock(&text, &["app".to_string()]).unwrap();
+    let c = cargo_lock(&text, &["app".to_string()], &Default::default()).unwrap();
     let find = |n: &str| &c.iter().find(|c| c.name == n).unwrap().source;
     assert_eq!(*find("app"), Source::Own);
     assert_eq!(*find("fips204"), Source::CratesIo);
@@ -291,11 +291,11 @@ fn cargo_lock_sources_are_told_apart() {
 #[test]
 fn damaged_lock_files_are_errors() {
     for bad in ["", "[[package]]\nname = 1\n", "not toml [", "[[package]]\nname = \"a\"\n", "[[package]]\nname = \"a\\u001b\"\nversion = \"1.0.0\"\n"] {
-        assert!(cargo_lock(bad, &[]).is_err(), "{bad:?}");
+        assert!(cargo_lock(bad, &[], &Default::default()).is_err(), "{bad:?}");
     }
-    assert!(cargo_lock(&" ".repeat(MAX_LOCK_BYTES + 1), &[]).is_err());
+    assert!(cargo_lock(&" ".repeat(MAX_LOCK_BYTES + 1), &[], &Default::default()).is_err());
     let mut i = Inventory::default();
-    i.add_cargo_lock(Ok(None), &[]);
+    i.add_cargo_lock(Ok(None), Path::new("/nonexistent"));
     assert_eq!(i.failed.len(), 1, "a Rust project without a lock file");
     let r = run(&i, Policy::Deny);
     assert_eq!((r.refused, r.verdict), (true, Verdict::Refused));
@@ -310,7 +310,7 @@ fn submodules_project_and_unknown_c_code() {
     i.add_submodules(&[crate::submodules::SubmoduleInfo { path: "a/b".into(), url: "https://x@github.com/example/libfoo.git".into(), commit: "1".repeat(40), level: 2 }]);
     i.add_project("https://example.org/me/app", &"a".repeat(40));
     i.add_copied_sources();
-    i.components.push(Component { name: "libz.so.1".into(), version: None, source: Source::SharedLibrary });
+    i.components.push(Component { tests_only: false, name: "libz.so.1".into(), version: None, source: Source::SharedLibrary });
     let r = run(&i, Policy::Deny);
     assert_eq!(ids(&r), ["OSV-2099-7"]);
     assert_eq!((r.compared, r.own), (1, 1), "the project's own commit without data is not an unknown part");
@@ -372,7 +372,7 @@ fn an_ecosystem_that_was_not_fetched_covers_nothing() {
     let d = copy("noeco");
     std::fs::write(d.join("koval-advisories.json"), format!(r#"{{"schema":1,"fetched_at":"{FETCHED}","ecosystems":{{"crates.io":{{"files":7}}}}}}"#)).unwrap();
     let database = Database::load(&d).unwrap();
-    let i = inv(vec![Component { name: "glibc".into(), version: Some("2.0-1".into()), source: Source::Debian { release: "13".into() } }, sub('1', "https://github.com/example/libfoo")]);
+    let i = inv(vec![Component { tests_only: false, name: "glibc".into(), version: Some("2.0-1".into()), source: Source::Debian { release: "13".into() } }, sub('1', "https://github.com/example/libfoo")]);
     let r = check(&i, Ok(&database), Policy::Warn, 3, now(), &NoHistory);
     assert_eq!(r.verdict, Verdict::NothingIdentified);
     assert!(r.not_compared.iter().all(|n| n.why == Why::NoDataForEcosystem));
@@ -386,7 +386,7 @@ fn deny_refuses_when_the_needed_data_was_not_fetched() {
     let r = check(&inv(vec![krate("fips204", "0.5.1")]), Ok(&database), Policy::Deny, 3, now(), &NoHistory);
     assert_eq!((r.refused, r.verdict), (true, Verdict::Refused));
     assert_eq!(r.reasons, [Reason::DatabaseMissing]);
-    let deb = Component { name: "glibc".into(), version: Some("2.41-1".into()), source: Source::Debian { release: "14".into() } };
+    let deb = Component { tests_only: false, name: "glibc".into(), version: Some("2.41-1".into()), source: Source::Debian { release: "14".into() } };
     let r = run(&inv(vec![deb]), Policy::Deny);
     assert_eq!(r.reasons, [Reason::DatabaseMissing], "a release that the data do not cover");
 }
@@ -396,6 +396,7 @@ fn deny_refuses_when_the_needed_data_was_not_fetched() {
 #[test]
 fn git_dependency_is_compared_by_name_too() {
     let c = Component {
+        tests_only: false,
         name: "fips204".into(),
         version: Some("0.5.1".into()),
         source: Source::Git { repository: repository("https://github.com/example/libfoo"), commit: "3".repeat(40) },
@@ -537,7 +538,7 @@ fn on(db: &Database, c: Component, h: &dyn History) -> Report {
 }
 
 fn deb(name: &str, v: &str, release: &str) -> Component {
-    Component { name: name.into(), version: Some(v.into()), source: Source::Debian { release: release.into() } }
+    Component { tests_only: false, name: name.into(), version: Some(v.into()), source: Source::Debian { release: release.into() } }
 }
 
 #[test]
@@ -624,7 +625,7 @@ fn real_git_entry_with_several_intervals() {
         });
     }
     assert!(open.len() > 1 && shut.len() > 2, "several intervals: {events:?}");
-    let at = |c: &str| Component { name: "git".into(), version: None, source: Source::Submodule { repository: repository("https://github.com/git/git.git"), commit: c.into() } };
+    let at = |c: &str| Component { tests_only: false, name: "git".into(), version: None, source: Source::Submodule { repository: repository("https://github.com/git/git.git"), commit: c.into() } };
     assert!(on(&db, at(&shut[0]), &NoHistory).findings.is_empty());
     assert_eq!(ids(&on(&db, at(&open[0]), &NoHistory)), ["CVE-2025-48384"]);
     // Between the second start and the second fix, and after it.
@@ -741,7 +742,7 @@ fn real_copy_report() {
         let mut i = Inventory::default();
         let own = own_packages(&root);
         // Not `read_project_file`: any size, for the look.
-        i.add_cargo_lock(std::fs::read_to_string(root.join("Cargo.lock")).map(Some).map_err(|e| e.to_string()), &own);
+        i.add_cargo_lock(std::fs::read_to_string(root.join("Cargo.lock")).map(Some).map_err(|e| e.to_string()), &root);
         let start = std::time::Instant::now();
         let r = check(&i, Ok(&db), Policy::Deny, 3, db.fetched_unix, &NoHistory);
         println!("own crates {own:?}; {} entries; checked in {:?}: {:?}, refused {}, reasons {:?}", i.components.len(), start.elapsed(), r.verdict, r.refused, r.reasons);
@@ -805,4 +806,40 @@ fn scan(dir: &Path) {
 #[test]
 fn a_summary_has_no_sign_that_hides() {
     assert_eq!(super::database::clean("a\u{61c}\u{ad}b\nc\u{206a}", 99), "ab c");
+}
+
+/// `KOVAL_GUARD_COPY=<copy> KOVAL_GUARD_OUT=<file>`: what every crates.io entry
+/// of a real copy says at each place where its answer can change. To compare two
+/// states of the matching, and to see that nothing real is undecided.
+#[test]
+#[ignore = "needs a downloaded copy"]
+fn every_answer_of_a_real_copy() {
+    let (Some(copy), Some(out)) = (std::env::var_os("KOVAL_GUARD_COPY"), std::env::var_os("KOVAL_GUARD_OUT")) else { return };
+    let db = Database::load_with(Path::new(&copy), &Limits::compared()).unwrap();
+    let mut probes = std::collections::BTreeSet::new();
+    for f in db.all().iter().flat_map(|a| &a.affected).filter(|f| f.ecosystem == "crates.io") {
+        let mut probe = |v: &str| probes.insert((f.name.clone(), if v == "0" { "0.0.0".to_string() } else { v.to_string() }));
+        for v in ["0.0.0-0", "0.0.0", "999999999.0.0"].into_iter().chain(f.versions.iter().map(|v| v.as_ref())) {
+            probe(v);
+        }
+        for e in f.ranges.iter().filter(|r| r.kind != RangeKind::Git).flat_map(|r| &r.events) {
+            if let Event::Introduced(v) | Event::Fixed(v) | Event::LastAffected(v) | Event::Limit(v) = e {
+                probe(v);
+                probe(&version::after(Scheme::Semver, v));
+            }
+        }
+    }
+    let at = db.fetched_unix;
+    let lines: Vec<String> = probes
+        .iter()
+        .map(|(name, v)| {
+            let r = check(&inv(vec![krate(name, v)]), Ok(&db), Policy::Warn, 3, at, &NoHistory);
+            let found: Vec<&str> = r.findings.iter().map(|f| f.id.as_str()).collect();
+            format!("{name} {v} {} {:?}", found.join(","), r.not_compared.first().map(|n| n.why))
+        })
+        .collect();
+    let undecided: Vec<&String> = lines.iter().filter(|l| !l.ends_with("None")).collect();
+    undecided.iter().take(20).for_each(|l| println!("{l}"));
+    println!("{} answers, {} undecided, {} entries unreadable", lines.len(), undecided.len(), db.unreadable);
+    std::fs::write(out, lines.join("\n")).unwrap();
 }

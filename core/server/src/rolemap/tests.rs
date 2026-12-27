@@ -114,6 +114,7 @@ fn the_table_of_actions_is_the_one_of_the_design() {
         ("job.plan", "own", "-", "own", "own", false),
         ("job.create", "own", "-", "own", "own", false),
         ("job.cancel", "own all", "-", "own", "all", false),
+        ("guard.allow", "own all", "-", "-", "all", false),
         ("pgo.read", "own", "own", "own", "own", false),
         ("pgo.write", "own", "-", "own", "own", false),
         ("webhook.create", "own", "-", "own", "own", false),

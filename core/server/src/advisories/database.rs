@@ -19,7 +19,9 @@
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read as _;
-use std::path::Path;
+use std::os::fd::AsRawFd as _;
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub const MANIFEST: &str = "koval-advisories.json";
@@ -377,16 +379,68 @@ impl Manifest {
     }
 }
 
+/// A folder that is held open, so that what is read in it stays in it whatever
+/// becomes of its name: another user writes there.
+pub struct Folder {
+    held: std::fs::File,
+    /// Its name when it was opened: for people, and to tell copies apart.
+    pub name: PathBuf,
+}
+
+impl Folder {
+    fn hold(path: &Path, name: PathBuf) -> Result<Folder, String> {
+        let flags = libc::O_DIRECTORY | libc::O_NOFOLLOW;
+        let held = std::fs::File::options().read(true).custom_flags(flags).open(path).map_err(|e| match e.raw_os_error() {
+            Some(libc::ELOOP | libc::ENOTDIR) => format!("{}: not a directory", name.display()),
+            _ => format!("{}: {e}", name.display()),
+        })?;
+        Ok(Folder { held, name })
+    }
+
+    /// The folder that `dir` (a link) names. It has to lie beside the link or
+    /// below: that is asked of the folder that was opened.
+    pub fn open(dir: &Path) -> Result<Folder, String> {
+        let at = |p: &Path| p.canonicalize().map_err(|e| format!("{}: {e}", p.display()));
+        let home = at(dir.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))?;
+        let mut folder = Folder::hold(&at(dir)?, dir.to_path_buf())?;
+        folder.name = std::fs::read_link(folder.at()).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if !folder.name.starts_with(home) {
+            return Err(format!("{}: a link that leads out of its folder", dir.display()));
+        }
+        Ok(folder)
+    }
+
+    /// A folder in this one, by its name; never a link.
+    fn sub(&self, name: &str) -> Result<Folder, String> {
+        Folder::hold(&self.at().join(name), self.name.join(name))
+    }
+
+    /// The way to the open folder itself.
+    pub fn at(&self) -> PathBuf {
+        PathBuf::from(format!("/proc/self/fd/{}", self.held.as_raw_fd()))
+    }
+
+    /// A message with the name instead of that way.
+    fn told(&self, text: String) -> String {
+        text.replace(&format!("{}/", self.at().display()), &format!("{}/", self.name.display()))
+    }
+}
+
 /// A regular file, `None` when it is larger than `max` bytes; links, pipes and
 /// devices are refused.
 pub(crate) fn read_bounded(path: &Path, max: u64) -> Result<Option<Vec<u8>>, String> {
     let shown = path.display();
-    let meta = std::fs::symlink_metadata(path).map_err(|e| format!("{shown}: {e}"))?;
-    if !meta.is_file() {
+    // Asked of what was opened, not of the name: another user writes this
+    // folder. Without O_NONBLOCK a pipe would hold the server up.
+    let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+    let file = std::fs::File::options().read(true).custom_flags(flags).open(path).map_err(|e| match e.raw_os_error() {
+        Some(libc::ELOOP) => format!("{shown}: not a regular file"),
+        _ => format!("{shown}: {e}"),
+    })?;
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
         return Err(format!("{shown}: not a regular file"));
     }
     let mut out = Vec::new();
-    let file = std::fs::File::open(path).map_err(|e| format!("{shown}: {e}"))?;
     file.take(max.saturating_add(1)).read_to_end(&mut out).map_err(|e| format!("{shown}: {e}"))?;
     Ok((out.len() as u64 <= max).then_some(out))
 }
@@ -432,21 +486,25 @@ impl Database {
     pub fn load_with(dir: &Path, limits: &Limits) -> Result<Database, DbError> {
         // Resolved once: the mirror replaces the copy by moving a link, and
         // one load must not mix two copies.
-        let root = dir.canonicalize().map_err(|e| DbError::Missing(format!("{}: {e}", dir.display())))?;
-        if !root.join(MANIFEST).exists() {
+        let root = Folder::open(dir).map_err(DbError::Missing)?;
+        if !root.at().join(MANIFEST).exists() {
             return Err(DbError::Missing(format!("{}: no {MANIFEST}", dir.display())));
         }
-        Self::read(&root, limits).map_err(DbError::Damaged)
+        let db = Self::read(&root, limits).map_err(|e| DbError::Damaged(root.told(e)))?;
+        if db.ecosystems.is_empty() {
+            return Err(DbError::Missing(format!("{}: only {:?}, nothing that is compared", dir.display(), db.held.keys())));
+        }
+        Ok(db)
     }
 
-    fn read(root: &Path, limits: &Limits) -> Result<Database, String> {
-        let m = Manifest::open(root)?;
+    fn read(root: &Folder, limits: &Limits) -> Result<Database, String> {
+        let m = Manifest::open(&root.at())?;
         let (fetched_at, fetched_unix, newest_unix) = m.dates(limits.read)?;
         let mut db = Database {
             fetched_at,
             fetched_unix,
             newest_unix,
-            revision: m.revision(root, limits.read),
+            revision: m.revision(&root.name, limits.read),
             held: BTreeMap::new(),
             ecosystems: BTreeMap::new(),
             debian_releases: BTreeSet::new(),
@@ -463,22 +521,20 @@ impl Database {
                 db.held.insert(name.clone(), entry.files);
                 continue;
             }
-            let dir = root.join(name);
-            if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
-                return Err(format!("{}: not a directory", dir.display()));
-            }
+            let held = root.sub(name)?;
+            let dir = held.at();
             let (mut found, mut bad) = (0usize, 0usize);
-            for f in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
-                let path = f.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+            for f in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", held.name.display()))? {
+                let path = f.map_err(|e| format!("{}: {e}", held.name.display()))?.path();
                 files += 1;
                 found += 1;
                 if files > limits.files {
                     return Err(format!("more than {} files", limits.files));
                 }
                 if path.extension().is_none_or(|x| x != "json") {
-                    return Err(format!("{}: not a .json file", path.display()));
+                    return Err(held.told(format!("{}: not a .json file", path.display())));
                 }
-                let data = read_bounded(&path, limits.file_bytes)?;
+                let data = read_bounded(&path, limits.file_bytes).map_err(|e| held.told(e))?;
                 bytes += data.as_ref().map_or(limits.file_bytes, |d| d.len() as u64);
                 if bytes > limits.total_bytes {
                     return Err(format!("more than {} bytes", limits.total_bytes));
@@ -502,10 +558,10 @@ impl Database {
                 }
             }
             if found != entry.files {
-                return Err(format!("{}: {found} files, the manifest says {}", dir.display(), entry.files));
+                return Err(format!("{}: {found} files, the manifest says {}", held.name.display(), entry.files));
             }
             if bad > limits.bad_files.max(found / 1000) || (bad > 0 && bad * 2 >= found) {
-                return Err(format!("{}: {bad} of {found} entries cannot be read", dir.display()));
+                return Err(format!("{}: {bad} of {found} entries cannot be read", held.name.display()));
             }
             db.unreadable += bad;
             db.ecosystems.insert(name.clone(), found);
@@ -520,9 +576,9 @@ impl Database {
     /// The copy in `dir` as it is now: `self` with other dates when its content
     /// is still the one that `self` holds, else it is read.
     pub fn refreshed(this: Option<&Database>, dir: &Path, limits: &Limits) -> Result<Database, DbError> {
-        if let (Some(db), Ok(root)) = (this, dir.canonicalize()) {
-            if let Ok(m) = Manifest::open(&root) {
-                if m.revision(&root, limits.read) == db.revision {
+        if let (Some(db), Ok(root)) = (this, Folder::open(dir)) {
+            if let Ok(m) = Manifest::open(&root.at()) {
+                if m.revision(&root.name, limits.read) == db.revision {
                     let (fetched_at, fetched_unix, newest_unix) = m.dates(limits.read).map_err(DbError::Damaged)?;
                     let held = m.ecosystems.iter().filter(|(n, _)| !limits.read.contains(&n.as_str())).map(|(n, e)| (n.clone(), e.files)).collect();
                     return Ok(Database { fetched_at, fetched_unix, newest_unix, held, ..db.clone() });
@@ -534,6 +590,11 @@ impl Database {
 
     pub fn of_package<'a>(&'a self, ecosystem: &str, name: &str) -> impl Iterator<Item = &'a Advisory> {
         self.entries.by_package.get(&(ecosystem.to_string(), name.to_string())).into_iter().flatten().map(|&i| &self.entries.advisories[i])
+    }
+
+    #[cfg(test)]
+    pub fn all(&self) -> &[Advisory] {
+        &self.entries.advisories
     }
 
     /// (name, version) of a package that the test data call malicious.

@@ -131,6 +131,36 @@ fn deflate_and_its_limits() {
     }
 }
 
+/// Little input must not make much work.
+#[test]
+fn empty_blocks_and_shared_bytes_have_a_limit() {
+    // Ten bits each: not the last, fixed codes, the end sign; then a last one.
+    let blocks = |n: usize| {
+        let bits = (0..n).flat_map(|_| [0, 1, 0, 0, 0, 0, 0, 0, 0, 0]).chain([1, 1, 0, 0, 0, 0, 0, 0, 0, 0]).collect::<Vec<u8>>();
+        bits.chunks(8).map(|c| c.iter().enumerate().fold(0, |b, (i, bit)| b | bit << i)).collect::<Vec<u8>>()
+    };
+    assert_eq!(inflate(&blocks(1000), 0), Ok(Vec::new()));
+    assert_eq!(inflate(&blocks(2000), 0), Err("too many empty blocks"));
+    // Five headers in a row; the extra field of each reaches to one content.
+    let text = [b'x'; 900];
+    let mut shared = Zip::new();
+    for i in 0..5usize {
+        let name = format!("A-{i}.json");
+        let before = shared.data.len();
+        shared = shared.file(&name, &name, 0, &text, &text, text.len());
+        shared.data.truncate(before + 38);
+        let extra = (38 * (4 - i)) as u16;
+        shared.data[before + 28..before + 30].copy_from_slice(&extra.to_le_bytes());
+    }
+    shared.data.extend_from_slice(&text);
+    assert!(read(&shared.end()).unwrap_err().contains("larger than itself"));
+    let honest = (0..5).fold(Zip::new(), |z, i| z.stored(&format!("A-{i}.json"), &text));
+    assert_eq!(read(&honest.end()).unwrap().len(), 5);
+    // Stored, and packed is not what comes out.
+    let lying = Zip::new().file("A.json", "A.json", 0, &[b' '; 500], b"", 0);
+    assert!(read(&lying.end()).unwrap_err().contains("not what"));
+}
+
 #[test]
 fn a_zip_file_is_read_and_a_lying_one_refused() {
     let text = b"hello world hello world hello world";
@@ -233,7 +263,7 @@ fn run(dir: &Dir, fake: &Fake, hour: i64) -> Result<bool, Vec<Problem>> {
 }
 
 fn run_with(dir: &Dir, fake: &Fake, hour: i64, accept_smaller: bool) -> Result<bool, Vec<Problem>> {
-    Updater { root: dir.0.clone(), origin: fake, now: at(hour), accept_smaller, ecosystems: &["crates.io"], least: &[("crates.io", 3)] }.run()
+    Updater { root: dir.0.clone(), origin: fake, now: at(hour), accept_smaller, ecosystems: &["crates.io"], least: &[("crates.io", 3)], well_known: &[] }.run()
 }
 
 fn load(dir: &Dir) -> Database {
@@ -360,7 +390,7 @@ fn an_interrupted_run_and_a_damaged_copy_are_cured() {
     assert_eq!(run(&d, &f, 2), Ok(true));
     assert_eq!((load(&d).ecosystems["crates.io"], load(&d).unreadable), (30, 0));
     assert!(!std::fs::read_dir(d.0.join("copies")).unwrap().flatten().any(|e| e.path().extension().is_some()));
-    let u = Updater { root: d.0.clone(), origin: &f, now: at(3), accept_smaller: false, ecosystems: &["crates.io"], least: &[] };
+    let u = Updater { root: d.0.clone(), origin: &f, now: at(3), accept_smaller: false, ecosystems: &["crates.io"], least: &[], well_known: &[] };
     let _held = u.lock().unwrap();
     assert_eq!(code(run(&d, &f, 3)), "busy");
 }
@@ -404,6 +434,104 @@ fn a_shorter_list_that_was_accepted_stays_accepted() {
     assert_eq!(run(&d, &f, 3), Ok(false));
 }
 
+/// An entry with this one range (JSON of the events) for its crate.
+fn ranged(f: &Fake, id: &str, modified: &str, krate: &str, events: &str) {
+    let text = format!(r#"{{"id":"{id}","modified":"{modified}","affected":[{{"package":{{"ecosystem":"crates.io","name":"{krate}"}},"ranges":[{{"type":"SEMVER","events":[{events}]}}]}}]}}"#);
+    f.entries.borrow_mut().insert(id.to_string(), (modified.to_string(), text));
+}
+
+/// Every entry still says something, and nearly nothing.
+#[test]
+fn many_entries_that_say_less_are_not_taken() {
+    let (d, f) = (Dir::new(), Fake::with(100));
+    run(&d, &f, 0).unwrap();
+    let whole = f.entries.borrow().clone();
+    let now = "2026-12-24T01:00:00Z";
+    type Rewrite = fn(&Fake, &str);
+    let ways: [Rewrite; 5] = [
+        |f, id| ranged(f, id, "2026-12-24T01:00:00Z", &format!("crate-{id}"), r#"{"introduced":"0"},{"fixed":"0.0.1"}"#),
+        |f, id| ranged(f, id, "2026-12-24T01:00:00Z", "another", r#"{"introduced":"0"},{"fixed":"9.0.0"}"#),
+        |f, id| ranged(f, id, "2026-12-24T01:00:00Z", &format!("crate-{id}"), r#"{"introduced":"0"},{"fixed":"nonsense"}"#),
+        |f, id| f.set(id, "2026-12-24T01:00:00Z", r#""database_specific":{"informational":"unmaintained"},"#),
+        // Guard cannot read it; the updater's own look at it can.
+        |f, id| f.set(id, "2026-12-24T01:00:00Z", r#""aliases":["not an id"],"#),
+    ];
+    for (n, rewrite) in ways.iter().enumerate() {
+        whole.keys().take(21).for_each(|id| rewrite(&f, id));
+        assert_eq!(code(run(&d, &f, 1)), "rewritten", "{n}");
+        assert_eq!(load(&d).of_package("crates.io", "crate-T-1").count(), 1);
+        *f.entries.borrow_mut() = whole.clone();
+    }
+    // As many that say the same or more are an ordinary day.
+    whole.keys().take(60).for_each(|id| ranged(&f, id, now, &format!("crate-{id}"), r#"{"introduced":"0"},{"fixed":"9.0.1"}"#));
+    assert_eq!(run(&d, &f, 1), Ok(true));
+    assert!(last_outcome(&d.0.join(CURRENT)).unwrap().less.is_empty());
+}
+
+/// A few each hour come to the same.
+#[test]
+fn entries_that_say_less_are_counted_for_a_month() {
+    let (d, f) = (Dir::new(), Fake::with(100));
+    run(&d, &f, 0).unwrap();
+    let narrow = |from: usize, hour: i64| (from..from + 8).for_each(|i| ranged(&f, &format!("T-{i}"), &format!("{}Z", &clock::stored(at(hour))[..19]), &format!("crate-T-{i}"), r#"{"introduced":"0"},{"fixed":"1.0.0"}"#));
+    let less = |d: &Dir| last_outcome(&d.0.join(CURRENT)).unwrap().less.get("crates.io").copied();
+    narrow(0, 1);
+    assert_eq!(run(&d, &f, 1), Ok(true));
+    // A run without news, and one that fails, forget nothing.
+    assert_eq!(run(&d, &f, 2), Ok(false));
+    *f.broken.borrow_mut() = Some("no route");
+    assert!(run(&d, &f, 3).is_err());
+    *f.broken.borrow_mut() = None;
+    assert_eq!(less(&d), Some(8));
+    narrow(8, 4);
+    assert_eq!(run(&d, &f, 4), Ok(true));
+    narrow(16, 5);
+    assert_eq!(code(run(&d, &f, 5)), "rewritten");
+    assert_eq!(less(&d), Some(16));
+    // Looked at and accepted: from there on it counts anew.
+    assert_eq!(run_with(&d, &f, 6, true), Ok(true));
+    assert_eq!(less(&d), None);
+    narrow(24, 7);
+    assert_eq!(run(&d, &f, 7), Ok(true));
+    // After a month they are ordinary changes of long ago.
+    narrow(32, 7 + 31 * 24);
+    assert_eq!(run(&d, &f, 7 + 31 * 24), Ok(true));
+    assert_eq!(less(&d), Some(8));
+}
+
+#[test]
+fn what_says_less_and_what_does_not() {
+    let entry = |rest: &str| database::parse_advisory(format!(r#"{{"id":"T-1","modified":"2026-12-24T01:00:00Z",{rest}}}"#).as_bytes()).unwrap();
+    let ranges = |events: &[&str]| entry(&format!(r#""affected":[{{"package":{{"ecosystem":"crates.io","name":"a"}},"ranges":[{}]}}]"#, events.iter().map(|e| format!(r#"{{"type":"SEMVER","events":[{e}]}}"#)).collect::<Vec<_>>().join(",")));
+    let (zero, open) = (r#"{"introduced":"0"},{"fixed":"2.0.0"}"#, r#"{"introduced":"0"}"#);
+    let old = ranges(&[zero]);
+    for less in [
+        &[r#"{"introduced":"0"},{"fixed":"1.9.9"}"#][..],
+        &[r#"{"introduced":"0.0.1"},{"fixed":"2.0.0"}"#],
+        &[r#"{"introduced":"0"},{"fixed":"1.0.0"}"#, r#"{"introduced":"1.0.1"},{"fixed":"2.0.0"}"#],
+        &[r#"{"introduced":"0"},{"last_affected":"1.9.9"}"#],
+        &[r#"{"introduced":"5.0.0"}"#],
+        &[],
+    ] {
+        assert!(check::says_less(&old, &ranges(less)), "{less:?}");
+    }
+    for same in [&[zero][..], &[open], &[r#"{"introduced":"0"},{"fixed":"1.0.0"}"#, r#"{"introduced":"1.0.0"},{"fixed":"2.0.0"}"#], &[r#"{"introduced":"0"},{"last_affected":"2.0.0"}"#]] {
+        assert!(!check::says_less(&old, &ranges(same)), "{same:?}");
+    }
+    // The first repaired version looks like a rewritten entry.
+    assert!(check::says_less(&ranges(&[open]), &old));
+    // Listed versions, commits, and the word "malicious".
+    let listed = |v: &str| entry(&format!(r#""aliases":["MAL-2026-1"],"affected":[{{"package":{{"ecosystem":"crates.io","name":"a"}},"versions":[{v}]}}]"#));
+    assert!(check::says_less(&listed(r#""1.0.0","1.0.1""#), &listed(r#""1.0.0""#)));
+    assert!(!check::says_less(&listed(r#""1.0.0""#), &listed(r#""1.0.0","1.0.1""#)));
+    let mut renamed = listed(r#""1.0.0""#);
+    renamed.aliases.clear();
+    assert!(check::says_less(&listed(r#""1.0.0""#), &renamed));
+    let git = |c: &str| entry(&format!(r#""affected":[{{"ranges":[{{"type":"GIT","repo":"https://example.invalid/r","events":[{{"introduced":"{c}"}}]}}]}}]"#));
+    assert!(check::says_less(&git(&"a".repeat(40)), &git(&"b".repeat(40))));
+    assert!(!check::says_less(&git(&"a".repeat(40)), &git(&"a".repeat(40))));
+}
+
 /// Listed as changed, and the file is missing, old or not readable.
 #[test]
 fn entries_that_could_not_be_had_are_counted() {
@@ -417,6 +545,59 @@ fn entries_that_could_not_be_had_are_counted() {
     *f.late.borrow_mut() = None;
     run(&d, &f, 2).unwrap();
     assert!(last_outcome(&d.0.join(CURRENT)).unwrap().waiting.is_empty());
+}
+
+/// Listed and never given out: the copy grows old from the first look on, though
+/// other entries still change. A later id does not start the time anew.
+#[test]
+fn a_change_that_is_kept_back_makes_the_copy_old() {
+    let (d, f) = (Dir::new(), Fake::with(30));
+    run(&d, &f, 0).unwrap();
+    let list = |f: &Fake, hidden: &[(&str, &str)]| {
+        let shown: String = f.entries.borrow().iter().map(|(id, e)| format!("{},{id}\n", e.0)).collect();
+        *f.list.borrow_mut() = Some(shown + &hidden.iter().map(|(id, at)| format!("{at},{id}\n")).collect::<String>());
+    };
+    list(&f, &[("T-900", "2026-12-24T01:00:00Z")]);
+    assert_eq!(run(&d, &f, 1), Ok(false));
+    f.set("T-3", "2026-12-25T16:00:00Z", "");
+    list(&f, &[("T-900", "2026-12-24T01:00:00Z"), ("T-901", "2026-12-25T10:00:00Z")]);
+    assert_eq!(run(&d, &f, 41), Ok(true));
+    assert_eq!(run(&d, &f, 42), Ok(false));
+    assert_eq!(load(&d).fetched_at, "2026-12-24T01:00:00Z");
+    assert_eq!(last_outcome(&d.0.join(CURRENT)).unwrap().waiting["crates.io"], 2);
+    // The first one comes: now it is as old as the second.
+    f.set("T-900", "2026-12-24T01:00:00Z", "");
+    list(&f, &[("T-901", "2026-12-25T10:00:00Z")]);
+    assert_eq!(run(&d, &f, 43), Ok(true));
+    assert_eq!(load(&d).fetched_at, "2026-12-25T17:00:00Z");
+    *f.list.borrow_mut() = None;
+    run(&d, &f, 44).unwrap();
+    assert_eq!(load(&d).fetched_at, "2026-12-25T20:00:00Z");
+}
+
+#[test]
+fn the_newest_entry_is_one_that_says_something() {
+    let (d, f) = (Dir::new(), Fake::with(30));
+    f.set("T-5", "2026-12-20T00:00:00Z", r#""withdrawn":"2026-12-20T00:00:00Z","#);
+    run(&d, &f, 0).unwrap();
+    assert_eq!(load(&d).newest_unix, Some(clock::parse_stored("2026-12-01T10:00:00Z").unwrap().as_second()));
+    // A range without a beginning says nothing.
+    let (_, known) = facts(br#"{"id":"T-1","modified":"2026-12-24T01:00:00Z","affected":[{"ranges":[{"type":"SEMVER","events":[{"fixed":"1.0.0"}]}]}]}"#).unwrap();
+    assert!(!known.active);
+}
+
+/// Before a first copy there is nothing to compare with.
+#[test]
+fn a_first_copy_has_to_know_old_advisories() {
+    let known = [("T-1", "crate-T-1", "1.0.0"), ("T-2", "crate-T-2", "1.0.0"), ("T-3", "crate-T-3", "1.0.0"), ("T-4", "crate-T-4", "1.0.0")];
+    let first = |rewritten: usize, accept_smaller: bool| {
+        let (d, f) = (Dir::new(), Fake::with(30));
+        (1..=rewritten).for_each(|i| ranged(&f, &format!("T-{i}"), "2026-12-01T10:00:00Z", &format!("crate-T-{i}"), r#"{"introduced":"0"},{"fixed":"0.0.1"}"#));
+        Updater { root: d.0.clone(), origin: &f, now: at(0), accept_smaller, ecosystems: &["crates.io"], least: &[], well_known: &known }.run()
+    };
+    assert_eq!((first(0, false), first(2, false)), (Ok(true), Ok(true)));
+    assert_eq!(code(first(3, false)), "rewritten");
+    assert_eq!(first(3, true), Ok(true));
 }
 
 /// Two sources: `crates.io` cannot be reached, `Debian` can.
@@ -440,7 +621,7 @@ impl Origin for Two<'_> {
 }
 
 fn run_two(dir: &Dir, origin: &dyn Origin, hour: i64) -> Result<bool, Vec<Problem>> {
-    Updater { root: dir.0.clone(), origin, now: at(hour), accept_smaller: false, ecosystems: &["crates.io", "Debian"], least: &[] }.run()
+    Updater { root: dir.0.clone(), origin, now: at(hour), accept_smaller: false, ecosystems: &["crates.io", "Debian"], least: &[], well_known: &[] }.run()
 }
 
 /// The copy that the server reads never loses a source, whatever else is broken.
@@ -469,6 +650,14 @@ fn a_copy_with_an_unreadable_index_keeps_all_its_sources() {
     assert_eq!((db.ecosystems.len(), db.fetched_at.as_str()), (2, "2026-12-24T00:00:00Z"));
     assert_eq!(run_two(&d, &Two(&f), 2), Ok(true));
     assert_eq!(load(&d).ecosystems.len(), 2);
+}
+
+/// Nothing of what is compared: that is no copy with nothing in it.
+#[test]
+fn a_first_copy_without_the_compared_source_is_missing() {
+    let (d, f) = (Dir::new(), Fake::with(30));
+    assert!(run_two(&d, &Half(&f), 0).is_err());
+    assert!(matches!(Database::load_with(&d.0.join(CURRENT), &Limits::compared()), Err(database::DbError::Missing(_))));
 }
 
 /// A real HTTP answer of each kind, over plain http on this computer.
@@ -536,4 +725,53 @@ fn real_archive() {
     });
     println!("{n:?} files, {bytes} bytes, {unread} not entries, {:?}", start.elapsed());
     assert!(n.is_ok() && unread == 0);
+}
+
+/// `KOVAL_GUARD_COPY=<copy>`: an honest copy knows all of them.
+#[test]
+#[ignore = "needs a downloaded copy"]
+fn the_well_known_ones_are_in_a_real_copy() {
+    let Some(copy) = std::env::var_os("KOVAL_GUARD_COPY") else { return };
+    let db = Database::load_with(Path::new(&copy), &Limits::compared()).unwrap();
+    for (id, name, version) in WELL_KNOWN {
+        assert!(check::finds(&db, id, name, version), "{id}");
+    }
+}
+
+/// The folder belongs to another user than the server: what stands there is
+/// asked about once it is open, and `current` leads nowhere else.
+#[test]
+fn a_pipe_or_a_link_out_of_the_folder_is_no_copy() {
+    let (d, f) = (Dir::new(), Fake::with(30));
+    run(&d, &f, 0).unwrap();
+    let current = d.0.join(CURRENT);
+    // What was opened stays, though another folder takes its name; and a source
+    // that is a link is none.
+    let held = database::Folder::open(&current).unwrap();
+    let copy = current.canonicalize().unwrap();
+    std::fs::rename(&copy, d.0.join("copies/away")).unwrap();
+    std::fs::create_dir(&copy).unwrap();
+    assert!(held.at().join(MANIFEST).exists() && !copy.join(MANIFEST).exists());
+    std::fs::remove_dir(&copy).unwrap();
+    std::fs::rename(d.0.join("copies/away"), &copy).unwrap();
+    std::fs::rename(copy.join("crates.io"), d.0.join("copies/elsewhere")).unwrap();
+    std::os::unix::fs::symlink(d.0.join("copies/elsewhere"), copy.join("crates.io")).unwrap();
+    assert!(matches!(Database::load(&current), Err(database::DbError::Damaged(w)) if w.contains("not a directory") && !w.contains("/proc/")));
+    std::fs::remove_file(copy.join("crates.io")).unwrap();
+    std::fs::rename(d.0.join("copies/elsewhere"), copy.join("crates.io")).unwrap();
+    let pipe = std::ffi::CString::new(d.0.join("pipe").to_str().unwrap()).unwrap();
+    // SAFETY: a path that ends in a zero byte.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    std::os::unix::fs::symlink(d.0.join(RESULT), d.0.join("link")).unwrap();
+    for name in ["pipe", "link", "copies"] {
+        assert!(database::read_bounded(&d.0.join(name), 100).unwrap_err().contains("not a regular file"), "{name}");
+    }
+    let other = Dir::new();
+    std::fs::remove_file(&current).unwrap();
+    std::fs::rename(&copy, other.0.join("copy")).unwrap();
+    std::os::unix::fs::symlink(other.0.join("copy"), &current).unwrap();
+    let why = Database::load(&current).unwrap_err();
+    assert!(matches!(&why, database::DbError::Missing(w) if w.contains("leads out")), "{why:?}");
+    // A plain folder, as `advisories-check` takes one.
+    assert!(Database::load(&other.0.join("copy")).is_ok());
 }
