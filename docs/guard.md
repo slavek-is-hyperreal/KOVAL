@@ -74,6 +74,10 @@ version are compared, and the build shows it as "possibly vulnerable". A new bui
 Your webhooks get `guard.alert`, once for each comparison that opened alerts ([api.md](api.md#guard)). Builds from before Guard have
 no list; `koval guard status` counts them.
 
+**What is kept.** The newest build for every machine and target keeps its list however old it is. A build that a newer one replaced, or that
+failed, loses its list and its verdict here after 180 days; the signed statement of the build and the event log keep the verdict. Alerts that are over
+are removed after a year.
+
 ## What is compared
 
 | Part | How | |

@@ -777,6 +777,35 @@ fn administrators_get_a_message_when_a_finding_is_taken_back() {
     assert_eq!(known::taken_back(&conn.lock().unwrap()).unwrap().len(), 1);
 }
 
+/// Old lists go, but never that of the newest build: an alert hangs on it.
+#[test]
+fn old_lists_are_removed_and_the_newest_builds_stay() {
+    let c = case(Policy::Warn, KNOWN);
+    let conn = &c.server.state.conn;
+    let url = project(&c.dir.0, &[VULNERABLE], "");
+    let (first, failed, newest) = (c.built(&url), c.run(&url, json!({})).0, c.built(&url));
+    let other = c.built(&project(&c.dir.0, &[FIXED], ""));
+    c.tick();
+    let count = |sql: &str| -> i64 { conn.lock().unwrap().query_row(sql, [], |r| r.get(0)).unwrap() };
+    let at = |job: &str, days: i64| conn.lock().unwrap().execute("UPDATE jobs SET finished_at = ?2 WHERE id = ?1", [job, &crate::clock::stored(crate::clock::now() - crate::clock::secs(86_400 * days))]).unwrap();
+    [(&first, 400), (&failed, 399), (&newest, 398), (&other, 500)].iter().for_each(|(job, days)| drop(at(job, *days)));
+    assert_eq!(alerts::clean_up(conn, crate::clock::now()).unwrap(), 2);
+    let left = |job: &str| store::reports(&conn.lock().unwrap(), job).unwrap().is_some();
+    assert_eq!([&first, &failed, &newest, &other].map(|j| left(j)), [false, false, true, true]);
+    assert_eq!(count("SELECT COUNT(*) FROM guard_lists"), 2);
+    c.tick();
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), None)], "the alert stays open");
+    // A young one stays though it was replaced; a list that nobody has goes.
+    let young = c.built(&url);
+    c.built(&url);
+    at(&young, 10);
+    assert_eq!(alerts::clean_up(conn, crate::clock::now()).unwrap(), 1, "only the one from before");
+    assert!(left(&young) && !left(&newest));
+    conn.lock().unwrap().execute("UPDATE guard_alerts SET closed_at = '2020-01-01T00:00:00+00:00'", []).unwrap();
+    alerts::clean_up(conn, crate::clock::now()).unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM guard_alerts"), 0);
+}
+
 /// `KOVAL_GUARD_MANY=5000`: how long a comparison of so many builds takes, and
 /// for how long at a time the database is held.
 #[test]
@@ -834,6 +863,9 @@ fn many_builds() {
     timed("new data");
     c.built(&project(&c.dir.0, &[FIXED], ""));
     timed("one more build of another program");
+    conn.lock().unwrap().execute("UPDATE jobs SET finished_at = '2020-01-01T00:00:00+00:00' WHERE id LIKE 'job-%'", []).unwrap();
+    let start = std::time::Instant::now();
+    println!("MANY removed {} old ones: {:?}", alerts::clean_up(&conn, crate::clock::now()).unwrap(), start.elapsed());
     done.store(true, std::sync::atomic::Ordering::Relaxed);
     println!("MANY the longest wait for the database: {:?}", waiting.join().unwrap());
 }

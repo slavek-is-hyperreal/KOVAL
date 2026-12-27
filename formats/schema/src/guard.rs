@@ -209,7 +209,8 @@ pub struct GuardStatus {
     pub last_update: Option<GuardUpdate>,
     /// Since when the stored builds are compared with the present data.
     pub builds_compared_at: Option<String>,
-    /// Finished builds of the caller from before Guard: nothing is known of their parts.
+    /// Finished builds of the caller without a list of parts: from before Guard, or
+    /// old and replaced by newer ones.
     pub builds_without_list: usize,
     /// Open alerts of the caller.
     pub open_alerts: usize,

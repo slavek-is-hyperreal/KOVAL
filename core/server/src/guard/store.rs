@@ -22,7 +22,9 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             now_at TEXT,
             FOREIGN KEY(job_id) REFERENCES jobs(id) ON DELETE CASCADE,
             FOREIGN KEY(list) REFERENCES guard_lists(digest)
-         );",
+         );
+         CREATE INDEX IF NOT EXISTS idx_guard_jobs_list ON guard_jobs(list);
+         CREATE INDEX IF NOT EXISTS idx_guard_jobs_program ON guard_jobs(project);",
     )?;
     super::exceptions::migrate(conn)?;
     super::known::migrate(conn)?;

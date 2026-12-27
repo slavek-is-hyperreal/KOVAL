@@ -83,6 +83,11 @@ fn finished(conn: &Mutex<Connection>, (owner, program): &Whose) -> Result<Vec<Bu
     Ok(built.collect())
 }
 
+/// The newest build for each machine and target.
+fn newest_of(all: &[Built]) -> BTreeMap<(&str, Option<&str>), &Built> {
+    all.iter().map(|b| ((b.build.machine.as_str(), b.build.target.as_deref()), b)).collect()
+}
+
 fn names(f: &GuardFinding) -> impl Iterator<Item = &String> {
     std::iter::once(&f.id).chain(&f.aliases)
 }
@@ -263,10 +268,7 @@ impl Message {
 fn compare(guard: &Guard, conn: &Mutex<Connection>, whose: &Whose, all_builds: bool) -> Result<Vec<GuardAlert>, rusqlite::Error> {
     let (owner, program) = whose;
     let all = finished(conn, whose)?;
-    let mut newest: BTreeMap<(&str, Option<&str>), &Built> = BTreeMap::new();
-    for b in &all {
-        newest.insert((&b.build.machine, b.build.target.as_deref()), b);
-    }
+    let newest = newest_of(&all);
     let looked_at: Vec<&Built> = if all_builds { all.iter().collect() } else { newest.values().copied().collect() };
     let allowed = exceptions::for_program(&locked(conn), *owner, program)?;
     // The same parts are compared once.
@@ -402,18 +404,69 @@ fn note_today(conn: &Connection, job: &str, Whole { report: now, undecided }: &W
     Ok(())
 }
 
+/// So long a build that a newer one replaced keeps its verdict and its list.
+const KEEP_DAYS: i64 = 180;
+/// So long an alert that is over is kept.
+const KEEP_CLOSED_DAYS: i64 = 365;
+
+/// Removes what nobody compares any more: the lists and verdicts of builds from
+/// before [`KEEP_DAYS`] that a newer build for the same machine and target
+/// replaced, or that did not succeed. The newest builds stay however old they
+/// are: their alerts depend on them. The signed statement and the event log keep
+/// the verdict of every build.
+pub fn clean_up(conn: &Mutex<Connection>, now: clock::Timestamp) -> Result<usize, rusqlite::Error> {
+    let before = |days: i64| clock::stored(now - clock::secs(86_400 * days));
+    let old = before(KEEP_DAYS);
+    let mut gone: Vec<String> = locked(conn)
+        .prepare("SELECT job_id FROM guard_jobs JOIN jobs ON id = job_id WHERE finished_at < ?1 AND (status <> 'done' OR json_extract(report, '$.policy') = 'off')")?
+        .query_map([&old], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let programs: Vec<Whose> = marks(&locked(conn), "")?.into_keys().collect();
+    for whose in programs {
+        let all = finished(conn, &whose)?;
+        let newest: HashSet<&str> = newest_of(&all).values().map(|b| b.build.job.as_str()).collect();
+        let replaced = all.iter().filter(|b| b.build.finished_at.as_ref().is_some_and(|at| *at < old) && !newest.contains(b.build.job.as_str()));
+        gone.extend(replaced.map(|b| b.build.job.clone()));
+    }
+    for some in gone.chunks(BATCH) {
+        let conn = locked(conn);
+        let tx = conn.unchecked_transaction()?;
+        for job in some {
+            tx.execute("DELETE FROM guard_jobs WHERE job_id = ?1", [job])?;
+        }
+        tx.commit()?;
+    }
+    let conn = locked(conn);
+    conn.execute("DELETE FROM guard_lists WHERE NOT EXISTS (SELECT 1 FROM guard_jobs WHERE list = digest)", [])?;
+    conn.execute("DELETE FROM guard_alerts WHERE closed_at < ?1", [before(KEEP_CLOSED_DAYS)])?;
+    conn.execute("DELETE FROM guard_known WHERE gone_at < ?1", [before(KEEP_DAYS)])?;
+    Ok(gone.len())
+}
+
 /// Looks for a new copy and for changes, for as long as the server runs.
 pub fn watch(guard: Arc<Guard>, conn: Arc<Mutex<Connection>>) {
     let runtime = tokio::runtime::Handle::current();
-    std::thread::spawn(move || loop {
-        match tick(&guard, &conn) {
-            Ok(messages) => {
-                for m in messages {
-                    m.send(&runtime);
+    std::thread::spawn(move || {
+        let mut cleaned: Option<clock::Date> = None;
+        loop {
+            match tick(&guard, &conn) {
+                Ok(messages) => {
+                    for m in messages {
+                        m.send(&runtime);
+                    }
                 }
+                Err(e) => eprintln!("Guard: the stored builds could not be compared: {e}"),
             }
-            Err(e) => eprintln!("Guard: the stored builds could not be compared: {e}"),
+            // Once a day, and after each start.
+            if cleaned != Some(clock::today()) {
+                match clean_up(&conn, clock::now()) {
+                    Ok(0) => {}
+                    Ok(n) => println!("Guard: removed the lists of parts of {n} old builds.\nGuard: usunięto listy części starych budowań: {n}."),
+                    Err(e) => eprintln!("Guard: old lists of parts could not be removed: {e}"),
+                }
+                cleaned = Some(clock::today());
+            }
+            std::thread::sleep(std::time::Duration::from_secs(20));
         }
-        std::thread::sleep(std::time::Duration::from_secs(20));
     });
 }

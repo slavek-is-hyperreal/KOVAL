@@ -415,7 +415,7 @@ fn status(s: &GuardStatus, p: Painter) -> String {
         own_things(own, p, &mut line);
     }
     if s.builds_without_list > 0 {
-        line(word!("Builds:"), tr!("{count} of your builds are from before Guard; nothing is known about their parts", count = s.builds_without_list));
+        line(word!("Builds:"), tr!("{count} of your builds have no list of parts here: they are from before Guard, or old and replaced by newer ones", count = s.builds_without_list));
     }
     out
 }
