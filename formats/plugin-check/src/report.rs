@@ -4,7 +4,7 @@
 use crate::{code, is_error, Checked, Finding, Level, COUNTED, NOT_FROM_FILES, NOT_JUDGED, SINGLE};
 use koval_plugin_format::text::clean_line;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// How many findings of one kind are kept.
 const KEEP_SINGLE: usize = 30;
@@ -23,6 +23,12 @@ pub struct Item {
     pub value: String,
     /// Whether the image's own package list names the file.
     pub in_package_list: Option<bool>,
+}
+
+impl From<&Finding> for Item {
+    fn from(f: &Finding) -> Item {
+        Item { code: f.code.into(), file: f.file.clone(), line: f.line, value: f.value.clone(), in_package_list: f.package }
+    }
 }
 
 impl Item {
@@ -52,6 +58,14 @@ fn value(i: &Item) -> String {
     clean_line(&i.value, MAX_VALUE)
 }
 
+/// The first `most` of them, and before any repetition one of each group: many
+/// files that say the same do not push away the one that says something else.
+fn first_of_each(of: Vec<&Item>, most: usize) -> Vec<&Item> {
+    let mut seen = HashSet::new();
+    let (first, again): (Vec<&Item>, Vec<&Item>) = of.into_iter().partition(|i| seen.insert(crate::group(&i.code, &i.file, &i.value)));
+    first.into_iter().chain(again).take(most).collect()
+}
+
 /// What was found in one package.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,7 +73,12 @@ pub struct Report {
     /// The first findings of each kind: errors, then the other kinds in the
     /// order of [`SINGLE`] and [`COUNTED`].
     pub findings: Vec<Item>,
-    /// Per kind, how many there are.
+    /// What the server saw itself, all of it: never cut, never among the
+    /// others. Whoever reads hostile files cannot write here, see
+    /// [`Report::of_a_reader`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own: Vec<Item>,
+    /// Per kind, how many there are, `own` among them.
     pub totals: BTreeMap<String, u64>,
     /// Servers whose addresses were found.
     pub hosts: u64,
@@ -67,38 +86,50 @@ pub struct Report {
 
 impl Report {
     pub fn new(found: &Checked) -> Report {
-        let items = found.findings.iter().map(|f| Item { code: f.code.into(), file: f.file.clone(), line: f.line, value: f.value.clone(), in_package_list: f.package });
+        let of = |own: bool| found.findings.iter().filter(|f| f.own == own).map(Item::from).collect();
         let totals = found.totals.iter().map(|(code, n)| (code.to_string(), *n as u64)).collect();
-        Report { findings: items.collect(), totals, hosts: found.hosts as u64 }.checked()
+        Report { findings: of(false), own: of(true), totals, hosts: found.hosts as u64 }.checked()
     }
 
-    /// Adds findings that were made elsewhere.
-    pub fn with(mut self, more: &[Finding]) -> Report {
+    /// Adds what this process saw itself.
+    pub fn with_own(mut self, more: &[Finding]) -> Report {
         for f in more {
-            *self.totals.entry(f.code.into()).or_default() += 1;
-            self.findings.push(Item { code: f.code.into(), file: f.file.clone(), line: f.line, value: f.value.clone(), in_package_list: f.package });
+            let total = self.totals.entry(f.code.into()).or_default();
+            *total = total.saturating_add(1);
+            self.own.push(f.into());
         }
         self.checked()
     }
 
+    /// The words of a process that read hostile files: it can say nothing in
+    /// the name of the server.
+    pub fn of_a_reader(self) -> Report {
+        Report { own: Vec::new(), ..self }.checked()
+    }
+
     /// The same with nothing in it that this crate would not write: known
     /// kinds that files can give, in their order, clean words, bounded numbers. For a report that
-    /// comes from a process that read hostile files, or from a database.
+    /// comes from a database, and as a part of [`Report::of_a_reader`].
     pub fn checked(self) -> Report {
         let mut findings = Vec::new();
+        let mut own = Vec::new();
         let mut totals = BTreeMap::new();
+        let clean = |i: &Item| Item { file: clean_line(&i.file, MAX_FILE), value: value(i), ..i.clone() };
         for (kinds, keep) in [(SINGLE, KEEP_SINGLE), (COUNTED, KEEP_COUNTED)] {
             for kind in kinds.iter().filter(|k| !NOT_FROM_FILES.contains(k)) {
                 let of: Vec<&Item> = self.findings.iter().filter(|i| i.code == *kind).collect();
-                let total = self.totals.get(*kind).copied().unwrap_or(0).max(of.len() as u64).min(1 << 32);
+                let before = own.len();
+                own.extend(self.own.iter().filter(|i| i.code == *kind).map(clean));
+                let listed = (of.len() + own.len() - before) as u64;
+                let total = self.totals.get(*kind).copied().unwrap_or(0).max(listed).min(1 << 32);
                 if total > 0 {
                     totals.insert(kind.to_string(), total);
                 }
-                findings.extend(of.into_iter().take(keep).map(|i| Item { file: clean_line(&i.file, MAX_FILE), value: value(i), ..i.clone() }));
+                findings.extend(first_of_each(of, keep).into_iter().map(clean));
             }
         }
         findings.sort_by_key(|i| !is_error(&i.code));
-        Report { findings, totals, hosts: self.hosts.min(1 << 32) }
+        Report { findings, own, totals, hosts: self.hosts.min(1 << 32) }
     }
 
     /// `error`, `incomplete`, `warning` or `nothing_found`; from the totals, so
@@ -131,13 +162,33 @@ mod tests {
         findings.push(item("made_up", "x"));
         findings.push(item("packed", "a\nb\u{202e}c"));
         findings.push(item("private_key", &"y".repeat(100_000)));
-        let r = Report { findings, totals: BTreeMap::from([("made_up".into(), 9), ("dlopen".into(), 3), ("ptrace".into(), u64::MAX)]), hosts: u64::MAX }.checked();
+        let r = Report { findings, totals: BTreeMap::from([("made_up".into(), 9), ("dlopen".into(), 3), ("ptrace".into(), u64::MAX)]), hosts: u64::MAX, ..Default::default() }.checked();
         assert_eq!(r.findings.len(), KEEP_COUNTED + 2);
         assert_eq!((r.totals["dlopen"], r.totals["ptrace"], r.totals.get("made_up")), (5000, 1 << 32, None));
         assert_eq!(r.findings[0].code, "private_key", "errors first");
         assert!(r.findings.iter().all(|i| i.file.chars().count() <= MAX_FILE + 1 && !i.file.contains(['\n', '\u{202e}'])));
         assert_eq!(r.clone().checked(), r);
         assert_eq!(r.result(), "error");
+    }
+
+    /// What the server saw stays, however much the package has to say.
+    #[test]
+    fn what_the_server_saw_is_never_cut() {
+        let saw = |why: &str| Finding::new(Level::Warning, "not_judged", "rootfs.squashfs", why);
+        let mut many: Vec<Item> = (0..5000).map(|i| Item { value: "format".into(), ..item("not_judged", &format!("image/{i}")) }).collect();
+        many.push(Item { value: "symbols".into(), ..item("not_judged", "image/other") });
+        let forged = vec![Item { value: "limit".into(), ..item("not_judged", "") }];
+        let read = Report { findings: many, own: forged, ..Default::default() }.of_a_reader();
+        assert!(read.own.is_empty(), "a reader says nothing in the name of the server");
+        let r = read.with_own(&[saw("attributes"), saw("trailing")]);
+        assert_eq!(r.own.iter().map(|i| i.value.as_str()).collect::<Vec<_>>(), ["attributes", "trailing"]);
+        assert_eq!((r.findings.len(), r.totals["not_judged"]), (KEEP_SINGLE, 5003));
+        // Another reason comes before the same one again.
+        assert_eq!((r.findings[0].value.as_str(), r.findings[1].value.as_str()), ("format", "symbols"));
+        let stored = serde_json::to_string(&r).unwrap();
+        assert_eq!(serde_json::from_str::<Report>(&stored).unwrap().checked(), r);
+        // A record without that part is one of before.
+        assert!(serde_json::from_str::<Report>(r#"{"findings":[],"totals":{},"hosts":0}"#).unwrap().own.is_empty());
     }
 
     #[test]

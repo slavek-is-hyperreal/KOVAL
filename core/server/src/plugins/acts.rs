@@ -240,7 +240,7 @@ fn authorize_state(tx: &Connection, digest: &str, grants: &Grants) -> Result<Val
         "reports": m.permission("findings.write") || m.api.routes.iter().any(|r| r.answer != Answer::File),
         "actions": m.api.actions, "grants_before": row.grants, "grants": grants,
         "resources": m.resources, "language": m.language, "provides": m.provides, "scanner": m.scanner, "settings": m.settings,
-        "routes": m.api.routes, "renderers": m.renderers, "license": m.license,
+        "entry": m.entry, "commands": m.commands, "routes": m.api.routes, "renderers": m.renderers, "license": m.license,
         "findings": found(tx, digest)?, "findings_in_use": match &in_use { Some(r) => found(tx, &r.digest)?, None => Value::Null },
         "in_use": in_use.map(|r| json!({"digest": r.digest, "version": r.version, "grants": r.grants})), "difference": difference,
     }))
@@ -261,10 +261,12 @@ fn found(tx: &Connection, digest: &str) -> Result<Value, Refused> {
         .filter(|i| {
             let n = named.entry(&i.code).or_default();
             *n += 1;
-            !COUNTED.contains(&i.code.as_str()) && *n <= if is_error(&i.code) { NAMED_ERRORS } else { NAMED }
+            // What is not examined at all is named as far as it is kept.
+            let most = if is_error(&i.code) { NAMED_ERRORS } else if i.code == "c_library" { usize::MAX } else { NAMED };
+            !COUNTED.contains(&i.code.as_str()) && *n <= most
         })
         .collect();
-    Ok(json!({"sha384": sha384, "result": report.result(), "totals": report.totals, "hosts": report.hosts, "first": first}))
+    Ok(json!({"sha384": sha384, "result": report.result(), "totals": report.totals, "hosts": report.hosts, "own": report.own, "first": first}))
 }
 
 fn check_policy(tx: &Connection, policy: &Policy) -> Result<(), Refused> {
@@ -410,6 +412,7 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
             ("permissions_gone", text!("It no longer asks for: {what}", what = list("permissions_gone"))),
             ("actions_new", text!("NEW, its interface can also: {what}", what = list("actions_new"))),
             ("actions_wider", text!("NEW, until now only for one's own things, now FOR THINGS OF ALL PEOPLE: {what}", what = list("actions_wider"))),
+            ("routes_run_new", text!("NEW, a request to these addresses of its interface RUNS THE PLUGIN: {what}", what = list("routes_run_new"))),
             ("routes_new", text!("New or changed addresses of its interface: {what}", what = list("routes_new"))),
             ("actions_gone", text!("Its interface no longer has: {what}", what = list("actions_gone"))),
             ("other", text!("These parts of its manifest differ: {what}", what = list("other"))),
@@ -496,6 +499,11 @@ fn findings_text(state: &Value, out: &mut Vec<Text>) {
         Some(_) => text!("KOVAL looked into its files and found nothing."),
     });
     let total = |found: &Value, kind: &str| found["totals"][kind].as_u64().unwrap_or(0);
+    // What the server saw itself, before any word that comes from the files.
+    let own: Vec<Item> = Vec::deserialize(&found["own"]).unwrap_or_default();
+    for f in own.iter().filter_map(Item::finding) {
+        out.push(text!("KOVAL SAW ITSELF: {what}", what = say::sentence(&f)));
+    }
     let first: Vec<Item> = Vec::deserialize(&found["first"]).unwrap_or_default();
     let (errors, others): (Vec<&str>, Vec<&str>) = SINGLE.iter().partition(|k| is_error(k));
     for kind in errors.into_iter().chain(others) {
@@ -504,9 +512,9 @@ fn findings_text(state: &Value, out: &mut Vec<Text>) {
             let what = say::sentence(f);
             out.push(if is_error(kind) { text!("ERROR: {what}", what) } else { text!("WARNING: {what}", what) });
         }
-        let more = total(found, kind).saturating_sub(of.len() as u64);
+        let more = total(found, kind).saturating_sub((of.len() + own.iter().filter(|i| i.code == *kind).count()) as u64);
         if more > 0 {
-            out.push(text!("... and {count} more of the kind {kind}.", count = more, kind));
+            out.push(text!("... and {count} more of the kind {kind}. koval plugin check --all lists them.", count = more, kind));
         }
     }
     for kind in COUNTED {
@@ -543,11 +551,34 @@ fn manifest_text(state: &Value, out: &mut Vec<Text>) {
     if state["scanner"].is_object() {
         out.push(text!("It reads files of the types: {types}", types = join(&state["scanner"]["file_types"])));
     }
+    if let Some(entry) = state["entry"].as_str() {
+        out.push(text!("The program in its image that is started: {entry}, with: {commands}", entry, commands = join(&state["commands"])));
+    }
     for r in items(state, "routes") {
         let (address, needs) = (format!("{} {}", word(r, "method"), word(r, "path")), join(&r["needs"]));
         out.push(match r["job_access"]["action"].as_str() {
             Some(access) => text!("Its interface has the address {address}, for whoever has the rights: {needs}. IT USES THINGS OF A BUILD: {access}", address, needs, access),
             None => text!("Its interface has the address {address}, for whoever has the rights: {needs}", address, needs),
+        });
+        out.push(match word(r, "answer") {
+            "file" => text!("{address} gives a file of the package: {file}", address, file = word(r, "file")),
+            "result" if r["select"].is_null() => text!("{address} gives the recorded result of a build", address),
+            "result" => text!("{address} gives this part of the recorded result of a build: {part}", address, part = quoted(word(r, "select"))),
+            _ => text!("{address} RUNS THE PLUGIN with what is asked. This version of KOVAL does not do that yet.", address),
+        });
+        let limit = |name: &str| r["limits"][name].as_u64().map_or("-".to_string(), |n| n.to_string());
+        if r["limits"].is_object() {
+            out.push(text!("{address} has own limits: {seconds} seconds, a request of {request} KiB, an answer of {answer} KiB", address, seconds = limit("timeout_secs"), request = limit("request_kib"), answer = limit("answer_kib")));
+        }
+    }
+    for (key, s) in state["settings"].as_object().into_iter().flatten() {
+        let name = format!("{key}, {}", quoted(word(s, "name")));
+        let must = s["required"] != false;
+        out.push(match (word(s, "type"), must) {
+            ("secret", true) => text!("It NEEDS A SECRET from you: {name}", name),
+            ("secret", false) => text!("You can give it A SECRET: {name}", name),
+            (_, true) => text!("It needs the name of a server from you: {name}", name),
+            (_, false) => text!("You can give it the name of a server: {name}", name),
         });
     }
     for r in items(state, "renderers") {

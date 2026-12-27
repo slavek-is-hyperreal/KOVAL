@@ -77,6 +77,10 @@ msgid "NOT LOOKED AT, it is too large to unpack here: {file}"
 msgstr "NIE OBEJRZANO, za duży, by go tu rozpakować: {file}"
 
 #: formats/plugin-check/src/say.rs
+msgid "NOT LOOKED AT, there was no time left for it: {file}"
+msgstr "NIE OBEJRZANO, zabrakło na to czasu: {file}"
+
+#: formats/plugin-check/src/say.rs
 msgid "only PARTLY LOOKED AT, some of it could not be unpacked or read: {file}"
 msgstr "obejrzano tylko CZĘŚCIOWO, części nie udało się rozpakować lub odczytać: {file}"
 
@@ -153,8 +157,12 @@ msgid "packed, or without section table, so it cannot be read: {file}"
 msgstr "spakowany albo bez tablicy sekcji, więc nie da się go odczytać: {file}"
 
 #: formats/plugin-check/src/say.rs
-msgid "network system calls in a file that exports what a C library exports: {file}"
-msgstr "sieciowe wywołania systemowe w pliku eksportującym to, co biblioteka C: {file}"
+msgid "not examined: system calls in a file that exports what a C library exports, and that the image's own list of packages does NOT name: {file}"
+msgstr "nie zbadano: wywołania systemowe w pliku, który udostępnia to, co biblioteka C, a którego własna lista pakietów obrazu NIE wymienia: {file}"
+
+#: formats/plugin-check/src/say.rs
+msgid "not examined: system calls in a file that exports what a C library exports: {file}"
+msgstr "nie zbadano: wywołania systemowe w pliku, który udostępnia to, co biblioteka C: {file}"
 
 #: formats/plugin-check/src/say.rs
 msgid "asks for a new permission: {value}"

@@ -1414,7 +1414,7 @@ use koval_plugin_check::report::{Item, Report};
 fn report(kinds: &[(&str, usize)]) -> String {
     let findings = kinds.iter().flat_map(|(code, n)| (0..*n).map(move |i| Item { code: code.to_string(), file: format!("image/{code}-{i}"), line: None, value: "x".into(), in_package_list: None }));
     let totals = kinds.iter().map(|(code, n)| (code.to_string(), *n as u64)).collect();
-    serde_json::to_string(&Report { findings: findings.collect(), totals, hosts: 0 }.checked()).unwrap()
+    serde_json::to_string(&Report { findings: findings.collect(), totals, ..Default::default() }.checked()).unwrap()
 }
 
 /// Every package that this server imports from now on holds this.
@@ -1490,11 +1490,10 @@ fn every_import_looks_again() {
 #[test]
 fn the_consent_leaves_no_part_of_the_manifest_out() {
     const SHOWN: &[&str] = &[
-        "id", "version", "kind", "name", "summary", "publisher", "signers", "permissions", "sends_to", "resources", "language", "provides", "scanner", "api", "renderers",
+        "id", "version", "kind", "name", "summary", "publisher", "signers", "permissions", "sends_to", "resources", "language", "provides", "scanner", "api", "renderers", "entry", "commands", "settings",
     ];
-    // The form itself; the digest names them; words and drawings that decide nothing;
-    // settings belong to notifiers, which are refused while they send.
-    const NOT_SHOWN: &[&str] = &["format", "protocol", "created", "license", "files", "function", "hardware_profile_versions", "entry", "commands", "settings"];
+    // The form itself; the digest names them; words and drawings that decide nothing.
+    const NOT_SHOWN: &[&str] = &["format", "protocol", "created", "license", "files", "function", "hardware_profile_versions"];
     let examples: Value = serde_json::from_str(include_str!("../../../../formats/plugin/tests/samples/examples.json")).unwrap();
     for (name, m) in examples["manifests"].as_object().unwrap() {
         for field in m.as_object().unwrap().keys() {
@@ -1516,7 +1515,94 @@ fn the_consent_leaves_no_part_of_the_manifest_out() {
         m["resources"] = json!({"min_memory_mib": 4000, "default_timeout_secs": 77});
     });
     said("swarog", &["It is a compiler pass", "It is made for compilers with: llvm-pass 19, llvm-pass 23", "READS AND CHANGES YOUR SOURCE"], |_| {});
-    said("doctor", &["It is a scanner", "It reads files of the types", "uses no such plugin in builds yet", "IT USES THINGS OF A BUILD: job.read", "doctor-view 1.0, \"https://plugins.example.org/doctor-view\""], |_| {});
+    said("doctor", &["It is a scanner", "It reads files of the types", "uses no such plugin in builds yet", "IT USES THINGS OF A BUILD: job.read", "doctor-view 1.0, \"https://plugins.example.org/doctor-view\"",
+        "The program in its image that is started: /koval/plugin, with: scan, answer", "POST /check/{job} RUNS THE PLUGIN", "GET /report/{job} gives this part of the recorded result", "900 seconds, a request of 16 KiB, an answer of 1024 KiB"], |_| {});
+    said("chat-notifier", &["It NEEDS A SECRET from you: chat_token, \"Chat access key\"", "You can give it the name of a server: own_server", "GET /messages gives a file of the package: data/messages.json"], |m| {
+        m["sends_to"] = json!([]);
+    });
+}
+
+/// Every single value of the parts that are shown changes the text, or stands
+/// here with the reason why not.
+#[test]
+fn no_value_of_what_is_shown_is_silent() {
+    // `id` names a route inside the manifest, `param` a part of its path; the
+    // proposed roles: the text shows those that are given. Of a language: what
+    // no build reads yet (docs/plugins.md, "A plugin in a build").
+    const SILENT: &[&str] = &["routes/id", "routes/job_access/param", "actions/suggest", "language/detect", "language/flags", "language/pass_default", "language/cache_values", "language/pgo", "language/options"];
+    fn leaves(v: &Value, at: &str, out: &mut Vec<String>) {
+        match v {
+            Value::Object(o) => o.iter().for_each(|(k, v)| leaves(v, &format!("{at}/{k}"), out)),
+            Value::Array(a) => a.iter().enumerate().for_each(|(i, v)| leaves(v, &format!("{at}/{i}"), out)),
+            _ => out.push(at.to_string()),
+        }
+    }
+    let w = world();
+    let mut seen = 0;
+    for name in ["c", "swarog", "doctor", "chat-notifier"] {
+        let (data, digest) = package_with(name, "0.1.0", &pairs()[0], |m| if name == "chat-notifier" { m["sends_to"] = json!([]) });
+        w.put(&format!("{name}-0.1.0.kovalplugin"), &data);
+        w.import(&format!("{name}-0.1.0.kovalplugin")).unwrap();
+        let state = w.look(&acts::form(PLUGIN, &digest, &consent()).unwrap()).unwrap();
+        let mut all = Vec::new();
+        for part in ["entry", "commands", "resources", "language", "provides", "scanner", "settings", "routes", "renderers", "actions", "permissions"] {
+            leaves(&state[part], &format!("/{part}"), &mut all);
+        }
+        for leaf in all.iter().filter(|l| !state.pointer(l).unwrap().is_null()) {
+            let plain = leaf.split('/').filter(|p| !p.is_empty() && p.parse::<usize>().is_err()).collect::<Vec<_>>().join("/");
+            let mut other = state.clone();
+            let v = other.pointer_mut(leaf).unwrap();
+            *v = match &*v {
+                Value::Bool(b) => json!(!b),
+                Value::Number(n) => json!(n.as_u64().unwrap() + 1),
+                Value::String(s) => json!(format!("x{s}")),
+                _ => unreachable!(),
+            };
+            let silent = acts::text(&other) == acts::text(&state);
+            assert_eq!(silent, SILENT.iter().any(|s| plain == *s || plain.starts_with(&format!("{s}/"))), "{name}: {leaf}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 80, "{seen}");
+}
+
+/// The address stays, and what a request does there is another thing.
+#[test]
+fn an_address_that_begins_to_run_the_plugin_is_named() {
+    let w = world();
+    let change = |answer: &'static str| {
+        move |m: &mut Value| {
+            let r = m["api"]["routes"].as_array_mut().unwrap().iter_mut().find(|r| r["path"] == "/report/{job}").unwrap();
+            if answer == "run" {
+                r["answer"] = json!("run");
+                r.as_object_mut().unwrap().remove("select");
+            }
+        }
+    };
+    for (version, answer) in [("0.1.0", "result"), ("0.1.1", "run")] {
+        let (data, digest) = package_with("doctor", version, &pairs()[0], change(answer));
+        w.put(&format!("doctor-{version}.kovalplugin"), &data);
+        w.import(&format!("doctor-{version}.kovalplugin")).unwrap();
+        let text = consent_text(&w, &digest);
+        assert_eq!(text.contains("RUNS THE PLUGIN: GET /report/{job} (result -> run)"), answer == "run", "{text}");
+        w.act(PLUGIN, &digest, consent()).unwrap();
+    }
+}
+
+/// However much the files say, what the server saw itself stands before it.
+#[test]
+fn what_the_server_saw_stands_first_in_the_consent() {
+    use koval_plugin_check::{Finding, Level};
+    let mut w = world();
+    let saw = |why: &str| Finding::new(Level::Warning, "not_judged", "rootfs.squashfs", why);
+    let files = serde_json::from_str::<Report>(&report(&[("private_key", 3), ("not_judged", 40)])).unwrap();
+    let all = files.with_own(&[saw("trailing"), saw("attributes")]);
+    Arc::get_mut(&mut w.store).unwrap().found_here = Some(serde_json::to_string(&all).unwrap());
+    let text = consent_text(&w, &w.waiting("doctor", "0.1.0"));
+    let at = |words: &str| text.find(words).unwrap_or_else(|| panic!("no {words:?} in {text}"));
+    let first = at("ERROR: a private key");
+    assert!(at("KOVAL SAW ITSELF: NOT JUDGED, there are bytes after") < first && at("extended file attributes") < first, "{text}");
+    at("... and 37 more of the kind not_judged");
 }
 
 #[test]

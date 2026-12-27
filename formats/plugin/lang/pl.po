@@ -229,6 +229,10 @@ msgid "a compiler pass has a drive file, no other kind has one"
 msgstr "przebieg kompilatora ma plik dysku (drive), żaden inny rodzaj go nie ma"
 
 #: formats/plugin/src/manifest.rs
+msgid "a compiler pass has at most {max} drives"
+msgstr "przebieg kompilatora ma najwyżej {max} dysków"
+
+#: formats/plugin/src/manifest.rs
 msgid "entry is not a plain absolute path"
 msgstr "entry nie jest prostą ścieżką bezwzględną"
 

@@ -330,10 +330,48 @@ fn a_name_in_the_image_cannot_write_a_line_of_koval() {
 
 #[test]
 fn a_c_library_is_known_by_what_it_exports_and_is_still_named() {
-    let libc = elf(SOCKET, &[], &["socket", "connect", "syscall", "__libc_start_main"], true);
-    let r = check(&package("1.0.0", &Image::honest().with("usr/lib/evil", &libc)), &[]);
-    assert!(on_screen(&r.out, &["system calls of C libraries", "image/usr/lib/evil"]).is_some(), "{}", r.out);
+    let exports = ["socket", "connect", "syscall", "__libc_start_main"];
+    let program = elf(SOCKET, &[], &exports, true);
+    let shared = {
+        let mut library = program.clone();
+        library[16] = 3; // ET_DYN
+        library
+    };
+    // Four real ones are nothing unusual; none of them is left out.
+    let mut image = Image::honest().with("var/lib/dpkg/info/x.list", b"/usr/lib/a\n/usr/lib/b\n/usr/lib/c\n");
+    for name in ["a", "b", "c", "other"] {
+        image = image.with(&format!("usr/lib/{name}"), &shared);
+    }
+    let r = check(&package("1.0.0", &image), &[]);
+    let line = on_screen(&r.out, &["system calls of C libraries"]).unwrap_or_else(|| panic!("{}", r.out));
+    assert!(line.contains("image/usr/lib/a\",") && line.contains("image/usr/lib/other\" (in no distribution package)"), "{line}");
     assert_eq!(r.code, 5);
+
+    // A program is no library, whatever it exports: linked as one, in a folder
+    // of programs, or started by KOVAL.
+    let r = check(&package("1.0.0", &Image::honest().with("usr/lib/one", &program).with("usr/bin/two", &shared).with("koval/plugin", &shared)), &["--all"]);
+    assert!(!r.out.contains("C librar"), "{}", r.out);
+    for file in ["image/usr/lib/one", "image/usr/bin/two", "image/koval/plugin"] {
+        assert!(r.out.lines().any(|l| l.contains("network system call past the C library")) && r.out.contains(file), "{file}: {}", r.out);
+    }
+}
+
+/// What `check` saw itself stands before everything that files can say.
+#[test]
+fn many_findings_do_not_hide_what_was_not_read() {
+    let mut image = Image::honest();
+    for i in 0..40 {
+        image = image.with(&format!("a/{i:02}"), b"\x7fELF\x09");
+    }
+    let dir = source("1.0.0", &image);
+    let mut squashfs = std::fs::read(dir.join("rootfs.squashfs")).unwrap();
+    squashfs.extend([0; 4096]);
+    std::fs::write(dir.join("rootfs.squashfs"), squashfs).unwrap();
+    let out = folder();
+    assert_eq!(pack(&dir, &out).code, 0);
+    let r = look(&out.join("acme-scan-1.0.0.kovalplugin-unsigned"), &[]);
+    let at = |words: &str| r.out.find(words).unwrap_or_else(|| panic!("no {words:?}: {}", r.out));
+    assert!(at("bytes after the end") < at("of a form that cannot"), "{}", r.out);
 }
 
 #[test]

@@ -60,12 +60,30 @@ pub struct Finding {
     pub package: Option<bool>,
     /// The sentence of a refusal, in the reader's language.
     pub text: Option<Text>,
+    /// Seen by the process that looks, not told by the one that read the
+    /// hostile files. No number of other findings pushes it away.
+    pub own: bool,
 }
 
 impl Finding {
     pub fn new(level: Level, code: &'static str, file: &str, value: &str) -> Finding {
-        Finding { level, code, file: clean_line(file, 8192), raw: file.to_string(), line: None, value: clean_line(value, 300), new: None, package: None, text: None }
+        Finding { level, code, file: clean_line(file, 8192), raw: file.to_string(), line: None, value: clean_line(value, 300), new: None, package: None, text: None, own: false }
     }
+
+    /// The same, seen by this process itself.
+    pub fn own(self) -> Finding {
+        Finding { own: true, ..self }
+    }
+
+    /// What makes findings of one kind say the same: one address, one program
+    /// that calls past the C library, one reason.
+    pub fn group(&self) -> &str {
+        group(self.code, &self.file, &self.value)
+    }
+}
+
+pub(crate) fn group<'a>(code: &str, file: &'a str, value: &'a str) -> &'a str {
+    if code == "raw_syscall" { file } else { value }
 }
 
 /// The kinds that are shown one by one, errors first; all others are counted.
