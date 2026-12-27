@@ -220,17 +220,16 @@ fn debian_release_and_source_package() {
     assert_eq!((r.verdict, r.not_compared[0].why), (Verdict::NothingIdentified, Why::ReleaseNotInData));
 }
 
-/// `dpkg-query -W` names binary packages; the Debian data names source
-/// packages. `libc6` found nowhere must not look like "nothing known".
+/// Debian's data name source packages: `libc6` found nowhere must not look like
+/// "nothing known".
 #[test]
-fn guest_packages_without_source_names_are_not_compared() {
-    let list = guest_packages("libc6\t2.41-12+deb13u1\nzlib1g:amd64\t1:1.3~rc1\n", "13");
-    let r = run(&inv(list), Policy::Warn);
-    assert_eq!((r.verdict, r.compared, r.not_compared.len()), (Verdict::NothingIdentified, 0, 2));
-    assert_eq!(r.not_compared[0].why, Why::NoSourcePackage);
-    let list = guest_packages("libc6\t2.41-12+deb13u1\tglibc\t2.41-12+deb13u1\nlibc-bin\t2.41-12+deb13u1\tglibc\t2.41-12+deb13u1\n", "13");
-    assert_eq!(list.len(), 1, "one source package");
+fn installed_packages_are_compared_by_their_source() {
+    let one = |package: &str, rest: &str| format!("Package: {package}\nStatus: install ok installed\nMaintainer: x\n{rest}Description: a\n b\n .\n Version: 9\n\n");
+    let status = one("libc6", "Source: glibc\nVersion: 2.41-12+deb13u1\n") + &one("libc-bin", "Version: 2.41-12+deb13u1+b1\nSource: glibc (2.41-12+deb13u1)\n") + &one("linux-libc-dev", "Source: linux\nVersion: 6.12-1\n") + "Package: gone\nStatus: deinstall ok config-files\nVersion: 1\n\n";
+    let list = debian_packages(&status, "13").unwrap();
+    assert_eq!(list.iter().map(|c| (c.name.as_str(), c.version.as_deref().unwrap())).collect::<Vec<_>>(), [("glibc", "2.41-12+deb13u1")]);
     assert_eq!(ids(&run(&inv(list), Policy::Warn)), ["CVE-2099-1000"]);
+    assert!(debian_packages("", "13").is_err() && debian_packages("Package: a\nStatus: install ok installed\n", "13").is_err());
 }
 
 struct Line(Vec<&'static str>);
@@ -418,12 +417,9 @@ fn own_packages_of_a_workspace() {
 }
 
 #[test]
-fn a_cut_or_empty_guest_list_and_no_data_are_said() {
-    for list in [String::new(), "a\t1\ta\t1\n".repeat(20_001)] {
-        let mut i = Inventory::default();
-        i.add_guest_packages(&list, "13");
-        assert_eq!(i.failed.len(), 1);
-    }
+fn a_list_without_an_end_and_no_data_are_said() {
+    let long: String = (0..20_002).map(|i| format!("Package: p{i}\nStatus: install ok installed\nVersion: 1\n\n")).collect();
+    assert!(debian_packages(&long, "13").unwrap_err().contains("too long"));
     let e = DbError::Missing(String::new());
     let r = check(&inv(vec![krate("itoa", "1.0.11")]), Err(&e), Policy::Warn, 3, now(), &NoHistory);
     assert_eq!((r.verdict, r.compared), (Verdict::NotChecked, 0));

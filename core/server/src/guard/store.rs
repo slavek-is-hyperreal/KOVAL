@@ -26,6 +26,7 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     )?;
     super::exceptions::migrate(conn)?;
     super::known::migrate(conn)?;
+    super::selfwatch::migrate(conn)?;
     super::alerts::migrate(conn)
 }
 

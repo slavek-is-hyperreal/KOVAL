@@ -233,6 +233,7 @@ against the current schema.
 | `guard.alert` | ordinary | after |
 | `guard.alert_closed` | ordinary | after |
 | `guard.taken_back` | lasting | after |
+| `guard.server_alert` | lasting | after |
 | `guard.allowed` | lasting | gate |
 | `guard.allow_ended` | lasting | always |
 | `factor.code` | lasting | reserve |

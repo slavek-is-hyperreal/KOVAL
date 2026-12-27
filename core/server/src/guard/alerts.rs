@@ -228,7 +228,7 @@ pub fn tick(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>
 
 /// The webhooks of the administrators: people whose newest sign-in made them
 /// one, and break-glass tokens in force.
-fn administrators_hooks(conn: &Connection) -> Result<Vec<(String, String)>, rusqlite::Error> {
+pub(super) fn administrators_hooks(conn: &Connection) -> Result<Vec<(String, String)>, rusqlite::Error> {
     let ids: Vec<i64> = conn
         .prepare("SELECT id FROM tokens LEFT JOIN act_people ON person = id WHERE (kind = 'person' AND admin = 1) OR kind = 'break_glass' ORDER BY id")?
         .query_map([], |r| r.get(0))?
@@ -245,6 +245,12 @@ fn administrators_hooks(conn: &Connection) -> Result<Vec<(String, String)>, rusq
 pub struct Message {
     pub hooks: Vec<(String, String)>,
     pub body: serde_json::Value,
+}
+
+impl Message {
+    pub(super) fn send(self, runtime: &tokio::runtime::Handle) {
+        drop(runtime.spawn(crate::webhook::deliver_event(self.body.to_string().into_bytes(), self.hooks)));
+    }
 }
 
 /// Compares the builds of one program and returns the alerts that opened. The
@@ -399,7 +405,7 @@ pub fn watch(guard: Arc<Guard>, conn: Arc<Mutex<Connection>>) {
         match tick(&guard, &conn) {
             Ok(messages) => {
                 for m in messages {
-                    drop(runtime.spawn(crate::webhook::deliver_event(m.body.to_string().into_bytes(), m.hooks)));
+                    m.send(&runtime);
                 }
             }
             Err(e) => eprintln!("Guard: the stored builds could not be compared: {e}"),

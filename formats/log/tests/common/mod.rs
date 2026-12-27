@@ -100,6 +100,7 @@ pub fn samples() -> Vec<Event> {
         GuardAlert { alert: id("GA-0123abcd") },
         GuardAlertClosed { alert: id("GA-0123abcd") },
         GuardTakenBack { advisory: id("RUSTSEC-2026-0707") },
+        GuardServerAlert { advisory: id("CVE-2026-0001") },
         GuardAllowed { exception: id("7") },
         GuardAllowEnded { exception: id("7") },
         BreakGlass {},

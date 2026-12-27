@@ -48,10 +48,12 @@ pub struct Limits {
     pub debian_releases: Vec<String>,
     /// Ecosystems that are read; the others are only named ([`Database::held`]).
     pub read: &'static [&'static str],
+    /// Only these packages (ecosystem with its release, name) are kept.
+    pub only: Option<Arc<HashSet<(String, String)>>>,
 }
 
-/// What a build is compared with today. Debian's entries wait for the package
-/// lists of the guest images; reading them would cost 340 MB of memory.
+/// What a build is compared with. Debian's entries are for what the server itself
+/// runs ([`crate::guard::selfwatch`]); kept in memory they would cost 340 MB.
 pub const COMPARED: &[&str] = &["crates.io", "GIT"];
 
 impl Limits {
@@ -67,7 +69,7 @@ impl Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { file_bytes: 16 << 20, total_bytes: 4 << 30, files: 500_000, bad_files: 5, debian_releases: DEBIAN_RELEASES.iter().map(|r| r.to_string()).collect(), read: ECOSYSTEMS }
+        Limits { file_bytes: 16 << 20, total_bytes: 4 << 30, files: 500_000, bad_files: 5, debian_releases: DEBIAN_RELEASES.iter().map(|r| r.to_string()).collect(), read: ECOSYSTEMS, only: None }
     }
 }
 
@@ -471,6 +473,12 @@ pub(crate) fn read_bounded(path: &Path, max: u64) -> Result<Option<Vec<u8>>, Str
     Ok((out.len() as u64 <= max).then_some(out))
 }
 
+/// Names the content that a copy has of these ecosystems, without reading it.
+pub fn revision_of(dir: &Path, read: &[&str]) -> Result<String, String> {
+    let root = Folder::open(dir)?;
+    Ok(Manifest::open(&root.at())?.revision(&root.name, read))
+}
+
 /// The loaded data. Cloning shares the entries.
 #[derive(Debug, Clone)]
 pub struct Database {
@@ -566,7 +574,7 @@ impl Database {
                     return Err(format!("more than {} bytes", limits.total_bytes));
                 }
                 match data.as_deref().map(parse_advisory) {
-                    Some(Ok(a)) => entries.add(a, &limits.debian_releases, &mut versions, &mut db.debian_releases),
+                    Some(Ok(a)) => entries.add(a, limits, &mut versions, &mut db.debian_releases),
                     _ => {
                         bad += 1;
                         let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
@@ -646,8 +654,11 @@ impl Database {
 }
 
 impl Entries {
-    fn add(&mut self, mut a: Advisory, releases: &[String], versions: &mut HashSet<Arc<str>>, found: &mut BTreeSet<String>) {
-        a.affected.retain(|f| f.ecosystem.strip_prefix("Debian:").is_none_or(|r| releases.iter().any(|x| x == r)));
+    fn add(&mut self, mut a: Advisory, limits: &Limits, versions: &mut HashSet<Arc<str>>, found: &mut BTreeSet<String>) {
+        a.affected.retain(|f| f.ecosystem.strip_prefix("Debian:").is_none_or(|r| limits.debian_releases.iter().any(|x| x == r)));
+        if let Some(only) = &limits.only {
+            a.affected.retain(|f| only.contains(&(f.ecosystem.clone(), f.name.clone())));
+        }
         if a.affected.is_empty() {
             return;
         }

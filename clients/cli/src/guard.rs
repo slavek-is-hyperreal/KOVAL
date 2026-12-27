@@ -8,7 +8,7 @@ use koval_client::error::{ErrorCode, KovalError};
 use koval_client::lang::plain::shell_word;
 use koval_client::text::one_line;
 use koval_client::{text, tr, word, ApiClient};
-use schema::guard::{GuardAlert, GuardDatabase, GuardException, GuardExceptionRequest, GuardFinding, GuardProgram, GuardReport, GuardStatus, GuardSummary};
+use schema::guard::{GuardAlert, GuardDatabase, GuardException, GuardExceptionRequest, GuardFinding, GuardProgram, GuardReport, GuardServer, GuardStatus, GuardSummary};
 
 #[derive(Args, Debug)]
 pub struct GuardArgs {
@@ -330,6 +330,42 @@ fn alert(a: &GuardAlert, p: Painter) -> String {
     tr!("{id}  {state}\n    Program: {program}\n    Builds:  {builds}{more}\n", id = p.bold(&one_line(&a.id)), state, program = program(&a.program), builds = one_line(&builds.join(", ")), more) + &finding(&a.finding, p) + "\n"
 }
 
+/// What the server itself runs, apart from the builds; administrators see it.
+fn own_things(s: &GuardServer, p: Painter, line: &mut dyn FnMut(&str, String)) {
+    let all = match s.findings_count {
+        0 => tr!("no known vulnerability with a repair in {count} packages of its build images", count = s.compared),
+        n => p.red(&tr!("{count} known vulnerabilities that have a repair: build new images (docs/deployment-firecracker.md)", count = n)),
+    };
+    line(word!("Server:"), all);
+    for f in s.findings.iter().take(10) {
+        let (f, to) = (&f.finding, f.finding.update_to.as_deref().unwrap_or("?"));
+        line("", one_line(&format!("{} {} > {}  {}  {}", f.component, f.version.as_deref().unwrap_or(""), to, f.id, f.url)));
+    }
+    if s.findings_count > 10 {
+        line("", tr!("and {count} more: koval guard status --json", count = s.findings_count - 10));
+    }
+    if s.without_repair > 0 {
+        line("", tr!("{count} more are known and not repaired by Debian; new images change nothing about them", count = s.without_repair));
+    }
+    if s.database.stale || s.database.state != "ok" {
+        line("", age(&s.database, p));
+    }
+    for t in &s.things {
+        let what = match t.what.as_str() {
+            "image_c" => word!("image for C and C++"),
+            "image_rust" => word!("image for Rust"),
+            "kernel" => word!("kernel of the VMs"),
+            other => other,
+        };
+        let name = one_line(&[what, t.version.as_deref().unwrap_or(""), &t.file].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" "));
+        match &t.problem {
+            Some(why) => line("", p.yellow(&tr!("{name}: could not be read: {why}", name, why = one_line(why)))),
+            None if t.compared => line("", tr!("{name}: {count} packages", name, count = t.parts)),
+            None => line("", tr!("{name}: not compared, look for a newer version yourself", name)),
+        }
+    }
+}
+
 fn status(s: &GuardStatus, p: Painter) -> String {
     let policy = match s.policy.as_str() {
         "off" => word!("off: nothing is checked unless a build or a project asks for it"),
@@ -345,7 +381,7 @@ fn status(s: &GuardStatus, p: Painter) -> String {
         line("", tr!("{name}: {count} entries", name = one_line(name), count = n));
     }
     for (name, n) in &s.database.held {
-        line("", tr!("{name}: {count} entries, not compared with anything yet", name = one_line(name), count = n));
+        line("", tr!("{name}: {count} entries, for what the server itself runs", name = one_line(name), count = n));
     }
     if let Some(at) = &s.database.newest_at {
         line(word!("Newest:"), one_line(at));
@@ -373,6 +409,9 @@ fn status(s: &GuardStatus, p: Painter) -> String {
         for t in &s.taken_back {
             line("", one_line(&format!("{}  {} {}  {}  {}", t.at.get(..10).unwrap_or(""), t.component, t.version.as_deref().unwrap_or(""), t.id, t.url)));
         }
+    }
+    if let Some(own) = &s.server {
+        own_things(own, p, &mut line);
     }
     if s.builds_without_list > 0 {
         line(word!("Builds:"), tr!("{count} of your builds are from before Guard; nothing is known about their parts", count = s.builds_without_list));

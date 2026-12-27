@@ -1,0 +1,265 @@
+//! What this server itself runs, compared with the same advisories as the
+//! builds: the Debian packages in its build images and the Cargo of its Rust
+//! image. The kernel of the VMs, Firecracker and the Rust compiler are named with
+//! their versions; the data here do not speak of them.
+//!
+//! Debian lists every weakness, also the thousand of a fresh image that it has
+//! not repaired. Only one that has a repair is an alert: a new image ends it. The
+//! others are counted.
+//!
+//! The data of Debian are large, so they are read for this alone, reduced to the
+//! packages that are here, and let go again.
+
+use super::{alerts, exceptions, Guard, MAX_FINDINGS};
+use crate::advisories::check::Policy;
+use crate::advisories::components::{debian_packages, Component, Inventory, Source};
+use crate::advisories::database::{clean, revision_of, Database, Limits};
+use crate::clock;
+use rusqlite::{params, Connection};
+use schema::guard::{GuardFinding, GuardServer, GuardServerEvent, GuardServerFinding, GuardServerThing};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+pub const EVENT: &str = "guard.server_alert";
+const READ: &[&str] = &["crates.io", "Debian"];
+const MAX_SENT: usize = 50;
+
+/// Where the things are that the server runs. Those that are not set are left out.
+#[derive(Debug, Clone, Default)]
+pub struct Places {
+    /// `image_c`, `image_rust`: the root images of the settings.
+    pub images: Vec<(&'static str, PathBuf)>,
+    pub kernel: Option<PathBuf>,
+    pub firecracker: Option<PathBuf>,
+}
+
+impl Places {
+    pub fn of(cfg: &crate::sandbox::Config) -> Places {
+        if cfg.mode == crate::sandbox::Mode::HostUnsafeDev {
+            return Places::default();
+        }
+        let images = [("image_rust", Some(cfg.rootfs.clone())), ("image_c", cfg.rootfs_c.clone())];
+        Places { images: images.into_iter().filter_map(|(w, p)| Some((w, p?))).collect(), kernel: Some(cfg.kernel.clone()), firecracker: Some(cfg.firecracker.clone()) }
+    }
+
+    /// Changes when one of the files is another one.
+    fn mark(&self) -> String {
+        let files = self.images.iter().map(|i| &i.1).chain(&self.kernel).chain(&self.firecracker);
+        let one = |p: &PathBuf| std::fs::metadata(p).ok().map(|m| (m.len(), m.modified().ok()));
+        files.map(|p| format!("{}:{:?};", p.display(), one(p))).collect()
+    }
+}
+
+pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS guard_server (
+            component TEXT NOT NULL,
+            version TEXT NOT NULL,
+            advisory TEXT NOT NULL,
+            since TEXT NOT NULL,
+            PRIMARY KEY(component, version, advisory)
+         );",
+    )
+}
+
+/// One file of a root image. The image is of the server's administrator.
+fn of_image(image: &Path, name: &str) -> Result<String, String> {
+    let tool = ["/usr/bin/unsquashfs", "/usr/sbin/unsquashfs", "/bin/unsquashfs"].into_iter().find(|p| Path::new(p).is_file()).ok_or("unsquashfs is not installed")?;
+    let out = std::process::Command::new(tool).arg("-cat").arg(image).arg(name).output().map_err(|e| format!("unsquashfs: {e}"))?;
+    match out.status.success() && !out.stdout.is_empty() {
+        true => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        false => Err(format!("the image has no {name}")),
+    }
+}
+
+/// What an image holds: its Debian packages and its Cargo.
+fn parts_of_image(read: &dyn Fn(&str) -> Result<String, String>) -> Result<(Vec<Component>, Option<String>), String> {
+    let system = read("etc/os-release")?;
+    let line = |key: &str| system.lines().find_map(|l| l.strip_prefix(key)).map(|v| v.trim_matches('"').to_string());
+    let release = line("VERSION_ID=").filter(|r| line("ID=").as_deref() == Some("debian") && !r.is_empty()).ok_or("the image is not of Debian")?;
+    let mut parts = debian_packages(&read("var/lib/dpkg/status")?, &release)?;
+    // The manifest of the Rust release, as rustup installs by it.
+    let rust = read("etc/koval/channel-rust-*.toml").ok();
+    let version = |package: &str| {
+        let (_, rest) = rust.as_ref()?.split_once(&format!("\n[pkg.{package}]\n"))?;
+        let word = rest.lines().take_while(|l| !l.starts_with('[')).find_map(|l| l.strip_prefix("version = \""))?;
+        Some(clean(word.split([' ', '"']).next()?, 40))
+    };
+    parts.extend(version("cargo").map(|v| Component { tests_only: false, name: "cargo".into(), version: Some(v), source: Source::CratesIo }));
+    Ok((parts, version("rust")))
+}
+
+/// `Linux version 6.18.71 ...` in the file of a kernel.
+fn kernel_version(path: &Path) -> Option<String> {
+    const WORD: &[u8] = b"Linux version ";
+    let mut file = std::fs::File::open(path).ok()?;
+    let (mut held, mut piece) = (Vec::new(), vec![0; 1 << 20]);
+    loop {
+        let n = file.read(&mut piece).ok()?;
+        if n == 0 {
+            return None;
+        }
+        held.extend_from_slice(&piece[..n]);
+        for at in held.windows(WORD.len() + 40).enumerate().filter(|(_, w)| w.starts_with(WORD)).map(|(i, _)| i + WORD.len()) {
+            let word: String = held[at..at + 40].iter().map(|b| char::from(*b)).take_while(|c| c.is_ascii_alphanumeric() || ".-+".contains(*c)).collect();
+            if word.starts_with(|c: char| c.is_ascii_digit()) {
+                return Some(word);
+            }
+        }
+        // The word may stand across two pieces.
+        held.drain(..held.len().saturating_sub(WORD.len() + 40));
+    }
+}
+
+fn firecracker_version(path: &Path) -> Option<String> {
+    let out = std::process::Command::new(path).arg("--version").stdin(std::process::Stdio::null()).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    Some(clean(text.lines().next()?.strip_prefix("Firecracker v")?, 40))
+}
+
+fn file_name(p: &Path) -> String {
+    clean(&p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), 100)
+}
+
+/// The things with their versions, and each part with the images it is in.
+fn look(places: &Places) -> (Vec<GuardServerThing>, BTreeMap<Component, BTreeSet<String>>) {
+    let mut things = Vec::new();
+    let mut parts: BTreeMap<Component, BTreeSet<String>> = BTreeMap::new();
+    for (what, path) in &places.images {
+        let mut thing = GuardServerThing { what: what.to_string(), file: file_name(path), compared: true, ..Default::default() };
+        match parts_of_image(&|name| of_image(path, name)) {
+            Ok((found, rust)) => {
+                thing.parts = found.len();
+                for c in found {
+                    parts.entry(c).or_default().insert(what.to_string());
+                }
+                things.push(thing);
+                things.extend(rust.map(|v| GuardServerThing { what: "rust".into(), version: Some(v), ..Default::default() }));
+            }
+            Err(why) => {
+                (thing.compared, thing.problem) = (false, Some(why));
+                things.push(thing);
+            }
+        }
+    }
+    for (what, path, version) in [("kernel", &places.kernel, kernel_version as fn(&Path) -> _), ("firecracker", &places.firecracker, firecracker_version)] {
+        things.extend(path.as_ref().map(|p| GuardServerThing { what: what.into(), file: file_name(p), version: version(p), ..Default::default() }));
+    }
+    (things, parts)
+}
+
+/// What the last look found, and what it depends on.
+#[derive(Default)]
+pub struct Watched {
+    seen: Mutex<Option<String>>,
+    found: Mutex<Option<GuardServer>>,
+}
+
+impl Watched {
+    pub fn found(&self) -> Option<GuardServer> {
+        self.found.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// Looks again when the data or one of the files is new. Returns what to send.
+pub fn tick(guard: &Guard, places: &Places, conn: &Mutex<Connection>) -> Result<Vec<alerts::Message>, rusqlite::Error> {
+    // Only a new date of the same data: nothing is read again.
+    let dir = &guard.settings.dir;
+    let Ok(revision) = revision_of(dir, READ) else { return Ok(Vec::new()) };
+    let mark = format!("{revision}|{}", places.mark());
+    let mut seen = guard.server.seen.lock().unwrap_or_else(|e| e.into_inner());
+    if places.images.is_empty() || seen.as_ref() == Some(&mark) {
+        return Ok(Vec::new());
+    }
+    let (things, parts) = look(places);
+    let (read, messages) = compare(guard, conn, things, &parts)?;
+    // Data that could not be read are tried again.
+    *seen = read.then_some(mark);
+    Ok(messages)
+}
+
+/// Compares, keeps the answer and what is new in it. False: there were no data.
+fn compare(guard: &Guard, conn: &Mutex<Connection>, things: Vec<GuardServerThing>, parts: &BTreeMap<Component, BTreeSet<String>>) -> Result<(bool, Vec<alerts::Message>), rusqlite::Error> {
+    let only = parts.keys().map(|c| (if let Source::Debian { release } = &c.source { format!("Debian:{release}") } else { "crates.io".into() }, c.name.clone()));
+    let limits = Limits { read: READ, only: Some(Arc::new(only.collect())), ..Limits::everything() };
+    let loaded = Database::load_with(&guard.settings.dir, &limits);
+    if let Err(e) = &loaded {
+        eprintln!("Guard: what the server runs could not be compared: {}", e.text());
+    }
+    let inventory = Inventory { components: parts.keys().cloned().collect(), failed: Vec::new() };
+    let whole = super::check_with(&guard.settings, loaded.as_ref(), &inventory, Policy::Warn, &[], clock::unix_now());
+    let report = whole.report;
+    let (repaired, open): (Vec<GuardFinding>, Vec<GuardFinding>) = report.findings.into_iter().filter(|f| f.kind != "notice").partition(|f| !f.fixed.is_empty() || f.kind == "malicious");
+    let at = clock::now_stored();
+    let mut new = Vec::new();
+    let mut findings = Vec::new();
+    {
+        let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn.unchecked_transaction()?;
+        // An image or data that could not be read end nothing.
+        if loaded.is_ok() && things.iter().all(|t| t.problem.is_none()) {
+            let now: BTreeSet<(&str, &str, &str)> = repaired.iter().map(key).collect();
+            let known: Vec<(String, String, String)> =
+                tx.prepare("SELECT component, version, advisory FROM guard_server")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+            for (c, v, a) in known.iter().filter(|(c, v, a)| !now.contains(&(c.as_str(), v.as_str(), a.as_str()))) {
+                tx.execute("DELETE FROM guard_server WHERE component = ?1 AND version = ?2 AND advisory = ?3", params![c, v, a])?;
+            }
+        }
+        for f in repaired {
+            let (component, version, advisory) = key(&f);
+            let is_new = tx.execute("INSERT OR IGNORE INTO guard_server (component, version, advisory, since) VALUES (?1, ?2, ?3, ?4)", params![component, version, advisory, at])? == 1;
+            let since = tx.query_row("SELECT since FROM guard_server WHERE component = ?1 AND version = ?2 AND advisory = ?3", params![component, version, advisory], |r| r.get(0))?;
+            if is_new {
+                exceptions::note(&tx, EVENT, None, None, advisory);
+            }
+            let places: BTreeSet<&String> = parts.iter().filter(|(c, _)| c.name == f.component && c.version == f.version).flat_map(|(_, p)| p).collect();
+            let found = GuardServerFinding { places: places.into_iter().cloned().collect(), since, finding: f };
+            if is_new {
+                new.push(found.clone());
+            }
+            findings.push(found);
+        }
+        tx.commit()?;
+    }
+    let server = GuardServer {
+        checked_at: at.clone(),
+        database: report.database,
+        things,
+        compared: report.compared,
+        findings_count: findings.len(),
+        findings: findings.into_iter().take(MAX_FINDINGS).collect(),
+        without_repair: open.len(),
+    };
+    *guard.server.found.lock().unwrap_or_else(|e| e.into_inner()) = Some(server);
+    if new.is_empty() {
+        return Ok((loaded.is_ok(), Vec::new()));
+    }
+    eprintln!("Guard: {} known vulnerabilities with a repair in what this server runs: koval guard status\nGuard: znane podatności z poprawką w tym, czego używa ten serwer: {}: koval guard status", new.len(), new.len());
+    let hooks = alerts::administrators_hooks(&conn.lock().unwrap_or_else(|e| e.into_inner()))?;
+    let event = GuardServerEvent { schema: 1, event: EVENT.into(), sent_at: at, count: new.len(), findings: new.into_iter().take(MAX_SENT).collect() };
+    let message = (!hooks.is_empty()).then(|| alerts::Message { hooks, body: serde_json::json!(event) });
+    Ok((loaded.is_ok(), message.into_iter().collect()))
+}
+
+fn key(f: &GuardFinding) -> (&str, &str, &str) {
+    (&f.component, f.version.as_deref().unwrap_or(""), &f.id)
+}
+
+/// A thread of its own: reading the data takes a while, and alerts about builds
+/// do not wait for it.
+pub fn watch(guard: Arc<Guard>, places: Places, conn: Arc<Mutex<Connection>>) {
+    let runtime = tokio::runtime::Handle::current();
+    std::thread::spawn(move || loop {
+        match tick(&guard, &places, &conn) {
+            Ok(messages) => messages.into_iter().for_each(|m| m.send(&runtime)),
+            Err(e) => eprintln!("Guard: what the server runs could not be compared: {e}"),
+        }
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    });
+}
+
+#[cfg(test)]
+#[path = "selfwatch_tests.rs"]
+mod tests;

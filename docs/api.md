@@ -929,13 +929,16 @@ def verify(secret: bytes, ts: str, sig_header: str, body: bytes) -> bool:
 }
 ```
 
-A message with a member `event` is not about the end of a job. There are two. `guard.alert`: what was already built has a
+A message with a member `event` is not about the end of a job. There are three. `guard.alert`: what was already built has a
 known vulnerability. One message for each comparison that opened alerts, with at most 50 of them (`count` is the number of all).
 Like the end of a job it is sent once at most; `GET /guard/alerts` has them all.
 
 `guard.taken_back` goes to the webhooks of administrators only: new advisories no longer say of a part what was found here
 ([guard.md](guard.md#where-the-data-come-from)). `{"schema": 1, "event": "guard.taken_back", "sent_at", "count", "findings": [{"id",
 "component", "version", "severity", "url", "at"}]}`, at most 50 of them.
+
+`guard.server_alert` goes to administrators too: the server's own build images have a known vulnerability that Debian has repaired. The same form;
+each of `findings` is a finding with `places` (`image_c`, `image_rust`) and `since`.
 
 ```json
 {"schema": 1, "event": "guard.alert", "sent_at": "2026-12-25T10:00:00+00:00", "count": 1,
@@ -1339,7 +1342,7 @@ removes control and direction characters and cuts them, a client still has to tr
 
 | Address | Answer |
 |---|---|
-| `GET /guard/status` | The state of the data (`database`), the last update (`last_update`: `tried_at`, `ok`, `problems`, `waiting`, `less`; null when no update left a word), the server's `policy`, `builds_compared_at` (since when the stored builds are compared with the present data), and for the caller `open_alerts` and `builds_without_list`. With `job.read:all` also `taken_back`, when there is any: findings about parts of builds here that new data no longer make |
+| `GET /guard/status` | The state of the data (`database`), the last update (`last_update`: `tried_at`, `ok`, `problems`, `waiting`, `less`; null when no update left a word), the server's `policy`, `builds_compared_at` (since when the stored builds are compared with the present data), and for the caller `open_alerts` and `builds_without_list`. With `job.read:all` also `taken_back`, when there is any: findings about parts of builds here that new data no longer make; and `server`: what the server itself runs, with `things`, `findings` (those that have a repair, with `places` and `since`) and `without_repair` ([guard.md](guard.md#what-the-server-itself-runs)) |
 | `GET /build/{id}/guard` | `guard` and `guard_now` as in the status, and `components`: every part of the program, with `tests_only: true` for one that only the tests use; a finding has the same member |
 | `GET /guard/alerts` | The open alerts, the worst first, at most 500; `?closed=true` also those that are over (`closed_why`: `rebuilt`, `allowed` or `advisory_changed`) |
 | `GET /guard/exceptions` | What is accepted, with `reason`, `until`, `by_admin` and `active`. For 30 days also what ended with the right of the one who gave it (`ended_why`: `right_lost`, `account_blocked`, `provider_changed` or `token_over`). Under `/admin` with `given_by`, the number and name of the account |

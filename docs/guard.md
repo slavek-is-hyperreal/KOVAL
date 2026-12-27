@@ -83,13 +83,28 @@ no list; `koval guard status` counts them.
 | Rust crates that lie in the project, among its own crates or in another directory | name and version | shown as "possibly", never refused: a copy may be repaired, and an own crate may bear any name. A copy under another name is not recognised |
 | Rust crates from another registry | | listed as not compared |
 | C and C++ code copied into a repository, archives of `[[fetch]]` | | listed as not identified |
-| libc, the compiler runtime and the compilers of the build images | | **not looked at yet** |
+| libc, the compiler runtime and the compilers of the build images | the Debian source package and its version; Cargo | not part of the verdict on a build: see [What the server itself runs](#what-the-server-itself-runs) |
+
+## What the server itself runs
+
+The build images are Debian systems that KOVAL's administrator made once, and they grow old. The server reads the list of packages in each image and
+compares it with Debian's advisories after each change of the data or of an image, and so it does with the Cargo of the Rust image. Whoever may read
+the builds of others sees the answer apart from the builds, under **Server** in `koval guard status`.
+
+- **Alert:** a known vulnerability for which Debian has a repair. New images end it ([deployment-firecracker.md](deployment-firecracker.md)). It is told
+  once: event log and webhook to administrators (`guard.server_alert`).
+- **Only counted:** what Debian lists and has not repaired. A new image changes nothing about it; a fresh one has about a thousand of these.
+- **Named with their version and not compared:** the kernel of the VMs, Firecracker, the Rust compiler with its LLVM. The data here do not speak of
+  them. Look for newer versions yourself.
+- Not looked at: the images of plugins, SWARog, and the programs of the host.
+
+It never stops a build.
 
 ## Where the data come from
 
 [OSV](https://osv.dev) collects the advisories of RustSec, GitHub and others; the server fetches the
-[public export](https://google.github.io/osv.dev/data/) of `crates.io` and of `Debian`. The Debian entries are kept up to date but
-not compared with anything yet. Entries of RustSec are CC0-1.0, those of GitHub CC-BY-4.0 (credit: GitHub Advisory Database).
+[public export](https://google.github.io/osv.dev/data/) of `crates.io` and of `Debian`. The Debian entries are for
+what the server itself runs. Entries of RustSec are CC0-1.0, those of GitHub CC-BY-4.0 (credit: GitHub Advisory Database).
 
 `koval-advisories.timer` runs every hour and a minute after the computer starts. It starts `koval-server advisories-update` as the
 user `koval-advisories`, who can read neither the settings nor the database nor any build. A request names an ecosystem or a
