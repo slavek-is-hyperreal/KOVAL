@@ -943,9 +943,9 @@ dependencies = [
  "anstyle",
  "base64 0.22.1",
  "clap",
- "iced-x86",
  "indicatif",
  "koval-client",
+ "koval-plugin-check",
  "koval-plugin-format",
  "koval-provenance",
  "koval-source",
@@ -1011,6 +1011,18 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "koval-plugin-check"
+version = "0.1.0"
+dependencies = [
+ "iced-x86",
+ "koval-lang",
+ "koval-plugin-format",
+ "koval-provenance",
+ "libc",
+ "serde_json",
 ]
 
 [[package]]

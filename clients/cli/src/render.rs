@@ -189,8 +189,12 @@ fn plan_human(plan: &schema::plan::BuildPlan, p: Painter) -> String {
     line(word!("Build:"), format!("{} ({}), {}", plan.backend, plan.build_system, plan.job_type));
     line(word!("Target:"), plan.target.clone().unwrap_or_else(|| tr!("the build host's architecture")));
     match (&plan.image, &plan.toolchain) {
+        (Some(i), _) if i.rootfs.is_empty() => line(word!("Image:"), format!("{} kernel sha256:{}", plan.sandbox, i.kernel)),
         (Some(i), _) => line(word!("Image:"), format!("{} kernel sha256:{} rootfs sha256:{}", plan.sandbox, i.kernel, i.rootfs)),
         (None, t) => line(word!("Sandbox:"), format!("{} {}", plan.sandbox, t.as_deref().unwrap_or("").replace('\n', " "))),
+    }
+    for p in &plan.plugins {
+        line(word!("Plugin:"), format!("{} {} {}", p.id, p.version, p.digest));
     }
     if let Some(r) = &plan.recipe {
         line(word!("Recipe:"), format!("sha384 {}", r.sha384));
@@ -427,7 +431,7 @@ impl Output {
             Output::ComputerAdded { name, server, key, file } => tr!("This computer ({name}) is your second factor at {server} now.\nKey {key}\nIt lies locked in {file}. Nobody can reset its password: if you forget it, add this computer again.\n", name, server, key, file),
             Output::Factors(l) => {
                 let mut out = if l.view.factors.is_empty() {
-                    tr!("You have no second factor at {server}.\n", server = l.view.address)
+                    tr!("You have no second factor at {server}.\n", server = crate::one_line(&l.view.address))
                 } else {
                     let own = l.json();
                     let row = |f: &serde_json::Value| {
@@ -666,7 +670,7 @@ fn swarog_hint(h: &Value) -> Option<Vec<(usize, String)>> {
         lines.push((4, text));
     }
     if let Some((toml, option)) = hinted_table(h) {
-        lines.push((4, tr!("SWARog never reaches inline assembly, .S files or prebuilt objects.")));
+        lines.push((4, tr!("SWARog does not reach inline assembly or prebuilt objects; in .S files it replaces only ordinary instructions and SSE3 to SSE4.2, if the build image has swarog-as.")));
         lines.push((4, tr!("In koval.toml (change the [swarog] table if the project has one):")));
         let warns = toml.iter().any(|l| l.starts_with("on_violation"));
         lines.extend(toml.into_iter().map(|l| (6, l)));

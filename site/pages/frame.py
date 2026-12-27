@@ -17,7 +17,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SITE = os.environ.get("KOVAL_SITE_OUT") or os.path.normpath(os.path.join(HERE, ".."))   # where pages are written
 BRAND = os.path.normpath(os.path.join(HERE, "..", "..", "docs", "brand"))
 sys.path.insert(0, BRAND)
+sys.path.insert(0, HERE)
 import cut as K  # noqa: E402
+import words  # noqa: E402
 
 ORIGIN = "https://koval.slavekm.pl"
 REPO = "https://github.com/slavek-is-hyperreal/KOVAL"
@@ -26,7 +28,7 @@ LANG = ("en", "pl")
 # address, name in English, name in Polish: the same order everywhere. The first stands beside the menu on a phone.
 MENU = [("/start/", "Start", "Zacznij"), ("/compat/", "Will it work?", "Czy zadziała?"), ("/trust/", "Safety", "Bezpieczeństwo"), ("/blog/", "Blog", "Blog")]
 FOOT = [("/roadmap/", "Roadmap", "Roadmapa"), ("/help/", "Help and reporting", "Pomoc i zgłoszenia"), ("/brand/", "Brand book", "Księga znaku"),
-        ("/cacheparams/", "CACHEPARAMS", "CACHEPARAMS")]
+        ("/words/", "Words explained", "Słowniczek"), ("/cacheparams/", "CACHEPARAMS", "CACHEPARAMS")]
 OTHERS = [("https://slavekm.pl", "slavekm.pl"), ("https://oxiui.slavekm.pl", "OxiUI"), ("https://oxiscript.slavekm.pl", "OxiScript")]
 
 
@@ -80,6 +82,46 @@ def footer(l):
        "KOVAL and SWARog, MIT licence. No cookies, no trackers." if en else "KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.")
 
 
+def explain(text, l):
+    """{{?key:words}} -> the words and, the first time on a page, a "?" that opens their explanation (words.py). It is a
+    <details>, which may not stand in a <p>: such a paragraph becomes a <div class="p">, which looks the same."""
+    seen = set()
+
+    def mark(m):
+        key, said = m.groups()
+        if key not in words.WORDS:
+            raise SystemExit("words.py does not know: " + key)
+        if key in seen:
+            return said
+        seen.add(key)
+        question, short, _ = words.WORDS[key][l]
+        first, _, last = said.rpartition(" ")  # the "?" stays on the line of the last word
+        return ('%s<span class="k-word">%s<details class="q"><summary><span class="sr">%s</span><span aria-hidden="true">?</span></summary><div>%s <a href="%s/words/#%s">%s</a></div></details></span>'
+                % (first + " " if first else "", last, question, short, PREFIX[l], key, ("More words", "Więcej słów")[l]))
+
+    def paragraph(m):
+        if "{{?" not in m.group(2):
+            return m.group(0)
+        body = PATTERN.sub(mark, m.group(2))
+        if 'class="q"' not in body:
+            return "<p%s>%s</p>" % (m.group(1) or "", body)
+        own = re.search(r'class="([^"]*)"', m.group(1) or "")
+        return '<div class="p%s">%s</div>' % (" " + own.group(1) if own else "", body)
+    for tag in ("h[1-6]", "a", "summary", "small", "b"):
+        for m in re.finditer(r"<(%s)\b[^>]*>(.*?)</\1>" % tag, text, re.S):
+            if "{{?" in m.group(2):
+                raise SystemExit("an explanation cannot stand in <%s>: %s" % (m.group(1), m.group(2)[:80]))
+    # paragraphs and the places between them, in the order of the page, so that the first occurrence is the first one read
+    out, at = [], 0
+    for m in re.finditer(r"<p(\s[^>]*)?>(.*?)</p>", text, re.S):
+        out += [PATTERN.sub(mark, text[at:m.start()]), paragraph(m)]
+        at = m.end()
+    return "".join(out) + PATTERN.sub(mark, text[at:])
+
+
+PATTERN = re.compile(r"\{\{\?([\w-]+):([^{}]+)\}\}")
+
+
 def released(text):
     """What was "in the development branch" is in the version once there is one."""
     if RELEASE:
@@ -127,7 +169,7 @@ def page(l, path, title, desc, main, other=None, extra="", kind="website", style
 </main>
 %s""" % (LANG[l], title, attr(desc), links, feed, PREFIX[l], feed, PREFIX[l], kind, ("en_GB", "pl_PL")[l], attr(title), attr(desc), here,
          ORIGIN, LANG[l], ("KOVAL: for the computer you have", "KOVAL: na komputer, który masz")[l], style, extra,
-         menu(l, path, other or PREFIX[1 - l] + path), released(main), footer(l))
+         menu(l, path, other or PREFIX[1 - l] + path), explain(released(main), l), footer(l))
 
 
 def edge(seed, points=7, depth=11):
@@ -140,15 +182,16 @@ def edge(seed, points=7, depth=11):
 
 
 def fill(text, l):
-    """The small language of src/: {{cut:words}}, {{version}}, {{before}}...{{/before}} for the time without a release and
+    """The small language of src/: {{cut:words}}, {{version}}, {{?key:words}} (explain), {{before}}...{{/before}} for the time without a release and
     {{after}}...{{/after}} for the time with one."""
     keep, drop = ("after", "before") if RELEASE else ("before", "after")
     text = re.sub(r"\{\{%s\}\}.*?\{\{/%s\}\}\n?" % (drop, drop), "", text, flags=re.S)
     text = re.sub(r"\{\{/?%s\}\}\n?" % keep, "", text)
     text = re.sub(r"\{\{cut:([^}]+)\}\}", lambda m: cut(m.group(1)), text)
     text = text.replace("{{version}}", RELEASE).replace("{{repo}}", REPO).replace("{{p}}", PREFIX[l])
-    if "{{" in text:
-        raise SystemExit("unknown placeholder: " + text[text.index("{{"):][:60])
+    left = re.search(r"\{\{(?!\?).{0,60}", text)
+    if left:
+        raise SystemExit("unknown placeholder: " + left.group(0))
     return text
 
 

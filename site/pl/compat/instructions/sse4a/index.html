@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>SSE4a: każda instrukcja - KOVAL</title>
+<meta name="description" content="4 instrukcje i stan każdej na pięciu procesorach, w C, C++, Ruście i plikach asemblera.">
+<link rel="canonical" href="https://koval.slavekm.pl/pl/compat/instructions/sse4a/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/instructions/sse4a/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/instructions/sse4a/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL: blog deweloperski" href="/pl/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL: blog deweloperski (RSS)" href="/pl/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="pl_PL">
+<meta property="og:title" content="SSE4a: każda instrukcja - KOVAL">
+<meta property="og:description" content="4 instrukcje i stan każdej na pięciu procesorach, w C, C++, Ruście i plikach asemblera.">
+<meta property="og:url" content="https://koval.slavekm.pl/pl/compat/instructions/sse4a/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-pl.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: na komputer, który masz">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Przejdź do treści</a>
+<header>
+  <a class="logo" href="/pl/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/pl/start/">Zacznij</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/pl/start/">Zacznij</a></li><li><a href="/pl/compat/" aria-current="true">Czy zadziała?</a></li><li><a href="/pl/trust/">Bezpieczeństwo</a></li><li><a href="/pl/blog/">Blog</a></li><li><a href="/compat/instructions/sse4a/" hreflang="en" lang="en">English</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<p class="crumbs"><a href="/pl/compat/">Czy zadziała?</a> › <a href="/pl/compat/instructions/">Wszystkie instrukcje x86</a></p>
+<h1 class="k-head"><span class="cut"><svg viewBox="-4 -108 304 136" width="122" height="54" aria-hidden="true"><path fill="currentColor" d="M43 -54L29 -62L17 -56L16 -51L28 -43L53 -31L52 -8L29 9L3 -1L7 -12L27 -4L39 -14L39 -23L23 -32L2 -43L3 -65L29 -77L50 -65ZM111 -57L98 -67L83 -59L82 -53L96 -45L121 -30L118 -2L91 12L65 -5L72 -15L91 -5L103 -13L105 -22L88 -33L67 -45L70 -69L99 -80L118 -67ZM141 -80L141 -2L124 -2L123 -80ZM131 -81L165 -84L166 -72L132 -71ZM130 -47L163 -50L164 -39L131 -36ZM132 -12L169 -10L169 1L132 0ZM224 -75L193 -21L181 -28L211 -83ZM187 -30L229 -34L229 -21L188 -19ZM225 -51L223 1L206 0L210 -51Z"/><path fill="currentColor" fill-rule="evenodd" d="M265 -57L244 -48L235 -24L245 -1L265 7L285 -5L291 -27L283 -52ZM266 -43L258 -36L253 -24L257 -12L264 -8L273 -14L274 -27L271 -40Z"/><path fill="currentColor" d="M293 -55L296 1L279 2L276 -54Z"/></svg></span><span class="sr">SSE4a</span></h1>
+<p class="lead">Mały zestaw, który ma tylko AMD.</p>
+<p>4 instrukcje. Pierwszy procesor: AMD K10, 2007.</p>
+<p class="dim">Co się buduje: zmierzone 24 grudnia 2026. Porównanie wyników: 26 grudnia 2026. Wydania jeszcze nie ma.</p>
+<table class="compat stack k-sums">
+<tr><th>Z 4</th><th scope="col">Pentium M</th><th scope="col">każdy x86-64</th><th scope="col">Core 2</th><th scope="col">Ivy Bridge</th><th scope="col">Haswell</th></tr>
+<tr><th scope="row">C, C++</th><td data-l="Pentium M"><b>2</b> <small>pewne 2</small></td><td data-l="każdy x86-64"><b>2</b> <small>pewne 0</small></td><td data-l="Core 2"><b>2</b> <small>pewne 2</small></td><td data-l="Ivy Bridge"><b>2</b> <small>pewne 0</small></td><td data-l="Haswell"><b>2</b> <small>pewne 0</small></td></tr>
+<tr><th scope="row">Rust</th><td data-l="Pentium M"><b>2</b> <small>pewne 0</small></td><td data-l="każdy x86-64"><b>0</b> <small>pewne 0</small></td><td data-l="Core 2"><b>0</b> <small>pewne 0</small></td><td data-l="Ivy Bridge"><b>0</b> <small>pewne 0</small></td><td data-l="Haswell"><b>0</b> <small>pewne 0</small></td></tr>
+<tr><th scope="row">pliki .S</th><td data-l="Pentium M"><b>0</b> <small>pewne 0</small></td><td data-l="każdy x86-64"><b>0</b> <small>pewne 0</small></td><td data-l="Core 2"><b>0</b> <small>pewne 0</small></td><td data-l="Ivy Bridge"><b>0</b> <small>pewne 0</small></td><td data-l="Haswell"><b>0</b> <small>pewne 0</small></td></tr>
+</table>
+<details class="legend"><summary>Co znaczą oznaczenia</summary><ul><li><b class="l-sure">✓ własna</b>: procesor sam ma tę instrukcję.</li><li><b class="l-sure">✓ działa</b>: jest zamieniana, a wynik był taki sam jak z prawdziwej. W plikach .S jest jeden zamiennik dla wszystkich procesorów, porównany w programach 64- i 32-bitowych; bez postaci na starych rejestrach MMX.</li><li><b class="l-sure">✓ jak w C</b>: porównano w C, a Rust robi dokładnie te same wywołania.</li><li><b class="l-almost">≈ prawie</b>: takie samo w zwykłym użyciu; powód stoi obok.</li><li><b class="l-builds">~ buduje się</b>: program się buduje, ale nikt jeszcze pewnie nie porównał wyniku.</li><li><b class="l-missing">! na życzenie</b>: tylko gdy projekt o to poprosi.</li><li><b class="l-missing">✗ jeszcze nie</b>: nie ma zamiennika; budowanie zatrzymuje się i to mówi.</li><li><b class="l-missing">✗ odmowa</b>: nic innego nie zachowa się tak samo; budowanie zatrzymuje się i to mówi.</li><li><b class="l-missing">✗ zły wynik</b>: test znalazł inny wynik, błąd do naprawienia.</li><li><b class="l-missing">✗ zostaje</b>: SWARog nie zamienia jej w plikach .S. Zostaje, a kontrola gotowego programu ją znajdzie.</li><li><b class="l-none">– bez wywołań</b>: procesor jej nie ma, ale programy takie jak te, które mierzyliśmy, o nią nie proszą. To nie wada: powód stoi obok.</li><li><b class="l-none">? nie zmierzono</b>: nie dało się tego zmierzyć, więc nic nie twierdzimy.</li></ul><p>Instrukcja jest tak dobra, jak najlepsza funkcja, która do niej prowadzi. Kreski, znaki zapytania i krzyżyki liczą się razem jako „nie działa”, żeby sumy zgadzały się z innymi stronami.</p></details>
+<h2>Dlaczego nie „pewne”</h2><ul class="reasons"><li><b>a</b> SWARog nie zamienia jej jeszcze w plikach .S. Zostaje, a kontrola gotowego programu ją znajdzie.</li><li><b>b</b> Mają ją albo miały tylko procesory AMD i nie zamienia się w nią żadne ze zmierzonych wywołań.</li><li><b>c</b> Prowadzi do niej funkcja, której nie dało się zmierzyć, więc nic nie twierdzimy.</li><li><b>d</b> Mają to tylko niektóre procesory AMD. Nie mamy takiego, a emulator Intela tego nie zna, więc nie ma z czym porównać.</li></ul><div class="x86map k-rows"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>każdy x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r" id="EXTRQ"><p class="wide"><code>EXTRQ</code> <small>Wycina bity z liczby 64-bitowej. Funkcje: <a href="/pl/compat/c/amd-sse4a/#_mm_extract_si64">C</a> 2, <a href="/pl/compat/cpp/amd-sse4a/#_mm_extract_si64">C++</a> 2, <a href="/pl/compat/rust/amd-sse4a/#_mm_extract_si64">Rust</a> 2.</small></p><p><span>C, C++</span><b class="l-missing l-all">✗ jeszcze nie, na wszystkich pięciu<sup>b</sup></b></p><p><span>Rust</span><b class="l-builds">~ buduje się<sup>d</sup></b><b class="l-missing">✗ <i>jeszcze nie</i><sup>b</sup></b><b class="l-missing">✗ <i>jeszcze nie</i><sup>b</sup></b><b class="l-missing">✗ <i>jeszcze nie</i><sup>b</sup></b><b class="l-missing">✗ <i>jeszcze nie</i><sup>b</sup></b></p><p><span>pliki .S</span><b class="l-missing l-all">✗ zostaje, na wszystkich pięciu<sup>a</sup></b></p></div>
+<div class="r" id="INSERTQ"><p class="wide"><code>INSERTQ</code> <small>Wstawia bity do liczby 64-bitowej. Funkcje: <a href="/pl/compat/c/amd-sse4a/#_mm_insert_si64">C</a> 2, <a href="/pl/compat/cpp/amd-sse4a/#_mm_insert_si64">C++</a> 2, <a href="/pl/compat/rust/amd-sse4a/#_mm_insert_si64">Rust</a> 2.</small></p><p><span>C, C++</span><b class="l-missing l-all">✗ jeszcze nie, na wszystkich pięciu<sup>b</sup></b></p><p><span>Rust</span><b class="l-builds">~ buduje się<sup>d</sup></b><b class="l-missing">✗ <i>jeszcze nie</i><sup>b</sup></b><b class="l-missing">✗ <i>jeszcze nie</i><sup>b</sup></b><b class="l-missing">✗ <i>jeszcze nie</i><sup>b</sup></b><b class="l-missing">✗ <i>jeszcze nie</i><sup>b</sup></b></p><p><span>pliki .S</span><b class="l-missing l-all">✗ zostaje, na wszystkich pięciu<sup>a</sup></b></p></div>
+<div class="r" id="MOVNTSD"><p class="wide"><code>MOVNTSD</code> <small>Zapisuje jeden ułamek 64-bitowy z pominięciem pamięci podręcznej. Funkcje: <a href="/pl/compat/c/amd-sse4a/#_mm_stream_sd">C</a> 1, <a href="/pl/compat/cpp/amd-sse4a/#_mm_stream_sd">C++</a> 1, <a href="/pl/compat/rust/amd-sse4a/#_mm_stream_sd">Rust</a> 1.</small></p><p><span>C, C++</span><b class="l-sure">✓ działa</b><b class="l-builds">~ buduje się<sup>d</sup></b><b class="l-sure">✓ działa</b><b class="l-builds">~ buduje się<sup>d</sup></b><b class="l-builds">~ buduje się<sup>d</sup></b></p><p><span>Rust</span><b class="l-none l-all">? nie zmierzono, na wszystkich pięciu<sup>c</sup></b></p><p><span>pliki .S</span><b class="l-missing l-all">✗ zostaje, na wszystkich pięciu<sup>a</sup></b></p></div>
+<div class="r" id="MOVNTSS"><p class="wide"><code>MOVNTSS</code> <small>Zapisuje jeden ułamek 32-bitowy z pominięciem pamięci podręcznej. Funkcje: <a href="/pl/compat/c/amd-sse4a/#_mm_stream_ss">C</a> 1, <a href="/pl/compat/cpp/amd-sse4a/#_mm_stream_ss">C++</a> 1, <a href="/pl/compat/rust/amd-sse4a/#_mm_stream_ss">Rust</a> 1.</small></p><p><span>C, C++</span><b class="l-sure">✓ działa</b><b class="l-builds">~ buduje się<sup>d</sup></b><b class="l-sure">✓ działa</b><b class="l-builds">~ buduje się<sup>d</sup></b><b class="l-builds">~ buduje się<sup>d</sup></b></p><p><span>Rust</span><b class="l-none l-all">? nie zmierzono, na wszystkich pięciu<sup>c</sup></b></p><p><span>pliki .S</span><b class="l-missing l-all">✗ zostaje, na wszystkich pięciu<sup>a</sup></b></p></div></div></div>
+<p class="crumbs"><a href="/pl/compat/instructions/sse4-2/">‹ SSE4.2</a> · <a href="/pl/compat/instructions/avx/">AVX ›</a></p>
+</div>
+</main>
+<footer>
+<ul><li><a href="/pl/roadmap/">Roadmapa</a></li><li><a href="/pl/help/">Pomoc i zgłoszenia</a></li><li><a href="/pl/brand/">Księga znaku</a></li><li><a href="/pl/words/">Słowniczek</a></li><li><a href="/pl/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a> (po angielsku)</li></ul>
+<p>Inne projekty</p><ul class="others"><li><a href="https://slavekm.pl/pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/pl/">OxiScript</a></li></ul>
+<p>KOVAL i SWARog, licencja MIT. Bez ciasteczek i bez śledzenia.</p>
+</footer>
+</body>
+</html>

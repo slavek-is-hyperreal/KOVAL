@@ -58,7 +58,8 @@ reviewer accepts. The script does not see paths put together while a program run
 
 ### Adding a plugin (planned)
 
-Loading a plugin from a file is not there yet; today `c`, `rust`, `swarog` and `doctor` are folders of this
+From a plugin file the server uses only the image of a language it already knows
+([plugins.md](plugins.md#a-plugin-in-a-build)); today `c`, `rust`, `swarog` and `doctor` are folders of this
 repository that the server and the images still reach into (the list above). The shape a plugin takes:
 
 1. One folder `plugins/<id>/` with `manifest.json`, its code or `image/`, `tests/`, `docs/`, `lang/` and `build.sh`.
@@ -100,6 +101,7 @@ repository that the server and the images still reach into (the list above). The
 | CLI for people and for agents (`--json`) | `clients/cli/` | core, schema, provenance, probe (`koval probe`) | |
 | Updater of the public advisories (`koval-server advisories-update`, its own user and systemd timer) | `core/server/src/advisories/update.rs`, `deploy/systemd/` | OSV | KOVAL Guard in the server (`core/server/src/guard.rs`), which only reads the copy ([guard.md](guard.md)) |
 | **The panel** (GUI) | `clients/panel/` | core, schema; drawn by OxiTerm | |
+| What a plugin package holds (`koval plugin check`): images unpacked in a sandbox, every file read, findings | `formats/plugin-check/` | provenance | cli |
 | Signatures and transparency log | `formats/provenance/` | | server, core, cli |
 | `swarog doctor` (what instructions does this file need?) | `plugins/doctor/` | schema | server, as the scan after a build; people and CI (`action/doctor`) |
 | SWARog (replaces missing x86 instructions, LLVM plugin) | `plugins/swarog/` | LLVM | the guest images |
@@ -168,7 +170,7 @@ The worker calls a `BuildBackend` trait (`core/server/src/backend/mod.rs`): `det
 - **Rust** (`backend/rust.rs`): vendored dependencies, `cargo build --release --offline --locked` inside the VM, workspaces and binary selection, cross targets, PGO.
 - **C/C++** (`backend/c.rs`): CMake, autotools and plain Makefile projects, x86_64 and 32-bit x86 (i686), no network at all. See `plugins.md`.
 
-Backends are in-process today. An out-of-process plugin protocol (a `koval-plugin` binary inside the guest, with a manifest) is specified in `plugins.md` and is **(planned)**; the OxiScript plugin comes first.
+Backends are in-process today; an enabled language plugin gives the image of its VM ([plugins.md](plugins.md#a-plugin-in-a-build)). An out-of-process plugin protocol (a `koval-plugin` binary inside the guest, with a manifest) is specified in `plugins.md` and is **(planned)**; the OxiScript plugin comes first.
 
 ---
 
@@ -250,7 +252,7 @@ The cache key is the SHA-256 of canonical JSON over every input of a build. It i
 | `koval.toml` rules and default hardware rules: flags, features, environment | the effective values |
 | CMake, `configure` and `make` arguments, `binaries`, `[time_travel]`, SWARog Ext rules, the SWARog plan (policy, opt-ins, target features, plugin identity) | their own fields |
 | PGO profile | the hash of the merged profile |
-| guest kernel and root filesystem (compilers, SWARog plugin); without a VM the versions of `rustc` and `cargo` | the toolchain field |
+| guest kernel and root filesystem (compilers, SWARog plugin), or in its place the digest of the language plugin whose image is used; without a VM the versions of `rustc` and `cargo` | the toolchain field |
 | everything compiled into the server: guest init and build scripts, time-travel and link scripts and rules, the output extractor, the scan and its verdict, packing, the flags the server adds (PGO, `-ffp-contract=off`, ...) | the SHA-256 of the running executable (`core/server/src/buildid.rs`) |
 | the jail helper `koval-jail` and `/etc/koval/jail.conf` (jailed VM mode, the default) | their SHA-256 |
 | the `cargo` that vendors dependencies (`KOVAL_FETCH_SYSROOT`; Rust in a VM) | its SHA-256 |

@@ -84,6 +84,14 @@ msgstr "KOVAL: prośba o dostęp nr {id}"
 msgid "{at} cannot be read: {why}"
 msgstr "Nie można odczytać {at}: {why}"
 
+#: core/server/src/admin.rs
+msgid "KOVAL_DB is a link; name the file itself"
+msgstr "KOVAL_DB to dowiązanie; podaj sam plik"
+
+#: core/server/src/admin.rs
+msgid "this command cannot go on as the user the database belongs to: {why}"
+msgstr "to polecenie nie może działać dalej jako użytkownik, do którego należy baza danych: {why}"
+
 #: core/server/src/factors.rs
 msgid "what the database says about this server is damaged: start the server again, then ask again"
 msgstr "to, co baza danych mówi o tym serwerze, jest uszkodzone: uruchom serwer ponownie, a potem spróbuj jeszcze raz"
@@ -147,6 +155,10 @@ msgstr "Ta osoba loguje się na swoim komputerze (koval login), a potem wpisuje:
 #: core/server/src/factors.rs
 msgid "The server's address there: {address}"
 msgstr "Adres serwera na tym komputerze: {address}"
+
+#: core/server/src/factors.rs
+msgid "Its identity, which koval must show too: {identity}"
+msgstr "Jego tożsamość, którą koval też musi pokazać: {identity}"
 
 #: core/server/src/factors.rs
 msgid "From another computer this needs a tunnel, open for as long as it is used: {command}"
@@ -995,6 +1007,14 @@ msgid "It may: {permission}. The plugin says why: {why}"
 msgstr "Wolno jej: {permission}. Wtyczka mówi, po co: {why}"
 
 #: core/server/src/plugins/acts.rs
+msgid "From then on every build of {language} runs in the image of this plugin."
+msgstr "Od tej chwili każde budowanie w języku {language} odbywa się w obrazie tej wtyczki."
+
+#: core/server/src/plugins/acts.rs
+msgid "This version of KOVAL uses no such plugin in builds yet."
+msgstr "Ta wersja KOVAL-a nie używa jeszcze takich wtyczek przy budowaniu."
+
+#: core/server/src/plugins/acts.rs
 msgid "It sends nothing to other servers."
 msgstr "Niczego nie wysyła na inne serwery."
 
@@ -1065,6 +1085,10 @@ msgstr "Potem budowanie może mieć pliki wykonywalne, których nie przeczytał 
 #: core/server/src/plugins/acts.rs
 msgid "Afterwards a build fails when no scanner has read an executable file."
 msgstr "Potem budowanie się nie uda, gdy jakiegoś pliku wykonywalnego nie przeczyta żaden skaner."
+
+#: core/server/src/plugins/acts.rs
+msgid "ATTENTION: this version of KOVAL cannot run scanners yet. While the policy asks for one, EVERY BUILD FAILS."
+msgstr "UWAGA: ta wersja KOVAL-a nie umie jeszcze uruchamiać skanerów. Dopóki zasady wymagają skanera, KAŻDE BUDOWANIE SIĘ NIE UDA."
 
 #: core/server/src/plugins/acts.rs
 msgid "The way back: set it as it was."

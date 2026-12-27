@@ -86,9 +86,19 @@ pub struct JobSubmitted {
 pub struct FactorsView {
     /// What stands in every proof for this server, as the server says.
     pub address: String,
+    /// Tells servers with one address apart ([`koval_provenance::proof::server_name`]).
+    #[serde(default)]
+    pub identity: String,
     /// Who the server takes one for, as a new key signs it.
     pub person: PersonView,
     pub factors: Vec<FactorView>,
+}
+
+impl FactorsView {
+    /// The server as proofs name it.
+    pub fn server(&self) -> String {
+        koval_provenance::proof::server_name(&self.address, &self.identity)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -333,6 +343,10 @@ impl ApiClient {
     /// follows a redirect.
     pub fn new(server_url: Option<String>, tokens: &dyn TokenSource) -> Result<Self, KovalError> {
         let server_url = server_url.ok_or_else(|| KovalError::new(ErrorCode::ServerNotConfigured, text!("server URL is not set")))?;
+        // It would go before the host of an address and make it look like another.
+        if reqwest::Url::parse(&server_url).is_ok_and(|u| !u.username().is_empty() || u.password().is_some()) {
+            return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the server's address must not hold a name or password before an @")));
+        }
         let token = tokens.token()?;
         let mut auth = HeaderValue::from_str(&format!("Bearer {token}"))
             .map_err(|e| KovalError::new(ErrorCode::UsageGeneric, text!("invalid token characters: {e}", e)))?;
@@ -761,6 +775,11 @@ mod tests {
 
     #[test]
     fn new_requires_server_and_token() {
+        // What stands before an @ is no host.
+        for url in ["https://localhost:x@k.example", "https://k.example@other.example", "http://127.0.0.1@other.example"] {
+            let e = ApiClient::new(Some(url.into()), &StaticToken(Some("t".into()))).err().unwrap();
+            assert_eq!(e.code, ErrorCode::UsageGeneric, "{url}");
+        }
         let e = ApiClient::new(None, &StaticToken(Some("t".into()))).err().unwrap();
         assert_eq!(e.code, ErrorCode::ServerNotConfigured);
         let e = ApiClient::new(Some("http://x".into()), &StaticToken(None)).err().unwrap();

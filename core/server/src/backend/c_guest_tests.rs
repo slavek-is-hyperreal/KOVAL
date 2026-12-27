@@ -249,7 +249,7 @@ install(TARGETS foo prog RUNTIME DESTINATION bin LIBRARY DESTINATION lib)
         timeout_secs: 900,
         time_travel: None,
         ext_link: None,
-        rootfs: Path::new("/nonexistent"),
+        rootfs: Path::new("/nonexistent").into(),
     };
     let run = super::CBackend.run_in_vm(&cfg, &v, None, &job.id, false).unwrap_or_else(|e| panic!("{}", String::from(e)));
     let program = run.out_dir.join("prog");
@@ -464,7 +464,7 @@ fn every_build_system_finds_a_fetched_source_in_vm() {
                 timeout_secs: 600,
                 time_travel: None,
                 ext_link: None,
-                rootfs: Path::new("/nonexistent"),
+                rootfs: Path::new("/nonexistent").into(),
             };
             let (archive, ..) = crate::worker::build_in_vm(&cfg, &v).unwrap_or_else(|e| panic!("{file} {target:?}: {e}"));
             assert!(Command::new("tar").arg("-xzf").arg(&archive).arg("-C").arg(&g.root).status().unwrap().success());

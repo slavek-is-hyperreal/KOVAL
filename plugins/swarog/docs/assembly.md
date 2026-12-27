@@ -20,12 +20,28 @@ stays. The host's scan of the finished binary decides as before; nothing here re
 
 ## Which files it reads
 
-C and C++ builds with SWARog (`[swarog]` in `koval.toml`). The build image has
+Builds with SWARog (`[swarog]` in `koval.toml`), of C and C++ projects and of Rust projects whose
+build scripts compile assembly.
+
+**C and C++.** The build image has
 `/usr/lib/koval/swarog/as/as`, which is first on `PATH`, and a wrapper around clang
 (`bin/swarog-cc`). So these all arrive at `swarog-as`: `.s` and `.S` through the compiler, CMake's
 language `ASM`, `gcc` called by name, and `as` in a rule of a Makefile; for 64-bit and 32-bit
-targets. Not reached: an assembler called by its full path, `nasm` and `yasm` (`.asm` files), and
-the assembly of Rust projects.
+targets. Not reached: an assembler called by its full path, and `nasm` and `yasm` (`.asm` files).
+
+**Rust crates.** A build script, usually through the `cc` crate, calls the image's gcc, and gcc calls
+`as`. In the Rust image `/usr/lib/koval/swarog/as/as` is first on `PATH`. It is the wrapper of rustc
+under another name: it takes the settings from the control disk, drops every `SWAROG_*` variable the
+project set, and starts `swarog-as`. So the `.s` and `.S` files of crates are treated as above, for
+`x86_64-*` and `i686-*` targets, and so is everything else gcc compiles there:
+
+- C and C++ code of crates goes through `swarog-as` too, as with `gcc` by name below.
+- Programs a build script compiles to run them during the build may get replacements too. They are slower, not
+  different.
+- Not reached: `.S` files compiled by clang (`CC=clang`; clang assembles them itself), an assembler called by
+  its full path, and builds of a project that sets `PATH` for its build scripts in `.cargo/config.toml`. The
+  scan of the result finds what is left.
+- `asm!` and `global_asm!` are compiled by rustc and never come here.
 
 Two calls send more than assembly files through `swarog-as`: `gcc` called by name, because gcc
 always uses `as`, and a clang call that names a C file and an assembly file together. What the

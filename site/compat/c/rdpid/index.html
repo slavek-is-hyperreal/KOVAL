@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>RDPID in C and C++ - KOVAL</title>
+<title>RDPID in C - KOVAL</title>
 <meta name="description" content="1 function and what happens to each on five processors when KOVAL builds with SWARog.">
 <link rel="canonical" href="https://koval.slavekm.pl/compat/c/rdpid/">
 <link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/c/rdpid/">
@@ -17,7 +17,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="KOVAL">
 <meta property="og:locale" content="en_GB">
-<meta property="og:title" content="RDPID in C and C++ - KOVAL">
+<meta property="og:title" content="RDPID in C - KOVAL">
 <meta property="og:description" content="1 function and what happens to each on five processors when KOVAL builds with SWARog.">
 <meta property="og:url" content="https://koval.slavekm.pl/compat/c/rdpid/">
 <meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
@@ -38,8 +38,8 @@
 <main id="main">
 <div class="k-flow">
 <svg width="0" height="0" class="defs" aria-hidden="true"><defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hatch-ground" width="7" height="7"/><rect class="hatch-line" width="3" height="7"/></pattern></defs></svg>
-<p class="crumbs"><a href="/compat/">Will it work?</a> › <a href="/compat/c/">C</a>, <a href="/compat/cpp/">C++</a></p>
-<h1>RDPID in C and C++</h1>
+<p class="crumbs"><a href="/compat/">Will it work?</a> › <a href="/compat/c/">C</a></p>
+<h1 class="k-head"><span class="cut"><svg viewBox="-4 -108 286 136" width="114" height="54" aria-hidden="true"><path fill="currentColor" d="M15 -77L19 2L1 3L-1 -76ZM9 -81L40 -81L58 -58L40 -32L10 -30L9 -40L31 -45L39 -57L33 -68L8 -69ZM37 -42L64 0L52 8L22 -32ZM82 -74L80 3L66 3L64 -74ZM73 -75L95 -78L119 -61L125 -33L114 -6L92 5L74 5L75 -7L89 -6L103 -16L110 -34L107 -53L91 -65L74 -64ZM151 -72L148 3L131 2L134 -73ZM142 -77L173 -75L189 -53L173 -26L142 -26L142 -37L166 -39L173 -53L166 -63L142 -66ZM206 -70L209 4L194 4L191 -70ZM235 -75L236 3L220 3L219 -75ZM228 -77L248 -77L273 -61L278 -33L271 -6L248 7L227 5L228 -5L245 -5L258 -16L262 -34L259 -52L244 -66L228 -67Z"/></svg></span><span class="sr">RDPID</span> <span class="k-rest">in C</span></h1>
 <p class="lead">1 function and what happens to each on five processors when KOVAL builds with SWARog.</p>
 <p class="dim">What builds: measured on 24 December 2026. Results compared: 26 December 2026. There is no release yet.</p>
 <ul class="pick pick-small"><li><b>Pentium M</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 0%, Almost 0%, Builds, not surely compared 100%, Does not work 0%"><g><title>Builds, not surely compared: 100%</title><rect class="bar-builds" x="0%" y="0" width="100%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>0%</b> sure</span></li><li><b>any x86-64</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 0%, Almost 0%, Builds, not surely compared 100%, Does not work 0%"><g><title>Builds, not surely compared: 100%</title><rect class="bar-builds" x="0%" y="0" width="100%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>0%</b> sure</span></li><li><b>Core 2</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 0%, Almost 0%, Builds, not surely compared 100%, Does not work 0%"><g><title>Builds, not surely compared: 100%</title><rect class="bar-builds" x="0%" y="0" width="100%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>0%</b> sure</span></li><li><b>Ivy Bridge</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 0%, Almost 0%, Builds, not surely compared 100%, Does not work 0%"><g><title>Builds, not surely compared: 100%</title><rect class="bar-builds" x="0%" y="0" width="100%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>0%</b> sure</span></li><li><b>Haswell</b><svg class="bar" width="100%" height="12" role="img" aria-label="Sure 0%, Almost 0%, Builds, not surely compared 100%, Does not work 0%"><g><title>Builds, not surely compared: 100%</title><rect class="bar-builds" x="0%" y="0" width="100%" height="12" fill="url(#hatch)"/></g></svg><span class="nums"><b>100%</b> builds, <b>0%</b> sure</span></li></ul>
@@ -49,11 +49,11 @@
 <ul class="reasons"><li><b>a</b> Gives another value every time (random number, clock, processor number), so two runs cannot be compared.</li></ul>
 <div class="x86map"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>any x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p>
 <h2>General Support</h2>
-<p><span><code>_rdpid_u32</code><small>Reads the number of the current processor core</small></span><b class="mark-part">~ <i>builds</i><sup>a</sup></b><b class="mark-part">~ <i>builds</i><sup>a</sup></b><b class="mark-part">~ <i>builds</i><sup>a</sup></b><b class="mark-part">~ <i>builds</i><sup>a</sup></b><b class="mark-part">~ <i>builds</i><sup>a</sup></b></p></div></div>
+<p id="_rdpid_u32"><span><code>_rdpid_u32</code><small>Reads the number of the current processor core</small></span><b class="mark-part">~ <i>builds</i><sup>a</sup></b><b class="mark-part">~ <i>builds</i><sup>a</sup></b><b class="mark-part">~ <i>builds</i><sup>a</sup></b><b class="mark-part">~ <i>builds</i><sup>a</sup></b><b class="mark-part">~ <i>builds</i><sup>a</sup></b></p></div></div>
 </div>
 </main>
 <footer>
-<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/words/">Words explained</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
 <p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
 <p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
 </footer>

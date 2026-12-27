@@ -1,7 +1,7 @@
 <section class="k-band k-yellow k-hero">
 <h1>{{cut:For the computer you have}}</h1>
 <div class="k-split">
-<p class="lead">KOVAL measures your Linux computer and builds a program from its source code for exactly that processor. If the program wants instructions your processor does not have, KOVAL puts others in their place or tells you that it cannot.</p>
+<p class="lead">KOVAL measures your Linux computer and builds a program from its {{?source:source code}} for exactly that processor. If the program wants {{?instruction:instructions}} your processor does not have, KOVAL puts others in their place or tells you that it cannot.</p>
 <div>
 {{before}}
 <p class="k-state"><b>No release yet, and no public server.</b> What works today can be read and tried from source.</p>
@@ -18,8 +18,8 @@
 <section>
 <h2>{{cut:How it goes}}</h2>
 <ol class="k-three">
-<li><div class="k-tile">{{part:parts/tape}}</div><h3>1. It takes your measure</h3><p>A small program on your computer looks at the processor, the memory and the disk. That takes a few seconds.</p></li>
-<li><div class="k-tile">{{part:parts/hammer}}</div><h3>2. It builds</h3><p>A second computer, the KOVAL server, builds the program from source to that measure. It works in a virtual machine that has no network.</p></li>
+<li><div class="k-tile">{{part:parts/tape}}</div><h3>1. It takes your measure</h3><p>A small program on your computer looks at the processor, the memory, the disk and the graphics card. That takes a few seconds.</p></li>
+<li><div class="k-tile">{{part:parts/hammer}}</div><h3>2. It builds</h3><p>A second computer, the KOVAL server, {{?build:builds}} the program from source to that measure. It works in a virtual machine that has no network.</p></li>
 <li><div class="k-tile">{{part:parts/seal}}</div><h3>3. It hands it over</h3><p>You get a finished program. A server that has keys signs it, too. <a href="/trust/">What a signature is worth</a></p></li>
 </ol>
 </section>
@@ -37,9 +37,9 @@
 <section>
 <h2>{{cut:What we measured}}</h2>
 <ul class="k-results">
-<li><b>84 of 84</b><p>SWARog’s test programs on a real Celeron M, a processor of the Pentium M family. Every result was the same, byte for byte, as with the original instructions in Intel’s emulator.</p></li>
+<li><b>84 of 84</b><p>SWARog’s test programs on a real Celeron M, a processor of the Pentium M family. Every result was the same, byte for byte, as with the original instructions in Intel’s {{?emulator:emulator}}.</p></li>
 <li><b>???? → words</b><p>Microsoft’s BitNet language model printed only question marks on a processor without AVX2. Built with SWARog it answers properly. That was done by hand: through the KOVAL server BitNet does not build yet.</p></li>
-<li><b>2 × faster, once</b><p>llama.cpp built by KOVAL ran about twice as fast as the official release on a Core i5 of 2012, mostly thanks to a newer compiler. This is not the rule. Other programs differed by a few percent, and one was slower.</p></li>
+<li><b>2 × faster, once</b><p>llama.cpp built by KOVAL ran about twice as fast as the official release on a Core i5 of 2012, with identical output, mostly thanks to a newer compiler. This is not the rule. Other programs differed by a few percent, and one was slower.</p></li>
 </ul>
 <p>Of 20 popular programs {{as_is}} build as they are, {{asked}} need an option and {{no}} do not build yet. <a href="/compat/#projects">Which ones, and why</a></p>
 </section>

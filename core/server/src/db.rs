@@ -223,6 +223,10 @@ fn migrate_jobs_status_check(conn: &Connection) -> Result<(), rusqlite::Error> {
 
 pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
     let conn = Connection::open(path)?;
+    // What the file itself brings (a view, a trigger) calls no function with
+    // effects, and no statement reaches into SQLite's own tables.
+    conn.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+    conn.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     // First of all: it refuses a database of a newer server.
     crate::plugins::tables::migrate(&conn)?;
     

@@ -23,7 +23,7 @@ pub async fn binary_handler(
         Err(r) => return r,
     };
 
-    let accepted = query.as_deref().is_some_and(|q| q.split('&').any(|p| p == "accept_blocked=true"));
+    let accepted = crate::routes::plugins::accepts_blocked(query.as_deref());
     if let Err(r) = crate::routes::plugins::may_give_out(&state, &caller, &job_id, accepted) {
         return r;
     }

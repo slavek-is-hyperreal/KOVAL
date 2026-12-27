@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ACE: every instruction - KOVAL</title>
+<meta name="description" content="26 instructions and the state of each on five processors, in C, C++, Rust and assembly files.">
+<link rel="canonical" href="https://koval.slavekm.pl/compat/instructions/ace/">
+<link rel="alternate" hreflang="en" href="https://koval.slavekm.pl/compat/instructions/ace/">
+<link rel="alternate" hreflang="pl" href="https://koval.slavekm.pl/pl/compat/instructions/ace/">
+<link rel="alternate" type="application/atom+xml" title="KOVAL dev blog" href="/blog/feed.xml">
+<link rel="alternate" type="application/rss+xml" title="KOVAL dev blog (RSS)" href="/blog/rss.xml">
+<link rel="icon" type="image/svg+xml" href="/logo/favicon.svg">
+<link rel="icon" sizes="32x32 16x16" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/logo/icon-180.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KOVAL">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="ACE: every instruction - KOVAL">
+<meta property="og:description" content="26 instructions and the state of each on five processors, in C, C++, Rust and assembly files.">
+<meta property="og:url" content="https://koval.slavekm.pl/compat/instructions/ace/">
+<meta property="og:image" content="https://koval.slavekm.pl/img/share-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="KOVAL: for the computer you have">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the text</a>
+<header>
+  <a class="logo" href="/"><picture><source media="(prefers-color-scheme: dark)" srcset="/logo/koval-dark.svg"><img src="/logo/koval-light.svg" alt="KOVAL" width="158" height="44"></picture></a>
+  <a class="first" href="/start/">Start</a>
+  <details class="menu"><summary>Menu</summary></details>
+  <nav aria-label="Menu"><ul><li><a href="/start/">Start</a></li><li><a href="/compat/" aria-current="true">Will it work?</a></li><li><a href="/trust/">Safety</a></li><li><a href="/blog/">Blog</a></li><li><a href="/pl/compat/instructions/ace/" hreflang="pl" lang="pl">Polski</a></li></ul></nav>
+</header>
+<main id="main">
+<div class="k-flow">
+<p class="crumbs"><a href="/compat/">Will it work?</a> › <a href="/compat/instructions/">All x86 instructions</a></p>
+<h1 class="k-head"><span class="cut"><svg viewBox="-4 -108 187 136" width="75" height="54" aria-hidden="true"><path fill="currentColor" d="M-2 -0L18 -81L34 -77L13 4ZM35 -83L70 -4L55 2L19 -76ZM12 -30L48 -34L49 -24L14 -18ZM117 -57L103 -67L90 -58L84 -38L91 -16L104 -8L118 -17L125 -6L104 5L79 -6L67 -37L77 -69L105 -82L124 -66ZM151 -78L152 1L134 1L137 -78ZM143 -79L179 -78L179 -67L143 -69ZM144 -44L175 -46L175 -35L144 -33ZM142 -8L179 -6L178 5L141 4Z"/></svg></span><span class="sr">ACE</span></h1>
+<p class="lead">The next step after AMX.</p>
+<p>26 instructions. No processor on sale has them.</p>
+<p class="dim">What builds: measured on 24 December 2026. Results compared: 26 December 2026. There is no release yet.</p>
+<table class="compat stack k-sums">
+<tr><th>Of 26</th><th scope="col">Pentium M</th><th scope="col">any x86-64</th><th scope="col">Core 2</th><th scope="col">Ivy Bridge</th><th scope="col">Haswell</th></tr>
+<tr><th scope="row">C, C++, Rust, .S files</th><td data-l="Pentium M"><b>0</b> <small>sure 0</small></td><td data-l="any x86-64"><b>0</b> <small>sure 0</small></td><td data-l="Core 2"><b>0</b> <small>sure 0</small></td><td data-l="Ivy Bridge"><b>0</b> <small>sure 0</small></td><td data-l="Haswell"><b>0</b> <small>sure 0</small></td></tr>
+</table>
+<details class="legend"><summary>What the marks mean</summary><ul><li><b class="l-sure">✓ built in</b>: the processor has the instruction itself.</li><li><b class="l-sure">✓ works</b>: it is replaced, and the result was the same as that of the real one. In .S files there is one replacement for all processors, compared in 64-bit and in 32-bit programs; forms on the old MMX registers are not among them.</li><li><b class="l-sure">✓ as in C</b>: compared in C, and Rust makes exactly the same calls.</li><li><b class="l-almost">≈ almost</b>: the same in ordinary use; the reason stands beside it.</li><li><b class="l-builds">~ builds</b>: the program builds, but nobody has compared the result surely yet.</li><li><b class="l-missing">! on request</b>: only when the project asks for it.</li><li><b class="l-missing">✗ not yet</b>: there is no replacement; the build stops and says so.</li><li><b class="l-missing">✗ refused</b>: nothing else would behave the same; the build stops and says so.</li><li><b class="l-missing">✗ wrong result</b>: a test found another result, a fault to repair.</li><li><b class="l-missing">✗ stays</b>: SWARog does not replace it in .S files. It stays, and the check of the finished program finds it.</li><li><b class="l-none">– no call</b>: the processor lacks it, and programs like the ones we measured do not ask for it. That is no fault: the reason stands beside it.</li><li><b class="l-none">? not measured</b>: we could not measure it, so we say nothing.</li></ul><p>An instruction is as good as the best function that leads to it. Dashes, question marks and crosses are counted together as “does not work”, so that the sums agree with the other pages.</p></details>
+<h2>Why not sure</h2><ul class="reasons"><li><b>a</b> Only announced: no processor on sale has it yet.</li></ul><div class="x86map k-rows"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>any x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r" id="BSRINIT"><p class="wide"><code>BSRINIT</code> <small>Starts the additional registers of ACE afresh.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="BSRMOVF"><p class="wide"><code>BSRMOVF</code> <small>Fills an additional register of ACE.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="BSRMOVH"><p class="wide"><code>BSRMOVH</code> <small>Copies the upper half of an additional register of ACE.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="BSRMOVL"><p class="wide"><code>BSRMOVL</code> <small>Copies the lower half of an additional register of ACE.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TILEMOVCOL"><p class="wide"><code>TILEMOVCOL</code> <small>Copies one column of a table into a register.</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP1PD"><p class="wide"><code>TOP1PD</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP1PS"><p class="wide"><code>TOP1PS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP2BF16PS"><p class="wide"><code>TOP2BF16PS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP2PHPS"><p class="wide"><code>TOP2PHPS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP4BSSD"><p class="wide"><code>TOP4BSSD</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP4BSUD"><p class="wide"><code>TOP4BSUD</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP4BUSD"><p class="wide"><code>TOP4BUSD</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP4BUUD"><p class="wide"><code>TOP4BUUD</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP4MXBF8PS"><p class="wide"><code>TOP4MXBF8PS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP4MXBHF8PS"><p class="wide"><code>TOP4MXBHF8PS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP4MXBSSPS"><p class="wide"><code>TOP4MXBSSPS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP4MXBSUPS"><p class="wide"><code>TOP4MXBSUPS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP4MXBUSPS"><p class="wide"><code>TOP4MXBUSPS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP4MXBUUPS"><p class="wide"><code>TOP4MXBUUPS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP4MXHBF8PS"><p class="wide"><code>TOP4MXHBF8PS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP4MXHF8PS"><p class="wide"><code>TOP4MXHF8PS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP8FMXBF4PS"><p class="wide"><code>TOP8FMXBF4PS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP8FMXNSSPS"><p class="wide"><code>TOP8FMXNSSPS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP8FMXNSUPS"><p class="wide"><code>TOP8FMXNSUPS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP8FMXNUSPS"><p class="wide"><code>TOP8FMXNUSPS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div>
+<div class="r" id="TOP8FMXNUUPS"><p class="wide"><code>TOP8FMXNUUPS</code> <small>Multiplies every element of one register with every element of another and adds to a table (ACE).</small></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div></div></div>
+<h2 id="forms">Older instructions in a new form</h2><p>This set also gives 1 instruction a new form: wider, with a mask, or with more registers. The names are counted where they first appeared, so they are in none of the numbers here; the states below are those of the new form.</p><div class="x86map k-forms"><div class="list"><p class="cpus"><span></span><span>Pentium M</span><span>any x86-64</span><span>Core 2</span><span>Ivy Bridge</span><span>Haswell</span></p><div class="r"><p class="wide names"><a href="/compat/instructions/amx/#TILEMOVROW">TILEMOVROW</a></p><p><span>C, C++, Rust, .S files</span><b class="l-none l-all">– no call, on all five<sup>a</sup></b></p></div></div></div>
+<p class="crumbs"><a href="/compat/instructions/avx10-later/">‹ AVX10 after that</a></p>
+</div>
+</main>
+<footer>
+<ul><li><a href="/roadmap/">Roadmap</a></li><li><a href="/help/">Help and reporting</a></li><li><a href="/brand/">Brand book</a></li><li><a href="/words/">Words explained</a></li><li><a href="/cacheparams/">CACHEPARAMS</a></li><li><a href="https://github.com/slavek-is-hyperreal/KOVAL">GitHub</a></li></ul>
+<p>Other projects</p><ul class="others"><li><a href="https://slavekm.pl/">slavekm.pl</a></li><li><a href="https://oxiui.slavekm.pl/">OxiUI</a></li><li><a href="https://oxiscript.slavekm.pl/">OxiScript</a></li></ul>
+<p>KOVAL and SWARog, MIT licence. No cookies, no trackers.</p>
+</footer>
+</body>
+</html>

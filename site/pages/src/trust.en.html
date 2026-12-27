@@ -7,7 +7,7 @@
 <section>
 <h2>What is checked</h2>
 <dl class="k-checks">
-<dt>The replacement gives the same result</dt><dd>SWARog’s replacements are run against the real instruction, on random and awkward numbers, on real processors and in Intel’s emulator. Not every one has been compared on every processor; <a href="/compat/#sure">how sure each result is</a> stands beside it.</dd>
+<dt>The replacement gives the same result</dt><dd>SWARog’s replacements are run against the real instruction, on random and awkward numbers, on real processors and in Intel’s emulator. Not every one has been compared on every processor; <a href="/compat/#sure">how sure each result is</a> stands beside it. <a href="/compat/how/">How we measure</a></dd>
 <dt>The tests can fail</dt><dd>We break replacements on purpose. A test that does not notice is a bad test.</dd>
 <dt>Your processor can run it</dt><dd>The finished program is searched for instructions your processor lacks. In C and C++ such a build fails by default. In Rust you get a warning.</dd>
 <dt>The build is locked in</dt><dd>Every build runs in a virtual machine of its own, without a network and with limits on time and memory. Only the finished files come out.</dd>

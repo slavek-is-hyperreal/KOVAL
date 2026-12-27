@@ -1,0 +1,15 @@
+[package]
+name = "koval-plugin-check"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "What a plugin package holds: unpacks its images in a sandbox, reads every file and gives findings. For `koval plugin check` and the server; no network, and nothing for people to read."
+
+[dependencies]
+koval-lang = { path = "../lang" }
+koval-plugin-format = { path = "../plugin" }
+koval-provenance = { path = "../provenance" }
+serde_json = "1.0"
+libc = "0.2"
+# Already in the lock file (server, doctor): decodes x86.
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }

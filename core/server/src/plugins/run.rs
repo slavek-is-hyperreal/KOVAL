@@ -32,19 +32,7 @@ impl Ready {
     pub fn start(conn: &Mutex<Connection>, digest: &str, job: &str) -> Result<Ready, Refused> {
         let conn = locked(conn);
         let tx = begin(&conn)?;
-        let row = tables::find(&tx, digest)?.ok_or(Refused::NotFound)?;
-        if row.state != State::Enabled {
-            return Err(Refused::State(row.state));
-        }
-        let (manifest, signatures) = tables::papers(&tx, digest)?;
-        let publishers = tables::publishers(&tx)?;
-        let manifest = check_stored(&manifest, &signatures, &publishers, digest)?;
-        if tables::key_state(&publishers, &manifest) > KeyState::Retired {
-            return Err(Refused::Key);
-        }
-        if !manifest.sends_to.is_empty() {
-            return Err(Refused::Sends);
-        }
+        let manifest = allowed(&tx, digest)?;
         tx.execute("INSERT OR IGNORE INTO job_plugins (job_id, digest) VALUES (?1, ?2)", [job, digest])?;
         tx.commit()?;
         Ok(Ready { digest: digest.to_string(), manifest })
@@ -79,6 +67,26 @@ impl Ready {
         modified(&locked(conn), &self.digest, now)?;
         Err(Refused::Modified)
     }
+}
+
+/// The manifest of a plugin that may run now: enabled, its signatures right, its
+/// keys not revoked, nothing to send. It may be another moment before it does,
+/// so [`Ready::start`] asks again.
+pub(super) fn allowed(conn: &Connection, digest: &str) -> Result<Manifest, Refused> {
+    let row = tables::find(conn, digest)?.ok_or(Refused::NotFound)?;
+    if row.state != State::Enabled {
+        return Err(Refused::State(row.state));
+    }
+    let (manifest, signatures) = tables::papers(conn, digest)?;
+    let publishers = tables::publishers(conn)?;
+    let manifest = check_stored(&manifest, &signatures, &publishers, digest)?;
+    if tables::key_state(&publishers, &manifest) > KeyState::Retired {
+        return Err(Refused::Key);
+    }
+    if !manifest.sends_to.is_empty() {
+        return Err(Refused::Sends);
+    }
+    Ok(manifest)
 }
 
 /// `Ok(false)`: what lies there is not the file. An error is the disk's.
@@ -182,6 +190,18 @@ pub fn take_from_cache(conn: &Connection, owner: i64, key: &str, job: &str) -> R
         params![owner, key, job],
     )
     .map(drop)
+}
+
+/// `job` uses what `from` made: it is then a result of the same plugins.
+pub fn take_from_job(conn: &Connection, from: &str, job: &str) -> Result<(), rusqlite::Error> {
+    conn.execute("INSERT OR IGNORE INTO job_plugins (job_id, digest) SELECT ?2, digest FROM job_plugins WHERE job_id = ?1", [from, job]).map(drop)
+}
+
+/// (id, version, digest) of every plugin that `job` is a result of.
+pub fn plugins_of(conn: &Connection, job: &str) -> Result<Vec<(String, String, String)>, rusqlite::Error> {
+    conn.prepare("SELECT p.id, p.version, p.digest FROM job_plugins j JOIN plugins p ON p.digest = j.digest WHERE j.job_id = ?1 ORDER BY p.id, p.digest")?
+        .query_map([job], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect()
 }
 
 /// Finished jobs whose program the plugin took part in.

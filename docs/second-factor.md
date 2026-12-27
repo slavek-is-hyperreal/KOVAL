@@ -27,10 +27,13 @@ seconds and goes on by itself.
 
 ## Through a tunnel
 
-A key signs for one address of one server, so that nobody can use its signature elsewhere. The server says which address
+A key signs for one server, named by its address and its identity (`K7QM-2XRP-9ABT-WX4D`), so that nobody can use its
+signature elsewhere. The identity is random and made at the server's first start; `koval computer add` shows it, and the
+administrator's command shows it beside the code: they must be the same. The server says which address
 that is. If it is not the one your `koval` is configured for, `koval` shows both and stops:
 
-- **You opened the tunnel yourself** (`ssh -L`): look at both addresses, then add `--tunnel`.
+- **You opened the tunnel yourself** (`ssh -L`): look at both addresses and at the identity, then add `--tunnel`. Many servers are
+  `http://127.0.0.1:PORT` at the far end; only the identity tells them apart.
 - **You did not**: do not go on. Either the server has another name (`koval config set-server`), or somebody stands
   between you and the server.
 
@@ -45,7 +48,7 @@ Then a computer can be added only on the server itself or through a tunnel; the 
 | the clock differs by so many seconds | Set the clock. The code is still good |
 | the server's answer was lost | `koval computer list`. Is this computer in it, all is well; if not, delete the file that `koval` names and add the computer again |
 | this computer already has a key for this server | The same: the list says whether the server knows it |
-| ATTENTION: the key was made for another address | The server's address was changed, or this is another server. Ask the administrator before you do anything else |
+| ATTENTION: the key was made for … | The server's address was changed, it has a new database, or this is another server. Ask the administrator before you do anything else |
 
 ## The key file
 
@@ -60,12 +63,14 @@ computer; add that one with a code of its own.
 sudo -u koval env KOVAL_DB=/srv/koval/db/koval.db /usr/local/lib/koval/koval-server admin factor code --person NUMBER
 ```
 
+Started as root, the command goes on as the user the database belongs to.
+
 `NUMBER` is the person's number at the identity provider (`sub`, or what `subject_at` of the [role file](roles.md) names).
 Give the code to that person in a way that is not their sign-in here: by word or by telephone, after you have
 recognised them. The code works once, for 10 minutes, for this person alone; a new one ends the earlier one. The
 database keeps only a digest of it, under a key that lies elsewhere (`factor.key`, [install.md](install.md#signing-keys)).
 
-The next time you make a code for the same person, the command says what happened to the earlier ones:
+The next time you make a code for the same person, the command first says what happened to the earlier ones:
 
 - **five or more wrong codes were typed**: if it was not the person, somebody else is signed in as them. Have them sign out
   everywhere at the identity provider.

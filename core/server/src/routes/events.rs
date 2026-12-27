@@ -202,14 +202,15 @@ fn asked(of: &Of, params: Vec<(String, String)>) -> Result<Asked, String> {
 }
 
 /// What a person asked for through one program is not for their other
-/// programs (`docs/frontends.md`).
-const WISHES: [&str; 4] = ["act.asked", "act.denied", "act.refused", "act.disowned"];
+/// programs (`docs/frontends.md`). And whether a code is somebody's, or somebody
+/// has an open one, is told to administrators alone.
+const NOT_OWN: [&str; 6] = ["act.asked", "act.denied", "act.refused", "act.disowned", "factor.code_tried", "factor.code_foreign"];
 
 /// Whether the caller may see this line at this address.
 fn theirs(of: &Of, me: u64, reads_jobs: bool, r: &Record) -> bool {
     match of {
         Of::Everybody | Of::AnyBuild(_) => true,
-        Of::Caller => r.person == Some(me) && (reads_jobs || r.job.is_none()) && !WISHES.contains(&r.event.as_str()),
+        Of::Caller => r.person == Some(me) && (reads_jobs || r.job.is_none()) && !NOT_OWN.contains(&r.event.as_str()),
         // A line names the job that was asked for, also when somebody else
         // asked and was told "not found". Of others only an administrator's
         // look or act is the owner's business, without who it was.

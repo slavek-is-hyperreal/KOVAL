@@ -2,7 +2,7 @@
 <div>
 <h1>{{cut:{{before}}Your own server{{/before}}{{after}}Two ways in{{/after}}}}</h1>
 {{before}}
-<p class="lead">There is no release yet, and no public server to try. What you can do today is set up a KOVAL server of your own from source, on Linux.</p>
+<p class="lead">There is no release yet, and no public server to try. What you can do today is set up a KOVAL server of your own from {{?source:source}}, on Linux.</p>
 {{/before}}
 {{after}}
 <p class="lead">KOVAL needs a server, and there is no public one. Either somebody who has a server gives you a code, or you set up your own. Both need Linux.</p>
@@ -15,7 +15,7 @@
 <section>
 <h2>Two computers are involved</h2>
 <div class="k-two">
-<div><h3>The one that builds</h3><ul><li>a 64-bit PC (x86-64)</li><li>Linux with systemd</li><li>a processor that can run virtual machines, switched on in the BIOS (Linux calls it KVM)</li><li>about 8 GB of free disk for each build, and more for the images</li><li><code>rustup</code>, and Docker with its compose plugin, unless you have an identity provider of your own for signing in</li></ul></div>
+<div><h3>The one that builds</h3><ul><li>a {{?bits:64-bit PC}} (x86-64)</li><li>Linux with systemd</li><li>a processor that can run virtual machines, switched on in the BIOS (Linux calls it KVM)</li><li>about 8 GB of free disk for each build, and more for the images</li><li><code>rustup</code>, and Docker with its compose plugin, unless you have an identity provider of your own for signing in</li></ul></div>
 <div><h3>The one that runs the program</h3><ul><li>Linux, on a PC of almost any age: <a href="/compat/">will it work on mine?</a></li><li>or ARM, for programs written in Rust</li><li>nothing to install beforehand but <code>curl</code></li></ul></div>
 </div>
 <p>They may be one and the same computer.</p>
@@ -43,7 +43,7 @@
 <pre tabindex="0" role="region" aria-label="Commands: get the source and look">git clone {{repo}}
 cd KOVAL
 deploy/setup.sh --check</pre></li>
-<li>Build the kernel and the images of the virtual machines. Nobody publishes them, so you make them yourself: one image for programs in Rust, one for C and C++. On our Core i5 of 2012 an image takes about a quarter of an hour. <a href="{{repo}}/blob/main/docs/install.md">How to build the images</a>.</li>
+<li>{{?build:Build}} the kernel and the images of the virtual machines. Nobody publishes them, so you make them yourself: one image for programs in Rust, one for C and C++. On our Core i5 of 2012 an image takes about a quarter of an hour. <a href="{{repo}}/blob/main/docs/install.md">How to build the images</a>.</li>
 <li>Run the wizard. It asks a few questions, shows its whole plan and asks once more before it does anything. It speaks English and Polish.
 <pre tabindex="0" role="region" aria-label="Command: the wizard">deploy/setup.sh</pre></li>
 </ol>
