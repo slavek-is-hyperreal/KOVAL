@@ -214,7 +214,9 @@ impl World {
         let seen = acts::state(&conn, act)?;
         for t in acts::text(&seen) {
             let said = Said::from(t);
-            assert!(!said.en.contains('{') && !said.pl.contains('{'), "{said:?}");
+            // No argument is left open; an address of the interface has its own.
+            let open = |s: &str| s.replace("{job}", "").contains('{');
+            assert!(!open(&said.en) && !open(&said.pl), "{said:?}");
             assert_ne!(said.en, said.pl);
         }
         Ok(seen)
@@ -1356,7 +1358,7 @@ fn a_reader_that_answers_before_it_listens_holds_nobody_up() {
     let digest = sample(&locked(&w.conn), State::Disabled);
     let more = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
         INSERT INTO plugins (digest, id, version, kind, publisher, manifest, signatures, bytes, state, files, consents, imported_at, changed_at)
-        SELECT substr(digest, 1, 99) || printf('%04d', i), 'x' || i, version, kind, publisher, manifest, signatures, bytes, 'disabled', 'modified', 1, 0, 0 FROM plugins, n WHERE digest = ?1";
+        SELECT substr(digest, 1, 98) || printf('z%04d', i), 'x' || i, version, kind, publisher, manifest, signatures, bytes, 'disabled', 'modified', 1, 0, 0 FROM plugins, n WHERE digest = ?1";
     locked(&w.conn).execute(more, [&digest]).unwrap();
     stand_in(&mut w, "for last; do :; done; [ \"$last\" != /usr/bin/true ] || exit 0; head -c 1000000 /dev/zero; cat > /dev/null");
     let (other, (done, end)) = (w.again(), std::sync::mpsc::channel());
