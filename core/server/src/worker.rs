@@ -4505,7 +4505,7 @@ fn main() {
                 timeout_secs: 1800,
                 time_travel: None,
                 ext_link: None,
-                rootfs: &cfg.rootfs,
+                rootfs: (&cfg.rootfs).into(),
             };
             let res = build_in_vm(&cfg, &v);
             (res, std::fs::read_to_string(job_log_path(&root, &job.id)).unwrap_or_default())

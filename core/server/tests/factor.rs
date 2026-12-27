@@ -413,3 +413,70 @@ fn an_address_that_proofs_cannot_name_is_said() {
     let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
     assert!(good && said.contains("http://localhost:8080") && said.contains("ssh -L"), "{said}");
 }
+
+/// Two servers that are reached at the same loopback address are two.
+#[test]
+fn a_server_has_an_identity_of_its_own_and_keeps_it() {
+    let (a, b) = (Dir::new(), Dir::new());
+    let of = |d: &Dir| -> String { d.db().query_row("SELECT value FROM server_facts WHERE name = 'identity'", [], |r| r.get(0)).unwrap() };
+    for d in [&a, &b] {
+        drop(Server::start(d, &[]));
+    }
+    let first = of(&a);
+    assert_ne!(first, of(&b));
+    drop(Server::start(&a, &[("KOVAL_PUBLIC_URL", "https://koval.example")]));
+    assert_eq!(of(&a), first);
+    // Root reads it with the code, to compare it with what koval shows.
+    let (good, said) = a.admin_bare(&["factor", "code", "--person", "ada-1"]);
+    assert!(good && said.contains(&first), "{said}");
+}
+
+/// Whatever the service has written into its database, root's terminal shows
+/// it as plain text: names, and errors that a trigger makes up.
+#[test]
+fn nothing_from_the_database_steers_roots_terminal() {
+    let d = Dir::new();
+    drop(Server::start(&d, &[]));
+    let id = d.person("ada\u{1b}[31m\u{202e}\nAccount 1 is fine", false);
+    let (good, said) = d.admin_bare(&["account", "unblock", &id.to_string()]);
+    assert!(good && !said.contains(['\u{1b}', '\u{202e}']) && said.trim().lines().count() == 1, "{said:?}");
+    d.db().execute_batch("CREATE TRIGGER t BEFORE INSERT ON factor_codes BEGIN SELECT RAISE(ABORT, 'x\u{1b}]0;title\u{7}'); END;").unwrap();
+    let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
+    assert!(!good && !said.contains(['\u{1b}', '\u{7}']), "{said:?}");
+}
+
+/// What happened before is read before the new code, not after it.
+#[test]
+fn a_warning_stands_before_the_code() {
+    let d = Dir::new();
+    drop(Server::start(&d, &[]));
+    d.admin_bare(&["factor", "code", "--person", "ada-1"]);
+    d.db().execute("UPDATE factor_codes SET wrong = 7", []).unwrap();
+    let (_, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
+    assert!(said.find("ATTENTION").unwrap() < said.find(&code_in(&said)).unwrap(), "{said}");
+}
+
+/// Started as root, the command goes on as the service: what it writes belongs
+/// to the service, and a link in the place of the database leads nowhere.
+#[test]
+#[ignore = "needs newuidmap and subordinate ids: a user namespace with more than one user"]
+fn a_command_started_as_root_goes_on_as_the_service() {
+    let d = Dir::new();
+    drop(Server::start(&d, &[]));
+    let root = d.0.display();
+    // The service is user 5 there. A journal that stays shows who wrote.
+    let script = format!(
+        "set -e; chown -R 5:5 {root}/db {root}/keys; chmod 755 {root} {root}/db; \
+         KOVAL_DB={root}/db/koval.db {exe} admin factor code --person ada-1; \
+         KOVAL_DB={root}/db/koval.db {exe} admin break-glass; \
+         stat -c 'owner %u:%g %n' {root}/db/koval.db {root}/db/break_glass_token; \
+         ln -s {root}/db/koval.db {root}/link.db; \
+         if KOVAL_DB={root}/link.db {exe} admin factor code --person ada-1; then echo TAKEN; fi; \
+         chown -R 0:0 {root}",
+        exe = env!("CARGO_BIN_EXE_server")
+    );
+    let out = Command::new("unshare").args(["--map-auto", "--map-root-user", "sh", "-c", &script]).current_dir("/").env("KOVAL_LANG", "en").output().unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    code_in(&said);
+    assert!(out.status.success() && said.matches("owner 5:5 ").count() == 2 && !said.contains("TAKEN") && said.contains("is a link"), "{said}");
+}

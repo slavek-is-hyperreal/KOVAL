@@ -101,8 +101,8 @@ koval computer add --name laptop   # asks for a password twice and for the admin
 koval computer list                # your second factors, and whether this computer is one of them
 ```
 `computer add` needs a person at a terminal: it opens `/dev/tty`, whatever standard input is, and with `--json` or
-`--no-input` it ends at once with `KV-U0001` (exit 2). `computer list --json` gives `address` (the server's own), `person` (your number at the identity provider),
-`key_made_for` (the address in the key file here, or `null`) and `factors` with `works` and `this_computer`.
+`--no-input` it ends at once with `KV-U0001` (exit 2). `computer list --json` gives `address` and `identity` (the server's own), `person` (your number at the identity provider),
+`key_made_for` (`address#identity` in the key file here, or `null`) and `factors` with `works` and `this_computer`.
 
 ---
 

@@ -569,3 +569,22 @@ fn a_new_key_proves_itself() {
     }
     assert!(key.sign_act(&Act::Enrol { person, name: "" }, server, now).is_err());
 }
+
+#[test]
+fn a_server_is_named_by_address_and_identity() {
+    let name = server_name("http://127.0.0.1:8090", "K7QM-2XRP-9ABT-WX4D");
+    assert!(server_name_is_sound(&name) && server_name_is_sound("https://k.example"));
+    assert_eq!(server_parts(&name), ("http://127.0.0.1:8090", Some("K7QM-2XRP-9ABT-WX4D")));
+    for bad in ["", "K7QM", "k7qm-2xrp-9abt-wx4d", "K7QM-2XRP-9ABT-WX40", "K7QM-2XRP-9ABT-WX4D ", "K7QM-2XRP-9ABT-WX4D#", "K7QM02XRP-9ABT-WX4D"] {
+        assert!(!server_name_is_sound(&server_name("https://k.example", bad)), "{bad}");
+    }
+    // An address is never a name with an identity: settings are checked by it.
+    assert!(!server_is_sound(&name));
+    // The same address and another identity is another server.
+    let key = FactorKey::generate().unwrap();
+    let act = Act::Enrol { person: Person { issuer: "i", subject: "s" }, name: "laptop" };
+    let read = ActProof::read(&key.sign_act(&act, &name, 1000).unwrap()).unwrap();
+    assert!(read.signed_at(key.public_key(), &act, &name).is_ok());
+    let other = server_name("http://127.0.0.1:8090", "K7QM-2XRP-9ABT-WX4E");
+    assert_eq!(read.signed_at(key.public_key(), &act, &other), Err(Refusal::Signature));
+}
