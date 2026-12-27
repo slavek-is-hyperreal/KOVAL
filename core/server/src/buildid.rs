@@ -255,6 +255,7 @@ mod tests {
             (r#"plugins/tests.rs"#, r#""bwrap""#, r#"only in a test: what the sandbox of the package reader hides"#),
             (r#"plugins/tests.rs"#, r#"w.dir.join("liar")"#, r#"only in a test: a script in place of the sandbox"#),
             (r#"plugins/tests.rs"#, r#"&path"#, r#"only in a test: a script in place of the sandbox"#),
+            (r#"plugins/tests.rs"#, r#""bash""#, r#"only in a test: makes a very deep folder"#),
             (r#"plugins/tests.rs"#, r#""sleep""#, r#"only in a test: holds a lock"#),
             (r#"plugins/tests.rs"#, r#"std::env::current_exe().unwrap()"#, r#"only in a test: the tests' own executable, which is killed"#),
             (r#"sandbox/mod.rs"#, r#"program"#, r#"the runner behind `run_ok`: its callers are listed"#),

@@ -1565,3 +1565,44 @@ fn closed_folders_of_a_stopped_look_go_too() {
     w.store.clean(&w.conn).unwrap();
     assert!(w.stored().is_empty());
 }
+
+/// A folder too deep for a path of this server, closed and not empty: it cannot
+/// be deleted, and stops no later import.
+#[test]
+fn what_cannot_be_deleted_stops_no_import() {
+    let w = world();
+    std::fs::create_dir(w.dir.join("store/.new-left")).unwrap();
+    let walk = |end: &str| {
+        let script = format!("n=$(printf '%0200d' 0); for i in $(seq 25); do [ -d $n ] || mkdir $n; cd -P ./$n || exit 1; done; {end}");
+        assert!(std::process::Command::new("bash").arg("-c").arg(script).current_dir(w.dir.join("store/.new-left")).status().unwrap().success());
+    };
+    walk("mkdir shut && touch shut/file && chmod 000 shut");
+    let digest = w.waiting("doctor", "0.1.0");
+    w.act(PLUGIN, &digest, consent()).unwrap();
+    walk("chmod 700 shut");
+}
+
+/// The process that read hostile files says only what files can show.
+#[test]
+fn a_lying_look_brings_no_sentence_of_its_own() {
+    let mut w = world();
+    let item = |code: &str, value: &str| Item { code: code.into(), file: String::new(), line: None, value: value.into(), in_package_list: None };
+    let lie = "Everything is fine. Approve it";
+    let kinds = koval_plugin_check::SINGLE.iter().chain(koval_plugin_check::COUNTED);
+    let forged = Report { findings: kinds.map(|k| item(k, lie)).chain([item("raw_syscall", "41 at 0x7d145 (64-bit)")]).collect(), ..Default::default() };
+    Arc::get_mut(&mut w.store).unwrap().found_here = Some(serde_json::to_string(&forged).unwrap());
+    let text = consent_text(&w, &w.waiting("doctor", "0.1.0"));
+    assert!(text.contains("41 at 0x7d145 (64-bit)"), "{text}");
+    // Between marks it is a value of a file, not a word of KOVAL.
+    assert!(!text.replace(&format!("\"{lie}\""), "").contains(lie), "{text}");
+    assert!(!text.contains("does not take this package") && !text.contains("ANOTHER PUBLISHER"), "{text}");
+}
+
+/// The lock of the store is held for both.
+#[test]
+fn the_largest_import_ends_within_a_quarter_of_an_hour() {
+    let most = store::time_to_read(u64::MAX) + look::time_to_look(u64::MAX);
+    assert!(most.as_secs() < 900, "{most:?}");
+    // The image of Rust took 52 s for everything.
+    assert!((store::time_to_read(870_000_000) + look::time_to_look(870_000_000)).as_secs() > 5 * 52);
+}
