@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Koval contributors
 #
-# Mutations 330-339 of group inline (-swarog-debug-inline-mutation in lib/lower/inline.inc): those of
+# Mutations 330-341 of group inline (-swarog-debug-inline-mutation in lib/lower/inline.inc): those of
 # the computations must change the checksum of the results, the others must fail test_inline.py.
 # Sourced by run-mutation.sh.
-echo "== mutations 330-339: inline assembly"
+echo "== mutations 330-341: inline assembly"
 eval "$(sed -n '/^inline_build()/,/^}/p' "$HERE/groups/inline.sh")"
 inline_sum() { # <directory> [number]: the checksum with a mutation of the pass
   ( [ -z "${2:-}" ] || CLANG="$CLANG -Xclang -load -Xclang $PLUGIN -mllvm -swarog-debug-inline-mutation=$2"
@@ -39,3 +39,5 @@ inline_mutant 336 sum "shift counts are not cut"
 inline_mutant 337 sum "movbe of 16 bits does not swap"
 inline_mutant 338 sum "pmovsx and pmovzx exchanged"
 inline_mutant 339 sum "pmaxu signed"
+inline_mutant 340 behaves "a name counts as known when one of its forms runs"
+inline_mutant 341 behaves "raw bytes are not said"

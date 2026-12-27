@@ -132,7 +132,7 @@ class Inline(unittest.TestCase):
                 ("<4 x float>", "roundps $$1, $1, $0", "=x,x", "<4 x float> %a", "", "roundps", "no replacement"),
                 ("i32", "rep; bsr $1, $0", "=r,r", "i32 %a", "", "rep bsr", ""),
                 ("i32", "rep bsf $1, $0", "=r,r", "i32 %a", "", "rep bsf", "another result for 0"),
-                ("i32", ".byte 0xf3,0x0f,0xbd,0xc0", "={eax},{eax}", "i32 %a", "", ".byte", "raw bytes")):
+                ("i32", ".byte 0xf3,0x0f,0xbd,0xc0", "={eax},{eax}", "i32 %a", "", "", "not read: raw bytes")):
             if name == "rep bsr":
                 text = "rep bsr $1, $0"
             with self.subTest(text=text, constraints=c):
@@ -145,6 +145,47 @@ class Inline(unittest.TestCase):
         self.refused(block("i32", "movbe ($1), $0", "=r,r", "ptr %p"), "movbe", "x32", head=x32)
         # mulx writes two registers
         self.refused(block("{ i64, i64 }", "mulx $2, $1, $0", "=r,=r,r,{dx}", "i64 %a, i64 %b"), "mulx", "no replacement")
+
+    def test_width_and_encoding_decide(self):
+        # the same name in AVX, AVX2 and AVX-512: an Ivy Bridge has the first only
+        def one(text, c="", args="", ret="void", cpu="ivybridge", kind=""):
+            _, rep = self.run_pass(block(ret, text, c, args, kind), cpu=cpu)
+            return rep["kept"], [(s["instruction"], s["reason"].split(";")[0]) for s in rep["sites"]]
+        avx2, avx512 = "it needs avx2", "it needs avx512f"
+        y, x, z = "<8 x i32>", "<4 x i32>", "<16 x i32>"
+        self.assertEqual(one("vpaddd $1, $1, $0", "=x,x", y + " %a", y), (0, [("vpaddd", avx2)]))
+        self.assertEqual(one("vpaddd $1, $1, $0", "=x,x", x + " %a", x), (1, []))
+        self.assertEqual(one("vpaddd ${1:t}, ${1:t}, ${0:t}", "=x,x", x + " %a", x), (0, [("vpaddd", avx2)]))
+        self.assertEqual(one("vpaddd %ymm1, %ymm1, %ymm0", "~{xmm0}"), (0, [("vpaddd", avx2)]))
+        self.assertEqual(one("vpaddd xmm0, xmm1, xmm1\\0Avpaddd ymm0, ymm1, ymm1", "~{xmm0}", kind="inteldialect"), (0, [("vpaddd", avx2)]))
+        self.assertEqual(one("vaddps %ymm1, %ymm1, %ymm0", "~{xmm0}"), (1, []))
+        self.assertEqual(one("vpaddd $1, $1, $0", "=v,v", z + " %a", z, cpu="haswell"), (0, [("vpaddd", avx512)]))
+        for text in ("vpaddd %xmm1, %xmm1, %xmm0 {%k1}", "vpaddd (%rax){1to4}, %xmm1, %xmm0", "vpaddd %xmm17, %xmm1, %xmm0", "{evex} vpaddd %xmm1, %xmm1, %xmm0"):
+            self.assertEqual(one(text, "~{xmm0}", cpu="haswell"), (0, [("vpaddd", avx512 + "+avx512vl")]), text)
+        self.assertEqual(one("vbroadcastss %xmm1, %xmm0", "~{xmm0}")[1], [("vbroadcastss", "some of its forms need avx2")])
+        self.assertEqual(one("pextrw $$1, %xmm0, %eax", "~{eax}", cpu="x86-64"), (1, []))
+        _, rep = self.run_pass('module asm "f: vpaddd %ymm1, %ymm1, %ymm0"\nmodule asm "g: vpaddd %xmm1, %xmm1, %xmm0"\n', cpu="ivybridge")
+        self.assertEqual([s["instruction"] for s in rep["sites"]], ["vpaddd"])
+
+    def test_text_that_is_read_or_said_not_to_be(self):
+        ir = lambda text, kind="": block("i32", text, "=r,r", "i32 %a", kind)
+        # the two syntaxes in one text, as clang writes them
+        both = "tzcnt$(l $1, $0$| $0, $1$)"
+        self.assertIn("cttz", self.replaced(ir(both), "tzcnt"))
+        self.assertIn("cttz", self.replaced(ir(both, "inteldialect"), "tzcnt"))
+        self.refused(ir("/* x */ tzcnt $1, $0"), "tzcnt", "it needs bmi")
+        self.refused(ir("nop // tzcnt\\0A{disp32} tzcnt ($1), $0"), "tzcnt", "it needs bmi")
+        self.refused(ir("a${:uid}: tzcnt $1, $0"), "tzcnt", "it needs bmi")
+        for text in (".long 0xc0bc0ff3", ".word 0xbcf3", ".quad 0", ".insn 0xf30fbc", ".byte 0xf3,0x0f,0xbc,0xc0\\0A.pushsection .x\\0A.popsection",
+                     "\\22tzcnt\\22 $1, $0", "tz$$cnt $1, $0", ".include \\22x\\22"):
+            self.refused(ir(text), "", "not read: ", cpu="haswell")
+        # data in another section is data
+        _, rep = self.run_pass(ir("nop\\0A.pushsection .rodata\\0A.byte 1\\0A.popsection\\0Anop"))
+        self.assertEqual((rep["kept"], rep["sites"]), (1, []))
+        # a character that would be cut
+        _, rep = self.run_pass(ir("tzcnt $1, $0 # " + "x" * 184 + "\\C4\\85\\C4\\85"))
+        self.assertEqual(rep["sites"][0]["instruction"], "tzcnt")
+        self.assertTrue(rep["sites"][0]["text"].isascii())
 
     def test_the_target_decides(self):
         ir = block("i32", "lzcnt $1, $0", "=r,r", "i32 %a")

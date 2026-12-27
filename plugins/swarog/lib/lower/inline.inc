@@ -118,25 +118,46 @@ static std::pair<StringRef, unsigned> plainName(StringRef M, function_ref<bool(S
   return {M, 0};
 }
 
-/// What the target lacks for this instruction, by its name alone; "" when nothing, or when the
-/// name is not known. The scan of the finished binary looks at the encoding. M loses its size letter.
-static std::string lacks(const TargetInfo &T, std::string &M) {
+/// One statement of a block.
+struct Statement {
+  std::string Name;   // "vpaddd", "rep bsf"; empty when it could not be read
+  std::string Unread; // why not
+  unsigned Width = 0; // of its widest vector operand; 0: none known
+  bool Evex = false;  // something only an EVEX instruction has
+  bool Memory = false;
+};
+
+/// Why this instruction does not run on the target; "" when it does, or when nothing is known of its
+/// name (the scan of the finished binary looks at the encoding). Name loses its size letter.
+static std::string lacks(const TargetInfo &T, Statement &S) {
   auto InRules = [](StringRef N) { return llvm::any_of(AsmRules, [&](const AsmRule &R) { return N == R.Mnemonic; }); };
   auto InNeeds = [](StringRef N) { return llvm::any_of(AsmNeeds, [&](const AsmNeed &R) { return N == R.Mnemonic; }); };
-  M = plainName(M, [&](StringRef X) { return InRules(X) || InNeeds(X); }).first.str();
-  const StringRef N = M;
-  std::string First;
+  S.Name = plainName(S.Name, [&](StringRef X) { return InRules(X) || InNeeds(X); }).first.str();
+  const StringRef N = S.Name;
+  if (N == "pextrw" && !S.Memory) // SSE2
+    return "";
   for (const AsmRule &R : AsmRules)
-    if (N == R.Mnemonic && !featuresOK(T, R.Feature))
-      return R.Feature;
-  for (const AsmNeed &R : AsmNeeds)
-    if (N == R.Mnemonic) {
-      if (featuresOK(T, R.Features))
-        return "";
-      if (First.empty())
-        First = R.Features;
-    }
-  return First;
+    if (N == R.Mnemonic && !S.Evex)
+      return featuresOK(T, R.Feature) ? "" : std::string("it needs ") + R.Feature;
+  // The same name in several encodings and widths. The assembler takes an EVEX one only when it must.
+  const bool Older = llvm::any_of(AsmNeeds, [&](const AsmNeed &R) { return N == R.Mnemonic && R.Encoding < 2; });
+  // These two need AVX from memory and AVX2 from a register: not told apart here.
+  const unsigned Width = N == "vbroadcastss" || N == "vbroadcastsd" ? 0 : S.Width;
+  std::string Missing;
+  bool Runs = false;
+  for (const AsmNeed &R : AsmNeeds) {
+    if (N != R.Mnemonic || (R.Encoding == 2) != (S.Evex || !Older) || (R.Width && Width && unsigned(R.Width) != Width))
+      continue;
+    if (featuresOK(T, R.Features) && OptDbgInlineMut != 340)
+      Runs = true;
+    else if (OptDbgInlineMut == 340 && featuresOK(T, R.Features))
+      return "";
+    else if (Missing.empty())
+      Missing = R.Features;
+  }
+  if (Missing.empty())
+    return "";
+  return (Runs ? "some of its forms need " : "it needs ") + Missing;
 }
 
 struct InlineSite {
@@ -149,32 +170,168 @@ struct InlineReport {
   std::vector<InlineSite> Sites;
 };
 
-/// Statements of a block, without comments, labels and prefixes; the prefix rep of bsf and bsr stays.
-static std::vector<std::string> statements(StringRef Text) {
-  std::vector<std::string> Out;
-  bool Rep = false;
+/// The text as the assembler gets it: LLVM's own marks and the alternatives of the two syntaxes
+/// ("tzcnt{l %1, %0| %0, %1}" in C is "tzcnt$(l $1, $0$| $0, $1$)") are resolved as its AsmPrinter does.
+static std::string resolved(StringRef Text, bool Intel) {
+  std::string Out;
+  int Variant = -1;
+  for (size_t I = 0; I < Text.size(); ++I) {
+    StringRef R = Text.drop_front(I);
+    std::string Add(1, Text[I]);
+    if (R.starts_with("$$"))
+      Add = "$$", ++I;
+    else if (R.starts_with("$(")) { Variant = 0, ++I; continue; }
+    else if (R.starts_with("$|") && Variant >= 0) { ++Variant, ++I; continue; }
+    else if (R.starts_with("$)")) { Variant = -1, ++I; continue; }
+    else
+      for (auto [Mark, Is] : {std::pair<StringRef, const char *>{"${:uid}", "0"}, {"${:private}", ".L"}, {"${:comment}", "#"}})
+        if (R.starts_with(Mark))
+          Add = Is, I += Mark.size() - 1;
+    if (Variant < 0 || Variant == int(Intel))
+      Out += Add;
+  }
+  return Out;
+}
+
+/// Text without comments, their place left as one blank.
+static std::string withoutComments(StringRef T) {
+  std::string Out;
+  bool Quoted = false;
+  for (size_t I = 0; I < T.size(); ++I) {
+    StringRef R = T.drop_front(I);
+    if (T[I] == '"' && (I == 0 || T[I - 1] != '\\'))
+      Quoted = !Quoted;
+    if (!Quoted && R.starts_with("/*")) {
+      size_t E = R.find("*/", 2);
+      Out += ' ';
+      if (E == StringRef::npos)
+        break;
+      I += E + 1;
+    } else if (!Quoted && (T[I] == '#' || R.starts_with("//"))) {
+      size_t E = R.find('\n');
+      if (E == StringRef::npos)
+        break;
+      I += E - 1;
+    } else
+      Out += T[I];
+  }
+  return Out;
+}
+
+/// The statements of a block (already resolved). Bits: the vector size of each operand, 0 for others.
+static std::vector<Statement> statements(StringRef Text, ArrayRef<unsigned> Bits) {
+  std::vector<Statement> Out;
+  bool Rep = false, Evex = false;
+  SmallVector<bool, 4> Code{true}; // do we stand in code? one entry for each .pushsection
+  const std::string Clean = withoutComments(Text);
   SmallVector<StringRef, 8> Parts;
-  SplitString(Text, Parts, "\n;");
+  SplitString(Clean, Parts, "\n;");
+  auto word = [](StringRef P) { return P.take_until([](char C) { return C == ' ' || C == '\t'; }).lower(); };
+  auto plain = [](StringRef M) {
+    return !M.empty() && llvm::all_of(M, [](char C) { return isAlnum(C) || C == '_' || C == '.'; });
+  };
   for (StringRef P : Parts) {
-    P = P.split('#').first.trim();
+    P = P.trim();
     for (size_t C; (C = P.find(':')) != StringRef::npos && P.take_front(C).find_first_of(" \t\"$%({[") == StringRef::npos;)
       P = P.drop_front(C + 1).trim();
     while (!P.empty()) {
-      std::string M = P.take_until([](char C) { return C == ' ' || C == '\t'; }).lower();
-      static const char *Prefixes[] = {"lock", "rep", "repe", "repz", "repne", "repnz", "data16", "notrack", "bnd"};
-      const bool Prefix = llvm::any_of(Prefixes, [&](const char *X) { return M == X; });
-      if (!Prefix) {
-        if (Rep && (StringRef(M).starts_with("bsf") || StringRef(M).starts_with("bsr")))
-          M = "rep " + M.substr(0, 3);
-        Out.push_back(M);
-        Rep = false;
-        break;
+      const std::string M = word(P);
+      const StringRef Rest = P.drop_front(M.size()).trim();
+      static const char *Prefixes[] = {"lock", "rep", "repe", "repz", "repne", "repnz", "data16", "notrack", "bnd", "addr32"};
+      if (llvm::any_of(Prefixes, [&](const char *X) { return M == X; })) {
+        Rep = M == "rep" || M == "repe" || M == "repz";
+        P = Rest;
+        continue;
       }
-      Rep = M == "rep" || M == "repe" || M == "repz";
-      P = P.drop_front(M.size()).trim();
+      if (M.size() > 2 && M[0] == '{' && M.back() == '}' && plain(StringRef(M).drop_front().drop_back())) { // {evex}
+        Evex |= M == "{evex}";
+        P = Rest;
+        continue;
+      }
+      Statement S;
+      static const char *Data[] = {".byte", ".2byte", ".4byte", ".8byte", ".short", ".hword", ".value", ".word", ".int",
+                                   ".long", ".quad", ".octa", ".insn", ".ascii", ".asciz", ".string", ".fill", ".uleb128"};
+      if (!plain(M))
+        S.Unread = "not read: " + M;
+      else if (M == ".pushsection" || M == ".section") {
+        const bool X = Rest.starts_with(".text") || Rest.contains("\"ax");
+        if (M == ".pushsection")
+          Code.push_back(X);
+        else
+          Code.back() = X;
+      } else if (M == ".popsection" || M == ".previous" || M == ".text" || M == ".data" || M == ".bss") {
+        if (M == ".popsection" && Code.size() > 1)
+          Code.pop_back();
+        else
+          Code.back() = M != ".data" && M != ".bss";
+      } else if (M == ".include" || M == ".incbin" || M == ".macro")
+        S.Unread = "not read: " + M;
+      else if (llvm::any_of(Data, [&](const char *X) { return M == X; })) {
+        if (Code.back() && OptDbgInlineMut != 341)
+          S.Unread = "not read: raw bytes in the code (" + M + ")";
+      } else if (M[0] != '.')
+        S.Name = Rep && (StringRef(M).starts_with("bsf") || StringRef(M).starts_with("bsr")) ? "rep " + M.substr(0, 3) : M;
+      // its operands
+      const std::string Low = Rest.lower();
+      const StringRef L = Low;
+      auto wide = [&](unsigned W) { S.Width = std::max(S.Width, W); };
+      for (auto [Reg, W] : {std::pair<StringRef, unsigned>{"xmm", 128}, {"ymm", 256}, {"zmm", 512}})
+        for (size_t I = L.find(Reg); I != StringRef::npos; I = L.find(Reg, I + 3)) {
+          unsigned N;
+          StringRef D = L.drop_front(I + 3);
+          if (!D.consumeInteger(10, N))
+            wide(W), S.Evex |= N > 15;
+        }
+      for (size_t I = L.find('$'); I != StringRef::npos; I = L.find('$', I + 1)) {
+        if (L.drop_front(I).starts_with("$$")) {
+          ++I;
+          continue;
+        }
+        StringRef D = L.drop_front(I + 1);
+        const bool Brace = D.consume_front("{");
+        unsigned N;
+        if (D.consumeInteger(10, N))
+          continue;
+        const char Mod = Brace && D.consume_front(":") && !D.empty() ? D[0] : 0;
+        wide(Mod == 'x' ? 128 : Mod == 't' ? 256 : Mod == 'g' ? 512 : N < Bits.size() ? Bits[N] : 0);
+      }
+      S.Memory = L.find_first_of("([") != StringRef::npos;
+      // a mask, a broadcast, a rounding mode: "{%k1}", "{z}", "{1to8}", "{rn-sae}"; not "${0:k}"
+      for (size_t I = L.find('{'); I != StringRef::npos; I = L.find('{', I + 1))
+        S.Evex |= I == 0 || L[I - 1] != '$';
+      S.Evex |= Evex || S.Width == 512;
+      if (!S.Name.empty() || !S.Unread.empty())
+        Out.push_back(std::move(S));
+      Rep = Evex = false;
+      break;
     }
   }
   return Out;
+}
+
+/// The vector size of each operand of a block, in the order of its numbers.
+static SmallVector<unsigned, 8> vectorBits(const CallBase &CB) {
+  SmallVector<unsigned, 8> Out;
+  auto bits = [](const Type *T) { return T && T->isVectorTy() ? unsigned(T->getPrimitiveSizeInBits().getKnownMinValue()) : 0; };
+  unsigned Arg = 0, Ret = 0;
+  auto *St = dyn_cast<StructType>(CB.getType());
+  for (const InlineAsm::ConstraintInfo &C : cast<InlineAsm>(CB.getCalledOperand())->ParseConstraints()) {
+    if (C.Type == InlineAsm::isClobber)
+      continue;
+    if (C.Type == InlineAsm::isOutput && !C.isIndirect)
+      Out.push_back(bits(St ? Ret < St->getNumElements() ? St->getElementType(Ret) : nullptr : CB.getType())), ++Ret;
+    else if (Arg < CB.arg_size())
+      Out.push_back(bits(C.isIndirect ? CB.getParamElementType(Arg) : CB.getArgOperand(Arg)->getType())), ++Arg;
+  }
+  return Out;
+}
+
+/// Text for the report: printable, and never cut inside a character.
+static std::string shown(StringRef S) {
+  std::string O;
+  for (char C : S.take_front(200))
+    O += C == '\n' || C == '\t' || ((unsigned char)C >= 0x20 && (unsigned char)C < 0x7f) ? C : '?';
+  return O;
 }
 
 /// One operand as the text names it.
@@ -211,7 +368,7 @@ static bool parseText(StringRef Text, bool Intel, std::string &M, SmallVectorImp
     Why = "the block has more than one instruction";
     return false;
   }
-  if (S.contains("$(") || S.contains("$|") || S.contains("$)") || S.find_first_of("#\"\\") != StringRef::npos) {
+  if (S.find_first_of("#\"\\") != StringRef::npos || S.contains("/*") || S.contains("//")) {
     Why = "its text has more than an instruction and operands";
     return false;
   }
@@ -855,10 +1012,10 @@ static bool inlineAssembly(Function &F, const TargetInfo &T, bool LowerAllNow, I
   bool Changed = false;
   for (CallBase *CB : Blocks) {
     auto *IA = cast<InlineAsm>(CB->getCalledOperand());
-    const std::string Text = std::string(IA->getAsmString());
+    const bool Intel = IA->getDialect() == InlineAsm::AD_Intel;
+    const std::string Text = resolved(std::string(IA->getAsmString()), Intel);
     if (StringRef(Text).trim().empty())
       continue;
-    const bool Intel = IA->getDialect() == InlineAsm::AD_Intel;
     std::vector<std::pair<std::string, std::string>> Missing; // instruction, reason
     std::string Name, Why;
     SmallVector<TextOperand, 4> Ops;
@@ -867,22 +1024,22 @@ static bool inlineAssembly(Function &F, const TargetInfo &T, bool LowerAllNow, I
     if (Intel && Suffix) // Intel's names carry no size
       Base = Name, Suffix = 0;
     const InlineOp *O = Plain || !Why.empty() ? inlineOp(Base) : nullptr;
-    for (std::string S : statements(Text)) {
-      if (S == "rep bsr" && !T.has("lzcnt"))
-        Missing.push_back({S, "it is lzcnt on newer processors and bsr on this one"});
-      else if (S == "rep bsf" && !T.has("bmi"))
-        Missing.push_back({S, "it gives another result for 0 than tzcnt; compilers write it for both"});
+    for (Statement &S : statements(Text, vectorBits(*CB))) {
+      if (!S.Unread.empty())
+        Missing.push_back({"", S.Unread});
+      else if (S.Name == "rep bsr" && !T.has("lzcnt"))
+        Missing.push_back({S.Name, "it is lzcnt on newer processors and bsr on this one"});
+      else if (S.Name == "rep bsf" && !T.has("bmi"))
+        Missing.push_back({S.Name, "it gives another result for 0 than tzcnt; compilers write it for both"});
       else if (std::string L = lacks(T, S); !L.empty())
-        Missing.push_back({S, "it needs " + L});
-      else if (S == ".byte" && !StringRef(Text).contains("section"))
-        Missing.push_back({S, "raw bytes: what they are is not known"});
+        Missing.push_back({S.Name, L});
     }
     if (Missing.empty() && !(LowerAllNow && Plain && O)) {
       ++Rep.Kept;
       continue;
     }
     InlineSite S;
-    S.Text = Text;
+    S.Text = shown(Text);
     S.File = F.getParent()->getSourceFileName();
     if (const DebugLoc &L = CB->getDebugLoc()) {
       S.Line = L.getLine();
@@ -906,9 +1063,9 @@ static bool inlineAssembly(Function &F, const TargetInfo &T, bool LowerAllNow, I
       continue;
     }
     for (auto &[I, R] : Missing) {
-      S.Instruction = I;
-      S.Reason = O ? (Plain ? Refused : Why) + "; " + R
-                   : R + (Plain ? "; it has no replacement in inline assembly" : "; " + Why);
+      S.Instruction = shown(I);
+      S.Reason = shown(I.empty() ? R : O ? (Plain ? Refused : Why) + "; " + R
+                                       : R + (Plain ? "; it has no replacement in inline assembly" : "; " + Why));
       Add();
     }
   }
@@ -925,16 +1082,19 @@ static void moduleAssembly(const Module &M, const TargetInfo &T, InlineReport &R
   std::string Text = M.getModuleInlineAsm();
 #endif
   std::map<std::string, std::string> Seen;
-  for (std::string S : statements(Text)) {
-    std::string L = S == "rep bsr" && !T.has("lzcnt") ? "lzcnt" : S == "rep bsf" && !T.has("bmi") ? "bmi" : lacks(T, S);
+  for (Statement &S : statements(resolved(Text, false), {})) {
+    std::string L = !S.Unread.empty()                             ? S.Unread
+                    : S.Name == "rep bsr" && !T.has("lzcnt") ? "it needs lzcnt"
+                    : S.Name == "rep bsf" && !T.has("bmi")   ? "it needs bmi"
+                                                             : lacks(T, S);
     if (!L.empty())
-      Seen[S] = L;
+      Seen[S.Name] = L;
   }
   for (auto &[I, L] : Seen) {
     InlineSite S;
     S.File = M.getSourceFileName();
-    S.Instruction = I;
-    S.Reason = "assembly outside functions is not changed; it needs " + L;
+    S.Instruction = shown(I);
+    S.Reason = shown(I.empty() ? L : L + "; assembly outside functions is not changed");
     Rep.Sites.push_back(S);
   }
 }

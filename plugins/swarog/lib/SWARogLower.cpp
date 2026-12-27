@@ -3841,7 +3841,7 @@ std::string reportJson(const Module &M, const TargetInfo &T, StringRef Feats,
     for (size_t I = 0; I < std::min<size_t>(R.Inline.Sites.size(), 2000); ++I) {
       const InlineSite &S = R.Inline.Sites[I];
       O += (I ? ",{" : "{") + ("\"function\":" + jsonStr(S.Function)) + ",\"file\":" + jsonStr(S.File) +
-           ",\"line\":" + std::to_string(S.Line) + ",\"text\":" + jsonStr(StringRef(S.Text).take_front(200)) +
+           ",\"line\":" + std::to_string(S.Line) + ",\"text\":" + jsonStr(S.Text) +
            ",\"instruction\":" + jsonStr(S.Instruction);
       if (S.Reason.empty())
         O += ",\"action\":\"replaced\",\"rule\":" + jsonStr("inline." + S.Instruction) +

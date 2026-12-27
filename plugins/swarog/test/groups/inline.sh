@@ -55,6 +55,36 @@ print(len(ops), "instructions,", seen, "cases;", sorted(set(bad))[:20])
 sys.exit(bool(bad) or not seen or len(ops) < 50)
 P
 }
+# inline_loops <directory> <64|32> <att|intel> <cpu> <-O...>: LLVM turns a cmov in a loop into a jump when it
+# thinks that pays. A loop around a replacement said to be constant time has as many conditional jumps as
+# the same loop around the real instruction, and no call.
+inline_loops() {
+  local d=$1 i=; [ "$3" = intel ] && i=-masm=intel
+  local f="-m$2 -msse2 -ffreestanding -fno-stack-protector -fno-pic -fcf-protection=none -w -I. $i $5 -DLOOP -c cases.c"
+  ( set -e; cd "$d"; $CLANG $f -DPREFIX=N_ -o ln.o
+    SWAROG_LOWER_ALL=1 SWAROG_TARGET_CPU=$4 $CLANG $f -DPREFIX=R_ -fpass-plugin="$PLUGIN" -o lr.o
+    for x in ln lr; do objdump -d --no-show-raw-insn $x.o > $x.dis; done ) && python3 -I - "$d" "$HERE/../lib/lower/inline.inc" <<'P'
+import re, sys
+d, source = sys.argv[1:]
+ops = dict(re.findall(r'^    \{"(\w+)", Op::\w+, [\d |]+, (true|false)\}', open(source).read(), re.M))
+names = re.findall(r"// (\w+)", open(d + "/cases.c").read())
+def jumps(f, prefix):
+    out, cur = {}, None
+    for l in open(d + "/" + f):
+        m = re.match(r"[0-9a-f]+ <([^>]+)>:", l)
+        if m:
+            k = re.fullmatch(prefix + r"(\d+)", m[1])
+            cur = int(k[1]) if k else None
+            if k: out[cur] = 0
+        elif cur is not None and "\t" in l:
+            out[cur] += bool(re.match(r"j(?!mp)|loop|call|div|jmp\s+\*", l.split("\t")[1]))
+    return out
+n, r = jumps("ln.dis", "N_"), jumps("lr.dis", "R_")
+bad = [(names[k], n[k], r.get(k)) for k in n if ops[names[k]] == "true" and n[k] != r.get(k)]
+print(len(n), "loops, at least one jump in", sum(v > 0 for v in n.values()), "; other jumps:", sorted(set(bad))[:20])
+sys.exit(bool(bad) or not n or len(n) != len(r) or not all(n.values()))
+P
+}
 run_inline() {
   echo "== inline: blocks of inline assembly"
   local b a r cpu opt d want out rc flags="bmi1 bmi2 abm movbe popcnt pni ssse3 sse4_1 sse4_2" f have=1
@@ -77,6 +107,10 @@ run_inline() {
         check "inline/equal $b $a $cpu $opt: the instructions of SDE -hsw" inline_same "$want" "$([ $b = 64 ] && echo "$SDE" || echo "$SDE32")" -hsw -- "$d/run"
       else skip "inline/equal $b $a $cpu $opt" "no processor and no SDE run for it"; fi
     done
+  done; done
+  for b in 64 32; do for r in "x86-64 -O2" "x86-64 -O3" "ivybridge -O3"; do
+    cpu=${r% *}; [ $b = 32 ] && [ $cpu = x86-64 ] && cpu=pentium-m
+    check "inline/$b att $cpu ${r#* }: constant time in loops, too" inline_loops "$WORK/inline-$b-att-$cpu-O2" $b att $cpu ${r#* }
   done; done
   check "inline/what is replaced, refused and reported" env PLUGIN="$PLUGIN" CLANG="$CLANG" OPT="$OPT" TMPDIR="$WORK" python3 -I "$HERE/inline/test_inline.py"
   [ ! -e "$WORK/last.out" ] || tail -1 "$WORK/last.out" | grep -q '^OK' || cat "$WORK/last.out"

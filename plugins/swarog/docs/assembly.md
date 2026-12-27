@@ -203,10 +203,17 @@ memory clobber and memory effects. The optimizer knows no more about the value t
   mode and exceptions are not visible there), an xmm operand in memory (its alignment check would be lost);
 - everything of AVX and later, and `global_asm!` and `asm` outside functions.
 
+Whether the target lacks an instruction is told by its name, the width of its operands and what only an
+AVX-512 encoding has. Raw bytes (`.byte`, `.long`) and names that are not written out are listed as
+`not read`, with a warning: hand-written `tzcnt` in such bytes gives a wrong result for 0 that the scan
+cannot see. A name that SWARog's tables do not know is not listed; the scan sees it.
+
 The compiler assembles what stays, as before, and the host's scan of the finished program decides.
 
 **Constant time.** The report says `constant_time` for each replaced block: no branch and no address
-depends on the data (checked in the machine code of every form). It is **not** so for `pdep`, `pext` (a loop
+depends on the data. Checked in the machine code of every form, alone and in a loop, as LLVM 18, 19 and 23
+make it for the targets of the test; another surrounding was not looked at, and the compiler gives no
+promise. It is **not** so for `pdep`, `pext` (a loop
 over the bits of the mask) and `crc32` (a table). The sequences for assembly files are; a program
 that needs that can put the instruction into a `.S` file.
 
@@ -236,4 +243,4 @@ mark, `!srcloc`, can be read by the front end only). Otherwise the report has fi
   operands, wider variables, `volatile`; 200 inputs each beside the real instruction, for targets from
   x86-64 to Ivy Bridge, with and without optimization. `test/inline/checksum.txt` holds the results.
 - `test_inline.py`: what is replaced, refused and reported, for blocks as clang and rustc write them.
-- Mutations 330 to 339.
+- Mutations 330 to 341.

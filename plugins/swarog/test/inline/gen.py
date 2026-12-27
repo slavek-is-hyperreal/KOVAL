@@ -7,7 +7,8 @@
 
 A case is a function `void P(n)(const unsigned char *in, unsigned char *out)`: in is 16 bytes of
 the first operand, 16 of the second and 16 of memory; out is the result. cases.c is compiled twice,
-by clang alone and with the pass, under two names (inline/run.c compares them).
+by clang alone and with the pass, under two names (inline/run.c compares them). With -DLOOP each case
+is a loop over n inputs, for the comparison of the jumps (groups/inline.sh, inline_loops).
 """
 import os, sys
 
@@ -128,9 +129,14 @@ typedef long long V __attribute__((vector_size(16))); typedef float F __attribut
 #define J_(A, B) A##B
 #define J(A, B) J_(A, B)
 #define P(N) J(PREFIX, N)
+#ifdef LOOP
+#define CASE(N, ...) void P(N)(const unsigned char *in, unsigned char *out, long n) { for (; n; n--, in += 64, out += 32) __VA_ARGS__ }
+#else
+#define CASE(N, ...) void P(N)(const unsigned char *in, unsigned char *out) __VA_ARGS__
+#endif
 """)
     for i, (n, b) in enumerate(cases):
-        f.write("void P(%d)(const unsigned char *in, unsigned char *out) { %s } // %s\n" % (i, b, n))
+        f.write("CASE(%d, { %s }) // %s\n" % (i, b, n))
 with open(os.path.join(OUT, "cases.h"), "w") as f:
     f.write("#define CASES %d\n" % len(cases))
     for p in "NR":

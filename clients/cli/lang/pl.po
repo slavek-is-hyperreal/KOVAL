@@ -2147,8 +2147,8 @@ msgid "Inline assembly:"
 msgstr "Wstawki asemblerowe:"
 
 #: clients/cli/src/render.rs
-msgid "{replaced} block(s) replaced, {left} instruction(s) the target lacks left as they were, {kept} block(s) needed nothing, as the build reports (places: --json)"
-msgstr "według budowania zastąpiono bloków: {replaced}, zostawiono instrukcji, których procesor nie ma: {left}, bez potrzeby zmian: {kept} (miejsca: --json)"
+msgid "{replaced} block(s) replaced, {left} instruction(s) the target lacks left as they were, {kept} block(s) with nothing found, as the build reports (places: --json)"
+msgstr "według budowania zastąpiono bloków: {replaced}, zostawiono instrukcji, których procesor nie ma: {left}, bloków, w których nic nie znaleziono: {kept} (miejsca: --json)"
 
 #: clients/cli/src/render.rs
 msgid "Exception:"

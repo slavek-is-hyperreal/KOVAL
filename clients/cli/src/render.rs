@@ -608,7 +608,7 @@ fn metadata_human(m: &Value, job: &str, p: Painter) -> String {
     if let (Some(replaced), Some(left), Some(kept)) = (inline["replaced"].as_u64(), inline["refused"].as_u64(), inline["kept"].as_u64()) {
         line(
             word!("Inline assembly:"),
-            tr!("{replaced} block(s) replaced, {left} instruction(s) the target lacks left as they were, {kept} block(s) needed nothing, as the build reports (places: --json)", replaced, left, kept),
+            tr!("{replaced} block(s) replaced, {left} instruction(s) the target lacks left as they were, {kept} block(s) with nothing found, as the build reports (places: --json)", replaced, left, kept),
         );
     }
     for e in sw["exceptions"].as_array().into_iter().flatten() {
@@ -937,7 +937,7 @@ mod tests {
         assert!(metadata_human(&asm, "j1", Painter(false)).contains("reports 72 instruction(s) replaced, 3 left"));
         let inline = json!({"swarog": {"applied": true, "guest_report": {"inline_assembly": {"replaced": 4, "refused": 1, "kept": 9, "sites": []}}}});
         let text = metadata_human(&inline, "j1", Painter(false));
-        assert!(text.contains("4 block(s) replaced, 1 instruction(s)") && text.contains("9 block(s) needed nothing"), "{text}");
+        assert!(text.contains("4 block(s) replaced, 1 instruction(s)") && text.contains("9 block(s) with nothing found"), "{text}");
     }
 
     #[test]

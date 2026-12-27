@@ -1364,7 +1364,7 @@ pub struct ReportSummary {
 /// Blocks of inline assembly (guest claims).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InlineSummary {
-    /// Blocks with nothing the target lacks.
+    /// Blocks in which nothing was found that the target lacks.
     pub kept: u64,
     pub replaced: u64,
     /// Instructions the target lacks that stay.
@@ -1408,7 +1408,8 @@ impl InlineSummary {
             for s in refused.iter().take(SHOWN) {
                 let line = if s.line > 0 { format!(":{}", s.line) } else { String::new() };
                 let function = if s.function.is_empty() { String::new() } else { format!(" in {}", s.function) };
-                t += &format!("  {}{line}{function} {}: {}\n", s.file, s.instruction, s.reason);
+                let instruction = if s.instruction.is_empty() { String::new() } else { format!(" {}", s.instruction) };
+                t += &format!("  {}{line}{function}{instruction}: {}\n", s.file, s.reason);
             }
             if refused.len() > SHOWN {
                 t += "  ...\n";
@@ -1421,14 +1422,25 @@ impl InlineSummary {
     pub fn warnings(&self) -> Vec<String> {
         let left: Vec<String> =
             (self.sites.iter()).filter(|s| s.action != "replaced" && s.instruction.starts_with("tzcnt")).map(|s| format!("{} ({})", s.function, s.file)).collect();
-        if left.is_empty() {
-            return Vec::new();
+        let mut w = Vec::new();
+        if !left.is_empty() {
+            w.push(format!(
+                "the build reports: tzcnt written in inline assembly was not replaced; it gives another result for 0 on the target CPU: {}{}",
+                left.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
+                if left.len() > 5 { ", ..." } else { "" }
+            ));
         }
-        vec![format!(
-            "the build reports: tzcnt written in inline assembly was not replaced; it gives another result for 0 on the target CPU: {}{}",
-            left.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
-            if left.len() > 5 { ", ..." } else { "" }
-        )]
+        let unread: Vec<_> = self.sites.iter().filter(|s| s.action != "replaced" && s.reason.starts_with("not read: ")).collect();
+        if let Some(s) = unread.first() {
+            w.push(format!(
+                "the build reports: {} place(s) in inline assembly were not understood by SWARog, the first is in {} ({}): {}",
+                unread.len(),
+                if s.function.is_empty() { "code outside functions" } else { s.function.as_str() },
+                s.file,
+                s.reason
+            ));
+        }
+        w
     }
 }
 
@@ -2306,6 +2318,13 @@ mod tests {
         assert_eq!((f.count, f.line, f.constant_time, f.rule.as_str()), (2, 7, Some(true), "inline.lzcnt"));
         assert_eq!(i.left_text(), "left in inline assembly, as the build reports:\n  a.c tzcnt: it needs avx2\n  a.c in g vpaddd: it needs avx2\n");
         assert!(i.warnings()[0].contains("tzcnt written in inline assembly"), "{:?}", i.warnings());
+        // a place the pass could not read is a warning, too: the scan may not see what it does
+        let raw = r#""action":"refused","reason":"not read: raw bytes in the code (.long)""#;
+        std::fs::write(r.join("1.json"), module("null")).unwrap();
+        std::fs::write(r.join("2.json"), module(&format!(r#"{{"kept":0,"sites_total":1,"sites":[{}]}}"#, site("h", 0, "", raw)))).unwrap();
+        let i = read_report_files(&d).inline_assembly.unwrap();
+        assert!(i.left_text().contains("  a.c in h: not read: raw bytes"), "{}", i.left_text());
+        assert_eq!(i.warnings(), ["the build reports: 1 place(s) in inline assembly were not understood by SWARog, the first is in h (a.c): not read: raw bytes in the code (.long)"]);
         // a report without the member, and one with an unknown field
         std::fs::write(r.join("1.json"), module("null")).unwrap();
         std::fs::write(r.join("2.json"), module(r#"{"kept":1,"sites_total":0,"sites":[],"x":1}"#)).unwrap();
