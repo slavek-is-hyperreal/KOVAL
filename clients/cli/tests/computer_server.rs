@@ -565,6 +565,11 @@ fn a_tunnel_to_another_server_is_noticed() {
     assert_eq!(server.port, port);
     let out = two.koval(&laptop, port, "ada", &["computer", "list"]).output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("ATTENTION"), "{out:?}");
+    // The key is not used there, and its password not asked for.
+    for args in [&["unlock"][..], &["approve", "482913"]] {
+        let (exit, seen) = on_a_terminal(two.koval(&laptop, port, "ada", args), &[]);
+        assert!(exit != Some(0) && seen.contains("was made for") && !seen.contains("Password"), "{seen}");
+    }
 }
 
 /// Before the password is sent, nobody else of this user can read the memory
@@ -828,8 +833,13 @@ fn a_plugin_from_its_publisher_to_a_build_and_its_block() {
     let (exit, v) = import();
     assert_eq!((exit, &v["state"]), (Some(0), &json!("waiting")), "{v}");
     let digest = h.plugin(port).1;
+    // What waits builds nothing: the server's own image is used, which is none.
     let (_, exit, v) = h.build(port, profile);
-    assert!(exit != Some(0), "what waits builds nothing, and the server's own image is none: {v}");
+    if real {
+        assert!(exit != Some(0), "{v}");
+    } else {
+        assert!(std::fs::read(at("bin/booted")).unwrap() == std::fs::read(at("no-image")).unwrap(), "{v}");
+    }
     let text = h.approve(&laptop, port, "ada", &h.wish(port, "ada", &["authorize", &digest]));
     assert!(text.contains(&digest) && text.contains("programs are built in its image"), "{text}");
     assert_eq!(h.plugin(port), ("enabled".to_string(), digest.clone()));
