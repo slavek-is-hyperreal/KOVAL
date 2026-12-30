@@ -1566,6 +1566,7 @@ fn no_value_of_what_is_shown_is_silent() {
                 Value::Bool(b) => json!(!b),
                 Value::Number(n) => json!(n.as_u64().unwrap() + 1),
                 Value::String(s) if plain == "actions/scope" => json!(if s == "all" { "own" } else { "all" }),
+                Value::String(s) if plain == "routes/answer" => json!(if s == "file" { "run" } else { "file" }),
                 Value::String(s) => json!(format!("x{s}")),
                 _ => unreachable!(),
             };
