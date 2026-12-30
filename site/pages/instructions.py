@@ -38,6 +38,9 @@ NO_CALL = {
     "stay": ("SWARog does not replace it in .S files yet. It stays, and the check of the finished program finds it.", "SWARog nie zamienia jej jeszcze w plikach .S. Zostaje, a kontrola gotowego programu ją znajdzie."),
     "only64": ("Exists only in 64-bit programs.", "Istnieje tylko w programach 64-bitowych."),
 }
+# a few of each, shown behind the reason; no_call() must say the same of them
+EXAMPLES = {"compiler": ("DIV", "JMP", "PUSH", "FADD"), "announced": ("POP2", "VADDBF16"), "os": ("RDMSR", "HLT", "VMRESUME"),
+            "amd": ("PFADD", "SKINIT"), "via": ("XSTORE", "REP_XSHA1"), "phi": ("V4FMADDPS", "VEXP2PS")}
 OS = {"SYSTEM", "IO", "IOSTRINGOP", "INTERRUPT", "SYSCALL", "SYSRET", "VTX", "SMAP", "SGX", "TDX", "SEAM"}
 
 # the marks: cell -> class, text in English and Polish. The first class is the level that is counted.
@@ -404,7 +407,11 @@ def overview(pages, m, dates, l, p):
 </section>""" % (p, t(l, "Will it work?", "Czy zadziała?"), F.cut(title), t(
         l, "Every {{?instruction:processor instruction}} the PC ever got, from 1978 to those that are only announced: %s of them. Which can a program use on an old computer?" % total,
         "Każda {{?instruction:instrukcja procesora}}, jaką dostał pecet, od 1978 roku po te dopiero zapowiedziane. Razem: %s. Których program może użyć na starym komputerze?" % total))
-    none = "".join("<li><b>%s</b> %s</li>" % (x86map.number(n, l), NO_CALL[k][l]) for k, n in kinds.most_common())
+    wrong = [c for k, cs in EXAMPLES.items() for c in cs if c in m.anywhere or m.no_call(c) != k]
+    if wrong:
+        raise SystemExit("EXAMPLES in instructions.py: another reason holds for " + " ".join(wrong))
+    shown = lambda k: ", ".join('<a href="%s#%s"><code>%s</code></a>' % (m.page_of[c][len(ADDRESS):], c, c) for c in EXAMPLES.get(k, ()))
+    none = "".join("<li><b>%s</b> %s%s</li>" % (x86map.number(n, l), NO_CALL[k][l], " %s: %s." % (t(l, "For example", "Na przykład"), shown(k)) if k in EXAMPLES else "") for k, n in kinds.most_common())
     many = why_so_many(m, l)
     pages.add(l, ADDRESS, title, desc, [
         x86map.four_tables(m.ways[:-1], m, "x86", l, p), dates, '<h2 id="sum">%s</h2>' % t(l, "The sum", "Suma"),
@@ -414,7 +421,12 @@ def overview(pages, m, dates, l, p):
         '<div id="number"><p>%s</p><p>%s</p></div>' % many,
         "<p>%s</p>" % t(l, "The others are mostly no fault: for %s of the %s no call that we measured asks, in any language." % (x86map.number(sum(kinds.values()), l), total),
                         "Reszta to przeważnie nie braki: o %s z %s nie prosi żadne zmierzone wywołanie, w żadnym języku." % (x86map.number(sum(kinds.values()), l), total)),
-        '<details class="legend"><summary>%s</summary><ul class="reasons">%s</ul></details>' % (t(l, "Why nobody asks for them", "Dlaczego nikt o nie nie prosi"), none),
+        '<div id="why-not-all"><p>%s</p><p>%s</p></div>' % (
+            t(l, "<b>So C and Rust do not use all of x86?</b> They use much more than they ask for. A programmer writes what to compute, and the compiler chooses the instructions: <code>a / b</code> with whole numbers becomes <code>DIV</code>, an <code>if</code> becomes a jump, a call of a function puts things on the stack with <code>PUSH</code>. Nobody asks for these by name, so there is no function for them. For an old processor the compiler chooses old ones by itself, and there is nothing to replace.",
+                 "<b>Czyli C i Rust nie używają całego x86?</b> Używają znacznie więcej, niż o to proszą. Programista pisze, co policzyć, a instrukcje wybiera kompilator: z <code>a / b</code> na liczbach całkowitych robi się <code>DIV</code>, z <code>if</code> skok, a wywołanie funkcji odkłada dane na stos przez <code>PUSH</code>. O nie nikt nie prosi po nazwie, więc nie ma do nich funkcji. Dla starego procesora kompilator sam wybiera stare i nie ma czego zamieniać."),
+            t(l, "Functions exist mostly for the newer instructions, those that compute many numbers at once. The rest is for the operating system, for one maker’s processors, or not on sale yet. By hand, in {{?assembly:assembly}}, a program can write any of them.",
+                 "Funkcje są głównie do nowszych instrukcji, tych, które liczą wiele liczb naraz. Reszta jest dla systemu operacyjnego, dla procesorów jednej firmy albo jeszcze nie weszła do sprzedaży. Ręcznie, w {{?assembly:asemblerze}}, program może zapisać każdą.")),
+        '<details class="legend"><summary>%s</summary><ul class="reasons">%s</ul></details>' % (t(l, "Why no call asks for them, with numbers and examples", "Dlaczego żadne wywołanie o nie nie prosi: liczby i przykłady"), none),
         '<h2 id="groups">%s</h2>' % t(l, "The map", "Mapa"),
         "<p>%s</p>" % t(l, "In the order of history. Open a group to see its {{?extension:extensions}}; the name of an extension leads to every instruction in it. The numbers say how many work. Or <a href=\"a-z/\">find one from A to Z</a>.",
                         "W kolejności historii. Otwórz grupę, a zobaczysz jej {{?extension:rozszerzenia}}; nazwa rozszerzenia prowadzi do każdej jego instrukcji. Liczby mówią, ile działa. Możesz też <a href=\"a-z/\">znaleźć jedną od A do Z</a>."),
