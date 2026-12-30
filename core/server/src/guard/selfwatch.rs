@@ -11,9 +11,9 @@
 //! packages that are here, and let go again.
 
 use super::{alerts, exceptions, Guard, MAX_FINDINGS};
-use crate::advisories::check::{Kind, Policy, Repairs};
+use crate::advisories::check::{self, Kind, Policy, Repairs, MAX_SKEW_SECS};
 use crate::advisories::components::{debian_packages, Component, Inventory, Source};
-use crate::advisories::database::{clean, revision_of, Database, Limits};
+use crate::advisories::database::{clean, manifest_of, Database, DbError, Dates, Limits};
 use crate::clock;
 use rusqlite::{params, Connection};
 use schema::guard::{GuardFinding, GuardServer, GuardServerEvent, GuardServerFinding, GuardServerThing};
@@ -63,9 +63,9 @@ fn which(p: &Path) -> Option<(u64, u64, u64, i64, i64)> {
 }
 
 /// What a program says about a file, within limits of time and size.
-fn answer(program: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+fn answer(program: &Path, args: &[&str], seconds: u64) -> Result<Vec<u8>, String> {
     let program = program.to_str().ok_or("a path that is not text")?;
-    let out = crate::worker::run_with_timeout(program, args, &Default::default(), Path::new("."), SECONDS).map_err(|e| e.to_string())?;
+    let out = crate::worker::run_with_timeout(program, args, &Default::default(), Path::new("."), seconds).map_err(|e| e.to_string())?;
     match out.status.success() && !out.stdout.is_empty() && out.stdout.len() < MAX_ANSWER {
         true => Ok(out.stdout),
         false => Err("no answer that can be read".to_string()),
@@ -88,7 +88,7 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
 fn of_image(image: &Path, name: &str) -> Result<String, String> {
     let tool = ["/usr/bin/unsquashfs", "/usr/sbin/unsquashfs", "/bin/unsquashfs"].into_iter().find(|p| Path::new(p).is_file()).ok_or("unsquashfs is not installed")?;
     let path = image.to_str().ok_or("a path that is not text")?;
-    let bytes = answer(Path::new(tool), &["-cat", path, name]).map_err(|_| format!("the image has no {name}"))?;
+    let bytes = answer(Path::new(tool), &["-cat", path, name], SECONDS).map_err(|_| format!("the image has no {name}"))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -132,7 +132,7 @@ fn kernel_version(path: &Path) -> Option<String> {
 }
 
 fn firecracker_version(path: &Path) -> Option<String> {
-    let text = String::from_utf8_lossy(&answer(path, &["--version"]).ok()?).into_owned();
+    let text = String::from_utf8_lossy(&answer(path, &["--version"], SECONDS).ok()?).into_owned();
     Some(clean(text.lines().next()?.strip_prefix("Firecracker v")?, 40))
 }
 
@@ -140,16 +140,19 @@ fn file_name(p: &Path) -> String {
     clean(&p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(), 100)
 }
 
+/// Reads one file of an image.
+type Read<'a> = &'a dyn Fn(&Path, &str) -> Result<String, String>;
+
 /// The things with their versions, and each part with the images it is in.
-fn look(places: &Places) -> (Vec<GuardServerThing>, BTreeMap<Component, BTreeSet<String>>) {
+fn look(places: &Places, read: Read) -> (Vec<GuardServerThing>, BTreeMap<Component, BTreeSet<String>>) {
     let mut things = Vec::new();
     let mut parts: BTreeMap<Component, BTreeSet<String>> = BTreeMap::new();
     for (what, path) in &places.images {
         let mut thing = GuardServerThing { what: what.to_string(), file: file_name(path), compared: true, ..Default::default() };
         // The files are read one by one: all have to come from the same image.
         let before = which(path);
-        let read = parts_of_image(&|name| of_image(path, name)).and_then(|read| if which(path) == before { Ok(read) } else { Err("the image was replaced while it was read".to_string()) });
-        match read {
+        let all = parts_of_image(&|name| read(path, name)).and_then(|all| if which(path) == before { Ok(all) } else { Err("the image was replaced while it was read".to_string()) });
+        match all {
             Ok((found, rust)) => {
                 thing.parts = found.len();
                 for c in found {
@@ -187,23 +190,51 @@ impl Watched {
     pub fn found(&self) -> Option<GuardServer> {
         self.found.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
+
+    /// The same data have another date, or have got old.
+    fn dated(&self, guard: &Guard, data: &Dates) {
+        if let Some(s) = self.found.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|s| s.database.state == "ok") {
+            let (age, stale) = check::age(clock::unix_now(), data.fetched_unix, data.newest_unix, guard.settings.max_age_days);
+            (s.database.fetched_at, s.database.age_days, s.database.stale) = (Some(data.fetched_at.clone()), Some(age), stale);
+        }
+    }
+
+    /// The data went away since the last look: what was found stays, and it is no
+    /// longer said that nothing else is known.
+    fn without_data(&self, missing: bool) {
+        *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Some(s) = self.found.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            s.database.state = if missing { "missing" } else { "damaged" }.to_string();
+        }
+    }
 }
 
 /// Looks again when the data or one of the files is new. Returns what to send.
 pub fn tick(guard: &Guard, places: &Places, conn: &Mutex<Connection>) -> Result<Vec<alerts::Message>, rusqlite::Error> {
-    // Only a new date of the same data: nothing is read again.
-    let dir = &guard.settings.dir;
-    let Ok(revision) = revision_of(dir, READ) else { return Ok(Vec::new()) };
-    let mark = format!("{revision}|{}", places.mark());
-    let mut seen = guard.server.seen.lock().unwrap_or_else(|e| e.into_inner());
+    tick_by(guard, places, conn, &of_image)
+}
+
+fn tick_by(guard: &Guard, places: &Places, conn: &Mutex<Connection>, read: Read) -> Result<Vec<alerts::Message>, rusqlite::Error> {
     if places.images.is_empty() {
         return Ok(Vec::new());
     }
+    let data = match manifest_of(&guard.settings.dir, READ) {
+        // A date from the future: nothing would be compared.
+        Ok(m) if clock::unix_now().saturating_sub(m.fetched_unix) >= -MAX_SKEW_SECS => m,
+        other => {
+            guard.server.without_data(matches!(other, Err(DbError::Missing(_))));
+            return Ok(Vec::new());
+        }
+    };
+    guard.server.dated(guard, &data);
+    // Only a new date of the same data: nothing is read again.
+    let mark = format!("{}|{}", data.revision, places.mark());
+    let mut seen = guard.server.seen.lock().unwrap_or_else(|e| e.into_inner());
     let last = seen.as_ref().filter(|s| s.0 == mark).map(|s| &s.1);
     if last.is_some_and(|things| things.iter().all(|t| t.problem.is_none())) {
         return Ok(Vec::new());
     }
-    let (things, parts) = look(places);
+    let (things, parts) = look(places, read);
     // An image that could not be read is looked at each time, for its file does not
     // change when the reason is another; the data are read again only when it can.
     if last == Some(&things) {

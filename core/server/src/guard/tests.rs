@@ -403,7 +403,7 @@ fn an_exception_ends_with_the_account_that_gave_it() {
     let holds = || exceptions::for_program(&conn.lock().unwrap(), c.server.token, &program).unwrap().len();
     let why = || exceptions::list(&conn.lock().unwrap(), None).unwrap().into_iter().map(|e| (e.active, e.ended_why, e.given_by)).collect::<Vec<_>>();
     // A break-glass token ends by itself.
-    let id = exceptions::add(&conn.lock().unwrap(), bob, &program, &e).unwrap();
+    exceptions::add(&conn.lock().unwrap(), bob, &program, &e).unwrap();
     c.tick();
     assert_eq!((holds(), c.alerts()), (1, vec![]));
     let end = |at: &str| conn.lock().unwrap().execute("UPDATE tokens SET expires_at = ?1 WHERE id = 2", [at]).unwrap();
@@ -411,7 +411,12 @@ fn an_exception_ends_with_the_account_that_gave_it() {
     assert_eq!((holds(), why()), (0, vec![(false, Some("token_over".into()), Some("2 Bob".into()))]));
     c.tick();
     assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), None)]);
+    // Over is over, also when the end of the token moves (only a clock does that);
+    // a new one holds.
     end("9999-01-01T00:00:00+00:00");
+    c.tick();
+    assert_eq!((holds(), c.alerts()[0].1.as_deref()), (0, None));
+    let id = exceptions::add(&conn.lock().unwrap(), bob, &program, &e).unwrap();
     c.tick();
     assert_eq!(c.alerts()[0].1.as_deref(), Some("allowed"));
     // The account is blocked.
@@ -1131,6 +1136,19 @@ fn an_exception_that_is_over_does_not_come_back_with_the_clock() {
     c.tick();
     assert_eq!(c.alerts(), open);
     assert!(!exceptions::list(&conn.lock().unwrap(), None).unwrap()[0].active);
+    // One given with a token whose time is over: the token's end moves the same way.
+    let e = Exception { until: crate::clock::add_days(crate::clock::today(), 30), by_admin: true, ..e };
+    exceptions::add(&conn.lock().unwrap(), 2, &store::program(&url, None, None), &e).unwrap();
+    let expires = |days: i64| conn.lock().unwrap().execute("UPDATE tokens SET expires_at = ?1 WHERE id = 2", [crate::clock::stored(crate::clock::now() + crate::clock::secs(86_400 * days))]).unwrap();
+    expires(1);
+    c.tick();
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), Some("allowed".to_string()))]);
+    expires(-1);
+    c.tick();
+    assert_eq!(c.alerts(), open);
+    expires(1);
+    c.tick();
+    assert_eq!(c.alerts(), open);
 }
 
 /// A version is named as the way out only when the data say nothing bad of it.
@@ -1175,13 +1193,53 @@ fn the_worst_lock_file() {
     let memory = || std::fs::read_to_string("/proc/self/status").unwrap().lines().filter(|l| l.starts_with("VmHWM")).map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<String>();
     let spelled = |i: usize| name.char_indices().map(|(at, ch)| if i >> at & 1 == 1 { ch.to_ascii_uppercase() } else { ch }).collect::<String>();
     type Make<'a> = &'a dyn Fn(usize) -> Component;
-    let kinds: [(&str, Make); 4] = [
+    // Every crate that an entry names, at places where the answer changes.
+    let mut spots: std::collections::BTreeMap<&str, std::collections::BTreeSet<String>> = Default::default();
+    for f in db.all().iter().flat_map(|a| &a.affected).filter(|f| f.ecosystem == "crates.io") {
+        let at = spots.entry(&f.name).or_default();
+        at.extend(["0.0.1".to_string(), "0.1.0".to_string(), "1.0.0".to_string()]);
+        for e in f.ranges.iter().flat_map(|r| &r.events) {
+            if let crate::advisories::database::Event::Introduced(v) | crate::advisories::database::Event::LastAffected(v) = e {
+                at.extend((v != "0").then(|| v.clone()));
+            }
+        }
+    }
+    let spots: Vec<(&str, Vec<String>)> = spots.into_iter().map(|(n, v)| (n, v.into_iter().collect())).collect();
+    let spread = |i: usize| {
+        let ((name, versions), turn) = (&spots[i % spots.len()], i / spots.len());
+        krate(name, &versions.get(turn).cloned().unwrap_or_else(|| format!("{}+{turn}", versions[turn % versions.len()])))
+    };
+    let kinds: [(&str, Make); 5] = [
+        ("all named crates", &spread),
         ("one version", &|i| krate(&name, &format!("1.0.0+{i}"))),
         ("many versions", &|i| krate(&name, &format!("{}.0.{}", i % 50, i / 50))),
         ("many spellings", &|i| krate(&spelled(i), &format!("{}.0.{}-a", i % 50, i / 50))),
         ("from git", &|i| Component { source: Source::Git { repository: "https://github.com/bytecodealliance/wasmtime".into(), commit: format!("{i:040x}") }, ..krate(&name, &format!("{}.0.{}", i % 50, i / 50)) }),
     ];
     println!("WORST before: {}", memory());
+    // The largest file that is read, with as many dependencies as fit, from text to list.
+    let text = |n: usize, deps: usize| {
+        let mut t = String::from("[[package]]\nname=\"app\"\nversion=\"0.1.0\"\ndependencies=[\"a0\"]\n");
+        for i in 0..n {
+            let on: Vec<String> = (1..=deps).map(|d| format!("\"a{:x}\"", (i * 31 + d * 977) % n)).collect();
+            t += &format!("[[package]]\nname=\"a{i:x}\"\nversion=\"1.0.0\"\nsource=\"sparse+https://index.crates.io/\"\ndependencies=[{}]\n", on.join(","));
+        }
+        t
+    };
+    for deps in [0, 10, 300] {
+        let (mut low, mut high) = (1, 20_000);
+        while low + 1 < high {
+            let mid = (low + high) / 2;
+            if text(mid, deps).len() < 1 << 20 { low = mid } else { high = mid }
+        }
+        let root = c.dir.0.join(format!("lock-{deps}"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dev-dependencies]\na0 = \"1\"\n").unwrap();
+        let start = std::time::Instant::now();
+        let mut inv = Inventory::default();
+        inv.add_cargo_lock(Ok(Some(text(low, deps))), &root);
+        println!("WORST lock file of 1 MiB, {low} packages with {deps} dependencies each: read in {:?}, {} parts, {} only for tests, {:?}", start.elapsed(), inv.components.len(), inv.components.iter().filter(|c| c.tests_only).count(), inv.failed);
+    }
     for (what, make) in kinds {
         let components: Vec<Component> = (0..20_000).map(make).collect();
         let start = std::time::Instant::now();

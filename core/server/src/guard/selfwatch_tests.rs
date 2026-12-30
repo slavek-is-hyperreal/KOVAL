@@ -218,3 +218,77 @@ fn an_image_that_could_not_be_read_is_looked_at_again() {
     tick(&guard, &places, &conn).unwrap();
     assert_ne!(guard.server.found().unwrap().checked_at, first.checked_at);
 }
+
+/// The data go away after a good look: what was found stays, and nobody is told
+/// any more that nothing else is known.
+#[test]
+fn data_that_go_away_are_told_and_end_nothing() {
+    let d = dir();
+    let copy = d.0.join("copy");
+    data(&copy, "2.41-12+deb13u1");
+    let (conn, guard) = a_guard(&copy);
+    let file = d.0.join("image");
+    std::fs::write(&file, "x").unwrap();
+    let places = Places { images: vec![("image_rust", file)], ..Default::default() };
+    let look = || tick_by(&guard, &places, &conn, &|_, name| image(name)).unwrap();
+    look();
+    let server = || guard.server.found().unwrap();
+    assert!(server().complete() && kept(&conn) == 1, "{:?}", server());
+    let manifest = std::fs::read_to_string(copy.join(MANIFEST)).unwrap();
+    let dated = |days: i64| manifest.replace(&manifest[manifest.find("fetched_at").unwrap() + 13..][..19], &clock::stored(clock::now() + clock::secs(86_400 * days))[..19]);
+    for (text, state) in [(None, "missing"), (Some("{".to_string()), "damaged"), (Some(dated(3)), "damaged")] {
+        match text {
+            Some(text) => std::fs::write(copy.join(MANIFEST), text).unwrap(),
+            None => std::fs::remove_file(copy.join(MANIFEST)).unwrap(),
+        }
+        look();
+        assert_eq!((server().complete(), server().database.state.as_str(), server().findings_count, kept(&conn)), (false, state, 1, 1));
+        std::fs::write(copy.join(MANIFEST), &manifest).unwrap();
+        look();
+        assert!(server().complete());
+    }
+    // The same data, only older.
+    assert!(!server().database.stale);
+    let at = server().checked_at;
+    std::fs::write(copy.join(MANIFEST), dated(-9)).unwrap();
+    look();
+    assert_eq!((server().database.stale, server().database.age_days, server().checked_at), (true, Some(9), at));
+}
+
+/// All that is read of an image comes from one file, and one for Rust names its Cargo.
+#[test]
+fn an_image_is_one_file_and_names_its_cargo() {
+    let d = dir();
+    let (file, other) = (d.0.join("image"), d.0.join("other"));
+    let write = |p: &Path| {
+        std::fs::write(p, "same size").unwrap();
+        std::fs::File::options().write(true).open(p).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)).unwrap();
+    };
+    write(&file);
+    write(&other);
+    let places = |what: &'static str| Places { images: vec![(what, file.clone())], ..Default::default() };
+    let before = places("image_c").mark();
+    // Another file in its place while it is read, of the same size and time.
+    let (things, parts) = look(&places("image_c"), &|path, name| {
+        if name.contains("dpkg") {
+            std::fs::rename(&other, path).unwrap();
+        }
+        image(name)
+    });
+    assert!(things[0].problem.as_ref().is_some_and(|p| p.contains("replaced")) && parts.is_empty(), "{things:?}");
+    assert_ne!(places("image_c").mark(), before);
+    let without_cargo = |_: &Path, name: &str| if name.contains("channel") { Err("no such file".to_string()) } else { image(name) };
+    let (things, parts) = look(&places("image_rust"), &without_cargo);
+    assert!(things[0].problem.as_ref().is_some_and(|p| p.contains("Cargo")) && parts.len() == 1, "{things:?}");
+    assert!(look(&places("image_c"), &without_cargo).0[0].problem.is_none());
+}
+
+/// A program that looks into a file ends in time, and an answer that is cut off is none.
+#[test]
+fn an_answer_has_limits_of_time_and_size() {
+    let sh = |text: &str, seconds| answer(Path::new("/bin/sh"), &["-c", text], seconds);
+    assert_eq!(sh("echo yes", 20).unwrap(), b"yes\n");
+    let start = std::time::Instant::now();
+    assert!(sh("sleep 60", 1).is_err() && start.elapsed() < std::time::Duration::from_secs(30));
+    assert!(sh("head -c 20000000 /dev/zero", 20).is_err() && sh("true", 20).is_err() && sh("echo no; exit 1", 20).is_err());
+}

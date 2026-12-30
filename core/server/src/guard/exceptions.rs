@@ -103,10 +103,20 @@ pub fn follow_file(conn: &Connection, map: &crate::rolemap::RoleMap) -> Result<(
     Ok(())
 }
 
-/// Writes down that a last day is over, so that a clock that goes back does not
-/// bring an exception back.
-pub fn mark_over(conn: &Connection) -> Result<usize, rusqlite::Error> {
-    conn.prepare_cached("UPDATE guard_exceptions SET over = 1 WHERE over = 0 AND ended_at IS NULL AND until < ?1")?.execute([clock::today().to_string()])
+/// Writes down that a last day, or the time of the token that gave it, is over, so
+/// that a clock that goes back does not bring an exception back.
+pub fn mark_over(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let today = clock::today().to_string();
+    let open: Vec<(i64, String, Option<String>)> = conn
+        .prepare_cached("SELECT e.id, e.until, t.expires_at FROM guard_exceptions e JOIN tokens t ON t.id = e.owner WHERE e.over = 0 AND e.ended_at IS NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, until, expires_at) in open {
+        if until < today || !counts(true, expires_at) {
+            conn.execute("UPDATE guard_exceptions SET over = 1 WHERE id = ?1", [id])?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether an account counts: not blocked, and its token not over.

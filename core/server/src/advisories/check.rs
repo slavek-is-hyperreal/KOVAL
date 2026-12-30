@@ -17,7 +17,7 @@ pub const CODE_REFUSED: &str = "KV-G0001";
 pub const CODE_UNCHECKED: &str = "KV-G0002";
 const MAX_GIT_EVENTS: usize = 2000;
 /// A clock of the mirror may run this far ahead.
-const MAX_SKEW_SECS: i64 = 86_400;
+pub const MAX_SKEW_SECS: i64 = 86_400;
 /// Both sources change nearly every day. One that has been silent for longer
 /// may be held still by somebody, whatever date the last look has.
 pub const MAX_SILENCE_SECS: i64 = 14 * 86_400;
@@ -909,11 +909,12 @@ struct Matcher<'a> {
     /// The versions that the data name for a crate, in their order.
     named: HashMap<(String, String), Vec<&'a str>>,
     answers: HashMap<Asked, Answered>,
+    nothing: Arc<[About]>,
 }
 
 impl<'a> Matcher<'a> {
     fn new(db: &'a Database, history: &'a dyn History) -> Matcher<'a> {
-        Matcher { db, history, named: HashMap::new(), answers: HashMap::new() }
+        Matcher { db, history, named: HashMap::new(), answers: HashMap::new(), nothing: Arc::new([]) }
     }
 
     fn place(&mut self, eco: &str, scheme: Scheme, name: &str, v: &str) -> Place {
@@ -945,6 +946,11 @@ impl<'a> Matcher<'a> {
 
     fn answer(&mut self, c: &Component) -> Answered {
         let (db, history) = (self.db, self.history);
+        // Most crates are named by no entry: that is answered as fast as it is looked up.
+        if c.source == Source::CratesIo && db.of_package("crates.io", &c.name).next().is_none() {
+            let (_, done, lacking) = compare(c, db, history);
+            return Answered { all: self.nothing.clone(), done, lacking };
+        }
         let package = package(c).map(|(eco, scheme, v)| (key(&eco, &c.name), self.place(&eco, scheme, &c.name, v)));
         let commit = commit_of(c).filter(|(repo, _)| db.of_repository(repo).next().is_some() || db.suspect_repository(repo)).map(|(repo, commit)| {
             let named = |e: &Event| matches!(e, Event::Introduced(x) | Event::Fixed(x) | Event::LastAffected(x) | Event::Limit(x) if x == commit);
@@ -1016,6 +1022,13 @@ impl Repairs {
     }
 }
 
+/// The age of data in days, and whether they count as old.
+pub fn age(now_unix: i64, fetched_unix: i64, newest_unix: Option<i64>, max_age_days: u32) -> (i64, bool) {
+    let age = now_unix.saturating_sub(fetched_unix);
+    let silent = newest_unix.is_some_and(|n| now_unix.saturating_sub(n) > MAX_SILENCE_SECS);
+    (age.max(0) / 86_400, age > i64::from(max_age_days) * 86_400 || silent)
+}
+
 /// [`check_by`] without exceptions.
 #[cfg(test)]
 pub fn check(inventory: &Inventory, db: Result<&Database, &DbError>, policy: Policy, max_age_days: u32, now_unix: i64, history: &dyn History) -> Report {
@@ -1056,9 +1069,8 @@ pub fn check_by(inventory: &Inventory, db: Result<&Database, &DbError>, rules: &
                 None
             } else {
                 r.database.state = DbState::Ok;
-                r.database.age_days = Some(age.max(0) / 86_400);
-                let silent = db.newest_unix.is_some_and(|n| now_unix.saturating_sub(n) > MAX_SILENCE_SECS);
-                r.database.stale = age > i64::from(max_age_days) * 86_400 || silent;
+                let (days, stale) = self::age(now_unix, db.fetched_unix, db.newest_unix, max_age_days);
+                (r.database.age_days, r.database.stale) = (Some(days), stale);
                 Some(db)
             }
         }

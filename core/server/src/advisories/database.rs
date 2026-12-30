@@ -499,10 +499,27 @@ pub(crate) fn read_bounded(path: &Path, max: u64) -> Result<Option<Vec<u8>>, Str
     Ok((out.len() as u64 <= max).then_some(out))
 }
 
-/// Names the content that a copy has of these ecosystems, without reading it.
-pub fn revision_of(dir: &Path, read: &[&str]) -> Result<String, String> {
-    let root = Folder::open(dir)?;
-    Ok(Manifest::open(&root.at())?.revision(&root.name, read))
+/// What the manifest of a copy says of these ecosystems.
+pub struct Dates {
+    pub fetched_at: String,
+    pub fetched_unix: i64,
+    pub newest_unix: Option<i64>,
+    /// Names the content.
+    pub revision: String,
+}
+
+/// Reads only the manifest of a copy.
+pub fn manifest_of(dir: &Path, read: &[&str]) -> Result<Dates, DbError> {
+    let root = Folder::open(dir).map_err(DbError::Missing)?;
+    if !root.at().join(MANIFEST).exists() {
+        return Err(DbError::Missing(format!("{}: no {MANIFEST}", dir.display())));
+    }
+    let of = || {
+        let m = Manifest::open(&root.at())?;
+        let (fetched_at, fetched_unix, newest_unix) = m.dates(read)?;
+        Ok(Dates { fetched_at, fetched_unix, newest_unix, revision: m.revision(&root.name, read) })
+    };
+    of().map_err(DbError::Damaged)
 }
 
 /// The loaded data. Cloning shares the entries.
