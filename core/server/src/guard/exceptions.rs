@@ -45,6 +45,10 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     if !there {
         conn.execute("ALTER TABLE guard_exceptions ADD COLUMN ended_why TEXT", [])?;
     }
+    let there: bool = conn.query_row("SELECT COUNT(*) > 0 FROM pragma_table_info('guard_exceptions') WHERE name = 'over'", [], |r| r.get(0))?;
+    if !there {
+        conn.execute("ALTER TABLE guard_exceptions ADD COLUMN over INTEGER NOT NULL DEFAULT 0", [])?;
+    }
     Ok(())
 }
 
@@ -99,6 +103,22 @@ pub fn follow_file(conn: &Connection, map: &crate::rolemap::RoleMap) -> Result<(
     Ok(())
 }
 
+/// Writes down that a last day, or the time of the token that gave it, is over, so
+/// that a clock that goes back does not bring an exception back.
+pub fn mark_over(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let today = clock::today().to_string();
+    let open: Vec<(i64, String, Option<String>)> = conn
+        .prepare_cached("SELECT e.id, e.until, t.expires_at FROM guard_exceptions e JOIN tokens t ON t.id = e.owner WHERE e.over = 0 AND e.ended_at IS NULL")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    for (id, until, expires_at) in open {
+        if until < today || !counts(true, expires_at) {
+            conn.execute("UPDATE guard_exceptions SET over = 1 WHERE id = ?1", [id])?;
+        }
+    }
+    Ok(())
+}
+
 /// Whether an account counts: not blocked, and its token not over.
 fn counts(active: bool, expires_at: Option<String>) -> bool {
     active && expires_at.is_none_or(|e| clock::parse_stored(&e).is_some_and(|e| clock::now() < e))
@@ -116,7 +136,7 @@ pub fn in_force(conn: &Connection) -> Result<BTreeMap<GuardProgram, Vec<InForce>
     let mut out: BTreeMap<GuardProgram, Vec<InForce>> = BTreeMap::new();
     let mut q = conn.prepare_cached(
         "SELECT e.id, e.owner, e.by_admin, e.project, e.package, e.binary, t.is_active, t.expires_at FROM guard_exceptions e JOIN tokens t ON t.id = e.owner
-         WHERE e.ended_at IS NULL AND e.until >= ?1 ORDER BY e.id",
+         WHERE e.ended_at IS NULL AND e.over = 0 AND e.until >= ?1 ORDER BY e.id",
     )?;
     let mut rows = q.query([clock::today().to_string()])?;
     while let Some(r) = rows.next()? {
@@ -200,7 +220,7 @@ pub fn add(conn: &Connection, owner: i64, program: &GuardProgram, e: &Exception)
 pub fn for_program(conn: &Connection, owner: i64, program: &GuardProgram) -> Result<Vec<Exception>, rusqlite::Error> {
     conn.prepare(
         "SELECT advisory, component, version, reason, until, by_admin, is_active, expires_at FROM guard_exceptions e JOIN tokens t ON t.id = e.owner
-         WHERE ended_at IS NULL AND project = ?1 AND package IS ?2 AND binary IS ?3 AND (owner = ?4 OR by_admin = 1) ORDER BY by_admin DESC, until DESC, e.id",
+         WHERE ended_at IS NULL AND over = 0 AND project = ?1 AND package IS ?2 AND binary IS ?3 AND (owner = ?4 OR by_admin = 1) ORDER BY by_admin DESC, until DESC, e.id",
     )?
     .query_map(params![program.project, program.package, program.binary, owner], |r| {
         let day = counts(r.get(6)?, r.get(7)?).then_some(r.get::<_, String>(4)?);
@@ -217,7 +237,7 @@ pub fn for_program(conn: &Connection, owner: i64, program: &GuardProgram) -> Res
 pub fn list(conn: &Connection, owner: Option<i64>) -> Result<Vec<GuardException>, rusqlite::Error> {
     let (today, since) = (clock::today().to_string(), clock::stored(clock::now() - clock::secs(86_400 * DAYS_SHOWN)));
     conn.prepare(
-        "SELECT e.id, project, package, binary, advisory, component, version, reason, until, made_at, by_admin, ended_why, is_active, expires_at, t.id, t.name
+        "SELECT e.id, project, package, binary, advisory, component, version, reason, until, made_at, by_admin, ended_why, is_active, expires_at, t.id, t.name, over
          FROM guard_exceptions e JOIN tokens t ON t.id = e.owner
          WHERE (ended_at IS NULL OR (ended_why IS NOT NULL AND ended_at >= ?2)) AND (?1 IS NULL OR owner = ?1) ORDER BY ended_at IS NOT NULL, until DESC, e.id DESC LIMIT 1000",
     )?
@@ -233,7 +253,7 @@ pub fn list(conn: &Connection, owner: Option<i64>) -> Result<Vec<GuardException>
             component: r.get(5)?,
             version: r.get(6)?,
             reason: r.get(7)?,
-            active: ended_why.is_none() && until >= today,
+            active: ended_why.is_none() && until >= today && !r.get::<_, bool>(16)?,
             until,
             made_at: r.get(9)?,
             by_admin: r.get(10)?,

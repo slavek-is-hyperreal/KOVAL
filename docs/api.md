@@ -1355,7 +1355,7 @@ removes control and direction characters and cuts them, a client still has to tr
 
 | Address | Answer |
 |---|---|
-| `GET /guard/status` | The state of the data (`database`), the last update (`last_update`: `tried_at`, `ok`, `problems`, `waiting`, `less`; null when no update left a word), the server's `policy`, `builds_compared_at` (since when the stored builds are compared with the present data), and for the caller `open_alerts` and `builds_without_list`. With `job.read:all` also `taken_back`, when there is any: findings about parts of builds here that new data no longer make; and `server`: what the server itself runs, with `things`, `findings` (those that have a repair, with `places` and `since`) and `without_repair` ([guard.md](guard.md#what-the-server-itself-runs)) |
+| `GET /guard/status` | The state of the data (`database`), the last update (`last_update`: `tried_at`, `ok`, `problems`, `waiting`, `less`; null when no update left a word), the server's `policy`, `builds_compared_at` (since when the stored builds are compared with the present data), and for the caller `open_alerts` and `builds_without_list`. With `job.read:all` also `taken_back`, when there is any: findings about parts of builds here that new data no longer make; and `server`: what the server itself runs, with `things`, `compared`, `not_compared_count` (packages about which the data say nothing), `findings` (those that have a repair, with `places` and `since`) and `without_repair` ([guard.md](guard.md#what-the-server-itself-runs)) |
 | `GET /build/{id}/guard` | `guard` and `guard_now` as in the status, and `components`: every part of the program, with `tests_only: true` for one that only the tests use; a finding has the same member |
 | `GET /guard/alerts` | The open alerts, the worst first, at most 500; `?closed=true` also those that are over (`closed_why`: `rebuilt`, `allowed` or `advisory_changed`). Under `/admin` with `owner`, the number and name of the account |
 | `GET /guard/exceptions` | What is accepted, with `reason`, `until`, `by_admin` and `active`. For 30 days also what ended with the right of the one who gave it (`ended_why`: `right_lost`, `account_blocked`, `provider_changed` or `token_over`). Under `/admin` with `given_by`, the number and name of the account |
@@ -1380,5 +1380,5 @@ not be read) and `not_examined` (what this version does not look at). `refused` 
 | `not_checked` | policy `off`, or no usable data |
 
 `database.stale: true` says that the data are old, whatever the verdict. A `finding` has `component`, `version`, `id`, `aliases`, `kind`
-(`malicious`, `vulnerability`, `notice`), `severity` (`unrated` is not low), `summary`, `fixed`, `update_to` (the version that ends every
-finding of this part), `possible` (only name and version agree), `refuses`, `allowed` and `url`.
+(`malicious`, `vulnerability`, `notice`), `severity` (`unrated` is not low), `summary`, `fixed`, `update_to` (the lowest repaired version of
+which the lists say nothing bad; `null` when there is none, also when `fixed` has a version that ends this finding alone), `possible` (only name and version agree), `refuses`, `allowed` and `url`.

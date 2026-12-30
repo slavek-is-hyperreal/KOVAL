@@ -40,6 +40,10 @@ as an ordinary one.
 Notices such as "unmaintained" are shown and never refuse. A dependency from git that has the name and version of an affected
 crate is shown as "possibly vulnerable" and does not refuse either: it may have been repaired without a new version.
 
+**The version that is named as the repair** is the lowest repaired one of which the lists say nothing bad. When there is none, the version that ends
+a single advisory is still shown with that advisory, and it is said that it does not end all of them. Of a crate the command to copy is
+`cargo update -p NAME --precise VERSION`.
+
 ## Accepting an advisory for a time
 
 ```bash
@@ -55,6 +59,7 @@ koval guard disallow 7       # end it
 - **It needs a right of its own, `guard.allow`.** The right to build does not include it, neither here nor inside a build or a plan
   (`KV-G0003`). Administrators have it; root can give it to a role ([roles.md](roles.md)): `guard.allow:own` for one's own builds,
   `guard.allow:all` for everybody's. To end one's own exception needs no such right.
+- A last day that is over stays over, also when the clock of the server goes back.
 - It holds for your own builds. With `--all` it holds for everybody who builds the program. When the server's own policy is `deny`, only
   one given with `--all` counts.
 - **It ends with the right of the person who gave it**: when a sign-in shows that the role is gone, when the account is blocked, when
@@ -67,14 +72,17 @@ koval guard disallow 7       # end it
 
 The server keeps the list of parts of every build and compares all lists again after each change of the data (it notices a new
 copy within 20 seconds, without a restart), and those of one program after each finished build of it and each change of an exception for it. An **alert** is one
-advisory in one program. It stays open while the data about its part are missing or cannot be read. It closes when the newest build for every machine and target no longer has the part, when the advisory
+advisory in one program. It stays open while the data about its part are missing or cannot be read, also when an entry cannot be read that does
+not even say what it is about, and while the clock of the server stands more than a day before the date of the data: then nothing is compared at all, and it is done
+later. It closes when the newest build for every machine and target no longer has the part, when the advisory
 is accepted, or when it is withdrawn. A crate that you replace by your own fork or directory also closes it: of such a part only name and
 version are compared, and the build shows it as "possibly vulnerable". A new build does not change copies that are already installed.
 
 Your webhooks get `guard.alert`, once for each comparison that opened alerts ([api.md](api.md#guard)). Builds from before Guard have
 no list; `koval guard status` counts them.
 
-**What is kept.** The newest build for every machine and target keeps its list however old it is. A build that a newer one replaced, or that
+**What is kept.** The newest build for every machine and target keeps its list however old it is. The newest is the one that was judged last, whatever the
+clock said. A build that a newer one replaced, or that
 failed, loses its list and its verdict here after 180 days; the signed statement of the build and the event log keep the verdict. Alerts that are over
 are removed after a year.
 
@@ -102,7 +110,8 @@ the builds of others sees the answer apart from the builds, under **Server** in 
   them. Look for newer versions yourself.
 - Not looked at: the images of plugins, SWARog, and the programs of the host.
 
-It never stops a build.
+It never stops a build. When an image or the data could not be read, or the data do not speak of a package or of a Debian release, the answer says that not
+everything was compared, and no alert ends. An image that could not be read is looked at again every minute.
 
 ## Where the data come from
 
@@ -132,6 +141,10 @@ entries are not signed, so the trust is https to the bucket of OSV, and two thin
 - **One that matters here.** The server remembers what the advisories said about the parts of every build, refused builds included. When
   they no longer say it of the very same part, the new data count, and it is told: under **Taken back** in `koval guard status`, and as a number in the panel, for whoever
   may read the builds of others, for 30 days, in the event log and by webhook to administrators (`guard.taken_back`). Read the advisory at its address and compare.
+
+  Of one advisory in one build at most 20 versions of the part are remembered, and of one account at most 5000 findings from builds that did not
+  end well (the server's own log says when that is reached). A finished build brings all of its own. What no build here has had for 180 days is
+  forgotten.
 
 **What this cannot notice:** a small number of entries rewritten about parts that were never built here (the number is shown, not which), and data that were
 already false in the first copy. Entries of Debian are not counted.

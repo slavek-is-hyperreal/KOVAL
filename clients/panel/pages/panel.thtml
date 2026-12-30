@@ -158,6 +158,10 @@ tr:hover  { background-color: #263445; }
       <input type="text" name="Reason" bind-value="gd_reason"
              style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
     </box>
+    <box bind-show="gd_view=sure" style="flex-direction: column;">
+      <text class="bad" bind-state="gd_sure" style="wrap: word;"> </text>
+      <text class="txt" bind-state="gd_l_warn" style="margin-top: 1;"> </text>
+    </box>
     <text class="err" bind-show="error" bind-state="error"> </text>
   </box>
   <box bind-show="screen=guard" style="flex-direction: row; height: 3; padding-left: 1;">
@@ -177,6 +181,10 @@ tr:hover  { background-color: #263445; }
       <box class="btn" event-htmx="gd_one"><text class="txt" bind-state="gd_l_back"> </text></box>
       <box class="btn-main" bind-show="gd_can_allow" event-htmx="gd_allow"><text class="txt" bind-state="gd_l_allow"> </text></box>
       <box class="btn-bad" bind-show="gd_can_all" event-htmx="gd_allow_all"><text class="txt" bind-state="gd_l_allow_all"> </text></box>
+    </box>
+    <box bind-show="gd_view=sure" style="flex-direction: row;">
+      <box class="btn" event-htmx="gd_allow_no"><text class="txt" bind-state="gd_l_back"> </text></box>
+      <box class="btn-bad" event-htmx="gd_allow_yes"><text class="txt" bind-state="gd_l_allow_yes"> </text></box>
     </box>
     <box class="btn" event-htmx="gd_lang"><text class="txt" bind-state="gd_l_lang"> </text></box>
   </box>

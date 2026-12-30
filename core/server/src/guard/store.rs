@@ -20,12 +20,25 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             judged_at TEXT NOT NULL,
             now_report TEXT,
             now_at TEXT,
+            seq INTEGER NOT NULL DEFAULT 0,
             FOREIGN KEY(job_id) REFERENCES jobs(id) ON DELETE CASCADE,
             FOREIGN KEY(list) REFERENCES guard_lists(digest)
          );
          CREATE INDEX IF NOT EXISTS idx_guard_jobs_list ON guard_jobs(list);
-         CREATE INDEX IF NOT EXISTS idx_guard_jobs_program ON guard_jobs(project);",
+         CREATE INDEX IF NOT EXISTS idx_guard_jobs_program ON guard_jobs(project);
+         CREATE TABLE IF NOT EXISTS guard_count (one INTEGER PRIMARY KEY CHECK (one = 1), n INTEGER NOT NULL);",
     )?;
+    // The version before kept this table without the column: by the clock then.
+    let there: bool = conn.query_row("SELECT COUNT(*) > 0 FROM pragma_table_info('guard_jobs') WHERE name = 'seq'", [], |r| r.get(0))?;
+    if !there {
+        conn.execute_batch(
+            "BEGIN;
+             ALTER TABLE guard_jobs ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
+             UPDATE guard_jobs SET seq = o.n FROM (SELECT g.job_id AS id, ROW_NUMBER() OVER (ORDER BY IFNULL(j.finished_at, g.judged_at), g.job_id) AS n FROM guard_jobs g LEFT JOIN jobs j ON j.id = g.job_id) AS o WHERE job_id = o.id;
+             INSERT OR REPLACE INTO guard_count (one, n) SELECT 1, IFNULL(MAX(seq), 0) FROM guard_jobs;
+             COMMIT;",
+        )?;
+    }
     super::exceptions::migrate(conn)?;
     super::known::migrate(conn)?;
     super::selfwatch::migrate(conn)?;
@@ -42,21 +55,38 @@ pub fn program(project: &str, package: Option<&str>, binary: Option<&str>) -> Gu
     GuardProgram { project: crate::advisories::components::repository(project), package: set(package), binary: set(binary) }
 }
 
-/// Stores the verdict on a job, with its line for the event log.
-pub fn put(conn: &Connection, job: &str, program: &GuardProgram, report: &GuardReport, components: &[Component]) -> Result<(), rusqlite::Error> {
-    let json = |v: serde_json::Result<String>| v.map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)));
-    let list = json(serde_json::to_string(components))?;
-    let digest = format!("{:x}", Sha256::digest(list.as_bytes()));
-    let report_json = json(serde_json::to_string(report))?;
+/// A verdict and its list of parts as they are stored, made before anybody
+/// waits for the database.
+pub struct Ready {
+    list: String,
+    digest: String,
+    report: String,
+    verdict: String,
+}
+
+impl Ready {
+    pub fn new(report: &GuardReport, components: &[Component]) -> Result<Ready, rusqlite::Error> {
+        let json = |v: serde_json::Result<String>| v.map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)));
+        let list = json(serde_json::to_string(components))?;
+        let digest = format!("{:x}", Sha256::digest(list.as_bytes()));
+        Ok(Ready { list, digest, report: json(serde_json::to_string(report))?, verdict: report.verdict.clone() })
+    }
+}
+
+/// Stores the verdict on a job, with its line for the event log. Each gets the
+/// next number, never one that was given before: which build is the newer one
+/// does not depend on the clock.
+pub fn put(conn: &Connection, job: &str, program: &GuardProgram, ready: &Ready, remember: &[super::problems::Known]) -> Result<(), rusqlite::Error> {
     let tx = conn.unchecked_transaction()?;
-    tx.execute("INSERT OR IGNORE INTO guard_lists (digest, components) VALUES (?1, ?2)", params![digest, list])?;
+    let seq: i64 = tx.query_row("INSERT INTO guard_count (one, n) VALUES (1, 1) ON CONFLICT DO UPDATE SET n = n + 1 RETURNING n", [], |r| r.get(0))?;
+    tx.execute("INSERT OR IGNORE INTO guard_lists (digest, components) VALUES (?1, ?2)", params![ready.digest, ready.list])?;
     tx.execute(
-        "INSERT OR REPLACE INTO guard_jobs (job_id, project, package, binary, list, report, judged_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![job, program.project, program.package, program.binary, digest, report_json, crate::clock::now_stored()],
+        "INSERT OR REPLACE INTO guard_jobs (job_id, project, package, binary, list, report, judged_at, seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![job, program.project, program.package, program.binary, ready.digest, ready.report, crate::clock::now_stored(), seq],
     )?;
-    super::known::keep(&tx, components, &report.findings)?;
-    let owner = tx.query_row("SELECT token_id FROM jobs WHERE id = ?1", [job], |r| r.get(0))?;
-    super::exceptions::note(&tx, "guard.verdict", Some(owner), Some(job), &report.verdict);
+    let owner: i64 = tx.query_row("SELECT token_id FROM jobs WHERE id = ?1", [job], |r| r.get(0))?;
+    super::known::keep(&tx, remember, Some(owner))?;
+    super::exceptions::note(&tx, "guard.verdict", Some(owner), Some(job), &ready.verdict);
     tx.commit()
 }
 
@@ -74,8 +104,13 @@ pub fn reports(conn: &Connection, job: &str) -> Result<Option<(GuardReport, Toda
 
 /// The parts of a job, as they were compared.
 pub fn components(conn: &Connection, list: &str) -> Result<Vec<Component>, rusqlite::Error> {
-    let text: String = conn.query_row("SELECT components FROM guard_lists WHERE digest = ?1", [list], |r| r.get(0))?;
+    let text = list_text(conn, list)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
     serde_json::from_str(&text).map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
+}
+
+/// The same, not read yet. An error is one of the database, not of the list.
+pub fn list_text(conn: &Connection, list: &str) -> Result<Option<String>, rusqlite::Error> {
+    conn.query_row("SELECT components FROM guard_lists WHERE digest = ?1", [list], |r| r.get(0)).optional()
 }
 
 pub fn list_of(conn: &Connection, job: &str) -> Result<Option<String>, rusqlite::Error> {

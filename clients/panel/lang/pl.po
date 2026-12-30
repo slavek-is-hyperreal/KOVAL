@@ -41,6 +41,10 @@ msgid "update {part} > {to}"
 msgstr "zaktualizuj {part} > {to}"
 
 #: clients/panel/src/panel/guard.rs
+msgid "no full fix: {part}"
+msgstr "brak pełnej poprawki: {part}"
+
+#: clients/panel/src/panel/guard.rs
 msgid "notice: {part}"
 msgstr "uwaga: {part}"
 
@@ -83,6 +87,10 @@ msgstr "GUARD: tylko ostrzeżenia dozwolone na pewien czas."
 #: clients/panel/src/panel/guard.rs
 msgid "Guard: no known advisory for the {count} parts that were identified."
 msgstr "Guard: brak znanych ostrzeżeń dla rozpoznanych części ({count})."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Guard: no known advisory for {count} identified parts, but not all advisories or lists could be read."
+msgstr "Guard: brak znanych ostrzeżeń dla rozpoznanych części ({count}), ale nie dało się odczytać wszystkich ostrzeżeń lub list."
 
 #: clients/panel/src/panel/guard.rs
 msgid "Guard: no known advisory for {count} identified parts; {unknown} were not identified."
@@ -153,6 +161,10 @@ msgid "Allow for all"
 msgstr "Dozwól wszystkim"
 
 #: clients/panel/src/panel/guard.rs
+msgid "Yes, for everybody"
+msgstr "Tak, wszystkim"
+
+#: clients/panel/src/panel/guard.rs
 msgid "Last day (year-month-day, at most 90 days ahead):"
 msgstr "Ostatni dzień (rok-miesiąc-dzień, najdalej za 90 dni):"
 
@@ -165,16 +177,24 @@ msgid "This repairs nothing: the vulnerability stays in the program."
 msgstr "To niczego nie naprawia: podatność zostaje w programie."
 
 #: clients/panel/src/panel/guard.rs
-msgid "One of the server's build images could not be read: koval guard status."
-msgstr "Nie udało się odczytać jednego z obrazów budowania serwera: koval guard status."
-
-#: clients/panel/src/panel/guard.rs
 msgid "The server's build images: nothing known that Debian has repaired."
 msgstr "Obrazy budowania serwera: nic znanego, co Debian już naprawił."
 
 #: clients/panel/src/panel/guard.rs
 msgid "The server's build images have {count} known vulnerabilities with a repair: koval guard status."
 msgstr "Obrazy budowania serwera mają znane podatności z gotową poprawką: {count}: koval guard status."
+
+#: clients/panel/src/panel/guard.rs
+msgid "One of the server's build images could not be read: koval guard status."
+msgstr "Nie udało się odczytać jednego z obrazów budowania serwera: koval guard status."
+
+#: clients/panel/src/panel/guard.rs
+msgid "The server's build images could NOT be compared completely: koval guard status."
+msgstr "NIE udało się w pełni porównać obrazów budowania serwera: koval guard status."
+
+#: clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
+msgid "Loading..."
+msgstr "Wczytuję..."
 
 #: clients/panel/src/panel/guard.rs
 msgid "No open alerts."
@@ -249,12 +269,28 @@ msgid "In the project, then commit Cargo.lock and build again:"
 msgstr "W projekcie, a potem zapisz Cargo.lock w repozytorium i zbuduj ponownie:"
 
 #: clients/panel/src/panel/guard.rs
+msgid "Repaired in {versions}."
+msgstr "Naprawione w {versions}."
+
+#: clients/panel/src/panel/guard.rs
+msgid "This one is repaired in {versions}. No version is known that ends everything known about this part."
+msgstr "To jest naprawione w {versions}. Nie jest znana wersja, która kończy wszystko, co wiadomo o tej części."
+
+#: clients/panel/src/panel/guard.rs
 msgid "No repaired version yet."
 msgstr "Nie ma jeszcze naprawionej wersji."
 
 #: clients/panel/src/panel/guard.rs
 msgid "A new build does not change copies that are already installed."
 msgstr "Nowe budowanie nie zmienia kopii, które są już zainstalowane."
+
+#: clients/panel/src/panel/guard.rs
+msgid "The server's policy is deny: only an administrator can allow it, for everybody."
+msgstr "Polityka serwera to deny: dozwolić może tylko administrator, wszystkim."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Allow {id} in {part} until {day} for EVERYBODY who builds {program}?"
+msgstr "Dozwolić {id} w {part} do {day} KAŻDEMU, kto buduje {program}?"
 
 #: clients/panel/src/panel/guard.rs
 msgid "The newest commit is being fetched and compared. Nothing is built."
@@ -272,13 +308,13 @@ msgstr "Dozwolone do {day} dla każdego, kto buduje ten program. Alarm zamknie s
 msgid "Allowed until {day} for your builds of this program. The alert closes by itself."
 msgstr "Dozwolone do {day} dla twoich budowań tego programu. Alarm zamknie się sam."
 
-#: clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
-msgid "Loading..."
-msgstr "Wczytuję..."
-
 #: clients/panel/src/panel/guard.rs
 msgid "Give the last day and the reason."
 msgstr "Podaj ostatni dzień i powód."
+
+#: clients/panel/src/panel/guard.rs
+msgid "The advisory was NOT allowed"
+msgstr "Ostrzeżenie NIE zostało dozwolone"
 
 #: clients/panel/src/panel/guard.rs
 msgid "Your roles do not have the right guard.allow; ask an administrator of the server. (KV-G0003)"

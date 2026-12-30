@@ -197,6 +197,9 @@ impl Panel {
                 return None;
             }
             i.nav += 1;
+            if !guard::is_action(&ev.action) {
+                i.guard.leave();
+            }
         }
         let out = match ev.action.as_str() {
             "open_login" => Ok(patch! { "open_url" => s.inner.lock().unwrap().login_url }),

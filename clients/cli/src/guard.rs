@@ -75,8 +75,8 @@ pub enum GuardSubcommands {
 /// What a `koval guard` command answers.
 #[derive(Debug, Clone)]
 pub enum Said {
-    Status(GuardStatus),
-    Check { project: String, git_ref: String, commit: String, report: GuardReport },
+    Status(Box<GuardStatus>),
+    Check { project: String, git_ref: String, commit: String, report: Box<GuardReport> },
     Alerts(Vec<GuardAlert>),
     Allowed(GuardException),
     Exceptions(Vec<GuardException>),
@@ -85,7 +85,7 @@ pub enum Said {
 
 pub fn run(api: ApiClient, command: GuardSubcommands) -> Result<Said, KovalError> {
     Ok(match command {
-        GuardSubcommands::Status => Said::Status(api.guard_status()?),
+        GuardSubcommands::Status => Said::Status(Box::new(api.guard_status()?)),
         GuardSubcommands::Check(args) => {
             let hardware = args.profile.as_deref().map(crate::read_profile).transpose()?.unwrap_or_default();
             let recipe = args.recipe.as_deref().map(crate::read_recipe).transpose()?;
@@ -96,7 +96,7 @@ pub fn run(api: ApiClient, command: GuardSubcommands) -> Result<Said, KovalError
                 return Err(KovalError::new(ErrorCode::BadResponse, text!("the server did not take the recipe: its plan is made without it")));
             }
             let report = plan.guard.ok_or_else(|| KovalError::new(ErrorCode::BadResponse, text!("the server says nothing about advisories; it is older than KOVAL Guard")))?;
-            Said::Check { project: plan.project, git_ref: plan.git_ref, commit: plan.commit, report }
+            Said::Check { project: plan.project, git_ref: plan.git_ref, commit: plan.commit, report: Box::new(report) }
         }
         GuardSubcommands::Alerts { all, closed } => Said::Alerts(api.of_everybody(all).guard_alerts(closed)?),
         GuardSubcommands::Allow { project, advisory, part, until, reason, package, binary, all } => {
@@ -204,6 +204,7 @@ pub fn cell(g: Option<&GuardSummary>) -> String {
         "found" => tr!("found {count}", count = g.found),
         "allowed" => tr!("allowed {count}", count = g.allowed),
         "none_known" => word!("none known").to_string(),
+        "none_known_partial" if g.unknown == 0 => word!("not all read").to_string(),
         "none_known_partial" => tr!("{count} unknown", count = g.unknown),
         "nothing_identified" => word!("all unknown").to_string(),
         "not_checked" => word!("not checked").to_string(),
@@ -250,6 +251,7 @@ pub fn report_human(r: &GuardReport, p: Painter) -> String {
         "found" => p.yellow(&tr!("known advisories: {count}; policy: {policy}", count = open, policy = one_line(&r.policy))),
         "allowed" => p.yellow(word!("only advisories that are allowed for a time")),
         "none_known" => tr!("no known advisory for the {count} parts that were identified", count = r.compared),
+        "none_known_partial" if r.not_compared_count == 0 => tr!("no known advisory for the {count} parts that were identified, but not all advisories or lists could be read", count = r.compared),
         "none_known_partial" => tr!("no known advisory for the {count} parts that were identified; {unknown} parts were not", count = r.compared, unknown = r.not_compared_count),
         "nothing_identified" => p.yellow(word!("no part was identified, so nothing was compared")),
         "not_checked" if r.policy == "off" => word!("not checked (policy off)").to_string(),
@@ -305,10 +307,12 @@ fn finding(f: &GuardFinding, p: Painter) -> String {
         (_, Some(to), _) if f.possible => tr!("Repaired in {to}. Whether this copy is, only its source shows.", to),
         ("malicious", ..) => tr!("Remove it. It cannot be allowed. A machine that ran it should be examined."),
         ("notice", None, _) => String::new(),
-        (_, Some(to), _) => match (shell_word(&f.component), shell_word(to)) {
+        // A name that begins as an option does is no word of a command.
+        (_, Some(to), _) => match (shell_word(&f.component).filter(|n| !n.starts_with('-')), shell_word(to).filter(|v| !v.starts_with('-'))) {
             (Some(name), Some(to)) => tr!("Repair: cargo update -p {name} --precise {to}", name, to),
-            _ => String::new(),
+            _ => tr!("Repaired in {to}.", to),
         },
+        _ if !f.fixed.is_empty() => tr!("This one is repaired in {versions}. No version is known that ends everything known about this part.", versions = f.fixed.iter().take(3).cloned().collect::<Vec<_>>().join(", ")),
         _ => tr!("No repaired version yet."),
     };
     if !todo.is_empty() {
@@ -334,6 +338,7 @@ fn alert(a: &GuardAlert, p: Painter) -> String {
 /// What the server itself runs, apart from the builds; administrators see it.
 fn own_things(s: &GuardServer, p: Painter, line: &mut dyn FnMut(&str, String)) {
     let all = match s.findings_count {
+        0 if !s.complete() => p.yellow(&tr!("NOT completely compared: {count} packages of its build images were, {missing} were not", count = s.compared, missing = s.not_compared_count)),
         0 => tr!("no known vulnerability with a repair in {count} packages of its build images", count = s.compared),
         n => p.red(&tr!("{count} known vulnerabilities that have a repair: build new images (docs/deployment-firecracker.md)", count = n)),
     };
@@ -344,6 +349,9 @@ fn own_things(s: &GuardServer, p: Painter, line: &mut dyn FnMut(&str, String)) {
     }
     if s.findings_count > 10 {
         line("", tr!("and {count} more: koval guard status --json", count = s.findings_count - 10));
+    }
+    if s.findings_count > 0 && !s.complete() {
+        line("", p.yellow(&tr!("NOT completely compared: {count} packages of its build images were, {missing} were not", count = s.compared, missing = s.not_compared_count)));
     }
     if s.without_repair > 0 {
         line("", tr!("{count} more are known and not repaired by Debian; new images change nothing about them", count = s.without_repair));
@@ -462,7 +470,7 @@ mod tests {
 
     #[test]
     fn a_refused_check_ends_with_5_and_names_the_repair() {
-        let said = Said::Check { project: "https://example.invalid/p".into(), git_ref: "main".into(), commit: "a".repeat(40), report: report() };
+        let said = Said::Check { project: "https://example.invalid/p".into(), git_ref: "main".into(), commit: "a".repeat(40), report: Box::new(report()) };
         assert_eq!(said.exit_code(), 5);
         let text = said.to_human(Painter(false));
         assert!(text.contains("REFUSED") && text.contains("cargo update -p lettre --precise 0.11.26") && text.contains("RUSTSEC-2026-0560"), "{text}");
@@ -480,6 +488,28 @@ mod tests {
         let copy = of("lettre", true, "vulnerability");
         assert!(copy.contains("Possibly") && !copy.contains("cargo update"), "{copy}");
         assert!(!of("evil", true, "malicious").contains("Remove it. It cannot"));
+    }
+
+    /// Without data about the server's own images nothing is said to be known, and a
+    /// repair of one thing is not told as the repair of all.
+    #[test]
+    fn what_was_not_compared_is_no_good_news() {
+        let of = |s: &GuardServer| {
+            let mut out = String::new();
+            own_things(s, Painter(false), &mut |_, t| out.push_str(&(t + "\n")));
+            out
+        };
+        let good = GuardServer { database: GuardDatabase { state: "ok".into(), ..Default::default() }, compared: 5, ..Default::default() };
+        assert!(of(&good).contains("no known vulnerability with a repair in 5"));
+        for bad in [GuardServer { compared: 0, ..good.clone() }, GuardServer { not_compared_count: 2, ..good.clone() }, GuardServer { database: Default::default(), ..good.clone() }] {
+            let text = of(&bad);
+            assert!(text.contains("NOT completely compared") && !text.contains("no known"), "{text}");
+        }
+        let part = finding(&GuardFinding { component: "foo".into(), kind: "vulnerability".into(), fixed: vec!["1.0.1".into()], ..Default::default() }, Painter(false));
+        assert!(part.contains("repaired in 1.0.1. No version is known") && !part.contains("cargo update"), "{part}");
+        let option = finding(&GuardFinding { component: "-Zx".into(), kind: "vulnerability".into(), update_to: Some("1.0.1".into()), ..Default::default() }, Painter(false));
+        assert!(option.contains("Repaired in 1.0.1.") && !option.contains("cargo update"), "{option}");
+        assert_eq!(cell(Some(&GuardSummary { verdict: "none_known_partial".into(), ..Default::default() })), "not all read");
     }
 
     /// Nothing that was compared is called safe, and old data say so.

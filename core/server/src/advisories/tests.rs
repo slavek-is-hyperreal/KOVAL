@@ -866,7 +866,14 @@ fn ranges_and_names_as_the_data_mean_them() {
         (&[(i, "0"), (l, "1.0.0"), (i, "1.0.0")], &["0.5.0", "1.0.0", "3.0.0"], &[]),
         (&[(i, "0.0"), (f, "1.0")], &["0.0.0-alpha.1", "0.9.9"], &["1.0.0"]),
         (&[(i, "0.65"), (l, "0.66")], &["0.65.0-rc.1", "0.65.0", "0.66.7"], &["0.64.9", "0.67.0-a"]),
-        (&[(i, "1"), (l, "1")], &["1.0.0", "1.9.9"], &["0.9.9", "2.0.0"]),
+        (&[(i, "1"), (l, "1")], &["1.0.0", "1.9.9", "1.9.2026123001"], &["0.9.9", "2.0.0", "2.0.0-0"]),
+        (&[(i, "0"), (l, "0")], &["0.0.0-0", "0.0.1", "0.5.0", "0.12.2026123001"], &["1.0.0-0", "1.0.0"]),
+        (&[(i, "0"), (l, "0.65")], &["0.65.2026123001"], &["0.66.0-0", "0.66.0"]),
+        (&[(i, "0"), (f, "0")], &[], &["0.0.0", "0.1.0", "1.0.0"]),
+        // The newer branch first.
+        (&[(i, "1.0.0"), (f, "2.0.0"), (i, "0"), (f, "1.0.0")], &["0.5.0", "1.0.0", "1.5.0"], &["2.0.0"]),
+        (&[(i, "1.0.0"), (f, "2.0.0"), (i, "0"), (l, "1.0.0")], &["0.5.0", "1.0.0", "1.5.0"], &["2.0.0"]),
+        (&[(i, "0.10.0"), (f, "0.10.0"), (i, "0"), (f, "0.7.1")], &["0.5.0"], &["0.7.1", "0.10.0", "0.10.1"]),
     ] {
         inside.iter().for_each(|v| assert!(hit("a", events, v), "{events:?} {v}"));
         outside.iter().for_each(|v| assert!(!hit("a", events, v), "{events:?} {v}"));
@@ -902,5 +909,108 @@ fn a_crate_in_the_project_is_compared_and_never_refuses() {
     // Names that no registry has.
     let lock = |name: &str, from: &str| cargo_lock(&format!("[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\n{from}"), &[], &Default::default());
     let registry = "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
-    assert!(lock("a;b", registry).is_err() && lock("a b", registry).is_err() && lock("a_b-C9", registry).is_ok() && lock("żółw", "").is_ok());
+    assert!(lock("-a", registry).is_err() && lock("a;b", registry).is_err() && lock("a b", registry).is_err() && lock("a_b-C9", registry).is_ok() && lock("żółw", "").is_ok());
+}
+
+/// An entry is a set of intervals; their order in it says nothing (OSV schema:
+/// sorting is recommended, not required). Every order of intervals that lie
+/// apart, touch, or are empty means the union of them.
+#[test]
+fn intervals_mean_the_same_in_every_order() {
+    // (from, to, whether `to` is still affected), as positions of 1.0.0, 2.0.0 ...
+    let sets: [&[(u32, u32, bool)]; 8] = [
+        &[(1, 2, false), (2, 4, false), (5, 5, false)],
+        &[(1, 2, false), (2, 2, false), (2, 3, false)],
+        &[(1, 2, false), (2, 2, false)],
+        &[(1, 2, true), (2, 4, false), (4, 4, true)],
+        &[(1, 1, true), (3, 3, false), (5, 6, true)],
+        &[(2, 2, false), (2, 2, false), (2, 3, true)],
+        &[(1, 3, false), (3, 4, true), (6, 6, false)],
+        &[(4, 4, false)],
+    ];
+    fn orders<T: Clone>(all: &[T]) -> Vec<Vec<T>> {
+        if all.is_empty() {
+            return vec![Vec::new()];
+        }
+        let without = |i: usize| all.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, x)| x.clone()).collect::<Vec<T>>();
+        (0..all.len()).flat_map(|i| orders(&without(i)).into_iter().map(move |mut o| { o.insert(0, all[i].clone()); o })).collect()
+    }
+    for set in sets {
+        for order in orders(set) {
+            let events: Vec<serde_json::Value> = order
+                .iter()
+                .flat_map(|(from, to, last)| [serde_json::json!({ "introduced": format!("{from}.0.0") }), serde_json::json!({ if *last { "last_affected" } else { "fixed" }: format!("{to}.0.0") })])
+                .collect();
+            let entry = serde_json::json!({ "id": "T-1", "affected": [{ "package": { "ecosystem": "crates.io", "name": "a" }, "ranges": [{ "type": "SEMVER", "events": events }] }] });
+            let a = parse_advisory(entry.to_string().as_bytes()).unwrap();
+            for (n, v) in (0..8).flat_map(|n| [(2 * n, format!("{n}.0.0")), (2 * n + 1, format!("{n}.5.0"))]) {
+                let within = |&(from, to, last): &(u32, u32, bool)| n >= 2 * from && if last { n <= 2 * to } else { n < 2 * to };
+                assert_eq!(says_at(&a, "crates.io", "a", &v), Some(set.iter().any(within)), "{v} in {entry}");
+            }
+        }
+    }
+    let said = |events: serde_json::Value, v: &str| {
+        let entry = serde_json::json!({ "id": "T-1", "affected": [{ "package": { "ecosystem": "crates.io", "name": "a" }, "ranges": [{ "type": "SEMVER", "events": events }] }] });
+        says_at(&parse_advisory(entry.to_string().as_bytes()).unwrap(), "crates.io", "a", v)
+    };
+    // An end written twice before a beginning: less is not concluded from it.
+    let twice = serde_json::json!([{ "introduced": "0" }, { "fixed": "1.0.0" }, { "fixed": "1.0.0" }, { "introduced": "1.0.0" }]);
+    assert_eq!(["0.5.0", "1.5.0"].map(|v| said(twice.clone(), v)), [Some(true), None]);
+    // An end with nothing before it, then a beginning: two meanings, so no answer after it.
+    let entry = r#"{"id":"T-1","affected":[{"package":{"ecosystem":"crates.io","name":"a"},"ranges":[{"type":"SEMVER","events":[{"last_affected":"1.0.0"},{"introduced":"1.0.0"}]}]}]}"#;
+    let a = parse_advisory(entry.as_bytes()).unwrap();
+    assert_eq!(["0.9.0", "1.0.0", "1.0.1"].map(|v| says_at(&a, "crates.io", "a", v)), [Some(false), Some(true), None]);
+}
+
+/// The end of a short bound is nobody's repair, and is not told as one.
+#[test]
+fn a_completed_bound_is_no_repaired_version() {
+    let entry = r#"{"id":"T-1","affected":[{"package":{"ecosystem":"crates.io","name":"a"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"last_affected":"0.65"}]}]}]}"#;
+    let old = parse_advisory(entry.as_bytes()).unwrap();
+    let events = &old.affected[0].ranges[0].events;
+    assert_eq!(events[1], Event::Before("0.66.0-0".into()));
+    let narrower = parse_advisory(entry.replace("0.65", "0.64").as_bytes()).unwrap();
+    assert!(says_less(&old, &narrower) && !says_less(&narrower, &old) && !says_less(&old, &old));
+}
+
+/// Commits of a range with a limit, and words that are no commits.
+#[test]
+fn commits_and_limits() {
+    let sha = |c: char| c.to_string().repeat(40);
+    let says = |events: serde_json::Value, commit: char| {
+        let d = copy("gitlimit");
+        let entry = serde_json::json!({ "id": "OSV-2099-7", "affected": [{ "ranges": [{ "type": "GIT", "repo": "https://github.com/example/libfoo", "events": events }] }] });
+        std::fs::write(d.join("GIT/OSV-2099-7.json"), entry.to_string()).unwrap();
+        let r = check(&inv(vec![sub(commit, "https://github.com/example/libfoo")]), Ok(&Database::load(&d).unwrap()), Policy::Warn, 3, now(), &NoHistory);
+        (ids(&r).contains(&"OSV-2099-7"), r.not_compared.first().map(|n| n.why))
+    };
+    let (i, l) = (serde_json::json!({ "introduced": sha('1') }), serde_json::json!({ "last_affected": sha('2') }));
+    for limit in ["*".to_string(), sha('9')] {
+        let events = serde_json::json!([i, l, { "limit": limit }]);
+        assert_eq!([says(events.clone(), '1'), says(events.clone(), '2')], [(true, None), (true, None)], "{limit}");
+        assert_eq!(says(events, '3'), (false, Some(Why::CommitHistoryNeeded)));
+    }
+    assert_eq!(says(serde_json::json!([i, { "fixed": "a\nb" }]), '1'), (false, Some(Why::CommitHistoryNeeded)));
+    assert_eq!(says(serde_json::json!([{ "introduced": "A".repeat(40) }]), 'a'), (true, None));
+}
+
+/// One crate in thousands of versions is as many questions as the data have
+/// places, and each version gets the answer that it gets alone.
+#[test]
+fn versions_at_one_place_get_one_answer() {
+    let database = Database::load(&testdata().join("lettre")).unwrap();
+    let mut versions: Vec<String> = (0..2000).flat_map(|n| [format!("0.11.23+{n}"), format!("0.11.24-a.{n}"), format!("0.{n}.7")]).collect();
+    versions.extend(["0.11.23", "0.11.24", "0.11.26", "0.10.0", "0.0.0-0", "not a version"].map(str::to_string));
+    let all = inv(versions.iter().map(|v| krate("lettre", v)).collect());
+    let n = questions(&all, &database);
+    assert!(n < 60, "{n} questions");
+    let together = check(&all, Ok(&database), Policy::Deny, 3, database.fetched_unix, &NoHistory);
+    let mut count = 0;
+    for v in versions.iter().rev().take(200) {
+        let alone = check(&inv(vec![krate("lettre", v)]), Ok(&database), Policy::Deny, 3, database.fetched_unix, &NoHistory);
+        let same: Vec<_> = together.findings.iter().filter(|f| f.component.version.as_ref() == Some(v)).collect();
+        assert!(same.iter().copied().eq(alone.findings.iter()), "{v}");
+        count += same.len();
+    }
+    assert!(count > 0 && together.findings.len() > 20_000);
 }
