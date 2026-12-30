@@ -649,6 +649,29 @@ fn metadata_human(m: &Value, job: &str, p: Painter) -> String {
             tr!("{replaced} block(s) replaced, {left} instruction(s) the target lacks left as they were, {kept} block(s) with nothing found, as the build reports (places: --json)", replaced, left, kept),
         );
     }
+    let x87 = &sw["guest_report"]["x87"];
+    let x87_types = x87["types"].as_array().filter(|t| !t.is_empty());
+    if let Some(types) = x87_types {
+        let has_f = types.iter().any(|v| v.as_str() == Some("float"));
+        let has_d = types.iter().any(|v| v.as_str() == Some("double"));
+        let kinds = match (has_f, has_d) {
+            (true, true) => word!("float and double").to_string(),
+            (true, false) => "float".to_string(),
+            (false, true) => "double".to_string(),
+            (false, false) => String::new(),
+        };
+        let modules = x87["modules"].as_u64().unwrap_or(0);
+        let exact = x87["exact_mode"].as_bool().unwrap_or(false);
+        let text = if exact {
+            tr!("the build reports {modules} module(s) run {kinds} arithmetic on x87 (80-bit intermediates); low bits may differ from SSE/AVX (double is not exact yet)", modules, kinds)
+        } else {
+            tr!("the build reports {modules} module(s) run {kinds} arithmetic on x87 (80-bit intermediates); low bits may differ from SSE/AVX (set [swarog] x87 = \"exact\" for float; double is not exact yet)", modules, kinds)
+        };
+        line(word!("x87:"), text);
+    } else if x87["float_exact_modules"].as_u64().unwrap_or(0) > 0 {
+        let modules = x87["float_exact_modules"].as_u64().unwrap_or(0);
+        line(word!("x87:"), tr!("the build reports {modules} module(s) with exact float rounding on x87", modules));
+    }
     for e in sw["exceptions"].as_array().into_iter().flatten() {
         let t = |k: &str| e[k].as_str().unwrap_or("?").to_string();
         line(word!("Exception:"), tr!("{file} until {date}: {reason}", file = t("file"), date = t("until"), reason = t("reason")));
@@ -658,7 +681,11 @@ fn metadata_human(m: &Value, job: &str, p: Painter) -> String {
     let hint = swarog_hint(&sw["hint"]);
     // The same for `notes`.
     let notes = crate::suggest::notes(&m["notes"]);
-    let own = |w: &String| (hint.is_some() && w.starts_with("SWARog hint: ")) || (notes.is_some() && w.starts_with("Result note: "));
+    let own = |w: &String| {
+        (hint.is_some() && w.starts_with("SWARog hint: "))
+            || (notes.is_some() && w.starts_with("Result note: "))
+            || (x87_types.is_some() && w.starts_with("the build reports: ") && w.contains("on x87 (80-bit intermediates)"))
+    };
     warnings.extend(texts(&sw["warnings"]).into_iter().chain(texts(&m["warnings"])).filter(|w| !own(w)));
     warnings.extend(notes.iter().flatten().cloned());
     let tt = &m["time_travel"];
@@ -976,6 +1003,17 @@ mod tests {
         let inline = json!({"swarog": {"applied": true, "guest_report": {"inline_assembly": {"replaced": 4, "refused": 1, "kept": 9, "sites": []}}}});
         let text = metadata_human(&inline, "j1", Painter(false));
         assert!(text.contains("4 block(s) replaced, 1 instruction(s)") && text.contains("9 block(s) with nothing found"), "{text}");
+    }
+
+    #[test]
+    fn the_x87_line_reports_unrounded_types_and_exact_float_mode() {
+        let fast = json!({"swarog": {"applied": true, "warnings": ["the build reports: 2 module(s) run float and double arithmetic on x87 (80-bit intermediates); low bits may differ from SSE/AVX (set [swarog] x87 = \"exact\" (or SWAROG_X87=exact) for exact float rounding; double is not exact yet)"], "guest_report": {"x87": {"modules": 2, "types": ["double", "float"], "float_exact_modules": 0, "exact_mode": false}}}});
+        let text = metadata_human(&fast, "j1", Painter(false));
+        assert!(text.contains("x87:") && text.contains("2 module(s)") && text.contains("float and double") && text.contains("x87 = \"exact\""), "{text}");
+        assert!(!text.contains("warning:"), "server duplicate warning should be hidden when x87 line is shown: {text}");
+        let exact_f = json!({"swarog": {"applied": true, "guest_report": {"x87": {"modules": 0, "types": [], "float_exact_modules": 3, "exact_mode": true}}}});
+        let text = metadata_human(&exact_f, "j1", Painter(false));
+        assert!(text.contains("3 module(s) with exact float rounding on x87"), "{text}");
     }
 
     #[test]

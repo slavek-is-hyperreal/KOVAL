@@ -642,6 +642,7 @@ with no x86 code that could be read.
 enable = "auto"          # "auto", "scan", true (always build with SWARog) or false (no SWARog, no check)
 on_violation = "error"   # default; "warn" returns an out-of-target build with a warning
 allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence", "rdseed-getrandom", "aes-table", "fma-unfused"
+x87 = "fast"             # "fast" (default: 80-bit x87 intermediates, warn) or "exact" (round float after each op; double still warns)
 ```
 
 - **Default.** A `[swarog]` table without `enable` means `"auto"`. Without any
@@ -687,7 +688,13 @@ allow = []               # opt-ins: "rtm-abort", "clflush-nop", "rdtscp-lfence",
   `.cargo/config.toml` have no effect. `-Z` options in
   `rustflags` fail as on any stable compiler, and `-C no-prepopulate-passes`
   (which would disable the plugin) is refused with `KV-B0003`.
-- Lowerings are exact. The documented exceptions (FMA on `double`, and on
+- Lowerings are exact. On 32-bit targets without SSE (`float`) or SSE2 (`double`),
+  LLVM uses the 80-bit x87 unit by default (`x87 = "fast"`), which warns once per
+  module and records `guest_report.x87`. Setting `x87 = "exact"` rounds every
+  `float` `+ - * / sqrt` result through a 32-bit volatile store/load (no warning
+  for float-only code; `double` is not exact yet and still warns; x87 NaN
+  differences are documented in `plugins/swarog/docs/guarantees.md`).
+  The other documented exceptions (FMA on `double`, and on
   `float` without SSE2, ignores MXCSR rounding modes and DAZ; exception flags;
   `dpps` NaN payloads) and the opt-ins, which
   approximate on purpose, are listed in `plugins/swarog/README.md`.

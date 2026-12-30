@@ -87,7 +87,7 @@ __m128 f_ne(const void *p) { return _mm_bcstnebf16_ps(p); }
 EOS
   expect_error neg-bf16-i586 i586 "" "-mavx512bf16 -mavx512vl -mavxneconvert -O2 -m32 -ffreestanding -D__MM_MALLOC_H" "$WORK/neg_bf16.c" \
     "cannot lower llvm.x86.avx512bf16.dpbf16ps.128 in function f_dp.*needs SSE2" \
-    "cannot lower llvm.x86.vcvtneps2bf16128 in function f_cvt.*needs SSE2" \
+    "cannot lower ret in function f_cvt.*cannot return a bfloat from a function without SSE2" \
     "cannot lower llvm.x86.vbcstnebf162ps128 in function f_ne.*needs SSE2"
   # the oracle programs on the real processor, where it has the instructions
   local g t need flag

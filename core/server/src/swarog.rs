@@ -88,6 +88,17 @@ pub enum OnViolation {
     Warn,
 }
 
+/// Floating-point mode on 32-bit x87 targets without SSE/SSE2 (`SWAROG_X87`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum X87 {
+    /// Keep 80-bit x87 intermediates and warn (default).
+    #[default]
+    Fast,
+    /// Round each `float` result through a 32-bit store/load; `double` still warns.
+    Exact,
+}
+
 /// `[swarog]` of a `koval.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Policy {
@@ -95,6 +106,8 @@ pub struct Policy {
     /// Opt-ins, sorted and deduplicated; only from `koval.toml`.
     pub allow: Vec<String>,
     pub on_violation: OnViolation,
+    /// `x87 = "fast" | "exact"` (`SWAROG_X87`).
+    pub x87: X87,
     /// `[[swarog.exception]]`: findings of the host scan that are accepted
     /// (as warnings) for named files, temporarily and with a reason.
     pub exceptions: Vec<Exception>,
@@ -102,7 +115,7 @@ pub struct Policy {
 
 impl Default for Policy {
     fn default() -> Self {
-        Policy { enable: Enable::Auto, allow: Vec::new(), on_violation: OnViolation::Error, exceptions: Vec::new() }
+        Policy { enable: Enable::Auto, allow: Vec::new(), on_violation: OnViolation::Error, x87: X87::Fast, exceptions: Vec::new() }
     }
 }
 
@@ -192,6 +205,7 @@ struct RawTable {
     enable: Option<RawEnable>,
     allow: Option<Vec<String>>,
     on_violation: Option<String>,
+    x87: Option<String>,
     exception: Option<Vec<RawException>>,
 }
 
@@ -258,8 +272,8 @@ pub fn parse_policy_or(raw_toml: &str, without_table: Enable) -> Result<Policy, 
     }
     allow.sort();
     allow.dedup();
-    if enable == Enable::Scan && (!allow.is_empty() || t.on_violation.is_some()) {
-        return Err("koval.toml [swarog]: enable = \"scan\" only warns; allow and on_violation need \"auto\" or true".to_string());
+    if enable == Enable::Scan && (!allow.is_empty() || t.on_violation.is_some() || t.x87.is_some()) {
+        return Err("koval.toml [swarog]: enable = \"scan\" only warns; allow, on_violation and x87 need \"auto\" or true".to_string());
     }
     let on_violation = match t.on_violation.as_deref() {
         None if enable == Enable::Scan => OnViolation::Warn,
@@ -267,12 +281,17 @@ pub fn parse_policy_or(raw_toml: &str, without_table: Enable) -> Result<Policy, 
         Some("warn") => OnViolation::Warn,
         Some(o) => return Err(format!("koval.toml [swarog] on_violation: expected \"error\" or \"warn\", not {:?}", o)),
     };
+    let x87 = match t.x87.as_deref() {
+        None | Some("fast") => X87::Fast,
+        Some("exact") => X87::Exact,
+        Some(o) => return Err(format!("koval.toml [swarog] x87: expected \"fast\" or \"exact\", not {:?}", o)),
+    };
     let raw_ex = t.exception.unwrap_or_default();
-    if enable == Enable::Off && (!allow.is_empty() || t.on_violation.is_some() || !raw_ex.is_empty()) {
-        return Err("koval.toml [swarog]: allow, on_violation and exception need SWARog enabled (enable = false)".to_string());
+    if enable == Enable::Off && (!allow.is_empty() || t.on_violation.is_some() || t.x87.is_some() || !raw_ex.is_empty()) {
+        return Err("koval.toml [swarog]: allow, on_violation, x87 and exception need SWARog enabled (enable = false)".to_string());
     }
     let exceptions = parse_exceptions(raw_ex, crate::clock::today())?;
-    Ok(Policy { enable, allow, on_violation, exceptions })
+    Ok(Policy { enable, allow, on_violation, x87, exceptions })
 }
 
 /// The `swarog` keys of a build request (validated by `options::validate`)
@@ -625,7 +644,7 @@ pub struct Plan {
 impl Plan {
     /// Text for the cache key: everything that decides what this job builds.
     pub fn cache_string(&self) -> String {
-        format!(
+        let mut s = format!(
             "enable={:?};allow={:?};on_violation={:?};exceptions={:?};scan={};features={:?};cc_override={:?};guards={};plugin={}",
             self.policy.enable,
             self.policy.allow,
@@ -636,7 +655,12 @@ impl Plan {
             self.compiler_overridden,
             crate::isaguard::POLICY_VERSION,
             self.plugin.as_ref().map(|p| p.cache_string()).unwrap_or_else(|| "none".to_string())
-        )
+        );
+        // Keep the default `fast` string unchanged so pinned cache keys remain stable.
+        if self.policy.x87 == X87::Exact {
+            s.push_str(";x87=exact");
+        }
+        s
     }
 
     /// Why the result is not scanned; `None` when it is.
@@ -689,6 +713,9 @@ impl Plan {
         ];
         if !self.policy.allow.is_empty() {
             e.push(("SWAROG_ALLOW".to_string(), self.policy.allow.join(",")));
+        }
+        if self.policy.x87 == X87::Exact {
+            e.push(("SWAROG_X87".to_string(), "exact".to_string()));
         }
         e
     }
@@ -1266,6 +1293,9 @@ struct RawReport {
     /// Only in the reports of the pass, for a module with inline assembly.
     #[serde(default)]
     inline_assembly: Option<RawInline>,
+    /// Present when x87 extended precision affected the module or `SWAROG_X87=exact` ran.
+    #[serde(default)]
+    x87: Option<RawX87>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1295,6 +1325,19 @@ struct RawInlineSite {
     constant_time: Option<bool>,
     #[serde(default)]
     reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawX87 {
+    mode: String,
+    #[serde(default)]
+    types: Vec<String>,
+    #[serde(default)]
+    float_exact: bool,
+    #[serde(default)]
+    #[allow(dead_code)]
+    double_exact: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1368,6 +1411,9 @@ pub struct ReportSummary {
     /// absent when there were none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inline_assembly: Option<InlineSummary>,
+    /// x87 extended-precision report across modules (guest claims); absent when none reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x87: Option<X87Summary>,
 }
 
 /// Blocks of inline assembly (guest claims).
@@ -1450,6 +1496,43 @@ impl InlineSummary {
             ));
         }
         w
+    }
+}
+
+/// Aggregated x87 extended-precision claims across modules (guest claims).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct X87Summary {
+    /// Modules reporting unrounded x87 arithmetic (`types` non-empty).
+    pub modules: u64,
+    /// Types whose low bits may differ from SSE/AVX (`"float"`, `"double"`).
+    pub types: Vec<String>,
+    /// Modules where `SWAROG_X87=exact` rounded `float` operations.
+    #[serde(default)]
+    pub float_exact_modules: u64,
+    /// True when any module reported `x87.mode == "exact"`.
+    #[serde(default)]
+    pub exact_mode: bool,
+}
+
+impl X87Summary {
+    /// Human-readable warning for job metadata and logs; empty when no module
+    /// reported unrounded x87 arithmetic.
+    pub fn warnings(&self) -> Vec<String> {
+        if self.types.is_empty() {
+            return Vec::new();
+        }
+        let kinds = self.types.join(" and ");
+        let tail = if self.exact_mode {
+            "double is not exact yet"
+        } else if self.types.iter().any(|t| t == "float") {
+            "set [swarog] x87 = \"exact\" (or SWAROG_X87=exact) for exact float rounding; double is not exact yet"
+        } else {
+            "set [swarog] x87 = \"exact\" (or SWAROG_X87=exact) once double is supported; double is not exact yet"
+        };
+        vec![format!(
+            "the build reports: {} module(s) run {} arithmetic on x87 (80-bit intermediates); low bits may differ from SSE/AVX ({})",
+            self.modules, kinds, tail
+        )]
     }
 }
 
@@ -1592,6 +1675,8 @@ pub fn read_report_files(out_dir: &Path) -> ReportSummary {
     let mut not_read = BTreeSet::new();
     let mut inline: Option<InlineSummary> = None;
     let mut blocks: BTreeMap<InlineSite, u64> = BTreeMap::new();
+    let mut x87 = X87Summary::default();
+    let mut x87_types = BTreeSet::new();
     let mut room = REPORT_MAX_SITE_TEXT;
     let mut fits = |texts: &[&String]| {
         let need: usize = texts.iter().map(|t| t.len()).sum();
@@ -1615,12 +1700,30 @@ pub fn read_report_files(out_dir: &Path) -> ReportSummary {
             sum.rejected_files += 1;
             continue;
         };
-        if r.schema != 1 {
+        if r.schema != 1 || r.x87.as_ref().is_some_and(|x| x.mode != "fast" && x.mode != "exact") {
             sum.rejected_files += 1;
             continue;
         }
         if r.assembly.is_none() {
             sum.modules += 1;
+        }
+        if let Some(x) = &r.x87 {
+            let mut has_unrounded = false;
+            for t in &x.types {
+                if t == "float" || t == "double" {
+                    x87_types.insert(t.clone());
+                    has_unrounded = true;
+                }
+            }
+            if has_unrounded {
+                x87.modules += 1;
+            }
+            if x.float_exact {
+                x87.float_exact_modules += 1;
+            }
+            if x.mode == "exact" {
+                x87.exact_mode = true;
+            }
         }
         let mut kept = keep(&mut sw, format!("{} ({})", short(&r.swarog), short(&r.commit)));
         kept &= keep(&mut ll, short(&r.llvm));
@@ -1713,6 +1816,10 @@ pub fn read_report_files(out_dir: &Path) -> ReportSummary {
         sum.assembly = Some(asm);
     }
     sum.inline_assembly = inline.map(|i| InlineSummary { sites: blocks.into_iter().map(|(s, count)| InlineSite { count, ..s }).collect(), ..i });
+    x87.types = x87_types.into_iter().collect();
+    if x87 != X87Summary::default() {
+        sum.x87 = Some(x87);
+    }
     sum
 }
 
@@ -2565,5 +2672,50 @@ mod tests {
         let mut with = base.clone();
         with.exceptions.push(lz_exc("libmtmd.so*", &["lzcnt"]));
         assert_ne!(mk(base), mk(with));
+    }
+
+    #[test]
+    fn x87_policy_cache_and_env() {
+        assert_eq!(parse_policy("").unwrap().x87, X87::Fast);
+        assert_eq!(parse_policy("[swarog]\nx87 = \"fast\"\n").unwrap().x87, X87::Fast);
+        assert_eq!(parse_policy("[swarog]\nx87 = \"exact\"\n").unwrap().x87, X87::Exact);
+        for bad in [
+            "[swarog]\nx87 = \"strict\"\n",
+            "[swarog]\nenable = false\nx87 = \"exact\"\n",
+            "[swarog]\nenable = \"scan\"\nx87 = \"exact\"\n",
+        ] {
+            assert!(parse_policy(bad).is_err(), "{bad}");
+        }
+        let env = HashMap::new();
+        let fast = plan(parse_policy("[swarog]\nenable = true\n").unwrap(), &profile(IVY), None, &env, None);
+        let exact = plan(parse_policy("[swarog]\nenable = true\nx87 = \"exact\"\n").unwrap(), &profile(IVY), None, &env, None);
+        assert_ne!(fast.cache_string(), exact.cache_string());
+        assert!(!fast.pass_env().iter().any(|(k, _)| k == "SWAROG_X87"));
+        assert!(exact.pass_env().contains(&("SWAROG_X87".to_string(), "exact".to_string())));
+    }
+
+    #[test]
+    fn reports_with_x87_are_aggregated_and_sanitized() {
+        let d = std::env::temp_dir().join(format!("koval_rep_x87_{}", uuid::Uuid::new_v4()));
+        let r = d.join(REPORT_SUBDIR);
+        std::fs::create_dir_all(&r).unwrap();
+        let m1 = r#"{"schema":1,"swarog":"0.5","commit":"abc","llvm":"19.1.7","source":"a.c","target_cpu":"pentium2","target_features":"","allow":[],"functions":[],"x87":{"mode":"fast","types":["float","bogus"],"float_exact":false,"double_exact":false}}"#;
+        let m2 = r#"{"schema":1,"swarog":"0.5","commit":"abc","llvm":"19.1.7","source":"b.c","target_cpu":"pentium2","target_features":"","allow":[],"functions":[],"x87":{"mode":"exact","types":["double"],"float_exact":true,"double_exact":false}}"#;
+        let bad = r#"{"schema":1,"swarog":"0.5","commit":"abc","llvm":"19.1.7","source":"c.c","target_cpu":"pentium2","target_features":"","allow":[],"functions":[],"x87":{"mode":"nope","types":[],"float_exact":false,"double_exact":false}}"#;
+        std::fs::write(r.join("1-0.json"), m1).unwrap();
+        std::fs::write(r.join("2-0.json"), m2).unwrap();
+        std::fs::write(r.join("3-0.json"), bad).unwrap();
+        let s = read_reports(&d);
+        std::fs::remove_dir_all(&d).ok();
+        assert_eq!((s.modules, s.rejected_files), (2, 1));
+        let x = s.x87.unwrap();
+        assert_eq!(x.modules, 2);
+        assert_eq!(x.types, ["double", "float"]);
+        assert_eq!(x.float_exact_modules, 1);
+        assert!(x.exact_mode);
+        let w = x.warnings();
+        assert!(w.len() == 1 && w[0].contains("double and float") && w[0].contains("double is not exact yet"), "{w:?}");
+        let ok = X87Summary { modules: 0, types: Vec::new(), float_exact_modules: 1, exact_mode: true };
+        assert!(ok.warnings().is_empty());
     }
 }
