@@ -34,6 +34,15 @@ pub(super) struct State {
     picked: Option<String>,
     /// What was just done, or what the check of the newest commit said.
     said: Option<Said>,
+    /// Counts each opening and leaving of the screen: an answer belongs to the
+    /// visit that asked. Another language is the same visit.
+    visit: u64,
+    /// Until the first answer nothing is known, not even that there is nothing.
+    loading: bool,
+    /// The form is open.
+    form: bool,
+    /// The day and the reason of an exception for everybody that waits for a yes.
+    sure: Option<(String, String)>,
 }
 
 enum Said {
@@ -55,23 +64,34 @@ impl State {
         State { sees_all: has("job.read", "all"), allows: has("guard.allow", "own"), allows_all: has("guard.allow", "all"), ..State::default() }
     }
 
+    /// On the way to another screen: nothing here is picked or half done.
+    pub(super) fn leave(&mut self) {
+        self.visit += 1;
+        self.close();
+    }
+
+    /// Back to the list.
+    fn close(&mut self) {
+        (self.picked, self.said, self.form, self.sure) = (None, None, false, None);
+    }
+
     fn picked(&self) -> Option<&GuardAlert> {
         self.alerts.iter().find(|a| Some(row_id(a)) == self.picked)
     }
 }
 
 pub(super) fn is_action(a: &str) -> bool {
-    matches!(a, "guard" | "gd_back" | "gd_lang" | "gd_all" | "gd_own" | "gd_form" | "gd_one" | "gd_allow" | "gd_allow_all" | "gd_check") || a.starts_with("gd_pick:")
+    matches!(a, "guard" | "gd_back" | "gd_lang" | "gd_all" | "gd_own" | "gd_form" | "gd_one" | "gd_allow" | "gd_allow_all" | "gd_allow_yes" | "gd_allow_no" | "gd_check") || a.starts_with("gd_pick:")
 }
 
 /// Changes something in KOVAL, or makes it work: one at a time.
 pub(super) fn changes(a: &str) -> bool {
-    matches!(a, "gd_allow" | "gd_allow_all" | "gd_check")
+    matches!(a, "gd_allow" | "gd_allow_yes" | "gd_check")
 }
 
 /// These screens without anything on them.
 pub fn cleared() -> Patch {
-    patch! { "gd_view" => "", "gd_alert" => "", "gd_facts" => "", "gd_said" => "", "gd_until" => "", "gd_reason" => "" }
+    patch! { "gd_view" => "", "gd_alert" => "", "gd_facts" => "", "gd_said" => "", "gd_sure" => "", "gd_until" => "", "gd_reason" => "" }
 }
 
 /// Nothing of this screen is left when the login ends.
@@ -90,6 +110,7 @@ pub fn cell(g: Option<&GuardSummary>) -> Value {
         "found" => (format!("found {}", g.found), "s-failed"),
         "allowed" => (format!("allowed {}", g.allowed), "s-queued"),
         "none_known" => ("none known".to_string(), "c-dim"),
+        "none_known_partial" if g.unknown == 0 => ("not all read".to_string(), "c-dim"),
         "none_known_partial" => (format!("{} unknown", g.unknown), "c-dim"),
         "nothing_identified" => ("all unknown".to_string(), "c-dim"),
         "not_checked" => ("not checked".to_string(), "c-dim"),
@@ -133,6 +154,7 @@ impl In {
             _ if f.possible => self.say(text!("look at the copy of {part}", part = part(f))),
             ("malicious", _) => self.say(text!("REMOVE {part}", part = part(f))),
             (_, Some(to)) => clean(&self.say(text!("update {part} > {to}", part = part(f), to)), 60),
+            ("vulnerability", None) if !f.fixed.is_empty() => self.say(text!("no full fix: {part}", part = part(f))),
             ("notice", None) => self.say(text!("notice: {part}", part = part(f))),
             _ => self.say(text!("no fix yet: {part}", part = part(f))),
         }
@@ -160,6 +182,7 @@ impl In {
             "found" => text!("GUARD: known advisories: {count} (policy: {policy}).", count = open, policy),
             "allowed" => text!("GUARD: only advisories that are allowed for a time."),
             "none_known" => text!("Guard: no known advisory for the {count} parts that were identified.", count = r.compared),
+            "none_known_partial" if r.not_compared_count == 0 => text!("Guard: no known advisory for {count} identified parts, but not all advisories or lists could be read.", count = r.compared),
             "none_known_partial" => text!("Guard: no known advisory for {count} identified parts; {unknown} were not identified.", count = r.compared, unknown = r.not_compared_count),
             "nothing_identified" => text!("Guard: no part was identified, so nothing was compared."),
             _ => text!("Guard: not checked."),
@@ -216,6 +239,7 @@ impl In {
             "gd_l_form" => self.say(text!("Allow until...")),
             "gd_l_allow" => self.say(text!("Allow for me")),
             "gd_l_allow_all" => self.say(text!("Allow for all")),
+            "gd_l_allow_yes" => self.say(text!("Yes, for everybody")),
             "gd_l_until" => self.say(text!("Last day (year-month-day, at most 90 days ahead):")),
             "gd_l_reason" => self.say(text!("Why (10 to 200 characters; everybody who builds the program can read it):")),
             "gd_l_warn" => self.say(text!("This repairs nothing: the vulnerability stays in the program.")),
@@ -230,15 +254,26 @@ impl In {
     fn own_things(self, s: &GuardStatus) -> Option<(String, bool)> {
         let own = s.server.as_ref()?;
         let unread = own.things.iter().any(|t| t.problem.is_some());
-        Some(match own.findings_count {
-            _ if unread => (self.say(text!("One of the server's build images could not be read: koval guard status.")), true),
-            0 => (self.say(text!("The server's build images: nothing known that Debian has repaired.")), false),
-            n => (self.say(text!("The server's build images have {count} known vulnerabilities with a repair: koval guard status.", count = n)), true),
-        })
+        let mut said = match own.findings_count {
+            0 if own.complete() => return Some((self.say(text!("The server's build images: nothing known that Debian has repaired.")), false)),
+            0 => String::new(),
+            n => self.say(text!("The server's build images have {count} known vulnerabilities with a repair: koval guard status.", count = n)) + " ",
+        };
+        if unread {
+            said += &self.say(text!("One of the server's build images could not be read: koval guard status."));
+        } else if !own.complete() {
+            said += &self.say(text!("The server's build images could NOT be compared completely: koval guard status."));
+        }
+        Some((said.trim_end().to_string(), true))
     }
 
     /// The screen: the state of the data, the policy, and one row for each alert.
     fn list(self, g: &State) -> Patch {
+        if g.loading {
+            let mut p = self.labels(g);
+            p.extend(patch! { "gd_view" => "list", "gd_head" => self.say(text!("Loading...")), "gd_note" => "", "gd_state" => "", "gd_state_bad" => "", "gd_alerts" => Vec::<Value>::new() });
+            return p;
+        }
         let (s, alerts) = (&g.status, &g.alerts);
         let programs: std::collections::BTreeSet<_> = alerts.iter().map(|a| (&a.owner, &a.program)).collect();
         let head = match programs.len() {
@@ -306,16 +341,27 @@ impl In {
         }
         match (f.kind.as_str(), &f.update_to) {
             ("malicious", _) => lines.push(self.say(text!("Remove the package. It cannot be allowed. Examine a machine that ran this program."))),
-            (_, Some(to)) => {
-                let word = |s: &str, n| koval_client::lang::plain::shell_word(&clean(s, n)).unwrap_or_default();
-                lines.push(self.say(text!("In the project, then commit Cargo.lock and build again:")));
-                lines.push(format!("  cargo update -p {} --precise {}", word(&f.component, 60), word(to, 30)));
+            (_, Some(to)) => match command(&f.component, to) {
+                Some(command) => {
+                    lines.push(self.say(text!("In the project, then commit Cargo.lock and build again:")));
+                    lines.push(format!("  {command}"));
+                }
+                None => lines.push(self.say(text!("Repaired in {versions}.", versions = clean(to, 60)))),
+            },
+            _ if !f.fixed.is_empty() => {
+                let versions = clean(&f.fixed.iter().take(3).cloned().collect::<Vec<_>>().join(", "), 60);
+                lines.push(self.say(text!("This one is repaired in {versions}. No version is known that ends everything known about this part.", versions)));
             }
             _ => lines.push(self.say(text!("No repaired version yet."))),
         }
         lines.push(self.say(text!("A new build does not change copies that are already installed.")));
-        // Of somebody else's program only everybody's exception would help them.
-        let (own, all) = (g.allows && a.owner.is_none(), g.allows_all);
+        // Of somebody else's program only everybody's exception would help them, and
+        // under the server's own `deny` no other counts.
+        let strict = g.status.policy == "deny";
+        let (own, all) = (g.allows && a.owner.is_none() && !strict, g.allows_all);
+        if strict && !all {
+            lines.push(self.say(text!("The server's policy is deny: only an administrator can allow it, for everybody.")));
+        }
         let malicious = f.kind == "malicious";
         let mut p = self.labels(g);
         p.extend(patch! {
@@ -325,6 +371,12 @@ impl In {
             "gd_only_all" => all && !own && !malicious, "error" => "",
         });
         p
+    }
+
+    /// Asked before an exception for everybody.
+    fn sure(self, a: &GuardAlert, until: &str) -> String {
+        let (id, part, program) = (clean(&a.finding.id, 30), part(&a.finding), clean(&a.program.project, 64));
+        self.say(text!("Allow {id} in {part} until {day} for EVERYBODY who builds\n{program}?", id, part, day = clean(until, 10), program))
     }
 
     fn said(self, g: &State) -> String {
@@ -344,10 +396,18 @@ impl In {
     }
 }
 
+/// The line that repairs a part. `None` when one of its words is no word of a
+/// command: an option, or a text that hides something. Nothing is ever cut off.
+fn command(name: &str, to: &str) -> Option<String> {
+    let word = |s: &str| koval_client::lang::plain::shell_word(s).filter(|_| !s.starts_with('-'));
+    Some(format!("cargo update -p {} --precise {}", word(name)?, word(to)?))
+}
+
 impl Panel {
     /// The screen as the state has it now.
     fn guard_screen(s: &Session) -> Patch {
-        let i = s.inner.lock().unwrap();
+        let mut i = s.inner.lock().unwrap();
+        (i.guard.form, i.guard.sure) = (false, None);
         let l = In(i.account.lang());
         if i.guard.picked().is_some() { l.one(&i.guard) } else { l.list(&i.guard) }
     }
@@ -362,7 +422,7 @@ impl Panel {
             }
             "gd_back" => {
                 let mut i = s.inner.lock().unwrap();
-                (i.guard.picked, i.guard.said) = (None, None);
+                i.guard.close();
                 drop(i);
                 let mut p = view::cleared();
                 p.extend(Self::guard_screen(s));
@@ -371,13 +431,38 @@ impl Panel {
             // From the form back to the alert.
             "gd_one" => Ok(Self::guard_screen(s)),
             "gd_form" => {
-                let i = s.inner.lock().unwrap();
+                let mut i = s.inner.lock().unwrap();
                 if i.guard.picked().is_none() || !(i.guard.allows || i.guard.allows_all) {
                     return Ok(Patch::new());
                 }
+                i.guard.form = true;
                 Ok(patch! { "gd_view" => "allow", "gd_until" => view::day(super::now() + DAYS * 86_400), "gd_reason" => "", "error" => "" })
             }
-            "gd_allow" | "gd_allow_all" => self.guard_allow(s, action == "gd_allow_all", word("gd_until"), word("gd_reason")).await,
+            "gd_allow" => self.guard_allow(s, false, word("gd_until"), word("gd_reason")).await,
+            // For everybody: asked again, as every change that others feel.
+            "gd_allow_all" => {
+                let mut i = s.inner.lock().unwrap();
+                let l = In(i.account.lang());
+                let Some(a) = i.guard.picked().filter(|_| i.guard.allows_all) else { return Ok(Patch::new()) };
+                let (until, reason) = (word("gd_until"), word("gd_reason"));
+                if until.is_empty() || reason.is_empty() {
+                    return Ok(patch! { "error" => l.say(text!("Give the last day and the reason.")) });
+                }
+                let text = l.sure(a, &until);
+                i.guard.sure = Some((until, reason));
+                Ok(patch! { "gd_view" => "sure", "gd_sure" => text, "error" => "" })
+            }
+            "gd_allow_no" => {
+                let sure = s.inner.lock().unwrap().guard.sure.take();
+                Ok(sure.map(|(until, reason)| patch! { "gd_view" => "allow", "gd_until" => until, "gd_reason" => reason, "error" => "" }).unwrap_or_default())
+            }
+            "gd_allow_yes" => {
+                let sure = s.inner.lock().unwrap().guard.sure.take();
+                match sure {
+                    Some((until, reason)) => self.guard_allow(s, true, until, reason).await,
+                    None => Ok(Patch::new()),
+                }
+            }
             "gd_check" => self.guard_check(s).await,
             a => {
                 let mut i = s.inner.lock().unwrap();
@@ -385,7 +470,8 @@ impl Panel {
                 if !i.guard.alerts.iter().any(|a| row_id(a) == id) {
                     return Ok(Patch::new());
                 }
-                (i.guard.picked, i.guard.said) = (Some(id.to_string()), None);
+                i.guard.close();
+                i.guard.picked = Some(id.to_string());
                 drop(i);
                 let mut p = view::cleared();
                 p.extend(Self::guard_screen(s));
@@ -395,7 +481,7 @@ impl Panel {
     }
 
     async fn guard_load(self: &Arc<Self>, s: &Arc<Session>, action: &str) -> Res<Patch> {
-        let (nav, everybody, labels) = {
+        let (visit, everybody, labels) = {
             let mut i = s.inner.lock().unwrap();
             i.open = None;
             i.account.leave();
@@ -404,32 +490,32 @@ impl Panel {
                 "gd_own" => false,
                 _ => i.guard.everybody,
             };
-            (i.guard.picked, i.guard.said) = (None, None);
-            let l = In(i.account.lang());
-            let mut p = l.labels(&i.guard);
-            p.extend(patch! { "gd_head" => l.say(text!("Loading...")) });
-            (i.nav, i.guard.everybody, p)
+            i.guard.leave();
+            i.guard.loading = true;
+            (i.guard.visit, i.guard.everybody, In(i.account.lang()).list(&i.guard))
         };
         self.follow(s, self.clone().keep_alive(s.clone()));
         let mut p = view::cleared();
-        p.extend(patch! { "screen" => "guard", "cancel" => "", "gd_view" => "list", "gd_note" => "", "gd_state" => "", "gd_state_bad" => "", "gd_alerts" => Vec::<Value>::new() });
+        p.extend(patch! { "screen" => "guard", "cancel" => "" });
         p.extend(labels);
         if !self.push(s, &p).await {
             return Ok(Patch::new());
         }
-        let (status, mut alerts) = self
+        let got = self
             .ask(s, move |api| {
                 let status = api.guard_status()?;
                 Ok((status, api.guard_alerts_of(everybody, false)?))
             })
-            .await?;
-        alerts.sort_by_key(|a| worst_first(&a.finding));
+            .await;
         {
             let mut i = s.inner.lock().unwrap();
-            if i.nav != nav {
+            // Neither the answer nor its error belongs on another screen.
+            if i.guard.visit != visit {
                 return Ok(Patch::new());
             }
-            (i.guard.status, i.guard.alerts) = (status, alerts);
+            let (status, mut alerts) = got?;
+            alerts.sort_by_key(|a| worst_first(&a.finding));
+            (i.guard.status, i.guard.alerts, i.guard.loading) = (status, alerts, false);
         }
         Ok(Self::guard_screen(s))
     }
@@ -437,12 +523,12 @@ impl Panel {
     /// Asked with what the form holds; the rules are KOVAL's, and its answer is
     /// shown. The form stays when it is refused.
     async fn guard_allow(self: &Arc<Self>, s: &Arc<Session>, everybody: bool, until: String, reason: String) -> Res<Patch> {
-        let (nav, asked, l) = {
+        let (visit, id, asked, l) = {
             let i = s.inner.lock().unwrap();
             let Some(a) = i.guard.picked() else { return Ok(Patch::new()) };
             let f = &a.finding;
             let asked = GuardExceptionRequest { program: a.program.clone(), advisory: f.id.clone(), component: f.component.clone(), version: f.version.clone().unwrap_or_default(), reason, until: until.clone() };
-            (i.nav, asked, In(i.account.lang()))
+            (i.guard.visit, i.guard.picked.clone(), asked, In(i.account.lang()))
         };
         if asked.until.is_empty() || asked.reason.is_empty() {
             return Ok(patch! { "error" => l.say(text!("Give the last day and the reason.")) });
@@ -451,9 +537,20 @@ impl Panel {
             let _busy = super::account::Busy::new(s);
             self.ask(s, move |api| api.guard_allow_of(everybody, &asked)).await
         };
-        if s.inner.lock().unwrap().nav != nav {
-            return Ok(Patch::new());
+        let away = {
+            let i = s.inner.lock().unwrap();
+            i.guard.visit != visit || i.guard.picked != id
+        };
+        if away {
+            // The alert closes by itself; a refusal has to be heard.
+            return Ok(got.err().map(|e| self.late(s, &l.say(text!("The advisory was NOT allowed")), &e)).unwrap_or_default());
         }
+        let form = patch! { "gd_view" => "allow" };
+        let refused = |text: String| {
+            let mut p = form.clone();
+            p.extend(patch! { "error" => text });
+            Ok(p)
+        };
         match got {
             Ok(e) => {
                 s.inner.lock().unwrap().guard.said = Some(Said::Allowed { until: e.until, everybody });
@@ -461,14 +558,18 @@ impl Panel {
                 p.extend(Self::guard_screen(s));
                 Ok(p)
             }
-            Err(e) if e.code == ErrorCode::GuardNoRight => Ok(patch! { "error" => l.say(text!("Your roles do not have the right guard.allow; ask an administrator of the server. (KV-G0003)")) }),
-            Err(e) => Err(e),
+            Err(e) if e.code == ErrorCode::GuardNoRight => refused(l.say(text!("Your roles do not have the right guard.allow; ask an administrator of the server. (KV-G0003)"))),
+            Err(e) => {
+                let mut p = form.clone();
+                p.extend(self.failed(s, &e));
+                Ok(p)
+            }
         }
     }
 
     /// `POST /plan` for the newest commit of what the newest build was made of.
     async fn guard_check(self: &Arc<Self>, s: &Arc<Session>) -> Res<Patch> {
-        let (nav, asked) = {
+        let (visit, id, asked) = {
             let mut i = s.inner.lock().unwrap();
             let Some(a) = i.guard.picked() else { return Ok(Patch::new()) };
             let git_ref = a.builds.first().map_or_else(|| "HEAD".to_string(), |b| b.git_ref.clone());
@@ -477,7 +578,7 @@ impl Panel {
             let hardware = schema::HardwareProfile::default();
             let asked = schema::JobRequest { hardware, project: p.project, git_ref, binary: p.binary, package: p.package, target: None, pgo_phase: None, cmake_args: None, options: Default::default() };
             i.guard.said = Some(Said::Checking);
-            (i.nav, asked)
+            (i.guard.visit, i.guard.picked.clone(), asked)
         };
         // Pushed and not returned: it has to be on screen while KOVAL works.
         if !self.push(s, &Self::guard_screen(s)).await {
@@ -488,12 +589,27 @@ impl Panel {
             self.ask(s, move |api| api.plan(&asked)).await
         };
         let mut i = s.inner.lock().unwrap();
-        if i.nav != nav {
+        // Of an alert that is no longer open nobody asks any more.
+        if i.guard.visit != visit || i.guard.picked != id {
             return Ok(Patch::new());
         }
         i.guard.said = None;
-        let plan = got?;
+        // The form that was opened meanwhile stays; the answer waits behind it.
+        let form = i.guard.form;
+        let text = |i: &super::Inner| In(i.account.lang()).said(&i.guard);
+        let plan = match got {
+            Ok(plan) => plan,
+            Err(e) => {
+                drop(i);
+                let mut p = self.failed(s, &e);
+                p.extend(patch! { "gd_said" => "" });
+                return Ok(p);
+            }
+        };
         i.guard.said = plan.guard.map(|report| Said::Checked { commit: plan.commit, report: Box::new(report) });
+        if form {
+            return Ok(patch! { "gd_said" => text(&i) });
+        }
         drop(i);
         Ok(Self::guard_screen(s))
     }
@@ -548,6 +664,36 @@ mod tests {
         let status = GuardStatus { taken_back: vec![Default::default()], server: Some(schema::guard::GuardServer { findings_count: 3, ..Default::default() }), ..Default::default() };
         let text = l.list(&State { status, ..Default::default() })["gd_state_bad"].as_str().unwrap().to_string();
         assert!(text.contains("took back 1") && text.contains("have 3 known vulnerabilities"), "{text}");
+    }
+
+    /// What was not compared is no good news, and a command to copy is whole or not there.
+    #[test]
+    fn nothing_that_was_not_looked_at_reads_as_nothing_known() {
+        use schema::guard::GuardServer;
+        let l = In(Lang::ENGLISH);
+        let good = GuardServer { database: GuardDatabase { state: "ok".into(), ..Default::default() }, compared: 5, ..Default::default() };
+        let of = |s: GuardServer| l.own_things(&GuardStatus { server: Some(s), ..Default::default() }).unwrap();
+        assert!(!of(good.clone()).1);
+        for bad in [
+            GuardServer { database: GuardDatabase { state: "damaged".into(), ..Default::default() }, ..good.clone() },
+            GuardServer { database: GuardDatabase { incomplete: vec!["Debian".into()], ..good.database.clone() }, ..good.clone() },
+            GuardServer { compared: 0, ..good.clone() },
+            GuardServer { not_compared_count: 1, ..good.clone() },
+        ] {
+            let (text, wrong) = of(bad);
+            assert!(wrong && text.contains("NOT be compared completely") && !text.contains("nothing known"), "{text}");
+        }
+        let partial = GuardReport { verdict: "none_known_partial".into(), compared: 3, ..Default::default() };
+        assert!(l.verdict(&partial).0.contains("not all advisories"));
+        assert_eq!(cell(Some(&GuardSummary { verdict: "none_known_partial".into(), ..Default::default() }))["t"], "not all read");
+        let (name, version) = ("a".repeat(64), format!("1.0.0-{}", "b".repeat(60)));
+        assert_eq!(command(&name, &version).unwrap(), format!("cargo update -p {name} --precise {version}"));
+        assert!(command("-Zscript", "1.0.0").is_none() && command("a", "").is_none() && command("a\u{202e}", "1.0.0").is_none());
+        let a = GuardAlert { id: "GA-00000001".into(), finding: GuardFinding { update_to: None, fixed: vec!["1.0.1".into()], ..finding() }, ..Default::default() };
+        let strict = State { status: GuardStatus { policy: "deny".into(), ..Default::default() }, picked: Some(row_id(&a)), alerts: vec![a], allows: true, allows_all: true, ..Default::default() };
+        let p = l.one(&strict);
+        assert_eq!((&p["gd_can_allow"], &p["gd_can_all"], &p["gd_only_all"]), (&json!(false), &json!(true), &json!(true)));
+        assert!(p["gd_facts"].as_str().unwrap().contains("repaired in 1.0.1. No version is known"));
     }
 
     /// Every word of the screen, in Polish, and no English one left between them.

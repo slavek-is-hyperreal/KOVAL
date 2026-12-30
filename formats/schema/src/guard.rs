@@ -90,7 +90,10 @@ pub struct GuardFinding {
     pub summary: String,
     /// The first versions this advisory does not speak of.
     pub fixed: Vec<String>,
-    /// The version that ends every finding of this part that can be ended.
+    /// The lowest repaired version of which the data say nothing bad: it ends every
+    /// finding of this part. Without it there may still be a version in `fixed`
+    /// that ends this one alone. Of a Debian package it is the version that ends
+    /// every finding that has an end.
     pub update_to: Option<String>,
     /// Only the name and version agree (a git dependency, or a crate that lies in
     /// the project).
@@ -232,11 +235,23 @@ pub struct GuardServer {
     pub things: Vec<GuardServerThing>,
     /// Packages compared.
     pub compared: usize,
+    /// Packages about which the data could say nothing.
+    #[serde(default)]
+    pub not_compared_count: usize,
     pub findings_count: usize,
     /// Those for which a repair exists; at most 200.
     pub findings: Vec<GuardServerFinding>,
     /// Known, and Debian has not repaired them: a new image changes nothing.
     pub without_repair: usize,
+}
+
+impl GuardServer {
+    /// Whether all of it was compared with data that could be read. Only then
+    /// "no finding" says that nothing is known.
+    pub fn complete(&self) -> bool {
+        let data = self.database.state == "ok" && self.database.incomplete.is_empty();
+        data && self.compared > 0 && self.not_compared_count == 0 && self.things.iter().all(|t| t.problem.is_none())
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

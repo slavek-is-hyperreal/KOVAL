@@ -126,3 +126,95 @@ fn the_real_images() {
     }
     println!("SELF {}", serde_json::to_string(&guard.server.found().unwrap()).unwrap());
 }
+
+/// Two parts of an image as they are looked up.
+fn found(status: &str, release: &str) -> BTreeMap<Component, BTreeSet<String>> {
+    let all = debian_packages(status, release).unwrap().into_iter().chain([Component { tests_only: false, name: "cargo".into(), version: Some("0.95.0".into()), source: Source::CratesIo }]);
+    all.map(|c| (c, BTreeSet::from(["image_c".to_string()]))).collect()
+}
+
+fn read_well() -> Vec<GuardServerThing> {
+    vec![GuardServerThing { what: "image_c".into(), compared: true, ..Default::default() }]
+}
+
+fn a_guard(copy: &Path) -> (Arc<Mutex<Connection>>, Arc<Guard>) {
+    let conn = Arc::new(Mutex::new(crate::db::init_db(":memory:").unwrap()));
+    let guard = test_guards::set(&conn, Settings { dir: copy.to_path_buf(), ..Settings::without_data() });
+    (conn, guard)
+}
+
+fn kept(conn: &Mutex<Connection>) -> i64 {
+    conn.lock().unwrap().query_row("SELECT COUNT(*) FROM guard_server", [], |r| r.get(0)).unwrap()
+}
+
+/// What the data could not say ends nothing and does not look like an answer.
+#[test]
+fn what_could_not_be_compared_is_said_and_ends_nothing() {
+    let d = dir();
+    let copy = d.0.join("copy");
+    data(&copy, "2.41-12+deb13u1");
+    let (conn, guard) = a_guard(&copy);
+    let look = |release: &str| compare(&guard, &conn, read_well(), &found(STATUS, release)).unwrap().0;
+    let server = || guard.server.found().unwrap();
+    assert!(look("13") && server().complete());
+    assert_eq!((server().findings_count, kept(&conn)), (2, 2));
+    // A manifest from the future: nothing was compared.
+    let manifest = std::fs::read_to_string(copy.join(MANIFEST)).unwrap();
+    let day = |n: i64| clock::stored(clock::now() + clock::secs(86_400 * n))[..19].to_string();
+    std::fs::write(copy.join(MANIFEST), manifest.replace(&manifest[manifest.find("fetched_at").unwrap() + 13..][..19], &day(3))).unwrap();
+    assert!(!look("13") && !server().complete());
+    assert_eq!(kept(&conn), 2);
+    std::fs::write(copy.join(MANIFEST), &manifest).unwrap();
+    // No entry about Debian's release of the image.
+    assert!(look("14"));
+    assert_eq!((server().complete(), server().not_compared_count, kept(&conn)), (false, 1, 2));
+    // An entry that is cut off.
+    std::fs::write(copy.join("Debian/DEBIAN-CVE-1.json"), r#"{"id":"DEBIAN-CVE-1","aff"#).unwrap();
+    for n in 3..6 {
+        std::fs::write(copy.join(format!("Debian/DEBIAN-CVE-{n}.json")), json!({ "id": format!("DEBIAN-CVE-{n}"), "affected": [{ "package": { "ecosystem": "Debian:13", "name": "other" }, "versions": ["1"] }] }).to_string()).unwrap();
+    }
+    std::fs::write(copy.join(MANIFEST), manifest.replace("\"files\":2", "\"files\":5")).unwrap();
+    assert!(look("13"));
+    assert_eq!((server().complete(), server().database.incomplete.as_slice(), kept(&conn)), (false, &["Debian".to_string()][..], 2));
+}
+
+/// Another release than those of today, a name in capitals, and an image none of
+/// whose packages is in the data.
+#[test]
+fn an_image_is_compared_by_its_own_release_and_names() {
+    let d = dir();
+    let copy = d.0.join("copy");
+    data(&copy, "2.41-12+deb13u1");
+    let entry = |name: &str| std::fs::read_to_string(copy.join(name)).unwrap();
+    std::fs::write(copy.join("crates.io/GHSA-3.json"), entry("crates.io/GHSA-3.json").replace("\"cargo\"", "\"Cargo\"")).unwrap();
+    std::fs::write(copy.join("Debian/DEBIAN-CVE-2.json"), entry("Debian/DEBIAN-CVE-2.json").replace("Debian:13", "Debian:14")).unwrap();
+    let (conn, guard) = a_guard(&copy);
+    compare(&guard, &conn, read_well(), &found(STATUS, "14")).unwrap();
+    let s = guard.server.found().unwrap();
+    assert_eq!((s.compared, s.not_compared_count, s.findings_count, s.without_repair), (2, 0, 1, 1), "{s:?}");
+    assert_eq!(s.findings[0].finding.id, "GHSA-3");
+    compare(&guard, &conn, read_well(), &found(&STATUS.replace("glibc", "nothing-known"), "13")).unwrap();
+    assert!(guard.server.found().unwrap().complete());
+}
+
+/// An image that could not be read is looked at again, also when its file is
+/// the same; the data are read again only when the answer is another.
+#[test]
+fn an_image_that_could_not_be_read_is_looked_at_again() {
+    let d = dir();
+    let copy = d.0.join("copy");
+    data(&copy, "2.41-12+deb13u1");
+    let (conn, guard) = a_guard(&copy);
+    let image = d.0.join("image");
+    std::fs::write(&image, "no image").unwrap();
+    let places = Places { images: vec![("image_c", image)], ..Default::default() };
+    tick(&guard, &places, &conn).unwrap();
+    let first = guard.server.found().unwrap();
+    assert!(first.things[0].problem.is_some() && !first.complete());
+    tick(&guard, &places, &conn).unwrap();
+    assert_eq!(guard.server.found().unwrap().checked_at, first.checked_at, "nothing changed");
+    // As if the tool had said something else then.
+    guard.server.seen.lock().unwrap().as_mut().unwrap().1[0].problem = Some("another reason".into());
+    tick(&guard, &places, &conn).unwrap();
+    assert_ne!(guard.server.found().unwrap().checked_at, first.checked_at);
+}

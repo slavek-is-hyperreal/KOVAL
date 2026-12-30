@@ -6,14 +6,15 @@
 //! while the newest build for any machine and target has the part, and closes
 //! by a build without it, by an exception, or when the advisory is taken back.
 
-use super::{exceptions, known, store, Guard, Whole, MAX_FINDINGS};
-use crate::advisories::check::Policy;
+use super::problems::{alarming, names, Problems};
+use super::{exceptions, known, store, Guard, Whole};
+use crate::advisories::check::{crate_name, Policy};
 use crate::advisories::components::{Component, Inventory};
 use crate::clock;
 use rusqlite::{params, Connection};
 use schema::guard::{GuardAlert, GuardAlertEvent, GuardBuild, GuardFinding, GuardProgram, GuardReport, GuardTakenBackEvent};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub const EVENT: &str = "guard.alert";
@@ -52,14 +53,15 @@ struct Built {
 /// (person, program)
 type Whose = (i64, GuardProgram);
 
-/// The finished builds of one program of one person, the oldest first.
+/// The finished builds of one program of one person, the oldest first: in the
+/// order in which they were judged, whatever the clock said.
 fn finished(conn: &Mutex<Connection>, (owner, program): &Whose) -> Result<Vec<Built>, rusqlite::Error> {
     type Row = (String, GuardBuild, Option<String>);
     let rows: Vec<Row> = locked(conn)
         .prepare_cached(
             "SELECT g.list, j.id, j.git_ref, j.resolved_commit, j.request_json, j.hardware_json, j.finished_at
              FROM guard_jobs g JOIN jobs j ON j.id = g.job_id
-             WHERE j.status = 'done' AND j.token_id = ?1 AND g.project = ?2 AND g.package IS ?3 AND g.binary IS ?4 AND json_extract(g.report, '$.policy') <> 'off' ORDER BY j.finished_at, j.id",
+             WHERE j.status = 'done' AND j.token_id = ?1 AND g.project = ?2 AND g.package IS ?3 AND g.binary IS ?4 AND json_extract(g.report, '$.policy') <> 'off' ORDER BY g.seq, j.finished_at, j.id",
         )?
         .query_map(params![owner, program.project, program.package, program.binary], |r| {
             let build = GuardBuild { job: r.get(1)?, git_ref: r.get(2)?, commit: r.get(3)?, target: None, machine: r.get(5)?, finished_at: r.get(6)? };
@@ -88,19 +90,6 @@ fn newest_of(all: &[Built]) -> BTreeMap<(&str, Option<&str>), &Built> {
     all.iter().map(|b| ((b.build.machine.as_str(), b.build.target.as_deref()), b)).collect()
 }
 
-fn names(f: &GuardFinding) -> impl Iterator<Item = &String> {
-    std::iter::once(&f.id).chain(&f.aliases)
-}
-
-pub(super) fn same_problem(a: &GuardFinding, b: &GuardFinding) -> bool {
-    a.component == b.component && names(a).any(|n| names(b).any(|m| n == m))
-}
-
-/// What an alert is about: neither a notice nor a mere "possibly".
-pub(super) fn alarming(f: &GuardFinding) -> bool {
-    f.kind != "notice" && !f.possible
-}
-
 fn alert_id(p: &GuardProgram, f: &GuardFinding) -> String {
     let text = serde_json::json!([p.project, p.package, p.binary, f.component, f.id]).to_string();
     format!("GA-{}", &format!("{:x}", Sha256::digest(text.as_bytes()))[..8])
@@ -111,12 +100,16 @@ struct Row {
     open: bool,
 }
 
-fn rows(conn: &Connection, owner: Option<i64>, of: Option<&GuardProgram>, open_only: bool) -> Result<Vec<Row>, rusqlite::Error> {
+/// The open ones first, then the worst, then the newest; at most `limit`.
+fn rows(conn: &Connection, owner: Option<i64>, of: Option<&GuardProgram>, open_only: bool, limit: Option<usize>) -> Result<Vec<Row>, rusqlite::Error> {
     conn.prepare(
         "SELECT owner, guard_alerts.id, project, package, binary, finding, builds, opened_at, closed_at, closed_why, tokens.name FROM guard_alerts LEFT JOIN tokens ON tokens.id = owner
-         WHERE (?1 IS NULL OR owner = ?1) AND (?2 = 0 OR closed_at IS NULL) AND (?3 IS NULL OR (project = ?3 AND package IS ?4 AND binary IS ?5)) ORDER BY closed_at IS NOT NULL, opened_at DESC, guard_alerts.id",
+         WHERE (?1 IS NULL OR owner = ?1) AND (?2 = 0 OR closed_at IS NULL) AND (?3 IS NULL OR (project = ?3 AND package IS ?4 AND binary IS ?5))
+         ORDER BY closed_at IS NOT NULL, finding ->> '$.kind' IS NOT 'malicious',
+            CASE finding ->> '$.severity' WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'unrated' THEN 2 WHEN 'medium' THEN 3 WHEN 'low' THEN 4 ELSE 2 END,
+            opened_at DESC, guard_alerts.id LIMIT IFNULL(?6, -1)",
     )?
-    .query_map(params![owner, open_only, of.map(|p| &p.project), of.and_then(|p| p.package.as_ref()), of.and_then(|p| p.binary.as_ref())], |r| {
+    .query_map(params![owner, open_only, of.map(|p| &p.project), of.and_then(|p| p.package.as_ref()), of.and_then(|p| p.binary.as_ref()), limit], |r| {
         let closed_at: Option<String> = r.get(8)?;
         let open = closed_at.is_none();
         let json = |i: usize| r.get::<_, String>(i);
@@ -139,13 +132,9 @@ fn rows(conn: &Connection, owner: Option<i64>, of: Option<&GuardProgram>, open_o
     .collect()
 }
 
-/// For `GET /guard/alerts`: the open ones first.
+/// For `GET /guard/alerts`: the open ones first, and of them the worst.
 pub fn list(conn: &Connection, owner: Option<i64>, open_only: bool, limit: usize) -> Result<Vec<GuardAlert>, rusqlite::Error> {
-    let severity = |f: &GuardFinding| (f.kind != "malicious", ["critical", "high", "unrated", "medium", "low"].iter().position(|s| *s == f.severity));
-    let mut all: Vec<GuardAlert> = rows(conn, owner, None, open_only)?.into_iter().map(|r| r.alert).collect();
-    all.sort_by_key(|a| (a.closed_at.is_some(), severity(&a.finding)));
-    all.truncate(limit);
-    Ok(all)
+    Ok(rows(conn, owner, None, open_only, Some(limit))?.into_iter().map(|r| r.alert).collect())
 }
 
 pub fn open_count(conn: &Connection, owner: i64) -> Result<usize, rusqlite::Error> {
@@ -161,7 +150,8 @@ fn locked(conn: &Mutex<Connection>) -> std::sync::MutexGuard<'_, Connection> {
 pub(super) struct Mark {
     /// The data, and the exceptions that hold for it today.
     judged_by: String,
-    /// The number of its finished builds and the newest end.
+    /// The number of its finished builds, and the sum of their own numbers: one
+    /// that goes and another that comes do not make up for each other.
     builds: String,
 }
 
@@ -169,13 +159,13 @@ pub(super) struct Mark {
 fn marks(conn: &Connection, revision: &str) -> Result<BTreeMap<Whose, Mark>, rusqlite::Error> {
     let allowed = exceptions::in_force(conn)?;
     conn.prepare_cached(
-        "SELECT j.token_id, g.project, g.package, g.binary, COUNT(*), MAX(j.finished_at) FROM guard_jobs g JOIN jobs j ON j.id = g.job_id
+        "SELECT j.token_id, g.project, g.package, g.binary, COUNT(*), SUM(g.seq), MAX(g.seq) FROM guard_jobs g JOIN jobs j ON j.id = g.job_id
          WHERE j.status = 'done' GROUP BY j.token_id, g.project, g.package, g.binary",
     )?
     .query_map([], |r| {
         let whose: Whose = (r.get(0)?, GuardProgram { project: r.get(1)?, package: r.get(2)?, binary: r.get(3)? });
         let ids: Vec<i64> = allowed.get(&whose.1).into_iter().flatten().filter(|e| e.by_admin || e.owner == whose.0).map(|e| e.id).collect();
-        Ok((whose, Mark { judged_by: format!("{revision}|{ids:?}"), builds: format!("{}|{:?}", r.get::<_, i64>(4)?, r.get::<_, Option<String>>(5)?) }))
+        Ok((whose, Mark { judged_by: format!("{revision}|{ids:?}"), builds: format!("{}|{}|{}", r.get::<_, i64>(4)?, r.get::<_, i64>(5)?, r.get::<_, i64>(6)?) }))
     })?
     .collect()
 }
@@ -188,12 +178,20 @@ pub fn tick(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>
     let loaded = guard.database();
     // Without data nothing is known, and no alert is over.
     let Ok(db) = loaded.as_ref() else { return Ok(Vec::new()) };
+    // Neither when the clock stands before the day of the data.
+    let now = guard.data();
+    if now.state != "ok" {
+        return Ok(Vec::new());
+    }
+    if !now.stale {
+        exceptions::mark_over(&locked(conn))?;
+    }
     let mut seen = guard.marks.lock().unwrap_or_else(|e| e.into_inner());
     let mut messages = Vec::new();
     let known_by = guard.compared.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|c| c.0.clone());
     let new_data = known_by.as_deref() != Some(&db.revision);
     if new_data {
-        let back = known::compare(guard, conn)?;
+        let Some(back) = known::compare(guard, conn)? else { return Ok(messages) };
         if !back.is_empty() {
             let hooks = administrators_hooks(&locked(conn))?;
             let event = GuardTakenBackEvent { schema: 1, event: known::EVENT.into(), sent_at: clock::now_stored(), count: back.len(), findings: back.into_iter().take(MAX_SENT).collect() };
@@ -212,12 +210,13 @@ pub fn tick(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>
         // One that fails is tried again; the others are not held up, and what they
         // opened is sent.
         match compare(guard, conn, &whose, all_builds) {
-            Ok(alerts) => {
+            Ok(Some(alerts)) => {
                 if !alerts.is_empty() {
                     opened.entry(whose.0).or_default().extend(alerts);
                 }
                 seen.insert(whose, mark);
             }
+            Ok(None) => {}
             Err(e) => eprintln!("Guard: the builds of a program could not be compared: {e}"),
         }
     }
@@ -262,10 +261,11 @@ impl Message {
     }
 }
 
-/// Compares the builds of one program and returns the alerts that opened. The
+/// Compares the builds of one program and returns the alerts that opened;
+/// `None` when there were no usable data, so that nothing was looked at. The
 /// database is held for short times only: builds and answers go on meanwhile.
 /// `all_builds`: each gets today's verdict, not only the newest ones.
-fn compare(guard: &Guard, conn: &Mutex<Connection>, whose: &Whose, all_builds: bool) -> Result<Vec<GuardAlert>, rusqlite::Error> {
+fn compare(guard: &Guard, conn: &Mutex<Connection>, whose: &Whose, all_builds: bool) -> Result<Option<Vec<GuardAlert>>, rusqlite::Error> {
     let (owner, program) = whose;
     let all = finished(conn, whose)?;
     let newest = newest_of(&all);
@@ -273,13 +273,30 @@ fn compare(guard: &Guard, conn: &Mutex<Connection>, whose: &Whose, all_builds: b
     let allowed = exceptions::for_program(&locked(conn), *owner, program)?;
     // The same parts are compared once.
     let mut reports: HashMap<&str, (Whole, Vec<Component>)> = HashMap::new();
+    let mut unreadable: HashSet<&str> = HashSet::new();
     for b in &looked_at {
-        if reports.contains_key(b.list.as_str()) {
+        if reports.contains_key(b.list.as_str()) || unreadable.contains(b.list.as_str()) {
             continue;
         }
-        let Ok(components) = store::components(&locked(conn), &b.list) else { continue };
-        let report = guard.check_whole(&Inventory { components: components.clone(), failed: Vec::new() }, Policy::Warn, &allowed, clock::unix_now());
-        reports.insert(&b.list, (report, components));
+        // An error of the database ends this look, and it is tried again; a list
+        // that is not one stays so.
+        let text = store::list_text(&locked(conn), &b.list)?;
+        let Some(components) = text.and_then(|t| serde_json::from_str::<Vec<Component>>(&t).ok()) else {
+            unreadable.insert(&b.list);
+            continue;
+        };
+        let inventory = Inventory { components, failed: Vec::new() };
+        let whole = guard.check_whole(&inventory, Policy::Warn, &allowed, clock::unix_now());
+        if whole.unsure.everything {
+            return Ok(None);
+        }
+        for some in whole.remember.chunks(BATCH) {
+            let conn = locked(conn);
+            let tx = conn.unchecked_transaction()?;
+            known::keep(&tx, some, None)?;
+            tx.commit()?;
+        }
+        reports.insert(&b.list, (Whole { remember: Vec::new(), ..whole }, inventory.components));
     }
     for some in looked_at.chunks(BATCH) {
         let conn = locked(conn);
@@ -291,46 +308,39 @@ fn compare(guard: &Guard, conn: &Mutex<Connection>, whose: &Whose, all_builds: b
         }
         tx.commit()?;
     }
-    let conn = locked(conn);
-    let tx = conn.unchecked_transaction()?;
-    for (whole, components) in reports.values() {
-        known::keep(&tx, components, &whole.report.findings)?;
-    }
     // The problems of the newest builds, each with the builds that have it.
-    let mut problems: Vec<(GuardFinding, Vec<GuardBuild>)> = Vec::new();
+    let mut problems = Problems::default();
+    let mut builds: Vec<Vec<GuardBuild>> = Vec::new();
     // An alert is over only when somebody looked: not when a list or the
     // data about its part could not be read.
-    let mut unread = false;
-    let mut undecided: BTreeSet<&str> = BTreeSet::new();
-    for b in newest.values() {
-        let Some((Whole { report, undecided: names }, _)) = reports.get(b.list.as_str()) else {
-            unread = true;
-            continue;
-        };
-        undecided.extend(names.iter().map(String::as_str));
-        for f in report.findings.iter().filter(|f| alarming(f)) {
-            match problems.iter_mut().find(|(p, _)| same_problem(p, f)) {
-                Some((p, list)) => {
-                    list.push(b.build.clone());
-                    // Two versions of one part: open as long as one is, and
-                    // the one in the program before that of the tests.
-                    if (p.allowed.is_some(), p.tests_only) > (f.allowed.is_some(), f.tests_only) {
-                        *p = f.clone();
-                    }
-                }
-                None => problems.push((f.clone(), vec![b.build.clone()])),
+    let unread = newest.values().any(|b| !reports.contains_key(b.list.as_str()));
+    let looked: Vec<(&Built, &Whole, &Vec<Component>)> = newest.values().filter_map(|b| reports.get(b.list.as_str()).map(|(w, c)| (*b, w, c))).collect();
+    for (b, whole, _) in &looked {
+        for f in whole.problems.iter().filter(|f| alarming(f)) {
+            let at = problems.put(f.clone());
+            builds.resize(builds.len().max(at + 1), Vec::new());
+            if builds[at].last().is_none_or(|l| l.job != b.build.job) {
+                builds[at].push(b.build.clone());
             }
         }
     }
-    let known = rows(&tx, Some(*owner), Some(program), false)?;
+    let conn = locked(conn);
+    let tx = conn.unchecked_transaction()?;
+    let known = rows(&tx, Some(*owner), Some(program), false, None)?;
+    // The first of each name, so an open one before one that is over.
+    let mut by_name: HashMap<(String, &str), usize> = HashMap::new();
+    for (i, r) in known.iter().enumerate() {
+        let part = crate_name(&r.alert.finding.component);
+        names(&r.alert.finding).for_each(|n| drop(by_name.entry((part.clone(), n)).or_insert(i)));
+    }
     let mut opened = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    for (finding, mut list) in problems {
-        list.dedup_by(|a, b| a.job == b.job);
+    for (finding, mut list) in problems.iter().cloned().zip(builds) {
         list.sort_by(|a, b| b.finished_at.cmp(&a.finished_at));
         list.truncate(MAX_BUILDS);
         // The same advisory may have got another main name since.
-        let old = known.iter().find(|r| same_problem(&r.alert.finding, &finding));
+        let part = crate_name(&finding.component);
+        let old = names(&finding).filter_map(|n| by_name.get(&(part.clone(), n.as_str()))).min().map(|i| &known[*i]);
         let id = old.map_or_else(|| alert_id(program, &finding), |r| r.alert.id.clone());
         if !seen.insert(id.clone()) {
             continue;
@@ -355,18 +365,18 @@ fn compare(guard: &Guard, conn: &Mutex<Connection>, whose: &Whose, all_builds: b
         opened.push(GuardAlert { id, state: "open".into(), program: program.clone(), finding, opened_at: now, builds: list, ..Default::default() });
     }
     for r in known.iter().filter(|r| r.open && !seen.contains(&r.alert.id)) {
-        if unread || undecided.contains(r.alert.finding.component.as_str()) {
+        if unread || looked.iter().any(|(_, w, _)| w.unsure.about(&r.alert.finding.component)) {
             continue;
         }
         // The part is still there, and yet nothing: the data changed, not the program.
         let part = |c: &Component| c.name == r.alert.finding.component && c.version == r.alert.finding.version;
-        let same = newest.values().any(|b| reports.get(b.list.as_str()).is_some_and(|(_, parts)| parts.iter().any(part)));
+        let same = looked.iter().any(|(.., parts)| parts.iter().any(part));
         close(&tx, *owner, &r.alert.id, if same { "advisory_changed" } else { "rebuilt" })?;
     }
     // Written before anything is sent: an alert is sent once at most, as the
     // end of a build is.
     tx.commit()?;
-    Ok(opened)
+    Ok(Some(opened))
 }
 
 fn close(conn: &Connection, owner: i64, id: &str, why: &str) -> Result<(), rusqlite::Error> {
@@ -376,20 +386,19 @@ fn close(conn: &Connection, owner: i64, id: &str, why: &str) -> Result<(), rusql
 }
 
 /// Keeps today's verdict on a build when it is not the one of its own time.
-fn note_today(conn: &Connection, job: &str, Whole { report: now, undecided }: &Whole) -> Result<(), rusqlite::Error> {
+fn note_today(conn: &Connection, job: &str, Whole { report: now, problems, unsure, .. }: &Whole) -> Result<(), rusqlite::Error> {
     let Some((then, today)) = store::reports(conn, job)? else { return Ok(()) };
     let what = |r: &GuardReport| {
         let names: Vec<(&str, &str, bool)> = r.findings.iter().map(|f| (f.component.as_str(), f.id.as_str(), f.allowed.is_some())).collect();
         serde_json::json!([names, r.findings_count, r.not_compared_count]).to_string()
     };
     let shown = today.as_ref().map_or(&then, |t| &t.0);
-    // Fewer findings, because less could be looked at: the last answer stays.
-    if !undecided.is_empty() && now.findings_count < shown.findings_count {
+    // A finding is missing, because less could be looked at: the last answer stays.
+    let missing = |f: &GuardFinding| unsure.about(&f.component) && problems.find(f).is_none();
+    let cut_off = shown.findings.len() < shown.findings_count && now.findings_count < shown.findings_count && unsure.any();
+    if cut_off || shown.findings.iter().any(missing) {
         return Ok(());
     }
-    let mut now = now.clone();
-    now.findings.truncate(MAX_FINDINGS);
-    let now = &now;
     let verdict = if now.refused { "found" } else { &now.verdict };
     if what(shown) == what(now) && shown.verdict == verdict {
         return Ok(());
@@ -439,7 +448,8 @@ pub fn clean_up(conn: &Mutex<Connection>, now: clock::Timestamp) -> Result<usize
     let conn = locked(conn);
     conn.execute("DELETE FROM guard_lists WHERE NOT EXISTS (SELECT 1 FROM guard_jobs WHERE list = digest)", [])?;
     conn.execute("DELETE FROM guard_alerts WHERE closed_at < ?1", [before(KEEP_CLOSED_DAYS)])?;
-    conn.execute("DELETE FROM guard_known WHERE gone_at < ?1", [before(KEEP_DAYS)])?;
+    // What only builds brought that did not end well goes with their lists.
+    conn.execute("DELETE FROM guard_known WHERE gone_at < ?1 OR (brought_by IS NOT NULL AND seen_at < ?1)", [before(KEEP_DAYS)])?;
     Ok(gone.len())
 }
 

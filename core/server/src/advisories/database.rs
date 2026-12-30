@@ -113,6 +113,9 @@ pub enum Event {
     Introduced(String),
     Fixed(String),
     LastAffected(String),
+    /// Ends before this version, which nobody called repaired: a last affected
+    /// version that the entry writes short.
+    Before(String),
     Limit(String),
     Unknown,
 }
@@ -203,20 +206,50 @@ struct RawRange {
     events: Vec<BTreeMap<String, String>>,
 }
 
-/// GitHub's entries write some crates.io bounds short. A repair in `0.65` is
-/// `0.65.0`; what begins with `0.65` begins with its first pre-release, and
-/// what ends with it ends with its last patch. Only bounds of the data are
-/// completed, never a version of a build; `0` stays, it stands before every
-/// version.
-fn whole_version(event: &str, v: String) -> String {
-    let parts: Vec<&str> = v.split('.').collect();
-    let number = |p: &&str| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit());
-    if v == "0" || parts.len() > 2 || !parts.iter().all(number) {
-        return v;
+/// One event of a range.
+fn event(name: &str, v: String) -> Event {
+    match name {
+        "introduced" => Event::Introduced(v),
+        "fixed" => Event::Fixed(v),
+        "last_affected" => Event::LastAffected(v),
+        "limit" => Event::Limit(v),
+        _ => Event::Unknown,
     }
-    let rest = if event == "last_affected" { ".999999999" } else { ".0" };
-    let whole = v.clone() + &rest.repeat(3 - parts.len());
-    if event == "introduced" { whole + "-0" } else { whole }
+}
+
+/// GitHub's entries write some crates.io bounds short. A repair in `0.65` is
+/// `0.65.0`; what begins with `0.65` begins with its first pre-release, and what
+/// ends with it ends before the first pre-release of `0.66.0`. Only bounds of the
+/// data are completed, never a version of a build. A beginning at `0` stays: it
+/// stands before every version, and only a beginning can (OSV schema).
+fn crate_event(name: &str, v: String) -> Event {
+    let parts: Vec<&str> = v.split('.').collect();
+    let number = |p: &&str| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()) && (p.len() == 1 || !p.starts_with('0'));
+    if parts.len() > 2 || !parts.iter().all(number) || (v == "0" && name == "introduced") {
+        return event(name, v);
+    }
+    if name == "last_affected" {
+        let next = |p: &str| p.parse::<u64>().ok().and_then(|n| n.checked_add(1));
+        let end = match parts[..] {
+            [major] => next(major).map(|n| format!("{n}.0.0-0")),
+            [major, minor] => next(minor).map(|n| format!("{major}.{n}.0-0")),
+            _ => None,
+        };
+        return end.map_or(Event::Unknown, Event::Before);
+    }
+    let whole = v.clone() + &".0".repeat(3 - parts.len());
+    event(name, if name == "introduced" { whole + "-0" } else { whole })
+}
+
+/// An event of commits: whole hashes (OSV schema), `0` for a beginning and `*`
+/// for a limit. Another word is no commit.
+fn commit_event(name: &str, v: String) -> Event {
+    let hash = matches!(v.len(), 40 | 64) && v.bytes().all(|b| b.is_ascii_hexdigit());
+    match (name, v.as_str()) {
+        ("introduced", "0") | ("limit", "*") => event(name, v),
+        _ if hash => event(name, v.to_ascii_lowercase()),
+        _ => Event::Unknown,
+    }
 }
 
 /// crates.io knows a crate by its name without regard to case and to `-` or
@@ -234,7 +267,7 @@ pub fn same_name(ecosystem: &str, a: &str, b: &str) -> bool {
 }
 
 /// What the packages are found by.
-fn key(ecosystem: &str, name: &str) -> (String, String) {
+pub fn key(ecosystem: &str, name: &str) -> (String, String) {
     let name = if ecosystem == "crates.io" { name.to_ascii_lowercase().replace('-', "_") } else { name.to_string() };
     (ecosystem.to_string(), name)
 }
@@ -288,18 +321,11 @@ pub fn parse_advisory(bytes: &[u8]) -> Result<Advisory, String> {
                         .events
                         .into_iter()
                         .map(|e| {
-                            let mut it = e.into_iter().map(|(k, v)| {
-                                let v = if short { whole_version(&k, v) } else { v };
-                                (k, v)
-                            });
+                            let mut it = e.into_iter();
                             match (it.next(), it.next()) {
-                                (Some((k, v)), None) => match k.as_str() {
-                                    "introduced" => Event::Introduced(v),
-                                    "fixed" => Event::Fixed(v),
-                                    "last_affected" => Event::LastAffected(v),
-                                    "limit" => Event::Limit(v),
-                                    _ => Event::Unknown,
-                                },
+                                (Some((k, v)), None) if kind == RangeKind::Git => commit_event(&k, v),
+                                (Some((k, v)), None) if short => crate_event(&k, v),
+                                (Some((k, v)), None) => event(&k, v),
                                 _ => Event::Unknown,
                             }
                         })
@@ -550,6 +576,8 @@ impl Database {
         let mut entries = Entries::default();
         let (mut files, mut bytes) = (0usize, 0u64);
         let mut versions = HashSet::new();
+        // Found as everywhere else: a crate has one name in several spellings.
+        let only: Option<HashSet<(String, String)>> = limits.only.as_ref().map(|o| o.iter().map(|(eco, name)| key(eco, name)).collect());
         for (name, entry) in &m.ecosystems {
             if !limits.read.contains(&name.as_str()) {
                 db.held.insert(name.clone(), entry.files);
@@ -574,7 +602,7 @@ impl Database {
                     return Err(format!("more than {} bytes", limits.total_bytes));
                 }
                 match data.as_deref().map(parse_advisory) {
-                    Some(Ok(a)) => entries.add(a, limits, &mut versions, &mut db.debian_releases),
+                    Some(Ok(a)) => entries.add(a, limits, only.as_ref(), &mut versions, &mut db.debian_releases),
                     _ => {
                         bad += 1;
                         let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
@@ -654,10 +682,12 @@ impl Database {
 }
 
 impl Entries {
-    fn add(&mut self, mut a: Advisory, limits: &Limits, versions: &mut HashSet<Arc<str>>, found: &mut BTreeSet<String>) {
+    fn add(&mut self, mut a: Advisory, limits: &Limits, only: Option<&HashSet<(String, String)>>, versions: &mut HashSet<Arc<str>>, found: &mut BTreeSet<String>) {
         a.affected.retain(|f| f.ecosystem.strip_prefix("Debian:").is_none_or(|r| limits.debian_releases.iter().any(|x| x == r)));
-        if let Some(only) = &limits.only {
-            a.affected.retain(|f| only.contains(&(f.ecosystem.clone(), f.name.clone())));
+        // The data speak of a release also when no entry names a package that is asked for.
+        found.extend(a.affected.iter().filter_map(|f| f.ecosystem.strip_prefix("Debian:")).map(str::to_string));
+        if let Some(only) = only {
+            a.affected.retain(|f| only.contains(&key(&f.ecosystem, &f.name)));
         }
         if a.affected.is_empty() {
             return;
@@ -674,9 +704,6 @@ impl Entries {
         let mut packages = BTreeSet::new();
         let mut repos = BTreeSet::new();
         for f in &a.affected {
-            if let Some(release) = f.ecosystem.strip_prefix("Debian:") {
-                found.insert(release.to_string());
-            }
             if !f.ecosystem.is_empty() {
                 packages.insert(key(&f.ecosystem, &f.name));
             }

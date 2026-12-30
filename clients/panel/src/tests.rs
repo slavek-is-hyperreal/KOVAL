@@ -245,7 +245,10 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
             *w.status.lock().unwrap() = "cancelled".into();
             events::noted(&w, StatusCode::OK)
         }))
-        .route("/guard/status", get(|h: HeaderMap| async move {
+        .route("/guard/status", get(|State(w): W, h: HeaderMap| async move {
+            let (ms, fail) = (*w.slow_ms.lock().unwrap(), *w.fail_change.lock().unwrap());
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            if fail { return Err(refuse(500, "KV-I0001", "the guard status is broken")); }
             user(&h).map(|_| Json(json!({"schema": 1, "policy": "warn", "database": {"state": "ok", "stale": true, "fetched_at": "2026-12-20T10:00:00Z", "age_days": 5, "max_age_days": 3,
                 "entries": {"crates.io": 3366}, "unreadable": 0, "incomplete": []},
                 "last_update": {"tried_at": "2026-12-25T10:00:00Z", "ok": false, "problems": ["network: no route"]}, "builds_compared_at": null, "builds_without_list": 2, "open_alerts": 1})))
@@ -258,6 +261,8 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
         .route("/guard/exceptions", post(|State(w): W, h: HeaderMap, Json(b): Json<Value>| async move {
             let who = user(&h).unwrap();
             w.calls.lock().unwrap().push(format!("POST /guard/exceptions {b}"));
+            let ms = *w.slow_ms.lock().unwrap();
+            tokio::time::sleep(Duration::from_millis(ms)).await;
             match (who, b["reason"].as_str().unwrap().len()) {
                 ("bob", _) => refuse(403, "KV-G0003", "the right guard.allow:own is missing"),
                 (_, 0..=9) => refuse(400, "KV-U0004", "guard: an exception needs a reason of 10 to 200 characters, in one line"),
@@ -265,9 +270,17 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
                     "until": b["until"], "made_at": "t", "by_admin": false, "active": true}))).into_response(),
             }
         }))
+        .route("/admin/guard/exceptions", post(|State(w): W, h: HeaderMap, Json(b): Json<Value>| async move {
+            admin(&w, &h).unwrap();
+            w.calls.lock().unwrap().push(format!("POST /admin/guard/exceptions {b}"));
+            (StatusCode::CREATED, Json(json!({"id": 2, "project": b["project"], "advisory": b["advisory"], "component": b["component"], "version": b["version"], "reason": b["reason"],
+                "until": b["until"], "made_at": "t", "by_admin": true, "active": true}))).into_response()
+        }))
         .route("/plan", post(|State(w): W, h: HeaderMap, Json(b): Json<Value>| async move {
             user(&h).unwrap();
             w.calls.lock().unwrap().push(format!("POST /plan {} {}", b["project"].as_str().unwrap(), b["git_ref"].as_str().unwrap()));
+            let ms = *w.slow_ms.lock().unwrap();
+            tokio::time::sleep(Duration::from_millis(ms)).await;
             let mut plan = serde_json::to_value(schema::plan::BuildPlan::default()).unwrap();
             plan["commit"] = json!("0123456789abcdef");
             plan["guard"] = serde_json::to_value(schema::guard::GuardReport { verdict: "none_known".into(), policy: "warn".into(), compared: 12, ..Default::default() }).unwrap();
@@ -429,6 +442,76 @@ async fn an_alert_is_checked_again_and_allowed_for_a_time() {
     assert_eq!(r.click(2, "gd_form", json!({})).await["gd_view"], "one");
     let s = r.click(2, "gd_allow", json!({"gd_until": "2027-01-10", "gd_reason": "not on our target"})).await;
     assert!(s["error"].as_str().unwrap().contains("KV-G0003"), "{s:?}");
+}
+
+/// An exception for everybody is asked for twice, and "Back" keeps what was typed.
+#[tokio::test]
+async fn an_exception_for_everybody_waits_for_a_yes() {
+    let r = rig(true).await;
+    r.login(1, "secret-alice").await;
+    r.click(1, "guard", json!({})).await;
+    r.click(1, "gd_pick:GA-0123abcd", json!({})).await;
+    r.click(1, "gd_form", json!({})).await;
+    let typed = json!({"gd_until": "2027-01-10", "gd_reason": "not on our target"});
+    let s = r.click(1, "gd_allow_all", typed.clone()).await;
+    let text = s["gd_sure"].as_str().unwrap();
+    assert!(s["gd_view"] == "sure" && text.contains("EVERYBODY") && text.contains("RUSTSEC-2026-0560") && text.contains("2027-01-10"), "{s:?}");
+    assert_eq!(r.calls("POST /guard/exceptions"), 0);
+    let s = r.click(1, "gd_allow_no", json!({})).await;
+    assert_eq!((&s["gd_view"], &s["gd_until"], &s["gd_reason"]), (&json!("allow"), &json!("2027-01-10"), &json!("not on our target")));
+    r.click(1, "gd_allow_yes", json!({})).await;
+    assert_eq!(r.calls("POST /guard/exceptions"), 0, "nothing waits for a yes");
+    r.click(1, "gd_allow_all", typed).await;
+    r.click(1, "gd_allow_yes", json!({})).await;
+    assert_eq!(r.calls("POST /admin/guard/exceptions") + r.calls("POST /guard/exceptions"), 1);
+}
+
+/// An answer belongs to the visit and the alert that asked; another language is
+/// neither.
+#[tokio::test]
+async fn late_answers_of_guard_find_their_place() {
+    let r = Arc::new(rig(true).await);
+    r.login(1, "secret-alice").await;
+    r.click(1, "guard", json!({})).await;
+    r.click(1, "gd_pick:GA-0123abcd", json!({})).await;
+    let slow = |action: &'static str, state: Value| {
+        let r = r.clone();
+        *r.world.slow_ms.lock().unwrap() = 400;
+        async move {
+            let task = tokio::spawn({ let r = r.clone(); async move { r.click(1, action, state).await } });
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            (task,)
+        }
+    };
+    // Another language while the newest commit is looked at.
+    let (task,) = slow("gd_check", json!({})).await;
+    assert!(r.click(1, "gd_lang", json!({})).await["gd_said"].as_str().unwrap().contains("jest pobierany"), "still at it");
+    task.await.unwrap();
+    let s = r.until(1, "the answer", |s| s["gd_said"].as_str().is_some_and(|t| t.contains("0123456789ab"))).await;
+    assert_eq!(s["gd_view"], "one");
+    r.click(1, "gd_lang", json!({})).await;
+    // The form that is open stays.
+    let (task,) = slow("gd_check", json!({})).await;
+    r.click(1, "gd_form", json!({})).await;
+    assert_eq!(task.await.unwrap()["gd_view"], "allow");
+    // A refusal is heard also on another screen.
+    let (task,) = slow("gd_allow", json!({"gd_until": "2027-01-10", "gd_reason": "short"})).await;
+    assert_eq!(r.click(1, "builds", json!({})).await["error"], "");
+    let s = task.await.unwrap();
+    assert!(s["screen"] == "builds" && s["error"].as_str().unwrap().contains("NOT allowed"), "{s:?}");
+    // The error of a screen that was left is nobody's.
+    r.click(1, "builds", json!({})).await;
+    *r.world.fail_change.lock().unwrap() = true;
+    let (task,) = slow("guard", json!({})).await;
+    r.click(1, "builds", json!({})).await;
+    let s = task.await.unwrap();
+    assert_eq!((&s["screen"], &s["error"]), (&json!("builds"), &json!("")));
+    // Another language while the list is on its way: it still comes.
+    *r.world.fail_change.lock().unwrap() = false;
+    let (task,) = slow("guard", json!({})).await;
+    let s = r.click(1, "gd_lang", json!({})).await;
+    assert!(s["gd_state_bad"] == "" && !s["gd_head"].as_str().unwrap().contains("Brak"), "nothing is known yet: {s:?}");
+    assert_eq!(task.await.unwrap()["gd_alerts"][0]["id"], "GA-0123abcd");
 }
 
 /// Square corners everywhere (owner, December 2026), and a row of buttons fits.

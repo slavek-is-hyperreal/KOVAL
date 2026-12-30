@@ -358,7 +358,7 @@ impl Panel {
     }
 
     /// A change failed after the user had moved on: silence would read as success.
-    fn late(&self, s: &Session, what: &str, e: &KovalError) -> Patch {
+    pub(super) fn late(&self, s: &Session, what: &str, e: &KovalError) -> Patch {
         if e.code == ErrorCode::Unauthorized {
             return self.failed(s, e);
         }

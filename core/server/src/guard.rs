@@ -6,25 +6,25 @@
 //! - [`store`]: verdicts and part lists in the database;
 //! - [`exceptions`]: what is accepted for a time, and by whom;
 //! - [`alerts`]: known advisories in what was already built;
+//! - [`problems`]: the findings about a program, each problem once;
 //! - [`known`]: what the data once said about parts here and say no more;
 //! - [`selfwatch`]: what this server itself runs.
 
-use crate::advisories::check::{self, Basis, DbState, Finding, Kind, Policy, Report, Rules, Settings, Verdict, Why};
+use crate::advisories::check::{self, Basis, DbState, Finding, Policy, Repairs, Report, Rules, Settings, Unsure, Verdict};
 use crate::advisories::components::{Component, Inventory, Source};
 use crate::advisories::database::{clean, read_bounded, Database, Folder, DbError, Limits, Severity, MANIFEST};
-use crate::advisories::version::{self, Scheme};
 use crate::advisories::{check::Exception, update};
 use crate::queue::Job;
 use rusqlite::Connection;
 use schema::guard::{GuardAllowed, GuardDatabase, GuardFinding, GuardPart, GuardReport, GuardUpdate, GUARD_SCHEMA};
-use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 pub mod alerts;
 pub mod exceptions;
 pub mod known;
+pub mod problems;
 pub mod selfwatch;
 pub mod store;
 
@@ -50,20 +50,14 @@ pub struct Guard {
     pub server: selfwatch::Watched,
 }
 
-/// A verdict with nothing cut off.
+/// A verdict, and what is kept of the findings that its list leaves out.
 pub(crate) struct Whole {
     pub report: GuardReport,
-    /// Names of parts about which the data here could not say yes or no.
-    pub undecided: BTreeSet<String>,
-}
-
-/// Not compared because of the data, and not because the part itself is of a
-/// kind that nobody compares (a directory, another registry).
-fn lacks_data(why: Why) -> bool {
-    matches!(
-        why,
-        Why::NoDataForEcosystem | Why::ReleaseNotInData | Why::NoDataForRepository | Why::CommitHistoryNeeded | Why::UnreadableVersion | Why::UnreadableRange | Why::UnreadableEntry
-    )
+    pub problems: problems::Problems,
+    /// The parts that [`known`] keeps, each with what is known about it.
+    pub remember: Vec<problems::Known>,
+    /// Where "no finding" says nothing.
+    pub unsure: Unsure,
 }
 
 static SHARED: OnceLock<Arc<Guard>> = OnceLock::new();
@@ -142,14 +136,22 @@ impl Guard {
 
     /// The verdict on a list of parts.
     pub(crate) fn check(&self, inventory: &Inventory, policy: Policy, allowed: &[Exception], now_unix: i64) -> GuardReport {
-        let mut report = self.check_whole(inventory, policy, allowed, now_unix).report;
-        report.findings.truncate(MAX_FINDINGS);
-        report
+        let data = self.database();
+        said(&judged(&self.settings, data.as_ref().as_ref(), inventory, policy, allowed, now_unix), allowed, data.as_ref().as_ref().ok())
     }
 
-    /// [`Guard::check`] with every finding, and what could not be decided.
+    /// [`Guard::check`] with every problem, and what could not be decided.
     pub(crate) fn check_whole(&self, inventory: &Inventory, policy: Policy, allowed: &[Exception], now_unix: i64) -> Whole {
-        check_with(&self.settings, self.database().as_ref().as_ref(), inventory, policy, allowed, now_unix)
+        let data = self.database();
+        let db = data.as_ref().as_ref();
+        let report = judged(&self.settings, db, inventory, policy, allowed, now_unix);
+        let (problems, remember) = problems::of(&report, allowed, db.ok());
+        Whole { report: said(&report, allowed, db.ok()), problems, remember, unsure: report.unsure }
+    }
+
+    /// The bare comparison of these parts, with no policy that refuses.
+    pub(crate) fn compared(&self, components: Vec<Component>) -> Report {
+        judged(&self.settings, self.database().as_ref().as_ref(), &Inventory { components, failed: Vec::new() }, Policy::Warn, &[], crate::clock::unix_now())
     }
 
     /// The state of the data, as `koval guard status` shows it.
@@ -170,11 +172,9 @@ impl Guard {
 }
 
 /// A list of parts against these data.
-fn check_with(settings: &Settings, data: Result<&Database, &DbError>, inventory: &Inventory, policy: Policy, allowed: &[Exception], now_unix: i64) -> Whole {
+fn judged(settings: &Settings, data: Result<&Database, &DbError>, inventory: &Inventory, policy: Policy, allowed: &[Exception], now_unix: i64) -> Report {
     let rules = Rules { policy, max_age_days: settings.max_age_days, now_unix, allowed, only_admins: settings.floor == Policy::Deny };
-    let report = check::check_by(inventory, data, &rules, &check::NoHistory);
-    let undecided = report.not_compared.iter().filter(|n| lacks_data(n.why)).map(|n| n.component.name.clone()).collect();
-    Whole { report: said(&report, allowed, data.ok()), undecided }
+    check::check_by(inventory, data, &rules, &check::NoHistory)
 }
 
 /// `[guard]` of `koval.toml` or of a recipe. A file can only make the policy
@@ -225,14 +225,13 @@ fn inventory(job: &Job, parts: &Parts) -> Inventory {
     inv
 }
 
-fn judge(guard: &Guard, job: &Job, parts: &Parts, allowed: &[Exception]) -> Result<(GuardReport, Vec<Component>), String> {
+fn judge(guard: &Guard, job: &Job, parts: &Parts, allowed: &[Exception]) -> Result<(Whole, Vec<Component>), String> {
     let raw = crate::worker::read_project_file(&parts.root.join("koval.toml"))?.unwrap_or_default();
     let asked = job.options.guard.as_ref().and_then(|g| g.policy.as_deref()).map(Policy::parse).transpose()?;
     let recipe = file_policy(job.options.recipe.as_deref().unwrap_or_default()).map_err(crate::recipe::of_recipe)?;
     let policy = [asked, recipe, file_policy(&raw)?].into_iter().flatten().fold(guard.settings.floor, Policy::max);
     let inv = inventory(job, parts);
-    let report = guard.check(&inv, policy, allowed, crate::clock::unix_now());
-    Ok((report, inv.components))
+    Ok((guard.check_whole(&inv, policy, allowed, crate::clock::unix_now()), inv.components))
 }
 
 /// The verdict on a job of the worker, stored with the list of its parts. It
@@ -246,10 +245,13 @@ pub fn judge_job(conn: &Arc<Mutex<Connection>>, job: &Job, parts: &Parts) -> Res
         let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
         exceptions::for_program(&conn, job.token_id, &program).map_err(internal)?
     };
-    let (report, components) = judge(&guard, job, parts, &allowed)?;
+    let (Whole { report, remember, .. }, components) = judge(&guard, job, parts, &allowed)?;
+    // Written out before the database is held.
+    let ready = store::Ready::new(&report, &components).map_err(internal)?;
+    drop(components);
     {
         let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
-        store::put(&conn, &job.id, &program, &report, &components).map_err(internal)?;
+        store::put(&conn, &job.id, &program, &ready, &remember).map_err(internal)?;
     }
     match refusal(&report) {
         Some(why) => Err(why),
@@ -267,15 +269,30 @@ pub fn judge_plan(conn: &Arc<Mutex<Connection>>, job: &Job, parts: &Parts) -> Re
     for a in job.options.guard.iter().flat_map(|g| &g.allow) {
         allowed.push(exceptions::checked(a, false)?);
     }
-    judge(&guard, job, parts, &allowed).map(|(report, _)| report)
+    judge(&guard, job, parts, &allowed).map(|(whole, _)| whole.report)
 }
 
 /// What refuses about one part.
 #[derive(Default)]
 struct Refused<'a> {
-    ids: Vec<&'a str>,
-    update_to: Option<&'a str>,
-    malicious: bool,
+    findings: Vec<&'a GuardFinding>,
+}
+
+impl Refused<'_> {
+    /// What a person can do. A version is named only when it ends all of it.
+    fn way_out(&self) -> String {
+        if self.findings.iter().any(|f| f.kind == "malicious") {
+            return "listed as MALICIOUS: remove it; it cannot be allowed, and a machine that ran it should be examined".to_string();
+        }
+        if let Some(to) = self.findings[0].update_to.as_deref().filter(|to| self.findings.iter().all(|f| f.update_to.as_deref() == Some(to))) {
+            return format!("update it to {to} or newer");
+        }
+        let ends: Vec<String> = self.findings.iter().filter_map(|f| Some(format!("{} in {}", f.id, f.fixed.first()?))).take(3).collect();
+        match ends.is_empty() {
+            true => "no fixed version yet".to_string(),
+            false => format!("no version is known that repairs all of it; repaired alone: {}", ends.join(", ")),
+        }
+    }
 }
 
 /// The `error_msg` of a job that Guard refuses.
@@ -299,17 +316,11 @@ fn refusal(r: &GuardReport) -> Option<String> {
     let mut parts: BTreeMap<(&str, &str), Refused> = BTreeMap::new();
     for f in &refusing {
         let p = parts.entry((&f.component, f.version.as_deref().unwrap_or(""))).or_default();
-        p.ids.push(&f.id);
-        p.update_to = p.update_to.or(f.update_to.as_deref());
-        p.malicious |= f.kind == "malicious";
+        p.findings.push(f);
     }
     let one = |(&(name, version), p): (&(&str, &str), &Refused)| {
-        let ids = &p.ids;
-        let what = match (p.malicious, p.update_to) {
-            (true, _) => "listed as MALICIOUS: remove it; it cannot be allowed, and a machine that ran it should be examined".to_string(),
-            (_, Some(to)) => format!("update it to {to} or newer"),
-            _ => "no fixed version yet".to_string(),
-        };
+        let ids: Vec<&str> = p.findings.iter().map(|f| f.id.as_str()).collect();
+        let what = p.way_out();
         let more = if ids.len() > 5 { format!(" and {} more", ids.len() - 5) } else { String::new() };
         format!("{name} {version} ({}{more}): {what}", ids[..ids.len().min(5)].join(", "))
     };
@@ -352,27 +363,9 @@ fn url(id: &str) -> String {
     }
 }
 
-/// The version that ends all the findings of one part that have an end.
-fn update_to(findings: &[Finding], of: &Finding) -> Option<String> {
-    let scheme = match of.component.source {
-        Source::CratesIo | Source::Git { .. } | Source::Path | Source::Own => Scheme::Semver,
-        Source::Debian { .. } => Scheme::Debian,
-        _ => return None,
-    };
-    of.fixed.first()?;
-    let same = findings.iter().filter(|f| f.component == of.component && f.kind != Kind::Notice);
-    same.filter_map(|f| f.fixed.first()).max_by(|a, b| version::compare(scheme, a, b).unwrap_or(Ordering::Equal)).cloned()
-}
-
-/// The report in the form that leaves the server.
-fn said(r: &Report, allowed: &[Exception], db: Option<&Database>) -> GuardReport {
-    let mut findings: Vec<&Finding> = r.findings.iter().collect();
-    // What refuses, then what is open, then the worst; at last by name.
-    findings.sort_by(|a, b| {
-        let rank = |f: &Finding| (!f.refuses, f.allowed.is_some(), f.kind, f.component.tests_only, f.severity);
-        rank(a).cmp(&rank(b)).then_with(|| (&a.component, &a.id).cmp(&(&b.component, &b.id)))
-    });
-    let shown = |f: &&Finding| GuardFinding {
+/// One finding in the form that leaves the server.
+fn shown(f: &Finding, allowed: &[Exception], update_to: Option<String>) -> GuardFinding {
+    GuardFinding {
         component: f.component.name.clone(),
         version: f.component.version.clone(),
         id: f.id.clone(),
@@ -381,13 +374,29 @@ fn said(r: &Report, allowed: &[Exception], db: Option<&Database>) -> GuardReport
         severity: severity(f.severity).to_string(),
         summary: f.summary.clone(),
         fixed: f.fixed.iter().take(10).cloned().collect(),
-        update_to: update_to(&r.findings, f),
+        update_to,
         possible: f.basis == Basis::SameNameAndVersion,
         refuses: f.refuses,
         tests_only: f.component.tests_only,
         allowed: f.allowed.and_then(|i| allowed.get(i)).map(|e| GuardAllowed { until: e.until.to_string(), reason: e.reason.clone(), by_admin: e.by_admin }),
         url: url(&f.id),
+    }
+}
+
+/// The report in the form that leaves the server.
+fn said(r: &Report, allowed: &[Exception], db: Option<&Database>) -> GuardReport {
+    let mut findings: Vec<&Finding> = r.findings.iter().collect();
+    // What refuses, then what is open, then the worst; at last by name.
+    let order = |a: &&Finding, b: &&Finding| {
+        let rank = |f: &Finding| (!f.refuses, f.allowed.is_some(), f.kind, f.component.tests_only, f.severity);
+        rank(a).cmp(&rank(b)).then_with(|| (&a.component, &a.id).cmp(&(&b.component, &b.id)))
     };
+    if findings.len() > MAX_FINDINGS {
+        findings.select_nth_unstable_by(MAX_FINDINGS, order);
+        findings.truncate(MAX_FINDINGS);
+    }
+    findings.sort_by(order);
+    let mut repairs = Repairs::default();
     GuardReport {
         schema: GUARD_SCHEMA,
         policy: word(r.policy),
@@ -412,7 +421,7 @@ fn said(r: &Report, allowed: &[Exception], db: Option<&Database>) -> GuardReport
         not_compared_count: r.not_compared.len(),
         not_compared: r.not_compared.iter().take(MAX_PARTS).map(|n| GuardPart { component: n.component.name.clone(), version: n.component.version.clone(), why: word(n.why) }).collect(),
         findings_count: r.findings.len(),
-        findings: findings.iter().map(shown).collect(),
+        findings: findings.into_iter().map(|f| shown(f, allowed, repairs.of(f, db))).collect(),
         problems: r.failed.iter().map(|f| f.why.clone()).collect(),
         not_examined: r.not_examined.clone(),
     }

@@ -3,13 +3,14 @@
 //! part, that is told to the administrator: the source took something back, or
 //! somebody rewrote it. The verdicts follow the data in either case.
 
+use super::problems::{names, Known};
 use super::{exceptions, Guard};
-use crate::advisories::check::Policy;
-use crate::advisories::components::{Component, Inventory, Source};
+use crate::advisories::check::{Finding, Kind};
+use crate::advisories::components::Component;
 use crate::clock;
 use rusqlite::{params, Connection};
 use schema::guard::{GuardFinding, GuardTakenBack};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 /// The webhook for administrators.
@@ -18,6 +19,11 @@ pub const EVENT: &str = "guard.taken_back";
 /// For so long it is shown.
 const DAYS_SHOWN: i64 = 30;
 const MAX_SHOWN: usize = 100;
+/// So many rows one person can bring by builds that did not end well; the log of
+/// the server says when that is reached. A finished build brings all of its own.
+const MAX_OF_ONE: i64 = 5000;
+/// Rows that are compared at a time.
+const PAGE: usize = 2000;
 
 pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
@@ -28,64 +34,106 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             gone_at TEXT,
             PRIMARY KEY(part, advisory)
          );",
-    )
+    )?;
+    // The version before kept this table without them.
+    for (column, kind) in [("brought_by", "INTEGER"), ("seen_at", "TEXT")] {
+        let there: bool = conn.query_row("SELECT COUNT(*) > 0 FROM pragma_table_info('guard_known') WHERE name = ?1", [column], |r| r.get(0))?;
+        if !there {
+            conn.execute(&format!("ALTER TABLE guard_known ADD COLUMN {column} {kind}"), [])?;
+        }
+    }
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_guard_known_by ON guard_known(brought_by) WHERE brought_by IS NOT NULL;")
 }
 
 fn json(v: &impl serde::Serialize) -> Result<String, rusqlite::Error> {
     serde_json::to_string(v).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
 }
 
-/// Parts of which an advisory can speak for certain: by name and version in a
-/// public registry, or by commit.
-fn certain(c: &Component) -> bool {
-    matches!(c.source, Source::CratesIo | Source::Debian { .. } | Source::Git { .. } | Source::Submodule { .. } | Source::Project { .. })
-}
-
-/// Keeps the findings about these parts.
-pub fn keep(conn: &Connection, components: &[Component], findings: &[GuardFinding]) -> Result<(), rusqlite::Error> {
-    for f in findings.iter().filter(|f| super::alerts::alarming(f)) {
-        for c in components.iter().filter(|c| c.name == f.component && c.version == f.version && certain(c)) {
-            // The same part, whoever uses it.
-            let part = json(&Component { tests_only: false, ..c.clone() })?;
-            let old = of_part(conn, &part)?.into_iter().find(|(_, o, _)| super::alerts::same_problem(o, f));
-            if old.as_ref().is_some_and(|(_, o, gone)| o == f && !gone) {
+/// Keeps what is known about these parts. `by`: the person whose build brings
+/// them; `None` when the build is finished and stands in the lists.
+pub fn keep(conn: &Connection, parts: &[Known], by: Option<i64>) -> Result<(), rusqlite::Error> {
+    let now = clock::now();
+    let (today, day_ago) = (clock::stored(now), clock::stored(now - clock::secs(86_400)));
+    let mut room = match by {
+        Some(who) => MAX_OF_ONE - conn.query_row("SELECT COUNT(*) FROM guard_known WHERE brought_by = ?1", [who], |r| r.get::<_, i64>(0))?,
+        None => i64::MAX,
+    };
+    for Known { part, findings } in parts {
+        let part = json(part)?;
+        let old = of_part(conn, &part)?;
+        for f in findings {
+            let text = json(f)?;
+            let same = old.iter().find(|o| o.text == text).or_else(|| old.iter().find(|o| names(&o.finding).any(|n| names(f).any(|m| n == m))));
+            let Some(o) = same else {
+                if room <= 0 {
+                    eprintln!("Guard: account {} has brought {MAX_OF_ONE} findings by builds that did not end well; more are not remembered\nGuard: konto {} wniosło {MAX_OF_ONE} znalezisk budowaniami, które się nie udały; dalszych się nie zapamiętuje", by.unwrap_or(0), by.unwrap_or(0));
+                    return Ok(());
+                }
+                room -= conn.execute("INSERT INTO guard_known (part, advisory, finding, brought_by, seen_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE SET finding = ?3, gone_at = NULL", params![part, f.id, text, by, today])? as i64;
                 continue;
+            };
+            // A finished build makes the row its own.
+            let (owned, seen) = (by.is_none() && o.brought, o.brought && o.seen_at.as_deref().is_none_or(|at| at < day_ago.as_str()));
+            if o.text != text || o.gone || owned || seen {
+                conn.execute(
+                    "UPDATE guard_known SET finding = ?3, gone_at = NULL, seen_at = ?4, brought_by = CASE WHEN ?5 THEN NULL ELSE brought_by END WHERE part = ?1 AND advisory = ?2",
+                    params![part, o.name, text, today, by.is_none()],
+                )?;
             }
-            let name = old.map_or_else(|| f.id.clone(), |(name, ..)| name);
-            conn.execute("INSERT INTO guard_known (part, advisory, finding) VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET finding = ?3, gone_at = NULL", params![part, name, json(f)?])?;
         }
     }
     Ok(())
 }
 
-fn of_part(conn: &Connection, part: &str) -> Result<Vec<(String, GuardFinding, bool)>, rusqlite::Error> {
-    let rows = conn.prepare_cached("SELECT advisory, finding, gone_at IS NOT NULL FROM guard_known WHERE part = ?1")?.query_map([part], |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?)))?.collect::<Result<Vec<_>, _>>()?;
-    Ok(rows.into_iter().map(|(name, f, gone)| (name, serde_json::from_str(&f).unwrap_or_default(), gone)).collect())
+/// One row about a part.
+struct Old {
+    name: String,
+    text: String,
+    finding: GuardFinding,
+    gone: bool,
+    brought: bool,
+    seen_at: Option<String>,
+}
+
+fn of_part(conn: &Connection, part: &str) -> Result<Vec<Old>, rusqlite::Error> {
+    conn.prepare_cached("SELECT advisory, finding, gone_at IS NOT NULL, brought_by IS NOT NULL, seen_at FROM guard_known WHERE part = ?1")?
+        .query_map([part], |r| {
+            let text: String = r.get(1)?;
+            Ok(Old { name: r.get(0)?, finding: serde_json::from_str(&text).unwrap_or_default(), text, gone: r.get(2)?, brought: r.get(3)?, seen_at: r.get(4)? })
+        })?
+        .collect()
 }
 
 /// Looks at all of them with the data as they are now, and returns what these no
-/// longer say.
-pub fn compare(guard: &Guard, conn: &Mutex<Connection>) -> Result<Vec<GuardTakenBack>, rusqlite::Error> {
+/// longer say; `None` when there are no usable data to look at.
+pub fn compare(guard: &Guard, conn: &Mutex<Connection>) -> Result<Option<Vec<GuardTakenBack>>, rusqlite::Error> {
+    type Row = (String, String, String, bool);
     let locked = || conn.lock().unwrap_or_else(|e| e.into_inner());
-    let rows: Vec<(String, String, String, bool)> = locked()
-        .prepare("SELECT part, advisory, finding, gone_at IS NOT NULL FROM guard_known")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-        .collect::<Result<_, _>>()?;
-    let mut now: BTreeMap<String, (Vec<GuardFinding>, bool)> = BTreeMap::new();
     let (mut gone, mut again) = (Vec::new(), Vec::new());
-    for (part, name, finding, was_gone) in rows {
-        let (Ok(component), Ok(finding)) = (serde_json::from_str::<Component>(&part), serde_json::from_str::<GuardFinding>(&finding)) else { continue };
-        let (found, undecided) = now.entry(part.clone()).or_insert_with(|| {
-            let inventory = Inventory { components: vec![component], failed: Vec::new() };
-            let whole = guard.check_whole(&inventory, Policy::Warn, &[], clock::unix_now());
-            (whole.report.findings, !whole.undecided.is_empty())
-        });
-        let still = found.iter().any(|f| f.kind != "notice" && super::alerts::same_problem(f, &finding));
-        match (still, was_gone) {
-            // Without data about the part nobody took anything back.
-            (false, false) if !*undecided => gone.push((part, name, finding)),
-            (true, true) => again.push((part, name)),
-            _ => {}
+    let mut last: (String, String) = Default::default();
+    loop {
+        let rows: Vec<Row> = locked()
+            .prepare_cached("SELECT part, advisory, finding, gone_at IS NOT NULL FROM guard_known WHERE (part, advisory) > (?1, ?2) ORDER BY part, advisory LIMIT ?3")?
+            .query_map(params![last.0, last.1, PAGE], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<_, _>>()?;
+        let Some((part, name, ..)) = rows.last() else { break };
+        last = (part.clone(), name.clone());
+        let parts: HashMap<&str, Component> = rows.iter().filter_map(|r| Some((r.0.as_str(), serde_json::from_str(&r.0).ok()?))).collect();
+        let report = guard.compared(parts.values().cloned().collect());
+        if report.unsure.everything {
+            return Ok(None);
+        }
+        let mut found: BTreeMap<&Component, Vec<&Finding>> = BTreeMap::new();
+        report.findings.iter().filter(|f| f.kind != Kind::Notice).for_each(|f| found.entry(&*f.component).or_default().push(f));
+        for (part, name, finding, was_gone) in &rows {
+            let (Some(component), Ok(finding)) = (parts.get(part.as_str()), serde_json::from_str::<GuardFinding>(finding)) else { continue };
+            let still = found.get(component).into_iter().flatten().any(|f| names(&finding).any(|n| *n == f.id || f.aliases.contains(n)));
+            match (still, was_gone) {
+                // Without data about the part nobody took anything back.
+                (false, false) if !report.unsure.about(&component.name) => gone.push((part.clone(), name.clone(), finding)),
+                (true, true) => again.push((part.clone(), name.clone())),
+                _ => {}
+            }
         }
     }
     let (conn, at) = (locked(), clock::now_stored());
@@ -102,7 +150,7 @@ pub fn compare(guard: &Guard, conn: &Mutex<Connection>) -> Result<Vec<GuardTaken
         let what = format!("{} ({} {})", f.id, f.component, f.version.as_deref().unwrap_or(""));
         eprintln!("Guard: the advisories no longer say {what}, which was found here; look whether that is right: koval guard status\nGuard: ostrzeżenia nie mówią już {what}, co tu znaleziono; sprawdź, czy słusznie: koval guard status");
     }
-    Ok(gone.into_iter().map(|(.., f)| told(f, at.clone())).collect())
+    Ok(Some(gone.into_iter().map(|(.., f)| told(f, at.clone())).collect()))
 }
 
 fn told(f: GuardFinding, at: String) -> GuardTakenBack {

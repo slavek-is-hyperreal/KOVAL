@@ -1,12 +1,14 @@
 //! The policy, the matching and the report.
 
 use super::components::{Component, Failure, Inventory, Source};
-use super::database::{same_name, Advisory, Database, DbError, Event, Range, RangeKind, Severity};
+use super::database::{key, same_name, Advisory, Database, DbError, Event, Range, RangeKind, Severity};
 use super::version::{self, Scheme};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub const DEFAULT_MAX_AGE_DAYS: u32 = 3;
 /// Refused because of what is in the program.
@@ -169,9 +171,9 @@ pub enum Basis {
     SameNameAndVersion,
 }
 
+/// What the data say about a part, whichever part of that name and version it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Finding {
-    pub component: Component,
+pub struct About {
     pub id: String,
     /// Its other names.
     pub aliases: Vec<String>,
@@ -182,9 +184,64 @@ pub struct Finding {
     /// Versions (or commits) above this one that the finding does not cover.
     pub fixed: Vec<String>,
     pub basis: Basis,
+}
+
+/// One thing that is known about one part. A lock file can name one crate in
+/// thousands of versions, so what they have in common is held once.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "Flat", into = "Flat")]
+pub struct Finding {
+    pub component: Arc<Component>,
     pub refuses: bool,
     /// Its place in the list of exceptions.
     pub allowed: Option<usize>,
+    /// Everything that is known about this part, and the place in it.
+    all: Arc<[About]>,
+    at: usize,
+}
+
+impl Deref for Finding {
+    type Target = About;
+    fn deref(&self) -> &About {
+        &self.all[self.at]
+    }
+}
+
+impl Finding {
+    /// All that is known about the same part.
+    pub fn all(&self) -> &Arc<[About]> {
+        &self.all
+    }
+}
+
+impl PartialEq for Finding {
+    fn eq(&self, o: &Finding) -> bool {
+        (&self.component, self.refuses, self.allowed, &**self) == (&o.component, o.refuses, o.allowed, &**o)
+    }
+}
+
+impl Eq for Finding {}
+
+/// A finding as it is written.
+#[derive(Serialize, Deserialize)]
+struct Flat {
+    component: Component,
+    #[serde(flatten)]
+    about: About,
+    refuses: bool,
+    allowed: Option<usize>,
+}
+
+impl From<Flat> for Finding {
+    fn from(f: Flat) -> Finding {
+        Finding { component: Arc::new(f.component), refuses: f.refuses, allowed: f.allowed, all: Arc::new([f.about]), at: 0 }
+    }
+}
+
+impl From<Finding> for Flat {
+    fn from(f: Finding) -> Flat {
+        Flat { component: (*f.component).clone(), about: (*f).clone(), refuses: f.refuses, allowed: f.allowed }
+    }
 }
 
 /// One advisory that is accepted for one version of one part, for a time. A
@@ -202,9 +259,12 @@ pub struct Exception {
 }
 
 impl Exception {
-    fn covers(&self, f: &Finding) -> bool {
-        let named = f.id == self.advisory || f.aliases.contains(&self.advisory);
-        named && f.component.name == self.component && f.component.version.as_deref() == Some(&self.version)
+    fn is_for(&self, c: &Component) -> bool {
+        c.name == self.component && c.version.as_deref() == Some(&self.version)
+    }
+
+    fn names(&self, a: &About) -> bool {
+        a.id == self.advisory || a.aliases.contains(&self.advisory)
     }
 }
 
@@ -281,6 +341,33 @@ pub struct Report {
     pub failed: Vec<Failure>,
     /// Parts of a program that this stage does not list at all.
     pub not_examined: Vec<String>,
+    /// Where "no finding" says nothing.
+    #[serde(skip)]
+    pub unsure: Unsure,
+}
+
+/// The parts about which these data cannot say that nothing is known: there were
+/// no usable data, or they lack or cannot read what they may say of the part. An
+/// alert about such a part is not over, and nothing was taken back.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Unsure {
+    pub everything: bool,
+    names: BTreeSet<String>,
+}
+
+impl Unsure {
+    pub fn about(&self, name: &str) -> bool {
+        self.everything || self.names.contains(&crate_name(name))
+    }
+
+    pub fn any(&self) -> bool {
+        self.everything || !self.names.is_empty()
+    }
+}
+
+/// A name as crates are found by it.
+pub fn crate_name(name: &str) -> String {
+    key("crates.io", name).1
 }
 
 impl Report {
@@ -296,6 +383,11 @@ impl Report {
 /// the history of `repo`. The fetch of a build is shallow: `None`.
 pub trait History {
     fn is_ancestor(&self, repo: &str, ancestor: &str, commit: &str) -> Option<bool>;
+
+    /// It knows nothing: all commits that the data do not name are alike.
+    fn none(&self) -> bool {
+        false
+    }
 }
 
 pub struct NoHistory;
@@ -303,6 +395,10 @@ pub struct NoHistory;
 impl History for NoHistory {
     fn is_ancestor(&self, _: &str, _: &str, _: &str) -> Option<bool> {
         None
+    }
+
+    fn none(&self) -> bool {
+        true
     }
 }
 
@@ -322,52 +418,59 @@ fn any(answers: impl IntoIterator<Item = Answer>) -> Answer {
     out
 }
 
-/// The OSV evaluation of one version range.
+/// The OSV evaluation of one version range: its events in the order of their
+/// versions, each opening or ending what is affected.
+///
+/// The schema leaves open what holds when several events have one version, and
+/// entries need not be in order. Beginnings and ends at one version are counted
+/// against each other, with one more beginning when the range is open before it:
+/// `[a, x)` and `[x, b)` join, and `[x, x)` alone is nothing, wherever the entry
+/// has them. Only an end that has nothing to end, written before a beginning at
+/// the same version, can mean two things: what follows it is undecided.
 fn in_range(scheme: Scheme, v: &str, events: &[Event]) -> Answer {
-    // A beginning at "0" stands before every version. Elsewhere "0" is that only
-    // for crates; for Debian it is a version, and `0~rc1` comes before it.
-    let first = |x: &str, e: &Event| x == "0" && (scheme == Scheme::Semver || matches!(e, Event::Introduced(_)));
-    let against = |v: &str, x: &str, e: &Event| if first(x, e) { Some(Ordering::Greater) } else { version::compare(scheme, v, x) };
-    let at = |e: &Event| match e {
-        Event::Introduced(x) | Event::Fixed(x) | Event::LastAffected(x) | Event::Limit(x) => Some(x.clone()),
-        Event::Unknown => None,
-    };
-    let mut sorted = Vec::new();
+    // Only a beginning can stand before every version (`introduced: "0"`).
+    let first = |x: &str, e: &Event| x == "0" && matches!(e, Event::Introduced(_));
+    let mut sorted: Vec<(&str, &Event)> = Vec::new();
     let mut limits = Vec::new();
     for e in events {
-        let x = at(e)?;
-        if x != "0" && !(x == "*" && matches!(e, Event::Limit(_))) && !version::readable(scheme, &x) {
+        let (Event::Introduced(x) | Event::Fixed(x) | Event::LastAffected(x) | Event::Before(x) | Event::Limit(x)) = e else { return None };
+        if !first(x, e) && !(x == "*" && matches!(e, Event::Limit(_))) && !version::readable(scheme, x) {
             return None;
         }
         match e {
-            Event::Limit(x) => limits.push(x.clone()),
+            Event::Limit(x) => limits.push(x.as_str()),
             _ => sorted.push((x, e)),
         }
     }
     if !sorted.iter().any(|(_, e)| matches!(e, Event::Introduced(_))) {
         return None;
     }
-    // The specification does not say what holds when two events have the same
-    // version: they stay in the order of the entry. `introduced 1, fixed 1` is
-    // nothing at all (RustSec writes that), `fixed 1, introduced 1` goes on.
-    sorted.sort_by(|a, b| match (first(&a.0, a.1), first(&b.0, b.1)) {
+    let order = |a: &(&str, &Event), b: &(&str, &Event)| match (first(a.0, a.1), first(b.0, b.1)) {
         (true, true) => Ordering::Equal,
         (true, false) => Ordering::Less,
         (false, true) => Ordering::Greater,
-        _ => version::compare(scheme, &a.0, &b.0).unwrap_or(Ordering::Equal),
-    });
-    let mut affected = false;
-    for (x, e) in &sorted {
-        let o = against(v, x, e)?;
-        match e {
-            Event::Introduced(_) if o.is_ge() => affected = true,
-            Event::Fixed(_) if o.is_ge() => affected = false,
-            Event::LastAffected(_) if o.is_gt() => affected = false,
-            _ => {}
+        _ => version::compare(scheme, a.0, b.0).unwrap_or(Ordering::Equal),
+    };
+    sorted.sort_by(order);
+    // Whether it is open: the least and the most that the entry can mean.
+    let mut open = [false, false];
+    for at in sorted.chunk_by(|a, b| order(a, b).is_eq()) {
+        let here = if first(at[0].0, at[0].1) { Ordering::Greater } else { version::compare(scheme, v, at[0].0)? };
+        if here.is_lt() {
+            break;
         }
+        let count = |which: fn(&Event) -> bool| at.iter().filter(|(_, e)| which(e)).count();
+        let begins = count(|e| matches!(e, Event::Introduced(_)));
+        // The last affected version itself is still affected.
+        let last = count(|e| matches!(e, Event::LastAffected(_)));
+        let ends = count(|e| matches!(e, Event::Fixed(_) | Event::Before(_))) + if here.is_gt() { last } else { 0 };
+        let two_ways = begins == ends && !matches!(at[0].1, Event::Introduced(_)) && matches!(at[at.len() - 1].1, Event::Introduced(_));
+        let after = |was: bool| usize::from(was) + begins > ends;
+        open = [after(open[0]), after(open[1]) || two_ways];
     }
-    let below_a_limit = limits.is_empty() || limits.iter().any(|l| l == "*" || against(v, l, &Event::Limit(l.clone())).is_some_and(Ordering::is_lt));
-    Some(affected && below_a_limit)
+    let affected = (open[0] == open[1]).then_some(open[0]);
+    let below_a_limit = limits.is_empty() || limits.iter().any(|l| *l == "*" || version::compare(scheme, v, l).is_some_and(Ordering::is_lt));
+    if below_a_limit { affected } else { Some(false) }
 }
 
 /// The same for commits. Without history only the commits that the data names
@@ -378,31 +481,44 @@ fn in_git_range(range: &Range, commit: &str, history: &dyn History) -> Answer {
         return None;
     }
     let repo = range.repo.as_deref().unwrap_or("");
-    let mut introduced = Vec::new();
-    let mut ends = Vec::new();
+    let (mut introduced, mut ends, mut limits) = (Vec::new(), Vec::new(), Vec::new());
     for e in &range.events {
         match e {
             Event::Introduced(c) => introduced.push(c.as_str()),
             Event::Fixed(c) => ends.push((c.as_str(), false)),
             Event::LastAffected(c) => ends.push((c.as_str(), true)),
-            _ => return None,
+            // No limit at all.
+            Event::Limit(c) if c == "*" => {}
+            Event::Limit(c) => limits.push(c.as_str()),
+            Event::Before(_) | Event::Unknown => return None,
         }
     }
-    if let Some((_, last)) = ends.iter().find(|(c, _)| *c == commit) {
-        return Some(*last);
-    }
-    if introduced.contains(&commit) {
-        return Some(true);
+    let begins = introduced.contains(&commit);
+    let end = ends.iter().filter(|(c, _)| *c == commit).map(|(_, last)| *last).max();
+    match (begins, end) {
+        (_, Some(true)) | (true, None) => return Some(true),
+        // Repaired and introduced by one commit: only what else there is could say more.
+        (true, Some(false)) if introduced.len() > 1 => return None,
+        (_, Some(false)) => return Some(false),
+        (false, None) => {}
     }
     let before = |a: &str, b: &str| if a == "0" || a == b { Some(true) } else { history.is_ancestor(repo, a, b) };
-    any(introduced.iter().map(|i| {
+    let inside = any(introduced.iter().map(|i| {
         if !before(i, commit)? {
             return Some(false);
         }
         // Ended: a fix (or the last affected commit) between it and this one.
         let ended = any(ends.iter().map(|(end, _)| if before(end, commit)? { before(i, end) } else { Some(false) }));
         ended.map(|e| !e)
-    }))
+    }));
+    // Only what a limit is built on; whether that is the limit itself, too, the
+    // schema says in two ways.
+    let limited = if limits.is_empty() { Some(true) } else { any(limits.iter().map(|l| if *l == commit { None } else { before(commit, l) })) };
+    match (inside, limited) {
+        (Some(false), _) | (_, Some(false)) => Some(false),
+        (Some(true), Some(true)) => Some(true),
+        _ => None,
+    }
 }
 
 /// What one advisory says about one component.
@@ -485,6 +601,14 @@ pub fn says_at(a: &Advisory, ecosystem: &str, name: &str, v: &str) -> Option<boo
     match_version(a, ecosystem, name, scheme, v, false)?.affected
 }
 
+/// How many different questions these components are.
+#[cfg(test)]
+pub fn questions(inventory: &Inventory, db: &Database) -> usize {
+    let mut m = Matcher::new(db, &NoHistory);
+    inventory.components.iter().for_each(|c| drop(m.answer(c)));
+    m.answers.len()
+}
+
 /// Whether the entry `id` speaks of this version of a crate, as a build would
 /// be told.
 pub fn finds(db: &Database, id: &str, name: &str, v: &str) -> bool {
@@ -530,7 +654,7 @@ pub fn says_less(old: &Advisory, new: &Advisory) -> bool {
         for f in both().filter(|f| f.ecosystem == eco && same_name(eco, &f.name, name)) {
             for e in f.ranges.iter().filter(|r| r.kind != RangeKind::Git).flat_map(|r| &r.events) {
                 match e {
-                    Event::Introduced(v) | Event::Fixed(v) | Event::Limit(v) => drop(probes.insert(v.clone())),
+                    Event::Introduced(v) | Event::Fixed(v) | Event::Before(v) | Event::Limit(v) => drop(probes.insert(v.clone())),
                     Event::LastAffected(v) => probes.extend([v.clone(), version::after(scheme, v)]),
                     Event::Unknown => {}
                 }
@@ -548,7 +672,7 @@ pub fn says_less(old: &Advisory, new: &Advisory) -> bool {
             .flat_map(|r| r.events.iter().map(move |e| (r.repo.as_deref().unwrap_or(""), e)))
             .filter_map(|(repo, e)| match e {
                 Event::Introduced(c) | Event::Fixed(c) | Event::LastAffected(c) | Event::Limit(c) => Some((repo, c.as_str())),
-                Event::Unknown => None,
+                Event::Before(_) | Event::Unknown => None,
             })
             .collect();
         probes.into_iter().any(|(repo, c)| less(match_commit(old, repo, c, &NoHistory), match_commit(new, repo, c, &NoHistory)))
@@ -598,7 +722,7 @@ fn main_name(names: &BTreeSet<String>) -> String {
     names.iter().min_by_key(rank).cloned().unwrap_or_default()
 }
 
-fn finding(c: &Component, names: BTreeSet<String>, hits: Vec<Hit>, policy: Policy) -> Finding {
+fn about(c: &Component, names: BTreeSet<String>, hits: Vec<Hit>) -> About {
     let id = main_name(&names);
     let kind = if names.iter().any(|n| n.starts_with("MAL-")) {
         Kind::Malicious
@@ -618,6 +742,8 @@ fn finding(c: &Component, names: BTreeSet<String>, hits: Vec<Hit>, policy: Polic
         });
         fixed.sort_by(|a, b| version::compare(scheme, a, b).unwrap_or(Ordering::Equal));
     } else {
+        // What the name and version alone found may name versions.
+        fixed.retain(|x| x.len() >= 40 && x.bytes().all(|b| b.is_ascii_hexdigit()));
         fixed.sort();
     }
     fixed.dedup();
@@ -626,16 +752,14 @@ fn finding(c: &Component, names: BTreeSet<String>, hits: Vec<Hit>, policy: Polic
     }
     let severity = hits.iter().map(|h| h.advisory.severity).filter(|s| *s != Severity::Unrated).min().unwrap_or(Severity::Unrated);
     let summary = hits.iter().find(|h| h.advisory.id == id).unwrap_or(&hits[0]).advisory.summary.clone();
-    // What only tests use does not get into the program: a warning. A malicious
-    // package refuses there too.
-    let refuses = basis == Basis::Exact && (kind == Kind::Malicious || (policy == Policy::Deny && kind == Kind::Vulnerability && !c.tests_only));
     let aliases = names.into_iter().filter(|n| *n != id).collect();
-    Finding { component: c.clone(), id, aliases, kind, severity, summary, fixed, basis, refuses, allowed: None }
+    About { id, aliases, kind, severity, summary, fixed, basis }
 }
 
-/// One component against the data: its hits, and why it is not completely
-/// compared. `Err(None)`: a part of the project without data, not an unknown.
-fn compare<'a>(c: &Component, db: &'a Database, history: &dyn History) -> (Vec<Hit<'a>>, Result<(), Option<Why>>) {
+/// One component against the data: its hits, why it is not completely compared
+/// (`Err(None)`: a part of the project without data, not an unknown), and
+/// whether the data lack something that they may say of it.
+fn compare<'a>(c: &Component, db: &'a Database, history: &dyn History) -> (Vec<Hit<'a>>, Result<(), Option<Why>>, bool) {
     let mut hits = Vec::new();
     let mut undecided = None;
     let mut take = |advisory: &'a Advisory, found: Option<Match>, basis: Basis, why: Why| {
@@ -676,17 +800,24 @@ fn compare<'a>(c: &Component, db: &'a Database, history: &dyn History) -> (Vec<H
         }
         Ok(())
     };
+    let mut lacking = false;
     let done = match &c.source {
         Source::CratesIo | Source::Debian { .. } => versions(Basis::Exact, &mut take),
         // Both: what the data says of the commit must not hide what it says of
         // a crate with this name and version, and the other way round.
         Source::Git { .. } => {
             let _ = versions(Basis::SameNameAndVersion, &mut take);
-            commits(&mut take).map_err(|_| Some(Why::GitSource))
+            commits(&mut take).map_err(|_| {
+                lacking = true;
+                Some(Why::GitSource)
+            })
         }
         Source::Submodule { .. } => commits(&mut take),
         // Without data, the project's own commit is not an unknown part.
-        Source::Project { .. } => commits(&mut take).map_err(|_| None),
+        Source::Project { .. } => commits(&mut take).map_err(|_| {
+            lacking = true;
+            None
+        }),
         // A copy of a crate that lies in the project, among its own crates or not:
         // only its name and version can be compared, so that is told and never
         // refuses. A crate of the project may bear any name.
@@ -699,13 +830,163 @@ fn compare<'a>(c: &Component, db: &'a Database, history: &dyn History) -> (Vec<H
         Source::SharedLibrary => Err(Some(Why::UnknownLibrary)),
         Source::CopiedSource => Err(Some(Why::CopiedSource)),
     };
+    lacking |= undecided.is_some() || matches!(done, Err(Some(Why::NoDataForEcosystem | Why::ReleaseNotInData | Why::NoDataForRepository | Why::UnreadableVersion)));
     let mut done = done.and_then(|()| undecided.map_or(Ok(()), |w| Err(Some(w))));
     let in_project = matches!(c.source, Source::Own | Source::Path);
     let suspect = !in_project && package(c).is_some_and(|(eco, ..)| db.suspect_package(&eco, &c.name)) || commit_of(c).is_some_and(|(repo, _)| db.suspect_repository(repo));
     if suspect {
-        done = Err(Some(Why::UnreadableEntry));
+        (done, lacking) = (Err(Some(Why::UnreadableEntry)), true);
     }
-    (hits, done)
+    // An entry that nobody could read and that names nothing may speak of it.
+    lacking |= match (&c.source, commit_of(c)) {
+        (Source::CratesIo, _) => db.incomplete.contains("crates.io"),
+        (Source::Debian { .. }, _) => db.incomplete.contains("Debian"),
+        (_, Some(_)) => !db.incomplete.is_empty(),
+        _ => false,
+    };
+    (hits, done, lacking)
+}
+
+/// Where a version stands between all those that the data name for a package:
+/// two at one place get the same answer.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Place {
+    /// At the n-th of them, or before it.
+    Crate(usize, bool),
+    /// By its text: of Debian no list has one package in many versions.
+    Text(String),
+    Unreadable,
+}
+
+/// What the answer about a component depends on.
+#[derive(PartialEq, Eq, Hash)]
+struct Asked {
+    source: std::mem::Discriminant<Source>,
+    package: Option<((String, String), Place)>,
+    /// A repository that the data know, and the commit when it matters which.
+    commit: Option<(String, Option<String>)>,
+}
+
+/// The answer, without the component.
+#[derive(Clone)]
+struct Answered {
+    all: Arc<[About]>,
+    done: Result<(), Option<Why>>,
+    lacking: bool,
+}
+
+/// Compares components; the same question is answered once.
+struct Matcher<'a> {
+    db: &'a Database,
+    history: &'a dyn History,
+    /// The versions that the data name for a crate, in their order.
+    named: HashMap<(String, String), Vec<&'a str>>,
+    answers: HashMap<Asked, Answered>,
+}
+
+impl<'a> Matcher<'a> {
+    fn new(db: &'a Database, history: &'a dyn History) -> Matcher<'a> {
+        Matcher { db, history, named: HashMap::new(), answers: HashMap::new() }
+    }
+
+    fn place(&mut self, eco: &str, scheme: Scheme, name: &str, v: &str) -> Place {
+        if !version::readable(scheme, v) {
+            return Place::Unreadable;
+        }
+        if scheme == Scheme::Debian {
+            return Place::Text(v.to_string());
+        }
+        let db = self.db;
+        let order = |a: &str, b: &str| version::compare(scheme, a, b).unwrap_or(Ordering::Equal);
+        let named = self.named.entry(key(eco, name)).or_insert_with(|| {
+            let of = db.of_package(eco, name).flat_map(|a| &a.affected).filter(|f| f.ecosystem == eco && same_name(eco, &f.name, name));
+            let bounds = |e: &'a Event| match e {
+                Event::Introduced(x) | Event::Fixed(x) | Event::LastAffected(x) | Event::Before(x) | Event::Limit(x) => Some(x.as_str()),
+                Event::Unknown => None,
+            };
+            let events = |f: &'a super::database::Affected| f.ranges.iter().filter(|r| r.kind != RangeKind::Git).flat_map(|r| &r.events).filter_map(bounds);
+            let mut all: Vec<&str> = of.flat_map(|f| events(f).chain(f.versions.iter().map(|v| v.as_ref()))).filter(|x| version::readable(scheme, x)).collect();
+            all.sort_by(|a, b| order(a, b));
+            all.dedup_by(|a, b| order(a, b).is_eq());
+            all
+        });
+        match named.binary_search_by(|x| order(x, v)) {
+            Ok(i) => Place::Crate(i, true),
+            Err(i) => Place::Crate(i, false),
+        }
+    }
+
+    fn answer(&mut self, c: &Component) -> Answered {
+        let (db, history) = (self.db, self.history);
+        let package = package(c).map(|(eco, scheme, v)| (key(&eco, &c.name), self.place(&eco, scheme, &c.name, v)));
+        let commit = commit_of(c).filter(|(repo, _)| db.of_repository(repo).next().is_some() || db.suspect_repository(repo)).map(|(repo, commit)| {
+            let named = |e: &Event| matches!(e, Event::Introduced(x) | Event::Fixed(x) | Event::LastAffected(x) | Event::Limit(x) if x == commit);
+            let mut of_repo = db.of_repository(repo).flat_map(|a| &a.affected).flat_map(|f| &f.ranges).filter(|r| r.repo.as_deref() == Some(repo));
+            let matters = !history.none() || of_repo.any(|r| r.events.iter().any(named));
+            (repo.to_string(), matters.then(|| commit.to_string()))
+        });
+        let asked = Asked { source: std::mem::discriminant(&c.source), package, commit };
+        let ask = || {
+            let (hits, done, lacking) = compare(c, db, history);
+            let mut all: Vec<About> = without_repeated_bundles(group(hits)).into_iter().map(|(names, hits)| about(c, names, hits)).collect();
+            all.sort_by(|a, b| a.id.cmp(&b.id));
+            Answered { all: all.into(), done, lacking }
+        };
+        self.answers.entry(asked).or_insert_with(ask).clone()
+    }
+}
+
+/// Which version of a part ends what is known about it.
+#[derive(Default)]
+pub struct Repairs {
+    /// By what is known about a part; that is kept, so that its address stays its own.
+    known: HashMap<*const About, (Arc<[About]>, Option<String>)>,
+    clean: HashMap<(String, String), bool>,
+}
+
+impl Repairs {
+    /// The lowest repaired version above the one in the program that no entry
+    /// speaks of, notices aside. `None`: nobody knows one; a single entry may
+    /// have an end nevertheless ([`About::fixed`]). Debian repairs one weakness
+    /// after the other, so there it is the version that ends all that have an end.
+    pub fn of(&mut self, f: &Finding, db: Option<&Database>) -> Option<String> {
+        let open = |a: &&About| a.kind != Kind::Notice;
+        match (&f.component.source, f.basis) {
+            (Source::Debian { .. }, _) => {
+                f.fixed.first()?;
+                let order = |a: &&String, b: &&String| version::compare(Scheme::Debian, a, b).unwrap_or(Ordering::Equal);
+                return f.all.iter().filter(open).filter_map(|a| a.fixed.first()).max_by(order).cloned();
+            }
+            // Commits have no order: only when there is one thing with one end.
+            (Source::Git { .. }, Basis::Exact) => return (f.all.iter().filter(open).count() <= 1 && f.fixed.len() == 1).then(|| f.fixed[0].clone()),
+            (Source::CratesIo | Source::Git { .. } | Source::Path | Source::Own, _) => {}
+            _ => return None,
+        }
+        let db = db?;
+        if f.kind == Kind::Notice {
+            return self.lowest(db, &f.component.name, f.fixed.iter().collect());
+        }
+        if let Some((_, to)) = self.known.get(&f.all.as_ptr()) {
+            return to.clone();
+        }
+        let ends = f.all.iter().filter(open).filter(|a| a.basis == f.basis).flat_map(|a| &a.fixed).collect();
+        let to = self.lowest(db, &f.component.name, ends);
+        self.known.insert(f.all.as_ptr(), (f.all.clone(), to.clone()));
+        to
+    }
+
+    fn lowest(&mut self, db: &Database, name: &str, mut ends: Vec<&String>) -> Option<String> {
+        let pre = |v: &str| v.split('+').next().is_some_and(|v| v.contains('-'));
+        ends.sort_by(|a, b| pre(a).cmp(&pre(b)).then_with(|| version::compare(Scheme::Semver, a, b).unwrap_or(Ordering::Equal)));
+        ends.dedup();
+        ends.into_iter().find(|v| self.is_clean(db, name, v)).cloned()
+    }
+
+    fn is_clean(&mut self, db: &Database, name: &str, v: &str) -> bool {
+        const ECO: &str = "crates.io";
+        let says = |a: &Advisory| match_version(a, ECO, name, Scheme::Semver, v, false).is_some_and(|m| m.affected != Some(false) && !m.notice);
+        *self.clean.entry((crate_name(name), v.to_string())).or_insert_with(|| !db.of_package(ECO, name).filter(|a| !a.withdrawn).any(says))
+    }
 }
 
 /// [`check_by`] without exceptions.
@@ -731,6 +1012,7 @@ pub fn check_by(inventory: &Inventory, db: Result<&Database, &DbError>, rules: &
         failed: inventory.failed.clone(),
         // The guest's libc and compiler runtime (G3), and the toolchain.
         not_examined: vec!["guest_image_packages".to_string(), "toolchain".to_string()],
+        unsure: Unsure { everything: true, names: BTreeSet::new() },
     };
     let db = match db {
         Ok(db) => {
@@ -765,32 +1047,38 @@ pub fn check_by(inventory: &Inventory, db: Result<&Database, &DbError>, rules: &
     let mut components = inventory.components.clone();
     components.sort();
     components.dedup();
+    let today = crate::clock::Timestamp::from_second(now_unix).map(crate::clock::date_of).ok();
+    let holds = |e: &Exception| today.is_some_and(|t| t <= e.until) && (e.by_admin || !rules.only_admins);
     if let Some(db) = db {
-        for c in &components {
-            let (hits, done) = compare(c, db, history);
+        r.unsure.everything = false;
+        let mut matcher = Matcher::new(db, history);
+        for c in components {
+            let Answered { all, done, lacking } = matcher.answer(&c);
+            if lacking {
+                r.unsure.names.insert(crate_name(&c.name));
+            }
+            let c = Arc::new(c);
+            let exceptions: Vec<(usize, &Exception)> = if all.is_empty() { Vec::new() } else { rules.allowed.iter().enumerate().filter(|(_, e)| e.is_for(&c) && holds(e)).collect() };
+            for (at, a) in all.iter().enumerate() {
+                let allowed = exceptions.iter().find(|(_, e)| a.kind != Kind::Malicious && e.names(a)).map(|(i, _)| *i);
+                // What only tests use does not get into the program: a warning. A
+                // malicious package refuses there too.
+                let refuses = a.basis == Basis::Exact && allowed.is_none() && (a.kind == Kind::Malicious || (policy == Policy::Deny && a.kind == Kind::Vulnerability && !c.tests_only));
+                r.findings.push(Finding { component: c.clone(), refuses, allowed, all: all.clone(), at });
+            }
             match done {
                 Ok(()) => r.compared += 1,
                 Err(None) => r.own += 1,
-                Err(Some(why)) => r.not_compared.push(NotCompared { component: c.clone(), why }),
+                Err(Some(why)) => r.not_compared.push(NotCompared { component: (*c).clone(), why }),
             }
-            let mut found: Vec<Finding> = without_repeated_bundles(group(hits)).into_iter().map(|(names, hits)| finding(c, names, hits, policy)).collect();
-            found.sort_by(|a, b| a.id.cmp(&b.id));
-            r.findings.extend(found);
         }
     }
-    let today = crate::clock::Timestamp::from_second(now_unix).map(crate::clock::date_of).ok();
-    for f in r.findings.iter_mut().filter(|f| f.kind != Kind::Malicious) {
-        let holds = |e: &Exception| e.covers(f) && today.is_some_and(|t| t <= e.until) && (e.by_admin || !rules.only_admins);
-        f.allowed = rules.allowed.iter().position(holds);
-        f.refuses &= f.allowed.is_none();
-    }
-    for f in r.findings.iter().filter(|f| f.refuses) {
-        r.reasons.push(match f.kind {
-            Kind::Malicious => Reason::Malicious,
-            _ if f.fixed.is_empty() => Reason::VulnerableUnfixed,
-            _ => Reason::VulnerableFixed,
-        });
-    }
+    let why = |f: &Finding| match f.kind {
+        Kind::Malicious => Reason::Malicious,
+        _ if f.fixed.is_empty() => Reason::VulnerableUnfixed,
+        _ => Reason::VulnerableFixed,
+    };
+    r.reasons = r.findings.iter().filter(|f| f.refuses).map(why).collect::<BTreeSet<_>>().into_iter().collect();
     if policy == Policy::Deny {
         match r.database.state {
             DbState::Missing => r.reasons.push(Reason::DatabaseMissing),

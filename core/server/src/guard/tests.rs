@@ -836,7 +836,7 @@ fn many_builds() {
             let text = serde_json::to_string(&parts).unwrap();
             conn.execute("INSERT OR IGNORE INTO guard_lists (digest, components) VALUES (?1, ?2)", rusqlite::params![format!("list-{}", i / 10), text]).unwrap();
             copy("jobs", &jobs, &[("id", format!("job-{i}"))], "id");
-            copy("guard_jobs", &guard, &[("job_id", format!("job-{i}")), ("project", format!("https://example.org/p{}", i % programs)), ("list", format!("list-{}", i / 10))], "job_id");
+            copy("guard_jobs", &guard, &[("job_id", format!("job-{i}")), ("seq", format!("{}", i + 10)), ("project", format!("https://example.org/p{}", i % programs)), ("list", format!("list-{}", i / 10))], "job_id");
         }
         conn.execute_batch("COMMIT").unwrap();
     }
@@ -870,4 +870,258 @@ fn many_builds() {
     println!("MANY removed {} old ones: {:?}", alerts::clean_up(&conn, crate::clock::now()).unwrap(), start.elapsed());
     done.store(true, std::sync::atomic::Ordering::Relaxed);
     println!("MANY the longest wait for the database: {:?}", waiting.join().unwrap());
+}
+
+/// Entries of our own about crates of our own.
+fn made_up(root: &Path, entries: &[(&str, Value)]) -> PathBuf {
+    let dir = copy(root, &[], 0);
+    for (id, affected) in entries {
+        std::fs::write(dir.join(format!("crates.io/{id}.json")), json!({ "id": id, "affected": affected }).to_string()).unwrap();
+    }
+    let text = std::fs::read_to_string(dir.join(MANIFEST)).unwrap().replace("\"files\":0", &format!("\"files\":{}", entries.len()));
+    std::fs::write(dir.join(MANIFEST), text).unwrap();
+    dir
+}
+
+fn of_crate(name: &str, events: Value) -> Value {
+    json!([{ "package": { "ecosystem": "crates.io", "name": name }, "ranges": [{ "type": "SEMVER", "events": events }] }])
+}
+
+fn krate(name: &str, version: &str) -> Component {
+    Component { tests_only: false, name: name.into(), version: Some(version.into()), source: Source::CratesIo }
+}
+
+/// One crate in very many versions and spellings: every finding is counted, an
+/// alert is one for each advisory, and only so many versions are remembered.
+#[test]
+fn one_crate_in_many_versions_is_one_problem_for_each_advisory() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/advisories/testdata/lettre");
+    let c = case(Policy::Warn, NOT_YET);
+    let guard = Guard::open(settings(Policy::Warn, dir));
+    let mut components: Vec<Component> = (0..20_000).map(|i| krate(if i % 2 == 0 { "lettre" } else { "Lettre" }, &format!("0.11.23+{i}"))).collect();
+    components.push(krate("lettre", "0.11.24"));
+    let whole = guard.check_whole(&Inventory { components, failed: vec![] }, Policy::Warn, &[], crate::clock::utc_seconds("2026-12-25T00:00:00").unwrap());
+    assert_eq!((whole.report.findings_count, whole.report.findings.len()), (20_000 * 11 + 5, MAX_FINDINGS));
+    assert_eq!(whole.problems.iter().count(), 11);
+    let rows: usize = whole.remember.iter().map(|k| k.findings.len()).sum();
+    assert_eq!(rows, 11 * problems::MAX_VERSIONS);
+    // What one account can bring by builds that did not end well has an end.
+    let conn = c.server.state.conn.lock().unwrap();
+    let count = || -> usize { conn.query_row("SELECT COUNT(*) FROM guard_known", [], |r| r.get(0)).unwrap() };
+    let many: Vec<problems::Known> = (0..40).flat_map(|n| whole.remember.iter().map(move |k| problems::Known { part: Component { name: format!("lettre{n}"), ..k.part.clone() }, findings: k.findings.clone() })).collect();
+    known::keep(&conn, &many, Some(1)).unwrap();
+    assert_eq!(count(), 5000);
+    known::keep(&conn, &whole.remember, Some(2)).unwrap();
+    assert_eq!(count(), 5000 + rows, "another account has room of its own");
+    known::keep(&conn, &many, None).unwrap();
+    assert_eq!(count(), 41 * rows, "a finished build brings all of its own");
+}
+
+/// The clock stands days before the date of the data: nothing is over, nothing
+/// was taken back, and the comparison is made when the clock is right again.
+#[test]
+fn data_from_the_future_end_nothing() {
+    let c = case(Policy::Warn, KNOWN);
+    c.built(&project(&c.dir.0, &[VULNERABLE], ""));
+    c.tick();
+    let open = [("RUSTSEC-2026-0707".to_string(), None)];
+    assert_eq!(c.alerts(), open);
+    let at = c.guard.compared_at();
+    publish(&c.dir.0, &copy(&c.dir.0, NOT_YET, -3));
+    assert!(c.tick().is_empty());
+    assert_eq!((c.alerts().as_slice(), c.guard.compared_at()), (&open[..], at));
+    let conn = &c.server.state.conn;
+    assert!(known::taken_back(&conn.lock().unwrap()).unwrap().is_empty());
+    let now: Option<String> = conn.lock().unwrap().query_row("SELECT now_report FROM guard_jobs", [], |r| r.get(0)).unwrap();
+    assert!(now.is_none_or(|n| !n.contains("not_checked")));
+    publish(&c.dir.0, &copy(&c.dir.0, NOT_YET, 0));
+    c.tick();
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), Some("advisory_changed".to_string()))]);
+}
+
+/// An entry that is cut off names nothing, so it may be the one about any crate.
+#[test]
+fn a_cut_off_entry_ends_no_alert_about_a_part_that_is_there() {
+    let c = case(Policy::Warn, KNOWN);
+    let url = project(&c.dir.0, &[VULNERABLE], "");
+    c.built(&url);
+    c.tick();
+    let open = [("RUSTSEC-2026-0707".to_string(), None)];
+    let cut_off = || {
+        let broken = copy(&c.dir.0, &["RUSTSEC-2099-0001", "RUSTSEC-2099-0002", "RUSTSEC-2099-0003", "RUSTSEC-2026-0707"], 0);
+        std::fs::write(broken.join("crates.io/RUSTSEC-2026-0707.json"), r#"{"id":"RUSTSEC-2026-0707","affec"#).unwrap();
+        broken
+    };
+    publish(&c.dir.0, &cut_off());
+    c.tick();
+    assert_eq!(c.alerts(), open);
+    let conn = &c.server.state.conn;
+    assert!(known::taken_back(&conn.lock().unwrap()).unwrap().is_empty());
+    let now = |job: &str| store::reports(&conn.lock().unwrap(), job).unwrap().unwrap();
+    let first: String = conn.lock().unwrap().query_row("SELECT id FROM jobs", [], |r| r.get(0)).unwrap();
+    assert!(now(&first).1.is_none(), "the verdict stays: {:?}", now(&first).1);
+    // A build without the crate ends it all the same: that needs no advisory.
+    let conn_ = conn.lock().unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let columns: Vec<String> = conn_.prepare("SELECT name FROM pragma_table_info('jobs') WHERE name <> 'id'").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+    let columns = columns.join(",");
+    conn_.execute(&format!("INSERT INTO jobs (id, {columns}) SELECT ?1, {columns} FROM jobs"), [&id]).unwrap();
+    let whole = c.guard.check_whole(&Inventory { components: vec![krate("itoa", "1.0.11")], failed: vec![] }, Policy::Warn, &[], crate::clock::unix_now());
+    let ready = store::Ready::new(&whole.report, &[krate("itoa", "1.0.11")]).unwrap();
+    store::put(&conn_, &id, &store::program(&url, None, None), &ready, &whole.remember).unwrap();
+    drop(conn_);
+    c.tick();
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), Some("rebuilt".to_string()))]);
+}
+
+/// Which build is the newest follows the order of the builds and not the clock,
+/// and one that comes while another goes is seen.
+#[test]
+fn the_newest_build_is_the_last_one_whatever_the_clock_says() {
+    let c = case(Policy::Warn, KNOWN);
+    let conn = &c.server.state.conn;
+    let build = |krate, id: &str| {
+        let mut j = job(&project(&c.dir.0, &[krate], ""));
+        j.id = id.into();
+        c.run_job(j);
+    };
+    let set = |sql: &str| conn.lock().unwrap().execute(sql, []).unwrap();
+    let (older, newer, third) = ("ffffffff-0000-4000-8000-000000000000", "00000000-0000-4000-8000-000000000000", "00000000-0000-4000-8000-000000000001");
+    build(FIXED, older);
+    build(VULNERABLE, newer);
+    set("UPDATE guard_jobs SET project = 'https://example.org/p'");
+    // The clock went back between the two.
+    set("UPDATE jobs SET status = 'done', error_msg = NULL, finished_at = CASE WHEN id LIKE 'f%' THEN '2026-12-30T12:00:00+00:00' ELSE '2026-12-29T12:00:00+00:00' END");
+    c.tick();
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), None)]);
+    // One goes, one comes: the same number of builds, and the same newest end.
+    build(FIXED, third);
+    set(&format!("DELETE FROM guard_jobs WHERE job_id = '{older}'"));
+    set("UPDATE guard_jobs SET project = 'https://example.org/p'");
+    set(&format!("UPDATE jobs SET status = 'done', error_msg = NULL, finished_at = '2026-12-29T12:00:00+00:00' WHERE id = '{third}'"));
+    set(&format!("UPDATE jobs SET finished_at = '2026-12-30T12:00:00+00:00' WHERE id = '{newer}'"));
+    c.tick();
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), Some("rebuilt".to_string()))]);
+}
+
+/// An error of the database is no answer about a build: it is asked again.
+#[test]
+fn a_list_that_the_database_did_not_give_is_asked_for_again() {
+    let c = case(Policy::Warn, NOT_YET);
+    c.built(&project(&c.dir.0, &[VULNERABLE], ""));
+    c.tick();
+    let conn = &c.server.state.conn;
+    publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));
+    conn.lock().unwrap().execute_batch("ALTER TABLE guard_lists RENAME COLUMN components TO away").unwrap();
+    c.tick();
+    assert!(c.alerts().is_empty());
+    conn.lock().unwrap().execute_batch("ALTER TABLE guard_lists RENAME COLUMN away TO components").unwrap();
+    c.tick();
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), None)]);
+}
+
+/// A last day that is over stays over when the clock goes back.
+#[test]
+fn an_exception_that_is_over_does_not_come_back_with_the_clock() {
+    let c = case(Policy::Warn, KNOWN);
+    let url = project(&c.dir.0, &[VULNERABLE], "");
+    c.built(&url);
+    let conn = &c.server.state.conn;
+    let e = Exception { advisory: "RUSTSEC-2026-0707".into(), component: "fips204".into(), version: "0.5.1".into(), reason: "not on our target".into(), until: crate::clock::today(), by_admin: false };
+    exceptions::add(&conn.lock().unwrap(), c.server.token, &store::program(&url, None, None), &e).unwrap();
+    c.tick();
+    assert!(c.alerts().is_empty());
+    let until = |day: String| conn.lock().unwrap().execute("UPDATE guard_exceptions SET until = ?1", [day]).unwrap();
+    until(in_days(-1));
+    c.tick();
+    let open = [("RUSTSEC-2026-0707".to_string(), None)];
+    assert_eq!(c.alerts(), open);
+    // The same as a clock that stands a day or more earlier.
+    until(in_days(1));
+    c.tick();
+    assert_eq!(c.alerts(), open);
+    assert!(!exceptions::list(&conn.lock().unwrap(), None).unwrap()[0].active);
+}
+
+/// A version is named as the way out only when the data say nothing bad of it.
+#[test]
+fn the_repair_named_is_not_vulnerable_itself() {
+    let root = Dir::new();
+    let i = |v: &str| json!({ "introduced": v });
+    let f = |v: &str| json!({ "fixed": v });
+    let dir = made_up(&root.0, &[
+        ("T-1", of_crate("half", json!([i("0"), f("1.0.1")]))),
+        ("T-2", of_crate("half", json!([i("0")]))),
+        ("T-3", of_crate("branches", json!([i("0"), f("0.3.24"), i("0.4.0"), f("0.4.2")]))),
+        ("T-4", of_crate("branches", json!([i("0"), f("0.4.0")]))),
+        ("T-5", of_crate("later", json!([i("0"), f("1.1.0")]))),
+        ("T-6", of_crate("later", json!([i("1.1.0"), f("1.2.0")]))),
+        ("T-7", of_crate("later", json!([i("0"), f("1.2.0")]))),
+    ]);
+    let guard = Guard::open(settings(Policy::Deny, publish(&root.0, &dir)));
+    let of = |name: &str, v: &str| guard.check(&Inventory { components: vec![krate(name, v)], failed: vec![] }, Policy::Deny, &[], crate::clock::unix_now());
+    let half = of("half", "1.0.0");
+    assert!(half.findings.iter().all(|f| f.update_to.is_none()), "{:?}", half.findings);
+    let said = refusal(&half).unwrap();
+    assert!(!said.contains("update it") && said.contains("no version is known that repairs all of it; repaired alone: T-1 in 1.0.1"), "{said}");
+    assert!(refusal(&of("branches", "0.3.0")).unwrap().contains("update it to 0.4.2 or newer"));
+    assert!(refusal(&of("later", "1.0.0")).unwrap().contains("update it to 1.2.0 or newer"));
+}
+
+/// `KOVAL_GUARD_COPY=<copy>`: the longest lock file that is taken, all of it the
+/// crate about which the most is known, through a verdict, the database and a
+/// comparison of finished builds.
+#[test]
+#[ignore = "a measurement; needs a downloaded copy"]
+fn the_worst_lock_file() {
+    let Some(copy) = std::env::var_os("KOVAL_GUARD_COPY") else { return };
+    let c = case(Policy::Warn, NOT_YET);
+    let guard = test_guards::set(&c.server.state.conn, settings(Policy::Warn, copy.into()));
+    let db = guard.database();
+    let db = db.as_ref().as_ref().unwrap();
+    let mut names: std::collections::BTreeMap<&str, usize> = Default::default();
+    db.all().iter().flat_map(|a| &a.affected).filter(|f| f.ecosystem == "crates.io").for_each(|f| *names.entry(&f.name).or_default() += 1);
+    let name = names.iter().max_by_key(|n| n.1).unwrap().0.to_string();
+    let memory = || std::fs::read_to_string("/proc/self/status").unwrap().lines().filter(|l| l.starts_with("VmHWM")).map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<String>();
+    let spelled = |i: usize| name.char_indices().map(|(at, ch)| if i >> at & 1 == 1 { ch.to_ascii_uppercase() } else { ch }).collect::<String>();
+    type Make<'a> = &'a dyn Fn(usize) -> Component;
+    let kinds: [(&str, Make); 4] = [
+        ("one version", &|i| krate(&name, &format!("1.0.0+{i}"))),
+        ("many versions", &|i| krate(&name, &format!("{}.0.{}", i % 50, i / 50))),
+        ("many spellings", &|i| krate(&spelled(i), &format!("{}.0.{}-a", i % 50, i / 50))),
+        ("from git", &|i| Component { source: Source::Git { repository: "https://github.com/bytecodealliance/wasmtime".into(), commit: format!("{i:040x}") }, ..krate(&name, &format!("{}.0.{}", i % 50, i / 50)) }),
+    ];
+    println!("WORST before: {}", memory());
+    for (what, make) in kinds {
+        let components: Vec<Component> = (0..20_000).map(make).collect();
+        let start = std::time::Instant::now();
+        let whole = guard.check_whole(&Inventory { components: components.clone(), failed: vec![] }, Policy::Warn, &[], db.fetched_unix);
+        let checked = start.elapsed();
+        let ready = store::Ready::new(&whole.report, &components).unwrap();
+        let rows: usize = whole.remember.iter().map(|k| k.findings.len()).sum();
+        let id = c.built(&project(&c.dir.0, &[FIXED], ""));
+        let start = std::time::Instant::now();
+        let conn = c.server.state.conn.lock().unwrap();
+        store::put(&conn, &id, &store::program(&format!("https://example.org/{}", what.replace(' ', "-")), None, None), &ready, &whole.remember).unwrap();
+        drop(conn);
+        println!("WORST {name}, {what}: {} findings, {} problems, {rows} remembered; checked in {checked:?}, database held {:?}, {}", whole.report.findings_count, whole.problems.iter().count(), start.elapsed(), memory());
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let longest = scope.spawn(|| {
+                let mut longest = std::time::Duration::ZERO;
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    let start = std::time::Instant::now();
+                    drop(c.server.state.conn.lock().unwrap());
+                    longest = longest.max(start.elapsed());
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                }
+                longest
+            });
+            let start = std::time::Instant::now();
+            alerts::tick(&guard, &c.server.state.conn).unwrap();
+            let took = start.elapsed();
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            println!("WORST {what}: finished builds compared in {took:?}, longest wait for the database {:?}, {} alerts, {}", longest.join().unwrap(), c.alerts().len(), memory());
+        });
+    }
 }
