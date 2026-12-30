@@ -1117,6 +1117,36 @@ fn installer_does_not_read_the_settings_of_curl() {
     }
 }
 
+/// The installer says what it sends before it does; with KOVAL_PROBE_SHOW=1 the file is seen first, and only a yes
+/// sends it.
+#[test]
+fn installer_says_what_it_sends_and_can_be_told_to_ask_first() {
+    let asked = |r: &Run| r.requests.iter().any(|p| p.starts_with("/forge/install"));
+    let show = |s: String| s.replacen("# >>> what is sent\n", "# >>> what is sent\nKOVAL_PROBE_SHOW=1\n", 1);
+    for shell in shells_and_bash() {
+        let r = Machine::new(shell).run(Served::of(&good()), &[]);
+        let (said, sent) = (r.out.find("--> Sending to "), r.out.find("--> Requesting optimal build"));
+        assert!(r.ok && asked(&r) && said.is_some() && said < sent && r.out.contains("no serial numbers"), "{shell:?}: {}", r.out);
+
+        for (typed, goes) in [("n\n", false), ("\n", false), ("y\nn\n", true)] { // the second no: not for all users
+            let m = Machine::new(shell);
+            let r = m.run_in_a_terminal(Served::of(&good()), typed, show);
+            assert!(r.out.contains("Send this to "), "{shell:?} {typed:?}: {}", r.out);
+            assert_eq!((asked(&r), r.ok), (goes, goes), "{shell:?} {typed:?}: {}", r.out);
+            if !goes {
+                assert!(r.out.contains("Nothing was sent and nothing was installed."), "{shell:?}: {}", r.out);
+                m.assert_untouched("a no");
+            }
+        }
+
+        // Nobody can be asked: nothing goes.
+        let m = Machine::new(shell);
+        let r = m.run_edited(Served::of(&good()), &[], |s| show(s).replace("/dev/tty", "/nonexistent/tty"));
+        assert!(!r.ok && !asked(&r) && r.out.contains("needs a terminal"), "{shell:?}: {}", r.out);
+        m.assert_untouched("no terminal");
+    }
+}
+
 /// Only the fields of the answer itself count, not those of the objects inside it.
 #[test]
 fn installer_reads_the_status_of_the_job_and_not_of_its_parts() {

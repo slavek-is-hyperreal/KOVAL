@@ -627,6 +627,30 @@ msgid "    Ctrl+C ends the longer measurements and continues with the quick ones
 msgstr "    Ctrl+C kończy dłuższe pomiary i zostawia szybkie."
 
 #: core/server/src/assets/install.sh
+msgid "--> Sending to %s: processor, caches, RAM, graphics card and its driver, disk speed, kernel version, measurements."
+msgstr "--> Wysyłam do %s: procesor, cache, RAM, kartę graficzną i jej sterownik, szybkość dysku, wersję jądra, pomiary."
+
+#: core/server/src/assets/install.sh
+msgid "    No names of people or of this computer, and no serial numbers. The server keeps it with the build."
+msgstr "    Bez nazw ludzi i tego komputera, bez numerów seryjnych. Serwer trzyma to razem z budowaniem."
+
+#: core/server/src/assets/install.sh
+msgid "Error: KOVAL_PROBE_SHOW=1 needs a terminal to ask on. Nothing was sent."
+msgstr "Błąd: KOVAL_PROBE_SHOW=1 potrzebuje terminala, żeby zapytać. Nic nie wysłano."
+
+#: core/server/src/assets/install.sh
+msgid "Send this to %s? [y/N] "
+msgstr "Wysłać to do %s? [t/N] "
+
+#: core/server/src/assets/install.sh
+msgid "Nothing was sent and nothing was installed."
+msgstr "Nic nie wysłano i nic nie zainstalowano."
+
+#: core/server/src/assets/install.sh
+msgid "    To see the whole file first: KOVAL_PROBE_SHOW=1"
+msgstr "    Żeby najpierw zobaczyć cały plik: KOVAL_PROBE_SHOW=1"
+
+#: core/server/src/assets/install.sh
 msgid "--> Requesting optimal build from Koval Server..."
 msgstr "--> Proszę serwer Koval o program dla tego komputera..."
 

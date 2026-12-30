@@ -29,7 +29,7 @@
 <li>Paste the line into a terminal on your Linux computer. It looks like this, with the address of that server and of the program:
 <pre tabindex="0" role="region" aria-label="The line to paste">curl -fsS 'https://SERVER/install/PROGRAM' | sh</pre></li>
 <li>Type the code. The installer shows who made it. That person will see what kind of computer you have.</li>
-<li>Wait. Your computer is measured, and the server builds the program for it. A small program takes minutes, a large one much longer.</li>
+<li>Wait. Your computer is measured, and the server builds the program for it. The server gets: processor, caches, RAM, graphics card and its driver, disk speed, kernel version and the measurements. No names of people or of the computer, and no serial numbers. With <code>KOVAL_PROBE_SHOW=1</code> the installer shows the whole file first and asks. A small program takes minutes, a large one much longer.</li>
 </ol>
 <p>The program goes into your home folder, into <code>~/.local/bin</code>. The installer asks, with a list, before it replaces anything it did not put there itself.</p>
 <p>A line that ends in <code>| sh</code> runs whatever that server sends. Use it only with a server whose owner you know. You can also save the file first and read it.</p>
