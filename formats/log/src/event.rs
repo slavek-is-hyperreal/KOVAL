@@ -341,6 +341,8 @@ events! {
     GuardAlertClosed { alert: Ident } => "guard.alert_closed", Ordinary, After;
     /// New data no longer say what was found here: the advisory.
     GuardTakenBack { advisory: Ident } => "guard.taken_back", Lasting, After;
+    /// The server's own images hold something with a known vulnerability and a repair.
+    GuardServerAlert { advisory: Ident } => "guard.server_alert", Lasting, After;
     /// An advisory was accepted for a time: the number of the exception.
     GuardAllowed { exception: Ident } => "guard.allowed", Lasting, Gate;
     GuardAllowEnded { exception: Ident } => "guard.allow_ended", Lasting, Always;
@@ -496,6 +498,7 @@ impl Event {
             GuardAlert { .. } => "a built program has a known advisory",
             GuardAlertClosed { .. } => "an alert about a built program is over",
             GuardTakenBack { .. } => "the source took back an advisory about a part that is used here",
+            GuardServerAlert { .. } => "what the server itself runs has a known vulnerability with a repair",
             GuardAllowed { .. } => "a known advisory was accepted for a time",
             GuardAllowEnded { .. } => "the acceptance of a known advisory was withdrawn",
             BreakGlass {} => "a break-glass token was made",
@@ -565,7 +568,7 @@ impl Event {
             FactorDenied { why } => (r.why, r.result) = (word(why.word()), word("refused")),
             FactorRemoved { grant } | FactorCode { grant } | FactorCodeTried { grant } | FactorCodeForeign { grant } | CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
             InvitationMade { grant } | InvitationWithdrawn { grant } | RequestMade { grant } | RequestClosed { grant } => r.grant = Some(*grant),
-            GuardVerdict { verdict: what } | GuardAlert { alert: what } | GuardAlertClosed { alert: what } | GuardTakenBack { advisory: what } => r.what = text(what),
+            GuardVerdict { verdict: what } | GuardAlert { alert: what } | GuardAlertClosed { alert: what } | GuardTakenBack { advisory: what } | GuardServerAlert { advisory: what } => r.what = text(what),
             GuardAllowed { exception } | GuardAllowEnded { exception } => r.what = text(exception),
             PasswordWrong {} | BreakGlass {} | RolesRefused {} => {}
             RolesLoaded { sha384, .. } => r.sha384 = sha384.as_ref().and_then(dig),

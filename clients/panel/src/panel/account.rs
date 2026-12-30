@@ -65,6 +65,15 @@ impl State {
         self
     }
 
+    /// The language of the screens that have two.
+    pub fn lang(&self) -> koval_client::lang::Lang {
+        self.log.lang()
+    }
+
+    pub fn other_language(&mut self) {
+        self.log.other_language();
+    }
+
     /// Back to the builds.
     pub fn leave(&mut self) {
         self.screen = Screen::Builds;
@@ -101,9 +110,9 @@ pub(super) fn changes(a: &str) -> bool {
 }
 
 /// Marks a change in progress until dropped, also when the request is given up.
-struct Busy<'a>(&'a Session);
+pub(super) struct Busy<'a>(&'a Session);
 impl<'a> Busy<'a> {
-    fn new(s: &'a Session) -> Self {
+    pub(super) fn new(s: &'a Session) -> Self {
         s.inner.lock().unwrap().account.busy = true;
         Busy(s)
     }
@@ -143,7 +152,7 @@ impl Session {
 
 impl Panel {
     /// One call of koval-client with this session's own token.
-    async fn ask<T: Send + 'static>(&self, s: &Session, f: impl FnOnce(&ApiClient) -> Res<T> + Send + 'static) -> Res<T> {
+    pub(super) async fn ask<T: Send + 'static>(&self, s: &Session, f: impl FnOnce(&ApiClient) -> Res<T> + Send + 'static) -> Res<T> {
         let token = self.token(s).await?;
         let url = self.koval.base().to_string();
         let unwritten = Arc::<std::sync::atomic::AtomicBool>::default();

@@ -52,7 +52,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("events_check", "log check (exit 0 whole, 20 broken or nothing to check)", &["folder", "result", "classes", "broken", "unfinished"]),
     ("hardware_profile", "probe", &["profile"]),
     ("build_plan", "plan", &["project", "git_ref", "commit", "submodules", "fetch", "backend", "build_system", "job_type", "target", "sandbox", "image", "plugins", "toolchain", "source_date_epoch", "flags", "settings", "recipe", "cache_defines", "swarog", "link_rules", "time_travel", "cache", "warnings", "guard"]),
-    ("guard_status", "guard status", &["policy", "database", "last_update", "builds_compared_at", "builds_without_list", "open_alerts", "taken_back"]),
+    ("guard_status", "guard status", &["policy", "database", "last_update", "builds_compared_at", "builds_without_list", "open_alerts", "taken_back", "server"]),
     ("guard_check", "guard check (exit 5 when the policy would refuse the build)", &["project", "git_ref", "commit", "guard"]),
     ("guard_alerts", "guard alerts", &["count", "alerts"]),
     ("guard_exception", "guard allow", &["id", "project", "package", "binary", "advisory", "component", "version", "reason", "until", "made_at", "by_admin", "active", "ended_why", "given_by"]),

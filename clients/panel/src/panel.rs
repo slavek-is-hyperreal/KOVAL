@@ -81,8 +81,7 @@ struct Inner {
     /// Counts the user's actions: a late answer must not change a screen they have left.
     nav: u64,
     account: account::State,
-    /// The alerts on the Guard screen.
-    alerts: Vec<schema::guard::GuardAlert>,
+    guard: guard::State,
     /// Follows the login, then the screen. Only one of them exists at a time.
     task: Task,
 }
@@ -139,8 +138,8 @@ pub(crate) fn logged_out(error: &str) -> Patch {
         "authed" => false, "screen" => "", "stage" => "", "title" => "hardware-aware builds", "who" => "",
         "user_code" => "", "login_url" => "", "d_proj" => "", "d_ref" => "", "d_info" => "", "d_recipe" => "", "d_st" => "", "d_title" => "", "d_error" => "",
         "cancel" => "", "error" => error, "d_guard" => "", "d_guard_bad" => "",
-        "gd_alerts" => Vec::<String>::new(), "gd_head" => "", "gd_note" => "", "gd_state" => "", "gd_state_bad" => "",
     });
+    p.extend(guard::empty());
     p
 }
 
@@ -163,7 +162,7 @@ impl Panel {
         if all.len() >= MAX_SESSIONS && !all.contains_key(&id) {
             return None;
         }
-        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), alerts: vec![], task: Task::default() };
+        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), guard: Default::default(), task: Task::default() };
         let s = Arc::new(Session { id, inner: Arc::new(Mutex::new(inner)), refresh: Default::default() });
         all.insert(id, s.clone());
         Some(s)
@@ -194,7 +193,7 @@ impl Panel {
             let mut i = s.inner.lock().unwrap();
             i.last_event = Instant::now();
             // no second change while one is still being answered
-            if i.account.busy && account::changes(&ev.action) {
+            if i.account.busy && (account::changes(&ev.action) || guard::changes(&ev.action)) {
                 return None;
             }
             i.nav += 1;
@@ -215,7 +214,7 @@ impl Panel {
             "cancel" => Ok(patch! { "cancel" => "sure" }),
             "cancel_no" => Ok(patch! { "cancel" => "ask" }),
             "cancel_yes" => self.cancel(&s).await,
-            a if guard::is_action(a) => self.guard(&s, a).await,
+            a if guard::is_action(a) => self.guard(&s, a, &ev.state).await,
             a if account::is_action(a) => self.account(&s, a, &ev.state).await,
             a => self.open_build(&s, a).await,
         };
@@ -314,7 +313,11 @@ impl Panel {
         s.inner.lock().unwrap().login = login;
         let me: Whoami = self.koval.get("/whoami", Some(&self.token(s).await?)).await?;
         let audits = me.rights.get("audit.read").is_some_and(|scope| scope == "all");
-        s.inner.lock().unwrap().account = account::State::new(me.is_admin).auditing(audits);
+        {
+            let mut i = s.inner.lock().unwrap();
+            i.account = account::State::new(me.is_admin).auditing(audits);
+            i.guard = guard::State::new(&me.rights);
+        }
         let mut p = logged_out("");
         p.extend(self.show_list(s, true).await?);
         p.extend(patch! { "is_admin" => me.is_admin, "audits" => audits, "audits_only" => audits && !me.is_admin, "authed" => true, "who" => view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 24) });
@@ -458,7 +461,7 @@ impl Panel {
     async fn status_patch(&self, s: &Session, job: &JobSummary) -> Res<(Patch, bool)> {
         let st = self.koval.status(&job.id, &self.token(s).await?).await?;
         let mut p = view::build(job, &st, now());
-        p.extend(guard::facts(&st));
+        p.extend(guard::facts(&st, s.inner.lock().unwrap().account.lang()));
         let done = view::is_final(&st.status.status);
         if done {
             p.extend(patch! { "cancel" => "" });

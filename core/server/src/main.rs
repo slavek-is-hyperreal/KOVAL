@@ -476,7 +476,10 @@ async fn serve(args: Vec<String>) {
         tokio::spawn(m.clone().run(shared_conn.clone()));
     }
 
-    guard::alerts::watch(guard, shared_conn.clone());
+    guard::alerts::watch(guard.clone(), shared_conn.clone());
+    // Without a sandbox that is set up there is nothing to look at.
+    let places = sandbox::Config::from_env().map(|c| guard::selfwatch::Places::of(&c)).unwrap_or_default();
+    guard::selfwatch::watch(guard, places, shared_conn.clone());
     write_the_log(logbook.clone(), shared_conn.clone(), engine);
     stop_on_signal(logbook, shared_conn.clone());
 

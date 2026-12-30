@@ -6,7 +6,8 @@
 //! - [`store`]: verdicts and part lists in the database;
 //! - [`exceptions`]: what is accepted for a time, and by whom;
 //! - [`alerts`]: known advisories in what was already built;
-//! - [`known`]: what the data once said about parts here and say no more.
+//! - [`known`]: what the data once said about parts here and say no more;
+//! - [`selfwatch`]: what this server itself runs.
 
 use crate::advisories::check::{self, Basis, DbState, Finding, Kind, Policy, Report, Rules, Settings, Verdict, Why};
 use crate::advisories::components::{Component, Inventory, Source};
@@ -17,13 +18,14 @@ use crate::queue::Job;
 use rusqlite::Connection;
 use schema::guard::{GuardAllowed, GuardDatabase, GuardFinding, GuardPart, GuardReport, GuardUpdate, GUARD_SCHEMA};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 pub mod alerts;
 pub mod exceptions;
 pub mod known;
+pub mod selfwatch;
 pub mod store;
 
 /// A list in a report; `refused` and the counts are of all of them.
@@ -39,8 +41,13 @@ pub struct Guard {
     pub settings: Settings,
     loaded: RwLock<Loaded>,
     seen: Mutex<Option<Seen>>,
-    /// What the stored builds were last compared with, and when.
+    /// The data all stored builds were last compared with, and when. Not when a
+    /// single program was: that would tell everybody when somebody builds.
     compared: Mutex<Option<(String, String)>>,
+    /// What each program was last compared by.
+    marks: Mutex<HashMap<(i64, schema::guard::GuardProgram), alerts::Mark>>,
+    /// What the server itself runs.
+    pub server: selfwatch::Watched,
 }
 
 /// A verdict with nothing cut off.
@@ -102,7 +109,7 @@ impl Guard {
     /// Reads the copy once, so that the first job is judged by it.
     pub fn open(settings: Settings) -> Guard {
         let missing = DbError::Missing("not read yet".to_string());
-        let guard = Guard { settings, loaded: RwLock::new(Arc::new(Err(missing))), seen: Mutex::default(), compared: Mutex::default() };
+        let guard = Guard { settings, loaded: RwLock::new(Arc::new(Err(missing))), seen: Mutex::default(), compared: Mutex::default(), marks: Mutex::default(), server: Default::default() };
         guard.refresh();
         guard
     }
@@ -142,11 +149,7 @@ impl Guard {
 
     /// [`Guard::check`] with every finding, and what could not be decided.
     pub(crate) fn check_whole(&self, inventory: &Inventory, policy: Policy, allowed: &[Exception], now_unix: i64) -> Whole {
-        let rules = Rules { policy, max_age_days: self.settings.max_age_days, now_unix, allowed, only_admins: self.settings.floor == Policy::Deny };
-        let loaded = self.database();
-        let report = check::check_by(inventory, loaded.as_ref().as_ref(), &rules, &check::NoHistory);
-        let undecided = report.not_compared.iter().filter(|n| lacks_data(n.why)).map(|n| n.component.name.clone()).collect();
-        Whole { report: said(&report, allowed, loaded.as_ref().as_ref().ok()), undecided }
+        check_with(&self.settings, self.database().as_ref().as_ref(), inventory, policy, allowed, now_unix)
     }
 
     /// The state of the data, as `koval guard status` shows it.
@@ -164,6 +167,14 @@ impl Guard {
     pub fn compared_at(&self) -> Option<String> {
         self.compared.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|c| c.1.clone())
     }
+}
+
+/// A list of parts against these data.
+fn check_with(settings: &Settings, data: Result<&Database, &DbError>, inventory: &Inventory, policy: Policy, allowed: &[Exception], now_unix: i64) -> Whole {
+    let rules = Rules { policy, max_age_days: settings.max_age_days, now_unix, allowed, only_admins: settings.floor == Policy::Deny };
+    let report = check::check_by(inventory, data, &rules, &check::NoHistory);
+    let undecided = report.not_compared.iter().filter(|n| lacks_data(n.why)).map(|n| n.component.name.clone()).collect();
+    Whole { report: said(&report, allowed, data.ok()), undecided }
 }
 
 /// `[guard]` of `koval.toml` or of a recipe. A file can only make the policy
@@ -344,7 +355,7 @@ fn url(id: &str) -> String {
 /// The version that ends all the findings of one part that have an end.
 fn update_to(findings: &[Finding], of: &Finding) -> Option<String> {
     let scheme = match of.component.source {
-        Source::CratesIo | Source::Git { .. } => Scheme::Semver,
+        Source::CratesIo | Source::Git { .. } | Source::Path | Source::Own => Scheme::Semver,
         Source::Debian { .. } => Scheme::Debian,
         _ => return None,
     };
