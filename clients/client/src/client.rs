@@ -426,6 +426,14 @@ fn read_as<R: DeserializeOwned>(v: serde_json::Value) -> Result<R, KovalError> {
     serde_json::from_value(v).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("failed to parse response JSON: {e}", e)))
 }
 
+/// The server says this one in English only.
+fn crowded(reason: Option<&str>, e: KovalError) -> KovalError {
+    match reason {
+        Some("crowded") => e.shown_as(text!("too many tries in your name within a minute. Wait a minute. If they were not yours, somebody else is signed in as you: sign out everywhere at your identity provider")),
+        _ => e,
+    }
+}
+
 /// `limit`: see [`answer`].
 fn parse<R: DeserializeOwned>(resp: Response, limit: Limit) -> Result<R, KovalError> {
     // Read first: a body cut off on the way is a network fault, not an answer
@@ -711,7 +719,7 @@ impl ApiClient {
             Some("wait") => Ok(Opened::Wait(answer["wait"].as_u64().unwrap_or(15))),
             Some("clock") => Ok(Opened::Clock(answer["ahead"].as_i64().unwrap_or(0))),
             Some("proof") => Ok(Opened::NotKnown),
-            _ => Err(KovalError::from_http(status, &said, None)),
+            reason => Err(crowded(reason, KovalError::from_http(status, &said, None))),
         }
     }
 
@@ -807,7 +815,7 @@ impl ApiClient {
             Some("wait") => Ok(Added::Wait(answer["wait"].as_u64().unwrap_or(15))),
             Some("clock") => Ok(Added::Clock(answer["ahead"].as_i64().unwrap_or(0))),
             reason => {
-                let no = KovalError::from_http(status, &said, None).without_secret(code);
+                let no = crowded(reason, KovalError::from_http(status, &said, None).without_secret(code));
                 // Something on the way may answer in the server's place and know
                 // nothing; and after a 500 the server itself does not know.
                 let its_own = reason.is_some() || answer["code"].as_str().is_some_and(|c| c.starts_with("KV-"));
@@ -861,6 +869,14 @@ impl ApiClient {
 mod tests {
     use super::*;
     use crate::token::StaticToken;
+
+    #[test]
+    fn too_many_tries_are_said_in_the_persons_language() {
+        let e = || KovalError::from_http(429, r#"{"schema":1,"code":"KV-R0001","reason":"crowded","message":"Too many"}"#, None);
+        let pl = crate::lang::Lang::find("pl").unwrap();
+        assert!(crowded(Some("crowded"), e()).message_text().show(pl).contains("wyloguj się wszędzie"));
+        assert_eq!(crowded(Some("wait"), e()).message_text().show(pl), e().message_text().show(pl));
+    }
 
     #[test]
     fn status_view_parses_server_shape() {

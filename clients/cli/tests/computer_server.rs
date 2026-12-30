@@ -597,6 +597,25 @@ fn the_helper_is_private_before_it_is_told_anything() {
     child.wait().unwrap();
 }
 
+/// The staying process behind `socket` signs `GET /acts` for this token.
+fn signed_by(socket: &Path, token: &str) -> String {
+    let digest = |b: &[u8]| koval_provenance::hex(&koval_provenance::digest::sha384(b));
+    let mut s = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    writeln!(s, "{}", json!({"sign": {"method": "GET", "path": "/acts", "body": digest(b""), "token": digest(token.as_bytes())}})).unwrap();
+    let mut answer = String::new();
+    BufReader::new(s).read_line(&mut answer).unwrap();
+    let v: Value = serde_json::from_str(&answer).unwrap();
+    v["proof"].as_str().unwrap_or_else(|| panic!("{v}")).to_string()
+}
+
+fn acts_with(port: u16, token: &str, proof: &str) -> String {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(s, "GET /acts HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\n{}: {proof}\r\nconnection: close\r\n\r\n", koval_provenance::proof::HEADER).unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).unwrap();
+    answer
+}
+
 /// A new part ends the one it takes the place of, and the end of the sign-in
 /// ends the parts at every server.
 #[test]
@@ -611,16 +630,20 @@ fn no_part_outlives_its_reason() {
     };
     added(&one, &laptop, first.port, "ada");
     unlock(&one, first.port, &[]);
+    // Two requests that the first part has signed: one is sent while it is
+    // open, one after another part has taken its place.
+    let token = one.provider.token("ada");
+    let (before, after) = (signed_by(&sockets()[0], &token), signed_by(&sockets()[0], &token));
+    assert!(acts_with(first.port, &token, &before).starts_with("HTTP/1.1 200"));
     // Another name of the same socket: it answers as long as its process lives.
     let old = laptop.0.join("old.sock");
     std::fs::hard_link(&sockets()[0], &old).unwrap();
-    assert!(std::os::unix::net::UnixStream::connect(&old).is_ok());
     unlock(&one, first.port, &["--read-only"]);
-    let gone = (0..20).any(|_| {
-        std::thread::sleep(Duration::from_millis(50));
-        std::os::unix::net::UnixStream::connect(&old).is_err()
-    });
-    assert!(gone, "the full part still has its process");
+    let answer = acts_with(first.port, &token, &after);
+    assert!(answer.starts_with("HTTP/1.1 403") && answer.contains("\"part\""), "the server still has the first part: {answer}");
+    // Once only: a process that waits would notice by this that it is replaced.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(std::os::unix::net::UnixStream::connect(&old).is_err(), "the first part still has its process");
     // With a part for reading an act is still asked for, as by any program.
     let asked = one.koval(&laptop, first.port, "ada", &["admin", "plugin", "policy", "--json"]).output().unwrap();
     assert!(String::from_utf8_lossy(&asked.stdout).contains("waiting"), "{asked:?}");
