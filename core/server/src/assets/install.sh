@@ -505,6 +505,33 @@ fi
 trap 'stopped INT 130' INT
 rm -f "${TMP_DIR}/measuring"
 
+# >>> what is sent
+# Nothing leaves the machine unsaid. Whoever sets KOVAL_PROBE_SHOW=1 sees the very file and is asked first.
+say "--> Sending to %s: processor, caches, RAM, graphics card and its driver, disk speed, kernel version, measurements." "${SERVER_URL}"
+say "    No names of people or of this computer, and no serial numbers. The server keeps it with the build."
+if [ "${KOVAL_PROBE_SHOW:-0}" = "1" ]; then
+    cat "$PROFILE_PATH"
+    printf '\n'
+    if ! (: < /dev/tty) 2>/dev/null; then
+        warn "Error: KOVAL_PROBE_SHOW=1 needs a terminal to ask on. Nothing was sent."
+        exit 1
+    fi
+    translate "Send this to %s? [y/N] "
+    # shellcheck disable=SC2059
+    printf -- "$T" "${SERVER_URL}" > /dev/tty
+    read -r CHOICE < /dev/tty || CHOICE=""
+    case "$CHOICE" in
+        y|Y|yes|t|T|tak) ;;
+        *)
+            say "Nothing was sent and nothing was installed."
+            exit 1
+            ;;
+    esac
+else
+    say "    To see the whole file first: KOVAL_PROBE_SHOW=1"
+fi
+# <<< what is sent
+
 # Send the profile to Koval server and get build status
 say "--> Requesting optimal build from Koval Server..."
 INSTALL_URL="${SERVER_URL}/forge/install?project={{PROJECT_Q}}&ref={{REF_Q}}${TARGET_QUERY}"
