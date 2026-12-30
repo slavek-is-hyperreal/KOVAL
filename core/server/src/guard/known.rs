@@ -118,9 +118,10 @@ pub fn has(conn: &Connection, part: &Component) -> Result<bool, rusqlite::Error>
 
 /// Removes what no build here has had for `days`: the newest builds are compared
 /// with all new data, so theirs is seen again and again. Counted back from the last
-/// time that anything was seen, for without new data nothing is.
+/// time that anything was seen, for without new data nothing is. A time that is
+/// still to come was written by a wrong clock and counts as now.
 pub fn forget(conn: &Connection, days: i64) -> Result<(), rusqlite::Error> {
-    conn.execute("UPDATE guard_known SET seen_at = ?1 WHERE seen_at IS NULL", [clock::now_stored()])?;
+    conn.execute("UPDATE guard_known SET seen_at = ?1 WHERE seen_at IS NULL OR seen_at > ?1", [clock::now_stored()])?;
     let last: Option<String> = conn.query_row("SELECT MAX(seen_at) FROM guard_known", [], |r| r.get(0))?;
     if let Some(last) = last.and_then(|l| clock::parse_stored(&l)) {
         conn.execute("DELETE FROM guard_known WHERE seen_at < ?1", [clock::stored(last - clock::secs(86_400 * days))])?;

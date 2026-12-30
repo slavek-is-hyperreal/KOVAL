@@ -466,8 +466,17 @@ pub fn clean_up(conn: &Mutex<Connection>, now: clock::Timestamp) -> Result<usize
     conn.execute("DELETE FROM guard_lists WHERE NOT EXISTS (SELECT 1 FROM guard_jobs WHERE list = digest)", [])?;
     conn.execute("DELETE FROM guard_alerts WHERE closed_at < ?1", [before(KEEP_CLOSED_DAYS)])?;
     conn.execute("DELETE FROM guard_known WHERE gone_at < ?1", [before(KEEP_DAYS)])?;
-    known::forget(&conn, KEEP_DAYS)?;
     Ok(gone.len())
+}
+
+/// Forgets what no build here has any more, by a clock that fits the data: far
+/// ahead of them everything would look old.
+pub fn forget_old(guard: &Guard, conn: &Mutex<Connection>) -> Result<(), rusqlite::Error> {
+    let data = guard.data();
+    if data.state != "ok" || data.stale {
+        return Ok(());
+    }
+    known::forget(&locked(conn), KEEP_DAYS)
 }
 
 /// Looks for a new copy and for changes, for as long as the server runs.
@@ -490,6 +499,9 @@ pub fn watch(guard: Arc<Guard>, conn: Arc<Mutex<Connection>>) {
                     Ok(0) => {}
                     Ok(n) => println!("Guard: removed the lists of parts of {n} old builds.\nGuard: usunięto listy części starych budowań: {n}."),
                     Err(e) => eprintln!("Guard: old lists of parts could not be removed: {e}"),
+                }
+                if let Err(e) = forget_old(&guard, &conn) {
+                    eprintln!("Guard: old findings could not be removed: {e}");
                 }
                 cleaned = Some(clock::today());
             }
