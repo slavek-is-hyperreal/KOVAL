@@ -241,6 +241,11 @@ fn image(conn: &Connection, store: Option<&Arc<Store>>, row: &Row, backend: &dyn
     if !m.language.as_ref().is_some_and(|l| l.fetch == ours.fetch && l.flags == ours.flags) {
         return Err(say(format!("{name} cannot build: it wants its flags or its dependencies in another way than this version of KOVAL gives them")));
     }
+    // What the server reads of a Cargo project, and nothing else, reaches the plugin.
+    let cargo_only = |l: &Language| l.detect.iter().all(|d| d.refuse.is_some() || d.file == "Cargo.toml") && l.options.iter().flatten().next().is_none();
+    if ours.fetch == "cargo" && !m.language.as_ref().is_some_and(cargo_only) {
+        return Err(say(format!("{name} cannot build: with dependencies by cargo this version of KOVAL knows projects with a Cargo.toml only, and no options of a plugin")));
+    }
     let wants = m.resources.as_ref().map_or(0, |r| r.min_memory_mib);
     if wants > u64::from(mem_mib) {
         return Err(say(format!("{name} needs {wants} MiB of memory, and a build gets {mem_mib} MiB on this server (KOVAL_FC_MEM_MIB)")));

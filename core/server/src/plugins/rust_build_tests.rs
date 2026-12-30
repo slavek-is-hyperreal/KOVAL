@@ -150,6 +150,40 @@ fn the_manifest_of_rust_says_what_it_can_do() {
     assert!(b.booted().is_empty());
 }
 
+/// Another plugin that builds Cargo projects, once the policy names it first.
+#[test]
+fn a_cargo_language_with_another_id() {
+    if no_bwrap() {
+        return;
+    }
+    let b = rust_of(&[""], &[]);
+    let enable = |version: &str, change: fn(&mut Value)| {
+        let (data, digest) = package_with("rust", version, &pairs()[0], |m| {
+            *m = serde_json::from_str(&m.to_string().replace("\"rust.", "\"acme.")).unwrap();
+            m["id"] = json!("acme");
+            change(m);
+        });
+        let name = format!("acme-{version}.kovalplugin");
+        b.w.put(&name, &data);
+        b.w.import(&name).unwrap();
+        b.w.act(PLUGIN, &digest, consent()).unwrap();
+        digest
+    };
+    let digest = enable("0.1.0", |_| {});
+    let id = b.builds();
+    assert_eq!((b.booted(), b.plugins_of(&id).len()), (vec!["rust image".to_string()], 0));
+    b.w.act("policy.write", "policy", json!({"policy": {"languages": ["acme"], "scanners": [], "every_file_scanned": false}})).unwrap();
+    let id = b.builds();
+    assert_eq!((b.booted()[1..].to_vec(), b.plugins_of(&id)), (vec![IMAGE.to_string()], vec![digest]));
+    let said = asked(&b, 2);
+    assert_eq!((said.detected.as_str(), said.fetched.as_deref(), said.return_only.as_deref()), ("Cargo.toml", Some("/run/in/vendor"), Some("fx")));
+    // What the server would not hand on is refused, and not passed over.
+    enable("0.1.1", |m| m["language"]["detect"].as_array_mut().unwrap().push(json!({"file": "BUILD.acme"})));
+    b.refuses("projects with a Cargo.toml only");
+    enable("0.1.2", |m| m["language"]["options"] = json!({"make_args": {"type": "strings", "max_items": 1}}));
+    b.refuses("no options of a plugin");
+}
+
 /// The words of the consent, and a plan with the plugin.
 #[test]
 fn a_rust_project_takes_the_plugin_rust() {

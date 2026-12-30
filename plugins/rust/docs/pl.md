@@ -11,7 +11,8 @@ cały workspace, wszystkie programy albo tylko te, o które poproszono.
   crates.io przed budowaniem; samo budowanie nie ma sieci.
 - **Co wraca:** gotowe programy; przy WebAssembly także leżące obok pliki `.js` i
   `.wgsl`.
-- **Budowanie z profilem** używa narzędzi do profili z tej wersji Rusta.
+- **Budowanie z profilem** działa. Profile scala serwer własnym `llvm-profdata`,
+  który musi być z tej wersji LLVM, co ten Rust.
 
 Wtyczka nie dodaje od siebie żadnej flagi procesora. Flagi i funkcje (features)
 cargo dla docelowej maszyny dobiera KOVAL, on też czyta potem gotowe programy.

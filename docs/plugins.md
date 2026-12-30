@@ -184,7 +184,9 @@ warning, and it is not cached.
 - What it still knows of Rust: how flags and features are computed, SWARog,
   `Cargo.toml` as far as it says what to build and which program goes back, and
   `Cargo.lock`: KOVAL itself fetches the crates, from crates.io only, with the
-  `cargo` of the server and not that of the plugin.
+  `cargo` of the server and not that of the plugin. The profiles of a
+  profile-guided build are merged by the server's `llvm-profdata` too
+  (`KOVAL_LLVM_PROFDATA`), so its LLVM must be that of the plugin's Rust.
 - **Which language a project is of:** the first that has one of its files. Asked
   are the languages that the policy names (`koval admin plugin policy --language`),
   in its order, then Rust and C, then the other plugins by their ids. So a new
@@ -193,7 +195,8 @@ warning, and it is not cached.
 - **A language with an id of its own** gets its flags and dependencies in one of
   the two ways that KOVAL has: `"flags": "cflags"` with `"fetch": "none"`, or
   `"flags": "rustflags"` with `"fetch": "cargo"`, for 64-bit and 32-bit x86 or the
-  targets of Rust. Others are refused. `plugins/example` is the smallest one: a
+  targets of Rust. Others are refused, and so is one of the second kind that
+  names another file than `Cargo.toml` or has options. `plugins/example` is the smallest one: a
   program of 60 lines and a manifest.
 
 **Making the plugins `c` and `rust`.** `plugins/c/build.sh` and

@@ -136,8 +136,9 @@ matching file of the images directory, or leaves it empty and says so. It never
 changes a line that is there: after adding or replacing images set
 `KOVAL_FC_KERNEL`, `KOVAL_FC_ROOTFS` and `KOVAL_FC_ROOTFS_C` in
 `/etc/koval/server.env` to your files and restart `koval.service`. Without a
-C/C++ image `KOVAL_FC_ROOTFS_C` stays empty. Builds need the kernel and the Rust
-image. While a name points to no file, every job fails with "sandbox not
+C/C++ image `KOVAL_FC_ROOTFS_C` stays empty. Builds need the kernel; those of a
+language also its image, or a [plugin](plugins.md#a-plugin-in-a-build) that builds
+it. While a name points to no file, every job fails with "sandbox not
 configured": the installer warns about such a line.
 
 - The service runs as `koval`. Its data lives in
