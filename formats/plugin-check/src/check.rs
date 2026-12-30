@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The most one file may have to be looked into, and all files of a package.
 const MAX_FILE: u64 = 512 << 20;
@@ -153,9 +154,10 @@ fn listed(root: &Path) -> Option<HashSet<String>> {
     (!set.is_empty()).then_some(set)
 }
 
-/// Whether the absolute `path` of the image names a file, following the links
-/// of the image inside the image.
-fn exists_in(root: &Path, path: &str) -> bool {
+/// The file that the absolute `path` of the image leads to, following the links
+/// of the image inside the image: its path below `root`, as [`spelled`]. `None`:
+/// there is no such file.
+fn resolve_in(root: &Path, path: &str) -> Option<String> {
     let mut parts: Vec<String> = path.split('/').rev().map(str::to_string).collect();
     let mut at = root.to_path_buf();
     let mut links = 0;
@@ -170,12 +172,12 @@ fn exists_in(root: &Path, path: &str) -> bool {
             }
             _ => at.push(&part),
         }
-        let Ok(meta) = std::fs::symlink_metadata(&at) else { return false };
+        let Ok(meta) = std::fs::symlink_metadata(&at) else { return None };
         if meta.is_symlink() {
             links += 1;
-            let Ok(target) = std::fs::read_link(&at) else { return false };
+            let Ok(target) = std::fs::read_link(&at) else { return None };
             if links > 40 {
-                return false;
+                return None;
             }
             let target = target.to_string_lossy().into_owned();
             if target.starts_with('/') {
@@ -186,7 +188,8 @@ fn exists_in(root: &Path, path: &str) -> bool {
             parts.extend(target.split('/').rev().map(str::to_string));
         }
     }
-    at.is_file()
+    let found = std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_file());
+    at.strip_prefix(root).ok().filter(|_| found).map(spelled)
 }
 
 /// What one file says, as findings of this plugin.
@@ -197,6 +200,9 @@ struct Look<'a> {
     hooks: Vec<(String, Option<u32>)>,
     /// Key ids whose secret files may not be inside.
     keys: &'a HashSet<String>,
+    /// The file of the image behind the manifest's `entry`, when that is a link
+    /// or stands below one.
+    entry: Option<String>,
     /// Bytes that may still be read.
     left: u64,
     /// Whether every file was read.
@@ -225,10 +231,11 @@ impl Look<'_> {
             add(finding(Level::Error, "private_key", name, ""));
         }
         // A scanner and whatever answers requests have no business outside.
-        let started = manifest.entry.as_ref().is_some_and(|e| name.strip_prefix("image") == Some(e.as_str()));
+        let inner = name.strip_prefix("image/");
+        let started = inner.is_some() && (inner == manifest.entry.as_deref().map(|e| e.trim_start_matches('/')) || inner == self.entry.as_deref());
         let answers = manifest.commands.iter().flatten().any(|c| c == "answer");
         let watched = started && (manifest.kind == PluginKind::Scanner || answers);
-        let seen = inspect::inspect(name, data);
+        let seen = inspect::inspect(name, data, started || in_bin);
         if language && package == Some(false) && (data.starts_with(b"\x7fELF") || inspect::is_script(name, data)) {
             add(warning("unpackaged", name, ""));
         }
@@ -367,6 +374,7 @@ fn why(unread: image::Unread) -> &'static str {
         Unread::NoTools => "no_tools",
         Unread::NoSandbox => "no_sandbox",
         Unread::TooLarge => "too_large",
+        Unread::Time => "time",
         Unread::Partly => "partly",
         Unread::Failed => "failed",
     }
@@ -390,7 +398,7 @@ impl Tree {
 
 /// Reads what is below `files` and in the unpacked images: in the child.
 fn read_all(manifest: &Manifest, files: &Path, work: &Path, trees: &[Tree], keys: &HashSet<String>, findings: &mut Findings) {
-    let mut look = Look { manifest, findings, hooks: Vec::new(), keys, left: MAX_READ, all: true };
+    let mut look = Look { manifest, findings, hooks: Vec::new(), keys, entry: None, left: MAX_READ, all: true };
     for (i, entry) in manifest.files.iter().enumerate() {
         let stored = files.join(i.to_string());
         match entry.role {
@@ -412,10 +420,11 @@ fn read_all(manifest: &Manifest, files: &Path, work: &Path, trees: &[Tree], keys
         let Some(role) = manifest.files.get(tree.index).map(|f| f.role) else { continue };
         let root = tree.root(work);
         look.all = true;
+        look.entry = manifest.entry.as_ref().filter(|_| role == Role::Rootfs).and_then(|e| resolve_in(&root, e));
         look.tree(&root, if role == Role::Rootfs { "image" } else { "drive" });
         complete &= tree.complete && look.all;
         if let (Some(started), Role::Rootfs, true) = (&manifest.entry, role, tree.complete) {
-            if !exists_in(&root, started) {
+            if look.entry.is_none() {
                 look.findings.add(finding(Level::Error, "entry_missing", started, ""));
             }
         }
@@ -441,16 +450,17 @@ fn read_all(manifest: &Manifest, files: &Path, work: &Path, trees: &[Tree], keys
 /// its number in the list. Reads of them only the head.
 fn unpack_all(manifest: &Manifest, files: &Path, work: &Path, room: &image::Room, findings: &mut Findings) -> Vec<Tree> {
     let mut trees = Vec::new();
+    let mut unpacker = image::Unpacker::new(room);
     for (i, entry) in manifest.files.iter().enumerate() {
         if !matches!(entry.role, Role::Rootfs | Role::Drive) {
             continue;
         }
         let stored = files.join(i.to_string());
         for found in image::hidden(&stored) {
-            findings.add(warning("not_judged", &entry.path, found));
+            findings.add(warning("not_judged", &entry.path, found).own());
         }
         let own = work.join(format!("image-{i}"));
-        let unpacked = std::fs::create_dir(&own).map_err(|_| image::Unread::Failed).and_then(|()| image::unpack(&stored, &own, room));
+        let unpacked = std::fs::create_dir(&own).map_err(|_| image::Unread::Failed).and_then(|()| unpacker.unpack(&stored, &own));
         let unread = match unpacked {
             Ok(partly) => {
                 trees.push(Tree { index: i, complete: partly.is_none() });
@@ -459,27 +469,27 @@ fn unpack_all(manifest: &Manifest, files: &Path, work: &Path, room: &image::Room
             Err(unread) => Some(unread),
         };
         if let Some(unread) = unread {
-            findings.add(warning("not_read", &entry.path, why(unread)));
+            findings.add(warning("not_read", &entry.path, why(unread)).own());
         }
     }
     trees
 }
 
 /// Reads everything in a limited child.
-fn read_limited(manifest: &Manifest, files: &Path, work: &Path, trees: &[Tree], keys: &HashSet<String>, findings: &mut Findings) {
-    let (said, good) = limited::run(|out| {
+fn read_limited(manifest: &Manifest, files: &Path, work: &Path, trees: &[Tree], keys: &HashSet<String>, time: Duration, findings: &mut Findings) {
+    let (said, good) = limited::run(time, |out| {
         let mut child = Findings { out: Some(out), ..Findings::default() };
         read_all(manifest, files, work, trees, keys, &mut child);
     });
-    findings.take(&said);
     if !good {
-        findings.add(warning("not_judged", "", "limit"));
+        findings.add(warning("not_judged", "", "limit").own());
     }
+    findings.take(&said);
 }
 
 fn contents(manifest: &Manifest, files: &Path, temp: &Path, keys: &HashSet<String>, findings: &mut Findings) {
     let trees = unpack_all(manifest, files, temp, &image::Room::default(), findings);
-    read_limited(manifest, files, temp, &trees, keys, findings);
+    read_limited(manifest, files, temp, &trees, keys, limited::WALL, findings);
 }
 
 fn examine(path: &Path, publishers: Option<&Publishers>, temp: &Path, older: Option<HashSet<Key>>) -> Result<Examined, Error> {
@@ -592,7 +602,7 @@ fn compare(new: &Manifest, old: &Manifest, findings: &mut Findings) {
                 == (&r.method, &r.path, r.answer, &r.needs, &r.job_access, &r.file, &r.select, &r.limits)
         };
         if !old.api.routes.iter().any(|o| same(&o)) {
-            add(Level::Warning, "new_route", &format!("{} {}", r.method, r.path));
+            add(Level::Warning, "new_route", &format!("{} {} ({})", r.method, r.path, r.answer.word()));
         }
     }
     // Every other part of the manifest that decides what the plugin is or does.
@@ -682,11 +692,13 @@ pub fn images(manifest: &Manifest, files: &Path, work: &Path, room: &image::Room
     (trees, findings.list)
 }
 
-/// The second step: reads the files and the unpacked images.
-pub fn read(manifest: &Manifest, files: &Path, work: &Path, trees: &[Tree]) -> Checked {
+/// The second step: reads the files and the unpacked images, for as long as
+/// `time`. What was found until then is given, with an [`Finding::own`] finding
+/// that the reading did not end.
+pub fn read(manifest: &Manifest, files: &Path, work: &Path, trees: &[Tree], time: Duration) -> Checked {
     let keys = manifest.signers.iter().map(|s| s.keyid.clone()).collect();
     let mut findings = Findings::default();
-    read_limited(manifest, files, work, trees, &keys, &mut findings);
+    read_limited(manifest, files, work, trees, &keys, time, &mut findings);
     checked(Some(manifest.clone()), None, "verified", None, findings)
 }
 
@@ -696,4 +708,107 @@ fn go_on() -> Result<(), Error> {
 
 fn checked(manifest: Option<Manifest>, digest: Option<String>, signature: &'static str, against: Option<Older>, findings: Findings) -> Checked {
     Checked { manifest, digest, signature, against, hosts: findings.hosts.len(), findings: findings.list, totals: findings.totals }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    fn manifest(id: &str, change: impl FnOnce(&mut serde_json::Value)) -> Manifest {
+        let text = include_str!("../../plugin/tests/samples/examples.json");
+        let mut m = serde_json::from_str::<serde_json::Value>(text).unwrap()["manifests"][id].clone();
+        change(&mut m);
+        Manifest::parse(&koval_provenance::jcs::canonicalize(&m).unwrap()).unwrap()
+    }
+
+    /// A shared object that imports `connect` and has nothing to run.
+    fn networked() -> Vec<u8> {
+        let mut v = b"\x7fELF\x02\x01\x01".to_vec();
+        v.resize(64, 0);
+        (v[16], v[18]) = (3, 62);
+        let (symbols, names) = (64u64, 64 + 48u64);
+        v.resize(names as usize, 0);
+        v[64 + 24] = 1; // the name of symbol 1
+        v.extend(b"\0connect\0");
+        v.resize(128, 0);
+        for (kind, offset, size, link) in [(0u32, 0u64, 0u64, 0u32), (11, symbols, 48, 2), (3, names, 9, 0)] {
+            let mut s = [0u8; 64];
+            s[4..8].copy_from_slice(&kind.to_le_bytes());
+            s[24..32].copy_from_slice(&offset.to_le_bytes());
+            s[32..40].copy_from_slice(&size.to_le_bytes());
+            s[40..44].copy_from_slice(&link.to_le_bytes());
+            v.extend(s);
+        }
+        v[40] = 128;
+        (v[58], v[60]) = (64, 3);
+        v
+    }
+
+    /// What reading the unpacked root image `fill` made gives, as codes and files.
+    fn found(m: &Manifest, fill: impl FnOnce(&Path)) -> Vec<(&'static str, String)> {
+        let dir = TempDir::new().unwrap();
+        let index = m.files.iter().position(|f| f.role == Role::Rootfs).unwrap();
+        let tree = Tree { index, complete: true };
+        let root = tree.root(&dir.0);
+        std::fs::create_dir_all(&root).unwrap();
+        fill(&root);
+        let mut findings = Findings::default();
+        read_all(m, &dir.0.join("files"), &dir.0, &[tree], &HashSet::new(), &mut findings);
+        findings.list.into_iter().map(|f| (f.code, f.file)).collect()
+    }
+
+    #[test]
+    fn the_program_that_is_started_is_known_behind_a_link() {
+        let m = manifest("doctor", |_| {});
+        let real = |root: &Path| {
+            std::fs::create_dir_all(root.join("usr/lib/plugin")).unwrap();
+            std::fs::write(root.join("usr/lib/plugin/real"), networked()).unwrap();
+        };
+        let watched = ("entry_network", "image/usr/lib/plugin/real".to_string());
+        let list = found(&m, |root| {
+            real(root);
+            std::fs::create_dir(root.join("koval")).unwrap();
+            symlink("../usr/lib/plugin/real", root.join("koval/plugin")).unwrap();
+        });
+        assert!(list.contains(&watched) && !list.iter().any(|(c, _)| *c == "entry_missing"), "{list:?}");
+        // A folder on the way is the link.
+        let list = found(&m, |root| {
+            real(root);
+            std::fs::rename(root.join("usr/lib/plugin/real"), root.join("usr/lib/plugin/plugin")).unwrap();
+            symlink("/usr/lib/plugin", root.join("koval")).unwrap();
+        });
+        assert!(list.contains(&("entry_network", "image/usr/lib/plugin/plugin".into())), "{list:?}");
+        // Another program is counted, and a link to nothing is missing.
+        let list = found(&m, |root| {
+            real(root);
+            std::fs::create_dir(root.join("koval")).unwrap();
+            symlink("/nowhere", root.join("koval/plugin")).unwrap();
+        });
+        assert!(list.contains(&("network_imports", watched.1)) && list.iter().any(|(c, _)| *c == "entry_missing"), "{list:?}");
+    }
+
+    /// No program is started for an image when the time is over.
+    #[test]
+    fn every_image_is_named_when_there_is_no_time() {
+        let sha = "0".repeat(96);
+        let m = manifest("swarog", |m| {
+            let files = m["files"].as_array_mut().unwrap();
+            files.extend((0..5).map(|i| json!({"path": format!("z{i}.squashfs"), "role": "drive", "bytes": 96, "sha384": sha})));
+        });
+        let dir = TempDir::new().unwrap();
+        let (files, work) = (dir.0.join("files"), dir.0.join("work"));
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        let mut head = b"hsqs".to_vec();
+        head.resize(96, 0xff);
+        head[4..8].copy_from_slice(&1u32.to_le_bytes());
+        head[40..48].copy_from_slice(&96u64.to_le_bytes());
+        for i in 0..m.files.len() {
+            std::fs::write(files.join(i.to_string()), &head).unwrap();
+        }
+        let (trees, said) = images(&m, &files, &work, &image::Room { reserve: 0, until: std::time::Instant::now() });
+        assert!(trees.is_empty());
+        assert_eq!(said.iter().map(|f| (f.code, f.value.as_str(), f.own)).collect::<Vec<_>>(), vec![("not_read", "time", true); 6]);
+    }
 }

@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         llvm: [18, 19, 23]
-        part: [float512, intext, integer, rest]
+        part: [float512, intext, integer, fp16, rest]
         include:
           - llvm: 18
             rust: 1.81.0
@@ -49,6 +49,8 @@ jobs:
             groups: intext badactor asm inline
           - part: integer
             groups: mem512 wide512 sse4 equiv bmi
+          - part: fp16
+            groups: fp16a fp16b amx
           - part: rest
             groups: sse3avx crypto fp ct strip neg optin scan feat tzcnt table helpers runtime bf16
     steps:

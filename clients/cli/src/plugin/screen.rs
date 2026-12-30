@@ -15,6 +15,8 @@ const MARK: &str = "    | ";
 
 /// Lines of permissions or servers that are named; the rest are counted.
 const NAMED: usize = 4;
+/// C libraries that are named: what is not examined is not hidden behind others.
+const LIBRARIES: usize = 10;
 
 #[derive(Debug, Clone)]
 pub struct Report {
@@ -149,11 +151,27 @@ impl Report {
             }
             line(&mut out, "", &said);
         }
+        // First what was seen here and not told by the process that read the
+        // package: one line for one reason.
+        let own: Vec<&Finding> = self.findings.iter().filter(|f| f.own).collect();
+        let mut said: Vec<(&str, &str)> = Vec::new();
+        for f in &own {
+            if self.all || !said.contains(&(f.code, f.group())) {
+                said.push((f.code, f.group()));
+                let same = own.iter().filter(|o| (o.code, o.group()) == (f.code, f.group())).count();
+                let mut what = sentence(f);
+                if same > 1 && !self.all {
+                    what.push(' ');
+                    what += &tr!("(and {count} more places)", count = same - 1);
+                }
+                line(&mut out, if f.new == Some(true) { word!("NEW") } else { word!("WARNING") }, &what);
+            }
+        }
         // Errors, then what is new, then the rest. The signature line has said
         // what `unsigned` and `signer_not_checked` say.
         let errors: Vec<&Finding> = self.findings.iter().filter(|f| f.level == Level::Error).collect();
         self.section(&mut out, word!("ERROR"), &errors, SINGLE, 5);
-        let warnings: Vec<&Finding> = self.findings.iter().filter(|f| f.level == Level::Warning).collect();
+        let warnings: Vec<&Finding> = self.findings.iter().filter(|f| f.level == Level::Warning && !f.own).collect();
         let new: Vec<&Finding> = warnings.iter().filter(|f| f.new == Some(true)).copied().collect();
         self.section(&mut out, word!("NEW"), &new, SINGLE, 3);
         self.section(&mut out, word!("NEW"), &new, &COUNTED[..COUNTED.len() - 1], 2);
@@ -174,17 +192,21 @@ impl Report {
             }
             if *kind == "c_library" && !self.all {
                 // One line for all the C libraries.
-                let mut names = of.iter().take(3).map(|f| quoted_path(&f.file)).collect::<Vec<_>>().join(", ");
-                if of.len() > 3 {
+                let name = |f: &&Finding| match f.package {
+                    Some(false) => format!("{} ({})", quoted_path(&f.file), word!("in no distribution package")),
+                    _ => quoted_path(&f.file),
+                };
+                let mut names = of.iter().take(LIBRARIES).map(name).collect::<Vec<_>>().join(", ");
+                if of.len() > LIBRARIES {
                     names.push(' ');
-                    names += &tr!("and {count} more", count = of.len() - 3);
+                    names += &tr!("and {count} more", count = of.len() - LIBRARIES);
                 }
                 line(out, head, &tr!("system calls of C libraries ({count} files), not examined: {names}", count = of.len(), names));
                 continue;
             }
             // One line for one address, and for one program that calls past the
             // C library, whatever the number of places.
-            let group = |f: &Finding| if *kind == "raw_syscall" { f.file.clone() } else { f.value.clone() };
+            let group = |f: &Finding| f.group().to_string();
             let mut places: BTreeMap<String, usize> = BTreeMap::new();
             if matches!(*kind, "script_address" | "raw_syscall") && !self.all {
                 of.retain(|f| {
@@ -193,6 +215,10 @@ impl Report {
                     *n == 1
                 });
             }
+            // Before any repetition, one of each group.
+            let mut seen = std::collections::HashSet::new();
+            let (first, again): (Vec<&Finding>, Vec<&Finding>) = of.into_iter().partition(|f| seen.insert(f.group()));
+            let of: Vec<&Finding> = first.into_iter().chain(again).collect();
             let quota = if self.all { usize::MAX } else { quota };
             for f in of.iter().take(quota) {
                 let mut said = sentence(f);

@@ -404,6 +404,12 @@ const EXTRA_FEATURES: &[(&str, &str, &[&str])] = &[
     ("avx512_vpopcntdq", "avx512vpopcntdq", &["avx512f"]),
     ("avx512_bf16", "avx512bf16", &["avx512bw"]),
     ("avx512_fp16", "avx512fp16", &["avx512bw", "avx512dq", "avx512vl"]),
+    // without these SWARog would compute the tiles in software on a processor that has them
+    ("amx_tile", "amx-tile", &[]),
+    ("amx_int8", "amx-int8", &["amx-tile"]),
+    ("amx_bf16", "amx-bf16", &["amx-tile"]),
+    ("amx_fp16", "amx-fp16", &["amx-tile"]),
+    ("amx_complex", "amx-complex", &["amx-tile"]),
 ];
 
 /// LLVM spelling of a `hwdefaults` feature (the `-m` set uses GCC/LLVM
@@ -1887,6 +1893,9 @@ mod tests {
         // extras need their prerequisites
         let p = profile(&["sse2", "lm", "vaes", "avx512_vnni", "rdrand"]);
         assert_eq!(target_features(&p, None), ["rdrnd"]);
+        // a processor with AMX keeps its tile instructions; without the tiles the products mean nothing
+        assert_eq!(target_features(&profile(&["sse2", "lm", "amx_tile", "amx_int8", "amx_bf16"]), None), ["amx-bf16", "amx-int8", "amx-tile"]);
+        assert!(target_features(&profile(&["sse2", "lm", "amx_int8"]), None).is_empty());
     }
 
     #[test]

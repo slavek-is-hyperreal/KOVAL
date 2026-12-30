@@ -188,27 +188,21 @@ static Value *f512StripFNeg(IRBuilder<> &B, Value *V, bool &Neg) {
 // ---- FP16 fused multiply-add (vfmadd*ph/sh), written by clang as llvm.fma on half ----
 // The exact a*b+c is formed in integers and rounded once with MXCSR.RC; FP16 ignores DAZ and
 // FTZ. NaN operands and the invalid cases as for the float and double forms (fmaHw).
-static Value *lowerF512FmaHalf(Ctx &X) {
-  if (!f512NeedsSSE2(X))
-    return nullptr;
-  IRBuilder<> &B = X.B;
-  bool NA = false, NB = false, NC = false;
-  Value *V[3] = {f512StripFNeg(B, X.arg(0), NA), f512StripFNeg(B, X.arg(1), NB), f512StripFNeg(B, X.arg(2), NC)};
-  Type *Ty = X.CI.getType();
-  bool Scalar = !Ty->isVectorTy();
-  unsigned N = Scalar ? 1 : asVec(Ty)->getNumElements();
+// Core: V are the operands as <N x i16> (stripped of their negations NA, NB, NC); Alt (<N x i1> or
+// null) negates the addend in those lanes too (fmaddsub, fmsubadd). A NaN is never negated.
+static Value *f512FmaHalfCore(IRBuilder<> &B, Value *const *V, bool NA, bool NB, bool NC, Value *Alt, Value *Mode) {
+  unsigned N = nelts(V[0]);
   F512L L(B, N);
   const F512Fmt &F = F512Half;
-  Value *Mode = OptDbgF512Mut == 132 ? (Value *)B.getInt32(0) : f512Rc(B, readMxcsr(X));
   F512Val D[3];
-  for (int I = 0; I < 3; ++I) {
-    Value *Bits = B.CreateBitCast(V[I], vty(B.getInt16Ty(), N));
-    D[I] = f512Decode(L, B.CreateZExt(Bits, L.I64), F);
-  }
+  for (int I = 0; I < 3; ++I)
+    D[I] = f512Decode(L, B.CreateZExt(V[I], L.I64), F);
   Value *SP = B.CreateXor(D[0].Sign, D[1].Sign);
   if (NA != NB)
     SP = B.CreateNot(SP);
   Value *SC = NC ? B.CreateNot(D[2].Sign) : D[2].Sign;
+  if (Alt)
+    SC = B.CreateXor(SC, Alt);
   F512Sum S = f512Add(L, SP, B.CreateMul(D[0].Mag, D[1].Mag), B.CreateAdd(D[0].Exp, D[1].Exp), SC, D[2].Mag,
                       D[2].Exp, Mode);
   Value *R = f512Round(L, S.Sign, S.Mag, S.Exp, F, Mode);
@@ -224,8 +218,22 @@ static Value *lowerF512FmaHalf(Ctx &X) {
   R = L.sel(ZeroInf, L.C(F.defaultNaN()), R);
   for (int I = 2; I >= 0; --I)
     R = L.sel(D[I].IsNaN, B.CreateOr(D[I].Bits, L.C(F.quiet())), R);
-  Value *H = B.CreateTrunc(R, vty(B.getInt16Ty(), N));
-  if (Scalar)
+  return B.CreateTrunc(R, vty(B.getInt16Ty(), N));
+}
+
+static Value *lowerF512FmaHalf(Ctx &X) {
+  if (!f512NeedsSSE2(X))
+    return nullptr;
+  IRBuilder<> &B = X.B;
+  bool NA = false, NB = false, NC = false;
+  Value *V[3] = {f512StripFNeg(B, X.arg(0), NA), f512StripFNeg(B, X.arg(1), NB), f512StripFNeg(B, X.arg(2), NC)};
+  Type *Ty = X.CI.getType();
+  unsigned N = Ty->isVectorTy() ? asVec(Ty)->getNumElements() : 1;
+  Value *Mode = OptDbgF512Mut == 132 ? (Value *)B.getInt32(0) : f512Rc(B, readMxcsr(X));
+  for (Value *&Op : V)
+    Op = B.CreateBitCast(Op, vty(B.getInt16Ty(), N));
+  Value *H = f512FmaHalfCore(B, V, NA, NB, NC, nullptr, Mode);
+  if (!Ty->isVectorTy())
     H = B.CreateExtractElement(H, B.getInt32(0));
   return B.CreateBitCast(H, Ty);
 }
@@ -722,32 +730,52 @@ static Value *lowerF512Special(Ctx &X) {
   IRBuilder<> &B = X.B;
   CallInst &CI = cast<CallInst>(X.CI);
   StringRef Name = CI.getCalledFunction()->getName();
-  Name.consume_front("llvm.x86.avx512.");
+  if (!Name.consume_front("llvm.x86.avx512."))
+    Name.consume_front("llvm.x86.avx512fp16."); // the .ph and .sh forms (rules/fp16a.automagicon)
   bool Maskz = Name.consume_front("maskz.");
   Name.consume_front("mask.");
   StringRef Op = Name.take_until([](char C) { return C == '.'; });
-  bool Scalar = Name.ends_with(".ss") || Name.ends_with(".sd");
-  Value *A0 = X.arg(0);
-  Type *Elt = A0->getType()->getScalarType();
-  const F512Fmt &F = Elt->isFloatTy() ? F512Single : F512Double;
+  bool Scalar = Name.ends_with(".ss") || Name.ends_with(".sd") || Name.ends_with(".sh");
+  // half operands and results travel as i16: the backend would widen half selects and moves
+  // to float, with a library call each way on targets without F16C
+  Type *ResTy = CI.getType();
+  bool Half = X.arg(0)->getType()->getScalarType()->isHalfTy();
+  auto Arg = [&](unsigned I) -> Value * {
+    Value *V = X.arg(I);
+    return Half && V->getType()->getScalarType()->isHalfTy()
+               ? B.CreateBitCast(V, vty(B.getInt16Ty(), nelts(V)))
+               : V;
+  };
+  Value *A0 = Arg(0);
+  Type *Elt = Half ? B.getInt16Ty() : A0->getType()->getScalarType();
+  const F512Fmt &F = Half ? F512Half : Elt->isFloatTy() ? F512Single : F512Double;
   unsigned N = Scalar ? 1 : nelts(A0);
   F512L L(B, N);
   Value *Csr = readMxcsr(X);
-  Value *Daz = f512Daz(B, Csr), *Ftz = B.CreateICmpNE(B.CreateAnd(Csr, 0x8000), B.getInt32(0));
+  // FP16 has no DAZ and no FTZ
+  Value *Daz = Half && OptDbgFp16aMut != 223 ? nullptr : f512Daz(B, Csr);
+  Value *Ftz = Half ? nullptr : B.CreateICmpNE(B.CreateAnd(Csr, 0x8000), B.getInt32(0));
   auto Lanes = [&](Value *V) { return f512Bits(L, Scalar ? f512Lane0(B, V) : V); };
   auto Quiet = [&](const F512Val &V) { return B.CreateOr(V.Bits, L.C(F.quiet())); };
   auto SignBit = [&](Value *S) { return L.sel(S, L.C(F.sign()), L.C(0)); };
   auto Finish = [&](Value *R, Value *Upper, Value *Src, Value *Mask) -> Value * {
     Value *V = f512Pack(L, R, Elt);
-    if (Scalar)
-      return f512Scalar(B, f512Lane0(B, V), Upper, Src, Mask);
-    return f512Merge(B, CI.getType(), V, Src, Mask);
+    Type *Ty = Half ? (Type *)vty(Elt, nelts(cast<Value>(&CI))) : ResTy;
+    V = Scalar ? f512Scalar(B, f512Lane0(B, V), Upper, Src, Mask) : f512Merge(B, Ty, V, Src, Mask);
+    return Half ? B.CreateBitCast(V, ResTy) : V;
   };
   uint64_t Imm = 0;
 
   if (Op == "fpclass") { // (a, imm[, mask])
     if (!f512Imm(X, 1, Imm))
       return nullptr;
+    // Half bits the optimizer cannot trace back to a half value: it turns these integer tests into
+    // fcmp half again, which without F16C is a library call per element (at any LLVM version).
+    if (Half && !X.T.has("f16c")) {
+      Type *I16 = B.getInt16Ty();
+      Value *Zero = B.CreateCall(InlineAsm::get(FunctionType::get(I16, {I16}, false), "", "=r,0", false), {B.getInt16(0)});
+      A0 = B.CreateXor(A0, B.CreateVectorSplat(nelts(A0), Zero));
+    }
     F512Val V = f512Decode(L, Lanes(A0), F, Daz);
     Value *QNaN = B.CreateAnd(V.IsNaN, B.CreateNot(V.IsSNaN));
     Value *Parts[8] = {QNaN, B.CreateAnd(V.IsZero, B.CreateNot(V.Sign)), B.CreateAnd(V.IsZero, V.Sign),
@@ -761,7 +789,7 @@ static Value *lowerF512Special(Ctx &X) {
         R = B.CreateOr(R, Parts[I]);
     if (!Scalar)
       return R;
-    R = B.CreateAnd(R, f512Mask(B, X.arg(2), 1));
+    R = B.CreateAnd(R, f512Mask(B, Arg(2), 1));
     return B.CreateZExt(f512Lane0(B, R), CI.getType());
   }
 
@@ -769,7 +797,7 @@ static Value *lowerF512Special(Ctx &X) {
     // packed (a, imm, src, mask[, sae]); scalar (a, b, src, mask, imm, sae)
     if (!f512Imm(X, Scalar ? 4 : 1, Imm))
       return nullptr;
-    F512Val V = f512Decode(L, Lanes(X.arg(Scalar ? 1 : 0)), F, Daz);
+    F512Val V = f512Decode(L, Lanes(Arg(Scalar ? 1 : 0)), F, Daz);
     Value *Mode = Imm & 4 ? f512Rc(B, Csr) : (Value *)B.getInt32(Imm & 3);
     unsigned M = OptDbgF512Mut == 136 ? 0 : (Imm >> 4) & 15;
     F512Rounded Rd = f512Scaled(L, V, F, M, Mode);
@@ -781,23 +809,23 @@ static Value *lowerF512Special(Ctx &X) {
       R = L.sel(V.IsInf, L.C(0), R);
     }
     R = L.sel(V.IsNaN, Quiet(V), R);
-    return Finish(R, A0, X.arg(2), X.arg(3));
+    return Finish(R, A0, Arg(2), Arg(3));
   }
 
   if (Op == "getexp") { // packed (a, src, mask[, sae]); scalar (a, b, src, mask, sae)
-    F512Val V = f512Decode(L, Lanes(X.arg(Scalar ? 1 : 0)), F, Daz);
+    F512Val V = f512Decode(L, Lanes(Arg(Scalar ? 1 : 0)), F, Daz);
     Value *E = B.CreateAdd(V.Exp, B.CreateSub(L.C(63), L.lz(V.Mag)));
     Value *R = f512FromInt(L, E, false, F, B.getInt32(0));
     R = L.sel(V.IsZero, L.C(OptDbgF512Mut == 139 ? F.inf() : F.sign() | F.inf()), R);
     R = L.sel(V.IsInf, L.C(F.inf()), R);
     R = L.sel(V.IsNaN, Quiet(V), R);
-    return Finish(R, A0, X.arg(Scalar ? 2 : 1), X.arg(Scalar ? 3 : 2));
+    return Finish(R, A0, Arg(Scalar ? 2 : 1), Arg(Scalar ? 3 : 2));
   }
 
   if (Op == "getmant") { // packed (a, imm, src, mask[, sae]); scalar (a, b, imm, src, mask, sae)
     if (!f512Imm(X, Scalar ? 2 : 1, Imm))
       return nullptr;
-    F512Val V = f512Decode(L, Lanes(X.arg(Scalar ? 1 : 0)), F, Daz);
+    F512Val V = f512Decode(L, Lanes(Arg(Scalar ? 1 : 0)), F, Daz);
     // normalise: leading bit at P-1; E = unbiased exponent
     Value *Sh = B.CreateSub(L.lz(B.CreateOr(V.Mag, L.C(1))), L.C(64 - F.P));
     Value *M = B.CreateShl(V.Mag, Sh);
@@ -819,11 +847,11 @@ static Value *lowerF512Special(Ctx &X) {
       R = L.sel(V.Sign, L.C(F.defaultNaN()), R);
     R = L.sel(V.IsZero, One, R);
     R = L.sel(V.IsNaN, Quiet(V), R);
-    return Finish(R, A0, X.arg(Scalar ? 3 : 2), X.arg(Scalar ? 4 : 3));
+    return Finish(R, A0, Arg(Scalar ? 3 : 2), Arg(Scalar ? 4 : 3));
   }
 
   if (Op == "scalef") { // (a, b, src, mask[, rc])
-    F512Val V = f512Decode(L, Lanes(A0), F, Daz), Y = f512Decode(L, Lanes(X.arg(1)), F, Daz);
+    F512Val V = f512Decode(L, Lanes(A0), F, Daz), Y = f512Decode(L, Lanes(Arg(1)), F, Daz);
     Value *Mode = f512Mode(X, CI.arg_size() == 5 ? 4 : -1, Csr);
     if (!Mode)
       return nullptr;
@@ -841,13 +869,13 @@ static Value *lowerF512Special(Ctx &X) {
     R = L.sel(Y.IsNaN, Quiet(Y), R);
     Value *QofA = L.sel(PInf, L.C(F.inf()), L.sel(NInf, L.C(0), V.Bits));
     R = L.sel(V.IsNaN, L.sel(V.IsSNaN, Quiet(V), QofA), R);
-    return Finish(R, A0, X.arg(2), X.arg(3));
+    return Finish(R, A0, Arg(2), Arg(3));
   }
 
   if (Op == "range") { // packed (a, b, imm, src, mask[, sae]); scalar (a, b, src, mask, imm, sae)
     if (!f512Imm(X, Scalar ? 4 : 2, Imm))
       return nullptr;
-    F512Val V = f512Decode(L, Lanes(A0), F, Daz), W = f512Decode(L, Lanes(X.arg(1)), F, Daz);
+    F512Val V = f512Decode(L, Lanes(A0), F, Daz), W = f512Decode(L, Lanes(Arg(1)), F, Daz);
     Value *MagA = B.CreateAnd(V.Bits, L.C(F.sign() - 1)), *MagB = B.CreateAnd(W.Bits, L.C(F.sign() - 1));
     auto Order = [&](const F512Val &U, Value *Mag) { // signed order with -0 below +0
       Value *Neg = B.CreateSub(B.CreateSub(L.C(0), Mag), L.C(OptDbgF512Mut == 138 ? 0 : 1));
@@ -881,13 +909,13 @@ static Value *lowerF512Special(Ctx &X) {
     R = L.sel(Both, Signed(V.Bits), R);
     R = L.sel(W.IsSNaN, Quiet(W), R);
     R = L.sel(V.IsSNaN, Quiet(V), R);
-    return Finish(R, A0, X.arg(Scalar ? 2 : 3), X.arg(Scalar ? 3 : 4));
+    return Finish(R, A0, Arg(Scalar ? 2 : 3), Arg(Scalar ? 3 : 4));
   }
 
   // fixupimm: (a, b, table, imm, mask[, sae]); a is what response 0 and a merge mask keep, b is classified
-  F512Val V = f512Decode(L, Lanes(X.arg(1)), F, Daz);
+  F512Val V = f512Decode(L, Lanes(Arg(1)), F, Daz);
   Value *AB = Lanes(A0);
-  Value *Table = B.CreateBitCast(X.arg(2), vty(B.getIntNTy(Elt->getScalarSizeInBits()), nelts(A0)));
+  Value *Table = B.CreateBitCast(Arg(2), vty(B.getIntNTy(Elt->getScalarSizeInBits()), nelts(A0)));
   if (Scalar)
     Table = B.CreateInsertElement(PoisonValue::get(vty(Table->getType()->getScalarType(), 1)), f512Lane0(B, Table),
                                   B.getInt32(0));
@@ -910,7 +938,7 @@ static Value *lowerF512Special(Ctx &X) {
   for (unsigned I = 1; I < 16; ++I)
     R = L.sel(L.eq(Resp, I), Vals[I], R);
   // the scalar forms take the upper elements from the second operand
-  return Finish(R, X.arg(1), Maskz ? nullptr : A0, X.arg(4));
+  return Finish(R, Arg(1), Maskz ? nullptr : A0, Arg(4));
 }
 
 // ---- rcp14 and rsqrt14 -------------------------------------------------------
