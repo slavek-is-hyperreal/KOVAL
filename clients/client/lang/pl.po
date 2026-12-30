@@ -45,6 +45,10 @@ msgid "request timed out: {e}"
 msgstr "serwer nie odpowiedział na czas: {e}"
 
 #: clients/client/src/client.rs
+msgid "too many tries in your name within a minute. Wait a minute. If they were not yours, somebody else is signed in as you: sign out everywhere at your identity provider"
+msgstr "za dużo prób w Twoim imieniu w ciągu minuty. Odczekaj minutę. Jeśli to nie były Twoje próby, ktoś inny jest zalogowany jako Ty: wyloguj się wszędzie u dostawcy tożsamości"
+
+#: clients/client/src/client.rs
 msgid "failed to parse response JSON: {e}"
 msgstr "nie rozumiem odpowiedzi serwera: {e}"
 
