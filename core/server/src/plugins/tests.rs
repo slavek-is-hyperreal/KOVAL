@@ -1550,7 +1550,10 @@ fn no_value_of_what_is_shown_is_silent() {
         });
         w.put(&format!("{name}-0.1.0.kovalplugin"), &data);
         w.import(&format!("{name}-0.1.0.kovalplugin")).unwrap();
+        // Every action given to somebody: only then does the text say all of it.
         let state = w.look(&acts::form(PLUGIN, &digest, &consent()).unwrap()).unwrap();
+        let grants: serde_json::Map<String, Value> = state["actions"].as_array().unwrap().iter().map(|a| (a["name"].as_str().unwrap().into(), json!(["koval-read"]))).collect();
+        let state = w.look(&acts::form(PLUGIN, &digest, &json!({"do": "plugin", "grants": grants})).unwrap()).unwrap();
         let mut all = Vec::new();
         for part in ["fetch", "entry", "commands", "resources", "language", "provides", "scanner", "settings", "routes", "renderers", "actions", "permissions"] {
             leaves(&state[part], &format!("/{part}"), &mut all);
@@ -1562,6 +1565,7 @@ fn no_value_of_what_is_shown_is_silent() {
             *v = match &*v {
                 Value::Bool(b) => json!(!b),
                 Value::Number(n) => json!(n.as_u64().unwrap() + 1),
+                Value::String(s) if plain == "actions/scope" => json!(if s == "all" { "own" } else { "all" }),
                 Value::String(s) => json!(format!("x{s}")),
                 _ => unreachable!(),
             };
@@ -1610,6 +1614,13 @@ fn what_the_server_saw_stands_first_in_the_consent() {
     let first = at("ERROR: a private key");
     assert!(at("KOVAL SAW ITSELF: NOT JUDGED, there are bytes after") < first && at("extended file attributes") < first, "{text}");
     at("... and 37 more of the kind not_judged");
+
+    // Each reason of the files is named, however many there are.
+    let of = |why: &str| Item { code: "not_judged".into(), file: format!("image/{why}"), line: None, value: why.into(), in_package_list: None };
+    let findings = ["format", "symbols", "overlap", "too_large", "total"].map(of).into();
+    Arc::get_mut(&mut w.store).unwrap().found_here = Some(serde_json::to_string(&Report { findings, ..Default::default() }.checked()).unwrap());
+    let text = consent_text(&w, &w.waiting("doctor", "0.1.1"));
+    assert!(text.contains("holds more than is read") && !text.contains("more of the kind"), "{text}");
 }
 
 #[test]

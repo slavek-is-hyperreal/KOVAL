@@ -27,7 +27,7 @@ use crate::rolemap::Bundle;
 use koval_lang::{text, Text};
 use koval_log::event::{Digest, Ident, Plugin as LogPlugin};
 use koval_plugin_check::report::Item;
-use koval_plugin_check::{is_error, say, COUNTED, SINGLE};
+use koval_plugin_check::{is_error, say, COUNTED, NOT_JUDGED, SINGLE};
 use koval_plugin_format::manifest::{is_id, Answer, Manifest, PluginKind};
 use koval_plugin_format::package::check_stored;
 use koval_plugin_format::publisher::{Publisher, Publishers};
@@ -255,6 +255,7 @@ const NAMED_ERRORS: usize = 10;
 fn found(tx: &Connection, digest: &str) -> Result<Value, Refused> {
     let Some((report, sha384)) = tables::findings(tx, digest)? else { return Ok(Value::Null) };
     let mut named: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut reasons = BTreeSet::new();
     let first: Vec<&Item> = report
         .findings
         .iter()
@@ -263,7 +264,9 @@ fn found(tx: &Connection, digest: &str) -> Result<Value, Refused> {
             *n += 1;
             // What is not examined at all is named as far as it is kept.
             let most = if is_error(&i.code) { NAMED_ERRORS } else if i.code == "c_library" { usize::MAX } else { NAMED };
-            !COUNTED.contains(&i.code.as_str()) && *n <= most
+            // Every reason why something was not judged, once at least.
+            let reason = NOT_JUDGED.contains(&i.code.as_str()) && reasons.insert((&i.code, &i.value));
+            !COUNTED.contains(&i.code.as_str()) && (*n <= most || reason)
         })
         .collect();
     Ok(json!({"sha384": sha384, "result": report.result(), "totals": report.totals, "hosts": report.hosts, "own": report.own, "first": first}))
@@ -583,7 +586,7 @@ fn manifest_text(state: &Value, out: &mut Vec<Text>) {
     }
     for r in items(state, "renderers") {
         let p = &r["plugin"];
-        let what = format!("{} {}, {}", word(p, "id"), word(p, "version"), quoted(word(p, "where")));
+        let what = format!("{} {}, {} ({} >= {})", word(p, "id"), word(p, "version"), quoted(word(p, "where")), word(r, "id"), word(r, "min_version"));
         out.push(if r["required"] == true {
             text!("It NEEDS a program for showing it that KOVAL has not checked and does not fetch: {what}", what)
         } else {

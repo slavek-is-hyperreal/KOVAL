@@ -114,7 +114,8 @@ list of the image (which is the author's word); such files are named on one
 line, and their system calls are not examined. A program is never taken for one:
 a file linked as a program, one in a folder `bin` or `sbin`, and the file that
 `entry` leads to, also through links. What is taken
-for one is not examined, so all of them are named.
+for one is not examined, so more of them are named than of other kinds: 10 by
+`check`, 30 in the consent, and `--all` lists every one.
 
 **What it cannot find.** The reading of programs and scripts is rough: it looks
 for common signs and is not an analysis. A program that does its harm only in one

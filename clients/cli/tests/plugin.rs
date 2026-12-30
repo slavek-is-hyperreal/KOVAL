@@ -350,7 +350,7 @@ fn a_c_library_is_known_by_what_it_exports_and_is_still_named() {
     // A program is no library, whatever it exports: linked as one, in a folder
     // of programs, or started by KOVAL.
     let r = check(&package("1.0.0", &Image::honest().with("usr/lib/one", &program).with("usr/bin/two", &shared).with("koval/plugin", &shared)), &["--all"]);
-    assert!(!r.out.contains("C librar"), "{}", r.out);
+    assert!(!r.out.contains("exports what a C library exports"), "{}", r.out);
     for file in ["image/usr/lib/one", "image/usr/bin/two", "image/koval/plugin"] {
         assert!(r.out.lines().any(|l| l.contains("network system call past the C library")) && r.out.contains(file), "{file}: {}", r.out);
     }
