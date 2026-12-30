@@ -1226,18 +1226,16 @@ Value *stripFNeg(IRBuilder<> &B, Value *V, bool &Neg) {
 // internal function without any attribute of the Rust build (target-cpu, probe-stack, ...):
 // like every function it then takes the CPU and features of the target (rewriteAttributes).
 // IRMover and not Linker: the statically linked opt 19 and 23 do not export Linker.
-Function *bitcodeHelper(Ctx &X, StringRef Name) {
+Function *linkBitcodeHelper(Module &M, LLVMContext &C, StringRef Name) {
   auto Fatal = [&](const Twine &Why) {
     report_fatal_error("swarog: helper " + Name + ": " + Why, /*gen_crash_diag=*/false);
   };
-  if (!llvm::is_contained(llvm::split(X.R.Helpers, ','), Name))
-    Fatal(Twine("not named by rule ") + X.R.Id);
   std::string As = "swarog." + Name.str();
   std::replace(As.begin(), As.end(), '_', '.');
-  if (Function *F = X.M.getFunction(As))
+  if (Function *F = M.getFunction(As))
     return F;
   StringRef Bytes(reinterpret_cast<const char *>(HelperBitcode), sizeof HelperBitcode);
-  Expected<std::unique_ptr<Module>> Parsed = parseBitcodeFile(MemoryBufferRef(Bytes, "swarog-helpers"), X.C());
+  Expected<std::unique_ptr<Module>> Parsed = parseBitcodeFile(MemoryBufferRef(Bytes, "swarog-helpers"), C);
   if (!Parsed)
     Fatal("cannot read the bitcode: " + toString(Parsed.takeError()));
   std::unique_ptr<Module> HM = std::move(*Parsed);
@@ -1246,8 +1244,8 @@ Function *bitcodeHelper(Ctx &X, StringRef Name) {
     Fatal("not in the bitcode");
   // The helpers are scalar code without memory access, so they do not depend on the data
   // layout they were compiled with (x86-64) and also serve 32-bit modules.
-  HM->setDataLayout(X.M.getDataLayout());
-  HM->setTargetTriple(X.M.getTargetTriple());
+  HM->setDataLayout(M.getDataLayout());
+  HM->setTargetTriple(M.getTargetTriple());
   for (const char *MD : {"llvm.module.flags", "llvm.ident"})
     if (NamedMDNode *N = HM->getNamedMetadata(MD))
       N->eraseFromParent();
@@ -1268,12 +1266,18 @@ Function *bitcodeHelper(Ctx &X, StringRef Name) {
     F.setDoesNotAccessMemory();
   }
   H->setName(As);
-  IRMover Mover(X.M);
+  IRMover Mover(M);
   if (Error E = Mover.move(std::move(HM), {H}, [](GlobalValue &, IRMover::ValueAdder) {}, false))
     Fatal("cannot link: " + toString(std::move(E)));
-  Function *F = X.M.getFunction(As);
+  Function *F = M.getFunction(As);
   F->setLinkage(GlobalValue::InternalLinkage);
   return F;
+}
+
+Function *bitcodeHelper(Ctx &X, StringRef Name) {
+  if (!llvm::is_contained(llvm::split(X.R.Helpers, ','), Name))
+    report_fatal_error("swarog: helper " + Name + ": not named by rule " + X.R.Id, /*gen_crash_diag=*/false);
+  return linkBitcodeHelper(X.M, X.C(), Name);
 }
 
 // ---- f32 FMA by rounding to odd in double ------------------------------------
@@ -3497,6 +3501,7 @@ static cl::opt<int> OptDbgFp16aMut(
 #include "lower/bf16.inc"
 #include "lower/fp16a.inc"
 #include "lower/fp16b.inc"
+#include "lower/half_nosse2.inc"
 #include "lower/amx.inc"
 
 // ---------------------------------------------------------------------------
@@ -4285,17 +4290,8 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       // at this point of the pipeline come from intrinsics, and the intrinsics' own wrappers
       bool Wrapper = F.hasFnAttribute(Attribute::AlwaysInline) &&
                      (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage());
-      if (!TF.has("sse2") && Had("sse2"))
-        if (const Instruction *I = halfResult(F)) {
-          auto *II = dyn_cast<IntrinsicInst>(I);
-          Fail(II ? II->getCalledFunction()->getName() : StringRef(I->getOpcodeName()), F,
-               "a computed half value (_Float16) needs SSE2 on the target");
-          continue;
-        }
-      if (TF.has("sse2") && !TF.has("avx512f") && Had("avx512f"))
-        f512FixIntToFP(F, Triple(M.getTargetTriple()).isArch32Bit(), Wrapper);
-      // Without SSE2 there is no lowering of half values, and the run-time library would compute something else
-      // (two roundings, no MXCSR): refused, also where clang writes no intrinsic (finding 5.4).
+      // Without SSE2 there is no lowering of AVX512-FP16 (its contract requires MXCSR): refused,
+      // also where clang writes no intrinsic (finding 5.4).
       if (!TF.has("sse2") && Had("avx512fp16"))
         if (const Instruction *I = f16bComputes(F)) {
           auto *II = dyn_cast<IntrinsicInst>(I);
@@ -4303,6 +4299,23 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
                "code for AVX512-FP16 on half values needs SSE2 on the target");
           continue;
         }
+      if (!TF.has("sse2") && !F.getName().starts_with("swarog.")) {
+        std::string Why;
+        if (!Had("avx512fp16")) {
+          if (const Instruction *I = lowerHalfNoSSE2(F, TF, Changed, Why)) {
+            auto *II = dyn_cast<IntrinsicInst>(I);
+            Fail(II ? II->getCalledFunction()->getName() : StringRef(I->getOpcodeName()), F, Why);
+            continue;
+          }
+        }
+        if (const Instruction *I = lowerBf16NoSSE2(F, TF, Changed, Why)) {
+          auto *II = dyn_cast<IntrinsicInst>(I);
+          Fail(II ? II->getCalledFunction()->getName() : StringRef(I->getOpcodeName()), F, Why);
+          continue;
+        }
+      }
+      if (TF.has("sse2") && !TF.has("avx512f") && Had("avx512f"))
+        f512FixIntToFP(F, Triple(M.getTargetTriple()).isArch32Bit(), Wrapper);
 #if LLVM_VERSION_MAJOR < 21
       if (!TF.has("avx512fp16") && Had("avx512fp16"))
         M.getOrInsertNamedMetadata(F16bSignMark);

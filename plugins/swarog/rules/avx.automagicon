@@ -227,14 +227,14 @@
     { "id": "generic.half-to-float", "layer": "ir",
       "match": { "exact": ["llvm.fpext.half"] },
       "requires": "f16c", "action": "lower",
-      "replace": { "function": "lowerFpExtHalf" },
+      "replace": { "function": "lowerFpExtHalf", "helpers": ["half_to_f32"] },
       "oracle": ["fp/round"],
       "note": "The instruction fpext: clang and Rust emit it for vcvtph2ps. Only in functions compiled for F16C." },
     { "id": "generic.float-to-half", "layer": "ir",
       "match": { "exact": ["llvm.fptrunc.half"] },
       "requires": "f16c", "action": "lower",
-      "replace": { "function": "lowerFpTruncHalf" },
+      "replace": { "function": "lowerFpTruncHalf", "helpers": ["half_from_f32", "half_from_f80", "half_from_i64", "half_from_u64", "half_add", "half_sub", "half_mul", "half_div", "half_sqrt", "half_frem", "half_round", "bf16_from_f32", "bf16_from_f64", "bf16_from_f80"] },
       "oracle": ["fp/round"],
-      "note": "The instruction fptrunc float to half (vcvtps2ph with the rounding of MXCSR). Only in functions compiled for F16C." }
+      "note": "The instruction fptrunc float to half (vcvtps2ph with the rounding of MXCSR). Only in functions compiled for F16C. Without SSE2, the no-SSE2 half and bfloat integer helpers serve all supported conversions and operations." }
   ]
 }

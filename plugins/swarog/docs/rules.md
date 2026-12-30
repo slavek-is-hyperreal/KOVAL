@@ -83,10 +83,17 @@ without it. `floorf` in a function without SSE4.1 stays what it is: the program 
 | `generic.half-to-float`, `generic.float-to-half` | F16C | `__extendhfsf2`, `__truncsfhf2` per element |
 | `generic.pdep`, `generic.pext` (LLVM 23) | any | - |
 
-`generic.round` and the half rules need SSE2 on the target. Without it the library calls of `generic.round`
-stay, and so does `__extendhfsf2`; a function that computes a half (`(_Float16)x`, `a + b` on `_Float16`) is
-refused: the library returns a half in `xmm0`, code without SSE2 reads it from `eax`.
-Arithmetic, compares and integer conversions on half are first written out as conversions and
+`generic.round` needs SSE2 on the target; without it its library calls stay. On targets without SSE2
+(no MXCSR, only the x87 control word), all supported half conversions and operations (float, double,
+x87 extended and 64-bit integer conversions to half, half extensions, arithmetic, `frem`, `sqrt`,
+`fma`/`fmuladd`, min/max, sign ops, rounding functions, compares, `atomicrmw` `fadd`/`fsub`/`fmax`/`fmin`,
+and vectors) and bfloat truncations from float, double and x87 extended are lowered to pure integer
+bitcode helpers returning `i16` (`eax`) instead of calling `__trunc*hf2` / `__trunc*bf2`, which return
+in `xmm0`. Without SSE2, every half and bfloat integer helper rounds to nearest, ties to even, ignoring
+the x87 control word (as the integer FMA helpers do). Any unsupported operation (such as `fp128` or
+integers wider than 64 bits to half, transcendental math on half, or code compiled for AVX512-FP16)
+stays refused.
+On targets with SSE2, arithmetic, compares and integer conversions on half are first written out as conversions and
 float operations, as the backend does. What stays a library call, as in the native build: double to
 half (`__truncdfhf2`), and the math library on half. In code compiled for AVX512-FP16 double to half, the
 constrained (`strictfp`) operations and rounding to integral values (`llvm.floor.f16`) are lowered too

@@ -10,6 +10,8 @@ and the owner's decisions are in [ideas/swarog-helpers-in-rust.md](../../../idea
 | `fma_f64`, `fma_f32` | Exact fused multiply-add in integers: `double`, and `float` on targets without SSE2 (or with `SWAROG_FMA_IMPL=int`). Until 2026-12-19 these were C++ (`fmaSoftHelper`). |
 | `fma_rc_f64`, `fma_rc_f32` | Fused multiply-add in integers with a given rounding mode, DAZ and FTZ: the AVX-512 forms with embedded rounding (`lib/lower/mem512.inc`). |
 | `clmul_ct64`, `clmul_ct32` | Carry-less multiply (`pclmulqdq`) without PCLMUL, 64-bit and 32-bit targets, constant time ([fast-lowerings.md](fast-lowerings.md#4-pclmulqdq-without-pclmul-integer-multiplies)). Inlined into the checked crypto helper `swarog.clmul64`. |
+| `half_from_f32`, `half_from_f64`, `half_from_f80`, `half_from_i64`, `half_from_u64`, `half_to_f32`, `half_add`, `half_sub`, `half_mul`, `half_div`, `half_sqrt`, `half_frem`, `half_fma`, `half_round` | Exact IEEE 754 binary16 conversions and operations in pure integers (single rounding, ties to even) on targets without SSE2 (`lib/lower/half_nosse2.inc`, `helpers/src/half.rs`). |
+| `bf16_from_f32`, `bf16_from_f64`, `bf16_from_f80` | Exact bfloat16 conversions in pure integers (single rounding, ties to even, denormals preserved) on targets without SSE2 (`lib/lower/half_nosse2.inc`, `helpers/src/bf16.rs`). |
 
 ## How it works
 
@@ -22,7 +24,8 @@ and the owner's decisions are in [ideas/swarog-helpers-in-rust.md](../../../idea
 3. `bitcodeHelper()` in `SWARogLower.cpp` parses it on first use and moves the one function into the
    module as `swarog.fma.f64`: internal, inlinable, without any attribute of the Rust build. The
    function then gets the CPU and features of the target like every other function, so it cannot
-   carry a feature above the rung.
+   carry a feature above the rung. (The no-SSE2 half and bfloat helpers are linked by
+   `linkBitcodeHelper()`, which `bitcodeHelper()` shares.)
 
 The pass stops the build if a lowering asks for a helper that its rule does not name, if a helper
 calls anything except LLVM's target-independent intrinsics (so no panic, allocation, libc or

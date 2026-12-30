@@ -15,5 +15,7 @@
 
 #![cfg_attr(not(test), no_std)]
 
+mod bf16;
 mod clmul;
 mod fma;
+mod half;
