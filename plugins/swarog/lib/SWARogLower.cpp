@@ -223,6 +223,28 @@ static cl::opt<int> OptDbgFmaMut(
              "as 'bits | 1' instead of a step towards the error, 9 f32 FMA fast path without "
              "the midpoint test, 10 f32 FMA fast path also for denormal results"),
     cl::init(0));
+static cl::opt<int> OptDbgAmxMut(
+    "swarog-debug-amx-mutation", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY (test/groups/amx-mutation.sh): 160 a load keeps the split form, 161 a zeroed or "
+             "written destination keeps it, 162 a load drops it only after the copy, 163 unsigned bytes split as "
+             "signed, 164 a new configuration does not zero the tiles, 165 start_row stays, 166 the tile state is "
+             "private to the object, 167 a __tile product does not start from its accumulator, 168 ldtilecfg takes "
+             "any configuration, 170 a partial row copies 64 bytes, 171 start_row ignored by loads and stores, "
+             "172 split form of the other signedness reused, 173 signedness of the operands swapped, "
+             "174 VNNI without the column sums (ssd), 175 VNNI without the row sum (uud), 176 the saturating "
+             "vpdpbusds, 177 zero skipping looks at half a dword, 178 BF16 fast path from "
+             "exponent sum 120, 179 NaN of b before a, 180 MXCSR not restored, 182 a float "
+             "product takes any split form, 183 no NaN order in the last two additions, 184 the accumulation order "
+             "of VDPBF16PS, 185 MXCSR not set, 186 the real part adds its second term, 187 "
+             "the imaginary part pairs the halves as the real one, 190 ties of float to BF16 away from even, 191 "
+             "the high form written into the low half, 192 int to float under the caller's rounding, 193 FP8 sum in one double, 194 FP8 destination added "
+             "before the sum is rounded, 195 HF8 and BF8 swapped in the mixed forms, 196 a function that forbids features shares its copies, "
+             "197 start_row is not kept during a load, 198 __tile_zero takes any shape. Not mutations, for measurements: 1000 never "
+             "skip zeros, 1001 always, 1002 no VNNI kernel"),
+    cl::init(0));
+static cl::opt<bool> OptDbgAmxEmit(
+    "swarog-debug-amx-emit-runtime", cl::Hidden,
+    cl::desc("TEST ONLY: add the AMX runtime to the module under the names swarog_amx_test_*"), cl::init(false));
 static cl::opt<std::string> OptFmaImpl(
     "swarog-fma-impl", cl::Hidden,
     cl::desc("Exact f32 FMA implementation: auto (default: round-to-odd in double where the "
@@ -1970,6 +1992,11 @@ Value *lowerFpExtHalf(Ctx &X) {
   return B.CreateFPExt(R, X.CI.getType()); // no-op for float; double: cvtps2pd, exact
 }
 
+// lower/fp16a.inc: half arithmetic, square root and reductions without F16C
+static Value *fp16Generic(Instruction &I, const TargetInfo &T);
+static void fp16ExpandReductions(Function &F);
+void keepFPSemantics(Function &F);
+
 // The first instruction of F whose result is a computed half (not a moved one), or null. On a target without
 // SSE2 the backend calls __truncsfhf2 or __truncdfhf2 for it and reads the result from eax; the library is
 // compiled with SSE2 (no compiler has _Float16 without it) and returns it in xmm0. Extensions of a half are right:
@@ -1993,14 +2020,27 @@ const Instruction *halfResult(const Function &F) {
 // them in float with a conversion before and after. Writes these conversions out, so that the
 // two rules above see them. Shuffles, element moves and selects of half vectors are done on
 // i16 instead: the backend would also widen them to float (with a library call each way).
-void expandHalfOps(Function &F) {
+// True when it wrote arithmetic of its own in float (lower/fp16a.inc), which must be run as written.
+bool expandHalfOps(Function &F, const TargetInfo &T) {
+  bool Exact = false;
+  fp16ExpandReductions(F);
   SmallVector<Instruction *, 8> Ops;
   auto IsHalf = [](Type *T) { return T->getScalarType()->isHalfTy(); };
+  // to an integral value: done in float, for which there are rules (else a library call for every element)
+  auto IsRound = [](const Instruction &I) {
+    switch (cast<IntrinsicInst>(I).getIntrinsicID()) {
+    case Intrinsic::floor: case Intrinsic::ceil: case Intrinsic::trunc: case Intrinsic::rint:
+    case Intrinsic::nearbyint: case Intrinsic::round: case Intrinsic::roundeven: return true;
+    default: return false;
+    }
+  };
   for (BasicBlock &BB : F)
     for (Instruction &I : BB)
       if ((isa<BinaryOperator, SIToFPInst, UIToFPInst, ShuffleVectorInst, InsertElementInst, SelectInst>(I) &&
            IsHalf(I.getType())) ||
-          (isa<FCmpInst, FPToSIInst, FPToUIInst, ExtractElementInst>(I) && IsHalf(I.getOperand(0)->getType())))
+          (isa<FCmpInst, FPToSIInst, FPToUIInst, ExtractElementInst>(I) && IsHalf(I.getOperand(0)->getType())) ||
+          (isa<IntrinsicInst>(I) && IsHalf(I.getType()) &&
+           (cast<IntrinsicInst>(I).getIntrinsicID() == Intrinsic::sqrt || IsRound(I))))
         Ops.push_back(&I);
   for (Instruction *I : Ops) {
     IRBuilder<> B(I);
@@ -2022,6 +2062,12 @@ void expandHalfOps(Function &F) {
       I->eraseFromParent();
       continue;
     }
+    if (Value *R = T.has("sse2") ? fp16Generic(*I, T) : nullptr) {
+      I->replaceAllUsesWith(R);
+      I->eraseFromParent();
+      Exact = true;
+      continue;
+    }
     auto Float = [&](Type *T) -> Type * {
       auto *VT = dyn_cast<FixedVectorType>(T);
       return VT ? (Type *)vty(B.getFloatTy(), VT->getNumElements()) : B.getFloatTy();
@@ -2034,6 +2080,8 @@ void expandHalfOps(Function &F) {
       R = B.CreateFCmp(Cm->getPredicate(), Ext(0), Ext(1));
     else if (isa<FPToSIInst, FPToUIInst>(I))
       R = B.CreateCast(cast<CastInst>(I)->getOpcode(), Ext(0), I->getType());
+    else if (auto *II = dyn_cast<IntrinsicInst>(I))
+      R = B.CreateUnaryIntrinsic(II->getIntrinsicID(), Ext(0));
     else
       R = B.CreateCast(cast<CastInst>(I)->getOpcode(), I->getOperand(0), Float(I->getType()));
     if (auto *RI = dyn_cast<Instruction>(R); RI && isa<FPMathOperator>(RI) && isa<FPMathOperator>(I))
@@ -2043,6 +2091,7 @@ void expandHalfOps(Function &F) {
     I->replaceAllUsesWith(R);
     I->eraseFromParent();
   }
+  return Exact;
 }
 
 // cmpps/cmppd/cmpss/cmpsd with the AVX predicate immediate (SDM Vol. 2A CMPPS,
@@ -3429,12 +3478,26 @@ Value *lowerClflush(Ctx &X) {
   return nullptr;
 }
 
+// MUTATION TEST ONLY (stage 5C fp16a; here because float512.inc holds some of its code)
+static cl::opt<int> OptDbgFp16aMut(
+    "swarog-debug-fp16a-mutation", cl::init(0), cl::Hidden,
+    cl::desc("MUTATION TEST ONLY (stage 5C fp16a): 210 half rounding ignores the mode, 211 ties go up, "
+             "212 subnormal rounding drops the sticky bits, 213 integer multiply loses the bits shifted out of a subnormal result, "
+             "214 add without the tiny-operand step, 215 sign of an exact zero sum, 216 the second NaN wins, "
+             "217 reassociable reductions in element order, 218 min/max give the first operand for a NaN, "
+             "219 embedded rounding replaced by MXCSR.RC, 220 a square root rounded up onto a midpoint stays, "
+             "221 fmaddsub subtracts in the odd lanes, 222 rcp/rsqrt round ties down, "
+             "223 the half special functions obey DAZ, 224 half 0/0 is left to the float division, "
+             "225 reductions of an odd length forget the last element"));
 #include "lower/sse3avx.inc"
 #include "lower/wide512.inc"
 #include "lower/intext.inc"
 #include "lower/float512.inc"
 #include "lower/mem512.inc"
 #include "lower/bf16.inc"
+#include "lower/fp16a.inc"
+#include "lower/fp16b.inc"
+#include "lower/amx.inc"
 
 // ---------------------------------------------------------------------------
 // The rule tables: ExactRules (sorted by name), PrefixRules (longest first), OptInKeys
@@ -3458,11 +3521,12 @@ const Rule *classify(StringRef Name) {
   return nullptr;
 }
 
-// Two instructions have rules as well, under names in the style of an intrinsic.
+// Some instructions have rules as well, under names in the style of an intrinsic.
 const char *halfKey(const Instruction &I) {
   if (auto *CI = dyn_cast<CallInst>(&I); CI && I.getType()->getScalarType()->isHalfTy() && CI->getCalledFunction()) {
     Intrinsic::ID ID = CI->getCalledFunction()->getIntrinsicID();
-    if (ID == Intrinsic::fma || ID == Intrinsic::fmuladd)
+    if (ID == Intrinsic::fma || ID == Intrinsic::fmuladd || ID == Intrinsic::experimental_constrained_fma ||
+        ID == Intrinsic::experimental_constrained_fmuladd)
       return "llvm.fma.half"; // vfmadd*ph/sh
   }
   if (isa<FPExtInst>(I) && I.getOperand(0)->getType()->getScalarType()->isHalfTy())
@@ -3473,9 +3537,15 @@ const char *halfKey(const Instruction &I) {
       C->getArgOperand(0)->getType()->getScalarType()->isHalfTy())
     return "llvm.fpext.half";
   // double to half is a library call (__truncdfhf2) with F16C, too
-  if (isa<FPTruncInst>(I) && I.getType()->getScalarType()->isHalfTy() &&
-      I.getOperand(0)->getType()->getScalarType()->isFloatTy())
-    return "llvm.fptrunc.half";
+  auto *Strict = dyn_cast<IntrinsicInst>(&I);
+  if ((isa<FPTruncInst>(I) || (Strict && Strict->getIntrinsicID() == Intrinsic::experimental_constrained_fptrunc)) &&
+      I.getType()->getScalarType()->isHalfTy()) {
+    Type *From = I.getOperand(0)->getType()->getScalarType();
+    if (From->isFloatTy())
+      return "llvm.fptrunc.half";
+    if (From->isDoubleTy())
+      return "llvm.fptrunc.double.half"; // only in functions compiled for AVX512-FP16
+  }
   return nullptr;
 }
 
@@ -3493,7 +3563,8 @@ const Rule *genericRule(const Instruction &I, const TargetInfo &T, bool HadFMA, 
     const Rule *R = classify(Key);
     // half llvm.fma is one rounding wherever it comes from: any function with a fused
     // multiply-add, not only AVX512-FP16 (without this rule the double helpers would get it)
-    bool Compiled = R && (Had(R->Feature) || (HadFMA && StringRef(Key) == "llvm.fma.half"));
+    // (AVX512-FP16 has the conversions, too; it implies F16C in LLVM through AVX512F, so this is only a second lock)
+    bool Compiled = R && (Had(R->Feature) || Had("avx512fp16") || (HadFMA && StringRef(Key) == "llvm.fma.half"));
     return Compiled && T.has("sse2") && (!featuresOK(T, R->Feature) || LowerAll) ? R : nullptr;
   }
   auto *CI = dyn_cast<CallInst>(&I);
@@ -3920,6 +3991,20 @@ struct SWARogConstMasksPass : PassInfoMixin<SWARogConstMasksPass> {
   static bool isRequired() { return true; }
 };
 
+// Sign operations on half, after the last InstCombine (lower/fp16b.inc).
+struct SWARogHalfSignPass : PassInfoMixin<SWARogHalfSignPass> {
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
+#if LLVM_VERSION_MAJOR < 21
+    if (f16bSignBits(M)) {
+      verifyLowered(M);
+      return PreservedAnalyses::none();
+    }
+#endif
+    return PreservedAnalyses::all();
+  }
+  static bool isRequired() { return true; }
+};
+
 // Standalone checker, for use after the optimizer (opt -passes='swarog-lower,default<O2>,swarog-ct-check').
 struct SWARogCtCheckPass : PassInfoMixin<SWARogCtCheckPass> {
   PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
@@ -4167,7 +4252,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
     };
 
     for (Function &F : M) {
-      if (F.isDeclaration())
+      if (F.isDeclaration() || F.getName().starts_with("swarog.rt.amx."))
         continue;
       FnFeatures FF = parseFnFeatures(F);
       // compiled for FMA3 (AVX512F implies it) or FMA4: llvm.fma there would be vfmadd*
@@ -4209,12 +4294,52 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         }
       if (TF.has("sse2") && !TF.has("avx512f") && Had("avx512f"))
         f512FixIntToFP(F, Triple(M.getTargetTriple()).isArch32Bit(), Wrapper);
+      // Without SSE2 there is no lowering of half values, and the run-time library would compute something else
+      // (two roundings, no MXCSR): refused, also where clang writes no intrinsic (finding 5.4).
+      if (!TF.has("sse2") && Had("avx512fp16"))
+        if (const Instruction *I = f16bComputes(F)) {
+          auto *II = dyn_cast<IntrinsicInst>(I);
+          Fail(II ? II->getCalledFunction()->getName() : StringRef(I->getOpcodeName()), F,
+               "code for AVX512-FP16 on half values needs SSE2 on the target");
+          continue;
+        }
+#if LLVM_VERSION_MAJOR < 21
+      if (!TF.has("avx512fp16") && Had("avx512fp16"))
+        M.getOrInsertNamedMetadata(F16bSignMark);
+#endif
+      if (TF.has("sse2") && !TF.has("avx512fp16") && Had("avx512fp16") && f16bFixFunction(F, TF))
+        Changed = true, keepFPSemantics(F), LoweredFP = true;
       if (TF.has("sse2") && (!TF.has("f16c") || LowerAllNow) &&
           llvm::any_of(instructions(F), [](const Instruction &I) {
             return I.getType()->getScalarType()->isHalfTy() ||
                    (I.getNumOperands() && I.getOperand(0)->getType()->getScalarType()->isHalfTy());
-          }) && Had("f16c"))
-        expandHalfOps(F);
+          }) && (Had("f16c") || Had("avx512fp16")))
+        if (Changed = true; expandHalfOps(F, TF))
+          keepFPSemantics(F), LoweredFP = true;
+      // Tile values (x86_amx) are lowered for a whole function at once, before the calls one by one.
+      if (!TF.has("amx-tile") || LowerAllNow) {
+        SmallVector<CallInst *, 16> Ops;
+        for (Instruction &I : instructions(F))
+          if (auto *CI = dyn_cast<CallInst>(&I))
+            if (Function *Callee = CI->getCalledFunction(); Callee && isAmxValueName(Callee->getName()))
+              if (const Rule *R = classify(Callee->getName()); R && R->Fn)
+                Ops.push_back(CI);
+        if (!Ops.empty()) {
+          SmallVector<std::string, 16> Names;
+          for (CallInst *CI : Ops)
+            Names.push_back(CI->getCalledFunction()->getName().str());
+          std::string Why;
+          if (amxLowerValues(F, TF, Ops, Why)) {
+            for (const std::string &N : Names)
+              Rep.add(F, N, "lowered");
+            Changed = true;
+          } else {
+            for (const std::string &N : Names)
+              Fail(N, F, Why);
+            continue;
+          }
+        }
+      }
       // before the calls are collected: a replaced block can leave an intrinsic to lower
       Changed |= inlineAssembly(F, TF, LowerAllNow, Rep.Inline, Rep.On);
       SmallVector<Instruction *, 16> Calls;
@@ -4230,9 +4355,7 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
         auto *Call = dyn_cast<CallInst>(CI);
         Function *Callee = Call ? Call->getCalledFunction() : nullptr;
         IRBuilder<> B(CI);
-        StringRef Full = Callee && Callee->getIntrinsicID() != Intrinsic::experimental_constrained_fpext
-                             ? Callee->getName()
-                             : StringRef(halfKey(*CI));
+        StringRef Full = Callee && !isa<ConstrainedFPIntrinsic>(CI) ? Callee->getName() : StringRef(halfKey(*CI));
         // A name this LLVM no longer defines and does not auto-upgrade (3DNow!,
         // AVX512ER/PF since 19) parses as a plain external function: never keep it.
         if (Callee && Callee->getIntrinsicID() == Intrinsic::not_intrinsic) {
@@ -4325,6 +4448,11 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
           return Had.has("avx512bf16") || Had.has("avxneconvert");
         }, Errors))
       Changed = true;
+    amxSignalWarnings(M, Warnings);
+    if (OptDbgAmxEmit) {
+      amxEmitForTest(M, T);
+      Changed = true;
+    }
     for (const std::string &W : Warnings)
       errs() << W << "\n";
     if (!Errors.empty()) {
@@ -4402,6 +4530,10 @@ extern "C" LLVM_ATTRIBUTE_WEAK PassPluginLibraryInfo llvmGetPassPluginInfo() {
                     MPM.addPass(SWARogCtCheckPass());
                     return true;
                   }
+                  if (Name == "swarog-half-sign") {
+                    MPM.addPass(SWARogHalfSignPass());
+                    return true;
+                  }
                   if (Name == "swarog-const-masks") {
                     MPM.addPass(SWARogConstMasksPass());
                     return true;
@@ -4419,6 +4551,10 @@ extern "C" LLVM_ATTRIBUTE_WEAK PassPluginLibraryInfo llvmGetPassPluginInfo() {
             PB.registerOptimizerEarlyEPCallback(
                 [](ModulePassManager &MPM, OptimizationLevel SWAROG_EP_PHASE_PARAM) {
                   MPM.addPass(SWARogConstMasksPass());
+                });
+            PB.registerOptimizerLastEPCallback(
+                [](ModulePassManager &MPM, OptimizationLevel SWAROG_EP_PHASE_PARAM) {
+                  MPM.addPass(SWARogHalfSignPass());
                 });
           }};
 }

@@ -35,7 +35,7 @@ SCHEMA = os.path.join(HERE, "..", "..", "rules", "automagicon.v0.schema.json")
 LAYERS_DONE = ("ir", "asm", "link")
 REWRITES = ("lower", "opt-in")
 # Rules for instructions, not intrinsics: their names and how they appear in IR text.
-INSTRUCTIONS = {"llvm.fpext.half": r"= fpext (<\d+ x )?half\b", "llvm.fptrunc.half": r"= fptrunc [^\n]* to (<\d+ x )?half\b", "llvm.fma.half": r"call [^\n]*@llvm\.(fma|fmuladd)\.(v\d+)?f16\("}
+INSTRUCTIONS = {"llvm.fpext.half": r"= fpext (<\d+ x )?half\b", "llvm.fptrunc.half": r"= fptrunc (<\d+ x )?float [^\n]* to (<\d+ x )?half\b", "llvm.fptrunc.double.half": r"= fptrunc (<\d+ x )?double [^\n]* to (<\d+ x )?half\b", "llvm.fma.half": r"call [^\n]*@llvm\.(fma|fmuladd)\.(v\d+)?f16\("}
 
 # ---- what a rule may name ------------------------------------------------------
 # Lowering functions of lib/SWARogLower.cpp, Value *f(Ctx &X, <args in this order>).
@@ -87,6 +87,17 @@ FUNCTIONS.update({
 })
 FUNCTIONS.update({f: {} for f in """lowerPermb lowerPermb2 lowerMultishift lowerShufBitQMB lowerVp2Intersect
                   lowerSha512Msg1 lowerSha512Msg2 lowerSha512Rnds2 lowerSm3Msg1 lowerSm3Msg2 lowerSm3Rnds2""".split()})
+# stage R6, AMX tiles in software (lib/lower/amx.inc)
+FUNCTIONS.update({
+    "lowerAmxState": {"op": {"ldtilecfg": "AmxOp::LdConfig", "sttilecfg": "AmxOp::StConfig", "tilerelease": "AmxOp::Release",
+                             "tilezero": "AmxOp::Zero", "tileloadd": "AmxOp::Load", "tilestored": "AmxOp::Store"}},
+    "lowerAmxDp": {"left": {"signed": "true", "unsigned": "false"}, "right": {"signed": "true", "unsigned": "false"}},
+    "lowerAmxValue": {},
+    "lowerAmxDpFloat": {"type": {"bf16": "0", "fp16": "1", "cmmrl": "2", "cmmim": "3"}},
+    "lowerAmxDpFp8": {"type": {"tdpbf8ps": "0", "tdpbhf8ps": "1", "tdphbf8ps": "2", "tdphf8ps": "3"}},
+    "lowerAmxRow": {"op": {"move": "AmxRow::Move", "d2ps": "AmxRow::D2Ps", "bf16h": "AmxRow::Bf16High",
+                           "bf16l": "AmxRow::Bf16Low", "phh": "AmxRow::PhHigh", "phl": "AmxRow::PhLow"}},
+})
 # stage 5B, package wide512 (lib/lower/wide512.inc)
 FUNCTIONS.update({f: {} for f in """lowerW5Sad lowerW5Pshufb lowerW5Dbpsad lowerW5Permvar lowerW5Permi2 lowerW5Permil
   lowerW5Compress lowerW5Expand lowerW5Kadd lowerW5Conflict""".split()})
@@ -107,6 +118,10 @@ FUNCTIONS.update({f: {} for f in "lowerMem512Gather lowerMem512Scatter lowerMem5
 FUNCTIONS.update({"lowerBf16Dp": {}, "lowerBf16Cvt": {},
                   "lowerNeCvt": {"element": {"bf16": "false", "half": "true"},
                                  "pick": {"even": "0", "odd": "1", "broadcast": "2"}}})
+# stage 5C, package fp16a (lib/lower/fp16a.inc)
+FUNCTIONS.update({"lowerFp16aArith": {}, "lowerFp16aFma": {}, "lowerFp16aApprox": {}})
+# stage 5C, package fp16b (lib/lower/fp16b.inc)
+FUNCTIONS.update({f: {} for f in "lowerF16bCvtInt lowerF16bCvtFp lowerF16bTruncDouble lowerF16bCmp lowerF16bComplex".split()})
 # Optional argument of every function: where the target has SSSE3, apply this 128-bit
 # intrinsic to both halves of a 256-bit operation instead of calling the function.
 SPLIT = "split128"
@@ -539,8 +554,9 @@ def cover(rules, major, oracle, ir):
     # generic intrinsics carry a type suffix in the IR (llvm.fma.v4f32)
     missing = [n for r in for_llvm(rules, major) if oracle in r.get("oracle", [])
                for _, n in patterns(r)
-               if n not in called and not any(c.startswith(n + ".") for c in called
-                                                 if not n.startswith("llvm.x86.") or n.endswith("itofp.round"))]
+               # one tile cast per front end's vector type (clang <256 x i32>, Rust <1024 x i8>): either counts
+               if n not in called and not any(c.startswith(re.sub(r"(cast\..*?)\.v\d+i\d+$", r"\1", n) + ".") for c in called
+                                                 if not n.startswith("llvm.x86.") or n.endswith("itofp.round") or n.startswith("llvm.x86.cast."))]
     if missing:
         raise RuleError("oracle '%s' never calls: %s" % (oracle, " ".join(sorted(missing))))
 

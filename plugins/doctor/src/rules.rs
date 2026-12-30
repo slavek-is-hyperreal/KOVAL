@@ -55,6 +55,14 @@ pub const RULE_FILES: &[(&str, &str)] = &[
         include_str!("../../swarog/rules/fma.automagicon"),
     ),
     (
+        "fp16a.automagicon",
+        include_str!("../../swarog/rules/fp16a.automagicon"),
+    ),
+    (
+        "fp16b.automagicon",
+        include_str!("../../swarog/rules/fp16b.automagicon"),
+    ),
+    (
         "intext.automagicon",
         include_str!("../../swarog/rules/intext.automagicon"),
     ),

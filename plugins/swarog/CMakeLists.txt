@@ -141,19 +141,19 @@ enable_testing()
 set(SDE "$ENV{SDE}" CACHE FILEPATH "Intel SDE sde64 (optional; enables oracle tests)")
 set(SWAROG_TEST_ENV "PLUGIN=$<TARGET_FILE:SWARogLower>" "SDE=${SDE}"
     "LLVM_BIN=${SWAROG_LLVM_BIN}" "LLVM_MAJOR=${LLVM_VERSION_MAJOR}")
-foreach(g equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 asm inline badactor matrix)
+foreach(g equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 fp16a fp16b amx asm inline badactor matrix)
   add_test(NAME swarog-${g}
            COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV} GROUPS_RUN=${g}
                    ${CMAKE_CURRENT_SOURCE_DIR}/test/run-tests.sh)
 endforeach()
 # With SDE the groups build and run programs of the same names in one folder: one group at a time.
 if(SDE)
-  foreach(g equiv sse4 bmi crypto fp sse3avx wide512 intext float512 mem512 bf16)
+  foreach(g equiv sse4 bmi crypto fp sse3avx wide512 intext float512 mem512 bf16 fp16a fp16b amx)
     set_tests_properties(swarog-${g} PROPERTIES RESOURCE_LOCK swarog-work)
   endforeach()
 endif()
 # the support matrix is checked against the results of the equivalence groups
-set_tests_properties(swarog-matrix PROPERTIES DEPENDS "swarog-equiv;swarog-sse4;swarog-bmi;swarog-crypto;swarog-fp;swarog-sse3avx;swarog-wide512;swarog-intext;swarog-float512;swarog-mem512;swarog-bf16")
+set_tests_properties(swarog-matrix PROPERTIES DEPENDS "swarog-equiv;swarog-sse4;swarog-bmi;swarog-crypto;swarog-fp;swarog-sse3avx;swarog-wide512;swarog-intext;swarog-float512;swarog-mem512;swarog-bf16;swarog-fp16a;swarog-fp16b;swarog-amx")
 # stage 5: the full x86 matrix and the generated intrinsic tests (docs/stage5-generator.md)
 add_test(NAME swarog-x86
          COMMAND ${CMAKE_COMMAND} -E env ${SWAROG_TEST_ENV} ${CMAKE_CURRENT_SOURCE_DIR}/test/x86-tests.sh)
