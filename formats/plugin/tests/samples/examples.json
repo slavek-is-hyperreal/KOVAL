@@ -70,9 +70,11 @@
       "language": {
         "detect": [
           {"file": "CMakeLists.txt"},
-          {"file": "meson.build", "refuse": "Meson projects are not supported yet."},
+          {"file": "meson.build", "refuse": "meson.build found, but meson is not available in the C build image (unsupported); add a CMakeLists.txt or a Makefile"},
           {"file": "configure"},
-          {"file": "Makefile"}
+          {"file": "Makefile"},
+          {"file": "makefile"},
+          {"file": "GNUmakefile"}
         ],
         "targets": ["x86_64-unknown-linux-gnu", "i686-unknown-linux-gnu"],
         "flags": "cflags",

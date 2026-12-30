@@ -97,6 +97,12 @@ image() {
     echo "disk, peak seen: $(sort -n "$w/used" | tail -1) KiB used; $(df -h / /mnt 2>/dev/null | tail -n +2 | tr '\n' ' ')" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
     [ $rc = 0 ] || return $rc
     cp "$w"/work/*.squashfs "$w"/work/*.sha256 "$w"/work/*.swarog.json "$w"/work/*.packages "$out/"
+    # with the program of the plugin: the VM tests start it, and the server's own script needs nothing of it
+    if [ "$kind" = c ]; then
+        local f; f=$(ls "$out"/koval-c-*.squashfs)
+        "$REPO/$C_DIR/add-program.sh" "$f"
+        sha256sum "$f" > "${f%.squashfs}.sha256"
+    fi
     rm -rf -- "$w/work" 2>/dev/null || sudo rm -rf -- "$w/work"
 }
 

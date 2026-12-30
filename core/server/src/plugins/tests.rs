@@ -1528,10 +1528,9 @@ fn the_consent_leaves_no_part_of_the_manifest_out() {
 #[test]
 fn no_value_of_what_is_shown_is_silent() {
     // `id` names a route inside the manifest, `param` a part of its path; the
-    // proposed roles: the text shows those that are given. Of a language: what
-    // no build reads yet (docs/plugins.md, "A plugin in a build").
-    // `fetch` is shown from a field of its own.
-    const SILENT: &[&str] = &["routes/id", "routes/job_access/param", "actions/suggest", "language/fetch", "language/detect", "language/flags", "language/pass_default", "language/cache_values", "language/pgo", "language/options"];
+    // proposed roles: the text shows those that are given. `fetch` is shown from
+    // a field of its own.
+    const SILENT: &[&str] = &["routes/id", "routes/job_access/param", "actions/suggest", "language/fetch"];
     fn leaves(v: &Value, at: &str, out: &mut Vec<String>) {
         match v {
             Value::Object(o) => o.iter().for_each(|(k, v)| leaves(v, &format!("{at}/{k}"), out)),

@@ -23,6 +23,8 @@ GROUPS = {
     "c-more": ["test_time_travel_c_in_vm", "a_project_in_a_directory_with_its_own_run_path_in_vm", "test_ext_link_c_in_vm", "test_build_c_swarog_in_vm", "test_build_fp16_and_amx_in_vm",
                "every_build_system_finds_a_fetched_source_in_vm"],
 }
+# Here the program of the C plugin builds, not the server's own script: so both ways are tried.
+BY_THE_PLUGIN = {"c-more"}
 
 
 def gated(root):
@@ -62,6 +64,8 @@ def check(root):
 def run(root, group):
     names = GROUPS[group]
     env = dict(os.environ, KOVAL_TEST_FC="1", KOVAL_TEST_NETWORK="1")
+    if group in BY_THE_PLUGIN:
+        env["KOVAL_TEST_C_ENTRY"] = "/koval/plugin"
     cmd = ["cargo", "test", "--locked", "-p", "server", "--", "--test-threads=1", "--nocapture", *names]
     p = subprocess.Popen(cmd, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     skipped, passed = [], 0

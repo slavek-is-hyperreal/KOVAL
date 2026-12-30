@@ -1151,8 +1151,28 @@ msgid "It wants at least {memory} MiB of memory and proposes a time limit of {se
 msgstr "Chce co najmniej {memory} MiB pamięci i proponuje limit czasu {seconds} s."
 
 #: core/server/src/plugins/acts.rs
+msgid "This version of KOVAL uses ONLY THE IMAGE of it. What follows about its program, files, targets, options and time does not hold yet."
+msgstr "Ta wersja KOVAL-a używa TYLKO JEJ OBRAZU. To, co niżej o jej programie, plikach, platformach, opcjach i czasie, jeszcze nie obowiązuje."
+
+#: core/server/src/plugins/acts.rs
 msgid "It names these targets: {targets}"
 msgstr "Podaje te platformy docelowe: {targets}"
+
+#: core/server/src/plugins/acts.rs
+msgid "It takes the projects that have one of these files, the first one decides: {files}"
+msgstr "Bierze projekty, które mają któryś z tych plików, decyduje pierwszy: {files}"
+
+#: core/server/src/plugins/acts.rs
+msgid "It refuses projects with {file} and says why: {why}"
+msgstr "Odrzuca projekty z {file} i mówi dlaczego: {why}"
+
+#: core/server/src/plugins/acts.rs
+msgid "KOVAL gives it flags as {flags}, cache sizes as {cache}, profile-guided builds for {pgo}; compiler passes, when the project says nothing: {passes}"
+msgstr "KOVAL podaje jej flagi jako {flags}, rozmiary pamięci podręcznej jako {cache}, budowanie z profilem dla {pgo}; przebiegi kompilatora, gdy projekt nic nie mówi: {passes}"
+
+#: core/server/src/plugins/acts.rs
+msgid "Options that a project can give it, with the most entries: {options}"
+msgstr "Opcje, które projekt może jej podać, z największą liczbą wpisów: {options}"
 
 #: core/server/src/plugins/acts.rs
 msgid "Its compilers can load passes of the kinds: {hooks}"

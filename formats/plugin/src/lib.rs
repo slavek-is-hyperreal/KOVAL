@@ -17,6 +17,7 @@
 //! | [`package`] | the header, the order of checks, reading, extracting, writing, signing |
 //! | [`manifest`] | the manifest and the rules of each kind of plugin |
 //! | [`function`] | the functional description |
+//! | [`protocol`] | what the core asks a plugin's VM, and the answer |
 //! | [`publisher`] | publisher files, key states, renewal |
 //! | [`zip`] | the one zip that a file list allows |
 //! | [`text`] | the one cleaner for texts of authors and plugins |
@@ -25,6 +26,7 @@ pub mod function;
 pub mod manifest;
 pub mod package;
 mod po;
+pub mod protocol;
 pub mod publisher;
 pub mod text;
 mod unicode;

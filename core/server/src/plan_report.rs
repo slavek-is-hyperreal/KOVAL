@@ -73,7 +73,7 @@ fn flags(job: &Job, plan: &planning::Plan) -> Result<Vec<PlanFlag>, String> {
     let target = job.target.as_deref();
     let mut out = Flags(Vec::new());
 
-    if plan.backend.flags() == FlagKind::CFlags {
+    if FlagKind::of(&plan.language) == FlagKind::CFlags {
         let mut defaults = planning::c_default_flags(&job.hardware, config, target);
         let mut taken = [0usize; 3];
         for f in defaults.drain(..) {
@@ -145,7 +145,7 @@ fn flags(job: &Job, plan: &planning::Plan) -> Result<Vec<PlanFlag>, String> {
         }
     }
 
-    let cache_env: Vec<String> = if plan.cache_defines && plan.backend.flags() != FlagKind::CFlags {
+    let cache_env: Vec<String> = if plan.cache_defines && FlagKind::of(&plan.language) != FlagKind::CFlags {
         crate::cachedefs::rust_env(&job.hardware.cpu).into_iter().map(|(k, _)| k).collect()
     } else {
         Vec::new()
@@ -262,7 +262,7 @@ fn warnings(job: &Job, plan: &planning::Plan) -> Vec<String> {
     for &i in &matching {
         let rule = &config.rules[i];
         let mut blocked: Vec<&str> = rule.env.iter().flatten().map(|(k, _)| k.as_str()).filter(|k| forge::is_blocked_env(k)).collect();
-        if plan.backend.flags() == FlagKind::CFlags {
+        if FlagKind::of(&plan.language) == FlagKind::CFlags {
             for name in crate::backend::c::FLAG_VARIABLES.iter().filter(|n| rule.env.iter().flatten().any(|(k, _)| k == *n)) {
                 w.push(format!("{file} [[rules]] #{}: {name} in env will not be set: use cflags, cxxflags or ldflags of the rule", i + 1));
             }
@@ -271,7 +271,7 @@ fn warnings(job: &Job, plan: &planning::Plan) -> Vec<String> {
         for name in blocked {
             w.push(format!("{file} [[rules]] #{}: the environment variable {name} is blocked and will not be set", i + 1));
         }
-        if plan.backend.flags() == FlagKind::CFlags && (rule.rustflags.is_some() || rule.features.is_some()) {
+        if FlagKind::of(&plan.language) == FlagKind::CFlags && (rule.rustflags.is_some() || rule.features.is_some()) {
             w.push(format!("{file} [[rules]] #{}: rustflags and features do nothing in a C/C++ build", i + 1));
         }
     }
@@ -288,7 +288,7 @@ fn warnings(job: &Job, plan: &planning::Plan) -> Vec<String> {
 fn certain_failures(plan: &planning::Plan, build_dir: &Path) -> Vec<String> {
     let found = if !plan.in_vm {
         None
-    } else if plan.backend.flags() == FlagKind::CFlags {
+    } else if FlagKind::of(&plan.language) == FlagKind::CFlags {
         // Without the PGO flags: their paths are the server's.
         let mut flags = plan.c_flags.clone();
         for list in [&mut flags.cflags, &mut flags.ldflags] {
@@ -338,7 +338,7 @@ pub fn describe(
         toolchain: if plan.in_vm { None } else { plan.tool_versions.clone() },
         source_date_epoch: plan.source_date_epoch.clone(),
         flags: flags(job, plan)?,
-        settings: plan.files.settings(job, crate::swarog::enable_of(&plan.backend.language().pass_default))?,
+        settings: plan.files.settings(job, crate::swarog::enable_of(&plan.language.pass_default))?,
         recipe: crate::recipe::used(&job.options),
         cache_defines: plan.cache_defines,
         swarog: swarog_section(plan.swarog.as_ref(), &job.job_type, plan.scan_image),

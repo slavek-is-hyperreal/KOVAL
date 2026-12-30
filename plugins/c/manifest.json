@@ -1,0 +1,183 @@
+{
+  "format": 1,
+  "protocol": 0,
+  "id": "c",
+  "version": "0.1.0",
+  "kind": "language",
+  "name": "C and C++",
+  "summary": "Builds CMake, configure and make projects for 64-bit and 32-bit x86.",
+  "license": "MIT",
+  "publisher": "koval-project",
+  "created": "2026-12-30T00:00:00Z",
+  "hardware_profile_versions": [
+    "0"
+  ],
+  "files": [
+    {
+      "path": "data/tools.json",
+      "role": "data"
+    },
+    {
+      "path": "docs/en.md",
+      "role": "docs"
+    },
+    {
+      "path": "docs/pl.md",
+      "role": "docs"
+    },
+    {
+      "path": "lang/pl.po",
+      "role": "texts"
+    },
+    {
+      "path": "rootfs.squashfs",
+      "role": "rootfs"
+    }
+  ],
+  "entry": "/koval/plugin",
+  "commands": [
+    "build"
+  ],
+  "permissions": [
+    {
+      "name": "source.read",
+      "why": "The compiler reads the project."
+    },
+    {
+      "name": "hardware.read",
+      "why": "Flags depend on the target processor."
+    },
+    {
+      "name": "output.write",
+      "why": "Returns the finished programs."
+    }
+  ],
+  "sends_to": [],
+  "resources": {
+    "min_memory_mib": 2048,
+    "default_timeout_secs": 7200
+  },
+  "language": {
+    "detect": [
+      {
+        "file": "CMakeLists.txt"
+      },
+      {
+        "file": "meson.build",
+        "refuse": "meson.build found, but meson is not available in the C build image (unsupported); add a CMakeLists.txt or a Makefile"
+      },
+      {
+        "file": "configure"
+      },
+      {
+        "file": "Makefile"
+      },
+      {
+        "file": "makefile"
+      },
+      {
+        "file": "GNUmakefile"
+      }
+    ],
+    "targets": [
+      "x86_64-unknown-linux-gnu",
+      "i686-unknown-linux-gnu"
+    ],
+    "flags": "cflags",
+    "fetch": "none",
+    "cache_values": "defines",
+    "pgo": "clang",
+    "pass_default": "auto",
+    "hooks": [
+      {
+        "interface": "llvm-pass",
+        "llvm": "19"
+      }
+    ],
+    "options": {
+      "cmake_args": {
+        "type": "strings",
+        "max_items": 64
+      },
+      "configure_args": {
+        "type": "strings",
+        "max_items": 64
+      },
+      "make_args": {
+        "type": "strings",
+        "max_items": 64
+      }
+    }
+  },
+  "api": {
+    "actions": [
+      {
+        "name": "c.tool.read",
+        "scope": "global",
+        "suggest": [
+          "koval-read"
+        ],
+        "text": "See the tools of the C plugin"
+      }
+    ],
+    "routes": [
+      {
+        "id": "tools",
+        "method": "GET",
+        "path": "/tools",
+        "answer": "file",
+        "file": "data/tools.json",
+        "needs": [
+          "c.tool.read"
+        ]
+      }
+    ]
+  },
+  "function": {
+    "version": 0,
+    "things": {
+      "tool": {
+        "name": "Tool",
+        "plural": "Tools in this build image",
+        "key": [
+          "name"
+        ],
+        "fields": {
+          "name": {
+            "type": "text",
+            "name": "Name"
+          },
+          "version": {
+            "type": "text",
+            "name": "Version"
+          },
+          "purpose": {
+            "type": "text",
+            "name": "Purpose"
+          }
+        },
+        "hints": {
+          "title": "name",
+          "important": [
+            "version"
+          ]
+        }
+      }
+    },
+    "questions": {
+      "tools": {
+        "name": "Tools in this build image",
+        "route": "tools",
+        "gives": "many",
+        "thing": "tool",
+        "search": [
+          "name"
+        ],
+        "sort": [
+          "name"
+        ]
+      }
+    },
+    "actions": {}
+  }
+}

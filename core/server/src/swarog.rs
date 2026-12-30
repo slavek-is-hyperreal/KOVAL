@@ -530,9 +530,12 @@ const MAX_IMAGE_MANIFEST: u64 = 1 << 20;
 /// Reads the plugin manifest out of the squashfs image with `unsquashfs`
 /// (nothing from the guest is used). The image of the server's settings is
 /// trusted; one that came with a plugin is read in a sandbox. `Ok(None)` when
-/// the image has no SWARog. Cached per (path, size, mtime).
+/// the image has no SWARog, or its compilers load no passes. Cached per (path, size, mtime).
 pub fn plugin_identity<'a>(image: impl Into<crate::sandbox::Image<'a>>) -> Result<Option<PluginIdentity>, String> {
-    let crate::sandbox::Image { path: rootfs, of_plugin } = image.into();
+    let crate::sandbox::Image { path: rootfs, of_plugin, passes } = image.into();
+    if !passes {
+        return Ok(None);
+    }
     use std::sync::{Mutex, OnceLock};
     #[cfg(test)]
     if let Some(id) = test_images::get(rootfs) {
