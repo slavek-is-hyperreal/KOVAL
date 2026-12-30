@@ -711,6 +711,12 @@ impl Memory {
         Self::with_room(now, 65_536, 8_192)
     }
 
+    /// An empty one of the same start, with room for the 8,192 values of one
+    /// key: whoever fills theirs takes nothing from others.
+    pub fn for_one(&self) -> Self {
+        Memory { inner: Mutex::default(), total: self.per_key, per_key: self.per_key, started: self.started, started_at: self.started_at }
+    }
+
     fn with_room(now: i64, total: usize, per_key: usize) -> Self {
         Memory { inner: Mutex::default(), total, per_key, started: Instant::now(), started_at: now }
     }

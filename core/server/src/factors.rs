@@ -429,7 +429,7 @@ pub struct NewComputer<'a> {
     pub name: &'a str,
     pub public_key: &'a [u8],
     pub proof: &'a str,
-    /// No room is left for tries ([`Service::has_room`]): only a right code counts.
+    /// See [`Room::Shared`].
     pub crowded: bool,
 }
 
@@ -438,21 +438,47 @@ pub struct Service {
     /// See [`Facts::name`].
     name: String,
     key: Option<Key>,
-    tries: Mutex<HashMap<i64, Minute>>,
+    tries: Mutex<HashMap<(i64, Door), Minute>>,
     pub parts: Parts,
 }
 
-/// Tries at codes in the name of one person within a minute.
+/// Where a person has to show something before they have an open part. Each
+/// has its own count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Door {
+    /// A one-time code, for a new computer.
+    Code,
+    /// The proof of an added computer, for a part.
+    Part,
+    /// Either, through another program than `koval`: refused, and it takes
+    /// nothing from the room of `koval`.
+    Other,
+}
+
+/// Tries at one door in the name of one person within a minute.
 struct Minute {
     since: Instant,
     at: Vec<(IpAddr, usize)>,
+    shared: usize,
+    /// The event log knows that there were too many.
+    told: bool,
 }
 
-/// So many addresses of a person have room of their own for tries. What comes
-/// from others, or beyond the room, is looked at for a right code and nothing
-/// else: whoever took the sign-in and has many addresses fills nothing, and
-/// does not keep the person out.
+/// What a try is worth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Room {
+    Own,
+    /// The room of its address is used up. It is looked at like any other; a
+    /// wrong one is told to the log once a minute, not each time.
+    Shared,
+    /// Nothing is looked at.
+    None,
+}
+
+/// So many addresses of a person have room of their own for tries.
 const ADDRESSES: usize = 8;
+/// Tries of one person within a minute beyond that, from everywhere.
+const SHARED: usize = 1000;
 
 impl Service {
     pub fn new(name: String, key: Result<Key, Text>) -> Service {
@@ -464,23 +490,35 @@ impl Service {
         self
     }
 
-    /// Counts a try; false when there is no room for it.
-    pub fn has_room(&self, person: i64, from: IpAddr, limit: usize) -> bool {
+    /// Counts a try.
+    pub fn room(&self, door: Door, person: i64, from: IpAddr, limit: usize) -> Room {
         let mut all = self.tries.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
         all.retain(|_, m| now.duration_since(m.since).as_secs() < 60);
-        let minute = all.entry(person).or_insert(Minute { since: now, at: Vec::new() });
+        let minute = all.entry((person, door)).or_insert(Minute { since: now, at: Vec::new(), shared: 0, told: false });
         let place = match minute.at.iter().position(|a| a.0 == from) {
-            Some(place) => place,
-            None if minute.at.len() >= ADDRESSES => return false,
+            Some(place) => Some(place),
+            None if minute.at.len() >= ADDRESSES => None,
             None => {
                 minute.at.push((from, 0));
-                minute.at.len() - 1
+                Some(minute.at.len() - 1)
             }
         };
-        let tries = &mut minute.at[place].1;
-        *tries += 1;
-        *tries <= limit
+        if let Some((_, tries)) = place.map(|p| &mut minute.at[p]).filter(|a| a.1 < limit) {
+            *tries += 1;
+            return Room::Own;
+        }
+        if minute.shared >= SHARED {
+            return Room::None;
+        }
+        minute.shared += 1;
+        Room::Shared
+    }
+
+    /// Whether the log is to be told that there were too many: once a minute.
+    pub fn tell(&self, door: Door, person: i64) -> bool {
+        let mut all = self.tries.lock().unwrap_or_else(|e| e.into_inner());
+        all.get_mut(&(person, door)).is_some_and(|m| !std::mem::replace(&mut m.told, true))
     }
 
     /// No code can be checked, so no factor can be added.
@@ -505,9 +543,6 @@ impl Service {
         }
         let locked = || conn.lock().unwrap_or_else(|e| e.into_inner());
         let (issuer, subject) = person(&locked(), new.person)?;
-        if new.crowded && open_code(&locked(), guard, &issuer, &subject, new.code, crate::clock::unix_now())?.is_none_or(|c| !c.right) {
-            return Err(No::Crowded);
-        }
         let now = crate::clock::unix_now();
         let act = Act::Enrol { person: Person { issuer: &issuer, subject: &subject }, name: new.name };
         // Nothing is remembered about it: a key is added once for ever
@@ -535,7 +570,7 @@ impl Service {
         if !log.may_give() {
             return Err(No::Log);
         }
-        if !use_code(&tx, guard, &issuer, &subject, new.person, new.code, now)? {
+        if !use_code(&tx, guard, &issuer, &subject, new, now)? {
             // The try counts.
             tx.commit()?;
             return Err(No::Code);
@@ -588,15 +623,17 @@ fn note(tx: &Connection, kind: &str, person: i64, num: i64, what: Option<&str>) 
 
 struct OpenCode {
     id: i64,
+    /// Codes that were typed instead of it.
+    wrong: i64,
     /// Whether what was typed is this code.
     right: bool,
 }
 
 fn open_code(conn: &Connection, key: &Key, issuer: &str, subject: &str, code: &str, now: i64) -> Result<Option<OpenCode>, rusqlite::Error> {
     conn.query_row(
-        "SELECT id, code_hash FROM factor_codes WHERE issuer = ?1 AND subject = ?2 AND used_at IS NULL AND ended_at IS NULL AND until > ?3",
+        "SELECT id, code_hash, wrong FROM factor_codes WHERE issuer = ?1 AND subject = ?2 AND used_at IS NULL AND ended_at IS NULL AND until > ?3",
         params![issuer, subject, now],
-        |r| Ok(OpenCode { id: r.get(0)?, right: key.is_code(code, &r.get::<_, String>(1)?) }),
+        |r| Ok(OpenCode { id: r.get(0)?, right: key.is_code(code, &r.get::<_, String>(1)?), wrong: r.get(2)? }),
     )
     .optional()
 }
@@ -613,13 +650,14 @@ pub fn end_codes_of_others(conn: &Connection, issuer: Option<&str>) -> Result<()
 
 /// Uses the person's open code up, or counts a wrong try. The caller commits
 /// in both cases.
-fn use_code(tx: &Connection, key: &Key, issuer: &str, subject: &str, person: i64, code: &str, now: i64) -> Result<bool, rusqlite::Error> {
+fn use_code(tx: &Connection, key: &Key, issuer: &str, subject: &str, new: &NewComputer, now: i64) -> Result<bool, rusqlite::Error> {
+    let (person, code) = (new.person, new.code);
     let open = open_code(tx, key, issuer, subject, code, now)?;
     if let Some(OpenCode { id, .. }) = open.as_ref().filter(|c| c.right) {
         tx.execute("UPDATE factor_codes SET used_at = ?2 WHERE id = ?1", params![id, now])?;
         return Ok(true);
     }
-    if let Some(OpenCode { id, .. }) = open {
+    if let Some(OpenCode { id, .. }) = open.filter(|c| !new.crowded || c.wrong < TRIES) {
         let wrong: i64 = tx.query_row("UPDATE factor_codes SET wrong = wrong + 1 WHERE id = ?1 RETURNING wrong", [id], |r| r.get(0))?;
         if wrong == TRIES {
             note(tx, "factor.code_tried", person, id, None)?;
@@ -639,6 +677,11 @@ fn use_code(tx: &Connection, key: &Key, issuer: &str, subject: &str, person: i64
         note(tx, "factor.code_foreign", person, id, None)?;
     }
     Ok(false)
+}
+
+/// A proof as `act_proofs` keeps it: different for every one, and no secret.
+pub fn proof_id(factor: i64, text: &str) -> String {
+    format!("computer {factor}, {}", koval_provenance::hex(&koval_provenance::digest::sha384(text.as_bytes())))
 }
 
 /// One's own factors, for `GET /factors`.

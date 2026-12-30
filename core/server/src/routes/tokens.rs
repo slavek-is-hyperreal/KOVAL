@@ -55,6 +55,7 @@ async fn block(state: AppState, caller: Caller, id: i64) -> Response {
         match db::revoke_token(&conn, id) {
             Err(e) => (false, Some(e)),
             Ok(running) => {
+                state.auth.signin.factors.parts.close_of(id);
                 let mut failed = None;
                 for job in running {
                     match crate::live::get(&job) {

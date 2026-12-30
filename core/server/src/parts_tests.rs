@@ -190,21 +190,18 @@ async fn a_read_only_part_reads_lists_and_states() {
     let n = net().await;
     let part = open(&n, &computer(&n, "anna").await, "anna", Level::ReadOnly).await;
     let anna = admin(&n, "anna");
-    for path in ["/admin/jobs", "/admin/tokens", "/jobs", "/events"] {
+    for path in ["/admin/jobs", "/admin/tokens", "/jobs", "/factors"] {
         assert_eq!(signed(&n, &part, "GET", path, &anna, "").await.0, 200, "{path}");
     }
     let row = n.row("anna");
-    for (method, path) in [("GET", "/admin/events".to_string()), ("GET", "/admin/build/x/log".into()), ("GET", "/admin/build/x/binary".into()), ("DELETE", format!("/admin/tokens/{row}"))] {
+    for (method, path) in [("GET", "/events".to_string()), ("GET", "/admin/events".into()), ("GET", "/admin/build/x/log".into()), ("GET", "/admin/build/x/binary".into()), ("DELETE", format!("/admin/tokens/{row}"))] {
         let (status, no) = signed(&n, &part, method, &path, &anna, "").await;
         assert_eq!((status, no["reason"].as_str()), (403, Some("read_only")), "{path}: {no}");
     }
-    // It is a place, and opens no text and ends no wish.
+    // It asks for nothing in the name of a proven `koval`.
     let wish = json!({"act": "rights.grant", "object": "1"}).to_string();
-    let number = signed(&n, &part, "POST", "/acts", &anna, &wish).await.1["number"].as_str().unwrap().to_string();
-    for what in ["show", "refuse", "disown"] {
-        let (status, no) = signed(&n, &part, "POST", &format!("/acts/{number}/{what}"), &anna, "{}").await;
-        assert_eq!((status, no["reason"].as_str()), (403, Some("no_factor")), "{what}: {no}");
-    }
+    assert_eq!(signed(&n, &part, "POST", "/acts", &anna, &wish).await.1["reason"], "read_only");
+    assert_eq!(n.count("SELECT COUNT(*) FROM acts"), 0);
     // Whoever writes the other level into the proof does not get it.
     let proof = part.sign(&said("GET", "/admin/events", &anna, ""), now()).unwrap().replacen(".read.", ".full.", 1);
     assert_eq!(raw(&n, "GET", "/admin/events", &anna, Body::empty(), &[&proof]).await.1["reason"], "proof");
@@ -386,6 +383,147 @@ async fn a_start_does_not_take_what_the_last_one_took() {
     conn.execute("UPDATE server_facts SET value = ?1 WHERE name = 'proofs_until'", [(now() + 500).to_string()]).unwrap();
     let after = crate::parts::Parts::after(&conn).unwrap();
     use koval_provenance::proof::OneTime as _;
-    assert!(after.proofs.take(&key.id(), &[1; 24], now() + 505, now() + 500).is_err());
-    assert!(after.proofs.take(&key.id(), &[1; 24], now() + 511, now() + 505).is_ok());
+    assert!(after.proofs_of(1).take(&key.id(), &[1; 24], now() + 505, now() + 500).is_err());
+    assert!(after.proofs_of(1).take(&key.id(), &[1; 24], now() + 511, now() + 505).is_ok());
+}
+
+/// One rule for every row there is: a part for reading reads lists and states,
+/// and closes itself.
+#[tokio::test]
+async fn a_part_for_reading_changes_nothing_anywhere() {
+    use axum::routing::MethodFilter;
+    let n = net().await;
+    let part = open(&n, &computer(&n, "anna").await, "anna", Level::ReadOnly).await;
+    let anna = admin(&n, "anna");
+    let (mut refused, mut read) = (0, 0);
+    for row in crate::routes::table::ROUTES.iter().filter(|r| matches!(r.access, crate::routes::table::Access::Needs(_)) && r.path != "/parts") {
+        let method = [(MethodFilter::GET, "GET"), (MethodFilter::POST, "POST"), (MethodFilter::DELETE, "DELETE")].into_iter().find(|m| m.0 == row.method).unwrap().1;
+        let path = row.path.split('/').map(|p| if p.starts_with(':') { "1" } else { p }).collect::<Vec<_>>().join("/");
+        let (_, answer) = signed(&n, &part, method, &path, &anna, "").await;
+        let may = method == "GET" && !row.contents;
+        assert_eq!(answer["reason"] != "read_only", may, "{method} {path}: {answer}");
+        *(if may { &mut read } else { &mut refused }) += 1;
+    }
+    assert!(refused > 20 && read > 15, "{refused} {read}");
+    assert_eq!(signed(&n, &part, "POST", "/parts", &anna, "").await.1["reason"], "read_only");
+    assert_eq!(signed(&n, &part, "DELETE", "/parts", &anna, "").await.0, 204);
+}
+
+/// Openings are counted for each address and for all together.
+#[tokio::test]
+async fn openings_have_a_limit() {
+    let n = net_with(6).await;
+    let key = computer(&n, "anna").await;
+    let anna = admin(&n, "anna");
+    let mut body = opening(&n, &key, "anna", Level::Full, now()).1;
+    // The key is known, and the proof is of another one.
+    let foreign = FactorKey::generate().unwrap().open_part(Person { issuer: &n.idp.issuer, subject: "anna" }, Level::Full, ADDRESS, now()).unwrap().1;
+    body["proof"] = json!(foreign);
+    let mut answers = std::collections::BTreeMap::new();
+    for _ in 0..40 {
+        *answers.entry(n.send("POST", "/parts", &anna, body.clone()).await.0).or_insert(0) += 1;
+    }
+    assert_eq!(answers, [(403, 6), (429, 34)].into());
+    assert_eq!(n.lines("factor.denied").len(), 7, "one for all that were too many");
+    let part = open(&n, &key, "anna", Level::Full).await;
+    assert_eq!(signed(&n, &part, "GET", "/acts", &anna, "").await.0, 200);
+    // Another program takes nothing from it.
+    let claims = with(&n.idp.claims(&["koval-admin"]), "sub", json!("anna"));
+    let panel = n.key.mint(&with(&claims, "azp", json!("koval-panel")));
+    for _ in 0..1100 {
+        n.send("POST", "/parts", &panel, json!({})).await;
+    }
+    open(&n, &key, "anna", Level::Full).await;
+    for _ in 0..1100 {
+        n.send("POST", "/parts", &anna, json!({})).await;
+    }
+    let good = opening(&n, &key, "anna", Level::Full, now()).1;
+    assert_eq!(n.send("POST", "/parts", &anna, good).await.1["reason"], "crowded", "nothing more is looked at");
+    assert_eq!(n.lines("factor.denied").len(), 7 + 7);
+}
+
+/// Each opening is a line that is kept for ever.
+#[tokio::test]
+async fn right_openings_have_a_limit_too() {
+    let n = net().await;
+    let key = computer(&n, "anna").await;
+    let evas = computer(&n, "eva").await;
+    for _ in 0..20 {
+        open(&n, &key, "anna", Level::Full).await;
+    }
+    let good = |time| opening(&n, &key, "anna", Level::Full, time).1;
+    assert_eq!(n.send("POST", "/parts", &admin(&n, "anna"), good(now())).await.0, 429);
+    open(&n, &evas, "eva", Level::Full).await;
+    n.later.fetch_add(MINUTE, std::sync::atomic::Ordering::SeqCst);
+    open(&n, &key, "anna", Level::Full).await;
+    assert_eq!(n.lines("part.opened").len(), 22);
+}
+
+/// Each person has a memory of their own, and a signed request is counted on
+/// every route.
+#[tokio::test]
+async fn nobody_fills_the_memory_of_others() {
+    use koval_provenance::proof::OneTime as _;
+    let n = net_with(6).await;
+    let (key, evas) = (computer(&n, "anna").await, computer(&n, "eva").await);
+    let part = open(&n, &key, "anna", Level::Full).await;
+    let mut last = 0;
+    for _ in 0..7 {
+        last = signed(&n, &part, "GET", "/factors", &admin(&n, "anna"), "").await.0;
+    }
+    assert_eq!(last, 429, "signed, it is counted");
+    let service = crate::parts::Parts::started_at(now() - 1000);
+    let take = |person: i64, i: u32| {
+        let mut nonce = [0; 24];
+        nonce[..4].copy_from_slice(&i.to_be_bytes());
+        // Of many parts, one after the other.
+        service.proofs_of(person).take(&koval_provenance::proof::KeyId::of(&(i / 1000).to_be_bytes()), &nonce, now(), now())
+    };
+    assert!((0..100_000).any(|i| take(1, i).is_err()), "it has an end");
+    assert!((0..1000).all(|i| take(2, i).is_ok()));
+    open(&n, &evas, "eva", Level::Full).await;
+}
+
+/// A request that is sent again takes nothing from the person's `koval`.
+#[tokio::test]
+async fn a_repeated_request_does_not_use_up_the_proven_room() {
+    let n = net_with(3).await;
+    let part = open(&n, &computer(&n, "anna").await, "anna", Level::Full).await;
+    let anna = admin(&n, "anna");
+    let proof = part.sign(&said("GET", "/acts", &anna, ""), now()).unwrap();
+    assert_eq!(raw(&n, "GET", "/acts", &anna, Body::empty(), &[&proof]).await.0, 200);
+    for _ in 0..3 {
+        assert_eq!(raw(&n, "GET", "/acts", &anna, Body::empty(), &[&proof]).await.0, 403);
+    }
+    assert_eq!(raw(&n, "GET", "/acts", &anna, Body::empty(), &[&proof]).await.0, 429, "it is counted all the same");
+    for _ in 0..2 {
+        assert_eq!(signed(&n, &part, "GET", "/acts", &anna, "").await.0, 200);
+    }
+}
+
+/// Also by a server that remembers nothing of the last one.
+#[tokio::test]
+async fn an_opening_is_good_once_for_ever() {
+    let n = net().await;
+    let key = computer(&n, "anna").await;
+    let (part, body) = opening(&n, &key, "anna", Level::Full, now());
+    let (person, conn) = (n.row("anna") as i64, &n.conn);
+    let open = |parts: &crate::parts::Parts| parts.open(conn, crate::parts::Sender { person, client: "koval-cli" }, part.public_key(), Level::Full, body["proof"].as_str().unwrap(), ADDRESS, &n.log);
+    assert!(open(&crate::parts::Parts::started_at(now() - 1000)).is_ok());
+    assert!(matches!(open(&crate::parts::Parts::started_at(now() - 1000)), Err(crate::factors::No::Proof)));
+    assert_eq!(n.lines("part.opened").len(), 1);
+}
+
+/// Unblocked again, the person opens a new one.
+#[tokio::test]
+async fn blocking_closes_the_part() {
+    let n = net().await;
+    let part = open(&n, &computer(&n, "anna").await, "anna", Level::Full).await;
+    let evas = open(&n, &computer(&n, "eva").await, "eva", Level::Full).await;
+    let (anna, eva, row) = (admin(&n, "anna"), admin(&n, "eva"), n.row("anna"));
+    assert_eq!(signed(&n, &evas, "DELETE", &format!("/admin/tokens/{row}"), &eva, "").await.0, 204);
+    assert_eq!(signed(&n, &evas, "POST", &format!("/admin/tokens/{row}/restore"), &eva, "").await.0, 204);
+    assert_eq!(signed(&n, &part, "GET", "/acts", &anna, "").await.1["reason"], "part");
+    assert_eq!(raw(&n, "GET", "/whoami", &anna, Body::empty(), &[]).await.0, 200);
+    assert_eq!(signed(&n, &evas, "GET", "/acts", &eva, "").await.0, 200);
 }

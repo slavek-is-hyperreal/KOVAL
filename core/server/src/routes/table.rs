@@ -16,7 +16,7 @@ use crate::auth;
 use crate::passes::PASS_PREFIX;
 use crate::rights::{Caller, Kind, Rights, AS_TODAY};
 use crate::rolemap::{action, Scope};
-use crate::parts::{NotSigned, Right, Sender};
+use crate::parts::{NotSigned, Sender, Signed};
 use koval_provenance::digest::sha384;
 use koval_provenance::proof::{Level, Refusal as Refused, Request as Said, HEADER};
 use koval_log::event::{By, Entry, Event, Scope as LogScope, Uid};
@@ -65,8 +65,8 @@ pub struct Route {
     pub access: Access,
     pub foreign: Foreign,
     pub again: Again,
-    /// The bytes of programs, job logs: what the read-only level will refuse
-    /// for things of others, and what notices will count.
+    /// The bytes of programs, job logs, profiles: written into the event log,
+    /// refused to the read-only level ([`reads`]), and what notices will count.
     pub contents: bool,
     /// An install pass may come here. Its rights and account are looked at at
     /// every request.
@@ -183,7 +183,7 @@ pub static ROUTES: &[Route] = &[
     route(POST, "/build/:id/cancel", Needs(&[("job.cancel", OWN)]), NotFound, h!(cancel::cancel_handler)),
     // Uploading profiles starts the optimized build.
     route(POST, "/pgo/profiles/:instrument_job_id", Needs(&[("pgo.write", OWN), ("job.create", OWN)]), NotFound, h!(pgo::upload_profiles_handler)).again(Again::WhenTheJobStarts),
-    route(GET, "/pgo/profiles/:instrument_job_id/merged.profdata", Needs(&[("pgo.read", OWN)]), NotFound, h!(pgo::get_merged_profile_handler)),
+    route(GET, "/pgo/profiles/:instrument_job_id/merged.profdata", Needs(&[("pgo.read", OWN)]), NotFound, h!(pgo::get_merged_profile_handler)).contents(),
     route(POST, "/webhooks", Needs(&[("webhook.create", OWN)]), NoObject, h!(webhooks::register_webhook_handler)).body(8192),
     route(GET, "/webhooks", Needs(&[("webhook.read", OWN)]), NoObject, h!(webhooks::list_webhooks_handler)),
     route(DELETE, "/webhooks/:id", Needs(&[("webhook.delete", OWN)]), NotFound, h!(webhooks::delete_webhook_handler)),
@@ -320,16 +320,23 @@ pub fn router(state: &AppState) -> Router<AppState> {
     router
 }
 
+/// All that a part opened for reading may do, now and in every later row: read
+/// lists and states. And it may close itself.
+fn reads(row: &Route) -> bool {
+    row.method == GET && !row.contents || (row.method, row.path) == (DELETE, "/parts")
+}
+
 async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut request: Request, next: Next) -> Response {
     let log = state.auth.signin.log.clone();
     let from = caller_address(request.headers(), request.extensions());
     // Nobody outside can put this into a request.
     let proven = request.extensions().get::<crate::acts::factor::Standing>().is_some_and(|s| s.place);
-    // A proof is right in everything, or the request is refused.
+    // A proof is right in everything and new, or the request is refused.
     let signed = if request.headers().contains_key(HEADER) { Some(signature(&state, row, &mut request).await) } else { None };
     let proven = proven || matches!(signed, Some(Ok(_)));
-    let room = match (proven, row.uncounted) {
+    let room = match (proven, row.uncounted && signed.is_none()) {
         (_, true) => auth::Room::Free,
+        // Also where the route itself is not counted: each proof is remembered.
         (true, _) => auth::Room::Proven,
         _ => auth::Room::Client,
     };
@@ -344,10 +351,6 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
             return refusal;
         }
     };
-    let service = &state.auth.signin.factors;
-    let signed = signed.map(|s| {
-        s.and_then(|right| service.parts.take(&state.conn.lock().unwrap_or_else(|e| e.into_inner()), &right, service.name(), crate::clock::unix_now()).map_err(factors::unsigned))
-    });
     match signed {
         None => {}
         Some(Err(refusal)) => {
@@ -358,9 +361,9 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
             return refusal;
         }
         Some(Ok(signed)) => {
-            if signed.level == Level::ReadOnly && row.foreign == NeedsScopeAll && (row.method != GET || row.contents) {
-                if let Needs(needs) = row.access {
-                    log.access(caller.id, needs[0].0, LogScope::All, false, None);
+            if signed.level == Level::ReadOnly && !reads(row) {
+                if let Needs(&[(name, scope), ..]) = row.access {
+                    log.access(caller.id, name, if scope == ALL { LogScope::All } else { LogScope::Own }, false, None);
                 }
                 return factors::read_only();
             }
@@ -377,8 +380,7 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     }
     // Reading lists and states is not written: the panel does it all day.
     let changes = row.method != GET;
-    // Profiles are what a program did: handing them out is written too.
-    if changes && !row.uncounted || row.contents || row.path.ends_with("/merged.profdata") {
+    if changes && !row.uncounted || row.contents {
         if let Needs(needs) = row.access {
             for &(name, scope) in needs {
                 let scope = if scope == ALL { LogScope::All } else { LogScope::Own };
@@ -420,7 +422,7 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
 /// Looks at the proof of a request. The body is read only for an open part of
 /// the token's person and program, and no further than the route reads.
 #[allow(clippy::result_large_err)]
-async fn signature(state: &AppState, row: &Route, request: &mut Request) -> Result<Right, Response> {
+async fn signature(state: &AppState, row: &Route, request: &mut Request) -> Result<Signed, Response> {
     let mut proofs = request.headers().get_all(HEADER).iter();
     let (Some(text), None) = (proofs.next().and_then(|p| p.to_str().ok()), proofs.next()) else { return Err(factors::unsigned(NotSigned::Proof(Refused::Malformed))) };
     let token = request.headers().get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()).and_then(|s| s.strip_prefix("Bearer ")).unwrap_or("");
@@ -439,9 +441,9 @@ async fn signature(state: &AppState, row: &Route, request: &mut Request) -> Resu
         token,
         server: service.name(),
     };
-    let right = begun.finish(&said, crate::clock::unix_now()).map_err(factors::unsigned);
+    let right = begun.finish(&said, crate::clock::unix_now()).map_err(factors::unsigned)?;
     *request.body_mut() = axum::body::Body::from(bytes);
-    right
+    service.parts.take(&state.conn.lock().unwrap_or_else(|e| e.into_inner()), &right, service.name(), crate::clock::unix_now()).map_err(factors::unsigned)
 }
 
 fn about_a_build(row: &Route) -> bool {
