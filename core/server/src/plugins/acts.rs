@@ -160,12 +160,13 @@ pub fn state(tx: &Connection, act: &Act) -> Result<Value, Refused> {
                 None => false,
             };
             // Of a language: what its builds run in afterwards, if that changes.
-            let builds = match (row.kind == tables::kind_word(PluginKind::Language) && crate::backend::by_id(&row.id).is_some(), &row.why) {
+            let builds = match (row.kind == tables::kind_word(PluginKind::Language), &row.why) {
                 (false, _) => Value::Null,
                 (true, Some(w)) if row.state == State::Disabled && w == why::REPLACED => Value::Null,
                 _ => match build::decides(tx, &row.id, Some(digest))? {
                     // Another version is in use: nothing changes.
                     build::Decides::Plugin(_) => Value::Null,
+                    build::Decides::OwnImage if crate::backend::by_id(&row.id).is_none() => json!({"nobody": true}),
                     build::Decides::OwnImage => json!({"own_image": true}),
                     build::Decides::Stopped(r) => json!({"stopped_by": r.version}),
                 },
@@ -371,6 +372,8 @@ pub fn text(state: &Value) -> Vec<Text> {
             out.push(text!("Its files are deleted. Its manifest and signatures are kept, so that old statements can be explained. Stored results of it are not used again."));
             if state["builds"]["own_image"] == true {
                 out.push(text!("Afterwards builds of {language} run in the server's own image.", language = id));
+            } else if state["builds"]["nobody"] == true {
+                out.push(text!("Afterwards nothing here builds {language}: a project that only this plugin knows is refused.", language = id));
             } else if let Some(version) = state["builds"]["stopped_by"].as_str() {
                 out.push(text!("Afterwards builds of {language} fail, because of the version {version}, which is switched off or blocked. Authorize a version, or remove that one too.", language = id, version));
             }
@@ -436,8 +439,11 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
             None => text!("It may: {permission}. The plugin says why: {why}", permission = word(p, "name"), why = quoted(word(p, "why"))),
         });
     }
+    let ways = (word(&state["language"], "flags"), word(&state["language"], "fetch"));
     out.push(if word(state, "kind") == "language" && crate::backend::by_id(id).is_some() {
         text!("From then on every build of {language} runs in the image of this plugin.", language = id)
+    } else if word(state, "kind") == "language" && crate::backend::by_ways(ways.0, ways.1).is_some() {
+        text!("From then on it builds the projects that have its files and that no other language takes first: the policy says who is asked first, then come Rust and C.")
     } else {
         text!("This version of KOVAL uses no such plugin in builds yet.")
     });
@@ -543,9 +549,6 @@ fn manifest_text(state: &Value, out: &mut Vec<Text>) {
     }
     let language = &state["language"];
     if language.is_object() {
-        if language["fetch"] == "cargo" {
-            out.push(text!("This version of KOVAL uses ONLY THE IMAGE of it. What follows about its program, files, targets, options and time does not hold yet."));
-        }
         out.push(text!("It names these targets: {targets}", targets = join(&language["targets"])));
         let (refused, taken): (Vec<&Value>, Vec<&Value>) = items(language, "detect").iter().partition(|d| d["refuse"].is_string());
         out.push(text!("It takes the projects that have one of these files, the first one decides: {files}", files = taken.iter().map(|d| word(d, "file")).collect::<Vec<_>>().join(", ")));

@@ -1,0 +1,55 @@
+#!/usr/bin/python3 -I
+# The smallest language plugin: it shows what formats/plugin/PROTOCOL.md asks of
+# one. Its language: `program.notes` holds one line of text for each line that
+# the program prints. The translation goes through C.
+import json, os, subprocess, sys
+
+NAME = "notes"
+
+
+def c_string(text):
+    """The bytes as a C string: nothing in them can end it."""
+    return '"' + "".join(f"\\{b:03o}" for b in text.encode()) + '"'
+
+
+def build(request):
+    """What went wrong, or None."""
+    env, out = request["env"], request["out"]
+    if request["programs"] and request["programs"] != [NAME]:
+        return "the only program of this language is {name}", {"name": NAME}
+    project = os.path.join(request["src"], request.get("source_dir") or "")
+    try:
+        with open(os.path.join(project, request["detected"]), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except UnicodeDecodeError:
+        return "{file} is not UTF-8 text", {"file": request["detected"]}
+    source = "/tmp/notes.c"
+    with open(source, "w", encoding="ascii") as f:
+        f.write("#include <stdio.h>\nint main(void) {\n")
+        f.writelines(f"    puts({c_string(line)});\n" for line in lines)
+        f.write("    return 0;\n}\n")
+    # KOVAL chooses the compiler and the flags for the target processor.
+    command = [env["CC"], *env.get("CFLAGS", "").split(), source, "-o", os.path.join(out, NAME), *env.get("LDFLAGS", "").split()]
+    print("+", *command, flush=True)
+    if subprocess.run(command, env={**os.environ, **env}).returncode:
+        return "the compiler refused the translated program", {}
+    return None
+
+
+def main():
+    where = sys.argv[2] if len(sys.argv) == 3 else "/run/ctl/request.json"
+    with open(where, encoding="utf-8") as f:
+        request = json.load(f)
+    if request.get("protocol") != 0 or request.get("command") != "build":
+        return 2
+    wrong = build(request)
+    said = {"protocol": 0, "status": "failed" if wrong else "done"}
+    if wrong:
+        said["message"] = {"text": wrong[0], "args": wrong[1]}
+    with open(os.path.join(request["out"], ".koval-answer.json"), "w", encoding="utf-8") as f:
+        json.dump(said, f)
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

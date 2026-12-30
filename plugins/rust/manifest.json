@@ -1,0 +1,159 @@
+{
+  "format": 1,
+  "protocol": 0,
+  "id": "rust",
+  "version": "0.1.0",
+  "kind": "language",
+  "name": "Rust",
+  "summary": "Builds Cargo projects for Linux on x86 and ARM, and for WebAssembly.",
+  "license": "MIT",
+  "publisher": "koval-project",
+  "created": "2026-12-30T00:00:00Z",
+  "hardware_profile_versions": [
+    "0"
+  ],
+  "files": [
+    {
+      "path": "data/tools.json",
+      "role": "data"
+    },
+    {
+      "path": "docs/en.md",
+      "role": "docs"
+    },
+    {
+      "path": "docs/pl.md",
+      "role": "docs"
+    },
+    {
+      "path": "lang/pl.po",
+      "role": "texts"
+    },
+    {
+      "path": "rootfs.squashfs",
+      "role": "rootfs"
+    }
+  ],
+  "entry": "/koval/plugin",
+  "commands": [
+    "build"
+  ],
+  "permissions": [
+    {
+      "name": "source.read",
+      "why": "The compiler reads the project."
+    },
+    {
+      "name": "hardware.read",
+      "why": "Flags depend on the target processor."
+    },
+    {
+      "name": "output.write",
+      "why": "Returns the finished programs."
+    }
+  ],
+  "sends_to": [],
+  "resources": {
+    "min_memory_mib": 2048,
+    "default_timeout_secs": 7200
+  },
+  "language": {
+    "detect": [
+      {
+        "file": "Cargo.toml"
+      }
+    ],
+    "targets": [
+      "x86_64-unknown-linux-gnu",
+      "x86_64-unknown-linux-musl",
+      "i686-unknown-linux-gnu",
+      "i686-unknown-linux-musl",
+      "aarch64-unknown-linux-gnu",
+      "armv7-unknown-linux-gnueabihf",
+      "arm-unknown-linux-gnueabihf",
+      "wasm32-unknown-unknown"
+    ],
+    "flags": "rustflags",
+    "fetch": "cargo",
+    "cache_values": "defines",
+    "pgo": "rustc",
+    "pass_default": "scan",
+    "hooks": [
+      {
+        "interface": "llvm-pass",
+        "llvm": "23"
+      }
+    ]
+  },
+  "api": {
+    "actions": [
+      {
+        "name": "rust.tool.read",
+        "scope": "global",
+        "suggest": [
+          "koval-read"
+        ],
+        "text": "See the tools of the Rust plugin"
+      }
+    ],
+    "routes": [
+      {
+        "id": "tools",
+        "method": "GET",
+        "path": "/tools",
+        "answer": "file",
+        "file": "data/tools.json",
+        "needs": [
+          "rust.tool.read"
+        ]
+      }
+    ]
+  },
+  "function": {
+    "version": 0,
+    "things": {
+      "tool": {
+        "name": "Tool",
+        "plural": "Tools in this build image",
+        "key": [
+          "name"
+        ],
+        "fields": {
+          "name": {
+            "type": "text",
+            "name": "Name"
+          },
+          "version": {
+            "type": "text",
+            "name": "Version"
+          },
+          "purpose": {
+            "type": "text",
+            "name": "Purpose"
+          }
+        },
+        "hints": {
+          "title": "name",
+          "important": [
+            "version"
+          ]
+        }
+      }
+    },
+    "questions": {
+      "tools": {
+        "name": "Tools in this build image",
+        "route": "tools",
+        "gives": "many",
+        "thing": "tool",
+        "search": [
+          "name"
+        ],
+        "sort": [
+          "name"
+        ]
+      }
+    },
+    "actions": {}
+  }
+}

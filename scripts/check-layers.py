@@ -55,6 +55,8 @@ _except("12", "tests compare the server's lists with SWARog's rules", _S + "swar
 _except("12", "tests compare the server's lists with SWARog's rules", _S + "swarog_hint.rs", "plugins/swarog/rules")
 _except("8", "the server compiles the C guest script in", _S + "sandbox/mod.rs", "plugins/c/guest-build-c.sh")
 _except("10", "the server compiles the Rust guest script in", _S + "sandbox/mod.rs", "plugins/rust/guest-build-rust.sh")
+_except("9", "a test builds with the example plugin", _S + "plugins/any_language_tests.rs",
+        "plugins/example", "plugins/example/plugin", "plugins/example/manifest.json")
 _except("8", "a test lists the plugin's files: which are in the cache key", _S + "buildid.rs", "plugins/c")
 _except("10", "a test lists the plugin's files: which are in the cache key", _S + "buildid.rs", "plugins/rust")
 _except("12", "the C image holds SWARog, proven on the server's test projects", "plugins/c/build-c-image.sh",

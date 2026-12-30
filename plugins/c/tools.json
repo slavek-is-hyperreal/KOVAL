@@ -1,0 +1,11 @@
+{
+  "packages": {
+    "gcc-14": "C compiler",
+    "g++-14": "C++ compiler",
+    "clang-19": "C and C++ compiler, also for PGO and SWARog",
+    "binutils": "assembler and linker",
+    "lld-19": "linker",
+    "cmake": "build system",
+    "make": "build system"
+  }
+}

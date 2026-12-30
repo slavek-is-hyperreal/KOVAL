@@ -1,0 +1,49 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Notes (example)"
+msgstr "Notatki (przykład)"
+
+msgid "A made-up language: a program that prints the lines of a file."
+msgstr "Zmyślony język: program, który wypisuje wiersze pliku."
+
+msgid "The compiler reads the project."
+msgstr "Kompilator czyta projekt."
+
+msgid "Flags depend on the target processor."
+msgstr "Flagi zależą od docelowego procesora."
+
+msgid "Returns the finished programs."
+msgstr "Oddaje gotowe programy."
+
+msgid "See the tools of the example plugin"
+msgstr "Zobacz narzędzia wtyczki przykładowej"
+
+msgid "Tool"
+msgstr "Narzędzie"
+
+msgid "Tools in this build image"
+msgstr "Narzędzia w tym obrazie"
+
+msgid "Name"
+msgstr "Nazwa"
+
+msgid "Version"
+msgstr "Wersja"
+
+msgid "Purpose"
+msgstr "Do czego"
+
+msgid "C compiler"
+msgstr "kompilator C"
+
+msgid "the only program of this language is {name}"
+msgstr "jedyny program tego języka to {name}"
+
+msgid "{file} is not UTF-8 text"
+msgstr "{file} nie jest tekstem UTF-8"
+
+msgid "the compiler refused the translated program"
+msgstr "kompilator odrzucił przetłumaczony program"

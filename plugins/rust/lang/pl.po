@@ -1,0 +1,73 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Rust"
+msgstr "Rust"
+
+msgid "Builds Cargo projects for Linux on x86 and ARM, and for WebAssembly."
+msgstr "Buduje projekty Cargo dla Linuksa na x86 i ARM oraz dla WebAssembly."
+
+msgid "The compiler reads the project."
+msgstr "Kompilator czyta projekt."
+
+msgid "Flags depend on the target processor."
+msgstr "Flagi zależą od docelowego procesora."
+
+msgid "Returns the finished programs."
+msgstr "Oddaje gotowe programy."
+
+msgid "See the tools of the Rust plugin"
+msgstr "Zobacz narzędzia wtyczki Rust"
+
+msgid "Tool"
+msgstr "Narzędzie"
+
+msgid "Tools in this build image"
+msgstr "Narzędzia w tym obrazie"
+
+msgid "Name"
+msgstr "Nazwa"
+
+msgid "Version"
+msgstr "Wersja"
+
+msgid "Purpose"
+msgstr "Do czego"
+
+msgid "Rust compiler"
+msgstr "kompilator Rusta"
+
+msgid "build system"
+msgstr "system budowania"
+
+msgid "C compiler of build scripts, and linker"
+msgstr "kompilator C dla skryptów budowania i konsolidator"
+
+msgid "C++ compiler of build scripts"
+msgstr "kompilator C++ dla skryptów budowania"
+
+msgid "linker for 64-bit ARM"
+msgstr "konsolidator dla 64-bitowego ARM"
+
+msgid "linker for 32-bit ARM"
+msgstr "konsolidator dla 32-bitowego ARM"
+
+msgid "static programs with musl"
+msgstr "programy statyczne z musl"
+
+msgid "build system of C libraries in crates"
+msgstr "system budowania bibliotek C w paczkach"
+
+msgid "the build made no program that can be returned, or not the program that was asked for"
+msgstr "budowanie nie dało programu do oddania albo nie dało programu, o który proszono"
+
+msgid "the build image lacks a tool that this build needs"
+msgstr "w obrazie brakuje narzędzia potrzebnego do tego budowania"
+
+msgid "cargo could not build the project"
+msgstr "cargo nie zbudowało projektu"
+
+msgid "the build ended with status {status}"
+msgstr "budowanie skończyło się kodem {status}"

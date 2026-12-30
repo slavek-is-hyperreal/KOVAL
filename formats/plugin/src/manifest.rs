@@ -860,7 +860,7 @@ fn check_language(l: &Language) -> Result<()> {
     require(l.targets.iter().all(|t| t.len() <= 64 && triple(t)), || text!("a target is not a target triple"))?;
     require(["cflags", "rustflags"].contains(&l.flags.as_str()), || text!("flags is cflags or rustflags"))?;
     require(["none", "cargo"].contains(&l.fetch.as_str()), || text!("fetch is none or cargo"))?;
-    require(["auto", "on", "off"].contains(&l.pass_default.as_str()), || text!("pass_default is auto, on or off"))?;
+    require(["auto", "on", "off", "scan"].contains(&l.pass_default.as_str()), || text!("pass_default is auto, on, off or scan"))?;
     for n in [&l.cache_values, &l.pgo].into_iter().flatten() {
         name(n)?;
     }

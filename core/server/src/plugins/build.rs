@@ -1,12 +1,11 @@
-//! Which plugins a build uses. Today that is one: the enabled `language`
-//! plugin whose id is that of a built-in language (`c`, `rust`) gives the root
-//! image of its builds, in place of the image of the server's settings.
+//! Which plugins a build uses. Today that is one: an enabled `language` plugin.
+//! One whose id is that of a built-in language (`c`, `rust`) builds in place of
+//! the server's own image and script; any other id is a language more.
 //! KOVAL starts the machine, the plugin's `entry` builds, and what its `language`
-//! part says holds in place of the server's own description. Of a plugin `rust`
-//! only the image is used, and KOVAL's own script builds. Nothing here uses a
-//! compiler pass, a scanner or a notifier.
+//! part says holds in place of the server's own description. Nothing here uses
+//! a compiler pass, a scanner or a notifier.
 //!
-//! **Choosing is not using.** [`choose`] looks, for a plan and for a job alike.
+//! **Choosing is not using.** [`offers`] looks, for a plan and for a job alike.
 //! Only [`Image::start`] writes down that a job uses the plugin, after the same
 //! checks, and without it [`Image::copy`] gives nothing.
 
@@ -14,9 +13,10 @@ use super::run::{self, Ready};
 use super::store::Store;
 use super::tables::{self, Row};
 use super::{locked, Refused, State};
-use crate::backend::BuildBackend;
+use crate::backend::{self, BuildBackend};
 use koval_plugin_format::manifest::{Language, PluginKind, Role};
 use rusqlite::Connection;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -152,23 +152,87 @@ pub fn decides(conn: &Connection, language: &str, without: Option<&str>) -> Resu
     Ok(rows.into_iter().find(stops).map_or(Decides::OwnImage, Decides::Stopped))
 }
 
-/// The plugin that gives the root image for `backend`; `None`: the image of the
-/// server's settings is used.
-pub fn choose(conn: &Mutex<Connection>, store: Option<&Arc<Store>>, backend: &dyn BuildBackend, mem_mib: u32) -> Result<Option<Image>, Stop> {
+/// A language that a project may be written in.
+pub struct Offer {
+    /// The id of the plugin, or of the built-in language.
+    pub id: String,
+    /// What the server does around its builds.
+    pub backend: &'static dyn BuildBackend,
+    /// As the manifest describes it, or the server itself.
+    pub language: Language,
+    /// What builds it; `None`: the server's own script in its own image. An
+    /// error stops only the projects of this language.
+    pub plugin: Result<Option<Image>, Stop>,
+}
+
+fn own(backend: &'static dyn BuildBackend) -> Offer {
+    Offer { id: backend.id().to_string(), backend, language: backend.language().clone(), plugin: Ok(None) }
+}
+
+/// The built-in languages, without any plugin.
+pub fn own_offers() -> Vec<Offer> {
+    backend::all().map(own).into()
+}
+
+/// The languages in the order in which they are asked about a project: those
+/// that the policy names, the built-in ones, then the others by their ids. So
+/// a new plugin takes no project from another language before somebody says so.
+pub fn offers(conn: &Mutex<Connection>, store: Option<&Arc<Store>>, mem_mib: u32) -> Result<Vec<Offer>, Stop> {
     let conn = locked(conn);
-    let row = match decides(&conn, backend.id(), None)? {
-        Decides::OwnImage => return Ok(None),
-        Decides::Plugin(row) => row,
-        Decides::Stopped(r) => {
-            return Err(say(format!(
-                "the plugin {} {} that builds this language is {} on this server. An administrator can authorize a version of it, or remove this one; when none is left that somebody switched off or blocked, the server's own image is used",
-                r.id,
-                r.version,
-                if r.state == State::Blocked { "blocked" } else { "switched off" },
-            )))
-        }
+    let kind = tables::kind_word(PluginKind::Language);
+    let named = tables::policy(&conn)?.languages.into_iter();
+    let built_in = backend::all().into_iter().map(|b| b.id().to_string());
+    let others = tables::list(&conn)?.into_iter().filter(|r| r.kind == kind).map(|r| r.id);
+    let mut seen = BTreeSet::new();
+    let ids: Vec<String> = named.chain(built_in).chain(others).filter(|id| seen.insert(id.clone())).collect();
+    let mut out = Vec::new();
+    for id in ids {
+        out.extend(offer(&conn, store, id, mem_mib)?);
+    }
+    Ok(out)
+}
+
+/// `None`: no plugin with this id was ever consented to, and none is built in.
+fn offer(conn: &Connection, store: Option<&Arc<Store>>, id: String, mem_mib: u32) -> Result<Option<Offer>, Stop> {
+    let built_in = backend::by_id(&id);
+    let (row, stopped) = match decides(conn, &id, None)? {
+        Decides::OwnImage => return Ok(built_in.map(own)),
+        Decides::Plugin(row) => (row, false),
+        Decides::Stopped(row) => (row, true),
     };
-    let m = run::allowed(&conn, &row.digest)?;
+    let described = super::acts::readable(conn, &row.digest)?.and_then(|m| m.language.clone());
+    let (backend, described) = match (built_in, described) {
+        // Until its plugin was checked, the server's own word holds.
+        (Some(b), _) => (b, b.language().clone()),
+        // Ways that no built-in language has are refused by `image`.
+        (None, Some(l)) => (backend::by_ways(&l.flags, &l.fetch).unwrap_or(backend::all()[0]), l),
+        // Nobody can say which projects were its own.
+        (None, None) => return Ok(None),
+    };
+    let plugin = match stopped {
+        true => Err(is_stopped(&row, built_in.is_some())),
+        false => image(conn, store, &row, backend, mem_mib).map(Some),
+    };
+    let language = match &plugin {
+        Ok(Some(Image { language: Some(l), .. })) => l.clone(),
+        _ => described,
+    };
+    Ok(Some(Offer { id, backend, language, plugin }))
+}
+
+fn is_stopped(r: &Row, built_in: bool) -> Stop {
+    say(format!(
+        "the plugin {} {} that builds this language is {} on this server. An administrator can authorize a version of it, or remove this one{}",
+        r.id,
+        r.version,
+        if r.state == State::Blocked { "blocked" } else { "switched off" },
+        if built_in { "; when none is left that somebody switched off or blocked, the server's own image is used" } else { "" },
+    ))
+}
+
+/// The root image of an enabled plugin, when this server can build with it.
+fn image(conn: &Connection, store: Option<&Arc<Store>>, row: &Row, backend: &dyn BuildBackend, mem_mib: u32) -> Result<Image, Stop> {
+    let m = run::allowed(conn, &row.digest)?;
     let name = format!("the plugin {} {}", m.id, m.version);
     if let Some(p) = GIVEN.iter().find(|p| !m.permission(p)) {
         return Err(say(format!("{name} cannot build: it does not ask for {p}, which the machine of a build always gives")));
@@ -177,12 +241,17 @@ pub fn choose(conn: &Mutex<Connection>, store: Option<&Arc<Store>>, backend: &dy
     if !m.language.as_ref().is_some_and(|l| l.fetch == ours.fetch && l.flags == ours.flags) {
         return Err(say(format!("{name} cannot build: it wants its flags or its dependencies in another way than this version of KOVAL gives them")));
     }
+    // What the server reads of a Cargo project, and nothing else, reaches the plugin.
+    let cargo_only = |l: &Language| l.detect.iter().all(|d| d.refuse.is_some() || d.file == "Cargo.toml") && l.options.iter().flatten().next().is_none();
+    if ours.fetch == "cargo" && !m.language.as_ref().is_some_and(cargo_only) {
+        return Err(say(format!("{name} cannot build: with dependencies by cargo this version of KOVAL knows projects with a Cargo.toml only, and no options of a plugin")));
+    }
     let wants = m.resources.as_ref().map_or(0, |r| r.min_memory_mib);
     if wants > u64::from(mem_mib) {
         return Err(say(format!("{name} needs {wants} MiB of memory, and a build gets {mem_mib} MiB on this server (KOVAL_FC_MEM_MIB)")));
     }
-    // The program of a Rust plugin is not started yet (docs/plugins.md).
-    let entry = m.entry.clone().filter(|_| ours.fetch != "cargo");
+    // The format refuses a language without a program.
+    let entry = m.entry.clone();
     let language = m.language.clone().filter(|_| entry.is_some());
     let passes = language.as_ref().is_none_or(|l| l.hooks.iter().flatten().any(|h| h.interface == "llvm-pass"));
     let timeout_secs = m.resources.as_ref().filter(|_| entry.is_some()).map(|r| r.default_timeout_secs);
@@ -192,5 +261,5 @@ pub fn choose(conn: &Mutex<Connection>, store: Option<&Arc<Store>>, backend: &dy
     }
     let (index, file) = m.files.iter().enumerate().find(|(_, f)| f.role == Role::Rootfs).ok_or_else(|| Stop::Failed(format!("{name} has no root image")))?;
     let store = store.ok_or_else(|| Stop::Failed(format!("{name} is enabled and the plugin store was not handed to the build")))?;
-    Ok(Some(Image { digest: row.digest.clone(), id: m.id.clone(), version: m.version.clone(), bytes: file.bytes, entry, language, timeout_secs, passes, index, store: store.clone(), used: None }))
+    Ok(Image { digest: row.digest.clone(), id: m.id.clone(), version: m.version.clone(), bytes: file.bytes, entry, language, timeout_secs, passes, index, store: store.clone(), used: None })
 }

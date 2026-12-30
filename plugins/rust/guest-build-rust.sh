@@ -1,7 +1,9 @@
 #!/bin/bash
-# Runs inside the build microVM (started by guest-init.sh via /run/ctl/cmd).
-# All inputs come from the read-only control disk as NUL-separated files, so
-# no value is ever parsed by a shell:
+# Runs inside the build microVM (started by guest-init.sh via /run/ctl/cmd, or
+# as /koval/build.sh by the plugin's own program, which puts the same files into
+# the folder KOVAL_CTL).
+# All inputs are NUL-separated files, by default on the read-only control disk,
+# so no value is ever parsed by a shell:
 #   /run/ctl/env      KEY=VALUE\0...   environment for cargo
 #   /run/ctl/args     arg\0...         cargo arguments
 #   /run/ctl/collect  mode\0name\0target\0   which artifacts to return
@@ -17,10 +19,11 @@
 # it there when a build script compiles .s, .S or C files (the cc crate does).
 set -euo pipefail
 
+CTL=${KOVAL_CTL:-/run/ctl}
 for f in /etc/profile.d/*.sh; do [ -r "$f" ] && . "$f"; done
-while IFS= read -r -d '' kv; do export "$kv"; done < /run/ctl/env
-mapfile -d '' ARGS < /run/ctl/args
-mapfile -d '' COLLECT < /run/ctl/collect
+while IFS= read -r -d '' kv; do export "$kv"; done < "$CTL/env"
+mapfile -d '' ARGS < "$CTL/args"
+mapfile -d '' COLLECT < "$CTL/collect"
 
 export CARGO_HOME=/run/in/cargo-home
 mkdir -p "$CARGO_HOME"

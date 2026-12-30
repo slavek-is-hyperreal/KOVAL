@@ -13,6 +13,7 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 SANDBOX=core/sandbox
 C_DIR=plugins/c
 RUST_DIR=plugins/rust
+PLUGIN_TOOLS=formats/plugin/tools
 SWAROG=plugins/swarog
 FIXTURES=core/server/tests/fixtures
 # ---- outside inputs, pinned ----
@@ -31,8 +32,8 @@ key() {
     local inputs=() week="" p
     case $1 in
         kernel) inputs=("$SANDBOX/kernel") ;;
-        c) inputs=("$C_DIR" "$SWAROG" "$FIXTURES/c/cmake-avx2" "$FIXTURES/c/i686-make"); week=-$(date -u +%G-W%V) ;;
-        rust) inputs=("$RUST_DIR" "$SWAROG" "$FIXTURES/rust/avx2-demo"); week=-$(date -u +%G-W%V) ;;
+        c) inputs=("$C_DIR" "$PLUGIN_TOOLS" "$SWAROG" "$FIXTURES/c/cmake-avx2" "$FIXTURES/c/i686-make"); week=-$(date -u +%G-W%V) ;;
+        rust) inputs=("$RUST_DIR" "$PLUGIN_TOOLS" "$SWAROG" "$FIXTURES/rust/avx2-demo"); week=-$(date -u +%G-W%V) ;;
         *) die "key kernel|c|rust" ;;
     esac
     # git object ids of the content, not the commit: an unrelated commit keeps the cache
@@ -98,11 +99,9 @@ image() {
     [ $rc = 0 ] || return $rc
     cp "$w"/work/*.squashfs "$w"/work/*.sha256 "$w"/work/*.swarog.json "$w"/work/*.packages "$out/"
     # with the program of the plugin: the VM tests start it, and the server's own script needs nothing of it
-    if [ "$kind" = c ]; then
-        local f; f=$(ls "$out"/koval-c-*.squashfs)
-        "$REPO/$C_DIR/add-program.sh" "$f"
-        sha256sum "$f" > "${f%.squashfs}.sha256"
-    fi
+    local f; f=$(ls "$out"/koval-"$kind"-*.squashfs)
+    "$REPO/plugins/$kind/add-program.sh" "$f"
+    sha256sum "$f" > "${f%.squashfs}.sha256"
     rm -rf -- "$w/work" 2>/dev/null || sudo rm -rf -- "$w/work"
 }
 

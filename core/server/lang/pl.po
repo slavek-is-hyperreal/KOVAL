@@ -967,6 +967,10 @@ msgid "Afterwards builds of {language} run in the server's own image."
 msgstr "Potem budowania w języku {language} odbywają się w obrazie samego serwera."
 
 #: core/server/src/plugins/acts.rs
+msgid "Afterwards nothing here builds {language}: a project that only this plugin knows is refused."
+msgstr "Potem nic tu nie buduje w języku {language}: projekt, który zna tylko ta wtyczka, zostanie odrzucony."
+
+#: core/server/src/plugins/acts.rs
 msgid "Afterwards builds of {language} fail, because of the version {version}, which is switched off or blocked. Authorize a version, or remove that one too."
 msgstr "Potem budowania w języku {language} się nie udadzą z powodu wersji {version}, która jest wyłączona lub zablokowana. Zezwól na którąś wersję albo usuń także tamtą."
 
@@ -1075,6 +1079,10 @@ msgid "From then on every build of {language} runs in the image of this plugin."
 msgstr "Od tej chwili każde budowanie w języku {language} odbywa się w obrazie tej wtyczki."
 
 #: core/server/src/plugins/acts.rs
+msgid "From then on it builds the projects that have its files and that no other language takes first: the policy says who is asked first, then come Rust and C."
+msgstr "Od tej chwili buduje projekty, które mają jej pliki i których nie weźmie wcześniej inny język: kto jest pytany pierwszy, mówi polityka, potem Rust i C."
+
+#: core/server/src/plugins/acts.rs
 msgid "This version of KOVAL uses no such plugin in builds yet."
 msgstr "Ta wersja KOVAL-a nie używa jeszcze takich wtyczek przy budowaniu."
 
@@ -1173,10 +1181,6 @@ msgstr "Policzone, bez oceny: {what}: {count} (używana dotąd wersja: {before})
 #: core/server/src/plugins/acts.rs
 msgid "It wants at least {memory} MiB of memory and proposes a time limit of {seconds} seconds."
 msgstr "Chce co najmniej {memory} MiB pamięci i proponuje limit czasu {seconds} s."
-
-#: core/server/src/plugins/acts.rs
-msgid "This version of KOVAL uses ONLY THE IMAGE of it. What follows about its program, files, targets, options and time does not hold yet."
-msgstr "Ta wersja KOVAL-a używa TYLKO JEJ OBRAZU. To, co niżej o jej programie, plikach, platformach, opcjach i czasie, jeszcze nie obowiązuje."
 
 #: core/server/src/plugins/acts.rs
 msgid "It names these targets: {targets}"

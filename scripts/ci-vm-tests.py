@@ -18,13 +18,15 @@ WORKFLOW = ".github/workflows/vm-tests.yml"
 GROUPS = {
     "sandbox": ["test_direct_vm_builds_hello_world", "test_direct_vm_live_log_and_cancel"],
     "rust": ["test_build_in_vm_with_vendored_dependency", "test_default_hardware_rules_emit_avx_not_avx2_in_vm",
-             "test_build_rust_swarog_in_vm", "test_build_rust_assembly_in_vm"],
-    "c": ["test_build_c_fixtures_in_vm", "a_real_vm_builds_with_the_image_of_a_plugin", "test_build_c_i686_in_vm", "test_cache_defines_reach_c_build_in_vm"],
+             "test_build_rust_swarog_in_vm"],
+    "rust-plugin": ["a_real_vm_builds_rust_with_a_plugin", "the_plugin_builds_the_same_programs_as_the_server_in_vm",
+                    "test_build_rust_assembly_in_vm"],
+    "c": ["test_build_c_fixtures_in_vm", "a_real_vm_builds_with_the_image_of_a_plugin", "a_real_vm_builds_a_language_that_the_server_does_not_know", "test_build_c_i686_in_vm", "test_cache_defines_reach_c_build_in_vm"],
     "c-more": ["test_time_travel_c_in_vm", "a_project_in_a_directory_with_its_own_run_path_in_vm", "test_ext_link_c_in_vm", "test_build_c_swarog_in_vm", "test_build_fp16_and_amx_in_vm",
                "every_build_system_finds_a_fetched_source_in_vm"],
 }
-# Here the program of the C plugin builds, not the server's own script: so both ways are tried.
-BY_THE_PLUGIN = {"c-more"}
+# Here the program of the plugins builds, not the server's own scripts: so both ways are tried.
+BY_THE_PLUGIN = {"c-more", "rust-plugin"}
 
 
 def gated(root):
@@ -65,7 +67,7 @@ def run(root, group):
     names = GROUPS[group]
     env = dict(os.environ, KOVAL_TEST_FC="1", KOVAL_TEST_NETWORK="1")
     if group in BY_THE_PLUGIN:
-        env["KOVAL_TEST_C_ENTRY"] = "/koval/plugin"
+        env["KOVAL_TEST_C_ENTRY"] = env["KOVAL_TEST_RUST_ENTRY"] = "/koval/plugin"
     cmd = ["cargo", "test", "--locked", "-p", "server", "--", "--test-threads=1", "--nocapture", *names]
     p = subprocess.Popen(cmd, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     skipped, passed = [], 0
