@@ -497,7 +497,8 @@ fn a_dangerous_act_from_asking_to_its_end() {
     let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number]), &[("Password", PASSWORD), ("Enter alone", "")]);
     assert!(exit == Some(0) && seen.contains("can sign in and work again") && !h.works(port, "eva"), "{seen}");
     let word = seen.split("Type ").nth(1).unwrap().split(" to approve").next().unwrap().to_string();
-    let waits = h.koval(&script, port, "ada", &["act", "wait", &number, "--json"]).stdout(Stdio::piped()).spawn().unwrap();
+    // Ended also when the test fails before.
+    let mut waits = Running { child: h.koval(&script, port, "ada", &["act", "wait", &number, "--json"]).stdout(Stdio::piped()).spawn().unwrap(), port: 0 };
     // A wrong word first; it is said and costs nothing.
     let steps = [("Password", PASSWORD), ("Enter alone", "account 1 AAAA"), ("not the word", "")];
     let (_, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number]), &steps);
@@ -505,9 +506,10 @@ fn a_dangerous_act_from_asking_to_its_end() {
     let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number]), &[("Password", PASSWORD), ("Enter alone", &word)]);
     assert!(exit == Some(0) && seen.contains("it is done"), "{seen}");
     assert!(h.works(port, "eva"));
-    let out = waits.wait_with_output().unwrap();
-    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!((out.status.code(), &v["status"]), (Some(0), &json!("approved")), "{v}");
+    let mut out = String::new();
+    waits.child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!((waits.child.wait().unwrap().code(), &v["status"]), (Some(0), &json!("approved")), "{v}");
     assert!(h.log_has("\"act.done\""));
 }
 
