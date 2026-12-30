@@ -167,6 +167,10 @@ msgid "now for things of all people"
 msgstr "teraz do rzeczy wszystkich ludzi"
 
 #: clients/cli/src/adminplugin.rs
+msgid "addresses that now run the plugin"
+msgstr "adresy, które teraz uruchamiają wtyczkę"
+
+#: clients/cli/src/adminplugin.rs
 msgid "new or changed addresses"
 msgstr "nowe lub zmienione adresy"
 
@@ -197,6 +201,10 @@ msgstr "inne części, które się różnią"
 #: clients/cli/src/adminplugin.rs
 msgid "What KOVAL found in its files: {result}"
 msgstr "Co KOVAL znalazł w jej plikach: {result}"
+
+#: clients/cli/src/adminplugin.rs
+msgid "KOVAL SAW ITSELF:"
+msgstr "KOVAL SAM ZOBACZYŁ:"
 
 #: clients/cli/src/adminplugin.rs clients/cli/src/plugin/screen.rs
 msgid "ERROR"
@@ -2993,6 +3001,10 @@ msgid "The signatures of that older file are NOT verified."
 msgstr "Podpisy tego starszego pliku NIE są sprawdzone."
 
 #: clients/cli/src/plugin/screen.rs
+msgid "(and {count} more places)"
+msgstr "(i jeszcze {count} miejsc)"
+
+#: clients/cli/src/plugin/screen.rs
 msgid "NEW"
 msgstr "NOWE"
 
@@ -3001,12 +3013,12 @@ msgid "This is not a proof of safety: choices made while running are not seen."
 msgstr "To nie dowód bezpieczeństwa: decyzji w trakcie działania tu nie widać."
 
 #: clients/cli/src/plugin/screen.rs
-msgid "system calls of C libraries ({count} files), not examined: {names}"
-msgstr "wywołania systemowe bibliotek C (plików: {count}), niezbadane: {names}"
+msgid "in no distribution package"
+msgstr "w żadnym pakiecie dystrybucji"
 
 #: clients/cli/src/plugin/screen.rs
-msgid "(and {count} more places)"
-msgstr "(i jeszcze {count} miejsc)"
+msgid "system calls of C libraries ({count} files), not examined: {names}"
+msgstr "wywołania systemowe bibliotek C (plików: {count}), niezbadane: {names}"
 
 #: clients/cli/src/plugin/screen.rs
 msgid "... and {count} more of the kind {kind} (--all lists them)"

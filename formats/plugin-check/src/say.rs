@@ -34,6 +34,7 @@ pub fn sentence(f: &Finding) -> Text {
             "no_tools" => text!("NOT LOOKED AT, bwrap and unsquashfs are needed (packages bubblewrap, squashfs-tools): {file}", file),
             "no_sandbox" => text!("NOT LOOKED AT, the sandbox (bwrap) cannot start here: {file}", file),
             "too_large" => text!("NOT LOOKED AT, it is too large to unpack here: {file}", file),
+            "time" => text!("NOT LOOKED AT, there was no time left for it: {file}", file),
             "partly" => text!("only PARTLY LOOKED AT, some of it could not be unpacked or read: {file}", file),
             _ => text!("NOT LOOKED AT, it could not be unpacked: {file}", file),
         },
@@ -56,7 +57,10 @@ pub fn sentence(f: &Finding) -> Text {
         "eval_decoded" => text!("a script runs text that it decodes: {file}", file),
         "raw_syscall" => text!("network system call past the C library, number {value}: {file}", value = clean_line(&f.value, 60), file),
         "packed" => text!("packed, or without section table, so it cannot be read: {file}", file),
-        "c_library" => text!("network system calls in a file that exports what a C library exports: {file}", file),
+        "c_library" if f.package == Some(false) => {
+            text!("not examined: system calls in a file that exports what a C library exports, and that the image's own list of packages does NOT name: {file}", file)
+        }
+        "c_library" => text!("not examined: system calls in a file that exports what a C library exports: {file}", file),
         "new_permission" => text!("asks for a new permission: {value}", value),
         "new_destination" => text!("sends to a new or wider place: {value}", value),
         "new_action" => text!("a new or wider action: {value}", value),

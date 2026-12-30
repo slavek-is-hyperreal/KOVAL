@@ -83,7 +83,7 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 
 /// `null`: nobody has looked into the package.
 fn shown_findings(conn: &rusqlite::Connection, digest: &str) -> Result<Value, Refused> {
-    Ok(tables::findings(conn, digest)?.map_or(Value::Null, |(r, sha384)| json!({"result": r.result(), "sha384": sha384, "totals": r.totals, "hosts": r.hosts, "list": r.findings})))
+    Ok(tables::findings(conn, digest)?.map_or(Value::Null, |(r, sha384)| json!({"result": r.result(), "sha384": sha384, "totals": r.totals, "hosts": r.hosts, "own": r.own, "list": r.findings})))
 }
 
 /// `GET /admin/plugins/:digest`: with its manifest, what is new in it and what

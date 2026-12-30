@@ -27,6 +27,9 @@ pub struct Elf<'a> {
     /// The string table of the dynamic section: libraries and versions.
     pub dynamic_strings: &'a [u8],
     pub writable_code: bool,
+    /// Linked to be started: ET_EXEC, or marked as a program (DF_1_PIE). A
+    /// shared library that can also be started, as glibc's, is neither.
+    pub program: bool,
     /// Why this program cannot be judged.
     pub unclear: Option<&'static str>,
 }
@@ -92,7 +95,7 @@ pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
     let (phoff, shoff) = (word(28, 32), word(32, 40));
     let (phsize, phnum) = (half(42, 54), half(44, 56));
     let (shsize, shnum) = (half(46, 58), half(48, 60));
-    let mut elf = Elf { bits: if wide { 64 } else { 32 }, machine, sections: 0, code: Vec::new(), symbols: Vec::new(), dynamic_strings: &[], writable_code: false, unclear: None };
+    let mut elf = Elf { bits: if wide { 64 } else { 32 }, machine, sections: 0, code: Vec::new(), symbols: Vec::new(), dynamic_strings: &[], writable_code: false, program: n(16, 2) == 2, unclear: None };
     let mut segments = Vec::new();
     for i in 0..phnum.min(4096) {
         let at = phoff.saturating_add(i * phsize);
@@ -215,6 +218,8 @@ pub fn parse(data: &[u8]) -> Option<Elf<'_>> {
             tags.insert(tag, n(at + size, size));
         }
         let get = |t: u64| tags.get(&t).copied();
+        // DT_FLAGS_1
+        elf.program |= get(0x6fff_fffb).is_some_and(|f| f & 0x0800_0000 != 0);
         // DT_SYMTAB and DT_STRTAB
         if get(6).is_some() && (get(6) != table.map(|t| t.address) || get(5) != strings.map(|s| s.address)) {
             elf.unclear = Some("symbols");
