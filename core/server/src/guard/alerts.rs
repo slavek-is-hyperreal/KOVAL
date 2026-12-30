@@ -331,7 +331,9 @@ fn compare(guard: &Guard, conn: &Mutex<Connection>, whose: &Whose, all_builds: b
     let mut by_name: HashMap<(String, &str), usize> = HashMap::new();
     for (i, r) in known.iter().enumerate() {
         let part = crate_name(&r.alert.finding.component);
-        names(&r.alert.finding).for_each(|n| drop(by_name.entry((part.clone(), n)).or_insert(i)));
+        for n in names(&r.alert.finding) {
+            by_name.entry((part.clone(), n)).or_insert(i);
+        }
     }
     let mut opened = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -365,7 +367,14 @@ fn compare(guard: &Guard, conn: &Mutex<Connection>, whose: &Whose, all_builds: b
         opened.push(GuardAlert { id, state: "open".into(), program: program.clone(), finding, opened_at: now, builds: list, ..Default::default() });
     }
     for r in known.iter().filter(|r| r.open && !seen.contains(&r.alert.id)) {
-        if unread || looked.iter().any(|(_, w, _)| w.unsure.about(&r.alert.finding.component)) {
+        let f = &r.alert.finding;
+        if unread || looked.iter().any(|(_, w, _)| w.unsure.about(&f.component)) {
+            continue;
+        }
+        // Of a part that goes by a commit, only when the alert was about that part: a
+        // fork in the place of a crate ends what was known about the crate.
+        let commits: Vec<&Component> = looked.iter().flat_map(|(_, w, _)| w.unsure.commits()).filter(|c| c.name == f.component).collect();
+        if known::was_about(&tx, f, &commits)? {
             continue;
         }
         // The part is still there, and yet nothing: the data changed, not the program.
@@ -394,10 +403,18 @@ fn note_today(conn: &Connection, job: &str, Whole { report: now, problems, unsur
     };
     let shown = today.as_ref().map_or(&then, |t| &t.0);
     // A finding is missing, because less could be looked at: the last answer stays.
-    let missing = |f: &GuardFinding| unsure.about(&f.component) && problems.find(f).is_none();
-    let cut_off = shown.findings.len() < shown.findings_count && now.findings_count < shown.findings_count && unsure.any();
-    if cut_off || shown.findings.iter().any(missing) {
+    let gone: Vec<&GuardFinding> = shown.findings.iter().filter(|f| problems.find(f).is_none()).collect();
+    if gone.iter().any(|f| unsure.about(&f.component)) {
         return Ok(());
+    }
+    let cut_off = shown.findings.len() < shown.findings_count && now.findings_count < shown.findings_count;
+    if cut_off && unsure.packages() {
+        return Ok(());
+    }
+    for c in unsure.commits().filter(|c| cut_off || gone.iter().any(|f| !f.possible && f.component == c.name)) {
+        if known::has(conn, c)? {
+            return Ok(());
+        }
     }
     let verdict = if now.refused { "found" } else { &now.verdict };
     if what(shown) == what(now) && shown.verdict == verdict {

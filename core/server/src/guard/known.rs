@@ -6,7 +6,7 @@
 use super::problems::{names, Known};
 use super::{exceptions, Guard};
 use crate::advisories::check::{Finding, Kind};
-use crate::advisories::components::Component;
+use crate::advisories::components::{Component, Source};
 use crate::clock;
 use rusqlite::{params, Connection};
 use schema::guard::{GuardFinding, GuardTakenBack};
@@ -42,7 +42,8 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
             conn.execute(&format!("ALTER TABLE guard_known ADD COLUMN {column} {kind}"), [])?;
         }
     }
-    conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_guard_known_by ON guard_known(brought_by) WHERE brought_by IS NOT NULL;")
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS idx_guard_known_by ON guard_known(brought_by) WHERE brought_by IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS idx_guard_known_advisory ON guard_known(advisory);")
 }
 
 fn json(v: &impl serde::Serialize) -> Result<String, rusqlite::Error> {
@@ -58,6 +59,7 @@ pub fn keep(conn: &Connection, parts: &[Known], by: Option<i64>) -> Result<(), r
         Some(who) => MAX_OF_ONE - conn.query_row("SELECT COUNT(*) FROM guard_known WHERE brought_by = ?1", [who], |r| r.get::<_, i64>(0))?,
         None => i64::MAX,
     };
+    let mut full = false;
     for Known { part, findings } in parts {
         let part = json(part)?;
         let old = of_part(conn, &part)?;
@@ -66,8 +68,12 @@ pub fn keep(conn: &Connection, parts: &[Known], by: Option<i64>) -> Result<(), r
             let same = old.iter().find(|o| o.text == text).or_else(|| old.iter().find(|o| names(&o.finding).any(|n| names(f).any(|m| n == m))));
             let Some(o) = same else {
                 if room <= 0 {
+                    // What is already here is still seen again.
+                    if std::mem::replace(&mut full, true) {
+                        continue;
+                    }
                     eprintln!("Guard: account {} has brought {MAX_OF_ONE} findings by builds that did not end well; more are not remembered\nGuard: konto {} wniosło {MAX_OF_ONE} znalezisk budowaniami, które się nie udały; dalszych się nie zapamiętuje", by.unwrap_or(0), by.unwrap_or(0));
-                    return Ok(());
+                    continue;
                 }
                 room -= conn.execute("INSERT INTO guard_known (part, advisory, finding, brought_by, seen_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE SET finding = ?3, gone_at = NULL", params![part, f.id, text, by, today])? as i64;
                 continue;
@@ -83,6 +89,31 @@ pub fn keep(conn: &Connection, parts: &[Known], by: Option<i64>) -> Result<(), r
         }
     }
     Ok(())
+}
+
+/// Whether a finding was made here about one of these parts, which go by a commit:
+/// about the same repository, for a project has another commit each time.
+pub fn was_about(conn: &Connection, finding: &GuardFinding, parts: &[&Component]) -> Result<bool, rusqlite::Error> {
+    let repository = |c: &Component| match &c.source {
+        Source::Git { repository, .. } | Source::Submodule { repository, .. } | Source::Project { repository, .. } => Some(repository.clone()),
+        _ => None,
+    };
+    if parts.is_empty() {
+        return Ok(false);
+    }
+    for name in names(finding) {
+        let rows: Vec<String> = conn.prepare_cached("SELECT part FROM guard_known WHERE advisory = ?1")?.query_map([name], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let of: Vec<Component> = rows.iter().filter_map(|t| serde_json::from_str(t).ok()).collect();
+        if of.iter().any(|k| repository(k).is_some() && k.name == finding.component && parts.iter().any(|p| p.name == k.name && repository(p) == repository(k))) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether anything was found here about this very part.
+pub fn has(conn: &Connection, part: &Component) -> Result<bool, rusqlite::Error> {
+    conn.prepare_cached("SELECT 1 FROM guard_known WHERE part = ?1")?.exists([json(part)?])
 }
 
 /// One row about a part.
@@ -130,7 +161,7 @@ pub fn compare(guard: &Guard, conn: &Mutex<Connection>) -> Result<Option<Vec<Gua
             let still = found.get(component).into_iter().flatten().any(|f| names(&finding).any(|n| *n == f.id || f.aliases.contains(n)));
             match (still, was_gone) {
                 // Without data about the part nobody took anything back.
-                (false, false) if !report.unsure.about(&component.name) => gone.push((part.clone(), name.clone(), finding)),
+                (false, false) if !report.unsure.about_part(component) => gone.push((part.clone(), name.clone(), finding)),
                 (true, true) => again.push((part.clone(), name.clone())),
                 _ => {}
             }

@@ -949,6 +949,13 @@ fn intervals_mean_the_same_in_every_order() {
             }
         }
     }
+    let said = |events: serde_json::Value, v: &str| {
+        let entry = serde_json::json!({ "id": "T-1", "affected": [{ "package": { "ecosystem": "crates.io", "name": "a" }, "ranges": [{ "type": "SEMVER", "events": events }] }] });
+        says_at(&parse_advisory(entry.to_string().as_bytes()).unwrap(), "crates.io", "a", v)
+    };
+    // An end written twice before a beginning: less is not concluded from it.
+    let twice = serde_json::json!([{ "introduced": "0" }, { "fixed": "1.0.0" }, { "fixed": "1.0.0" }, { "introduced": "1.0.0" }]);
+    assert_eq!(["0.5.0", "1.5.0"].map(|v| said(twice.clone(), v)), [Some(true), None]);
     // An end with nothing before it, then a beginning: two meanings, so no answer after it.
     let entry = r#"{"id":"T-1","affected":[{"package":{"ecosystem":"crates.io","name":"a"},"ranges":[{"type":"SEMVER","events":[{"last_affected":"1.0.0"},{"introduced":"1.0.0"}]}]}]}"#;
     let a = parse_advisory(entry.as_bytes()).unwrap();
@@ -975,7 +982,7 @@ fn commits_and_limits() {
         let entry = serde_json::json!({ "id": "OSV-2099-7", "affected": [{ "ranges": [{ "type": "GIT", "repo": "https://github.com/example/libfoo", "events": events }] }] });
         std::fs::write(d.join("GIT/OSV-2099-7.json"), entry.to_string()).unwrap();
         let r = check(&inv(vec![sub(commit, "https://github.com/example/libfoo")]), Ok(&Database::load(&d).unwrap()), Policy::Warn, 3, now(), &NoHistory);
-        (ids(&r).iter().any(|i| *i == "OSV-2099-7"), r.not_compared.first().map(|n| n.why))
+        (ids(&r).contains(&"OSV-2099-7"), r.not_compared.first().map(|n| n.why))
     };
     let (i, l) = (serde_json::json!({ "introduced": sha('1') }), serde_json::json!({ "last_affected": sha('2') }));
     for limit in ["*".to_string(), sha('9')] {

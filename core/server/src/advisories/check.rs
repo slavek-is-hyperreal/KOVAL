@@ -352,16 +352,38 @@ pub struct Report {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Unsure {
     pub everything: bool,
-    names: BTreeSet<String>,
+    /// Packages of a registry or of Debian, by name.
+    packages: BTreeSet<String>,
+    /// Parts that go by a commit. A crate of the same name is another part.
+    commits: BTreeSet<Component>,
 }
 
 impl Unsure {
-    pub fn about(&self, name: &str) -> bool {
-        self.everything || self.names.contains(&crate_name(name))
+    fn add(&mut self, c: &Component) {
+        match commit_of(c) {
+            Some(_) => drop(self.commits.insert(Component { tests_only: false, ..c.clone() })),
+            None => drop(self.packages.insert(crate_name(&c.name))),
+        }
     }
 
-    pub fn any(&self) -> bool {
-        self.everything || !self.names.is_empty()
+    /// Of a package of a registry or of Debian.
+    pub fn about(&self, name: &str) -> bool {
+        self.everything || self.packages.contains(&crate_name(name))
+    }
+
+    pub fn about_part(&self, c: &Component) -> bool {
+        match commit_of(c) {
+            Some(_) => self.everything || self.commits.iter().any(|x| x.name == c.name && x.source == c.source && x.version == c.version),
+            None => self.about(&c.name),
+        }
+    }
+
+    pub fn packages(&self) -> bool {
+        self.everything || !self.packages.is_empty()
+    }
+
+    pub fn commits(&self) -> impl Iterator<Item = &Component> {
+        self.commits.iter()
     }
 }
 
@@ -425,8 +447,8 @@ fn any(answers: impl IntoIterator<Item = Answer>) -> Answer {
 /// entries need not be in order. Beginnings and ends at one version are counted
 /// against each other, with one more beginning when the range is open before it:
 /// `[a, x)` and `[x, b)` join, and `[x, x)` alone is nothing, wherever the entry
-/// has them. Only an end that has nothing to end, written before a beginning at
-/// the same version, can mean two things: what follows it is undecided.
+/// has them. Where that says "not affected" and the same events taken in the order
+/// of the entry say "affected", the entry can mean two things: undecided.
 fn in_range(scheme: Scheme, v: &str, events: &[Event]) -> Answer {
     // Only a beginning can stand before every version (`introduced: "0"`).
     let first = |x: &str, e: &Event| x == "0" && matches!(e, Event::Introduced(_));
@@ -452,8 +474,8 @@ fn in_range(scheme: Scheme, v: &str, events: &[Event]) -> Answer {
         _ => version::compare(scheme, a.0, b.0).unwrap_or(Ordering::Equal),
     };
     sorted.sort_by(order);
-    // Whether it is open: the least and the most that the entry can mean.
-    let mut open = [false, false];
+    // Whether it is open: as counted, and in the order of the entry.
+    let (mut counted, mut in_order) = (false, false);
     for at in sorted.chunk_by(|a, b| order(a, b).is_eq()) {
         let here = if first(at[0].0, at[0].1) { Ordering::Greater } else { version::compare(scheme, v, at[0].0)? };
         if here.is_lt() {
@@ -464,11 +486,16 @@ fn in_range(scheme: Scheme, v: &str, events: &[Event]) -> Answer {
         // The last affected version itself is still affected.
         let last = count(|e| matches!(e, Event::LastAffected(_)));
         let ends = count(|e| matches!(e, Event::Fixed(_) | Event::Before(_))) + if here.is_gt() { last } else { 0 };
-        let two_ways = begins == ends && !matches!(at[0].1, Event::Introduced(_)) && matches!(at[at.len() - 1].1, Event::Introduced(_));
-        let after = |was: bool| usize::from(was) + begins > ends;
-        open = [after(open[0]), after(open[1]) || two_ways];
+        counted = usize::from(counted) + begins > ends;
+        for (_, e) in at {
+            match e {
+                Event::Introduced(_) => in_order = true,
+                Event::LastAffected(_) if !here.is_gt() => {}
+                _ => in_order = false,
+            }
+        }
     }
-    let affected = (open[0] == open[1]).then_some(open[0]);
+    let affected = (counted || !in_order).then_some(counted);
     let below_a_limit = limits.is_empty() || limits.iter().any(|l| *l == "*" || version::compare(scheme, v, l).is_some_and(Ordering::is_lt));
     if below_a_limit { affected } else { Some(false) }
 }
@@ -1012,7 +1039,7 @@ pub fn check_by(inventory: &Inventory, db: Result<&Database, &DbError>, rules: &
         failed: inventory.failed.clone(),
         // The guest's libc and compiler runtime (G3), and the toolchain.
         not_examined: vec!["guest_image_packages".to_string(), "toolchain".to_string()],
-        unsure: Unsure { everything: true, names: BTreeSet::new() },
+        unsure: Unsure { everything: true, ..Unsure::default() },
     };
     let db = match db {
         Ok(db) => {
@@ -1055,7 +1082,7 @@ pub fn check_by(inventory: &Inventory, db: Result<&Database, &DbError>, rules: &
         for c in components {
             let Answered { all, done, lacking } = matcher.answer(&c);
             if lacking {
-                r.unsure.names.insert(crate_name(&c.name));
+                r.unsure.add(&c);
             }
             let c = Arc::new(c);
             let exceptions: Vec<(usize, &Exception)> = if all.is_empty() { Vec::new() } else { rules.allowed.iter().enumerate().filter(|(_, e)| e.is_for(&c) && holds(e)).collect() };

@@ -376,7 +376,7 @@ impl In {
     /// Asked before an exception for everybody.
     fn sure(self, a: &GuardAlert, until: &str) -> String {
         let (id, part, program) = (clean(&a.finding.id, 30), part(&a.finding), clean(&a.program.project, 64));
-        self.say(text!("Allow {id} in {part} until {day} for EVERYBODY who builds\n{program}?", id, part, day = clean(until, 10), program))
+        self.say(text!("Allow {id} in {part} until {day} for EVERYBODY who builds {program}?", id, part, day = clean(until, 10), program))
     }
 
     fn said(self, g: &State) -> String {
@@ -649,8 +649,10 @@ mod tests {
         let of = |a: GuardAlert| State { picked: Some(row_id(&a)), alerts: vec![a], allows: true, ..Default::default() };
         let p = l.one(&of(a.clone()));
         let text = p["gd_facts"].as_str().unwrap();
-        assert!(text.contains("--precise 0.11.26") && !text.chars().any(|c| c == '\u{1b}' || c == '\u{202e}'));
+        assert!(text.contains("Repaired in 0.11.26") && !text.contains("cargo update") && !text.chars().any(|c| c == '\u{1b}' || c == '\u{202e}'));
         assert_eq!((&p["gd_can_allow"], &p["gd_can_all"]), (&json!(true), &json!(false)));
+        let plain = GuardAlert { finding: GuardFinding { component: "lettre".into(), ..finding() }, ..a.clone() };
+        assert!(l.one(&of(plain))["gd_facts"].as_str().unwrap().contains("cargo update -p lettre --precise 0.11.26"));
         let odd = GuardAlert { finding: GuardFinding { component: "foo;id".into(), ..finding() }, ..a.clone() };
         assert!(l.one(&of(odd))["gd_facts"].as_str().unwrap().contains("-p 'foo;id' --precise"));
         // Of somebody else: whose it is, and nothing to allow for oneself.

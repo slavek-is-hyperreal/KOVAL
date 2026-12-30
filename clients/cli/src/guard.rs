@@ -75,7 +75,7 @@ pub enum GuardSubcommands {
 /// What a `koval guard` command answers.
 #[derive(Debug, Clone)]
 pub enum Said {
-    Status(GuardStatus),
+    Status(Box<GuardStatus>),
     Check { project: String, git_ref: String, commit: String, report: GuardReport },
     Alerts(Vec<GuardAlert>),
     Allowed(GuardException),
@@ -85,7 +85,7 @@ pub enum Said {
 
 pub fn run(api: ApiClient, command: GuardSubcommands) -> Result<Said, KovalError> {
     Ok(match command {
-        GuardSubcommands::Status => Said::Status(api.guard_status()?),
+        GuardSubcommands::Status => Said::Status(Box::new(api.guard_status()?)),
         GuardSubcommands::Check(args) => {
             let hardware = args.profile.as_deref().map(crate::read_profile).transpose()?.unwrap_or_default();
             let recipe = args.recipe.as_deref().map(crate::read_recipe).transpose()?;

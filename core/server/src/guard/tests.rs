@@ -974,6 +974,96 @@ fn a_cut_off_entry_ends_no_alert_about_a_part_that_is_there() {
     assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), Some("rebuilt".to_string()))]);
 }
 
+/// A build of a program with these parts, judged and finished.
+fn finished_with(c: &Case, url: &str, components: &[Component]) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    let conn = c.server.state.conn.lock().unwrap();
+    let j = job(url);
+    crate::db::insert_job(&conn, &id, c.server.token, url, &j.git_ref, &j.hardware, &crate::clock::now_stored(), &j.job_type, None).unwrap();
+    conn.execute("UPDATE jobs SET status = 'done', finished_at = ?2 WHERE id = ?1", rusqlite::params![id, crate::clock::now_stored()]).unwrap();
+    let whole = c.guard.check_whole(&Inventory { components: components.to_vec(), failed: vec![] }, Policy::Warn, &[], crate::clock::unix_now());
+    store::put(&conn, &id, &store::program(url, None, None), &store::Ready::new(&whole.report, components).unwrap(), &whole.remember).unwrap();
+    id
+}
+
+/// A fork from git in the place of a crate ends what was known about the crate;
+/// what was known about a commit stays while the data about its repository are away.
+#[test]
+fn a_fork_ends_the_alert_about_the_crate_and_lost_data_do_not() {
+    let c = case(Policy::Warn, KNOWN);
+    let url = "https://example.org/forked";
+    let project = |n: char| Component { tests_only: false, name: url.into(), version: None, source: Source::Project { repository: url.into(), commit: n.to_string().repeat(40) } };
+    let git = |repository: &str, n: char| Component { source: Source::Git { repository: repository.into(), commit: n.to_string().repeat(40) }, ..krate("fips204", "0.5.1") };
+    finished_with(&c, url, &[project('a'), krate("fips204", "0.5.1")]);
+    c.tick();
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), None)]);
+    finished_with(&c, url, &[project('b'), git("https://github.com/me/fork", '7')]);
+    c.tick();
+    assert!(c.alerts()[0].1.is_some(), "{:?}", c.alerts());
+
+    // An advisory about the commit itself, and then a copy without its source.
+    let repo = "https://github.com/example/libfoo";
+    let with_git = made_up(&c.dir.0, &[("T-1", of_crate("other", json!([{ "introduced": "0" }])))]);
+    std::fs::create_dir(with_git.join("GIT")).unwrap();
+    let entry = json!({ "id": "OSV-1", "affected": [{ "ranges": [{ "type": "GIT", "repo": repo, "events": [{ "introduced": "1".repeat(40) }] }] }] });
+    std::fs::write(with_git.join("GIT/OSV-1.json"), entry.to_string()).unwrap();
+    let text = std::fs::read_to_string(with_git.join(MANIFEST)).unwrap().replace("\"crates.io\":{\"files\":1}", "\"crates.io\":{\"files\":1},\"GIT\":{\"files\":1}");
+    assert!(text.contains("GIT"));
+    std::fs::write(with_git.join(MANIFEST), text).unwrap();
+    publish(&c.dir.0, &with_git);
+    c.guard.refresh();
+    let other = "https://example.org/pinned";
+    let id = finished_with(&c, other, &[git(repo, '1')]);
+    c.tick();
+    let of_commit = || c.alerts().into_iter().find(|a| a.0 == "OSV-1");
+    assert_eq!(of_commit(), Some(("OSV-1".to_string(), None)));
+    publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));
+    c.tick();
+    assert_eq!(of_commit(), Some(("OSV-1".to_string(), None)));
+    let conn = c.server.state.conn.lock().unwrap();
+    assert!(known::taken_back(&conn).unwrap().iter().all(|t| t.id != "OSV-1"));
+    let (then, now) = store::reports(&conn, &id).unwrap().unwrap();
+    assert!(now.map_or(then, |n| n.0).findings.iter().any(|f| f.id == "OSV-1"), "the verdict stays");
+}
+
+/// A database of the version before, with a build, an alert, a finding that is
+/// remembered and an exception: opened twice, all of it is still there.
+#[test]
+fn a_database_of_the_version_before_is_taken_over() {
+    let dir = Dir::new();
+    let path = dir.0.join("old.db");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let conn = crate::db::init_db(&path).unwrap();
+    let who = crate::auth::store_token(&conn, "t", "T", "2026-12-01T00:00:00+00:00", true).unwrap();
+    // The tables as they were.
+    conn.execute_batch(
+        "DROP INDEX idx_guard_known_by; DROP INDEX idx_guard_known_advisory; DROP TABLE guard_count;
+         ALTER TABLE guard_jobs DROP COLUMN seq; ALTER TABLE guard_known DROP COLUMN brought_by; ALTER TABLE guard_known DROP COLUMN seen_at; ALTER TABLE guard_exceptions DROP COLUMN over;
+         INSERT INTO guard_lists VALUES ('l', '[]');",
+    ).unwrap();
+    let j = job("https://example.org/p");
+    for (id, at) in [("c", "2026-12-01T00:00:00+00:00"), ("a", "2026-12-03T00:00:00+00:00"), ("b", "2026-12-02T00:00:00+00:00")] {
+        crate::db::insert_job(&conn, id, who, &j.project, &j.git_ref, &j.hardware, at, &j.job_type, None).unwrap();
+        conn.execute("UPDATE jobs SET status = 'done', finished_at = ?2 WHERE id = ?1", [id, at]).unwrap();
+        conn.execute("INSERT INTO guard_jobs (job_id, project, list, report, judged_at) VALUES (?1, 'https://example.org/p', 'l', '{}', ?2)", [id, at]).unwrap();
+    }
+    conn.execute_batch(&format!(
+        "INSERT INTO guard_known (part, advisory, finding) VALUES ('{{}}', 'X-1', '{{}}');
+         INSERT INTO guard_alerts (owner, id, project, component, finding, builds, opened_at) VALUES ({who}, 'GA-1', 'https://example.org/p', 'x', '{{}}', '[]', 't');
+         INSERT INTO guard_exceptions (owner, project, advisory, component, version, reason, until, made_at, by_admin) VALUES ({who}, 'https://example.org/p', 'X-1', 'x', '1', 'r', '{}', 't', 0);", in_days(5))).unwrap();
+    drop(conn);
+    for _ in 0..2 {
+        let conn = crate::db::init_db(&path).unwrap();
+        let order: String = conn.query_row("SELECT group_concat(job_id || seq, ' ') FROM (SELECT * FROM guard_jobs ORDER BY seq)", [], |r| r.get(0)).unwrap();
+        let next: i64 = conn.query_row("SELECT n FROM guard_count", [], |r| r.get(0)).unwrap();
+        assert_eq!((order.as_str(), next), ("c1 b2 a3", 3));
+        assert_eq!(alerts::open_count(&conn, who).unwrap(), 1);
+        assert!(exceptions::list(&conn, Some(who)).unwrap()[0].active);
+        let kept: (i64, i64) = conn.query_row("SELECT COUNT(*), COUNT(brought_by) FROM guard_known", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(kept, (1, 0));
+    }
+}
+
 /// Which build is the newest follows the order of the builds and not the clock,
 /// and one that comes while another goes is seen.
 #[test]
