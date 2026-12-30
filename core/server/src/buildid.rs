@@ -178,9 +178,17 @@ mod tests {
                 ("test-jail.sh", NoPartInABuild),
             ]),
             ("plugins/c", "../../../../plugins/c", &[
+                ("add-program.sh", NoPartInABuild),
                 ("build-c-image.sh", NoPartInABuild),
+                ("build.sh", NoPartInABuild),
+                ("docs", NoPartInABuild),
                 ("guest-build-c.sh", Embedded),
                 ("i686", NoPartInABuild),
+                ("lang", NoPartInABuild),
+                ("manifest.json", NoPartInABuild),
+                // In the image of the plugin, whose digest is in the key.
+                ("plugin", NoPartInABuild),
+                ("tests", NoPartInABuild),
             ]),
             ("plugins/rust", "../../../../plugins/rust", &[
                 ("build-rust-image.sh", NoPartInABuild),

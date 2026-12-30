@@ -1,0 +1,67 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "C and C++"
+msgstr "C i C++"
+
+msgid "Builds CMake, configure and make projects for 64-bit and 32-bit x86."
+msgstr "Buduje projekty CMake, configure i make dla x86 64- i 32-bitowego."
+
+msgid "The compiler reads the project."
+msgstr "Kompilator czyta projekt."
+
+msgid "Flags depend on the target processor."
+msgstr "Flagi zależą od docelowego procesora."
+
+msgid "Returns the finished programs."
+msgstr "Oddaje gotowe programy."
+
+msgid "meson.build found, but meson is not available in the C build image (unsupported); add a CMakeLists.txt or a Makefile"
+msgstr "Znaleziono meson.build, ale w obrazie do budowania C nie ma mesona (nieobsługiwany); dodaj CMakeLists.txt albo Makefile"
+
+msgid "See the tools of the C plugin"
+msgstr "Zobacz narzędzia wtyczki C"
+
+msgid "Tool"
+msgstr "Narzędzie"
+
+msgid "Tools in this build image"
+msgstr "Narzędzia w tym obrazie"
+
+msgid "Name"
+msgstr "Nazwa"
+
+msgid "Version"
+msgstr "Wersja"
+
+msgid "Purpose"
+msgstr "Do czego"
+
+msgid "C compiler"
+msgstr "kompilator C"
+
+msgid "C++ compiler"
+msgstr "kompilator C++"
+
+msgid "C and C++ compiler, also for PGO and SWARog"
+msgstr "kompilator C i C++, także do PGO i SWARoga"
+
+msgid "assembler and linker"
+msgstr "asembler i konsolidator"
+
+msgid "linker"
+msgstr "konsolidator"
+
+msgid "build system"
+msgstr "system budowania"
+
+msgid "the build made no program or library that can be returned, or not the program that was asked for"
+msgstr "budowanie nie dało programu ani biblioteki do oddania albo nie dało programu, o który proszono"
+
+msgid "the build image lacks a tool that this build needs"
+msgstr "w obrazie brakuje narzędzia potrzebnego do tego budowania"
+
+msgid "the build ended with status {status}"
+msgstr "budowanie skończyło się kodem {status}"
