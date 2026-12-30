@@ -30,7 +30,7 @@
 //! | Request, context `koval-proof-request-v1` | Act, context `koval-proof-act-v1` |
 //! |---|---|
 //! | key id: SHA-384 of the public key, 48 bytes | key id, 48 bytes |
-//! | level: `full` or `read` | kind: `approve`, `show`, `open` or `enrol` |
+//! | level: `full` or `read` | kind: `approve`, `show`, `refuse`, `disown`, `open` or `enrol` |
 //! | method, as sent | SHA-384 of the fields of the act, 48 bytes |
 //! | path with query, as sent | time |
 //! | SHA-384 of the body (of nothing, when there is none) | one-time value |
@@ -44,7 +44,7 @@
 //! - `approve`: wish, issuer, subject, SHA-384 of the snapshot, English text,
 //!   Polish text. `koval` takes the texts it has shown, so a false server cannot
 //!   have a signature for an act by showing another one.
-//! - `show`: wish, issuer, subject.
+//! - `show`, `refuse`, `disown`: wish, issuer, subject.
 //! - `open`: issuer, subject, level, id of the new key.
 //! - `enrol`: issuer, subject, name of the computer. Signed by the new key itself.
 //!
@@ -265,6 +265,10 @@ pub enum Act<'a> {
     },
     /// Shows the text of one wish; approves nothing.
     ShowText { wish: &'a str, person: Person<'a> },
+    /// "No" to one wish.
+    Refuse { wish: &'a str, person: Person<'a> },
+    /// "I did not ask for this": ends what the program asked for, and stops it.
+    Disown { wish: &'a str, person: Person<'a> },
     /// Opens the administrator's part for the key `session`.
     OpenPart { person: Person<'a>, level: Level, session: KeyId },
     /// Adds the computer that holds this key, under a name. It says that the
@@ -278,7 +282,7 @@ impl Act<'_> {
         let who = |p: &Person| short(p.issuer) && short(p.subject);
         match self {
             Act::Approve { wish, person, en, pl, .. } => short(wish) && who(person) && [en, pl].iter().all(|t| (1..=MAX_SHOWN).contains(&t.len())),
-            Act::ShowText { wish, person } => short(wish) && who(person),
+            Act::ShowText { wish, person } | Act::Refuse { wish, person } | Act::Disown { wish, person } => short(wish) && who(person),
             Act::OpenPart { person, .. } => who(person),
             Act::Enrol { person, name } => who(person) && short(name),
         }
@@ -290,6 +294,8 @@ impl Act<'_> {
                 ("approve", fields(&[wish.as_bytes(), person.issuer.as_bytes(), person.subject.as_bytes(), snapshot, en.as_bytes(), pl.as_bytes()]))
             }
             Act::ShowText { wish, person } => ("show", fields(&[wish.as_bytes(), person.issuer.as_bytes(), person.subject.as_bytes()])),
+            Act::Refuse { wish, person } => ("refuse", fields(&[wish.as_bytes(), person.issuer.as_bytes(), person.subject.as_bytes()])),
+            Act::Disown { wish, person } => ("disown", fields(&[wish.as_bytes(), person.issuer.as_bytes(), person.subject.as_bytes()])),
             Act::OpenPart { person, level, session } => {
                 ("open", fields(&[person.issuer.as_bytes(), person.subject.as_bytes(), level.id().as_bytes(), &session.0]))
             }

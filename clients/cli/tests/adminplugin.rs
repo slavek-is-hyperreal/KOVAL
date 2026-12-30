@@ -51,6 +51,12 @@ fn server(answers: Vec<(&'static str, &'static str, Value)>) -> (String, Asked) 
     (format!("http://{addr}"), asked)
 }
 
+/// Asked for is not done: exit 13.
+fn asked_only(o: &Output) -> String {
+    assert_eq!(o.status.code(), Some(13), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    String::from_utf8(o.stdout.clone()).unwrap()
+}
+
 fn out(o: &Output) -> String {
     assert_eq!(o.status.code(), Some(0), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     String::from_utf8(o.stdout.clone()).unwrap()
@@ -128,12 +134,12 @@ fn what_is_dangerous_is_a_wish() {
     ];
     for (args, act, object, values) in cases {
         let args: Vec<&str> = ["admin", "plugin"].into_iter().chain(args).collect();
-        let said = out(&koval(&args, &s, "en"));
-        assert!(said.starts_with("NOTHING HAS HAPPENED YET") && said.contains("482913") && said.contains("https://panel.example/"), "{said}");
+        let said = asked_only(&koval(&args, &s, "en"));
+        assert!(said.starts_with("NOTHING HAS HAPPENED YET") && said.contains("koval approve 482913") && said.contains("https://panel.example/"), "{said}");
         assert_eq!(asked.lock().unwrap().last().unwrap(), &("POST /acts".to_string(), json!({"act": act, "object": object, "values": values})));
     }
-    assert!(out(&koval(&["admin", "plugin", "remove", &d], &s, "pl")).contains("Po polsku"));
-    let v: Value = serde_json::from_str(&out(&koval(&["admin", "plugin", "remove", &d, "--json"], &s, "en"))).unwrap();
+    assert!(asked_only(&koval(&["admin", "plugin", "remove", &d], &s, "pl")).contains("Po polsku"));
+    let v: Value = serde_json::from_str(&asked_only(&koval(&["admin", "plugin", "remove", &d, "--json"], &s, "en"))).unwrap();
     assert_eq!((&v["type"], &v["status"], &v["number"]), (&json!("act_asked"), &json!("waiting"), &json!("482913")));
 
     // A publisher's file is read here first: its own id is the object.
@@ -143,7 +149,7 @@ fn what_is_dangerous_is_a_wish() {
     let keys = dir.join("keys");
     out(&koval(&["plugin", "keygen", "--publisher", "acme", "--name", "Acme", "--keys", keys.to_str().unwrap()], "", "en"));
     let file = keys.join("publisher.json");
-    out(&koval(&["admin", "plugin", "publisher", "add", file.to_str().unwrap()], &s, "en"));
+    asked_only(&koval(&["admin", "plugin", "publisher", "add", file.to_str().unwrap()], &s, "en"));
     let (_, body) = asked.lock().unwrap().last().unwrap().clone();
     assert_eq!((&body["object"], &body["values"]["do"], body["values"]["file"].as_str()), (&json!("acme"), &json!("add_publisher"), Some(&*std::fs::read_to_string(&file).unwrap())));
     let before = asked.lock().unwrap().len();
@@ -175,4 +181,16 @@ fn a_result_of_a_blocked_plugin_needs_the_word() {
     assert_eq!(std::fs::read_to_string(dir.join("j-1.tar.gz")).unwrap(), "\"the program\"");
     assert_eq!(asked.lock().unwrap().iter().filter(|a| a.0.ends_with("?accept_blocked=true")).count(), 1);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A script learns from the exit code how the wish ended.
+#[test]
+fn how_a_wish_ended_is_the_exit_code() {
+    for (status, exit) in [("approved", 0), ("refused", 5), ("expired", 12), ("failed", 1), ("waiting", 13)] {
+        let answer = json!({"schema": 1, "act": "policy.write", "number": "482913", "status": status, "message": "x"});
+        let (s, _) = server(vec![("GET /acts/482913", "200 OK", answer)]);
+        let o = koval(&["act", "wait", "482913", "--timeout", "0", "--json"], &s, "en");
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!((o.status.code(), &v["type"], &v["status"]), (Some(exit), &json!("act_ended"), &json!(status)));
+    }
 }

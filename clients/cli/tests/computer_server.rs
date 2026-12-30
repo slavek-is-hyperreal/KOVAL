@@ -452,6 +452,104 @@ fn a_sign_in_that_is_not_renewed_closes_the_part() {
     assert_eq!(v["was_open"], false);
 }
 
+impl Host {
+    /// The account of somebody who has signed in once, and is blocked now.
+    fn blocked(&self, port: u16, person: &str) -> String {
+        assert_eq!(said(self.koval(&Dir::new(), port, person, &["job", "list", "--json"])).0, Some(0));
+        let home = Dir::new();
+        let v = said(self.koval(&home, port, "ada", &["token", "list", "--json"])).1;
+        let id = v["tokens"].as_array().unwrap().iter().find(|t| t["name"].as_str().unwrap().ends_with(person)).unwrap()["id"].to_string();
+        assert_eq!(said(self.koval(&home, port, "ada", &["token", "delete", &id, "--json"])).0, Some(0));
+        id
+    }
+    fn works(&self, port: u16, person: &str) -> bool {
+        said(self.koval(&Dir::new(), port, person, &["job", "list", "--json"])).0 == Some(0)
+    }
+}
+
+fn number_of(v: &Value) -> String {
+    v["number"].as_str().unwrap_or_else(|| panic!("{v}")).to_string()
+}
+
+#[test]
+fn a_dangerous_act_from_asking_to_its_end() {
+    let (h, laptop, script) = (Host::new(), Dir::new(), Dir::new());
+    let server = h.start(&[]);
+    let port = server.port;
+    added(&h, &laptop, port, "ada");
+    let eva = h.blocked(port, "eva");
+    // A program without the key asks; that is no success, and does nothing.
+    let (exit, v) = said(h.koval(&script, port, "ada", &["act", "ask", "rights.grant", &eva, "--json"]));
+    assert_eq!(exit, Some(13), "{v}");
+    let number = number_of(&v);
+    assert!(!h.works(port, "eva"));
+    // Nor can it approve, and never without a person.
+    assert_eq!(said(h.koval(&laptop, port, "ada", &["approve", &number, "--json"])).0, Some(2));
+    // Another person has no such act.
+    let other = Dir::new();
+    added(&h, &other, port, "bob");
+    let (exit, seen) = on_a_terminal(h.koval(&other, port, "bob", &["approve", &number]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(7), "{seen}");
+    // It is listed for its own person.
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve"]), &[("Password", PASSWORD)]);
+    assert!(exit == Some(0) && seen.contains(&number) && seen.contains("rights.grant"), "{seen}");
+    // Enter alone does nothing. The word is in the prompt.
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number]), &[("Password", PASSWORD), ("Enter alone", "")]);
+    assert!(exit == Some(0) && seen.contains("can sign in and work again") && !h.works(port, "eva"), "{seen}");
+    let word = seen.split("Type ").nth(1).unwrap().split(" to approve").next().unwrap().to_string();
+    let waits = h.koval(&script, port, "ada", &["act", "wait", &number, "--json"]).stdout(Stdio::piped()).spawn().unwrap();
+    // A wrong word first; it is said and costs nothing.
+    let steps = [("Password", PASSWORD), ("Enter alone", "account 1 AAAA"), ("not the word", "")];
+    let (_, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number]), &steps);
+    assert!(!h.works(port, "eva"), "{seen}");
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number]), &[("Password", PASSWORD), ("Enter alone", &word)]);
+    assert!(exit == Some(0) && seen.contains("it is done"), "{seen}");
+    assert!(h.works(port, "eva"));
+    let out = waits.wait_with_output().unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!((out.status.code(), &v["status"]), (Some(0), &json!("approved")), "{v}");
+    assert!(h.log_has("\"act.done\""));
+}
+
+#[test]
+fn an_act_is_refused_or_disowned() {
+    let (h, laptop, script) = (Host::new(), Dir::new(), Dir::new());
+    let server = h.start(&[]);
+    let port = server.port;
+    added(&h, &laptop, port, "ada");
+    let eva = h.blocked(port, "eva");
+    let ask = || said(h.koval(&script, port, "ada", &["act", "ask", "rights.grant", &eva, "--json"]));
+    let number = number_of(&ask().1);
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number, "--refuse"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    let (exit, v) = said(h.koval(&script, port, "ada", &["act", "wait", &number, "--json"]));
+    assert_eq!((exit, &v["status"]), (Some(5), &json!("refused")), "{v}");
+    let number = number_of(&ask().1);
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number, "--not-mine"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    let (exit, v) = ask();
+    assert!(exit == Some(6) && v.to_string().contains("did not ask"), "stopped for a day: {v}");
+    assert!(!h.works(port, "eva"));
+    // With an open part the list needs no password, and one waits also for an
+    // act that was asked for without it.
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["unlock"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    let v = said(h.koval(&laptop, port, "ada", &["approve", "--json"])).1;
+    assert_eq!(v["count"], 0, "{v}");
+    let (exit, v) = said(h.koval(&laptop, port, "ada", &["act", "wait", &number, "--json"]));
+    assert_eq!((exit, &v["status"]), (Some(5), &json!("refused")), "{v}");
+    // The part that `koval approve` opens for itself ends with it: a server
+    // keeps four of a person, and more would close the one opened by hand.
+    let (_, v) = said(h.koval(&laptop, port, "ada", &["act", "ask", "rights.grant", &eva, "--json"]));
+    let number = number_of(&v);
+    for _ in 0..4 {
+        let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number]), &[("Password", PASSWORD), ("Enter alone", "")]);
+        assert_eq!(exit, Some(0), "{seen}");
+    }
+    let (exit, v) = said(h.koval(&laptop, port, "ada", &["approve", "--json"]));
+    assert_eq!((exit, &v["count"]), (Some(0), &json!(1)), "{v}");
+}
+
 /// Another server behind the same tunnel has the same loopback address, and is
 /// another one all the same.
 #[test]

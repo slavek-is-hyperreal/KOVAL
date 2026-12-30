@@ -44,6 +44,12 @@ mod part {
     pub fn unlock(_: &Config, _: &ApiClient, _: &ApiClient, _: bool, _: bool) -> Result<Output, KovalError> {
         Err(KovalError::new(ErrorCode::UsageGeneric, text!("this needs Linux or another Unix")))
     }
+    pub fn ready(_: &Config, _: &ApiClient, _: bool) -> Result<(crate::tty::Terminal, koval_client::key::LockedKey, koval_client::client::FactorsView), KovalError> {
+        Err(KovalError::new(ErrorCode::UsageGeneric, text!("this needs Linux or another Unix")))
+    }
+    pub fn not_opened(_: koval_client::client::Opened) -> KovalError {
+        KovalError::new(ErrorCode::RateLimited, text!("the server does not open the part now"))
+    }
     pub fn lock(_: &Config, _: Option<&ApiClient>) -> Result<Output, KovalError> {
         Ok(Output::Locked { was_open: false })
     }
@@ -132,9 +138,10 @@ mod part {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().and_then(|d| i64::try_from(d.as_secs()).ok()).unwrap_or(0)
     }
 
-    /// `old`: signs with the part that is open already, if there is one.
-    pub fn unlock(config: &Config, api: &ApiClient, old: &ApiClient, agent: bool, read_only: bool) -> Result<Output, KovalError> {
-        let mut person = Terminal::open(agent)?;
+    /// Everything before the password: a person at a terminal, a key on this
+    /// computer, and a server that is the one it was made for.
+    pub fn ready(config: &Config, api: &ApiClient, agent: bool) -> Result<(Terminal, LockedKey, koval_client::client::FactorsView), KovalError> {
+        let person = Terminal::open(agent)?;
         tty::keep_memory_private()?;
         let at = configured(config);
         let file = crate::computer::key_file(&at);
@@ -147,6 +154,15 @@ mod part {
             return Err(KovalError::new(ErrorCode::UsageGeneric, text!("the key on this computer was made for {made_for}, but the server says that it is {now}", made_for = locked.server(), now = one_line(&view.server())))
                 .with_hint(text!("Ask the server's administrator whether its address or its database was changed. koval will not use the key there.")));
         }
+        Ok((person, locked, view))
+    }
+
+    /// `old`: signs with the part that is open already, if there is one.
+    pub fn unlock(config: &Config, api: &ApiClient, old: &ApiClient, agent: bool, read_only: bool) -> Result<Output, KovalError> {
+        let (mut person, locked, view) = ready(config, api, agent)?;
+        drop(locked);
+        let at = configured(config);
+        let file = crate::computer::key_file(&at);
         person.say(&if read_only {
             tr!("Opens the administrator's part of {server} for reading lists and states.", server = &view.address)
         } else {
@@ -184,15 +200,19 @@ mod part {
                     person.say(&tr!("The server has just started; trying again in {s} s.", s));
                     std::thread::sleep(Duration::from_secs(s.min(60)));
                 }
-                Opened::Wait(_) => return Err(KovalError::new(ErrorCode::RateLimited, text!("the server does not open the part now"))),
-                Opened::Clock(ahead) => {
-                    return Err(KovalError::new(ErrorCode::Forbidden, text!("the clock of this computer differs from the server's by {seconds} s", seconds = ahead.unsigned_abs()))
-                        .with_hint(text!("Set the clock of this computer, or tell the server's administrator.")))
-                }
-                Opened::NotKnown => {
-                    return Err(KovalError::new(ErrorCode::Forbidden, text!("the server does not know this computer as your second factor")).with_hint(text!("koval computer list shows those it knows. If this one was removed, delete its key file and add it again.")))
-                }
+                other => return Err(not_opened(other)),
             }
+        }
+    }
+
+    /// Why the server did not open a part.
+    pub fn not_opened(answer: Opened) -> KovalError {
+        match answer {
+            Opened::Clock(ahead) => KovalError::new(ErrorCode::Forbidden, text!("the clock of this computer differs from the server's by {seconds} s", seconds = ahead.unsigned_abs()))
+                .with_hint(text!("Set the clock of this computer, or tell the server's administrator.")),
+            Opened::NotKnown => KovalError::new(ErrorCode::Forbidden, text!("the server does not know this computer as your second factor"))
+                .with_hint(text!("koval computer list shows those it knows. If this one was removed, delete its key file and add it again.")),
+            Opened::Wait(_) | Opened::Yes(_) => KovalError::new(ErrorCode::RateLimited, text!("the server does not open the part now")),
         }
     }
 
@@ -573,4 +593,4 @@ mod part {
 }
 
 use part::end;
-pub use part::{lock, run, signed, unlock};
+pub use part::{lock, not_opened, ready, run, signed, unlock};

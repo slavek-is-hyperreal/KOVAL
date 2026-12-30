@@ -95,6 +95,8 @@ mod rights_tests;
 mod factors_tests;
 #[cfg(test)]
 mod parts_tests;
+#[cfg(test)]
+mod approve_tests;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 mod install_pass_tests;
 
@@ -389,13 +391,13 @@ async fn serve(args: Vec<String>) {
         eprintln!("plugin store: {} The next import cleans it.\nmagazyn wtyczek: {} Posprząta następny import.", said.en, said.pl);
     }
 
-    // Dangerous acts. KOVAL's own factor does not exist yet, so people can be
-    // asked and nothing can be approved.
+    // Dangerous acts: any program asks, the person approves with KOVAL's own
+    // factor.
     let panel = acts::panel_address(&|k| std::env::var(k).ok()).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });
-    let engine = acts::Engine::without_factor(&address).with_panel(panel);
+    let engine = acts::Engine::with_factors(&address, second_factor.clone()).with_panel(panel);
     let engine = Arc::new(engine.with_acts(acts::plugins::all(&plugin_store)));
     // After the event log was opened: it knows which acts were begun.
     engine.start(&shared_conn).expect("Failed to end the acts that waited");

@@ -1,8 +1,8 @@
 # Dangerous acts: for whoever writes a frontend
 
-**State: programs can ask; nobody can approve yet.** Approving needs KOVAL's own factor (the key of a computer, or a phone
-code), which this version does not have. Until then the text is not shown, every act is refused and every wish ends as
-`expired`. `POST /admin/tokens/{id}/restore` still works as [api.md](api.md) says, until the factor is there.
+**State: programs can ask, and a person approves with the key of an added computer** ([second-factor.md](second-factor.md)),
+in `koval approve`. The panel and the phone code are not there yet. `POST /admin/tokens/{id}/restore` still works beside it as
+[api.md](api.md) says; that ends when signatures are required.
 
 An act is dangerous when it gives rights, takes a protection away, opens a way out for the data of others, or destroys
 something of others. **Any program may ask for it. Only the person approves it, in the panel or with `koval approve`, and the
@@ -92,7 +92,8 @@ These need a proof by the program's own key; for every other program they answer
   What opened the text, or the administrator's part, never approves.
 - 409 `changed`: something changed since the text was shown. Nothing was done; the answer holds the new text. 409 `impossible`:
   `text` says why. 409 `over`: `status` says how it ended. 422 `word`: the word does not fit.
-- 403 `no_factor`, `wrong_proof`, `needs_computer`; 429 `wait` with `Retry-After`. After every answer but `needs_computer`,
+- `koval approve` opens a part for its one command, so it needs no `koval unlock`. An open part never approves.
+- 403 `no_factor`, `wrong_proof`, `clock` (with `ahead`), `needs_computer` (also for every phone code in this version); 429 `wait` with `Retry-After`. After every answer but `needs_computer`,
   `right`, `place`, 422 `body` and 404 take the proof for used.
 - 403 `right`: the roles of the person, through this program, do not have the act. How a wish ended (409 `over`) is told only with a factor.
 - 503 `KV-L0001`: the event log cannot be written, so nothing was done; the wish goes on waiting. 500 `failed`: nothing was changed.

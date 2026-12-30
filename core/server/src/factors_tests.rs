@@ -30,6 +30,7 @@ pub(crate) struct Net {
     pub dir: std::path::PathBuf,
     /// Added to the time since the computer started, in milliseconds.
     pub later: Arc<std::sync::atomic::AtomicI64>,
+    pub factors: Arc<crate::factors::Service>,
     _jobs: tokio::sync::mpsc::Receiver<crate::queue::Job>,
 }
 
@@ -69,7 +70,8 @@ async fn net_of(started: i64, limit: usize) -> Net {
     let later: Arc<std::sync::atomic::AtomicI64> = Default::default();
     let more = later.clone();
     let parts = crate::parts::Parts::started_at(crate::clock::unix_now() - started).with_clock(Arc::new(move || crate::acts::since_boot() + more.load(std::sync::atomic::Ordering::SeqCst)));
-    let factors = crate::factors::Service::new(facts.name(), factor_key).with_parts(parts);
+    let factors = Arc::new(crate::factors::Service::new(facts.name(), factor_key).with_parts(parts));
+    let engine = crate::acts::Engine::with_factors("https://koval.example", factors.clone());
     let conn = Arc::new(Mutex::new(conn));
     let (queue, _jobs) = JobQueue::new(4);
     let state = AppState {
@@ -79,12 +81,12 @@ async fn net_of(started: i64, limit: usize) -> Net {
         rate_limit_limit: limit,
         auth: crate::auth::AuthSettings {
             oidc: Arc::new(crate::oidc::OidcVerifier::new(idp.cfg())),
-            signin: Arc::new(crate::signin::SignIn::default().logged(log.clone()).with_factors(Arc::new(factors))),
+            signin: Arc::new(crate::signin::SignIn::default().logged(log.clone()).with_acts(Arc::new(engine)).with_factors(factors.clone())),
         },
         streams: Default::default(),
         plans: Default::default(),
     };
-    Net { idp, key, app: crate::router(state), conn, log, dir, later, _jobs }
+    Net { idp, key, app: crate::router(state), conn, log, dir, later, factors, _jobs }
 }
 
 impl Net {

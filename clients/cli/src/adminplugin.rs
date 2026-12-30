@@ -2,7 +2,7 @@
 //!
 //! Looking, importing, throwing away and switching off happen at once. The
 //! rest is dangerous: this program only **asks** for it (`POST /acts`), and a
-//! person approves it in KOVAL. Names, sentences and paths of a plugin are
+//! person approves it with `koval approve`. Names, sentences and paths of a plugin are
 //! strangers' words.
 
 use crate::render::{table, Output, Painter};
@@ -114,8 +114,6 @@ pub enum Said {
     Imported(Value),
     ThrownAway(String),
     Disabled(String),
-    /// The answer to a wish: nothing has happened yet.
-    Asked(Value),
 }
 
 fn usage(what: lang::Text) -> KovalError {
@@ -162,20 +160,20 @@ fn grants(given: &[String]) -> Result<Value, KovalError> {
     Ok(Value::Object(all))
 }
 
-pub fn run(api: ApiClient, command: AdminPluginSubcommands) -> Result<Said, KovalError> {
+pub fn run(api: ApiClient, command: AdminPluginSubcommands) -> Result<Output, KovalError> {
     use AdminPluginSubcommands::*;
-    let ask = |act: &str, object: &str, values: Value| Ok(Said::Asked(api.ask_act(act, object, &values)?));
+    let ask = |act: &str, object: &str, values: Value| Ok(Output::ActAsked(api.ask_act(act, object, &values)?));
     match command {
-        List => Ok(Said::List(api.admin_plugins()?)),
-        Show { digest: d } => Ok(Said::Show(api.admin_plugin(digest(&d)?)?)),
-        Import { file } => Ok(Said::Imported(api.import_plugin(&file)?)),
+        List => Ok(Said::List(api.admin_plugins()?).into()),
+        Show { digest: d } => Ok(Said::Show(api.admin_plugin(digest(&d)?)?).into()),
+        Import { file } => Ok(Said::Imported(api.import_plugin(&file)?).into()),
         ThrowAway { digest: d } => {
             api.throw_away_plugin(digest(&d)?)?;
-            Ok(Said::ThrownAway(d))
+            Ok(Said::ThrownAway(d).into())
         }
         Disable { digest: d } => {
             api.disable_plugin(digest(&d)?)?;
-            Ok(Said::Disabled(d))
+            Ok(Said::Disabled(d).into())
         }
         Authorize { digest: d, grant } => ask("plugin.authorize", digest(&d)?, json!({"do": "plugin", "grants": grants(&grant)?})),
         Block { digest: d, reason } => ask("plugin.remove", digest(&d)?, json!({"do": "block", "reason": reason})),
@@ -244,14 +242,13 @@ impl Said {
             Said::Imported(_) => "admin_plugin_imported",
             Said::ThrownAway(_) => "admin_plugin_thrown_away",
             Said::Disabled(_) => "admin_plugin_disabled",
-            Said::Asked(_) => "act_asked",
         }
     }
 
     pub fn to_json(&self) -> Value {
         match self {
             // The server's document; `schema` and `type` are written by the renderer.
-            Said::List(v) | Said::Show(v) | Said::Imported(v) | Said::Asked(v) => {
+            Said::List(v) | Said::Show(v) | Said::Imported(v) => {
                 let mut v = v.clone();
                 if let Some(o) = v.as_object_mut() {
                     o.remove("schema");
@@ -272,7 +269,6 @@ impl Said {
             }
             Said::ThrownAway(d) => tr!("Thrown away: {digest}\n", digest = d),
             Said::Disabled(d) => tr!("Switched off: {digest}. Builds that run now end with it.\n", digest = d),
-            Said::Asked(v) => asked(v),
         }
     }
 }
@@ -368,20 +364,6 @@ fn show(v: &Value, p: Painter) -> String {
         }
     }
     say_line(tr!("Builds it took part in (at most 200): {count}", count = items(v, "jobs").len()));
-    out
-}
-
-fn asked(v: &Value) -> String {
-    let said = if Some(lang::current()) == lang::Lang::find("pl") { &v["text"]["pl"] } else { &v["text"]["en"] };
-    let said = said.as_str().or(v["message"].as_str()).unwrap_or("");
-    let mut out = tr!("NOTHING HAS HAPPENED YET. A person must approve this in KOVAL.\n");
-    if !said.is_empty() {
-        out += &format!("{}\n", one_line(said));
-    }
-    out += &tr!("Number: {number}, until {until}\n", number = one_line(word_of(v, "number")), until = one_line(word_of(v, "until")));
-    if let Some(link) = v["link"].as_str() {
-        out += &tr!("To approve it: {link}\n", link = one_line(link));
-    }
     out
 }
 

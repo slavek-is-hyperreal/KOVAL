@@ -222,17 +222,85 @@ msgstr "  ... i jeszcze {count} rodzaju {kind}"
 msgid "Builds it took part in (at most 200): {count}"
 msgstr "Budowania, w których brała udział (najwyżej 200): {count}"
 
-#: clients/cli/src/adminplugin.rs
-msgid "NOTHING HAS HAPPENED YET. A person must approve this in KOVAL.\n"
-msgstr "NIC SIĘ JESZCZE NIE STAŁO. Człowiek musi to zatwierdzić w KOVAL-u.\n"
+#: clients/cli/src/approve.rs
+msgid "{number}: approved, and it is done.\n"
+msgstr "{number}: zatwierdzone i wykonane.\n"
 
-#: clients/cli/src/adminplugin.rs
-msgid "Number: {number}, until {until}\n"
-msgstr "Numer: {number}, do {until}\n"
+#: clients/cli/src/approve.rs
+msgid "{number}: refused. Nothing has happened.\n"
+msgstr "{number}: odrzucone. Nic się nie stało.\n"
 
-#: clients/cli/src/adminplugin.rs
-msgid "To approve it: {link}\n"
-msgstr "Aby to zatwierdzić: {link}\n"
+#: clients/cli/src/approve.rs
+msgid "{number}: its time is over. Nothing has happened.\n"
+msgstr "{number}: minął czas. Nic się nie stało.\n"
+
+#: clients/cli/src/approve.rs
+msgid "{number}: approved, but it failed. Nothing was changed; ask for it anew.\n"
+msgstr "{number}: zatwierdzone, ale się nie udało. Nic nie zostało zmienione; poproś o to od nowa.\n"
+
+#: clients/cli/src/approve.rs
+msgid "{number}: nothing was done, it still waits.\n"
+msgstr "{number}: nic nie zrobiono, nadal czeka.\n"
+
+#: clients/cli/src/approve.rs
+msgid "the number of an act has six digits"
+msgstr "numer czynności ma sześć cyfr"
+
+#: clients/cli/src/approve.rs clients/cli/src/helper.rs
+msgid "the key of the open part gave no proof"
+msgstr "klucz otwartej części nie dał podpisu"
+
+#: clients/cli/src/approve.rs clients/cli/src/helper.rs
+msgid "Password of the key on this computer:"
+msgstr "Hasło klucza na tym komputerze:"
+
+#: clients/cli/src/approve.rs clients/cli/src/computer.rs clients/cli/src/helper.rs
+msgid "no key could be made: {why}"
+msgstr "nie udało się utworzyć klucza: {why}"
+
+#: clients/cli/src/approve.rs clients/cli/src/computer.rs clients/cli/src/helper.rs
+msgid "The server has just started; trying again in {s} s."
+msgstr "Serwer dopiero się uruchomił; następna próba za {s} s."
+
+#: clients/cli/src/approve.rs
+msgid "Type {word} to approve this. Enter alone does nothing:"
+msgstr "Wpisz {word}, żeby to zatwierdzić. Sam Enter nic nie robi:"
+
+#: clients/cli/src/approve.rs
+msgid "To refuse it: koval approve {number} --refuse. If you did not ask for it: koval approve {number} --not-mine"
+msgstr "Żeby odrzucić: koval approve {number} --refuse. Jeśli to nie Ty o to prosisz: koval approve {number} --not-mine"
+
+#: clients/cli/src/approve.rs
+msgid "This is not the word."
+msgstr "To nie jest to słowo."
+
+#: clients/cli/src/approve.rs
+msgid "the server sent no digest of the text"
+msgstr "serwer nie przysłał skrótu tekstu"
+
+#: clients/cli/src/approve.rs
+msgid "Something changed meanwhile. Nothing was done; this is the text now:"
+msgstr "Coś się w międzyczasie zmieniło. Nic nie zrobiono; teraz tekst brzmi tak:"
+
+#: clients/cli/src/approve.rs
+msgid "nothing was done; ask again: koval approve {number}"
+msgstr "nic nie zrobiono; spróbuj ponownie: koval approve {number}"
+
+#: clients/cli/src/approve.rs
+msgid "The request came from the address {address}."
+msgstr "Prośba przyszła z adresu {address}."
+
+#: clients/cli/src/approve.rs
+msgid "--values is no JSON: {why}"
+msgstr "--values to nie JSON: {why}"
+
+#: clients/cli/src/approve.rs
+msgid "NOTHING HAS HAPPENED YET. Approve it before {until}: koval approve {number}\n"
+msgstr "NIC SIĘ JESZCZE NIE STAŁO. Zatwierdź to przed {until}: koval approve {number}\n"
+
+#: clients/cli/src/approve.rs
+msgid "Or in the panel: {link}\n"
+msgstr "Albo w panelu: {link}\n"
 
 #: clients/cli/src/archive.rs
 msgid "archive not unpacked: {what}"
@@ -426,10 +494,6 @@ msgstr "Jeszcze raz to samo hasło:"
 msgid "the two passwords differ"
 msgstr "te dwa hasła się różnią"
 
-#: clients/cli/src/computer.rs clients/cli/src/helper.rs
-msgid "no key could be made: {why}"
-msgstr "nie udało się utworzyć klucza: {why}"
-
 #: clients/cli/src/computer.rs
 msgid "One-time code from the server's administrator:"
 msgstr "Jednorazowy kod od administratora serwera:"
@@ -437,10 +501,6 @@ msgstr "Jednorazowy kod od administratora serwera:"
 #: clients/cli/src/computer.rs
 msgid "the name must be one line of at most 64 characters"
 msgstr "nazwa musi być jednym wierszem, najwyżej 64 znaki"
-
-#: clients/cli/src/computer.rs clients/cli/src/helper.rs
-msgid "The server has just started; trying again in {s} s."
-msgstr "Serwer dopiero się uruchomił; następna próba za {s} s."
 
 #: clients/cli/src/computer.rs
 msgid "This code is not valid for you. A code works once, for 10 minutes, and only for the person it was made for."
@@ -742,7 +802,7 @@ msgstr "OSTRZEŻENIE"
 msgid "PART"
 msgstr "CZĘŚĆ"
 
-#: clients/cli/src/guard.rs
+#: clients/cli/src/guard.rs clients/cli/src/render.rs
 msgid "PROGRAM"
 msgstr "PROGRAM"
 
@@ -1225,6 +1285,10 @@ msgid "this needs Linux or another Unix"
 msgstr "to wymaga Linuksa albo innego Uniksa"
 
 #: clients/cli/src/helper.rs
+msgid "the server does not open the part now"
+msgstr "serwer nie otwiera teraz tej części"
+
+#: clients/cli/src/helper.rs
 msgid "the process that holds the opened part cannot be reached: {why}"
 msgstr "nie można połączyć się z procesem, który trzyma otwartą część: {why}"
 
@@ -1253,14 +1317,6 @@ msgid "Opens the administrator's part of {server}. Every program you start can u
 msgstr "Otwiera część administratora na serwerze {server}. Do jej końca może z niej korzystać każdy program, który uruchomisz; dla agenta AI: --read-only."
 
 #: clients/cli/src/helper.rs
-msgid "Password of the key on this computer:"
-msgstr "Hasło klucza na tym komputerze:"
-
-#: clients/cli/src/helper.rs
-msgid "the server does not open the part now"
-msgstr "serwer nie otwiera teraz tej części"
-
-#: clients/cli/src/helper.rs
 msgid "Set the clock of this computer, or tell the server's administrator."
 msgstr "Ustaw zegar tego komputera albo powiadom administratora serwera."
 
@@ -1271,10 +1327,6 @@ msgstr "serwer nie zna tego komputera jako Twojego drugiego składnika"
 #: clients/cli/src/helper.rs
 msgid "koval computer list shows those it knows. If this one was removed, delete its key file and add it again."
 msgstr "koval computer list pokazuje te, które zna. Jeśli ten został usunięty, skasuj jego plik klucza i dodaj go ponownie."
-
-#: clients/cli/src/helper.rs
-msgid "the key of the open part gave no proof"
-msgstr "klucz otwartej części nie dał podpisu"
 
 #: clients/cli/src/interrupt.rs
 msgid "interrupted; job {job} goes on on the server"
@@ -2237,6 +2289,30 @@ msgid "Removed: {id}. Its key file, if there is one, opens nothing any more.\n"
 msgstr "Usunięto: {id}. Jego plik klucza, jeśli jeszcze istnieje, niczego już nie otwiera.\n"
 
 #: clients/cli/src/render.rs
+msgid "Nothing waits for your approval.\n"
+msgstr "Nic nie czeka na Twoje zatwierdzenie.\n"
+
+#: clients/cli/src/render.rs
+msgid "NUMBER"
+msgstr "NUMER"
+
+#: clients/cli/src/render.rs
+msgid "ACT"
+msgstr "CZYNNOŚĆ"
+
+#: clients/cli/src/render.rs
+msgid "ADDRESS"
+msgstr "ADRES"
+
+#: clients/cli/src/render.rs
+msgid "ASKED AT"
+msgstr "POPROSZONO"
+
+#: clients/cli/src/render.rs
+msgid "A ? stands behind a program that has not proven its name. To read and decide: koval approve NUMBER\n"
+msgstr "Znak ? stoi za programem, który nie udowodnił swojej nazwy. Żeby przeczytać i zdecydować: koval approve NUMER\n"
+
+#: clients/cli/src/render.rs
 msgid "The administrator's part of {server} is open. It ends after {minutes} minutes without use, at {until} at the latest, or with: koval lock\n"
 msgstr "Część administratora na serwerze {server} jest otwarta. Zamknie się po {minutes} minutach bez użycia, najpóźniej {until}, albo poleceniem: koval lock\n"
 
@@ -3181,6 +3257,50 @@ msgstr "Tylko listy i stany cudzych rzeczy: bez treści i bez zmian"
 #: koval --help
 msgid "Close the administrator's part"
 msgstr "Zamyka część administratora"
+
+#: koval --help
+msgid "Approve a dangerous act with the key of this computer, or refuse it. Needs a terminal"
+msgstr "Zatwierdza niebezpieczną czynność kluczem tego komputera albo ją odrzuca. Potrzebny jest terminal"
+
+#: koval --help
+msgid "The number of the act; without it, what waits for you is listed"
+msgstr "Numer czynności; bez niego lista tego, co czeka na Ciebie"
+
+#: koval --help
+msgid "Say no to it"
+msgstr "Odrzuca ją"
+
+#: koval --help
+msgid "You did not ask for it: everything its program asked for ends, and it cannot ask you again for a day"
+msgstr "To nie Ty o nią prosisz: kończy się wszystko, o co prosił ten program, i przez dobę nie może Cię prosić"
+
+#: koval --help
+msgid "Ask for a dangerous act, and wait for its end"
+msgstr "Prosi o niebezpieczną czynność i czeka na jej koniec"
+
+#: koval --help
+msgid "Ask for a dangerous act. Nothing happens until you approve it: koval approve"
+msgstr "Prosi o niebezpieczną czynność. Nic się nie dzieje, dopóki jej nie zatwierdzisz: koval approve"
+
+#: koval --help
+msgid "Its name, such as rights.grant (docs/frontends.md)"
+msgstr "Jej nazwa, na przykład rights.grant (docs/frontends.md)"
+
+#: koval --help
+msgid "What it is about, such as the number of an account"
+msgstr "Czego dotyczy, na przykład numer konta"
+
+#: koval --help
+msgid "Further values, a JSON object"
+msgstr "Dalsze wartości, obiekt JSON"
+
+#: koval --help
+msgid "Wait until an act that was asked for is approved, refused or over"
+msgstr "Czeka, aż czynność zostanie zatwierdzona, odrzucona albo minie jej czas"
+
+#: koval --help
+msgid "Seconds"
+msgstr "Sekundy"
 
 #: koval --help
 msgid "Track and inspect compilation job histories"
