@@ -1,7 +1,8 @@
 # Build plugins (design, draft)
 
-Status: design draft for the `dev` branch. The in-process backends (Rust, C/C++)
-and the Firecracker sandbox are implemented; the out-of-process plugin
+Status: design draft for the `dev` branch. The in-process backends (Rust, C/C++),
+the Firecracker sandbox and [builds of C and C++ by a plugin](#a-plugin-in-a-build)
+are implemented; the rest of the out-of-process plugin
 protocol and everything marked planned are not.
 
 Koval is a layer: user → API → Koval core (queue, probe/KHP, sandbox, cache,
@@ -166,14 +167,29 @@ warning, and it is not cached.
   is removed. Then the server's own image is used again. A version that an
   update replaced stops nothing and does not come back by itself; whoever wants
   it again authorizes it. The text of a removal says which of these follows.
-- It must ask for `source.read`, `hardware.read` and `output.write`, use the
-  `fetch` and `flags` of the built-in language, and need no more memory than
-  `KOVAL_FC_MEM_MIB`. Its `detect`, `targets`, `options`, `hooks`,
-  `cache_values`, `pgo`, `pass_default`, `hardware_profile_versions` and
-  `default_timeout_secs` are not read yet: the server's own values hold.
-- KOVAL's start script runs in the image, as in the server's own images. The
-  plugin's `entry` and the protocol of `formats/plugin/PROTOCOL.md` are not used
-  yet, so a language that KOVAL does not know cannot be added.
+- **The plugin `c` builds with its own program:** KOVAL starts the machine and
+  hands a request to the `entry` of the manifest (`formats/plugin/PROTOCOL.md`).
+  An image without that program fails the build; KOVAL's own script does not step
+  in. A plugin `rust` still gives only its image.
+- **Its manifest describes the language** in place of the server: `detect`,
+  `targets`, `options`, `pgo`, `cache_values`, `pass_default` and `hooks`.
+  `default_timeout_secs` can only lower the server's time limit.
+- It must ask for `source.read`, `hardware.read` and `output.write`, read version
+  0 of the hardware profile, use the `fetch` and `flags` of the built-in language,
+  and need no more memory than `KOVAL_FC_MEM_MIB`.
+- What the server still knows of C by itself: how flags are computed, the checks
+  of 32-bit results, SWARog, and to which build system `cmake_args`,
+  `configure_args` and `make_args` belong (a file it does not know takes none).
+- A language with another id than `c` or `rust` cannot be added yet.
+
+**Making the plugin `c`.** `plugins/c/build.sh` takes a finished C image, adds the
+program and packs it; it needs no network and no root. Then sign it, import it
+and ask for consent. Until somebody consents, C is built as before with
+`KOVAL_FC_ROOTFS_C`, and so it is again when the plugin is removed.
+
+```sh
+plugins/c/build.sh --image koval-c.squashfs --sha256 HEX --publisher publisher.json --koval "$(command -v koval)" --output out/
+```
 
 What does not work yet: scanners, compiler passes and notifiers can be
 authorized and take part in no build; the consent says so. While the policy asks
