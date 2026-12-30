@@ -150,9 +150,10 @@ nothing: the person decides.
 
 ## A plugin in a build
 
-What works: an enabled plugin of the kind `language` whose id is `c` or `rust`
+What works: an enabled plugin of the kind `language`. One whose id is `c` or `rust`
 gives the root image of every build of that language, in place of
-`KOVAL_FC_ROOTFS_C` or `KOVAL_FC_ROOTFS`. The image is copied for each VM and
+`KOVAL_FC_ROOTFS_C` or `KOVAL_FC_ROOTFS`; one with another id brings a language
+that KOVAL did not know. The image is copied for each VM and
 compared with the signed manifest on the way; no VM starts with an image that
 differs, and the plugin is switched off. The job then fails, except where the
 image differs only at the second build of a job (with SWARog) and the project
@@ -184,7 +185,16 @@ warning, and it is not cached.
   `Cargo.toml` as far as it says what to build and which program goes back, and
   `Cargo.lock`: KOVAL itself fetches the crates, from crates.io only, with the
   `cargo` of the server and not that of the plugin.
-- A language with another id than `c` or `rust` cannot be added yet.
+- **Which language a project is of:** the first that has one of its files. Asked
+  are the languages that the policy names (`koval admin plugin policy --language`),
+  in its order, then Rust and C, then the other plugins by their ids. So a new
+  plugin takes no project from another language before an administrator says so.
+  A project with a `Cargo.toml` is never one of C.
+- **A language with an id of its own** gets its flags and dependencies in one of
+  the two ways that KOVAL has: `"flags": "cflags"` with `"fetch": "none"`, or
+  `"flags": "rustflags"` with `"fetch": "cargo"`, for 64-bit and 32-bit x86 or the
+  targets of Rust. Others are refused. `plugins/example` is the smallest one: a
+  program of 60 lines and a manifest.
 
 **Making the plugins `c` and `rust`.** `plugins/c/build.sh` and
 `plugins/rust/build.sh` take a finished image, add the program and pack it

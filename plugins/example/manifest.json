@@ -1,0 +1,144 @@
+{
+  "format": 1,
+  "protocol": 0,
+  "id": "example",
+  "version": "0.1.0",
+  "kind": "language",
+  "name": "Notes (example)",
+  "summary": "A made-up language: a program that prints the lines of a file.",
+  "license": "MIT",
+  "publisher": "koval-project",
+  "created": "2026-12-30T00:00:00Z",
+  "hardware_profile_versions": [
+    "0"
+  ],
+  "files": [
+    {
+      "path": "data/tools.json",
+      "role": "data"
+    },
+    {
+      "path": "docs/en.md",
+      "role": "docs"
+    },
+    {
+      "path": "docs/pl.md",
+      "role": "docs"
+    },
+    {
+      "path": "lang/pl.po",
+      "role": "texts"
+    },
+    {
+      "path": "rootfs.squashfs",
+      "role": "rootfs"
+    }
+  ],
+  "entry": "/koval/plugin",
+  "commands": [
+    "build"
+  ],
+  "permissions": [
+    {
+      "name": "source.read",
+      "why": "The compiler reads the project."
+    },
+    {
+      "name": "hardware.read",
+      "why": "Flags depend on the target processor."
+    },
+    {
+      "name": "output.write",
+      "why": "Returns the finished programs."
+    }
+  ],
+  "sends_to": [],
+  "resources": {
+    "min_memory_mib": 512,
+    "default_timeout_secs": 600
+  },
+  "language": {
+    "detect": [
+      {
+        "file": "program.notes"
+      }
+    ],
+    "targets": [
+      "x86_64-unknown-linux-gnu"
+    ],
+    "flags": "cflags",
+    "fetch": "none",
+    "pass_default": "auto"
+  },
+  "api": {
+    "actions": [
+      {
+        "name": "example.tool.read",
+        "scope": "global",
+        "suggest": [
+          "koval-read"
+        ],
+        "text": "See the tools of the example plugin"
+      }
+    ],
+    "routes": [
+      {
+        "id": "tools",
+        "method": "GET",
+        "path": "/tools",
+        "answer": "file",
+        "file": "data/tools.json",
+        "needs": [
+          "example.tool.read"
+        ]
+      }
+    ]
+  },
+  "function": {
+    "version": 0,
+    "things": {
+      "tool": {
+        "name": "Tool",
+        "plural": "Tools in this build image",
+        "key": [
+          "name"
+        ],
+        "fields": {
+          "name": {
+            "type": "text",
+            "name": "Name"
+          },
+          "version": {
+            "type": "text",
+            "name": "Version"
+          },
+          "purpose": {
+            "type": "text",
+            "name": "Purpose"
+          }
+        },
+        "hints": {
+          "title": "name",
+          "important": [
+            "version"
+          ]
+        }
+      }
+    },
+    "questions": {
+      "tools": {
+        "name": "Tools in this build image",
+        "route": "tools",
+        "gives": "many",
+        "thing": "tool",
+        "search": [
+          "name"
+        ],
+        "sort": [
+          "name"
+        ]
+      }
+    },
+    "actions": {}
+  }
+}

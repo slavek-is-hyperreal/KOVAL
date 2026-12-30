@@ -37,6 +37,12 @@ pub fn by_id(id: &str) -> Option<&'static dyn BuildBackend> {
     all().into_iter().find(|b| b.id() == id)
 }
 
+/// The built-in language whose flags and dependencies are given in these ways:
+/// what it does around a build serves a plugin with any id.
+pub fn by_ways(flags: &str, fetch: &str) -> Option<&'static dyn BuildBackend> {
+    all().into_iter().find(|b| b.language().flags == flags && b.language().fetch == fetch)
+}
+
 /// The kind of a job in the words of the protocol.
 fn mode_of(job_type: &str) -> koval_plugin_format::protocol::Mode {
     use koval_plugin_format::protocol::Mode;
@@ -152,14 +158,14 @@ pub fn select_from<'a>(
     for (at, &(backend, language)) in languages.iter().enumerate() {
         match first_hit(src, language)? {
             // A hit is final, with its errors (bad `binary`, unparsable manifest).
-            Hit::Build(file) => {
+            Hit::Build(file) if !backend.yields(src, file) => {
                 let detect = move || backend.detect(src, file, binary, package)?.ok_or_else(|| format!("{file} not found in project repository root"));
                 return Ok((at, Box::new(detect)));
             }
             Hit::Refuse(why) => {
                 refused.get_or_insert(why);
             }
-            Hit::None => {}
+            Hit::Build(_) | Hit::None => {}
         }
     }
     Err(refused.unwrap_or_else(|| {
@@ -267,6 +273,10 @@ pub trait BuildBackend: Send + Sync {
             return Ok(Vec::new());
         }
         Err("cmake_args are only supported for C/C++ projects built with CMake, not for this project".to_string())
+    }
+    /// Whether a checkout with this file is left to the languages asked later.
+    fn yields(&self, _src: &Path, _file: &str) -> bool {
+        false
     }
     /// `file`: the one of the language's `detect` list that was found.
     /// `Ok(None)` when the tree is not a project of this backend, `Err` when

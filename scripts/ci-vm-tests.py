@@ -20,7 +20,7 @@ GROUPS = {
     "rust": ["test_build_in_vm_with_vendored_dependency", "test_default_hardware_rules_emit_avx_not_avx2_in_vm",
              "test_build_rust_swarog_in_vm", "test_build_rust_assembly_in_vm"],
     "rust-plugin": ["a_real_vm_builds_rust_with_a_plugin", "the_plugin_builds_the_same_programs_as_the_server_in_vm"],
-    "c": ["test_build_c_fixtures_in_vm", "a_real_vm_builds_with_the_image_of_a_plugin", "test_build_c_i686_in_vm", "test_cache_defines_reach_c_build_in_vm"],
+    "c": ["test_build_c_fixtures_in_vm", "a_real_vm_builds_with_the_image_of_a_plugin", "a_real_vm_builds_a_language_that_the_server_does_not_know", "test_build_c_i686_in_vm", "test_cache_defines_reach_c_build_in_vm"],
     "c-more": ["test_time_travel_c_in_vm", "a_project_in_a_directory_with_its_own_run_path_in_vm", "test_ext_link_c_in_vm", "test_build_c_swarog_in_vm", "test_build_fp16_and_amx_in_vm",
                "every_build_system_finds_a_fetched_source_in_vm"],
 }

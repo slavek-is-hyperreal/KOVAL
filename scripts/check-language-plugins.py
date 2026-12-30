@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The manifests of the language plugins (plugins/c, plugins/rust) and what goes with them.
+"""The manifests of the language plugins (plugins/c, plugins/rust, plugins/example) and what goes with them.
 
     python3 -I scripts/check-language-plugins.py
 
-- The `language` part is that of the example in formats/plugin/tests/samples, with which a test of the server
+- Of C and Rust the `language` part is that of the example in formats/plugin/tests/samples, with which a test of the server
   compares the built-in language: so all three say the same.
 - The program knows every file that `detect` names and does not refuse, and every option.
 - The Polish translation has every text of the manifest, of tools.json and of the program's answers, and nothing
@@ -40,18 +40,18 @@ def check(folder, example):
     bad = []
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     language = manifest["language"]
-    if manifest["id"] != folder.name or language != example["language"]:
+    if manifest["id"] != folder.name or example and language != example["language"]:
         bad.append("the id is not the name of the folder, or the language part differs from the example of the format")
     program = (folder / "plugin").read_text(encoding="utf-8")
     detected = {d["file"] for d in language["detect"] if "refuse" not in d}
-    # A program that takes one file only compares with it.
+    # A program that takes one file only compares with it, or opens what is named.
     systems = known(program, "SYSTEMS", r'"([\w.]+)": "\w+"') or set(re.findall(r'"detected"\) != "([\w.]+)"', program))
-    if systems != detected:
+    if example and systems != detected:
         bad.append(f"the program knows the files {sorted(systems)}, detect names {sorted(detected)}")
     options = known(program, "OPTIONS", r'"(\w+)"')
     if options != set(language.get("options", {})):
         bad.append(f"the program knows the options {sorted(options)}")
-    wanted = texts(manifest) | set(re.findall(r'answer\(out, "failed", "([^"]+)"', program))
+    wanted = texts(manifest) | set(re.findall(r'(?:answer\(out, "failed",|return) "([^"]+ [^"]+)"', program))
     for purposes in json.loads((folder / "tools.json").read_text(encoding="utf-8")).values():
         wanted |= set(purposes.values())
     po = (folder / "lang/pl.po").read_text(encoding="utf-8")
@@ -64,7 +64,7 @@ def check(folder, example):
 
 def main():
     examples = json.loads((ROOT / "formats/plugin/tests/samples/examples.json").read_text(encoding="utf-8"))["manifests"]
-    return 1 if any([check(ROOT / "plugins" / name, examples[name]) for name in ("c", "rust")]) else 0
+    return 1 if any([check(ROOT / "plugins" / name, examples.get(name)) for name in ("c", "rust", "example")]) else 0
 
 
 if __name__ == "__main__":

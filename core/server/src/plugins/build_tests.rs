@@ -23,6 +23,8 @@ const VMM: &str = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho >> \"$d/launches\"\n
 
 #[path = "rust_build_tests.rs"]
 mod rust;
+#[path = "any_language_tests.rs"]
+mod any_language;
 
 struct Builds {
     w: World,

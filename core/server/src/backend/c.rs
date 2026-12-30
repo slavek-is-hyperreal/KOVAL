@@ -17,7 +17,7 @@ use serde::Deserialize;
 use super::{BuildBackend, BuildError, BuildOutput, BuildRequest, Detection, Language};
 use crate::sandbox::{Config, GUEST_META, GUEST_OUT, GUEST_SRC};
 use crate::forge::{self, KovalToml};
-use crate::worker::{add_hardware_json, finish_vm_run, read_project_file, RunError, VmJob, VmRun};
+use crate::worker::{add_hardware_json, finish_vm_run, RunError, VmJob, VmRun};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CBuildSystem {
@@ -166,12 +166,13 @@ impl BuildBackend for CBackend {
         effective_cmake_args(system, raw_toml, request)
     }
 
-    fn detect(&self, src: &Path, file: &str, binary: Option<&str>, _package: Option<&str>) -> Result<Option<Detection>, String> {
-        // A Rust project is never claimed by the C backend, even when it
-        // also carries a Makefile or CMakeLists.txt (e.g. for a C library).
-        if read_project_file(&src.join("Cargo.toml"))?.is_some() {
-            return Ok(None);
-        }
+    /// A Rust project is not taken for one of C, in whatever order they are
+    /// asked: it may carry a Makefile or CMakeLists.txt, e.g. for a C library.
+    fn yields(&self, src: &Path, file: &str) -> bool {
+        system_of(file) != CBuildSystem::Other && !super::takes_build_options(src)
+    }
+
+    fn detect(&self, _src: &Path, file: &str, binary: Option<&str>, _package: Option<&str>) -> Result<Option<Detection>, String> {
         if let Some(b) = binary {
             if b.is_empty() || b.contains('/') || b.contains('\0') || b.starts_with('.') {
                 return Err(format!("invalid binary name: {:?}", b));

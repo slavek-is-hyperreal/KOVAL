@@ -121,6 +121,8 @@ pub struct Plan {
     pub time_travel: Option<crate::timetravel::Policy>,
     pub cache_defines: bool,
     pub backend: &'static dyn BuildBackend,
+    /// The id of the plugin that builds, or of the built-in language.
+    pub language_id: String,
     /// The language as the plugin's manifest describes it, or the server itself.
     pub language: Language,
     pub detection: Detection,
@@ -204,26 +206,22 @@ pub fn plan(
     // What each language builds with: an enabled plugin, whose manifest then
     // describes the language, or the server's own image. A language that is
     // stopped here stops only the projects that are written in it.
-    let mut offers: Vec<_> = crate::backend::all()
-        .into_iter()
-        .map(|b| match in_vm {
-            true => (b, crate::plugins::build::choose(ctx.conn, sandbox_cfg.plugins.as_ref(), b, sandbox_cfg.mem_mib)),
-            false => (b, Ok(None)),
-        })
-        .collect();
-    let languages: Vec<(&'static dyn BuildBackend, Language)> = offers
-        .iter()
-        .map(|(b, offer)| (*b, offer.as_ref().ok().and_then(|o| o.as_ref()?.language.clone()).unwrap_or_else(|| b.language().clone())))
-        .collect();
+    let stop = |e| match e {
+        crate::plugins::build::Stop::Say(m) => Project(m),
+        crate::plugins::build::Stop::Failed(m) => Server(m),
+    };
+    let mut offers = match in_vm {
+        true => crate::plugins::build::offers(ctx.conn, sandbox_cfg.plugins.as_ref(), sandbox_cfg.mem_mib).map_err(stop)?,
+        false => crate::plugins::build::own_offers(),
+    };
     let of_dir = |e: String| match &source_dir {
         Some(dir) => Project(format!("source_dir {:?}: {}", dir.path, e.replace("project repository root", "that directory"))),
         None => Project(e),
     };
-    let asked: Vec<_> = languages.iter().map(|(b, l)| (*b, l)).collect();
+    let asked: Vec<_> = offers.iter().map(|o| (o.backend, &o.language)).collect();
     let (at, detect) = crate::backend::select_from(&asked, &project_dir, job.binary.as_deref(), job.package.as_deref()).map_err(of_dir)?;
     let mut detection = detect().map_err(of_dir)?;
-    let (backend, language) = languages[at].clone();
-    let offer = offers.swap_remove(at).1;
+    let crate::plugins::build::Offer { id: language_id, backend, language, plugin } = offers.swap_remove(at);
     if let (Some(dir), None) = (&source_dir, detection.system()) {
         return Err(Project(format!("source_dir {:?}: only supported for C/C++ projects, not for this project", dir.path)));
     }
@@ -239,12 +237,8 @@ pub fn plan(
     }
     // Each backend boots its own root filesystem; the cache key below must
     // name the same image, so both use this configuration.
-    let stop = |e| match e {
-        crate::plugins::build::Stop::Say(m) => Project(m),
-        crate::plugins::build::Stop::Failed(m) => Server(m),
-    };
     crate::plugins::build::check_policy(ctx.conn).map_err(stop)?;
-    let plugin = offer.map_err(stop)?;
+    let plugin = plugin.map_err(stop)?;
     let vm_cfg = match plugin {
         Some(p) => sandbox_cfg.with_plugin(p),
         None => sandbox_cfg.for_backend(backend.id()).map_err(Server)?,
@@ -423,7 +417,7 @@ pub fn plan(
     let builder = crate::buildid::identity(&vm_cfg, in_vm, language.fetch != "cargo").map_err(Server)?;
     let cache_key = tool_versions.as_ref().map(|tool_versions| {
         let input = crate::cache::CacheKeyInput {
-            backend: backend.id(),
+            backend: &language_id,
             tool_versions,
             job_type: &job.job_type,
             pgo_profile_sha256: pgo_profile_sha256.as_deref(),
@@ -467,6 +461,7 @@ pub fn plan(
         time_travel,
         cache_defines,
         backend,
+        language_id,
         language,
         detection,
         vm_cfg,
