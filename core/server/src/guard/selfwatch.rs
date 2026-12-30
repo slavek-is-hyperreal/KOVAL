@@ -40,7 +40,7 @@ impl Places {
         if cfg.mode == crate::sandbox::Mode::HostUnsafeDev {
             return Places::default();
         }
-        let images = [("image_rust", Some(cfg.rootfs.clone())), ("image_c", cfg.rootfs_c.clone())];
+        let images = [("image_rust", Some(cfg.rootfs.clone()).filter(|p| !p.as_os_str().is_empty())), ("image_c", cfg.rootfs_c.clone())];
         Places { images: images.into_iter().filter_map(|(w, p)| Some((w, p?))).collect(), kernel: Some(cfg.kernel.clone()), firecracker: Some(cfg.firecracker.clone()) }
     }
 

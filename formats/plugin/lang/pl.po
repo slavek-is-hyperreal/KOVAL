@@ -413,8 +413,8 @@ msgid "fetch is none or cargo"
 msgstr "fetch to none albo cargo"
 
 #: formats/plugin/src/manifest.rs
-msgid "pass_default is auto, on or off"
-msgstr "pass_default to auto, on albo off"
+msgid "pass_default is auto, on, off or scan"
+msgstr "pass_default to auto, on, off albo scan"
 
 #: formats/plugin/src/manifest.rs
 msgid "an option is a list of at most 1024 strings"

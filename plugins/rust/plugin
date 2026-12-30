@@ -1,0 +1,109 @@
+#!/usr/bin/python3 -I
+# The program that KOVAL starts in the build machine: `/koval/plugin build`
+# (formats/plugin/PROTOCOL.md). It turns the request into cargo's arguments and
+# the files that build.sh beside it reads, runs that, and says how it ended.
+import json, os, subprocess, sys
+
+
+class Unknown(Exception):
+    """A request of another form than protocol 0."""
+
+
+def words(request, name, kind=str):
+    value = request[name]
+    if not isinstance(value, kind):
+        raise Unknown(f"{name} has another form")
+    return value
+
+
+def optional(request, name, kind=str):
+    return words(request, name, kind) if request.get(name) is not None else kind()
+
+
+def strings(value, name):
+    if not isinstance(value, list) or not all(isinstance(v, str) and "\0" not in v for v in value):
+        raise Unknown(f"{name} is not a list of strings")
+    return value
+
+
+def cargo(request):
+    """The arguments of cargo: what to build, and only from the crates that KOVAL fetched."""
+    args = ["build", "--release"]
+    if optional(request, "workspace", bool):
+        args.append("--workspace")
+    if package := optional(request, "package"):
+        args += ["-p", package]
+    for program in strings(words(request, "programs", list), "programs"):
+        args += ["--bin", program]
+    if features := strings(optional(request, "features", list), "features"):
+        args += ["--features", ",".join(features)]
+    if target := optional(request, "target"):
+        args += ["--target", target]
+    args += ["--offline", "--locked"]
+    if crates := optional(request, "fetched"):
+        args += ["--config", 'source.crates-io.replace-with="vendored-sources"']
+        args += ["--config", f"source.vendored-sources.directory={json.dumps(crates)}"]
+    return strings(args, "cargo's arguments")
+
+
+def files(request):
+    """What build.sh reads, by file name, and the folder of the results."""
+    if request.get("protocol") != 0 or request.get("command") != "build":
+        raise Unknown("only the command build of protocol 0 is known")
+    if words(request, "detected") != "Cargo.toml":
+        raise Unknown("detected is no file of the manifest")
+    if words(request, "src") != "/run/in/src" or request.get("source_dir") is not None:
+        raise Unknown("the project is not in /run/in/src")
+    if words(request, "options", dict):
+        raise Unknown("an option that the manifest does not name")
+    env = words(request, "env", dict)
+    strings(list(env.values()), "env")
+    wanted = optional(request, "return_only")
+    collect = strings(["single" if wanted else "multi", wanted, optional(request, "target")], "return_only")
+    return {"env": [f"{k}={v}" for k, v in sorted(env.items())], "args": cargo(request), "collect": collect}, words(request, "out")
+
+
+def answer(out, ended, text=None, **args):
+    said = {"protocol": 0, "status": ended}
+    if text:
+        said["message"] = {"text": text, "args": args}
+    # The project's own programs may have left something under this name.
+    path = os.path.join(out, ".koval-answer.json")
+    if os.path.lexists(path):
+        os.remove(path)
+    with open(path, "x", encoding="utf-8") as f:
+        json.dump(said, f)
+
+
+def main():
+    # A second argument names another request: for the tests.
+    where = sys.argv[2] if len(sys.argv) == 3 else "/run/ctl/request.json"
+    try:
+        with open(where, "rb") as f:
+            inputs, out = files(json.load(f))
+    except (KeyError, ValueError, TypeError, AttributeError, OSError, Unknown) as e:
+        print(f"koval plugin rust: the request is not understood: {e!r}", file=sys.stderr)
+        return 2
+    ctl = os.environ.get("KOVAL_CTL", "/run/in/.koval-request")
+    os.makedirs(ctl, exist_ok=True)
+    for name, items in inputs.items():
+        with open(os.path.join(ctl, name), "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write("".join(i + "\0" for i in items))
+    script = os.path.join(os.path.dirname(os.path.realpath(__file__)), "build.sh")
+    status = subprocess.run(["/bin/bash", script], env=dict(os.environ, OUT=out, KOVAL_CTL=ctl)).returncode
+    if status == 0:
+        answer(out, "done")
+        return 0
+    if status == 3:
+        answer(out, "failed", "the build made no program that can be returned, or not the program that was asked for")
+    elif status == 4:
+        answer(out, "failed", "the build image lacks a tool that this build needs")
+    elif status == 101:
+        answer(out, "failed", "cargo could not build the project")
+    else:
+        answer(out, "failed", "the build ended with status {status}", status=str(status))
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

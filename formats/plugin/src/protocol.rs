@@ -41,7 +41,8 @@ pub struct Build {
     pub out: String,
     /// Files of the server: `hardware.json`, a profile.
     pub meta: String,
-    /// Sources that the project named and the server fetched.
+    /// What the server fetched: the sources that the project names, or with
+    /// `"fetch": "cargo"` the crates of its `Cargo.lock`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fetched: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -49,6 +50,19 @@ pub struct Build {
     pub mode: Mode,
     /// The programs that were asked for; empty: everything that is installed.
     pub programs: Vec<String>,
+    /// The one program or package result that goes back; none: everything
+    /// that was built. Only with `"flags": "rustflags"`, as the next three.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_only: Option<String>,
+    /// The package that was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    /// Build every package of the workspace.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workspace: bool,
+    /// The features that the rules of the project choose.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
     /// The options that the manifest declares, as far as they were given.
     pub options: BTreeMap<String, Vec<String>>,
     pub env: BTreeMap<String, String>,

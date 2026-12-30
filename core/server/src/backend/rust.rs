@@ -1,19 +1,20 @@
 //! The cargo backend: the build logic that used to live in `worker.rs`.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use koval_plugin_format::manifest::{Detect, Hook};
+use koval_plugin_format::protocol::Build;
 
 use super::{BuildBackend, BuildError, BuildOutput, BuildRequest, Detection, Language};
-use crate::sandbox::Config;
+use crate::sandbox::{Collect, Config};
 use crate::worker::{add_hardware_json, finish_vm_run, RunError, VmJob, VmRun};
 use crate::worker::{read_project_file, run_with_timeout, truncate_stderr};
 
 pub struct RustBackend;
 
-/// Rust as its plugin's manifest will describe it.
+/// Rust as the manifest of its plugin describes it.
 static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
     let targets = [
         "x86_64-unknown-linux-gnu",
@@ -30,8 +31,7 @@ static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
         targets: targets.map(str::to_string).to_vec(),
         flags: "rustflags".to_string(),
         fetch: "cargo".to_string(),
-        // The format knows no "scan" (`swarog::enable_of`): the plugin
-        // cannot say this yet.
+        // Why: `swarog::enable_of`.
         pass_default: "scan".to_string(),
         cache_values: Some("defines".to_string()),
         pgo: Some("rustc".to_string()),
@@ -51,6 +51,14 @@ impl BuildBackend for RustBackend {
 
     fn target(&self, requested: Option<&str>, _hardware: &schema::HardwareProfile) -> Option<String> {
         effective_target(requested).map(str::to_string)
+    }
+
+    fn root_image(&self, cfg: &Config) -> Result<Option<PathBuf>, String> {
+        // A server whose plugin builds Rust needs none.
+        match cfg.rootfs.as_os_str().is_empty() {
+            true => Err("Rust builds need a root filesystem: set KOVAL_FC_ROOTFS".to_string()),
+            false => Ok(None),
+        }
     }
 
     fn package_key_suffix(&self) -> &'static str {
@@ -462,6 +470,62 @@ pub fn run_cargo_build(
     run_with_timeout("cargo", cargo_args, envs, build_dir, timeout_secs)
 }
 
+/// The cargo arguments of the server's own script: offline, locked, vendored
+/// sources only.
+fn guest_args(mode: &BuildMode, features: &[String], target: Option<&str>) -> Vec<String> {
+    let features_joined = features.join(",");
+    let mut args: Vec<String> = prepare_cargo_args(mode, features, &features_joined, target).into_iter().map(String::from).collect();
+    args.extend(["--offline", "--locked", "--config", "source.crates-io.replace-with=\"vendored-sources\"", "--config"].map(String::from));
+    args.push(format!("source.vendored-sources.directory=\"{}\"", crate::sandbox::GUEST_VENDOR));
+    args
+}
+
+/// What the script gives back.
+fn guest_collect(mode: &BuildMode) -> Collect {
+    match mode {
+        BuildMode::SpecificBinary(n) | BuildMode::PackageBinary(_, n) | BuildMode::SinglePackage(n) => Collect::Single(n.clone()),
+        // cargo builds only the named binaries: all it built is returned.
+        _ => Collect::Multi,
+    }
+}
+
+/// The same build in the words of the protocol, for the program of a plugin,
+/// which makes cargo's arguments itself. The plugin's own tests compare them
+/// with [`guest_args`] (`formats/plugin/tests/samples/rust-requests.json`).
+fn request(mode: &BuildMode, features: &[String], target: Option<&str>, job_type: &str, env: &HashMap<String, String>) -> Build {
+    use crate::sandbox::{GUEST_META, GUEST_OUT, GUEST_SRC, GUEST_VENDOR};
+    let (programs, package, workspace) = match mode {
+        BuildMode::Workspace => (Vec::new(), None, true),
+        BuildMode::PackageInWorkspace(p) => (Vec::new(), Some(p.clone()), false),
+        BuildMode::SpecificBinary(b) => (vec![b.clone()], None, false),
+        BuildMode::PackageBinary(p, b) => (vec![b.clone()], Some(p.clone()), false),
+        BuildMode::MultiBin | BuildMode::SinglePackage(_) => (Vec::new(), None, false),
+        BuildMode::Binaries(names, p) => (names.clone(), p.clone(), p.is_none()),
+    };
+    Build {
+        protocol: koval_plugin_format::manifest::PROTOCOL,
+        command: "build".to_string(),
+        src: GUEST_SRC.to_string(),
+        source_dir: None,
+        detected: "Cargo.toml".to_string(),
+        out: GUEST_OUT.to_string(),
+        meta: GUEST_META.to_string(),
+        fetched: Some(GUEST_VENDOR.to_string()),
+        target: target.map(str::to_string),
+        mode: super::mode_of(job_type),
+        programs,
+        return_only: match guest_collect(mode) {
+            Collect::Single(name) => Some(name),
+            Collect::Multi => None,
+        },
+        package,
+        workspace,
+        features: features.to_vec(),
+        options: Default::default(),
+        env: env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+    }
+}
+
 /// One cargo build in a microVM, with or without SWARog. Every path handed to
 /// the guest is a guest path.
 fn run_in_vm(
@@ -472,7 +536,7 @@ fn run_in_vm(
     vm_id: &str,
     with_swarog: bool,
 ) -> Result<VmRun, RunError> {
-    use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META, GUEST_VENDOR};
+    use crate::sandbox::{Guest, VmBuild, GUEST_META};
 
     let target = if with_swarog { Some(swarog_target(v.job.target.as_deref())) } else { v.job.target.as_deref() };
 
@@ -491,27 +555,10 @@ fn run_in_vm(
     }
     env.insert("SOURCE_DATE_EPOCH".to_string(), v.source_date_epoch.to_string());
 
-    // 2. cargo arguments: offline, locked, vendored sources only.
-    let features_joined = v.build_config.features.join(",");
-    let mut args: Vec<String> = prepare_cargo_args(mode, &v.build_config.features, &features_joined, target)
-        .into_iter()
-        .map(String::from)
-        .collect();
-    for a in [
-        "--offline".to_string(),
-        "--locked".to_string(),
-        "--config".to_string(),
-        "source.crates-io.replace-with=\"vendored-sources\"".to_string(),
-        "--config".to_string(),
-        format!("source.vendored-sources.directory=\"{}\"", GUEST_VENDOR),
-    ] {
-        args.push(a);
-    }
-    let collect = match mode {
-        BuildMode::SpecificBinary(n) | BuildMode::PackageBinary(_, n) | BuildMode::SinglePackage(n) => Collect::Single(n.clone()),
-        // cargo builds only the named binaries: all it built is returned.
-        _ => Collect::Multi,
-    };
+    // 2. What cargo is asked for: arguments for the server's script, or a request.
+    let features = &v.build_config.features;
+    let args = guest_args(mode, features, target);
+    let request = cfg.entry.is_some().then(|| request(mode, features, target, &v.job.job_type, &env));
     let run = crate::sandbox::run_build(
         cfg,
         &VmBuild {
@@ -523,16 +570,20 @@ fn run_in_vm(
             meta_files,
             env: &env,
             cargo_args: &args,
-            collect,
+            collect: guest_collect(mode),
             target,
             timeout_secs: v.timeout_secs,
             time_travel: v.time_travel,
             ext_link: None,
-            request: None,
+            request,
         },
     );
     finish_vm_run(cfg, v, vm_id, with_swarog, run, "Cargo compilation")
 }
+
+#[cfg(test)]
+#[path = "rust_guest_tests.rs"]
+mod guest_tests;
 
 #[cfg(test)]
 mod tests {
@@ -687,6 +738,52 @@ mod tests {
         // Test environment preparation without target
         let envs_no_target = prepare_cargo_envs(&base_envs, "-C target-feature=+avx2", None);
         assert_eq!(envs_no_target.get("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER"), None);
+    }
+
+    /// What the server's own script is given and what a plugin is asked for, for
+    /// every kind of build. The file is the plugin's test too: it has to make
+    /// the same arguments of each request. `KOVAL_WRITE_SAMPLES=1` writes it.
+    #[test]
+    fn the_request_says_what_the_arguments_say() {
+        use crate::sandbox::Collect;
+        let s = |v: &str| v.to_string();
+        let modes = [
+            BuildMode::Workspace,
+            BuildMode::PackageInWorkspace(s("tool")),
+            BuildMode::SpecificBinary(s("x")),
+            BuildMode::PackageBinary(s("tool"), s("x")),
+            BuildMode::MultiBin,
+            BuildMode::SinglePackage(s("app")),
+            BuildMode::Binaries(vec![s("x")], None),
+            BuildMode::Binaries(vec![s("x"), s("y")], None),
+            BuildMode::Binaries(vec![s("x"), s("y")], Some(s("tool"))),
+        ];
+        let env = HashMap::from([(s("RUSTFLAGS"), s("-C opt-level=3 -C target-feature=+avx")), (s("SOURCE_DATE_EPOCH"), s("1700000000"))]);
+        let mut cases = Vec::new();
+        for mode in &modes {
+            for features in [vec![], vec![s("fast")], vec![s("fast"), s("tool/simd")]] {
+                for target in [None, Some("x86_64-unknown-linux-gnu"), Some("wasm32-unknown-unknown")] {
+                    let (collect, name) = match guest_collect(mode) {
+                        Collect::Single(n) => ("single", n),
+                        Collect::Multi => ("multi", String::new()),
+                    };
+                    cases.push(serde_json::json!({
+                        "request": request(mode, &features, target, "standard", &env),
+                        "args": guest_args(mode, &features, target),
+                        "collect": [collect, name, target.unwrap_or("")],
+                    }));
+                }
+            }
+        }
+        let lines: Vec<String> = cases.iter().map(|c| c.to_string()).collect();
+        let distinct: std::collections::BTreeSet<String> = cases.iter().map(|c| c["request"].to_string()).collect();
+        assert_eq!(distinct.len(), cases.len(), "two kinds of build with one request");
+        let text = format!("[\n{}\n]\n", lines.join(",\n"));
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../formats/plugin/tests/samples/rust-requests.json");
+        if std::env::var_os("KOVAL_WRITE_SAMPLES").is_some() {
+            std::fs::write(&file, &text).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(file).unwrap(), text);
     }
 
     #[test]

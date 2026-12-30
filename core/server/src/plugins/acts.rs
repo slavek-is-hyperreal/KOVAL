@@ -543,9 +543,6 @@ fn manifest_text(state: &Value, out: &mut Vec<Text>) {
     }
     let language = &state["language"];
     if language.is_object() {
-        if language["fetch"] == "cargo" {
-            out.push(text!("This version of KOVAL uses ONLY THE IMAGE of it. What follows about its program, files, targets, options and time does not hold yet."));
-        }
         out.push(text!("It names these targets: {targets}", targets = join(&language["targets"])));
         let (refused, taken): (Vec<&Value>, Vec<&Value>) = items(language, "detect").iter().partition(|d| d["refuse"].is_string());
         out.push(text!("It takes the projects that have one of these files, the first one decides: {files}", files = taken.iter().map(|d| word(d, "file")).collect::<Vec<_>>().join(", ")));

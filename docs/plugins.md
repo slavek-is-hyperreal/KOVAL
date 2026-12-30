@@ -1,7 +1,7 @@
 # Build plugins (design, draft)
 
 Status: design draft for the `dev` branch. The in-process backends (Rust, C/C++),
-the Firecracker sandbox and [builds of C and C++ by a plugin](#a-plugin-in-a-build)
+the Firecracker sandbox and [builds of C, C++ and Rust by a plugin](#a-plugin-in-a-build)
 are implemented; the rest of the out-of-process plugin
 protocol and everything marked planned are not.
 
@@ -167,10 +167,10 @@ warning, and it is not cached.
   is removed. Then the server's own image is used again. A version that an
   update replaced stops nothing and does not come back by itself; whoever wants
   it again authorizes it. The text of a removal says which of these follows.
-- **The plugin `c` builds with its own program:** KOVAL starts the machine and
+- **It builds with its own program:** KOVAL starts the machine and
   hands a request to the `entry` of the manifest (`formats/plugin/PROTOCOL.md`).
   An image without that program fails the build; KOVAL's own script does not step
-  in. A plugin `rust` still gives only its image.
+  in.
 - **Its manifest describes the language** in place of the server: `detect`,
   `targets`, `options`, `pgo`, `cache_values`, `pass_default` and `hooks`.
   `default_timeout_secs` can only lower the server's time limit.
@@ -180,15 +180,22 @@ warning, and it is not cached.
 - What the server still knows of C by itself: how flags are computed, the checks
   of 32-bit results, SWARog, and to which build system `cmake_args`,
   `configure_args` and `make_args` belong (a file it does not know takes none).
+- What it still knows of Rust: how flags and features are computed, SWARog,
+  `Cargo.toml` as far as it says what to build and which program goes back, and
+  `Cargo.lock`: KOVAL itself fetches the crates, from crates.io only, with the
+  `cargo` of the server and not that of the plugin.
 - A language with another id than `c` or `rust` cannot be added yet.
 
-**Making the plugin `c`.** `plugins/c/build.sh` takes a finished C image, adds the
-program and packs it; it needs no network and no root. Then sign it, import it
-and ask for consent. Until somebody consents, C is built as before with
-`KOVAL_FC_ROOTFS_C`, and so it is again when the plugin is removed.
+**Making the plugins `c` and `rust`.** `plugins/c/build.sh` and
+`plugins/rust/build.sh` take a finished image, add the program and pack it
+(`formats/plugin/tools/build.sh`); they need no network and no root. Then sign the
+package, import it and ask for consent. Until somebody consents, the language is
+built as before with `KOVAL_FC_ROOTFS_C` or `KOVAL_FC_ROOTFS`, and so it is again
+when the plugin is removed.
 
 ```sh
 plugins/c/build.sh --image koval-c.squashfs --sha256 HEX --publisher publisher.json --koval "$(command -v koval)" --output out/
+plugins/rust/build.sh --image koval-rust.squashfs --sha256 HEX --publisher publisher.json --koval "$(command -v koval)" --output out/
 ```
 
 What does not work yet: scanners, compiler passes and notifiers can be

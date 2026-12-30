@@ -58,7 +58,7 @@ reviewer accepts. The script does not see paths put together while a program run
 
 ### Adding a plugin (planned)
 
-A plugin file `c` builds C and C++ with its own program and description; of one `rust` the server uses only the image;
+A plugin file `c` or `rust` builds its language with its own program and description;
 other ids are not used yet ([plugins.md](plugins.md#a-plugin-in-a-build)). Today `c`, `rust`, `swarog` and `doctor` are folders of this
 repository that the server and the images still reach into (the list above). The shape a plugin takes:
 
@@ -170,7 +170,7 @@ The worker calls a `BuildBackend` trait (`core/server/src/backend/mod.rs`): `det
 - **Rust** (`backend/rust.rs`): vendored dependencies, `cargo build --release --offline --locked` inside the VM, workspaces and binary selection, cross targets, PGO.
 - **C/C++** (`backend/c.rs`): CMake, autotools and plain Makefile projects, x86_64 and 32-bit x86 (i686), no network at all. See `plugins.md`.
 
-The core computes flags and checks results for both. **What builds in the VM** is the server's own script, or an enabled plugin ([plugins.md](plugins.md#a-plugin-in-a-build)): a plugin `c` gives the image, the program that builds (it gets one JSON request, `formats/plugin/PROTOCOL.md`) and the description of the language (which files, targets, options); a plugin `rust` gives only the image. Languages with other ids are **(planned)**.
+The core computes flags and checks results for both. **What builds in the VM** is the server's own script, or an enabled plugin ([plugins.md](plugins.md#a-plugin-in-a-build)): a plugin `c` or `rust` gives the image, the program that builds (it gets one JSON request, `formats/plugin/PROTOCOL.md`) and the description of the language (which files, targets, options). KOVAL itself fetches the crates of a Rust project before. Languages with other ids are **(planned)**.
 
 ---
 

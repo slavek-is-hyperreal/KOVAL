@@ -1,0 +1,6 @@
+#!/bin/bash
+# The plugin "Rust" as one file, from a finished image of build-rust-image.sh (formats/plugin/tools/build.sh):
+#   build.sh --image FILE --sha256 HEX --publisher publisher.json --koval PATH --output DIR
+set -euo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+exec "$HERE/../../formats/plugin/tools/build.sh" "$HERE" "$@"

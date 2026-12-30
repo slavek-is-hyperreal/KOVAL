@@ -21,6 +21,9 @@ const IMAGE: &str = "content of rootfs.squashfs\n";
 const VMM: &str = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho >> \"$d/launches\"\nn=$(($(wc -l < \"$d/launches\")))\ncp rootfs.squashfs \"$d/booted$n\"; cp ctl.img \"$d/ctl$n\"\n\
 [ ! -f \"$d/slow\" ] || exec sleep 100\nt=\"$d/$n.tar\"; [ -f \"$t\" ] || t=\"$d/1.tar\"\ncat \"$t\" > out.img\n";
 
+#[path = "rust_build_tests.rs"]
+mod rust;
+
 struct Builds {
     w: World,
     s: Server,
@@ -490,34 +493,6 @@ fn a_stopped_language_stops_no_other() {
     assert_eq!((status, &plan["backend"], plan.get("plugins")), (StatusCode::OK, &json!("rust"), None), "{plan}");
 }
 
-/// The other built-in language, as far as a plan goes.
-#[test]
-fn a_rust_project_takes_the_plugin_rust() {
-    let mut b = builds();
-    b.w.enabled("c", "0.1.0");
-    let mut language = crate::backend::by_id("rust").unwrap().language().clone();
-    language.pass_default = "auto".into();
-    let (data, digest) = package_with("c", "0.1.0", &pairs()[0], |m| {
-        // The names of its actions begin with its id.
-        *m = serde_json::from_str(&m.to_string().replace("\"c.", "\"rust.")).unwrap();
-        m["id"] = json!("rust");
-        m["language"] = serde_json::to_value(&language).unwrap();
-    });
-    b.w.put("rust-0.1.0.kovalplugin", &data);
-    assert_eq!(b.w.import("rust-0.1.0.kovalplugin").unwrap(), digest);
-    let said = |digest: &str| english(&b.w.look(&acts::form(PLUGIN, digest, &consent()).unwrap()).unwrap());
-    assert!(said(&digest).contains("uses ONLY THE IMAGE of it"));
-    assert!(!said(&b.w.waiting("c", "0.1.1")).contains("ONLY THE IMAGE"));
-    b.w.act(PLUGIN, &digest, consent()).unwrap();
-    let manifest = "[package]\nname = \"fx\"\nversion = \"0.1.0\"\n";
-    let lock = "version = 3\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n";
-    b.url = remote(&b.w.dir, &[("Cargo.toml", manifest), ("Cargo.lock", lock), ("src/main.rs", "fn main() {}\n")]).0;
-    let (status, plan) = b.plan();
-    assert_eq!(status, StatusCode::OK, "{plan}");
-    assert_eq!((&plan["backend"], &plan["image"]["rootfs"]), (&json!("rust"), &json!("")), "{plan}");
-    assert_eq!(plan["plugins"], json!([{"id": "rust", "version": "0.1.0", "digest": digest}]));
-}
-
 #[test]
 fn a_store_that_was_not_handed_over_is_an_error() {
     let b = builds();
@@ -553,49 +528,78 @@ fn the_consent_says_whether_builds_use_the_plugin() {
     assert!(said("doctor").contains("uses no such plugin in builds yet"));
 }
 
+fn from_env(k: &str) -> PathBuf {
+    PathBuf::from(std::env::var(k).unwrap_or_else(|_| panic!("{k}")))
+}
+
+impl Builds {
+    /// A plugin with a real root image, authorized, and a real Firecracker:
+    /// either the file that `build.sh` of the plugin made (`<own>_PACKAGE`, and
+    /// its publisher's file `<own>_PUBLISHER`), or the example with this image.
+    fn real_plugin(&mut self, id: &str, image: &str, own: &str) -> String {
+        let name = format!("{id}-0.1.0.kovalplugin");
+        let image = from_env(image);
+        let digest = match std::env::var(format!("{own}_PACKAGE")) {
+            Ok(package) => {
+                let file = std::fs::read_to_string(from_env(&format!("{own}_PUBLISHER"))).unwrap();
+                let publisher = serde_json::from_str::<Value>(&file).unwrap()["id"].as_str().unwrap().to_string();
+                self.w.act("plugin.authorize", &publisher, json!({"do": "add_publisher", "file": file})).unwrap();
+                std::fs::copy(package, self.w.dir.join("import").join(&name)).unwrap();
+                self.w.import(&name).unwrap()
+            }
+            Err(_) => {
+                let (data, digest) = package_of(id, "0.1.0", &pairs()[0], Some(std::fs::read(&image).unwrap()), |_| {});
+                self.w.put(&name, &data);
+                drop(data);
+                assert_eq!(self.w.import(&name).unwrap(), digest);
+                digest
+            }
+        };
+        self.w.act(PLUGIN, &digest, consent()).unwrap();
+        // What the image says of SWARog, read in the sandbox, is what it holds.
+        let stored = self.image_of(&digest);
+        let said = crate::swarog::plugin_identity(crate::sandbox::Image { path: &stored, of_plugin: true, passes: true }).unwrap();
+        assert!(said.is_some() && said == crate::swarog::plugin_identity(&image).unwrap(), "{said:?}");
+        self.config.kernel = from_env("KOVAL_FC_KERNEL");
+        self.config.firecracker = from_env("KOVAL_FC_BIN");
+        digest
+    }
+
+    /// The file `name` of the archive of a job.
+    fn unpacked(&self, id: &str, name: &str) -> PathBuf {
+        let to = self.w.dir.join(format!("unpacked-{id}"));
+        std::fs::create_dir_all(&to).unwrap();
+        assert!(Command::new("tar").arg("-xzf").arg(self.w.dir.join(format!("artifacts/{id}.tar.gz"))).arg("-C").arg(&to).status().unwrap().success());
+        to.join(name)
+    }
+
+    /// Writes down the merged profile of an instrumented job, as the routes do.
+    fn merged(&self, id: &str, file: &Path) {
+        let conn = locked(&self.w.conn);
+        // Here the record may be missing.
+        if crate::db::get_pgo_profile(&conn, id).unwrap().is_none() {
+            crate::db::insert_pgo_profile(&conn, id, "x", "t").unwrap();
+        }
+        crate::db::update_pgo_merged_path(&conn, id, file.to_str().unwrap()).unwrap();
+    }
+}
+
 /// A real C image as a plugin, in a real microVM: nothing but the plugin can
 /// have built the program, because the server's own image is no image.
 /// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_BIN=...
-/// KOVAL_FC_ROOTFS_C=<C image with the program: plugins/c/add-program.sh>
+/// KOVAL_FC_ROOTFS_C=<C image with the program: plugins/c/add-program.sh>, or
+/// KOVAL_TEST_C_PACKAGE and KOVAL_TEST_C_PUBLISHER (`Builds::real_plugin`).
 #[test]
 fn a_real_vm_builds_with_the_image_of_a_plugin() {
     if std::env::var("KOVAL_TEST_FC").as_deref() != Ok("1") {
         return eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
     }
-    let from = |k: &str| PathBuf::from(std::env::var(k).unwrap_or_else(|_| panic!("{k}")));
     let mut b = builds();
-    let image = from("KOVAL_FC_ROOTFS_C");
-    // Either the file that `plugins/c/build.sh` made (KOVAL_TEST_C_PACKAGE, and
-    // its publisher's file KOVAL_TEST_C_PUBLISHER), or the example with this image.
-    let digest = match std::env::var("KOVAL_TEST_C_PACKAGE") {
-        Ok(package) => {
-            let file = std::fs::read_to_string(from("KOVAL_TEST_C_PUBLISHER")).unwrap();
-            let id = serde_json::from_str::<Value>(&file).unwrap()["id"].as_str().unwrap().to_string();
-            b.w.act("plugin.authorize", &id, json!({"do": "add_publisher", "file": file})).unwrap();
-            std::fs::copy(package, b.w.dir.join("import/c-0.1.0.kovalplugin")).unwrap();
-            b.w.import("c-0.1.0.kovalplugin").unwrap()
-        }
-        Err(_) => {
-            let (data, digest) = package_of("c", "0.1.0", &pairs()[0], Some(std::fs::read(&image).unwrap()), |_| {});
-            b.w.put("c-0.1.0.kovalplugin", &data);
-            drop(data);
-            assert_eq!(b.w.import("c-0.1.0.kovalplugin").unwrap(), digest);
-            digest
-        }
-    };
-    b.w.act(PLUGIN, &digest, consent()).unwrap();
-    // What the image says of SWARog, read in the sandbox, is what it holds.
-    let stored = b.image_of(&digest);
-    let said = crate::swarog::plugin_identity(crate::sandbox::Image { path: &stored, of_plugin: true, passes: true }).unwrap();
-    assert!(said.is_some() && said == crate::swarog::plugin_identity(&image).unwrap(), "{said:?}");
-    b.config.kernel = from("KOVAL_FC_KERNEL");
-    b.config.firecracker = from("KOVAL_FC_BIN");
+    let digest = b.real_plugin("c", "KOVAL_FC_ROOTFS_C", "KOVAL_TEST_C");
     b.url = remote(&b.w.dir, &[("Makefile", "all: prog\n"), ("prog.c", "#include <stdio.h>\nint main(void) { puts(\"from a plugin\"); return 0; }\n")]).0;
     let id = b.builds();
     assert_eq!(b.plugins_of(&id), [digest]);
-    let archive = b.w.dir.join(format!("artifacts/{id}.tar.gz"));
-    assert!(Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(&b.w.dir).arg("prog").status().unwrap().success());
-    let run = Command::new(b.w.dir.join("prog")).output().unwrap();
+    let run = Command::new(b.unpacked(&id, "prog")).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&run.stdout), "from a plugin\n");
     // One that floods the log is not held up, and its beginning and end stay.
     let flood = "all: prog\n\t@echo FIRST LINE; yes 0123456789012345678901234567890123456789 | head -n 2000000; echo LAST LINE\n";
@@ -615,24 +619,13 @@ fn a_real_vm_builds_with_the_image_of_a_plugin() {
     let url = b.url.clone();
     let first = b.run_as("pgo_instrument", b.config.clone());
     assert_eq!(first.status, "done", "{}", first.error);
-    let dir = b.w.dir.clone();
-    let take = |id: &str, to: &str| {
-        let to = dir.join(to);
-        std::fs::create_dir_all(&to).unwrap();
-        assert!(Command::new("tar").arg("-xzf").arg(dir.join(format!("artifacts/{id}.tar.gz"))).arg("-C").arg(&to).status().unwrap().success());
-        to.join("prog")
-    };
-    assert!(Command::new(take(&first.id, "one")).status().unwrap().success());
+    assert!(Command::new(b.unpacked(&first.id, "prog")).status().unwrap().success());
     let raw: Vec<PathBuf> = std::fs::read_dir(b.w.dir.join("artifacts/pgo").join(&first.id)).unwrap().map(|e| e.unwrap().path()).collect();
     assert_eq!(raw.len(), 1, "{raw:?}");
     let raw = String::from_utf8(Command::new("base64").arg(&raw[0]).output().unwrap().stdout).unwrap();
     b.url = remote(&b.w.dir.join("merge"), &[("Makefile", "all:\n\tbase64 -d raw > a.profraw\n\tllvm-profdata-19 merge -o prog a.profraw\n\tchmod +x prog\n"), ("raw", &raw)]).0;
-    let merged = take(&b.builds(), "merged");
-    // The routes write this record; here it may be missing.
-    if crate::db::get_pgo_profile(&locked(&b.w.conn), &first.id).unwrap().is_none() {
-        crate::db::insert_pgo_profile(&locked(&b.w.conn), &first.id, "x", "t").unwrap();
-    }
-    crate::db::update_pgo_merged_path(&locked(&b.w.conn), &first.id, merged.to_str().unwrap()).unwrap();
+    let merged = b.unpacked(&b.builds(), "prog");
+    b.merged(&first.id, &merged);
     b.url = url;
     let mut job = b.add("pgo_optimize");
     job.pgo_source_job_id = Some(first.id.clone());

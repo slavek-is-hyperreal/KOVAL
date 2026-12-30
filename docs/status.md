@@ -204,7 +204,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | GitHub Action [`action/doctor`](../action/doctor/README.md) | Partial: in the repository, not released |
 | Keycloak deployment files (compose, realm, key rotation, systemd) | Provided |
 | Build images from blocks (Meson and other tools) | Planned ([roadmap](roadmap.md#build-images-from-blocks)) |
-| Out-of-process plugins, [OxiScript](https://github.com/slavek-is-hyperreal/oxiterm) plugin | Partial: C and C++ can be built by an authorized [plugin](plugins.md#a-plugin-in-a-build) (tried in microVMs without the jailer); other languages, scanners and OxiScript planned (contract agreed, see [plugins.md](plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17)) |
+| Out-of-process plugins, [OxiScript](https://github.com/slavek-is-hyperreal/oxiterm) plugin | Partial: C, C++ and Rust can be built by authorized [plugins](plugins.md#a-plugin-in-a-build) (tried in microVMs without the jailer); other languages, scanners and OxiScript planned (contract agreed, see [plugins.md](plugins.md#planned-oxiscript-plugin-agreed-with-the-oxiscript-project-2026-12-17)) |
 | Source allow-list, reproducible guest images, BOLT, incremental builds, Zig/Go/kernel plugins | Planned ([roadmap](roadmap.md)) |
 
 ---

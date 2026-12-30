@@ -154,7 +154,9 @@ impl Config {
         };
         if cfg.mode != Mode::HostUnsafeDev {
             for (name, p) in [("KOVAL_FC_KERNEL", &cfg.kernel), ("KOVAL_FC_ROOTFS", &cfg.rootfs)] {
-                if !p.is_file() {
+                // Without one a plugin builds Rust, or nobody does (`root_image`).
+                let none = name == "KOVAL_FC_ROOTFS" && p.as_os_str().is_empty();
+                if !none && !p.is_file() {
                     return Err(format!("sandbox not configured: {} must point to an existing file", name));
                 }
             }
@@ -178,10 +180,12 @@ impl Config {
                 c.rootfs = rootfs;
             }
             // The tests of real builds go through the package's program too, with
-            // an image that `plugins/c/add-program.sh` changed.
+            // an image that `add-program.sh` of `plugins/c` or
+            // `plugins/rust` changed.
             #[cfg(test)]
-            if backend.language().fetch != "cargo" {
-                c.entry = std::env::var("KOVAL_TEST_C_ENTRY").ok();
+            {
+                let var = if backend.language().fetch == "cargo" { "KOVAL_TEST_RUST_ENTRY" } else { "KOVAL_TEST_C_ENTRY" };
+                c.entry = std::env::var(var).ok();
             }
         }
         Ok(c)
@@ -510,8 +514,11 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         }
         env_lines.push(format!("{}={}", k, b.env[k]));
     }
-    // The server's own script for link rules reads the environment too.
-    if entry.is_none() || b.ext_link.is_some() {
+    // The server's own script for link rules reads the environment too. And the
+    // wrapper of a compiler takes SWARog's settings from here only, where the
+    // project's build scripts cannot write.
+    let swarog = b.env.get("KOVAL_SWAROG").is_some_and(|v| v == "1");
+    if entry.is_none() || b.ext_link.is_some() || swarog {
         write("env", &nul_join(&env_lines)?)?;
     }
     if entry.is_none() {
@@ -935,8 +942,14 @@ printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/seen\"
         let cfg = Config::from_lookup(without_c).unwrap();
         assert!(cfg.for_backend("rust").is_ok());
         assert!(cfg.for_backend("c").unwrap_err().contains("KOVAL_FC_ROOTFS_C"));
-        let missing = |k: &str| if k == "KOVAL_FC_ROOTFS_C" { Some(p("nope")) } else { with_c(k) };
-        assert!(Config::from_lookup(missing).is_err());
+        let without_rust = |k: &str| if k == "KOVAL_FC_ROOTFS" { None } else { with_c(k) };
+        let cfg = Config::from_lookup(without_rust).unwrap();
+        assert!(cfg.for_backend("c").is_ok());
+        assert!(cfg.for_backend("rust").unwrap_err().contains("KOVAL_FC_ROOTFS"));
+        for var in ["KOVAL_FC_ROOTFS", "KOVAL_FC_ROOTFS_C", "KOVAL_FC_KERNEL"] {
+            let missing = |k: &str| if k == var { Some(p("nope")) } else { with_c(k) };
+            assert!(Config::from_lookup(missing).unwrap_err().contains(var));
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

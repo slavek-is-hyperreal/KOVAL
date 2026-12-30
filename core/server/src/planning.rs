@@ -152,7 +152,11 @@ fn fits(language: &Language, job: &Job) -> Result<(), String> {
     if !language.targets.iter().any(|t| t == target) {
         return Err(format!("the plugin of this language builds for {} only, not {target}", language.targets.join(" and ")));
     }
-    if job.job_type.starts_with("pgo_") && language.pgo.as_deref() != Some("clang") {
+    let pgo = match Flags::of(language) {
+        Flags::CFlags => "clang",
+        Flags::RustFlags => "rustc",
+    };
+    if job.job_type.starts_with("pgo_") && language.pgo.as_deref() != Some(pgo) {
         return Err("the plugin of this language has no profile-guided builds that this version of KOVAL knows".to_string());
     }
     Ok(())
@@ -286,7 +290,8 @@ pub fn plan(
         }
     }
     backend.check_environment(job.target.as_deref(), in_vm).map_err(Project)?;
-    if cflags {
+    // The server's own Rust has always left that to cargo.
+    if cflags || vm_cfg.entry.is_some() {
         fits(&language, job).map_err(Project)?;
     }
     // C/C++ flags from the koval.toml rules (the Rust flags above stay as they were).

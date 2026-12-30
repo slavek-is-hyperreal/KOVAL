@@ -189,11 +189,21 @@ mod tests {
                 // In the image of the plugin, whose digest is in the key.
                 ("plugin", NoPartInABuild),
                 ("tests", NoPartInABuild),
+                ("tools.json", NoPartInABuild),
             ]),
             ("plugins/rust", "../../../../plugins/rust", &[
+                ("add-program.sh", NoPartInABuild),
                 ("build-rust-image.sh", NoPartInABuild),
+                ("build.sh", NoPartInABuild),
+                ("docs", NoPartInABuild),
                 ("guest-build-rust.sh", Embedded),
+                ("lang", NoPartInABuild),
+                ("manifest.json", NoPartInABuild),
+                // In the image of the plugin, whose digest is in the key.
+                ("plugin", NoPartInABuild),
                 ("swarog-rust-in-image.sh", NoPartInABuild),
+                ("tests", NoPartInABuild),
+                ("tools.json", NoPartInABuild),
             ]),
         ];
         let code: String = sources().into_iter().map(|(_, c)| c).collect();

@@ -37,6 +37,16 @@ pub fn by_id(id: &str) -> Option<&'static dyn BuildBackend> {
     all().into_iter().find(|b| b.id() == id)
 }
 
+/// The kind of a job in the words of the protocol.
+fn mode_of(job_type: &str) -> koval_plugin_format::protocol::Mode {
+    use koval_plugin_format::protocol::Mode;
+    match job_type {
+        "pgo_instrument" => Mode::PgoInstrument,
+        "pgo_optimize" => Mode::PgoOptimize,
+        _ => Mode::Normal,
+    }
+}
+
 /// How a language's flags reach its compiler (`language.flags`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flags {
@@ -304,19 +314,14 @@ mod tests {
         koval_plugin_format::manifest::Manifest::parse(&bytes).map(|_| ()).map_err(|e| e.to_string())
     }
 
-    /// The example is the manifest of `plugins/c` (`scripts/check-c-plugin.py`).
+    /// The examples are the manifests of `plugins/c` and `plugins/rust`
+    /// (`scripts/check-language-plugins.py`).
     #[test]
-    fn the_c_description_is_that_of_the_manifest() {
-        assert_eq!(serde_json::to_value(c::CBackend.language()).unwrap(), example("c")["language"]);
-        manifest_takes(c::CBackend.language()).unwrap();
-    }
-
-    #[test]
-    fn the_rust_description_is_a_manifest_but_for_scan_by_default() {
-        let mut ours = rust::RustBackend.language().clone();
-        assert!(manifest_takes(&ours).unwrap_err().contains("pass_default"));
-        ours.pass_default = "auto".to_string();
-        manifest_takes(&ours).unwrap();
+    fn the_descriptions_are_those_of_the_manifests() {
+        for backend in all() {
+            assert_eq!(serde_json::to_value(backend.language()).unwrap(), example(backend.id())["language"]);
+            manifest_takes(backend.language()).unwrap();
+        }
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use koval_plugin_format::manifest::{BuildOption, Detect, Hook};
-use koval_plugin_format::protocol::{Build, Mode};
+use koval_plugin_format::protocol::Build;
 use schema::HardwareProfile;
 use serde::Deserialize;
 
@@ -544,15 +544,16 @@ fn request(v: &VmJob, c: &CDetection, fetched: bool, env: &HashMap<String, Strin
         meta: GUEST_META.to_string(),
         fetched: fetched.then(|| crate::fetched::GUEST_DIR.to_string()),
         target: v.job.target.clone(),
-        mode: match v.job.job_type.as_str() {
-            "pgo_instrument" => Mode::PgoInstrument,
-            "pgo_optimize" => Mode::PgoOptimize,
-            _ => Mode::Normal,
-        },
+        mode: super::mode_of(&v.job.job_type),
         // `select_binaries` joins several names; none holds a comma.
         programs: c.binary.iter().flat_map(|names| names.split(',')).map(str::to_string).collect(),
         options: options.into_iter().filter(|(_, args)| !args.is_empty()).map(|(name, args)| (name.to_string(), args)).collect(),
         env: env.iter().filter(|(k, _)| !said.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect(),
+        // What a request of cargo's has besides.
+        return_only: None,
+        package: None,
+        workspace: false,
+        features: Vec::new(),
     }
 }
 

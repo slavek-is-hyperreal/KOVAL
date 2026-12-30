@@ -2,9 +2,8 @@
 //! plugin whose id is that of a built-in language (`c`, `rust`) gives the root
 //! image of its builds, in place of the image of the server's settings.
 //! KOVAL starts the machine, the plugin's `entry` builds, and what its `language`
-//! part says holds in place of the server's own description. Of a plugin `rust`
-//! only the image is used, and KOVAL's own script builds. Nothing here uses a
-//! compiler pass, a scanner or a notifier.
+//! part says holds in place of the server's own description. Nothing here uses
+//! a compiler pass, a scanner or a notifier.
 //!
 //! **Choosing is not using.** [`choose`] looks, for a plan and for a job alike.
 //! Only [`Image::start`] writes down that a job uses the plugin, after the same
@@ -181,8 +180,8 @@ pub fn choose(conn: &Mutex<Connection>, store: Option<&Arc<Store>>, backend: &dy
     if wants > u64::from(mem_mib) {
         return Err(say(format!("{name} needs {wants} MiB of memory, and a build gets {mem_mib} MiB on this server (KOVAL_FC_MEM_MIB)")));
     }
-    // The program of a Rust plugin is not started yet (docs/plugins.md).
-    let entry = m.entry.clone().filter(|_| ours.fetch != "cargo");
+    // The format refuses a language without a program.
+    let entry = m.entry.clone();
     let language = m.language.clone().filter(|_| entry.is_some());
     let passes = language.as_ref().is_none_or(|l| l.hooks.iter().flatten().any(|h| h.interface == "llvm-pass"));
     let timeout_secs = m.resources.as_ref().filter(|_| entry.is_some()).map(|r| r.default_timeout_secs);

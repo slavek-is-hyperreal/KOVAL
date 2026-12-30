@@ -1,0 +1,14 @@
+{
+  "image": {
+    "rustc": "Rust compiler",
+    "cargo": "build system"
+  },
+  "packages": {
+    "gcc": "C compiler of build scripts, and linker",
+    "g++": "C++ compiler of build scripts",
+    "gcc-aarch64-linux-gnu": "linker for 64-bit ARM",
+    "gcc-arm-linux-gnueabihf": "linker for 32-bit ARM",
+    "musl-tools": "static programs with musl",
+    "cmake": "build system of C libraries in crates"
+  }
+}

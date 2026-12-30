@@ -1151,10 +1151,6 @@ msgid "It wants at least {memory} MiB of memory and proposes a time limit of {se
 msgstr "Chce co najmniej {memory} MiB pamięci i proponuje limit czasu {seconds} s."
 
 #: core/server/src/plugins/acts.rs
-msgid "This version of KOVAL uses ONLY THE IMAGE of it. What follows about its program, files, targets, options and time does not hold yet."
-msgstr "Ta wersja KOVAL-a używa TYLKO JEJ OBRAZU. To, co niżej o jej programie, plikach, platformach, opcjach i czasie, jeszcze nie obowiązuje."
-
-#: core/server/src/plugins/acts.rs
 msgid "It names these targets: {targets}"
 msgstr "Podaje te platformy docelowe: {targets}"
 
