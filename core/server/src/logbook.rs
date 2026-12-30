@@ -630,6 +630,7 @@ fn line_of(conn: &Connection, masker: &Masker, note: &Note) -> Option<(Entry, Ev
         "guard.alert" => Event::GuardAlert { alert: ident? },
         "guard.alert_closed" => Event::GuardAlertClosed { alert: ident? },
         "guard.taken_back" => Event::GuardTakenBack { advisory: ident? },
+        "guard.server_alert" => Event::GuardServerAlert { advisory: ident? },
         "guard.allowed" => Event::GuardAllowed { exception: ident? },
         "guard.allow_ended" => Event::GuardAllowEnded { exception: ident? },
         "factor.code" => {

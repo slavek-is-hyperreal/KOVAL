@@ -48,10 +48,12 @@ pub struct Limits {
     pub debian_releases: Vec<String>,
     /// Ecosystems that are read; the others are only named ([`Database::held`]).
     pub read: &'static [&'static str],
+    /// Only these packages (ecosystem with its release, name) are kept.
+    pub only: Option<Arc<HashSet<(String, String)>>>,
 }
 
-/// What a build is compared with today. Debian's entries wait for the package
-/// lists of the guest images; reading them would cost 340 MB of memory.
+/// What a build is compared with. Debian's entries are for what the server itself
+/// runs ([`crate::guard::selfwatch`]); kept in memory they would cost 340 MB.
 pub const COMPARED: &[&str] = &["crates.io", "GIT"];
 
 impl Limits {
@@ -67,7 +69,7 @@ impl Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { file_bytes: 16 << 20, total_bytes: 4 << 30, files: 500_000, bad_files: 5, debian_releases: DEBIAN_RELEASES.iter().map(|r| r.to_string()).collect(), read: ECOSYSTEMS }
+        Limits { file_bytes: 16 << 20, total_bytes: 4 << 30, files: 500_000, bad_files: 5, debian_releases: DEBIAN_RELEASES.iter().map(|r| r.to_string()).collect(), read: ECOSYSTEMS, only: None }
     }
 }
 
@@ -201,17 +203,40 @@ struct RawRange {
     events: Vec<BTreeMap<String, String>>,
 }
 
-/// GitHub's entries write some crates.io bounds short: `0.65` is `0.65.0`.
-/// Only bounds of the data are completed, never a version of a build; `0`
-/// stays, it stands before every version.
-fn whole_version(v: String) -> String {
+/// GitHub's entries write some crates.io bounds short. A repair in `0.65` is
+/// `0.65.0`; what begins with `0.65` begins with its first pre-release, and
+/// what ends with it ends with its last patch. Only bounds of the data are
+/// completed, never a version of a build; `0` stays, it stands before every
+/// version.
+fn whole_version(event: &str, v: String) -> String {
     let parts: Vec<&str> = v.split('.').collect();
     let number = |p: &&str| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit());
-    match parts.len() {
-        1 if v != "0" && parts.iter().all(number) => v + ".0.0",
-        2 if parts.iter().all(number) => v + ".0",
-        _ => v,
+    if v == "0" || parts.len() > 2 || !parts.iter().all(number) {
+        return v;
     }
+    let rest = if event == "last_affected" { ".999999999" } else { ".0" };
+    let whole = v.clone() + &rest.repeat(3 - parts.len());
+    if event == "introduced" { whole + "-0" } else { whole }
+}
+
+/// crates.io knows a crate by its name without regard to case and to `-` or
+/// `_`; the entries spell some in several ways. Other names are exact.
+fn letter(ecosystem: &str, c: u8) -> u8 {
+    match c {
+        _ if ecosystem != "crates.io" => c,
+        b'-' => b'_',
+        _ => c.to_ascii_lowercase(),
+    }
+}
+
+pub fn same_name(ecosystem: &str, a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).all(|(a, b)| letter(ecosystem, a) == letter(ecosystem, b))
+}
+
+/// What the packages are found by.
+fn key(ecosystem: &str, name: &str) -> (String, String) {
+    let name = if ecosystem == "crates.io" { name.to_ascii_lowercase().replace('-', "_") } else { name.to_string() };
+    (ecosystem.to_string(), name)
 }
 
 /// Reads one OSV entry.
@@ -263,7 +288,10 @@ pub fn parse_advisory(bytes: &[u8]) -> Result<Advisory, String> {
                         .events
                         .into_iter()
                         .map(|e| {
-                            let mut it = e.into_iter().map(|(k, v)| (k, if short { whole_version(v) } else { v }));
+                            let mut it = e.into_iter().map(|(k, v)| {
+                                let v = if short { whole_version(&k, v) } else { v };
+                                (k, v)
+                            });
                             match (it.next(), it.next()) {
                                 (Some((k, v)), None) => match k.as_str() {
                                     "introduced" => Event::Introduced(v),
@@ -445,6 +473,12 @@ pub(crate) fn read_bounded(path: &Path, max: u64) -> Result<Option<Vec<u8>>, Str
     Ok((out.len() as u64 <= max).then_some(out))
 }
 
+/// Names the content that a copy has of these ecosystems, without reading it.
+pub fn revision_of(dir: &Path, read: &[&str]) -> Result<String, String> {
+    let root = Folder::open(dir)?;
+    Ok(Manifest::open(&root.at())?.revision(&root.name, read))
+}
+
 /// The loaded data. Cloning shares the entries.
 #[derive(Debug, Clone)]
 pub struct Database {
@@ -540,14 +574,14 @@ impl Database {
                     return Err(format!("more than {} bytes", limits.total_bytes));
                 }
                 match data.as_deref().map(parse_advisory) {
-                    Some(Ok(a)) => entries.add(a, &limits.debian_releases, &mut versions, &mut db.debian_releases),
+                    Some(Ok(a)) => entries.add(a, limits, &mut versions, &mut db.debian_releases),
                     _ => {
                         bad += 1;
                         let file = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
                         db.unreadable_entries.push(clean(&format!("{name}/{file}"), 2 * MAX_ID_BYTES));
                         match data.as_deref().and_then(salvage) {
                             Some((packages, repos)) => {
-                                entries.suspect_packages.extend(packages);
+                                entries.suspect_packages.extend(packages.iter().map(|(eco, name)| key(eco, name)));
                                 entries.suspect_repos.extend(repos);
                             }
                             None => {
@@ -589,7 +623,7 @@ impl Database {
     }
 
     pub fn of_package<'a>(&'a self, ecosystem: &str, name: &str) -> impl Iterator<Item = &'a Advisory> {
-        self.entries.by_package.get(&(ecosystem.to_string(), name.to_string())).into_iter().flatten().map(|&i| &self.entries.advisories[i])
+        self.entries.by_package.get(&key(ecosystem, name)).into_iter().flatten().map(|&i| &self.entries.advisories[i])
     }
 
     #[cfg(test)]
@@ -606,7 +640,7 @@ impl Database {
 
     /// Whether an unreadable entry names this package.
     pub fn suspect_package(&self, ecosystem: &str, name: &str) -> bool {
-        self.entries.suspect_packages.contains(&(ecosystem.to_string(), name.to_string()))
+        self.entries.suspect_packages.contains(&key(ecosystem, name))
     }
 
     pub fn suspect_repository(&self, repo: &str) -> bool {
@@ -620,8 +654,11 @@ impl Database {
 }
 
 impl Entries {
-    fn add(&mut self, mut a: Advisory, releases: &[String], versions: &mut HashSet<Arc<str>>, found: &mut BTreeSet<String>) {
-        a.affected.retain(|f| f.ecosystem.strip_prefix("Debian:").is_none_or(|r| releases.iter().any(|x| x == r)));
+    fn add(&mut self, mut a: Advisory, limits: &Limits, versions: &mut HashSet<Arc<str>>, found: &mut BTreeSet<String>) {
+        a.affected.retain(|f| f.ecosystem.strip_prefix("Debian:").is_none_or(|r| limits.debian_releases.iter().any(|x| x == r)));
+        if let Some(only) = &limits.only {
+            a.affected.retain(|f| only.contains(&(f.ecosystem.clone(), f.name.clone())));
+        }
         if a.affected.is_empty() {
             return;
         }
@@ -641,7 +678,7 @@ impl Entries {
                 found.insert(release.to_string());
             }
             if !f.ecosystem.is_empty() {
-                packages.insert((f.ecosystem.clone(), f.name.clone()));
+                packages.insert(key(&f.ecosystem, &f.name));
             }
             repos.extend(f.ranges.iter().filter(|r| r.kind == RangeKind::Git).filter_map(|r| r.repo.clone()));
         }

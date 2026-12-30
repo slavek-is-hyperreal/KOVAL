@@ -36,7 +36,9 @@ pub async fn status_handler(State(state): State<AppState>, Extension(caller): Ex
         Err(e) => return database(e),
     };
     // It names parts of what others build.
-    let taken_back = match caller.rights.allows("job.read", crate::rolemap::Scope::All).then(|| guard::known::taken_back(&conn)).transpose() {
+    let all = caller.rights.allows("job.read", crate::rolemap::Scope::All);
+    let server = guard.server.found().filter(|_| all);
+    let taken_back = match all.then(|| guard::known::taken_back(&conn)).transpose() {
         Ok(t) => t.unwrap_or_default(),
         Err(e) => return database(e),
     };
@@ -49,6 +51,7 @@ pub async fn status_handler(State(state): State<AppState>, Extension(caller): Ex
         builds_without_list,
         open_alerts,
         taken_back,
+        server,
     })
     .into_response()
 }
