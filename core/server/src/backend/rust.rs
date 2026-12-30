@@ -54,8 +54,8 @@ impl BuildBackend for RustBackend {
     }
 
     fn root_image(&self, cfg: &Config) -> Result<Option<PathBuf>, String> {
-        // A server whose plugin builds Rust needs none.
-        match cfg.rootfs.as_os_str().is_empty() {
+        // A server whose plugin builds Rust needs none, nor one without a VM.
+        match cfg.rootfs.as_os_str().is_empty() && cfg.mode != crate::sandbox::Mode::HostUnsafeDev {
             true => Err("Rust builds need a root filesystem: set KOVAL_FC_ROOTFS".to_string()),
             false => Ok(None),
         }
