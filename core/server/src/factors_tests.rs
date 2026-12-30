@@ -455,3 +455,35 @@ async fn a_person_has_ten_computers_at_most() {
     n.conn.lock().unwrap().execute("UPDATE factors SET removed_at = 1 WHERE id = 1", []).unwrap();
     assert_eq!(n.add("anna", &FactorKey::generate().unwrap(), &code).await.0, 201, "neither did that use the code up");
 }
+
+/// Beyond the room of the addresses every wrong try has one answer; root is
+/// warned as before, the log gets one line, and there is an end.
+#[tokio::test]
+async fn guesses_beyond_the_room_are_told_and_end() {
+    let n = net_with(6).await;
+    let (code, thief) = (n.code("anna"), FactorKey::generate().unwrap());
+    let anna = n.token("anna", &["koval-admin"]);
+    let without_proof = |code: &str| {
+        let mut body = n.body("anna", &thief, code, ADDRESS, crate::clock::unix_now());
+        body["proof"] = json!("");
+        body
+    };
+    // The room is used up without one code being looked at.
+    for _ in 0..6 {
+        assert_eq!(n.send("POST", "/factors/computers", &anna, without_proof("ABCD-EFGH")).await.1["reason"], "proof");
+    }
+    let wrong = n.send("POST", "/factors/computers", &anna, without_proof("ABCD-EFGH")).await;
+    assert_eq!(n.send("POST", "/factors/computers", &anna, without_proof(&code)).await, wrong);
+    for _ in 0..12 {
+        assert_eq!(n.add("anna", &thief, "ABCD-EFGH").await.1["reason"], "crowded");
+    }
+    assert_eq!(n.count("SELECT MAX(wrong) FROM factor_codes"), crate::factors::TRIES, "and no more is written");
+    assert_eq!(n.lines("factor.code_tried").len(), 1);
+    assert_eq!(n.lines("factor.denied").len(), 7);
+    let (body, mut last) = (without_proof("ABCD-EFGH"), Value::Null);
+    for _ in 0..1000 {
+        last = n.send("POST", "/factors/computers", &anna, body.clone()).await.1;
+    }
+    assert_eq!(last["reason"], "crowded", "nothing more is looked at");
+    assert_eq!(n.add("eva", &FactorKey::generate().unwrap(), &n.code("eva")).await.0, 201, "of one person");
+}

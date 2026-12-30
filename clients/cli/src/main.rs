@@ -1348,7 +1348,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             }
         }
-        Commands::Unlock { read_only } => helper::unlock(&config, &unsigned(&config, &tokens)?, agent, read_only).map_err(tty::pass_on_interrupt)?,
+        Commands::Unlock { read_only } => helper::unlock(&config, &unsigned(&config, &tokens)?, &client(&config, &tokens)?, agent, read_only).map_err(tty::pass_on_interrupt)?,
         Commands::Lock => helper::lock(&config, client(&config, &tokens).ok().as_ref())?,
         Commands::Computer(c) => computer::run(&config, &client(&config, &tokens)?, agent, c.command)?,
         Commands::InstallCode { project, git_ref, list, withdraw } => {
@@ -1463,7 +1463,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
         Commands::Login { accept_new_issuer } => login(agent, &mut config, accept_new_issuer)?,
         Commands::Logout => {
             // While the sign-in still holds. What fails here does not keep it.
-            let _ = helper::lock(&config, client(&config, &tokens).ok().as_ref());
+            helper::lock_all(&config, client(&config, &tokens).ok().as_ref());
             let had = oidc::logout(&oidc::http_client()?, &oidc::session_path())?;
             Output::LoggedOut { had_session: had }
         }
@@ -1525,7 +1525,7 @@ fn main() {
         Err(e) => {
             // The provider does not renew the sign-in: nothing is signed for it.
             if e.code == ErrorCode::LoginRequired {
-                let _ = Config::load().map(|c| helper::lock(&c, None));
+                let _ = Config::load().map(|c| helper::lock_all(&c, None));
             }
             renderer.emit_error(&e);
             std::process::exit(e.exit().code());

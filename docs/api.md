@@ -762,8 +762,10 @@ A change that was made while the log could not be written carries the header `ko
 
 ### 3g. Your Second Factor
 What it is: [second-factor.md](second-factor.md). For people only: a service and break-glass get **403**.
-Reading is not counted in the rate limit. Adding has a limit of its own for each of a person's first eight addresses
-within a minute; beyond it only a right code is taken, so a flood in a person's name does not keep them out.
+Reading without a signature is not counted in the rate limit. Adding a computer and opening a part each have a limit of their
+own for each of a person's first eight addresses within a minute, and one for all tries of a person together. Beyond the first a
+right try still counts and a wrong one gets `crowded`; the event log then has one `factor.denied` a minute. A person can open
+twenty parts a minute.
 
 | Address | Right | Gives |
 |---|---|---|
@@ -776,8 +778,10 @@ within a minute; beyond it only a right code is taken, so a flood in a person's 
 **Signed requests.** `POST /parts` takes `key` (a fresh public key), `level` (`full` or `read`) and `proof` (of an added
 computer, act `open`). Requests may then carry the header `koval-proof` with that key's signature of method, path with
 query, body, time, token and server. Without the header a request is what it always was. With it everything
-must be right, else **403**: `part` (not open), `proof` (does not fit, or used before), `clock`; `read_only` when the part
-was opened for reading. A signature is good once and for 60 seconds. `GET /whoami` shows the open part as `part`.
+must be right, else **403**: `part` (not open), `proof` (does not fit, or used before), `clock`. A signature is good once and for
+60 seconds. Every signed request is counted in the rate limit, in the room of the person's `koval`; one that is refused, also one
+that is sent again, in that of unsigned requests. A part opened as `read` may do two things, whatever the address: `GET` what is
+no content (contents are programs, logs, profiles and events), and close itself. All else is **403** `read_only`. `GET /whoami` shows the open part as `part`.
 
 A factor has `id`, `kind` (`computer`), `name`, `key` (its key id), `made_at`, `used_at` (or `null`) and `works`: `false`
 when it was made for another address than the server has now.
@@ -794,7 +798,7 @@ ML-DSA-87, base64) and `proof`: the new key's signature of person, name and serv
 | 403 | `program` | the sign-in was not made with the client `koval-cli` |
 | 409 | `known_key`, `too_many` | the key was added before; you have ten computers |
 | 422 | `form` | a field has not the right form |
-| 429 | `crowded` | too many tries from this address, or from many, and this is no right code |
+| 429 | `crowded` | too many tries in your name within a minute, and this is no right one, or it was not looked at |
 | 503 | `unavailable` | the server's key for codes is missing or wrong; its log says why |
 
 ---

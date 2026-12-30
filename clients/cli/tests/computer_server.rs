@@ -468,3 +468,88 @@ fn a_tunnel_to_another_server_is_noticed() {
     let out = two.koval(&laptop, port, "ada", &["computer", "list"]).output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("ATTENTION"), "{out:?}");
 }
+
+/// Before the password is sent, nobody else of this user can read the memory
+/// of the process that will hold the key.
+#[test]
+fn the_helper_is_private_before_it_is_told_anything() {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_koval"));
+    let mut child = c.arg("__helper").env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let start = json!({"file": "/nonexistent/x.key", "socket": "/nonexistent/x.sock", "issuer": "i", "subject": "s", "read_only": false});
+    let mut to = child.stdin.take().unwrap();
+    writeln!(to, "{start}").unwrap();
+    let mut answers = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    answers.read_line(&mut line).unwrap();
+    assert_eq!(line, "\"private\"\n");
+    // The kernel gives such a process's files to root (proc(5), /proc/pid).
+    // SAFETY: geteuid has no arguments and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        assert!(std::fs::read(format!("/proc/{}/environ", child.id())).is_err());
+    }
+    writeln!(to, "a password").unwrap();
+    line.clear();
+    answers.read_line(&mut line).unwrap();
+    assert!(line.contains("\"no\""), "{line}");
+    child.wait().unwrap();
+}
+
+/// The staying process behind `socket` signs `GET /acts` for this token.
+fn signed_by(socket: &Path, token: &str) -> String {
+    let digest = |b: &[u8]| koval_provenance::hex(&koval_provenance::digest::sha384(b));
+    let mut s = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    writeln!(s, "{}", json!({"sign": {"method": "GET", "path": "/acts", "body": digest(b""), "token": digest(token.as_bytes())}})).unwrap();
+    let mut answer = String::new();
+    BufReader::new(s).read_line(&mut answer).unwrap();
+    let v: Value = serde_json::from_str(&answer).unwrap();
+    v["proof"].as_str().unwrap_or_else(|| panic!("{v}")).to_string()
+}
+
+fn acts_with(port: u16, token: &str, proof: &str) -> String {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(s, "GET /acts HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\n{}: {proof}\r\nconnection: close\r\n\r\n", koval_provenance::proof::HEADER).unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+/// A new part ends the one it takes the place of, and the end of the sign-in
+/// ends the parts at every server.
+#[test]
+fn no_part_outlives_its_reason() {
+    let (one, two, laptop) = (Host::new(), Host::new(), Dir::new());
+    let (first, second) = (one.start(&[]), two.start(&[]));
+    let folder = laptop.0.join("run");
+    let sockets = || std::fs::read_dir(&folder).map(|all| all.map(|f| f.unwrap().path()).collect::<Vec<_>>()).unwrap_or_default();
+    let unlock = |h: &Host, port: u16, more: &[&str]| {
+        let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &[&["unlock"], more].concat()), &[("Password", PASSWORD)]);
+        assert_eq!(exit, Some(0), "{seen}");
+    };
+    added(&one, &laptop, first.port, "ada");
+    unlock(&one, first.port, &[]);
+    // Two requests that the first part has signed: one is sent while it is
+    // open, one after another part has taken its place.
+    let token = one.provider.token("ada");
+    let (before, after) = (signed_by(&sockets()[0], &token), signed_by(&sockets()[0], &token));
+    assert!(acts_with(first.port, &token, &before).starts_with("HTTP/1.1 200"));
+    // Another name of the same socket: it answers as long as its process lives.
+    let old = laptop.0.join("old.sock");
+    std::fs::hard_link(&sockets()[0], &old).unwrap();
+    unlock(&one, first.port, &["--read-only"]);
+    let answer = acts_with(first.port, &token, &after);
+    assert!(answer.starts_with("HTTP/1.1 403") && answer.contains("\"part\""), "the server still has the first part: {answer}");
+    // Once only: a process that waits would notice by this that it is replaced.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(std::os::unix::net::UnixStream::connect(&old).is_err(), "the first part still has its process");
+    // With a part for reading an act is still asked for, as by any program.
+    let asked = one.koval(&laptop, first.port, "ada", &["admin", "plugin", "policy", "--json"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&asked.stdout).contains("waiting"), "{asked:?}");
+
+    added(&two, &laptop, second.port, "ada");
+    unlock(&two, second.port, &[]);
+    assert_eq!(sockets().len(), 2);
+    let mut c = two.koval(&laptop, second.port, "ada", &["logout", "--json"]);
+    c.env("KOVAL_OIDC_SESSION", laptop.0.join("session.json"));
+    said(c);
+    assert_eq!(sockets(), Vec::<PathBuf>::new());
+}
