@@ -439,7 +439,8 @@ async fn openings_have_a_limit() {
     }
     let good = opening(&n, &key, "anna", Level::Full, now()).1;
     assert_eq!(n.send("POST", "/parts", &anna, good).await.1["reason"], "crowded", "nothing more is looked at");
-    assert_eq!(n.lines("factor.denied").len(), 7 + 7);
+    // One more for each minute that began meanwhile.
+    assert!((14..=17).contains(&n.lines("factor.denied").len()));
 }
 
 /// Each opening is a line that is kept for ever.

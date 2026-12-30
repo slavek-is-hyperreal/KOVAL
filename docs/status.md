@@ -196,9 +196,9 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | Time-travel test (`[time_travel]`, Y2038 and other clock overflows) | Works |
 | Post-quantum provenance, transparency log, `koval verify` | Partial: needs signing keys (wizard creates them on new installs); no input trust levels, signed images or consistency proofs |
 | KOVAL Guard (`koval guard`, [guard.md](guard.md)) | **In progress** (G1/G2 being connected; comparing what the server itself runs on is planned) |
-| Computer as second factor (`koval computer`, [second-factor.md](second-factor.md)) | **In progress**: you can add and list a computer; nothing asks for it yet |
-| Dangerous acts (`POST /acts`, [frontends.md](frontends.md)) | **In progress**: programs can ask; nobody can approve yet |
-| Plugin packages (`formats/plugin`, `koval plugin`) and server plugin store | **In progress**: CLI packs/signs/checks files; server store core is written, not usable before the second factor; no build uses a plugin yet |
+| Computer as second factor (`koval computer`, [second-factor.md](second-factor.md)) | **In progress**: add, list and remove a computer, open the administrator's part, approve dangerous acts; ordinary administrator's work does not ask for it yet |
+| Dangerous acts (`POST /acts`, [frontends.md](frontends.md)) | **In progress**: programs ask, a person with an added computer approves (`koval approve`); not in the panel yet, no phone codes |
+| Plugin packages (`formats/plugin`, `koval plugin`) and server plugin store | **In progress**: the CLI packs, signs and checks files; an administrator with an added computer approves publishers and plugins; an enabled language plugin gives the image of its builds; scanners, passes and notifiers take part in no build yet |
 | Panel (`koval-panel`, [OxiUI](https://github.com/slavek-is-hyperreal/oxiterm)) | Partial: log in, list builds, follow and cancel one, webhooks, accounts (administrators), Guard screen, install codes, event log; no starting builds ([panel.md](panel.md)) |
 | `swarog doctor` | Partial: binaries and their libraries; no core files, source or IR ([swarog-doctor.md](swarog-doctor.md)) |
 | GitHub Action [`action/doctor`](../action/doctor/README.md) | Partial: in the repository, not released |

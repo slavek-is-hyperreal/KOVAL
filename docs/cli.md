@@ -544,7 +544,7 @@ The CLI has two renderers over the same typed data (`koval-client`): human outpu
 | 10 | infra | yes | Server error, network error, unparsable response |
 | 11 | rate_limited | yes | Too many requests (429) |
 | 12 | timeout | yes | Client timeout elapsed; the job may still run. For `plan`: the server's deadline passed, nothing runs |
-| 13 | pending | yes | Not finished yet (`job download`) |
+| 13 | pending | yes | Not finished yet (`job download`), or asked for and not approved yet (`act ask`, `act wait`, `admin plugin`) |
 | 14 | cancelled | no | The job was cancelled (`build --wait`, `job wait`, `job log --follow`) |
 | 20 | verify_failed | no | Signature or digest verification failed, or the signed statement is not for what was required; `plugin check`: errors |
 | 21 | not_judged | no | `plugin check`: a part of the package was not looked at or cannot be judged |

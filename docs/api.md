@@ -65,7 +65,7 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 | `GET /admin/build/{id}/events` | `audit.read:all` | `GET /build/{id}/events`, with what everybody did to it |
 
 ### Plugins
-A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)). **An import gives it no right:** it waits until an administrator consents, and what waits never runs. An enabled `language` plugin with the id `c` or `rust` gives the image that builds of this language run in ([plugins.md](plugins.md#a-plugin-in-a-build)); no build uses another kind yet. Consent, block, removal, publishers and the policy are dangerous acts: a program asks for them with `POST /acts`, and a person approves them in KOVAL itself ([frontends.md](frontends.md)). Nobody can approve yet, so a new server knows no publisher and refuses every import.
+A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)). **An import gives it no right:** it waits until an administrator consents, and what waits never runs. An enabled `language` plugin with the id `c` or `rust` gives the image that builds of this language run in ([plugins.md](plugins.md#a-plugin-in-a-build)); no build uses another kind yet. Consent, block, removal, publishers and the policy are dangerous acts: a program asks for them with `POST /acts`, and an administrator with an [added computer](second-factor.md) approves them with `koval approve` ([frontends.md](frontends.md)). A new server knows no publisher and refuses every import until one is approved.
 
 | Request | Answer |
 |---|---|

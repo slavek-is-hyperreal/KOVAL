@@ -281,7 +281,7 @@ pub fn check(route: &Route) -> Result<(), String> {
             return Err(format!("{at}: {name} has no scope {}", scope.word()));
         }
         if a.dangerous && name != AS_TODAY {
-            return Err(format!("{at}: {name} is dangerous and acts cannot be approved yet"));
+            return Err(format!("{at}: {name} is dangerous: it is an act that a person approves, not a route"));
         }
         if route.pass && !Rights::of_pass().allows(name, scope) {
             return Err(format!("{at}: a pass has no {name}"));
