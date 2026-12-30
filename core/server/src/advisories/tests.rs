@@ -220,17 +220,16 @@ fn debian_release_and_source_package() {
     assert_eq!((r.verdict, r.not_compared[0].why), (Verdict::NothingIdentified, Why::ReleaseNotInData));
 }
 
-/// `dpkg-query -W` names binary packages; the Debian data names source
-/// packages. `libc6` found nowhere must not look like "nothing known".
+/// Debian's data name source packages: `libc6` found nowhere must not look like
+/// "nothing known".
 #[test]
-fn guest_packages_without_source_names_are_not_compared() {
-    let list = guest_packages("libc6\t2.41-12+deb13u1\nzlib1g:amd64\t1:1.3~rc1\n", "13");
-    let r = run(&inv(list), Policy::Warn);
-    assert_eq!((r.verdict, r.compared, r.not_compared.len()), (Verdict::NothingIdentified, 0, 2));
-    assert_eq!(r.not_compared[0].why, Why::NoSourcePackage);
-    let list = guest_packages("libc6\t2.41-12+deb13u1\tglibc\t2.41-12+deb13u1\nlibc-bin\t2.41-12+deb13u1\tglibc\t2.41-12+deb13u1\n", "13");
-    assert_eq!(list.len(), 1, "one source package");
+fn installed_packages_are_compared_by_their_source() {
+    let one = |package: &str, rest: &str| format!("Package: {package}\nStatus: install ok installed\nMaintainer: x\n{rest}Description: a\n b\n .\n Version: 9\n\n");
+    let status = one("libc6", "Source: glibc\nVersion: 2.41-12+deb13u1\n") + &one("libc-bin", "Version: 2.41-12+deb13u1+b1\nSource: glibc (2.41-12+deb13u1)\n") + &one("linux-libc-dev", "Source: linux\nVersion: 6.12-1\n") + "Package: gone\nStatus: deinstall ok config-files\nVersion: 1\n\n";
+    let list = debian_packages(&status, "13").unwrap();
+    assert_eq!(list.iter().map(|c| (c.name.as_str(), c.version.as_deref().unwrap())).collect::<Vec<_>>(), [("glibc", "2.41-12+deb13u1")]);
     assert_eq!(ids(&run(&inv(list), Policy::Warn)), ["CVE-2099-1000"]);
+    assert!(debian_packages("", "13").is_err() && debian_packages("Package: a\nStatus: install ok installed\n", "13").is_err());
 }
 
 struct Line(Vec<&'static str>);
@@ -418,12 +417,9 @@ fn own_packages_of_a_workspace() {
 }
 
 #[test]
-fn a_cut_or_empty_guest_list_and_no_data_are_said() {
-    for list in [String::new(), "a\t1\ta\t1\n".repeat(20_001)] {
-        let mut i = Inventory::default();
-        i.add_guest_packages(&list, "13");
-        assert_eq!(i.failed.len(), 1);
-    }
+fn a_list_without_an_end_and_no_data_are_said() {
+    let long: String = (0..20_002).map(|i| format!("Package: p{i}\nStatus: install ok installed\nVersion: 1\n\n")).collect();
+    assert!(debian_packages(&long, "13").unwrap_err().contains("too long"));
     let e = DbError::Missing(String::new());
     let r = check(&inv(vec![krate("itoa", "1.0.11")]), Err(&e), Policy::Warn, 3, now(), &NoHistory);
     assert_eq!((r.verdict, r.compared), (Verdict::NotChecked, 0));
@@ -556,7 +552,7 @@ fn real_rustsec_entry_with_two_intervals() {
 fn real_github_entry_with_a_short_version() {
     let db = real(&["12", "13"]);
     let a = db.of_package("crates.io", "boa_engine").next().expect("boa_engine");
-    assert_eq!(a.affected[0].ranges[0].events, [Event::Introduced("0.16.0".into()), Event::Fixed("0.19.0".into())]);
+    assert_eq!(a.affected[0].ranges[0].events, [Event::Introduced("0.16.0-0".into()), Event::Fixed("0.19.0".into())]);
     assert_eq!(on(&db, krate("boa_engine", "0.15.0"), &NoHistory).verdict, Verdict::NoneKnown);
     let r = on(&db, krate("boa_engine", "0.16.0"), &NoHistory);
     assert_eq!((r.verdict, r.findings[0].fixed.clone()), (Verdict::Found, vec!["0.19.0".to_string()]));
@@ -816,8 +812,10 @@ fn a_summary_has_no_sign_that_hides() {
 fn every_answer_of_a_real_copy() {
     let (Some(copy), Some(out)) = (std::env::var_os("KOVAL_GUARD_COPY"), std::env::var_os("KOVAL_GUARD_OUT")) else { return };
     let db = Database::load_with(Path::new(&copy), &Limits::compared()).unwrap();
-    let mut probes = std::collections::BTreeSet::new();
-    for f in db.all().iter().flat_map(|a| &a.affected).filter(|f| f.ecosystem == "crates.io") {
+    // `KOVAL_GUARD_PROBES`: a fixed list instead, to compare two versions of this code.
+    let given = std::env::var_os("KOVAL_GUARD_PROBES").map(|p| std::fs::read_to_string(p).unwrap()).unwrap_or_default();
+    let mut probes: std::collections::BTreeSet<(String, String)> = given.lines().filter_map(|l| l.split_once(' ')).map(|(n, v)| (n.to_string(), v.to_string())).collect();
+    for f in db.all().iter().flat_map(|a| &a.affected).filter(|f| given.is_empty() && f.ecosystem == "crates.io") {
         let mut probe = |v: &str| probes.insert((f.name.clone(), if v == "0" { "0.0.0".to_string() } else { v.to_string() }));
         for v in ["0.0.0-0", "0.0.0", "999999999.0.0"].into_iter().chain(f.versions.iter().map(|v| v.as_ref())) {
             probe(v);
@@ -842,4 +840,67 @@ fn every_answer_of_a_real_copy() {
     undecided.iter().take(20).for_each(|l| println!("{l}"));
     println!("{} answers, {} undecided, {} entries unreadable", lines.len(), undecided.len(), db.unreadable);
     std::fs::write(out, lines.join("\n")).unwrap();
+}
+
+/// Events at one version, bounds that are written short, "0", and names that
+/// crates.io takes for the same.
+#[test]
+fn ranges_and_names_as_the_data_mean_them() {
+    let load = |name: &str, events: &[(&str, &str)]| {
+        let events: Vec<_> = events.iter().map(|(k, v)| serde_json::json!({ *k: v })).collect();
+        let entry = serde_json::json!({ "id": "T-1", "affected": [{ "package": { "ecosystem": "crates.io", "name": name }, "ranges": [{ "type": "SEMVER", "events": events }] }] });
+        let dir = std::env::temp_dir().join(format!("koval_guard_ranges_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("crates.io")).unwrap();
+        std::fs::write(dir.join("crates.io/T-1.json"), entry.to_string()).unwrap();
+        std::fs::write(dir.join(MANIFEST), serde_json::json!({ "schema": 1, "fetched_at": FETCHED, "ecosystems": { "crates.io": { "files": 1 } } }).to_string()).unwrap();
+        let db = Database::load(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        db
+    };
+    let hit = |name: &str, events: &[(&str, &str)], v: &str| finds(&load("a", events), "T-1", name, v);
+    let (i, f, l) = ("introduced", "fixed", "last_affected");
+    for (events, inside, outside) in [
+        (&[(i, "1.0.0"), (l, "1.0.0")][..], &["1.0.0"][..], &["1.0.1", "0.9.9"][..]),
+        (&[(i, "0.10.0"), (f, "0.10.0")], &[], &["0.10.0", "0.10.1", "1.0.0"]),
+        (&[(i, "0"), (f, "1.0.0"), (i, "1.0.0"), (f, "2.0.0")], &["0.5.0", "1.0.0", "1.5.0"], &["2.0.0"]),
+        (&[(i, "0"), (l, "1.0.0"), (i, "1.0.0")], &["0.5.0", "1.0.0", "3.0.0"], &[]),
+        (&[(i, "0.0"), (f, "1.0")], &["0.0.0-alpha.1", "0.9.9"], &["1.0.0"]),
+        (&[(i, "0.65"), (l, "0.66")], &["0.65.0-rc.1", "0.65.0", "0.66.7"], &["0.64.9", "0.67.0-a"]),
+        (&[(i, "1"), (l, "1")], &["1.0.0", "1.9.9"], &["0.9.9", "2.0.0"]),
+    ] {
+        inside.iter().for_each(|v| assert!(hit("a", events, v), "{events:?} {v}"));
+        outside.iter().for_each(|v| assert!(!hit("a", events, v), "{events:?} {v}"));
+    }
+    for (entry, lock) in [("inflector", "Inflector"), ("serde-yaml", "serde_yaml"), ("ic_cdk", "ic-cdk")] {
+        assert!(finds(&load(entry, &[(i, "0")]), "T-1", lock, "1.0.0"), "{entry} {lock}");
+    }
+    assert!(!finds(&load("serde-yaml", &[(i, "0")]), "T-1", "serdeyaml", "1.0.0"));
+    // Names of Debian are exact, and "0" is a version there but for a beginning.
+    assert!(same_name("crates.io", "A-b", "a_B") && !same_name("Debian:13", "A-b", "a_B"));
+    let debian = |v: &str| {
+        let entry = r#"{"id":"D-1","affected":[{"package":{"ecosystem":"Debian:13","name":"x"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0~alpha"},{"fixed":"0"}]}]}]}"#;
+        let a = parse_advisory(entry.as_bytes()).unwrap();
+        says_at(&a, "Debian:13", "x", v)
+    };
+    assert_eq!((debian("0~rc1"), debian("0"), debian("0.1")), (Some(true), Some(false), Some(false)));
+}
+
+/// A copy among the project's own crates is compared by name and version, and
+/// no name of an own crate ever refuses.
+#[test]
+fn a_crate_in_the_project_is_compared_and_never_refuses() {
+    let lying = |name: &str, version: &str, source: Source| Component { source, ..krate(name, version) };
+    for source in [Source::Own, Source::Path] {
+        let r = run(&inv(vec![lying("fips204", "0.5.1", source.clone()), lying("evilcrate", "0.1.0", source.clone()), krate("itoa", "1.0.11")]), Policy::Deny);
+        assert_eq!(ids(&r), ["MAL-2099-0004", "RUSTSEC-2026-0707"], "{source:?}");
+        assert!(!r.refused && r.verdict == Verdict::Found && r.findings.iter().all(|f| f.basis == Basis::SameNameAndVersion && !f.refuses), "{r:?}");
+        // One without a known name, or of an odd version, is as before.
+        let r = run(&inv(vec![lying("app", "1.x", source.clone()), lying("fips204", "0.5.2", source.clone()), krate("itoa", "1.0.11")]), Policy::Deny);
+        assert!(!r.refused && r.findings.is_empty(), "{r:?}");
+        assert_eq!(r.not_compared.len(), if source == Source::Path { 2 } else { 0 });
+    }
+    // Names that no registry has.
+    let lock = |name: &str, from: &str| cargo_lock(&format!("[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\n{from}"), &[], &Default::default());
+    let registry = "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    assert!(lock("a;b", registry).is_err() && lock("a b", registry).is_err() && lock("a_b-C9", registry).is_ok() && lock("żółw", "").is_ok());
 }

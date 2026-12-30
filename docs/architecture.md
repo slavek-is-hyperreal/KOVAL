@@ -206,7 +206,7 @@ An embedded SQLite database (`KOVAL_DB`):
 5. **rate_limit**: request timestamps per principal and program.
 6. **webhooks**: receiver URLs and HMAC secrets per principal.
 7. **user_cache**: owner (a row of **tokens**) and cache key to a completed job id. Databases of earlier versions also keep `build_cache`, the cache that all users shared; it is not read.
-8. **guard_jobs**, **guard_lists**, **guard_exceptions**, **guard_alerts**, **guard_known**: the verdict of KOVAL Guard and the list of parts of every job, what is accepted for a time, known advisories in finished builds, and what the advisories once said about parts used here ([guard.md](guard.md)).
+8. **guard_jobs**, **guard_lists**, **guard_exceptions**, **guard_alerts**, **guard_known**, **guard_server**: the verdict of KOVAL Guard and the list of parts of every job, what is accepted for a time, known advisories in finished builds, and what the advisories once said about parts used here ([guard.md](guard.md)).
 9. **transparency_log** and **log_checkpoints**: the append-only Merkle log of signed statements and its signed tree heads (`provenance.md`).
 
 `jobs.build_metadata_json` holds a finished job's build metadata (today the SWARog decision, the host ISA scan and what was lowered), returned as `build_metadata` by the status endpoint.

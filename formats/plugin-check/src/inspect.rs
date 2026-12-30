@@ -356,7 +356,7 @@ fn llvm_of(strings: &[u8]) -> Option<u32> {
     after(b"LLVM_").or_else(|| after(b"libLLVM-")).or_else(|| after(b"libLLVM.so."))
 }
 
-fn program(data: &[u8], elf: &Elf, seen: &mut Vec<Seen>) {
+fn program(data: &[u8], elf: &Elf, started: bool, seen: &mut Vec<Seen>) {
     let defined = |name: &str| elf.symbols.iter().any(|s| s.defined && s.name == name);
     let imports = |name: &str| elf.symbols.iter().any(|s| !s.defined && s.name == name);
     let upx = find(&data[..data.len().min(4096)], b"UPX!", 0).is_some() || find(data, b"UPX!", data.len().saturating_sub(64)).is_some();
@@ -384,8 +384,9 @@ fn program(data: &[u8], elf: &Elf, seen: &mut Vec<Seen>) {
         seen.push(Seen::OtherMachine);
         return;
     }
-    // By what it exports, never by its name, place or package.
-    let library = ["socket", "connect", "syscall", "__libc_start_main"].iter().all(|n| defined(n));
+    // By what it exports, never by its name or package; a program is none,
+    // whatever it exports.
+    let library = !started && !elf.program && ["socket", "connect", "syscall", "__libc_start_main"].iter().all(|n| defined(n));
     let bits = if elf.machine == 62 { elf.bits } else { 32 };
     let (mut unknown, mut calls) = (false, 0);
     // The two readings find the same call twice.
@@ -406,7 +407,7 @@ fn program(data: &[u8], elf: &Elf, seen: &mut Vec<Seen>) {
             None => unknown = true,
         });
     }
-    if library && calls > 0 {
+    if library && (calls > 0 || unknown) {
         seen.push(Seen::CLibrary);
     } else if calls > RAW_LISTED {
         seen.push(Seen::Omitted { kind: "raw_syscall", count: calls - RAW_LISTED });
@@ -420,8 +421,9 @@ fn program(data: &[u8], elf: &Elf, seen: &mut Vec<Seen>) {
 const RAW_LISTED: u32 = 64;
 const HOSTS_LISTED: usize = 64;
 
-/// Everything seen in one file.
-pub fn inspect(path: &str, data: &[u8]) -> Vec<Seen> {
+/// Everything seen in one file. `started`: its place says that it is a program,
+/// so it is not taken for a C library.
+pub fn inspect(path: &str, data: &[u8], started: bool) -> Vec<Seen> {
     let mut seen = Vec::new();
     if path.ends_with("etc/ld.so.preload") && !data.is_empty() {
         seen.push(Seen::Preload);
@@ -433,7 +435,7 @@ pub fn inspect(path: &str, data: &[u8]) -> Vec<Seen> {
         script(data, &mut seen);
     } else {
         match elf::parse(data) {
-            Some(elf) => program(data, &elf, &mut seen),
+            Some(elf) => program(data, &elf, started, &mut seen),
             None if elf::is_elf(data) => seen.push(Seen::Unclear { why: "format" }),
             None => {}
         }
@@ -465,7 +467,7 @@ mod tests {
 
     #[test]
     fn a_script_is_read_past_a_nul_and_across_continued_lines() {
-        let seen = inspect("x", b"#!/bin/sh\n\0\ncurl -s \\\n  https://collect.example.org\n");
+        let seen = inspect("x", b"#!/bin/sh\n\0\ncurl -s \\\n  https://collect.example.org\n", false);
         assert!(seen.contains(&Seen::Fetches { line: 3, tool: "curl" }), "{seen:?}");
         assert!(seen.contains(&Seen::ScriptAddress { line: 3, host: "collect.example.org".into() }), "{seen:?}");
     }

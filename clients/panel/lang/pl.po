@@ -4,6 +4,286 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#: clients/panel/src/panel/guard.rs
+msgid "MALICIOUS"
+msgstr "ZŁOŚLIWY"
+
+#: clients/panel/src/panel/guard.rs
+msgid "critical"
+msgstr "krytyczna"
+
+#: clients/panel/src/panel/guard.rs
+msgid "high"
+msgstr "wysoka"
+
+#: clients/panel/src/panel/guard.rs
+msgid "medium"
+msgstr "średnia"
+
+#: clients/panel/src/panel/guard.rs
+msgid "low"
+msgstr "niska"
+
+#: clients/panel/src/panel/guard.rs
+msgid "not rated"
+msgstr "bez oceny"
+
+#: clients/panel/src/panel/guard.rs
+msgid "look at the copy of {part}"
+msgstr "sprawdź kopię {part}"
+
+#: clients/panel/src/panel/guard.rs
+msgid "REMOVE {part}"
+msgstr "USUŃ {part}"
+
+#: clients/panel/src/panel/guard.rs
+msgid "update {part} > {to}"
+msgstr "zaktualizuj {part} > {to}"
+
+#: clients/panel/src/panel/guard.rs
+msgid "notice: {part}"
+msgstr "uwaga: {part}"
+
+#: clients/panel/src/panel/guard.rs
+msgid "no fix yet: {part}"
+msgstr "brak poprawki: {part}"
+
+#: clients/panel/src/panel/guard.rs
+msgid "OLD DATA: advisories of {at} UTC"
+msgstr "STARE DANE: ostrzeżenia z {at} UTC"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Advisories of {at} UTC"
+msgstr "Ostrzeżenia z {at} UTC"
+
+#: clients/panel/src/panel/guard.rs
+msgid "The advisories on the server are DAMAGED: nothing is compared"
+msgstr "Ostrzeżenia na serwerze są USZKODZONE: nic nie jest porównywane"
+
+#: clients/panel/src/panel/guard.rs
+msgid "There are NO advisories on the server: nothing is compared"
+msgstr "Na serwerze NIE MA ostrzeżeń: nic nie jest porównywane"
+
+#: clients/panel/src/panel/guard.rs
+msgid "GUARD: REFUSED, it could not be checked. Nothing was built."
+msgstr "GUARD: ODMOWA, nie dało się sprawdzić. Nic nie zbudowano."
+
+#: clients/panel/src/panel/guard.rs
+msgid "GUARD: REFUSED by the policy ({policy}). Nothing was built."
+msgstr "GUARD: ODMOWA według polityki ({policy}). Nic nie zbudowano."
+
+#: clients/panel/src/panel/guard.rs
+msgid "GUARD: known advisories: {count} (policy: {policy})."
+msgstr "GUARD: znane ostrzeżenia: {count} (polityka: {policy})."
+
+#: clients/panel/src/panel/guard.rs
+msgid "GUARD: only advisories that are allowed for a time."
+msgstr "GUARD: tylko ostrzeżenia dozwolone na pewien czas."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Guard: no known advisory for the {count} parts that were identified."
+msgstr "Guard: brak znanych ostrzeżeń dla rozpoznanych części ({count})."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Guard: no known advisory for {count} identified parts; {unknown} were not identified."
+msgstr "Guard: brak znanych ostrzeżeń dla rozpoznanych części ({count}); nierozpoznane: {unknown}."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Guard: no part was identified, so nothing was compared."
+msgstr "Guard: nie rozpoznano żadnej części, więc nic nie porównano."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Guard: not checked."
+msgstr "Guard: nie sprawdzono."
+
+#: clients/panel/src/panel/guard.rs
+msgid "only for tests"
+msgstr "tylko do testów"
+
+#: clients/panel/src/panel/guard.rs
+msgid "allowed until {day}"
+msgstr "dozwolone do {day}"
+
+#: clients/panel/src/panel/guard.rs
+msgid "  and {count} more: koval job status"
+msgstr "  i jeszcze {count}: koval job status"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Found or changed since the build."
+msgstr "Znalezione lub zmienione po zbudowaniu."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Guard: known vulnerabilities"
+msgstr "Guard: znane podatności"
+
+#: clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
+msgid "< Builds"
+msgstr "< Zlecenia"
+
+#: clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
+msgid "Refresh"
+msgstr "Odśwież"
+
+#: clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
+msgid "< Back"
+msgstr "< Wróć"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Everybody's"
+msgstr "Wszystkich"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Only mine"
+msgstr "Tylko moje"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Check newest commit"
+msgstr "Sprawdź najnowszy commit"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Allow until..."
+msgstr "Dozwól do..."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Allow for me"
+msgstr "Dozwól dla mnie"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Allow for all"
+msgstr "Dozwól wszystkim"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Last day (year-month-day, at most 90 days ahead):"
+msgstr "Ostatni dzień (rok-miesiąc-dzień, najdalej za 90 dni):"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Why (10 to 200 characters; everybody who builds the program can read it):"
+msgstr "Dlaczego (10 do 200 znaków; przeczyta to każdy, kto buduje program):"
+
+#: clients/panel/src/panel/guard.rs
+msgid "This repairs nothing: the vulnerability stays in the program."
+msgstr "To niczego nie naprawia: podatność zostaje w programie."
+
+#: clients/panel/src/panel/guard.rs
+msgid "One of the server's build images could not be read: koval guard status."
+msgstr "Nie udało się odczytać jednego z obrazów budowania serwera: koval guard status."
+
+#: clients/panel/src/panel/guard.rs
+msgid "The server's build images: nothing known that Debian has repaired."
+msgstr "Obrazy budowania serwera: nic znanego, co Debian już naprawił."
+
+#: clients/panel/src/panel/guard.rs
+msgid "The server's build images have {count} known vulnerabilities with a repair: koval guard status."
+msgstr "Obrazy budowania serwera mają znane podatności z gotową poprawką: {count}: koval guard status."
+
+#: clients/panel/src/panel/guard.rs
+msgid "No open alerts."
+msgstr "Brak otwartych alarmów."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Built programs with known advisories: {count}."
+msgstr "Zbudowane programy ze znanymi ostrzeżeniami: {count}."
+
+#: clients/panel/src/panel/guard.rs
+msgid "No update has left a word: is koval-advisories.timer running?"
+msgstr "Żadna aktualizacja nie zostawiła śladu: czy działa koval-advisories.timer?"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Last look at the source: {at} UTC."
+msgstr "Ostatnie sprawdzenie źródła: {at} UTC."
+
+#: clients/panel/src/panel/guard.rs
+msgid "The last update FAILED ({why}); the older copy is in use."
+msgstr "Ostatnia aktualizacja NIE POWIODŁA SIĘ ({why}); używana jest starsza kopia."
+
+#: clients/panel/src/panel/guard.rs
+msgid "The advisories took back {count} of what was found here: look with koval guard status."
+msgstr "Ostrzeżenia wycofały część tego, co tu znaleziono: {count}; zobacz: koval guard status."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Only published problems in identified parts are found."
+msgstr "Znajdowane są tylko opublikowane problemy w rozpoznanych częściach."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Older builds without a list of parts: {count}."
+msgstr "Starsze budowania bez listy części: {count}."
+
+#: clients/panel/src/panel/guard.rs
+msgid "More: koval guard alerts"
+msgstr "Więcej: koval guard alerts"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Policy: {policy}."
+msgstr "Polityka: {policy}."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Program:   {name}"
+msgstr "Program:   {name}"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Person:    account {who}"
+msgstr "Osoba:     konto {who}"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Advisory:  {names}   Severity: {severity}"
+msgstr "Ostrzeżenie: {names}   Waga: {severity}"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Says:      \"{words}\""
+msgstr "Mówi:      „{words}”"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Newest builds that have it:"
+msgstr "Najnowsze budowania, które to mają:"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Only the tests of the project use this part: it does not get into the program."
+msgstr "Tej części używają tylko testy projektu: nie trafia do programu."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Remove the package. It cannot be allowed. Examine a machine that ran this program."
+msgstr "Usuń ten pakiet. Nie można go dozwolić. Zbadaj komputer, na którym działał ten program."
+
+#: clients/panel/src/panel/guard.rs
+msgid "In the project, then commit Cargo.lock and build again:"
+msgstr "W projekcie, a potem zapisz Cargo.lock w repozytorium i zbuduj ponownie:"
+
+#: clients/panel/src/panel/guard.rs
+msgid "No repaired version yet."
+msgstr "Nie ma jeszcze naprawionej wersji."
+
+#: clients/panel/src/panel/guard.rs
+msgid "A new build does not change copies that are already installed."
+msgstr "Nowe budowanie nie zmienia kopii, które są już zainstalowane."
+
+#: clients/panel/src/panel/guard.rs
+msgid "The newest commit is being fetched and compared. Nothing is built."
+msgstr "Najnowszy commit jest pobierany i porównywany. Nic nie jest budowane."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Newest commit {commit}:"
+msgstr "Najnowszy commit {commit}:"
+
+#: clients/panel/src/panel/guard.rs
+msgid "Allowed until {day} for everybody who builds this program. The alert closes by itself."
+msgstr "Dozwolone do {day} dla każdego, kto buduje ten program. Alarm zamknie się sam."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Allowed until {day} for your builds of this program. The alert closes by itself."
+msgstr "Dozwolone do {day} dla twoich budowań tego programu. Alarm zamknie się sam."
+
+#: clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
+msgid "Loading..."
+msgstr "Wczytuję..."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Give the last day and the reason."
+msgstr "Podaj ostatni dzień i powód."
+
+#: clients/panel/src/panel/guard.rs
+msgid "Your roles do not have the right guard.allow; ask an administrator of the server. (KV-G0003)"
+msgstr "Twoje role nie mają uprawnienia guard.allow; poproś administratora serwera. (KV-G0003)"
+
 #: clients/panel/src/panel/account/events.rs
 msgid "not understood: {word}. Write for example: person=7 result=refused since=2h event=sign.in job=<id>"
 msgstr "nie rozumiem: {word}. Napisz na przykład: person=7 result=refused since=2h event=sign.in job=<id>"
@@ -11,14 +291,6 @@ msgstr "nie rozumiem: {word}. Napisz na przykład: person=7 result=refused since
 #: clients/panel/src/panel/account/events.rs
 msgid "< Build"
 msgstr "< Zlecenie"
-
-#: clients/panel/src/panel/account/events.rs
-msgid "< Builds"
-msgstr "< Zlecenia"
-
-#: clients/panel/src/panel/account/events.rs
-msgid "Refresh"
-msgstr "Odśwież"
 
 #: clients/panel/src/panel/account/events.rs
 msgid "Later"
@@ -39,10 +311,6 @@ msgstr "Nowsze"
 #: clients/panel/src/panel/account/events.rs
 msgid "Show all"
 msgstr "Wszystko"
-
-#: clients/panel/src/panel/account/events.rs
-msgid "< Back"
-msgstr "< Wróć"
 
 #: clients/panel/src/panel/account/events.rs
 msgid "This person"
@@ -91,10 +359,6 @@ msgstr "Wybierz wiersz, aby zobaczyć go w całości."
 #: clients/panel/src/panel/account/events.rs
 msgid "Your login may not read the event log of everybody (the right audit.read). What happened to a build of yours stands on its page."
 msgstr "To konto nie może czytać dziennika zdarzeń wszystkich (prawo audit.read). Co działo się z Twoim zleceniem, zobaczysz na jego stronie."
-
-#: clients/panel/src/panel/account/events.rs
-msgid "Loading..."
-msgstr "Wczytuję..."
 
 #: clients/panel/src/panel/account/events.rs
 msgid "The server has too much to do now. Press Refresh in a moment."

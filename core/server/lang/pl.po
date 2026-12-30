@@ -1011,6 +1011,10 @@ msgid "NEW, until now only for one's own things, now FOR THINGS OF ALL PEOPLE: {
 msgstr "NOWE, dotąd tylko do własnych rzeczy, teraz DO RZECZY WSZYSTKICH LUDZI: {what}"
 
 #: core/server/src/plugins/acts.rs
+msgid "NEW, a request to these addresses of its interface RUNS THE PLUGIN: {what}"
+msgstr "NOWE, zapytanie pod te adresy jej interfejsu URUCHAMIA WTYCZKĘ: {what}"
+
+#: core/server/src/plugins/acts.rs
 msgid "New or changed addresses of its interface: {what}"
 msgstr "Nowe lub zmienione adresy jej interfejsu: {what}"
 
@@ -1119,6 +1123,10 @@ msgid "KOVAL looked into its files and found nothing."
 msgstr "KOVAL zajrzał do jej plików i niczego nie znalazł."
 
 #: core/server/src/plugins/acts.rs
+msgid "KOVAL SAW ITSELF: {what}"
+msgstr "KOVAL SAM ZOBACZYŁ: {what}"
+
+#: core/server/src/plugins/acts.rs
 msgid "ERROR: {what}"
 msgstr "BŁĄD: {what}"
 
@@ -1127,8 +1135,8 @@ msgid "WARNING: {what}"
 msgstr "OSTRZEŻENIE: {what}"
 
 #: core/server/src/plugins/acts.rs
-msgid "... and {count} more of the kind {kind}."
-msgstr "... i jeszcze {count} rodzaju {kind}."
+msgid "... and {count} more of the kind {kind}. koval plugin check --all lists them."
+msgstr "... i jeszcze {count} rodzaju {kind}. Wymienia je koval plugin check --all."
 
 #: core/server/src/plugins/acts.rs
 msgid "Counted, not judged: {what}: {count}"
@@ -1159,12 +1167,52 @@ msgid "It reads files of the types: {types}"
 msgstr "Czyta pliki typów: {types}"
 
 #: core/server/src/plugins/acts.rs
+msgid "The program in its image that is started: {entry}, with: {commands}"
+msgstr "Program w jej obrazie, który się uruchamia: {entry}, z poleceniami: {commands}"
+
+#: core/server/src/plugins/acts.rs
 msgid "Its interface has the address {address}, for whoever has the rights: {needs}. IT USES THINGS OF A BUILD: {access}"
 msgstr "Jej interfejs ma adres {address}, dla tych, którzy mają prawa: {needs}. UŻYWA RZECZY Z BUDOWANIA: {access}"
 
 #: core/server/src/plugins/acts.rs
 msgid "Its interface has the address {address}, for whoever has the rights: {needs}"
 msgstr "Jej interfejs ma adres {address}, dla tych, którzy mają prawa: {needs}"
+
+#: core/server/src/plugins/acts.rs
+msgid "{address} gives a file of the package: {file}"
+msgstr "{address} daje plik z paczki: {file}"
+
+#: core/server/src/plugins/acts.rs
+msgid "{address} gives the recorded result of a build"
+msgstr "{address} daje zapisany wynik budowania"
+
+#: core/server/src/plugins/acts.rs
+msgid "{address} gives this part of the recorded result of a build: {part}"
+msgstr "{address} daje tę część zapisanego wyniku budowania: {part}"
+
+#: core/server/src/plugins/acts.rs
+msgid "{address} RUNS THE PLUGIN with what is asked. This version of KOVAL does not do that yet."
+msgstr "{address} URUCHAMIA WTYCZKĘ z treścią zapytania. Ta wersja KOVAL-a jeszcze tego nie robi."
+
+#: core/server/src/plugins/acts.rs
+msgid "{address} has own limits: {seconds} seconds, a request of {request} KiB, an answer of {answer} KiB"
+msgstr "{address} ma własne limity: {seconds} s, zapytanie {request} KiB, odpowiedź {answer} KiB"
+
+#: core/server/src/plugins/acts.rs
+msgid "It NEEDS A SECRET from you: {name}"
+msgstr "POTRZEBUJE OD CIEBIE SEKRETU: {name}"
+
+#: core/server/src/plugins/acts.rs
+msgid "You can give it A SECRET: {name}"
+msgstr "Możesz jej podać SEKRET: {name}"
+
+#: core/server/src/plugins/acts.rs
+msgid "It needs the name of a server from you: {name}"
+msgstr "Potrzebuje od ciebie nazwy serwera: {name}"
+
+#: core/server/src/plugins/acts.rs
+msgid "You can give it the name of a server: {name}"
+msgstr "Możesz jej podać nazwę serwera: {name}"
 
 #: core/server/src/plugins/acts.rs
 msgid "It NEEDS a program for showing it that KOVAL has not checked and does not fetch: {what}"

@@ -5,9 +5,10 @@
 use crate::render::{table, Output, Painter};
 use clap::{Args, Subcommand};
 use koval_client::error::{ErrorCode, KovalError};
+use koval_client::lang::plain::shell_word;
 use koval_client::text::one_line;
 use koval_client::{text, tr, word, ApiClient};
-use schema::guard::{GuardAlert, GuardDatabase, GuardException, GuardExceptionRequest, GuardFinding, GuardProgram, GuardReport, GuardStatus, GuardSummary};
+use schema::guard::{GuardAlert, GuardDatabase, GuardException, GuardExceptionRequest, GuardFinding, GuardProgram, GuardReport, GuardServer, GuardStatus, GuardSummary};
 
 #[derive(Args, Debug)]
 pub struct GuardArgs {
@@ -284,6 +285,7 @@ pub fn report_human(r: &GuardReport, p: Painter) -> String {
 fn finding(f: &GuardFinding, p: Painter) -> String {
     let part = one_line(&format!("{} {}", f.component, f.version.as_deref().unwrap_or("")));
     let head = match f.kind.as_str() {
+        "malicious" if f.possible => p.red(&tr!("Has the name and version of a MALICIOUS PACKAGE: {part}", part)),
         "malicious" => p.red(&tr!("MALICIOUS PACKAGE {part}", part)),
         "notice" => tr!("Notice: {part}", part),
         _ if f.possible => tr!("Possibly vulnerable: {part}", part),
@@ -299,9 +301,14 @@ fn finding(f: &GuardFinding, p: Painter) -> String {
     }
     let todo = match (f.kind.as_str(), &f.update_to, &f.allowed) {
         (_, _, Some(a)) => tr!("allowed until {until}: {reason}", until = a.until, reason = a.reason),
+        ("malicious", ..) if f.possible => tr!("Look where this copy comes from. If it is that package: remove it, and examine a machine that ran it."),
+        (_, Some(to), _) if f.possible => tr!("Repaired in {to}. Whether this copy is, only its source shows.", to),
         ("malicious", ..) => tr!("Remove it. It cannot be allowed. A machine that ran it should be examined."),
         ("notice", None, _) => String::new(),
-        (_, Some(to), _) => tr!("Repair: cargo update -p {name} --precise {to}", name = f.component, to),
+        (_, Some(to), _) => match (shell_word(&f.component), shell_word(to)) {
+            (Some(name), Some(to)) => tr!("Repair: cargo update -p {name} --precise {to}", name, to),
+            _ => String::new(),
+        },
         _ => tr!("No repaired version yet."),
     };
     if !todo.is_empty() {
@@ -320,7 +327,44 @@ fn alert(a: &GuardAlert, p: Painter) -> String {
     };
     let builds: Vec<String> = a.builds.iter().take(5).map(|b| format!("{} ({})", b.job, b.git_ref)).collect();
     let more = if a.builds.len() > 5 { tr!(" and {count} more", count = a.builds.len() - 5) } else { String::new() };
-    tr!("{id}  {state}\n    Program: {program}\n    Builds:  {builds}{more}\n", id = p.bold(&one_line(&a.id)), state, program = program(&a.program), builds = one_line(&builds.join(", ")), more) + &finding(&a.finding, p) + "\n"
+    let whose = a.owner.as_ref().map(|who| tr!("    Account: {who}\n", who = one_line(who))).unwrap_or_default();
+    tr!("{id}  {state}\n    Program: {program}\n    Builds:  {builds}{more}\n", id = p.bold(&one_line(&a.id)), state, program = program(&a.program), builds = one_line(&builds.join(", ")), more) + &whose + &finding(&a.finding, p) + "\n"
+}
+
+/// What the server itself runs, apart from the builds; administrators see it.
+fn own_things(s: &GuardServer, p: Painter, line: &mut dyn FnMut(&str, String)) {
+    let all = match s.findings_count {
+        0 => tr!("no known vulnerability with a repair in {count} packages of its build images", count = s.compared),
+        n => p.red(&tr!("{count} known vulnerabilities that have a repair: build new images (docs/deployment-firecracker.md)", count = n)),
+    };
+    line(word!("Server:"), all);
+    for f in s.findings.iter().take(10) {
+        let (f, to) = (&f.finding, f.finding.update_to.as_deref().unwrap_or("?"));
+        line("", one_line(&format!("{} {} > {}  {}  {}", f.component, f.version.as_deref().unwrap_or(""), to, f.id, f.url)));
+    }
+    if s.findings_count > 10 {
+        line("", tr!("and {count} more: koval guard status --json", count = s.findings_count - 10));
+    }
+    if s.without_repair > 0 {
+        line("", tr!("{count} more are known and not repaired by Debian; new images change nothing about them", count = s.without_repair));
+    }
+    if s.database.stale || s.database.state != "ok" {
+        line("", age(&s.database, p));
+    }
+    for t in &s.things {
+        let what = match t.what.as_str() {
+            "image_c" => word!("image for C and C++"),
+            "image_rust" => word!("image for Rust"),
+            "kernel" => word!("kernel of the VMs"),
+            other => other,
+        };
+        let name = one_line(&[what, t.version.as_deref().unwrap_or(""), &t.file].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" "));
+        match &t.problem {
+            Some(why) => line("", p.yellow(&tr!("{name}: could not be read: {why}", name, why = one_line(why)))),
+            None if t.compared => line("", tr!("{name}: {count} packages", name, count = t.parts)),
+            None => line("", tr!("{name}: not compared, look for a newer version yourself", name)),
+        }
+    }
 }
 
 fn status(s: &GuardStatus, p: Painter) -> String {
@@ -338,7 +382,7 @@ fn status(s: &GuardStatus, p: Painter) -> String {
         line("", tr!("{name}: {count} entries", name = one_line(name), count = n));
     }
     for (name, n) in &s.database.held {
-        line("", tr!("{name}: {count} entries, not compared with anything yet", name = one_line(name), count = n));
+        line("", tr!("{name}: {count} entries, for what the server itself runs", name = one_line(name), count = n));
     }
     if let Some(at) = &s.database.newest_at {
         line(word!("Newest:"), one_line(at));
@@ -367,8 +411,11 @@ fn status(s: &GuardStatus, p: Painter) -> String {
             line("", one_line(&format!("{}  {} {}  {}  {}", t.at.get(..10).unwrap_or(""), t.component, t.version.as_deref().unwrap_or(""), t.id, t.url)));
         }
     }
+    if let Some(own) = &s.server {
+        own_things(own, p, &mut line);
+    }
     if s.builds_without_list > 0 {
-        line(word!("Builds:"), tr!("{count} of your builds are from before Guard; nothing is known about their parts", count = s.builds_without_list));
+        line(word!("Builds:"), tr!("{count} of your builds have no list of parts here: they are from before Guard, or old and replaced by newer ones", count = s.builds_without_list));
     }
     out
 }
@@ -421,6 +468,18 @@ mod tests {
         assert!(text.contains("REFUSED") && text.contains("cargo update -p lettre --precise 0.11.26") && text.contains("RUSTSEC-2026-0560"), "{text}");
         assert!(!text.contains('\u{1b}') && !text.contains("thing\nsecond"), "{text}");
         assert_eq!(said.to_json()["guard"]["findings"][0]["update_to"], "0.11.26");
+    }
+
+    /// A line to copy holds one word for the part, whatever its name; and of a
+    /// copy in the project no command is said to repair it.
+    #[test]
+    fn a_command_to_copy_is_quoted() {
+        let of = |name: &str, possible: bool, kind: &str| finding(&GuardFinding { component: name.into(), possible, kind: kind.into(), update_to: Some("1.0.0".into()), ..Default::default() }, Painter(false));
+        assert!(of("foo;id", false, "vulnerability").contains("cargo update -p 'foo;id' --precise 1.0.0"));
+        assert!(!of("foo\u{200b}", false, "vulnerability").contains("cargo update"));
+        let copy = of("lettre", true, "vulnerability");
+        assert!(copy.contains("Possibly") && !copy.contains("cargo update"), "{copy}");
+        assert!(!of("evil", true, "malicious").contains("Remove it. It cannot"));
     }
 
     /// Nothing that was compared is called safe, and old data say so.

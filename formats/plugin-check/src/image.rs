@@ -6,17 +6,19 @@
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-/// The most an image may unpack to.
+/// The most the images of a package may unpack to, together.
 const MAX_BYTES: u64 = 32 << 30;
-const MAX_INODES: u32 = 4_000_000;
+const MAX_INODES: u64 = 4_000_000;
 /// Free inodes that are always left.
 const INODE_RESERVE: u64 = 100_000;
 /// Free space that is always left on the temporary folder's file system.
 const RESERVE: u64 = 1 << 30;
 const TIMEOUT: Duration = Duration::from_secs(900);
+/// For seeing whether the sandbox starts at all.
+const PROBE: Duration = Duration::from_secs(20);
 
 /// The most memory `unsquashfs` may map.
 const MAX_MEMORY: u64 = 4 << 30;
@@ -65,6 +67,8 @@ pub enum Unread {
     NoTools,
     NoSandbox,
     TooLarge,
+    /// The time was over, before or while it was unpacked.
+    Time,
     Partly,
     Failed,
 }
@@ -86,8 +90,16 @@ fn free(path: &Path) -> Option<(u64, u64)> {
 /// Gives the owner access to every folder and plain file below `dir`, so that
 /// it can be read and deleted. Links are not followed.
 pub fn open_up(dir: &Path) {
+    open_up_until(dir, None);
+}
+
+/// `false`: the time was over before all was open.
+fn open_up_until(dir: &Path, until: Option<Instant>) -> bool {
     let mut todo = vec![dir.to_path_buf()];
     while let Some(d) = todo.pop() {
+        if until.is_some_and(|u| Instant::now() >= u) {
+            return false;
+        }
         let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700));
         for entry in std::fs::read_dir(&d).into_iter().flatten().flatten() {
             let Ok(meta) = entry.metadata() else { continue };
@@ -98,9 +110,10 @@ pub fn open_up(dir: &Path) {
             }
         }
     }
+    true
 }
 
-/// What unpacking may take.
+/// What unpacking all images of a package may take.
 #[derive(Debug, Clone, Copy)]
 pub struct Room {
     /// Space that stays free on the file system of the folder.
@@ -115,35 +128,102 @@ impl Default for Room {
     }
 }
 
-/// Unpacks `image` into `work/root`. `Ok(Some(..))`: only in part.
-pub fn unpack(image: &Path, work: &Path, room: &Room) -> Result<Option<Unread>, Unread> {
-    // The superblock begins with the magic and the number of inodes.
-    let mut head = [0u8; 8];
-    let read = std::fs::File::open(image).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head));
-    if read.is_err() || &head[..4] != b"hsqs" {
-        return Err(Unread::NotSquashfs);
+/// Waits for a child until then; `None`: it was stopped.
+fn wait_until(child: &mut Child, until: Instant) -> Option<ExitStatus> {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
     }
-    if u32::from_le_bytes([head[4], head[5], head[6], head[7]]) > MAX_INODES {
-        return Err(Unread::TooLarge);
+}
+
+/// `bwrap` and `unsquashfs`, once it was seen that the sandbox starts.
+#[derive(Debug, Clone)]
+struct Tools {
+    bwrap: PathBuf,
+    unsquashfs: PathBuf,
+}
+
+impl Tools {
+    fn find(until: Instant) -> Result<Tools, Unread> {
+        let (Some(bwrap), Some(unsquashfs)) = (tool("bwrap"), tool("unsquashfs")) else { return Err(Unread::NoTools) };
+        let tools = Tools { bwrap, unsquashfs };
+        // A sandbox that cannot start is told apart from an image that cannot
+        // be read. `unsquashfs -version` ends with 0 or 1, by version.
+        let mut probe = tools.sandbox();
+        probe.arg("--").arg(&tools.unsquashfs).arg("-version");
+        let mut child = probe.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| Unread::NoSandbox)?;
+        // Its few lines fit into the pipe.
+        if wait_until(&mut child, until.min(Instant::now() + PROBE)).is_none() {
+            return Err(if Instant::now() >= until { Unread::Time } else { Unread::NoSandbox });
+        }
+        let mut first = [0u8; 1];
+        let spoke = child.stdout.take().is_some_and(|mut o| std::io::Read::read(&mut o, &mut first).is_ok_and(|n| n > 0));
+        if spoke { Ok(tools) } else { Err(Unread::NoSandbox) }
     }
-    let (Some(bwrap), Some(unsquashfs)) = (tool("bwrap"), tool("unsquashfs")) else { return Err(Unread::NoTools) };
-    let mut sandbox = Command::new(&bwrap);
-    // User 0 of an own user namespace, without capabilities: only then does
-    // `unsquashfs` keep set-user-id bits, which `check` counts.
-    sandbox.args(["--unshare-all", "--unshare-user", "--uid", "0", "--gid", "0", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv"]);
-    for dir in ["/usr", "/bin", "/lib", "/lib64"] {
-        sandbox.args(["--ro-bind-try", dir, dir]);
+
+    fn sandbox(&self) -> Command {
+        let mut sandbox = Command::new(&self.bwrap);
+        // User 0 of an own user namespace, without capabilities: only then does
+        // `unsquashfs` keep set-user-id bits, which `check` counts.
+        sandbox.args(["--unshare-all", "--unshare-user", "--uid", "0", "--gid", "0", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv"]);
+        for dir in ["/usr", "/bin", "/lib", "/lib64"] {
+            sandbox.args(["--ro-bind-try", dir, dir]);
+        }
+        sandbox.args(["--proc", "/proc", "--dev", "/dev"]);
+        sandbox
     }
-    sandbox.args(["--proc", "/proc", "--dev", "/dev"]);
-    // A sandbox that cannot start is told apart from an image that cannot be
-    // read. `unsquashfs -version` ends with 0 or 1, by version.
-    let mut probe = Command::new(&bwrap);
-    probe.args(sandbox.get_args()).arg("--").arg(&unsquashfs).arg("-version");
-    if !probe.stdin(Stdio::null()).stderr(Stdio::null()).output().is_ok_and(|o| !o.stdout.is_empty()) {
-        return Err(Unread::NoSandbox);
+}
+
+/// Unpacks the images of one package, one after the other: time, space and
+/// number of files are counted for all of them together.
+pub struct Unpacker<'a> {
+    room: &'a Room,
+    /// Free bytes before the first image.
+    before: Option<u64>,
+    inodes: u64,
+    tools: Option<Result<Tools, Unread>>,
+}
+
+impl<'a> Unpacker<'a> {
+    pub fn new(room: &'a Room) -> Unpacker<'a> {
+        Unpacker { room, before: None, inodes: 0, tools: None }
     }
+
+    /// Unpacks `image` into `work/root`. `Ok(Some(..))`: only in part.
+    pub fn unpack(&mut self, image: &Path, work: &Path) -> Result<Option<Unread>, Unread> {
+        // The superblock begins with the magic and the number of inodes.
+        let mut head = [0u8; 8];
+        let read = std::fs::File::open(image).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head));
+        if read.is_err() || &head[..4] != b"hsqs" {
+            return Err(Unread::NotSquashfs);
+        }
+        self.inodes += u64::from(u32::from_le_bytes([head[4], head[5], head[6], head[7]]));
+        if self.inodes > MAX_INODES {
+            return Err(Unread::TooLarge);
+        }
+        if Instant::now() >= self.room.until {
+            return Err(Unread::Time);
+        }
+        let tools = self.tools.get_or_insert_with(|| Tools::find(self.room.until)).clone()?;
+        let before = match self.before {
+            Some(before) => before,
+            None => *self.before.insert(free(work).ok_or(Unread::Failed)?.0),
+        };
+        unpack(&tools, image, work, self.room, before)
+    }
+}
+
+fn unpack(tools: &Tools, image: &Path, work: &Path, room: &Room, before: u64) -> Result<Option<Unread>, Unread> {
+    let mut sandbox = tools.sandbox();
     sandbox.arg("--ro-bind").arg(image).arg("/image").arg("--bind").arg(work).arg("/out");
-    sandbox.arg("--").arg(&unsquashfs).args(["-no-progress", "-no-xattrs", "-processors", "2", "-d", "/out/root", "/image"]);
+    sandbox.arg("--").arg(&tools.unsquashfs).args(["-no-progress", "-no-xattrs", "-processors", "2", "-d", "/out/root", "/image"]);
     // Beside the folder, not in it: the sandbox writes there.
     let said = work.with_extension("errors");
     let errors = std::fs::File::create(&said).map_err(|_| Unread::Failed)?;
@@ -161,21 +241,23 @@ pub fn unpack(image: &Path, work: &Path, room: &Room) -> Result<Option<Unread>, 
             Ok(())
         });
     }
-    let before = free(work).ok_or(Unread::Failed)?.0;
     let mut child = sandbox.spawn().map_err(|_| Unread::NoSandbox)?;
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|_| Unread::Failed)? {
             break status;
         }
         let over = free(work).is_none_or(|now| now.0 < room.reserve || before.saturating_sub(now.0) > MAX_BYTES || now.1 < INODE_RESERVE);
-        if over || Instant::now() > room.until || STOP.load(std::sync::atomic::Ordering::SeqCst) {
+        let late = Instant::now() >= room.until;
+        if over || late || STOP.load(std::sync::atomic::Ordering::SeqCst) {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(Unread::TooLarge);
+            return Err(if over { Unread::TooLarge } else { Unread::Time });
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    open_up(work);
+    if !open_up_until(work, Some(room.until)) {
+        return Err(Unread::Time);
+    }
     let there = work.join("root").is_dir();
     match status.code() {
         Some(0) if there => Ok(None),

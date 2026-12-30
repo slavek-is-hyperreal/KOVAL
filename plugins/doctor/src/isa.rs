@@ -110,6 +110,12 @@ pub fn need(f: C) -> Need {
         C::AVX512_BF16 => (&["avx512_bf16"], Some("avx512bf16")),
         C::AVX512_FP16 => (&["avx512_fp16"], Some("avx512fp16")),
         C::AVX512_VP2INTERSECT => (&["avx512_vp2intersect"], Some("avx512vp2intersect")),
+        C::AMX_TILE => (&["amx_tile"], Some("amx-tile")),
+        C::AMX_INT8 => (&["amx_int8"], Some("amx-int8")),
+        C::AMX_BF16 => (&["amx_bf16"], Some("amx-bf16")),
+        // Linux lists neither in /proc/cpuinfo today: such an instruction then counts as missing
+        C::AMX_FP16 => (&["amx_fp16"], Some("amx-fp16")),
+        C::AMX_COMPLEX => (&["amx_complex"], Some("amx-complex")),
         C::SERIALIZE => (&["serialize"], Some("serialize")),
         C::WAITPKG => (&["waitpkg"], Some("waitpkg")),
         _ => return Need::Never,
@@ -401,7 +407,8 @@ mod tests {
         ));
         assert_eq!(need(C::SSE2), Need::Baseline);
         assert_eq!(feature_flags(C::SSE2), None);
-        assert_eq!(feature_flags(C::AMX_TILE), Some(&[][..]));
+        assert_eq!(feature_flags(C::AMX_TILE), Some(&["amx_tile"][..]));
+        assert_eq!(feature_flags(C::CLZERO), Some(&[][..]));
     }
 
     #[test]

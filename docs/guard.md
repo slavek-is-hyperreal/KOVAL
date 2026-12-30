@@ -50,7 +50,8 @@ koval guard disallow 7       # end it
 ```
 
 - One advisory (by any of its names), one version of one part, one program (project, and `--package` or `--binary` when you build
-  with them), at most 90 days. The reason is kept in the signed statement of every build it covers.
+  with them), at most 90 days. The reason is kept in the signed statement of every build it covers. Everybody who builds the
+  program or asks for its plan reads the reason of one given with `--all`: write nothing internal there.
 - **It needs a right of its own, `guard.allow`.** The right to build does not include it, neither here nor inside a build or a plan
   (`KV-G0003`). Administrators have it; root can give it to a role ([roles.md](roles.md)): `guard.allow:own` for one's own builds,
   `guard.allow:all` for everybody's. To end one's own exception needs no such right.
@@ -65,13 +66,17 @@ koval guard disallow 7       # end it
 ## What was built earlier
 
 The server keeps the list of parts of every build and compares all lists again after each change of the data (it notices a new
-copy within 20 seconds, without a restart), after each finished build and after each change of an exception. An **alert** is one
+copy within 20 seconds, without a restart), and those of one program after each finished build of it and each change of an exception for it. An **alert** is one
 advisory in one program. It stays open while the data about its part are missing or cannot be read. It closes when the newest build for every machine and target no longer has the part, when the advisory
-is accepted, or when it is withdrawn. A crate that you replace by your own fork or directory also closes it: such a part is not
-compared, and the build says so. A new build does not change copies that are already installed.
+is accepted, or when it is withdrawn. A crate that you replace by your own fork or directory also closes it: of such a part only name and
+version are compared, and the build shows it as "possibly vulnerable". A new build does not change copies that are already installed.
 
 Your webhooks get `guard.alert`, once for each comparison that opened alerts ([api.md](api.md#guard)). Builds from before Guard have
 no list; `koval guard status` counts them.
+
+**What is kept.** The newest build for every machine and target keeps its list however old it is. A build that a newer one replaced, or that
+failed, loses its list and its verdict here after 180 days; the signed statement of the build and the event log keep the verdict. Alerts that are over
+are removed after a year.
 
 ## What is compared
 
@@ -79,15 +84,31 @@ no list; `koval guard status` counts them.
 |---|---|---|
 | Rust crates of crates.io | `Cargo.lock`, name and version | exact. The lock file also names crates that this build leaves out; they are compared too |
 | Rust crates from git, submodules, git sources of `[[fetch]]`, the project itself | the commit | only where an advisory names that very commit |
-| Rust crates from another registry or a directory | | listed as not compared |
+| Rust crates that lie in the project, among its own crates or in another directory | name and version | shown as "possibly", never refused: a copy may be repaired, and an own crate may bear any name. A copy under another name is not recognised |
+| Rust crates from another registry | | listed as not compared |
 | C and C++ code copied into a repository, archives of `[[fetch]]` | | listed as not identified |
-| libc, the compiler runtime and the compilers of the build images | | **not looked at yet** |
+| libc, the compiler runtime and the compilers of the build images | the Debian source package and its version; Cargo | not part of the verdict on a build: see [What the server itself runs](#what-the-server-itself-runs) |
+
+## What the server itself runs
+
+The build images are Debian systems that KOVAL's administrator made once, and they grow old. The server reads the list of packages in each image and
+compares it with Debian's advisories after each change of the data or of an image, and so it does with the Cargo of the Rust image. Whoever may read
+the builds of others sees the answer apart from the builds, under **Server** in `koval guard status`.
+
+- **Alert:** a known vulnerability for which Debian has a repair. New images end it ([deployment-firecracker.md](deployment-firecracker.md)). It is told
+  once: event log and webhook to administrators (`guard.server_alert`).
+- **Only counted:** what Debian lists and has not repaired. A new image changes nothing about it; a fresh one has some hundred of these.
+- **Named with their version and not compared:** the kernel of the VMs, Firecracker, the Rust compiler with its LLVM. The data here do not speak of
+  them. Look for newer versions yourself.
+- Not looked at: the images of plugins, SWARog, and the programs of the host.
+
+It never stops a build.
 
 ## Where the data come from
 
 [OSV](https://osv.dev) collects the advisories of RustSec, GitHub and others; the server fetches the
-[public export](https://google.github.io/osv.dev/data/) of `crates.io` and of `Debian`. The Debian entries are kept up to date but
-not compared with anything yet. Entries of RustSec are CC0-1.0, those of GitHub CC-BY-4.0 (credit: GitHub Advisory Database).
+[public export](https://google.github.io/osv.dev/data/) of `crates.io` and of `Debian`. The Debian entries are for
+what the server itself runs. Entries of RustSec are CC0-1.0, those of GitHub CC-BY-4.0 (credit: GitHub Advisory Database).
 
 `koval-advisories.timer` runs every hour and a minute after the computer starts. It starts `koval-server advisories-update` as the
 user `koval-advisories`, who can read neither the settings nor the database nor any build. A request names an ecosystem or a
@@ -110,7 +131,7 @@ entries are not signed, so the trust is https to the bucket of OSV, and two thin
   corrections each month are usual; `koval guard status` counts them.
 - **One that matters here.** The server remembers what the advisories said about the parts of every build, refused builds included. When
   they no longer say it of the very same part, the new data count, and it is told: under **Taken back** in `koval guard status`, and as a number in the panel, for whoever
-  may read the builds of others, for 30 days, and in the event log (`guard.taken_back`). Read the advisory at its address and compare.
+  may read the builds of others, for 30 days, in the event log and by webhook to administrators (`guard.taken_back`). Read the advisory at its address and compare.
 
 **What this cannot notice:** a small number of entries rewritten about parts that were never built here (the number is shown, not which), and data that were
 already false in the first copy. Entries of Debian are not counted.

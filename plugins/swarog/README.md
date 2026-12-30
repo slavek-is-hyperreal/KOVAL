@@ -7,7 +7,7 @@
 
 SWARog is a deterministic LLVM pass that lowers x86 SIMD intrinsics to code a weaker CPU can execute, one operation at a time, with no rewriting of source code by people or by AI. It lives in the Koval repository and is a build-time tool that Koval applies for targets below a project's instruction set. **C/C++ builds** go through it (`[swarog]` in `koval.toml`, [docs/koval-integration.md](docs/koval-integration.md)): the C/C++ guest image carries the plugin, and the server checks the returned binaries against the target CPU and rebuilds with SWARog when they do not fit. **Rust builds** go through the same check, with the plugin loaded into rustc for target crates. Elsewhere SWARog is used on its own, by hand or from a build script.
 
-Status: stages 1 to 5B are done for x86 and verified against Intel SDE (see [Stages](#stages)); FP16 arithmetic, AMX and a few smaller sets are still refused. It is a long-running side project, built for correctness first; coverage grows by instruction family (see [Roadmap](#roadmap)).
+Status: stages 1 to 5C and Runtime R6 (AMX) are done for x86 and verified against Intel SDE (see [Stages](#stages)); most of AVX10.2 and a few smaller sets are still refused. It is a long-running side project, built for correctness first; coverage grows by instruction family (see [Roadmap](#roadmap)).
 
 ## The problem
 
@@ -65,7 +65,7 @@ Configuration (environment variables; each also has a command-line option for `o
 
 `-swarog-verbose` prints each lowered intrinsic. `-swarog-list-classes` (class counts), `-swarog-list-cells` (what the pass does with every intrinsic on the target CPU, the input of the support matrix), `-swarog-list-table` (the lowering-table keys) and `-swarog-list-features` (class and required feature spec of every `llvm.x86.*` name) print their listing and exit; `-swarog-strip-features` (default on) controls the target-feature rewrite. Hidden `-swarog-debug-*` options exist only for the mutation tests.
 
-The variables `SWAROG_LOWER_ALL`, `SWAROG_GENERIC_ONLY` and `SWAROG_CT_CHECK` switch their option on when set to any value, also `0`. Besides `swarog-lower`, `opt -passes=` knows the pass names `swarog-ct-check` (the constant-time checker alone) and `swarog-const-masks`.
+The variables `SWAROG_LOWER_ALL`, `SWAROG_GENERIC_ONLY` and `SWAROG_CT_CHECK` switch their option on when set to any value, also `0`. Besides `swarog-lower`, `opt -passes=` knows the pass names `swarog-ct-check` (the constant-time checker alone), `swarog-const-masks` and `swarog-half-sign` (LLVM 18 and 19).
 
 **Exact target-feature rewrite.** Clang puts `target-cpu` and `target-features` on every function, and the backend would otherwise be free to select instructions the target lacks. SWARog rewrites both on each function to: the function's ISA features that the target has, plus the function's mode features (`retpoline`, `harden-sls`, `lvi-*`, `soft-float`, `prefer-*`), plus the function's negations (`-sse`, ...), with `target-cpu` set to the target. An ISA feature the target lacks is never kept or added, and a negation is never dropped, so a function built with `-mno-sse` never gets a lowering that needs SSE. The feature set of the target comes from LLVM's own subtarget tables (with a correction for AES-NI, which LLVM 18, 19 and 23 omit for Westmere through Broadwell and Silvermont).
 
@@ -101,6 +101,8 @@ The one skipped check needs a ggml object. Checks per group (18 and 19; 23 diffe
 | 4 | Crypto: AES-NI (constant-time bit-sliced default, opt-in table), PCLMULQDQ, SHA-1/SHA-256, VAES, VPCLMULQDQ; constant-time checker; known-answer tests (FIPS-197, NIST SHA examples, GCM) | [stage4-crypto.md](../../archive/2026-12-18-stage4-crypto/stage4-crypto.md) |
 | 5A | The full x86 compatibility matrix (XED inventory, every C intrinsic on 20 rungs) and a test generator; no new lowering | [stage5-matrix.md](docs/stage5-matrix.md), [stage5-generator.md](docs/stage5-generator.md) |
 | 5B | What 5A found, then SSE3 to AVX for CPUs with SSE2 only, 512-bit integer operations (F, BW, DQ, VL, CD, VBMI2), VNNI, IFMA, VBMI, GFNI, SHA-512, SM3, SM4, and AVX-512 floating point with embedded rounding | [sse3avx](docs/stage5b-sse3avx.md), [wide512](docs/stage5b-wide512.md), [intext](docs/stage5b-intext.md), [float512](docs/stage5b-float512.md), [mem512](docs/stage5b-mem512.md) (gather, scatter, half conversions), [bf16](docs/stage5b-bf16.md) |
+| 5C | AVX512-FP16: arithmetic, fused forms, special functions, conversions, compares, complex numbers, and C code on `_Float16` | [fp16a](docs/stage5c-fp16a.md), [fp16b](docs/stage5c-fp16b.md) |
+| R6 | AMX: tiles in memory of the thread, INT8, BF16, FP16, complex and FP8 products, for x86-64 Linux | [stage6-amx.md](docs/stage6-amx.md) |
 
 What the lowerings of stages 2 to 4 and the later fixes still promise: [docs/guarantees.md](docs/guarantees.md). The stage reports in the table are dated and [archived](../../archive/README.md).
 
@@ -125,7 +127,7 @@ Caveat: each intrinsic is run on only **three input sets** (random, edge values,
 
 Limitations:
 
-- x86 only. The AVX-512 ladder is partial: most of it is lowered since stage 5B, but FP16 arithmetic and AVX512ER are refused; so are AMX and most of AVX10.2 (per feature: [stage5-matrix.md](docs/stage5-matrix.md)).
+- x86 only. The AVX-512 ladder is partial: most of it is lowered since stage 5B, AVX512-FP16 since stage 5C, but AVX512ER is refused, and so is most of AVX10.2. AMX runs in software in 64-bit Linux programs only (per feature: [stage5-matrix.md](docs/stage5-matrix.md)).
 - Lowerings cost instructions and speed (for example a software AES round is about 250 to 440 instructions; a `pclmulqdq` is about 215 instructions with 32 multiplies; `pdep`/`pext` with a runtime mask loop over the set bits and are not constant time).
 - Exception flags are not reproduced in general; NaN payloads are outside the exactness claim of some float lowerings (`dpps`).
 - The IR pass cannot see assembly. In `.s` and `.S` files of C and C++ projects and of Rust crates `swarog-as` replaces general-purpose instructions and SSE3 to SSE4.2 ([docs/assembly.md](docs/assembly.md)); in inline assembly the pass replaces blocks of one such instruction; AVX and later and all other blocks stay; `scan-asm src` finds them.
@@ -168,7 +170,7 @@ cmake --build build-llvm23            # -> build-llvm23/SWARogLower-llvm23.so
 ctest --test-dir build-llvm23 --output-on-failure
 ```
 
-Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (`ctest` tests `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 asm badactor matrix` (`badactor`: findings of the [adversarial reviews](../../docs/development.md)), plus `swarog-x86` (the stage 5 matrix checks and a subset of the generated tests; `SWAROG_X86_FULL=1` for all), `swarog-helpers-rust` (the helpers as Rust code), `swarog-rules` (rule files, schema and generator) and `swarog-mutation` (the mutation checks, numbered up to 210). The build needs a `rustc` on the same LLVM major or an older one for the [bitcode helpers](docs/helpers.md) (`-DSWAROG_HELPER_RUSTC`). To run one group directly:
+Without `-DSDE` (or `SDE` in the environment) the SDE-dependent parts are skipped and the rest runs. Test groups (`ctest` tests `swarog-<group>`): `equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 fp16a fp16b amx asm badactor matrix` (`badactor`: findings of the [adversarial reviews](../../docs/development.md)), plus `swarog-x86` (the stage 5 matrix checks and a subset of the generated tests; `SWAROG_X86_FULL=1` for all), `swarog-helpers-rust` (the helpers as Rust code), `swarog-rules` (rule files, schema and generator) and `swarog-mutation` (the mutation checks). The build needs a `rustc` on the same LLVM major or an older one for the [bitcode helpers](docs/helpers.md) (`-DSWAROG_HELPER_RUSTC`). To run one group directly:
 
 ```bash
 LLVM_BIN=$LLVM23/bin PLUGIN=build-llvm23/SWARogLower-llvm23.so SDE=$SDE_DIR/sde64 GROUPS_RUN="sse4" test/run-tests.sh

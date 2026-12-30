@@ -71,7 +71,7 @@ A plugin is a signed file `<id>-<version>.kovalplugin` ([plugins.md](plugins.md)
 |---|---|
 | `GET /plugins` (`plugin.read`) | the enabled plugins: `id`, `version`, `digest`, `kind`, `publisher`, `name`, `summary`, `license`. `"unreadable": true` in place of the last three: the record breaks a rule of this version, and the plugin does not start |
 | `GET /admin/plugins` | every plugin with its `state` (`waiting`, `enabled`, `disabled`, `blocked`, `removed`) and `why`; `publishers`; `policy` |
-| `GET /admin/plugins/{digest}` | one, with its `manifest`, the `difference` to the version in use, the newest 200 `jobs` it took part in, and `findings`: what KOVAL saw in its files at the import (`result`: `error`, `incomplete`, `warning` or `nothing_found`; `totals` for each kind; `list`, at most 30 of a kind; `sha384` of the record). The kinds are those of `koval plugin check`. `null`: nobody has looked |
+| `GET /admin/plugins/{digest}` | one, with its `manifest`, the `difference` to the version in use (`routes_run_new`: addresses where a request now runs the plugin), the newest 200 `jobs` it took part in, and `findings`: what KOVAL saw in its files at the import (`result`: `error`, `incomplete`, `warning` or `nothing_found`; `totals` for each kind; `own`: what the server saw itself, all of it, in the form of `list` and not repeated there; `list`, what was read in the files, at most 30 of a kind; `sha384` of the record). The kinds are those of `koval plugin check`. `null`: nobody has looked |
 | `POST /admin/plugins/import` `{"file": "doctor-0.1.0.kovalplugin"}` | `201` with the `digest` and the `result` of the look into its files, which refuses nothing. That look unpacks the images and can take minutes for a large one; when the caller hangs up, the import goes on. `file` is the name of a file that somebody has put into the import folder of the server (`KOVAL_PLUGIN_DIR/import`, by default `plugin-store/import` beside the database), never a path or an address. One import at a time; at most 4 packages and 4 GiB wait. The package is read in a sandbox (bwrap); without it: `503`, `no_sandbox`. The identical package again gives good files back to a plugin whose files were found changed, also when its key has retired since |
 | `DELETE /admin/plugins/{digest}` | `204`: throws away a package that waits |
 | `POST /admin/plugins/{digest}/disable` | `204`: switched off; running jobs end with it, new ones do not get it |
@@ -942,9 +942,16 @@ def verify(secret: bytes, ts: str, sig_header: str, body: bytes) -> bool:
 }
 ```
 
-A message with a member `event` is not about the end of a job. Today there is one, `guard.alert`: what was already built has a
+A message with a member `event` is not about the end of a job. There are three. `guard.alert`: what was already built has a
 known vulnerability. One message for each comparison that opened alerts, with at most 50 of them (`count` is the number of all).
 Like the end of a job it is sent once at most; `GET /guard/alerts` has them all.
+
+`guard.taken_back` goes to the webhooks of administrators only: new advisories no longer say of a part what was found here
+([guard.md](guard.md#where-the-data-come-from)). `{"schema": 1, "event": "guard.taken_back", "sent_at", "count", "findings": [{"id",
+"component", "version", "severity", "url", "at"}]}`, at most 50 of them.
+
+`guard.server_alert` goes to administrators too: the server's own build images have a known vulnerability that Debian has repaired. The same form;
+each of `findings` is a finding with `places` (`image_c`, `image_rust`) and `since`.
 
 ```json
 {"schema": 1, "event": "guard.alert", "sent_at": "2026-12-25T10:00:00+00:00", "count": 1,
@@ -1348,9 +1355,9 @@ removes control and direction characters and cuts them, a client still has to tr
 
 | Address | Answer |
 |---|---|
-| `GET /guard/status` | The state of the data (`database`), the last update (`last_update`: `tried_at`, `ok`, `problems`, `waiting`, `less`; null when no update left a word), the server's `policy`, `builds_compared_at`, and for the caller `open_alerts` and `builds_without_list`. With `job.read:all` also `taken_back`, when there is any: findings about parts of builds here that new data no longer make |
+| `GET /guard/status` | The state of the data (`database`), the last update (`last_update`: `tried_at`, `ok`, `problems`, `waiting`, `less`; null when no update left a word), the server's `policy`, `builds_compared_at` (since when the stored builds are compared with the present data), and for the caller `open_alerts` and `builds_without_list`. With `job.read:all` also `taken_back`, when there is any: findings about parts of builds here that new data no longer make; and `server`: what the server itself runs, with `things`, `findings` (those that have a repair, with `places` and `since`) and `without_repair` ([guard.md](guard.md#what-the-server-itself-runs)) |
 | `GET /build/{id}/guard` | `guard` and `guard_now` as in the status, and `components`: every part of the program, with `tests_only: true` for one that only the tests use; a finding has the same member |
-| `GET /guard/alerts` | The open alerts, the worst first, at most 500; `?closed=true` also those that are over (`closed_why`: `rebuilt`, `allowed` or `advisory_changed`) |
+| `GET /guard/alerts` | The open alerts, the worst first, at most 500; `?closed=true` also those that are over (`closed_why`: `rebuilt`, `allowed` or `advisory_changed`). Under `/admin` with `owner`, the number and name of the account |
 | `GET /guard/exceptions` | What is accepted, with `reason`, `until`, `by_admin` and `active`. For 30 days also what ended with the right of the one who gave it (`ended_why`: `right_lost`, `account_blocked`, `provider_changed` or `token_over`). Under `/admin` with `given_by`, the number and name of the account |
 | `POST /guard/exceptions` | `{"project", "package"?, "binary"?, "advisory", "component", "version", "reason", "until"}`; `201` with the exception. `400`: a rule of [guard.md](guard.md#accepting-an-advisory-for-a-time) is broken. `403` with `KV-G0003`: the right `guard.allow` is missing (`koval-build` does not have it); this holds also for `allow` in the body of `POST /build` and `POST /plan`. `403`: the server's policy is `deny` (then only under `/admin`) |
 | `DELETE /guard/exceptions/{id}` | `204` |

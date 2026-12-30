@@ -22,11 +22,11 @@ tr:hover  { background-color: #263445; }
 .s-cancelled { color: #8492a3; }
 .c-dim    { color: #8492a3; }
 .c-txt    { color: #d7dde5; }
-.btn      { border-style: rounded; border-color: #3d5166; height: 3; padding-left: 1; padding-right: 1; margin-right: 1; }
+.btn      { border-style: single; border-color: #3d5166; height: 3; padding-left: 1; padding-right: 1; margin-right: 1; }
 .btn:hover { border-color: #ffb454; }
-.btn-main { border-style: rounded; border-color: #ffb454; height: 3; padding-left: 1; padding-right: 1; margin-right: 1; }
+.btn-main { border-style: single; border-color: #ffb454; height: 3; padding-left: 1; padding-right: 1; margin-right: 1; }
 .btn-main:hover { bg: #3a2c14; }
-.btn-bad  { border-style: rounded; border-color: #ff7b72; height: 3; padding-left: 1; padding-right: 1; margin-right: 1; }
+.btn-bad  { border-style: single; border-color: #ff7b72; height: 3; padding-left: 1; padding-right: 1; margin-right: 1; }
 .btn-bad:hover { bg: #3b1d1d; }
 </style>
 <box style="flex-direction: column; width: 80; height: 24; bg: #0f151d;">
@@ -36,7 +36,7 @@ tr:hover  { background-color: #263445; }
       <text class="brand">KOVAL</text>
       <text class="dim" bind-show="screen=build" bind-state="d_title" style="margin-left: 2;"> </text>
       <text class="dim" bind-show="screen=builds" bind-state="title" style="margin-left: 2;"> </text>
-      <text class="dim" bind-show="screen=guard" style="margin-left: 2;">Guard: known vulnerabilities</text>
+      <text class="dim" bind-show="screen=guard" bind-state="gd_title" style="margin-left: 2;"> </text>
       <text class="dim" bind-show="screen=webhooks" style="margin-left: 2;">webhooks</text>
       <text class="dim" bind-show="screen=tokens" style="margin-left: 2;">Accounts</text>
       <text class="dim" bind-show="screen=install" style="margin-left: 2;">install on another computer</text>
@@ -108,7 +108,7 @@ tr:hover  { background-color: #263445; }
     <text class="err" bind-show="d_error" bind-state="d_error"> </text>
     <text class="err" bind-show="d_guard_bad" bind-state="d_guard_bad"> </text>
     <text class="txt" bind-show="d_guard" bind-state="d_guard" style="wrap: word;"> </text>
-    <box style="flex: 1; flex-direction: column; overflow-y: scroll; scroll-anchor: end; border-style: rounded; border-color: #3d5166; padding-left: 1;">
+    <box style="flex: 1; flex-direction: column; overflow-y: scroll; scroll-anchor: end; border-style: single; border-color: #3d5166; padding-left: 1;">
       <text class="dim" bind-show="log_note" bind-state="log_note"> </text>
       <text class="logt mono" bind-state="log_text" style="wrap: word;"> </text>
     </box>
@@ -129,21 +129,56 @@ tr:hover  { background-color: #263445; }
       <text class="txt" bind-state="gd_head"> </text>
       <text class="dim" bind-show="gd_state" bind-state="gd_state" style="wrap: word;"> </text>
       <text class="err" bind-show="gd_state_bad" bind-state="gd_state_bad"> </text>
-      <table rows="gd_alerts" row-action="gd_pick" max-col="34" style="width: 78; height: 12; overflow-y: auto; margin-top: 1;">
+      <table rows="gd_alerts" row-action="gd_pick" bind-show="gd_table=en" max-col="34" style="width: 78; height: 12; overflow-y: auto; margin-top: 1;">
         <tr><th width="10">SEVERITY</th><th width="35">DO THIS</th><th width="15">PROGRAM</th><th>ADVISORY</th></tr>
+      </table>
+      <table rows="gd_alerts" row-action="gd_pick" bind-show="gd_table=en_all" max-col="34" style="width: 78; height: 12; overflow-y: auto; margin-top: 1;">
+        <tr><th width="10">SEVERITY</th><th width="35">DO THIS</th><th width="15">PROGRAM</th><th>ACCOUNT</th></tr>
+      </table>
+      <table rows="gd_alerts" row-action="gd_pick" bind-show="gd_table=pl" max-col="34" style="width: 78; height: 12; overflow-y: auto; margin-top: 1;">
+        <tr><th width="10">WAGA</th><th width="35">CO ZROBIĆ</th><th width="15">PROGRAM</th><th>OSTRZEŻENIE</th></tr>
+      </table>
+      <table rows="gd_alerts" row-action="gd_pick" bind-show="gd_table=pl_all" max-col="34" style="width: 78; height: 12; overflow-y: auto; margin-top: 1;">
+        <tr><th width="10">WAGA</th><th width="35">CO ZROBIĆ</th><th width="15">PROGRAM</th><th>KONTO</th></tr>
       </table>
       <text class="dim" bind-state="gd_note" style="wrap: word;"> </text>
     </box>
     <box bind-show="gd_view=one" style="flex-direction: column;">
       <text class="wait" bind-state="gd_alert"> </text>
       <text class="logt" bind-state="gd_facts" style="wrap: word; margin-top: 1;"> </text>
+      <text class="wait" bind-show="gd_said" bind-state="gd_said" style="wrap: word; margin-top: 1;"> </text>
+    </box>
+    <box bind-show="gd_view=allow" style="flex-direction: column;">
+      <text class="wait" bind-state="gd_alert"> </text>
+      <text class="txt" bind-state="gd_l_warn" style="margin-top: 1;"> </text>
+      <text class="txt" bind-state="gd_l_until" style="margin-top: 1;"> </text>
+      <input type="text" name="Last day" bind-value="gd_until" placeholder="2027-01-31"
+             style="height: 3; width: 20; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
+      <text class="txt" bind-state="gd_l_reason"> </text>
+      <input type="text" name="Reason" bind-value="gd_reason"
+             style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
     </box>
     <text class="err" bind-show="error" bind-state="error"> </text>
   </box>
   <box bind-show="screen=guard" style="flex-direction: row; height: 3; padding-left: 1;">
-    <box class="btn" bind-show="gd_view=list" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
-    <box class="btn" bind-show="gd_view=list" event-htmx="guard"><text class="txt">Refresh</text></box>
-    <box class="btn" bind-show="gd_view=one" event-htmx="gd_back"><text class="txt">&lt; Guard</text></box>
+    <box bind-show="gd_view=list" style="flex-direction: row;">
+      <box class="btn" event-htmx="builds"><text class="txt" bind-state="gd_l_builds"> </text></box>
+      <box class="btn" event-htmx="guard"><text class="txt" bind-state="gd_l_refresh"> </text></box>
+      <box class="btn" bind-show="gd_can_everybody" event-htmx="gd_all"><text class="txt" bind-state="gd_l_everybody"> </text></box>
+      <box class="btn" bind-show="gd_can_own" event-htmx="gd_own"><text class="txt" bind-state="gd_l_own"> </text></box>
+    </box>
+    <box bind-show="gd_view=one" style="flex-direction: row;">
+      <box class="btn" event-htmx="gd_back"><text class="txt" bind-state="gd_l_back"> </text></box>
+      <box class="btn" event-htmx="gd_check"><text class="txt" bind-state="gd_l_check"> </text></box>
+      <box class="btn" bind-show="gd_can_allow" event-htmx="gd_form"><text class="txt" bind-state="gd_l_form"> </text></box>
+      <box class="btn" bind-show="gd_only_all" event-htmx="gd_form"><text class="txt" bind-state="gd_l_form"> </text></box>
+    </box>
+    <box bind-show="gd_view=allow" style="flex-direction: row;">
+      <box class="btn" event-htmx="gd_one"><text class="txt" bind-state="gd_l_back"> </text></box>
+      <box class="btn-main" bind-show="gd_can_allow" event-htmx="gd_allow"><text class="txt" bind-state="gd_l_allow"> </text></box>
+      <box class="btn-bad" bind-show="gd_can_all" event-htmx="gd_allow_all"><text class="txt" bind-state="gd_l_allow_all"> </text></box>
+    </box>
+    <box class="btn" event-htmx="gd_lang"><text class="txt" bind-state="gd_l_lang"> </text></box>
   </box>
 
   <!-- ==== webhooks ==== -->

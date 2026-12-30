@@ -438,7 +438,7 @@ projects that choose `"auto"` or `true`.
 
 - **Intrinsics with a lowering** (for example AVX2 in `memchr`) are lowered. The check
   still asks the real CPU, so the lowered branch is simply never taken.
-- **Intrinsics without a lowering** (AVX512-FP16 arithmetic, AMX, `xgetbv` on a target without XSAVE)
+- **Intrinsics without a lowering** (`movdiri`, memory protection keys, `xgetbv` on a target without XSAVE; AMX in a 32-bit program)
   are a hard error, even when the code would never run. Under `enable = true` the build
   fails with `KV-B0003`; under `auto` with `KV-B0002`, which quotes the refusal. This
   affects crates with such a path, and on targets without XSAVE everything that uses

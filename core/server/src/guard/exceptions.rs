@@ -14,6 +14,7 @@ use crate::advisories::database::{clean, file_id_ok};
 use crate::clock;
 use rusqlite::{params, Connection, OptionalExtension};
 use schema::guard::{GuardAllow, GuardException, GuardProgram};
+use std::collections::BTreeMap;
 
 const MAX_DAYS: i64 = 90;
 /// Those of one person that are still in force.
@@ -103,14 +104,28 @@ fn counts(active: bool, expires_at: Option<String>) -> bool {
     active && expires_at.is_none_or(|e| clock::parse_stored(&e).is_some_and(|e| clock::now() < e))
 }
 
-/// The exceptions in force today, in one word that changes with them.
-pub fn in_force(conn: &Connection) -> Result<String, rusqlite::Error> {
-    let ids: Vec<Option<i64>> = conn
-        .prepare("SELECT e.id, t.is_active, t.expires_at FROM guard_exceptions e JOIN tokens t ON t.id = e.owner WHERE e.ended_at IS NULL AND e.until >= ?1")?
-        .query_map([clock::today().to_string()], |r| Ok(counts(r.get(1)?, r.get(2)?).then_some(r.get(0)?)))?
-        .collect::<Result<_, _>>()?;
-    let ids: Vec<i64> = ids.into_iter().flatten().collect();
-    Ok(format!("{} {:?}", ids.len(), ids.iter().max()))
+/// One that holds today.
+pub struct InForce {
+    pub id: i64,
+    pub owner: i64,
+    pub by_admin: bool,
+}
+
+/// The exceptions in force today, by program.
+pub fn in_force(conn: &Connection) -> Result<BTreeMap<GuardProgram, Vec<InForce>>, rusqlite::Error> {
+    let mut out: BTreeMap<GuardProgram, Vec<InForce>> = BTreeMap::new();
+    let mut q = conn.prepare_cached(
+        "SELECT e.id, e.owner, e.by_admin, e.project, e.package, e.binary, t.is_active, t.expires_at FROM guard_exceptions e JOIN tokens t ON t.id = e.owner
+         WHERE e.ended_at IS NULL AND e.until >= ?1 ORDER BY e.id",
+    )?;
+    let mut rows = q.query([clock::today().to_string()])?;
+    while let Some(r) = rows.next()? {
+        if counts(r.get(6)?, r.get(7)?) {
+            let program = GuardProgram { project: r.get(3)?, package: r.get(4)?, binary: r.get(5)? };
+            out.entry(program).or_default().push(InForce { id: r.get(0)?, owner: r.get(1)?, by_admin: r.get(2)? });
+        }
+    }
+    Ok(out)
 }
 
 /// Reads and checks what somebody asks for. The message is for them.

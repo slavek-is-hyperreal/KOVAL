@@ -129,6 +129,11 @@ pub fn cargo_lock(text: &str, own: &[String], tests: &BTreeSet<Package>) -> Resu
                 return Err("Cargo.lock has a name or version that is not text".to_string());
             }
             let source = lock_source(&p.name, p.source.as_deref(), own);
+            // Cargo takes no other names from a registry, and they are shown in
+            // commands to copy.
+            if source == Source::CratesIo && !p.name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)) {
+                return Err("Cargo.lock has a name that crates.io cannot have".to_string());
+            }
             let of_lock = (p.name, p.version, p.source);
             let tests_only = tests.contains(&of_lock);
             Ok(Component { tests_only, name: of_lock.0, version: Some(of_lock.1), source })
@@ -136,27 +141,33 @@ pub fn cargo_lock(text: &str, own: &[String], tests: &BTreeSet<Package>) -> Resu
         .collect()
 }
 
-/// The package list of a guest image, one package per line:
-/// `binary<TAB>version<TAB>source<TAB>source-version` (`dpkg-query -W`). The
-/// Debian data names source packages: a line with only two columns cannot be
-/// compared and is listed as such.
-pub fn guest_packages(text: &str, release: &str) -> Vec<Component> {
-    let mut out: Vec<Component> = text
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .take(MAX_PACKAGES)
-        .map(|l| {
-            let f: Vec<&str> = l.split('\t').map(str::trim).collect();
-            let part = |i: usize| f.get(i).map(|s| clean(s, MAX_NAME_CHARS)).filter(|s| !s.is_empty());
-            match (part(2), part(3)) {
-                (Some(name), Some(version)) => Component { tests_only: false, name, version: Some(version), source: Source::Debian { release: release.to_string() } },
-                _ => Component { tests_only: false, name: part(0).unwrap_or_else(|| "?".to_string()), version: part(1), source: Source::GuestBinary },
-            }
-        })
-        .collect();
+/// The installed packages of a Debian system, from its `/var/lib/dpkg/status`,
+/// by the *source* package, which is what Debian's advisories name.
+pub fn debian_packages(status: &str, release: &str) -> Result<Vec<Component>, String> {
+    let mut out = Vec::new();
+    for paragraph in status.split("\n\n").filter(|p| !p.trim().is_empty()) {
+        let field = |name: &str| paragraph.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(": ")).map(str::trim);
+        if !field("Status").is_some_and(|s| s.ends_with(" installed")) {
+            continue;
+        }
+        let (Some(package), Some(version)) = (field("Package"), field("Version")) else { return Err("the list of packages has one without a name or a version".to_string()) };
+        // Only the headers of a kernel that never runs.
+        if package == "linux-libc-dev" {
+            continue;
+        }
+        // `Source: gcc-14 (14.2.0-19)`; the version stands there when it differs.
+        let (name, source_version) = field("Source").map_or((package, None), |s| s.split_once(" (").map_or((s, None), |(n, v)| (n, Some(v.trim_end_matches(')')))));
+        out.push(Component { tests_only: false, name: clean(name, MAX_NAME_CHARS), version: Some(clean(source_version.unwrap_or(version), MAX_NAME_CHARS)), source: Source::Debian { release: clean(release, 20) } });
+        if out.len() > MAX_PACKAGES {
+            return Err("the list of packages is too long".to_string());
+        }
+    }
+    if out.is_empty() {
+        return Err("the list of packages is empty".to_string());
+    }
     out.sort();
     out.dedup();
-    out
+    Ok(out)
 }
 
 /// The names of the project's own crates, for [`cargo_lock`]: the root package
@@ -194,15 +205,6 @@ pub fn own_packages(root: &Path) -> Vec<String> {
 }
 
 impl Inventory {
-    pub fn add_guest_packages(&mut self, text: &str, release: &str) {
-        let lines = text.lines().filter(|l| !l.trim().is_empty()).count();
-        if lines == 0 || lines > MAX_PACKAGES {
-            let why = if lines == 0 { "the package list is empty" } else { "the package list is too long, its end was not read" };
-            self.failed.push(Failure { list: "guest_packages".to_string(), why: why.to_string() });
-        }
-        self.components.extend(guest_packages(text, release));
-    }
-
     /// Takes the result of reading `Cargo.lock` (`Ok(None)`: there is none) of
     /// the checkout `root`.
     pub fn add_cargo_lock(&mut self, read: Result<Option<String>, String>, root: &Path) {

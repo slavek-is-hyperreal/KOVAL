@@ -122,9 +122,9 @@ mutation checks); it is not part of the port.
 | `movrs*`, `prefetchrs` | native-or-error | `movrs` |
 | `avx512.vbmac*` | native-or-error | `avx512bmm` |
 | `vsm4key4512`, `vsm4rnds4512` | native-or-error | `sm4+avx10.2` |
-| `tcvtrow*`, `tilemovrow*` | hard | `amx-avx512+avx10.2` |
-| `tileloaddrs*` | hard | `amx-movrs` |
-| `tdp*f8ps` | hard | `amx-fp8` |
+| `tcvtrow*`, `tilemovrow*` | lowered since stage R6 | `amx-avx512+avx10.2` |
+| `tileloaddrs*` | lowered since stage R6 | `amx-movrs` |
+| `tdp*f8ps` | lowered since stage R6 | `amx-fp8` |
 
 The specs were checked against llc 23 itself with `tools/llvm-port/`
 (`gen-intrinsic-ir.cpp` writes one IR function per intrinsic, operands from arguments so

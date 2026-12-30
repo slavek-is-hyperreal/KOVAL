@@ -160,4 +160,105 @@ badactor_round2() {
     elif nm -u "$B/n6.o" | grep -q __gnu_h2f_ieee; then skip "$n" "compiled, not run: libgcc has no __gnu_h2f_ieee, which LLVM $LLVM_MAJOR calls"
     else check "$n" bash -c "ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 $B/n6.o $B/start32.o /usr/lib32/libc.so.6 /usr/lib32/libm.so.6 /usr/lib32/libgcc_s.so.1 -o $B/n6.x && timeout 60 $B/n6.x"; fi
   else skip "badactor/6.1 F16C intrinsics without SSE2" "no 32-bit C library"; fi
+  badactor_fp16
+  badactor_review5
+}
+
+# Fourth review: AVX512-FP16. The programs check themselves (exit 0), so no oracle is needed.
+badactor_fp16() {
+  local B="$WORK/badactor" cpu o x f run
+  for cpu in core2 haswell; do for o in "" "-frounding-math" "-ffp-model=strict"; do
+    run="$B/f4.x"
+    if [ $cpu = haswell ]; then [ $HAVE_SDE = 1 ] || { skip "badactor/4.1 half fma: $cpu $o" "SDE unset"; continue; }; run="$SDE -hsw -- $B/f4.x"; fi
+    check "badactor/4.1 half fused multiply-add rounds once: $cpu ${o:-default flags}" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN -O2 $o -w -mavx512fp16 $HERE/badactor4_strictfma.c -o $B/f4.x -lm && timeout 60 $run"
+  done; done
+  for o in "" "-frounding-math"; do
+    check "badactor/4.2 half results follow MXCSR: x86-64 core2 ${o:-default flags}" bash -c "SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin=$PLUGIN -O2 $o -w -mavx512fp16 -mavx512vl $HERE/badactor4_strict32.c -o $B/r4.x && timeout 60 $B/r4.x"
+    # the library functions are what a build for another run-time library would call
+    check "badactor/4.2 no conversion function of the run-time library: core2 ${o:-default flags}" bash -c "nm -u $B/r4.x | grep -E '__(trunc|extend)[a-z]*hf' && exit 1 || exit 0"
+    if $CLANG -m32 -c "$HERE/start32.s" -o "$B/start32.o" 2> /dev/null && [ -f /usr/lib32/libc.so.6 ]; then
+      check "badactor/4.2 half results follow MXCSR: i386 pentium-m ${o:-default flags}" bash -c "SWAROG_TARGET_CPU=pentium-m $CLANG -m32 -DSWAROG_NOLIBC -fpass-plugin=$PLUGIN -O2 $o -w -mavx512fp16 -mavx512vl -c $HERE/badactor4_strict32.c -o $B/r4.o && ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 $B/r4.o $B/start32.o /usr/lib32/libc.so.6 /usr/lib32/libm.so.6 /usr/lib32/libgcc_s.so.1 -o $B/r4.x32 && timeout 60 $B/r4.x32"
+    else skip "badactor/4.2 i386 ${o:-default flags}" "no 32-bit C library"; fi
+  done
+  for cpu in core2 haswell; do
+    check "badactor/4.3 a vector of _Float16 as an inline asm operand: $cpu" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN -O2 -mavx512fp16 -mavx512vl -c $HERE/badactor4_asm.c -o $B/asm4.o"
+  done
+  for cpu in core2 ivybridge haswell; do for o in "" "-frounding-math"; do
+    run="$B/u4.x"
+    case $cpu in ivybridge) x=-ivb;; haswell) x=-hsw;; *) x="";; esac
+    if [ -n "$x" ]; then [ $HAVE_SDE = 1 ] || { skip "badactor/4.4 unsigned to half: $cpu $o" "SDE unset"; continue; }; run="$SDE $x -- $B/u4.x"; fi
+    check "badactor/4.4 unsigned integers to half: $cpu ${o:-default flags}" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN -O2 $o -w -mavx512fp16 -mavx512vl $HERE/badactor4_unsigned.c -o $B/u4.x -lm && timeout 60 $run"
+  done; done
+  for cpu in core2 nehalem x86-64; do for o in -O0 -O2; do
+    check "badactor/4.5 half 0/0 in lanes known to be zero: $cpu $o" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -fpass-plugin=$PLUGIN $o -w -mavx512fp16 -mavx512vl $HERE/badactor4_zerodiv.c -o $B/z4.x -lm && timeout 60 $B/z4.x"
+  done; done
+}
+
+# Fifth review: AMX and the repairs of AVX512-FP16. The numbers are those of its report. No test: 5.6 (no fault,
+# docs/stage5c-fp16b.md), 5.11 (IR that LLVM's verifier refuses), 5.12 (the kernel has no such flags), 5.13
+# (documented); 5.8 is in amx_state.c.
+badactor_review5() {
+  local B="$WORK/badactor" cpu o x f run n k L32="/usr/lib32/libc.so.6 /usr/lib32/libm.so.6 /usr/lib32/libgcc_s.so.1" M32="-m32 -DSWAROG_NOLIBC"
+  local FE="-w -mavx512fp16 -mavx512vl -mavx512bw -mavx512dq -I$HERE" HAVE32=0
+  $CLANG -m32 -c "$HERE/start32.s" -o "$B/start32.o" 2> /dev/null && [ -f /usr/lib32/libc.so.6 ] && HAVE32=1
+  # ba5 <label> <cpu> <flags> <source>: compile, link and run; the program checks itself
+  ba5() {
+    run="$B/ba5.x"; case $2 in ivybridge) x=-ivb ;; haswell) x=-hsw ;; skylake-avx512) x=-skx ;; *) x="" ;; esac
+    if [ -n "$x" ]; then [ $HAVE_SDE = 1 ] || { skip "$1: $2 $3" "SDE unset"; return; }; run="$SDE $x -- $B/ba5.x"; fi
+    if [[ $3 == *-m32* ]]; then
+      [ $HAVE32 = 1 ] || { skip "$1: $2 $3" "no 32-bit C library"; return; }
+      check "$1: $2 $3" bash -c "SWAROG_TARGET_CPU=$2 $CLANG -fpass-plugin=$PLUGIN $FE $3 -c $4 -o $B/ba5.o && ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 $B/ba5.o $B/start32.o $L32 -o $B/ba5.x && timeout 60 $run"
+    else check "$1: $2 $3" bash -c "SWAROG_TARGET_CPU=$2 $CLANG -fpass-plugin=$PLUGIN $FE $3 $4 -o $B/ba5.x -lm && timeout 60 $run"; fi
+  }
+  for o in -O0 -O2 "-O2 -frounding-math"; do
+    for cpu in core2 haswell; do ba5 "badactor/5.1 a known float denormal to half under DAZ" $cpu "$o -DCASE=1" "$HERE/badactor5_half.c"; done
+    ba5 "badactor/5.1 a known float denormal to half under DAZ" pentium-m "$o $M32 -DCASE=1" "$HERE/badactor5_half.c"
+    for cpu in core2 nehalem ivybridge; do ba5 "badactor/5.5 rint of a half follows MXCSR" $cpu "$o -fno-math-errno -DCASE=5" "$HERE/badactor5_half.c"; done
+    ba5 "badactor/5.5 rint of a half follows MXCSR" pentium-m "$o $M32 -fno-math-errno -DCASE=5" "$HERE/badactor5_half.c"
+  done
+  for cpu in core2 haswell; do for o in -O0 -O2; do
+    ba5 "badactor/5.2 reductions see every element" $cpu "$o -DCASE=2" "$HERE/badactor5_half.c"
+  done; done
+  check "badactor/5.2 sums and products see every element: core2" bash -c "SWAROG_TARGET_CPU=core2 $OPT -load-pass-plugin=$PLUGIN -passes=swarog-lower $HERE/badactor5_reduce.ll -o $B/red.bc && $LLC -O2 -mcpu=core2 -filetype=obj -relocation-model=pic $B/red.bc -o $B/red.o && $CLANG $HERE/badactor5_reduce.c $B/red.o -o $B/red.x -lm && $B/red.x"
+  # 5.3 was no fault: avx512fp16 implies f16c through avx512f (LLVM's X86.td). IR that names only the first
+  for o in "" "-frounding-math"; do for f in zerodiv strict32; do for cpu in core2 pentium-m; do
+    [ $cpu = pentium-m ] && { [ $f = strict32 ] && [ $HAVE32 = 1 ] || continue; }
+    x=""; run="$CLANG -O2 $B/f5.o -o $B/f5.x -lm"
+    [ $cpu = pentium-m ] && { x="$M32"; run="ld -m elf_i386 -dynamic-linker /lib32/ld-linux.so.2 $B/f5.o $B/start32.o $L32 -o $B/f5.x"; }
+    check "badactor/5.3 FP16 without F16C in the features, $f: $cpu $o" bash -c "$CLANG $FE $x $o -O2 -Xclang -disable-llvm-passes -S -emit-llvm $HERE/badactor4_$f.c -o $B/f5.ll && sed -i 's/+f16c,//' $B/f5.ll && ! grep -q '+f16c' $B/f5.ll && SWAROG_TARGET_CPU=$cpu $CLANG $x -O2 -w -fpass-plugin=$PLUGIN -c $B/f5.ll -o $B/f5.o && ! nm -u $B/f5.o | grep -E '__(trunc|extend)[a-z]*hf' && $run && $B/f5.x"
+  done; done; done
+  # the question of the review's last chapter: 0/0 where the backend divides
+  for cpu in ivybridge haswell skylake-avx512; do ba5 "badactor/5.15 half 0/0 on targets with F16C" $cpu -O2 "$HERE/badactor4_zerodiv.c"; done
+  # 5.4 without SSE2 there is no lowering: refused, not left to the library
+  for f in strictfma strict32; do
+    check "badactor/5.4 FP16 for a target without SSE2 is refused: $f" bash -c "SWAROG_TARGET_CPU=pentium3 $CLANG $M32 -fpass-plugin=$PLUGIN $FE -O2 -c $HERE/badactor4_$f.c -o $B/n5.o 2> $B/n5.err; [ \$? != 0 ] && grep -q 'swarog: cannot lower.*SSE2' $B/n5.err"
+  done
+  check "badactor/5.4 plain half code for a target without SSE2 is refused" bash -c "echo 'void f(_Float16 *a, _Float16 *b) { *a = *a / *b; }' | SWAROG_TARGET_CPU=pentium3 $CLANG -x c -m32 -fpass-plugin=$PLUGIN -O2 -mavx512fp16 -c - -o $B/n5.o 2> $B/n5.err; [ \$? != 0 ] && grep -q 'swarog: cannot lower.*SSE2' $B/n5.err"
+  # 5.7 the runtime keeps to what each caller may use
+  check "badactor/5.7 AMX runtime on a CPU without its AVX2" bash -c "SWAROG_TARGET_CPU=haswell SWAROG_TARGET_FEATURES=-avx2,-fma,-bmi,-bmi2,-lzcnt,-movbe $CLANG -fpass-plugin=$PLUGIN -O2 -w -mamx-tile -mamx-int8 -mamx-bf16 -mamx-fp16 -I$HERE -c $HERE/amx_fp.c -o $B/m5.o && $CHECKISA $B/m5.o ivb"
+  check "badactor/5.7 AMX in a function that forbids AVX" bash -c "SWAROG_TARGET_CPU=ivybridge $CLANG -fpass-plugin=$PLUGIN -O2 -w -DCASE=7 -mamx-tile -mamx-int8 -S -emit-llvm $HERE/badactor5_amx.c -o $B/m5.ll && python3 -I $HERE/badactor5_noavx.py $B/m5.ll"
+  # 5.9 the shape of __tile_zero, as under SDE
+  if [ $HAVE_SDE = 1 ] && $CLANG -O2 -w -DCASE=9 -mamx-tile "$HERE/badactor5_amx.c" -o "$B/z5.n" 2> "$B/z5.err" &&
+     SWAROG_TARGET_CPU=x86-64 $CLANG -fpass-plugin="$PLUGIN" -O2 -w -DCASE=9 -mamx-tile "$HERE/badactor5_amx.c" -o "$B/z5.l" 2>> "$B/z5.err"; then
+    for k in "16 64" "1 4" "3 62" "17 64" "16 65" "16 68" "0 0" "0 64" "16 0"; do
+      sde -spr "$B/z5.n" $k > "$B/z5.out" 2>&1; n=$?
+      if grep -q '#GP' "$B/z5.out"; then n=139; elif grep -q '#UD' "$B/z5.out"; then n=132; fi
+      check "badactor/5.9 __tile_zero of shape $k: status $n" bash -c "{ $B/z5.l $k; } 2> /dev/null; r=\$?; echo status \$r; [ \$r = $n ]"
+    done
+  elif [ $HAVE_SDE = 1 ]; then bad "badactor/5.9 build" "$(head -c 200 "$B/z5.err")"; else skip "badactor/5.9 __tile_zero shapes" "SDE unset"; fi
+  for f in tiles fp state fault; do
+    check "badactor/5.10 AMX with -frounding-math compiles: $f" bash -c "SWAROG_TARGET_CPU=x86-64 $CLANG -fpass-plugin=$PLUGIN -O2 -w -frounding-math -mamx-tile -mamx-int8 -mamx-bf16 -mamx-fp16 -I$HERE -c $HERE/amx_$f.c -o $B/m5.o"
+  done
+  for cpu in core2 haswell; do
+    check "badactor/5.14 half vectors in inline asm inside try: $cpu" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -x c++ -fexceptions -fnon-call-exceptions -fpass-plugin=$PLUGIN $FE -DCASE=1 $([ $cpu = haswell ] && echo -DWIDE) -O2 -c $HERE/badactor5_asm.cpp -o $B/a5.o"
+    check "badactor/5.14 half vectors in asm goto: $cpu" bash -c "SWAROG_TARGET_CPU=$cpu $CLANG -x c++ -fpass-plugin=$PLUGIN $FE -DCASE=2 -O2 -c $HERE/badactor5_asm.cpp -o $B/a5.o"
+    for o in -O0 -O2; do ba5 "badactor/5.14 the results of such an asm on every edge" $cpu "$o -x c++ -fexceptions -fnon-call-exceptions" "$HERE/badactor5_asmrun.cpp -lstdc++"; done
+  done
+  # 6.2 operations that only move or flip bits
+  for o in -O0 -O2 "-O2 -frounding-math -DQUIETS"; do
+    for cpu in core2 ivybridge haswell; do ba5 "badactor/6.2 moves and sign operations keep the bits of a half" $cpu "$o" "$HERE/badactor6_moves.c"; done
+    ba5 "badactor/6.2 moves and sign operations keep the bits of a half" pentium-m "$o $M32" "$HERE/badactor6_moves.c"
+  done
+  # link-time optimization runs InstCombine again, without the plugin
+  check "badactor/6.2 the same after a second optimizer" bash -c "SWAROG_TARGET_CPU=core2 $CLANG -fpass-plugin=$PLUGIN $FE -O2 -emit-llvm -c $HERE/badactor6_moves.c -o $B/mv.bc && $OPT -O2 $B/mv.bc -o $B/mv2.bc && $CLANG -O2 $B/mv2.bc -o $B/mv.x -lm && $B/mv.x"
 }
