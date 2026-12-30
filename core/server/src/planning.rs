@@ -218,8 +218,12 @@ pub fn plan(
         Some(dir) => Project(format!("source_dir {:?}: {}", dir.path, e.replace("project repository root", "that directory"))),
         None => Project(e),
     };
-    let asked: Vec<_> = offers.iter().map(|o| (o.backend, &o.language)).collect();
+    let asked: Vec<_> = offers.iter().map(|o| (o.id.as_str(), o.backend, &o.language)).collect();
     let (at, detect) = crate::backend::select_from(&asked, &project_dir, job.binary.as_deref(), job.package.as_deref()).map_err(of_dir)?;
+    // Before what the language says of the project: it may not be ours to ask.
+    if let Err(e) = &offers[at].plugin {
+        return Err(stop(e.clone()));
+    }
     let mut detection = detect().map_err(of_dir)?;
     let crate::plugins::build::Offer { id: language_id, backend, language, plugin } = offers.swap_remove(at);
     if let (Some(dir), None) = (&source_dir, detection.system()) {

@@ -200,7 +200,7 @@ fn offer(conn: &Connection, store: Option<&Arc<Store>>, id: String, mem_mib: u32
         Decides::Plugin(row) => (row, false),
         Decides::Stopped(row) => (row, true),
     };
-    let described = super::acts::readable(conn, &row.digest)?.and_then(|m| m.language);
+    let described = super::acts::readable(conn, &row.digest)?.and_then(|m| m.language.clone());
     let (backend, described) = match (built_in, described) {
         // Until its plugin was checked, the server's own word holds.
         (Some(b), _) => (b, b.language().clone()),

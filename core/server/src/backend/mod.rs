@@ -136,7 +136,7 @@ pub fn takes_build_options(src: &Path) -> bool {
 /// [`select_from`] the built-in languages.
 #[cfg(test)]
 pub fn select(src: &Path, binary: Option<&str>, package: Option<&str>) -> Result<(&'static dyn BuildBackend, Detection), String> {
-    let found = select_from(&all().map(|b| (b, b.language())), src, binary, package)?;
+    let found = select_from(&all().map(|b| (b.id(), b, b.language())), src, binary, package)?;
     Ok((all()[found.0], found.1()?))
 }
 
@@ -144,21 +144,23 @@ pub fn select(src: &Path, binary: Option<&str>, package: Option<&str>) -> Result
 /// whether this server builds the language at all is said before.
 type Detect<'a> = Box<dyn FnOnce() -> Result<Detection, String> + 'a>;
 
-/// Picks the language for a checkout, by its place in `languages`: the first
+/// Picks the language for a checkout, by its place in `languages` (id, what the
+/// server does for it, description): the first
 /// whose `detect` list names a file that is there. A refusal of one language
 /// counts only when no language builds. A tree nobody knows is an error naming
 /// what was looked for.
 pub fn select_from<'a>(
-    languages: &[(&'static dyn BuildBackend, &'a Language)],
+    languages: &[(&str, &'static dyn BuildBackend, &'a Language)],
     src: &'a Path,
     binary: Option<&'a str>,
     package: Option<&'a str>,
 ) -> Result<(usize, Detect<'a>), String> {
     let mut refused = None;
-    for (at, &(backend, language)) in languages.iter().enumerate() {
+    for (at, &(id, backend, language)) in languages.iter().enumerate() {
         match first_hit(src, language)? {
             // A hit is final, with its errors (bad `binary`, unparsable manifest).
-            Hit::Build(file) if !backend.yields(src, file) => {
+            // The server's own habit; whoever names another plugin first means it.
+            Hit::Build(file) if id != backend.id() || !backend.yields(src, file) => {
                 let detect = move || backend.detect(src, file, binary, package)?.ok_or_else(|| format!("{file} not found in project repository root"));
                 return Ok((at, Box::new(detect)));
             }
@@ -169,7 +171,7 @@ pub fn select_from<'a>(
         }
     }
     Err(refused.unwrap_or_else(|| {
-        let files: Vec<&str> = languages.iter().flat_map(|(_, l)| l.detect.iter().map(|d| d.file.as_str())).collect();
+        let files: Vec<&str> = languages.iter().flat_map(|(_, _, l)| l.detect.iter().map(|d| d.file.as_str())).collect();
         format!("No supported project found in project repository root (looked for {})", files.join(", "))
     }))
 }

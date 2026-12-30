@@ -189,7 +189,7 @@ warning, and it is not cached.
   are the languages that the policy names (`koval admin plugin policy --language`),
   in its order, then Rust and C, then the other plugins by their ids. So a new
   plugin takes no project from another language before an administrator says so.
-  A project with a `Cargo.toml` is never one of C.
+  A project with a `Cargo.toml` is never one of the language `c`.
 - **A language with an id of its own** gets its flags and dependencies in one of
   the two ways that KOVAL has: `"flags": "cflags"` with `"fetch": "none"`, or
   `"flags": "rustflags"` with `"fetch": "cargo"`, for 64-bit and 32-bit x86 or the
