@@ -1376,5 +1376,5 @@ not be read) and `not_examined` (what this version does not look at). `refused` 
 | `not_checked` | policy `off`, or no usable data |
 
 `database.stale: true` says that the data are old, whatever the verdict. A `finding` has `component`, `version`, `id`, `aliases`, `kind`
-(`malicious`, `vulnerability`, `notice`), `severity` (`unrated` is not low), `summary`, `fixed`, `update_to` (the version that ends every
-finding of this part), `possible` (only name and version agree), `refuses`, `allowed` and `url`.
+(`malicious`, `vulnerability`, `notice`), `severity` (`unrated` is not low), `summary`, `fixed`, `update_to` (the lowest repaired version of
+which the lists say nothing bad; `null` when there is none, also when `fixed` has a version that ends this finding alone), `possible` (only name and version agree), `refuses`, `allowed` and `url`.

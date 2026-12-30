@@ -76,7 +76,7 @@ pub enum GuardSubcommands {
 #[derive(Debug, Clone)]
 pub enum Said {
     Status(Box<GuardStatus>),
-    Check { project: String, git_ref: String, commit: String, report: GuardReport },
+    Check { project: String, git_ref: String, commit: String, report: Box<GuardReport> },
     Alerts(Vec<GuardAlert>),
     Allowed(GuardException),
     Exceptions(Vec<GuardException>),
@@ -96,7 +96,7 @@ pub fn run(api: ApiClient, command: GuardSubcommands) -> Result<Said, KovalError
                 return Err(KovalError::new(ErrorCode::BadResponse, text!("the server did not take the recipe: its plan is made without it")));
             }
             let report = plan.guard.ok_or_else(|| KovalError::new(ErrorCode::BadResponse, text!("the server says nothing about advisories; it is older than KOVAL Guard")))?;
-            Said::Check { project: plan.project, git_ref: plan.git_ref, commit: plan.commit, report }
+            Said::Check { project: plan.project, git_ref: plan.git_ref, commit: plan.commit, report: Box::new(report) }
         }
         GuardSubcommands::Alerts { all, closed } => Said::Alerts(api.of_everybody(all).guard_alerts(closed)?),
         GuardSubcommands::Allow { project, advisory, part, until, reason, package, binary, all } => {
@@ -470,7 +470,7 @@ mod tests {
 
     #[test]
     fn a_refused_check_ends_with_5_and_names_the_repair() {
-        let said = Said::Check { project: "https://example.invalid/p".into(), git_ref: "main".into(), commit: "a".repeat(40), report: report() };
+        let said = Said::Check { project: "https://example.invalid/p".into(), git_ref: "main".into(), commit: "a".repeat(40), report: Box::new(report()) };
         assert_eq!(said.exit_code(), 5);
         let text = said.to_human(Painter(false));
         assert!(text.contains("REFUSED") && text.contains("cargo update -p lettre --precise 0.11.26") && text.contains("RUSTSEC-2026-0560"), "{text}");

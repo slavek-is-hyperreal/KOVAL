@@ -803,6 +803,10 @@ msgid "none known"
 msgstr "brak znanych"
 
 #: clients/cli/src/guard.rs
+msgid "not all read"
+msgstr "nie całe"
+
+#: clients/cli/src/guard.rs
 msgid "{count} unknown"
 msgstr "nieznane: {count}"
 
@@ -891,6 +895,10 @@ msgid "no known advisory for the {count} parts that were identified"
 msgstr "brak znanych ostrzeżeń dla rozpoznanych części ({count})"
 
 #: clients/cli/src/guard.rs
+msgid "no known advisory for the {count} parts that were identified, but not all advisories or lists could be read"
+msgstr "brak znanych ostrzeżeń dla rozpoznanych części ({count}), ale nie dało się odczytać wszystkich ostrzeżeń lub list"
+
+#: clients/cli/src/guard.rs
 msgid "no known advisory for the {count} parts that were identified; {unknown} parts were not"
 msgstr "brak znanych ostrzeżeń dla rozpoznanych części ({count}); nierozpoznane: {unknown}"
 
@@ -963,6 +971,14 @@ msgid "Repair: cargo update -p {name} --precise {to}"
 msgstr "Naprawa: cargo update -p {name} --precise {to}"
 
 #: clients/cli/src/guard.rs
+msgid "Repaired in {to}."
+msgstr "Naprawione w {to}."
+
+#: clients/cli/src/guard.rs
+msgid "This one is repaired in {versions}. No version is known that ends everything known about this part."
+msgstr "To jest naprawione w {versions}. Nie jest znana wersja, która kończy wszystko, co wiadomo o tej części."
+
+#: clients/cli/src/guard.rs
 msgid "No repaired version yet."
 msgstr "Nie ma jeszcze poprawionej wersji."
 
@@ -1003,6 +1019,10 @@ msgstr ""
 "{id}  {state}\n"
 "    Program:    {program}\n"
 "    Budowania:  {builds}{more}\n"
+
+#: clients/cli/src/guard.rs
+msgid "NOT completely compared: {count} packages of its build images were, {missing} were not"
+msgstr "NIE porównano w pełni: pakiety obrazów budowania porównane: {count}, nieporównane: {missing}"
 
 #: clients/cli/src/guard.rs
 msgid "no known vulnerability with a repair in {count} packages of its build images"
