@@ -52,7 +52,7 @@ jobs:
           - part: fp16
             groups: fp16a fp16b amx
           - part: rest
-            groups: sse3avx crypto fp ct strip neg optin scan feat tzcnt table helpers runtime bf16
+            groups: sse3avx crypto fp ct strip neg optin scan feat tzcnt table helpers runtime bf16 x87
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
