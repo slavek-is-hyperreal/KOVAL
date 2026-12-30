@@ -503,6 +503,11 @@ impl Engine {
     /// The acts about people, without a factor: nothing can be approved.
     pub fn without_factor(server: &str) -> Engine {
         let factors: Arc<dyn Factors> = Arc::new(NoFactors);
+        Engine::with_factors(server, factors)
+    }
+
+    /// The acts about people, approved with these factors.
+    pub fn with_factors(server: &str, factors: Arc<dyn Factors>) -> Engine {
         Engine::new(server, factors.clone(), accounts::all(factors))
     }
 

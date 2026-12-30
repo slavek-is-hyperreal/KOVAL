@@ -58,8 +58,8 @@ reviewer accepts. The script does not see paths put together while a program run
 
 ### Adding a plugin (planned)
 
-From a plugin file the server uses only the image of a language it already knows
-([plugins.md](plugins.md#a-plugin-in-a-build)); today `c`, `rust`, `swarog` and `doctor` are folders of this
+A plugin file `c` builds C and C++ with its own program and description; of one `rust` the server uses only the image;
+other ids are not used yet ([plugins.md](plugins.md#a-plugin-in-a-build)). Today `c`, `rust`, `swarog` and `doctor` are folders of this
 repository that the server and the images still reach into (the list above). The shape a plugin takes:
 
 1. One folder `plugins/<id>/` with `manifest.json`, its code or `image/`, `tests/`, `docs/`, `lang/` and `build.sh`.
@@ -170,7 +170,7 @@ The worker calls a `BuildBackend` trait (`core/server/src/backend/mod.rs`): `det
 - **Rust** (`backend/rust.rs`): vendored dependencies, `cargo build --release --offline --locked` inside the VM, workspaces and binary selection, cross targets, PGO.
 - **C/C++** (`backend/c.rs`): CMake, autotools and plain Makefile projects, x86_64 and 32-bit x86 (i686), no network at all. See `plugins.md`.
 
-Backends are in-process today; an enabled language plugin gives the image of its VM ([plugins.md](plugins.md#a-plugin-in-a-build)). An out-of-process plugin protocol (a `koval-plugin` binary inside the guest, with a manifest) is specified in `plugins.md` and is **(planned)**; the OxiScript plugin comes first.
+The core computes flags and checks results for both. **What builds in the VM** is the server's own script, or an enabled plugin ([plugins.md](plugins.md#a-plugin-in-a-build)): a plugin `c` gives the image, the program that builds (it gets one JSON request, `formats/plugin/PROTOCOL.md`) and the description of the language (which files, targets, options); a plugin `rust` gives only the image. Languages with other ids are **(planned)**.
 
 ---
 

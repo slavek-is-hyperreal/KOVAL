@@ -1,9 +1,10 @@
 //! Which plugins a build uses. Today that is one: the enabled `language`
 //! plugin whose id is that of a built-in language (`c`, `rust`) gives the root
 //! image of its builds, in place of the image of the server's settings.
-//! KOVAL's own start script runs in it; the plugin's `entry` is not called, and
-//! of the `language` part only `fetch` and `flags` are compared. Nothing here
-//! uses a compiler pass, a scanner or a notifier.
+//! KOVAL starts the machine, the plugin's `entry` builds, and what its `language`
+//! part says holds in place of the server's own description. Of a plugin `rust`
+//! only the image is used, and KOVAL's own script builds. Nothing here uses a
+//! compiler pass, a scanner or a notifier.
 //!
 //! **Choosing is not using.** [`choose`] looks, for a plan and for a job alike.
 //! Only [`Image::start`] writes down that a job uses the plugin, after the same
@@ -14,13 +15,17 @@ use super::store::Store;
 use super::tables::{self, Row};
 use super::{locked, Refused, State};
 use crate::backend::BuildBackend;
-use koval_plugin_format::manifest::{PluginKind, Role};
+use koval_plugin_format::manifest::{Language, PluginKind, Role};
 use rusqlite::Connection;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// The code of a build that a plugin or the policy of plugins stops.
 pub const CODE: &str = "KV-B0013";
+
+/// The version of the hardware profile (docs/hardware-profile.md): one without
+/// `khp_version`.
+const PROFILE_VERSION: &str = "0";
 
 /// What the VM of a language build puts on its disks.
 const GIVEN: [&str; 3] = ["source.read", "hardware.read", "output.write"];
@@ -68,6 +73,13 @@ pub struct Image {
     pub id: String,
     pub version: String,
     pub bytes: u64,
+    /// The program that builds; `None`: the server's own script does.
+    pub entry: Option<String>,
+    /// Its language, when `entry` builds; else that of the server holds.
+    pub language: Option<Language>,
+    pub timeout_secs: Option<u64>,
+    /// Whether its compilers load compiler passes.
+    pub passes: bool,
     index: usize,
     store: Arc<Store>,
     /// Once a job is written down as using it.
@@ -169,7 +181,16 @@ pub fn choose(conn: &Mutex<Connection>, store: Option<&Arc<Store>>, backend: &dy
     if wants > u64::from(mem_mib) {
         return Err(say(format!("{name} needs {wants} MiB of memory, and a build gets {mem_mib} MiB on this server (KOVAL_FC_MEM_MIB)")));
     }
+    // The program of a Rust plugin is not started yet (docs/plugins.md).
+    let entry = m.entry.clone().filter(|_| ours.fetch != "cargo");
+    let language = m.language.clone().filter(|_| entry.is_some());
+    let passes = language.as_ref().is_none_or(|l| l.hooks.iter().flatten().any(|h| h.interface == "llvm-pass"));
+    let timeout_secs = m.resources.as_ref().filter(|_| entry.is_some()).map(|r| r.default_timeout_secs);
+    let profiles = m.hardware_profile_versions.as_deref().unwrap_or_default();
+    if !profiles.iter().any(|v| v == PROFILE_VERSION) {
+        return Err(say(format!("{name} cannot build: it reads the hardware profiles of the versions {}, and this version of KOVAL writes version {PROFILE_VERSION}", profiles.join(", "))));
+    }
     let (index, file) = m.files.iter().enumerate().find(|(_, f)| f.role == Role::Rootfs).ok_or_else(|| Stop::Failed(format!("{name} has no root image")))?;
     let store = store.ok_or_else(|| Stop::Failed(format!("{name} is enabled and the plugin store was not handed to the build")))?;
-    Ok(Some(Image { digest: row.digest.clone(), id: m.id.clone(), version: m.version.clone(), bytes: file.bytes, index, store: store.clone(), used: None }))
+    Ok(Some(Image { digest: row.digest.clone(), id: m.id.clone(), version: m.version.clone(), bytes: file.bytes, entry, language, timeout_secs, passes, index, store: store.clone(), used: None }))
 }

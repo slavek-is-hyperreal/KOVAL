@@ -69,6 +69,35 @@ and `uidmap` for the images).
 Put the files in one directory outside your home and give it to the wizard. If the wizard already installed
 without them, run `deploy/setup.sh` again and name the directory.
 
+### C and C++ as a plugin
+
+Instead of `koval-c-*.squashfs`, C and C++ can come as a signed [plugin](plugins.md#a-plugin-in-a-build) that an
+administrator authorizes. **An installation without it goes on as before**, and an update of the server changes nothing by
+itself. The wizard does not do these steps:
+
+```bash
+# once: keys for signing; the secret ones stay with you
+koval plugin keygen --publisher my-koval --name "My KOVAL" --keys ~/koval-plugin-keys
+# the package: from the finished C image, without network or root
+plugins/c/build.sh --image koval-c-....squashfs --sha256 "$(cut -d' ' -f1 koval-c-....sha256)" \
+    --publisher ~/koval-plugin-keys/publisher.json --koval ~/.local/bin/koval --output .
+koval plugin sign c-0.1.0.kovalplugin-unsigned --keys ~/koval-plugin-keys --output .
+koval plugin check c-0.1.0.kovalplugin --publisher ~/koval-plugin-keys/publisher.json
+# the publisher first: wait until a person has approved it, or the import is refused
+koval admin plugin publisher add ~/koval-plugin-keys/publisher.json
+# into the import folder of the server
+sudo install -o koval -g koval -m 0640 c-0.1.0.kovalplugin /srv/koval/db/plugin-store/import/
+koval admin plugin import c-0.1.0.kovalplugin
+koval admin plugin list                        # the digest
+koval admin plugin authorize sha384:...
+```
+
+`publisher add` and `authorize` only ask: a person approves each in KOVAL. **This version of the server cannot take that
+approval yet, so these steps cannot be finished today.** Later it goes like this: builds of C and C++ use the server's own image
+until `authorize` is approved, and the plugin alone from the next build on. Then `KOVAL_FC_ROOTFS_C` may stay empty. The
+way back is `koval admin plugin remove`: with the own image still set, it builds again. The first build of each project after
+such a change is not answered from the cache.
+
 ## Installing a program on another computer
 
 On a computer that is signed in: `koval install-code <project>` (or the panel). On the other one, run the line it

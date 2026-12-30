@@ -514,7 +514,7 @@ fn every_row_names_actions_the_table_of_actions_has() {
     let pass: Vec<_> = ROUTES.iter().filter(|r| r.pass).map(|r| r.path).collect();
     assert_eq!(pass, ["/build/:id/status", "/build/:id/provenance", "/build/:id/binary", "/forge/install"]);
     let contents: Vec<_> = ROUTES.iter().filter(|r| r.contents).map(|r| r.path).collect();
-    assert_eq!(contents, ["/build/:id/log", "/build/:id/log/stream", "/build/:id/binary", "/admin/build/:id/log", "/admin/build/:id/log/stream", "/admin/build/:id/binary", "/events", "/build/:id/events", "/admin/events", "/admin/build/:id/events"]);
+    assert_eq!(contents, ["/build/:id/log", "/build/:id/log/stream", "/build/:id/binary", "/pgo/profiles/:instrument_job_id/merged.profdata", "/admin/build/:id/log", "/admin/build/:id/log/stream", "/admin/build/:id/binary", "/events", "/build/:id/events", "/admin/events", "/admin/build/:id/events"]);
     // Each route of one job has its twin, asked and noted in the same way.
     for own in ROUTES.iter().filter(|r| r.path.starts_with("/build/:id/")) {
         let twin = ROUTES.iter().find(|r| r.method == own.method && r.path == format!("/admin{}", own.path)).expect(own.path);

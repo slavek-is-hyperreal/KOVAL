@@ -5,9 +5,8 @@ something a thief of the sign-in does not have: a key on your computer, locked w
 It has nothing to do with the second factor of your identity provider (the six digits at the login of Keycloak, Google
 or Microsoft); that one stays as it is.
 
-**State: you can add your computer, and open the administrator's part with it. Nothing asks for either yet.** What an
-administrator may do does not depend on it in this version; that comes with the approval of dangerous acts
-([frontends.md](frontends.md)).
+**State: you can add your computer, open the administrator's part with it, and approve dangerous acts.** Ordinary
+administrator's work does not ask for it yet: whoever has your sign-in can still do that without your computer.
 
 ## Adding your computer
 
@@ -39,13 +38,35 @@ koval lock
 `koval unlock` starts a small process that stays. It holds a fresh key that the key of your computer has signed for
 this one purpose, and signs with it what only an administrator does: requests under `/admin` and about acts. It cannot
 confirm a dangerous act. The part ends after 15 minutes without use, after 8 hours, when the computer has slept, with
-`koval lock` and `koval logout`, when the identity provider does not renew your sign-in, and when the server restarts.
+`koval lock` and `koval logout`, when the identity provider does not renew your sign-in, when your account is blocked, and when
+the server restarts. The end of the sign-in ends the parts at all your servers.
 
 - **Every program that runs as you can use an open part.** `--read-only` is meant for an AI agent. *In this version it
   does not hold one back:* a program that simply does not sign still has all the rights of your sign-in, because the
-  server does not ask for signatures yet.
+  server does not ask for signatures yet. What such a part signs can read lists and states, and change nothing. To ask for a
+  dangerous act no part is needed, so with this one `koval` asks without it.
 - The key of the open part is locked into memory, away from the swap, as far as the limits of your system let it.
-- A second `koval unlock` takes the place of the first. The server keeps four open parts of one person.
+- Before `koval` hands the password to that process, it waits until that process has closed its memory to other programs.
+- A second `koval unlock` ends the first and takes its place. The server keeps four open parts of one person.
+
+## Dangerous acts
+
+Giving a blocked account its rights back, blocking an administrator, letting a plugin in: any program may *ask* for such an
+act with your sign-in, and only you *approve* it, here:
+
+```bash
+koval approve                      # what waits for you
+koval approve 482913               # shows the text, asks for the word in it, and does the act
+koval approve 482913 --refuse
+koval approve 482913 --not-mine    # you did not ask: everything of that program ends, and it cannot ask you for a day
+```
+
+`koval approve` takes the text from the server itself and signs exactly what it has shown, in both languages. Read it: which
+act, about whom, what cannot be undone. The word stands in the question and changes with the text. Enter alone does nothing.
+It asks for the password each time, also after `koval unlock`, so a program that uses your open part cannot approve anything.
+
+For scripts and AI agents: `koval act ask ACT OBJECT` ends with exit 13 (asked, not done), `koval act wait NUMBER` with 0
+(approved and done), 5 (refused), 12 (its time is over), 1 (failed) or 13 (still waiting).
 
 ## Through a tunnel
 
@@ -97,6 +118,9 @@ The next time you make a code for the same person, the command first says what h
 - **five or more wrong codes were typed**: if it was not the person, somebody else is signed in as them. Have them sign out
   everywhere at the identity provider.
 - **somebody else typed the code**, with the number of that account: they got it from somewhere.
+
+Does the log have `factor.denied` for one person every minute, and it is not them? Then somebody else uses their sign-in: end its
+sessions at the identity provider, or block the account.
 
 The [event log](log.md) keeps `factor.code`, `factor.code_tried`, `factor.code_foreign` and `factor.added` (`first` for the first one
 of a person: ask them whether it was them).

@@ -452,6 +452,104 @@ fn a_sign_in_that_is_not_renewed_closes_the_part() {
     assert_eq!(v["was_open"], false);
 }
 
+impl Host {
+    /// The account of somebody who has signed in once, and is blocked now.
+    fn blocked(&self, port: u16, person: &str) -> String {
+        assert_eq!(said(self.koval(&Dir::new(), port, person, &["job", "list", "--json"])).0, Some(0));
+        let home = Dir::new();
+        let v = said(self.koval(&home, port, "ada", &["token", "list", "--json"])).1;
+        let id = v["tokens"].as_array().unwrap().iter().find(|t| t["name"].as_str().unwrap().ends_with(person)).unwrap()["id"].to_string();
+        assert_eq!(said(self.koval(&home, port, "ada", &["token", "delete", &id, "--json"])).0, Some(0));
+        id
+    }
+    fn works(&self, port: u16, person: &str) -> bool {
+        said(self.koval(&Dir::new(), port, person, &["job", "list", "--json"])).0 == Some(0)
+    }
+}
+
+fn number_of(v: &Value) -> String {
+    v["number"].as_str().unwrap_or_else(|| panic!("{v}")).to_string()
+}
+
+#[test]
+fn a_dangerous_act_from_asking_to_its_end() {
+    let (h, laptop, script) = (Host::new(), Dir::new(), Dir::new());
+    let server = h.start(&[]);
+    let port = server.port;
+    added(&h, &laptop, port, "ada");
+    let eva = h.blocked(port, "eva");
+    // A program without the key asks; that is no success, and does nothing.
+    let (exit, v) = said(h.koval(&script, port, "ada", &["act", "ask", "rights.grant", &eva, "--json"]));
+    assert_eq!(exit, Some(13), "{v}");
+    let number = number_of(&v);
+    assert!(!h.works(port, "eva"));
+    // Nor can it approve, and never without a person.
+    assert_eq!(said(h.koval(&laptop, port, "ada", &["approve", &number, "--json"])).0, Some(2));
+    // Another person has no such act.
+    let other = Dir::new();
+    added(&h, &other, port, "bob");
+    let (exit, seen) = on_a_terminal(h.koval(&other, port, "bob", &["approve", &number]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(7), "{seen}");
+    // It is listed for its own person.
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve"]), &[("Password", PASSWORD)]);
+    assert!(exit == Some(0) && seen.contains(&number) && seen.contains("rights.grant"), "{seen}");
+    // Enter alone does nothing. The word is in the prompt.
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number]), &[("Password", PASSWORD), ("Enter alone", "")]);
+    assert!(exit == Some(0) && seen.contains("can sign in and work again") && !h.works(port, "eva"), "{seen}");
+    let word = seen.split("Type ").nth(1).unwrap().split(" to approve").next().unwrap().to_string();
+    let waits = h.koval(&script, port, "ada", &["act", "wait", &number, "--json"]).stdout(Stdio::piped()).spawn().unwrap();
+    // A wrong word first; it is said and costs nothing.
+    let steps = [("Password", PASSWORD), ("Enter alone", "account 1 AAAA"), ("not the word", "")];
+    let (_, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number]), &steps);
+    assert!(!h.works(port, "eva"), "{seen}");
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number]), &[("Password", PASSWORD), ("Enter alone", &word)]);
+    assert!(exit == Some(0) && seen.contains("it is done"), "{seen}");
+    assert!(h.works(port, "eva"));
+    let out = waits.wait_with_output().unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!((out.status.code(), &v["status"]), (Some(0), &json!("approved")), "{v}");
+    assert!(h.log_has("\"act.done\""));
+}
+
+#[test]
+fn an_act_is_refused_or_disowned() {
+    let (h, laptop, script) = (Host::new(), Dir::new(), Dir::new());
+    let server = h.start(&[]);
+    let port = server.port;
+    added(&h, &laptop, port, "ada");
+    let eva = h.blocked(port, "eva");
+    let ask = || said(h.koval(&script, port, "ada", &["act", "ask", "rights.grant", &eva, "--json"]));
+    let number = number_of(&ask().1);
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number, "--refuse"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    let (exit, v) = said(h.koval(&script, port, "ada", &["act", "wait", &number, "--json"]));
+    assert_eq!((exit, &v["status"]), (Some(5), &json!("refused")), "{v}");
+    let number = number_of(&ask().1);
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number, "--not-mine"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    let (exit, v) = ask();
+    assert!(exit == Some(6) && v.to_string().contains("did not ask"), "stopped for a day: {v}");
+    assert!(!h.works(port, "eva"));
+    // With an open part the list needs no password, and one waits also for an
+    // act that was asked for without it.
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["unlock"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    let v = said(h.koval(&laptop, port, "ada", &["approve", "--json"])).1;
+    assert_eq!(v["count"], 0, "{v}");
+    let (exit, v) = said(h.koval(&laptop, port, "ada", &["act", "wait", &number, "--json"]));
+    assert_eq!((exit, &v["status"]), (Some(5), &json!("refused")), "{v}");
+    // The part that `koval approve` opens for itself ends with it: a server
+    // keeps four of a person, and more would close the one opened by hand.
+    let (_, v) = said(h.koval(&laptop, port, "ada", &["act", "ask", "rights.grant", &eva, "--json"]));
+    let number = number_of(&v);
+    for _ in 0..4 {
+        let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number]), &[("Password", PASSWORD), ("Enter alone", "")]);
+        assert_eq!(exit, Some(0), "{seen}");
+    }
+    let (exit, v) = said(h.koval(&laptop, port, "ada", &["approve", "--json"]));
+    assert_eq!((exit, &v["count"]), (Some(0), &json!(1)), "{v}");
+}
+
 /// Another server behind the same tunnel has the same loopback address, and is
 /// another one all the same.
 #[test]
@@ -467,4 +565,89 @@ fn a_tunnel_to_another_server_is_noticed() {
     assert_eq!(server.port, port);
     let out = two.koval(&laptop, port, "ada", &["computer", "list"]).output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("ATTENTION"), "{out:?}");
+}
+
+/// Before the password is sent, nobody else of this user can read the memory
+/// of the process that will hold the key.
+#[test]
+fn the_helper_is_private_before_it_is_told_anything() {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_koval"));
+    let mut child = c.arg("__helper").env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let start = json!({"file": "/nonexistent/x.key", "socket": "/nonexistent/x.sock", "issuer": "i", "subject": "s", "read_only": false});
+    let mut to = child.stdin.take().unwrap();
+    writeln!(to, "{start}").unwrap();
+    let mut answers = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    answers.read_line(&mut line).unwrap();
+    assert_eq!(line, "\"private\"\n");
+    // The kernel gives such a process's files to root (proc(5), /proc/pid).
+    // SAFETY: geteuid has no arguments and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        assert!(std::fs::read(format!("/proc/{}/environ", child.id())).is_err());
+    }
+    writeln!(to, "a password").unwrap();
+    line.clear();
+    answers.read_line(&mut line).unwrap();
+    assert!(line.contains("\"no\""), "{line}");
+    child.wait().unwrap();
+}
+
+/// The staying process behind `socket` signs `GET /acts` for this token.
+fn signed_by(socket: &Path, token: &str) -> String {
+    let digest = |b: &[u8]| koval_provenance::hex(&koval_provenance::digest::sha384(b));
+    let mut s = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    writeln!(s, "{}", json!({"sign": {"method": "GET", "path": "/acts", "body": digest(b""), "token": digest(token.as_bytes())}})).unwrap();
+    let mut answer = String::new();
+    BufReader::new(s).read_line(&mut answer).unwrap();
+    let v: Value = serde_json::from_str(&answer).unwrap();
+    v["proof"].as_str().unwrap_or_else(|| panic!("{v}")).to_string()
+}
+
+fn acts_with(port: u16, token: &str, proof: &str) -> String {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(s, "GET /acts HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\n{}: {proof}\r\nconnection: close\r\n\r\n", koval_provenance::proof::HEADER).unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+/// A new part ends the one it takes the place of, and the end of the sign-in
+/// ends the parts at every server.
+#[test]
+fn no_part_outlives_its_reason() {
+    let (one, two, laptop) = (Host::new(), Host::new(), Dir::new());
+    let (first, second) = (one.start(&[]), two.start(&[]));
+    let folder = laptop.0.join("run");
+    let sockets = || std::fs::read_dir(&folder).map(|all| all.map(|f| f.unwrap().path()).collect::<Vec<_>>()).unwrap_or_default();
+    let unlock = |h: &Host, port: u16, more: &[&str]| {
+        let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &[&["unlock"], more].concat()), &[("Password", PASSWORD)]);
+        assert_eq!(exit, Some(0), "{seen}");
+    };
+    added(&one, &laptop, first.port, "ada");
+    unlock(&one, first.port, &[]);
+    // Two requests that the first part has signed: one is sent while it is
+    // open, one after another part has taken its place.
+    let token = one.provider.token("ada");
+    let (before, after) = (signed_by(&sockets()[0], &token), signed_by(&sockets()[0], &token));
+    assert!(acts_with(first.port, &token, &before).starts_with("HTTP/1.1 200"));
+    // Another name of the same socket: it answers as long as its process lives.
+    let old = laptop.0.join("old.sock");
+    std::fs::hard_link(&sockets()[0], &old).unwrap();
+    unlock(&one, first.port, &["--read-only"]);
+    let answer = acts_with(first.port, &token, &after);
+    assert!(answer.starts_with("HTTP/1.1 403") && answer.contains("\"part\""), "the server still has the first part: {answer}");
+    // Once only: a process that waits would notice by this that it is replaced.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(std::os::unix::net::UnixStream::connect(&old).is_err(), "the first part still has its process");
+    // With a part for reading an act is still asked for, as by any program.
+    let asked = one.koval(&laptop, first.port, "ada", &["admin", "plugin", "policy", "--json"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&asked.stdout).contains("waiting"), "{asked:?}");
+
+    added(&two, &laptop, second.port, "ada");
+    unlock(&two, second.port, &[]);
+    assert_eq!(sockets().len(), 2);
+    let mut c = two.koval(&laptop, second.port, "ada", &["logout", "--json"]);
+    c.env("KOVAL_OIDC_SESSION", laptop.0.join("session.json"));
+    said(c);
+    assert_eq!(sockets(), Vec::<PathBuf>::new());
 }

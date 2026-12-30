@@ -82,7 +82,7 @@ Only the JSON profile goes to standard output; progress goes to standard error. 
 - `--disk-dir DIR` chooses the disk to test (default: the file system of your cache directory).
 - `koval probe` measures with the same code from the CLI and prints a readable summary or `--json` ([cli.md](cli.md)). There Ctrl+C ends the command without a profile.
 
-**The installer** (`/install/{project}`) chooses the level in this order: `KOVAL_PROBE_LEVEL` in your environment; `?probe=` set by the author; a question on the terminal, only if the server has `KOVAL_ASK_PROBE_LEVEL=1`; else `quick`. It keeps the result in `${XDG_CACHE_HOME:-~/.cache}/koval/probe.json`. Today no build uses the values of `standard` and `full`.
+**The installer** (`/install/{project}`) chooses the level in this order: `KOVAL_PROBE_LEVEL` in your environment; `?probe=` set by the author; a question on the terminal, only if the server has `KOVAL_ASK_PROBE_LEVEL=1`; else `quick`. It keeps the result in `${XDG_CACHE_HOME:-~/.cache}/koval/probe.json`. Before it sends the profile it says what is in it; with `KOVAL_PROBE_SHOW=1` it prints the file and sends it only after a yes on the terminal. Today no build uses the values of `standard` and `full`.
 
 Measured times, in seconds:
 

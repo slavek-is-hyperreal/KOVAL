@@ -30,6 +30,7 @@ pub(crate) struct Net {
     pub dir: std::path::PathBuf,
     /// Added to the time since the computer started, in milliseconds.
     pub later: Arc<std::sync::atomic::AtomicI64>,
+    pub factors: Arc<crate::factors::Service>,
     _jobs: tokio::sync::mpsc::Receiver<crate::queue::Job>,
 }
 
@@ -69,7 +70,8 @@ async fn net_of(started: i64, limit: usize) -> Net {
     let later: Arc<std::sync::atomic::AtomicI64> = Default::default();
     let more = later.clone();
     let parts = crate::parts::Parts::started_at(crate::clock::unix_now() - started).with_clock(Arc::new(move || crate::acts::since_boot() + more.load(std::sync::atomic::Ordering::SeqCst)));
-    let factors = crate::factors::Service::new(facts.name(), factor_key).with_parts(parts);
+    let factors = Arc::new(crate::factors::Service::new(facts.name(), factor_key).with_parts(parts));
+    let engine = crate::acts::Engine::with_factors("https://koval.example", factors.clone());
     let conn = Arc::new(Mutex::new(conn));
     let (queue, _jobs) = JobQueue::new(4);
     let state = AppState {
@@ -79,12 +81,12 @@ async fn net_of(started: i64, limit: usize) -> Net {
         rate_limit_limit: limit,
         auth: crate::auth::AuthSettings {
             oidc: Arc::new(crate::oidc::OidcVerifier::new(idp.cfg())),
-            signin: Arc::new(crate::signin::SignIn::default().logged(log.clone()).with_factors(Arc::new(factors))),
+            signin: Arc::new(crate::signin::SignIn::default().logged(log.clone()).with_acts(Arc::new(engine)).with_factors(factors.clone())),
         },
         streams: Default::default(),
         plans: Default::default(),
     };
-    Net { idp, key, app: crate::router(state), conn, log, dir, later, _jobs }
+    Net { idp, key, app: crate::router(state), conn, log, dir, later, factors, _jobs }
 }
 
 impl Net {
@@ -454,4 +456,36 @@ async fn a_person_has_ten_computers_at_most() {
     assert_eq!((status, no["reason"].as_str()), (409, Some("too_many")));
     n.conn.lock().unwrap().execute("UPDATE factors SET removed_at = 1 WHERE id = 1", []).unwrap();
     assert_eq!(n.add("anna", &FactorKey::generate().unwrap(), &code).await.0, 201, "neither did that use the code up");
+}
+
+/// Beyond the room of the addresses every wrong try has one answer; root is
+/// warned as before, the log gets one line, and there is an end.
+#[tokio::test]
+async fn guesses_beyond_the_room_are_told_and_end() {
+    let n = net_with(6).await;
+    let (code, thief) = (n.code("anna"), FactorKey::generate().unwrap());
+    let anna = n.token("anna", &["koval-admin"]);
+    let without_proof = |code: &str| {
+        let mut body = n.body("anna", &thief, code, ADDRESS, crate::clock::unix_now());
+        body["proof"] = json!("");
+        body
+    };
+    // The room is used up without one code being looked at.
+    for _ in 0..6 {
+        assert_eq!(n.send("POST", "/factors/computers", &anna, without_proof("ABCD-EFGH")).await.1["reason"], "proof");
+    }
+    let wrong = n.send("POST", "/factors/computers", &anna, without_proof("ABCD-EFGH")).await;
+    assert_eq!(n.send("POST", "/factors/computers", &anna, without_proof(&code)).await, wrong);
+    for _ in 0..12 {
+        assert_eq!(n.add("anna", &thief, "ABCD-EFGH").await.1["reason"], "crowded");
+    }
+    assert_eq!(n.count("SELECT MAX(wrong) FROM factor_codes"), crate::factors::TRIES, "and no more is written");
+    assert_eq!(n.lines("factor.code_tried").len(), 1);
+    assert_eq!(n.lines("factor.denied").len(), 7);
+    let (body, mut last) = (without_proof("ABCD-EFGH"), Value::Null);
+    for _ in 0..1000 {
+        last = n.send("POST", "/factors/computers", &anna, body.clone()).await.1;
+    }
+    assert_eq!(last["reason"], "crowded", "nothing more is looked at");
+    assert_eq!(n.add("eva", &FactorKey::generate().unwrap(), &n.code("eva")).await.0, 201, "of one person");
 }

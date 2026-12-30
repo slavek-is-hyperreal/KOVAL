@@ -9,6 +9,7 @@ use crate::sandbox::Config;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use koval_plugin_format::manifest::Role;
+use koval_plugin_format::protocol::{Build, ANSWER_FILE};
 use std::process::Command;
 use tower::util::ServiceExt;
 
@@ -17,7 +18,7 @@ const IMAGE: &str = "content of rootfs.squashfs\n";
 
 /// Start number `n` keeps its root image as `booted<n>` and gives back
 /// `<n>.tar`, or `1.tar`. With the file `slow` it takes long.
-const VMM: &str = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho >> \"$d/launches\"\nn=$(($(wc -l < \"$d/launches\")))\ncp rootfs.squashfs \"$d/booted$n\"\n\
+const VMM: &str = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho >> \"$d/launches\"\nn=$(($(wc -l < \"$d/launches\")))\ncp rootfs.squashfs \"$d/booted$n\"; cp ctl.img \"$d/ctl$n\"\n\
 [ ! -f \"$d/slow\" ] || exec sleep 100\nt=\"$d/$n.tar\"; [ -f \"$t\" ] || t=\"$d/1.tar\"\ncat \"$t\" > out.img\n";
 
 struct Builds {
@@ -44,6 +45,7 @@ fn builds_of(programs: &[&str]) -> Builds {
         run("gcc", &["-o", &format!("guest{i}/koval-out/prog"), &format!("guest{i}/main.c")]);
         std::fs::write(guest.join("exit_code"), "0").unwrap();
         std::fs::write(guest.join("log"), "log\n").unwrap();
+        std::fs::write(guest.join("koval-out").join(ANSWER_FILE), r#"{"protocol":0,"status":"done"}"#).unwrap();
         run("tar", &["--format=posix", "-cf", &format!("{}.tar", i + 1), "-C", &format!("guest{i}"), "koval-out", "exit_code", "log"]);
     }
     std::fs::write(dir.join("vmm"), VMM).unwrap();
@@ -168,6 +170,72 @@ fn a_build_runs_in_the_image_of_the_enabled_plugin() {
     // Only languages are used: no other plugin is written into a job.
     b.w.enabled("doctor", "0.1.0");
     assert_eq!(b.plugins_of(&b.builds()).len(), 1);
+}
+
+/// A file of the control disk of VM number `n`; `None`: it is not there.
+fn control(b: &Builds, n: usize, name: &str) -> Option<String> {
+    let o = Command::new("/usr/sbin/debugfs").args(["-R", &format!("cat /{name}")]).arg(b.w.dir.join(format!("ctl{n}"))).output().unwrap();
+    let said = String::from_utf8(o.stdout).unwrap();
+    (!String::from_utf8_lossy(&o.stderr).contains("File not found")).then_some(said)
+}
+
+#[test]
+fn the_program_of_the_plugin_gets_the_request() {
+    let b = builds();
+    // Without a plugin the server's own script builds.
+    b.builds();
+    assert_eq!(control(&b, 1, "cmd").unwrap(), "exec /bin/bash /run/ctl/build.sh");
+    assert!(control(&b, 1, "build.sh").unwrap().contains("KOVAL_C_TARGET") && control(&b, 1, "request.json").is_none());
+    b.w.enabled("c", "0.1.0");
+    b.builds();
+    assert_eq!(control(&b, 2, "cmd").unwrap(), "exec /koval/plugin build");
+    for own in ["build.sh", "args", "env", "collect"] {
+        assert_eq!(control(&b, 2, own), None, "{own}");
+    }
+    let asked: Build = serde_json::from_str(&control(&b, 2, "request.json").unwrap()).unwrap();
+    assert_eq!((asked.protocol, asked.command.as_str(), asked.detected.as_str()), (0, "build", "Makefile"));
+    assert_eq!((asked.src.as_str(), asked.out.as_str()), ("/run/in/src", "/run/in/koval-out"));
+    assert!(asked.env.contains_key("SOURCE_DATE_EPOCH") && asked.env["CC"] == "gcc", "{asked:?}");
+}
+
+/// What the plugin says is a claim, and its end counts.
+#[test]
+fn how_the_program_of_a_plugin_ends() {
+    let done = r#"{"protocol":0,"status":"done"}"#;
+    let failed = r#"{"protocol":0,"status":"failed","message":{"text":"no {what} here","args":{"what":"main.c\nKV-X"}}}"#;
+    for (exit, answer, words) in [
+        ("0", None, "ended without the answer that it is done"),
+        ("0", Some(failed), "ended without the answer that it is done"),
+        ("0", Some("{"), "ended without the answer that it is done"),
+        ("1", Some(failed), "the plugin c 0.1.0 says: no main.c KV-X here"),
+        ("1", None, "says: nothing about the reason"),
+        ("2", None, "did not understand the request"),
+        ("127", None, "has no program /koval/plugin that can be started"),
+        ("139", Some(done), "crashed (exit status 139)"),
+    ] {
+        let b = builds();
+        b.w.enabled("c", "0.1.0");
+        let guest = b.w.dir.join("guest0");
+        std::fs::write(guest.join("exit_code"), exit).unwrap();
+        std::fs::remove_file(guest.join("koval-out").join(ANSWER_FILE)).unwrap();
+        if let Some(a) = answer {
+            std::fs::write(guest.join("koval-out").join(ANSWER_FILE), a).unwrap();
+        }
+        assert!(Command::new("tar").args(["--format=posix", "-cf", "1.tar", "-C", "guest0", "koval-out", "exit_code", "log"]).current_dir(&b.w.dir).status().unwrap().success());
+        let d = b.run();
+        assert!(d.status == "failed" && d.error.contains(words), "{exit}: {} {}", d.status, d.error);
+    }
+}
+
+/// The answer is no file of the result.
+#[test]
+fn the_answer_is_not_in_the_archive() {
+    let b = builds();
+    b.w.enabled("c", "0.1.0");
+    let id = b.builds();
+    let o = Command::new("tar").arg("-tzf").arg(b.w.dir.join(format!("artifacts/{id}.tar.gz"))).output().unwrap();
+    let list = String::from_utf8(o.stdout).unwrap();
+    assert!(list.contains("prog") && !list.contains("koval-answer"), "{list}");
 }
 
 #[test]
@@ -297,7 +365,8 @@ fn every_vm_of_a_job_gets_a_checked_copy() {
 #[test]
 fn a_plugin_that_does_not_fit_stops_the_build() {
     type Change = fn(&mut Value);
-    let cases: [(&str, Change); 4] = [
+    let cases: [(&str, Change); 5] = [
+        ("reads the hardware profiles of the versions 1, 2", |m| m["hardware_profile_versions"] = json!(["1", "2"])),
         ("does not ask for source.read", |m| drop(m["permissions"].as_array_mut().unwrap().remove(0))),
         ("in another way", |m| m["language"]["fetch"] = json!("cargo")),
         ("in another way", |m| m["language"]["flags"] = json!("rustflags")),
@@ -312,6 +381,113 @@ fn a_plugin_that_does_not_fit_stops_the_build() {
         b.w.act(PLUGIN, &digest, consent()).unwrap();
         b.refuses(words);
     }
+}
+
+impl Builds {
+    /// The plugin `c` in this version, with a changed manifest.
+    fn enable(&self, version: &str, change: impl FnOnce(&mut Value)) -> String {
+        let (data, digest) = package_with("c", version, &pairs()[0], change);
+        let name = format!("c-{version}.kovalplugin");
+        self.w.put(&name, &data);
+        self.w.import(&name).unwrap();
+        self.w.act(PLUGIN, &digest, consent()).unwrap();
+        digest
+    }
+
+    #[track_caller]
+    fn fails(&self, job: crate::queue::Job, words: &str) {
+        let d = self.run_job(job, self.config.clone());
+        assert!(d.status == "failed" && d.error.contains(words), "{} {}", d.status, d.error);
+    }
+}
+
+/// The manifest says which projects are of the language, not the server.
+#[test]
+fn the_manifest_says_which_projects_it_builds() {
+    let mut b = builds();
+    b.url = remote(&b.w.dir, &[("BUILD.acme", "x")]).0;
+    b.fails(b.add("standard"), "No supported project found");
+    b.enable("0.1.0", |m| m["language"]["detect"] = json!([{"file": "BUILD.acme"}, {"file": "Makefile", "refuse": "No make here."}]));
+    b.builds();
+    let asked: Build = serde_json::from_str(&control(&b, 1, "request.json").unwrap()).unwrap();
+    assert_eq!(asked.detected, "BUILD.acme");
+    let (_, plan) = b.plan();
+    assert_eq!(plan["build_system"], "BUILD.acme", "{plan}");
+    b.url = remote(&b.w.dir, &[("Makefile", "all:\n")]).0;
+    b.fails(b.add("standard"), "No make here.");
+    assert_eq!(b.booted().len(), 1);
+}
+
+#[test]
+fn the_manifest_says_what_it_can_do() {
+    let b = builds();
+    b.enable("0.1.0", |m| {
+        let l = &mut m["language"];
+        l["targets"] = json!(["x86_64-unknown-linux-gnu"]);
+        l["options"] = json!({"configure_args": {"type": "strings", "max_items": 64}});
+        l.as_object_mut().unwrap().remove("pgo");
+    });
+    let mut job = b.add("standard");
+    job.target = Some(crate::ctarget::I686.into());
+    b.fails(job, "builds for x86_64-unknown-linux-gnu only");
+    let mut job = b.add("standard");
+    job.options.make_args = vec!["V=1".into()];
+    b.fails(job, "has no option make_args");
+    b.fails(b.add("pgo_instrument"), "no profile-guided builds");
+    b.enable("0.1.1", |m| m["language"]["options"]["make_args"]["max_items"] = json!(1));
+    let mut job = b.add("standard");
+    job.options.make_args = vec!["V=1".into(), "all".into()];
+    b.fails(job, "takes at most 1 make_args, not 2");
+    assert!(b.booted().is_empty());
+    b.builds();
+}
+
+/// Without the hook the image is not asked for SWARog, whatever it holds.
+#[test]
+fn a_language_without_the_hook_gets_no_pass() {
+    let b = builds_of(&["__asm__ volatile(\"vpaddd %ymm1, %ymm2, %ymm3\");", ""]);
+    let digest = b.enable("0.1.0", |m| drop(m["language"].as_object_mut().unwrap().remove("hooks")));
+    crate::swarog::test_images::serve(&b.image_of(&digest), crate::swarog::PluginIdentity { swarog_version: "t".into(), ..Default::default() });
+    let d = b.run();
+    assert_eq!((d.status.as_str(), b.booted().len()), ("failed", 1), "{}", d.error);
+}
+
+/// What a plugin proposes lowers the time of the server.
+#[test]
+fn a_plugin_can_shorten_the_time() {
+    let b = builds();
+    b.enable("0.1.0", |m| m["resources"]["default_timeout_secs"] = json!(1));
+    std::fs::write(b.w.dir.join("slow"), "").unwrap();
+    let started = std::time::Instant::now();
+    let d = b.run();
+    assert!(d.status == "failed" && started.elapsed().as_secs() < 80, "{} {}", d.status, d.error);
+}
+
+/// A server that never had a C image builds C as soon as the plugin is there,
+/// and says what is missing when it is gone.
+#[test]
+fn the_plugin_alone_is_enough() {
+    let mut b = builds();
+    b.config.rootfs_c = None;
+    b.fails(b.add("standard"), "KOVAL_FC_ROOTFS_C");
+    let digest = b.w.enabled("c", "0.1.0");
+    b.builds();
+    assert_eq!(b.booted(), [IMAGE]);
+    b.w.act(REMOVE, &digest, json!({"do": "remove"})).unwrap();
+    b.fails(b.add("standard"), "KOVAL_FC_ROOTFS_C");
+}
+
+/// A plugin that is switched off stops the projects of its language only.
+#[test]
+fn a_stopped_language_stops_no_other() {
+    let mut b = builds();
+    let digest = b.w.enabled("c", "0.1.0");
+    acts::disable(&locked(&b.w.conn), &digest, ADMIN, NOW).unwrap();
+    b.refuses("switched off");
+    let lock = "version = 3\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n";
+    b.url = remote(&b.w.dir, &[("Cargo.toml", "[package]\nname = \"fx\"\nversion = \"0.1.0\"\n"), ("Cargo.lock", lock), ("src/main.rs", "fn main() {}\n")]).0;
+    let (status, plan) = b.plan();
+    assert_eq!((status, &plan["backend"], plan.get("plugins")), (StatusCode::OK, &json!("rust"), None), "{plan}");
 }
 
 /// The other built-in language, as far as a plan goes.
@@ -329,6 +505,9 @@ fn a_rust_project_takes_the_plugin_rust() {
     });
     b.w.put("rust-0.1.0.kovalplugin", &data);
     assert_eq!(b.w.import("rust-0.1.0.kovalplugin").unwrap(), digest);
+    let said = |digest: &str| english(&b.w.look(&acts::form(PLUGIN, digest, &consent()).unwrap()).unwrap());
+    assert!(said(&digest).contains("uses ONLY THE IMAGE of it"));
+    assert!(!said(&b.w.waiting("c", "0.1.1")).contains("ONLY THE IMAGE"));
     b.w.act(PLUGIN, &digest, consent()).unwrap();
     let manifest = "[package]\nname = \"fx\"\nversion = \"0.1.0\"\n";
     let lock = "version = 3\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n";
@@ -376,7 +555,8 @@ fn the_consent_says_whether_builds_use_the_plugin() {
 
 /// A real C image as a plugin, in a real microVM: nothing but the plugin can
 /// have built the program, because the server's own image is no image.
-/// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_ROOTFS_C=<C image> KOVAL_FC_BIN=...
+/// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_BIN=...
+/// KOVAL_FC_ROOTFS_C=<C image with the program: plugins/c/add-program.sh>
 #[test]
 fn a_real_vm_builds_with_the_image_of_a_plugin() {
     if std::env::var("KOVAL_TEST_FC").as_deref() != Ok("1") {
@@ -385,14 +565,28 @@ fn a_real_vm_builds_with_the_image_of_a_plugin() {
     let from = |k: &str| PathBuf::from(std::env::var(k).unwrap_or_else(|_| panic!("{k}")));
     let mut b = builds();
     let image = from("KOVAL_FC_ROOTFS_C");
-    let (data, digest) = package_of("c", "0.1.0", &pairs()[0], Some(std::fs::read(&image).unwrap()), |_| {});
-    b.w.put("c-0.1.0.kovalplugin", &data);
-    drop(data);
-    b.w.import("c-0.1.0.kovalplugin").unwrap();
+    // Either the file that `plugins/c/build.sh` made (KOVAL_TEST_C_PACKAGE, and
+    // its publisher's file KOVAL_TEST_C_PUBLISHER), or the example with this image.
+    let digest = match std::env::var("KOVAL_TEST_C_PACKAGE") {
+        Ok(package) => {
+            let file = std::fs::read_to_string(from("KOVAL_TEST_C_PUBLISHER")).unwrap();
+            let id = serde_json::from_str::<Value>(&file).unwrap()["id"].as_str().unwrap().to_string();
+            b.w.act("plugin.authorize", &id, json!({"do": "add_publisher", "file": file})).unwrap();
+            std::fs::copy(package, b.w.dir.join("import/c-0.1.0.kovalplugin")).unwrap();
+            b.w.import("c-0.1.0.kovalplugin").unwrap()
+        }
+        Err(_) => {
+            let (data, digest) = package_of("c", "0.1.0", &pairs()[0], Some(std::fs::read(&image).unwrap()), |_| {});
+            b.w.put("c-0.1.0.kovalplugin", &data);
+            drop(data);
+            assert_eq!(b.w.import("c-0.1.0.kovalplugin").unwrap(), digest);
+            digest
+        }
+    };
     b.w.act(PLUGIN, &digest, consent()).unwrap();
     // What the image says of SWARog, read in the sandbox, is what it holds.
     let stored = b.image_of(&digest);
-    let said = crate::swarog::plugin_identity(crate::sandbox::Image { path: &stored, of_plugin: true }).unwrap();
+    let said = crate::swarog::plugin_identity(crate::sandbox::Image { path: &stored, of_plugin: true, passes: true }).unwrap();
     assert!(said.is_some() && said == crate::swarog::plugin_identity(&image).unwrap(), "{said:?}");
     b.config.kernel = from("KOVAL_FC_KERNEL");
     b.config.firecracker = from("KOVAL_FC_BIN");
@@ -403,6 +597,49 @@ fn a_real_vm_builds_with_the_image_of_a_plugin() {
     assert!(Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(&b.w.dir).arg("prog").status().unwrap().success());
     let run = Command::new(b.w.dir.join("prog")).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&run.stdout), "from a plugin\n");
+    // One that floods the log is not held up, and its beginning and end stay.
+    let flood = "all: prog\n\t@echo FIRST LINE; yes 0123456789012345678901234567890123456789 | head -n 2000000; echo LAST LINE\n";
+    b.url = remote(&b.w.dir.join("second"), &[("Makefile", flood), ("prog.c", "int main(void) { return 0; }\n")]).0;
+    let id = b.builds();
+    let log = b.ask("GET", &format!("/build/{id}/log")).1;
+    assert!(log.contains("FIRST LINE") && log.contains("LAST LINE") && log.contains("bytes cut from the middle"), "{} bytes", log.len());
+    // The words of the plugin reach the person.
+    b.url = remote(&b.w.dir.join("third"), &[("Makefile", "all:\n\ttrue\n")]).0;
+    let d = b.run();
+    assert!(d.status == "failed" && d.error.contains("the plugin c 0.1.0 says: the build made no program"), "{} {}", d.status, d.error);
+    // Profile-guided, from end to end: the program writes a profile, clang of the
+    // image merges it (this computer may have another LLVM), and the second
+    // build uses it.
+    let program = "#include <stdio.h>\nint main(int n, char **v) { int s = 0; for (int i = 0; i < 1000 * n; i++) s += i % 7; printf(\"%d\\n\", s); return v == 0; }\n";
+    b.url = remote(&b.w.dir.join("pgo"), &[("Makefile", "all: prog\n"), ("prog.c", program)]).0;
+    let url = b.url.clone();
+    let first = b.run_as("pgo_instrument", b.config.clone());
+    assert_eq!(first.status, "done", "{}", first.error);
+    let dir = b.w.dir.clone();
+    let take = |id: &str, to: &str| {
+        let to = dir.join(to);
+        std::fs::create_dir_all(&to).unwrap();
+        assert!(Command::new("tar").arg("-xzf").arg(dir.join(format!("artifacts/{id}.tar.gz"))).arg("-C").arg(&to).status().unwrap().success());
+        to.join("prog")
+    };
+    assert!(Command::new(take(&first.id, "one")).status().unwrap().success());
+    let raw: Vec<PathBuf> = std::fs::read_dir(b.w.dir.join("artifacts/pgo").join(&first.id)).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(raw.len(), 1, "{raw:?}");
+    let raw = String::from_utf8(Command::new("base64").arg(&raw[0]).output().unwrap().stdout).unwrap();
+    b.url = remote(&b.w.dir.join("merge"), &[("Makefile", "all:\n\tbase64 -d raw > a.profraw\n\tllvm-profdata-19 merge -o prog a.profraw\n\tchmod +x prog\n"), ("raw", &raw)]).0;
+    let merged = take(&b.builds(), "merged");
+    // The routes write this record; here it may be missing.
+    if crate::db::get_pgo_profile(&locked(&b.w.conn), &first.id).unwrap().is_none() {
+        crate::db::insert_pgo_profile(&locked(&b.w.conn), &first.id, "x", "t").unwrap();
+    }
+    crate::db::update_pgo_merged_path(&locked(&b.w.conn), &first.id, merged.to_str().unwrap()).unwrap();
+    b.url = url;
+    let mut job = b.add("pgo_optimize");
+    job.pgo_source_job_id = Some(first.id.clone());
+    let second = b.run_job(job, b.config.clone());
+    assert_eq!(second.status, "done", "{}", second.error);
+    let log = b.ask("GET", &format!("/build/{}/log", second.id)).1;
+    assert!(log.contains("-fprofile-instr-use=/run/in/meta/merged.profdata") && !log.contains("warning:"), "{log}");
 }
 
 const SIGNED: &str = "KOVAL_TEST_SIGNED_PLUGIN";
@@ -470,7 +707,7 @@ fn what_an_image_says_of_itself_is_read_in_the_sandbox() {
         to
     };
     let identity = |commit: &str| json!({"swarog_version": "1", "commit": commit, "llvm_version": "19", "plugin_path": "/p", "plugin_sha256": "a".repeat(64)}).to_string();
-    let ask = |path: &Path| plugin_identity(crate::sandbox::Image { path, of_plugin: true });
+    let ask = |path: &Path| plugin_identity(crate::sandbox::Image { path, of_plugin: true, passes: true });
     assert_eq!(ask(&image("good", Some(&identity("abc")))).unwrap().unwrap().commit, "abc");
     assert_eq!(ask(&image("none", None)), Ok(None));
     assert!(ask(&image("words", Some(&identity("a\nb")))).unwrap_err().contains("commit"));

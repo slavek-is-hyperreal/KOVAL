@@ -1,0 +1,98 @@
+#!/usr/bin/python3 -I
+# The program that KOVAL starts in the build machine: `/koval/plugin build`
+# (formats/plugin/PROTOCOL.md). It turns the request into the files that
+# build.sh beside it reads, runs that, and says how it ended.
+import json, os, subprocess, sys
+
+# Which build system a file of the manifest's `detect` means.
+SYSTEMS = {"CMakeLists.txt": "cmake", "configure": "autotools", "Makefile": "make", "makefile": "make", "GNUmakefile": "make"}
+OPTIONS = {"cmake_args", "configure_args", "make_args"}
+MAKE_MARKER = "--koval-make--"
+
+
+class Unknown(Exception):
+    """A request of another form than protocol 0."""
+
+
+def words(request, name, kind=str):
+    value = request[name]
+    if not isinstance(value, kind):
+        raise Unknown(f"{name} has another form")
+    return value
+
+
+def strings(value, name):
+    if not isinstance(value, list) or not all(isinstance(v, str) and "\0" not in v for v in value):
+        raise Unknown(f"{name} is not a list of strings")
+    return value
+
+
+def files(request):
+    """What build.sh reads, by file name, and the folder of the results."""
+    if request.get("protocol") != 0 or request.get("command") != "build":
+        raise Unknown("only the command build of protocol 0 is known")
+    system = SYSTEMS.get(words(request, "detected"))
+    if system is None:
+        raise Unknown("detected is no file of the manifest")
+    if words(request, "src") != "/run/in/src":
+        raise Unknown("the project is not in /run/in/src")
+    options = words(request, "options", dict)
+    if not options.keys() <= OPTIONS:
+        raise Unknown("an option that the manifest does not name")
+    args = [system]
+    for name in ("cmake_args", "configure_args"):
+        args += strings(options.get(name, []), name)
+    if options.get("make_args"):
+        args += [MAKE_MARKER, *strings(options["make_args"], "make_args")]
+    env = dict(words(request, "env", dict))
+    for field, name in (("source_dir", "KOVAL_SOURCE_DIR"), ("fetched", "KOVAL_FETCHED_DIR")):
+        if request.get(field) is not None:
+            env[name] = words(request, field)
+    strings(list(env.values()), "env")
+    programs = strings(words(request, "programs", list), "programs")
+    collect = ["single", ",".join(programs), ""] if programs else ["multi", "", ""]
+    return {"env": [f"{k}={v}" for k, v in sorted(env.items())], "args": args, "collect": collect}, words(request, "out")
+
+
+def answer(out, ended, text=None, **args):
+    said = {"protocol": 0, "status": ended}
+    if text:
+        said["message"] = {"text": text, "args": args}
+    # The project's own programs may have left something under this name.
+    path = os.path.join(out, ".koval-answer.json")
+    if os.path.lexists(path):
+        os.remove(path)
+    with open(path, "x", encoding="utf-8") as f:
+        json.dump(said, f)
+
+
+def main():
+    # A second argument names another request: for the tests.
+    where = sys.argv[2] if len(sys.argv) == 3 else "/run/ctl/request.json"
+    try:
+        with open(where, "rb") as f:
+            inputs, out = files(json.load(f))
+    except (KeyError, ValueError, TypeError, AttributeError, OSError, Unknown) as e:
+        print(f"koval plugin c: the request is not understood: {e!r}", file=sys.stderr)
+        return 2
+    ctl = os.environ.get("KOVAL_CTL", "/run/in/.koval-request")
+    os.makedirs(ctl, exist_ok=True)
+    for name, items in inputs.items():
+        with open(os.path.join(ctl, name), "w", encoding="utf-8", errors="surrogateescape") as f:
+            f.write("".join(i + "\0" for i in items))
+    script = os.path.join(os.path.dirname(os.path.realpath(__file__)), "build.sh")
+    status = subprocess.run(["/bin/bash", script], env=dict(os.environ, OUT=out, KOVAL_CTL=ctl)).returncode
+    if status == 0:
+        answer(out, "done")
+        return 0
+    if status == 3:
+        answer(out, "failed", "the build made no program or library that can be returned, or not the program that was asked for")
+    elif status == 4:
+        answer(out, "failed", "the build image lacks a tool that this build needs")
+    else:
+        answer(out, "failed", "the build ended with status {status}", status=str(status))
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

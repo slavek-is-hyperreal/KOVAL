@@ -179,7 +179,7 @@ fn the_running_server_imports_a_package_and_throws_it_away() {
     let plugins = dir.join("db/plugin-store");
     // What a stopped import left goes at the start.
     std::fs::create_dir(plugins.join("store/.new-left")).unwrap();
-    // Adding a publisher is an act that cannot be approved over HTTP yet.
+    // A person approves this with `koval approve`; that has its own test.
     let db = rusqlite::Connection::open(dir.join("db/koval.db")).unwrap();
     db.busy_timeout(Duration::from_secs(30)).unwrap();
     db.execute("INSERT INTO plugin_publishers (one, held) VALUES (1, ?1)", [sample.set.to_bytes().unwrap()]).unwrap();

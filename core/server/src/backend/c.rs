@@ -10,11 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use koval_plugin_format::manifest::{BuildOption, Detect, Hook};
+use koval_plugin_format::protocol::{Build, Mode};
 use schema::HardwareProfile;
 use serde::Deserialize;
 
-use super::{first_hit, BuildBackend, BuildError, BuildOutput, BuildRequest, Detection, Hit, Language};
-use crate::sandbox::Config;
+use super::{BuildBackend, BuildError, BuildOutput, BuildRequest, Detection, Language};
+use crate::sandbox::{Config, GUEST_META, GUEST_OUT, GUEST_SRC};
 use crate::forge::{self, KovalToml};
 use crate::worker::{add_hardware_json, finish_vm_run, read_project_file, RunError, VmJob, VmRun};
 
@@ -24,6 +25,8 @@ pub enum CBuildSystem {
     /// `./configure` run out of tree, then make.
     Autotools,
     Make,
+    /// One that only the plugin knows, by a file of its `detect` list.
+    Other,
 }
 
 impl CBuildSystem {
@@ -33,6 +36,7 @@ impl CBuildSystem {
             CBuildSystem::CMake => "cmake",
             CBuildSystem::Autotools => "autotools",
             CBuildSystem::Make => "make",
+            CBuildSystem::Other => "other",
         }
     }
 }
@@ -43,6 +47,8 @@ pub struct CDetection {
     /// Name of the one installed binary to return (`bin/<name>`); all
     /// installed executables when `None`.
     pub binary: Option<String>,
+    /// The file of the language's `detect` list that was found.
+    pub file: String,
 }
 
 pub struct CBackend;
@@ -73,15 +79,15 @@ static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
     }
 });
 
-/// Build system of a checkout: the first hit of `language.detect`.
-pub fn detect_system(src: &Path) -> Result<Option<CBuildSystem>, String> {
-    Ok(match first_hit(src, &LANGUAGE)? {
-        Hit::None => None,
-        Hit::Refuse(why) => return Err(why),
-        Hit::Build("CMakeLists.txt") => Some(CBuildSystem::CMake),
-        Hit::Build("configure") => Some(CBuildSystem::Autotools),
-        Hit::Build(_) => Some(CBuildSystem::Make),
-    })
+/// The build system that a file of the `detect` list means. The core has to know
+/// it before a build: some options belong to one build system only.
+fn system_of(file: &str) -> CBuildSystem {
+    match file {
+        "CMakeLists.txt" => CBuildSystem::CMake,
+        "configure" => CBuildSystem::Autotools,
+        "Makefile" | "makefile" | "GNUmakefile" => CBuildSystem::Make,
+        _ => CBuildSystem::Other,
+    }
 }
 
 impl BuildBackend for CBackend {
@@ -108,9 +114,10 @@ impl BuildBackend for CBackend {
         cfg.rootfs_c.clone().map(Some).ok_or_else(|| "C/C++ builds need a root filesystem: set KOVAL_FC_ROOTFS_C".to_string())
     }
 
-    fn flags_key_suffix(&self, target: Option<&str>, hardware: &HardwareProfile) -> Result<String, String> {
-        // The guest script decides how the flags reach the build.
-        let mut out = format!(";guest={}", crate::sandbox::guest_c_script_sha256());
+    fn flags_key_suffix(&self, target: Option<&str>, hardware: &HardwareProfile, own_script: bool) -> Result<String, String> {
+        // The script decides how the flags reach the build; that of a plugin is
+        // named by the plugin's digest.
+        let mut out = if own_script { format!(";guest={}", crate::sandbox::guest_c_script_sha256()) } else { String::new() };
         let wrapper = self.wrapper_flags(target, hardware)?;
         if !wrapper.is_empty() {
             out.push_str(&format!(";wrapper={}", wrapper.join(" ")));
@@ -132,7 +139,10 @@ impl BuildBackend for CBackend {
     }
 
     fn build_system(&self, detection: &Detection) -> String {
-        detection.system().map(CBuildSystem::guest_name).unwrap_or_default().to_string()
+        match detection {
+            Detection::C(c) if c.system == CBuildSystem::Other => c.file.clone(),
+            _ => detection.system().map(CBuildSystem::guest_name).unwrap_or_default().to_string(),
+        }
     }
 
     fn run_in_vm(
@@ -156,22 +166,18 @@ impl BuildBackend for CBackend {
         effective_cmake_args(system, raw_toml, request)
     }
 
-    fn detect(&self, src: &Path, binary: Option<&str>, _package: Option<&str>) -> Result<Option<Detection>, String> {
+    fn detect(&self, src: &Path, file: &str, binary: Option<&str>, _package: Option<&str>) -> Result<Option<Detection>, String> {
         // A Rust project is never claimed by the C backend, even when it
         // also carries a Makefile or CMakeLists.txt (e.g. for a C library).
         if read_project_file(&src.join("Cargo.toml"))?.is_some() {
             return Ok(None);
         }
-        let system = match detect_system(src)? {
-            Some(s) => s,
-            None => return Ok(None),
-        };
         if let Some(b) = binary {
             if b.is_empty() || b.contains('/') || b.contains('\0') || b.starts_with('.') {
                 return Err(format!("invalid binary name: {:?}", b));
             }
         }
-        Ok(Some(Detection::C(CDetection { system, binary: binary.map(str::to_string) })))
+        Ok(Some(Detection::C(CDetection { system: system_of(file), binary: binary.map(str::to_string), file: file.to_string() })))
     }
 
     fn tool_versions(&self, _src: &Path) -> String {
@@ -520,10 +526,40 @@ pub(crate) fn swarog_needs_fp_guard(flags: &crate::backend::c::CFlags) -> bool {
     !flags.cflags.iter().chain(flags.cxxflags.iter()).any(|x| x.starts_with("-ffp-contract="))
 }
 
+/// The build in the words of the protocol, for the program of a plugin. `env` is
+/// that of the server's own script; what the request says by itself is not
+/// repeated in it.
+fn request(v: &VmJob, c: &CDetection, fetched: bool, env: &HashMap<String, String>) -> Build {
+    let said = ["KOVAL_SOURCE_DIR", crate::fetched::GUEST_ENV];
+    let mut cmake = if c.system == CBuildSystem::CMake { crate::fetched::cmake_args(v.fetch) } else { Vec::new() };
+    cmake.extend(v.cmake_args.iter().cloned());
+    let options = [("cmake_args", cmake), ("configure_args", v.arguments.configure.clone()), ("make_args", v.arguments.make.clone())];
+    Build {
+        protocol: koval_plugin_format::manifest::PROTOCOL,
+        command: "build".to_string(),
+        src: GUEST_SRC.to_string(),
+        source_dir: v.arguments.source_dir.as_ref().map(|d| d.path.clone()),
+        detected: c.file.clone(),
+        out: GUEST_OUT.to_string(),
+        meta: GUEST_META.to_string(),
+        fetched: fetched.then(|| crate::fetched::GUEST_DIR.to_string()),
+        target: v.job.target.clone(),
+        mode: match v.job.job_type.as_str() {
+            "pgo_instrument" => Mode::PgoInstrument,
+            "pgo_optimize" => Mode::PgoOptimize,
+            _ => Mode::Normal,
+        },
+        // `select_binaries` joins several names; none holds a comma.
+        programs: c.binary.iter().flat_map(|names| names.split(',')).map(str::to_string).collect(),
+        options: options.into_iter().filter(|(_, args)| !args.is_empty()).map(|(name, args)| (name.to_string(), args)).collect(),
+        env: env.iter().filter(|(k, _)| !said.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect(),
+    }
+}
+
 /// One C/C++ build in a microVM, with or without SWARog. `vm_id` names the
 /// VM's job directories (the job id, or a fresh UUID for a rebuild).
 fn run_in_vm(cfg: &Config, v: &VmJob, c: &CDetection, fetched: Option<&Path>, vm_id: &str, with_swarog: bool) -> Result<VmRun, RunError> {
-    use crate::sandbox::{Collect, Guest, VmBuild, GUEST_META};
+    use crate::sandbox::{Collect, Guest, VmBuild};
 
     let mut flags = v.c_flags.clone();
     let mut meta_files = Vec::new();
@@ -553,7 +589,7 @@ fn run_in_vm(cfg: &Config, v: &VmJob, c: &CDetection, fetched: Option<&Path>, vm
     let mut env = guest_env(&env, &flags, pgo)?;
     // A plain Makefile gets Koval's link flags on make's command line.
     env.remove("KOVAL_LDFLAGS");
-    if c.system == CBuildSystem::Make && !flags.ldflags.is_empty() {
+    if matches!(c.system, CBuildSystem::Make | CBuildSystem::Other) && !flags.ldflags.is_empty() {
         env.insert("KOVAL_LDFLAGS".to_string(), flags.ldflags.join(" "));
     }
     // Where the project is in the checkout; ours to say, not a rule's `env`.
@@ -580,6 +616,7 @@ fn run_in_vm(cfg: &Config, v: &VmJob, c: &CDetection, fetched: Option<&Path>, vm
         args.extend(crate::fetched::cmake_args(v.fetch));
     }
     args.extend(crate::worker::guest_arguments(v.cmake_args, v.arguments));
+    let request = cfg.entry.is_some().then(|| request(v, c, fetched.is_some(), &env));
     let collect = match &c.binary {
         Some(n) => Collect::Single(n.clone()),
         None => Collect::Multi,
@@ -600,6 +637,7 @@ fn run_in_vm(cfg: &Config, v: &VmJob, c: &CDetection, fetched: Option<&Path>, vm
             timeout_secs: v.timeout_secs,
             time_travel: v.time_travel,
             ext_link: v.ext_link,
+            request,
         },
     );
     let mut run = finish_vm_run(cfg, v, vm_id, with_swarog, run, "C/C++ build")?;
@@ -651,15 +689,18 @@ mod tests {
 
         assert_eq!(sel(&["CMakeLists.txt", "Makefile"]).unwrap(), "c");
         let d = tree(&["CMakeLists.txt", "Makefile", "configure"]);
-        let det = CBackend.detect(&d, None, None).unwrap().unwrap();
-        assert_eq!(det, Detection::C(CDetection { system: CBuildSystem::CMake, binary: None }));
+        let det = CBackend.detect(&d, "CMakeLists.txt", None, None).unwrap().unwrap();
+        assert_eq!(det, Detection::C(CDetection { system: CBuildSystem::CMake, binary: None, file: "CMakeLists.txt".into() }));
         std::fs::remove_dir_all(&d).ok();
-        let d = tree(&["Makefile", "configure"]);
-        assert_eq!(detect_system(&d).unwrap(), Some(CBuildSystem::Autotools));
-        std::fs::remove_dir_all(&d).ok();
-        let d = tree(&["Makefile"]);
-        assert_eq!(detect_system(&d).unwrap(), Some(CBuildSystem::Make));
-        std::fs::remove_dir_all(&d).ok();
+        let system = |files: &[&str]| {
+            let d = tree(files);
+            let found = crate::backend::select(&d, None, None).unwrap().1;
+            std::fs::remove_dir_all(&d).ok();
+            found.system().unwrap()
+        };
+        assert_eq!(system(&["Makefile", "configure"]), CBuildSystem::Autotools);
+        assert_eq!(system(&["Makefile"]), CBuildSystem::Make);
+        assert_eq!(system(&["GNUmakefile"]), CBuildSystem::Make);
     }
 
     #[test]
@@ -673,9 +714,9 @@ mod tests {
     #[test]
     fn test_detection_rejects_bad_binary_names() {
         let d = tree(&["Makefile"]);
-        assert!(CBackend.detect(&d, Some("../x"), None).is_err());
-        assert!(CBackend.detect(&d, Some("a/b"), None).is_err());
-        assert!(CBackend.detect(&d, Some("tool"), None).unwrap().is_some());
+        assert!(CBackend.detect(&d, "Makefile", Some("../x"), None).is_err());
+        assert!(CBackend.detect(&d, "Makefile", Some("a/b"), None).is_err());
+        assert!(CBackend.detect(&d, "Makefile", Some("tool"), None).unwrap().is_some());
         std::fs::remove_dir_all(&d).ok();
     }
 

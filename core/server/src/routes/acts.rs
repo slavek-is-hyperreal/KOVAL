@@ -70,6 +70,7 @@ fn no(why: No) -> Response {
         No::Proof(NoProof::NoFactor) => say(StatusCode::FORBIDDEN, "no_factor", "This needs your own factor: the key of a computer or a phone code."),
         No::Proof(NoProof::Wrong) => say(StatusCode::FORBIDDEN, "wrong_proof", "The proof is wrong or was used before."),
         No::Proof(NoProof::NeedsComputer) => say(StatusCode::FORBIDDEN, "needs_computer", "This act takes only the key of a computer."),
+        No::Proof(NoProof::Clock { ahead }) => super::factors::clock(ahead),
         No::Proof(NoProof::Wait(s)) => wait("wait", "Not now; try again with a new proof.", s),
         No::Over(status) => private(StatusCode::CONFLICT, json!({"schema": 1, "code": "KV-U0004", "reason": "over", "status": status.word(), "message": "This act does not wait any more."})),
         No::Changed(now) => {
@@ -103,7 +104,7 @@ fn refused(state: &AppState, caller: &Caller, act: Option<&'static str>, why: No
         No::Place | No::Proof(NoProof::NeedsComputer) => Why::NoPermission,
         No::Stopped => Why::Blocked,
         No::Proof(NoProof::NoFactor) => Why::NoFactor,
-        No::Proof(NoProof::Wrong) => Why::WrongProof,
+        No::Proof(NoProof::Wrong | NoProof::Clock { .. }) => Why::WrongProof,
         _ => return no(why),
     };
     state.auth.signin.log.record(&crate::acts::by(caller.id), Event::ActDenied { act: act.and_then(Act::of_word), why: word });

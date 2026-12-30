@@ -1,7 +1,8 @@
 #!/bin/bash
 # Runs inside the build microVM for the C/C++ backend (started by
-# guest-init.sh via /run/ctl/cmd). Same contract as guest-build-rust.sh: every
-# input is a NUL-separated file on the read-only control disk, no value is
+# guest-init.sh via /run/ctl/cmd, or as /koval/build.sh by the plugin's own
+# program, which puts the same files into the folder KOVAL_CTL). Same contract as
+# guest-build-rust.sh: every input is a NUL-separated file, no value is
 # ever parsed by a shell (no eval, no word splitting of inputs):
 #   /run/ctl/env      KEY=VALUE\0...   environment (CC, CXX, CFLAGS, CXXFLAGS, LDFLAGS, ...)
 #   /run/ctl/args     system\0arg\0... system is one of: cmake, autotools, make;
@@ -35,10 +36,11 @@
 # find it there, and the wrappers name it to clang.
 set -euo pipefail
 
+CTL=${KOVAL_CTL:-/run/ctl}
 for f in /etc/profile.d/*.sh; do [ -r "$f" ] && . "$f"; done
-while IFS= read -r -d '' kv; do export "$kv"; done < /run/ctl/env
-mapfile -d '' ARGS < /run/ctl/args
-mapfile -d '' COLLECT < /run/ctl/collect
+while IFS= read -r -d '' kv; do export "$kv"; done < "$CTL/env"
+mapfile -d '' ARGS < "$CTL/args"
+mapfile -d '' COLLECT < "$CTL/collect"
 
 system=${ARGS[0]:-}
 # Variables go to every make call, goals only to the one that builds.

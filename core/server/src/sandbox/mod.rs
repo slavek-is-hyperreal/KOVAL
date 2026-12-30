@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::plugins::{build::Image as PluginImage, store::Store};
+use koval_plugin_format::protocol::{self, Answer, Build};
 use crate::worker::{run_with_timeout, run_with_timeout_ex, StdoutSink, StopHook};
 
 /// Feeds the VM's console output (Firecracker's stdout) into the live view
@@ -93,6 +94,9 @@ pub struct Config {
     pub plugins: Option<Arc<Store>>,
     /// The root image is that of this plugin; `rootfs` is then empty.
     pub plugin: Option<PluginImage>,
+    /// The program in the root image that builds (`entry` of the plugin's
+    /// manifest); `None`: the server's own script does.
+    pub entry: Option<String>,
 }
 
 /// Where a root image lies, for reading what it says of itself.
@@ -102,11 +106,13 @@ pub struct Image<'a> {
     /// Made by a publisher, not by this server's administrator: read it only
     /// in a sandbox.
     pub of_plugin: bool,
+    /// Whether its compilers load compiler passes, as its manifest says.
+    pub passes: bool,
 }
 
 impl<'a, P: AsRef<Path> + ?Sized> From<&'a P> for Image<'a> {
     fn from(path: &'a P) -> Image<'a> {
-        Image { path: path.as_ref(), of_plugin: false }
+        Image { path: path.as_ref(), of_plugin: false, passes: true }
     }
 }
 
@@ -144,6 +150,7 @@ impl Config {
             mem_mib: num("KOVAL_FC_MEM_MIB", 2048, 128, 8192)?,
             plugins: None,
             plugin: None,
+            entry: None,
         };
         if cfg.mode != Mode::HostUnsafeDev {
             for (name, p) in [("KOVAL_FC_KERNEL", &cfg.kernel), ("KOVAL_FC_ROOTFS", &cfg.rootfs)] {
@@ -170,13 +177,24 @@ impl Config {
             if let Some(rootfs) = backend.root_image(self)? {
                 c.rootfs = rootfs;
             }
+            // The tests of real builds go through the package's program too, with
+            // an image that `plugins/c/add-program.sh` changed.
+            #[cfg(test)]
+            if backend.language().fetch != "cargo" {
+                c.entry = std::env::var("KOVAL_TEST_C_ENTRY").ok();
+            }
         }
         Ok(c)
     }
 
+    /// Whether the compilers of the root image load compiler passes.
+    pub fn passes(&self) -> bool {
+        self.plugin.as_ref().is_none_or(|p| p.passes)
+    }
+
     /// The same configuration with the root image of a plugin.
     pub fn with_plugin(&self, plugin: PluginImage) -> Config {
-        Config { rootfs: PathBuf::new(), plugin: Some(plugin), ..self.clone() }
+        Config { rootfs: PathBuf::new(), entry: plugin.entry.clone(), plugin: Some(plugin), ..self.clone() }
     }
 }
 
@@ -266,6 +284,8 @@ pub struct VmBuild<'a> {
     /// oracles before the build, and lists library uses after it
     /// (`guest-ext-link.sh`). C/C++ only.
     pub ext_link: Option<&'a crate::extlink::Plan>,
+    /// The same build in the words of the protocol, for the program of a plugin.
+    pub request: Option<Build>,
 }
 
 /// `MAX_TIMEOUT` of `koval-jail`, which refuses longer runs.
@@ -288,15 +308,17 @@ fn launch_timeout(build_secs: u64, tt: Option<&crate::timetravel::Policy>, ext_l
 /// successful build) the link rules' library list and the time-travel
 /// script, whose own statuses are ignored so that the recorded exit status is
 /// always the build's.
-fn guest_cmd(time_travel: bool, ext_link: bool) -> Vec<u8> {
+fn guest_cmd(entry: Option<&str>, time_travel: bool, ext_link: bool) -> Vec<u8> {
+    // The form of `entry` is checked with the manifest: a plain absolute path.
+    let build = entry.map_or("/bin/bash /run/ctl/build.sh".to_string(), |e| format!("{e} build"));
     if !time_travel && !ext_link {
-        return b"exec /bin/bash /run/ctl/build.sh".to_vec();
+        return format!("exec {build}").into_bytes();
     }
     let mut c = String::new();
     if ext_link {
         c.push_str("/bin/bash /run/ctl/ext-link.sh prepare || exit $?; ");
     }
-    c.push_str("/bin/bash /run/ctl/build.sh || exit $?; ");
+    c.push_str(&format!("{build} || exit $?; "));
     if ext_link {
         c.push_str("/bin/bash /run/ctl/ext-link.sh libs; ");
     }
@@ -314,9 +336,13 @@ pub struct VmResult {
     /// Exit code reported by the guest. Advisory only: it comes from untrusted code.
     pub guest_exit: Option<i32>,
     pub guest_log: String,
+    /// What the program of a plugin says of the build.
+    pub answer: Option<Answer>,
 }
 
 /// Guest paths of server-provided files.
+pub const GUEST_SRC: &str = "/run/in/src";
+pub const GUEST_OUT: &str = "/run/in/koval-out";
 pub const GUEST_META: &str = "/run/in/meta";
 pub const GUEST_VENDOR: &str = "/run/in/vendor";
 
@@ -435,15 +461,32 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         std::fs::write(ctl.join(name), data).map_err(|e| format!("write {}: {}", name, e))
     };
     write("init.sh", GUEST_INIT.as_bytes())?;
-    write(
-        "build.sh",
-        match b.guest {
-            Guest::Rust => GUEST_BUILD_RUST,
-            Guest::C => GUEST_BUILD_C,
+    // The program of a plugin gets the request; the server's script the same as
+    // separate files.
+    let entry = cfg.entry.as_deref();
+    match (entry, &b.request) {
+        (None, _) => {
+            let script = match b.guest {
+                Guest::Rust => GUEST_BUILD_RUST,
+                Guest::C => GUEST_BUILD_C,
+            };
+            write("build.sh", script.as_bytes())?;
         }
-        .as_bytes(),
-    )?;
-    write("cmd", &guest_cmd(b.time_travel.is_some(), b.ext_link.is_some()))?;
+        (Some(_), None) => return Err("internal error: a build with a plugin has no request".to_string()),
+        (Some(_), Some(request)) => {
+            for (k, v) in &request.env {
+                if !is_valid_env_key(k) || v.contains('\0') {
+                    return Err(format!("invalid environment variable: {k:?}"));
+                }
+            }
+            let request = serde_json::to_vec(request).map_err(|e| e.to_string())?;
+            if request.len() > protocol::MAX_BYTES {
+                return Err(format!("the request to the plugin is larger than {} bytes", protocol::MAX_BYTES));
+            }
+            write("request.json", &request)?;
+        }
+    }
+    write("cmd", &guest_cmd(entry, b.time_travel.is_some(), b.ext_link.is_some()))?;
     if let Some(x) = b.ext_link {
         if b.guest != Guest::C {
             return Err("SWARog Ext link rules apply to C/C++ builds only".to_string());
@@ -467,13 +510,18 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         }
         env_lines.push(format!("{}={}", k, b.env[k]));
     }
-    write("env", &nul_join(&env_lines)?)?;
-    write("args", &nul_join(b.cargo_args)?)?;
-    let (mode, name) = match &b.collect {
-        Collect::Single(n) => ("single", n.as_str()),
-        Collect::Multi => ("multi", ""),
-    };
-    write("collect", &nul_join([mode, name, b.target.unwrap_or("")])?)?;
+    // The server's own script for link rules reads the environment too.
+    if entry.is_none() || b.ext_link.is_some() {
+        write("env", &nul_join(&env_lines)?)?;
+    }
+    if entry.is_none() {
+        write("args", &nul_join(b.cargo_args)?)?;
+        let (mode, name) = match &b.collect {
+            Collect::Single(n) => ("single", n.as_str()),
+            Collect::Multi => ("multi", ""),
+        };
+        write("collect", &nul_join([mode, name, b.target.unwrap_or("")])?)?;
+    }
 
     // 2. Input disk: src/, vendor/, meta/ with headroom for target/.
     let input = work.join("in");
@@ -558,7 +606,16 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         })
         .map(|b| String::from_utf8_lossy(&b).to_string())
         .unwrap_or_default();
-    Ok(VmResult { out_dir: out, guest_exit, guest_log })
+    let answer = entry.and_then(|_| {
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(out.join(protocol::ANSWER_FILE)).ok()?;
+        let mut said = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, protocol::MAX_BYTES as u64 + 1), &mut said).ok()?;
+        Answer::parse(&said)
+    });
+    // It is no part of the result.
+    std::fs::remove_file(out.join(protocol::ANSWER_FILE)).ok();
+    Ok(VmResult { out_dir: out, guest_exit, guest_log, answer })
 }
 
 fn launch_jail(cfg: &Config, job_id: &str, job_dir: &Path, timeout: u64) -> Result<(), String> {
@@ -908,13 +965,13 @@ printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/seen\"
 
     #[test]
     fn test_guest_cmd_keeps_the_build_status() {
-        assert_eq!(guest_cmd(false, false), b"exec /bin/bash /run/ctl/build.sh");
-        let c = String::from_utf8_lossy(&guest_cmd(true, false)).to_string();
+        assert_eq!(guest_cmd(None, false, false), b"exec /bin/bash /run/ctl/build.sh");
+        let c = String::from_utf8_lossy(&guest_cmd(None, true, false)).to_string();
         assert!(c.starts_with("/bin/bash /run/ctl/build.sh || exit $?;"), "{}", c);
         assert!(c.ends_with("exit 0"), "{}", c);
         // Link rules: prepared before the build (a failure stops the run),
         // libraries listed after a successful build, before the time travel.
-        let c = String::from_utf8_lossy(&guest_cmd(true, true)).to_string();
+        let c = String::from_utf8_lossy(&guest_cmd(None, true, true)).to_string();
         assert_eq!(
             c,
             "/bin/bash /run/ctl/ext-link.sh prepare || exit $?; /bin/bash /run/ctl/build.sh || exit $?; \
@@ -1085,6 +1142,7 @@ printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/seen\"
                 timeout_secs: 300,
                 time_travel: None,
                 ext_link: None,
+                request: None,
             }
         }
 
@@ -1210,6 +1268,7 @@ printf '%s\\n' \"$@\" > \"$(dirname \"$0\")/seen\"
                 timeout_secs: 600,
                 time_travel: Some(&tt),
                 ext_link: None,
+                request: None,
             },
         )
         .expect("vm build");

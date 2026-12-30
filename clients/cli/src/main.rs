@@ -11,6 +11,7 @@ use koval_client::{text, tr, ApiClient, Config};
 use std::io::IsTerminal;
 use std::time::{Duration, Instant};
 
+mod approve;
 mod archive;
 mod computer;
 mod download;
@@ -84,6 +85,10 @@ enum Commands {
     },
     /// Close the administrator's part
     Lock,
+    /// Approve a dangerous act with the key of this computer, or refuse it. Needs a terminal
+    Approve(approve::ApproveArgs),
+    /// Ask for a dangerous act, and wait for its end
+    Act(approve::ActArgs),
     /// Track and inspect compilation job histories
     Job(JobArgs),
     /// Manage active webhook notification endpoints
@@ -1348,7 +1353,9 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
                 }
             }
         }
-        Commands::Unlock { read_only } => helper::unlock(&config, &unsigned(&config, &tokens)?, agent, read_only).map_err(tty::pass_on_interrupt)?,
+        Commands::Unlock { read_only } => helper::unlock(&config, &unsigned(&config, &tokens)?, &client(&config, &tokens)?, agent, read_only).map_err(tty::pass_on_interrupt)?,
+        Commands::Approve(a) => approve::approve(&config, &client(&config, &tokens)?, unsigned(&config, &tokens)?, agent, a).map_err(tty::pass_on_interrupt)?,
+        Commands::Act(a) => approve::act(&client(&config, &tokens)?, &unsigned(&config, &tokens)?, a.command)?,
         Commands::Lock => helper::lock(&config, client(&config, &tokens).ok().as_ref())?,
         Commands::Computer(c) => computer::run(&config, &client(&config, &tokens)?, agent, c.command)?,
         Commands::InstallCode { project, git_ref, list, withdraw } => {
@@ -1437,7 +1444,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
         }
         Commands::Admin(a) => {
             let adminplugin::AdminSubcommands::Plugin(p) = a.command;
-            adminplugin::run(client(&config, &tokens)?, p.command)?.into()
+            adminplugin::run(client(&config, &tokens)?, p.command)?
         }
         Commands::Guard(g) => guard::run(client(&config, &tokens)?, g.command)?.into(),
         Commands::Build { request, wait, output, log } => {
@@ -1463,7 +1470,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
         Commands::Login { accept_new_issuer } => login(agent, &mut config, accept_new_issuer)?,
         Commands::Logout => {
             // While the sign-in still holds. What fails here does not keep it.
-            let _ = helper::lock(&config, client(&config, &tokens).ok().as_ref());
+            helper::lock_all(&config, client(&config, &tokens).ok().as_ref());
             let had = oidc::logout(&oidc::http_client()?, &oidc::session_path())?;
             Output::LoggedOut { had_session: had }
         }
@@ -1517,6 +1524,13 @@ fn main() {
             if let Output::Guard(said) = &out {
                 std::process::exit(said.exit_code());
             }
+            // Asked for is not done: 13, as for a job that is not finished.
+            if let Output::ActAsked(_) = &out {
+                std::process::exit(ExitCode::Pending.code());
+            }
+            if let Output::ActEnded(e) = &out {
+                std::process::exit(e.exit.code());
+            }
             if let Output::Log(done) = &out {
                 std::process::exit(done.exit_code());
             }
@@ -1525,7 +1539,7 @@ fn main() {
         Err(e) => {
             // The provider does not renew the sign-in: nothing is signed for it.
             if e.code == ErrorCode::LoginRequired {
-                let _ = Config::load().map(|c| helper::lock(&c, None));
+                let _ = Config::load().map(|c| helper::lock_all(&c, None));
             }
             renderer.emit_error(&e);
             std::process::exit(e.exit().code());

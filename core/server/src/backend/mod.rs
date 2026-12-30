@@ -46,17 +46,26 @@ pub enum Flags {
     RustFlags,
 }
 
+impl Flags {
+    pub fn of(language: &Language) -> Flags {
+        match language.flags.as_str() {
+            "cflags" => Flags::CFlags,
+            _ => Flags::RustFlags,
+        }
+    }
+}
+
 /// What a language's `detect` list says about a checkout.
-pub enum Hit {
+pub enum Hit<'a> {
     None,
     /// The first file of the list that is there.
-    Build(&'static str),
+    Build(&'a str),
     /// The same, when the list says why such a project is not built.
     Refuse(String),
 }
 
 /// The first entry of `detect` whose file is in the checkout.
-pub fn first_hit(src: &Path, language: &'static Language) -> Result<Hit, String> {
+pub fn first_hit<'a>(src: &Path, language: &'a Language) -> Result<Hit<'a>, String> {
     for d in &language.detect {
         if crate::worker::read_project_file(&src.join(&d.file))?.is_some() {
             return Ok(match &d.refuse {
@@ -108,22 +117,34 @@ pub fn takes_build_options(src: &Path) -> bool {
     std::fs::symlink_metadata(src.join("Cargo.toml")).is_err()
 }
 
-/// Picks the backend for a checkout: the first language whose `detect` list
-/// names a file that is there, Rust (`Cargo.toml`) before C/C++. A refusal of
-/// one language counts only when no language builds. A tree nobody knows is an
-/// error naming what was looked for.
-pub fn select(
-    src: &Path,
-    binary: Option<&str>,
-    package: Option<&str>,
-) -> Result<(&'static dyn BuildBackend, Detection), String> {
+/// [`select_from`] the built-in languages.
+#[cfg(test)]
+pub fn select(src: &Path, binary: Option<&str>, package: Option<&str>) -> Result<(&'static dyn BuildBackend, Detection), String> {
+    let found = select_from(&all().map(|b| (b, b.language())), src, binary, package)?;
+    Ok((all()[found.0], found.1()?))
+}
+
+/// What a language that was found makes of the project: asked apart, because
+/// whether this server builds the language at all is said before.
+type Detect<'a> = Box<dyn FnOnce() -> Result<Detection, String> + 'a>;
+
+/// Picks the language for a checkout, by its place in `languages`: the first
+/// whose `detect` list names a file that is there. A refusal of one language
+/// counts only when no language builds. A tree nobody knows is an error naming
+/// what was looked for.
+pub fn select_from<'a>(
+    languages: &[(&'static dyn BuildBackend, &'a Language)],
+    src: &'a Path,
+    binary: Option<&'a str>,
+    package: Option<&'a str>,
+) -> Result<(usize, Detect<'a>), String> {
     let mut refused = None;
-    for backend in all() {
-        match first_hit(src, backend.language())? {
+    for (at, &(backend, language)) in languages.iter().enumerate() {
+        match first_hit(src, language)? {
             // A hit is final, with its errors (bad `binary`, unparsable manifest).
             Hit::Build(file) => {
-                let found = backend.detect(src, binary, package)?;
-                return Ok((backend, found.ok_or_else(|| format!("{file} not found in project repository root"))?));
+                let detect = move || backend.detect(src, file, binary, package)?.ok_or_else(|| format!("{file} not found in project repository root"));
+                return Ok((at, Box::new(detect)));
             }
             Hit::Refuse(why) => {
                 refused.get_or_insert(why);
@@ -132,7 +153,8 @@ pub fn select(
         }
     }
     Err(refused.unwrap_or_else(|| {
-        "No supported project found in project repository root (looked for Cargo.toml, CMakeLists.txt, meson.build, configure, Makefile)".to_string()
+        let files: Vec<&str> = languages.iter().flat_map(|(_, l)| l.detect.iter().map(|d| d.file.as_str())).collect();
+        format!("No supported project found in project repository root (looked for {})", files.join(", "))
     }))
 }
 
@@ -202,7 +224,8 @@ pub trait BuildBackend: Send + Sync {
         Ok(None)
     }
     /// What the flags add to the cache key beyond themselves, under `cflags`.
-    fn flags_key_suffix(&self, _target: Option<&str>, _hardware: &schema::HardwareProfile) -> Result<String, String> {
+    /// `own_script`: the server's guest script builds, not a plugin's program.
+    fn flags_key_suffix(&self, _target: Option<&str>, _hardware: &schema::HardwareProfile, _own_script: bool) -> Result<String, String> {
         Ok(String::new())
     }
     /// Flags the language puts in front of all others in every compiler call.
@@ -235,18 +258,13 @@ pub trait BuildBackend: Send + Sync {
         }
         Err("cmake_args are only supported for C/C++ projects built with CMake, not for this project".to_string())
     }
-    /// How flags reach the compiler.
-    fn flags(&self) -> Flags {
-        match self.language().flags.as_str() {
-            "cflags" => Flags::CFlags,
-            _ => Flags::RustFlags,
-        }
-    }
+    /// `file`: the one of the language's `detect` list that was found.
     /// `Ok(None)` when the tree is not a project of this backend, `Err` when
     /// it is but the request cannot be satisfied.
     fn detect(
         &self,
         src: &Path,
+        file: &str,
         binary: Option<&str>,
         package: Option<&str>,
     ) -> Result<Option<Detection>, String>;
@@ -286,14 +304,10 @@ mod tests {
         koval_plugin_format::manifest::Manifest::parse(&bytes).map(|_| ()).map_err(|e| e.to_string())
     }
 
+    /// The example is the manifest of `plugins/c` (`scripts/check-c-plugin.py`).
     #[test]
-    fn the_c_description_differs_from_the_example_manifest_only_as_listed() {
-        let mut ours = c::CBackend.language().clone();
-        // 1. GNU make's other two file names.
-        ours.detect.retain(|d| d.file != "makefile" && d.file != "GNUmakefile");
-        // 2. The refusal says more than the example's.
-        ours.detect[1].refuse = Some("Meson projects are not supported yet.".to_string());
-        assert_eq!(serde_json::to_value(&ours).unwrap(), example("c")["language"]);
+    fn the_c_description_is_that_of_the_manifest() {
+        assert_eq!(serde_json::to_value(c::CBackend.language()).unwrap(), example("c")["language"]);
         manifest_takes(c::CBackend.language()).unwrap();
     }
 

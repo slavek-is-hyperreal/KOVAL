@@ -481,7 +481,7 @@ fails with `KV-V0001` (exit 20); each comparison is a `statement.job`,
 
 `koval plugin keygen|pack|sign|check` make, sign and examine `.kovalplugin` files. They work on local files and need no server, token or configuration. How they work and what `check` cannot find: [plugins.md](plugins.md#making-and-examining-a-package-koval-plugin).
 
-`koval admin plugin` works on the plugins of the server. What is dangerous there is only asked for: the answer (`act_asked`) says that nothing has happened yet, and a person approves it in KOVAL ([frontends.md](frontends.md)). Neither `--json` nor a pipe confirms anything.
+`koval admin plugin` works on the plugins of the server. What is dangerous there is only asked for: the answer (`act_asked`) says that nothing has happened yet and `koval` ends with exit 13; the person approves it with `koval approve NUMBER` ([second-factor.md](second-factor.md#dangerous-acts)). Neither `--json` nor a pipe confirms anything.
 
 `koval job download` refuses the result of a build in which a plugin took part that is blocked now (`details.reason` is `blocked_plugin`). `--accept-blocked` takes it all the same, for this one job; the server writes that into its event log.
 
@@ -544,7 +544,7 @@ The CLI has two renderers over the same typed data (`koval-client`): human outpu
 | 10 | infra | yes | Server error, network error, unparsable response |
 | 11 | rate_limited | yes | Too many requests (429) |
 | 12 | timeout | yes | Client timeout elapsed; the job may still run. For `plan`: the server's deadline passed, nothing runs |
-| 13 | pending | yes | Not finished yet (`job download`) |
+| 13 | pending | yes | Not finished yet (`job download`), or asked for and not approved yet (`act ask`, `act wait`, `admin plugin`) |
 | 14 | cancelled | no | The job was cancelled (`build --wait`, `job wait`, `job log --follow`) |
 | 20 | verify_failed | no | Signature or digest verification failed, or the signed statement is not for what was required; `plugin check`: errors |
 | 21 | not_judged | no | `plugin check`: a part of the package was not looked at or cannot be judged |
@@ -582,6 +582,9 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `computer remove` | `<id>` | Removes one of your computers; needs `koval unlock`. The last one of the last administrator stays. |
 | `unlock` | `[--read-only]` | Opens the administrator's part with the key of this computer ([second-factor.md](second-factor.md#the-administrators-part)); needs a terminal. |
 | `lock` | *(none)* | Closes it. |
+| `approve` | `[<number>] [--refuse \| --not-mine]` | Lists what waits for you, or decides about one dangerous act; needs a terminal ([second-factor.md](second-factor.md#dangerous-acts)). |
+| `act ask` | `<act> <object> [--values <json>]` | Asks for a dangerous act ([frontends.md](frontends.md)); exit 13: nothing has happened yet. |
+| `act wait` | `<number> [--timeout <s>]` | Waits for its end; exit 0, 5, 12, 1 or 13. |
 | `token list` | *(none)* | Lists the users and service accounts, blocked ones too, and a live break-glass token (admin). |
 | `token restore` | `<id>` | Unblocks an account blocked by `token delete` (admin). |
 | `token delete` | `<id>` | Blocks an account, or ends a break-glass token (admin). |
