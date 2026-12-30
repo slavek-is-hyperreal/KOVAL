@@ -297,7 +297,7 @@ fn what_was_built_is_compared_with_every_new_copy() {
     publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));
     let sent = c.tick();
     assert_eq!(sent.len(), 1);
-    let e = &sent[0].event;
+    let e: schema::guard::GuardAlertEvent = serde_json::from_value(sent[0].body.clone()).unwrap();
     assert_eq!((e.event.as_str(), e.count, e.alerts[0].finding.id.as_str(), e.alerts[0].builds[0].job.as_str()), ("guard.alert", 1, "RUSTSEC-2026-0707", id.as_str()));
     assert!(e.alerts[0].id.starts_with("GA-") && e.alerts[0].id.len() == 11);
     assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), None)]);
@@ -714,4 +714,160 @@ fn what_only_tests_use_warns_under_deny() {
     assert!(error.starts_with("KV-G0002"), "{error}");
     let (report, error) = run(("evilcrate", "0.1.0"), "[dev-dependencies]\nevilcrate = \"0.1\"\n");
     assert!(error.starts_with("KV-G0001") && report.findings[0].tests_only, "{error}");
+}
+
+/// A build or an exception of one person is no work on the builds of others, and
+/// the time that everybody may read does not move with it.
+#[test]
+fn a_change_of_one_program_compares_only_that_one() {
+    let c = case(Policy::Warn, NOT_YET);
+    let (mine, other) = (project(&c.dir.0, &[VULNERABLE], ""), project(&c.dir.0, &[FIXED], ""));
+    let id = c.built(&mine);
+    c.tick();
+    let at = c.guard.compared_at();
+    assert!(at.is_some());
+    // A mark that a comparison of this program would replace.
+    let conn = &c.server.state.conn;
+    conn.lock().unwrap().execute("UPDATE guard_jobs SET now_report = NULL, report = REPLACE(report, '\"none_known\"', '\"found\"') WHERE job_id = ?1", [&id]).unwrap();
+    let touched = || -> bool { conn.lock().unwrap().query_row("SELECT now_report IS NOT NULL FROM guard_jobs WHERE job_id = ?1", [&id], |r| r.get(0)).unwrap() };
+    c.built(&other);
+    c.tick();
+    let e = Exception { advisory: "RUSTSEC-2026-0707".into(), component: "fips204".into(), version: "0.5.1".into(), reason: "not on our target".into(), until: crate::clock::today(), by_admin: false };
+    let mine = store::program(&mine, None, None);
+    // Of another person for the same program: it does not hold here either.
+    exceptions::add(&conn.lock().unwrap(), 2, &mine, &e).unwrap();
+    c.tick();
+    assert!(!touched());
+    assert_eq!(c.guard.compared_at(), at);
+    exceptions::add(&conn.lock().unwrap(), c.server.token, &mine, &e).unwrap();
+    c.tick();
+    assert!(touched());
+    assert_eq!(c.guard.compared_at(), at);
+    publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));
+    c.tick();
+    assert_ne!(c.guard.compared_at(), at);
+}
+
+/// What the source takes back goes to the webhooks of administrators, once, and
+/// to nobody else.
+#[test]
+fn administrators_get_a_message_when_a_finding_is_taken_back() {
+    let c = case(Policy::Warn, KNOWN);
+    let conn = &c.server.state.conn;
+    for (who, url) in [(c.server.token, "https://hook.invalid/alice"), (2, "https://hook.invalid/bob")] {
+        crate::db::insert_webhook(&conn.lock().unwrap(), who, url, &"s".repeat(32), "t").unwrap();
+    }
+    c.built(&project(&c.dir.0, &[VULNERABLE], ""));
+    c.tick();
+    let admin = |yes: bool| conn.lock().unwrap().execute("UPDATE tokens SET kind = ?1 WHERE id = 2", [if yes { "break_glass" } else { "test" }]).unwrap();
+    admin(true);
+    publish(&c.dir.0, &rewritten(&c.dir.0));
+    let sent = c.tick();
+    assert_eq!(sent.len(), 1);
+    assert_eq!((sent[0].hooks.len(), sent[0].hooks[0].0.as_str()), (1, "https://hook.invalid/bob"));
+    let b = &sent[0].body;
+    assert_eq!((b["event"].as_str(), b["count"].as_u64(), b["findings"][0]["id"].as_str()), (Some("guard.taken_back"), Some(1), Some("RUSTSEC-2026-0707")), "{b}");
+    assert!(c.tick().is_empty());
+    publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));
+    c.tick();
+    // Nobody is one: nothing is sent, and it is still shown.
+    admin(false);
+    publish(&c.dir.0, &rewritten(&c.dir.0));
+    assert!(c.tick().is_empty());
+    assert_eq!(known::taken_back(&conn.lock().unwrap()).unwrap().len(), 1);
+}
+
+/// Old lists go, but never that of the newest build: an alert hangs on it.
+#[test]
+fn old_lists_are_removed_and_the_newest_builds_stay() {
+    let c = case(Policy::Warn, KNOWN);
+    let conn = &c.server.state.conn;
+    let url = project(&c.dir.0, &[VULNERABLE], "");
+    let (first, failed, newest) = (c.built(&url), c.run(&url, json!({})).0, c.built(&url));
+    let other = c.built(&project(&c.dir.0, &[FIXED], ""));
+    c.tick();
+    let count = |sql: &str| -> i64 { conn.lock().unwrap().query_row(sql, [], |r| r.get(0)).unwrap() };
+    let at = |job: &str, days: i64| conn.lock().unwrap().execute("UPDATE jobs SET finished_at = ?2 WHERE id = ?1", [job, &crate::clock::stored(crate::clock::now() - crate::clock::secs(86_400 * days))]).unwrap();
+    for (job, days) in [(&first, 400), (&failed, 399), (&newest, 398), (&other, 500)] {
+        at(job, days);
+    }
+    assert_eq!(alerts::clean_up(conn, crate::clock::now()).unwrap(), 2);
+    let left = |job: &str| store::reports(&conn.lock().unwrap(), job).unwrap().is_some();
+    assert_eq!([&first, &failed, &newest, &other].map(|j| left(j)), [false, false, true, true]);
+    assert_eq!(count("SELECT COUNT(*) FROM guard_lists"), 2);
+    c.tick();
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), None)], "the alert stays open");
+    // A young one stays though it was replaced; a list that nobody has goes.
+    let young = c.built(&url);
+    c.built(&url);
+    at(&young, 10);
+    assert_eq!(alerts::clean_up(conn, crate::clock::now()).unwrap(), 1, "only the one from before");
+    assert!(left(&young) && !left(&newest));
+    conn.lock().unwrap().execute("UPDATE guard_alerts SET closed_at = '2020-01-01T00:00:00+00:00'", []).unwrap();
+    alerts::clean_up(conn, crate::clock::now()).unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM guard_alerts"), 0);
+}
+
+/// `KOVAL_GUARD_MANY=5000`: how long a comparison of so many builds takes, and
+/// for how long at a time the database is held.
+#[test]
+#[ignore = "a measurement"]
+fn many_builds() {
+    let Some(n) = std::env::var("KOVAL_GUARD_MANY").ok().and_then(|n| n.parse::<usize>().ok()) else { return };
+    let c = case(Policy::Warn, NOT_YET);
+    let conn = c.server.state.conn.clone();
+    let first = c.built(&project(&c.dir.0, &[VULNERABLE], ""));
+    let programs = 200;
+    {
+        let conn = conn.lock().unwrap();
+        // 400 parts each, one list for ten builds.
+        let list: Vec<Component> = (0..400).map(|i| Component { tests_only: false, name: format!("crate-{i}"), version: Some("1.0.0".into()), source: Source::CratesIo }).collect();
+        let columns = |t: &str| -> Vec<String> { conn.prepare(&format!("SELECT name FROM pragma_table_info('{t}')")).unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap() };
+        let (jobs, guard) = (columns("jobs"), columns("guard_jobs"));
+        let copy = |table: &str, all: &[String], change: &[(&str, String)], key: &str| {
+            let values: Vec<String> = all.iter().map(|c| change.iter().find(|x| x.0 == c).map_or_else(|| c.clone(), |x| format!("'{}'", x.1))).collect();
+            conn.execute(&format!("INSERT INTO {table} ({}) SELECT {} FROM {table} WHERE {key} = '{first}'", all.join(","), values.join(",")), []).unwrap();
+        };
+        conn.execute_batch("BEGIN").unwrap();
+        for i in 0..n {
+            let mut parts = list.clone();
+            parts[0] = Component { tests_only: false, name: "fips204".into(), version: Some("0.5.1".into()), source: Source::CratesIo };
+            parts[1].version = Some(format!("1.0.{}", i / 10));
+            let text = serde_json::to_string(&parts).unwrap();
+            conn.execute("INSERT OR IGNORE INTO guard_lists (digest, components) VALUES (?1, ?2)", rusqlite::params![format!("list-{}", i / 10), text]).unwrap();
+            copy("jobs", &jobs, &[("id", format!("job-{i}"))], "id");
+            copy("guard_jobs", &guard, &[("job_id", format!("job-{i}")), ("project", format!("https://example.org/p{}", i % programs)), ("list", format!("list-{}", i / 10))], "job_id");
+        }
+        conn.execute_batch("COMMIT").unwrap();
+    }
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let waiting = std::thread::spawn({
+        let (conn, done) = (conn.clone(), done.clone());
+        move || {
+            let mut longest = std::time::Duration::ZERO;
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                let start = std::time::Instant::now();
+                drop(conn.lock().unwrap());
+                longest = longest.max(start.elapsed());
+                std::thread::sleep(std::time::Duration::from_micros(200));
+            }
+            longest
+        }
+    });
+    let timed = |what: &str| {
+        let start = std::time::Instant::now();
+        c.tick();
+        println!("MANY {n} builds, {what}: {:?}", start.elapsed());
+    };
+    timed("the first comparison");
+    timed("nothing new");
+    publish(&c.dir.0, &copy(&c.dir.0, KNOWN, 0));
+    timed("new data");
+    c.built(&project(&c.dir.0, &[FIXED], ""));
+    timed("one more build of another program");
+    conn.lock().unwrap().execute("UPDATE jobs SET finished_at = '2020-01-01T00:00:00+00:00' WHERE id LIKE 'job-%'", []).unwrap();
+    let start = std::time::Instant::now();
+    println!("MANY removed {} old ones: {:?}", alerts::clean_up(&conn, crate::clock::now()).unwrap(), start.elapsed());
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    println!("MANY the longest wait for the database: {:?}", waiting.join().unwrap());
 }

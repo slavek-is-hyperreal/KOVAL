@@ -221,7 +221,7 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
     let koval = Router::new()
         .route("/auth/config", get(move || async move { Json(json!({"schema": 1, "mode": "oidc", "issuer": issuer, "audience": "a", "cli_client_id": "c"})) }))
         .route("/whoami", get(|h: HeaderMap| async move {
-            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { json!({"audit.read": "all"}) }})))
+            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { json!({"audit.read": "all", "job.read": "all", "guard.allow": if u == "alice" { "all" } else { "none" }}) }})))
         }))
         .route("/jobs", get(|State(w): W, h: HeaderMap| async move {
             user(&h).map(|u| Json(if u == "bob" { json!([]) } else {
@@ -249,6 +249,29 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
             user(&h).map(|_| Json(json!({"schema": 1, "policy": "warn", "database": {"state": "ok", "stale": true, "fetched_at": "2026-12-20T10:00:00Z", "age_days": 5, "max_age_days": 3,
                 "entries": {"crates.io": 3366}, "unreadable": 0, "incomplete": []},
                 "last_update": {"tried_at": "2026-12-25T10:00:00Z", "ok": false, "problems": ["network: no route"]}, "builds_compared_at": null, "builds_without_list": 2, "open_alerts": 1})))
+        }))
+        .route("/admin/guard/alerts", get(|State(w): W, h: HeaderMap| async move {
+            admin(&w, &h).map(|_| Json(json!([{"id": "GA-0000beef", "state": "open", "project": "https://example.org/b/tool", "opened_at": "t", "owner": "8 oidc:bob", "builds": [],
+                "finding": {"component": "h2", "version": "0.4.1", "id": "RUSTSEC-2024-0003", "aliases": [], "kind": "vulnerability", "severity": "high", "summary": "x", "fixed": [],
+                    "update_to": null, "possible": false, "refuses": false, "url": "u"}}])))
+        }))
+        .route("/guard/exceptions", post(|State(w): W, h: HeaderMap, Json(b): Json<Value>| async move {
+            let who = user(&h).unwrap();
+            w.calls.lock().unwrap().push(format!("POST /guard/exceptions {b}"));
+            match (who, b["reason"].as_str().unwrap().len()) {
+                ("bob", _) => refuse(403, "KV-G0003", "the right guard.allow:own is missing"),
+                (_, 0..=9) => refuse(400, "KV-U0004", "guard: an exception needs a reason of 10 to 200 characters, in one line"),
+                _ => (StatusCode::CREATED, Json(json!({"id": 1, "project": b["project"], "advisory": b["advisory"], "component": b["component"], "version": b["version"], "reason": b["reason"],
+                    "until": b["until"], "made_at": "t", "by_admin": false, "active": true}))).into_response(),
+            }
+        }))
+        .route("/plan", post(|State(w): W, h: HeaderMap, Json(b): Json<Value>| async move {
+            user(&h).unwrap();
+            w.calls.lock().unwrap().push(format!("POST /plan {} {}", b["project"].as_str().unwrap(), b["git_ref"].as_str().unwrap()));
+            let mut plan = serde_json::to_value(schema::plan::BuildPlan::default()).unwrap();
+            plan["commit"] = json!("0123456789abcdef");
+            plan["guard"] = serde_json::to_value(schema::guard::GuardReport { verdict: "none_known".into(), policy: "warn".into(), compared: 12, ..Default::default() }).unwrap();
+            Json(plan)
         }))
         .route("/guard/alerts", get(|h: HeaderMap| async move {
             user(&h).map(|_| Json(json!([{"id": "GA-0123abcd", "state": "open", "project": "https://example.org/a/widget", "opened_at": "t", "builds": [{"job": ID, "git_ref": "main", "commit": null, "target": null, "machine": "m", "finished_at": "2026-12-19T10:00:00Z"}],
@@ -362,6 +385,60 @@ async fn the_guard_screen_shows_alerts_and_old_data() {
     let s = r.click(1, "logout", json!({})).await;
     assert_eq!((&s["gd_alerts"], &s["gd_facts"]), (&json!([]), &json!("")));
     assert_eq!(r.click(2, "guard", json!({})).await["authed"], false);
+}
+
+/// The newest commit is compared, an advisory accepted with a day and a reason,
+/// in the reader's language.
+#[tokio::test]
+async fn an_alert_is_checked_again_and_allowed_for_a_time() {
+    let r = rig(true).await;
+    r.login(1, "secret-alice").await;
+    r.click(1, "guard", json!({})).await;
+    let s = r.click(1, "gd_pick:GA-0123abcd", json!({})).await;
+    assert_eq!((&s["gd_can_allow"], &s["gd_l_check"]), (&json!(true), &json!("Check newest commit")));
+    let s = r.click(1, "gd_check", json!({})).await;
+    let said = s["gd_said"].as_str().unwrap();
+    assert!(said.contains("0123456789ab") && said.contains("12 parts"), "{said}");
+    assert!(r.world.calls.lock().unwrap().contains(&"POST /plan https://example.org/a/widget main".to_string()));
+    let s = r.click(1, "gd_form", json!({})).await;
+    assert!(s["gd_view"] == "allow" && s["gd_until"].as_str().unwrap().len() == 10, "{s:?}");
+    // What KOVAL refuses leaves the form open.
+    let s = r.click(1, "gd_allow", json!({"gd_until": "2027-01-10", "gd_reason": "short"})).await;
+    assert!(s["gd_view"] == "allow" && s["error"].as_str().unwrap().contains("10 to 200"), "{s:?}");
+    assert_eq!(r.click(1, "gd_allow", json!({"gd_until": "", "gd_reason": ""})).await["error"], "Give the last day and the reason.");
+    let s = r.click(1, "gd_allow", json!({"gd_until": "2027-01-10", "gd_reason": "not on our target"})).await;
+    assert!(s["gd_view"] == "one" && s["gd_said"].as_str().unwrap().contains("2027-01-10") && s["error"] == "", "{s:?}");
+    let calls = r.world.calls.lock().unwrap().clone();
+    let sent: Value = serde_json::from_str(calls.last().unwrap().strip_prefix("POST /guard/exceptions ").unwrap()).unwrap();
+    assert_eq!((&sent["component"], &sent["version"], &sent["advisory"], &sent["project"]), (&json!("lettre"), &json!("0.11.23"), &json!("RUSTSEC-2026-0560"), &json!("https://example.org/a/widget")));
+    let s = r.click(1, "gd_lang", json!({})).await;
+    assert!(s["gd_l_lang"] == "English" && s["gd_said"].as_str().unwrap().contains("Dozwolone"), "{s:?}");
+    // Everybody's, with whose it is.
+    let s = r.click(1, "gd_all", json!({})).await;
+    assert_eq!((&s["gd_table"], &s["gd_alerts"][0]["cells"][3]["t"]), (&json!("pl_all"), &json!("8 oidc:bob")));
+    let s = r.click(1, "gd_pick:GA-0000beef.8", json!({})).await;
+    assert_eq!((&s["gd_can_allow"], &s["gd_can_all"]), (&json!(false), &json!(true)));
+    assert_eq!(r.click(1, "gd_own", json!({})).await["gd_alerts"][0]["id"], "GA-0123abcd");
+    // Bob may look and has none of the buttons; the server's word counts anyway.
+    r.login(2, "secret-bob").await;
+    let s = r.click(2, "guard", json!({})).await;
+    assert_eq!(s["gd_can_everybody"], json!(false));
+    let s = r.click(2, "gd_all", json!({})).await;
+    assert_eq!(s["gd_alerts"][0]["id"], "GA-0123abcd", "only his own");
+    r.click(2, "gd_pick:GA-0123abcd", json!({})).await;
+    assert_eq!(r.click(2, "gd_form", json!({})).await["gd_view"], "one");
+    let s = r.click(2, "gd_allow", json!({"gd_until": "2027-01-10", "gd_reason": "not on our target"})).await;
+    assert!(s["error"].as_str().unwrap().contains("KV-G0003"), "{s:?}");
+}
+
+/// Square corners everywhere (owner, December 2026), and a row of buttons fits.
+#[test]
+fn the_page_has_square_corners_and_the_guard_buttons_fit() {
+    assert!(!include_str!("../pages/panel.thtml").contains("rounded"));
+    for (rows, other) in [(vec!["< Back", "Check newest commit", "Allow until..."], "Polski"), (vec!["< Wróć", "Sprawdź najnowszy commit", "Dozwól do..."], "English")] {
+        let width: usize = 1 + rows.iter().chain([&other]).map(|w| w.chars().count() + 5).sum::<usize>();
+        assert!(width <= 80, "{width}");
+    }
 }
 
 #[tokio::test]

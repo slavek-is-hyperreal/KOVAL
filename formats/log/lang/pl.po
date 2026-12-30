@@ -445,6 +445,10 @@ msgid "the source no longer says what it said about a part that is used here: {i
 msgstr "źródło nie mówi już tego, co mówiło o części używanej tutaj: {id}"
 
 #: formats/log/src/tell.rs
+msgid "the server's own images have a known vulnerability with a repair: {id}"
+msgstr "obrazy samego serwera mają znaną podatność z gotową poprawką: {id}"
+
+#: formats/log/src/tell.rs
 msgid "a known advisory was accepted for a time (exception {id})"
 msgstr "dopuszczono na jakiś czas znane ostrzeżenie (wyjątek {id})"
 
