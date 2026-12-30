@@ -143,7 +143,8 @@ entries are not signed, so the trust is https to the bucket of OSV, and two thin
   may read the builds of others, for 30 days, in the event log and by webhook to administrators (`guard.taken_back`). Read the advisory at its address and compare.
 
   Of one advisory in one build at most 20 versions of the part are remembered, and of one account at most 5000 findings from builds that did not
-  end well (180 days; the server's own log says when that is reached). A finished build brings all of its own.
+  end well (the server's own log says when that is reached). A finished build brings all of its own. What no build here has had for 180 days is
+  forgotten.
 
 **What this cannot notice:** a small number of entries rewritten about parts that were never built here (the number is shown, not which), and data that were
 already false in the first copy. Entries of Debian are not counted.

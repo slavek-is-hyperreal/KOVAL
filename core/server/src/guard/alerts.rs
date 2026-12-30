@@ -465,8 +465,8 @@ pub fn clean_up(conn: &Mutex<Connection>, now: clock::Timestamp) -> Result<usize
     let conn = locked(conn);
     conn.execute("DELETE FROM guard_lists WHERE NOT EXISTS (SELECT 1 FROM guard_jobs WHERE list = digest)", [])?;
     conn.execute("DELETE FROM guard_alerts WHERE closed_at < ?1", [before(KEEP_CLOSED_DAYS)])?;
-    // What only builds brought that did not end well goes with their lists.
-    conn.execute("DELETE FROM guard_known WHERE gone_at < ?1 OR (brought_by IS NOT NULL AND seen_at < ?1)", [before(KEEP_DAYS)])?;
+    conn.execute("DELETE FROM guard_known WHERE gone_at < ?1", [before(KEEP_DAYS)])?;
+    known::forget(&conn, KEEP_DAYS)?;
     Ok(gone.len())
 }
 

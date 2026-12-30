@@ -922,6 +922,28 @@ fn one_crate_in_many_versions_is_one_problem_for_each_advisory() {
     assert_eq!(count(), 41 * rows, "a finished build brings all of its own");
 }
 
+/// What no build has had for half a year is forgotten; what the newest build has is
+/// seen again with all new data, and without new data nothing is forgotten.
+#[test]
+fn what_no_build_has_any_more_is_forgotten() {
+    let c = case(Policy::Warn, KNOWN);
+    let conn = &c.server.state.conn;
+    c.built(&project(&c.dir.0, &[VULNERABLE], ""));
+    c.tick();
+    let count = || -> i64 { conn.lock().unwrap().query_row("SELECT COUNT(*) FROM guard_known", [], |r| r.get(0)).unwrap() };
+    let ago = |days: i64| crate::clock::stored(crate::clock::now() - crate::clock::secs(86_400 * days));
+    conn.lock().unwrap().execute("INSERT INTO guard_known (part, advisory, finding, seen_at) SELECT 'x', advisory, finding, ?1 FROM guard_known", [ago(400)]).unwrap();
+    conn.lock().unwrap().execute("UPDATE guard_known SET seen_at = ?1 WHERE part <> 'x'", [ago(399)]).unwrap();
+    alerts::clean_up(conn, crate::clock::now()).unwrap();
+    assert_eq!(count(), 2, "nothing was looked at since");
+    let data = copy(&c.dir.0, &["RUSTSEC-2026-0707", "RUSTSEC-2099-0001", "RUSTSEC-2099-0002"], 0);
+    publish(&c.dir.0, &data);
+    c.tick();
+    alerts::clean_up(conn, crate::clock::now()).unwrap();
+    assert_eq!(count(), 1);
+    assert_eq!(c.alerts(), [("RUSTSEC-2026-0707".to_string(), None)]);
+}
+
 /// The clock stands days before the date of the data: nothing is over, nothing
 /// was taken back, and the comparison is made when the clock is right again.
 #[test]

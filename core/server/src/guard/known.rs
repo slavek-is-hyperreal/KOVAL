@@ -79,7 +79,7 @@ pub fn keep(conn: &Connection, parts: &[Known], by: Option<i64>) -> Result<(), r
                 continue;
             };
             // A finished build makes the row its own.
-            let (owned, seen) = (by.is_none() && o.brought, o.brought && o.seen_at.as_deref().is_none_or(|at| at < day_ago.as_str()));
+            let (owned, seen) = (by.is_none() && o.brought, o.seen_at.as_deref().is_none_or(|at| at < day_ago.as_str()));
             if o.text != text || o.gone || owned || seen {
                 conn.execute(
                     "UPDATE guard_known SET finding = ?3, gone_at = NULL, seen_at = ?4, brought_by = CASE WHEN ?5 THEN NULL ELSE brought_by END WHERE part = ?1 AND advisory = ?2",
@@ -114,6 +114,18 @@ pub fn was_about(conn: &Connection, finding: &GuardFinding, parts: &[&Component]
 /// Whether anything was found here about this very part.
 pub fn has(conn: &Connection, part: &Component) -> Result<bool, rusqlite::Error> {
     conn.prepare_cached("SELECT 1 FROM guard_known WHERE part = ?1")?.exists([json(part)?])
+}
+
+/// Removes what no build here has had for `days`: the newest builds are compared
+/// with all new data, so theirs is seen again and again. Counted back from the last
+/// time that anything was seen, for without new data nothing is.
+pub fn forget(conn: &Connection, days: i64) -> Result<(), rusqlite::Error> {
+    conn.execute("UPDATE guard_known SET seen_at = ?1 WHERE seen_at IS NULL", [clock::now_stored()])?;
+    let last: Option<String> = conn.query_row("SELECT MAX(seen_at) FROM guard_known", [], |r| r.get(0))?;
+    if let Some(last) = last.and_then(|l| clock::parse_stored(&l)) {
+        conn.execute("DELETE FROM guard_known WHERE seen_at < ?1", [clock::stored(last - clock::secs(86_400 * days))])?;
+    }
+    Ok(())
 }
 
 /// One row about a part.
