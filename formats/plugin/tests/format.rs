@@ -129,6 +129,11 @@ fn a_field_of_another_kind_is_refused() {
     });
     refused("doctor", "run without answer", |m| m["commands"] = json!(["scan"]));
     refused("c", "a drive file in a language", |m| push(&mut m["files"], file("x.squashfs", "drive")));
+    let drives = |n: usize| move |m: &mut Value| (0..n).for_each(|i| push(&mut m["files"], file(&format!("z{i:02}.squashfs"), "drive")));
+    refused("swarog", "more drives than there are LLVMs", drives(16));
+    let mut most = examples()["swarog"].clone();
+    drives(15)(&mut most);
+    parse(&most).unwrap();
     refused("swarog", "a root image in a pass", |m| push(&mut m["files"], file("rootfs.squashfs", "rootfs")));
 }
 

@@ -250,6 +250,8 @@ mod tests {
             (r#"pgo.rs"#, r#""rustc""#, r#"finds llvm-profdata; the merged profile is hashed"#),
             (r#"pgo.rs"#, r#""bwrap""#, r#"merges profiles; the merged profile is hashed"#),
             (r#"swarog.rs"#, r#"tool"#, r#"unsquashfs: reads the plugin identity, which is in the key"#),
+            (r#"guard/selfwatch.rs"#, r#"tool"#, r#"unsquashfs: names the packages of an image, for advisories"#),
+            (r#"guard/selfwatch.rs"#, r#"path"#, r#"`firecracker --version`, for people"#),
             (r#"isaguard.rs"#, r#"program"#, r#"the proof child: this same executable, through `prlimit` when the host has it"#),
             (r#"plugins/store.rs"#, r#"sandbox"#, r#"bwrap: isolates this same executable while it reads a plugin package or looks into it at its import, and unsquashfs while it reads the SWARog identity in a plugin's image; the plugin's digest and that identity are in the key"#),
             (r#"plugins/tests.rs"#, r#""bwrap""#, r#"only in a test: what the sandbox of the package reader hides"#),

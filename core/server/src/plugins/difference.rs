@@ -2,7 +2,7 @@
 //! reads this first, so nothing that differs may be missing: what has no
 //! field of its own here is named in `other`.
 
-use koval_plugin_format::manifest::{ManifestData, Scope};
+use koval_plugin_format::manifest::{Answer, ManifestData, Route, Scope};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,6 +20,8 @@ pub struct Difference {
     pub actions_wider: Vec<String>,
     /// New addresses of its interface, and those that answer in another way.
     pub routes_new: Vec<String>,
+    /// Addresses where a request runs the plugin and did not before.
+    pub routes_run_new: Vec<String>,
     pub files_new: Vec<String>,
     pub files_changed: Vec<String>,
     pub files_gone: Vec<String>,
@@ -63,6 +65,13 @@ pub fn difference(old: &ManifestData, new: &ManifestData) -> Difference {
     let fields: BTreeSet<&String> = old_parts.keys().chain(new_parts.keys()).collect();
     let other = fields.into_iter().filter(|f| !matches!(f.as_str(), "version" | "created" | "files") && old_parts.get(*f) != new_parts.get(*f)).cloned().collect();
 
+    // With what it answered before, when that is another way.
+    let before = |r: &Route| old.api.routes.iter().find(|o| (&o.method, &o.path) == (&r.method, &r.path)).map(|o| o.answer);
+    let route = |r: &Route| match before(r) {
+        Some(a) if a != r.answer => format!("{} {} ({} -> {})", r.method, r.path, a.word(), r.answer.word()),
+        _ => format!("{} {}", r.method, r.path),
+    };
+
     Difference {
         version: old.version.clone(),
         older: numbers(&new.version) < numbers(&old.version),
@@ -71,7 +80,8 @@ pub fn difference(old: &ManifestData, new: &ManifestData) -> Difference {
         actions_new: only_in(&actions(new), &actions(old)),
         actions_gone: only_in(&actions(old), &actions(new)),
         actions_wider: new.api.actions.iter().filter(|a| a.scope == Scope::All && old.api.actions.iter().any(|o| o.name == a.name && o.scope != Scope::All)).map(|a| a.name.clone()).collect(),
-        routes_new: new.api.routes.iter().filter(|r| !old.api.routes.contains(r)).map(|r| format!("{} {}", r.method, r.path)).collect(),
+        routes_new: new.api.routes.iter().filter(|r| !old.api.routes.contains(r)).map(route).collect(),
+        routes_run_new: new.api.routes.iter().filter(|r| r.answer == Answer::Run && before(r) != Some(Answer::Run)).map(route).collect(),
         files_new: only_in(&new_paths, &old_paths),
         files_changed: new_files.iter().filter(|(p, d)| old_files.get(*p).is_some_and(|o| o != *d)).map(|(p, _)| p.to_string()).collect(),
         files_gone: only_in(&old_paths, &new_paths),

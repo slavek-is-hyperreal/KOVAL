@@ -58,7 +58,7 @@ pub struct GuardDatabase {
     pub newest_at: Option<String>,
     /// Source to number of entries.
     pub entries: BTreeMap<String, usize>,
-    /// Sources that are here and not compared with anything yet.
+    /// Sources that builds are not compared with; Debian's are for `server`.
     #[serde(default)]
     pub held: BTreeMap<String, usize>,
     /// Entries that could not be read, and the first of them.
@@ -92,7 +92,8 @@ pub struct GuardFinding {
     pub fixed: Vec<String>,
     /// The version that ends every finding of this part that can be ended.
     pub update_to: Option<String>,
-    /// Only the name and version agree (a git dependency).
+    /// Only the name and version agree (a git dependency, or a crate that lies in
+    /// the project).
     pub possible: bool,
     pub refuses: bool,
     /// Only the tests of the project use this part (a dev-dependency): it does
@@ -206,9 +207,10 @@ pub struct GuardStatus {
     pub database: GuardDatabase,
     /// How the last run of the updater ended; `None`: it left no word.
     pub last_update: Option<GuardUpdate>,
-    /// When the stored builds were last compared with the data.
+    /// Since when the stored builds are compared with the present data.
     pub builds_compared_at: Option<String>,
-    /// Finished builds of the caller from before Guard: nothing is known of their parts.
+    /// Finished builds of the caller without a list of parts: from before Guard, or
+    /// old and replaced by newer ones.
     pub builds_without_list: usize,
     /// Open alerts of the caller.
     pub open_alerts: usize,
@@ -216,6 +218,61 @@ pub struct GuardStatus {
     /// the last 30 days or before, and new data no longer say of the same part.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub taken_back: Vec<GuardTakenBack>,
+    /// Only for those who may read the builds of others; `None` until the first look.
+    #[serde(default, skip_serializing_if = "none")]
+    pub server: Option<GuardServer>,
+}
+
+/// What the server itself runs: its build images, the kernel of the VMs,
+/// Firecracker, Rust.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuardServer {
+    pub checked_at: String,
+    pub database: GuardDatabase,
+    pub things: Vec<GuardServerThing>,
+    /// Packages compared.
+    pub compared: usize,
+    pub findings_count: usize,
+    /// Those for which a repair exists; at most 200.
+    pub findings: Vec<GuardServerFinding>,
+    /// Known, and Debian has not repaired them: a new image changes nothing.
+    pub without_repair: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuardServerThing {
+    /// `image_c`, `image_rust`, `rust`, `kernel` or `firecracker`.
+    pub what: String,
+    pub file: String,
+    pub version: Option<String>,
+    /// Packages in an image.
+    pub parts: usize,
+    /// `false`: only its version is told, the data here do not speak of it.
+    pub compared: bool,
+    /// Why an image could not be read.
+    #[serde(default, skip_serializing_if = "none")]
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuardServerFinding {
+    #[serde(flatten)]
+    pub finding: GuardFinding,
+    /// The images that have the part.
+    pub places: Vec<String>,
+    pub since: String,
+}
+
+/// The body of the webhook `guard.server_alert`, for administrators.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuardServerEvent {
+    pub schema: u32,
+    /// `guard.server_alert`
+    pub event: String,
+    pub sent_at: String,
+    /// The number of new ones; `findings` holds at most 50.
+    pub count: usize,
+    pub findings: Vec<GuardServerFinding>,
 }
 
 /// A finding that new data took back: the advisory was corrected, or somebody
@@ -263,6 +320,9 @@ pub struct GuardAlert {
     pub closed_why: Option<String>,
     /// The newest build for each machine and target that has the part.
     pub builds: Vec<GuardBuild>,
+    /// Only in the list of everybody's: the number and name of the account.
+    #[serde(default, skip_serializing_if = "none")]
+    pub owner: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -274,6 +334,18 @@ pub struct GuardBuild {
     /// The machine it was built for: the start of its profile's digest.
     pub machine: String,
     pub finished_at: Option<String>,
+}
+
+/// The body of the webhook `guard.taken_back`, for administrators.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GuardTakenBackEvent {
+    pub schema: u32,
+    /// `guard.taken_back`
+    pub event: String,
+    pub sent_at: String,
+    /// The number of them; `findings` holds at most 50.
+    pub count: usize,
+    pub findings: Vec<GuardTakenBack>,
 }
 
 /// The body of the webhook `guard.alert`: every alert that one comparison

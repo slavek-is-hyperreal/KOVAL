@@ -106,6 +106,11 @@ def agreement(major, cat, states, exempt=None):
             if mine == "refused" and any(x in why for x in BY_IMMEDIATE):
                 exempt["refused for some immediates only"] += 1
                 continue
+            # the probe's immediate (1: rounding down without _MM_FROUND_NO_EXC) is none the instruction has;
+            # clang without SWARog stops there with the same message (_mm_mask3_fmsub_round_ss)
+            if worst == "native" and mine == "not-covered" and all("Cannot select: intrinsic %" + r in why for r in rows):
+                exempt["an immediate that LLVM itself cannot compile"] += 1
+                continue
             if all((r, worst, mine) in DISAGREE for r in rows):
                 exempt["recorded disagreement"] += 1
                 continue
