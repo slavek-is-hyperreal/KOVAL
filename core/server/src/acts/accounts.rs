@@ -241,7 +241,11 @@ impl DangerousAct for AdminLock {
         let running = db::revoke_in(tx, id).map_err(|e| e.to_string())?;
         // Under the same lock, so that no job starts or ends in between. After
         // a crash the start ends the jobs that ran.
-        let at_once = move |conn: &Connection| stop_jobs(conn, running);
+        let factors = self.factors.clone();
+        let at_once = move |conn: &Connection| {
+            factors.blocked(id);
+            stop_jobs(conn, running);
+        };
         Ok(After { at_once: Some(Box::new(at_once)), later: None })
     }
 }

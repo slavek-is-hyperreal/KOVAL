@@ -130,18 +130,19 @@ async fn nothing_else_approves() {
     assert!(works(&n, eva));
 }
 
-/// With a part for reading each thing needs its own proof.
+/// A proof that is sent counts, whatever else is open.
 #[tokio::test]
 async fn each_proof_is_for_what_it_says() {
     let n = net().await;
-    let (a, eva) = (anna(&n, Level::ReadOnly).await, blocked(&n).await);
+    let (a, eva) = (anna(&n, Level::Full).await, blocked(&n).await);
+    let reading = open(&n, &a.key, "anna", Level::ReadOnly).await;
     let me = Person { issuer: &n.idp.issuer, subject: "anna" };
     let number = a.ask(&n, "rights.grant", eva).await;
     let wish = number.as_str();
     let (show, refuse, disown) = (Act::ShowText { wish, person: me }, Act::Refuse { wish, person: me }, Act::Disown { wish, person: me });
     for (path, right, wrong) in [("show", &show, &refuse), ("refuse", &refuse, &disown), ("disown", &disown, &refuse)] {
         let to = format!("/acts/{number}/{path}");
-        assert_eq!(a.post(&n, &to, json!({})).await.1["reason"], "no_factor");
+        assert_eq!(signed(&n, &reading, "POST", &to, &a.token, "{}").await.1["reason"], "read_only");
         for (act, ok) in [(wrong, false), (right, path != "disown")] {
             let proof = a.key.sign_act(act, ADDRESS, now()).unwrap();
             let (status, answer) = a.post(&n, &to, json!({"proof": {"computer": proof}})).await;
@@ -164,7 +165,7 @@ async fn each_proof_is_for_what_it_says() {
 async fn the_last_administrator_with_a_computer_is_not_blocked() {
     let n = net().await;
     let a = anna(&n, Level::Full).await;
-    let zoe = computer(&n, "zoe").await;
+    let zoes = open(&n, &computer(&n, "zoe").await, "zoe", Level::Full).await;
     // Bob has the role and no computer.
     n.send("GET", "/whoami", &admin(&n, "bob"), Value::Null).await;
     let me = Person { issuer: &n.idp.issuer, subject: "anna" };
@@ -176,7 +177,11 @@ async fn the_last_administrator_with_a_computer_is_not_blocked() {
     let proof = a.key.sign_act(&yes_to(&number, me, &shown), ADDRESS, now()).unwrap();
     assert_eq!(a.post(&n, &format!("/acts/{number}/approve"), body(&shown, &proof)).await.0, 200);
     assert!(!works(&n, n.row("zoe")));
-    drop(zoe);
+    // Unblocked, the part of before is not open.
+    let zoe = n.row("zoe") as i64;
+    crate::db::restore_principal(&n.conn.lock().unwrap(), zoe, "test", "2026-12-30T10:00:00+00:00").unwrap();
+    assert_eq!(signed(&n, &zoes, "GET", "/acts", &admin(&n, "zoe"), "").await.1["reason"], "part");
+    crate::db::revoke_token(&n.conn.lock().unwrap(), zoe).unwrap();
     let last = a.ask(&n, "admin.lock", n.row("anna")).await;
     let (_, no) = a.post(&n, &format!("/acts/{last}/show"), json!({})).await;
     assert!(no["reason"] == "impossible" && no["message"].as_str().unwrap().contains("last administrator"), "{no}");

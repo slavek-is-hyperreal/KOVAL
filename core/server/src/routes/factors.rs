@@ -11,7 +11,7 @@ use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::factors::{self, No};
+use crate::factors::{self, Door, No, Room};
 use crate::rights::Caller;
 use crate::routes::AppState;
 use crate::parts::{self, NotSigned, Sender, Signed};
@@ -36,15 +36,33 @@ fn waiting(s: u32) -> Response {
     r
 }
 
-/// The answer to a refusal, and its one line in the event log.
-fn refused(state: &AppState, caller: &Caller, why: No) -> Response {
+/// One line a minute says that too many tries were made in somebody's name.
+fn tell_crowd(state: &AppState, caller: &Caller, door: Door) {
+    let why = match door {
+        Door::Code => Why::WrongCode,
+        Door::Part => Why::WrongProof,
+        Door::Other => Why::NoPermission,
+    };
+    if state.auth.signin.factors.tell(door, caller.id) {
+        state.auth.signin.log.record(&crate::acts::by(caller.id), Event::FactorDenied { why });
+    }
+}
+
+/// The answer to a refusal, and its line in the event log.
+fn refused(state: &AppState, caller: &Caller, door: Door, room: Room, why: No) -> Response {
+    // Beyond the room every wrong try has one answer.
+    let why = match why {
+        No::Proof | No::Code if room == Room::Shared => No::Crowded,
+        why => why,
+    };
     let (word, mut answer) = match why {
         No::Form(what) => return no(StatusCode::UNPROCESSABLE_ENTITY, "form", what),
         No::Unavailable => return no(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "This server cannot check codes now; its administrator finds the reason in its log."),
         No::Log => return super::table::log_down(),
         No::Failed(e) => return crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
         No::Crowded => {
-            let mut r = no(StatusCode::TOO_MANY_REQUESTS, "crowded", "Too many tries within a minute.");
+            tell_crowd(state, caller, door);
+            let mut r = no(StatusCode::TOO_MANY_REQUESTS, "crowded", "Too many tries in your name within a minute. If they are not yours, somebody else is signed in as you: sign out everywhere at your identity provider.");
             r.headers_mut().insert(header::RETRY_AFTER, 60.into());
             return r;
         }
@@ -58,7 +76,10 @@ fn refused(state: &AppState, caller: &Caller, why: No) -> Response {
         No::Proof => (Why::WrongProof, no(StatusCode::FORBIDDEN, "proof", "The proof does not fit this key, person, name and server address.")),
         No::Code => (Why::WrongCode, no(StatusCode::FORBIDDEN, "code", "This code is not valid for you. Ask for a new one.")),
     };
-    state.auth.signin.log.record(&crate::acts::by(caller.id), Event::FactorDenied { why: word });
+    match room {
+        Room::Own => drop(state.auth.signin.log.record(&crate::acts::by(caller.id), Event::FactorDenied { why: word })),
+        _ => tell_crowd(state, caller, door),
+    }
     answer.extensions_mut().insert(super::Told);
     answer
 }
@@ -91,27 +112,32 @@ struct Add {
 
 /// `POST /factors/computers`: the key of this computer becomes a factor.
 pub async fn add_computer_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, peer: Option<ConnectInfo<std::net::SocketAddr>>, headers: HeaderMap, body: Bytes) -> Response {
+    let from = super::passes::address(&headers, peer.as_ref());
+    let door = if caller.client == "koval-cli" { Door::Code } else { Door::Other };
+    let room = state.auth.signin.factors.room(door, caller.id, crate::signin::address_key(from), state.rate_limit_limit);
+    let refused = |why| refused(&state, &caller, door, room, why);
+    if room == Room::None {
+        return refused(No::Crowded);
+    }
     // Not with the sign-in of any other program: whoever takes that could enrol
     // with a code that the person types there. It says nothing about which
     // program sends this: `koval-cli` is a public client.
-    if caller.client != "koval-cli" {
-        return refused(&state, &caller, No::Program);
+    if door == Door::Other {
+        return refused(No::Program);
     }
     // The parser's own message could repeat the code.
-    let Ok(add) = serde_json::from_slice::<Add>(&body) else { return refused(&state, &caller, No::Form("The JSON body has not the right form.")) };
-    let Ok(key) = base64::engine::general_purpose::STANDARD.decode(&add.key) else { return refused(&state, &caller, No::Form("The key is not base64.")) };
-    let from = super::passes::address(&headers, peer.as_ref());
-    let crowded = !state.auth.signin.factors.has_room(caller.id, crate::signin::address_key(from), state.rate_limit_limit);
+    let Ok(add) = serde_json::from_slice::<Add>(&body) else { return refused(No::Form("The JSON body has not the right form.")) };
+    let Ok(key) = base64::engine::general_purpose::STANDARD.decode(&add.key) else { return refused(No::Form("The key is not base64.")) };
     let s = state.clone();
     let id = caller.id;
     let done = tokio::task::spawn_blocking(move || {
-        let new = factors::NewComputer { person: id, code: &add.code, name: &add.name, public_key: &key, proof: &add.proof, crowded };
+        let new = factors::NewComputer { person: id, code: &add.code, name: &add.name, public_key: &key, proof: &add.proof, crowded: room == Room::Shared };
         s.auth.signin.factors.add_computer(&s.conn, &new, &s.auth.signin.log)
     })
     .await;
     match done {
         Ok(Ok(id)) => private(StatusCode::CREATED, json!({"schema": 1, "id": id})),
-        Ok(Err(why)) => refused(&state, &caller, why),
+        Ok(Err(why)) => refused(why),
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
@@ -128,13 +154,20 @@ struct OpenPart {
 
 /// `POST /parts`: from now on requests signed with this key are from `koval`
 /// on an added computer.
-pub async fn open_part_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, body: Bytes) -> Response {
-    if caller.client != "koval-cli" {
-        return refused(&state, &caller, No::Program);
+pub async fn open_part_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, peer: Option<ConnectInfo<std::net::SocketAddr>>, headers: HeaderMap, body: Bytes) -> Response {
+    let from = super::passes::address(&headers, peer.as_ref());
+    let door = if caller.client == "koval-cli" { Door::Part } else { Door::Other };
+    let room = state.auth.signin.factors.room(door, caller.id, crate::signin::address_key(from), state.rate_limit_limit);
+    let refused = |why| refused(&state, &caller, door, room, why);
+    if room == Room::None {
+        return refused(No::Crowded);
     }
-    let Ok(open) = serde_json::from_slice::<OpenPart>(&body) else { return refused(&state, &caller, No::Form("The JSON body has not the right form.")) };
-    let Some(level) = parts::level_of(&open.level) else { return refused(&state, &caller, No::Form("The level is full or read.")) };
-    let Ok(key) = base64::engine::general_purpose::STANDARD.decode(&open.key) else { return refused(&state, &caller, No::Form("The key is not base64.")) };
+    if door == Door::Other {
+        return refused(No::Program);
+    }
+    let Ok(open) = serde_json::from_slice::<OpenPart>(&body) else { return refused(No::Form("The JSON body has not the right form.")) };
+    let Some(level) = parts::level_of(&open.level) else { return refused(No::Form("The level is full or read.")) };
+    let Ok(key) = base64::engine::general_purpose::STANDARD.decode(&open.key) else { return refused(No::Form("The key is not base64.")) };
     let (s, c) = (state.clone(), caller.clone());
     let done = tokio::task::spawn_blocking(move || {
         let service = &s.auth.signin.factors;
@@ -146,7 +179,7 @@ pub async fn open_part_handler(State(state): State<AppState>, Extension(caller):
             let until = crate::clock::Timestamp::from_second(crate::clock::unix_now() + parts::LONGEST_S).map(crate::clock::stored).unwrap_or_default();
             private(StatusCode::CREATED, json!({"schema": 1, "level": parts::level_word(level), "until": until, "idle": parts::IDLE_S}))
         }
-        Ok(Err(why)) => refused(&state, &caller, why),
+        Ok(Err(why)) => refused(why),
         Err(e) => crate::apierr::err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
@@ -161,15 +194,14 @@ pub async fn close_part_handler(State(state): State<AppState>, signed: Option<Ex
 /// `DELETE /factors/:id`: one's own, with the administrator's part open. A
 /// stolen sign-in alone cannot take a person's computers away.
 pub async fn remove_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, signed: Option<Extension<Signed>>, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
-    let Some(signed) = signed else { return unsigned(NotSigned::Part) };
-    if signed.level != koval_provenance::proof::Level::Full {
-        return read_only();
+    if signed.is_none() {
+        return unsigned(NotSigned::Part);
     }
-    let Ok(id) = id.parse::<i64>() else { return refused(&state, &caller, No::NotFound) };
+    let Ok(id) = id.parse::<i64>() else { return refused(&state, &caller, Door::Part, Room::Own, No::NotFound) };
     let done = factors::remove(&state.conn.lock().unwrap_or_else(|e| e.into_inner()), caller.id, id, state.auth.signin.factors.name());
     match done {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(why) => refused(&state, &caller, why),
+        Err(why) => refused(&state, &caller, Door::Part, Room::Own, why),
     }
 }
 

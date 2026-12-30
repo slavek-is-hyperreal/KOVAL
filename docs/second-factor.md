@@ -38,13 +38,16 @@ koval lock
 `koval unlock` starts a small process that stays. It holds a fresh key that the key of your computer has signed for
 this one purpose, and signs with it what only an administrator does: requests under `/admin` and about acts. It cannot
 confirm a dangerous act. The part ends after 15 minutes without use, after 8 hours, when the computer has slept, with
-`koval lock` and `koval logout`, when the identity provider does not renew your sign-in, and when the server restarts.
+`koval lock` and `koval logout`, when the identity provider does not renew your sign-in, when your account is blocked, and when
+the server restarts. The end of the sign-in ends the parts at all your servers.
 
 - **Every program that runs as you can use an open part.** `--read-only` is meant for an AI agent. *In this version it
   does not hold one back:* a program that simply does not sign still has all the rights of your sign-in, because the
-  server does not ask for signatures yet.
+  server does not ask for signatures yet. What such a part signs can read lists and states, and change nothing. To ask for a
+  dangerous act no part is needed, so with this one `koval` asks without it.
 - The key of the open part is locked into memory, away from the swap, as far as the limits of your system let it.
-- A second `koval unlock` takes the place of the first. The server keeps four open parts of one person.
+- Before `koval` hands the password to that process, it waits until that process has closed its memory to other programs.
+- A second `koval unlock` ends the first and takes its place. The server keeps four open parts of one person.
 
 ## Dangerous acts
 
@@ -115,6 +118,9 @@ The next time you make a code for the same person, the command first says what h
 - **five or more wrong codes were typed**: if it was not the person, somebody else is signed in as them. Have them sign out
   everywhere at the identity provider.
 - **somebody else typed the code**, with the number of that account: they got it from somewhere.
+
+Does the log have `factor.denied` for one person every minute, and it is not them? Then somebody else uses their sign-in: end its
+sessions at the identity provider, or block the account.
 
 The [event log](log.md) keeps `factor.code`, `factor.code_tried`, `factor.code_foreign` and `factor.added` (`first` for the first one
 of a person: ask them whether it was them).

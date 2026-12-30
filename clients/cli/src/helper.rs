@@ -24,6 +24,16 @@ fn socket_of(configured: &str) -> PathBuf {
     dir.join(format!("{own}.sock"))
 }
 
+/// When the person's sign-in ends, it ends for every server: the parts of all.
+/// At this one it is closed too, if `api` reaches it.
+pub fn lock_all(config: &Config, api: Option<&ApiClient>) {
+    let _ = lock(config, api);
+    let folder = socket_of("").parent().map(std::fs::read_dir);
+    for file in folder.into_iter().flatten().flatten().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "sock")) {
+        let _ = end(&file);
+    }
+}
+
 fn configured(config: &Config) -> String {
     config.effective_server_url().unwrap_or_default().trim_end_matches('/').to_string()
 }
@@ -31,7 +41,7 @@ fn configured(config: &Config) -> String {
 #[cfg(not(unix))]
 mod part {
     use super::*;
-    pub fn unlock(_: &Config, _: &ApiClient, _: bool, _: bool) -> Result<Output, KovalError> {
+    pub fn unlock(_: &Config, _: &ApiClient, _: &ApiClient, _: bool, _: bool) -> Result<Output, KovalError> {
         Err(KovalError::new(ErrorCode::UsageGeneric, text!("this needs Linux or another Unix")))
     }
     pub fn ready(_: &Config, _: &ApiClient, _: bool) -> Result<(crate::tty::Terminal, koval_client::key::LockedKey, koval_client::client::FactorsView), KovalError> {
@@ -42,6 +52,9 @@ mod part {
     }
     pub fn lock(_: &Config, _: Option<&ApiClient>) -> Result<Output, KovalError> {
         Ok(Output::Locked { was_open: false })
+    }
+    pub fn end(_: &std::path::Path) -> Result<bool, KovalError> {
+        Ok(false)
     }
     pub fn signed(_: &Config, api: ApiClient) -> ApiClient {
         api
@@ -63,7 +76,7 @@ mod part {
     use koval_provenance::proof::{Level, Person, Request, RequestSigner};
     use serde::{Deserialize, Serialize};
     use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-    use std::os::fd::AsRawFd as _;
+    use std::os::fd::{AsFd as _, AsRawFd as _};
     use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::os::unix::process::CommandExt as _;
@@ -80,7 +93,8 @@ mod part {
     /// Longest question: a path of at most 8 KiB and little more.
     const MAX_ASKED: u64 = 32 * 1024;
 
-    /// What the staying process is told, once, through a pipe.
+    /// What the staying process is told, once, through a pipe. The password
+    /// follows on a line of its own, so that no copy of it is made on the way.
     #[derive(Serialize, Deserialize)]
     struct Start {
         file: PathBuf,
@@ -88,19 +102,14 @@ mod part {
         issuer: String,
         subject: String,
         read_only: bool,
-        password: String,
-    }
-
-    impl Drop for Start {
-        fn drop(&mut self) {
-            zeroize::Zeroize::zeroize(&mut self.password);
-        }
     }
 
     /// What it says to that. The texts are in the person's language already.
     #[derive(Serialize, Deserialize)]
     #[serde(rename_all = "snake_case")]
     enum Said {
+        /// Nobody else can read its memory (any more): the password may come.
+        Private,
         Proof { key: String, proof: String },
         No { message: String, hint: Option<String> },
         Ready,
@@ -148,7 +157,8 @@ mod part {
         Ok((person, locked, view))
     }
 
-    pub fn unlock(config: &Config, api: &ApiClient, agent: bool, read_only: bool) -> Result<Output, KovalError> {
+    /// `old`: signs with the part that is open already, if there is one.
+    pub fn unlock(config: &Config, api: &ApiClient, old: &ApiClient, agent: bool, read_only: bool) -> Result<Output, KovalError> {
         let (mut person, locked, view) = ready(config, api, agent)?;
         drop(locked);
         let at = configured(config);
@@ -159,13 +169,13 @@ mod part {
             tr!("Opens the administrator's part of {server}. Every program you start can use it until it ends; for an AI agent: --read-only.", server = &view.address)
         });
         person.say(&tr!("koval never asks for your Google, Microsoft or Keycloak password."));
-        let mut password = person.ask(&tr!("Password of the key on this computer:"), true)?;
+        let password = person.ask(&tr!("Password of the key on this computer:"), true)?;
         let socket = socket_of(&at);
-        let start = Start { file, socket, issuer: view.person.issuer.clone(), subject: view.person.subject.clone(), read_only, password: std::mem::take(&mut *password) };
+        let start = Start { file, socket, issuer: view.person.issuer.clone(), subject: view.person.subject.clone(), read_only };
         let word = if read_only { "read" } else { "full" };
         let mut waits = 0;
         loop {
-            let mut helper = Helper::start(&start)?;
+            let mut helper = Helper::start(&start, &password)?;
             let (key, proof) = match helper.said()? {
                 Said::Proof { key, proof } => (key, proof),
                 Said::No { message, hint } => {
@@ -175,10 +185,12 @@ mod part {
                         None => e,
                     });
                 }
-                Said::Ready => return Err(io(std::io::ErrorKind::InvalidData.into())),
+                Said::Ready | Said::Private => return Err(io(std::io::ErrorKind::InvalidData.into())),
             };
             match api.open_part(&koval_provenance::unhex(&key).unwrap_or_default(), word, &proof)? {
                 Opened::Yes(part) => {
+                    // The one it takes the place of ends first, here and there.
+                    let _ = lock(config, Some(old));
                     helper.stays()?;
                     return Ok(Output::Unlocked { server: view.address, part });
                 }
@@ -228,7 +240,7 @@ mod part {
     }
 
     impl Helper {
-        fn start(start: &Start) -> Result<Helper, KovalError> {
+        fn start(start: &Start, password: &str) -> Result<Helper, KovalError> {
             let mut c = Command::new(std::env::current_exe().map_err(io)?);
             c.arg(NAME).env_clear().env("KOVAL_LANG", koval_client::lang::current().code()).current_dir("/");
             c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -240,8 +252,15 @@ mod part {
             let mut child = c.spawn().map_err(io)?;
             let answers = BufReader::new(child.stdout.take().ok_or_else(|| io(std::io::ErrorKind::BrokenPipe.into()))?);
             let mut helper = Helper { child: Some(child), answers };
-            let line = Zeroizing::new(serde_json::to_string(start).map_err(|e| io(e.into()))? + "\n");
-            helper.tell(&line)?;
+            helper.tell(&(serde_json::to_string(start).map_err(|e| io(e.into()))? + "\n"))?;
+            // A new program begins with memory that others of this user may read.
+            match helper.said()? {
+                Said::Private => {}
+                Said::No { message, .. } => return Err(KovalError::new(ErrorCode::LocalIo, Text::verbatim(message))),
+                _ => return Err(io(std::io::ErrorKind::InvalidData.into())),
+            }
+            helper.tell(password)?;
+            helper.tell("\n")?;
             Ok(helper)
         }
 
@@ -265,7 +284,7 @@ mod part {
                     Ok(())
                 }
                 Said::No { message, .. } => Err(KovalError::new(ErrorCode::LocalIo, Text::verbatim(message))),
-                Said::Proof { .. } => Err(io(std::io::ErrorKind::InvalidData.into())),
+                Said::Proof { .. } | Said::Private => Err(io(std::io::ErrorKind::InvalidData.into())),
             }
         }
     }
@@ -323,8 +342,25 @@ mod part {
         }
         // Without its key the part is of no use; the server forgets it by itself.
         let _ = api.map(ApiClient::close_part);
-        let was_open = ask(&socket, &Ask::Lock)?.is_some();
-        Ok(Output::Locked { was_open })
+        Ok(Output::Locked { was_open: end(&socket)? })
+    }
+
+    /// Ends the staying process of this socket; false: there was none.
+    pub fn end(socket: &Path) -> Result<bool, KovalError> {
+        Ok(ask(socket, &Ask::Lock)?.is_some())
+    }
+
+    /// One line, a byte at a time: a buffer would keep a copy of the password.
+    fn line(from: &mut std::fs::File) -> Option<Zeroizing<String>> {
+        let mut line = Zeroizing::new(Vec::with_capacity(16 * 1024));
+        let mut b = [0u8];
+        while line.len() < line.capacity() && matches!(from.read(&mut b), Ok(1)) {
+            if b[0] == b'\n' {
+                return String::from_utf8(std::mem::take(&mut *line)).map(Zeroizing::new).map_err(|e| drop(Zeroizing::new(e.into_bytes()))).ok();
+            }
+            line.push(b[0]);
+        }
+        None
     }
 
     fn clock(which: libc::clockid_t) -> i64 {
@@ -355,15 +391,19 @@ mod part {
             say(&Said::No { message: e.message_text().show(lang), hint: Some(e.effective_hint_text().show(lang)).filter(|h| !h.is_empty()) });
             1
         };
-        let mut lines = std::io::stdin().lock();
-        // Room from the start, so that the password leaves no copies behind.
-        let mut first = Zeroizing::new(String::with_capacity(16 * 1024));
-        if lines.read_line(&mut first).is_err() {
-            return 2;
+        if let Err(e) = tty::keep_memory_private() {
+            return no(e);
         }
-        let Ok(start) = serde_json::from_str::<Start>(&first) else { return 2 };
-        drop(first);
-        let (signer, server, proof) = match open(&start) {
+        let Ok(stdin) = std::io::stdin().as_fd().try_clone_to_owned() else { return 2 };
+        let mut lines = std::fs::File::from(stdin);
+        let Some(Ok(start)) = line(&mut lines).map(|l| serde_json::from_str::<Start>(&l)) else { return 2 };
+        if !say(&Said::Private) {
+            return 1;
+        }
+        let Some(password) = line(&mut lines) else { return 2 };
+        let opened = open(&start, &password);
+        drop(password);
+        let (signer, server, proof) = match opened {
             Ok(x) => x,
             Err(e) => return no(e),
         };
@@ -371,29 +411,26 @@ mod part {
             Ok(x) => x,
             Err(e) => return no(e),
         };
-        let socket = start.socket.clone();
-        drop(start);
+        let Start { socket, read_only, .. } = start;
         if !say(&Said::Proof { key: koval_provenance::hex(signer.public_key()), proof }) {
             let _ = std::fs::remove_file(&waiting);
             return 1;
         }
-        let mut go = String::new();
         // In one step in the place of an earlier one, which then ends.
-        let placed = lines.read_line(&mut go).is_ok() && go == "go\n" && std::fs::rename(&waiting, &socket).is_ok();
+        let placed = line(&mut lines).is_some_and(|l| *l == "go") && std::fs::rename(&waiting, &socket).is_ok();
         if !placed {
             let _ = std::fs::remove_file(&waiting);
             return 1;
         }
         say(&Said::Ready);
-        serve(&listener, &socket, &signer, &server);
+        serve(&listener, &socket, &signer, &server, read_only);
         0
     }
 
-    fn open(start: &Start) -> Result<(RequestSigner, String, String), KovalError> {
-        tty::keep_memory_private()?;
+    fn open(start: &Start, password: &str) -> Result<(RequestSigner, String, String), KovalError> {
         let locked = LockedKey::read(&start.file)?;
         let server = locked.server().to_string();
-        let key = locked.unlock(&start.password)?;
+        let key = locked.unlock(password)?;
         let level = if start.read_only { Level::ReadOnly } else { Level::Full };
         let (signer, proof) = key
             .open_part(Person { issuer: &start.issuer, subject: &start.subject }, level, &server, unix_now())
@@ -423,7 +460,7 @@ mod part {
         slept > 5 || now - used >= IDLE_S || now - begun >= LONGEST_S
     }
 
-    fn serve(listener: &UnixListener, socket: &Path, signer: &RequestSigner, server: &str) {
+    fn serve(listener: &UnixListener, socket: &Path, signer: &RequestSigner, server: &str, read_only: bool) {
         let which = |p: &Path| p.symlink_metadata().ok().map(|m| (m.dev(), m.ino()));
         let own = which(socket);
         let ours = || own.is_some() && which(socket) == own;
@@ -448,6 +485,9 @@ mod part {
                 _ if !matches!(read, Ok(Ok(_))) => continue,
                 Err(_) => (Answer::No, false),
                 Ok(Ask::Lock) => (Answer::Locked, true),
+                // Asking for a dangerous act gives nothing and needs no part. One
+                // for reading changes nothing, so it is asked without it.
+                Ok(Ask::Sign { method, path, .. }) if read_only && method == "POST" && path == "/acts" => (Answer::Locked, false),
                 Ok(Ask::Sign { method, path, body, token }) => match sign(signer, server, &method, &path, &body, &token) {
                     Some(proof) => {
                         used = now;
@@ -552,4 +592,5 @@ mod part {
     }
 }
 
+use part::end;
 pub use part::{lock, not_opened, ready, run, signed, unlock};

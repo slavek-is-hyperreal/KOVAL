@@ -566,3 +566,65 @@ fn a_tunnel_to_another_server_is_noticed() {
     let out = two.koval(&laptop, port, "ada", &["computer", "list"]).output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("ATTENTION"), "{out:?}");
 }
+
+/// Before the password is sent, nobody else of this user can read the memory
+/// of the process that will hold the key.
+#[test]
+fn the_helper_is_private_before_it_is_told_anything() {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_koval"));
+    let mut child = c.arg("__helper").env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    let start = json!({"file": "/nonexistent/x.key", "socket": "/nonexistent/x.sock", "issuer": "i", "subject": "s", "read_only": false});
+    let mut to = child.stdin.take().unwrap();
+    writeln!(to, "{start}").unwrap();
+    let mut answers = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    answers.read_line(&mut line).unwrap();
+    assert_eq!(line, "\"private\"\n");
+    // The kernel gives such a process's files to root (proc(5), /proc/pid).
+    // SAFETY: geteuid has no arguments and cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        assert!(std::fs::read(format!("/proc/{}/environ", child.id())).is_err());
+    }
+    writeln!(to, "a password").unwrap();
+    line.clear();
+    answers.read_line(&mut line).unwrap();
+    assert!(line.contains("\"no\""), "{line}");
+    child.wait().unwrap();
+}
+
+/// A new part ends the one it takes the place of, and the end of the sign-in
+/// ends the parts at every server.
+#[test]
+fn no_part_outlives_its_reason() {
+    let (one, two, laptop) = (Host::new(), Host::new(), Dir::new());
+    let (first, second) = (one.start(&[]), two.start(&[]));
+    let folder = laptop.0.join("run");
+    let sockets = || std::fs::read_dir(&folder).map(|all| all.map(|f| f.unwrap().path()).collect::<Vec<_>>()).unwrap_or_default();
+    let unlock = |h: &Host, port: u16, more: &[&str]| {
+        let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &[&["unlock"], more].concat()), &[("Password", PASSWORD)]);
+        assert_eq!(exit, Some(0), "{seen}");
+    };
+    added(&one, &laptop, first.port, "ada");
+    unlock(&one, first.port, &[]);
+    // Another name of the same socket: it answers as long as its process lives.
+    let old = laptop.0.join("old.sock");
+    std::fs::hard_link(&sockets()[0], &old).unwrap();
+    assert!(std::os::unix::net::UnixStream::connect(&old).is_ok());
+    unlock(&one, first.port, &["--read-only"]);
+    let gone = (0..20).any(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        std::os::unix::net::UnixStream::connect(&old).is_err()
+    });
+    assert!(gone, "the full part still has its process");
+    // With a part for reading an act is still asked for, as by any program.
+    let asked = one.koval(&laptop, first.port, "ada", &["admin", "plugin", "policy", "--json"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&asked.stdout).contains("waiting"), "{asked:?}");
+
+    added(&two, &laptop, second.port, "ada");
+    unlock(&two, second.port, &[]);
+    assert_eq!(sockets().len(), 2);
+    let mut c = two.koval(&laptop, second.port, "ada", &["logout", "--json"]);
+    c.env("KOVAL_OIDC_SESSION", laptop.0.join("session.json"));
+    said(c);
+    assert_eq!(sockets(), Vec::<PathBuf>::new());
+}

@@ -66,6 +66,9 @@ pub trait Factors: Send + Sync {
 
     /// Whether the person has a factor that works. When in doubt: no.
     fn works(&self, conn: &Connection, person: i64) -> Result<bool, rusqlite::Error>;
+
+    /// The account was blocked just now: what it has open ends.
+    fn blocked(&self, _person: i64) {}
 }
 
 /// A server without KOVAL's own factor: every act is refused.
