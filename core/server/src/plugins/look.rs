@@ -5,7 +5,8 @@
 //! 2. A child in the reader's sandbox reads the files and the unpacked images.
 //!    It sees nothing else, and can write nothing.
 //! 3. The server takes the answer as words of a stranger: known kinds, clean
-//!    and bounded.
+//!    and bounded. What it saw itself (an image that could not be unpacked, a
+//!    reading that did not end) stands apart and is never cut.
 //!
 //! **Nothing here refuses a package.** What could not be looked at is a finding
 //! itself, so a crash never looks like "nothing found"; whoever consents reads
@@ -46,6 +47,18 @@ struct Ask {
     /// The canonical JSON, as it was signed.
     manifest: String,
     trees: Vec<Tree>,
+    /// After so many seconds the reading ends with what it has.
+    seconds: u64,
+}
+
+/// What the child says.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Told {
+    report: Report,
+    /// Whether it read everything: said by the process that waited for the one
+    /// that read.
+    ended: bool,
 }
 
 pub(super) fn time_to_look(bytes: u64) -> Duration {
@@ -54,6 +67,12 @@ pub(super) fn time_to_look(bytes: u64) -> Duration {
 
 fn not_looked_at(why: &str) -> Finding {
     Finding::new(Level::Warning, "not_judged", "", why)
+}
+
+/// The time of the child for reading, out of what it has for everything: the
+/// rest is for handing over what it found.
+fn time_to_tell(time: Duration) -> Duration {
+    time.saturating_sub((time / 10).min(Duration::from_secs(30)))
 }
 
 /// Looks at the files of `m`, each in `files` under its number. `work` is a
@@ -69,25 +88,27 @@ pub(super) fn look(sandbox: &Path, m: &Manifest, manifest: &[u8], files: &Path, 
         eprintln!("plugin store: {} cannot be deleted now: {e}", work.display());
     }
     let report = match read {
-        Ok(Some(report)) => report,
-        Ok(None) => Report::default().with(&[not_looked_at("limit")]),
+        Ok(Some(Told { report, ended: true })) => report,
+        Ok(Some(Told { report, ended: false })) => report.with_own(&[not_looked_at("limit")]),
+        Ok(None) => Report::default().with_own(&[not_looked_at("limit")]),
         // The sandbox worked a moment ago, for the reader of the package.
-        Err(Refused::NoSandbox) => Report::default().with(&[Finding::new(Level::Warning, "not_read", "", "no_sandbox")]),
+        Err(Refused::NoSandbox) => Report::default().with_own(&[Finding::new(Level::Warning, "not_read", "", "no_sandbox")]),
         Err(e) => return Err(e),
     };
-    Ok(report.with(&unread))
+    Ok(report.with_own(&unread))
 }
 
-fn read_in_child(sandbox: &Path, manifest: &[u8], files: &Path, work: &Path, trees: Vec<Tree>, time: Duration) -> Result<Option<Report>, Refused> {
+fn read_in_child(sandbox: &Path, manifest: &[u8], files: &Path, work: &Path, trees: Vec<Tree>, time: Duration) -> Result<Option<Told>, Refused> {
     let program = File::open("/proc/self/exe")?;
     let manifest = String::from_utf8(manifest.to_vec()).map_err(|e| Refused::Failed(e.to_string()))?;
-    let ask = serde_json::to_vec(&Ask { manifest, trees }).map_err(|e| Refused::Failed(e.to_string()))?;
+    let ask = serde_json::to_vec(&Ask { manifest, trees, seconds: time_to_tell(time).as_secs() }).map_err(|e| Refused::Failed(e.to_string()))?;
     let call = [format!("/proc/self/fd/{}", program.as_raw_fd()), SUBCOMMAND.to_string()];
     let Ended { good, answer, .. } = in_sandbox(sandbox, &[(files, FILES), (work, WORK)], &[&program], &call, ask, MAX_ANSWER, time)?;
-    Ok(serde_json::from_slice::<Report>(&answer).ok().filter(|_| good).map(Report::checked))
+    let told = serde_json::from_slice::<Told>(&answer).ok().filter(|_| good);
+    Ok(told.map(|t| Told { report: t.report.of_a_reader(), ended: t.ended }))
 }
 
-/// The child: one [`Ask`] comes on its input, one [`Report`] goes to its
+/// The child: one [`Ask`] comes on its input, one [`Told`] goes to its
 /// output. It has one thread, as [`check::read()`] needs.
 pub fn child_main() -> i32 {
     let mut asked = Vec::new();
@@ -96,8 +117,9 @@ pub fn child_main() -> i32 {
     }
     let Ok(ask) = serde_json::from_slice::<Ask>(&asked) else { return 2 };
     let Ok(m) = Manifest::parse(ask.manifest.as_bytes()) else { return 2 };
-    let found = check::read(&m, Path::new(FILES), Path::new(WORK), &ask.trees);
-    match serde_json::to_vec(&Report::new(&found)) {
+    let found = check::read(&m, Path::new(FILES), Path::new(WORK), &ask.trees, Duration::from_secs(ask.seconds));
+    let ended = !found.findings.iter().any(|f| f.own);
+    match serde_json::to_vec(&Told { report: Report::new(&found).of_a_reader(), ended }) {
         Ok(a) if std::io::stdout().write_all(&a).is_ok() => 0,
         _ => 1,
     }

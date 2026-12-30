@@ -18,7 +18,7 @@ pub const PREFIX: &str = "SWARog hint: ";
 /// Features, as the scan names them, that the rules of `plugins/swarog/rules` lower, or
 /// that LLVM compiles without the instruction once the pass removes the feature.
 const REPLACEABLE: &[&str] = &[
-    "aes", "avx", "avx2", "avx512f", "avx512vl", "avx512bw", "avx512cd", "avx512dq", "avx512_ifma",
+    "aes", "amx_bf16", "amx_complex", "amx_fp16", "amx_int8", "amx_tile", "avx", "avx2", "avx512f", "avx512vl", "avx512bw", "avx512cd", "avx512dq", "avx512_ifma",
     "avx512_bf16", "avx512_bitalg", "avx512_fp16", "avx512_vbmi", "avx512_vbmi2", "avx512_vnni",
     "avx512_vp2intersect", "bmi1", "bmi2", "cmov", "cldemote", "d3now", "f16c", "fma", "fma4", "gfni",
     "lzcnt", "movbe", "pclmulqdq", "popcnt", "rdpid", "rdrand", "rdtscp", "sha", "sha512", "sm3", "sm4",
@@ -33,7 +33,7 @@ const WITH_OPT_IN: &[(&str, &str)] = &[
 ];
 /// The pass refuses their intrinsics.
 const NO_REPLACEMENT: &[&str] = &[
-    "amx_bf16", "amx_complex", "amx_fp16", "amx_int8", "amx_tile", "clzero", "cmpccxadd", "enqcmd",
+    "clzero", "cmpccxadd", "enqcmd",
     "fsgsbase", "fxsr", "invpcid", "kl", "lwp", "movdir64b", "movdiri", "monitorx", "pku", "ptwrite",
     "rao_int", "rdpru", "serialize", "tsxldtrk", "uintr", "waitpkg", "wbnoinvd", "wide_kl", "xsave",
     "xsavec", "xsaveopt", "xsaves", "cet_ss", "monitor",
@@ -104,13 +104,17 @@ pub fn hint(scans: &[ScanResult], image: Result<bool, ()>, pgo: bool, unread: bo
     let mut without = BTreeSet::new();
     let mut opt_ins = BTreeSet::new();
     let (mut unknown, mut any_replaceable, mut std_32_bit) = (false, false, false);
+    // A target that has the tiles of AMX and lacks one of its products: software cannot reach the processor's
+    // tiles, so the pass refuses. Code with a product also loads tiles; when no tile instruction is outside
+    // the target, the target has them.
+    let has_tiles = !scans.iter().flat_map(|r| r.by_needs.keys()).any(|n| n.split('+').any(|f| f == "amx_tile"));
     // `by_needs` is complete; `violations` holds the first of each file.
     for needs in scans.iter().filter(|r| r.outside > 0).flat_map(|r| r.by_needs.keys()) {
         // Every feature of the set must have a replacement.
         let mut all = true;
         for f in needs.split('+') {
             std_32_bit |= STD_32_BIT.contains(&f);
-            if NO_REPLACEMENT.contains(&f) {
+            if NO_REPLACEMENT.contains(&f) || (has_tiles && f.starts_with("amx_")) {
                 without.insert(f.to_string());
                 all = false;
             } else if let Some((_, key)) = WITH_OPT_IN.iter().find(|(name, _)| *name == f) {
@@ -128,7 +132,7 @@ pub fn hint(scans: &[ScanResult], image: Result<bool, ()>, pgo: bool, unread: bo
     let only_precompiled = all_listed && !listed.is_empty() && listed.iter().all(|v| v.origin == Origin::Precompiled);
     // The pass refuses to compile these (`KV-B0003`, which `on_violation` does
     // not change), unless all of them are in code it never sees.
-    let refused = |v: &&&Violation| v.needs.iter().any(|f| NO_REPLACEMENT.contains(&f.as_str()));
+    let refused = |v: &&&Violation| v.needs.iter().any(|f| without.contains(f));
     let refuses = !without.is_empty() && !(all_listed && listed.iter().filter(refused).all(|v| v.origin == Origin::Precompiled));
     let incomplete = unread || scans.iter().any(ScanResult::not_fully_checked);
 
@@ -273,10 +277,10 @@ mod tests {
 
     #[test]
     fn no_replacement_is_said_and_nothing_is_suggested() {
-        for h in [of(&[(Some(RUST), "amx_tile")]), of(&[(Some(RUST), "amx_tile+avx512f")])] {
+        for h in [of(&[(Some(RUST), "movdiri")]), of(&[(Some(RUST), "movdiri+avx512f")])] {
             assert_eq!((h.verdict, &h.koval_toml, &h.build_option), ("cannot_help", &None, &None), "{h:?}");
-            assert_eq!(h.features_without_replacement, ["amx_tile"]);
-            assert!(h.text().contains("no replacement for: amx_tile") && !h.text().contains("enable ="));
+            assert_eq!(h.features_without_replacement, ["movdiri"]);
+            assert!(h.text().contains("no replacement for: movdiri") && !h.text().contains("enable ="));
         }
     }
 
@@ -298,11 +302,20 @@ mod tests {
     /// The pass would refuse to compile, so following advice would break the job.
     #[test]
     fn a_refused_feature_beside_replaceable_ones_suggests_nothing() {
-        let h = of(&[(Some(RUST), "avx2"), (Some(RUST), "amx_tile")]);
+        let h = of(&[(Some(RUST), "avx2"), (Some(RUST), "movdiri")]);
         assert_eq!((h.verdict, &h.koval_toml), ("cannot_help", &None), "{h:?}");
         // In the precompiled library the pass never sees it.
         let h = of(&[(Some(RUST), "avx2"), (Some(STD), "xsave")]);
         assert_eq!((h.verdict, h.koval_toml.as_deref()), ("can_help", Some("[swarog]\nenable = true\non_violation = \"warn\"")), "{h:?}");
+    }
+
+    #[test]
+    fn amx_helps_a_target_without_tiles_and_not_one_that_lacks_only_a_product() {
+        let h = of(&[(Some(RUST), "amx_tile"), (Some(RUST), "amx_fp16")]);
+        assert_eq!((h.verdict, h.koval_toml.as_deref()), ("can_help", Some("[swarog]\nenable = \"auto\"")), "{h:?}");
+        let h = of(&[(Some(RUST), "amx_fp16"), (Some(RUST), "avx2")]);
+        assert_eq!((h.verdict, &h.koval_toml), ("cannot_help", &None), "{h:?}");
+        assert_eq!(h.features_without_replacement, ["amx_fp16"]);
     }
 
     #[test]
@@ -420,14 +433,15 @@ mod tests {
                 }
             }
         }
-        // 10.x names of AVX10 are not features the scan reports.
-        for name in lowered.iter().filter(|n| !n.starts_with("avx10") && !n.starts_with("avxvnni") && !n.starts_with("avxne")) {
+        // 10.x names of AVX10 and the newest AMX sets are not features the scan reports.
+        let unreported = ["amx_fp8", "amx_movrs"];
+        for name in lowered.iter().filter(|n| !n.starts_with("avx10") && !n.starts_with("avxvnni") && !n.starts_with("avxne") && !unreported.contains(&n.as_str())) {
             assert!(REPLACEABLE.contains(&name.as_str()), "{name} is lowered by a rule");
         }
         for name in NO_REPLACEMENT {
             assert!(!lowered.contains(*name), "{name} has a lowering");
         }
-        for name in refused.difference(&lowered).filter(|n| !["amx_avx512+avx10.2", "cet_ss", "user_msr", "amx_fp8", "amx_movrs"].contains(&n.as_str())) {
+        for name in refused.difference(&lowered).filter(|n| !["cet_ss", "user_msr"].contains(&n.as_str())) {
             assert!(NO_REPLACEMENT.contains(&name.as_str()), "{name} is only refused");
         }
         // Every name of the tables is one the scan can report.

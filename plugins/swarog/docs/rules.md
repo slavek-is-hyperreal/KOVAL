@@ -36,7 +36,7 @@ second definition of the format.
 |---|---|
 | `id` | Stable, unique over all files. Used in messages and by `-swarog-debug-drop-rule`. |
 | `layer` | `ir`; `asm` is one machine instruction in an assembly file (`match.mnemonics`, one LLVM feature in `requires`, a sequence of `asm/Sequences.inc` in `replace.function`, always `constant_time`; [assembly.md](assembly.md)); `link` has its own fields ([below](#layer-link-swarog-ext)). The names `flags` and `source` are reserved: a file with such a rule is refused ("not implemented"), never skipped. |
-| `match` | `exact`: whole intrinsic names, or `prefix`: name prefixes. Generic intrinsics are named without a type suffix (`llvm.fma`). Three instructions have names in the same style: `llvm.fpext.half` (`fpext` of half), `llvm.fptrunc.half` (`fptrunc` of float to half) and `llvm.fma.half` (fused multiply-add on half). |
+| `match` | `exact`: whole intrinsic names, or `prefix`: name prefixes. Generic intrinsics are named without a type suffix (`llvm.fma`). Four instructions have names in the same style: `llvm.fpext.half` (`fpext` of half), `llvm.fptrunc.half` (`fptrunc` of float to half), `llvm.fptrunc.double.half` (the same from double, in functions compiled for AVX512-FP16) and `llvm.fma.half` (fused multiply-add on half). |
 | `llvm` | Optional `min` and `max` LLVM major (inclusive) for which the rule exists. |
 | `requires` | Feature spec that makes the instruction legal: `a`, `a+b` (both), `a+b\|c` (either alternative), `""` (always). LLVM feature names, plus the synthetic `rdtscp`. |
 | `requires_narrow` | Optional: replaces `requires` for the 128 and 256-bit forms of a name (suffix `.128`/`.256`, else the first vector type in the name). Used by AVX-512 families, whose narrow forms need AVX512VL or have a VEX twin. |
@@ -88,8 +88,9 @@ stay, and so does `__extendhfsf2`; a function that computes a half (`(_Float16)x
 refused: the library returns a half in `xmm0`, code without SSE2 reads it from `eax`.
 Arithmetic, compares and integer conversions on half are first written out as conversions and
 float operations, as the backend does. What stays a library call, as in the native build: double to
-half (`__truncdfhf2`). Not handled: constrained (`strictfp`) intrinsics, and math intrinsics
-directly on half (`llvm.floor.f16`).
+half (`__truncdfhf2`), and the math library on half. In code compiled for AVX512-FP16 double to half, the
+constrained (`strictfp`) operations and rounding to integral values (`llvm.floor.f16`) are lowered too
+([stage5c-fp16b.md](stage5c-fp16b.md)). Atomic arithmetic on half stays with LLVM and the run-time library.
 
 ## Checks
 

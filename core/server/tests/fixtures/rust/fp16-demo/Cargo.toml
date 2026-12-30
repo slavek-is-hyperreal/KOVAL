@@ -1,0 +1,9 @@
+# AVX512-FP16 without a fallback and without a CPUID check, for the SWARog tests (core/server/src/worker.rs).
+[package]
+name = "fp16-demo"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace]

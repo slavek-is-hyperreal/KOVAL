@@ -328,6 +328,7 @@ fn show(v: &Value, p: Painter) -> String {
             ("permissions_new", word!("new permissions")),
             ("actions_new", word!("new actions")),
             ("actions_wider", word!("now for things of all people")),
+            ("routes_run_new", word!("addresses that now run the plugin")),
             ("routes_new", word!("new or changed addresses")),
             ("permissions_gone", word!("permissions no longer asked for")),
             ("actions_gone", word!("actions that are gone")),
@@ -342,7 +343,11 @@ fn show(v: &Value, p: Painter) -> String {
         }
     }
     say_line(tr!("What KOVAL found in its files: {result}", result = p.bold(result(word_of(found, "result")))));
-    let all: Vec<Item> = items(found, "list").iter().filter_map(|i| serde_json::from_value(i.clone()).ok()).collect();
+    let list = |field: &str| -> Vec<Item> { items(found, field).iter().filter_map(|i| serde_json::from_value(i.clone()).ok()).collect() };
+    let (own, all) = (list("own"), list("list"));
+    for f in own.iter().filter_map(Item::finding) {
+        say_line(format!("  {} {}", word!("KOVAL SAW ITSELF:"), say::sentence(&f).show(lang::current())));
+    }
     for i in all.iter().filter(|i| !COUNTED.contains(&i.code.as_str())) {
         if let Some(f) = i.finding() {
             let head = if is_error(&i.code) { word!("ERROR") } else { word!("WARNING") };
@@ -350,7 +355,7 @@ fn show(v: &Value, p: Painter) -> String {
         }
     }
     for (code, n) in found["totals"].as_object().into_iter().flatten() {
-        let (n, listed) = (n.as_u64().unwrap_or(0), all.iter().filter(|i| i.code == *code).count() as u64);
+        let (n, listed) = (n.as_u64().unwrap_or(0), own.iter().chain(&all).filter(|i| i.code == *code).count() as u64);
         if COUNTED.contains(&code.as_str()) {
             let n = if code == "address" { found["hosts"].as_u64().unwrap_or(n) } else { n };
             say_line(format!("  {}: {n}", say::counted(code).show(lang::current())));

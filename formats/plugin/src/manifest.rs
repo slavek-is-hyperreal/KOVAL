@@ -18,6 +18,8 @@ pub const FORMAT: u16 = 1;
 pub const PROTOCOL: u64 = 0;
 pub const MAX_MANIFEST: usize = 1 << 20;
 pub const MAX_FILES: usize = 1024;
+/// The most drives of a compiler pass: one for each LLVM.
+pub const MAX_DRIVES: usize = 16;
 /// The largest zip, and so more than the largest file.
 pub const MAX_ZIP: u64 = 2 << 30;
 /// The largest documentation or translation file; they are read into memory.
@@ -204,6 +206,17 @@ pub enum Answer {
     Result,
     /// Checked, and answered with "not in this version" by 0.1.0.
     Run,
+}
+
+impl Answer {
+    /// As the manifest writes it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Answer::File => "file",
+            Answer::Result => "result",
+            Answer::Run => "run",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -603,6 +616,7 @@ impl ManifestData {
         let count = |role| self.files.iter().filter(|f| f.role == role).count();
         require(count(Role::Rootfs) == usize::from(runs), || text!("a plugin that runs has exactly one root image, a compiler pass none"))?;
         require((count(Role::Drive) > 0) != runs, || text!("a compiler pass has a drive file, no other kind has one"))?;
+        require(count(Role::Drive) <= MAX_DRIVES, || text!("a compiler pass has at most {max} drives", max = MAX_DRIVES))?;
 
         if let Some(entry) = &self.entry {
             require(entry.strip_prefix('/').is_some_and(is_path), || text!("entry is not a plain absolute path"))?;

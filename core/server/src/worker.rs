@@ -3598,6 +3598,113 @@ fn main() {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    /// AVX512-FP16 and AMX end to end (direct-dev launcher): a C project (both) and a Rust project (FP16; the AMX
+    /// intrinsics of Rust need a nightly compiler) for an Ivy Bridge profile, `enable = "auto"`: the plain build has
+    /// instructions outside the target, the rebuild has none, the program checks its own results on this host, and
+    /// the record of the build names what was replaced. Variables: those of the two SWARog tests, both images.
+    #[test]
+    fn test_build_fp16_and_amx_in_vm() {
+        if std::env::var("KOVAL_TEST_FC").ok().as_deref() != Some("1") {
+            eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+            return;
+        }
+        use crate::swarog;
+        use uuid::Uuid;
+        let lookup = |k: &str| if k == "KOVAL_SANDBOX" { Some("direct-dev".to_string()) } else { std::env::var(k).ok() };
+        let base = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
+        let mut hardware = schema::HardwareProfile::default();
+        hardware.cpu.flags = crate::hwdefaults::tests::IVY.iter().map(|s| s.to_string()).collect();
+        let root = std::env::temp_dir().join(format!("koval_fp16_amx_{}", Uuid::new_v4()));
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let check_isa = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/swarog/tools/check-isa.sh");
+        // (backend, fixture, program, features the plain build lacks, intrinsics that must be reported)
+        type Case<'a> = (&'a str, &'a str, &'a str, &'a [&'a str], &'a [&'a str]);
+        let cases: [Case; 2] = [
+            ("c", "c/fp16-amx", "fp16_amx", &["avx512_fp16", "amx_tile", "amx_int8", "amx_bf16"], &["llvm.fma", "llvm.x86.tdpbssd", "llvm.x86.tdpbf16ps", "llvm.x86.ldtilecfg"]),
+            ("rust", "rust/fp16-demo", "fp16-demo", &["avx512_fp16"], &["llvm.fma"]),
+        ];
+        const AUTO: &str = "[swarog]\nenable = \"auto\"\n";
+        for (backend, fixture, program, lacks, reported) in cases {
+            let mut cfg = base.for_backend(backend).unwrap();
+            cfg.jobs_dir = root.join("jobs");
+            let plugin = swarog::plugin_identity(&cfg.rootfs).expect("unsquashfs").expect("the image has no SWARog manifest");
+            let src = fixtures.join(fixture);
+            let config: KovalToml = toml::from_str(AUTO).unwrap();
+            let build_config = forge::effective_build_config(&hardware, &config, None);
+            let mut flags = crate::backend::c::rule_flags(&hardware, &config, AUTO).unwrap();
+            if backend == "c" {
+                flags.cflags.splice(0..0, c_default_flags(&hardware, &config, None));
+                flags.finalize();
+            }
+            let binary = (backend == "c").then(|| program.to_string());
+            let (_, detection) = crate::backend::select(&src, binary.as_deref(), None).unwrap();
+            let plan = swarog::plan(swarog::parse_policy(AUTO).unwrap(), &hardware, None, &build_config.env, Some(plugin));
+            let job = Job {
+                id: Uuid::new_v4().to_string(),
+                token_id: 1,
+                project: format!("https://example.invalid/{program}"),
+                git_ref: "main".to_string(),
+                hardware: hardware.clone(),
+                binary,
+                package: None,
+                target: None,
+                job_type: "standard".to_string(),
+                pgo_source_job_id: None,
+                cmake_args: None,
+                options: Default::default(),
+            };
+            let v = VmJob {
+                job: &job,
+                build_dir: &src,
+                meta_dir: &root.join(format!("meta-{backend}")),
+                detection: &detection,
+                build_config: &build_config,
+                rustflags: if backend == "rust" { &build_config.rustflags } else { "" },
+                c_flags: &flags,
+                swarog: Some(&plan),
+                cmake_args: &[],
+                arguments: &Default::default(),
+                source_date_epoch: "1700000000",
+                pgo_merged: None,
+                hardware_json: Some("{}"),
+                archive: root.join(format!("{backend}.tar.gz")),
+                timeout_secs: 900,
+                time_travel: None,
+                ext_link: None,
+                fetch: &[],
+                rootfs: (&cfg.rootfs).into(),
+            };
+            let (out, meta, ..) = build_in_vm(&cfg, &v).unwrap_or_else(|e| panic!("{backend}: {e}"));
+            let meta = meta.expect("metadata");
+            eprintln!("[{backend}] decision: {}", meta.decision);
+            let before: Vec<&String> = meta.scan_without_swarog.as_ref().expect("scan of the plain build").iter().flat_map(|r| r.by_needs.keys()).collect();
+            eprintln!("[{backend}] plain build needs {before:?}");
+            for f in lacks {
+                assert!(before.iter().any(|n| n.split('+').any(|x| x == *f)), "{f}: {before:?}");
+            }
+            assert!(meta.applied && !meta.scan.is_empty() && meta.scan.iter().all(|r| r.outside == 0), "{meta:?}");
+            let x = root.join(format!("x-{backend}"));
+            std::fs::create_dir_all(&x).unwrap();
+            assert!(Command::new("tar").arg("-xzf").arg(&out).arg("-C").arg(&x).status().unwrap().success());
+            let isa = Command::new("bash").arg(&check_isa).arg(x.join(program)).arg("ivb").output().unwrap();
+            let isa_text = String::from_utf8_lossy(&isa.stdout).to_string();
+            assert!(isa.status.success() && isa_text.contains("outside ivb: 0"), "{isa_text}");
+            let run = Command::new(x.join(program)).output().unwrap();
+            let run_text = String::from_utf8_lossy(&run.stdout).to_string();
+            eprintln!("[{backend}] run: {:?} {}", run.status, run_text.trim().replace('\n', " | "));
+            assert!(run.status.success() && run_text.trim().ends_with("match") && !run_text.contains("MISMATCH"), "{run_text}");
+            let doc = std::fs::read_to_string(x.join("koval-swarog.json")).unwrap();
+            let doc: serde_json::Value = serde_json::from_str(&doc).unwrap();
+            let lowered: Vec<&str> = doc["swarog"]["guest_report"]["intrinsics"].as_array().expect("the record of the build").iter().filter(|i| i["action"] == "lowered").filter_map(|i| i["intrinsic"].as_str()).collect();
+            eprintln!("[{backend}] replaced: {}", lowered.join(", "));
+            for want in reported {
+                let found = |l: &&str| if *want == "llvm.fma" { l.starts_with("llvm.fma.v") } else { *l == *want };
+                assert!(lowered.iter().any(found), "{want}: {lowered:?}");
+            }
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     #[test]
     fn a_profile_without_features_still_accepts_guarded_code() {
         use crate::isaguard::fixtures;

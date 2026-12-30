@@ -187,7 +187,7 @@
     { "id": "base-isa", "layer": "ir",
       "match": { "prefix": [
           "llvm.x86.atomic.", "llvm.x86.addcarry", "llvm.x86.subborrow", "llvm.x86.flags.",
-          "llvm.x86.cast.", "llvm.x86.seh.", "llvm.x86.int", "llvm.x86.rdtsc", "llvm.x86.rdpmc",
+          "llvm.x86.seh.", "llvm.x86.int", "llvm.x86.rdtsc", "llvm.x86.rdpmc",
           "llvm.x86.wbinvd"] },
       "requires": "", "action": "native",
       "note": "Always available, or LLVM helpers that are not instructions." }

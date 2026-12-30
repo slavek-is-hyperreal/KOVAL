@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 /// The most memory the reading may map.
 const MEMORY: u64 = 4 << 30;
 const CPU_SECONDS: u64 = 900;
-const WALL: Duration = Duration::from_secs(1800);
+/// The longest that reading may take.
+pub const WALL: Duration = Duration::from_secs(1800);
 /// The most the child may hand over.
 const MAX_OUTPUT: usize = 256 << 20;
 
@@ -23,8 +24,9 @@ fn memory() -> u64 {
 }
 
 /// Runs `work` in a forked child. **The process must have one thread**, as
-/// `koval plugin` has: only then may the child do anything. Gives what the child wrote and whether it ended well.
-pub fn run(work: impl FnOnce(File)) -> (Vec<u8>, bool) {
+/// `koval plugin` has: only then may the child do anything. Gives what the child
+/// wrote, also when `time` stopped it, and whether it ended well.
+pub fn run(time: Duration, work: impl FnOnce(File)) -> (Vec<u8>, bool) {
     let mut ends = [0; 2];
     // SAFETY: pipe fills two descriptors.
     if unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
@@ -61,7 +63,7 @@ pub fn run(work: impl FnOnce(File)) -> (Vec<u8>, bool) {
     let mut buf = vec![0u8; 1 << 16];
     let mut stopped = false;
     loop {
-        if started.elapsed() > WALL || said.len() > MAX_OUTPUT || STOP.load(Ordering::SeqCst) {
+        if started.elapsed() > time.min(WALL) || said.len() > MAX_OUTPUT || STOP.load(Ordering::SeqCst) {
             stopped = true;
             break;
         }
