@@ -628,3 +628,246 @@ fn no_part_outlives_its_reason() {
     said(c);
     assert_eq!(sockets(), Vec::<PathBuf>::new());
 }
+
+// ------------------------------------------------- a plugin, to its build
+
+const PROJECT: &str = "https://93.184.216.34/hello";
+
+/// In place of the machine: gives back a finished program, and keeps the image
+/// it was started with.
+const MACHINE: &str = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\ncp rootfs.squashfs \"$d/booted\"\ncat \"$d/out.tar\" > out.img\n";
+
+/// The server's `git` with one difference: the address of the project leads to
+/// a repository on this computer.
+const GIT: &str = "#!/bin/sh\ncase \" $* \" in *\" fetch \"*)\n  export GIT_ALLOW_PROTOCOL=file\n  for a; do shift; [ \"$a\" != \"@URL@\" ] || a=\"file://@REPO@\"; set -- \"$@\" \"$a\"; done ;;\nesac\nexec /usr/bin/git \"$@\"\n";
+
+fn works_here(program: &str, args: &[&str]) -> bool {
+    Command::new(program).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+}
+
+fn run_in(dir: &Path, program: &str, args: &[&str]) {
+    let out = Command::new(program).args(args).current_dir(dir).output().unwrap();
+    assert!(out.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+fn executable(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A request without any signature, as any program can send it.
+fn unsigned(h: &Host, port: u16, person: &str, path: &str, body: &Value) -> String {
+    let (token, body) = (h.provider.token(person), body.to_string());
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(s, "POST {path} HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+    let mut answer = String::new();
+    s.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+/// A package of the plugin `c` with this image, made and signed as its author
+/// does it. Returns the file and the publisher's file.
+fn package(dir: &Path, image: &Path) -> (PathBuf, PathBuf) {
+    let koval = env!("CARGO_BIN_EXE_koval");
+    let examples: Value = serde_json::from_str(include_str!("../../../formats/plugin/tests/samples/examples.json")).unwrap();
+    let mut m = examples["manifests"]["c"].clone();
+    m.as_object_mut().unwrap().remove("signers");
+    let source = dir.join("plugin");
+    for f in m["files"].as_array_mut().unwrap() {
+        let f = f.as_object_mut().unwrap();
+        f.remove("bytes");
+        f.remove("sha384");
+        let to = source.join(f["path"].as_str().unwrap());
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        match f["role"].as_str().unwrap() {
+            "rootfs" => drop(std::fs::copy(image, &to).unwrap()),
+            "texts" => std::fs::write(&to, "msgid \"\"\nmsgstr \"Language: pl\\n\"\n").unwrap(),
+            _ => std::fs::write(&to, "# Text\n\nText.\n").unwrap(),
+        }
+    }
+    std::fs::write(source.join("manifest.json"), m.to_string()).unwrap();
+    std::fs::create_dir(dir.join("packed")).unwrap();
+    run_in(dir, koval, &["plugin", "keygen", "--publisher", "koval-project", "--name", "A", "--keys", "author"]);
+    run_in(dir, koval, &["plugin", "pack", "plugin", "--publisher", "author/publisher.json", "--output", "packed"]);
+    run_in(dir, koval, &["plugin", "sign", "packed/c-0.1.0.kovalplugin-unsigned", "--keys", "author", "--output", "packed"]);
+    (dir.join("packed/c-0.1.0.kovalplugin"), dir.join("author/publisher.json"))
+}
+
+impl Host {
+    /// Asks as a program does; returns the number of the act.
+    fn wish(&self, port: u16, person: &str, args: &[&str]) -> String {
+        let (exit, v) = said(self.koval(&Dir::new(), port, person, &[&["admin", "plugin"], args, &["--json"]].concat()));
+        assert_eq!((exit, &v["status"]), (Some(13), &json!("waiting")), "{args:?}: {v}");
+        number_of(&v)
+    }
+
+    /// Reads the text and types its word, as the person does. Returns the text.
+    fn approve(&self, home: &Dir, port: u16, person: &str, number: &str) -> String {
+        let (exit, text) = on_a_terminal(self.koval(home, port, person, &["approve", number]), &[("Password", PASSWORD), ("Enter alone", "")]);
+        assert_eq!(exit, Some(0), "{text}");
+        let word = text.rsplit("Type ").next().unwrap().split(" to approve").next().unwrap().to_string();
+        let (exit, seen) = on_a_terminal(self.koval(home, port, person, &["approve", number]), &[("Password", PASSWORD), ("Enter alone", &word)]);
+        assert!(exit == Some(0) && seen.contains("it is done"), "{seen}");
+        text
+    }
+
+    /// The state of the one plugin there is, and its digest.
+    fn plugin(&self, port: u16) -> (String, String) {
+        let v = said(self.koval(&Dir::new(), port, "bob", &["admin", "plugin", "list", "--json"])).1;
+        let p = &v["plugins"][0];
+        (p["state"].as_str().unwrap_or("none").into(), p["digest"].as_str().unwrap_or("").into())
+    }
+
+    /// Builds the project; returns the job, how the wait for it ended, and what
+    /// was said.
+    fn build(&self, port: u16, profile: &str) -> (String, Option<i32>, Value) {
+        let (_, v) = said(self.koval(&Dir::new(), port, "eva", &["build", PROJECT, "--profile", profile, "--json"]));
+        let job = v["job"].as_str().unwrap_or_else(|| panic!("{v}")).to_string();
+        let (exit, v) = said(self.koval(&Dir::new(), port, "eva", &["job", "wait", &job, "--timeout", "250", "--json"]));
+        (job, exit, v)
+    }
+}
+
+/// From a publisher nobody knows to a program built with their plugin, and to
+/// its end, in the real server. An administrator without a computer does all
+/// they did before, and approves nothing.
+///
+/// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_BIN=... KOVAL_FC_ROOTFS_C=<C image>:
+/// with that image and a real machine; else with stand-ins.
+#[test]
+fn a_plugin_from_its_publisher_to_a_build_and_its_block() {
+    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let real = env("KOVAL_TEST_FC").is_some_and(|v| v.as_os_str() == "1");
+    let sandbox = works_here("bwrap", &["--unshare-all", "--ro-bind", "/", "/", "true"]) && works_here("mksquashfs", &["-version"]);
+    let (h, laptop, author) = (Host::new(), Dir::new(), Dir::new());
+    let at = |name: &str| h.dir.0.join(name);
+
+    // What a build needs: a project, `git`, and a machine.
+    let repo = author.0.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("Makefile"), "all: hello\n").unwrap();
+    std::fs::write(repo.join("hello.c"), "#include <stdio.h>\nint main(void) { puts(\"from a plugin\"); return 0; }\n").unwrap();
+    run_in(&repo, "git", &["init", "-q", "-b", "main"]);
+    run_in(&repo, "git", &["add", "."]);
+    run_in(&repo, "git", &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "one"]);
+    std::fs::create_dir(at("bin")).unwrap();
+    executable(&at("bin/git"), &GIT.replace("@URL@", PROJECT).replace("@REPO@", repo.to_str().unwrap()));
+    std::fs::write(at("no-image"), "The server's own image, which is none.").unwrap();
+    let machine = if real { env("KOVAL_FC_BIN").expect("KOVAL_FC_BIN") } else { at("bin/machine") };
+    let kernel = if real { env("KOVAL_FC_KERNEL").expect("KOVAL_FC_KERNEL") } else { at("no-image") };
+    if !real {
+        let guest = author.0.join("guest");
+        std::fs::create_dir_all(guest.join("koval-out")).unwrap();
+        run_in(&repo, "cc", &["-o", guest.join("koval-out/hello").to_str().unwrap(), "hello.c"]);
+        std::fs::write(guest.join("exit_code"), "0").unwrap();
+        std::fs::write(guest.join("log"), "log\n").unwrap();
+        run_in(&guest, "tar", &["--format=posix", "-cf", at("bin/out.tar").to_str().unwrap(), "koval-out", "exit_code", "log"]);
+        executable(&machine, MACHINE);
+    }
+    let image = if real {
+        env("KOVAL_FC_ROOTFS_C").expect("KOVAL_FC_ROOTFS_C")
+    } else if sandbox {
+        let tree = author.0.join("tree");
+        std::fs::create_dir_all(tree.join("koval")).unwrap();
+        executable(&tree.join("koval/plugin"), "#!/bin/sh\n");
+        run_in(&author.0, "mksquashfs", &["tree", "image", "-noappend", "-no-progress", "-all-root"]);
+        author.0.join("image")
+    } else {
+        at("no-image")
+    };
+    let (package, publisher) = package(&author.0, &image);
+    let publisher = publisher.to_str().unwrap();
+    let profile = author.0.join("profile.json");
+    std::fs::write(&profile, serde_json::to_string(&schema::HardwareProfile::default()).unwrap()).unwrap();
+    let profile = profile.to_str().unwrap();
+
+    let text = |p: &Path| p.to_str().unwrap().to_string();
+    let (path, none) = (format!("{}:/usr/bin:/bin", text(&at("bin"))), text(&at("no-image")));
+    let (kernel, machine) = (text(&kernel), text(&machine));
+    let server = h.start(&[
+        ("PATH", &path),
+        ("KOVAL_SANDBOX", "direct-dev"),
+        ("KOVAL_FC_KERNEL", &kernel),
+        ("KOVAL_FC_BIN", &machine),
+        ("KOVAL_FC_ROOTFS", &none),
+        ("KOVAL_FC_ROOTFS_C", &none),
+        ("KOVAL_DISK_RESERVE_MIB", "0"),
+        ("KOVAL_RATE_LIMIT", "1000"),
+    ]);
+    let port = server.port;
+    added(&h, &laptop, port, "ada");
+
+    // Bob is an administrator too, without a computer: he can ask.
+    let bobs = Dir::new();
+    let number = h.wish(port, "bob", &["publisher", "add", publisher]);
+    let (exit, seen) = on_a_terminal(h.koval(&bobs, port, "bob", &["approve", &number]), &[]);
+    assert!(exit != Some(0) && seen.contains("koval computer add"), "{seen}");
+    for (what, body) in [("show", json!({})), ("approve", json!({"snapshot": "sha384:00", "word": "x", "proof": {"computer": "x"}}))] {
+        let answer = unsigned(&h, port, "bob", &format!("/acts/{number}/{what}"), &body);
+        assert!(answer.starts_with("HTTP/1.1 403") && (answer.contains("\"place\"") || answer.contains("\"no_factor\"")), "{what}: {answer}");
+    }
+    // It is his: nobody else approves it.
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["approve", &number]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(7), "{seen}");
+    // What he did before he does still.
+    let zoe = h.blocked(port, "zoe");
+    assert_eq!(said(h.koval(&bobs, port, "bob", &["token", "restore", &zoe, "--json"])).0, Some(0));
+    assert!(h.works(port, "zoe"));
+    std::fs::copy(&package, at("db/plugin-store/import/c-0.1.0.kovalplugin")).unwrap();
+    let import = || said(h.koval(&bobs, port, "bob", &["admin", "plugin", "import", "c-0.1.0.kovalplugin", "--json"]));
+    let (exit, v) = import();
+    assert!(exit != Some(0), "a publisher nobody knows: {v}");
+    assert_eq!(h.plugin(port).0, "none");
+
+    // Ada approves the publisher, and then the plugin.
+    let text = h.approve(&laptop, port, "ada", &h.wish(port, "ada", &["publisher", "add", publisher]));
+    assert!(text.contains("koval-project"), "{text}");
+    if !sandbox {
+        return eprintln!("skipped from the import on: no bwrap or no mksquashfs");
+    }
+    let (exit, v) = import();
+    assert_eq!((exit, &v["state"]), (Some(0), &json!("waiting")), "{v}");
+    let digest = h.plugin(port).1;
+    let (_, exit, v) = h.build(port, profile);
+    assert!(exit != Some(0), "what waits builds nothing, and the server's own image is none: {v}");
+    let text = h.approve(&laptop, port, "ada", &h.wish(port, "ada", &["authorize", &digest]));
+    assert!(text.contains(&digest) && text.contains("programs are built in its image"), "{text}");
+    assert_eq!(h.plugin(port), ("enabled".to_string(), digest.clone()));
+
+    // A build uses it.
+    let (exit, v) = said(h.koval(&bobs, port, "eva", &["plan", PROJECT, "--profile", profile, "--json"]));
+    assert!(exit == Some(0) && v["plugins"].to_string().contains(&digest), "{v}");
+    let (job, exit, v) = h.build(port, profile);
+    assert_eq!(exit, Some(0), "{v}");
+    if !real {
+        assert!(std::fs::read(at("bin/booted")).unwrap() == std::fs::read(&image).unwrap(), "another image was started");
+    }
+    let results = author.0.join("results");
+    let download = |more: &[&str]| said(h.koval(&bobs, port, "eva", &[&["job", "download", &job, "--output", results.to_str().unwrap(), "--json"], more].concat()));
+    let (exit, v) = download(&[]);
+    assert_eq!(exit, Some(0), "{v}");
+    run_in(&results, "sh", &["-c", "tar xzf *.tar.gz && ./hello | grep -qx 'from a plugin'"]);
+    std::fs::remove_dir_all(&results).unwrap();
+
+    // Switched off, which needs no approval; on again, which does.
+    assert_eq!(said(h.koval(&bobs, port, "bob", &["admin", "plugin", "disable", &digest, "--json"])).0, Some(0));
+    let (_, exit, v) = h.build(port, profile);
+    assert!(exit != Some(0) && v.to_string().contains("KV-B0013"), "{v}");
+    h.approve(&laptop, port, "ada", &h.wish(port, "ada", &["authorize", &digest]));
+    let (_, exit, v) = h.build(port, profile);
+    assert_eq!(exit, Some(0), "{v}");
+
+    // Blocked: neither new builds nor the results of before.
+    let text = h.approve(&laptop, port, "ada", &h.wish(port, "ada", &["block", &digest, "--reason", "its key was stolen"]));
+    assert!(text.contains("its key was stolen"), "{text}");
+    assert_eq!(h.plugin(port).0, "blocked");
+    let (_, exit, v) = h.build(port, profile);
+    assert!(exit != Some(0) && v.to_string().contains("KV-B0013"), "{v}");
+    let (exit, v) = download(&[]);
+    assert!(exit != Some(0) && v.to_string().contains("blocked_plugin"), "{v}");
+    assert_eq!(download(&["--accept-blocked"]).0, Some(0));
+    // Four acts were done, each with its line.
+    assert!(h.log_has("\"act.done\""));
+    let done = h.all_it_keeps().windows(10).filter(|w| *w == b"\"act.done\"").count();
+    assert!(done >= 4, "{done}");
+}
