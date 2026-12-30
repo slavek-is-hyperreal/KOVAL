@@ -1518,6 +1518,7 @@ fn the_consent_leaves_no_part_of_the_manifest_out() {
     said("doctor", &["It is a scanner", "It reads files of the types", "uses no such plugin in builds yet", "IT USES THINGS OF A BUILD: job.read", "doctor-view 1.0, \"https://plugins.example.org/doctor-view\"",
         "The program in its image that is started: /koval/plugin, with: scan, answer", "POST /check/{job} RUNS THE PLUGIN", "GET /report/{job} gives this part of the recorded result", "900 seconds, a request of 16 KiB, an answer of 1024 KiB"], |_| {});
     said("chat-notifier", &["It NEEDS A SECRET from you: chat_token, \"Chat access key\"", "You can give it the name of a server: own_server", "GET /messages gives a file of the package: data/messages.json"], |m| {
+        m["publisher"] = json!("koval-project");
         m["sends_to"] = json!([]);
     });
 }
@@ -1529,7 +1530,8 @@ fn no_value_of_what_is_shown_is_silent() {
     // `id` names a route inside the manifest, `param` a part of its path; the
     // proposed roles: the text shows those that are given. Of a language: what
     // no build reads yet (docs/plugins.md, "A plugin in a build").
-    const SILENT: &[&str] = &["routes/id", "routes/job_access/param", "actions/suggest", "language/detect", "language/flags", "language/pass_default", "language/cache_values", "language/pgo", "language/options"];
+    // `fetch` is shown from a field of its own.
+    const SILENT: &[&str] = &["routes/id", "routes/job_access/param", "actions/suggest", "language/fetch", "language/detect", "language/flags", "language/pass_default", "language/cache_values", "language/pgo", "language/options"];
     fn leaves(v: &Value, at: &str, out: &mut Vec<String>) {
         match v {
             Value::Object(o) => o.iter().for_each(|(k, v)| leaves(v, &format!("{at}/{k}"), out)),
@@ -1540,12 +1542,17 @@ fn no_value_of_what_is_shown_is_silent() {
     let w = world();
     let mut seen = 0;
     for name in ["c", "swarog", "doctor", "chat-notifier"] {
-        let (data, digest) = package_with(name, "0.1.0", &pairs()[0], |m| if name == "chat-notifier" { m["sends_to"] = json!([]) });
+        let (data, digest) = package_with(name, "0.1.0", &pairs()[0], |m| {
+            if name == "chat-notifier" {
+                m["publisher"] = json!("koval-project");
+                m["sends_to"] = json!([]);
+            }
+        });
         w.put(&format!("{name}-0.1.0.kovalplugin"), &data);
         w.import(&format!("{name}-0.1.0.kovalplugin")).unwrap();
         let state = w.look(&acts::form(PLUGIN, &digest, &consent()).unwrap()).unwrap();
         let mut all = Vec::new();
-        for part in ["entry", "commands", "resources", "language", "provides", "scanner", "settings", "routes", "renderers", "actions", "permissions"] {
+        for part in ["fetch", "entry", "commands", "resources", "language", "provides", "scanner", "settings", "routes", "renderers", "actions", "permissions"] {
             leaves(&state[part], &format!("/{part}"), &mut all);
         }
         for leaf in all.iter().filter(|l| !state.pointer(l).unwrap().is_null()) {

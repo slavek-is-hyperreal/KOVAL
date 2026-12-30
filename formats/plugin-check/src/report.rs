@@ -103,8 +103,13 @@ impl Report {
 
     /// The words of a process that read hostile files: it can say nothing in
     /// the name of the server.
-    pub fn of_a_reader(self) -> Report {
-        Report { own: Vec::new(), ..self }.checked()
+    pub fn of_a_reader(mut self) -> Report {
+        for i in std::mem::take(&mut self.own) {
+            if let Some(total) = self.totals.get_mut(&i.code) {
+                *total = total.saturating_sub(1);
+            }
+        }
+        self.checked()
     }
 
     /// The same with nothing in it that this crate would not write: known
@@ -183,6 +188,9 @@ mod tests {
         let r = read.with_own(&[saw("attributes"), saw("trailing")]);
         assert_eq!(r.own.iter().map(|i| i.value.as_str()).collect::<Vec<_>>(), ["attributes", "trailing"]);
         assert_eq!((r.findings.len(), r.totals["not_judged"]), (KEEP_SINGLE, 5003));
+        // What the reader said in that name is not counted either.
+        let told = Report { own: vec![item("not_judged", "")], totals: BTreeMap::from([("not_judged".into(), 1)]), ..Default::default() };
+        assert_eq!(told.of_a_reader(), Report::default());
         // Another reason comes before the same one again.
         assert_eq!((r.findings[0].value.as_str(), r.findings[1].value.as_str()), ("format", "symbols"));
         let stored = serde_json::to_string(&r).unwrap();
