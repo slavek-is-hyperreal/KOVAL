@@ -184,6 +184,9 @@ fn flags(job: &Job, plan: &planning::Plan) -> Result<Vec<PlanFlag>, String> {
     if let Some(s) = &job.options.swarog {
         out.add("request", format!("swarog={}", serde_json::json!(s)), format!("build request (overrides {} [swarog])", plan.files.name("swarog")));
     }
+    if plan.swarog.as_ref().is_some_and(|p| p.policy.x87 == crate::swarog::X87::Exact) {
+        out.add("env", "SWAROG_X87=exact", format!("{} [swarog] x87", plan.files.name("swarog")));
+    }
 
     // The file's arguments come first, the request's last.
     let from_request = job.cmake_args.as_ref().map_or(0, Vec::len);
@@ -235,7 +238,11 @@ fn swarog_section(swarog: Option<&crate::swarog::Plan>, job_type: &str, scan_ima
         ("unknown", "enable = \"auto\": rebuilt with SWARog only if the ISA scan of the plain build finds instructions the target lacks".to_string())
     };
     s.applied = applied.to_string();
-    s.reason = reason;
+    s.reason = if p.policy.x87 == crate::swarog::X87::Exact {
+        format!("{reason}; x87 = exact (float rounded after each operation; double not yet exact)")
+    } else {
+        reason
+    };
     s
 }
 

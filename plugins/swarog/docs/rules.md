@@ -162,7 +162,7 @@ intrinsic on every rung (target CPU of the tests) in every tested LLVM major.
 
 A cell is `lowered` only if a test that the rule names as oracle lowered the
 intrinsic on that rung and passed; otherwise it is `untested`. Settings that
-replace the default lowering (`SWAROG_ALLOW`, `SWAROG_FMA_IMPL`) and tests without
+replace the default lowering (`SWAROG_ALLOW`, `SWAROG_FMA_IMPL`, `SWAROG_X87`) and tests without
 an oracle program (`optin`, `tzcnt`, `ct`) are no evidence. Evidence carries the
 hash of the plugin and of the test source, so results of another build are refused.
 

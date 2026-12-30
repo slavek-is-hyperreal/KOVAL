@@ -44,7 +44,7 @@ const CONFIG: &str = "/run/ctl/env";
 const REPORT_DIR: &str = "/run/in/swarog-report";
 
 /// Variables of the pass that the control disk may set.
-const CONFIG_KEYS: [&str; 3] = ["SWAROG_TARGET_CPU", "SWAROG_TARGET_FEATURES", "SWAROG_ALLOW"];
+const CONFIG_KEYS: [&str; 4] = ["SWAROG_TARGET_CPU", "SWAROG_TARGET_FEATURES", "SWAROG_ALLOW", "SWAROG_X87"];
 
 /// What to do with one rustc invocation.
 #[derive(Debug, PartialEq, Eq)]
@@ -467,8 +467,9 @@ mod tests {
 
     #[test]
     fn settings_come_from_the_control_disk_only() {
-        let c = parse_config(b"KOVAL_SWAROG=1\0SWAROG_TARGET_CPU=x86-64\0SWAROG_TARGET_FEATURES=+a,+b=c\0SWAROG_ALLOW=aes-table\0SWAROG_REPORT=/evil\0SWAROG_X=1\0").unwrap();
-        assert_eq!(c.len(), 3);
+        let c = parse_config(b"KOVAL_SWAROG=1\0SWAROG_TARGET_CPU=x86-64\0SWAROG_TARGET_FEATURES=+a,+b=c\0SWAROG_ALLOW=aes-table\0SWAROG_X87=exact\0SWAROG_REPORT=/evil\0SWAROG_X=1\0").unwrap();
+        assert_eq!(c.len(), 4);
+        assert_eq!(c[3], ("SWAROG_X87", "exact".to_string()));
         assert_eq!(c[1], ("SWAROG_TARGET_FEATURES", "+a,+b=c".to_string()));
         for bad in [
             &b""[..],

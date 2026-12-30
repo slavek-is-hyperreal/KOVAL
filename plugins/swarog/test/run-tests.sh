@@ -38,7 +38,7 @@ SDE=${SDE:-}
 export TMPDIR=${TMPDIR:-$ROOT/build/tmp}
 mkdir -p "$TMPDIR"
 WORK=${WORK:-$TMPDIR/swarog-test-work}
-GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 fp16a fp16b amx asm inline badactor matrix"}
+GROUPS_RUN=${GROUPS_RUN:-"equiv strip neg optin scan sse4 bmi feat tzcnt table crypto ct fp helpers runtime sse3avx wide512 intext float512 mem512 bf16 fp16a fp16b amx asm inline badactor x87 matrix"}
 mkdir -p "$WORK"; cd "$WORK" || exit 2
 [ -f "$PLUGIN" ] || { echo "plugin not found: $PLUGIN"; exit 2; }
 HAVE_SDE=0; [ -n "$SDE" ] && [ -x "$SDE" ] && HAVE_SDE=1
@@ -1272,7 +1272,7 @@ for g in $GROUPS_RUN; do
     runtime) run_runtime ;; equiv) run_equiv ;; strip) run_strip ;; neg) run_neg ;; optin) run_optin ;; scan) run_scan ;;
     sse4) run_sse4 ;; bmi) run_bmi ;; feat) run_feat ;; tzcnt) run_tzcnt ;; table) run_table ;;
     crypto) run_crypto ;; ct) run_ct ;; fp) run_fp ;; helpers) run_helpers ;; matrix) run_matrix ;;
-    sse3avx|wide512|intext|float512|mem512|bf16|fp16a|fp16b|amx|asm|inline|badactor) "run_$g" ;;
+    sse3avx|wide512|intext|float512|mem512|bf16|fp16a|fp16b|amx|asm|inline|badactor|x87) "run_$g" ;;
     *) echo "unknown group $g"; exit 2 ;;
   esac
 done

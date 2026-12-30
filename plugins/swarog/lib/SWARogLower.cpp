@@ -290,6 +290,21 @@ static cl::opt<std::string> OptReport(
     cl::desc("Directory for a JSON report per module: per function, each "
              "x86 intrinsic and what was done with it (also: $SWAROG_REPORT)"),
     cl::init(""));
+static cl::opt<std::string> OptX87(
+    "swarog-x87",
+    cl::desc("Floating-point arithmetic on x87 targets: fast (default: keep 80-bit "
+             "intermediates and warn) or exact (round each float result through a "
+             "32-bit volatile store/load; double is not exact yet) (also: $SWAROG_X87)"),
+    cl::init(""));
+static cl::opt<int> OptDbgX87Mut(
+    "swarog-debug-x87-mutation", cl::Hidden,
+    cl::desc("MUTATION TEST ONLY: 1 skip all float rounding in x87 exact mode, "
+             "2 use non-volatile store/load, 3 skip fadd, 4 skip fsub, 5 skip fmul, "
+             "6 skip fdiv, 7 skip sqrt, 8 suppress x87 warning, 9 warn on SSE2/int, "
+             "10 duplicate per-function warnings, 11 suppress double warning in exact mode, "
+             "12 skip integer conversions, 13 leave a*b+c to the backend, 14 leave sums over a "
+             "vector to the backend, 15 skip results of calls"),
+    cl::init(0));
 
 // Version of the pass, written into the report and the plugin info. The
 // commit is passed by the build (-DSWAROG_COMMIT=...), "unknown" otherwise.
@@ -3824,6 +3839,13 @@ std::string siteName(const Site &S) {
 // with plain POSIX calls (no llvm::json, no llvm::sys::fs): the statically
 // linked release tools do not export every LLVM symbol a plugin could use.
 // ---------------------------------------------------------------------------
+struct X87Report {
+  std::string Mode = "fast";
+  bool WarnFloat = false;
+  bool WarnDouble = false;
+  bool FloatExact = false;
+};
+
 struct Report {
   bool On = false; // only collect when a report was asked for
   // user function -> (intrinsic, action) -> count
@@ -3831,6 +3853,7 @@ struct Report {
   // function -> ISA features removed from its target-features
   std::map<std::string, std::vector<std::string>> Dropped;
   InlineReport Inline;
+  X87Report X87;
   void add(const Function &F, StringRef Intr, StringRef Action) {
     if (!On)
       return;
@@ -3927,6 +3950,19 @@ std::string reportJson(const Module &M, const TargetInfo &T, StringRef Feats,
     }
     O += "]}";
   }
+  if (R.X87.WarnFloat || R.X87.WarnDouble || R.X87.FloatExact || R.X87.Mode == "exact") {
+    O += ",\"x87\":{\"mode\":" + jsonStr(R.X87.Mode) + ",\"types\":[";
+    bool FirstT = true;
+    if (R.X87.WarnFloat) {
+      O += jsonStr("float");
+      FirstT = false;
+    }
+    if (R.X87.WarnDouble)
+      O += (FirstT ? "" : ",") + jsonStr("double");
+    O += "],\"float_exact\":";
+    O += R.X87.FloatExact ? "true" : "false";
+    O += ",\"double_exact\":false}";
+  }
   return O + "}\n";
 }
 
@@ -3972,6 +4008,118 @@ void writeReport(StringRef Dir, const std::string &Text) {
                      /*gen_crash_diag=*/false);
 }
 
+enum class X87Mode { Fast, Exact };
+
+X87Mode parseX87Mode() {
+  std::string V = OptX87;
+  if (V.empty())
+    if (const char *E = std::getenv("SWAROG_X87"))
+      V = E;
+  if (V.empty() || V == "fast")
+    return X87Mode::Fast;
+  if (V == "exact")
+    return X87Mode::Exact;
+  report_fatal_error(Twine("swarog: unknown SWAROG_X87 mode '") + V +
+                         "' (expected 'fast' or 'exact')",
+                     /*gen_crash_diag=*/false);
+}
+
+// Returns the result type if I computes a float or double that x87 may keep with
+// more bits (+, -, *, /, sqrt, a*b+c, sums over a vector, an integer that does not
+// fit; including constrained forms), else nullptr.
+Type *x87ArithType(const Instruction &I) {
+  unsigned Op = I.getOpcode();
+  bool Match = (Op == Instruction::FAdd || Op == Instruction::FSub ||
+                Op == Instruction::FMul || Op == Instruction::FDiv);
+  // fild takes every integer as it is.
+  auto Inexact = [&](const Value *From, bool Signed) {
+    unsigned Bits = From->getType()->getScalarSizeInBits() - Signed;
+    return OptDbgX87Mut != 12 && Bits > (I.getType()->getScalarType()->isFloatTy() ? 24u : 53u);
+  };
+  if (isa<SIToFPInst, UIToFPInst>(I))
+    Match = Inexact(I.getOperand(0), isa<SIToFPInst>(I));
+  if (!Match) {
+    if (auto *CI = dyn_cast<CallInst>(&I)) {
+      if (Function *Callee = CI->getCalledFunction()) {
+        switch (Callee->getIntrinsicID()) {
+        case Intrinsic::sqrt:
+        case Intrinsic::fmuladd:
+        case Intrinsic::vector_reduce_fadd:
+        case Intrinsic::vector_reduce_fmul:
+        case Intrinsic::experimental_constrained_fmuladd:
+        case Intrinsic::experimental_constrained_fadd:
+        case Intrinsic::experimental_constrained_fsub:
+        case Intrinsic::experimental_constrained_fmul:
+        case Intrinsic::experimental_constrained_fdiv:
+        case Intrinsic::experimental_constrained_sqrt:
+          Match = true;
+          break;
+        case Intrinsic::experimental_constrained_sitofp:
+        case Intrinsic::experimental_constrained_uitofp:
+          Match = Inexact(CI->getArgOperand(0), Callee->getIntrinsicID() == Intrinsic::experimental_constrained_sitofp);
+          break;
+        default:
+          break;
+        }
+      }
+    }
+  }
+  if (!Match)
+    return nullptr;
+  Type *Ty = I.getType();
+  if (isa<ScalableVectorType>(Ty))
+    return nullptr;
+  Type *El = Ty->getScalarType();
+  return (El->isFloatTy() || El->isDoubleTy()) ? Ty : nullptr;
+}
+
+bool x87MutSkipOp(const Instruction &I) {
+  if (OptDbgX87Mut == 1)
+    return true;
+  unsigned Op = I.getOpcode();
+  if (auto *CI = dyn_cast<CallInst>(&I)) {
+    if (Function *Callee = CI->getCalledFunction()) {
+      switch (Callee->getIntrinsicID()) {
+      case Intrinsic::experimental_constrained_fadd: return OptDbgX87Mut == 3;
+      case Intrinsic::experimental_constrained_fsub: return OptDbgX87Mut == 4;
+      case Intrinsic::experimental_constrained_fmul: return OptDbgX87Mut == 5;
+      case Intrinsic::experimental_constrained_fdiv: return OptDbgX87Mut == 6;
+      case Intrinsic::sqrt:
+      case Intrinsic::experimental_constrained_sqrt: return OptDbgX87Mut == 7;
+      default: break;
+      }
+    }
+  }
+  switch (Op) {
+  case Instruction::FAdd: return OptDbgX87Mut == 3;
+  case Instruction::FSub: return OptDbgX87Mut == 4;
+  case Instruction::FMul: return OptDbgX87Mut == 5;
+  case Instruction::FDiv: return OptDbgX87Mut == 6;
+  default: return false;
+  }
+}
+
+std::string formatX87Warning(X87Mode Mode, bool WarnFloat, bool WarnDouble) {
+  std::string Types;
+  if (WarnFloat && WarnDouble)
+    Types = "float and double";
+  else if (WarnFloat)
+    Types = "float";
+  else
+    Types = "double";
+  std::string Tail;
+  if (Mode == X87Mode::Exact)
+    Tail = " (double is not exact yet)";
+  else if (WarnFloat)
+    Tail = "; use -swarog-x87=exact (SWAROG_X87=exact) for exact float rounding" +
+           std::string(WarnDouble ? " (double is not exact yet)" : "");
+  else
+    Tail = "; use -swarog-x87=exact (SWAROG_X87=exact) once double is supported "
+           "(double is not exact yet)";
+  return "swarog: warning: this module runs " + Types +
+         " arithmetic on x87 (80-bit intermediates); low bits may differ from SSE/AVX" + Tail;
+}
+
 // clang -fpass-plugin does not verify the module after a pass: without this, a mistake in a
 // lowering could become a program that computes something else, without a message.
 void verifyLowered(const Module &M) {
@@ -4006,6 +4154,18 @@ struct SWARogHalfSignPass : PassInfoMixin<SWARogHalfSignPass> {
     }
 #endif
     return PreservedAnalyses::all();
+  }
+  static bool isRequired() { return true; }
+};
+
+#include "lower/x87.inc"
+
+struct SWARogX87Pass : PassInfoMixin<SWARogX87Pass> {
+  PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
+    if (!swarogX87Round(M))
+      return PreservedAnalyses::all();
+    verifyLowered(M);
+    return PreservedAnalyses::none();
   }
   static bool isRequired() { return true; }
 };
@@ -4219,12 +4379,14 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       return PreservedAnalyses::all();
     }
     bool Changed = false;
+    X87Mode X87 = parseX87Mode();
     std::string ReportDir = OptReport;
     if (ReportDir.empty())
       if (const char *E = std::getenv("SWAROG_REPORT"))
         ReportDir = E;
     Report Rep;
     Rep.On = !ReportDir.empty();
+    Rep.X87.Mode = (X87 == X87Mode::Exact) ? "exact" : "fast";
     std::map<std::string, TargetInfo> EffCache, HadCache;
     // What the function was compiled for: its target-cpu and target-features.
     auto CompiledFor = [&](const Function &F, const FnFeatures &FF) -> const TargetInfo & {
@@ -4466,6 +4628,85 @@ struct SWARogLowerPass : PassInfoMixin<SWARogLowerPass> {
       amxEmitForTest(M, T);
       Changed = true;
     }
+    // Arithmetic on x87: the warning and the report. After the lowerings, whose
+    // arithmetic counts too, and before the attributes are rewritten. In fast
+    // mode code that was not compiled for SSE does what every compiler makes of
+    // it; who asks for exact results gets them there as well. The rounding
+    // itself: lower/x87.inc, at the end of the optimizer.
+    {
+      Triple TT(M.getTargetTriple());
+      bool WarnFloat = false, WarnDouble = false, FloatExact = false;
+      for (Function &F : M) {
+        if (F.isDeclaration() || F.getName().starts_with("swarog."))
+          continue;
+        bool Wrapper = F.hasFnAttribute(Attribute::AlwaysInline) &&
+                       (F.hasLocalLinkage() || F.hasLinkOnceODRLinkage());
+        if (Wrapper && F.use_empty())
+          continue;
+        FnFeatures FF = parseFnFeatures(F);
+        const TargetInfo *TFp = &T;
+        if (!FF.Neg.empty()) {
+          std::vector<std::string> Ng = FF.Neg;
+          llvm::sort(Ng);
+          std::string Key = join(Ng, ",");
+          auto Itf = EffCache.find(Key);
+          if (Itf == EffCache.end()) {
+            std::string Fs = Feats;
+            for (const std::string &N : Ng)
+              Fs += (Fs.empty() ? "-" : ",-") + N;
+            Itf = EffCache.emplace(Key, makeTarget(T.CPU, Fs, M)).first;
+            if (T.has("rdtscp"))
+              Itf->second.Features.insert("rdtscp");
+          }
+          TFp = &Itf->second;
+        }
+        const TargetInfo &TF = *TFp;
+        const TargetInfo &HadInfo = CompiledFor(F, FF);
+        bool SoftFP = llvm::is_contained(FF.Pos, "soft-float") ||
+                      F.getFnAttribute("use-soft-float").getValueAsString() == "true";
+        bool HasX87 = TT.getArch() == Triple::x86 && !SoftFP &&
+                      !llvm::is_contained(FF.Neg, "x87") &&
+                      (TF.has("x87") || !Known.count("x87"));
+        bool Exact = X87 == X87Mode::Exact;
+        bool X87Float = HasX87 && !TF.has("sse") && (Exact || HadInfo.has("sse"));
+        bool X87Double = HasX87 && !TF.has("sse2") && (Exact || HadInfo.has("sse2"));
+        if (!X87Float && !X87Double)
+          continue;
+        bool FnWarnFloat = false, FnWarnDouble = false;
+        for (Instruction &I : instructions(F)) {
+          Type *Ty = x87ArithType(I);
+          if (!Ty)
+            continue;
+          Type *El = Ty->getScalarType();
+          if (El->isFloatTy() && X87Float) {
+            if (X87 == X87Mode::Exact) {
+              FloatExact = true;
+            } else {
+              WarnFloat = true;
+              FnWarnFloat = true;
+            }
+          } else if (El->isDoubleTy() && X87Double) {
+            if (!(X87 == X87Mode::Exact && OptDbgX87Mut == 11)) {
+              WarnDouble = true;
+              FnWarnDouble = true;
+            }
+          }
+        }
+        if (OptDbgX87Mut == 10 && (FnWarnFloat || FnWarnDouble))
+          Warnings.push_back(formatX87Warning(X87, FnWarnFloat, FnWarnDouble));
+      }
+      if (OptDbgX87Mut == 9)
+        WarnFloat = true;
+      if (OptDbgX87Mut == 8) {
+        WarnFloat = false;
+        WarnDouble = false;
+      }
+      Rep.X87.WarnFloat = WarnFloat;
+      Rep.X87.WarnDouble = WarnDouble;
+      Rep.X87.FloatExact = FloatExact;
+      if (OptDbgX87Mut != 10 && (WarnFloat || WarnDouble))
+        Warnings.push_back(formatX87Warning(X87, WarnFloat, WarnDouble));
+    }
     for (const std::string &W : Warnings)
       errs() << W << "\n";
     if (!Errors.empty()) {
@@ -4547,6 +4788,10 @@ extern "C" LLVM_ATTRIBUTE_WEAK PassPluginLibraryInfo llvmGetPassPluginInfo() {
                     MPM.addPass(SWARogHalfSignPass());
                     return true;
                   }
+                  if (Name == "swarog-x87") {
+                    MPM.addPass(SWARogX87Pass());
+                    return true;
+                  }
                   if (Name == "swarog-const-masks") {
                     MPM.addPass(SWARogConstMasksPass());
                     return true;
@@ -4568,6 +4813,7 @@ extern "C" LLVM_ATTRIBUTE_WEAK PassPluginLibraryInfo llvmGetPassPluginInfo() {
             PB.registerOptimizerLastEPCallback(
                 [](ModulePassManager &MPM, OptimizationLevel SWAROG_EP_PHASE_PARAM) {
                   MPM.addPass(SWARogHalfSignPass());
+                  MPM.addPass(SWARogX87Pass());
                 });
           }};
 }

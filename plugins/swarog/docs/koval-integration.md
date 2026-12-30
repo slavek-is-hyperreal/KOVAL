@@ -68,6 +68,7 @@ the wrapper. A project that hard-codes `gcc` escapes both approaches. The host s
 enable = "auto"            # or "scan", true, false; default without a table: C/C++ "auto", Rust "scan"
 on_violation = "error"     # default (all modes); "warn" accepts out-of-target binaries with a warning
 allow = []                 # opt-ins: rtm-abort, clflush-nop, rdtscp-lfence, rdseed-getrandom, aes-table, fma-unfused
+x87 = "fast"               # "fast" (default: warn) or "exact" (32-bit float rounding via store/load)
 ```
 
 | `enable` | Build | Host ISA scan | Binaries outside the target |
@@ -152,6 +153,7 @@ contract `a*b+c` differently from gcc. Known inexact cases, as listed in
   - `CC=/usr/lib/koval/swarog/bin/cc` and `CXX=.../c++`.
   - `SWAROG_TARGET_CPU=x86-64` and `SWAROG_TARGET_FEATURES=+f1,+f2,...`.
   - `SWAROG_ALLOW` (only when `allow` is non-empty).
+  - `SWAROG_X87=exact` (only when `x87 = "exact"`).
 
   The guest script sets `SWAROG_REPORT` itself. `CFLAGS`, `CXXFLAGS` and `LDFLAGS`
   stay what they were (the default `-m` set from the profile and the rules), plus
@@ -221,6 +223,11 @@ at run time are not scanned. Only files the job returns are scanned.
   - Per user function: `intrinsics` (`intrinsic`, `action` = `lowered` /
     `lowered-optin:<key>` / `native`, `count`) and `dropped_features` (ISA features
     removed from the function). Header wrappers are folded into their callers.
+  - Optional `x87` object (present when x87 arithmetic affected the module or
+    `SWAROG_X87=exact` ran): `mode` (`"fast"` or `"exact"`), `types` (sorted array
+    of unrounded types, `"float"` and/or `"double"`), `float_exact` (boolean),
+    `double_exact` (boolean, currently always `false`). Aggregated by the server
+    into `build_metadata.swarog.guest_report.x87`.
 - **Getting the reports out.** The guest copies them to `$OUT/.koval-swarog/`. The
   extractor brings them out with the outputs. They are not packed into the artifact.
 - **Reading the reports.** The host reads them with limits: 20000 files, 4 MiB
