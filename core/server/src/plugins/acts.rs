@@ -543,7 +543,22 @@ fn manifest_text(state: &Value, out: &mut Vec<Text>) {
     }
     let language = &state["language"];
     if language.is_object() {
+        if language["fetch"] == "cargo" {
+            out.push(text!("This version of KOVAL uses ONLY THE IMAGE of it. What follows about its program, files, targets, options and time does not hold yet."));
+        }
         out.push(text!("It names these targets: {targets}", targets = join(&language["targets"])));
+        let (refused, taken): (Vec<&Value>, Vec<&Value>) = items(language, "detect").iter().partition(|d| d["refuse"].is_string());
+        out.push(text!("It takes the projects that have one of these files, the first one decides: {files}", files = taken.iter().map(|d| word(d, "file")).collect::<Vec<_>>().join(", ")));
+        for d in refused {
+            out.push(text!("It refuses projects with {file} and says why: {why}", file = word(d, "file"), why = quoted(word(d, "refuse"))));
+        }
+        let or = |name: &str| language[name].as_str().unwrap_or("-").to_string();
+        out.push(text!("KOVAL gives it flags as {flags}, cache sizes as {cache}, profile-guided builds for {pgo}; compiler passes, when the project says nothing: {passes}", flags = or("flags"), cache = or("cache_values"), pgo = or("pgo"), passes = or("pass_default")));
+        let options = language["options"].as_object().into_iter().flatten();
+        let options: Vec<String> = options.map(|(name, o)| format!("{name} ({}, {})", word(o, "type"), o["max_items"])).collect();
+        if !options.is_empty() {
+            out.push(text!("Options that a project can give it, with the most entries: {options}", options = options.join(", ")));
+        }
         if !items(language, "hooks").is_empty() {
             out.push(text!("Its compilers can load passes of the kinds: {hooks}", hooks = hooks(&language["hooks"])));
         }

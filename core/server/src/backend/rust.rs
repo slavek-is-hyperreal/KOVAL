@@ -96,6 +96,7 @@ impl BuildBackend for RustBackend {
     fn detect(
         &self,
         src: &Path,
+        _file: &str,
         binary: Option<&str>,
         package: Option<&str>,
     ) -> Result<Option<Detection>, String> {
@@ -527,6 +528,7 @@ fn run_in_vm(
             timeout_secs: v.timeout_secs,
             time_travel: v.time_travel,
             ext_link: None,
+            request: None,
         },
     );
     finish_vm_run(cfg, v, vm_id, with_swarog, run, "Cargo compilation")
@@ -735,7 +737,7 @@ mod tests {
 
     /// The cargo arguments for a request, or the refusal.
     fn args_for(dir: &Path, binary: Option<&str>, package: Option<&str>) -> Result<String, String> {
-        let Some(Detection::Rust(mode)) = RustBackend.detect(dir, binary, package)? else { panic!("not a Rust project") };
+        let Some(Detection::Rust(mode)) = RustBackend.detect(dir, "Cargo.toml", binary, package)? else { panic!("not a Rust project") };
         Ok(prepare_cargo_args(&mode, &[], "", None).join(" "))
     }
 
@@ -748,7 +750,7 @@ mod tests {
         assert_eq!(args_for(&dir, Some("x"), None).unwrap(), "build --release --bin x");
         assert_eq!(args_for(&dir, None, None).unwrap(), "build --release");
 
-        let mut several = RustBackend.detect(&dir, None, Some("tool")).unwrap().unwrap();
+        let mut several = RustBackend.detect(&dir, "Cargo.toml", None, Some("tool")).unwrap().unwrap();
         several.select_binaries(&["x".into(), "y".into()], Some("tool"));
         let Detection::Rust(mode) = several else { panic!() };
         assert_eq!(prepare_cargo_args(&mode, &[], "", None).join(" "), "build --release -p tool --bin x --bin y");
@@ -798,7 +800,7 @@ mod tests {
     fn the_archive_holds_the_program_of_the_requested_package() {
         for binary in [None, Some("tool")] {
             let dir = root_and_member();
-            let detection = RustBackend.detect(&dir, binary, Some("tool")).unwrap().unwrap();
+            let detection = RustBackend.detect(&dir, "Cargo.toml", binary, Some("tool")).unwrap().unwrap();
             let built = RustBackend.build(&BuildRequest {
                 src: &dir,
                 detection: &detection,

@@ -4,7 +4,7 @@
 //! Both the worker (`worker::run_job`) and `POST /plan` use these functions, so
 //! a plan cannot drift from the build. `POST /plan` runs no code of the project.
 
-use crate::backend::{BuildBackend, Detection, Flags};
+use crate::backend::{BuildBackend, Detection, Flags, Language};
 use crate::db;
 use crate::forge::{self, KovalToml};
 use crate::queue::Job;
@@ -121,6 +121,8 @@ pub struct Plan {
     pub time_travel: Option<crate::timetravel::Policy>,
     pub cache_defines: bool,
     pub backend: &'static dyn BuildBackend,
+    /// The language as the plugin's manifest describes it, or the server itself.
+    pub language: Language,
     pub detection: Detection,
     pub vm_cfg: crate::sandbox::Config,
     pub c_flags: crate::backend::c::CFlags,
@@ -142,6 +144,30 @@ pub struct Plan {
     /// `None` exactly when `tool_versions` is.
     pub cache_key: Option<String>,
     pub cacheable: bool,
+}
+
+/// Whether the language builds for the target and the kind of this job.
+fn fits(language: &Language, job: &Job) -> Result<(), String> {
+    let target = job.target.as_deref().unwrap_or(crate::ctarget::X86_64);
+    if !language.targets.iter().any(|t| t == target) {
+        return Err(format!("the plugin of this language builds for {} only, not {target}", language.targets.join(" and ")));
+    }
+    if job.job_type.starts_with("pgo_") && language.pgo.as_deref() != Some("clang") {
+        return Err("the plugin of this language has no profile-guided builds that this version of KOVAL knows".to_string());
+    }
+    Ok(())
+}
+
+/// Whether the language has the options that were given, with so many entries.
+fn takes(language: &Language, given: &[(&str, usize)]) -> Result<(), String> {
+    for (name, count) in given.iter().filter(|(_, n)| *n > 0) {
+        match language.options.iter().flatten().find(|(k, _)| k.as_str() == *name) {
+            None => return Err(format!("the plugin of this language has no option {name}")),
+            Some((_, o)) if *count as u64 > o.max_items => return Err(format!("the plugin of this language takes at most {} {name}, not {count}", o.max_items)),
+            Some(_) => {}
+        }
+    }
+    Ok(())
 }
 
 /// Decides how `checkout` would be built.
@@ -171,11 +197,29 @@ pub fn plan(
         Some(dir) => dir.in_checkout(build_dir).map_err(Project)?,
         None => build_dir.to_path_buf(),
     };
-    let (backend, mut detection) =
-        crate::backend::select(&project_dir, job.binary.as_deref(), job.package.as_deref()).map_err(|e| match &source_dir {
-            Some(dir) => Project(format!("source_dir {:?}: {}", dir.path, e.replace("project repository root", "that directory"))),
-            None => Project(e),
-        })?;
+    // What each language builds with: an enabled plugin, whose manifest then
+    // describes the language, or the server's own image. A language that is
+    // stopped here stops only the projects that are written in it.
+    let mut offers: Vec<_> = crate::backend::all()
+        .into_iter()
+        .map(|b| match in_vm {
+            true => (b, crate::plugins::build::choose(ctx.conn, sandbox_cfg.plugins.as_ref(), b, sandbox_cfg.mem_mib)),
+            false => (b, Ok(None)),
+        })
+        .collect();
+    let languages: Vec<(&'static dyn BuildBackend, Language)> = offers
+        .iter()
+        .map(|(b, offer)| (*b, offer.as_ref().ok().and_then(|o| o.as_ref()?.language.clone()).unwrap_or_else(|| b.language().clone())))
+        .collect();
+    let of_dir = |e: String| match &source_dir {
+        Some(dir) => Project(format!("source_dir {:?}: {}", dir.path, e.replace("project repository root", "that directory"))),
+        None => Project(e),
+    };
+    let asked: Vec<_> = languages.iter().map(|(b, l)| (*b, l)).collect();
+    let (at, detect) = crate::backend::select_from(&asked, &project_dir, job.binary.as_deref(), job.package.as_deref()).map_err(of_dir)?;
+    let mut detection = detect().map_err(of_dir)?;
+    let (backend, language) = languages[at].clone();
+    let offer = offers.swap_remove(at).1;
     if let (Some(dir), None) = (&source_dir, detection.system()) {
         return Err(Project(format!("source_dir {:?}: only supported for C/C++ projects, not for this project", dir.path)));
     }
@@ -196,21 +240,17 @@ pub fn plan(
         crate::plugins::build::Stop::Failed(m) => Server(m),
     };
     crate::plugins::build::check_policy(ctx.conn).map_err(stop)?;
-    let plugin = match in_vm {
-        true => crate::plugins::build::choose(ctx.conn, sandbox_cfg.plugins.as_ref(), backend, sandbox_cfg.mem_mib).map_err(stop)?,
-        false => None,
-    };
+    let plugin = offer.map_err(stop)?;
     let vm_cfg = match plugin {
         Some(p) => sandbox_cfg.with_plugin(p),
         None => sandbox_cfg.for_backend(backend.id()).map_err(Server)?,
     };
     let stored = vm_cfg.plugin.as_ref().map(|p| p.stored());
     let image = match &stored {
-        Some(path) => crate::sandbox::Image { path, of_plugin: true },
+        Some(path) => crate::sandbox::Image { path, of_plugin: true, passes: vm_cfg.passes() },
         None => (&vm_cfg.rootfs).into(),
     };
-    let language = backend.language();
-    let cflags = backend.flags() == Flags::CFlags;
+    let cflags = Flags::of(&language) == Flags::CFlags;
     if cflags {
         build_config.env.retain(|k, _| !crate::backend::c::FLAG_VARIABLES.contains(&k.as_str()));
     }
@@ -246,12 +286,15 @@ pub fn plan(
         }
     }
     backend.check_environment(job.target.as_deref(), in_vm).map_err(Project)?;
+    if cflags {
+        fits(&language, job).map_err(Project)?;
+    }
     // C/C++ flags from the koval.toml rules (the Rust flags above stay as they were).
     // Default hardware rules first (the same CPU features as for Rust), then
     // the project's own rules. TODO: move cflags/ldflags into forge.
     let mut c_flags = crate::backend::c::CFlags::default();
     let mut c_flags_rules = String::new();
-    let swarog = swarog_plan(files.project(), job, &build_config.env, backend, in_vm, image).map_err(|e| {
+    let swarog = swarog_plan(files.project(), job, &build_config.env, &language, in_vm, image).map_err(|e| {
         // Messages of the project's policy start with its file or a KV code;
         // the others come from reading the build image.
         if e.starts_with("KV-") || e.starts_with("koval.toml") || e.starts_with("recipe") || e.starts_with("swarog.allow") {
@@ -272,7 +315,7 @@ pub fn plan(
             crate::cachedefs::apply_c(&job.hardware.cpu, &build_config.env, pgo, &mut c_flags.cflags);
         }
         c_flags.finalize();
-        let suffix = backend.flags_key_suffix(job.target.as_deref(), &job.hardware).map_err(Project)?;
+        let suffix = backend.flags_key_suffix(job.target.as_deref(), &job.hardware, vm_cfg.entry.is_none()).map_err(Project)?;
         c_flags_rules = format!("{}{suffix}", c_flags.cache_string());
     }
 
@@ -283,6 +326,9 @@ pub fn plan(
 
     // `configure` and `make` arguments: koval.toml `[c]`, then the request's.
     let arguments = files.read("c", |raw| crate::options::arguments(detection.system(), raw, &job.options)).map_err(Project)?;
+    if cflags {
+        takes(&language, &[("cmake_args", cmake_args.len()), ("configure_args", arguments.configure.len()), ("make_args", arguments.make.len())]).map_err(Project)?;
+    }
     // Only what changes the build and is not in another field of the key.
     let mut options_cache = if arguments.configure.is_empty() && arguments.make.is_empty() && job.options.binaries.is_empty() && source_dir.is_none() && fetch.is_empty() {
         String::new()
@@ -416,6 +462,7 @@ pub fn plan(
         time_travel,
         cache_defines,
         backend,
+        language,
         detection,
         vm_cfg,
         c_flags,

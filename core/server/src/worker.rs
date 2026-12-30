@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::Receiver;
 
-use crate::backend::{BuildBackend, BuildError, BuildRequest, Detection, Flags};
+use crate::backend::{BuildBackend, BuildError, BuildRequest, Detection, Flags, Language};
 use crate::db;
 use crate::forge::{self, KovalToml};
 use crate::queue::Job;
@@ -395,6 +395,8 @@ fn run_job(
         .ok()
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(3600);
+    // What a plugin proposes can only lower the limit of the server.
+    let timeout_secs = vm_cfg.plugin.as_ref().and_then(|p| p.timeout_secs).map_or(timeout_secs, |own| own.min(timeout_secs));
 
     if cancelled() {
         return fail_job(CANCELLED_MSG);
@@ -427,7 +429,7 @@ fn run_job(
             time_travel: time_travel.as_ref(),
             ext_link: ext_link.as_ref(),
             rootfs: match &stored {
-                Some(path) => crate::sandbox::Image { path, of_plugin: true },
+                Some(path) => crate::sandbox::Image { path, of_plugin: true, passes: vm_cfg.passes() },
                 None => (&vm_cfg.rootfs).into(),
             },
             fetch: &fetch,
@@ -597,12 +599,12 @@ pub(crate) fn swarog_plan<'a>(
     raw_toml: &str,
     job: &Job,
     env: &HashMap<String, String>,
-    backend: &dyn BuildBackend,
+    language: &Language,
     in_vm: bool,
     rootfs: impl Into<crate::sandbox::Image<'a>>,
 ) -> Result<Option<crate::swarog::Plan>, String> {
     use crate::swarog::{self, Enable};
-    let mut policy = swarog::parse_policy_or(raw_toml, swarog::enable_of(&backend.language().pass_default))?;
+    let mut policy = swarog::parse_policy_or(raw_toml, swarog::enable_of(&language.pass_default))?;
     crate::recipe::tighten(&mut policy, &job.options)?;
     if let Some(request) = &job.options.swarog {
         swarog::apply_request(&mut policy, request)?;
@@ -631,7 +633,7 @@ pub(crate) fn swarog_plan<'a>(
     // build they only reach C code compiled by build scripts, which SWARog
     // does not handle either way; rustc itself cannot be replaced there.
     let none = HashMap::new();
-    let plan = swarog::plan(policy, &job.hardware, job.target.as_deref(), if backend.flags() == Flags::CFlags { env } else { &none }, plugin);
+    let plan = swarog::plan(policy, &job.hardware, job.target.as_deref(), if Flags::of(language) == Flags::CFlags { env } else { &none }, plugin);
     if plan.first_with_swarog {
         plan.can_apply().map_err(|e| format!("{}: SWARog cannot be applied: {}", swarog::CODE_FAILED, e))?;
     }
@@ -1242,6 +1244,23 @@ pub(crate) fn guest_arguments(cmake: &[String], a: &crate::options::Arguments) -
 /// Separates the `make` arguments in `/run/ctl/args`.
 pub(crate) const MAKE_MARKER: &str = "--koval-make--";
 
+/// What the end of a plugin's program means (`formats/plugin/PROTOCOL.md`). An
+/// error comes with whether the plugin or its image is at fault, not the project.
+fn plugin_verdict(cfg: &crate::sandbox::Config, entry: &str, res: &crate::sandbox::VmResult) -> Result<(), (String, bool)> {
+    use koval_plugin_format::protocol::Status;
+    let who = cfg.plugin.as_ref().map_or("the plugin".to_string(), |p| format!("the plugin {} {}", p.id, p.version));
+    let said = res.answer.as_ref().and_then(|a| a.sentence());
+    match (res.guest_exit, res.answer.as_ref().map(|a| a.status)) {
+        (Some(0), Some(Status::Done)) => Ok(()),
+        (Some(0), _) => Err((format!("{who} ended without the answer that it is done"), true)),
+        (Some(1), _) => Err((format!("{who} says: {}", said.unwrap_or_else(|| "nothing about the reason".to_string())), false)),
+        (Some(2), _) => Err((format!("{who} did not understand the request: {}", said.unwrap_or_else(|| "it gives no reason".to_string())), true)),
+        (Some(126 | 127), _) => Err((format!("{who} has no program {entry} that can be started"), true)),
+        (Some(n), _) => Err((format!("{who} crashed (exit status {n})"), false)),
+        (None, _) => Err((format!("{who} did not come to its end"), true)),
+    }
+}
+
 /// Saves the log of a VM run and turns a failed guest build into an error
 /// (`KV-B0003` when SWARog refused something).
 pub(crate) fn finish_vm_run(
@@ -1275,7 +1294,8 @@ pub(crate) fn finish_vm_run(
         }
     };
     save_build_log(artifacts_dir, v, vm_id, &res.guest_log);
-    if res.guest_exit != Some(0) {
+    let verdict = cfg.entry.as_deref().map(|entry| plugin_verdict(cfg, entry, &res));
+    if res.guest_exit != Some(0) || matches!(verdict, Some(Err(_))) {
         crate::suggest::note_downloads(v.meta_dir, &res.out_dir);
         // A failing link-layer oracle stops the guest before the build; the
         // results are judged here, before they are removed.
@@ -1304,7 +1324,11 @@ pub(crate) fn finish_vm_run(
             truncate_stderr(&res.guest_log)
         );
         // Without an exit status the guest never got to the end of the build.
-        return Err(RunError { message, infrastructure: res.guest_exit.is_none() });
+        let (message, broken) = match verdict {
+            Some(Err((said, broken))) => (format!("{code}{what} failed: {said}\n{}", truncate_stderr(&res.guest_log)), broken),
+            _ => (message, false),
+        };
+        return Err(RunError { message, infrastructure: broken || res.guest_exit.is_none() });
     }
     Ok(VmRun { out_dir: res.out_dir, work, needs: None })
 }
@@ -2114,7 +2138,7 @@ mod tests {
             let out_dir = cfg.jobs_dir.join(vm_id).with_extension("work").join("out");
             std::fs::create_dir_all(&out_dir).unwrap();
             std::fs::copy(root.join(prog), out_dir.join("prog")).unwrap();
-            finish_vm_run(&cfg, &v, vm_id, with_swarog, Ok(crate::sandbox::VmResult { out_dir, guest_exit: Some(0), guest_log: log.to_string() }), "build")
+            finish_vm_run(&cfg, &v, vm_id, with_swarog, Ok(crate::sandbox::VmResult { out_dir, guest_exit: Some(0), guest_log: log.to_string(), answer: None }), "build")
         };
         let reg = crate::live::register(&job.id);
         let Err(err) = build_checked(&v, &run) else { panic!("no time-travel results: the job must fail") };
@@ -2809,7 +2833,7 @@ fn main() {
             let mut flags = crate::backend::c::rule_flags(hardware, &config, toml_text).unwrap();
             flags.cflags.splice(0..0, c_default_flags(hardware, &config, job.target.as_deref()));
             flags.finalize();
-            let plan = swarog_plan(toml_text, &job, &build_config.env, crate::backend::by_id("c").unwrap(), true, &cfg.rootfs).unwrap().unwrap();
+            let plan = swarog_plan(toml_text, &job, &build_config.env, crate::backend::by_id("c").unwrap().language(), true, &cfg.rootfs).unwrap().unwrap();
             let policy = crate::timetravel::parse_policy(toml_text).unwrap();
             let arguments = crate::options::Arguments { make: make.iter().map(|s| s.to_string()).collect(), ..Default::default() };
             let meta_dir = root.join(format!("meta-{}", name));
@@ -3849,7 +3873,7 @@ fn main() {
         let detection = if rust {
             crate::backend::Detection::Rust(crate::backend::rust::BuildMode::MultiBin)
         } else {
-            crate::backend::Detection::from(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None })
+            crate::backend::Detection::from(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None, file: String::new() })
         };
         let build_config = forge::effective_build_config(&job.hardware, &toml::from_str("").unwrap(), None);
         let v = VmJob {
@@ -4164,7 +4188,7 @@ fn main() {
         };
         let plugin = crate::swarog::PluginIdentity { swarog_version: "t".into(), ..Default::default() };
         let plan = crate::swarog::plan(crate::swarog::parse_policy(toml_text).unwrap(), &job.hardware, None, &HashMap::new(), Some(plugin));
-        let detection = crate::backend::Detection::from(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None });
+        let detection = crate::backend::Detection::from(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None, file: String::new() });
         let build_config = forge::effective_build_config(&job.hardware, &toml::from_str("").unwrap(), None);
         let arguments = crate::options::Arguments { make: make_goals.iter().map(|s| s.to_string()).collect(), ..Default::default() };
         let v = VmJob {
@@ -4231,7 +4255,7 @@ fn main() {
             hardware: Default::default(), binary: None, package: None, target: None, job_type: "standard".into(),
             pgo_source_job_id: None, cmake_args: None, options: Default::default(),
         };
-        let detection = crate::backend::Detection::from(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None });
+        let detection = crate::backend::Detection::from(crate::backend::c::CDetection { system: crate::backend::c::CBuildSystem::Make, binary: None, file: String::new() });
         let build_config = forge::BuildConfig { rustflags: String::new(), env: HashMap::new(), features: vec![] };
         let v = VmJob {
             fetch: &[],
@@ -4240,7 +4264,7 @@ fn main() {
             pgo_merged: None, hardware_json: None, archive: root.join("a.tar.gz"), timeout_secs: 60, time_travel: None, ext_link: None, rootfs: (&root).into(),
         };
         let lost = |run| finish_vm_run(&cfg, &v, &job.id, true, run, "build").err().expect("an error").infrastructure;
-        let ended = |guest_exit| Ok(crate::sandbox::VmResult { out_dir: root.join("out"), guest_exit, guest_log: String::new() });
+        let ended = |guest_exit| Ok(crate::sandbox::VmResult { out_dir: root.join("out"), guest_exit, guest_log: String::new(), answer: None });
         assert!(lost(Err("build timed out after 60 s".to_string())));
         assert!(lost(ended(None)));
         assert!(!lost(ended(Some(2))));
@@ -4349,7 +4373,7 @@ fn main() {
         let cc: HashMap<String, String> = [("CC".to_string(), "gcc".to_string())].into();
         // A file that is not an image: no plugin, which `auto` tolerates until it needs it.
         let no_image = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        let plan = |toml: &str, job: &Job, language: &str, in_vm: bool| swarog_plan(toml, job, &cc, crate::backend::by_id(language).unwrap(), in_vm, &no_image);
+        let plan = |toml: &str, job: &Job, language: &str, in_vm: bool| swarog_plan(toml, job, &cc, crate::backend::by_id(language).unwrap().language(), in_vm, &no_image);
         let p = plan("", &job, "rust", true).unwrap().unwrap();
         assert!(p.scan && !p.first_with_swarog, "a Rust job is scanned by default, as a C/C++ job is");
         assert_eq!(p.policy.enable, crate::swarog::Enable::Scan, "without [swarog] a Rust job only gets warnings");
@@ -4716,7 +4740,7 @@ fn main() {
     fn test_resolve_cmake_args_per_build_system() {
         use crate::backend::c::{CBuildSystem, CDetection};
         let req = vec!["-DB=1".to_string()];
-        let det = |system| Detection::from(CDetection { system, binary: None });
+        let det = |system| Detection::from(CDetection { system, binary: None, file: String::new() });
 
         // No koval.toml: the request's arguments pass through for CMake.
         assert_eq!(resolve_cmake_args(&det(CBuildSystem::CMake), "", &req).unwrap(), req);
