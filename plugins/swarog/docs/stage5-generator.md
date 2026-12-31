@@ -294,8 +294,7 @@ result of a correct program; an output comparison cannot see them and they are n
 - `oracle-unstable` rows (the two native builds disagree) are not passes: 56 rule-lowered intrinsics per rung.
 - AMD forms (FMA4, XOP, TBM) have no reference: only that they build is seen. SSE4a was compared on an AMD EPYC.
 - MXCSR exception flags; DAZ together with directed rounding; constant operands.
-- Rust: names only.
-- The results come from a plugin built from the branch point (3c55ea1). After a merge that changes a lowering
+- The results of 2026-12-31 come from a plugin built from the sources of 2026-12-30. After a merge that changes a lowering
   (for example the constant-time shuffles), rebuild, regenerate the states and rerun the shuffle and permute
   intrinsics.
 
