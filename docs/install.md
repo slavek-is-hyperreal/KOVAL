@@ -199,12 +199,50 @@ ssh -L 8090:127.0.0.1:8090 -L 8180:127.0.0.1:8180 you@the-build-machine
 A public address needs your own TLS proxy, which the wizard does not set up; accounts work only on the
 machine itself or through such a tunnel.
 
+### The web server in front
+
+KOVAL's programs (`koval`, the panel, and the server when it asks the identity provider) accept only these key
+exchanges, the strongest first: SecP384r1MLKEM1024 and X25519MLKEM768, which stay closed to a quantum computer, and
+P-384 for servers without them. A web server that knows only X25519 and P-256 is refused, and `koval` says so. The same holds for the
+web server in front of Keycloak, for the receivers of webhooks and for the mail server.
+
+| Web server | Post-quantum | What to do |
+|---|---|---|
+| nginx with OpenSSL 3.5 or newer (Debian 13) | yes | nothing (`X25519MLKEM768` is in OpenSSL's own list), or the stricter line below |
+| nginx with an older OpenSSL (Debian 12, Ubuntu 24.04) | no, P-384 | works; do not take `secp384r1` out of `ssl_ecdh_curve`. Plan the update |
+| Caddy 2.10 or newer | yes | nothing; the stricter line below adds P-384 |
+| Caddy 2.8 or older | no | does not work without `curves secp384r1`; update it |
+
+```nginx
+# nginx, in server { }: the strongest first, no 256-bit curve alone
+ssl_protocols TLSv1.3;
+ssl_ecdh_curve "SecP384r1MLKEM1024:X25519MLKEM768 / secp384r1";
+```
+
+```text
+# Caddyfile, in the site block (Caddy 2.11 has no secp384r1mlkem1024 yet)
+tls {
+    curves x25519mlkem768 secp384r1
+}
+```
+
+Which one is used, seen from another computer (OpenSSL 3.5 or newer):
+
+```bash
+openssl s_client -connect koval.example.org:443 -groups SecP384r1MLKEM1024:X25519MLKEM768:P-384 </dev/null | grep -i 'group'
+```
+
+Browsers of the last years know X25519MLKEM768 or P-384, so people notice nothing. Sources: nginx,
+[ssl_ecdh_curve](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_ecdh_curve); Caddy,
+[tls](https://caddyserver.com/docs/caddyfile/directives/tls).
+
 ## Roles and mail
 
 `KOVAL_ROLE_MAP` in `/etc/koval/server.env` names a file with the identity provider and the roles of people and programs
 ([roles.md](roles.md), with examples for Keycloak and Google). Without it the server works with the `KOVAL_OIDC_*`
 settings. After a change of the file: `systemctl reload koval`; a file with a mistake changes nothing.
 The `KOVAL_SMTP_*` settings in the same place switch on mail to administrators about requests for access.
+The mail server must know one of the key exchanges [above](#the-web-server-in-front).
 
 ## Restarts and updates
 

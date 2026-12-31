@@ -102,6 +102,7 @@ repository that the server and the images still reach into (the list above). The
 | Updater of the public advisories (`koval-server advisories-update`, its own user and systemd timer) | `core/server/src/advisories/update.rs`, `deploy/systemd/` | OSV | KOVAL Guard in the server (`core/server/src/guard.rs`), which only reads the copy ([guard.md](guard.md)) |
 | **The panel** (GUI) | `clients/panel/` | core, schema; drawn by OxiTerm | |
 | What a plugin package holds (`koval plugin check`): images unpacked in a sandbox, every file read, findings | `formats/plugin-check/` | provenance | cli |
+| Encryption of every outgoing connection (which key exchanges are accepted) | `formats/tls/` | aws-lc-rs | client, cli, panel, server ([crypto-inventory.md](crypto-inventory.md)) |
 | Signatures and transparency log | `formats/provenance/` | | server, core, cli |
 | `swarog doctor` (what instructions does this file need?) | `plugins/doctor/` | schema | server, as the scan after a build; people and CI (`action/doctor`) |
 | SWARog (replaces missing x86 instructions, LLVM plugin) | `plugins/swarog/` | LLVM | the guest images, or as the plugin `swarog` a disk of the build VM |
@@ -127,6 +128,7 @@ Koval is a Cargo workspace:
 - **client** (library, `koval-client`): the typed client for the server API, the token sources (environment token, stored config, Keycloak device flow, service account) and the error catalogue. The human and agent renderers are in `cli/`. The CLI is a thin layer over it, and so can other clients be.
 - **cli** (binary `koval`): command line for configuration, login, tokens, `build`, jobs (including `job wait`, `job log`, `job download`, `job cancel`), webhooks, PGO, `plan` (dry run), `verify` and the machine-readable `schema` and `explain` commands. See `cli.md`.
 - **provenance** (library, `koval-provenance`): canonical JSON, the in-toto/SLSA statement, post-quantum signing and verification, Merkle log proofs; used by the server and the CLI (`provenance.md`).
+- **tls** (library, `koval-tls`): the one configuration of outgoing TLS. Every HTTP client is built with `.use_preconfigured_tls(koval_tls::config())`; no other provider is compiled in, so a client without it stops with a panic.
 - **panel** (binary `koval-panel`): the App Server of the OxiUI panel (`panel.md`).
 - **doctor** (`swarog` binary and library, crate `swarog-doctor`): finds instructions a target CPU lacks; its feature table and guard proofs are also used by the server's scan (`swarog-doctor.md`).
 - **cacheparams/rust**, **plugins/swarog/helpers**, **plugins/swarog/rustc-wrapper**: the cache-parameters reference crate, SWARog's bitcode helpers and the `RUSTC_WRAPPER` of the Rust guest image.

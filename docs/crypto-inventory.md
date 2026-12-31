@@ -2,7 +2,7 @@
 
 This is step 1 of the NSA's post-quantum guidance (2026-12-02): an inventory
 of cryptographic dependencies. Keep this file up to date whenever
-cryptography is added or changed. Last checked against the code on 2026-12-19; the
+cryptography is added or changed. Last checked against the code on 2026-12-19 (outgoing TLS: 2026-12-31); the
 "Plan" column describes planned work, not current behaviour. The decisions that
 this inventory serves are in `roadmap.md` ("Decisions in force").
 
@@ -20,14 +20,23 @@ this inventory serves are in `roadmap.md` ("Decisions in force").
 | Token lookup keys and OIDC subject ids | `h` + the first 16 hex characters of SHA-256 of the token (a non-secret database index); `oidc$` + SHA-256 of the subject | None (identifiers, not secrets) | Keep |
 | Build cache key and lockfile digest (`core/server/src/cache.rs`, `fetch.rs`) | SHA-256 | Low (identifiers for caching, not a security boundary today) | Move to SHA-384 together with the artifact digests |
 | Webhook signatures | HMAC-SHA256 over `timestamp.body`, headers `X-Koval-Timestamp` and `X-Koval-Signature` (`sha256=<hex>`) | Low (symmetric) | Add `X-Koval-Signature-Alg`, default HMAC-SHA-384 (CNSA 2.0) |
-| Outbound TLS (webhooks, CLI to server, mail to administrators) | rustls (reqwest 0.12, `rustls-tls`), classical key exchange | **High** for recorded traffic (harvest now, decrypt later) | rustls with the aws-lc-rs provider and hybrid X25519MLKEM768; ML-KEM-1024 when available (CNSA 2.0) |
-| Inbound TLS to the server | none in Koval; plain HTTP behind a reverse proxy | depends on the proxy | Document a PQ-capable terminator (hybrid ML-KEM) as a deployment requirement |
-| Source fetch (`git` over https) | system git + its TLS library; commit ids are SHA-1 | TLS: high; SHA-1: collision-prone | Allow-listed sources, verify signed commits/tags when required, record the resolved commit; SHA-256 object format repos where possible |
+| Outbound TLS of our own programs: server (webhooks, identity provider, `[[fetch]]`, advisories, mail), `koval`, panel; one place, `formats/tls` | rustls 0.23 with aws-lc-rs. Offered: SecP384r1MLKEM1024, X25519MLKEM768, P-384, in this order (mail: X25519MLKEM768 first); key shares over HTTPS only for the two hybrids. X25519 alone and P-256 are not offered, so a server that knows nothing else is refused. TLS 1.2 has no hybrids: P-384. Certificates and the signatures of servers: RSA from 2048 bits, ECDSA P-256/P-384/P-521, Ed25519, ML-DSA | Low with a hybrid (rests on ML-KEM); **high** for recorded traffic with a server that knows only P-384 or TLS 1.2. Certificates: a forged one works only during the connection, so nothing recorded is lost, but the public authorities still sign with RSA-2048 and P-256 | Drop P-384 alone and TLS 1.2 when the servers we need have hybrids; take fewer signature kinds when the public authorities issue ML-DSA |
+| Inbound TLS to the server | none in Koval; plain HTTP behind a reverse proxy, whose settings are in [install.md](install.md#the-web-server-in-front) | depends on the proxy | Keep the settings there up to date |
+| Source fetch (`git` over https), dependencies of a build (`cargo`), `curl` in `install.sh` | not ours: the TLS library of the system or of the tool decides; commit ids are SHA-1 | TLS: high; SHA-1: collision-prone | Allow-listed sources, verify signed commits/tags when required, record the resolved commit; SHA-256 object format repos where possible |
 | Plugin and toolchain images | checksum from the same origin (e.g. Firecracker release SHA256) | supply chain | Verify upstream signatures where they exist (minisign for Zig, PGP for kernel.org); pin digests in configuration |
 | Kernel sources (linux-kernel plugin) | not yet | — | kernel.org tarball + PGP signature check, pinned version |
 
 Regulatory context:
 
+- NIST, [Cryptographic Algorithm Transitions](https://csrc.nist.gov/projects/crypto-transitions)
+  (2026-12-30; its dates replace those of SP 800-131A and IR 8547):
+  - now: elliptic curves below 384 bits, P-256 and Ed25519 among them, are
+    deprecated, and NIST recommends leaving them now;
+  - after 2027-12-31: they are disallowed, except to verify signatures and
+    recompute keys for what is already protected;
+  - after 2028-12-31: RSA and the curves from 384 bits up are deprecated;
+  - after 2032-12-31: public-key algorithms that a quantum computer breaks are
+    planned to be generally disallowed.
 - NSA (2026-12-02): an immediate transition for NSS; prioritise CNSA 2.0;
   inventory; quantum-resistant firmware and software signatures;
   cryptographic agility.
