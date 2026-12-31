@@ -65,18 +65,34 @@ the calls are Rust. The lowered program is built as the server builds: by rustc,
 at opt-level 3. So the plugin must be the one built for that very rustc (the one in the Rust image). The reference is the
 same Rust without the plugin at opt-level 3 and 0. A function with more than 256 combinations of immediates is run with 256
 spread evenly over them; the row says so (`immediates`). `--break REGEX` spoils the result of a function, which must then fail.
-FP16 and AMX have not been run.
+FP16 runs there like everything else; AMX has a program of its own.
+
+## AMX
+
+`amx_gentest.py` (C and Rust) tests what `gentest.py` leaves out: a tile operation needs a configuration first, and a tile
+holds 1 KB. One wrapper per function configures and loads the tiles, calls the function once and stores the result. 840 cases:
+every kind of value under every MXCSR mode, shapes from 1 x 1 to full, strides of both signs, all tile numbers. Raw bytes are
+compared, the configuration read back and the control bits of MXCSR included. `--break REGEX` spoils a function, which must then
+fail. The reference is always the emulator, so run it on an Intel processor: on an AMD one SDE gives other NaNs of tiles.
 
 **Where the emulator is wrong.** Rounding down, SDE 10.17 writes -0 into the elements that zero-masking leaves out of a 256 or
 512-bit `vsubps`/`vsubpd` (add, mul, div and the 128-bit forms are right); an AMD EPYC (Genoa) writes 0, and so does the lowering. These functions were therefore compared with that
 processor (2026-12-26), not with the emulator. When the two differ, a real processor decides.
 
+A row says `cause` when **every** differing element is one of these known faults, decided by its operands:
+
+| `cause` | Case | SDE 10.17 | Lowering | Evidence for the lowering |
+|---|---|---|---|---|
+| `emulnan` | FP16 fused forms, 0 * infinity + NaN | default NaN | the NaN of the addend | Intel's manual; for the plain forms real Xeons, for the complex ones the manual alone |
+| `emulden` | `TDPFP16PS` and the complex tile products, a negative denormal destination and a sum of +0 | -0 | +0 | Intel's manual; for `TDPFP16PS` five real Xeons, for the complex ones the manual alone |
+| `emulinf` | FP8 tile products with both infinities among the products | sometimes -infinity | NaN | IEEE 754 only; what a processor does is not known |
+
 In a row, `real` lists [immediate, MXCSR mode] with a difference that is not one NaN for another.
 
 ## Not tested, by class
 
-`gentest.py`, table `UNSUPPORTED`: prefetching gather and scatter, AMX tiles (state
-from tile configuration), Key Locker, MXCSR access, system / random / time intrinsics, cache hints and
+`gentest.py`, table `UNSUPPORTED`: prefetching gather and scatter, AMX tiles (see
+"AMX" above), Key Locker, MXCSR access, system / random / time intrinsics, cache hints and
 fences (no observable result), bit-test with an address-forming index, memory management,
 `_undefined*`. A constant operand is never exercised, so code paths of the pass that need a constant
 (the straight-line `pdep`/`pext` for constant masks) are not covered. 64-bit-only intrinsics are n/a on
@@ -270,11 +286,12 @@ result of a correct program; an output comparison cannot see them and they are n
 - The values of the other programs that build although their state is `crash` were not compared (R1 and R5 are the
   hand checks).
 - The `swarog-mutation` ctest was not run on this branch.
-- Results exist for LLVM 18 only. LLVM 19 and 23 have catalogues and states; their generated tests run only as
+- C results exist for LLVM 18 only, Rust results for LLVM 23. LLVM 19 and 23 have catalogues and states; their generated tests run only as
   the fast subset of `swarog-x86`, against the LLVM 18 known list.
-- Generic-IR intrinsics were compared on core2 only, not on Pentium M or Ivy Bridge.
+- **Half and bfloat without SSE2, and exact x87:** no rung of these tests is such a processor (`pentium-m-m32` has SSE2). They rest
+  on the groups `badactor` (`badactor6_nosse2`) and `x87` of `run-tests.sh`.
 - `oracle-unstable` rows (the two native builds disagree) are not passes: 56 rule-lowered intrinsics per rung.
-- AMD forms (FMA4, XOP, TBM, SSE4a) have no reference here.
+- AMD forms (FMA4, XOP, TBM) have no reference: only that they build is seen. SSE4a was compared on an AMD EPYC.
 - MXCSR exception flags; DAZ together with directed rounding; constant operands.
 - Rust: names only.
 - The results come from a plugin built from the branch point (3c55ea1). After a merge that changes a lowering
