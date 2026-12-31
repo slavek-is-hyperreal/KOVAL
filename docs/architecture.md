@@ -104,7 +104,7 @@ repository that the server and the images still reach into (the list above). The
 | What a plugin package holds (`koval plugin check`): images unpacked in a sandbox, every file read, findings | `formats/plugin-check/` | provenance | cli |
 | Signatures and transparency log | `formats/provenance/` | | server, core, cli |
 | `swarog doctor` (what instructions does this file need?) | `plugins/doctor/` | schema | server, as the scan after a build; people and CI (`action/doctor`) |
-| SWARog (replaces missing x86 instructions, LLVM plugin) | `plugins/swarog/` | LLVM | the guest images |
+| SWARog (replaces missing x86 instructions, LLVM plugin) | `plugins/swarog/` | LLVM | the guest images, or as the plugin `swarog` a disk of the build VM |
 | CACHEPARAMS (cache sizes at compile time and run time) | `cacheparams/` | | programs that adopt it; the server passes the values as definitions when a project sets `[cache] defines = true` |
 | Guest images, sandbox, Keycloak, systemd | `deploy/` | swarog | the host |
 | Website | `site/` | support tables of swarog, the roadmap | |

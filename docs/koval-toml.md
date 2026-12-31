@@ -656,7 +656,7 @@ x87 = "fast"             # "fast" (default: 80-bit x87 intermediates, warn) or "
   can help and how to switch it on: the lines for `koval.toml` and, where one
   build can be asked for it, `koval build <project> --swarog auto`. It says so
   when SWARog cannot help (no replacement for the features, only the
-  precompiled standard library, no SWARog in the server's Rust image) and when
+  precompiled standard library, no SWARog in the server's Rust image, or its plugin switched off) and when
   it cannot tell (code that is not a Rust function, no function names, more
   places than were examined). It switches nothing on. When something may
   remain, it suggests `enable = true` with `on_violation = "warn"`: `"auto"`

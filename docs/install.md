@@ -98,6 +98,27 @@ alone from the next build on. Then `KOVAL_FC_ROOTFS_C` (for Rust `KOVAL_FC_ROOTF
 way back is `koval admin plugin remove`: with the own image still set, it builds again. The first build of each project after
 such a change is not answered from the cache.
 
+### SWARog as a plugin
+
+The two images hold SWARog, so nothing has to be done for it. It can also come as a signed plugin of its own, which an
+administrator can authorize, switch off and block apart from the compilers ([what that changes](plugins.md#a-plugin-in-a-build)).
+
+1. Install the jail helper of this version again: `sudo core/sandbox/setup-host.sh /path/to/release-v1.19.0-x86_64`. With an
+   older one a build that needs SWARog from the plugin says that the helper is too old.
+2. Make the package from both finished images. They must come from the same source of SWARog, and the images that your builds
+   run in must have the same compilers:
+
+```bash
+plugins/swarog/build.sh --c-image koval-c-*.squashfs --c-sha256 "$(cut -d' ' -f1 koval-c-*.sha256)" \
+    --rust-image koval-rust-*.squashfs --rust-sha256 "$(cut -d' ' -f1 koval-rust-*.sha256)" \
+    --publisher ~/koval-plugin-keys/publisher.json --koval ~/.local/bin/koval --output .
+```
+
+3. Sign, check, import and authorize `swarog-0.1.0.kovalplugin-unsigned` as above.
+
+Now the images may also be made without SWARog, with `SWAROG=0` before both image scripts. The way back is
+`koval admin plugin remove`; then the images need their own SWARog again.
+
 ## Installing a program on another computer
 
 On a computer that is signed in: `koval install-code <project>` (or the panel). On the other one, run the line it
