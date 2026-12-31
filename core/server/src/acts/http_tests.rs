@@ -498,6 +498,8 @@ async fn a_plugin_from_its_publisher_to_its_removal() {
     assert_eq!(carry(&n, "plugin.authorize", "koval-project", add, nothing).await.0, 200);
 
     let one = n.import("0.1.0").await;
+    let waits = || -> Vec<String> { locked(&n.conn).prepare("SELECT what FROM notice_inbox WHERE kind = 'plugin'").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap() };
+    assert_eq!(waits(), ["doctor 0.1.0"]);
     let consent = json!({"do": "plugin", "grants": {"doctor.report.read": ["koval-read"]}});
     let (status, _) = carry(&n, "plugin.authorize", &one, consent.clone(), async |shown| {
         assert!(shown["word"].as_str().unwrap().starts_with("doctor 0.1.0 "), "{shown}");

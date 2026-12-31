@@ -358,6 +358,11 @@ fn note_roles(conn: &Connection, row: i64, known: &Verified, newest: &db::Newest
     }
     // Before the ceiling: whoever is an administrator is one in every program.
     let admin = d.kind() == rolemap::Kind::Person && d.koval_roles().iter().any(|r| r == Bundle::Admin.role());
+    // The address for notices: only of the newest sign-in, and only when the
+    // provider vouches for it.
+    if d.kind() == rolemap::Kind::Person {
+        crate::notices::note_address(conn, row, admin, known.email.as_deref(), known.email_verified)?;
+    }
     crate::acts::note_person_of(conn, row, admin, admin && !d.admin_by_token(), &d.gives())?;
     let Some(iat) = iat else { return Ok(false) };
     // Written once per token, not at each request.

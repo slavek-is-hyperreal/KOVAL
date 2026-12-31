@@ -17,10 +17,11 @@ the sign-in of a person whose roles have the act.
 | `plugin.authorize` | id of a publisher | `{"do": "add_publisher", "file": "…"}`, `{"do": "replace_publisher", "file": "…"}` (no old key signed it), `{"do": "renew_publisher", "signed": "…"}` |
 | `plugin.remove` | digest of a plugin | `{"do": "block", "reason": "…"}`, `{"do": "remove"}` |
 | `plugin.remove` | id of a publisher | `{"do": "revoke_publisher"}` |
+| `notice.lower` | a reason of [notices.md](notices.md) that is told at once at first, such as `acts`: this person hears less of it, or later | `{"way": "daily"}` |
 | `policy.write` | `policy` | `{"policy": {"languages": [], "scanners": [], "every_file_scanned": false}}` |
 
 `file` and `signed` are the text of the publisher's file. What a plugin is and how it gets to the server: [api.md](api.md#plugins).
-The acts about factors, keys, results of others and notices come later.
+The acts about factors, keys and results of others come later.
 
 ## Ask
 

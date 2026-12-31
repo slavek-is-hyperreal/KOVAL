@@ -115,8 +115,7 @@ pub async fn ask_handler(State(state): State<AppState>, peer: Option<ConnectInfo
         email: known.email.as_deref(),
         email_verified: known.email_verified,
     };
-    let mailer = state.auth.signin.mailer.as_deref();
-    match access::ask(&conn, &who, &asked.password, crate::clock::unix_now(), mailer) {
+    match access::ask(&conn, &who, &asked.password, crate::clock::unix_now()) {
         Ok(id) => {
             eprintln!("request for access {id}: made from {from}");
             private(StatusCode::CREATED, json!({"schema": 1, "id": id, "number": d.subject()}))

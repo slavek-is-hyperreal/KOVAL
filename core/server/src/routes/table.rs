@@ -211,6 +211,11 @@ pub static ROUTES: &[Route] = &[
     route(POST, "/factors/phone", Needs(&[("self.read", OWN)]), NoObject, h!(factors::begin_phone_handler)).body(4096).people_only().uncounted(),
     route(POST, "/factors/phone/confirm", Needs(&[("self.read", OWN)]), NoObject, h!(factors::confirm_phone_handler)).body(4096).people_only().uncounted(),
     route(DELETE, "/factors/:id", Needs(&[("factor.remove", OWN)]), NotFound, h!(factors::remove_handler)).people_only(),
+    // One's own notices. To get less of some is the act `notice.lower`.
+    route(GET, "/notices", Needs(&[("notice.write", OWN)]), NoObject, h!(notices::list_handler)).people_only(),
+    route(POST, "/notices/seen", Needs(&[("notice.write", OWN)]), NoObject, h!(notices::seen_handler)).body(16 * 1024).people_only(),
+    route(GET, "/notices/choices", Needs(&[("notice.write", OWN)]), NoObject, h!(notices::choices_handler)).people_only(),
+    route(POST, "/notices/choices", Needs(&[("notice.write", OWN)]), NoObject, h!(notices::choose_handler)).body(4096).people_only(),
     // Nothing is kept but what an added computer has signed.
     route(POST, "/parts", Needs(&[("self.read", OWN)]), NoObject, h!(factors::open_part_handler)).body(32 * 1024).people_only().uncounted(),
     route(DELETE, "/parts", Needs(&[("self.read", OWN)]), NoObject, h!(factors::close_part_handler)).people_only(),
@@ -382,8 +387,8 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
         }
     }
     let job = job_of(row, &mut request).await;
-    if caller.kind != Kind::Pass {
-        log.signed_in(caller.id, caller.until, from);
+    if caller.kind != Kind::Pass && log.signed_in(caller.id, caller.until, from) {
+        tell_activity(&state, "sign_in", caller.id);
     }
     if row.poll {
         log.poll();
@@ -413,8 +418,13 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     request.extensions_mut().insert(caller);
     let mut response = next.run(request).await;
     // After the handler: it may have marked some as seen.
-    if let Some(n) = who.and_then(|who| root_acts::waiting_for(&state, &who)) {
-        response.headers_mut().insert(root_acts::HEADER, n.into());
+    if let Some(who) = who {
+        if let Some(n) = root_acts::waiting_for(&state, &who) {
+            response.headers_mut().insert(root_acts::HEADER, n.into());
+        }
+        if let Some(n) = notices::waiting_for(&state, &who) {
+            response.headers_mut().insert(notices::HEADER, n.into());
+        }
     }
     // A right phone code was typed after wrong ones: the person has to hear it.
     if let Some(n) = state.auth.signin.factors.phones.take_wrong(by) {
@@ -430,7 +440,15 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
             }
         }
     }
+    if row.foreign == NeedsScopeAll && READING.iter().any(|r| row.path.ends_with(r)) && response.status().is_success() {
+        // The program and the log of one job are two contents; the live log is the log.
+        let what = format!("{} {}", job.as_deref().unwrap_or(""), row.path.ends_with("/binary"));
+        if is_of_another(&state, job.as_deref(), by) && state.auth.signin.notices.has_read(by, &what, std::time::Instant::now()) {
+            tell(&state, "reading", by);
+        }
+    }
     if row.path.ends_with("/binary") && response.status().is_success() {
+        tell_activity(&state, "download", by);
         let bytes = response.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
         let entry = Entry { by: By::Person(by.max(0) as u64), job: job.as_deref().and_then(Uid::parse), pass: pass.map(|p| p.max(0) as u64), ..Entry::default() };
         log.record(&entry, Event::Download { bytes, sha384: None });
@@ -466,6 +484,30 @@ async fn signature(state: &AppState, row: &Route, request: &mut Request) -> Resu
     let right = begun.finish(&said, crate::clock::unix_now()).map_err(factors::unsigned)?;
     *request.body_mut() = axum::body::Body::from(bytes);
     service.parts.take(&state.conn.lock().unwrap_or_else(|e| e.into_inner()), &right, service.name(), crate::clock::unix_now()).map_err(factors::unsigned)
+}
+
+/// Contents of others whose reading is counted for the notice `reading`.
+const READING: [&str; 3] = ["/binary", "/log", "/log/stream"];
+
+/// An administrator can open their own builds under `/admin/` too.
+fn is_of_another(state: &AppState, job: Option<&str>, person: i64) -> bool {
+    let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+    !conn.query_row("SELECT EXISTS (SELECT 1 FROM jobs WHERE id = ?1 AND token_id = ?2)", rusqlite::params![job, person], |r| r.get::<_, bool>(0)).unwrap_or(false)
+}
+
+/// For the notices. What cannot be noted holds nobody up; the log has its line.
+fn tell(state: &AppState, kind: &str, person: i64) {
+    if let Err(e) = crate::notices::note(&state.conn.lock().unwrap_or_else(|e| e.into_inner()), kind, Some(person), None, None) {
+        eprintln!("notices: {e}");
+    }
+}
+
+/// The same for what nobody hears of unless they have asked for it.
+fn tell_activity(state: &AppState, kind: &str, person: i64) {
+    let wanted = crate::notices::is_activity_wanted(&state.conn.lock().unwrap_or_else(|e| e.into_inner()));
+    if wanted == Ok(true) {
+        tell(state, kind, person);
+    }
 }
 
 fn about_a_build(row: &Route) -> bool {

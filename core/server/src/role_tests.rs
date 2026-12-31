@@ -690,6 +690,14 @@ async fn a_request_for_access_from_the_invitation_to_the_role() {
     assert_eq!(count(&conn, "SELECT COUNT(*) FROM tokens WHERE subject = '2002'"), 0, "asking makes no account");
     assert_eq!(get(&app, "/whoami", &ola).await.status, 403, "and gives nothing");
 
+    // The thread of the notices hands it out, and a minute later there is a letter.
+    let mailer = auth.signin.mailer.as_deref();
+    let state = async || get(&app, "/admin/access/requests", &admin).await.body["requests"][0]["mail"].clone();
+    assert_eq!(state().await, Value::Null);
+    let now = crate::clock::unix_now();
+    crate::notices::tick(&conn, mailer, now).unwrap();
+    assert_eq!(state().await, json!("waiting"));
+    assert!(crate::notices::tick(&conn, mailer, now + crate::notices::GATHER_S).unwrap());
     let requests = get(&app, "/admin/access/requests", &admin).await;
     no_store(&requests);
     let r = &requests.body["requests"][0];

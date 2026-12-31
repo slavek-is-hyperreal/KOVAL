@@ -4,6 +4,7 @@
 //! - [`act`]: what an act has to say about itself;
 //! - [`factor`]: KOVAL's own factor, as far as acts need it;
 //! - [`accounts`]: the acts about people;
+//! - [`notices`]: the act about one's own notices;
 //! - [`plugins`]: the acts about plugins, their publishers and their policy;
 //! - [`Engine`]: the wish and its status, limits, the text and its snapshot,
 //!   and the one write transaction in which an approved act is done.
@@ -13,6 +14,7 @@
 pub mod accounts;
 pub mod act;
 pub mod factor;
+pub mod notices;
 pub mod plugins;
 pub mod root;
 
@@ -510,7 +512,7 @@ impl Engine {
 
     /// The acts about people, approved with these factors.
     pub fn with_factors(server: &str, factors: Arc<dyn Factors>) -> Engine {
-        Engine::new(server, factors.clone(), accounts::all(factors))
+        Engine::new(server, factors.clone(), accounts::all(factors)).with_acts(vec![Box::new(notices::NoticeLower)])
     }
 
     pub fn with_panel(mut self, address: Option<String>) -> Engine {

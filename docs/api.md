@@ -62,6 +62,7 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 | Address of the event log | Action | Like |
 |---|---|---|
 | `GET /admin/events` | `audit.read:all` | `GET /events`, of everybody |
+| `GET /notices`, `POST /notices/seen`, `GET /notices/choices`, `POST /notices/choices` | `notice.write` | one's own [notices](notices.md#for-programs); not under `/admin`, because nobody has those of others |
 | `GET /admin/root-acts`, `POST /admin/root-acts/seen` | `audit.read:all` | [what root did on the server](#what-root-did-on-the-server) |
 | `GET /admin/build/{id}/events` | `audit.read:all` | `GET /build/{id}/events`, with what everybody did to it |
 
@@ -1145,7 +1146,7 @@ Somebody who can sign in at the provider but has no role here asks for one with 
 - `POST /admin/access/invitations` with `{"label": "for whom"}` (`label` optional, at most 80 characters are kept): `201` `{"schema": 1, "id", "password", "expires_at"}`. **The password is shown this one time.** `403` for a service account and break-glass, and when a newer sign-in of the administrator came without the role (`message` says so; `reason` `role_lost` only when both tokens were issued in the same second); `409` `too_many_open` with twenty open ones.
 - `GET /admin/access/invitations`: the newest 200 of everybody, `[{"id", "state": "open"|"used"|"withdrawn"|"expired", "made_by", "label", "made_at", "expires_at", "used_at", "note"}]`. `made_by` is the id in `GET /admin/tokens`; `note` is `reused` when somebody typed a used password again, so others may know it.
 - `DELETE /admin/access/invitations/{id}`: `204`; `404` if there is no open one with this number.
-- `GET /admin/access/requests`: `{"schema": 1, "mail_server", "mail_trouble", "requests": [...]}`, each request `{"id", "issuer", "subject", "name", "email", "email_verified", "invitation", "invitation_label", "invited_by", "made_at", "role_entry", "mail"}`. `name` and `email` are what a stranger typed at the provider and prove nothing. `role_entry` is the line for `people` in the role file, with an empty list of roles. `mail` is `waiting`, `sent`, `failed` or `null` (no letter was stored: no mail server, or too many letters waited); `mail_trouble` is the last reason why a letter could not be sent.
+- `GET /admin/access/requests`: `{"schema": 1, "mail_server", "mail_trouble", "requests": [...]}`, each request `{"id", "issuer", "subject", "name", "email", "email_verified", "invitation", "invitation_label", "invited_by", "made_at", "role_entry", "mail"}`. `name` and `email` are what a stranger typed at the provider and prove nothing. `role_entry` is the line for `people` in the role file, with an empty list of roles. `mail` is `waiting`, `sent`, `failed` or `null` (no letter: no mail server, no administrator wants one ([notices.md](notices.md)), or the request is only some seconds old); `mail_trouble` is the last reason why a letter could not be sent.
 - `DELETE /admin/access/requests/{id}`: dealt with; `204` or `404`. It tells the person nothing. A request also closes by itself when the person signs in with a role.
 
 Open invitations of an administrator end when the account is blocked, and when the server sees a newer token of theirs without the role.

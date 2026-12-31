@@ -211,7 +211,8 @@ machine itself or through such a tunnel.
 `KOVAL_ROLE_MAP` in `/etc/koval/server.env` names a file with the identity provider and the roles of people and programs
 ([roles.md](roles.md), with examples for Keycloak and Google). Without it the server works with the `KOVAL_OIDC_*`
 settings. After a change of the file: `systemctl reload koval`; a file with a mistake changes nothing.
-The `KOVAL_SMTP_*` settings in the same place switch on mail to administrators about requests for access.
+The `KOVAL_SMTP_*` and `KOVAL_MAIL_*` settings in the same place switch on mail to the administrators. What is sent to whom, each of them
+chooses ([notices.md](notices.md)); `KOVAL_MAIL_TO` is for those whose address the identity provider does not vouch for.
 
 ## Restarts and updates
 

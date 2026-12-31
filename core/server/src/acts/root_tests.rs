@@ -37,7 +37,6 @@ fn every_dangerous_act_is_roots_too_or_says_why_not() {
         ("factor.enrol", "server admin factor code"),
         ("key.revoke", "server admin provenance-keys revoke"),
         ("data.purge", "not built"),
-        ("notice.lower", "not built: everybody's own notices"),
     ];
     let conn = crate::db::init_db(":memory:").unwrap();
     for a in crate::rolemap::ACTIONS.iter().filter(|a| a.dangerous) {
@@ -77,6 +76,7 @@ fn root_does_it_without_a_factor_and_it_is_written_down() {
     // Each administrator is shown it until just this person has seen it.
     let told = w.told();
     assert_eq!((told.len(), told[0].act.as_str(), told[0].sudo.as_deref(), &told[0].text), (1, "rights.grant", Some("slawek"), &shown.text));
+    assert_eq!(locked(&w.conn).query_row("SELECT COUNT(*) FROM notice_inbox WHERE kind = 'root'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
     let c = locked(&w.conn);
     let counts = || (root::count_unseen(&c, ada).unwrap(), root::count_unseen(&c, eva).unwrap());
     assert_eq!(counts(), (1, 1));
