@@ -55,8 +55,10 @@ def sha256(*paths):
         h.update(open(f"{work}/pass/{p}", "rb").read())
     return h.hexdigest()
 c, rust = read("c/etc/koval/swarog.json"), read("rust/etc/koval/swarog.json")
-if c["commit"] != rust["commit"]:
-    sys.exit(f"build.sh: the images hold SWARog of two commits: {c['commit']} and {rust['commit']}")
+# An image that was made before both said their source tree has only its commit.
+same = "source_tree" if "source_tree" in c and "source_tree" in rust else "commit"
+if c[same] != rust[same]:
+    sys.exit(f"build.sh: the images hold SWARog of two sources ({same}): {c[same]} and {rust[same]}")
 for said, llvm, plugin, assembler in ((c, "19", "SWARogLower-llvm19.so", ("bin/swarog-as", "bin/swarog-cc")), (rust, "23", "SWARogLower-rustc.so", ("bin/swarog-as", "as/as"))):
     if not said["llvm_version"].startswith(llvm + "."):
         sys.exit(f"build.sh: a pass for LLVM {said['llvm_version']} where one for {llvm} belongs")

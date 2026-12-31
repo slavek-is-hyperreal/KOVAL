@@ -108,6 +108,7 @@ mkdir -p "$SWSTAGE/llvm"
 git -C "$REPO" archive --format=tar --prefix=swarog/ "$COMMIT:plugins/swarog" > "$SWSTAGE/swarog-src.tar"
 git -C "$REPO" archive --format=tar --prefix=fixture/ "$COMMIT:$FIXTURE" > "$SWSTAGE/fixture.tar"
 SWAROG_SRC_SHA=$(sha256sum "$SWSTAGE/swarog-src.tar" | cut -d' ' -f1)
+SWAROG_SRC_TREE=$(git -C "$REPO" rev-parse --verify "$COMMIT:plugins/swarog") # the same content has the same id in every commit
 read -r SRC_URL SRC_SHA < <(python3 -I - "$M/channel-rust-$RUST_VERSION.toml" <<'PY'
 import sys, tomllib
 m = tomllib.load(open(sys.argv[1], "rb"))
@@ -134,7 +135,7 @@ set -eu
 mkdir "\$1/tmp/sw"
 cp "$SWSTAGE/swarog-src.tar" "$SWSTAGE/fixture.tar" "$SWSTAGE/llvm-src.tar" "$SWSTAGE/in-image.sh" "\$1/tmp/sw/"
 chroot "\$1" env -i HOME=/tmp/sw TMPDIR=/tmp/sw PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-  COMMIT=$COMMIT SOURCE_SHA256=$SWAROG_SRC_SHA RUSTC_COMMIT=$RUSTC_COMMIT RUSTC_SRC_SHA256=$SRC_SHA \
+  COMMIT=$COMMIT SOURCE_SHA256=$SWAROG_SRC_SHA SOURCE_TREE=$SWAROG_SRC_TREE RUSTC_COMMIT=$RUSTC_COMMIT RUSTC_SRC_SHA256=$SRC_SHA \
   LLVM_VERSION=$RUSTC_LLVM_FULL LLVM_SUFFIX=-rust-$RUST_VERSION-stable bash /tmp/sw/in-image.sh
 rm -r "\$1/tmp/sw"
 HOOK

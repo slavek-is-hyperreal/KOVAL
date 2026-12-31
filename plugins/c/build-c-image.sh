@@ -82,9 +82,10 @@ mkdir -p "$STAGE/etc/koval" "$STAGE/usr/lib/koval/swarog/bin"
 [ "$SWAROG" = 0 ] || git archive --format=tar --prefix=swarog/ "$COMMIT:plugins/swarog" > "$STAGE/swarog-src.tar"
 # the fixture used for the smoke test is part of the same commit
 git archive --format=tar --prefix=fixture/ "$COMMIT" core/server/tests/fixtures/c/cmake-avx2 core/server/tests/fixtures/c/i686-make > "$STAGE/fixture.tar"
-SRC_SHA=
+SRC_SHA='' SRC_TREE=''
 if [ "$SWAROG" = 1 ]; then
   SRC_SHA=$(sha256sum "$STAGE/swarog-src.tar" | cut -d' ' -f1)
+  SRC_TREE=$(git rev-parse --verify "$COMMIT:plugins/swarog") # the same content has the same id in every commit
   echo "SWARog source: commit $COMMIT, git archive sha256 $SRC_SHA"
 else
   rmdir "$STAGE/usr/lib/koval/swarog/bin"
@@ -277,8 +278,8 @@ as_sha=\$(cat "\$R/usr/lib/koval/swarog/bin/swarog-as" "\$R/usr/lib/koval/swarog
 smoke="cmake-avx2 kernel for ivybridge at -O0 and -O2: 0 instructions outside ivb (check-isa.sh); i686: gcc, clang and SWARog builds run on the Debian 12 sysroot, kernel for pentium-m clean"
 [ "$SWAROG_CTEST" = 1 ] && smoke="\$smoke; ctest without SDE (no mutation test): \$(tail -3 "\$R/tmp/swb/ctest.log" | grep -o "[0-9]*% tests passed.*" || true)"
 ver=\$(sed -n 's/^#define SWAROG_VERSION "\\(.*\\)"/\\1/p' "\$R/tmp/swb/swarog/lib/SWARogLower.cpp")
-printf '{\n  "swarog_version": "%s",\n  "commit": "%s",\n  "source_sha256": "%s",\n  "llvm_version": "%s",\n  "llvm_package": "%s",\n  "helper_compiler": "%s",\n  "plugin_path": "/usr/lib/koval/swarog/SWARogLower-llvm19.so",\n  "plugin_sha256": "%s",\n  "assembler_sha256": "%s",\n  "smoke_test": "%s"\n}\n' \
-  "\$ver" "$COMMIT" "$SRC_SHA" "\$v" "$LLVM_PKG_VERSION" "\$helper" "\$sha" "\$as_sha" "\$smoke" > "\$R/etc/koval/swarog.json"
+printf '{\n  "swarog_version": "%s",\n  "commit": "%s",\n  "source_sha256": "%s",\n  "source_tree": "%s",\n  "llvm_version": "%s",\n  "llvm_package": "%s",\n  "helper_compiler": "%s",\n  "plugin_path": "/usr/lib/koval/swarog/SWARogLower-llvm19.so",\n  "plugin_sha256": "%s",\n  "assembler_sha256": "%s",\n  "smoke_test": "%s"\n}\n' \
+  "\$ver" "$COMMIT" "$SRC_SHA" "$SRC_TREE" "\$v" "$LLVM_PKG_VERSION" "\$helper" "\$sha" "\$as_sha" "\$smoke" > "\$R/etc/koval/swarog.json"
 rm -r "\$R/tmp/swb" "\$R/tmp/swarog-src.tar" "\$R/tmp/fixture.tar"
 HOOK
 chmod 755 "$STAGE/hook-swarog.sh"
