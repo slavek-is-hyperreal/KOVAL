@@ -336,7 +336,7 @@ For Caddy the line is in [deploy/web/Caddyfile.example](../deploy/web/Caddyfile.
 Which one is used, seen from another computer (OpenSSL 3.5 or newer):
 
 ```bash
-openssl s_client -connect koval.example.org:443 -groups SecP384r1MLKEM1024:X25519MLKEM768:P-384 </dev/null | grep -i 'group'
+openssl s_client -connect koval.example.org:443 -groups SecP384r1MLKEM1024:X25519MLKEM768:P-384 </dev/null | grep -iE 'negotiated|temp key'
 ```
 
 Programs of other people that know neither do not get in with these lines (the block for them is
