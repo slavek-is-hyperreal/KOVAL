@@ -241,9 +241,8 @@ pub fn plan(
     }
     // Each backend boots its own root filesystem; the cache key below must
     // name the same image, so both use this configuration.
-    crate::plugins::build::check_policy(ctx.conn).map_err(stop)?;
     let plugin = plugin.map_err(stop)?;
-    let vm_cfg = match plugin {
+    let mut vm_cfg = match plugin {
         Some(p) => sandbox_cfg.with_plugin(p),
         None => sandbox_cfg.for_backend(backend.id()).map_err(Server)?,
     };
@@ -306,6 +305,16 @@ pub fn plan(
             Server(e)
         }
     })?;
+    // What reads the finished files. Without a VM only the server's own scan could.
+    let scans = match &swarog {
+        _ if !in_vm => Err("KOVAL_SANDBOX=host-unsafe-dev"),
+        Some(p) if p.policy.enable == crate::swarog::Enable::Off => Err(p.not_scanned().unwrap_or_default()),
+        p => Ok(p.as_ref().is_some_and(|p| p.scan)),
+    };
+    vm_cfg.scanning = crate::plugins::build::scanning(ctx.conn, sandbox_cfg.plugins.as_ref(), sandbox_cfg.mem_mib, scans).map_err(stop)?;
+    if vm_cfg.scanning.every_file && !in_vm {
+        return Err(Project(format!("{}: the policy of this server requires that every executable file is scanned, which only builds in the Firecracker sandbox are", crate::plugins::build::CODE)));
+    }
     // SWARog Ext link rules (`[swarog_ext] link`): never on by default.
     let ext_link = files.read("swarog_ext", |raw| ext_link_plan(raw, backend, job.target.as_deref(), in_vm)).map_err(Project)?;
     let ext_link_cache = ext_link.as_ref().map(|p| p.cache_string()).unwrap_or_default();
@@ -417,7 +426,7 @@ pub fn plan(
     } else {
         None
     };
-    let swarog_cache = swarog.as_ref().map(|p| p.cache_string()).unwrap_or_default();
+    let swarog_cache = swarog.as_ref().map(|p| p.cache_string()).unwrap_or_default() + &vm_cfg.scanning.cache_string();
     let builder = crate::buildid::identity(&vm_cfg, in_vm, language.fetch != "cargo").map_err(Server)?;
     let cache_key = tool_versions.as_ref().map(|tool_versions| {
         let input = crate::cache::CacheKeyInput {

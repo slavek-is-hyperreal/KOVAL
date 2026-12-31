@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::plugins::{build::Image as PluginImage, store::Store};
+use crate::plugins::{build::{Image as PluginImage, Scanning}, store::Store};
 use koval_plugin_format::protocol::{self, Answer, Build};
 use crate::worker::{run_with_timeout, run_with_timeout_ex, StdoutSink, StopHook};
 
@@ -97,6 +97,11 @@ pub struct Config {
     /// The program in the root image that builds (`entry` of the plugin's
     /// manifest); `None`: the server's own script does.
     pub entry: Option<String>,
+    /// The files of a compiler pass (`pass.squashfs` of its plugin), one more
+    /// read-only disk that the guest finds in `/run/pass`.
+    pub pass: Option<PluginImage>,
+    /// What reads the finished files ([`run_scan`] with a scanner).
+    pub scanning: Scanning,
 }
 
 /// Where a root image lies, for reading what it says of itself.
@@ -151,6 +156,8 @@ impl Config {
             plugins: None,
             plugin: None,
             entry: None,
+            pass: None,
+            scanning: Scanning::default(),
         };
         if cfg.mode != Mode::HostUnsafeDev {
             for (name, p) in [("KOVAL_FC_KERNEL", &cfg.kernel), ("KOVAL_FC_ROOTFS", &cfg.rootfs)] {
@@ -344,11 +351,25 @@ pub struct VmResult {
     pub answer: Option<Answer>,
 }
 
-/// Guest paths of server-provided files.
+/// Guest paths of server-provided files; those of a compiler pass lie in
+/// `/run/pass`.
 pub const GUEST_SRC: &str = "/run/in/src";
 pub const GUEST_OUT: &str = "/run/in/koval-out";
 pub const GUEST_META: &str = "/run/in/meta";
 pub const GUEST_VENDOR: &str = "/run/in/vendor";
+/// Exit status of `guest-init.sh` when the disk of the pass cannot be mounted:
+/// then nothing of the project ran.
+pub const PASS_EXIT: i32 = 96;
+/// The largest disk of a pass that `koval-jail` takes.
+const PASS_MAX_BYTES: u64 = 1 << 30;
+
+/// What `koval-jail` refuses, said before a machine starts.
+fn check_pass(bytes: u64) -> Result<(), String> {
+    if bytes == 0 || !bytes.is_multiple_of(512) || bytes > PASS_MAX_BYTES {
+        return Err(format!("the files of the compiler pass cannot be a disk: {bytes} bytes; it needs whole sectors of 512 bytes and at most {PASS_MAX_BYTES} bytes"));
+    }
+    Ok(())
+}
 
 fn nul_join<I: IntoIterator<Item = S>, S: AsRef<str>>(items: I) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
@@ -437,7 +458,13 @@ pub fn run_build(cfg: &Config, b: &VmBuild) -> Result<VmResult, String> {
     if crate::plan_tests::capture::guest(b) {
         return Err("recorded, not started".to_string());
     }
-    let job_dir = cfg.jobs_dir.join(b.job_id);
+    in_folders(cfg, b.job_id, |job_dir, work| run_build_inner(cfg, b, job_dir, work))
+}
+
+/// `run` with fresh folders for the machine `id`: that of its disks, which is
+/// gone afterwards, and `<id>.work`, which is the caller's to remove.
+fn in_folders(cfg: &Config, id: &str, run: impl FnOnce(&Path, &Path) -> Result<VmResult, String>) -> Result<VmResult, String> {
+    let job_dir = cfg.jobs_dir.join(id);
     let work = job_dir.with_extension("work");
     for d in [&job_dir, &work] {
         if d.exists() {
@@ -445,15 +472,60 @@ pub fn run_build(cfg: &Config, b: &VmBuild) -> Result<VmResult, String> {
         }
     }
     std::fs::create_dir_all(&job_dir).map_err(|e| format!("create job dir: {}", e))?;
-    let result = run_build_inner(cfg, b, &job_dir, &work);
+    let result = run(&job_dir, &work);
     // Images are large; outputs were already extracted into `work/out`.
-    for f in ["vmlinux", "rootfs.squashfs", "ctl.img", "in.img", "out.img", "vm.json", "cancel"] {
+    for f in ["vmlinux", "rootfs.squashfs", "pass.squashfs", "ctl.img", "in.img", "out.img", "vm.json", "cancel"] {
         std::fs::remove_file(job_dir.join(f)).ok();
     }
     std::fs::remove_dir(&job_dir).ok();
     result.map(|mut r| {
         r.out_dir = work.join("out");
         r
+    })
+}
+
+/// The files that a scanner reads, and what it is asked about them.
+pub struct VmScan<'a> {
+    pub id: &'a str,
+    /// Put into the machine as [`GUEST_FILES`]`/0`, `/1`, ...
+    pub files: Vec<PathBuf>,
+    pub request: &'a schema::scan::Scan,
+    pub timeout_secs: u64,
+}
+
+/// Where a scanner finds the files.
+pub const GUEST_FILES: &str = "/run/in/files";
+
+/// Runs the program of a scanner in a machine of its own: it gets the finished
+/// files and the request, nothing of the project and no build tools. Nothing of
+/// it goes to the live view, which shows the build.
+pub fn run_scan(cfg: &Config, scanner: &PluginImage, s: &VmScan) -> Result<VmResult, String> {
+    let entry = scanner.entry.as_deref().ok_or("internal error: a scanner without a program")?;
+    let cfg = Config { rootfs: PathBuf::new(), plugin: Some(scanner.clone()), entry: Some(entry.to_string()), pass: None, scanning: Scanning::default(), ..cfg.clone() };
+    in_folders(&cfg, s.id, |job_dir, work| {
+        let (ctl, input) = (work.join("ctl"), work.join("in"));
+        let files = input.join("files");
+        for d in [&ctl, &files] {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        let request = serde_json::to_vec(s.request).map_err(|e| e.to_string())?;
+        if request.len() > protocol::MAX_BYTES {
+            return Err(format!("the request to the scanner is larger than {} bytes", protocol::MAX_BYTES));
+        }
+        for (name, data) in [("init.sh", GUEST_INIT.as_bytes()), ("request.json", &request), ("cmd", format!("exec {entry} scan").as_bytes())] {
+            std::fs::write(ctl.join(name), data).map_err(|e| format!("write {name}: {e}"))?;
+        }
+        let bytes: u64 = s.files.iter().map(|f| std::fs::symlink_metadata(f).map_or(0, |m| m.len())).sum();
+        // A copy at most, the input disk and what comes back.
+        crate::room::Limits::from_env().room(&cfg.jobs_dir, bytes * 2 + scanner.bytes + (1 << 30)).map_err(|e| format!("{}: {}", crate::room::CODE_SERVER, e))?;
+        for (n, from) in s.files.iter().enumerate() {
+            let to = files.join(n.to_string());
+            if std::fs::hard_link(from, &to).is_err() {
+                std::fs::copy(from, &to).map_err(|e| format!("copy a file for the scanner: {e}"))?;
+            }
+        }
+        let m = Machine { id: s.id, job_dir, work, timeout: s.timeout_secs.min(HELPER_MAX_TIMEOUT), live: false };
+        boot(&cfg, &m, &ctl, &input, bytes * 2 + (256 << 20) + ((s.files.len() as u64) << 14))
     })
 }
 
@@ -465,6 +537,10 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         std::fs::write(ctl.join(name), data).map_err(|e| format!("write {}: {}", name, e))
     };
     write("init.sh", GUEST_INIT.as_bytes())?;
+    if let Some(p) = &cfg.pass {
+        check_pass(p.bytes)?;
+        write("pass", b"")?;
+    }
     // The program of a plugin gets the request; the server's script the same as
     // separate files.
     let entry = cfg.entry.as_deref();
@@ -534,7 +610,7 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     let input = work.join("in");
     // The copy, the input disk with its headroom and the output disk: the
     // guest may fill both disks.
-    let needed = (dir_size(b.src) + b.vendor.map_or(0, dir_size) + b.fetched.map_or(0, dir_size)) * 3 + 7 * 1024 * 1024 * 1024 + cfg.plugin.as_ref().map_or(0, |p| p.bytes);
+    let needed = (dir_size(b.src) + b.vendor.map_or(0, dir_size) + b.fetched.map_or(0, dir_size)) * 3 + 7 * 1024 * 1024 * 1024 + [&cfg.plugin, &cfg.pass].into_iter().flatten().map(|p| p.bytes).sum::<u64>();
     crate::room::Limits::from_env().room(&cfg.jobs_dir, needed).map_err(|e| format!("{}: {}", crate::room::CODE_SERVER, e))?;
     copy_tree(b.src, &input.join("src"), work)?;
     if let Some(v) = b.vendor {
@@ -552,9 +628,34 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         std::fs::copy(path, meta.join(name)).map_err(|e| format!("copy {}: {}", name, e))?;
     }
     let input_size = dir_size(&input) * 2 + 6 * 1024 * 1024 * 1024;
-    make_ext4(&job_dir.join("ctl.img"), &ctl, 16 * 1024 * 1024, work)?;
-    make_ext4(&job_dir.join("in.img"), &input, input_size, work)?;
-    std::fs::remove_dir_all(&input).ok();
+    let timeout = launch_timeout(b.timeout_secs, b.time_travel, b.ext_link.is_some());
+    boot(cfg, &Machine { id: b.job_id, job_dir, work, timeout, live: true }, &ctl, &input, input_size)
+}
+
+/// One start of a machine.
+struct Machine<'a> {
+    id: &'a str,
+    /// The folder of its disks.
+    job_dir: &'a Path,
+    work: &'a Path,
+    timeout: u64,
+    /// Whether its console goes to the live view of the job.
+    live: bool,
+}
+
+impl Machine<'_> {
+    fn console(&self) -> StdoutSink {
+        if self.live { console_sink() } else { Box::new(|_: &[u8]| {}) }
+    }
+}
+
+/// Makes the disks from the folders `ctl` and `input` (which is then gone),
+/// starts the machine and reads what comes back.
+fn boot(cfg: &Config, m: &Machine, ctl: &Path, input: &Path, input_size: u64) -> Result<VmResult, String> {
+    let (job_dir, work) = (m.job_dir, m.work);
+    make_ext4(&job_dir.join("ctl.img"), ctl, 16 * 1024 * 1024, work)?;
+    make_ext4(&job_dir.join("in.img"), input, input_size, work)?;
+    std::fs::remove_dir_all(input).ok();
     let out_img = job_dir.join("out.img");
     std::fs::File::create(&out_img)
         .and_then(|f| f.set_len(1024 * 1024 * 1024))
@@ -567,6 +668,9 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         Some(p) => p.copy(&job_dir.join("rootfs.squashfs"))?,
         None => linked.push((&cfg.rootfs, "rootfs.squashfs")),
     }
+    if let Some(p) = &cfg.pass {
+        p.copy(&job_dir.join("pass.squashfs"))?;
+    }
     for (src, name) in linked {
         let dst = job_dir.join(name);
         if std::fs::hard_link(src, &dst).is_err() {
@@ -575,10 +679,9 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     }
 
     // 4. Boot.
-    let launch_timeout = launch_timeout(b.timeout_secs, b.time_travel, b.ext_link.is_some());
     match cfg.mode {
-        Mode::Jail => launch_jail(cfg, b.job_id, job_dir, launch_timeout)?,
-        Mode::DirectDev => launch_direct(cfg, job_dir, launch_timeout)?,
+        Mode::Jail => launch_jail(cfg, m)?,
+        Mode::DirectDev => launch_direct(cfg, m)?,
         Mode::HostUnsafeDev => unreachable!(),
     }
 
@@ -613,7 +716,7 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         })
         .map(|b| String::from_utf8_lossy(&b).to_string())
         .unwrap_or_default();
-    let answer = entry.and_then(|_| {
+    let answer = cfg.entry.as_ref().and_then(|_| {
         use std::os::unix::fs::OpenOptionsExt;
         let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(out.join(protocol::ANSWER_FILE)).ok()?;
         let mut said = Vec::new();
@@ -625,7 +728,8 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     Ok(VmResult { out_dir: out, guest_exit, guest_log, answer })
 }
 
-fn launch_jail(cfg: &Config, job_id: &str, job_dir: &Path, timeout: u64) -> Result<(), String> {
+fn launch_jail(cfg: &Config, machine: &Machine) -> Result<(), String> {
+    let (job_id, job_dir, timeout) = (machine.id, machine.job_dir, machine.timeout);
     let helper = cfg.helper.to_string_lossy().to_string();
     let t = timeout.to_string();
     let v = cfg.vcpus.to_string();
@@ -639,8 +743,12 @@ fn launch_jail(cfg: &Config, job_id: &str, job_dir: &Path, timeout: u64) -> Resu
     let on_stop: StopHook = Box::new(move || {
         std::fs::write(&cancel_file, b"").ok();
     });
+    let mut args = vec!["-n", helper.as_str(), "run", job_id, &t, &v, &m];
+    if cfg.pass.is_some() {
+        args.push("pass");
+    }
     // The helper passes the VM's console (serial port) through its stdout.
-    let out = run_with_timeout_ex(&system_tool("sudo"), &["-n", &helper, "run", job_id, &t, &v, &m], &HashMap::new(), &cfg.jobs_dir, timeout + 120, Some(console_sink()), Some(on_stop));
+    let out = run_with_timeout_ex(&system_tool("sudo"), &args, &HashMap::new(), &cfg.jobs_dir, timeout + 120, Some(machine.console()), Some(on_stop));
     flush_console();
     let out = out.map_err(|e| format!("sandbox helper: {}", e))?;
     match out.status.code() {
@@ -654,10 +762,11 @@ fn launch_jail(cfg: &Config, job_id: &str, job_dir: &Path, timeout: u64) -> Resu
     }
 }
 
-fn launch_direct(cfg: &Config, job_dir: &Path, timeout: u64) -> Result<(), String> {
+fn launch_direct(cfg: &Config, machine: &Machine) -> Result<(), String> {
+    let (job_dir, timeout) = (machine.job_dir, machine.timeout);
     eprintln!("WARNING: KOVAL_SANDBOX=direct-dev runs Firecracker without the jailer; development use only");
     let p = |n: &str| job_dir.join(n).to_string_lossy().to_string();
-    let vm = serde_json::json!({
+    let mut vm = serde_json::json!({
         "boot-source": {"kernel_image_path": p("vmlinux"), "boot_args": BOOT_ARGS},
         "drives": [
             {"drive_id": "rootfs", "path_on_host": p("rootfs.squashfs"), "is_root_device": true, "is_read_only": true},
@@ -667,13 +776,16 @@ fn launch_direct(cfg: &Config, job_dir: &Path, timeout: u64) -> Result<(), Strin
         ],
         "machine-config": {"vcpu_count": cfg.vcpus, "mem_size_mib": cfg.mem_mib, "smt": false}
     });
+    if let (Some(_), Some(drives)) = (&cfg.pass, vm["drives"].as_array_mut()) {
+        drives.push(serde_json::json!({"drive_id": "pass", "path_on_host": p("pass.squashfs"), "is_root_device": false, "is_read_only": true}));
+    }
     let cfg_path = job_dir.join("vm.json");
     std::fs::write(&cfg_path, vm.to_string()).map_err(|e| e.to_string())?;
     let fc = cfg.firecracker.to_string_lossy().to_string();
     let cp = cfg_path.to_string_lossy().to_string();
     // Its own messages come on the same stream as the console: the end is kept for the error.
     let end = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let (mut console, kept) = (console_sink(), end.clone());
+    let (mut console, kept) = (machine.console(), end.clone());
     let sink: StdoutSink = Box::new(move |b: &[u8]| {
         let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
         kept.extend_from_slice(b);

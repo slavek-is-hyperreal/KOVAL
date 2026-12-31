@@ -1,8 +1,9 @@
 # Protocol 0 between the core and a plugin's VM
 
 `protocol` in a manifest is `0`. This is the whole protocol, in words; the forms
-are the types of `src/protocol.rs`. A later change of meaning gets a new number.
-**Implemented: `build`.** `scan`, `answer` and `notify` are not called yet.
+are the types of `src/protocol.rs`, for `scan` those of `formats/schema/src/scan.rs`.
+A later change of meaning gets a new number.
+**Implemented: `build` and `scan`.** `answer` and `notify` are not called yet.
 
 1. The core starts a VM of the plugin's own root image, read-only (a compiler
    pass has none: its drive is a read-only disk of the language's build VM). The
@@ -77,6 +78,38 @@ These names in `out` have a meaning for the core and are no part of the result:
 | `.koval-links` | links between libraries, `link\0target\0...`; the core checks and makes them |
 | `.koval-downloads` | what a failed CMake build wanted to fetch, for the core's suggestions |
 | `.koval-swarog/` | the reports of the SWARog pass, one JSON file for each module |
+
+## The command `scan`
+
+A scanner gets the finished files of one build, in a machine of its own, after
+the build. The core reads the first bytes of every file itself and asks about
+each x86 ELF file (`elf-x86`) and each static library (`archive`).
+
+| Field of the request | Holds |
+|---|---|
+| `files` | a list: `path` for the scanner, `name` in the result, `type` |
+| `features` | what the target processor can do, as the hardware profile names it |
+| `proofs` | the kinds of proof that the core accepts: `cpuid_branch`, `ifunc` |
+| `out` | where the answer goes |
+
+Beside `.koval-answer.json` the scanner writes `findings.json` into `out`, at
+most 32 MiB: `files` with exactly one entry for each file of the request, in
+its order. An entry is one of:
+
+| Entry | Meaning |
+|---|---|
+| `{"code": {"scan", "origins", "proof"}}` | read in full. `scan` counts the instructions, those that the target lacks (`outside`), per set of missing features (`by_needs`) and per name (`by_mnemonic`), and lists the first 20. `proof`, exactly when `outside` is not 0, divides them into `guarded` (per kind of proof), `unguarded` and `unknown`; or it is `{"Err": "why"}`, and nothing in this file is proven |
+| `{"no_code": {}}` | an archive without x86 code |
+| `{"unreadable": {"why"}}` | it cannot be read in full |
+
+Counts are whole numbers up to 2^64 - 1; the core signs one above 2^53 as text.
+The core adds up every sum again. A missing or additional entry, a sum that is
+wrong, a kind of proof that nobody asked for, an unknown field, a crash or no
+answer in time: the build fails with `KV-B0013`, also when its project accepts
+findings. What the scanner found is handled as the project's settings say.
+
+**What this cannot do:** a scanner that says "nothing found" in the right form
+is believed. The signed statement names it with its digest.
 
 A plugin cannot call KOVAL's API. What a plugin says is a claim, never proof.
 Texts of a plugin are cleaned (`text` module of this crate) before the core

@@ -87,7 +87,7 @@ repository that the server and the images still reach into (the list above). The
                        ^                          (logins, optional) |
                        +-- served by the server                      v
                                                    fetch source -> choose flags for the profile -> cache
-                                                   -> build in the VM -> scan the files with the doctor
+                                                   -> build in the VM -> scan the files with the doctor (or in a VM of a scanner plugin)
                                                    -> (SWARog rebuild if needed) -> sign -> artifact, webhook
 ```
 

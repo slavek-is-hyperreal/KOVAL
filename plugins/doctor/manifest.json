@@ -1,0 +1,136 @@
+{
+  "format": 1,
+  "protocol": 0,
+  "id": "doctor",
+  "version": "0.1.0",
+  "kind": "scanner",
+  "name": "Doctor",
+  "summary": "Finds instructions that the target processor cannot run.",
+  "license": "MIT",
+  "publisher": "koval-project",
+  "created": "2026-12-31T00:00:00Z",
+  "hardware_profile_versions": [
+    "0"
+  ],
+  "files": [
+    {
+      "path": "data/tools.json",
+      "role": "data"
+    },
+    {
+      "path": "docs/en.md",
+      "role": "docs"
+    },
+    {
+      "path": "docs/pl.md",
+      "role": "docs"
+    },
+    {
+      "path": "lang/pl.po",
+      "role": "texts"
+    },
+    {
+      "path": "rootfs.squashfs",
+      "role": "rootfs"
+    }
+  ],
+  "entry": "/koval/plugin",
+  "commands": [
+    "scan"
+  ],
+  "permissions": [
+    {
+      "name": "artifact.read",
+      "why": "Reads the finished programs and libraries."
+    },
+    {
+      "name": "hardware.read",
+      "why": "Compares them with the target processor."
+    },
+    {
+      "name": "findings.write",
+      "why": "Returns what it found."
+    }
+  ],
+  "sends_to": [],
+  "resources": {
+    "min_memory_mib": 1024,
+    "default_timeout_secs": 1800
+  },
+  "scanner": {
+    "file_types": [
+      "elf-x86"
+    ]
+  },
+  "api": {
+    "actions": [
+      {
+        "name": "doctor.tool.read",
+        "scope": "global",
+        "suggest": [
+          "koval-read"
+        ],
+        "text": "See what is in the image of the doctor"
+      }
+    ],
+    "routes": [
+      {
+        "id": "tools",
+        "method": "GET",
+        "path": "/tools",
+        "answer": "file",
+        "file": "data/tools.json",
+        "needs": [
+          "doctor.tool.read"
+        ]
+      }
+    ]
+  },
+  "function": {
+    "version": 0,
+    "things": {
+      "tool": {
+        "name": "Package",
+        "plural": "Packages in this image",
+        "key": [
+          "name"
+        ],
+        "fields": {
+          "name": {
+            "type": "text",
+            "name": "Name"
+          },
+          "version": {
+            "type": "text",
+            "name": "Version"
+          },
+          "purpose": {
+            "type": "text",
+            "name": "Purpose"
+          }
+        },
+        "hints": {
+          "title": "name",
+          "important": [
+            "version"
+          ]
+        }
+      }
+    },
+    "questions": {
+      "tools": {
+        "name": "Packages in this image",
+        "route": "tools",
+        "gives": "many",
+        "thing": "tool",
+        "search": [
+          "name"
+        ],
+        "sort": [
+          "name"
+        ]
+      }
+    },
+    "actions": {}
+  }
+}

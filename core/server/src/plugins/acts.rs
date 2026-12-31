@@ -163,7 +163,7 @@ pub fn state(tx: &Connection, act: &Act) -> Result<Value, Refused> {
             let builds = match (row.kind == tables::kind_word(PluginKind::Language), &row.why) {
                 (false, _) => Value::Null,
                 (true, Some(w)) if row.state == State::Disabled && w == why::REPLACED => Value::Null,
-                _ => match build::decides(tx, &row.id, Some(digest))? {
+                _ => match build::decides(tx, PluginKind::Language, &row.id, Some(digest))? {
                     // Another version is in use: nothing changes.
                     build::Decides::Plugin(_) => Value::Null,
                     build::Decides::OwnImage if crate::backend::by_id(&row.id).is_none() => json!({"nobody": true}),
@@ -444,6 +444,10 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
         text!("From then on every build of {language} runs in the image of this plugin.", language = id)
     } else if word(state, "kind") == "language" && crate::backend::by_ways(ways.0, ways.1).is_some() {
         text!("From then on it builds the projects that have its files and that no other language takes first: the policy says who is asked first, then come Rust and C.")
+    } else if word(state, "kind") == "scanner" && id == build::OWN_SCANNER {
+        text!("From then on it reads the finished programs of every build that is scanned, in a machine of its own and in place of KOVAL's own scan. A build that it does not check fails.")
+    } else if word(state, "kind") == "scanner" {
+        text!("It reads the finished programs of builds, in a machine of its own, when the policy names it as the required scanner. A build that it does not check then fails.")
     } else {
         text!("This version of KOVAL uses no such plugin in builds yet.")
     });
@@ -638,8 +642,10 @@ fn policy_text(state: &Value, out: &mut Vec<Text>) {
         });
     }
     let after = &state["after"];
-    if !items(after, "scanners").is_empty() || after["every_file_scanned"] == true {
-        out.push(text!("ATTENTION: this version of KOVAL cannot run scanners yet. While the policy asks for one, EVERY BUILD FAILS."));
+    if items(after, "scanners").len() > 1 {
+        out.push(text!("ATTENTION: this version of KOVAL runs one scanner for each build. While the policy asks for more, EVERY BUILD FAILS."));
+    } else if !items(after, "scanners").is_empty() {
+        out.push(text!("A build fails when that scanner is switched off or does not check it, and when its project switches the scan off."));
     }
     out.push(text!("The way back: set it as it was."));
 }

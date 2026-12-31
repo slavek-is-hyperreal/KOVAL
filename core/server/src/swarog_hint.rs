@@ -7,7 +7,8 @@
 
 use std::collections::BTreeSet;
 
-use serde::{Deserialize, Serialize};
+use schema::scan::Origin;
+use serde::Serialize;
 
 use crate::swarog::{ScanResult, Violation};
 
@@ -38,10 +39,6 @@ const NO_REPLACEMENT: &[&str] = &[
     "rao_int", "rdpru", "serialize", "tsxldtrk", "uintr", "waitpkg", "wbnoinvd", "wide_kl", "xsave",
     "xsavec", "xsaveopt", "xsaves", "cet_ss", "monitor",
 ];
-/// Crates of the precompiled standard library that have instructions above the
-/// baseline (`plugins/swarog/docs/koval-integration.md` 8.5). Generic and inline code of
-/// `core` and `std` is compiled with the project, so the SWARog build reaches it.
-const PRECOMPILED: &[&str] = &["compiler_builtins", "std_detect"];
 /// Above the baseline of 32-bit code only: there the precompiled `core` and
 /// `std` may hold them too.
 const STD_32_BIT: &[&str] = &["cmov", "sse", "sse2"];
@@ -63,34 +60,6 @@ pub struct Hint {
     /// Flags of `koval build` that do the same for one build; absent when a
     /// request cannot ask for what is needed.
     pub build_option: Option<String>,
-}
-
-/// Where the code of a finding comes from, told by its symbol as the file
-/// spells it (a demangled name no longer says whether it was Rust).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Origin {
-    Rust,
-    Precompiled,
-    Other,
-    #[default]
-    NoName,
-}
-
-pub fn origin(function: Option<&str>) -> Origin {
-    let Some(f) = function else { return Origin::NoName };
-    // LTO renames local symbols to `name.llvm.<number>`.
-    let f = f.split_once(".llvm.").map_or(f, |(name, _)| name);
-    // Rust symbols: v0, or legacy with its hash (C++ also starts with `_ZN`).
-    if !(f.starts_with("_R") || (f.starts_with("_ZN") && f.ends_with('E') && f.contains("17h"))) {
-        // Assembly, C, C++ or `#[no_mangle]`.
-        return Origin::Other;
-    }
-    if PRECOMPILED.iter().any(|c| f.contains(&format!("{}{c}", c.len()))) {
-        Origin::Precompiled
-    } else {
-        Origin::Rust
-    }
 }
 
 /// `image` is whether the build image has SWARog (`Err`: it could not be read);
@@ -231,6 +200,7 @@ impl Hint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use swarog_doctor::scan::origin;
     use crate::swarog::{apply_request, parse_policy_or, Enable, OnViolation};
     use std::path::Path;
 

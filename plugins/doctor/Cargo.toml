@@ -13,6 +13,11 @@ path = "src/lib.rs"
 name = "swarog"
 path = "src/main.rs"
 
+# The program of the scanner plugin (build.sh).
+[[bin]]
+name = "koval-doctor-plugin"
+path = "src/plugin.rs"
+
 [dependencies]
 schema = { path = "../../formats/schema" }
 serde = { version = "1.0", features = ["derive"] }

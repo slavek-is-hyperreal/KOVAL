@@ -17,6 +17,7 @@ pub mod isa;
 pub mod level2;
 pub mod report;
 pub mod rules;
+pub mod scan;
 pub mod value;
 
 /// Files larger than this are not read (same limit as the server's scan).
