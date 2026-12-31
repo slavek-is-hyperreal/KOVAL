@@ -16,9 +16,9 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
         row("tokens", text!("Accounts"), text!("who has signed in; take access away, give it back"));
     }
     if i.account.admin {
-        row("plugins", text!("Plugins"), text!("what builds, what reads the results; import, let in, switch off, policy"));
+        row("plugins", text!("Plugins"), text!("what builds and reads results; import, let in, policy"));
     }
-    row("acts", text!("Approvals"), text!("dangerous acts that you asked for and nobody has approved yet"));
+    row("acts", text!("Approvals"), text!("dangerous acts that wait for your yes or no"));
     if i.account.audits() {
         row("evlog", text!("Event log"), text!("who did what, and what was refused"));
         row("root", text!("Root's acts"), text!("what root did on the server past the administrators"));

@@ -98,6 +98,7 @@ async fn late_error(w: &World) -> Result<(), axum::response::Response> {
 
 /// Alice is the administrator; bob is not and has no build role.
 fn admin(w: &World, h: &HeaderMap) -> Result<(), axum::response::Response> {
+    if h.contains_key(koval_provenance::proof::HEADER) && approve::unknown(w) { return Err(acts::refusal(403, "part")); }
     match user(h)? {
         "alice" if !*w.demoted.lock().unwrap() => Ok(()),
         _ => Err(refuse(403, "KV-A0003", "Admin privileges required")),
@@ -252,7 +253,7 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
     let koval = Router::new()
         .route("/auth/config", get(move || async move { Json(json!({"schema": 1, "mode": "oidc", "issuer": issuer, "audience": "a", "cli_client_id": "c"})) }))
         .route("/whoami", get(|h: HeaderMap| async move {
-            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { json!({"audit.read": "all", "job.read": "all", "guard.allow": if u == "alice" { "all" } else { "none" }}) }})))
+            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { json!({"audit.read": "all", "job.read": "all", "admin.lock": if u == "alice" { "all" } else { "none" }, "guard.allow": if u == "alice" { "all" } else { "none" }}) }})))
         }))
         .route("/jobs", get(|State(w): W, h: HeaderMap| async move {
             late_error(&w).await?;

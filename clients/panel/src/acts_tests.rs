@@ -65,7 +65,7 @@ pub(super) fn routes() -> Router<Arc<World>> {
         .route("/factors", get(|State(w): W, h: HeaderMap| async move {
             user(&h).map(|u| {
                 let one = json!({"id": 3, "kind": "computer", "name": "laptop", "key": "ab12cd34", "made_at": "2026-12-20T10:00:00+00:00", "used_at": "2026-12-31T09:00:00+00:00", "works": true});
-                Json(json!({"schema": 1, "address": "https://koval.example", "identity": "K7QM-2XRP-9ABT-WX4D", "person": {"issuer": "https://id.example", "subject": format!("{u}-7")},
+                Json(json!({"schema": 1, "address": "https://koval.example", "identity": "K7QM-2XRP-9ABT-WX4D", "phone_codes": true, "person": {"issuer": "https://id.example", "subject": format!("{u}-7")},
                     "factors": if *w.acts.computer.lock().unwrap() { vec![one] } else { vec![] }}))
             })
         }))

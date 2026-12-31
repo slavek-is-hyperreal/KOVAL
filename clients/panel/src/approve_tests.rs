@@ -50,11 +50,18 @@ pub(super) struct Keyed {
     /// A part is open for one of these keys.
     parts: Mutex<Vec<String>>,
     over: Mutex<bool>,
+    /// KOVAL knows no key of this panel, and no part.
+    no_key: Mutex<bool>,
     wrong: Mutex<u64>,
+}
+
+pub(super) fn unknown(w: &World) -> bool {
+    *w.keyed.no_key.lock().unwrap()
 }
 
 /// Only a signed request has a place; the token of the person is in the signature.
 fn place(w: &World, h: &HeaderMap) -> Result<(), Response> {
+    if *w.keyed.no_key.lock().unwrap() && h.get(HEADER).is_some() { return Err(refusal(403, "part")); }
     if h.get(HEADER).is_some() { Ok(()) } else { w.calls.lock().unwrap().push("WITHOUT PLACE".into()); Err(refusal(403, "place")) }
 }
 
@@ -158,6 +165,7 @@ async fn an_act_of_another_program_is_read_and_approved_with_two_codes() {
     assert_eq!(s["x_big"], "koval approve 482913", "the better way stands first");
     let s = r.reads("314159").await;
     says(&s, "x_text", "Unblock account 17.");
+    look("act-text", &s);
     says(&s, "x_note", "NEW code");
     assert_eq!((&s["x_big"], &s["x_code"]), (&json!(WORD), &json!("")));
     // The wrong word is not sent, and costs no code.
@@ -184,6 +192,7 @@ async fn a_changed_text_and_an_old_press_do_nothing() {
     let s = r.reads("111111").await;
     *r.world.keyed.text.lock().unwrap() = Some((format!("Unblock account 17. It has MORE rights now.\n{}", "line\n".repeat(30)), "PL".into()));
     let now = r.click(1, "x_approve", json!({"x_at": at(&s), "x_word": WORD, "x_code": "222222"})).await;
+    look("act-changed", &now);
     says(&now, "error", "NOTHING WAS DONE");
     says(&now, "x_text", "MORE rights");
     assert!(!now["x_can"].to_string().contains("approve"), "the new text is not read to its end");
@@ -199,6 +208,7 @@ async fn a_text_with_hidden_signs_is_not_shown_and_not_approved() {
         let r = keyed().await;
         *r.world.keyed.text.lock().unwrap() = Some((bad.into(), "PL".into()));
         let s = r.reads("111111").await;
+        look("act-hidden", &s);
         says(&s, "x_bad", "shows nothing of it");
         assert!(!s["x_can"].to_string().contains("approve") && !s["x_text"].as_str().unwrap().contains("it."), "{bad:?}");
         r.click(1, "x_approve", json!({"x_at": at(&s), "x_word": WORD, "x_code": "222222"})).await;
@@ -300,4 +310,34 @@ async fn late_answers_about_an_act_find_their_place() {
     });
     says(&late, "error", "482913: The word does not fit");
     assert_eq!(r.now(1)["screen"], "webhooks");
+}
+
+/// A server that does not know the panel's key refuses whatever is signed with
+/// it. The panel goes on as one without a key, and nothing else breaks.
+#[tokio::test]
+async fn a_key_that_nobody_entered_takes_nothing_away() {
+    let r = rig_of(true, |_| Config::new("koval-panel", None, "").unwrap(), Some(Arc::new(Key(Arc::new(FactorKey::generate().unwrap()))))).await;
+    *r.world.keyed.no_key.lock().unwrap() = true;
+    let s = r.login(1, "alice").await;
+    says(&s, "att_note", "koval approve");
+    let asked = r.sends("GET /acts");
+    assert_eq!(r.sends("WITHOUT PLACE"), 0);
+    r.go(1, "acts").await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(r.sends("GET /acts"), asked, "it is not asked again and again");
+    r.go(1, "tokens").await;
+    assert_eq!(r.now(1)["tokens"].as_array().unwrap().len(), 3);
+}
+
+/// KOVAL closes a part by itself: the next request goes without it.
+#[tokio::test]
+async fn a_part_that_ended_is_forgotten() {
+    let r = keyed().await;
+    r.go(1, "acts").await;
+    r.click(1, "x_open", json!({"x_code": "444444"})).await;
+    *r.world.keyed.no_key.lock().unwrap() = true;
+    r.go(1, "tokens").await;
+    assert_eq!(r.now(1)["tokens"].as_array().unwrap().len(), 3);
+    r.go(1, "computers").await;
+    assert!(!r.now(1)["x_can"].to_string().contains("lock"));
 }

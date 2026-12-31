@@ -35,7 +35,7 @@ impl State {
 }
 
 fn row(f: &FactorView, l: In) -> Value {
-    let (word, class) = if f.works { (text!("works"), "s-done") } else { (text!("DOES NOT WORK"), "s-failed") };
+    let (word, class) = if f.off { (text!("SWITCHED OFF"), "s-failed") } else if f.works { (text!("works"), "s-done") } else { (text!("DOES NOT WORK"), "s-failed") };
     let kind = if f.kind == "phone" { text!("phone code") } else { text!("computer") };
     let used = f.used_at.as_deref().map_or_else(|| l.say(text!("never")), moment);
     json!({"id": f.id.to_string(), "cells": [{"t": l.say(word), "c": class}, l.say(kind), clean(&f.name, 26), {"t": used, "c": "c-dim"}]})
@@ -103,7 +103,10 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
     s.big = "koval computer add --name laptop".into();
     s.note = l.say(text!("The server is {address}, {identity}: koval has to show the same.", address = clean(&mine.address, 100), identity = clean(&mine.identity, 40)));
     if placed {
-        s.can.push("phone");
+        // `false`: this server takes no phone codes.
+        if mine.phone_codes == Some(true) {
+            s.can.push("phone");
+        }
         if i.approve.part.is_some() {
             s.can.push("lock");
         }

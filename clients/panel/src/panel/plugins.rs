@@ -661,15 +661,11 @@ impl Panel {
         let got = {
             let _busy = Busy::new(s);
             let (method, path) = if d == Deed::Disable { (reqwest::Method::POST, format!("/admin/plugins/{digest}/disable")) } else { (reqwest::Method::DELETE, format!("/admin/plugins/{digest}")) };
-            match self.token(s).await {
-                Ok(token) => self.koval.act(self.signer(s).as_deref(), &token, method, &path, None).await,
-                Err(e) => Err(e.into()),
-            }
+            self.act(s, method, &path, None).await
         };
         let l = lang(&s.inner.lock().unwrap());
         match got {
-            Ok((_, unwritten)) => {
-                s.inner.lock().unwrap().account.unwritten |= unwritten;
+            Ok(_) => {
                 if s.nav() != nav {
                     return Patch::new();
                 }
@@ -701,17 +697,13 @@ impl Panel {
         }
         let (panel, session, file) = (self.clone(), s.clone(), file.to_string());
         tokio::spawn(async move {
-            let got = match panel.token(&session).await {
-                Ok(token) => panel.koval.act(panel.signer(&session).as_deref(), &token, reqwest::Method::POST, "/admin/plugins/import", Some(&json!({"file": file}))).await,
-                Err(e) => Err(e.into()),
-            };
+            let got = panel.act(&session, reqwest::Method::POST, "/admin/plugins/import", Some(&json!({"file": file}))).await;
             let here = {
                 let mut i = session.inner.lock().unwrap();
                 i.plugins.importing = None;
                 let l = lang(&i);
                 i.plugins.imported = Some(match got {
-                    Ok((v, unwritten)) => {
-                        i.account.unwritten |= unwritten;
+                    Ok((v, _)) => {
                         (true, text!("{name} is imported and waits for you. Found in its files: {result}", name = name(&v), result = found(word(&v, "result"))))
                     }
                     Err(no) => (false, text!("{file} was NOT imported: {why}", file = quoted(&file), why = refused(&no, l))),

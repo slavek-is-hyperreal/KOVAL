@@ -31,6 +31,27 @@ pub trait SessionKey: Send + Sync {
     fn signer(&self, server: &str) -> Arc<dyn Signer>;
 }
 
+/// The panel's own key and that of one session, as koval-client makes them.
+pub struct Held<K>(pub Arc<K>);
+
+impl PanelKey for Held<koval_client::panel_key::PanelKey> {
+    fn signer(&self, server: &str) -> Arc<dyn Signer> {
+        self.0.signer(server)
+    }
+    fn session(&self) -> Result<Arc<dyn SessionKey>, KovalError> {
+        Ok(Arc::new(Held(koval_client::panel_key::Session::new()?)))
+    }
+}
+
+impl SessionKey for Held<koval_client::panel_key::Session> {
+    fn public_key(&self) -> Vec<u8> {
+        self.0.public_key().to_vec()
+    }
+    fn signer(&self, server: &str) -> Arc<dyn Signer> {
+        self.0.signer(server)
+    }
+}
+
 /// Lines of the text of an act: under it stand the word and the code.
 const TEXT: usize = 7;
 
@@ -155,6 +176,38 @@ impl Panel {
         // Without a signature: KOVAL knows a person from their first request on.
         let got = self.ask(s, |c| c.factors()).await;
         s.inner.lock().unwrap().approve.server = got.ok().map(|f| f.server());
+    }
+
+    /// A key that KOVAL does not take (any more): a part that has ended, or a
+    /// panel's key that nobody has entered there. It is forgotten, so that the
+    /// next request goes without it. False: there was none.
+    pub(super) fn forget_key(&self, s: &Session) -> bool {
+        let mut i = s.inner.lock().unwrap();
+        i.approve.part.take().is_some() || i.approve.server.take().is_some()
+    }
+
+    /// A call that needs no key, but is signed while there is one. A refused key
+    /// means that nothing was done, so it is asked again with the next one.
+    /// Also given: whether it was signed.
+    pub(super) async fn act(&self, s: &Session, method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<(Value, bool), Refusal> {
+        loop {
+            let token = self.token(s).await?;
+            let signer = self.signer(s);
+            match self.koval.act(signer.as_deref(), &token, method.clone(), path, body).await {
+                Ok((v, unwritten)) => {
+                    s.inner.lock().unwrap().account.unwritten |= unwritten;
+                    return Ok((v, signer.is_some()));
+                }
+                Err(no) if signer.is_some() && matches!(no.reason.as_str(), "part" | "place") && self.forget_key(s) => {
+                    // What waits is told to nobody without a key, and the
+                    // question would be a refusal in the event log.
+                    if path == "/acts" && body.is_none() && self.signer(s).is_none() {
+                        return Err(no);
+                    }
+                }
+                Err(no) => return Err(no),
+            }
+        }
     }
 
     /// One signed call. A part that KOVAL has closed is forgotten here too.

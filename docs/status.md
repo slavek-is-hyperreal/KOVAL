@@ -179,7 +179,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, private target addresses refused), build cache | Works. Every user has an own cache; admins see others only under `/admin` and `--all` |
 | Rust backend: vendored dependencies, cross targets, PGO, workspaces | Works for programs from crates.io dependencies |
 | C/C++ backend (CMake, autotools, make, `[c] source_dir`) | Partial: x86_64 and i686; [limits below](#what-builds-today) |
-| Sources fetched before build (`[[fetch]]`), recipes (`--recipe`), suggested options | Works in this branch (CLI prints suggestions and `--write-recipe --pin`; panel does not show them yet) |
+| Sources fetched before build (`[[fetch]]`), recipes (`--recipe`), suggested options | Works in this branch (CLI prints suggestions and `--write-recipe --pin`; the panel shows them in the report of a build) |
 | Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works |
 | Default hardware rules for projects without `koval.toml` | Works |
 | Sign-in via identity provider (OIDC, ES384 default; Keycloak installed by wizard), `KOVAL_ROLE_MAP`, break-glass | Works for Keycloak and documented Google setup; Microsoft tested with synthetic tokens only. Production Keycloak setup is up to the operator |
@@ -197,8 +197,8 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | Post-quantum provenance, transparency log, `koval verify` | Partial: needs signing keys (wizard creates them on new installs); no input trust levels, signed images or consistency proofs |
 | KOVAL Guard (`koval guard`, [guard.md](guard.md)) | **In progress** (G1/G2 being connected; comparing what the server itself runs on is planned) |
 | Computer as second factor (`koval computer`, [second-factor.md](second-factor.md)) | **In progress**: add, list and remove a computer, open the administrator's part, approve dangerous acts; ordinary administrator's work does not ask for it yet |
-| Root on the server without an administrator (`server admin publisher`, `plugin`, `policy`, `account`, `release`, [emergency.md](emergency.md)) | Works: the running server does it over a local socket, a stopped one by the command itself; `koval` tells every administrator. The panel does not show it yet |
-| Dangerous acts (`POST /acts`, [frontends.md](frontends.md)) | **In progress**: programs ask, a person with an added computer approves (`koval approve`); not in the panel yet, no phone codes |
+| Root on the server without an administrator (`server admin publisher`, `plugin`, `policy`, `account`, `release`, [emergency.md](emergency.md)) | Works: the running server does it over a local socket, a stopped one by the command itself; `koval` and the panel tell every administrator |
+| Dangerous acts (`POST /acts`, [frontends.md](frontends.md)) | **In progress**: programs ask, a person with an added computer approves (`koval approve`), or somebody with a phone code in a panel with a key of its own ([panel.md](panel.md)). The panel was tested against a stand-in for KOVAL, not yet against a real server |
 | Plugin packages (`formats/plugin`, `koval plugin`) and server plugin store | **In progress**: the CLI packs, signs and checks files; an administrator with an added computer approves publishers and plugins; an enabled language plugin gives the image of its builds; scanners, passes and notifiers take part in no build yet |
 | Panel (`koval-panel`, [OxiUI](https://github.com/slavek-is-hyperreal/oxiterm)) | Partial: log in, list builds, follow and cancel one, webhooks, accounts (administrators), Guard screen, install codes, event log; no starting builds ([panel.md](panel.md)) |
 | `swarog doctor` | Partial: binaries and their libraries; no core files, source or IR ([swarog-doctor.md](swarog-doctor.md)) |

@@ -170,7 +170,17 @@ impl Panel {
         let url = self.koval.base().to_string();
         let unwritten = Arc::<std::sync::atomic::AtomicBool>::default();
         let flag = unwritten.clone();
-        let signer = self.signer(s);
+        // Only with the open part: the panel's own key opens nothing here. KOVAL
+        // says "part" to one that has ended, so it is asked first, for nothing.
+        let part = s.inner.lock().unwrap().approve.part.is_some();
+        if part {
+            if let Err(no) = self.act(s, reqwest::Method::GET, "/acts", None).await {
+                if no.e.http_status == Some(401) {
+                    return Err(*no.e);
+                }
+            }
+        }
+        let signer = if s.inner.lock().unwrap().approve.part.is_some() { self.signer(s) } else { None };
         let got = blocking(move || {
             let c = ApiClient::new(Some(url), &StaticToken(Some(token)))?.noting(flag);
             f(&if let Some(key) = signer { c.signed_by(key) } else { c })
@@ -476,9 +486,6 @@ impl Panel {
     }
 
     async fn block(&self, s: &Session, id: i64) -> Result<(), Refusal> {
-        let token = self.token(s).await?;
-        let (_, unwritten) = self.koval.act(self.signer(s).as_deref(), &token, reqwest::Method::DELETE, &format!("/admin/tokens/{id}"), None).await.map_err(|no| Refusal { e: Box::new(plain(*no.e)), ..no })?;
-        s.inner.lock().unwrap().account.unwritten |= unwritten;
-        Ok(())
+        self.act(s, reqwest::Method::DELETE, &format!("/admin/tokens/{id}"), None).await.map(drop).map_err(|no| Refusal { e: Box::new(plain(*no.e)), ..no })
     }
 }

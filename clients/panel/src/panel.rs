@@ -175,11 +175,6 @@ pub(crate) fn logged_out(error: &str) -> Patch {
 }
 
 impl Panel {
-    pub fn new(cfg: Config, koval: Koval, oxiterm: Oxiterm) -> Arc<Self> {
-        // The panel's key comes with `koval_client::panel_key`; until then there is none.
-        Self::with_key(cfg, koval, oxiterm, None)
-    }
-
     pub fn with_key(cfg: Config, koval: Koval, oxiterm: Oxiterm, key: Option<Arc<dyn approve::PanelKey>>) -> Arc<Self> {
         Arc::new(Panel { cfg, koval, oxiterm, key, sessions: Mutex::default(), links: Mutex::default() })
     }
@@ -208,7 +203,7 @@ impl Panel {
     /// administrators, so that KOVAL tells the panel what only a proven program
     /// may know (docs/api.md, "The panel's own key"): the session's fresh key
     /// while its part is open, else the panel's own. `None` for a panel without
-    /// a key: it asks only what every program may ask, and names `koval` for the rest.
+    /// a key, or whose key nobody has entered at the server: it asks only what every program may ask, and names `koval` for the rest.
     fn signer(&self, s: &Session) -> Option<Arc<dyn Signer>> {
         let i = s.inner.lock().unwrap();
         let (own, server) = (self.key.as_ref()?, i.approve.server.as_ref()?);
@@ -441,7 +436,7 @@ impl Panel {
             i.account = account::State::new(me.is_admin).auditing(audits);
             i.guard = guard::State::new(&me.rights);
             i.who = view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 40);
-            i.asks = ["rights.grant", "admin.lock", "plugin.authorize", "plugin.remove", "policy.write"].iter().any(|a| me.rights.contains_key(*a));
+            i.asks = ["rights.grant", "admin.lock", "plugin.authorize", "plugin.remove", "policy.write"].iter().any(|a| me.rights.get(*a).is_some_and(|scope| scope == "all"));
         }
         self.take_place(s).await;
         // At once: what waits stands on the first look at the first screen.

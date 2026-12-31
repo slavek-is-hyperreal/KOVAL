@@ -340,7 +340,7 @@ msgstr "budowania: {count}"
 msgid "WAITS"
 msgstr "CZEKA"
 
-#: clients/panel/src/panel/acts.rs
+#: clients/panel/src/panel/acts.rs clients/panel/src/panel/guard.rs
 msgid "refused"
 msgstr "odmowa"
 
@@ -727,6 +727,10 @@ msgid "The administrator's part is open, until {until} at the latest. It ends af
 msgstr "Część administratora jest otwarta, najdłużej do {until}. Zamknie się po 15 minutach bez używania i razem z logowaniem. Niczego nie zatwierdza."
 
 #: clients/panel/src/panel/computers.rs
+msgid "SWITCHED OFF"
+msgstr "WYŁĄCZONY"
+
+#: clients/panel/src/panel/computers.rs
 msgid "works"
 msgstr "działa"
 
@@ -875,10 +879,6 @@ msgstr "KOVAL nie uznaje klucza tego panelu. Powiedz administratorowi serwera."
 #: clients/panel/src/panel/computers.rs
 msgid "Too many tries in your name within a minute. Were they not yours? Then somebody else is signed in as you."
 msgstr "Za dużo prób w Twoim imieniu w ciągu minuty. To nie Twoje? W takim razie ktoś inny jest zalogowany jako Ty."
-
-#: clients/panel/src/panel/guard.rs
-msgid "refused"
-msgstr "odmowa"
 
 #: clients/panel/src/panel/guard.rs
 msgid "found {count}"
@@ -1923,16 +1923,16 @@ msgid "who has signed in; take access away, give it back"
 msgstr "kto się logował; odebrać dostęp, oddać dostęp"
 
 #: clients/panel/src/panel/server.rs
-msgid "what builds, what reads the results; import, let in, switch off, policy"
-msgstr "co buduje i co czyta wyniki; wgrać, dopuścić, wyłączyć, zasady"
+msgid "what builds and reads results; import, let in, policy"
+msgstr "co buduje i czyta wyniki; wgrać, dopuścić, zasady"
 
 #: clients/panel/src/panel/server.rs
 msgid "Approvals"
 msgstr "Zgody"
 
 #: clients/panel/src/panel/server.rs
-msgid "dangerous acts that you asked for and nobody has approved yet"
-msgstr "niebezpieczne czynności, które czekają na Twoje „tak”"
+msgid "dangerous acts that wait for your yes or no"
+msgstr "niebezpieczne czynności czekające na Twoje „tak” lub „nie”"
 
 #: clients/panel/src/panel/server.rs
 msgid "Event log"

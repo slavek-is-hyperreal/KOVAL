@@ -405,9 +405,12 @@ impl Panel {
     }
 
     async fn stands(&self, s: &Session, number: &str, signed: bool) -> Result<(String, Stands), Refusal> {
-        let token = self.token(s).await?;
-        let signer = self.signer(s).filter(|_| signed);
-        let (v, _) = self.koval.act(signer.as_deref(), &token, reqwest::Method::GET, &format!("/acts/{number}"), None).await?;
+        let path = format!("/acts/{number}");
+        let (v, _) = if signed {
+            self.act(s, reqwest::Method::GET, &path, None).await?
+        } else {
+            self.koval.act(None, &self.token(s).await?, reqwest::Method::GET, &path, None).await?
+        };
         Ok((v["act"].as_str().unwrap_or("").to_string(), Stands::of(v["status"].as_str().unwrap_or(""))))
     }
 
@@ -416,17 +419,13 @@ impl Panel {
         let numbers = s.inner.lock().unwrap().acts.waiting();
         let mut changed = false;
         let due = s.inner.lock().unwrap().acts.listed.is_none_or(|at| at.elapsed() >= LIST);
-        if let Some(signer) = self.signer(s).filter(|_| due) {
+        if due && self.signer(s).is_some() {
             s.inner.lock().unwrap().acts.listed = Some(std::time::Instant::now());
-            let got = match self.token(s).await {
-                Ok(token) => self.koval.act(Some(&*signer), &token, reqwest::Method::GET, "/acts", None).await,
-                Err(e) => Err(e.into()),
-            };
+            // Without its key the panel is not told, and does not ask again.
+            let got = self.act(s, reqwest::Method::GET, "/acts", None).await;
             let mut i = s.inner.lock().unwrap();
-            match got.map(|(mut v, _)| serde_json::from_value::<Vec<WaitingAct>>(v["acts"].take())) {
-                Ok(Ok(list)) => changed |= i.acts.take(list),
-                Err(no) if no.reason == "part" => i.approve.part = None,
-                _ => {}
+            if let Ok(Ok(list)) = got.map(|(mut v, _)| serde_json::from_value::<Vec<WaitingAct>>(v["acts"].take())) {
+                changed |= i.acts.take(list);
             }
         }
         for number in numbers {
@@ -524,13 +523,10 @@ impl Panel {
     }
 
     async fn asked(&self, s: &Session, act: &str, object: &str, values: Value) -> Result<(AskedAct, bool), Refusal> {
-        let token = self.token(s).await?;
         let body = json!({"act": act, "object": object, "values": values});
-        let signer = self.signer(s);
-        let (v, unwritten) = self.koval.act(signer.as_deref(), &token, reqwest::Method::POST, "/acts", Some(&body)).await?;
-        s.inner.lock().unwrap().account.unwritten |= unwritten;
+        let (v, signed) = self.act(s, reqwest::Method::POST, "/acts", Some(&body)).await?;
         let a: AskedAct = serde_json::from_value(v).map_err(|_| Refusal::bad())?;
-        if is_number(&a.number) { Ok((a, signer.is_some())) } else { Err(Refusal::bad()) }
+        if is_number(&a.number) { Ok((a, signed)) } else { Err(Refusal::bad()) }
     }
 }
 

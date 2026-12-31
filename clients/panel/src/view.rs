@@ -168,7 +168,7 @@ pub fn builds(jobs: &[JobSummary], now: i64, lang: Lang) -> Patch {
                 "id": clean(&j.id, 36),
                 "cells": [
                     {"t": status_in(&j.status, lang), "c": format!("s-{}", st.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())},
-                    crate::panel::guard::cell(j.guard.as_ref()),
+                    crate::panel::guard::cell_in(j.guard.as_ref(), lang),
                     clean(&short_project(&j.project), 28),
                     {"t": clean(short_ref(&j.git_ref), 14), "c": "c-dim"},
                     {"t": ago_in(&j.queued_at, now, lang), "c": "c-dim"},
