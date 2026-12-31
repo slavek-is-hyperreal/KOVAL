@@ -4,12 +4,17 @@
 #   deploy/setup.sh                       look, ask, show the plan, ask once, do it, check, first account
 #   deploy/setup.sh --check               only look; changes nothing
 #   deploy/setup.sh --account             only the account step, for an installation that exists
+#   deploy/setup.sh --upgrade             an installation that exists gets the programs of this checkout; the version of
+#                                         before (program, settings, database) is saved first, and the way back is said
 #   deploy/setup.sh --yes --answers FILE  unattended; FILE holds key=value lines, never a password:
 #       data_dir, keycloak (yes|no), listen (ADDRESS:PORT), download (yes|no), images_dir,
 #       firecracker_dir, rust_toolchain, server_binary, cli_binary, pause_lock
 #       signing_keys (yes: an installation without keys that sign build results gets them; a new one always does),
 #       apparmor (yes: allow bwrap, and only bwrap, where AppArmor refuses it user namespaces)
 #       with keycloak=no, your own identity provider: issuer, audience, cli_client_id
+#       the panel: panel (yes|no), oxiterm_binary, panel_binary, panel_url, and with your own identity provider
+#       panel_client_id and panel_client_secret_file (the path of a file with the secret, never the secret)
+#       plugins of a release: plugins_dir (folder with the files), plugins (names, or none), release_list
 # It can be stopped at any point and run again: every step first looks whether it is done.
 # An existing installation is never overwritten; settings and database are saved before a change.
 # Language: Polish when the locale is Polish, else English.
@@ -44,9 +49,10 @@ while [ $# -gt 0 ]; do
     case $1 in
         --check) MODE=check ;;
         --account) MODE=account ;;
+        --upgrade) MODE=upgrade ;;
         --yes) YES=1 ;;
         --answers) [ $# -ge 2 ] || die "--answers needs a file" "--answers wymaga pliku"; ANSWERS=$2; [[ $ANSWERS = /* ]] || ANSWERS=$FROM/$ANSWERS; shift ;;
-        -h|--help) sed -n '2,15s/^# \{0,1\}//p' "$REPO/deploy/setup.sh"; exit 0 ;;
+        -h|--help) sed -n '2,/^set /s/^# \{0,1\}//p' "$REPO/deploy/setup.sh"; exit 0 ;;
         *) die "unknown option $1 (see --help)" "nieznana opcja $1 (zobacz --help)" ;;
     esac
     shift
@@ -60,7 +66,8 @@ if [ -n "$ANSWERS" ]; then
         case $line in ''|'#'*) continue ;; *=*) ;; *) die "answers: not key=value: $line" "odpowiedzi: to nie jest klucz=wartość: $line" ;; esac
         k=${line%%=*}
         case $k in
-            data_dir|keycloak|listen|download|images_dir|firecracker_dir|rust_toolchain|server_binary|cli_binary|pause_lock|signing_keys|apparmor|issuer|audience|cli_client_id) A[$k]=${line#*=} ;;
+            data_dir|keycloak|listen|download|images_dir|firecracker_dir|rust_toolchain|server_binary|cli_binary|pause_lock|signing_keys|apparmor|issuer|audience|cli_client_id|\
+            panel|oxiterm_binary|panel_binary|panel_url|panel_client_id|panel_client_secret_file|plugins|plugins_dir|release_list) A[$k]=${line#*=} ;;
             *password*|*secret*|*token*|*haslo*) die "answers: never put a password or token in this file ($k)" "odpowiedzi: nigdy nie wpisuj tu hasła ani tokenu ($k)" ;;
             *) die "answers: unknown key $k" "odpowiedzi: nieznany klucz $k" ;;
         esac
@@ -211,6 +218,8 @@ find_images() {
 }
 images_wanted() { [ "$INSTALL" = existing ] && [ "$STATUS" = complete ] && [ "$(state_get images || true)" = no ]; }
 images_ready() { [ -n "$KERNEL" ] && [ -n "$ROOTFS" ]; }
+# A build needs the kernel and one language: an image of its own, or a plugin that brings one.
+can_build() { [ -n "$KERNEL" ] && { [ -n "$ROOTFS$ROOTFS_C" ] || [ "${PLUGIN_LANGUAGES:-0}" = 1 ] || [ -n "$(state_get languages || true)" ]; }; }
 images_to_copy() {
     local f
     for f in "$KERNEL" "$ROOTFS" "$ROOTFS_C"; do
@@ -222,11 +231,36 @@ images_to_copy() {
 find_binaries() {
     SERVER_BIN=${A[server_binary]:-}
     CLI_BIN=${A[cli_binary]:-}
+    PANEL_BIN=${A[panel_binary]:-}
     NEED_BUILD=0
     local target=${CARGO_TARGET_DIR:-$REPO/target}
     if [ -z "$SERVER_BIN" ]; then SERVER_BIN=$target/release/server; ! have cargo || NEED_BUILD=1; fi
     if [ -z "$CLI_BIN" ]; then CLI_BIN=$target/release/koval; ! have cargo || NEED_BUILD=1; fi
 }
+# ---- the panel: koval-panel of this checkout, and OxiTerm, which draws its pages ----------------------------
+panel_begun() { [ -e "$R/etc/systemd/system/koval-panel.service" ]; }
+panel_installed() { panel_begun && [ "$(state_get panel || true)" = installed ]; }   # it has answered once
+oxiterm_has_rules() { [ -x "$1" ] && grep -qaF "Cross-Origin-Opener-Policy" "$1" && grep -qaF "frame-ancestors 'none'" "$1"; }
+find_oxiterm() {   # OXITERM: the program, OXITERM_STATE: ok | old | none
+    local c; OXITERM=""; OXITERM_STATE=none
+    for c in "${A[oxiterm_binary]:-}" "$(command -v oxiterm-cli 2>/dev/null || true)" "$HOME/.cargo/bin/oxiterm-cli" "$HOME/.local/bin/oxiterm-cli"; do
+        [ -n "$c" ] && [ -x "$c" ] || continue
+        if oxiterm_has_rules "$c"; then OXITERM=$c; OXITERM_STATE=ok; return 0; fi
+        [ -n "$OXITERM" ] || { OXITERM=$c; OXITERM_STATE=old; }
+        [ -z "${A[oxiterm_binary]:-}" ] || return 0   # the one that was named, not another
+    done
+}
+# ---- the plugins of a release -------------------------------------------------------------------------------
+RELEASE_LIST=${A[release_list]:-$REPO/deploy/release/release.json}
+[[ $RELEASE_LIST = /* ]] || RELEASE_LIST=$FROM/$RELEASE_LIST
+plugin_lines() { python3 -I "$REPO/deploy/setup-lib/plugins.py" list "$RELEASE_LIST" "$1"; }   # id, version, kind, name, here|missing|another
+# ---- the helper that starts the machines, against the one of this checkout ----------------------------------
+HELPER=/usr/local/libexec/koval/koval-jail
+upgrading() { [ $MODE = upgrade ]; }
+# The installed server program lets plugins in by a list. One that is only now installed comes from this checkout.
+server_knows_release() { [ "$INSTALL" != existing ] || upgrading || grep -qsaF "admin release LIST --from" "$R$LIBK/koval-server"; }
+helper_old() { [ -e "$R$HELPER" ] && ! cmp -s "$R$HELPER" "$REPO/core/sandbox/koval-jail"; }
+helper_command() { echo "sudo KOVAL_DATA_DIR=$DATA core/sandbox/setup-host.sh ${FC_DIR:-/path/to/release-$FC_VERSION-x86_64}"; }
 cli_logs_in() { [ -x "$1" ] && "$1" login --help >/dev/null 2>&1; }
 cli_builds() { [ -x "$1" ] && "$1" build --help >/dev/null 2>&1; }
 find_cli() {   # the koval this person runs: one that can log in, wherever it is
@@ -352,9 +386,9 @@ keys_row() {
 MISSING_PKGS=()
 look() {
     ROWS=(); BLOCKERS=0; MISSING_PKGS=()
-    find_images; find_binaries; find_cli; find_toolchain; find_firecracker
+    find_images; find_binaries; find_cli; find_toolchain; find_firecracker; find_oxiterm
     # an existing installation builds only when this person needs a koval and there is none to copy
-    if [ "$INSTALL" = existing ] && { [ $CLI_STATE = ok ] || cli_logs_in "$CLI_BIN"; }; then NEED_BUILD=0; fi
+    if [ "$INSTALL" = existing ] && { [ $CLI_STATE = ok ] || cli_logs_in "$CLI_BIN"; } && ! upgrading; then NEED_BUILD=0; fi
     local new=0; [ "$INSTALL" = existing ] || new=1
     local bad=BLOCK; [ "$new" = 1 ] || bad=NOTE   # what stops a new installation is a remark on an old one
 
@@ -439,6 +473,17 @@ look() {
     else row MISSING "Keycloak" "$(say "the identity provider for logins; I can install it, or you name yours" "dostawca tożsamości do logowania; mogę zainstalować albo wskażesz swojego")"; fi
 
     find_bwrap; bwrap_row $bad
+    if helper_old; then
+        row NOTE "$(say "the helper koval-jail" "pomocnik koval-jail")" "$(say "another version than this checkout; builds with SWARog as a plugin need this one. When no build runs: $(helper_command)" "inna wersja niż w tym katalogu; budowania ze SWARogiem jako wtyczką potrzebują tej. Gdy nic się nie buduje: $(helper_command)")"
+    fi
+    local panel; panel=$(say "the panel" "panel")
+    if panel_installed; then row OK "$panel" "$(say "installed" "zainstalowany")"
+    elif panel_begun; then row NOTE "$panel" "$(say "its installation did not end: deploy/setup.sh finishes it" "jego instalacja się nie skończyła: dokończy ją deploy/setup.sh")"
+    else case $OXITERM_STATE in
+        ok) row OK "$panel" "$(say "not installed; OxiTerm for it: $OXITERM" "nie zainstalowany; OxiTerm do niego: $OXITERM")" ;;
+        old) row NOTE "$panel" "$(say "not installed; $OXITERM is too old for it (docs/install.md, The panel)" "nie zainstalowany; $OXITERM jest na niego za stary (docs/install.md, The panel)")" ;;
+        none) row NOTE "$panel" "$(say "not installed; it needs the program oxiterm-cli (docs/install.md). KOVAL works without it" "nie zainstalowany; potrzebuje programu oxiterm-cli (docs/install.md). KOVAL działa i bez niego")" ;;
+    esac; fi
     KEYS=unknown
     [ "$new" = 1 ] || { find_keys; keys_row; }
 
@@ -499,12 +544,12 @@ check_provider() {
         die "bad issuer, audience or client id" "zła wartość: wystawca, audience albo identyfikator klienta"
     helper provider-check "$ISSUER" ||
         die "KOVAL cannot use this provider (see above); nothing was changed" "KOVAL nie może użyć tego dostawcy (patrz wyżej); nic nie zmieniłem"
-    out "Roles: KOVAL reads them only where Keycloak puts them (resource_access.koval-api.roles of the access token).
-If your provider does not send that, nobody gets a role, the administrator included: only break-glass on this
-computer administers KOVAL (docs/auth-keycloak.md). Mapping other claims is not possible yet." \
-        "Role: KOVAL czyta je tylko tam, gdzie wpisuje je Keycloak (resource_access.koval-api.roles w tokenie dostępu).
-Jeśli Twój dostawca tego nie wysyła, nikt nie dostanie żadnej roli, administrator też nie: KOVAL-em zarządza wtedy
-tylko break-glass na tym komputerze (docs/auth-keycloak.md). Mapowania innych pól jeszcze nie ma."
+    out "Roles: KOVAL reads them where Keycloak puts them (resource_access.koval-api.roles of the access token). If your
+provider does not send that, nobody gets a role at first. Other places in the token, and people by their number:
+/etc/koval/roles.json (docs/roles.md)." \
+        "Role: KOVAL czyta je tam, gdzie wpisuje je Keycloak (resource_access.koval-api.roles w tokenie dostępu). Jeśli
+Twój dostawca tego nie wysyła, na początku nikt nie dostanie żadnej roli. Inne miejsca w tokenie i osoby po numerze:
+/etc/koval/roles.json (docs/roles.md)."
 }
 questions() {
     head1 "A few questions" "Kilka pytań"
@@ -529,6 +574,12 @@ questions() {
     if [ "$INSTALL" = existing ] && configured_oidc && [ -n "${A[issuer]:-}" ] && [ "${A[issuer]%/}" != "$(configured_issuer)" ]; then
         out "The server already takes accounts from $(configured_issuer); the issuer in the answers file is NOT set." \
             "Serwer bierze już konta z $(configured_issuer); wystawcy z pliku odpowiedzi NIE ustawiam."
+    fi
+    if upgrading; then
+        configured_oidc || die "this server still takes API tokens, which the new version does not: first run deploy/setup.sh without --upgrade (it moves the server to accounts), then this again; nothing was changed" \
+            "ten serwer bierze jeszcze tokeny API, a nowa wersja już nie: najpierw uruchom deploy/setup.sh bez --upgrade (przeniesie serwer na konta), potem to jeszcze raz; nic nie zmieniłem"
+        [ $NEED_BUILD = 1 ] || { [ -x "$SERVER_BIN" ] && [ -x "$CLI_BIN" ]; } ||
+            die "there is no new server program and no cargo to build it (server_binary=, cli_binary=)" "nie ma nowego programu serwera ani cargo, żeby go zbudować (server_binary=, cli_binary=)"
     fi
     kc_external || which_provider
     if [ $OWN = 0 ] && ! kc_external && ! keycloak_up && ! kc_installed; then
@@ -569,6 +620,8 @@ questions() {
     fi
     ask_bwrap
     ask_keys
+    ask_panel
+    ask_plugins
     plan_downloads
     if [ ${#DOWNLOADS[@]} -gt 0 ]; then
         head1 "What has to be downloaded" "Co trzeba pobrać"
@@ -617,6 +670,169 @@ ask_keys() {
     fi
     ! is_yes "$answer" || MAKE_KEYS=1
 }
+
+# The panel is offered where OxiTerm is there; without it KOVAL works with the koval command alone.
+PANEL_WANTED=0; PANEL_UPDATE=0; PANEL_URL=""; PANEL_CLIENT=koval-panel; PANEL_SECRET_FILE=""
+ask_panel() {
+    if panel_installed; then
+        upgrading || return 0
+        # the OxiTerm it has goes on, unless a newer one is there
+        if [ "$OXITERM_STATE" != ok ]; then OXITERM=$R$LIBK/oxiterm-cli; fi
+        [ -n "$PANEL_BIN" ] || have cargo || [ -x "$TARGET/release/koval-panel" ] ||
+            die "koval-panel is not built and there is no cargo (panel_binary=)" "nie ma zbudowanego koval-panel ani cargo (panel_binary=)"
+        PANEL_UPDATE=1; return 0
+    fi
+    local answer default=no given
+    [ "$OXITERM_STATE" != ok ] || [ "$INSTALL" = existing ] || default=yes
+    if panel_begun; then
+        default=yes; [ "$OXITERM_STATE" = ok ] || { OXITERM=$R$LIBK/oxiterm-cli; ! oxiterm_has_rules "$OXITERM" || OXITERM_STATE=ok; }
+    fi
+    while :; do
+        ask answer "${A[panel]:-$default}" "Install the panel (yes/no)" "Zainstalować panel (yes/no, czyli tak/nie)" \
+            "The panel shows your builds in a browser. It needs the program oxiterm-cli of the project OxiTerm. KOVAL works without it." \
+            "Panel pokazuje Twoje budowania w przeglądarce. Potrzebuje programu oxiterm-cli z projektu OxiTerm. KOVAL działa i bez niego."
+        ! is_yes_no "$answer" || break
+        out "  please answer yes or no" "  odpowiedz tak albo nie"; [ "$YES" = 0 ] || exit 1
+    done
+    is_yes "$answer" || return 0
+    if [ "$OXITERM_STATE" != ok ] && [ "$YES" = 0 ]; then
+        ask given none "Path of oxiterm-cli (or none)" "Ścieżka do oxiterm-cli (albo none = brak)" \
+            "I found none that is new enough." "Nie znalazłem dość nowego."
+        [ "$given" != none ] || { out "  going on without the panel; later: deploy/setup.sh again" "  idę dalej bez panelu; później: deploy/setup.sh jeszcze raz"; return 0; }
+        [[ $given = /* ]] || given=$FROM/$given
+        A[oxiterm_binary]=$given; find_oxiterm
+    fi
+    case $OXITERM_STATE in
+        none) die "the panel needs the program oxiterm-cli (oxiterm_binary= in the answers file); nothing was changed" \
+                  "panel potrzebuje programu oxiterm-cli (oxiterm_binary= w pliku odpowiedzi); nic nie zmieniłem" ;;
+        old) out "This OxiTerm is too old for the panel: $OXITERM
+What is missing: every tab of the browser has to have a sign-in of its own, and an address must not carry a session. In
+this version a link that somebody sends you can put you into THEIR session. Take a newer OxiTerm, or answer no." \
+                 "Ten OxiTerm jest za stary na panel: $OXITERM
+Czego brakuje: każda karta przeglądarki musi mieć własne logowanie, a adres nie może nieść sesji. W tej wersji link
+od kogoś obcego może wpuścić Cię do JEGO sesji. Weź nowszego OxiTerma albo odpowiedz „nie”."
+             die "nothing was changed" "nic nie zmieniłem" ;;
+    esac
+    [ -z "$PANEL_BIN" ] || [ -x "$PANEL_BIN" ] || die "no program at panel_binary=$PANEL_BIN" "nie ma programu panel_binary=$PANEL_BIN"
+    [ -n "$PANEL_BIN" ] || have cargo || [ -x "$TARGET/release/koval-panel" ] ||
+        die "koval-panel is not built and there is no cargo (panel_binary=)" "nie ma zbudowanego koval-panel ani cargo (panel_binary=)"
+    while :; do
+        ask PANEL_URL "${A[panel_url]:-http://127.0.0.1:8081}" "Address of the panel" "Adres panelu" \
+            "On this computer, or from another one through ssh (-L 8081:127.0.0.1:8081). An https address needs your own web server in front: deploy/web/Caddyfile.example." \
+            "Na tym komputerze albo z innego przez ssh (-L 8081:127.0.0.1:8081). Adres https wymaga Twojego serwera WWW przed panelem: deploy/web/Caddyfile.example."
+        yes_means PANEL_URL http://127.0.0.1:8081
+        PANEL_URL=${PANEL_URL%/}
+        if ! [[ $PANEL_URL =~ ^(https://[a-z0-9.-]+(:[0-9]+)?|http://(127\.0\.0\.1|localhost)(:[0-9]+)?)$ ]]; then
+            out "  https://name in lower case, or http://127.0.0.1:port" "  https://nazwa małymi literami albo http://127.0.0.1:port"
+        elif [[ $PANEL_URL = https://* ]] && [[ $(panel_issuer) = http://* ]]; then
+            # The page for the login is at the provider: whoever cannot reach that cannot sign in.
+            out "  people cannot sign in there: the login page of your identity provider ($(panel_issuer)) opens only on this computer. Take http://127.0.0.1:8081 and ssh, or a provider with an https address." \
+                "  nikt się tam nie zaloguje: strona logowania dostawcy tożsamości ($(panel_issuer)) otwiera się tylko na tym komputerze. Weź http://127.0.0.1:8081 i ssh albo dostawcę z adresem https."
+        else break; fi
+        [ "$YES" = 0 ] || die "nothing was changed" "nic nie zmieniłem"
+    done
+    if [[ $PANEL_URL = https://* ]] && ! have caddy && ! have nginx && ! have apache2 && ! have httpd; then
+        out "  Note: there is no web server on this computer. $PANEL_URL opens only when one stands in front of the panel." \
+            "  Uwaga: na tym komputerze nie ma serwera WWW. $PANEL_URL zadziała dopiero, gdy jakiś stanie przed panelem."
+    fi
+    local port web=8081; [[ ! $PANEL_URL =~ ^http://[^:]+:([0-9]+)$ ]] || web=${BASH_REMATCH[1]}
+    for port in "$web" 8092 2222; do
+        panel_begun || ! port_busy "$port" || die "the panel needs the port $port, which another program has; nothing was changed (docs/install.md, The panel)" \
+            "panel potrzebuje portu $port, a ma go inny program; nic nie zmieniłem (docs/install.md, The panel)"
+    done
+    if no_keycloak_here; then
+        ask PANEL_CLIENT "${A[panel_client_id]:-koval-panel}" "Client id of the panel" "Identyfikator klienta panelu" \
+            "Another client than that of the koval command, with the device flow, registered at your provider." "Inny klient niż dla polecenia koval, z device flow, zarejestrowany u dostawcy."
+        ask PANEL_SECRET_FILE "${A[panel_client_secret_file]:-none}" "File with the secret of that client (or none)" "Plik z sekretem tego klienta (albo none = brak)" \
+            "One line. I store it for root alone and encrypt it where systemd can; delete your file afterwards. None: a public client." \
+            "Jeden wiersz. Zapiszę go tylko dla roota i zaszyfruję, jeśli systemd to umie; potem usuń swój plik. None: klient publiczny."
+        [[ $PANEL_CLIENT =~ ^[A-Za-z0-9._:-]+$ ]] || die "bad client id" "zły identyfikator klienta"
+        if [ "$PANEL_SECRET_FILE" = none ]; then PANEL_SECRET_FILE=""
+        else
+            [[ $PANEL_SECRET_FILE = /* ]] || PANEL_SECRET_FILE=$FROM/$PANEL_SECRET_FILE
+            [ -s "$PANEL_SECRET_FILE" ] && [ -r "$PANEL_SECRET_FILE" ] || die "cannot read $PANEL_SECRET_FILE" "nie mogę odczytać $PANEL_SECRET_FILE"
+        fi
+    fi
+    if [ "$INSTALL" = existing ]; then
+        "${SUDO[@]}" "$REPO/deploy/setup-lib/root.sh" panel-client "$PANEL_CLIENT" || die "nothing was changed" "nic nie zmieniłem"
+    fi
+    PANEL_WANTED=1
+}
+panel_issuer() { if kc_external; then configured_issuer; else echo "$ISSUER"; fi; }
+
+# Which plugins of a release. The list comes with this checkout; the folder holds the files, which are compared with it.
+PLUGINS=(); PLUGIN_LANGUAGES=0; PLUGINS_DIR=""
+ask_plugins() {
+    local dir=${A[plugins_dir]:-} id version kind name state all=() lines default answer langs="" missing="" p known
+    if [ -z "$dir" ] && [ "$YES" = 0 ] && [ -r "$RELEASE_LIST" ]; then
+        default=none; ! compgen -G "$(dirname "$RELEASE_LIST")/*.kovalplugin" >/dev/null || default=$(dirname "$RELEASE_LIST")
+        ask dir "$default" "Folder with the plugins of this release (or none)" "Katalog z wtyczkami tego wydania (albo none = brak)" \
+            "Files *.kovalplugin: languages, the scanner, SWARog. Without them the server uses its own images." \
+            "Pliki *.kovalplugin: języki, skaner, SWARog. Bez nich serwer używa własnych obrazów."
+        [ "$dir" != none ] || dir=""
+    fi
+    [ -n "$dir" ] || return 0
+    server_knows_release || { out "The installed server is older than this checkout and takes no plugins this way. First: deploy/setup.sh --upgrade" \
+        "Zainstalowany serwer jest starszy niż ten katalog i nie przyjmie wtyczek tą drogą. Najpierw: deploy/setup.sh --upgrade"
+        [ "$YES" = 0 ] || die "nothing was changed" "nic nie zmieniłem"; return 0; }
+    [[ $dir = /* ]] || dir=$FROM/$dir
+    [ -r "$RELEASE_LIST" ] || die "there is no list of a release ($RELEASE_LIST): plugins are let in only by such a list, or by hand (docs/install.md)" \
+        "nie ma listy wydania ($RELEASE_LIST): wtyczki wpuszczam tylko według takiej listy albo zrób to ręcznie (docs/install.md)"
+    [ -e "$dir/publisher.json" ] || die "the file publisher.json of the release is not in $dir: put it there (it lies beside the list: $(dirname "$RELEASE_LIST")); nothing was changed" \
+        "w $dir nie ma pliku publisher.json tego wydania: wstaw go tam (leży obok listy: $(dirname "$RELEASE_LIST")); nic nie zmieniłem"
+    lines=$(plugin_lines "$dir") || die "nothing was changed" "nic nie zmieniłem"
+    known=$(state_get plugins || true)
+    head1 "Plugins of this release" "Wtyczki tego wydania"
+    while IFS=$'\t' read -r id version kind name state; do
+        case $state in
+            here) all+=("$id"); [ "$kind" != language ] || langs+=" $id"
+                  printf '  %s %s\n' "$(pad "$id $version" 20)" "$name ($(plugin_kind "$kind"))" ;;
+            missing) printf '  %s %s\n' "$(pad "$id $version" 20)" "$(say "its file is not in $dir" "jej pliku nie ma w $dir")" ;;
+            *) printf '  %s %s\n' "$(pad "$id $version" 20)" "$(say "the file in $dir is ANOTHER one than the list means: I do not take it" "plik w $dir to INNY plik, niż mówi lista: nie biorę go")" ;;
+        esac
+    done <<< "$lines"
+    # What was chosen here before stays the choice; an existing server that nobody asked about gets nothing by itself.
+    default=${A[plugins]:-}
+    if [ -z "$default" ]; then
+        if [ -n "$known" ]; then default=$known
+        elif [ "$INSTALL" = existing ] && [ "$YES" = 1 ]; then default=none
+        else default="${all[*]:-none}"; fi
+    fi
+    while :; do
+        ask answer "${default//,/ }" "Which ones (names with spaces, or none)" "Które (nazwy ze spacjami albo none = żadne)" \
+            "Languages are what this server can build. Whoever signed them is believed from then on; each can be switched off later." \
+            "Języki to to, co ten serwer potrafi zbudować. Podpisującemu od tej chwili ufasz; każdą można później wyłączyć."
+        PLUGINS=(); missing=""; PLUGIN_LANGUAGES=0
+        if [ "$answer" != none ]; then
+            for p in ${answer//,/ }; do
+                if [[ " ${all[*]:-} " = *" $p "* ]]; then PLUGINS+=("$p"); else missing+=" $p"; fi
+                [[ "$langs " != *" $p "* ]] || PLUGIN_LANGUAGES=1
+            done
+        fi
+        if [ -n "$missing" ]; then
+            out "  not to be had here:$missing" "  tego tu nie ma:$missing"
+            [ "$YES" = 0 ] || die "nothing was changed" "nic nie zmieniłem"; continue
+        fi
+        # A new server without a language would refuse every job.
+        if [ "$INSTALL" != existing ] && [ $PLUGIN_LANGUAGES = 0 ] && [ -z "$ROOTFS$ROOTFS_C" ]; then
+            out "  NO LANGUAGE: without one this server cannot build anything. Choose at least one of:${langs:- (none is here)}" \
+                "  ŻADNEGO JĘZYKA: bez niego ten serwer niczego nie zbuduje. Wybierz choć jeden z:${langs:- (żadnego tu nie ma)}"
+            [ "$YES" = 0 ] && [ -n "$langs" ] || die "nothing was changed" "nic nie zmieniłem"; continue
+        fi
+        break
+    done
+    if [[ " ${PLUGINS[*]:-} " = *" swarog "* ]] && helper_old; then
+        out "  SWARog as a plugin needs the helper koval-jail of this version first. When no build runs:
+    $(helper_command)
+  Then run me again. I leave swarog out now; builds go on with the SWARog of the images." \
+            "  SWARog jako wtyczka potrzebuje najpierw pomocnika koval-jail w tej wersji. Gdy nic się nie buduje:
+    $(helper_command)
+  Potem uruchom mnie jeszcze raz. Na razie pomijam swarog; budowania używają SWARoga z obrazów."
+        local rest=(); for p in "${PLUGINS[@]}"; do [ "$p" = swarog ] || rest+=("$p"); done; PLUGINS=(${rest[@]+"${rest[@]}"})
+    fi
+    PLUGINS_DIR=$dir
+}
+plugin_kind() { case $1 in language) say "language" "język" ;; scanner) say "scanner" "skaner" ;; compiler-pass) say "compiler pass" "przebieg kompilatora" ;; *) say "$1" "$1" ;; esac; }
 
 # ---- the plan and its execution: one description of every step ---------------------------------------------
 PHASE=plan
@@ -686,7 +902,7 @@ DOWNLOADS=()
 plan_downloads() {
     DOWNLOADS=()
     if [ ${#MISSING_PKGS[@]} -gt 0 ] && [ "$INSTALL" != existing ]; then DOWNLOADS+=("$(say "packages ${MISSING_PKGS[*]} from your distribution (apt)" "pakiety ${MISSING_PKGS[*]} z repozytorium dystrybucji (apt)")"); fi
-    if [ $NEED_BUILD = 1 ]; then DOWNLOADS+=("$(say "Rust libraries from crates.io to build KOVAL (the build takes a few GB of disk)" "biblioteki Rusta z crates.io do zbudowania KOVAL-a (budowanie zajmie kilka GB na dysku)")"); fi
+    if [ $NEED_BUILD = 1 ] || panel_to_build; then DOWNLOADS+=("$(say "Rust libraries from crates.io to build KOVAL (the build takes a few GB of disk)" "biblioteki Rusta z crates.io do zbudowania KOVAL-a (budowanie zajmie kilka GB na dysku)")"); fi
     if [ "$INSTALL" != existing ]; then
         if [ $NEED_TOOLCHAIN = 1 ] && [ ! -x "$R$LIBK/rust-$RUST_VERSION/bin/cargo" ]; then
             DOWNLOADS+=("$(say "Rust $RUST_VERSION from static.rust-lang.org (a few hundred MB)" "Rust $RUST_VERSION ze static.rust-lang.org (kilkaset MB)")"); fi
@@ -737,9 +953,13 @@ s_keys() {
      już niczego jako ten serwer."
 }
 s_toolchain() { cmd rustup toolchain install "$RUST_VERSION" --profile minimal; }
+TARGET=${CARGO_TARGET_DIR:-$REPO/target}
+panel_to_build() { [ $((PANEL_WANTED + PANEL_UPDATE)) -gt 0 ] && [ -z "$PANEL_BIN" ] && have cargo; }
 s_build() {
-    local what=(-p koval-cli)
-    [ "$INSTALL" = existing ] || what=(-p server -p koval-cli)
+    local what=()
+    { [ "$INSTALL" = existing ] && ! upgrading; } || what+=(-p server)
+    [ $NEED_BUILD = 0 ] || what+=(-p koval-cli)
+    ! panel_to_build || what+=(-p koval-panel)
     cmd cargo build --release --locked "${what[@]}"
 }
 s_backup() { root "$REPO/deploy/setup-lib/root.sh" backup "$DATA" "$STAMP"; BACKUP_MADE=$([ $PHASE = run ] && echo 1 || true); }
@@ -764,8 +984,14 @@ s_images() {
     local f; for f in "$KERNEL" "$ROOTFS" "$ROOTFS_C"; do [ -z "$f" ] || files+=("$f"); done
     root "$REPO/deploy/setup-lib/root.sh" copy-images "$IMAGES" "${files[@]}"
 }
+s_roles() {
+    note "a file of root: which programs people use, and who is an administrator; one that is there stays" \
+        "plik roota: jakich programów używają ludzie i kto jest administratorem; istniejącego nie ruszam"
+    root "$REPO/deploy/setup-lib/root.sh" roles "$ISSUER" "$AUDIENCE" "$CLI_ID" "$PANEL_CLIENT"
+}
 provider_settings() {   # no value holds a space: each was checked
     echo "KOVAL_AUTH_MODE=oidc" "KOVAL_OIDC_ISSUER=$ISSUER"
+    if [ "$INSTALL" != existing ]; then echo "KOVAL_ROLE_MAP=/etc/koval/roles.json"; return 0; fi
     [ $OWN = 0 ] || echo "KOVAL_OIDC_AUDIENCE=$AUDIENCE" "KOVAL_OIDC_CLI_CLIENT=$CLI_ID"
 }
 server_settings() {
@@ -773,6 +999,7 @@ server_settings() {
     # Install scripts name the server with https unless it is told its address: over a network that was just agreed to.
     case $LISTEN in 127.*|0.0.0.0:*) ;; *) SETTINGS+=("KOVAL_PUBLIC_URL=http://$LISTEN") ;; esac
     SETTINGS+=($(provider_settings))
+    [ $PANEL_WANTED = 0 ] || SETTINGS+=("KOVAL_PANEL_URL=$PANEL_URL")
     [ -z "$KERNEL" ] || SETTINGS+=("KOVAL_FC_KERNEL=$IMAGES/$(basename "$KERNEL")")
     [ -z "$ROOTFS" ] || SETTINGS+=("KOVAL_FC_ROOTFS=$IMAGES/$(basename "$ROOTFS")")
     # always written, empty without a C/C++ image, so that a file name taken from the template does not stay
@@ -802,6 +1029,63 @@ s_keycloak() {
     note "switch the signing keys to P-384 now (a timer does it from then on)" "od razu klucze podpisu P-384 (potem pilnuje tego zegar)"
     cmd env "KOVAL_DATA_DIR=$R$DATA" "KC_URL=$KC_URL" "$REPO/deploy/keycloak/rotate-keys.sh"
 }
+s_panel_secret() {   # the secret goes through a pipe: no argument of a program, no file on the way, no line on the screen
+    local label="sudo"; [ ${#SUDO[@]} -gt 0 ] || label="(root)"
+    local to=("$REPO/deploy/setup-lib/root.sh" panel-secret client-secret)
+    if ! no_keycloak_here; then
+        CURRENT_CMD="deploy/setup-lib/helper.py kc-panel-secret | $(show "$label" "${to[@]}")"
+        [ $PHASE = run ] || { printf '     %s\n' "$CURRENT_CMD"; return 0; }
+        helper kc-panel-secret | "${SUDO[@]}" "${to[@]}" || fail $?
+    else
+        CURRENT_CMD="$(show "$label" "${to[@]}") < $PANEL_SECRET_FILE"
+        [ $PHASE = run ] || { printf '     %s\n' "$CURRENT_CMD"; return 0; }
+        "${SUDO[@]}" "${to[@]}" < "$PANEL_SECRET_FILE" || fail $?
+    fi
+}
+s_panel() {
+    note "two services, each with a user of its own, both only on 127.0.0.1" "dwie usługi, każda na własnym użytkowniku, obie tylko na 127.0.0.1"
+    local env=("KOVAL_DATA_DIR=$DATA")   # an installed one keeps its settings
+    [ $PANEL_UPDATE = 1 ] || env+=("KOVAL_PANEL_ISSUER=$(panel_issuer)" "KOVAL_PANEL_URL=$PANEL_URL" "KOVAL_PANEL_CLIENT_ID=$PANEL_CLIENT")
+    root env "${env[@]}" "$REPO/deploy/systemd/install-panel.sh" "${PANEL_BIN:-$TARGET/release/koval-panel}" "$OXITERM"
+}
+s_upgrade() {
+    note "stops the server (builds that run now end), saves program, settings and database, reads the copy, then replaces; Keycloak stops and starts with it" \
+        "zatrzymuje serwer (trwające budowania się kończą), zapisuje program, ustawienia i bazę, sprawdza kopię, potem zastępuje; Keycloak staje i wstaje razem z nim"
+    root env "KOVAL_DATA_DIR=$DATA" "KOVAL_IMAGES_DIR=$IMAGES" "KOVAL_BACKUP_STAMP=$STAMP" "$REPO/deploy/systemd/install-service.sh" "$SERVER_BIN"
+    wait_for server_up "the KOVAL server" "serwer KOVAL"
+    no_keycloak_here || wait_for keycloak_up Keycloak Keycloak
+}
+s_cli_new() {
+    if [ $PHASE = run ] && cmp -s "$CLI_BIN" "$HOME/.local/bin/koval"; then out "     the same already" "     już takie samo"; return 0; fi
+    s_cli
+}
+s_panel_url() {
+    note "the restart ends builds that run now; waiting ones stay" "restart przerywa budowania, które teraz trwają; czekające zostają"
+    root "$REPO/deploy/setup-lib/root.sh" env-set --replace "KOVAL_PANEL_URL=$PANEL_URL"
+    root systemctl restart koval.service
+    wait_for server_up "the KOVAL server" "serwer KOVAL"
+    no_keycloak_here || wait_for keycloak_up Keycloak Keycloak   # it stops and starts with koval.service
+}
+PLUGINS_LEFT=""   # those that were wished and are not in use
+s_plugins() {
+    note "root's own way for a new server: only what the list of the release names, by its digest; every administrator is told" \
+        "droga roota dla nowego serwera: tylko to, co lista wydania wymienia po sumie kontrolnej; dowie się każdy administrator"
+    local label="sudo" rc=0 p; [ ${#SUDO[@]} -gt 0 ] || label="(root)"
+    local call=("$REPO/deploy/setup-lib/root.sh" release "$RELEASE_LIST" "$PLUGINS_DIR" "${PLUGINS[@]}")
+    CURRENT_CMD=$(show "$label" "${call[@]}")
+    if [ $PHASE = plan ]; then printf '     %s\n' "$CURRENT_CMD"
+    else
+        # The server itself works, whatever becomes of a plugin: what counts is what is in use afterwards.
+        "${SUDO[@]}" "${call[@]}" || rc=$?
+        PLUGIN_LANGUAGES=0
+        for p in "${PLUGINS[@]}"; do [[ " $(state_get enabled || true) " = *" $p "* ]] || PLUGINS_LEFT+=" $p"; done
+        [ $rc = 0 ] || { PLUGINS_LEFT=${PLUGINS_LEFT:- ?}; return 0; }   # tried again by the next run
+    fi
+    root "$REPO/deploy/setup-lib/root.sh" state-set "plugins=${PLUGINS[*]}" "release=$(release_id)"
+}
+# What was let in is not done again: the list, by its digest, and the choice.
+release_id() { sha256sum "$RELEASE_LIST" | cut -c1-32; }
+plugins_to_do() { [ ${#PLUGINS[@]} -gt 0 ] && ! { [ "$(state_get plugins || true)" = "${PLUGINS[*]}" ] && [ "$(state_get release || true)" = "$(release_id)" ]; }; }
 s_kc_start() { root systemctl start koval-keycloak.service; wait_for keycloak_up Keycloak Keycloak; }
 # An installation from before accounts were the only way in. It is switched only after the account step, and
 # only when an administrator has really logged in with a second factor: the owner is never locked out.
@@ -861,8 +1145,9 @@ s_image_settings() {
     wait_for server_up "the KOVAL server" "serwer KOVAL"
 }
 s_complete() {
-    local images=no; ! images_ready || images=yes
-    local own=(); [ $OWN = 0 ] || own=("issuer=$ISSUER" "audience=$AUDIENCE" "cli_client_id=$CLI_ID")
+    local images=no; ! can_build || images=yes
+    local own=() k v; [ $OWN = 0 ] || own=("issuer=$ISSUER" "audience=$AUDIENCE" "cli_client_id=$CLI_ID")
+    for k in plugins release enabled languages panel; do v=$(state_get $k || true); [ -z "$v" ] || own+=("$k=$v"); done
     root "$REPO/deploy/setup-lib/root.sh" state complete "data_dir=$DATA" "listen=$LISTEN" "images=$images" ${own[@]+"${own[@]}"}
 }
 s_start() {   # one that does not come up may be a new server program still set to the old sign-in: the switch cures it
@@ -892,13 +1177,14 @@ build_steps() {
     fi
     if [ "$INSTALL" != existing ]; then
         [ $NEED_TOOLCHAIN = 0 ] || [ -x "$R$LIBK/rust-$RUST_VERSION/bin/cargo" ] || step "Download Rust $RUST_VERSION" "Pobranie Rusta $RUST_VERSION" s_toolchain
-        [ $NEED_BUILD = 0 ] || step "Build KOVAL (a few minutes)" "Zbudowanie KOVAL-a (kilka minut)" s_build
+        { [ $NEED_BUILD = 0 ] && ! panel_to_build; } || step "Build KOVAL (a few minutes)" "Zbudowanie KOVAL-a (kilka minut)" s_build
         [ "$STATUS" = in-progress ] && [ "$(state_get listen)" = "$LISTEN" ] ||
             step "Note what is being installed" "Zapisanie, co instaluję" s_marker
         [ $FC_INSTALLED = 1 ] || step "Prepare the host: Firecracker, user koval, directories" "Przygotowanie maszyny: Firecracker, użytkownik koval, katalogi" s_host
         [ -x "$R$LIBK/rust-$RUST_VERSION/bin/cargo" ] || step "Copy Rust for builds" "Skopiowanie Rusta do budowania" s_sysroot
-        if images_ready && images_to_copy; then step "Copy kernel and images" "Skopiowanie jądra i obrazów" s_images; fi
+        if [ -n "$KERNEL" ] && images_to_copy; then step "Copy kernel and images" "Skopiowanie jądra i obrazów" s_images; fi
         if ! server_up || [ "$STATUS" != in-progress ]; then
+            step "Who may do what: the role file" "Kto co może: plik ról" s_roles
             step "Check the settings with the new server program" "Sprawdzenie ustawień nowym programem serwera" s_check_config
             step "Server settings" "Ustawienia serwera" s_settings
             step "Install and start the server" "Instalacja i start serwera" s_service
@@ -910,13 +1196,25 @@ build_steps() {
         [ $want_kc = 0 ] || kc_installed || keycloak_up || change=1
         local add_images=0
         if images_wanted && images_ready; then add_images=1; change=1; fi
+        if [ $PANEL_WANTED = 1 ] || plugins_to_do; then change=1; fi
+        # the upgrade saves more than this step does; only when the program stays the same it saves nothing
+        if upgrading && ! cmp -s "$SERVER_BIN" "$R$LIBK/koval-server"; then change=0; fi
         [ $change = 0 ] || step "Save settings and database first" "Najpierw kopia ustawień i bazy" s_backup
-        server_up || step "Start the server" "Start serwera" s_start
-        [ $NEED_BUILD = 0 ] || step "Build the koval command" "Zbudowanie polecenia koval" s_build
+        server_up || upgrading || step "Start the server" "Start serwera" s_start
+        { [ $NEED_BUILD = 0 ] && ! panel_to_build; } || step "Build KOVAL's programs" "Zbudowanie programów KOVAL-a" s_build
+        ! upgrading || step "Upgrade the server; the version of before is saved first" "Aktualizacja serwera; najpierw zapis poprzedniej wersji" s_upgrade
     fi
     if [ $want_kc = 1 ]; then
         if kc_to_install; then step "Install Keycloak (logins)" "Instalacja Keycloaka (logowanie)" s_keycloak
         elif ! keycloak_up; then step "Start Keycloak" "Start Keycloaka" s_kc_start; fi
+    fi
+    if [ $PANEL_WANTED = 1 ]; then
+        if ! no_keycloak_here || [ -n "$PANEL_SECRET_FILE" ]; then
+            step "The panel's secret at the identity provider" "Sekret panelu u dostawcy tożsamości" s_panel_secret
+        fi
+        step "Install the panel" "Instalacja panelu" s_panel
+        [ "$INSTALL" != existing ] || step "Tell the server the address of the panel" "Podanie serwerowi adresu panelu" s_panel_url
+    elif [ $PANEL_UPDATE = 1 ]; then step "Upgrade the panel" "Aktualizacja panelu" s_panel
     fi
     if [ "${add_images:-0}" = 1 ]; then
         ! images_to_copy || step "Copy kernel and images" "Skopiowanie jądra i obrazów" s_images
@@ -927,11 +1225,13 @@ build_steps() {
         step "Test the build sandbox" "Próba piaskownicy budowania" s_selftest
     fi
     [ $MAKE_KEYS = 0 ] || step "Make the keys that sign build results" "Zrobienie kluczy, którymi serwer podpisuje wyniki" s_keys
+    ! plugins_to_do || step "Let the plugins of the release in: ${PLUGINS[*]}" "Wpuszczenie wtyczek wydania: ${PLUGINS[*]}" s_plugins
     # where AppArmor limits user namespaces, the sandbox is tried once as the service runs it
     if [ $BWRAP_LEFT = 0 ] && userns_restricted && { [ $ALLOW_BWRAP = 1 ] || [ "$INSTALL" != existing ]; }; then
         step "Try the fetch sandbox as the service user" "Próba piaskownicy pobierania jako użytkownik usługi" s_bwrap_try
     fi
-    [ $CLI_STATE = ok ] || step "Install the koval command for $OPERATOR" "Instalacja polecenia koval dla $OPERATOR" s_cli
+    if upgrading; then step "The new koval command for $OPERATOR" "Nowe polecenie koval dla $OPERATOR" s_cli_new
+    else [ $CLI_STATE = ok ] || step "Install the koval command for $OPERATOR" "Instalacja polecenia koval dla $OPERATOR" s_cli; fi
     [ "${add_images:-0}" != 1 ] || step "Note that the images are in" "Zapisanie, że obrazy są już na miejscu" s_complete
     [ "${switch:-0}" != 1 ] || LATE_STEPS+=("$(say "Let only accounts in (switch off API tokens)" "Wpuszczanie już tylko kont (wyłączenie tokenów API)")"$'\t'"s_switch")
 }
@@ -1036,6 +1336,89 @@ składnik: przygotuj aplikację z kodami (Aegis, FreeOTP, Google Authenticator, 
     fi
 }
 
+# ---- the first administrator and their first computer ------------------------------------------------------
+person() { helper person "$SESSION" "$BASE" 2>/dev/null; }   # number=, role=, name= of the login that koval has stored
+first_admin() {   # at a provider that sends no roles nobody has one: root writes the first person into the role file
+    [ $LOGIN_LEFT = 0 ] && [ $ACCOUNT_LEFT = 0 ] && [ "$YES" = 0 ] && [ -t 0 ] && [ -e "$R/etc/koval/roles.json" ] || return 0
+    local seen number; seen=$(person) || return 0
+    [ "$(sed -n 's/^role=//p' <<< "$seen")" = no ] || return 0
+    number=$(sed -n 's/^number=//p' <<< "$seen"); [ -n "$number" ] || return 0
+    head1 "The first administrator" "Pierwszy administrator"
+    out "You are signed in, but your provider gives you no role here. I can write you into /etc/koval/roles.json:
+    $(sed -n 's/^name=//p' <<< "$seen")  (number $number)" \
+        "Zalogowanie działa, ale dostawca nie daje Ci tu żadnej roli. Mogę wpisać Cię do /etc/koval/roles.json:
+    $(sed -n 's/^name=//p' <<< "$seen")  (numer $number)"
+    confirm "Is this you, and shall you be the administrator?" "Czy to Ty i masz być administratorem?" || return 0
+    PHASE=run; STEP_TITLE=$(say "the first administrator" "pierwszy administrator")
+    root "$REPO/deploy/setup-lib/root.sh" roles-admin "$number" "$(sed -n 's/^name=//p' <<< "$seen")"
+}
+here_only() { case $LISTEN in 127.*|0.0.0.0:*) return 0 ;; *) return 1 ;; esac; }   # koval on this computer reaches the address the server signs for
+COMPUTER_LEFT=1
+first_computer() {
+    [ $LOGIN_LEFT = 0 ] && [ $ACCOUNT_LEFT = 0 ] && [ "$YES" = 0 ] && [ -t 0 ] && here_only || return 0
+    "$CLI" computer list --help >/dev/null 2>&1 || { COMPUTER_LEFT=0; return 0; }   # an older koval
+    local seen number; seen=$(person) || return 0
+    number=$(sed -n 's/^number=//p' <<< "$seen"); [ -n "$number" ] || return 0
+    if "$CLI" --json computer list 2>/dev/null | grep -q '"count": *[1-9]'; then COMPUTER_LEFT=0; return 0; fi
+    head1 "Your computer as the second factor of KOVAL" "Twój komputer jako drugi składnik KOVAL-a"
+    out "Dangerous things (letting a plugin in, blocking an account) KOVAL lets you do only with a key on your own computer.
+Is this computer one you work at? Then I make a one-time code as root, and koval asks you for it and for a new password." \
+        "Groźne czynności (wpuszczenie wtyczki, zablokowanie konta) KOVAL pozwala zrobić tylko z kluczem na Twoim komputerze.
+Pracujesz przy tym komputerze? Wtedy jako root zrobię jednorazowy kod, a koval zapyta o niego i o nowe hasło."
+    confirm "Add this computer now?" "Dodać teraz ten komputer?" || return 0
+    "${SUDO[@]}" "$R$LIBK/koval-server" admin factor code --person "$number" || return 0
+    ! "$CLI" computer add || COMPUTER_LEFT=0
+}
+next_steps() {   # what a person does next, in the order they do it
+    local n=0 port=${LISTEN##*:} web
+    line() { n=$((n + 1)); printf '  %d. %s\n' $n "$(say "$1" "$2")"; }
+    head1 "What to do next" "Co teraz zrobić"
+    [ $ACCOUNT_LEFT = 0 ] || line "Make your account, on a terminal:  deploy/setup.sh --account" "Załóż konto, w terminalu:  deploy/setup.sh --account"
+    [ $LOGIN_LEFT = 0 ] && [ $ACCOUNT_LEFT = 0 ] || line "Sign in:  koval login" "Zaloguj się:  koval login"
+    if [ $COMPUTER_LEFT = 1 ]; then
+        if here_only; then
+            line "Add your computer as the second factor (needed for dangerous things, such as letting a plugin in):
+       koval computer list                      shows your number
+       sudo $LIBK/koval-server admin factor code --person NUMBER
+       koval computer add                       asks for that code, within 10 minutes" \
+                "Dodaj swój komputer jako drugi składnik (potrzebny do groźnych czynności, np. wpuszczenia wtyczki):
+       koval computer list                      pokazuje Twój numer
+       sudo $LIBK/koval-server admin factor code --person NUMER
+       koval computer add                       pyta o ten kod, w ciągu 10 minut"
+        else
+            line "Add your computer as the second factor (needed for dangerous things, such as letting a plugin in). At a plain http
+     address that works only through a tunnel. On your computer:
+       ssh -L $port:$LISTEN YOU@THIS-SERVER       leave it open
+       koval config set-server http://127.0.0.1:$port && koval login
+       koval computer list                      shows your number
+     on this server:
+       sudo $LIBK/koval-server admin factor code --person NUMBER
+     and within 10 minutes on your computer again:
+       koval computer add                       asks for that code" \
+                "Dodaj swój komputer jako drugi składnik (potrzebny do groźnych czynności, np. wpuszczenia wtyczki). Pod zwykłym
+     adresem http działa to tylko przez tunel. Na swoim komputerze:
+       ssh -L $port:$LISTEN TY@TEN-SERWER         zostaw otwarte
+       koval config set-server http://127.0.0.1:$port && koval login
+       koval computer list                      pokazuje Twój numer
+     na tym serwerze:
+       sudo $LIBK/koval-server admin factor code --person NUMER
+     i w ciągu 10 minut znów na swoim komputerze:
+       koval computer add                       pyta o ten kod"
+        fi
+    fi
+    if [ $PANEL_WANTED = 1 ]; then
+        case $PANEL_URL in
+            https://*) line "Put your web server in front of the panel (deploy/web/Caddyfile.example), then open $PANEL_URL" \
+                "Postaw przed panelem swój serwer WWW (deploy/web/Caddyfile.example), potem otwórz $PANEL_URL" ;;
+            *) web=${PANEL_URL##*:}
+               line "Open the panel: $PANEL_URL. From another computer first:  ssh -L $web:127.0.0.1:$web -L 8180:127.0.0.1:8180 YOU@THIS-SERVER" \
+                   "Otwórz panel: $PANEL_URL. Z innego komputera najpierw:  ssh -L $web:127.0.0.1:$web -L 8180:127.0.0.1:8180 TY@TEN-SERWER" ;;
+        esac
+    fi
+    if [ "$INSTALL" = existing ] || can_build; then line "Build something:  koval build https://github.com/lz4/lz4 --ref HEAD --output result" "Zbuduj coś:  koval build https://github.com/lz4/lz4 --ref HEAD --output wynik"
+    else line "Make the kernel and an image, or it cannot build: docs/install.md" "Zrób jądro i obraz, inaczej niczego nie zbuduje: docs/install.md"; fi
+    [ -z "$(state_get enabled || true)" ] || line "See what root let in at the installation:  koval admin root" "Zobacz, co root wpuścił przy instalacji:  koval admin root"
+}
 finish() {
     head1 "Done" "Gotowe"
     local works try
@@ -1047,14 +1430,14 @@ finish() {
     fi
     works=$(say "KOVAL server, logins (identity provider)" "serwer KOVAL, logowanie (dostawca tożsamości)")
     if [ "$INSTALL" = existing ]; then works+=$(say ", builds as before" ", budowanie jak dotąd")
-    elif images_ready; then works+=$(say ", builds in the sandbox" ", budowanie w piaskownicy")
+    elif can_build; then works+=$(say ", builds in the sandbox" ", budowanie w piaskownicy")
     else
         works+=$(say "; BUILDS DO NOT WORK YET (no kernel and images, see docs/install.md)" "; BUDOWANIE JESZCZE NIE DZIAŁA (brak jądra i obrazów, patrz docs/install.md)")
     fi
     if [ $SWITCH_LEFT = 1 ]; then try="deploy/setup.sh"
     elif [ $ACCOUNT_LEFT = 1 ]; then try="deploy/setup.sh --account"
     elif [ $LOGIN_LEFT = 1 ]; then try="koval login"
-    elif ! { [ "$INSTALL" = existing ] || images_ready; }; then try="koval job list"
+    elif ! { [ "$INSTALL" = existing ] || can_build; }; then try="koval job list"
     elif [ -n "$CLI" ] && "$CLI" build --help >/dev/null 2>&1; then try="koval build https://github.com/lz4/lz4 --ref HEAD --output wynik"
     else try="koval probe --save hw.json && koval plan https://github.com/lz4/lz4 --ref v1.10.0 --profile hw.json"; fi
     case ":$PATH:" in
@@ -1069,6 +1452,19 @@ finish() {
             "ALE: AppArmor odmawia bwrap, więc projekty w Ruscie się NIE zbudują (deploy/setup.sh; bez obsługi: apparmor=yes)."
     fi
     [ $MODE != account ] || return 0
+    if [ -n "$PLUGINS_LEFT" ]; then
+        out "BUT: these plugins are not in use:$PLUGINS_LEFT. The lines of that step say why (docs/install.md, Plugins of a release)." \
+            "ALE: tych wtyczek serwer nie używa:$PLUGINS_LEFT. Dlaczego, mówią wiersze tamtego kroku (docs/install.md, Plugins of a release)."
+        if [ "$INSTALL" != existing ] && [ -z "$ROOTFS$ROOTFS_C" ] && [ -z "$(state_get languages || true)" ]; then
+            NO_LANGUAGE=1
+            out "ERROR: NO LANGUAGE is switched on, so this server refuses every build." \
+                "BŁĄD: ŻADEN JĘZYK nie jest włączony, więc ten serwer odmówi każdego budowania."
+        fi
+    fi
+    if helper_old; then
+        out "The helper koval-jail is another version than this checkout. When no build runs:  $(helper_command)" \
+            "Pomocnik koval-jail jest w innej wersji niż ten katalog. Gdy nic się nie buduje:  $(helper_command)"
+    fi
     find_keys
     case $KEYS in
         none) out "BUT: there are no signing keys: build results are NOT signed (deploy/setup.sh; unattended: signing_keys=yes)." \
@@ -1084,6 +1480,7 @@ finish() {
 trap 'printf "\n" >&2; CURRENT_CMD=${CURRENT_CMD:-}; STEP_TITLE=${STEP_TITLE:-$(say "stopped by you" "przerwane przez Ciebie")}; fail 130' INT TERM
 ACCOUNT_LEFT=0
 LOGIN_LEFT=0
+NO_LANGUAGE=0
 SWITCH_LEFT=0
 head1 "KOVAL installation" "Instalacja KOVAL-a"
 
@@ -1114,11 +1511,17 @@ ale logowanie musi poczekać. Uruchom go (sudo systemctl start koval) albo podaj
         if [ "$YES" = 1 ] || confirm "Do this?" "Zrobić to?"; then run_steps run; fi
     fi
     client_setup
+    first_admin
+    first_computer
     finish
+    [ $SERVER_FOUND = 0 ] || next_steps
     [ -z "$BACKUP_NOTE" ] || out "Saved before the change: $BACKUP_NOTE" "Kopia sprzed zmiany: $BACKUP_NOTE"
     exit 0
 fi
 
+if upgrading && [ "$INSTALL" != existing ]; then
+    die "there is no finished installation to upgrade; run deploy/setup.sh" "nie ma tu gotowej instalacji do aktualizacji; uruchom deploy/setup.sh"
+fi
 head1 "What is here" "Co tu jest"
 look
 print_table
@@ -1130,7 +1533,7 @@ fi
 [ $BLOCKERS = 0 ] || die "solve the lines marked STOPS, then run me again; nothing was changed" "rozwiąż wiersze oznaczone STOP i uruchom mnie ponownie; nic nie zmieniłem"
 
 questions
-if [ "$INSTALL" != existing ] && ! images_ready; then
+if [ "$INSTALL" != existing ] && ! can_build; then
     out $'\nWithout a kernel and images the server installs, but cannot build. How to make them: docs/install.md.' \
         $'\nBez jądra i obrazów serwer się zainstaluje, ale nie będzie budować. Jak je zrobić: docs/install.md.'
 fi
@@ -1184,6 +1587,10 @@ if [ "$INSTALL" != existing ]; then
     STEP_TITLE=$(say "marking the installation complete" "oznaczenie instalacji jako skończonej")
     s_complete
 fi
+first_admin
+first_computer
 [ "$INSTALL" != existing ] || admin_notes
 finish
+if [ "$INSTALL" != existing ] || [ $PANEL_WANTED = 1 ]; then next_steps; fi
 [ -z "$BACKUP_NOTE" ] || out "Saved before the change: $BACKUP_NOTE" "Kopia sprzed zmiany: $BACKUP_NOTE"
+[ $NO_LANGUAGE = 0 ] || exit 1

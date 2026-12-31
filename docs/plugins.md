@@ -225,6 +225,7 @@ nobody else can write it; FOLDER holds the files, which are only compared with i
  "plugins": [{"id": "c", "version": "0.1.0", "file": "c-0.1.0.kovalplugin", "digest": "sha384:...", "grants": {}}]}
 ```
 
+`scripts/release-list.py` makes the list out of finished packages ([branches-and-releases.md](branches-and-releases.md#plugins-of-a-release)).
 `keys` are the ids of all keys in the publisher's file, `digest` is the plugin's digest, `grants` its rights for roles, written
 out also when there are none. A file that differs is not let in, and the command ends with 1. A second run changes nothing. What
 somebody has decided on this server stays: a plugin that was switched off, blocked or removed, a newer version, other

@@ -20,6 +20,9 @@
 #   KOVAL_VM_IMAGES     directory with vmlinux*, koval-rust-*.squashfs, koval-c-*.squashfs (docs/install.md)
 #   KOVAL_VM_BINARIES   directory with koval-server and koval, built for glibc 2.43 or older
 #   KOVAL_VM_RUST       Rust toolchain for the builds (default: the one rustup has)
+#   KOVAL_VM_OXITERM    the program oxiterm-cli, new enough for the panel (docs/install.md): then the panel is installed too;
+#                       koval-panel must lie in KOVAL_VM_BINARIES
+#   KOVAL_VM_PLUGINS    folder of a release: *.kovalplugin, publisher.json and release.json: they are let in
 #   KOVAL_VM_PROJECT, KOVAL_VM_REF   what machine 2 installs (default lz4 v1.10.0, which is also checked)
 set -euo pipefail
 umask 077
@@ -40,7 +43,7 @@ step() { printf '\n== %s == %s\n' "$(date +%H:%M:%S)" "$(say "$1" "$2")"; }
 ASK=1 KEEP=0 AGAIN=0 HAND=0 DO=run
 for a in "$@"; do case $a in
     --yes) ASK=0 ;; --keep) KEEP=1 ;; --by-hand) HAND=1 KEEP=1 ;; --continue) AGAIN=1 ;; --stop) DO=stop ;; --clean) DO=clean ;;
-    -h|--help) sed -n '2,26s/^# \{0,1\}//p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^set /s/^# \{0,1\}//p' "$0"; exit 0 ;;
     *) die "unknown option $a" "nieznana opcja $a" ;;
 esac; done
 
@@ -135,6 +138,11 @@ KERNEL=$(newest 'vmlinux*') ROOTFS=$(newest 'koval-rust-*.squashfs') ROOTFS_C=$(
     die "KOVAL_VM_IMAGES must name a directory with the kernel and both images" "KOVAL_VM_IMAGES musi wskazywać katalog z jądrem i obydwoma obrazami"
 SERVER_BIN=$BINARIES/koval-server; [ -x "$SERVER_BIN" ] || SERVER_BIN=$BINARIES/server
 [ -x "$SERVER_BIN" ] && [ -x "$BINARIES/koval" ] || die "no koval-server and koval in $BINARIES" "nie ma programów koval-server i koval w $BINARIES"
+OXITERM=${KOVAL_VM_OXITERM:-} PLUGINS=${KOVAL_VM_PLUGINS:-}
+[ -z "$OXITERM" ] || { [ -x "$OXITERM" ] && [ -x "$BINARIES/koval-panel" ]; } ||
+    die "KOVAL_VM_OXITERM is no program, or there is no koval-panel in $BINARIES" "KOVAL_VM_OXITERM to nie program albo nie ma koval-panel w $BINARIES"
+[ -z "$PLUGINS" ] || { [ -f "$PLUGINS/release.json" ] && [ -f "$PLUGINS/publisher.json" ]; } ||
+    die "no release.json and publisher.json in $PLUGINS" "nie ma release.json i publisher.json w $PLUGINS"
 RUST=${KOVAL_VM_RUST:-$(rustup run "$RUST_VERSION" rustc --print sysroot 2>/dev/null || true)}
 "$RUST/bin/rustc" --version 2>/dev/null | grep -q "^rustc $RUST_VERSION " || die "KOVAL_VM_RUST must name Rust $RUST_VERSION" "KOVAL_VM_RUST musi wskazywać Rusta $RUST_VERSION"
 BROWSER=""
@@ -201,6 +209,14 @@ if [ $AGAIN = 0 ]; then
 scp -q "${SSH[@]}" -P $PORT1 "$KERNEL" "$ROOTFS" "$ROOTFS_C" developer@127.0.0.1:in/images/
 scp -q "${SSH[@]}" -P $PORT1 "$SERVER_BIN" developer@127.0.0.1:in/koval-server
 scp -q "${SSH[@]}" -P $PORT1 "$BINARIES/koval" developer@127.0.0.1:in/koval
+if [ -n "$OXITERM" ]; then
+    scp -q "${SSH[@]}" -P $PORT1 "$OXITERM" developer@127.0.0.1:in/oxiterm-cli
+    scp -q "${SSH[@]}" -P $PORT1 "$BINARIES/koval-panel" developer@127.0.0.1:in/koval-panel
+fi
+if [ -n "$PLUGINS" ]; then
+    on $PORT1 'mkdir -p in/plugins'
+    scp -q "${SSH[@]}" -P $PORT1 "$PLUGINS"/*.kovalplugin "$PLUGINS/publisher.json" "$PLUGINS/release.json" developer@127.0.0.1:in/plugins/
+fi
 tar -C "$RUST" -cf - . | on $PORT1 'tar -xf - -C in/rust'
 on $PORT1 'sudo apt-get update -qq && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose-v2 >/dev/null 2>&1 && docker compose version'
 fi
@@ -242,16 +258,43 @@ rust_toolchain=$GUEST_HOME/in/rust
 server_binary=$GUEST_HOME/in/koval-server
 cli_binary=$GUEST_HOME/in/koval
 ANSWERS
+[ -z "$OXITERM" ] || printf '%s\n' panel=yes oxiterm_binary="$GUEST_HOME/in/oxiterm-cli" panel_binary="$GUEST_HOME/in/koval-panel" >> "$D/answers"
+[ -z "$PLUGINS" ] || printf '%s\n' plugins_dir="$GUEST_HOME/in/plugins" release_list="$GUEST_HOME/in/plugins/release.json" >> "$D/answers"
 on $PORT1 'cat > answers' < "$D/answers"
 step "Machine 1: the installation wizard" "Maszyna 1: kreator instalacji"
 on $PORT1 "LANG=${LANG:-C.UTF-8} KOVAL/deploy/setup.sh --yes --answers answers"
 on $PORT1 'curl -fsS http://127.0.0.1:8180/realms/koval/device | grep -q /login/koval/' ||
     die "the login page does not have KOVAL's look" "strona logowania nie ma wyglądu KOVAL-a"
 step "Machine 1: a second run must change nothing" "Maszyna 1: drugie uruchomienie nie może nic zmienić"
-before=$(on $PORT1 'sudo sha256sum /etc/koval/server.env /usr/local/lib/koval/koval-server; systemctl show -p MainPID koval.service')
+state() { on $PORT1 'sudo sh -c "sha256sum /etc/koval/*.env /etc/koval/*.json /etc/koval/panel/* /usr/local/lib/koval/koval-* 2>/dev/null"; systemctl show -p MainPID koval.service koval-panel.service koval-panel-web.service'; }
+before=$(state)
 on $PORT1 "LANG=${LANG:-C.UTF-8} KOVAL/deploy/setup.sh --yes --answers answers" | tail -n 8
-[ "$before" = "$(on $PORT1 'sudo sha256sum /etc/koval/server.env /usr/local/lib/koval/koval-server; systemctl show -p MainPID koval.service')" ] ||
-    die "the second run changed the installation" "drugie uruchomienie zmieniło instalację"
+[ "$before" = "$(state)" ] || die "the second run changed the installation" "drugie uruchomienie zmieniło instalację"
+if [ -n "$OXITERM" ]; then
+    step "Machine 1: the panel" "Maszyna 1: panel"
+    on $PORT1 'set -e; systemctl is-active koval-panel.service koval-panel-web.service; KOVAL/deploy/setup-lib/root.sh panel-answers 8081
+        sudo sh -c "stat -c \"%U %a %n\" /etc/koval/panel /etc/koval/panel/* /etc/koval/panel.env"
+        if sudo -u koval-panel cat /etc/koval/panel.env 2>/dev/null || sudo -u koval-panel-web ls /etc/koval/panel 2>/dev/null; then echo "a service can read the secrets of root"; exit 1; fi
+        if ss -ltnH | awk "{ print \$4 }" | grep -E ":(8081|8092|2222)$" | grep -v "^127\.0\.0\.1:"; then echo "open to the network"; exit 1; fi' ||
+        die "the panel is not as it must be (above)" "panel nie jest taki, jak musi być (wyżej)"
+fi
+if [ -n "$PLUGINS" ]; then
+    step "Machine 1: the plugins of the release" "Maszyna 1: wtyczki wydania"
+    on $PORT1 'sudo /usr/local/lib/koval/koval-server admin plugin list; grep "^languages=." /etc/koval/setup.state' ||
+        die "no language came in as a plugin" "żaden język nie wszedł jako wtyczka"
+fi
+step "Machine 1: an upgrade, and the way back" "Maszyna 1: aktualizacja i droga powrotna"
+# the same program with one byte more at its end is another program for the installer
+on $PORT1 "set -e; cp in/koval-server in/koval-server-next; printf x >> in/koval-server-next
+    { cat answers; echo server_binary=$GUEST_HOME/in/koval-server-next; } > answers-next
+    LANG=C.UTF-8 KOVAL/deploy/setup.sh --upgrade --yes --answers answers-next > upgrade.log 2>&1 || { tail -n 30 upgrade.log; exit 1; }
+    cmp in/koval-server-next /usr/local/lib/koval/koval-server
+    stamp=\$(sed -n 's/.*root.sh restore //p' upgrade.log | head -n 1); [ -n \"\$stamp\" ]
+    LANG=C.UTF-8 sudo KOVAL/deploy/setup-lib/root.sh restore \"\$stamp\"
+    cmp in/koval-server /usr/local/lib/koval/koval-server
+    curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://$SERVER_IP:8090/auth/config >/dev/null
+    curl -fsS --retry 60 --retry-delay 5 --retry-all-errors http://127.0.0.1:8180/realms/koval/.well-known/openid-configuration >/dev/null" ||
+    die "the upgrade or the way back failed" "aktualizacja albo droga powrotna się nie udała"
 fi
 
 # ---- machine 2: a user's computer --------------------------------------------------------------------------

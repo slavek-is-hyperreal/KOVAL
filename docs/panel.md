@@ -82,6 +82,8 @@ The buttons at the bottom of each screen lead to the others, so a keyboard is en
 
 ## Running
 
+`deploy/setup.sh` installs the panel as two services ([install.md](install.md#the-panel)). By hand, to try it:
+
 ```bash
 koval-panel pages /srv/koval-panel             # writes panel.thtml
 export OXITERM_APP_TOKEN=$(openssl rand -hex 32)
@@ -95,10 +97,13 @@ OXITERM_APP_SERVER=http://127.0.0.1:8092/events oxiterm-cli serve /srv/koval-pan
 | `KOVAL_URL` | `http://127.0.0.1:8090` | KOVAL server |
 | `OXITERM_URL` | `http://127.0.0.1:8081` | OxiTerm web port (pushes) |
 | `OXITERM_APP_TOKEN` | (required) | shared secret with OxiTerm |
+| `OXITERM_APP_TOKEN_FILE` | none | a file with that secret, in place of the variable |
 | `KOVAL_PANEL_LISTEN` | `127.0.0.1:8092` | address of `/events` |
 | `KOVAL_PANEL_CLIENT_ID` | `koval-panel` | the panel's client at the identity provider (device flow) |
 | `KOVAL_PANEL_CLIENT_SECRET_FILE` | none | secret of that client, when it is confidential |
 | `KOVAL_OIDC_ISSUER` | none; **required with a client secret** | address of the identity provider, the same value as the server's. The panel signs in only there |
+
+`koval-panel --check-config` says whether the panel would start with these settings (exit 0 or 1). It opens no port and asks nobody.
 
 Since December 2026 a panel with a client secret does not start without `KOVAL_OIDC_ISSUER`; the client of the
 shipped Keycloak realm has a secret, so add the line when you update. If KOVAL names another provider than this
