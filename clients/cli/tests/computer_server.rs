@@ -5,6 +5,9 @@
 
 #[path = "terminal/mod.rs"]
 mod terminal;
+/// The real panel at the real server.
+#[path = "computer_server/panel.rs"]
+mod panel;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine as _;
@@ -16,7 +19,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{mpsc, Arc, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use terminal::{on_a_terminal, on_a_terminal_by, read_request, request, Dir};
 
@@ -40,44 +43,66 @@ fn server_program() -> &'static Path {
 /// An identity provider with one key.
 struct Provider {
     issuer: String,
-    key: EcdsaKeyPair,
+    key: Arc<EcdsaKeyPair>,
+    /// Who approves the next sign-in with a code (RFC 8628), at once.
+    at_the_door: Arc<Mutex<String>>,
+}
+
+/// An access token of this person, brought by the program `client`.
+fn signed_token(key: &EcdsaKeyPair, issuer: &str, person: &str, client: &str) -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let claims = json!({
+        "iss": issuer, "aud": ["koval-api"], "sub": person, "azp": client, "typ": "Bearer", "iat": now, "exp": now + 300,
+        "preferred_username": person, "resource_access": {"koval-api": {"roles": ["koval-admin"]}},
+    });
+    let signed = format!("{}.{}", B64.encode(json!({"alg": "ES384", "kid": "k1"}).to_string()), B64.encode(claims.to_string()));
+    let signature = key.sign(&ring::rand::SystemRandom::new(), signed.as_bytes()).unwrap();
+    format!("{signed}.{}", B64.encode(signature))
+}
+
+/// `POST /token`: the panel's sign-in with a code, and its renewal. Each renewal
+/// is good once. `koval` gets none: its sign-in is not renewed here.
+fn token_answer(key: &EcdsaKeyPair, issuer: &str, body: &str) -> Option<Value> {
+    let field = |name: &str| body.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('=')).unwrap_or_default().to_string();
+    let person = [field("device_code"), field("refresh_token")].iter().find_map(|t| t.strip_prefix("of-").map(str::to_string))?;
+    // Short, so that a test of a minute sees a renewal.
+    Some(json!({"access_token": signed_token(key, issuer, &person, "koval-panel"), "refresh_token": format!("of-{person}"), "expires_in": 60, "token_type": "Bearer"}))
 }
 
 impl Provider {
     fn start() -> Provider {
         let rng = ring::rand::SystemRandom::new();
         let made = EcdsaKeyPair::generate_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, &rng).unwrap();
-        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, made.as_ref(), &rng).unwrap();
+        let key = Arc::new(EcdsaKeyPair::from_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, made.as_ref(), &rng).unwrap());
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let issuer = format!("http://{}", l.local_addr().unwrap());
         let point = key.public_key().as_ref();
         let keys = json!({"keys": [{"kty": "EC", "use": "sig", "kid": "k1", "crv": "P-384", "alg": "ES384", "x": B64.encode(&point[1..49]), "y": B64.encode(&point[49..])}]});
-        let about = json!({"issuer": issuer, "jwks_uri": format!("{issuer}/jwks"), "token_endpoint": format!("{issuer}/token")});
+        let about = json!({"issuer": issuer, "jwks_uri": format!("{issuer}/jwks"), "token_endpoint": format!("{issuer}/token"),
+            "device_authorization_endpoint": format!("{issuer}/device"), "revocation_endpoint": format!("{issuer}/revoke")});
+        let at_the_door = Arc::<Mutex<String>>::default();
+        let (door, signs, named) = (at_the_door.clone(), key.clone(), issuer.clone());
         std::thread::spawn(move || {
             for mut c in l.incoming().flatten() {
-                let Some((what, _)) = request(&mut c) else { continue };
-                // It renews no sign-in.
+                let Some((what, body)) = request(&mut c) else { continue };
                 let (status, answer) = match what.as_str() {
                     "GET /jwks" => ("200 OK", keys.to_string()),
-                    "POST /token" => ("400 Bad Request", r#"{"error":"invalid_grant"}"#.to_string()),
+                    "POST /token" => match token_answer(&signs, &named, &body) {
+                        Some(t) => ("200 OK", t.to_string()),
+                        None => ("400 Bad Request", r#"{"error":"invalid_grant"}"#.to_string()),
+                    },
+                    "POST /device" => ("200 OK", json!({"device_code": format!("of-{}", door.lock().unwrap()), "user_code": "ABCD", "verification_uri": format!("{named}/verify"), "expires_in": 600, "interval": 1}).to_string()),
                     _ => ("200 OK", about.to_string()),
                 };
                 let _ = write!(c, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len());
             }
         });
-        Provider { issuer, key }
+        Provider { issuer, key, at_the_door }
     }
 
     /// What a sign-in with `koval login` brings.
     fn token(&self, person: &str) -> String {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        let claims = json!({
-            "iss": self.issuer, "aud": ["koval-api"], "sub": person, "azp": "koval-cli", "typ": "Bearer", "iat": now, "exp": now + 300,
-            "preferred_username": person, "resource_access": {"koval-api": {"roles": ["koval-admin"]}},
-        });
-        let signed = format!("{}.{}", B64.encode(json!({"alg": "ES384", "kid": "k1"}).to_string()), B64.encode(claims.to_string()));
-        let signature = self.key.sign(&ring::rand::SystemRandom::new(), signed.as_bytes()).unwrap();
-        format!("{signed}.{}", B64.encode(signature))
+        signed_token(&self.key, &self.issuer, person, "koval-cli")
     }
 }
 
@@ -417,6 +442,15 @@ fn an_opened_part_signs_for_other_commands_until_it_is_locked() {
 
 /// The six digits by RFC 6238, as a phone calculates them.
 fn digits(base32: &str) -> String {
+    digits_at(base32, step_now())
+}
+
+/// The number of the 30 seconds that a phone shows one code for.
+fn step_now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 30
+}
+
+fn digits_at(base32: &str, step: u64) -> String {
     let (mut bits, mut have, mut key) = (0u64, 0, Vec::new());
     for c in base32.bytes() {
         bits = bits << 5 | b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".iter().position(|a| *a == c).unwrap() as u64;
@@ -427,7 +461,6 @@ fn digits(base32: &str) -> String {
             bits &= (1 << have) - 1;
         }
     }
-    let step = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 30;
     let tag = ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &key), &step.to_be_bytes());
     let t = tag.as_ref();
     let at = usize::from(t[19] & 15);
