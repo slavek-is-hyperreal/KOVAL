@@ -255,3 +255,13 @@ fn a_table_is_written_as_it_is_read() {
     assert_eq!(parse(&again).unwrap(), read, "{again}");
     assert_eq!(materials(&read)[1], ("b".into(), "https://example.com/b".into(), "gitCommit".into(), "c".repeat(40)));
 }
+
+#[tokio::test]
+async fn a_download_uses_a_post_quantum_exchange() {
+    let peer = crate::tls_tests::peer();
+    let url = format!("https://fetched.invalid/{}/a.tar.gz", uuid::Uuid::new_v4());
+    crate::worker::test_remotes::serve(&url, Path::new(&format!("https://localhost:{}/a.tar.gz", peer.port)));
+    let (client, address) = client(&url).unwrap();
+    assert!(client.get(address).send().await.is_err(), "nobody's certificate");
+    crate::tls_tests::post_quantum(peer);
+}

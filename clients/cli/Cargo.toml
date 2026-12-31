@@ -31,6 +31,7 @@ zeroize = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
 
 [dev-dependencies]
+koval-tls = { path = "../../formats/tls", features = ["testing"] }
 base64 = "0.22"
 # Already in the lock file (client, server): signs the tokens of a stand-in provider.
 ring = "0.17"

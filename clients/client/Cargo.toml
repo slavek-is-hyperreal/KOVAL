@@ -26,3 +26,6 @@ unicode-normalization = { version = "0.1.26", default-features = false }
 # Of the key file: opening without waiting, and whose process this is.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+koval-tls = { path = "../../formats/tls", features = ["testing"] }

@@ -517,4 +517,13 @@ mod tests {
         assert_eq!(e, [json!({ "name": "lib", "git": format!("{at}/r"), "commit": head })]);
         std::fs::remove_dir_all(d).ok();
     }
+
+    #[test]
+    fn a_download_uses_a_post_quantum_exchange() {
+        use koval_tls::testing::{group, NamedGroup, Peer, Version};
+        let peer = Peer::start(&[group::X25519, group::SECP384R1, group::X25519MLKEM768], Version::Any);
+        let (url, addresses) = checked(&format!("https://localhost:{}/a", peer.port), &LOCAL).unwrap();
+        assert!(client(&url, &addresses).unwrap().get(url).send().is_err(), "nobody's certificate");
+        assert_eq!(peer.met().used, Some(NamedGroup::X25519MLKEM768));
+    }
 }

@@ -41,5 +41,6 @@ base64 = "0.22"
 lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
 
 [dev-dependencies]
+koval-tls = { path = "../../formats/tls", features = ["testing"] }
 # The stand-in mail server of the tests.
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

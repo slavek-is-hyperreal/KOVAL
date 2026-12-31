@@ -1136,4 +1136,23 @@ done"#;
             }
         }
     }
+
+    /// Encrypted from the start, and after STARTTLS the same settings.
+    #[tokio::test]
+    async fn mail_uses_a_post_quantum_exchange() {
+        use koval_tls::testing::{group, Peer, Version};
+        for (known, code) in [(&[group::X25519, group::SECP384R1, group::X25519MLKEM768][..], "connect tls"), (&[group::X25519, group::SECP256R1], "connect no-common")] {
+            let peer = Peer::start(known, Version::Any);
+            let s = settings("localhost", peer.port, "tls", None);
+            let connected = AsyncSmtpConnection::connect_tokio1(("localhost", peer.port), None, &ClientId::default(), Some(s.encryption().unwrap()), None).await;
+            assert_eq!(Failure::of(At::Connect, &connected.err().unwrap()).code(), code);
+            assert_eq!(peer.met().used.is_some(), code == "connect tls");
+        }
+        crate::tls_tests::post_quantum({
+            let peer = crate::tls_tests::peer();
+            let s = settings("localhost", peer.port, "tls", None);
+            let _ = AsyncSmtpConnection::connect_tokio1(("localhost", peer.port), None, &ClientId::default(), Some(s.encryption().unwrap()), None).await;
+            peer
+        });
+    }
 }

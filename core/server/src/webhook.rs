@@ -123,7 +123,7 @@ pub fn redact_url(raw: &str) -> String {
 
 /// Validates the URL, resolves the host, vets every address and builds a client pinned to the
 /// vetted address with redirects disabled.
-async fn prepare_client(raw: &str, opts: &WebhookOptions) -> Result<(reqwest::Client, reqwest::Url), String> {
+pub(crate) async fn prepare_client(raw: &str, opts: &WebhookOptions) -> Result<(reqwest::Client, reqwest::Url), String> {
     let url = validate_webhook_url(raw, opts)?;
     let host = url.host_str().ok_or_else(|| "no host".to_string())?.to_string();
     let port = url.port_or_known_default().ok_or_else(|| "no port".to_string())?;
