@@ -359,6 +359,26 @@ fn real_rust_job_in_vm_mode_uses_this_key() {
     assert_job_uses_key(&d.0, vm_sandbox(&d.0), job(&url), &key);
 }
 
+/// cargo takes the flags of KOVAL or those of the project's own configuration.
+/// Which of them, the plan says, and nothing changes for the build.
+#[tokio::test]
+async fn the_plan_says_whose_compiler_flags_cargo_uses() {
+    let d = Dir::new();
+    let s = vm_server(&d.0);
+    let of = async |config: &str, koval: &str| {
+        let root = d.0.join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&root).unwrap();
+        let (url, _) = remote(&root, &[("Cargo.toml", RUST_MANIFEST), ("src/main.rs", "fn main() {}\n"), ("koval.toml", koval), (".cargo/config.toml", config)]);
+        plan_of(&s, &request(&url)).await
+    };
+    let flags = "[target.x86_64-unknown-linux-gnu]\nrustflags = [\"--cfg\", \"fast\"]\n";
+    let warned = |p: &BuildPlan| p.warnings.iter().filter(|w| w.contains(".cargo/config.toml")).cloned().collect::<Vec<_>>();
+    let none = of(flags, "[defaults]\nhardware = false\n").await;
+    assert!(joined(&none, "rustflags").is_empty() && warned(&none)[0].contains("cargo uses the rustflags of the project's"), "{:?}", none.warnings);
+    assert!(warned(&of(flags, "").await)[0].contains("have no effect"));
+    assert!(warned(&of("[build]\njobs = 1\n", "").await).is_empty());
+}
+
 /// A job for `HEAD` takes the default branch and is cached under its commit.
 #[test]
 fn a_job_for_head_uses_the_key_of_the_default_branch_commit() {
