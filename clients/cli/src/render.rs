@@ -42,6 +42,8 @@ pub enum Output {
     ComputerAdded { name: String, server: String, key: String, file: String },
     Factors(Box<crate::computer::Listed>),
     ComputerRemoved { id: i64, key_deleted: bool },
+    PhoneAdded { id: i64 },
+    PhoneRemoved { id: i64 },
     Acts(Vec<koval_client::client::WaitingAct>),
     ActAsked(koval_client::client::AskedAct),
     ActEnded(crate::approve::Ended),
@@ -289,6 +291,8 @@ impl Output {
             Output::ComputerAdded { .. } => "computer_added",
             Output::Factors(_) => "factors",
             Output::ComputerRemoved { .. } => "computer_removed",
+            Output::PhoneAdded { .. } => "phone_added",
+            Output::PhoneRemoved { .. } => "phone_removed",
             Output::Acts(_) => "acts",
             Output::ActAsked(_) => "act_asked",
             Output::ActEnded(_) => "act_ended",
@@ -341,6 +345,7 @@ impl Output {
             Output::ComputerAdded { name, server, key, file } => json!({ "name": name, "server": server, "key": key, "file": file }),
             Output::Factors(l) => l.json(),
             Output::ComputerRemoved { id, key_deleted } => json!({ "id": id, "key_deleted": key_deleted }),
+            Output::PhoneAdded { id } | Output::PhoneRemoved { id } => json!({ "id": id }),
             Output::Acts(v) => json!({ "count": v.len(), "acts": v }),
             Output::ActAsked(a) => json!(a),
             Output::ActEnded(e) => json!({ "number": e.number, "status": e.status }),
@@ -453,6 +458,8 @@ impl Output {
             }
             Output::InstallWithdrawn { id } => tr!("Withdrawn: {id}. A build it had started is being stopped.\n", id),
             Output::ComputerAdded { name, server, key, file } => tr!("This computer ({name}) is your second factor at {server} now.\nKey {key}\nIt lies locked in {file}. Nobody can reset its password: if you forget it, add this computer again.\n", name, server, key, file),
+            Output::PhoneAdded { .. } => tr!("Your phone is your second factor for the panel now. Each code works once; ten wrong ones in a row switch it off. An earlier phone of yours does not count any more.\n"),
+            Output::PhoneRemoved { .. } => tr!("Removed: your phone code opens nothing any more. Delete its entry on the phone.\n"),
             Output::ComputerRemoved { id, key_deleted: true } => tr!("Removed: {id}. The key on this computer is deleted.\n", id),
             Output::ComputerRemoved { id, key_deleted: false } => tr!("Removed: {id}. Its key file, if there is one, opens nothing any more.\n", id),
             Output::Acts(v) if v.is_empty() => tr!("Nothing waits for your approval.\n"),
@@ -476,7 +483,7 @@ impl Output {
                     let own = l.json();
                     let row = |f: &serde_json::Value| {
                         let s = |k: &str| crate::one_line(f[k].as_str().unwrap_or("-"));
-                        let note = if f["this_computer"] == true { word!("this computer") } else if f["works"] == false { word!("made for another address") } else { "" };
+                        let note = if f["this_computer"] == true { word!("this computer") } else if f["off"] == true { word!("switched off after ten wrong codes") } else if f["kind"] == "phone" && f["works"] == false { word!("the server takes no phone codes now") } else if f["works"] == false { word!("made for another address") } else { "" };
                         vec![f["id"].to_string(), s("kind"), s("name"), s("made_at"), s("used_at"), note.to_string()]
                     };
                     let rows = own["factors"].as_array().into_iter().flatten().map(row).collect();

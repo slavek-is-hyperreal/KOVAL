@@ -10,7 +10,8 @@ use crate::logbook::Logbook;
 use crate::plugins::store::Store;
 use crate::plugins::{acts, locked, tables, By, Refused};
 use koval_lang::{text, Text};
-use koval_log::event::{Foreign, ForeignKey};
+use crate::panel_key::PanelKey;
+use koval_log::event::{By as LogBy, Entry, Event, Foreign, ForeignKey, Ident, Subject};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -47,6 +48,8 @@ pub enum Request {
     ThrowAway { digest: String },
     /// Not dangerous, so without a frame.
     Disable { digest: String, origin: Origin },
+    /// The panel's key; `None` takes it away.
+    PanelKey { key: Option<PanelKey>, origin: Origin },
     /// What root has done, newest first.
     Record { before: Option<i64> },
 }
@@ -139,6 +142,7 @@ impl Served {
             },
             Request::ThrowAway { digest } => self.store.throw_away(&self.conn, digest, By::Root, crate::clock::unix_now()).map_or_else(refused, |()| Answer::Done {}),
             Request::Disable { digest, origin } => self.disable(digest, &origin.cleaned()).map_or_else(refused, |()| Answer::Done {}),
+            Request::PanelKey { key, origin } => self.panel_key(key.clone(), &origin.cleaned()).unwrap_or_else(|e| Answer::no("failed", failed(&e.to_string()))),
             Request::Record { before } => match root::list(&locked(&self.conn), *before) {
                 Ok(acts) => Answer::Record { acts },
                 Err(e) => Answer::no("failed", failed(&e.to_string())),
@@ -153,6 +157,32 @@ impl Served {
         let publishers = tables::publishers(&conn)?.list().iter().map(|p| json!({"id": p.id, "name": p.name, "keys": p.keys})).collect();
         let revoked = conn.prepare("SELECT id FROM plugin_publisher_list WHERE known = 0 ORDER BY id")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
         Ok(Answer::Plugins { plugins, publishers, revoked, policy: value(serde_json::to_value(tables::policy(&conn)?))? })
+    }
+
+    fn panel_key(&self, key: Option<PanelKey>, origin: &Origin) -> Result<Answer, rusqlite::Error> {
+        let key = match key.map(PanelKey::checked).transpose() {
+            Ok(key) => key,
+            Err(why) => return Ok(Answer::no("form", why)),
+        };
+        // To take it away is possible also without a log.
+        if key.is_some() && !self.log.may_give() {
+            return Ok(no(No::Log));
+        }
+        let (name, line) = match &key {
+            Some(k) => (k.name(), text!("The panel has a new key: {id}.", id = k.id())),
+            None => ("none".into(), text!("The panel has no key any more.")),
+        };
+        {
+            let conn = locked(&self.conn);
+            let tx = crate::acts::begin(&conn)?;
+            crate::panel_key::write(&tx, key.as_ref())?;
+            root::note(&tx, "panel.key", &name, &line.into(), origin)?;
+            tx.commit()?;
+        }
+        if let Some(what) = Ident::new(if key.is_some() { "panel-key" } else { "panel-key-none" }) {
+            self.log.record(&Entry { by: LogBy::Root, ..Entry::default() }, Event::Changed { kind: Subject::Key, what });
+        }
+        Ok(Answer::Done {})
     }
 
     fn disable(&self, digest: &str, origin: &Origin) -> Result<(), Refused> {

@@ -34,6 +34,8 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("install_code_withdrawn", "install-code --withdraw", &["id"]),
     ("computer_added", "computer add", &["name", "server", "key", "file"]),
     ("computer_removed", "computer remove", &["id", "key_deleted"]),
+    ("phone_added", "phone add", &["id"]),
+    ("phone_removed", "phone remove", &["id"]),
     ("acts", "approve", &["count", "acts"]),
     ("act_asked", "act ask; admin plugin authorize, block, remove, policy, publisher (exit 13: nothing has happened yet, a person approves it)", &["act", "number", "status", "message", "text", "link", "koval", "until", "interval"]),
     ("act_ended", "act wait", &["number", "status"]),

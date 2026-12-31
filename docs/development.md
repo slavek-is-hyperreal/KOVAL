@@ -73,6 +73,7 @@ Server settings:
 | `KOVAL_BIND` | all interfaces | Listen address. Use `127.0.0.1` behind a local TLS-terminating proxy (the systemd template does). |
 | `KOVAL_TRUSTED_PROXY` | unset | Address of a reverse proxy in front, one IP address (the server does not start with anything else; `koval-server --check-config` says so beforehand): requests from it are counted by the last `X-Forwarded-For` entry (wrong pairing codes, [api.md](api.md#installing-on-another-computer)). |
 | `KOVAL_PUBLIC_URL` | unset | Base URL written into install scripts, instead of the request's `Host` header. |
+| `KOVAL_PHONE_KEY_FILE` | unset | The key that guards the secrets of the phone codes; not in the folder of the database. Unset: no phone codes ([install.md](install.md#signing-keys)). |
 | `KOVAL_PANEL_URL` | unset | Where people reach the panel, `https://host[:port]`; the link in the answer to `POST /acts` ([frontends.md](frontends.md)). |
 | `KOVAL_ASK_PROBE_LEVEL` | unset | `1`: the install script asks on a terminal how long the probe may measure, unless `?probe=` sets it. |
 | `KOVAL_WEBHOOK_ALLOW_HTTP`, `KOVAL_WEBHOOK_ALLOW_PRIVATE` | unset | Test-only opt-ins for webhook destinations. Never set them in production. |

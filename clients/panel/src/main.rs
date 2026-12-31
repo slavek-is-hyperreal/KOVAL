@@ -86,8 +86,9 @@ async fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["serve"] => serve().await,
+        ["new-key", file] => koval_client::panel_key::PanelKey::make(file.as_ref()).map_err(|e| e.to_string()).map(|(id, public)| println!("{id}\n{}", public.display())),
         ["pages", dir] => pages::write_to(dir.as_ref()).map_err(|e| format!("{dir}: {e}")),
-        _ => Err("usage: koval-panel serve | koval-panel pages <dir>  (docs/panel.md)".into()),
+        _ => Err("usage: koval-panel serve | koval-panel pages <dir> | koval-panel new-key <file>  (docs/panel.md)".into()),
     };
     match r {
         Ok(()) => std::process::ExitCode::SUCCESS,

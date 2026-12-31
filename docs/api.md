@@ -787,8 +787,8 @@ must be right, else **403**: `part` (not open), `proof` (does not fit, or used b
 that is sent again, in that of unsigned requests. A part opened as `read` may do two things, whatever the address: `GET` what is
 no content (contents are programs, logs, profiles and events), and close itself. All else is **403** `read_only`. `GET /whoami` shows the open part as `part`.
 
-A factor has `id`, `kind` (`computer` or `phone`), `name`, `key` (its key id), `made_at`, `used_at` (or `null`) and `works`: `false`
-when it was made for another address than the server has now.
+A factor has `id`, `kind` (`computer` or `phone`), `name`, `key` (its key id), `made_at`, `used_at` (or `null`), `works`: `false`
+when it was made for another address than the server has now, and `off`: `true` for a phone code after ten wrong ones.
 
 `POST` takes `code` (from the server's administrator), `name` (one line, 1 to 64 characters), `key` (the public key of
 ML-DSA-87, base64) and `proof`: the new key's signature of person, name and server (`address#identity`), dated now
@@ -815,20 +815,21 @@ it is looked at or counted.
    `koval-panel-key-v1`, a blank, the secret) and `panel-key.pub` (one line: `koval-panel-key-v1.pub`, a blank, the public key in
    base64), and prints the key's id. It never overwrites a file.
 2. **Enter its public part**, as root: `server admin panel key /etc/koval/panel/panel-key.pub` ([emergency.md](emergency.md)). It counts at once. The key is
-   good only for sign-ins of the client `koval-panel`; `--client NAME` names another one. A new key ends the old one and
+   good only for sign-ins of the program that the role file calls `koval-panel`, whatever its name at the provider. A new key ends the old one and
    every part that was opened through it. `--none` in place of the file takes it away.
 3. **koval-panel reads it** from the file in `KOVAL_PANEL_KEY_FILE`, else from the systemd credential `panel-key`
    (`$CREDENTIALS_DIRECTORY/panel-key`). Without either it works as before, without acts and phone codes.
 
 The panel signs a request exactly as an open part does (header `koval-proof`, level `full`, the person's token in it). The
-server's name `address#identity` comes from `GET /factors`. In Rust: `FactorKey::sign_request` in `koval_provenance::proof`; in the panel:
-`key.rs`.
+server's name `address#identity` comes from `GET /factors`; ask that first, without a signature: the server knows a person only from
+their first request on, and answers a signed one before it with `part`. In Rust: `FactorKey::sign_request` in `koval_provenance::proof`; in the panel
+`koval_client::panel_key`, whose signers go into `ApiClient::signed_by`.
 
 **Opening the administrator's part in the panel.** For each session of the panel:
 
 1. Make a fresh pair of keys and keep it in memory only.
-2. `POST /parts` with `{"key": …, "level": "full", "phone": "123456"}`, signed with the panel's own key. **201** as for `koval`, and
-   `wrong_before`.
+2. `POST /parts` with `{"key": …, "level": "full", "phone": "123456"}`, signed with the panel's own key. **201** as for `koval`.
+   The key has to be a new one.
 3. Sign this session's requests with the fresh key from now on. They have the place and the open part. `DELETE /parts` closes it. After 15 minutes
    without use, 8 hours, a restart, a new panel key, or when the phone code is removed or switched off, the answer is 403 `part`: open it again.
 
@@ -842,12 +843,14 @@ place of a computer's signature it opens the text of an act, approves, refuses a
   in advance. The code of now counts, the one before and the one after, and only one later than the last used.
 - **Ten wrong ones in a row switch it off**; the parts it opened close. Reason `phone_off`, also for right codes, until it is set up again. A code that was used, and
   what is not six digits, is not counted.
-- `wrong_before` in the answer to a right code: so many wrong ones came since the last right one. **Show it when it is not 0**: "were they yours?"
+- **`koval-wrong-codes: N`**, a header of the answer to a right code: so many wrong ones came since the last right one. **Show it**: "were they yours?"
+- After a start of the server only codes that began later count: 30 seconds at most. `GET /factors` has `phone_codes`: whether this server takes
+  phone codes at all.
 
 | Address | Body | Gives |
 |---|---|---|
-| `POST /factors/phone` | `{"code": …}`, a one-time code as for a computer | **201** once with `secret` (32 characters to type), `otpauth` (the address for a QR code), `qr` (rows of `0` and `1`, `1` is dark, with its margin; may be missing) and `until`. Nothing works yet |
-| `POST /factors/phone/confirm` | `{"phone": "123456"}`, the first code of the phone | **201** with the `id` of the factor. An earlier phone code of this person ends |
+| `POST /factors/phone` | `{"code": …}`, a one-time code as for a computer | **201** once with `setup` (the number of this setting up), `secret` (32 characters to type), `otpauth` (the address for a QR code, which the frontend draws) and `until`. Nothing works yet |
+| `POST /factors/phone/confirm` | `{"setup": …, "phone": "123456"}`, the first code of the phone | **201** with the `id` of the factor. An earlier phone code of this person ends |
 | `DELETE /factors/{id}` | | as for a computer: with the administrator's part open |
 
 Both `POST` take a sign-in of `koval-cli`, or of the panel signed with its key. The secret is good for 10 minutes; ten wrong first codes end it.
@@ -860,7 +863,7 @@ It is never shown again: do not keep it, log it or put it into an address.
 | 403 | `wrong_proof` | the phone code is wrong, or was used before: wait for the next one |
 | 403 | `phone_off` | switched off after ten wrong ones: it has to be set up again |
 | 403 | `no_factor` | this person has no phone code |
-| 404 | `not_found` | confirming: nothing waits, or its time is over |
+| 404 | `not_found` | confirming: nothing waits under this `setup`, or its time is over. Not counted as a wrong code |
 | 503 | `unavailable` | the server has no key for phone codes: root sets `KOVAL_PHONE_KEY_FILE` ([install.md](install.md)) |
 
 ---

@@ -534,7 +534,7 @@ msgstr "Jeszcze raz to samo hasło:"
 msgid "the two passwords differ"
 msgstr "te dwa hasła się różnią"
 
-#: clients/cli/src/computer.rs
+#: clients/cli/src/computer.rs clients/cli/src/phone.rs
 msgid "One-time code from the server's administrator:"
 msgstr "Jednorazowy kod od administratora serwera:"
 
@@ -1720,6 +1720,42 @@ msgstr "nieznany kod błędu „{code}”"
 msgid "Run: koval schema --errors"
 msgstr "Listę pokaże: koval schema --errors"
 
+#: clients/cli/src/phone.rs
+msgid "you have no phone code at this server"
+msgstr "nie masz kodu z telefonu na tym serwerze"
+
+#: clients/cli/src/phone.rs
+msgid "this server takes no phone codes now"
+msgstr "ten serwer nie przyjmuje teraz kodów z telefonu"
+
+#: clients/cli/src/phone.rs
+msgid "Its administrator has to set KOVAL_PHONE_KEY_FILE (docs/install.md); the server's messages say more."
+msgstr "Jego administrator musi ustawić KOVAL_PHONE_KEY_FILE (docs/install.md); więcej mówią komunikaty serwera."
+
+#: clients/cli/src/phone.rs
+msgid "You need a program for one-time codes on your phone (TOTP), such as the one you use for other sign-ins."
+msgstr "Potrzebujesz w telefonie programu do kodów jednorazowych (TOTP), na przykład tego, którego używasz przy innych logowaniach."
+
+#: clients/cli/src/phone.rs
+msgid "Put this into your phone. It is shown only now; do not photograph it and do not send it to anybody."
+msgstr "Wpisz to do telefonu. Widać to tylko teraz; nie rób zdjęcia i nikomu tego nie wysyłaj."
+
+#: clients/cli/src/phone.rs
+msgid "Kind: by time, 6 digits, 30 seconds, SHA-1. As an address:"
+msgstr "Rodzaj: czasowy, 6 cyfr, 30 sekund, SHA-1. Jako adres:"
+
+#: clients/cli/src/phone.rs
+msgid "The six digits that the phone shows now:"
+msgstr "Sześć cyfr, które telefon pokazuje teraz:"
+
+#: clients/cli/src/phone.rs
+msgid "That is not it. Wait for the next digits. If it happens again, set the clock of the phone."
+msgstr "To nie to. Poczekaj na następne cyfry. Jeśli to się powtórzy, ustaw zegar telefonu."
+
+#: clients/cli/src/phone.rs
+msgid "the digits were wrong three times: nothing was set up. Look at the clock of the phone, and ask for a new one-time code"
+msgstr "cyfry były błędne trzy razy: niczego nie ustawiono. Sprawdź zegar telefonu i poproś o nowy kod jednorazowy"
+
 #: clients/cli/src/pin.rs
 msgid "no entry for '{name}' could be worked out: {why}"
 msgstr "nie udało się ustalić wpisu dla '{name}': {why}"
@@ -2341,6 +2377,14 @@ msgstr ""
 "Leży zamknięty hasłem w {file}. Nikt nie może zresetować tego hasła: jeśli je zapomnisz, dodaj ten komputer ponownie.\n"
 
 #: clients/cli/src/render.rs
+msgid "Your phone is your second factor for the panel now. Each code works once; ten wrong ones in a row switch it off. An earlier phone of yours does not count any more.\n"
+msgstr "Telefon jest teraz Twoim drugim składnikiem w panelu. Każdy kod działa raz; dziesięć błędnych z rzędu go wyłącza. Twój wcześniejszy telefon już się nie liczy.\n"
+
+#: clients/cli/src/render.rs
+msgid "Removed: your phone code opens nothing any more. Delete its entry on the phone.\n"
+msgstr "Usunięto: Twój kod z telefonu niczego już nie otwiera. Skasuj wpis w telefonie.\n"
+
+#: clients/cli/src/render.rs
 msgid "Removed: {id}. The key on this computer is deleted.\n"
 msgstr "Usunięto: {id}. Klucz na tym komputerze jest skasowany.\n"
 
@@ -2391,6 +2435,14 @@ msgstr "Nie masz drugiego składnika na serwerze {server}.\n"
 #: clients/cli/src/render.rs
 msgid "this computer"
 msgstr "ten komputer"
+
+#: clients/cli/src/render.rs
+msgid "switched off after ten wrong codes"
+msgstr "wyłączony po dziesięciu błędnych"
+
+#: clients/cli/src/render.rs
+msgid "the server takes no phone codes now"
+msgstr "serwer nie przyjmuje teraz kodów z telefonu"
 
 #: clients/cli/src/render.rs
 msgid "made for another address"
@@ -3329,6 +3381,18 @@ msgstr "Jego numer w `koval computer list`"
 #: koval --help
 msgid "Your second factors at this server, and whether this computer is one of them"
 msgstr "Twoje drugie składniki na tym serwerze i to, czy jest wśród nich ten komputer"
+
+#: koval --help
+msgid "Your phone's six digits as your second factor, for the panel"
+msgstr "Sześć cyfr z telefonu jako Twój drugi składnik, do panelu"
+
+#: koval --help
+msgid "Set up the six digits of your phone, for approving in the panel. Needs a one-time code from the server's administrator, and a terminal"
+msgstr "Ustaw sześć cyfr z telefonu, żeby zatwierdzać w panelu. Wymaga kodu jednorazowego od administratora serwera i terminala"
+
+#: koval --help
+msgid "Remove your phone code. Needs the open administrator's part (koval unlock)"
+msgstr "Usuń swój kod z telefonu. Wymaga otwartej części administratora (koval unlock)"
 
 #: koval --help
 msgid "Open the administrator's part with the key of this computer, for 15 minutes without use and 8 hours at most. Needs a terminal"

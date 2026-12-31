@@ -16,7 +16,7 @@ use crate::auth;
 use crate::passes::PASS_PREFIX;
 use crate::rights::{Caller, Kind, Rights, AS_TODAY};
 use crate::rolemap::{action, Scope};
-use crate::parts::{NotSigned, Sender, Signed};
+use crate::parts::{FromPanel, NotSigned, Sender, Signed};
 use koval_provenance::digest::sha384;
 use koval_provenance::proof::{Level, Refusal as Refused, Request as Said, HEADER};
 use koval_log::event::{By, Entry, Event, Scope as LogScope, Uid};
@@ -208,6 +208,8 @@ pub static ROUTES: &[Route] = &[
     // One's own second factor.
     route(GET, "/factors", Needs(&[("self.read", OWN)]), NoObject, h!(factors::list_handler)).people_only().uncounted(),
     route(POST, "/factors/computers", Needs(&[("self.read", OWN)]), NoObject, h!(factors::add_computer_handler)).body(32 * 1024).people_only().uncounted(),
+    route(POST, "/factors/phone", Needs(&[("self.read", OWN)]), NoObject, h!(factors::begin_phone_handler)).body(4096).people_only().uncounted(),
+    route(POST, "/factors/phone/confirm", Needs(&[("self.read", OWN)]), NoObject, h!(factors::confirm_phone_handler)).body(4096).people_only().uncounted(),
     route(DELETE, "/factors/:id", Needs(&[("factor.remove", OWN)]), NotFound, h!(factors::remove_handler)).people_only(),
     // Nothing is kept but what an added computer has signed.
     route(POST, "/parts", Needs(&[("self.read", OWN)]), NoObject, h!(factors::open_part_handler)).body(32 * 1024).people_only().uncounted(),
@@ -363,7 +365,12 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
             }
             return refusal;
         }
-        Some(Ok(signed)) => {
+        // The place, and never an open part: that takes the person's factor.
+        Some(Ok(Signed::Panel(key))) => {
+            request.extensions_mut().insert(FromPanel(key));
+            request.extensions_mut().insert(crate::acts::factor::Standing { place: true, part_open: false });
+        }
+        Some(Ok(Signed::Part(signed))) => {
             if signed.level == Level::ReadOnly && !reads(row) {
                 if let Needs(&[(name, scope), ..]) = row.access {
                     log.access(caller.id, name, if scope == ALL { LogScope::All } else { LogScope::Own }, false, None);
@@ -409,6 +416,10 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     if let Some(n) = who.and_then(|who| root_acts::waiting_for(&state, &who)) {
         response.headers_mut().insert(root_acts::HEADER, n.into());
     }
+    // A right phone code was typed after wrong ones: the person has to hear it.
+    if let Some(n) = state.auth.signin.factors.phones.take_wrong(by) {
+        response.headers_mut().insert(factors::WRONG_CODES, u32::from(n).into());
+    }
     // What the handler itself refused has its line too.
     if response.status() == StatusCode::FORBIDDEN && response.extensions().get::<Told>().is_none() {
         if let Needs(needs) = row.access {
@@ -434,11 +445,14 @@ async fn signature(state: &AppState, row: &Route, request: &mut Request) -> Resu
     let mut proofs = request.headers().get_all(HEADER).iter();
     let (Some(text), None) = (proofs.next().and_then(|p| p.to_str().ok()), proofs.next()) else { return Err(factors::unsigned(NotSigned::Proof(Refused::Malformed))) };
     let token = request.headers().get(header::AUTHORIZATION).and_then(|h| h.to_str().ok()).and_then(|s| s.strip_prefix("Bearer ")).unwrap_or("");
-    let who = auth::sender(&state.auth, &state.conn.lock().unwrap_or_else(|e| e.into_inner()), token);
+    let (who, panel) = {
+        let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+        (auth::sender(&state.auth, &conn, token), crate::panel_key::read(&conn).unwrap_or_default())
+    };
     // What is wrong with the token is said by `admit`.
     let (person, client) = who.ok_or_else(|| factors::unsigned(NotSigned::Part))?;
     let service = &state.auth.signin.factors;
-    let begun = service.parts.begin(text, Sender { person, client: &client }, crate::clock::unix_now()).map_err(factors::unsigned)?;
+    let begun = service.parts.begin(text, Sender { person, client: &client }, panel.as_ref(), crate::clock::unix_now()).map_err(factors::unsigned)?;
     let token = sha384(token.as_bytes());
     let body = std::mem::take(request.body_mut());
     let bytes = axum::body::to_bytes(body, row.body).await.map_err(|_| crate::apierr::err(StatusCode::PAYLOAD_TOO_LARGE, "The body is too large for this route, or broke off"))?;

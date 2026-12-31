@@ -153,6 +153,9 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("GET",    "/factors",                             "",        [401, 401, 403, 200, 200, 200, 403, 403, 200, 403, 403]),
     // Only koval adds a computer: 403 for the panel ("build") and for others.
     ("POST",   "/factors/computers",                   "",        [401, 401, 403, 422, 403, 422, 403, 403, 403, 403, 403]),
+    // Or the panel, signed with its own key: nobody here does that.
+    ("POST",   "/factors/phone",                       "",        [401, 401, 403, 422, 403, 422, 403, 403, 403, 403, 403]),
+    ("POST",   "/factors/phone/confirm",               "",        [401, 401, 403, 422, 403, 422, 403, 403, 403, 403, 403]),
     // Only koval opens the administrator's part; closing needs a proof of the part.
     ("POST",   "/parts",                               "",        [401, 401, 403, 422, 403, 422, 403, 403, 403, 403, 403]),
     ("DELETE", "/parts",                               "",        [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),

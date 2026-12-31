@@ -195,6 +195,7 @@
         "factor.code_foreign",
         "factor.added",
         "factor.removed",
+        "factor.off",
         "factor.denied",
         "part.opened",
         "account.unblocked",

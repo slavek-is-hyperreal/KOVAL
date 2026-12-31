@@ -12,6 +12,7 @@ pub mod events;
 pub mod issuer;
 pub mod key;
 pub mod oidc;
+pub mod panel_key;
 mod redirect;
 mod session;
 pub mod text;

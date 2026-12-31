@@ -29,6 +29,7 @@ mod terminal;
 use crate::acts::act::Line;
 use crate::acts::root::{Order, Origin, Shown, Told};
 use door::{Found, Talk};
+use crate::panel_key::{self, PanelKey};
 use koval_lang::{current, text, Lang, Text};
 use koval_plugin_format::publisher::{Publisher, MAX_FILE};
 use serde_json::{json, Map, Value};
@@ -52,6 +53,8 @@ pub enum End {
     Usage(Text),
     /// Exit code 3: whoever asked has to look.
     NotKnown(Text),
+    /// Exit code 0: only the frame was asked for.
+    Shown,
 }
 
 impl From<Text> for End {
@@ -71,6 +74,7 @@ pub fn usage() -> &'static str {
        server admin plugin authorize ID [--grant ACTION=ROLE]... | block ID --reason TEXT | remove ID
        server admin policy [--language ID]... [--scanner ID]... [--every-file-scanned] | --none
        server admin account block ACCOUNT | unblock ACCOUNT
+       server admin panel key FILE | --none
        server admin release LIST --from FOLDER
        server admin record
        Dangerous ones show a red frame and ask. --show: only the frame. --digest DIGEST: no question, if this is exactly what is shown.
@@ -82,7 +86,7 @@ pub fn run(args: &[String]) -> Option<i32> {
     sudo_once();
     started_as_root();
     let first = args.first()?.as_str();
-    if !["publisher", "plugin", "policy", "account", "release", "record"].contains(&first) {
+    if !["publisher", "plugin", "policy", "account", "panel", "release", "record"].contains(&first) {
         return None;
     }
     koval_lang::set(Lang::from_env());
@@ -91,7 +95,7 @@ pub fn run(args: &[String]) -> Option<i32> {
         Err(e) => Err(e),
     };
     let (code, why) = match end {
-        Ok(()) => return Some(0),
+        Ok(()) | Err(End::Shown) => return Some(0),
         Err(End::NotDone(t)) => (1, t),
         Err(End::NotKnown(t)) => (NOT_KNOWN, t),
         Err(End::Usage(t)) => (2, t),
@@ -128,6 +132,8 @@ enum Command {
     ThrowAway(String),
     Disable(String),
     Release { list: PathBuf, from: PathBuf },
+    /// `None`: the panel has no key any more.
+    PanelKey(Option<PanelKey>, Yes),
     Record,
 }
 
@@ -321,6 +327,18 @@ impl Command {
                 let ([list], Some(from)) = (&o.plain[..], &o.from) else { return Err(wrong()) };
                 Ok(Command::Release { list: list.into(), from: from.into() })
             }
+            ["panel", "key"] => {
+                let o = rest(2, &with(&["--none"]))?;
+                match (&o.plain[..], o.none) {
+                    ([file], false) => {
+                        let file = String::from_utf8(read_named(Path::new(file), panel_key::MAX_FILE, Links::Follow)?).unwrap_or_default();
+                        let key = PanelKey::of_file(&file)?;
+                        Ok(Command::PanelKey(Some(key), o.yes.unwrap_or(Yes::Typed)))
+                    }
+                    ([], true) if o.yes.is_none() => Ok(Command::PanelKey(None, Yes::Typed)),
+                    _ => Err(wrong()),
+                }
+            }
             ["record"] => Ok(Command::Record),
             _ => Err(wrong()),
         }
@@ -374,6 +392,16 @@ impl Command {
                 Ok(())
             }
             Command::Release { list, from } => release::run(&list, &from, origin),
+            Command::PanelKey(key, yes) => {
+                let mut person = Person::here();
+                let mut place = Place::find()?;
+                if let Some(key) = &key {
+                    may_enter(&mut person, key, yes)?;
+                }
+                done(place.ask(&Request::PanelKey { key, origin })?)?;
+                say(&text!("Done. Every administrator is shown it until they have seen it."));
+                Ok(())
+            }
             Command::Record => record(&mut Place::find()?),
         }
     }
@@ -559,6 +587,26 @@ fn decide(place: &mut Place, person: &mut Person, key: &str, id: &str, order: &O
         }
     }
     Err(End::NotDone(text!("nothing was done")))
+}
+
+/// Shows the frame for the panel's key, and asks. It is no act of the table:
+/// the key opens nothing without a person's factor.
+fn may_enter(person: &mut Person, key: &PanelKey, yes: Yes) -> Done {
+    let (name, digest) = (key.name(), key.id().to_string());
+    person.show(&danger::Subject { key: "panel.key", name: &name, id: "", text: &key.text().show(current()) })?;
+    match yes {
+        Yes::Digest(d) if d == digest => Ok(()),
+        Yes::Typed if person.is_there() => {
+            if person.types(&danger::Kind::of("panel.key").expect("a test looks for every key").word(&name))? { Ok(()) } else { Err(End::NotDone(text!("nothing was done"))) }
+        }
+        Yes::Typed => Err(End::NotDone(text!("nothing was done: there is no terminal to ask at. Read the text above. If all of it is right, type the same command with --digest {digest}", digest))),
+        Yes::Digest(_) => Err(End::NotDone(text!("nothing was done: --digest names something else than what is shown. The digest of what is shown: {digest}", digest))),
+        // Shown is all that was asked for, and nothing more happens.
+        Yes::Show => {
+            say(&text!("Nothing was done. The digest of what was shown: {digest}", digest));
+            Err(End::Shown)
+        }
+    }
 }
 
 /// The frame for a command that is older than this module, and that others
@@ -789,7 +837,7 @@ mod tests {
             assert!(crate::rolemap::action(&order.act).is_some_and(|a| a.dangerous), "{}", order.act);
             assert_eq!(yes, Yes::Typed);
         }
-        for key in ["publisher.add", "publisher.replace", "publisher.renew"] {
+        for key in ["publisher.add", "publisher.replace", "publisher.renew", "panel.key"] {
             assert!(danger::Kind::of(key).is_some(), "{key}");
         }
     }
@@ -800,7 +848,7 @@ mod tests {
             &["publisher"][..], &["publisher", "add"], &["plugin"], &["plugin", "authorize"], &["plugin", "authorize", "a", "b"], &["plugin", "block", "x"],
             &["plugin", "authorize", "x", "--yes"], &["plugin", "authorize", "x", "--grant", "a"], &["plugin", "authorize", "x", "--grant"], &["plugin", "authorize", "x", "--digest"],
             &["plugin", "authorize", "x", "--show", "--digest", "d"], &["plugin", "disable", "x", "--digest", "d"], &["policy"], &["policy", "x"], &["policy", "--none", "--language", "c"], &["account", "block"],
-            &["release", "x"], &["record", "x"], &["plugin", "remove", "x", "--grant", "a=b"],
+            &["release", "x"], &["record", "x"], &["plugin", "remove", "x", "--grant", "a=b"], &["panel"], &["panel", "key"], &["panel", "key", "--none", "x"], &["panel", "key", "--none", "--show"],
         ] {
             assert!(matches!(read(args), Err(End::Usage(_))), "{args:?}");
         }

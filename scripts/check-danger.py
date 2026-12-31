@@ -22,7 +22,7 @@ WIDE = 76
 # Texts of people, not of the project's documents.
 APART = ("archive/", "site/blog/", "ideas/")
 COMMAND = re.compile(r"\bserver admin (?:publisher (?:add|replace|renew|revoke)|plugin (?:authorize|block|remove|disable)\b(?! (?:sha384|DIGEST|<))|policy|account (?:block|unblock)|"
-                     r"break-glass|factor code|release|provenance-keys revoke)")
+                     r"break-glass|factor code|panel key|release|provenance-keys revoke)")
 
 
 def read(path):

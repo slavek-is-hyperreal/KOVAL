@@ -964,9 +964,12 @@ impl Engine {
             }
         };
         // From here on the proof is used up, whatever happens.
-        let asked = Self::asked(&wish, who).map_err(stopped)?;
-        let looked = act.look(&tx, &asked).and_then(|s| self.digest(&wish, &asked, &s).map(|d| (s, d)));
-        let (snapshot, new) = match looked {
+        let looked = Self::asked(&wish, who).and_then(|asked| {
+            let s = act.look(&tx, &asked)?;
+            let d = self.digest(&wish, &asked, &s)?;
+            Ok((asked, s, d))
+        });
+        let (asked, snapshot, new) = match looked {
             Ok(x) => x,
             Err(no) => {
                 tx.commit()?;
