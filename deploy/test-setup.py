@@ -8,7 +8,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 failed = 0
 REAL = ("bash sh sed awk grep cat date id dirname basename mkdir chmod cp mv rm install head ls sleep env "
-        "mktemp tr cut sort touch tail timeout").split()
+        "mktemp tr cut sort touch tail timeout od sha256sum cmp stat tee").split()
 
 
 def check(name, ok, detail=""):
@@ -32,6 +32,9 @@ case "$*" in
     "build --help") [ -e "$FAKE/has_build" ] ;;
     "config set-server "*) "$REAL_PYTHON" "$REPO/deploy/setup-lib/helper.py" config-set "$KOVAL_CONFIG" server_url <<< "$3" ;;
     "--json job list") exit 0 ;;
+    "computer list --help") exit 0 ;;
+    "--json computer list") if grep -qs "^computer add" "$FAKE/user.log"; then echo '{"count": 1}'; else echo '{"count": 0}'; fi ;;
+    "computer add") echo "computer add" >> "$FAKE/user.log" ;;
     *) echo "fake koval: $*" >&2; exit 2 ;;
 esac
 '''
@@ -54,7 +57,9 @@ answer_server() {
     else : > "$FAKE/server_mode"; fi
 }
 case $1 in
-    */setup-lib/root.sh) exec "$@" ;;
+    */setup-lib/root.sh) [ "$2" != roles-admin ] || PATH="$FAKE/rootbin:$PATH"; exec "$@" ;;
+    */install-panel.sh) mkdir -p "$R/etc/koval" "$R/etc/systemd/system" "$R/run"; PATH="$FAKE/rootbin:$PATH" exec "$@" ;;
+    */koval-server) exec "$@" ;;
     systemd-run) [ ! -e "$FAKE/userns_denied" ] || { echo "bwrap: setting up uid map: Permission denied" >&2; exit 1; } ;;
     apt-get) shift 3; for p in "$@"; do case $p in
         bubblewrap) cp "$FAKE/ok" "$FAKE/bin/bwrap" ;; squashfs-tools) cp "$FAKE/ok" "$FAKE/bin/unsquashfs" ;; esac; done ;;
@@ -91,6 +96,24 @@ if [ "$1" = --check-config ]; then
     [ ! -e "$FAKE/bad_config" ] || { printf 'koval-server: KOVAL_TRUSTED_PROXY is not an IP address.\nkoval-server: KOVAL_TRUSTED_PROXY nie jest adresem IP.\n' >&2; exit 1; }
     echo "The settings are good."; exit 0
 fi
+# admin release LIST --from FOLDER: takes what the list names; admin plugin list: core/server/src/emergency/mod.rs
+used=$FAKE/in_use
+if [ "$1 $2" = "admin release" ]; then
+    [ ! -e "$FAKE/no_release" ] || { echo "the file publisher.json is not the one of the list, its keys are others: nothing was done" >&2; exit 1; }
+    for id in $(sed -n 's/^ *"id": "\([a-z]*\)".*/\1/p' "$3" | grep -v '^koval$'); do
+        if grep -qsx "$id" "$FAKE/switched_off"; then echo "LEFT AS IT IS: $id: it was switched off, blocked or removed here"
+        elif grep -qsx "$id" "$used"; then echo "Plugin $id 0.1.0: in use already."
+        else echo "$id" >> "$used"; echo "Plugin $id 0.1.0: authorized, by the list of the release 0.1.0."; fi
+    done; exit 0
+fi
+if [ "$1 $2 $3" = "admin plugin list" ]; then
+    [ ! -s "$used" ] || while read -r id; do echo "$id 0.1.0  in use  sha384:00"; done < "$used"
+    [ ! -s "$FAKE/switched_off" ] || while read -r id; do echo "$id 0.1.0  switched off  sha384:00"; done < "$FAKE/switched_off"
+    exit 0
+fi
+if [ "$1 $2 $3" = "admin roles check" ]; then [ ! -e "$FAKE/bad_roles" ]; exit; fi
+if [ "$1 $2 $3" = "admin panel key" ]; then echo "$*" >> "$FAKE/panel_key.log"; [ -s "$4" ] && [ "$5" = --digest ] || exit 1; exit 0; fi
+if [ "$1 $2" = "admin factor" ]; then echo "$*" >> "$FAKE/user.log"; echo "    ABCD-EFGH"; exit 0; fi
 [ "$1 $2" = "admin provenance-keys" ] || exit 0
 d=${KOVAL_PROVENANCE_KEYS_DIR:-$(dirname "$KOVAL_DB")/provenance-keys}
 case $3 in
@@ -105,11 +128,28 @@ case $3 in
 esac
 '''
 
+# a fake koval-panel (clients/panel/src/settings.rs) and two of OxiTerm: one with the rules of its pages, one without
+PANEL = r'''#!/bin/bash
+# The settings of the panel are good.
+case $1 in
+    --check-config) env | grep -E '^(KOVAL|OXITERM)_' | sort > "$FAKE/panel.env"; [ ! -e "$FAKE/bad_panel" ] || { echo "KOVAL_URL is not an address" >&2; exit 1; } ;;
+    pages) echo "<page>" > "$2/panel.thtml" ;;
+    new-key) echo "koval-panel-key-v1 the-key-of-the-panel" > "$2"; echo "koval-panel-key-v1.pub cHVi" > "$2.pub"; echo "key koval:ml-dsa-87:sha384:aabb" ;;
+esac
+'''
+OXITERM = "#!/bin/bash\n# Cross-Origin-Opener-Policy frame-ancestors 'none'\n"
+OLD_OXITERM = "#!/bin/bash\n# frame-ancestors 'self'\n"
+
 FAKES = {
     "uname": '[ "$1" = -m ] && echo x86_64 || echo Linux',
-    "df": 'printf "Filesystem 1G-blocks Used Available Capacity Mounted\\nx 500G 1G %sG 1%% /\\n" "$(cat "$FAKE/free")"',
+    "df": '''free=$(cat "$FAKE/free")
+if [ "$1" = -Pk ]; then printf "Filesystem 1K-blocks Used Available Capacity Mounted\\nx 500 1 %s 1%% /\\n" $((free * 1048576)); exit; fi
+printf "Filesystem 1G-blocks Used Available Capacity Mounted\\nx 500G 1G %sG 1%% /\\n" "$free"''',
     "ss": 'while read -r p; do echo "LISTEN 0 128 127.0.0.1:$p 0.0.0.0:*"; done < "$FAKE/ports"',
     "curl": r'''url=${@: -1}
+case $* in *" -D - "*) [ ! -e "$FAKE/panel_silent" ] || exit 7   # the page of the panel, as OxiTerm answers
+    printf 'HTTP/1.1 200 OK\r\nx-frame-options: DENY\r\ncross-origin-opener-policy: same-origin\r\ncache-control: no-store\r\n'
+    [ -e "$FAKE/panel_framed" ] || printf "content-security-policy: default-src 'self'; frame-ancestors 'none'\r\n"; exit 0 ;; esac
 case $* in *" -o "*) out=; while [ $# -gt 0 ]; do [ "$1" != -o ] || out=$2; shift; done; echo "download $url" >> "$FAKE/user.log"; : > "$out"; exit 0 ;; esac
 [ ! -s "$FAKE/server_at" ] || case $url in */auth/config) [[ $url == "$(cat "$FAKE/server_at")"/* ]] || exit 7 ;; esac
 case $url in
@@ -125,15 +165,17 @@ esac''',
     "docker": '[ "$1 $2" = "compose version" ] || { echo "fake: unexpected docker $*" >&2; echo "$*" >> "$FAKE/bad"; exit 1; }',
     "systemctl": 'echo "fake: unexpected systemctl $*" >&2; echo "$*" >> "$FAKE/bad"; exit 1',
     "cargo": r'''echo "cargo $*" >> "$FAKE/user.log"; mkdir -p "$CARGO_TARGET_DIR/release"
-cp "$FAKE/server" "$CARGO_TARGET_DIR/release/server"; cp "$FAKE/koval" "$CARGO_TARGET_DIR/release/koval"''',
+cp "$FAKE/server" "$CARGO_TARGET_DIR/release/server"; cp "$FAKE/koval" "$CARGO_TARGET_DIR/release/koval"; cp "$FAKE/panel" "$CARGO_TARGET_DIR/release/koval-panel"''',
     "rustup": r'''case "$1 $2" in
     "toolchain list") [ -e "$FAKE/toolchain" ] && echo "1.101.0-x86_64-unknown-linux-gnu"; true ;;
     "toolchain install") echo "rustup $*" >> "$FAKE/user.log"; : > "$FAKE/toolchain" ;;
     "run 1.101.0") echo "$FAKE/sysroot" ;;
 esac''',
-    "python3": r'''[ "$1 $2" != "-I -" ] || { cat > /dev/null; exit 0; }   # the script inside rotate-keys.sh
+    "python3": r'''[ "$1 $2" != "-I -" ] || [[ $3 == roles || $3 == */roles.json ]] || { cat > /dev/null; exit 0; }   # the script inside rotate-keys.sh
 for a in "$@"; do
     case $a in kc-state) cat "$FAKE/kc_state"; exit ;; kc-backup|kc-theme) exit 0 ;;
+        person) [ -s "$FAKE/person" ] || exit 1; cat "$FAKE/person"; exit ;;
+        kc-panel-secret) echo "the-secret-from-keycloak"; exit 0 ;;
         provider-check) [ ! -e "$FAKE/bad_provider" ] || { echo "koval: no P-384 signing key" >&2; exit 1; }; exit 0 ;;
         token-admin) [ -e "$FAKE/token_admin" ]; exit ;; esac
 done
@@ -146,6 +188,12 @@ echo "profile bwrap /usr/bin/bwrap {}" > "$3/usr/share/apparmor/extra-profiles/b
 # only the Firecracker release is unpacked by the wizard itself
 FAKES["tar"] = r'''while [ $# -gt 0 ]; do [ "$1" != -C ] || to=$2; shift; done
 mkdir -p "$to/release-v1.19.0-x86_64"; : > "$to/release-v1.19.0-x86_64/firecracker-v1.19.0-x86_64"'''
+FAKES["systemd-creds"] = r'''[ ! -e "$FAKE/no_creds" ] || { echo "systemd-creds: no" >&2; exit 1; }
+case $1 in
+    encrypt) { echo "encrypted for $2"; tr 'a-z' 'n-za-m' < "$3"; } > "$4" ;;
+    decrypt) [ "$(head -n 1 "$3")" = "encrypted for $2" ] || exit 1
+        if [ "$4" = - ]; then sed 1d "$3" | tr 'a-z' 'n-za-m'; else sed 1d "$3" | tr 'a-z' 'n-za-m' > "$4"; fi ;;
+esac'''
 FAKES["apparmor_parser"] = 'echo "apparmor_parser $*" >> "$FAKE/user.log"; rm -f "$FAKE/userns_denied"'
 USERNS = '[ ! -e "$FAKE/userns_denied" ] || { echo "bwrap: setting up uid map: Permission denied" >&2; exit 1; }'
 for name in ("git", "bwrap", "unsquashfs", "mkfs.ext4", "cc", "visudo"):
@@ -157,9 +205,19 @@ FAKES["bwrap"] = USERNS
 # only while install-service.sh runs: it believes it is root, and nothing it does reaches the real machine
 ROOTBIN = {
     "id": "echo 0",
+    "chown": "exit 0",
     "install": 'a=(); while [ $# -gt 0 ]; do case $1 in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done; exec REAL_INSTALL "${a[@]}"',
-    "systemctl": 'echo "systemctl $*" >> "${0%/rootbin/*}/systemctl.log"',
+    "systemctl": '''f=${0%/rootbin/*}; echo "systemctl $*" >> "$f/systemctl.log"
+[ "$1" != is-active ] || [ ! -e "$f/is_stopped" ]''',
     "sleep": "exit 0",
+    # as systemd does it: the file of settings, then the settings of the unit; a credential that is missing ends it
+    "systemd-run": r'''while [ $# -gt 0 ]; do case $1 in
+    -p) case $2 in
+        EnvironmentFile=*) while IFS= read -r l; do case $l in ''|'#'*) ;; *) export "$l" ;; esac; done < "$KOVAL_SETUP_TEST_ROOT${2#*=}" ;;
+        Environment=*) export "${2#*=}" ;;
+        LoadCredential*=*) [ -s "$KOVAL_SETUP_TEST_ROOT${2#*:}" ] || { echo "no credential $2" >&2; exit 1; } ;; esac; shift 2 ;;
+    --*) shift ;; *) break ;; esac; done
+c=$1; shift; exec "$KOVAL_SETUP_TEST_ROOT$c" "$@"''',
     "runuser": 'echo "$2" >> "$FAKE/runuser.log"; shift 3; exec "$@"',
 }
 
@@ -183,6 +241,9 @@ class System:
                   "#!/bin/bash\n" + body.replace("REAL_INSTALL", shutil.which("install")) + "\n")
         write(self.fake + "/ok", "#!/bin/bash\nexit 0\n")
         write(self.fake + "/server", SERVER)
+        write(self.fake + "/panel", PANEL)
+        write(self.fake + "/oxiterm-cli", OXITERM)
+        write(self.fake + "/oxiterm-old", OLD_OXITERM)
         write(self.fake + "/koval", KOVAL.replace("$REAL_PYTHON", sys.executable))
         write(self.fake + "/sysroot/bin/cargo", "#!/bin/bash\n")
         for name, text in (("free", "200"), ("ports", ""), ("server_mode", ""), ("kc_state", "admins=0 second_factor=no"),
@@ -252,7 +313,8 @@ class System:
 def planned(screen):
     """The commands with sudo of the printed plan, as the fake sudo records them."""
     plan = screen.split("== The plan ==")[1].split("== Doing it ==")[0]
-    return [l.strip()[5:].replace("\\", "") for l in plan.splitlines() if l.strip().startswith("sudo ")]
+    lines = [re.sub(r"^\S+ \S+ \| (?=sudo )", "", l.strip()) for l in plan.splitlines()]   # what comes through a pipe counts too
+    return [l[5:].replace("\\", "").split(" < ")[0] for l in lines if l.startswith("sudo ")]
 
 
 # ---- looking ------------------------------------------------------------------------------------------------
@@ -321,7 +383,7 @@ check("unattended: no download without download=yes", rc != 0 and "download=yes"
 
 # ---- a new installation -------------------------------------------------------------------------------------
 s = System()
-rc, out = s.run(stdin="\n\n\nnone\ny\nn\n")
+rc, out = s.run(stdin="\n\n\nnone\nno\ny\nn\n")
 check("answering no at the plan changes nothing", rc == 0 and "Nothing was changed" in out and not s.sudo(), out)
 
 s = System()
@@ -384,8 +446,13 @@ s.answers.update(OWN)
 rc, out = s.run("--yes")
 env = s.get("etc/koval/server.env", True)
 check("a provider of one's own: no Keycloak, no Docker, its settings", rc == 0 and all(x in env for x in (
-    "KOVAL_OIDC_ISSUER=https://id.example.org/realms/x", "KOVAL_OIDC_AUDIENCE=koval", "KOVAL_OIDC_CLI_CLIENT=kv"))
+    "KOVAL_OIDC_ISSUER=https://id.example.org/realms/x", "KOVAL_ROLE_MAP=/etc/koval/roles.json"))
       and not any("keycloak" in l or "docker" in l for l in s.sudo()), out + env)
+roles = json.loads(s.get("etc/koval/roles.json", True) or "{}")
+check("... and the role file has them, with both protected places", roles.get("providers", [{}])[0].get("audience") == "koval"
+      and roles["providers"][0]["issuer"] == "https://id.example.org/realms/x" and roles["providers"][0]["clients"] == {
+          "koval-cli": {"id": "kv", "ceiling": ["koval-admin"], "protected_place": True},
+          "koval-panel": {"ceiling": ["koval-admin"], "protected_place": True}}, roles)
 check("... and the limit on roles is said plainly", "nobody gets a role" in out, out)
 s = System()
 s.answers.update(OWN)
@@ -1005,7 +1072,7 @@ s, rc, out = upgrade_with(SERVER)
 seen = s.get("checked.env")
 check("good settings: the new program is installed", rc == 0 and s.get("usr/local/lib/koval/koval-server", True) == SERVER, out)
 check("... checked as user koval, with the file's values and the lines added from the template",
-      s.get("runuser.log").strip() == "koval" and "KOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval\n" in seen
+      set(s.get("runuser.log").split()) == {"koval"} and "KOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval\n" in seen
       and "KOVAL_BIND=127.0.0.1" in seen and "from-the-shell" not in seen, (seen, out))
 check("... and nothing of the check is left behind", os.listdir(s.root + "/usr/local/lib/koval") == ["koval-server"])
 s, rc, out = upgrade_with('#!/bin/bash\n: > "$FAKE/started"\n')
@@ -1033,6 +1100,444 @@ rc, out = s.run("--check", lang="pl_PL.UTF-8")
 check("... in Polish", "Warto wiedzieć" in out and all(n in out for n in NOTES), out)
 rc, out = s.run("--yes")
 check("... and so does a run over an existing installation", rc == 0 and all(n in out for n in NOTES), out)
+
+# ---- the panel ----------------------------------------------------------------------------------------------------
+def with_panel(**answers):
+    s = System()
+    s.answers.update({"panel": "yes", "oxiterm_binary": s.fake + "/oxiterm-cli"})
+    s.answers.update(answers)
+    return s
+
+
+def everything(s, but=()):
+    """Every byte under the made-up root and home, to find a secret."""
+    found = b""
+    for d, _, files in os.walk(s.dir):
+        for f in files:
+            path = os.path.join(d, f)
+            if not os.path.islink(path) and not path.startswith(s.fake) and not any(path.endswith(b) for b in but):
+                with open(path, "rb") as h:
+                    found += h.read()
+    return found
+
+
+UNIT, WEB_UNIT = "etc/systemd/system/koval-panel.service", "etc/systemd/system/koval-panel-web.service"
+s = with_panel()
+rc, out = s.run("--yes")
+unit, web, panel_env = s.get(UNIT, True), s.get(WEB_UNIT, True), s.get("etc/koval/panel.env", True)
+check("the panel: installed as two services, each with a user of its own", rc == 0 and "User=koval-panel\n" in unit
+      and "User=koval-panel-web\n" in web and "The panel answers" in out, out)
+check("... what ran as root is what the plan showed", planned(out) == [l for l in s.sudo()][:-1], "\n".join(planned(out) + ["---"] + s.sudo()))
+check("... the secrets come as credentials, encrypted, and only koval-panel gets that of the provider",
+      "LoadCredentialEncrypted=client-secret:/etc/koval/panel/client-secret.cred" in unit
+      and "LoadCredentialEncrypted=app-token:/etc/koval/panel/app-token.cred" in unit
+      and "LoadCredentialEncrypted=app-token:" in web and "client-secret" not in web and "@" not in unit.replace("@system", "")
+      and "@" not in web.replace("@system", ""), unit + web)
+check("... the secret stands nowhere in clear, neither on the screen", b"the-secret-from-keycloak" not in everything(s)
+      and "the-secret-from-keycloak" not in out + s.get("sudo.log"), out)
+check("... settings: the server's provider, the panel's addresses", "KOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval\n" in panel_env
+      and "KOVAL_URL=http://127.0.0.1:8090\n" in panel_env and "OXITERM_ALLOWED_HOSTS=127.0.0.1:8081,localhost:8081\n" in panel_env
+      and "KOVAL_PANEL_URL=http://127.0.0.1:8081" in s.get("etc/koval/server.env", True), panel_env)
+check("... no key of its own while the programs do not know one", not s.get("panel_key.log") and "panel-key" not in unit, unit)
+check("... the next steps name the panel and the computer", "Open the panel: http://127.0.0.1:8081" in out
+      and "admin factor code --person" in out and "koval computer add" in out, out)
+before = {f: s.get(f, True) for f in (UNIT, WEB_UNIT, "etc/koval/panel.env")}
+s.set("sudo.log", "")
+rc, out = s.run("--yes")
+check("... a second run: nothing is done", rc == 0 and not s.sudo() and before == {f: s.get(f, True) for f in before}, out)
+
+
+def panel_by_hand(s, *env, oxiterm="oxiterm-cli"):
+    e = {"PATH": "%s/rootbin:%s/bin" % (s.fake, s.fake), "LANG": "C.UTF-8", "KOVAL_SETUP_TEST_ROOT": s.root, "TMPDIR": s.dir,
+         "FAKE": s.fake, "KOVAL_PANEL_TRIES": "2", **dict(env)}
+    p = subprocess.run([shutil.which("bash"), REPO + "/deploy/systemd/install-panel.sh", s.fake + "/panel", s.fake + "/" + oxiterm],
+                       env=e, capture_output=True, text=True, timeout=60)
+    return p.returncode, p.stdout + p.stderr
+
+
+calls = open(s.fake + "/systemctl.log").read().count("restart koval-panel")
+rc, out = panel_by_hand(s)
+check("install-panel.sh again: nothing changed, nobody is signed out", rc == 0 and "nothing was changed" in out
+      and open(s.fake + "/systemctl.log").read().count("restart koval-panel") == calls, out)
+s.put("etc/koval/panel.env", panel_env.replace("SSH_PORT=2222", "SSH_PORT=2200").replace("KOVAL_LANG=en\n", ""))
+rc, out = panel_by_hand(s, ("KOVAL_PANEL_URL", "https://panel.example.org"))
+panel_env = s.get("etc/koval/panel.env", True)
+check("... a line of the person stays, a missing one comes, the new address is let in", rc == 0 and "SSH_PORT=2200" in panel_env
+      and "KOVAL_LANG=en" in panel_env and "localhost:8081,panel.example.org\n" in panel_env, panel_env + out)
+rc, out = panel_by_hand(s, oxiterm="oxiterm-old")
+check("... an OxiTerm without the rules is refused in plain words, and the old one stays", rc != 0 and "too old for the panel" in out
+      and "sign-in of its own" in out and s.get("usr/local/lib/koval/oxiterm-cli", True) == OXITERM, out)
+s.set("bad_panel", "1")
+write(s.fake + "/panel", PANEL + "# newer\n")
+rc, out = panel_by_hand(s)
+check("... a panel that refuses the settings is not put in place", rc != 0 and "nothing was changed" in out
+      and "# newer" not in s.get("usr/local/lib/koval/koval-panel", True), out)
+os.remove(s.fake + "/bad_panel")
+for bad, why in (("panel_framed", "frame-ancestors"), ("panel_silent", "nothing answers")):
+    s.set(bad, "1")
+    write(s.fake + "/panel", PANEL + "# %s\n" % bad)
+    rc, out = panel_by_hand(s)
+    check("... pages that do not answer as they must are switched off (%s)" % bad, rc != 0 and why in out
+          and "disable --now koval-panel-web.service" in open(s.fake + "/systemctl.log").read(), out)
+    os.remove(s.fake + "/" + bad)
+# both programs know a key of the panel: made, entered at the server, and only then given to the panel
+write(s.root + "/usr/local/lib/koval/koval-server", SERVER + "# koval-panel-key-v1\n")
+write(s.fake + "/panel", PANEL)
+s.set("no_creds", "1")
+rc, out = panel_by_hand(s)
+unit = s.get(UNIT, True)
+check("the panel's own key: entered at the server by its id, then a credential", rc == 0
+      and "--digest koval:ml-dsa-87:sha384:aabb" in s.get("panel_key.log")
+      and "LoadCredential=panel-key:/etc/koval/panel/panel-key\n" in unit and "KOVAL_PANEL_KEY_FILE=" in unit
+      and "panel-key" not in s.get(WEB_UNIT, True), out + unit)
+check("... a systemd that cannot encrypt: a file for root alone, and that is said", "NOT encrypted" in out
+      and os.stat(s.root + "/etc/koval/panel/panel-key").st_mode & 0o777 == 0o600
+      and os.stat(s.root + "/etc/koval/panel").st_mode & 0o777 == 0o700, out)
+rc, out = panel_by_hand(s)
+check("... made once only", rc == 0 and s.get("panel_key.log").count("\n") == 1 and "nothing was changed" in out, out)
+
+for name, answers, why in (
+        ("no OxiTerm", {"oxiterm_binary": "/nowhere"}, "needs the program oxiterm-cli"),
+        ("an old OxiTerm", {"oxiterm_binary": "OLD"}, "THEIR session"),
+        ("a public address with Keycloak on this computer", {"panel_url": "https://panel.example.org"}, "cannot sign in there"),
+        ("an odd address", {"panel_url": "http://panel.example.org"}, "https://name in lower case"),
+        ("neither yes nor no", {"panel": "perhaps"}, "yes or no")):
+    s = with_panel(**answers)
+    if s.answers["oxiterm_binary"] == "OLD":
+        s.answers["oxiterm_binary"] = s.fake + "/oxiterm-old"
+    rc, out = s.run("--yes")
+    check("panel, %s: stops and nothing is changed" % name, rc != 0 and why in out and not s.sudo(), out)
+s = with_panel()
+s.set("ports", "8092")
+rc, out = s.run("--yes")
+check("panel, its port is taken: stops and names the port", rc != 0 and "port 8092" in out and not s.sudo(), out)
+
+s = with_panel(**OWN, panel_url="https://panel.example.org", panel_client_id="kp", panel_client_secret_file="secret.txt")
+write(s.dir + "/secret.txt", "the-secret-of-a-file\n", 0o600)
+rc, out = s.run("--yes")
+panel_env = s.get("etc/koval/panel.env", True)
+clients = json.loads(s.get("etc/koval/roles.json", True) or '{"providers":[{"clients":{}}]}')["providers"][0]["clients"]
+check("panel at another provider: its client in both files, https, no web server here is said", rc == 0
+      and "KOVAL_PANEL_CLIENT_ID=kp\n" in panel_env and clients.get("koval-panel", {}).get("id") == "kp"
+      and "localhost:8081,panel.example.org" in panel_env and "there is no web server on this computer" in out
+      and "Put your web server in front of the panel" in out, out + panel_env)
+check("... the secret of the file is stored encrypted and not shown", b"the-secret-of-a-file" not in everything(s, ("secret.txt",))
+      and "the-secret-of-a-file" not in out, out)
+
+s = old_installation("oidc")
+s.answers = {"download": "yes", "panel": "yes", "oxiterm_binary": s.fake + "/oxiterm-cli"}
+before = s.get("etc/koval/server.env", True)
+rc, out = s.run("--yes")
+env = s.get("etc/koval/server.env", True)
+check("the panel on an existing server: saved first, installed, the server learns its address and nothing else", rc == 0
+      and "root.sh backup" in s.sudo()[0] and env == before + "KOVAL_PANEL_URL=http://127.0.0.1:8081\n"
+      and s.get("usr/local/lib/koval/koval-server", True) == "the old server" and s.get(UNIT, True), out + env)
+s = old_installation("oidc")
+rc, out = s.run("--yes")
+check("an existing server that nobody asks about gets no panel and no plugin", rc == 0 and not s.sudo()
+      and not s.get(UNIT, True), out)
+
+# ---- the plugins of a release -------------------------------------------------------------------------------------
+KINDS = {"c": "language", "rust": "language", "doctor": "scanner", "swarog": "compiler-pass"}
+
+
+def package(folder, id, kind, version="0.1.0"):
+    """A file with the header of a .kovalplugin and a manifest; signatures are the server's affair."""
+    import hashlib, struct
+    m = json.dumps({"id": id, "version": version, "kind": kind, "name": "The " + id, "publisher": "koval",
+                    "signers": [{"alg": "ML-DSA-87", "keyid": "k1"}, {"alg": "SLH-DSA-SHA2-256s", "keyid": "k2"}],
+                    "permissions": []}, separators=(",", ":")).encode()
+    sig = b'{"signatures":[{"alg":"ML-DSA-87","keyid":"k1","sig":"YQ=="},{"alg":"SLH-DSA-SHA2-256s","keyid":"k2","sig":"YQ=="}]}'
+    os.makedirs(folder, exist_ok=True)
+    with open(folder + "/%s-%s.kovalplugin" % (id, version), "wb") as f:
+        f.write(b"\x89KVP\r\n\x1a\n" + struct.pack("<HHIIIQ", 1, 0, len(m), len(sig), 0, 3) + m + sig + b"zip")
+    return "sha384:" + hashlib.sha384(m).hexdigest()
+
+
+def release(s, ids=("c", "rust", "doctor", "swarog"), **answers):
+    folder = s.dir + "/release"
+    plugins = [{"id": i, "version": "0.1.0", "file": i + "-0.1.0.kovalplugin", "digest": package(folder, i, KINDS[i]), "grants": {}} for i in ids]
+    write(folder + "/publisher.json", json.dumps({"id": "koval", "keys": [{"keyid": "k1"}, {"keyid": "k2"}]}), 0o644)
+    write(folder + "/release.json", json.dumps({"schema": 1, "release": "0.1.0", "plugins": plugins,
+          "publishers": [{"id": "koval", "file": "publisher.json", "keys": ["k1", "k2"]}]}), 0o644)
+    s.answers.update({"plugins_dir": folder, "release_list": folder + "/release.json"})
+    s.answers.update(answers)
+    return folder
+
+
+def in_use(s):
+    return s.get("in_use").split()
+
+
+s = System()
+release(s)
+rc, out = s.run("--yes")
+check("a release: publisher and plugins are let in, once", rc == 0 and in_use(s) == ["c", "rust", "doctor", "swarog"]
+      and "The c (language)" in out and planned(out) == s.sudo()[:-1], out)
+state = s.get("etc/koval/setup.state", True)
+check("... noted for the next run", "enabled=c rust doctor swarog\n" in state and "languages=c rust\n" in state
+      and "status=complete" in state, state)
+s.set("sudo.log", "")
+rc, out = s.run("--yes")
+check("... the next run does nothing", rc == 0 and not s.sudo(), out)
+
+s = System()
+release(s, plugins="c")
+os.remove(s.images + "/koval-c-swarog-abc-trixie.squashfs")
+os.remove(s.images + "/koval-rust-1.101.0-swarog-abc-trixie.squashfs")
+rc, out = s.run("--yes")
+check("only the kernel and the language C as a plugin: that is a server that can build", rc == 0 and in_use(s) == ["c"]
+      and "builds in the sandbox" in out and "images=yes" in s.get("etc/koval/setup.state", True)
+      and list(json.loads(s.get("etc/koval/release.json", True))["plugins"][0].values())[0] == "c", out)
+for name, chosen, why in (("no language", "doctor", "NO LANGUAGE"), ("none at all", "none", "NO LANGUAGE"), ("an unknown name", "c,cobol", "cobol")):
+    s = System()
+    release(s, plugins=chosen)
+    del s.answers["images_dir"]
+    rc, out = s.run("--yes")
+    check("plugins, %s and no images: a clear error, nothing is changed" % name, rc != 0 and why in out and not s.sudo(), out)
+s = System()
+release(s, plugins="c")
+del s.answers["images_dir"]
+s.set("no_release", "1")
+rc, out = s.run("--yes")
+check("the server takes none of them: an error at the end that says so", rc == 1 and "NO LANGUAGE is switched on" in out
+      and "not in use: c" in out and "release=" not in s.get("etc/koval/setup.state", True), out)
+os.remove(s.fake + "/no_release")
+rc, out = s.run("--yes")
+check("... and the next run tries again", rc == 0 and in_use(s) == ["c"], out)
+
+s = System()
+folder = release(s, ("c", "rust"))
+with open(folder + "/rust-0.1.0.kovalplugin", "r+b") as f:
+    f.seek(60)
+    f.write(b"x")
+rc, out = s.run("--yes")
+check("a file that is not the one of the list is not offered", rc == 0 and "ANOTHER" in out and in_use(s) == ["c"], out)
+
+s = System()
+os.remove(release(s) + "/publisher.json")
+rc, out = s.run("--yes")
+check("a folder without the publisher's file: says where it lies", rc != 0 and "publisher.json" in out and not s.sudo(), out)
+
+s = old_installation("oidc")
+release(s, ("c",), plugins="c")
+rc, out = s.run("--yes")
+check("an older server program: plugins need --upgrade first, nothing is changed", rc != 0 and "--upgrade" in out and not s.sudo(), out)
+
+# ---- the helper that starts the machines ---------------------------------------------------------------------------
+s = System()
+s.run("--yes")
+s.put("usr/local/libexec/koval/koval-jail", "an older one")
+rc, out = s.run("--check")
+check("an old helper: --check says what to run", rc == 0 and "core/sandbox/setup-host.sh" in out and "KOVAL_DATA_DIR=/srv/koval" in out, out)
+release(s, plugins="c,swarog")
+rc, out = s.run("--yes")
+check("... SWARog as a plugin waits for it, the others do not", rc == 0 and in_use(s) == ["c"] and "I leave swarog out" in out, out)
+shutil.copy(REPO + "/core/sandbox/koval-jail", s.root + "/usr/local/libexec/koval/koval-jail")
+rc, out = s.run("--yes")
+check("... and comes in when the helper is new", rc == 0 and in_use(s) == ["c", "swarog"] and "KOVAL_DATA_DIR=/srv/koval core/sandbox/setup-host.sh" not in out, out)
+
+# ---- upgrade, and the way back --------------------------------------------------------------------------------------
+def rows(path):
+    with sqlite3.connect(path) as db:
+        return [r[0] for r in db.execute("select id from jobs order by id")], db.execute("pragma user_version").fetchone()[0]
+
+
+def upgradable(**answers):
+    s = old_installation("oidc")
+    s.answers = {"download": "yes", **answers}
+    s.put("etc/systemd/system/koval.service", "[Unit]\n# the old unit\n")
+    return s
+
+
+LIVE = "/srv/koval/db/koval.db"
+s = upgradable()
+old_env = s.get("etc/koval/server.env", True)
+rc, out = s.run("--upgrade", "--yes")
+stamps = [d[7:] for d in os.listdir(s.root + "/etc/koval") if d.startswith("backup-")]
+saved = "%s/etc/koval/backup-%s" % (s.root, stamps[0]) if stamps else ""
+calls = open(s.fake + "/systemctl.log").read()
+check("--upgrade: the new program is in, the old lines stay", rc == 0 and s.get("usr/local/lib/koval/koval-server", True) == SERVER
+      and s.get("etc/koval/server.env", True).startswith(old_env), out)
+check("... stopped, saved as one set, then replaced; the way back is said", len(stamps) == 1
+      and open(saved + "/koval-server").read() == "the old server" and "# the old unit" in open(saved + "/koval.service").read()
+      and open(saved + "/server.env").read() == old_env and rows(s.root + "/srv/koval/backup/%s/koval.db" % stamps[0])[0] == [7]
+      and calls.index("stop koval.service") < calls.index("restart koval.service") and "root.sh restore " + stamps[0] in out, out + calls)
+check("... no panel and no plugin came by themselves", not s.get(UNIT, True) and not in_use(s), out)
+calls = open(s.fake + "/systemctl.log").read()
+files = [x for x in s.snapshot() if x[0].startswith("root/")]
+rc, out = s.run("--upgrade", "--yes")
+new_calls = open(s.fake + "/systemctl.log").read()[len(calls):]
+check("... again: the server is not stopped, nothing is saved or changed", rc == 0 and "nothing was changed" in out
+      and " stop " not in new_calls and "restart" not in new_calls and files == [x for x in s.snapshot() if x[0].startswith("root/")], out + new_calls)
+
+
+def root_script(s, *args, before=""):
+    e = {"PATH": "%s/rootbin:%s/bin" % (s.fake, s.fake), "LANG": "C.UTF-8", "KOVAL_SETUP_TEST_ROOT": s.root, "TMPDIR": s.dir, "FAKE": s.fake}
+    p = subprocess.run([shutil.which("bash"), "-c", before + 'exec "$0" "$@"', REPO + "/deploy/setup-lib/root.sh", *args], env=e, capture_output=True,
+                       text=True, timeout=60)
+    return p.returncode, p.stdout + p.stderr
+
+
+# the new server has worked meanwhile: another format, another job, and a journal beside its database
+with sqlite3.connect(s.root + LIVE) as db:
+    db.execute("insert into jobs values (8)")
+    db.execute("pragma user_version = 2")
+s.put(LIVE[1:] + "-wal", "")
+rc, out = root_script(s, "restore", "20000101-000000")
+check("restore of a copy that is not there: says which there are", rc == 2 and stamps[0] in out, out)
+rc, out = root_script(s, "restore", stamps[0])
+check("the way back: program, unit, settings and database of before", rc == 0 and s.get("usr/local/lib/koval/koval-server", True) == "the old server"
+      and "# the old unit" in s.get("etc/systemd/system/koval.service", True) and s.get("etc/koval/server.env", True) == old_env
+      and rows(s.root + LIVE) == ([7], 0) and not os.path.exists(s.root + LIVE + "-wal"), out)
+after = re.search(r"restore (\S+-after)", out)
+kept = s.root + "/srv/koval/backup/%s/" % (after.group(1) if after else "?")
+check("... what was there is kept, with its journal", os.path.exists(kept + "koval.db-wal") and rows(kept + "koval.db") == ([7, 8], 2), out)
+rc, out = root_script(s, "restore", after.group(1) if after else "?")
+check("... and it goes forward again", rc == 0 and rows(s.root + LIVE) == ([7, 8], 2)
+      and s.get("usr/local/lib/koval/koval-server", True) == SERVER, out)
+rc, out = root_script(s, "restore", stamps[0])
+rc, out = s.run("--upgrade", "--yes")
+check("... back once more and upgraded again", rc == 0 and s.get("usr/local/lib/koval/koval-server", True) == SERVER, out)
+
+
+def failed_upgrade(change, before=""):
+    s = upgradable()
+    change(s)
+    e = {"PATH": "%s/rootbin:%s/bin" % (s.fake, s.fake), "LANG": "C.UTF-8", "KOVAL_SETUP_TEST_ROOT": s.root, "TMPDIR": s.dir, "FAKE": s.fake}
+    p = subprocess.run([shutil.which("bash"), "-c", before + 'exec "$0" "$@"', REPO + "/deploy/systemd/install-service.sh", s.fake + "/server"],
+                       env=e, capture_output=True, text=True, timeout=60)
+    calls = open(s.fake + "/systemctl.log").read() if os.path.exists(s.fake + "/systemctl.log") else ""
+    left = [f for d, _, fs in os.walk(s.root) for f in fs if f.endswith((".new", ".back"))]
+    kept = [d for d in os.listdir(s.root + "/etc/koval") if d.startswith("backup-")]
+    same = s.get("usr/local/lib/koval/koval-server", True) == "the old server" and rows(s.root + LIVE)[0] == [7]
+    return p.returncode != 0 and same and not left and not kept, calls, p.stdout + p.stderr
+
+
+def damage(s):
+    with open(s.root + LIVE, "r+b") as f:
+        f.seek(4096)
+        f.write(b"\xff" * 512)
+
+
+def big(s):
+    with sqlite3.connect(s.root + LIVE) as db:
+        db.execute("create table filler (x)")
+        db.execute("insert into filler values (zeroblob(3000000))")
+
+
+ok, calls, out = failed_upgrade(lambda s: s.set("free", "0"))
+check("a full disk is seen before the server is stopped", ok and "MB are free" in out and "stop" not in calls, out + calls)
+ok, calls, out = failed_upgrade(big, "ulimit -f 2000; trap '' XFSZ; ")   # no file over 2 MB: the disk fills up in the middle
+check("the copy does not fit: the old server is started again, no half copy stays", ok and "could not be saved" in out
+      and "start koval.service" in calls and "restart" not in calls, out + calls)
+ok, calls, out = failed_upgrade(lambda s: s.set("bad_config", "1"))
+check("refused settings: the server is not stopped", ok and "stop" not in calls, out + calls)
+s = upgradable()
+s.put(LIVE[1:], "no database at all, but long enough to be one" * 30)
+rc, out = s.run("--upgrade", "--yes")
+check("a damaged database: the upgrade stops, the old program stays", rc != 0 and s.get("usr/local/lib/koval/koval-server", True) == "the old server"
+      and "start koval.service" in open(s.fake + "/systemctl.log").read(), out)
+
+s = System()
+rc, out = s.run("--upgrade", "--yes")
+check("--upgrade without an installation says what to run", rc != 0 and "deploy/setup.sh" in out and not s.sudo(), out)
+s = old_installation("both")
+rc, out = s.run("--upgrade", "--yes")
+check("--upgrade of a server that still takes tokens: accounts first", rc != 0 and "API tokens" in out and not s.sudo(), out)
+s = upgradable()
+release(s, plugins="c")
+rc, out = s.run("--upgrade", "--yes")
+check("--upgrade with plugins: the new server takes them", rc == 0 and in_use(s) == ["c"], out)
+s.set("switched_off", "c")
+s.set("in_use", "")
+release(s, ("c", "rust"), plugins="c,rust")
+rc, out = s.run("--upgrade", "--yes")
+check("... what somebody switched off stays off, and that is said", rc == 0 and in_use(s) == ["rust"] and "not in use: c" in out, out)
+
+s = with_panel()
+s.run("--yes")
+write(s.fake + "/panel", PANEL + "# newer\n")
+write(s.fake + "/server", SERVER + "# newer\n")
+rc, out = s.run("--upgrade", "--yes")
+check("--upgrade brings an installed panel along, without a question", rc == 0 and "# newer" in s.get("usr/local/lib/koval/koval-panel", True)
+      and "# newer" in s.get("usr/local/lib/koval/koval-server", True) and s.get("usr/local/lib/koval/oxiterm-cli", True) == OXITERM, out)
+
+# ---- what a person does next ----------------------------------------------------------------------------------------
+s = System()
+rc, out = s.run("--yes", lang="pl_PL.UTF-8")
+check("the end says what to do next, in Polish", "Co teraz zrobić" in out and "koval computer add" in out and "ssh -L 8090" not in out.split("Co teraz")[1], out)
+s = System()
+s.answers["listen"] = "10.77.0.1:8090"
+rc, out = s.run("--yes")
+check("at an address in a network the computer is added through a tunnel", "ssh -L 8090:10.77.0.1:8090" in out.split("What to do next")[1]
+      and "set-server http://127.0.0.1:8090" in out, out)
+
+s = System()
+root_script(s, "roles", "https://id.example.org", "a", "koval-cli", "koval-panel")
+write(s.root + "/usr/local/lib/koval/koval-server", SERVER)
+rc, out = root_script(s, "roles-admin", "42-abc", "a@example.org")
+people = json.loads(s.get("etc/koval/roles.json", True))["providers"][0]["people"]
+check("the first administrator is written into the role file", rc == 0
+      and people == [{"subject": "42-abc", "koval_roles": ["koval-admin"], "note": "a@example.org"}]
+      and "reload koval.service" in open(s.fake + "/systemctl.log").read(), out)
+rc, out = root_script(s, "roles-admin", "42-abc", "a@example.org")
+check("... once", rc == 0 and "already" in out, out)
+s.set("bad_roles", "1")
+rc, out = root_script(s, "roles-admin", "43", "")
+check("... never into a file that the server would refuse", rc != 0 and len(json.loads(s.get("etc/koval/roles.json", True))["providers"][0]["people"]) == 1, out)
+
+def at_a_terminal(s, args, typed, lang="C.UTF-8"):
+    """The wizard with a person in front of it: one answer for each question."""
+    import pty, select
+    env = {"PATH": s.fake + "/bin", "HOME": s.home, "LANG": lang, "FAKE": s.fake, "REPO": REPO, "KOVAL_SETUP_TEST_ROOT": s.root,
+           "KOVAL_SETUP_WAIT": "3", "TMPDIR": s.dir, "KOVAL_CONFIG": s.home + "/.config/koval/config.json", "KC_URL": "http://127.0.0.1:1"}
+    master, slave = pty.openpty()
+    p = subprocess.Popen([shutil.which("bash"), REPO + "/deploy/setup.sh", *args], env=env, cwd=s.dir, stdin=slave, stdout=slave, stderr=slave,
+                         close_fds=True, start_new_session=True)
+    os.close(slave)
+    out, seen, until = "", 0, time.time() + 60
+    while time.time() < until:
+        if select.select([master], [], [], 0.2)[0]:
+            try:
+                out += os.read(master, 65536).decode("utf-8", "replace")
+            except OSError:
+                break
+        if typed and re.search(r"(\[y/N\]|\[t/N\]|\]:) $", out[seen:]):
+            seen = len(out)
+            os.write(master, (typed.pop(0) + "\n").encode())
+    p.kill() if p.poll() is None and time.time() >= until else None
+    os.close(master)
+    return p.wait(), out
+
+
+def signed_in(role, listen="127.0.0.1:8090"):
+    s = System()
+    s.existing("oidc", keycloak=True)
+    s.put("etc/koval/roles.json", '{"providers": [{"people": []}]}')
+    s.put("etc/koval/setup.state", "status=complete\nlisten=%s\n" % listen)
+    write(s.root + "/usr/local/lib/koval/koval-server", SERVER)
+    s.set("issuer", "https://idp.example/realms/x")   # another provider: no account is made here
+    write(s.home + "/.local/bin/koval", KOVAL.replace("$REAL_PYTHON", sys.executable))
+    write(s.home + "/.config/koval/oidc-session.json", "{}")
+    s.set("person", "number=42-abc\nrole=%s\nname=me@example.org" % role)
+    return s
+
+
+s = signed_in("no")
+rc, out = at_a_terminal(s, ["--account"], ["y", "y"])
+check("a person without a role: shown with name and number, written into the role file after a yes", rc == 0 and "me@example.org  (number 42-abc)" in out
+      and any("roles-admin 42-abc me@example.org" in l for l in s.sudo()), out)
+check("... then root's code and their computer", "admin factor code --person 42-abc" in s.get("user.log") and "computer add" in s.get("user.log")
+      and "second factor (needed" not in out, out + s.get("user.log"))
+s = signed_in("yes")
+rc, out = at_a_terminal(s, ["--account"], ["n"], "pl_PL.UTF-8")
+check("no to the computer: nothing is made, the steps are shown", rc == 0 and "computer add" not in s.get("user.log") and not s.sudo()
+      and "Dodaj swój komputer jako drugi składnik" in out, out)
+s = signed_in("yes", "10.77.0.1:8090")
+rc, out = at_a_terminal(s, ["--account"], [])
+check("at an address in a network the wizard does not offer what cannot work", rc == 0 and "Add this computer now" not in out
+      and "ssh -L 8090:10.77.0.1:8090" in out, out)
 
 # ---- a disabled administrator is none ---------------------------------------------------------------------------
 KC_STATE = r'''

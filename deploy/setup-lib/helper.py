@@ -4,6 +4,10 @@
                                       who have set up their second factor; disabled accounts are not counted)
   helper.py kc-backup <file>       settings of the realm (not the users), mode 600
   helper.py kc-theme               KOVAL's look for the login page, when theme.py is there
+  helper.py kc-panel-secret        the secret of the panel's client, for root.sh panel-secret (never on a screen);
+                                   a client that is missing is made as in realm-koval.json
+  helper.py person <session file> <server>
+                                   who is signed in, as the server sees them: "number=... role=yes|no name=..."
   helper.py provider-check <issuer>
                                    can KOVAL use this identity provider? discovery, keys, device flow
   helper.py token-admin <session file> <issuer> <audience> <cli client>
@@ -74,6 +78,37 @@ def theme():
     load("koval_theme", "theme.py").use_koval_theme(kc)
 
 
+def panel_secret():
+    if sys.stdout.isatty():
+        sys.exit("koval: this is for a pipe, not for a screen")
+    _, kc = keycloak()
+    find = lambda: kc.admin("GET", "/clients?clientId=koval-panel")
+    if not find():
+        with open(os.path.join(KEYCLOAK, "realm-koval.json"), encoding="utf-8") as f:
+            kc.admin("POST", "/clients", next(c for c in json.load(f)["clients"] if c["clientId"] == "koval-panel"))
+    client = find()[0]
+    if client.get("publicClient"):
+        sys.exit("koval: the client koval-panel in Keycloak has no secret (it is public); make it confidential")
+    at = "/clients/%s/client-secret" % client["id"]
+    print(kc.admin("GET", at).get("value") or kc.admin("POST", at)["value"])
+
+
+def person(session, server):
+    """GET /access/request of the server with the stored login: it names nobody's rights but one's own number."""
+    with open(session, encoding="utf-8") as f:
+        token = json.load(f)["access_token"]
+    request = urllib.request.Request(server + "/access/request", headers={"Authorization": "Bearer " + token})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(request, timeout=10) as r:
+        seen = json.load(r)
+    claims = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=" * (-len(token.split(".")[1]) % 4)))
+    name = claims.get("email") or claims.get("preferred_username") or claims.get("name") or ""
+    text = lambda t: "".join(c if c.isprintable() else "?" for c in str(t))
+    print("number=%s" % text(seen["number"]))
+    print("role=%s" % ("yes" if seen["has_role"] else "no"))
+    print("name=%s" % text(name)[:100])
+
+
 def provider_check(issuer):
     """What KOVAL's server needs of a provider, asked of the provider itself."""
     def get(url):
@@ -140,6 +175,6 @@ if __name__ == "__main__":
     command, rest = sys.argv[1], sys.argv[2:]
     try:
         {"kc-state": state, "kc-backup": backup, "kc-theme": theme, "config-set": config_set, "keys-state": keys_state,
-         "provider-check": provider_check, "token-admin": token_admin}[command](*rest)
+         "provider-check": provider_check, "kc-panel-secret": panel_secret, "person": person, "token-admin": token_admin}[command](*rest)
     except Exception as e:  # one line for the wizard, which says what to do about it
         sys.exit("koval: %s: %s" % (command, e))
