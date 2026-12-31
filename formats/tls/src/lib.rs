@@ -5,6 +5,9 @@
 //! safety rests on ML-KEM-768. A server that knows no ML-KEM gets P-384, and one that does not know that either
 //! gets no connection. TLS 1.2 has no hybrid: there it is P-384.
 //!
+//! Two exceptions take the old curves too, after all others: public files that are compared with a digest
+//! ([`config_for_downloads`]), and mail when the administrator says so ([`install`]).
+//!
 //! Every client is made with [`config`]. Clients that take only the default of the process (mail) call
 //! [`install`] first. No other provider is compiled in: a client that was forgotten stops with a panic in its
 //! first test, instead of falling back quietly.
@@ -26,8 +29,19 @@ static GROUPS: [&dyn SupportedKxGroup; 3] = [kx_group::SECP384R1MLKEM1024, kx_gr
 /// With the most common hybrid first, a server that knows it is not left with P-384 as the only share it can use.
 static GROUPS_FIXED_SHARES: [&dyn SupportedKxGroup; 3] = [kx_group::X25519MLKEM768, kx_group::SECP384R1MLKEM1024, kx_group::SECP384R1];
 
-fn provider(groups: &[&'static dyn SupportedKxGroup]) -> CryptoProvider {
-    CryptoProvider { kx_groups: groups.to_vec(), ..default_provider() }
+/// Whether X25519 and P-256 are taken from a server that knows nothing better.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OldCurves {
+    Refused,
+    Last,
+}
+
+fn provider(groups: &[&'static dyn SupportedKxGroup], old: OldCurves) -> CryptoProvider {
+    let mut kx_groups = groups.to_vec();
+    if old == OldCurves::Last {
+        kx_groups.extend([kx_group::X25519, kx_group::SECP256R1]);
+    }
+    CryptoProvider { kx_groups, ..default_provider() }
 }
 
 /// Key shares for the hybrids only. A server without them asks for P-384 in one more round trip; with a share of
@@ -48,11 +62,21 @@ impl KeyShareSelector for HybridShares {
 /// The settings of an HTTP client, for `use_preconfigured_tls` of `reqwest`: our key exchanges and Mozilla's list of
 /// certificate authorities. Made anew for each client, so that two clients share no sessions.
 pub fn config() -> ClientConfig {
-    trusting(RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() })
+    trusting(mozilla(), OldCurves::Refused)
 }
 
-fn trusting(roots: RootCertStore) -> ClientConfig {
-    let mut config = ClientConfig::builder_with_provider(Arc::new(provider(&GROUPS)))
+/// Like [`config`], but a server that knows only X25519 or P-256 is taken too: github.com was one on 31 Dec 2026.
+/// Only for public files whose digest is checked or written down, never for a token or anything private.
+pub fn config_for_downloads() -> ClientConfig {
+    trusting(mozilla(), OldCurves::Last)
+}
+
+fn mozilla() -> RootCertStore {
+    RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() }
+}
+
+fn trusting(roots: RootCertStore, old: OldCurves) -> ClientConfig {
+    let mut config = ClientConfig::builder_with_provider(Arc::new(provider(&GROUPS, old)))
         .with_safe_default_protocol_versions()
         .expect("the provider has suites for TLS 1.2 and 1.3")
         .with_root_certificates(roots)
@@ -63,10 +87,11 @@ fn trusting(roots: RootCertStore) -> ClientConfig {
     config
 }
 
-/// Makes our key exchanges the default of the process, for a library that takes no configuration of ours.
-pub fn install() {
+/// Makes our key exchanges the default of the process, for a library that takes no configuration of ours. The first
+/// call decides.
+pub fn install(old: OldCurves) {
     // An error means that it is there already.
-    let _ = provider(&GROUPS_FIXED_SHARES).install_default();
+    let _ = provider(&GROUPS_FIXED_SHARES, old).install_default();
 }
 
 /// For the messages of the server, which are English.
@@ -112,13 +137,13 @@ mod tests {
         (result, met)
     }
 
-    fn http() -> ClientConfig {
-        trusting(testing::roots())
+    fn http(old: OldCurves) -> ClientConfig {
+        trusting(testing::roots(), old)
     }
 
     /// As a library builds it from the default of the process.
-    fn mail() -> ClientConfig {
-        ClientConfig::builder_with_provider(Arc::new(provider(&GROUPS_FIXED_SHARES)))
+    fn mail(old: OldCurves) -> ClientConfig {
+        ClientConfig::builder_with_provider(Arc::new(provider(&GROUPS_FIXED_SHARES, old)))
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_root_certificates(testing::roots())
@@ -140,7 +165,7 @@ mod tests {
             (&[SECP384R1, SECP384R1MLKEM1024], NamedGroup::secp384r1MLKEM1024, false),
         ];
         for (known, used, again) in cases {
-            let (result, met) = meet(http(), Peer::start(known, Version::Any));
+            let (result, met) = meet(http(OldCurves::Refused), Peer::start(known, Version::Any));
             result.unwrap();
             assert_eq!((met.used, met.asked_again), (Some(used), again), "{known:?}");
             assert_eq!(met.offered, [NamedGroup::secp384r1MLKEM1024, NamedGroup::X25519MLKEM768, NamedGroup::secp384r1]);
@@ -158,7 +183,7 @@ mod tests {
             (&[SECP384R1], NamedGroup::secp384r1),
         ];
         for (known, used) in cases {
-            let (result, met) = meet(mail(), Peer::start(known, Version::Any));
+            let (result, met) = meet(mail(OldCurves::Refused), Peer::start(known, Version::Any));
             result.unwrap();
             assert_eq!(met.used, Some(used), "{known:?}");
         }
@@ -166,7 +191,7 @@ mod tests {
 
     #[test]
     fn a_server_with_old_curves_only_is_refused() {
-        for config in [http(), mail()] {
+        for config in [http(OldCurves::Refused), mail(OldCurves::Refused)] {
             for version in [Version::Any, Version::Tls12] {
                 let (result, met) = meet(config.clone(), Peer::start(&[group::X25519, group::SECP256R1], version));
                 let e = result.unwrap_err();
@@ -177,9 +202,30 @@ mod tests {
     }
 
     #[test]
+    fn old_curves_are_the_last_choice_where_they_are_allowed() {
+        use group::*;
+        let cases: [(&[_], _); 5] = [
+            (&[X25519, SECP256R1], NamedGroup::X25519),
+            (&[SECP256R1], NamedGroup::secp256r1),
+            (&[X25519, SECP256R1, SECP384R1], NamedGroup::secp384r1),
+            (&[X25519, SECP256R1, X25519MLKEM768], NamedGroup::X25519MLKEM768),
+            (&[X25519, SECP384R1MLKEM1024], NamedGroup::secp384r1MLKEM1024),
+        ];
+        for config in [http(OldCurves::Last), mail(OldCurves::Last)] {
+            for (known, used) in cases {
+                let (result, met) = meet(config.clone(), Peer::start(known, Version::Any));
+                result.unwrap();
+                assert_eq!(met.used, Some(used), "{known:?}");
+            }
+        }
+        let offered = |c: ClientConfig| c.crypto_provider().kx_groups.len();
+        assert_eq!((offered(config()), offered(config_for_downloads())), (3, 5));
+    }
+
+    #[test]
     fn a_server_of_tls_1_2_gets_p_384() {
         let known = [group::X25519MLKEM768, group::X25519, group::SECP256R1, group::SECP384R1];
-        for config in [http(), mail()] {
+        for config in [http(OldCurves::Refused), mail(OldCurves::Refused)] {
             let (result, met) = meet(config, Peer::start(&known, Version::Tls12));
             result.unwrap();
             assert_eq!(met.used, Some(NamedGroup::secp384r1));
@@ -196,8 +242,8 @@ mod tests {
 
     #[test]
     fn mail_finds_ours_as_the_default_of_the_process() {
-        install();
-        install();
+        install(OldCurves::Refused);
+        install(OldCurves::Last);
         let names: Vec<_> = CryptoProvider::get_default().unwrap().kx_groups.iter().map(|g| g.name()).collect();
         assert_eq!(names, [NamedGroup::X25519MLKEM768, NamedGroup::secp384r1MLKEM1024, NamedGroup::secp384r1]);
     }

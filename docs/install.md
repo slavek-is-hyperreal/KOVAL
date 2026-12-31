@@ -242,7 +242,10 @@ Browsers of the last years know X25519MLKEM768 or P-384, so people notice nothin
 ([roles.md](roles.md), with examples for Keycloak and Google). Without it the server works with the `KOVAL_OIDC_*`
 settings. After a change of the file: `systemctl reload koval`; a file with a mistake changes nothing.
 The `KOVAL_SMTP_*` settings in the same place switch on mail to administrators about requests for access.
-The mail server must know one of the key exchanges [above](#the-web-server-in-front).
+The mail server must know one of the key exchanges [above](#the-web-server-in-front). Gmail, Office 365, Fastmail,
+Amazon SES, OVH, Interia and Onet did on 31 December 2026; `smtp.wp.pl` and `poczta.o2.pl` knew only P-256. For such a
+server there is `KOVAL_SMTP_OLD_CURVES=1`: whoever records the connection today may read the password of the mailbox once
+such a curve is broken, so use a mailbox that serves nothing else.
 
 ## Restarts and updates
 

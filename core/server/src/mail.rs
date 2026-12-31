@@ -98,6 +98,7 @@ pub struct Settings {
     security: Security,
     login: Option<(String, PathBuf)>,
     ca_file: Option<PathBuf>,
+    old_curves: koval_tls::OldCurves,
     from: String,
     to: Vec<String>,
     per_hour: i64,
@@ -119,7 +120,7 @@ impl Settings {
             return Err(text!("KOVAL_SMTP_PASSWORD is not a setting: write the password into a file and name it in KOVAL_SMTP_PASSWORD_FILE"));
         }
         let Some(host) = get("KOVAL_SMTP_HOST") else {
-            return match ["KOVAL_SMTP_PORT", "KOVAL_SMTP_SECURITY", "KOVAL_SMTP_USER", "KOVAL_SMTP_PASSWORD_FILE", "KOVAL_SMTP_CA_FILE", "KOVAL_MAIL_FROM", "KOVAL_MAIL_TO"]
+            return match ["KOVAL_SMTP_PORT", "KOVAL_SMTP_SECURITY", "KOVAL_SMTP_USER", "KOVAL_SMTP_PASSWORD_FILE", "KOVAL_SMTP_CA_FILE", "KOVAL_SMTP_OLD_CURVES", "KOVAL_MAIL_FROM", "KOVAL_MAIL_TO"]
                 .into_iter()
                 .find(|k| get(k).is_some())
             {
@@ -170,12 +171,18 @@ impl Settings {
                 .filter(|l| *l == Lang::ENGLISH || crate::LANGUAGES.files().iter().any(|(code, _)| *code == l.code()))
                 .ok_or_else(|| wrong("KOVAL_MAIL_LANG"))?,
         };
+        let old_curves = match get("KOVAL_SMTP_OLD_CURVES").as_deref() {
+            None | Some("0") => koval_tls::OldCurves::Refused,
+            Some("1") => koval_tls::OldCurves::Last,
+            Some(_) => return Err(wrong("KOVAL_SMTP_OLD_CURVES")),
+        };
         let settings = Settings {
             host,
             port,
             security,
             login,
             ca_file: get("KOVAL_SMTP_CA_FILE").map(PathBuf::from),
+            old_curves,
             from,
             to,
             per_hour,
@@ -192,7 +199,7 @@ impl Settings {
 
     /// Checks the certificate against Mozilla's list, or against the operator's own file alone.
     fn encryption(&self) -> Result<TlsParameters, Text> {
-        koval_tls::install();
+        koval_tls::install(self.old_curves);
         let builder = TlsParameters::builder(self.host.clone());
         let builder = match &self.ca_file {
             None => builder.certificate_store(CertificateStore::WebpkiRoots),
@@ -505,7 +512,7 @@ fn explain(code: &str) -> Text {
     let why = match why {
         "timeout" => text!("the mail server did not answer in time"),
         "tls" => text!("the certificate of the mail server was refused"),
-        "no-common" => text!("the mail server knows none of the key exchanges KOVAL accepts (SecP384r1MLKEM1024, X25519MLKEM768, P-384)"),
+        "no-common" => text!("the mail server knows none of the key exchanges KOVAL accepts (SecP384r1MLKEM1024, X25519MLKEM768, P-384); KOVAL_SMTP_OLD_CURVES=1 allows it the old ones"),
         "not-offered" => text!("the mail server does not offer it"),
         "" | "broken" => text!("the connection broke or could not be made"),
         number => text!("the mail server answered {number}", number),
@@ -653,7 +660,7 @@ done"#;
         fn acceptor(&self, name: &str) -> TlsAcceptor {
             let cert = CertificateDer::from_pem_file(self.0.join(format!("{name}.pem"))).unwrap();
             let key = PrivateKeyDer::from_pem_file(self.0.join(format!("{name}.key"))).unwrap();
-            koval_tls::install();
+            koval_tls::install(koval_tls::OldCurves::Refused);
             let provider = tokio_rustls::rustls::crypto::CryptoProvider::get_default().unwrap().clone();
             let config = ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(vec![cert], key).unwrap();
             TlsAcceptor::from(Arc::new(config))
@@ -1090,6 +1097,7 @@ done"#;
             ("KOVAL_SMTP_PASSWORD_FILE", "/only/file"),
             ("KOVAL_SMTP_PASSWORD", "in-the-open"),
             ("KOVAL_SMTP_CA_FILE", "/does/not/exist"),
+            ("KOVAL_SMTP_OLD_CURVES", "yes"),
             ("KOVAL_SMTP_CA_FILE", "/dev/null"),
             ("KOVAL_MAIL_FROM", ""),
             ("KOVAL_MAIL_FROM", "KOVAL <koval@example.org>"),
