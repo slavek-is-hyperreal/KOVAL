@@ -51,6 +51,7 @@ tr:hover  { background-color: #263445; }
       <box bind-show="screen=plugins"><text class="dim" style="margin-left: 2;">@t_plugins@</text></box>
       <box bind-show="screen=computers"><text class="dim" style="margin-left: 2;">@t_computers@</text></box>
       <box bind-show="screen=report"><text class="dim" style="margin-left: 2;">@t_report@</text></box>
+      <box bind-show="screen=notices"><text class="dim" style="margin-left: 2;">@t_notices@</text></box>
       <box bind-show="screen=root"><text class="dim" style="margin-left: 2;">@t_root@</text></box>
       <text class="dim" bind-show="authed=false" style="margin-left: 2;">hardware-aware builds</text>
     </box>

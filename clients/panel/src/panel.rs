@@ -10,6 +10,7 @@ pub mod approve;
 mod computers;
 pub mod guard;
 pub mod page;
+mod notices;
 mod plugins;
 mod report;
 mod root;
@@ -122,6 +123,7 @@ struct Inner {
     acts: acts::State,
     approve: approve::State,
     root: root::State,
+    notices: notices::State,
     plugins: plugins::State,
     computers: computers::State,
     report: report::State,
@@ -206,7 +208,7 @@ impl Panel {
         if all.len() >= MAX_SESSIONS && !all.contains_key(&id) {
             return None;
         }
-        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), guard: Default::default(), who: String::new(), asks: false, screen: String::new(), acts: Default::default(), approve: Default::default(), root: Default::default(), plugins: Default::default(), computers: Default::default(), report: Default::default(), task: Task::default() };
+        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), guard: Default::default(), who: String::new(), asks: false, screen: String::new(), acts: Default::default(), approve: Default::default(), root: Default::default(), notices: Default::default(), plugins: Default::default(), computers: Default::default(), report: Default::default(), task: Task::default() };
         let s = Arc::new(Session { id, inner: Arc::new(Mutex::new(inner)), refresh: Default::default() });
         all.insert(id, s.clone());
         Some(s)
@@ -347,6 +349,7 @@ impl Panel {
             i.account.other_language();
             let l = page::lang(&i);
             i.root.again(l);
+            i.notices.again(l);
             i.approve.again(l);
             i.report.again(l);
         }
@@ -454,7 +457,10 @@ impl Panel {
             i.account = account::State::new(me.is_admin).auditing(audits);
             i.guard = guard::State::new(&me.rights);
             i.who = view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 40);
-            i.asks = ["rights.grant", "admin.lock", "plugin.authorize", "plugin.remove", "policy.write"].iter().any(|a| me.rights.get(*a).is_some_and(|scope| scope == "all"));
+            // KOVAL names only what they have; `notice.lower` is about oneself.
+            let has = |a: &str| me.rights.get(a).is_some_and(|scope| scope != "none");
+            i.asks = acts::ACTS.iter().any(|a| has(a));
+            i.notices.may = has("notice.write");
         }
         self.take_place(s).await;
         // At once: what waits stands on the first look at the first screen.
@@ -529,9 +535,9 @@ impl Panel {
     }
 
     async fn load_jobs(&self, s: &Session) -> Res<()> {
-        let (jobs, unseen) = self.koval.jobs(&self.token(s).await?).await?;
+        let (jobs, unseen, acts) = self.koval.jobs(&self.token(s).await?).await?;
         let mut i = s.inner.lock().unwrap();
-        (i.jobs, i.root.unseen) = (jobs, unseen);
+        (i.jobs, i.root.unseen, i.notices.unseen) = (jobs, unseen, acts);
         Ok(())
     }
 

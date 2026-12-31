@@ -15,6 +15,8 @@ pub(super) struct Acts {
     pub root: Mutex<Vec<Value>>,
     /// Alice has added a computer that works.
     pub computer: Mutex<bool>,
+    /// Alice has a phone code that works.
+    pub phone: Mutex<bool>,
     pub slow_status_ms: Mutex<u64>,
 }
 
@@ -65,8 +67,9 @@ pub(super) fn routes() -> Router<Arc<World>> {
         .route("/factors", get(|State(w): W, h: HeaderMap| async move {
             user(&h).map(|u| {
                 let one = json!({"id": 3, "kind": "computer", "name": "laptop", "key": "ab12cd34", "made_at": "2026-12-20T10:00:00+00:00", "used_at": "2026-12-31T09:00:00+00:00", "works": true});
+                let all = [(*w.acts.computer.lock().unwrap(), one), (*w.acts.phone.lock().unwrap(), json!({"id": 4, "kind": "phone", "name": "phone", "key": null, "made_at": "2026-12-20T10:00:00+00:00", "used_at": null, "works": true}))].into_iter().filter(|f| f.0).map(|f| f.1).collect::<Vec<_>>();
                 Json(json!({"schema": 1, "address": "https://koval.example", "identity": "K7QM-2XRP-9ABT-WX4D", "phone_codes": true, "person": {"issuer": "https://id.example", "subject": format!("{u}-7")},
-                    "factors": if *w.acts.computer.lock().unwrap() { vec![one] } else { vec![] }}))
+                    "factors": all}))
             })
         }))
         .route("/admin/root-acts", get(|State(w): W, h: HeaderMap, uri: axum::http::Uri| async move {
@@ -81,7 +84,7 @@ pub(super) fn routes() -> Router<Arc<World>> {
         .route("/admin/root-acts/seen", post(|State(w): W, h: HeaderMap, Json(b): Json<Value>| async move {
             if let Err(e) = admin(&w, &h) { return e; }
             w.calls.lock().unwrap().push(format!("POST /admin/root-acts/seen {b}"));
-            if *w.acts.computer.lock().unwrap() { return refusal(403, "part"); }
+            if (*w.acts.computer.lock().unwrap() || *w.acts.phone.lock().unwrap()) && !approve::part_open(&w, &h) { return refusal(403, "part"); }
             let mut all = w.acts.root.lock().unwrap();
             all.retain(|a| !b["ids"].as_array().unwrap().contains(&a["id"]));
             Json(json!({"schema": 1, "unseen": all.len()})).into_response()
@@ -273,7 +276,7 @@ async fn what_root_did_is_told_until_it_is_read() {
     // With a computer only that puts it away, and the panel says so.
     *r.world.acts.computer.lock().unwrap() = true;
     let s = r.click(1, "x_seen", json!({"x_at": "3"})).await;
-    says(&s, "x_note", "koval admin root");
+    says(&s, "x_note", "koval unlock, then koval admin root");
     assert!(!s["x_can"].to_string().contains("seen"));
     assert_eq!(r.go(1, "builds").await["att"][0]["id"], "root", "it is told again");
     *r.world.acts.computer.lock().unwrap() = false;
@@ -321,7 +324,7 @@ async fn late_and_broken_answers_about_root_stay_where_they_belong() {
 #[tokio::test]
 async fn every_row_of_buttons_fits() {
     let row = buttons_of(&crate::pages::panel(), "x_view");
-    for can in [vec!["server", "prev", "next", "before", "after"], vec!["server", "prev", "before", "after", "seen"], vec!["server", "history"], vec!["acts", "computers_here"], vec!["server", "phone", "lock"], vec!["computers", "confirm"], vec!["computers", "remove"], vec!["home"], vec!["server", "prev", "next", "publishers", "policy"], vec!["server", "publishers", "policy", "import"], vec!["plugins", "prev", "next", "do"], vec!["publishers", "prev", "next", "revoke"], vec!["plugins", "every", "ask"], vec!["plugins", "import_yes"], vec!["do", "yes"], vec!["back"], vec!["acts", "prev", "refuse", "not_mine", "approve"], vec!["acts", "next", "refuse", "not_mine"], vec!["acts", "read"], vec!["server", "open"]] {
+    for can in [vec!["server", "prev", "next", "before", "after"], vec!["server", "prev", "before", "after", "seen"], vec!["server", "history"], vec!["server", "next", "seen", "ways"], vec!["server", "prev", "next", "seen"], vec!["server", "refresh", "open"], vec!["notices", "refresh"], vec!["acts", "computers_here"], vec!["server", "phone", "lock"], vec!["computers", "confirm"], vec!["computers", "remove"], vec!["home"], vec!["server", "prev", "next", "publishers", "policy"], vec!["server", "publishers", "policy", "import"], vec!["plugins", "prev", "next", "do"], vec!["publishers", "prev", "next", "revoke"], vec!["plugins", "every", "ask"], vec!["plugins", "import_yes"], vec!["do", "yes"], vec!["back"], vec!["acts", "prev", "refuse", "not_mine", "approve"], vec!["acts", "next", "refuse", "not_mine"], vec!["acts", "read"], vec!["server", "open"]] {
         let shown: Vec<String> = can.iter().map(|c| format!("x_can={c}")).collect();
         let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
         for polish in [false, true] {
@@ -401,8 +404,9 @@ async fn every_look_fits_the_screen() {
     fn rows(s: &Patch) -> usize {
         let of = |k: &str| s.get(k).and_then(|v| v.as_str()).filter(|t| !t.is_empty()).map(|t| crate::panel::page::fold(t, 76).len());
         let table = match s["x_table"].as_str() {
-            Some("menu") => 2 + s["x_rows"].as_array().unwrap().len(),
+            Some("menu" | "ways") => 2 + s["x_rows"].as_array().unwrap().len(),
             Some("") | None => 0,
+            Some("choices") => 13,
             Some(_) => 10,
         };
         let one = |k| of(k).unwrap_or(0);
@@ -425,6 +429,12 @@ async fn every_look_fits_the_screen() {
     looks.push(("root-release".into(), r.go(1, "root").await));
     looks.push(("root-text".into(), r.go(1, "x_after").await));
     looks.push(("root-text-2".into(), r.go(1, "x_next").await));
+    // Everything that an administrator has not looked at.
+    *r.world.notices.acts.lock().unwrap() = vec![super::notices::act(1, "plugin.authorize", "c 0.1.0", false, &long), super::notices::act(2, "notice.lower", "notice acts", true, "text")];
+    looks.push(("fit-notices".into(), r.go(1, "notices").await));
+    looks.push(("fit-notices-2".into(), r.go(1, "x_next").await));
+    looks.push(("fit-notice-ways".into(), r.go(1, "x_ways").await));
+    looks.push(("fit-notice-way".into(), r.go(1, "x_pick:access").await));
     r.world.acts.root.lock().unwrap().clear();
     looks.push(("root-nothing".into(), r.go(1, "root").await));
     *r.world.fail_change.lock().unwrap() = true;
@@ -435,6 +445,9 @@ async fn every_look_fits_the_screen() {
     *r.world.acts.root.lock().unwrap() = vec![root_act(1, "plugin.authorize", "c 0.1.0", Some("0.1.0"), "t"), root_act(3, "admin.lock", "konto 9 \"oidc:carol\"", None, &long)];
     looks.push(("pl-root-release".into(), r.go(1, "root").await));
     looks.push(("pl-root-text".into(), r.go(1, "x_after").await));
+    looks.push(("pl-fit-notices".into(), r.go(1, "notices").await));
+    looks.push(("pl-fit-notice-ways".into(), r.go(1, "x_ways").await));
+    looks.push(("pl-fit-notice-way".into(), r.go(1, "x_pick:access").await));
     looks.push(("pl-builds-attention".into(), r.go(1, "builds").await));
     r.go(1, "server").await;
     looks.push(("pl-menu".into(), r.now(1)));
@@ -453,6 +466,13 @@ async fn every_look_fits_the_screen() {
             assert!(words.chars().count() <= 36, "{name}: cut on a phone: {words}");
         }
         look(name, s);
+        // Its second column is 60 wide, and a cell is cut without a sign.
+        if s["x_table"] == "ways" || s["x_table"] == "choices" {
+            for row in s["x_rows"].as_array().unwrap() {
+                let words = row["cells"][1]["t"].as_str().or(row["cells"][1].as_str()).unwrap();
+                assert!(words.chars().count() <= 60, "{name}: cut: {words}");
+            }
+        }
         if s["screen"] != "builds" {
             assert!(rows(s) <= 19, "{name}: {} rows", rows(s));
         }

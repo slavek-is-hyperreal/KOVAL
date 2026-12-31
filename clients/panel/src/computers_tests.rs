@@ -13,7 +13,7 @@ pub(super) fn routes() -> Router<Arc<World>> {
             return super::acts::refusal(403, "place");
         }
         match what {
-            "SETUP" => (StatusCode::CREATED, Json(json!({"schema": 1, "setup": 77, "secret": SECRET, "otpauth": format!("otpauth://totp/KOVAL?secret={SECRET}"), "until": "2026-12-31T10:10:00+00:00"}))).into_response(),
+            "SETUP" => (StatusCode::CREATED, Json(json!({"schema": 1, "setup": "0a1b2c", "secret": SECRET, "otpauth": format!("otpauth://totp/KOVAL?secret={SECRET}"), "until": "2026-12-31T10:10:00+00:00"}))).into_response(),
             "CONFIRM" => (StatusCode::CREATED, Json(json!({"schema": 1, "id": 9}))).into_response(),
             _ => StatusCode::NO_CONTENT.into_response(),
         }
@@ -73,7 +73,7 @@ async fn a_phone_is_set_up_and_its_secret_leaves_with_the_screen() {
     r.click(1, "x_phone_code", json!({"x_once": "ABCD-EFGH"})).await;
     let s = r.click(1, "x_confirm", json!({"x_code": "123456"})).await;
     says(&s, "x_head", "Your phone code works");
-    assert_eq!(calls(&r, "CONFIRM"), [r#"CONFIRM {"phone":"123456","setup":77}"#]);
+    assert_eq!(calls(&r, "CONFIRM"), [r#"CONFIRM {"phone":"123456","setup":"0a1b2c"}"#]);
 }
 
 #[tokio::test]

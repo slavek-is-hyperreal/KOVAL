@@ -20,7 +20,8 @@ own token** and answers with a state patch. The page decides nothing.
 | Plugins (administrators) | The plugins with their state, which one builds which language, what reads the finished programs, where SWARog comes from, and what fails now. One plugin whole: what it may do, what KOVAL found, what is new, its files. Import, throw away and switch off happen at once; letting in, blocking, removing, revoking a publisher and the policy are only asked for. A publisher is added with `koval`, where its file is |
 | Report of a build | From the page of a build: whether the program fits the processor, what SWARog replaced and which places it could not, which files nobody read, which plugins took part (a blocked one first), and options that may help |
 | Approvals | The dangerous acts that this person asked for in the panel ([frontends.md](frontends.md)): what each does, that nothing has happened yet, the command `koval approve NUMBER`, and how it ended, without a refresh. The panel holds no key of a person |
-| What root did | Each act of root past the administrators ([emergency.md](emergency.md)), whole, page by page; those of one release as one entry. It can be put away only after its last page was on the screen; whoever has added a computer puts it away there (`koval unlock`, `koval admin root`) |
+| What root did | Each act of root past the administrators ([emergency.md](emergency.md)), whole, page by page; those of one release as one entry. It can be put away only after its last page was on the screen; whoever has a second factor opens the administrator's part first, on this screen with a phone code or with `koval unlock` and `koval admin root` |
+| Notices (administrators) | What this person has not looked at yet ([notices.md](notices.md)): dangerous acts of any administrator, and notices, in one text page by page. "I have read it" puts away only what stood there to its end, each notice with the number it counted; whoever has a second factor opens the administrator's part first, on the same screen. `How I am told`: every reason and its way, whether the server sends mail, and to which address. More counts at once; less of a reason that is told at once is only asked for, and changes nothing before it is approved |
 | Accounts (administrators) | The users and service accounts that have signed in, and a live break-glass token (`GET /admin/tokens`): block with a second confirmation, restore a blocked account |
 
 Webhooks and accounts are loaded when the screen is opened, after a change and on `Refresh`; they are not
@@ -46,7 +47,7 @@ Rules (from [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server)), and wh
 
 ## What waits for you
 
-Above the list of builds stand, one line each: acts of root that this person has not seen, acts that wait for their
+Above the list of builds stand, one line each: acts of root that this person has not seen, how many dangerous acts of any administrator they have not looked at, acts that wait for their
 approval, and how others ended, until the person has opened them. A line opens its screen.
 
 - **A link `?act=NUMBER`** (six digits, given on by OxiTerm) is looked up after the sign-in and starts nothing. For the number of
@@ -59,6 +60,7 @@ approval, and how others ended, until the person has opened them. A line opens i
   through the panel. The word and a new code count only after the last page of the text was on the screen, for just the text that stood there.
   A text with signs that the panel cannot show is not shown at all and cannot be approved there. No code is kept or logged.
 - A key that KOVAL does not know takes nothing away: the panel goes on as one without a key.
+- Right after its start KOVAL takes no signed request for about ten seconds. The panel then says how many are left; a code that was typed is still good.
 
 - `Polski` / `English` in the top line changes the language of the screens that have two; the older ones (one build, webhooks, install
   codes, accounts) are English.
@@ -156,7 +158,9 @@ Needs an OxiTerm with the `<table>` element (OxiUI stage U.Table, December 2026)
   An administrator, too, sees only their own builds here; those of others: `koval job list --all`.
 - A webhook or account list shows at most 200 rows (`koval webhook list`, `koval token list` show all).
 - The webhook and account screens are checked by tests against a fake KOVAL and fake OxiTerm, and the page by
-  `oxiterm-cli check`; not yet by eye in a terminal or a browser, nor against a real KOVAL.
+  `oxiterm-cli check`; not yet by eye in a terminal or a browser.
+- The sign-in, the phone code, the administrator's part, acts, notices and a panel with a wrong key are tested with the real server
+  (`clients/cli/tests/computer_server/panel.rs`): there only OxiTerm and the identity provider are stand-ins. No real phone was used.
 - The screens of the event log were checked by eye in a browser and in an 80x24 SSH terminal with the keyboard alone, against a real KOVAL
   server with a stand-in identity provider.
 - The other screens were checked by eye in a browser (OxiTerm web client) and in an 80x24 SSH terminal, with a sample API and

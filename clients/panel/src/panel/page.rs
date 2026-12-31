@@ -5,6 +5,7 @@
 
 use super::account::Screen;
 use super::{Inner, Panel, Res, Session};
+use crate::api::Refusal;
 use crate::view::{clean, patch, Patch};
 use koval_client::lang::plain::{invisible, is_seen_whole};
 use koval_client::lang::Lang;
@@ -28,7 +29,7 @@ const SOFT: char = '\u{1}';
 /// screen is opened: a late look must not lie down on another screen.
 #[derive(Default)]
 pub struct Sheet {
-    /// Which table stands there: `menu`, `acts`, `plugins`, `publishers`, `computers`, or none.
+    /// Which table stands there: `menu`, `acts`, `plugins`, `publishers`, `computers`, `choices`, `ways`, or none.
     pub table: &'static str,
     pub rows: Vec<Value>,
     pub head: String,
@@ -117,6 +118,8 @@ pub struct Pages {
     at: usize,
     /// The furthest page that was on the screen.
     seen: usize,
+    /// On which page each part of the text ends.
+    ends: Vec<usize>,
 }
 
 /// A text of KOVAL that a person is to read before they decide, as it is drawn:
@@ -129,20 +132,32 @@ pub fn whole(text: &str) -> Option<String> {
 
 impl Pages {
     pub fn new(text: &str, lines: usize) -> Pages {
-        // The marks that hold a word of a stranger in its place are not drawn.
-        let text: String = text.chars().filter(|c| !invisible(*c) || *c == '\n').collect();
-        let mut all: Vec<(String, char)> = Vec::new();
-        for paragraph in text.split('\n') {
-            let folded = fold(paragraph, WIDTH);
-            let last = folded.len() - 1;
-            all.extend(folded.into_iter().enumerate().map(|(n, l)| {
-                let end = if n < last && l.ends_with(' ') { SOFT } else { '\n' };
-                (if l.is_empty() { " ".into() } else { l }, end)
-            }));
+        Pages::of(&[text.to_string()], lines)
+    }
+
+    /// Several texts under each other, a blank line between them; of each it is
+    /// known whether it stood there to its end.
+    pub fn of(texts: &[String], lines: usize) -> Pages {
+        let (mut all, mut ends) = (Vec::<(String, char)>::new(), Vec::new());
+        for text in texts {
+            if !all.is_empty() {
+                all.push((" ".into(), '\n'));
+            }
+            // The marks that hold a word of a stranger in its place are not drawn.
+            let text: String = text.chars().filter(|c| !invisible(*c) || *c == '\n').collect();
+            for paragraph in text.split('\n') {
+                let folded = fold(paragraph, WIDTH);
+                let last = folded.len() - 1;
+                all.extend(folded.into_iter().enumerate().map(|(n, l)| {
+                    let end = if n < last && l.ends_with(' ') { SOFT } else { '\n' };
+                    (if l.is_empty() { " ".into() } else { l }, end)
+                }));
+            }
+            ends.push((all.len() - 1) / lines);
         }
         let page = |p: &[(String, char)]| p.iter().flat_map(|(l, end)| l.chars().chain([*end])).collect::<String>().trim_end_matches(['\n', SOFT]).to_string();
         let pages = all.chunks(lines).map(page).collect();
-        Pages { pages, at: 0, seen: 0 }
+        Pages { pages, at: 0, seen: 0, ends }
     }
 
     pub fn text(&self) -> String {
@@ -161,6 +176,16 @@ impl Pages {
     /// Every page was on the screen.
     pub fn read(&self) -> bool {
         self.seen + 1 >= self.pages.len()
+    }
+
+    /// The furthest page that was on the screen.
+    pub fn seen(&self) -> usize {
+        self.seen
+    }
+
+    /// The parts of [`Self::of`] that stood on the screen to their end.
+    pub fn ended(&self) -> Vec<usize> {
+        self.ends.iter().enumerate().filter(|(_, page)| **page <= self.seen).map(|(n, _)| n).collect()
     }
 
     pub fn buttons(&self, can: &mut Vec<&'static str>) {
@@ -198,6 +223,20 @@ impl In {
         if self.polish() { &both.pl } else { &both.en }
     }
 
+    /// Why KOVAL refused, where the reason has nothing to do with what was asked:
+    /// the signature of the request, or too many tries. Else as [`Self::trouble`].
+    pub fn why(self, no: &Refusal) -> String {
+        self.say(match no.reason.as_str() {
+            // Of the signature, before anybody looked at the rest; a code in the request is still good.
+            "wait" if no.body["wait"].is_u64() => text!("KOVAL has just started, and takes this in {seconds} seconds. Nothing was done and no code was used; press again then.", seconds = no.body["wait"].as_u64().unwrap_or(60)),
+            "clock" => text!("The clock of this panel and that of KOVAL differ too much. Tell the administrator of the server."),
+            "proof" => text!("KOVAL does not take the signature of this panel; perhaps its address was changed. Nothing was done. Sign out and in again."),
+            "crowded" => text!("Too many tries in your name within a minute. Were they not yours? Then somebody else is signed in as you."),
+            "unavailable" => text!("This server takes no phone codes now; its administrator finds the reason in its log."),
+            _ => return self.trouble(&no.e),
+        })
+    }
+
     /// An error of a call, for a person.
     pub fn trouble(self, e: &KovalError) -> String {
         let code = e.code.code();
@@ -223,12 +262,12 @@ pub fn moment(t: &str) -> String {
 }
 
 pub fn is_action(a: &str) -> bool {
-    matches!(a, "lang" | "server" | "acts" | "root" | "plugins" | "computers" | "report") || a.starts_with("x_") || a.starts_with("att:")
+    matches!(a, "lang" | "server" | "acts" | "root" | "notices" | "plugins" | "computers" | "report") || a.starts_with("x_") || a.starts_with("att:")
 }
 
 /// Changes something in KOVAL: one at a time.
 pub fn changes(a: &str) -> bool {
-    matches!(a, "x_seen" | "x_yes" | "x_ask" | "x_read" | "x_open" | "x_approve" | "x_refuse" | "x_not_mine" | "x_revoke" | "x_phone_code" | "x_confirm" | "x_remove")
+    matches!(a, "x_seen" | "x_yes" | "x_ask" | "x_read" | "x_open" | "x_approve" | "x_refuse" | "x_not_mine" | "x_revoke" | "x_phone_code" | "x_confirm" | "x_remove") || a.starts_with("x_set:")
 }
 
 impl Panel {
@@ -243,6 +282,7 @@ impl Panel {
             Screen::Server => super::server::sheet(&i).patch(),
             Screen::Acts => super::acts::sheet(&i).patch(),
             Screen::Root => super::root::sheet(&i).patch(),
+            Screen::Notices => super::notices::sheet(&i).patch(),
             Screen::Computers => super::computers::sheet(&i).patch(),
             Screen::Report => super::report::sheet(&i).patch(),
             Screen::Plugins => super::plugins::sheet(&i).patch(),
@@ -271,11 +311,13 @@ impl Panel {
             }
             "acts" => Ok(self.open_acts(s).await),
             "root" => Ok(self.open_root(s, false).await),
+            "notices" => Ok(self.open_notices(s).await),
             "computers" => Ok(self.open_computers(s, None).await),
             "report" => Ok(self.open_report(s).await),
             "plugins" => Ok(self.open_plugins(s, None).await),
             a if a.starts_with("att:") => match a.strip_prefix("att:").unwrap_or("") {
                 "root" => Ok(self.open_root(s, false).await),
+                "notices" => Ok(self.open_notices(s).await),
                 "acts" => Ok(self.open_acts(s).await),
                 "import" => Ok(self.open_plugins(s, None).await),
                 id => Ok(self.open_wish(s, id).await),
@@ -283,7 +325,8 @@ impl Panel {
             _ => match screen {
                 Screen::Server => Ok(self.server(s, action).await),
                 Screen::Acts => Ok(self.acts(s, action, state).await),
-                Screen::Root => Ok(self.root(s, action, state.get("x_at").map_or("", String::as_str)).await),
+                Screen::Root => Ok(self.root(s, action, state).await),
+                Screen::Notices => Ok(self.notices(s, action, state).await),
                 Screen::Computers => Ok(self.computers(s, action, state).await),
                 Screen::Report => Ok(self.report(s, action).await),
                 Screen::Plugins => Ok(self.plugins(s, action, state).await),
@@ -337,6 +380,22 @@ mod tests {
         assert!(soft.split([' ', '\n']).all(|w| w.chars().count() <= NARROW));
         let bare = |s: &str| s.replace([' ', '\n'], "");
         assert!(bare(hard) == bare(&text) && bare(soft) == bare(&text));
+    }
+
+    #[test]
+    fn of_several_texts_each_has_its_own_end() {
+        let text = |lines: usize| vec!["line"; lines].join("\n");
+        // Lines 0 to 3, 5 to 13, 15.
+        let mut p = Pages::of(&[text(4), text(9), text(1)], 5);
+        assert_eq!(p.ended(), [0]);
+        p.turn(true);
+        assert_eq!(p.ended(), [0], "the second goes on");
+        p.turn(true);
+        assert_eq!(p.ended(), [0, 1]);
+        p.turn(true);
+        p.turn(false);
+        assert!(p.ended() == [0, 1, 2] && p.read());
+        assert!(Pages::of(&[], 5).ended().is_empty() && Pages::of(&[], 5).is_empty());
     }
 
     #[test]

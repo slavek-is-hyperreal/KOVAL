@@ -3,7 +3,7 @@
 KOVAL tells its administrators when something happens that they should know of. **Each administrator decides for themselves, reason by reason**, how: at once by mail, in the daily summary, only
 in the panel and in `koval`, or never. Nobody can set it for somebody else, root neither: root only sets the mail server as a whole.
 
-**State: `koval` and mail do all of this today; the panel's screens for it follow.**
+**State: mail, `koval` and the [panel](panel.md) (`More`, `Notices`) do all of this today.**
 
 ```bash
 koval admin notices                     # what you have not looked at yet
@@ -30,7 +30,7 @@ Ways: `now`, `daily`, `panel`, `never`; `access` has `invited` too.
   sign-in would first of all make you deaf. More is set at once.
 - **A change is told once in the old way**, so that you hear of one that you did not make. When it was approved as a dangerous act it comes as you are told of those, if that is sooner; it is still one letter.
 - **The event log keeps everything**, whatever is set here.
-- **A dangerous act stays in `koval` and in the panel until you have looked at it yourself**, also with all notices off. `koval` says so after every command.
+- **A dangerous act stays in `koval` and in the panel until you have looked at it yourself**, also with all notices off. `koval` says so after every command, the panel above the list of builds.
 
 ## Mail
 

@@ -4,6 +4,7 @@
 use super::{blocking, By, Panel, Res, Session};
 use crate::api::Refusal;
 use crate::view::{self, clean, patch, Patch};
+use koval_client::client::Signer;
 use koval_client::{ApiClient, ErrorCode, KovalError, StaticToken};
 use schema::{TokenRecord, WebhookRecord};
 use std::collections::HashMap;
@@ -33,6 +34,7 @@ pub(super) enum Screen {
     Server,
     Acts,
     Root,
+    Notices,
     Plugins,
     Computers,
     Report,
@@ -165,22 +167,45 @@ impl Session {
 
 impl Panel {
     /// One call of koval-client with this session's own token.
-    pub(super) async fn ask<T: Send + 'static>(&self, s: &Session, f: impl FnOnce(&ApiClient) -> Res<T> + Send + 'static) -> Res<T> {
+    pub(super) async fn ask<T: Send + 'static>(&self, s: &Session, f: impl Fn(&ApiClient) -> Res<T> + Send + Sync + 'static) -> Res<T> {
+        // Only with the open part. KOVAL refuses everything signed with one that
+        // has ended, so it is asked first, for nothing; not when it has just taken
+        // the key, because it counts requests by the minute.
+        let (open, sure) = {
+            let mut i = s.inner.lock().unwrap();
+            i.approve.expire();
+            (i.approve.part.is_some(), i.approve.is_sure())
+        };
+        if open && !sure {
+            self.look_at_part(s).await?;
+        }
+        let (f, signer) = (Arc::new(f), self.signer(s, By::Administrator));
+        let signed = signer.is_some();
+        let got = self.ask_with(s, signer, f.clone()).await;
+        if signed && sure && got.as_ref().is_err_and(|e| e.code == ErrorCode::Forbidden) {
+            self.look_at_part(s).await?;
+            // It has ended since. Nothing was done, so it is asked again without.
+            if s.inner.lock().unwrap().approve.part.is_none() {
+                return self.ask_with(s, None, f).await;
+            }
+        }
+        got
+    }
+
+    /// Asks KOVAL for nothing with the key of the part, which is forgotten when it
+    /// has ended. An error: the sign-in is over.
+    pub(super) async fn look_at_part(&self, s: &Session) -> Res<()> {
+        match self.act(s, By::Person, reqwest::Method::GET, "/acts", None).await {
+            Err(no) if no.e.http_status == Some(401) => Err(*no.e),
+            _ => Ok(()),
+        }
+    }
+
+    async fn ask_with<T: Send + 'static>(&self, s: &Session, signer: Option<Arc<dyn Signer>>, f: Arc<impl Fn(&ApiClient) -> Res<T> + Send + Sync + 'static>) -> Res<T> {
         let token = self.token(s).await?;
         let url = self.koval.base().to_string();
         let unwritten = Arc::<std::sync::atomic::AtomicBool>::default();
         let flag = unwritten.clone();
-        // Only with the open part. KOVAL refuses everything signed with one that
-        // has ended, so it is asked first, for nothing.
-        s.inner.lock().unwrap().approve.expire();
-        if s.inner.lock().unwrap().approve.part.is_some() {
-            if let Err(no) = self.act(s, By::Person, reqwest::Method::GET, "/acts", None).await {
-                if no.e.http_status == Some(401) {
-                    return Err(*no.e);
-                }
-            }
-        }
-        let signer = self.signer(s, By::Administrator);
         let got = blocking(move || {
             let c = ApiClient::new(Some(url), &StaticToken(Some(token)))?.noting(flag);
             f(&if let Some(key) = signer { c.signed_by(key) } else { c })
@@ -191,6 +216,13 @@ impl Panel {
             s.inner.lock().unwrap().account.unwritten = true;
         }
         got
+    }
+
+    /// One's own second factors: never signed, because it takes no part, and
+    /// unsigned KOVAL does not count it.
+    pub(super) async fn factors(&self, s: &Session) -> Res<koval_client::client::FactorsView> {
+        let (token, url) = (self.token(s).await?, self.koval.base().to_string());
+        blocking(move || ApiClient::new(Some(url), &StaticToken(Some(token)))?.factors()).await.map_err(plain)
     }
 
     pub(super) async fn account(self: &Arc<Self>, s: &Arc<Session>, action: &str, state: &HashMap<String, String>) -> Res<Patch> {

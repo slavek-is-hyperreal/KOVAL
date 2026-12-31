@@ -119,13 +119,14 @@ impl Koval {
         }
     }
 
-    /// One's own builds, and how many acts of root this person has not seen: no
-    /// word of it means none.
-    pub async fn jobs(&self, token: &str) -> Result<(Vec<JobSummary>, u64), KovalError> {
+    /// One's own builds, and how many acts of root and how many dangerous acts of
+    /// administrators this person has not looked at: no word of it means none.
+    pub async fn jobs(&self, token: &str) -> Result<(Vec<JobSummary>, u64, u64), KovalError> {
         let r = check(self.http.get(format!("{}/jobs", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await?;
-        let unseen = r.headers().get("koval-root-acts").and_then(|v| v.to_str().ok()?.parse().ok()).unwrap_or(0);
+        let count = |name: &str| r.headers().get(name).and_then(|v| v.to_str().ok()?.parse().ok()).unwrap_or(0);
+        let (root, acts) = (count("koval-root-acts"), count("koval-acts-unseen"));
         let body = whole(r, ONE).await?;
-        serde_json::from_slice(&body).map(|jobs| (jobs, unseen)).map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("unexpected answer: {e}")))
+        serde_json::from_slice(&body).map(|jobs| (jobs, root, acts)).map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("unexpected answer: {e}")))
     }
 
     /// A call whose refusal has a word for programs (`docs/frontends.md`), signed when there is a key.
