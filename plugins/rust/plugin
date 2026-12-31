@@ -2,7 +2,7 @@
 # The program that KOVAL starts in the build machine: `/koval/plugin build`
 # (formats/plugin/PROTOCOL.md). It turns the request into cargo's arguments and
 # the files that build.sh beside it reads, runs that, and says how it ended.
-import json, os, subprocess, sys
+import json, os, shutil, subprocess, sys
 
 
 class Unknown(Exception):
@@ -63,16 +63,34 @@ def files(request):
     return {"env": [f"{k}={v}" for k, v in sorted(env.items())], "args": cargo(request), "collect": collect}, words(request, "out")
 
 
+def clear(path):
+    """Takes away what lies there: a file, a link (never what it leads to) or a folder."""
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        os.remove(path)
+
+
 def answer(out, ended, text=None, **args):
     said = {"protocol": 0, "status": ended}
     if text:
         said["message"] = {"text": text, "args": args}
-    # The project's own programs may have left something under this name.
+    # The project's own programs may have left anything under these names.
+    if os.path.islink(out) or not os.path.isdir(out):
+        clear(out)
+        os.makedirs(out)
     path = os.path.join(out, ".koval-answer.json")
-    if os.path.lexists(path):
-        os.remove(path)
+    clear(path)
     with open(path, "x", encoding="utf-8") as f:
         json.dump(said, f)
+
+
+def build(script, env):
+    """Runs the build. In the machine it is alone with its processes: when it
+    ends, the kernel ends all that it started, so nothing of the project runs
+    while the answer is written. (Making that room needs root, which tests are not.)"""
+    alone = ["unshare", "--pid", "--fork", "--kill-child", "--mount-proc"] if os.geteuid() == 0 else []
+    return subprocess.run([*alone, "/bin/bash", script], env=env).returncode
 
 
 def main():
@@ -90,7 +108,7 @@ def main():
         with open(os.path.join(ctl, name), "w", encoding="utf-8", errors="surrogateescape") as f:
             f.write("".join(i + "\0" for i in items))
     script = os.path.join(os.path.dirname(os.path.realpath(__file__)), "build.sh")
-    status = subprocess.run(["/bin/bash", script], env=dict(os.environ, OUT=out, KOVAL_CTL=ctl)).returncode
+    status = build(script, dict(os.environ, OUT=out, KOVAL_CTL=ctl))
     if status == 0:
         answer(out, "done")
         return 0

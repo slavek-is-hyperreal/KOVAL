@@ -46,7 +46,9 @@ def main():
     said = {"protocol": 0, "status": "failed" if wrong else "done"}
     if wrong:
         said["message"] = {"text": wrong[0], "args": wrong[1]}
-    with open(os.path.join(request["out"], ".koval-answer.json"), "w", encoding="utf-8") as f:
+    # A new file, never one that is there. (Nothing of a project runs in this build. A plugin that starts programs of the
+    # project ends all of them first: PROTOCOL.md, "Programs of the project".)
+    with open(os.path.join(request["out"], ".koval-answer.json"), "x", encoding="utf-8") as f:
         json.dump(said, f)
     return 1 if wrong else 0
 

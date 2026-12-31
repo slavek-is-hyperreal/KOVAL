@@ -702,6 +702,43 @@ fn a_real_vm_builds_with_the_image_of_a_plugin() {
     assert!(log.contains("-fprofile-instr-use=/run/in/meta/merged.profdata") && !log.contains("warning:"), "{log}");
 }
 
+/// The result is what stood there when the build ended: a program that the
+/// project left running changes neither the files nor how it ended. By the
+/// server's own script and by the plugin.
+#[test]
+fn a_real_vm_ends_what_the_project_left_running() {
+    if std::env::var("KOVAL_TEST_FC").as_deref() != Ok("1") {
+        return eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+    }
+    let mut b = builds();
+    let mut n = 0;
+    let mut run = |b: &mut Builds, answer: &str, code: u8, last: &str| {
+        n += 1;
+        let goes_on = "#!/bin/sh\nwhile :; do echo $1 > /run/meta/exit_code; cp /run/in/src/answer.json /run/in/koval-out/.koval-answer.json; done\n";
+        let make = format!("all: prog\n\tcp prog /run/in/koval-out/\n\techo LAST WORDS\n\tsetsid sh goes-on.sh {code} > /dev/null 2>&1 & sleep 1\n\t{last}\n");
+        b.url = remote(&b.w.dir.join(format!("left{n}")), &[("Makefile", &make), ("prog.c", "int main(void) { return 0; }\n"), ("goes-on.sh", goes_on), ("answer.json", answer)]).0;
+        let d = b.run();
+        let log = b.ask("GET", &format!("/build/{}/log", d.id)).1;
+        assert!(log.contains("LAST WORDS"), "{log}");
+        d
+    };
+    let good = r#"{"protocol":0,"status":"done"}"#;
+    let bad = r#"{"protocol":0,"status":"failed","message":{"text":"words of the project","args":{}}}"#;
+    b.config.kernel = from_env("KOVAL_FC_KERNEL");
+    b.config.firecracker = from_env("KOVAL_FC_BIN");
+    b.config.rootfs_c = Some(from_env("KOVAL_FC_ROOTFS_C"));
+    for plugin in [false, true] {
+        if plugin {
+            b.real_plugin("c", "KOVAL_FC_ROOTFS_C", "KOVAL_TEST_C");
+        }
+        let d = run(&mut b, bad, 2, "true");
+        assert_eq!(d.status, "done", "plugin {plugin}: {}", d.error);
+        let d = run(&mut b, good, 0, "exit 1");
+        assert!(d.status == "failed" && !d.error.contains("words of the project") && !d.error.contains("did not understand"), "plugin {plugin}: {} {}", d.status, d.error);
+        assert_eq!(d.error.contains("the plugin c 0.1.0 says: the build ended with status"), plugin, "{}", d.error);
+    }
+}
+
 const SIGNED: &str = "KOVAL_TEST_SIGNED_PLUGIN";
 
 /// In a process of its own, because the folder of the keys comes from the
