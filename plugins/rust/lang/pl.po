@@ -71,3 +71,9 @@ msgstr "cargo nie zbudowało projektu"
 
 msgid "the build ended with status {status}"
 msgstr "budowanie skończyło się kodem {status}"
+
+msgid "runs the program of this plugin"
+msgstr "uruchamia program tej wtyczki"
+
+msgid "runs the build script"
+msgstr "uruchamia skrypt budowania"

@@ -14,7 +14,7 @@ fn request() -> Request<'static> {
 const ANNA: Person = Person { issuer: "https://id.example/realms/koval", subject: "1c9d" };
 
 fn approve() -> Act<'static> {
-    Act::Approve { wish: "482913", person: ANNA, snapshot: sha384(b"snapshot"), en: "Authorize doctor 0.1.0", pl: "Dopuść doctor 0.1.0" }
+    Act::Approve { wish: "482913", person: ANNA, snapshot: sha384(b"snapshot"), lang: "en", text: "Authorize doctor 0.1.0" }
 }
 
 fn confirm(k: &FactorKey, text: &str, act: &Act, now: i64) -> Result<KeyId, Refusal> {
@@ -267,23 +267,23 @@ fn the_kinds_never_mix() {
 #[test]
 fn an_act_proof_is_for_one_act_and_server() {
     let k = key(1);
-    let text = k.sign_act(&approve(), SERVER, NOW).unwrap();
-    let p = ActProof::read(&text).unwrap();
+    let proof = k.sign_act(&approve(), SERVER, NOW).unwrap();
+    let p = ActProof::read(&proof).unwrap();
     assert_eq!(p.key_id(), k.id());
-    assert_eq!(confirm(&k, &text, &approve(), NOW), Ok(k.id()));
-    let Act::Approve { wish, person, snapshot, en, pl } = approve() else { unreachable!() };
+    assert_eq!(confirm(&k, &proof, &approve(), NOW), Ok(k.id()));
+    let Act::Approve { wish, person, snapshot, lang, text } = approve() else { unreachable!() };
     for (what, other) in [
-        ("wish", Act::Approve { wish: "482914", person, snapshot, en, pl }),
-        ("issuer", Act::Approve { wish, person: Person { issuer: "https://other.example", ..person }, snapshot, en, pl }),
-        ("subject", Act::Approve { wish, person: Person { subject: "1c9e", ..person }, snapshot, en, pl }),
-        ("snapshot", Act::Approve { wish, person, snapshot: sha384(b"other"), en, pl }),
-        ("English text", Act::Approve { wish, person, snapshot, en: "Authorize doctor 0.1.1", pl }),
-        ("Polish text", Act::Approve { wish, person, snapshot, en, pl: "Dopuść doctor 0.1.1" }),
-        ("texts changed round", Act::Approve { wish, person, snapshot, en: pl, pl: en }),
+        ("wish", Act::Approve { wish: "482914", person, snapshot, lang, text }),
+        ("issuer", Act::Approve { wish, person: Person { issuer: "https://other.example", ..person }, snapshot, lang, text }),
+        ("subject", Act::Approve { wish, person: Person { subject: "1c9e", ..person }, snapshot, lang, text }),
+        ("snapshot", Act::Approve { wish, person, snapshot: sha384(b"other"), lang, text }),
+        ("text", Act::Approve { wish, person, snapshot, lang, text: "Authorize doctor 0.1.1" }),
+        ("language", Act::Approve { wish, person, snapshot, lang: "pl", text }),
+        ("language and text changed round", Act::Approve { wish, person, snapshot, lang: text, text: lang }),
         ("show", Act::ShowText { wish, person }),
         ("open", Act::OpenPart { person, level: Level::Full, session: k.id() }),
     ] {
-        assert_eq!(confirm(&k, &text, &other, NOW), Err(Refusal::Signature), "{what}");
+        assert_eq!(confirm(&k, &proof, &other, NOW), Err(Refusal::Signature), "{what}");
         assert_eq!(p.signed_at(k.public_key(), &other, SERVER), Err(Refusal::Signature), "{what}");
     }
     let used = memory();
@@ -326,19 +326,19 @@ fn an_act_proof_works_once() {
 #[test]
 fn no_proof_of_an_act_that_is_no_act() {
     let k = key(1);
-    let text = k.sign_act(&approve(), SERVER, NOW).unwrap();
-    let Act::Approve { wish, person, snapshot, en, pl } = approve() else { unreachable!() };
+    let proof = k.sign_act(&approve(), SERVER, NOW).unwrap();
+    let Act::Approve { wish, person, snapshot, lang, text } = approve() else { unreachable!() };
     let long = "x".repeat(MAX_SHOWN + 1);
     for bad in [
-        Act::Approve { wish: "", person, snapshot, en, pl },
-        Act::Approve { wish, person, snapshot, en: "", pl },
-        Act::Approve { wish, person, snapshot, en, pl: "" },
-        Act::Approve { wish, person, snapshot, en: &long, pl },
+        Act::Approve { wish: "", person, snapshot, lang, text },
+        Act::Approve { wish, person, snapshot, lang: "", text },
+        Act::Approve { wish, person, snapshot, lang, text: "" },
+        Act::Approve { wish, person, snapshot, lang, text: &long },
         Act::ShowText { wish, person: Person { subject: "", ..person } },
         Act::OpenPart { person: Person { issuer: "", ..person }, level: Level::Full, session: k.id() },
     ] {
         assert!(k.sign_act(&bad, SERVER, NOW).is_err());
-        assert_eq!(confirm(&k, &text, &bad, NOW), Err(Refusal::Malformed));
+        assert_eq!(confirm(&k, &proof, &bad, NOW), Err(Refusal::Malformed));
     }
 }
 
@@ -538,9 +538,9 @@ fn proofs_of_another_implementation_hold() {
     let a = &v["acts"];
     let person = Person { issuer: &s(&a["issuer"]), subject: &s(&a["subject"]) };
     let session = KeyId(crate::unhex(&s(&a["session"])).unwrap().try_into().unwrap());
-    let (wish, en, pl) = (s(&a["wish"]), s(&a["en"]), s(&a["pl"]));
+    let (wish, lang, text) = (s(&a["wish"]), s(&a["lang"]), s(&a["text"]));
     for (name, act) in [
-        ("approve", Act::Approve { wish: &wish, person, snapshot: sha384(s(&a["snapshot"]).as_bytes()), en: &en, pl: &pl }),
+        ("approve", Act::Approve { wish: &wish, person, snapshot: sha384(s(&a["snapshot"]).as_bytes()), lang: &lang, text: &text }),
         ("show", Act::ShowText { wish: &wish, person }),
         ("open", Act::OpenPart { person, level: Level::ReadOnly, session }),
     ] {

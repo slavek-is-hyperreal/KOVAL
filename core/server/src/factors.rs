@@ -379,19 +379,20 @@ fn database(e: rusqlite::Error) -> Text {
     text!("the database failed: {why}", why = e)
 }
 
-/// What a computer signs for this; `None`: nothing can be signed, because no
+/// What a computer may have signed for this: an approval in either language, as
+/// the person has read it in one. Empty when nothing can be signed, because no
 /// text was shown yet.
-fn signed_act<'a>(what: &Confirm<'a>) -> Option<Act<'a>> {
+fn signed_acts<'a>(what: &Confirm<'a>) -> Vec<Act<'a>> {
     let (wish, person) = (what.wish, Person { issuer: what.issuer, subject: what.subject });
-    Some(match what.purpose {
-        Purpose::Show => Act::ShowText { wish, person },
-        Purpose::Refuse => Act::Refuse { wish, person },
-        Purpose::Disown => Act::Disown { wish, person },
+    match what.purpose {
+        Purpose::Show => vec![Act::ShowText { wish, person }],
+        Purpose::Refuse => vec![Act::Refuse { wish, person }],
+        Purpose::Disown => vec![Act::Disown { wish, person }],
         Purpose::Approve { digest, en, pl } => {
-            let snapshot = koval_provenance::unhex(digest.strip_prefix("sha384:")?)?.try_into().ok()?;
-            Act::Approve { wish, person, snapshot, en, pl }
+            let snapshot: Option<[u8; 48]> = digest.strip_prefix("sha384:").and_then(koval_provenance::unhex).and_then(|b| b.try_into().ok());
+            snapshot.into_iter().flat_map(|snapshot| [("en", en), ("pl", pl)].map(|(lang, text)| Act::Approve { wish, person, snapshot, lang, text })).collect()
         }
-    })
+    }
 }
 
 impl Factors for Service {
@@ -400,7 +401,7 @@ impl Factors for Service {
         if !works(tx, what.person, &self.name)? {
             return Ok(Err(NoProof::NoFactor));
         }
-        let (Ok(read), Some(act)) = (ActProof::read(text), signed_act(what)) else { return Ok(Err(NoProof::Wrong)) };
+        let Ok(read) = ActProof::read(text) else { return Ok(Err(NoProof::Wrong)) };
         let known: Option<(i64, Vec<u8>)> = tx
             .query_row(
                 "SELECT id, public_key FROM factors WHERE key_id = ?1 AND person = ?2 AND kind = 'computer' AND removed_at IS NULL AND address = ?3",
@@ -409,6 +410,8 @@ impl Factors for Service {
             )
             .optional()?;
         let Some((id, public_key)) = known else { return Ok(Err(NoProof::Wrong)) };
+        // Which of them it is, before anything is used up.
+        let Some(act) = signed_acts(what).into_iter().find(|a| read.signed_at(&public_key, a, &self.name).is_ok()) else { return Ok(Err(NoProof::Wrong)) };
         let now = crate::clock::unix_now();
         self.parts.note_time(tx, now)?;
         match read.verify(&public_key, &act, &self.name, now, &*self.parts.proofs_of(what.person)) {
@@ -424,6 +427,10 @@ impl Factors for Service {
 
     fn works(&self, conn: &Connection, person: i64) -> Result<bool, rusqlite::Error> {
         works(conn, person, &self.name)
+    }
+
+    fn in_use(&self, conn: &Connection, person: i64) -> Result<bool, rusqlite::Error> {
+        in_use(conn, person, &self.name)
     }
 
     fn blocked(&self, person: i64) {
@@ -645,6 +652,21 @@ pub fn works(conn: &Connection, person: i64, address: &str) -> Result<bool, rusq
     conn.query_row("SELECT COUNT(*) > 0 FROM factors WHERE person = ?1 AND removed_at IS NULL AND address = ?2", params![person, address], |r| r.get(0))
 }
 
+/// Without use for so long, a computer does not say any more that its owner is
+/// still there.
+const LATELY_S: i64 = 30 * 24 * 3600;
+
+/// Whether such a computer was added or used lately (opening a part and
+/// confirming count). A clock that was wrong makes this too strict or too
+/// kind for a while; the next use of a computer puts it right.
+pub fn in_use(conn: &Connection, person: i64, address: &str) -> Result<bool, rusqlite::Error> {
+    conn.query_row(
+        "SELECT COUNT(*) > 0 FROM factors WHERE person = ?1 AND removed_at IS NULL AND address = ?2 AND IFNULL(used_at, made_at) > ?3",
+        params![person, address, crate::clock::unix_now() - LATELY_S],
+        |r| r.get(0),
+    )
+}
+
 /// Removes one's own factor; its public key stays, for proofs that are kept.
 /// Parts that were opened with it close at their next request.
 pub fn remove(conn: &Connection, person: i64, id: i64, address: &str) -> Result<(), No> {
@@ -657,7 +679,7 @@ pub fn remove(conn: &Connection, person: i64, id: i64, address: &str) -> Result<
     if worked && !works(&tx, person, address)? {
         let admin: bool = tx.query_row("SELECT COUNT(*) > 0 FROM act_people WHERE person = ?1 AND admin = 1", [person], |r| r.get(0))?;
         let (issuer, _) = self::person(&tx, person)?;
-        if admin && crate::acts::accounts::remaining(&tx, &issuer, person, &|tx, id| works(tx, id, address))?.is_empty() {
+        if admin && crate::acts::accounts::remaining(&tx, &issuer, person, &|tx, id| in_use(tx, id, address))?.is_empty() {
             return Err(No::Last);
         }
     }

@@ -542,8 +542,10 @@ const MAX_IMAGE_MANIFEST: u64 = 1 << 20;
 
 /// Reads the plugin manifest out of the squashfs image with `unsquashfs`
 /// (nothing from the guest is used). The image of the server's settings is
-/// trusted; one that came with a plugin is read in a sandbox. `Ok(None)` when
-/// the image has no SWARog, or its compilers load no passes. Cached per (path, size, mtime).
+/// trusted; one that came with a plugin is read in a sandbox, after it was
+/// compared with the plugin's manifest. `Ok(None)` when the image has no SWARog,
+/// or its compilers load no passes. Cached per (path, size, mtime), and that of a
+/// plugin per digest: the first look hashes the whole image.
 pub fn plugin_identity<'a>(image: impl Into<crate::sandbox::Image<'a>>) -> Result<Option<PluginIdentity>, String> {
     let crate::sandbox::Image { path: rootfs, of_plugin, passes } = image.into();
     if !passes {
@@ -557,10 +559,14 @@ pub fn plugin_identity<'a>(image: impl Into<crate::sandbox::Image<'a>>) -> Resul
     type Key = (std::path::PathBuf, u64, std::time::SystemTime);
     type Entries = BTreeMap<String, (Key, Option<PluginIdentity>)>;
     static CACHE: OnceLock<Mutex<Entries>> = OnceLock::new();
-    let m = std::fs::metadata(rootfs).map_err(|e| format!("{}: {}", rootfs.display(), e))?;
-    let key: Key = (rootfs.to_path_buf(), m.len(), m.modified().map_err(|e| e.to_string())?);
+    let (ks, key): (String, Key) = match of_plugin {
+        Some(sha384) => (format!("sha384:{sha384}"), (Default::default(), 0, std::time::UNIX_EPOCH)),
+        None => {
+            let m = std::fs::metadata(rootfs).map_err(|e| format!("{}: {}", rootfs.display(), e))?;
+            (rootfs.to_string_lossy().to_string(), (rootfs.to_path_buf(), m.len(), m.modified().map_err(|e| e.to_string())?))
+        }
+    };
     let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
-    let ks = rootfs.to_string_lossy().to_string();
     if let Some((k, v)) = cache.lock().unwrap().get(&ks) {
         if *k == key {
             return Ok(v.clone());
@@ -570,8 +576,11 @@ pub fn plugin_identity<'a>(image: impl Into<crate::sandbox::Image<'a>>) -> Resul
         .into_iter()
         .find(|p| Path::new(p).is_file())
         .ok_or("unsquashfs (squashfs-tools) is needed on the host to read the SWARog manifest of the build image")?;
-    let found = if of_plugin {
-        crate::plugins::store::file_of_image(tool, rootfs, IMAGE_MANIFEST, MAX_IMAGE_MANIFEST).map_err(|e| format!("the image of a plugin: {}", e.said().en))?
+    let found = if let Some(sha384) = of_plugin {
+        crate::plugins::store::file_of_image(tool, rootfs, sha384, IMAGE_MANIFEST, MAX_IMAGE_MANIFEST).map_err(|e| match e {
+            crate::plugins::Refused::Modified => String::from(crate::plugins::build::Stop::from(e)),
+            e => format!("the image of a plugin: {}", e.said().en),
+        })?
     } else {
         let out = std::process::Command::new(tool)
             .arg("-cat")
@@ -584,7 +593,7 @@ pub fn plugin_identity<'a>(image: impl Into<crate::sandbox::Image<'a>>) -> Resul
     let v: Option<PluginIdentity> = found
         .map(|text| serde_json::from_slice(&text).map_err(|e| format!("build image {}: bad {}: {}", rootfs.display(), IMAGE_MANIFEST, e)))
         .transpose()?;
-    if let Some(id) = v.as_ref().filter(|_| of_plugin) {
+    if let Some(id) = v.as_ref().filter(|_| of_plugin.is_some()) {
         id.check().map_err(|what| format!("the image of a plugin: its {IMAGE_MANIFEST} has no plain {what}"))?;
     }
     cache.lock().unwrap().insert(ks, (key, v.clone()));

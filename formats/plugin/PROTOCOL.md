@@ -79,6 +79,15 @@ These names in `out` have a meaning for the core and are no part of the result:
 | `.koval-downloads` | what a failed CMake build wanted to fetch, for the core's suggestions |
 | `.koval-swarog/` | the reports of the SWARog pass, one JSON file for each module |
 
+### Programs of the project
+
+A build runs programs of the project (`Makefile`, `build.rs`), and they may leave others running. The answer is the
+plugin's own word, so a plugin ends them all before it writes it, and writes it as a new file: whatever lies under that name
+is taken away first, a folder too, and no link is followed. The easiest way is a process namespace, in which the
+kernel ends everything with the first process: `unshare --pid --fork --kill-child --mount-proc PROGRAM`
+(`plugins/c/plugin`). When `entry` has ended, the core's start script ends all that still runs, and only
+then reads the exit status and packs the files.
+
 ## The command `scan`
 
 A scanner gets the finished files of one build, in a machine of its own, after

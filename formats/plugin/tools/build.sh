@@ -55,10 +55,14 @@ if missing:
 tools = [{"name": n, "version": wanted[n][0], "purpose": wanted[n][1]} for n in sorted(wanted)]
 json.dump(tools, open(sys.argv[4], "w", encoding="utf-8"), indent=1)
 PY
+# Every package of the image, also those that nobody has a purpose for.
+install -m 644 "$WORK/packages.txt" "$SRC/data/packages.txt"
 python3 -I - "$PLUGIN/manifest.json" "$PUBLISHER" "$SRC/manifest.json" <<'PY'
 import json, sys
 manifest, publisher = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:3])
 manifest["publisher"] = publisher["id"]
+# The list of the packages is made here, so it is named here.
+manifest["files"].append({"path": "data/packages.txt", "role": "data"})
 json.dump(manifest, open(sys.argv[3], "w", encoding="utf-8"), indent=2, ensure_ascii=False)
 PY
 install -m 644 "$PLUGIN"/docs/*.md "$SRC/docs/"

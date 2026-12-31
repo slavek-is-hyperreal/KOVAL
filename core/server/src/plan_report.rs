@@ -288,6 +288,30 @@ fn warnings(job: &Job, plan: &planning::Plan) -> Vec<String> {
     w
 }
 
+/// What becomes of compiler flags in the project's own cargo configuration:
+/// cargo takes `RUSTFLAGS` or them, never both (The Cargo Book, "Configuration",
+/// `build.rustflags`). The commit is in the cache key, so they are too.
+fn cargo_flags(plan: &planning::Plan, build_dir: &Path) -> Option<String> {
+    if FlagKind::of(&plan.language) != FlagKind::RustFlags {
+        return None;
+    }
+    // A folder of the checkout, not a link to somewhere else.
+    if !std::fs::symlink_metadata(build_dir.join(".cargo")).is_ok_and(|m| m.is_dir()) {
+        return None;
+    }
+    let file = [".cargo/config", ".cargo/config.toml"].into_iter().find(|f| {
+        let read = crate::worker::read_project_file(&build_dir.join(f)).ok().flatten();
+        let Some(config) = read.and_then(|t| toml::from_str::<toml::Table>(&t).ok()) else { return false };
+        let has = |t: Option<&toml::Value>| t.is_some_and(|t| t.get("rustflags").is_some());
+        has(config.get("build")) || config.get("target").and_then(|t| t.as_table()).is_some_and(|t| t.values().any(|t| has(Some(t))))
+    })?;
+    Some(if plan.rustflags.is_empty() {
+        format!("this build gets no compiler flags from KOVAL, so cargo uses the rustflags of the project's {file}")
+    } else {
+        format!("the rustflags in the project's {file} have no effect: cargo uses the flags of KOVAL instead. Put them into [[rules]] of koval.toml")
+    })
+}
+
 /// Failures of the build that the checkout already shows, by the checks the
 /// worker runs after planning: the dependency fetch's lockfile policy (Rust)
 /// and the flag syntax of the guest environment (C/C++). A cache hit reaches
@@ -317,6 +341,7 @@ pub fn describe(
 ) -> Result<BuildPlan, String> {
     let mut all_warnings = if cache.status == "hit" { Vec::new() } else { certain_failures(plan, build_dir) };
     all_warnings.extend(warnings(job, plan));
+    all_warnings.extend(cargo_flags(plan, build_dir));
     let build_system = plan.backend.build_system(&plan.detection);
     let image = plan.in_vm.then(|| plan.tool_versions.as_deref().and_then(crate::provenance::image_digests)).flatten().map(|d| {
         let digest = |name: &str| d.iter().find(|(n, _)| n == name).and_then(|(_, set)| set.get("sha256")).cloned().unwrap_or_default();

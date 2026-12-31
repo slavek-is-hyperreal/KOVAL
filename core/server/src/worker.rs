@@ -259,6 +259,7 @@ fn run_job(
         backend,
         detection,
         mut vm_cfg,
+        demands,
         c_flags,
         swarog: swarog_plan,
         ext_link,
@@ -353,17 +354,18 @@ fn run_job(
         }
     };
 
+    // The point of no return: a cancel that came first wins, and so does a
+    // stricter policy. `Err`: why the job ends here.
+    let begin_commit = || -> Result<(), String> {
+        let conn = conn_mutex.lock().unwrap();
+        demands.still_enough(&conn)?;
+        if live.begin_commit() { Ok(()) } else { Err(CANCELLED_MSG.to_string()) }
+    };
+
     if cacheable {
-        let cached = {
-            let conn = conn_mutex.lock().unwrap();
-            let found = lookup_cached_artifact(&conn, job.token_id, &cache_key);
-            if found.is_some() {
-                crate::plugins::run::take_from_cache(&conn, job.token_id, &cache_key, &job.id)?;
-            }
-            found
-        };
-        if let Some((cached_path, cached_sha, cached_meta)) = cached {
-            let cached_meta = crate::suggest::for_job(cached_meta, &job);
+        let look = |conn: &Connection| lookup_cached_artifact(conn, job.token_id, &cache_key);
+        let cached = look(&conn_mutex.lock().unwrap());
+        if let Some((cached_path, cached_sha, _)) = cached {
             // Serve a copy under this job's own id: every request has its own
             // job and archive. The build metadata goes with it.
             let archive_path = artifacts_dir.join(format!("{}.tar.gz", job.id));
@@ -371,11 +373,22 @@ fn run_job(
             // not get a fresh signature. On a mismatch the job is built again
             // (and its artifact replaces the cache entry).
             let intact = std::fs::copy(&cached_path, &archive_path).is_ok() && archive_matches(&archive_path, &cached_sha);
-            if intact {
-                // Point of no return: from here the job is signed and finishes.
-                if !live.begin_commit() {
+            // Only a copy that is good makes this a result of the plugins behind
+            // it; under one lock with another look, so that a block comes
+            // before or stops the job.
+            let hit = {
+                let conn = conn_mutex.lock().unwrap();
+                let same = look(&conn).filter(|(path, sha, _)| intact && *path == cached_path && *sha == cached_sha);
+                if same.is_some() {
+                    crate::plugins::run::take_from_cache(&conn, job.token_id, &cache_key, &job.id)?;
+                }
+                same
+            };
+            if let Some((_, _, cached_meta)) = hit {
+                let cached_meta = crate::suggest::for_job(cached_meta, &job);
+                if let Err(why) = begin_commit() {
                     std::fs::remove_file(&archive_path).ok();
-                    return fail_job(CANCELLED_MSG);
+                    return fail_job(&why);
                 }
                 live.set_phase("sign");
                 crate::logbook::note(&conn_mutex.lock().unwrap(), "cache.hit", Some(&job.id), None, None);
@@ -386,6 +399,8 @@ fn run_job(
                 cleanup_job_dirs(&build_dir, &meta_dir);
                 return finish_job_done(conn_mutex, &job, &archive_path, file_size, cached_sha, None, cached_meta.as_deref());
             }
+            // Nothing of it stays when the build then fails.
+            std::fs::remove_file(&archive_path).ok();
         }
     }
 
@@ -412,6 +427,10 @@ fn run_job(
     let mut unfinished = false;
     let archive_path = if in_vm {
         let stored = vm_cfg.plugin.as_ref().map(|p| p.stored());
+        let sha384 = match vm_cfg.plugin.as_ref().map(|p| p.sha384(conn_mutex)).transpose() {
+            Ok(s) => s,
+            Err(e) => return fail_job(&String::from(e)),
+        };
         let vm = VmJob {
             job: &job,
             build_dir: &build_dir,
@@ -431,7 +450,7 @@ fn run_job(
             time_travel: time_travel.as_ref(),
             ext_link: ext_link.as_ref(),
             rootfs: match &stored {
-                Some(path) => crate::sandbox::Image { path, of_plugin: true, passes: vm_cfg.passes() },
+                Some(path) => crate::sandbox::Image { path, of_plugin: sha384.as_deref(), passes: vm_cfg.passes() },
                 None => (&vm_cfg.rootfs).into(),
             },
             fetch: &fetch,
@@ -486,9 +505,9 @@ fn run_job(
 
     // Point of no return: a cancel that came first wins (the artifact is
     // removed, nothing is signed, cached or stored); later ones are refused.
-    if !live.begin_commit() {
+    if let Err(why) = begin_commit() {
         std::fs::remove_file(&archive_path).ok();
-        return fail_job(CANCELLED_MSG);
+        return fail_job(&why);
     }
     live.set_phase("sign");
 
@@ -625,6 +644,8 @@ pub(crate) fn swarog_plan<'a>(
         match swarog::plugin_identity(rootfs) {
             Ok(p) => p,
             Err(e) if policy.enable == Enable::On => return Err(e),
+            // Not "it has none": this image is not the authorized one.
+            Err(e) if e.starts_with(crate::plugins::build::CODE) => return Err(e),
             Err(e) => {
                 eprintln!("SWARog unavailable for job {}: {}", job.id, e);
                 None

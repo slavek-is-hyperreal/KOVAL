@@ -1,5 +1,6 @@
 {
   "packages": {
-    "gcc-14": "C compiler"
+    "gcc-14": "C compiler",
+    "python3": "runs the program of this plugin"
   }
 }

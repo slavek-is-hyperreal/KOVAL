@@ -147,6 +147,10 @@ msgid "Asks for: {permission}, because: {why}"
 msgstr "Prosi o: {permission}, bo: {why}"
 
 #: clients/cli/src/adminplugin.rs
+msgid "Files, with the size in bytes and the SHA-384:"
+msgstr "Pliki, z rozmiarem w bajtach i skrótem SHA-384:"
+
+#: clients/cli/src/adminplugin.rs
 msgid "Its record breaks a rule of this version of KOVAL, so it cannot be shown."
 msgstr "Jej zapis łamie regułę tej wersji KOVAL-a, więc nie da się go pokazać."
 
@@ -285,6 +289,10 @@ msgstr "Coś się w międzyczasie zmieniło. Nic nie zrobiono; teraz tekst brzmi
 #: clients/cli/src/approve.rs
 msgid "nothing was done; ask again: koval approve {number}"
 msgstr "nic nie zrobiono; spróbuj ponownie: koval approve {number}"
+
+#: clients/cli/src/approve.rs
+msgid "the server's text holds characters that cannot be seen, or is empty. Nothing was signed and nothing was done; tell the server's administrator"
+msgstr "tekst serwera zawiera znaki, których nie widać, albo jest pusty. Nic nie zostało podpisane i nic się nie stało; powiedz o tym administratorowi serwera"
 
 #: clients/cli/src/approve.rs
 msgid "The request came from the address {address}."

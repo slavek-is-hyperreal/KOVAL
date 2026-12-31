@@ -1423,7 +1423,9 @@ fn holds(w: &mut World, kinds: &[(&str, usize)]) {
 }
 
 fn consent_text(w: &World, digest: &str) -> String {
-    english(&w.look(&acts::form(PLUGIN, digest, &consent()).unwrap()).unwrap())
+    let text = english(&w.look(&acts::form(PLUGIN, digest, &consent()).unwrap()).unwrap());
+    assert!(koval_lang::plain::is_seen_whole(&text), "nobody could approve it: {text:?}");
+    text
 }
 
 #[test]
@@ -1490,10 +1492,10 @@ fn every_import_looks_again() {
 #[test]
 fn the_consent_leaves_no_part_of_the_manifest_out() {
     const SHOWN: &[&str] = &[
-        "id", "version", "kind", "name", "summary", "publisher", "signers", "permissions", "sends_to", "resources", "language", "provides", "scanner", "api", "renderers", "entry", "commands", "settings",
+        "id", "version", "kind", "name", "summary", "publisher", "signers", "permissions", "sends_to", "resources", "language", "provides", "scanner", "api", "renderers", "entry", "commands", "settings", "files",
     ];
     // The form itself; the digest names them; words and drawings that decide nothing.
-    const NOT_SHOWN: &[&str] = &["format", "protocol", "created", "license", "files", "function", "hardware_profile_versions"];
+    const NOT_SHOWN: &[&str] = &["format", "protocol", "created", "license", "function", "hardware_profile_versions"];
     let examples: Value = serde_json::from_str(include_str!("../../../../formats/plugin/tests/samples/examples.json")).unwrap();
     for (name, m) in examples["manifests"].as_object().unwrap() {
         for field in m.as_object().unwrap().keys() {
@@ -1511,7 +1513,7 @@ fn the_consent_leaves_no_part_of_the_manifest_out() {
         }
     };
     let keyid = pairs()[0].ml.keyid();
-    said("c", &["It is a language", "4000 MiB of memory", "77 seconds", "i686-unknown-linux-gnu", "llvm-pass 19", "has the address GET /tools, for whoever has the rights: c.tool.read", keyid, "\"A publisher\"", "Nobody may use these actions of it: c.tool.read"], |m| {
+    said("c", &["It is a language", "MiB of them are its image", "The list: koval admin plugin show sha384:", "4000 MiB of memory", "77 seconds", "i686-unknown-linux-gnu", "llvm-pass 19", "has the address GET /tools, for whoever has the rights: c.tool.read", keyid, "\"A publisher\"", "Nobody may use these actions of it: c.tool.read"], |m| {
         m["resources"] = json!({"min_memory_mib": 4000, "default_timeout_secs": 77});
     });
     said("swarog", &["It is a compiler pass", "It is made for compilers with: llvm-pass 19, llvm-pass 23", "READS AND CHANGES YOUR SOURCE"], |_| {});

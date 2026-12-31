@@ -27,6 +27,7 @@ use koval_plugin_format::publisher::{Publishers, Purpose};
 use koval_provenance::keys::KeyState;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha384};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
@@ -709,9 +710,15 @@ fn can_be_made(sandbox: &Path) -> bool {
 /// What `tool` (unsquashfs) prints for the file `name` of the squashfs image
 /// `image`, which a publisher made: read in the sandbox. `None`: there is no
 /// such file in it. An image that cannot be read is an error.
-pub(crate) fn file_of_image(tool: &str, image: &Path, name: &str, most: u64) -> Result<Option<Vec<u8>>, Refused> {
-    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(image)?;
+pub(crate) fn file_of_image(tool: &str, image: &Path, sha384: &str, name: &str, most: u64) -> Result<Option<Vec<u8>>, Refused> {
+    let mut file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(image)?;
     if !file.metadata()?.is_file() {
+        return Err(Refused::Modified);
+    }
+    // The same open file is hashed and then read.
+    let mut sha = Sha384::new();
+    std::io::copy(&mut file, &mut sha)?;
+    if koval_provenance::hex(&sha.finalize()) != sha384 {
         return Err(Refused::Modified);
     }
     let path = format!("/proc/self/fd/{}", file.as_raw_fd());

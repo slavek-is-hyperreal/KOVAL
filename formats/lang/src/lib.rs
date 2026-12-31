@@ -29,6 +29,7 @@
 //! `tr!("{count} files in {dir}", count = n, dir)`.
 
 pub mod plain;
+pub mod unicode;
 
 use std::collections::HashMap;
 use std::fmt::Display;

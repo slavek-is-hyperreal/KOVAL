@@ -129,7 +129,7 @@ fn the_table_of_actions_is_the_one_of_the_design() {
         ("pair.create", "own", "-", "own", "own", false),
         ("pair.revoke", "own", "-", "own", "own", false),
         ("factor.read", "own all", "-", "-", "own", false),
-        ("factor.remove", "own", "-", "-", "own", false),
+        ("factor.remove", "own", "own", "own", "own", false),
         ("notice.write", "own", "-", "-", "own", false),
         ("invite.write", "all", "-", "-", "all", false),
         ("audit.read", "all", "-", "-", "all", false),

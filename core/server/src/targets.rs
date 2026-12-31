@@ -1,4 +1,6 @@
 pub const SUPPORTED_TARGETS: &[&str] = &[
+    // What a build without a target is for; named, it is that and nothing else.
+    "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
     "armv7-unknown-linux-gnueabihf",
     "x86_64-unknown-linux-musl",
@@ -45,6 +47,12 @@ mod tests {
     #[test]
     fn test_is_supported_aarch64() {
         assert!(is_supported("aarch64-unknown-linux-gnu"));
+    }
+
+    #[test]
+    fn test_is_supported_native() {
+        assert!(is_supported("x86_64-unknown-linux-gnu"));
+        assert!(linker_env_for_target("x86_64-unknown-linux-gnu").is_none());
     }
 
     #[test]

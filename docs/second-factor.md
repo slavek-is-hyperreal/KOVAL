@@ -26,6 +26,12 @@ seconds and goes on by itself.
 `koval computer list` shows your computers and says which one you sit at. You can have ten.
 `koval computer remove ID` takes one away, after `koval unlock`: a stolen sign-in alone cannot do it. If you have lost your
 only computer, add a new one with a new code and remove the lost one from there. The last one of the last administrator stays.
+Everybody who can add a computer can remove it, also without the role of an administrator.
+
+**Administrators who remain.** Before an administrator goes (their last computer is removed, or they are blocked), the server
+asks who else is there. Only another administrator counts who has used a computer here within 30 days: opened the
+administrator's part or approved something. Whoever was away longer loses nothing: their computer works, and with
+the next `koval unlock` they count again.
 
 ## The administrator's part
 
@@ -61,7 +67,8 @@ koval approve 482913 --refuse
 koval approve 482913 --not-mine    # you did not ask: everything of that program ends, and it cannot ask you for a day
 ```
 
-`koval approve` takes the text from the server itself and signs exactly what it has shown, in both languages. Read it: which
+`koval approve` takes the text from the server itself and signs exactly what it has shown, in the language in which
+it has shown it. A text with characters that cannot be seen is neither shown nor signed. Read it: which
 act, about whom, what cannot be undone. The word stands in the question and changes with the text. Enter alone does nothing.
 It asks for the password each time, also after `koval unlock`, so a program that uses your open part cannot approve anything.
 
@@ -124,6 +131,14 @@ sessions at the identity provider, or block the account.
 
 The [event log](log.md) keeps `factor.code`, `factor.code_tried`, `factor.code_foreign` and `factor.added` (`first` for the first one
 of a person: ask them whether it was them).
+
+**Blocking an administrator** (`koval token delete`, "Revoke" in the panel) depends on whether they have added a computer:
+
+- With a computer it is a dangerous act: `koval act ask admin.lock NUMBER`, and a person approves it with `koval approve`.
+- Without one, any other administrator who signs in blocks them at once, as every other account. So a server where nobody has
+  added a computer yet can still stop a stolen sign-in.
+- Never the last administrator, and never by a service account. Root can block everybody: `koval token delete NUMBER` with a
+  [break-glass token](auth-keycloak.md#break-glass-when-the-identity-provider-is-broken).
 
 A blocked account that nobody can unblock any more, because it was the only administrator's:
 

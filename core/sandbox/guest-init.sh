@@ -21,8 +21,9 @@ export OUT="$W/koval-out"; mkdir -p "$OUT"
 # costs the guest a VM exit: at full speed it slowed CPU work 2.4 times with
 # one vCPU (none measurable with two). When the copy falls behind, it skips
 # ahead and says so. The build never waits for it.
+# $1: where to begin; how far it came stands in a file.
 mirror() {
-    local pos=0 size stop=0
+    local pos=$1 size stop=0
     while :; do
         [ -e /tmp/koval-mirror-stop ] && stop=1
         size=$(stat -c %s "$L" 2>/dev/null || echo 0)
@@ -34,6 +35,7 @@ mirror() {
         if [ "$size" -gt "$pos" ]; then
             tail -c +"$((pos + 1))" "$L" | head -c "$((size - pos))"
             pos=$size
+            echo "$pos" > /tmp/koval-mirror-pos
         fi
         [ "$stop" = 1 ] && break
         sleep 0.25
@@ -41,7 +43,7 @@ mirror() {
 }
 MIRROR=
 if [ -c /dev/ttyS0 ] && stty -F /dev/ttyS0 raw -echo 2>/dev/null; then
-    mirror > /dev/ttyS0 2>/dev/null &
+    mirror 0 > /dev/ttyS0 2>/dev/null &
     MIRROR=$!
 fi
 
@@ -51,17 +53,33 @@ cd "$W"
 # never runs without it.
 if [ -e /run/ctl/pass ] && ! { mkdir -p /run/pass && mount -t squashfs -o ro,nosuid,nodev /dev/vde /run/pass; } > "$L" 2>&1; then
     echo "koval: the disk of the compiler pass cannot be used" >> "$L"
-    echo 96 > $M/exit_code
+    code=96
 else
     bash -c "$(cat /run/ctl/cmd)" > "$L" 2>&1 < /dev/null
-    echo $? > $M/exit_code
+    code=$?
 fi
-# A last copy (at most 8 KiB), then the mirror stops.
+# All that the build left running ends before anything is packed: only a disk
+# that nobody writes to is a result. Kernel threads and what is over have no exe.
+kill -KILL -- -1
+for _ in {1..40}; do
+    left=
+    for p in /proc/[0-9]*; do [ "$p" = /proc/1 ] || [ ! -e "$p/exe" ] || left=1; done
+    [ -n "$left" ] || break
+    sleep 0.05
+done
+# The last of the live log (at most 8 KiB), from where the mirror was.
 if [ -n "$MIRROR" ]; then
+    pos=
+    [ ! -f /tmp/koval-mirror-pos ] || read -r pos < /tmp/koval-mirror-pos
+    [[ $pos =~ ^[1-9][0-9]{0,15}$ ]] || pos=0
     touch /tmp/koval-mirror-stop
+    mirror "$pos" > /dev/ttyS0 2>/dev/null &
+    MIRROR=$!
     for _ in 1 2 3 4 5 6 7 8; do kill -0 "$MIRROR" 2>/dev/null || break; sleep 0.25; done
-    kill "$MIRROR" 2>/dev/null
+    kill -KILL "$MIRROR" 2>/dev/null
 fi
+rm -rf "$M/exit_code" "$M/log"
+echo "$code" > $M/exit_code
 cd /
 # What goes back: the whole log, or of a long one the beginning and the end
 # (the same limits as in the host's extractor).

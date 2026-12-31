@@ -36,6 +36,10 @@ impl Anna {
         signed(n, &self.part, "POST", path, &self.token, &body.to_string()).await
     }
 
+    async fn delete(&self, n: &Net, row: u64) -> (u16, Value) {
+        signed(n, &self.part, "DELETE", &format!("/admin/tokens/{row}"), &self.token, "").await
+    }
+
     async fn ask(&self, n: &Net, act: &str, object: u64) -> String {
         let (status, a) = self.post(n, "/acts", json!({"act": act, "object": object.to_string()})).await;
         assert_eq!(status, 202, "{a}");
@@ -59,7 +63,7 @@ fn text<'a>(shown: &'a Value, lang: &str) -> &'a str {
 }
 
 fn yes_to<'a>(number: &'a str, person: Person<'a>, shown: &'a Value) -> Act<'a> {
-    Act::Approve { wish: number, person, snapshot: digest(shown), en: text(shown, "en"), pl: text(shown, "pl") }
+    Act::Approve { wish: number, person, snapshot: digest(shown), lang: "en", text: text(shown, "en") }
 }
 
 fn body(shown: &Value, proof: &str) -> Value {
@@ -102,14 +106,14 @@ async fn nothing_else_approves() {
     let shown = a.show(&n, &number).await;
     let right = yes_to(&number, me, &shown);
     let of = |act: &Act| a.key.sign_act(act, ADDRESS, now()).unwrap();
-    let Act::Approve { snapshot, en, pl, .. } = right else { unreachable!() };
+    let Act::Approve { snapshot, lang, text: en, .. } = right else { unreachable!() };
     let session = a.part.sign(&koval_provenance::proof::Request { method: "POST", path: "/x", body: [0; 48], token: [0; 48], server: ADDRESS }, now()).unwrap();
     for (why, proof, reason) in [
-        ("another text", of(&Act::Approve { wish: &number, person: me, snapshot, en: "Nothing dangerous.", pl }), "wrong_proof"),
-        ("another Polish text", of(&Act::Approve { wish: &number, person: me, snapshot, en, pl: "Nic groźnego." }), "wrong_proof"),
-        ("another snapshot", of(&Act::Approve { wish: &number, person: me, snapshot: [1; 48], en, pl }), "wrong_proof"),
-        ("another wish", of(&Act::Approve { wish: "000000", person: me, snapshot, en, pl }), "wrong_proof"),
-        ("in the name of somebody else", of(&Act::Approve { wish: &number, person: Person { subject: "mallory", ..me }, snapshot, en, pl }), "wrong_proof"),
+        ("another text", of(&Act::Approve { wish: &number, person: me, snapshot, lang, text: "Nothing dangerous." }), "wrong_proof"),
+        ("the text as one of the other language", of(&Act::Approve { wish: &number, person: me, snapshot, lang: "pl", text: en }), "wrong_proof"),
+        ("another snapshot", of(&Act::Approve { wish: &number, person: me, snapshot: [1; 48], lang, text: en }), "wrong_proof"),
+        ("another wish", of(&Act::Approve { wish: "000000", person: me, snapshot, lang, text: en }), "wrong_proof"),
+        ("in the name of somebody else", of(&Act::Approve { wish: &number, person: Person { subject: "mallory", ..me }, snapshot, lang, text: en }), "wrong_proof"),
         ("showing", of(&Act::ShowText { wish: &number, person: me }), "wrong_proof"),
         ("refusing", of(&Act::Refuse { wish: &number, person: me }), "wrong_proof"),
         ("for another server", a.key.sign_act(&right, "https://other.example", now()).unwrap(), "wrong_proof"),
@@ -238,4 +242,98 @@ async fn a_proof_leaves_its_time() {
     assert!(running.confirm(&conn, &what(person), &show(now())).unwrap().is_ok());
     let (until, used) = kept(&conn);
     assert!(until > begun && used >= begun, "{until} {used} {begun}");
+}
+
+/// Whoever reads Polish signs the Polish text, once like the English one.
+#[tokio::test]
+async fn the_text_is_signed_in_the_language_it_was_read_in() {
+    let n = net().await;
+    let (a, eva) = (anna(&n, Level::Full).await, blocked(&n).await);
+    let number = a.ask(&n, "rights.grant", eva).await;
+    let shown = a.show(&n, &number).await;
+    let act = Act::Approve { wish: &number, person: Person { issuer: &n.idp.issuer, subject: "anna" }, snapshot: digest(&shown), lang: "pl", text: text(&shown, "pl") };
+    let proof = a.key.sign_act(&act, ADDRESS, now()).unwrap();
+    assert_eq!(a.post(&n, &format!("/acts/{number}/approve"), body(&shown, &proof)).await.0, 200);
+    assert!(works(&n, eva));
+    assert_eq!(a.post(&n, &format!("/acts/{number}/approve"), body(&shown, &proof)).await.0, 403, "the proof is used up");
+}
+
+/// `DELETE /admin/tokens/{id}` is no second way to what `admin.lock` does.
+#[tokio::test]
+async fn an_administrator_with_a_computer_is_blocked_only_by_the_act() {
+    let n = net().await;
+    let a = anna(&n, Level::Full).await;
+    let evas = computer(&n, "eva").await;
+    let (eva, row) = (admin(&n, "eva"), n.row("eva"));
+    for answer in [
+        a.delete(&n, row).await,
+        raw(&n, "DELETE", &format!("/admin/tokens/{row}"), &a.token, Body::empty(), &[]).await,
+        // Not by oneself either.
+        raw(&n, "DELETE", &format!("/admin/tokens/{row}"), &eva, Body::empty(), &[]).await,
+    ] {
+        assert_eq!((answer.0, answer.1["reason"].as_str()), (409, Some("admin_lock")), "{}", answer.1);
+        assert!(answer.1["message"].as_str().unwrap().contains(&format!("koval act ask admin.lock {row}")) && answer.1["text"]["pl"].is_string());
+        assert!(works(&n, row));
+    }
+    assert_eq!((n.lines("act.denied").len(), n.lines("act.begun").len()), (3, 0));
+    // The way that is named works.
+    let me = Person { issuer: &n.idp.issuer, subject: "anna" };
+    let number = a.ask(&n, "admin.lock", row).await;
+    let shown = a.show(&n, &number).await;
+    let proof = a.key.sign_act(&yes_to(&number, me, &shown), ADDRESS, now()).unwrap();
+    assert_eq!(a.post(&n, &format!("/acts/{number}/approve"), body(&shown, &proof)).await.0, 200);
+    assert!(!works(&n, row));
+    drop(evas);
+    // Anna is the last one now; root still blocks her.
+    let row = n.row("anna");
+    assert_eq!(a.delete(&n, row).await.1["reason"], "admin_lock");
+    let (path, ..) = crate::admin::break_glass(&n.conn.lock().unwrap(), &n.dir, jiff::SignedDuration::from_secs(3600), crate::clock::now()).unwrap();
+    let glass = std::fs::read_to_string(path).unwrap();
+    let glass = glass.trim();
+    assert_eq!(raw(&n, "DELETE", &format!("/admin/tokens/{row}"), glass, Body::empty(), &[]).await.0, 204);
+    assert!(!works(&n, row));
+}
+
+/// Nor does an administrator who has not used their computer for a month.
+#[tokio::test]
+async fn who_was_away_does_not_remain() {
+    let n = net().await;
+    let a = anna(&n, Level::Full).await;
+    computer(&n, "eva").await;
+    let used = |days: i64| {
+        let (at, eva) = (now() - days * 86_400, n.row("eva") as i64);
+        n.conn.lock().unwrap().execute("UPDATE factors SET made_at = ?1 WHERE person = ?2", [at, eva]).unwrap();
+    };
+    let number = a.ask(&n, "admin.lock", n.row("anna")).await;
+    used(31);
+    let (status, no) = a.post(&n, &format!("/acts/{number}/show"), json!({})).await;
+    assert_eq!((status, no["reason"].as_str()), (409, Some("impossible")), "{no}");
+    used(29);
+    a.show(&n, &number).await;
+    // Whoever was away is still an administrator, not blocked in the ordinary way.
+    used(31);
+    assert_eq!(a.delete(&n, n.row("eva")).await.1["reason"], "admin_lock");
+}
+
+/// Nobody has a computer: a stolen account of an administrator is blocked in
+/// the ordinary way, and one administrator remains.
+#[tokio::test]
+async fn without_computers_the_last_administrator_stays() {
+    let n = net().await;
+    let (anna, eva) = (admin(&n, "anna"), admin(&n, "eva"));
+    for t in [&anna, &eva] {
+        assert_eq!(raw(&n, "GET", "/whoami", t, Body::empty(), &[]).await.0, 200);
+    }
+    let (annas, evas) = (n.row("anna"), n.row("eva"));
+    assert_eq!(raw(&n, "DELETE", &format!("/admin/tokens/{evas}"), &anna, Body::empty(), &[]).await.0, 204);
+    assert!(!works(&n, evas));
+    let (status, no) = raw(&n, "DELETE", &format!("/admin/tokens/{annas}"), &anna, Body::empty(), &[]).await;
+    assert_eq!((status, no["reason"].as_str()), (409, Some("last")), "{no}");
+    assert!(works(&n, annas));
+    // Whoever is no administrator is blocked as before.
+    let ola = n.token("ola", &["koval-build"]);
+    raw(&n, "GET", "/whoami", &ola, Body::empty(), &[]).await;
+    let olas = n.row("ola");
+    assert_eq!(raw(&n, "DELETE", &format!("/admin/tokens/{olas}"), &anna, Body::empty(), &[]).await.0, 204);
+    assert!(!works(&n, olas));
 }

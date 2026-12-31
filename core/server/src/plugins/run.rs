@@ -120,7 +120,7 @@ fn copy_checked(from: &Path, out: &mut impl Write, bytes: u64, sha384: &str) -> 
 
 /// Its files are not the authorized ones: off, until the package was imported
 /// again and somebody agreed again.
-fn modified(conn: &Connection, digest: &str, now: i64) -> Result<(), Refused> {
+pub(super) fn modified(conn: &Connection, digest: &str, now: i64) -> Result<(), Refused> {
     let tx = begin(conn)?;
     let row = tables::find(&tx, digest)?.ok_or(Refused::NotFound)?;
     if row.files == tables::GOOD {

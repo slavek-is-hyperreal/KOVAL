@@ -127,6 +127,8 @@ pub struct Plan {
     pub language: Language,
     pub detection: Detection,
     pub vm_cfg: crate::sandbox::Config,
+    /// What the policy asked for; asked again before the result is kept.
+    pub demands: crate::plugins::build::Demands,
     pub c_flags: crate::backend::c::CFlags,
     pub swarog: Option<crate::swarog::Plan>,
     /// Under `enable = "scan"`, whether the build image has SWARog (`None`: it
@@ -210,6 +212,8 @@ pub fn plan(
         crate::plugins::build::Stop::Say(m) => Project(m),
         crate::plugins::build::Stop::Failed(m) => Server(m),
     };
+    // Before anything that the policy decides.
+    let demands = crate::plugins::build::demands(&ctx.conn.lock().unwrap()).map_err(stop)?;
     let mut offers = match in_vm {
         true => crate::plugins::build::offers(ctx.conn, sandbox_cfg.plugins.as_ref(), sandbox_cfg.mem_mib).map_err(stop)?,
         false => crate::plugins::build::own_offers(),
@@ -247,8 +251,9 @@ pub fn plan(
         None => sandbox_cfg.for_backend(backend.id()).map_err(Server)?,
     };
     let stored = vm_cfg.plugin.as_ref().map(|p| p.stored());
+    let sha384 = vm_cfg.plugin.as_ref().map(|p| p.sha384(ctx.conn)).transpose().map_err(stop)?;
     let image = match &stored {
-        Some(path) => crate::sandbox::Image { path, of_plugin: true, passes: vm_cfg.passes() },
+        Some(path) => crate::sandbox::Image { path, of_plugin: sha384.as_deref(), passes: vm_cfg.passes() },
         None => (&vm_cfg.rootfs).into(),
     };
     let cflags = Flags::of(&language) == Flags::CFlags;
@@ -299,6 +304,12 @@ pub fn plan(
     let swarog = swarog_plan(files.project(), job, &build_config.env, &language, in_vm, image).map_err(|e| {
         // Messages of the project's policy start with its file or a KV code;
         // the others come from reading the build image.
+        if e.starts_with(crate::plugins::build::CODE) {
+            // Its files are not those that were authorized: off, as at a build.
+            if let Some(Err(e)) = vm_cfg.plugin.as_ref().map(|p| p.spoiled(ctx.conn)) {
+                return stop(e);
+            }
+        }
         if e.starts_with("KV-") || e.starts_with("koval.toml") || e.starts_with("recipe") || e.starts_with("swarog.allow") {
             Project(e)
         } else {
@@ -478,6 +489,7 @@ pub fn plan(
         language,
         detection,
         vm_cfg,
+        demands,
         c_flags,
         swarog,
         scan_image,
