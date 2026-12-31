@@ -11,6 +11,16 @@ use std::time::Duration;
 
 #[path = "events_tests.rs"]
 mod events;
+#[path = "acts_tests.rs"]
+mod acts;
+#[path = "computers_tests.rs"]
+mod computers;
+#[path = "report_tests.rs"]
+mod report;
+#[path = "plugins_tests.rs"]
+mod plugins;
+#[path = "approve_tests.rs"]
+mod approve;
 
 const APP_TOKEN: &str = "app-token-0123456789";
 const ID: &str = "11111111-2222-3333-4444-555555555555";
@@ -58,6 +68,11 @@ struct World {
     log: Mutex<Vec<(u16, Value)>>,
     /// KOVAL cannot write its event log.
     log_down: Mutex<bool>,
+    acts: acts::Acts,
+    keyed: approve::Keyed,
+    plugins: plugins::Plugins,
+    /// More fields of the status of a build.
+    status_more: Mutex<Value>,
 }
 
 type W = State<Arc<World>>;
@@ -83,6 +98,7 @@ async fn late_error(w: &World) -> Result<(), axum::response::Response> {
 
 /// Alice is the administrator; bob is not and has no build role.
 fn admin(w: &World, h: &HeaderMap) -> Result<(), axum::response::Response> {
+    if h.contains_key(koval_provenance::proof::HEADER) && approve::unknown(w) { return Err(acts::refusal(403, "part")); }
     match user(h)? {
         "alice" if !*w.demoted.lock().unwrap() => Ok(()),
         _ => Err(refuse(403, "KV-A0003", "Admin privileges required")),
@@ -151,7 +167,7 @@ fn account_routes() -> Router<Arc<World>> {
             tokio::time::sleep(Duration::from_millis(ms)).await;
             if *w.fail_change.lock().unwrap() { return refuse(500, "KV-I0001", "database is locked"); }
             // As core/server/src/routes/tokens.rs says it.
-            if *w.needs_act.lock().unwrap() { return refuse(409, "KV-U0004", "Nothing was done: account 1234567 is an administrator with an added computer. A person approves that it is blocked: koval act ask admin.lock 1234567"); }
+            if *w.needs_act.lock().unwrap() { return (StatusCode::CONFLICT, Json(json!({"schema": 1, "code": "KV-U0004", "reason": "admin_lock", "message": "Nothing was done: account 1234567 is an administrator with an added computer. A person approves that it is blocked: koval act ask admin.lock 1234567"}))).into_response(); }
             StatusCode::NO_CONTENT.into_response()
         }))
         .route("/admin/tokens/:id/restore", post(|State(w): W, Path(id): Path<i64>, h: HeaderMap| async move {
@@ -224,6 +240,10 @@ async fn rig(has_stream: bool) -> Rig {
 
 /// `config` gets the address of the identity provider.
 async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig {
+    rig_of(has_stream, config, None).await
+}
+
+async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Option<Arc<dyn crate::panel::approve::PanelKey>>) -> Rig {
     let world = Arc::new(World { status: Mutex::new("building".into()), has_stream, ..World::default() });
     let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let issuer = format!("http://{}", provider.local_addr().unwrap());
@@ -233,19 +253,21 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
     let koval = Router::new()
         .route("/auth/config", get(move || async move { Json(json!({"schema": 1, "mode": "oidc", "issuer": issuer, "audience": "a", "cli_client_id": "c"})) }))
         .route("/whoami", get(|h: HeaderMap| async move {
-            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { json!({"audit.read": "all", "job.read": "all", "guard.allow": if u == "alice" { "all" } else { "none" }}) }})))
+            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { json!({"audit.read": "all", "job.read": "all", "admin.lock": if u == "alice" { "all" } else { "none" }, "guard.allow": if u == "alice" { "all" } else { "none" }}) }})))
         }))
         .route("/jobs", get(|State(w): W, h: HeaderMap| async move {
             late_error(&w).await?;
-            user(&h).map(|u| Json(if u == "bob" { json!([]) } else {
+            user(&h).map(|u| (acts::told_of_root(&w, u), Json(if u == "bob" { json!([]) } else {
                 json!([{"id": w.job_id.lock().unwrap().clone().unwrap_or(ID.into()), "project": "https://example.org/a/widget.git", "git_ref": "main", "status": *w.status.lock().unwrap(),
                         "queued_at": "2026-12-19T10:00:00Z", "started_at": "2026-12-19T10:00:01Z", "finished_at": null}])
-            }))
+            })))
         }))
         .route("/build/:id/status", get(|State(w): W, h: HeaderMap| async move {
             late_error(&w).await?;
-            user(&h).map(|_| Json(json!({"status": *w.status.lock().unwrap(), "queued_at": "2026-12-19T10:00:00Z", "started_at": "2026-12-19T10:00:01Z",
-                "finished_at": null, "error_msg": null, "position": null, "job_type": "standard"})))
+            let more = w.status_more.lock().unwrap().clone();
+            let with = |mut v: Value| { v.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default()); v };
+            user(&h).map(|_| Json(with(json!({"status": *w.status.lock().unwrap(), "queued_at": "2026-12-19T10:00:00Z", "started_at": "2026-12-19T10:00:01Z",
+                "finished_at": null, "error_msg": null, "position": null, "job_type": "standard"}))))
         }))
         .route("/build/:id/log", get(|h: HeaderMap| async move { user(&h).map(|_| "polled \u{1b}[31mline\n") }))
         .route("/build/:id/log/stream", get(|State(w): W, h: HeaderMap| async move {
@@ -307,18 +329,24 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
         }))
         .merge(account_routes())
         .merge(events::routes())
+        .merge(acts::routes())
+        .merge(plugins::routes())
+        .merge(computers::routes())
+        .layer(axum::middleware::from_fn_with_state(world.clone(), approve::note))
         .with_state(world.clone());
     let oxi = Router::new()
         .route("/sessions/:id/patch", post(|State(w): W, Path(id): Path<u64>, h: HeaderMap, body: String| async move {
             assert_eq!(h["authorization"], format!("Bearer {APP_TOKEN}"));
             if w.gone.lock().unwrap().contains(&id) { return StatusCode::NOT_FOUND; }
             if *w.refuse_push.lock().unwrap() { return StatusCode::INTERNAL_SERVER_ERROR; }
+            assert!(body.len() <= 64 * 1024, "OxiTerm takes 64 KiB: {}", body.len());
+            assert!(serde_json::from_str::<Patch>(&body).unwrap().len() <= 100, "OxiTerm ignores more than 100 keys");
             w.sent.lock().unwrap().push_str(&body);
             w.screens.lock().unwrap().entry(id).or_default().extend(serde_json::from_str::<Patch>(&body).unwrap());
             StatusCode::OK
         }))
         .with_state(world.clone());
-    let panel = Panel::new(cfg, api::Koval::new(&listen(koval).await).unwrap(), api::Oxiterm::new(&listen(oxi).await, APP_TOKEN).unwrap());
+    let panel = Panel::with_key(cfg, api::Koval::new(&listen(koval).await).unwrap(), api::Oxiterm::new(&listen(oxi).await, APP_TOKEN).unwrap(), key);
     let events = listen(router(panel, APP_TOKEN.into())).await;
     koval_tls::install(koval_tls::OldCurves::Refused);
     Rig { world, events, http: reqwest::Client::new() }
@@ -331,6 +359,7 @@ impl Rig {
             .json(&json!({"action": action.as_ref(), "state": state, "session_id": session, "username": "guest", "auth_method": "Guest"})).send().await.unwrap();
         assert!(r.status().is_success(), "{}: {}", action.as_ref(), r.status());
         let body = r.text().await.unwrap();
+        assert!(body.is_empty() || serde_json::from_str::<Patch>(&body).unwrap().len() <= 100, "OxiTerm ignores more than 100 keys");
         self.world.sent.lock().unwrap().push_str(&body);
         let mut all = self.world.screens.lock().unwrap();
         let s = all.entry(session).or_default();
@@ -382,18 +411,39 @@ async fn login_list_build_cancel_logout() {
     assert!(!sent.contains("secret-alice"), "a token reached a state patch");
 }
 
-/// Each button is its words, a border, a padding and a margin wide.
+/// A state of the page for whoever draws it with a real OxiTerm: with
+/// KOVAL_PANEL_LOOKS=<folder> each look is a file there.
+pub(super) fn look(name: &str, s: &Patch) {
+    if let Some(dir) = std::env::var_os("KOVAL_PANEL_LOOKS") {
+        std::fs::write(std::path::Path::new(&dir).join(format!("{name}.json")), serde_json::to_string(s).unwrap()).unwrap();
+    }
+}
+
+/// Each button is its words, a border, a padding and a margin wide. `shown`: the
+/// conditions that hold.
+pub(super) fn width(row: &str, shown: &[&str], polish: bool) -> usize {
+    let mine = if polish { "bind-show=\"pl\">" } else { "bind-show=\"pl=false\">" };
+    let words = |l: &str| {
+        let from = if l.contains(mine) { mine } else { "class=\"txt\">" };
+        l.split(from).nth(1).unwrap().split('<').next().unwrap().replace("&lt;", "<").chars().count()
+    };
+    let there = |l: &&str| {
+        let head = l.split('>').next().unwrap();
+        !head.contains("bind-show") || shown.iter().any(|s| head.contains(&format!("bind-show=\"{s}\"")))
+    };
+    1 + row.lines().filter(|l| l.contains("class=\"btn")).filter(there).map(|l| words(l) + 5).sum::<usize>()
+}
+
+pub(super) fn buttons_of(page: &str, screen: &str) -> String {
+    page.split(&format!("<box bind-show=\"{screen}\" style=\"flex-direction: row;")).nth(1).unwrap().split("\n  </box>").next().unwrap().to_string()
+}
+
 #[test]
 fn the_buttons_under_the_builds_fit_80_columns() {
-    let page = include_str!("../pages/panel.thtml");
-    let row = page.split("<box bind-show=\"screen=builds\" style=\"flex-direction: row;").nth(1).unwrap().split("\n  </box>").next().unwrap();
-    let width = |shown: &[&str]| -> usize {
-        let buttons = row.lines().filter(|l| l.contains("class=\"btn\"")).filter(|l| !l.contains("bind-show") || shown.iter().any(|s| l.contains(&format!("bind-show=\"{s}\""))));
-        1 + buttons.map(|l| l.split("class=\"txt\">").nth(1).unwrap().split('<').next().unwrap().chars().count() + 5).sum::<usize>()
-    };
-    assert!(width(&[]) > 60, "the row was not found");
-    for who in ["is_admin", "audits_only"] {
-        assert!(width(&[who]) <= 80, "{who}: {}", width(&[who]));
+    let row = buttons_of(&crate::pages::panel(), "screen=builds");
+    for polish in [false, true] {
+        assert!(width(&row, &[], polish) > 50, "the row was not found");
+        assert!(width(&row, &["serves"], polish) <= 80, "{}", width(&row, &["serves"], polish));
     }
 }
 
@@ -552,7 +602,7 @@ async fn late_errors_of_builds_stay_where_they_belong() {
 /// Square corners everywhere (owner, December 2026), and a row of buttons fits.
 #[test]
 fn the_page_has_square_corners_and_the_guard_buttons_fit() {
-    assert!(!include_str!("../pages/panel.thtml").contains("rounded"));
+    assert!(!&crate::pages::panel().contains("rounded"));
     for (rows, other) in [(vec!["< Back", "Check newest commit", "Allow until..."], "Polski"), (vec!["< Wróć", "Sprawdź najnowszy commit", "Dozwól do..."], "English")] {
         let width: usize = 1 + rows.iter().chain([&other]).map(|w| w.chars().count() + 5).sum::<usize>();
         assert!(width <= 80, "{width}");
@@ -832,7 +882,7 @@ async fn a_refused_restore_leaves_no_button_behind() {
 /// OxiTerm puts the focus on the first button of a screen: after `Delete`, a second Enter must keep things.
 #[test]
 fn the_first_button_of_a_question_changes_nothing() {
-    let page = include_str!("../pages/panel.thtml");
+    let page = crate::pages::panel();
     for (yes, no) in [("cancel_yes", "cancel_no"), ("wh_delete_yes", "wh_back"), ("tk_revoke_yes", "tk_back")] {
         let line = |event: &str| {
             page.lines()
@@ -846,7 +896,7 @@ fn the_first_button_of_a_question_changes_nothing() {
 /// The hint on the form is the server's rule.
 #[test]
 fn the_form_names_the_length_of_a_secret() {
-    assert!(include_str!("../pages/panel.thtml").contains("(32 characters or more)"));
+    assert!(&crate::pages::panel().contains("(32 characters or more)"));
 }
 
 #[tokio::test]

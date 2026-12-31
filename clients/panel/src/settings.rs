@@ -13,6 +13,8 @@ pub struct Settings {
     pub koval: Koval,
     pub oxiterm: Oxiterm,
     pub listen: String,
+    /// `None`: the panel works without acts of other programs and phone codes.
+    pub key: Option<std::sync::Arc<koval_client::panel_key::PanelKey>>,
 }
 
 /// Takes `get` instead of `std::env`, so that tests do not race on it.
@@ -46,7 +48,8 @@ pub fn read(get: &dyn Fn(&str) -> Option<String>) -> Result<Settings, String> {
     if listen.parse::<SocketAddr>().is_err() && !listen.rsplit_once(':').is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok()) {
         return Err(format!("KOVAL_PANEL_LISTEN is not address:port: {listen}"));
     }
-    Ok(Settings { token, config, koval, oxiterm, listen })
+    let key = koval_client::panel_key::PanelKey::from_lookup(get).map_err(|e| format!("the panel's key: {e}"))?.map(std::sync::Arc::new);
+    Ok(Settings { token, config, koval, oxiterm, listen, key })
 }
 
 /// The first line of the file.

@@ -66,7 +66,7 @@ async fn serve() -> Result<(), String> {
     let s = settings::read(&|k| std::env::var(k).ok())?;
     let l = tokio::net::TcpListener::bind(&s.listen).await.map_err(|e| format!("cannot listen on {}: {e}", s.listen))?;
     eprintln!("koval-panel: listening on {}", s.listen);
-    axum::serve(l, router(Panel::new(s.config, s.koval, s.oxiterm), s.token)).await.map_err(|e| e.to_string())
+    axum::serve(l, router(Panel::with_key(s.config, s.koval, s.oxiterm, s.key.map(|k| Arc::new(panel::approve::Held(k)) as _)), s.token)).await.map_err(|e| e.to_string())
 }
 
 #[tokio::main]

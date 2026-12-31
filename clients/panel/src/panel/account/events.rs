@@ -37,9 +37,15 @@ pub(super) struct Shown {
     picked: Option<usize>,
 }
 
+/// That of the panel's own process, until the reader chooses. Tests begin in
+/// English whatever the computer speaks, and ask for Polish by the button.
+fn first_language() -> Lang {
+    if cfg!(test) { Lang::ENGLISH } else { Lang::from_env() }
+}
+
 impl Default for Shown {
     fn default() -> Self {
-        Shown { lang: Lang::from_env(), build: None, query: EventQuery::default(), typed: String::new(), lines: vec![], told: vec![], began: vec![], next: None, picked: None }
+        Shown { lang: first_language(), build: None, query: EventQuery::default(), typed: String::new(), lines: vec![], told: vec![], began: vec![], next: None, picked: None }
     }
 }
 
@@ -51,7 +57,7 @@ pub(super) fn is_action(a: &str) -> bool {
 /// This screen without anything on it.
 pub(super) fn empty() -> Patch {
     patch! {
-        "audits" => false, "audits_only" => false, "log_warn" => "", "ev_rows" => NONE, "ev_view" => "", "ev_note" => "", "ev_warn" => "",
+        "audits" => false, "log_warn" => "", "ev_rows" => NONE, "ev_view" => "", "ev_note" => "", "ev_warn" => "",
         "ev_head" => "", "ev_filter" => "", "ev_what" => "", "ev_facts" => "", "ev_said" => "",
     }
 }
@@ -302,7 +308,7 @@ impl Panel {
             *l = Shown { lang: l.lang, ..Shown::default() };
             let mut p = l.labels();
             p.extend(patch! {
-                "screen" => "events", "ev_view" => "denied", "ev_rows" => NONE, "ev_what" => "", "ev_facts" => "", "ev_note" => "", "ev_warn" => "", "audits" => false, "audits_only" => false,
+                "screen" => "events", "ev_view" => "denied", "ev_rows" => NONE, "ev_what" => "", "ev_facts" => "", "ev_note" => "", "ev_warn" => "", "audits" => false,
                 "error" => l.say(text!("Your login may not read the event log of everybody (the right audit.read). What happened to a build of yours stands on its page.")),
             });
             p

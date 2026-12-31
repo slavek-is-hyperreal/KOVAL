@@ -5,11 +5,20 @@
 //! out; there is no fallback to another session.
 
 mod account;
+mod acts;
+pub mod approve;
+mod computers;
 pub mod guard;
+pub mod page;
+mod plugins;
+mod report;
+mod root;
+mod server;
 
 use crate::api::{Koval, Oxiterm};
 use crate::view::{self, patch, LogTail, Patch};
 use koval_client::oidc::{self, DeviceAuthorization, DevicePoll, OidcSettings, StoredSession};
+use koval_client::client::Signer;
 use koval_client::{ErrorCode, KovalError};
 use schema::{AuthConfigResponse, JobSummary};
 use serde::Deserialize;
@@ -26,6 +35,10 @@ const LOG_POLL_EVERY: Duration = Duration::from_secs(6);
 /// A session without a key press or click is logged out after this time.
 const IDLE_LOGOUT: Duration = Duration::from_secs(8 * 3600);
 const MAX_SESSIONS: usize = 256;
+/// Anybody can open the page with a number, so few are kept, and not for long:
+/// an act waits 20 minutes at most.
+const MAX_LINKS: usize = 1000;
+const LINK_FOR: Duration = Duration::from_secs(20 * 60);
 
 pub struct Config {
     pub client_id: String,
@@ -51,7 +64,12 @@ pub struct Panel {
     pub cfg: Config,
     pub koval: Koval,
     pub oxiterm: Oxiterm,
+    /// What proves to KOVAL that a request comes from this panel.
+    key: Option<Arc<dyn approve::PanelKey>>,
     sessions: Mutex<HashMap<u64, Arc<Session>>>,
+    /// The number of an act in the address that a session was opened with,
+    /// before anybody has signed in there.
+    links: Mutex<HashMap<u64, (String, Instant)>>,
 }
 
 enum Login {
@@ -71,6 +89,19 @@ impl Drop for Task {
     }
 }
 
+/// Who is behind a request. KOVAL closes the administrator's part after 15
+/// minutes without use, and each request signed with its key is a use.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    /// The panel asks again and again: never with the key of the part.
+    Itself,
+    /// A person pressed something about acts and factors: the part, else the
+    /// panel's own key, which is a place.
+    Person,
+    /// The same under `/admin`, where the panel's own key opens nothing.
+    Administrator,
+}
+
 struct Inner {
     last_event: Instant,
     login: Login,
@@ -82,6 +113,18 @@ struct Inner {
     nav: u64,
     account: account::State,
     guard: guard::State,
+    /// Who is signed in, for the screens that name them.
+    who: String,
+    /// The roles of this person have a dangerous act.
+    asks: bool,
+    /// What stands on the screen, as the page knows it.
+    screen: String,
+    acts: acts::State,
+    approve: approve::State,
+    root: root::State,
+    plugins: plugins::State,
+    computers: computers::State,
+    report: report::State,
     /// Follows the login, then the screen. Only one of them exists at a time.
     task: Task,
 }
@@ -132,11 +175,12 @@ fn error_patch(e: &KovalError) -> Patch {
 pub(crate) fn logged_out(error: &str) -> Patch {
     let mut p = view::cleared();
     p.extend(account::empty());
-    p.extend(view::builds(&[], 0));
+    p.extend(view::builds(&[], 0, koval_client::lang::Lang::ENGLISH));
     p.extend(LogTail::default().patch());
     p.extend(patch! {
         "authed" => false, "screen" => "", "stage" => "", "title" => "hardware-aware builds", "who" => "",
         "user_code" => "", "login_url" => "", "d_proj" => "", "d_ref" => "", "d_info" => "", "d_recipe" => "", "d_st" => "", "d_title" => "", "d_error" => "",
+        "att" => Vec::<String>::new(), "att_s" => Vec::<String>::new(), "att_note" => "", "serves" => false,
         "cancel" => "", "error" => error, "d_guard" => "", "d_guard_bad" => "",
     });
     p.extend(guard::empty());
@@ -144,8 +188,8 @@ pub(crate) fn logged_out(error: &str) -> Patch {
 }
 
 impl Panel {
-    pub fn new(cfg: Config, koval: Koval, oxiterm: Oxiterm) -> Arc<Self> {
-        Arc::new(Panel { cfg, koval, oxiterm, sessions: Mutex::default() })
+    pub fn with_key(cfg: Config, koval: Koval, oxiterm: Oxiterm, key: Option<Arc<dyn approve::PanelKey>>) -> Arc<Self> {
+        Arc::new(Panel { cfg, koval, oxiterm, key, sessions: Mutex::default(), links: Mutex::default() })
     }
 
     fn get(&self, id: u64) -> Option<Arc<Session>> {
@@ -162,14 +206,64 @@ impl Panel {
         if all.len() >= MAX_SESSIONS && !all.contains_key(&id) {
             return None;
         }
-        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), guard: Default::default(), task: Task::default() };
+        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), guard: Default::default(), who: String::new(), asks: false, screen: String::new(), acts: Default::default(), approve: Default::default(), root: Default::default(), plugins: Default::default(), computers: Default::default(), report: Default::default(), task: Task::default() };
         let s = Arc::new(Session { id, inner: Arc::new(Mutex::new(inner)), refresh: Default::default() });
         all.insert(id, s.clone());
         Some(s)
     }
 
+    /// The key that signs a request of this session (docs/api.md, "The panel's
+    /// own key"). `None` for a panel without a key, or whose key nobody has
+    /// entered at the server: it asks only what every program may ask.
+    fn signer(&self, s: &Session, by: By) -> Option<Arc<dyn Signer>> {
+        let mut i = s.inner.lock().unwrap();
+        let server = i.approve.server.clone()?;
+        let own = || self.key.as_ref().map(|k| k.signer(&server));
+        match by {
+            By::Itself => own(),
+            By::Person => i.approve.use_part(&server).or_else(own),
+            By::Administrator => i.approve.use_part(&server),
+        }
+    }
+
+    /// Whether KOVAL tells this session what waits, as far as is known here.
+    fn placed(&self, s: &Session) -> bool {
+        self.key.is_some() && s.inner.lock().unwrap().approve.server.is_some()
+    }
+
+    /// The number of an act from the address of the page. It is kept until
+    /// somebody has signed in, and starts nothing.
+    fn linked(&self, session: u64, number: &str) {
+        if !acts::is_number(number) {
+            return;
+        }
+        let mut all = self.links.lock().unwrap();
+        all.retain(|_, (_, at)| at.elapsed() < LINK_FOR);
+        if all.len() < MAX_LINKS {
+            all.insert(session, (number.to_string(), Instant::now()));
+        }
+    }
+
     /// Answers one click. `None`: nothing to change on the screen.
     pub async fn event(self: &Arc<Self>, ev: Event) -> Option<Patch> {
+        let session = ev.session_id;
+        let p = self.answer(ev).await?;
+        if let (Some(s), Some(name)) = (self.get(session), p.get("screen").and_then(|v| v.as_str())) {
+            s.inner.lock().unwrap().screen = name.to_string();
+        }
+        let mut parts = view::parts(&p);
+        let last = parts.pop();
+        for part in &parts {
+            self.oxiterm.push(session, part).await;
+        }
+        last
+    }
+
+    async fn answer(self: &Arc<Self>, mut ev: Event) -> Option<Patch> {
+        if ev.action == "opened" {
+            self.linked(ev.session_id, ev.state.get("act").map_or("", String::as_str));
+            return None;
+        }
         if ev.action == "login" {
             let Some(s) = self.new_session(ev.session_id) else {
                 return Some(patch! { "error" => "The panel is full, try again later." });
@@ -182,6 +276,7 @@ impl Panel {
         let known = matches!(ev.action.as_str(), "open_login" | "login_stop" | "logout" | "builds" | "refresh" | "cancel" | "cancel_yes" | "cancel_no")
             || ev.action.starts_with("open_build:")
             || guard::is_action(&ev.action)
+            || page::is_action(&ev.action)
             || account::is_action(&ev.action);
         if !known {
             return None;
@@ -192,11 +287,26 @@ impl Panel {
         {
             let mut i = s.inner.lock().unwrap();
             i.last_event = Instant::now();
+            // One button for all screens; these two have a way of their own.
+            if ev.action == "lang" {
+                match i.screen.as_str() {
+                    "guard" => ev.action = "gd_lang".into(),
+                    "events" => ev.action = "ev_lang".into(),
+                    _ => {}
+                }
+            }
             // no second change while one is still being answered
-            if i.account.busy && (account::changes(&ev.action) || guard::changes(&ev.action)) {
+            if i.account.busy && (account::changes(&ev.action) || guard::changes(&ev.action) || page::changes(&ev.action)) {
                 return None;
             }
-            i.nav += 1;
+            // Another language is the same look at the same screen.
+            if ev.action != "lang" {
+                i.nav += 1;
+            }
+            // What is on the way out: a secret of a phone does not outlive its screen.
+            if i.account.screen != account::Screen::Computers || !ev.action.starts_with("x_") && ev.action != "lang" {
+                i.computers.leave();
+            }
             if !guard::is_action(&ev.action) {
                 i.guard.leave();
             }
@@ -217,13 +327,36 @@ impl Panel {
             "cancel" => Ok(patch! { "cancel" => "sure" }),
             "cancel_no" => Ok(patch! { "cancel" => "ask" }),
             "cancel_yes" => self.cancel(&s).await,
+            "lang" => Ok(self.other_language(&s)),
+            a if page::is_action(a) => self.more(&s, a, &ev.state).await,
             a if guard::is_action(a) => self.guard(&s, a, &ev.state).await,
             a if account::is_action(a) => self.account(&s, a, &ev.state).await,
             a => self.open_build(&s, a).await,
         };
         let mut out = out.unwrap_or_else(|e| self.failed(&s, &e));
         account::tell_unwritten(&s, &mut out);
+        if ev.action.ends_with("lang") {
+            out.insert("pl".into(), page::lang(&s.inner.lock().unwrap()).polish().into());
+        }
         Some(out)
+    }
+
+    fn other_language(&self, s: &Session) -> Patch {
+        {
+            let mut i = s.inner.lock().unwrap();
+            i.account.other_language();
+            let l = page::lang(&i);
+            i.root.again(l);
+            i.approve.again(l);
+            i.report.again(l);
+        }
+        self.plugins_pages(s);
+        let mut p = self.draw(s);
+        // The words in the list of builds are values, not labels of the page.
+        let i = s.inner.lock().unwrap();
+        p.extend(view::builds(&i.jobs, now(), i.account.lang()));
+        p.extend(acts::attention(&i));
+        p
     }
 
     /// An error on screen; a login that KOVAL or the provider refuses is over.
@@ -320,10 +453,24 @@ impl Panel {
             let mut i = s.inner.lock().unwrap();
             i.account = account::State::new(me.is_admin).auditing(audits);
             i.guard = guard::State::new(&me.rights);
+            i.who = view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 40);
+            i.asks = ["rights.grant", "admin.lock", "plugin.authorize", "plugin.remove", "policy.write"].iter().any(|a| me.rights.get(*a).is_some_and(|scope| scope == "all"));
         }
+        self.take_place(s).await;
+        // At once: what waits stands on the first look at the first screen.
+        self.look_at_wishes(s).await;
         let mut p = logged_out("");
         p.extend(self.show_list(s, true).await?);
-        p.extend(patch! { "is_admin" => me.is_admin, "audits" => audits, "audits_only" => audits && !me.is_admin, "authed" => true, "who" => view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 24) });
+        let link = self.links.lock().unwrap().remove(&s.id).filter(|(_, at)| at.elapsed() < LINK_FOR);
+        if let Some((number, _)) = link {
+            self.note_link(s, &number).await;
+            s.inner.lock().unwrap().account.screen = account::Screen::Acts;
+            p.extend(self.draw(s));
+            p.extend(patch! { "screen" => "acts", "x_view" => "on" });
+            s.inner.lock().unwrap().screen = "acts".into();
+            self.follow(s, self.clone().follow_wishes(s.clone()));
+        }
+        p.extend(patch! { "is_admin" => me.is_admin, "audits" => audits, "serves" => audits || me.is_admin, "pl" => page::lang(&s.inner.lock().unwrap()).polish(), "authed" => true, "who" => view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 24) });
         Ok(p)
     }
 
@@ -375,14 +522,16 @@ impl Panel {
     /// must not bring the list back.
     fn list_patch(s: &Session) -> Patch {
         let i = s.inner.lock().unwrap();
-        let mut p = view::builds(&i.jobs, now());
+        let mut p = view::builds(&i.jobs, now(), i.account.lang());
+        p.extend(acts::attention(&i));
         p.extend(patch! { "error" => "" });
         p
     }
 
     async fn load_jobs(&self, s: &Session) -> Res<()> {
-        let jobs: Vec<JobSummary> = self.koval.get("/jobs", Some(&self.token(s).await?)).await?;
-        s.inner.lock().unwrap().jobs = jobs;
+        let (jobs, unseen) = self.koval.jobs(&self.token(s).await?).await?;
+        let mut i = s.inner.lock().unwrap();
+        (i.jobs, i.root.unseen) = (jobs, unseen);
         Ok(())
     }
 
@@ -414,6 +563,9 @@ impl Panel {
 
     /// Pushes; false when the task must end because the session is over.
     async fn push(&self, s: &Session, p: &Patch) -> bool {
+        if let Some(name) = p.get("screen").and_then(|v| v.as_str()) {
+            s.inner.lock().unwrap().screen = name.to_string();
+        }
         if s.inner.lock().unwrap().last_event.elapsed() > IDLE_LOGOUT {
             self.oxiterm.push(s.id, &logged_out("Logged out after a long time without use.")).await;
             self.logout(s.id);
@@ -429,6 +581,7 @@ impl Panel {
     async fn follow_list(self: Arc<Self>, s: Arc<Session>) {
         loop {
             tokio::time::sleep(LIST_EVERY).await;
+            self.look_at_wishes(&s).await;
             let p = match self.load_jobs(&s).await {
                 Ok(()) => Self::list_patch(&s),
                 Err(e) => self.failed(&s, &e),

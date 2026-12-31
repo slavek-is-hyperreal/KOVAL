@@ -103,6 +103,7 @@ pub(super) fn empty() -> Patch {
 }
 
 /// The column of the build list (ideas/panel-ux.md, 4), in English.
+#[cfg(test)]
 pub fn cell(g: Option<&GuardSummary>) -> Value {
     cell_in(g, Lang::ENGLISH)
 }
