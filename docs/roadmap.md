@@ -85,7 +85,9 @@ The current version of each decision; the date is when it was last changed.
   ([NIST](https://csrc.nist.gov/projects/crypto-transitions)).
 - **Connections get a post-quantum key exchange before `v0.1.0`** (owner,
   2026-12-31): every program of KOVAL that opens a TLS connection offers a
-  hybrid with ML-KEM first. **In progress**; today the exchange is classical.
+  hybrid with ML-KEM first. **In the development branch.** Old curves are the
+  last choice only for downloads of public files, because github.com knew
+  nothing better on 2026-12-31, and for mail when the administrator says so.
 - **Input trust levels** (2026-12-18): upstream releases signed with weak
   keys are still accepted and checked, never as the only evidence; every
   input records `strong` / `pinned` / `weak` / `none` (`provenance.md`).
