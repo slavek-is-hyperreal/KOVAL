@@ -23,7 +23,7 @@ user may run that helper, and only that helper, through sudo.
 
 The helper never trusts the caller:
 
-- It accepts only a job UUID and bounded numbers.
+- It accepts only a job UUID, bounded numbers and the word `pass`.
 - It writes the Firecracker configuration itself.
 - It opens the files of the job directory only as the service user and never
   through a link, and copies them into files of its own. The service user
@@ -31,6 +31,16 @@ The helper never trusts the caller:
 - The jail and the cgroup of a run carry the number of its slot, and only the
   holder of the slot's lock touches them. Two runs of one job id are two
   slots. What a killed helper left is swept by the next run.
+
+### Change of 2026-12-31: the disk of a compiler pass (reinstall the helper)
+
+`koval-jail run` takes one more word at the end, `pass`: then the file
+`pass.squashfs` of the job directory becomes a fifth disk, read-only, which the
+guest's first program mounts at `/run/pass`. It must be a regular file with one
+name that belongs to the service user, of whole sectors and at most 1 GiB. No
+build asks for it yet. An older server works with the new helper; an older
+helper refuses the word, so no build runs without the disk that it should have.
+`selftest.sh` tries it in a real VM.
 
 ### Change of 2026-12-25: slots own their files (reinstall the helper)
 

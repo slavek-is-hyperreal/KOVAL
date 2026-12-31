@@ -70,7 +70,7 @@ job() { # job <text of the VM>: makes a job directory; its id is in J, its path 
     printf '%s' "$1" | as_svc tee "$D/ctl.img" > /dev/null
     as_svc truncate -s 1M "$D/in.img"; as_svc truncate -s 256M "$D/out.img"
 }
-run() { SUDO_USER=$SVC timeout -s KILL 60 $T/koval-jail run "$J" "${1:-20}" 1 128; }
+run() { SUDO_USER=$SVC timeout -s KILL 60 $T/koval-jail run "$J" "${1:-20}" 1 128 "${@:2}"; }
 helper() { SUDO_USER=$SVC exec $T/koval-jail run "$J" 20 1 128; } # for kill: the process itself
 wait_for() { for _ in $(seq 100); do eval "$1" && return 0; sleep 0.1; done; return 1; }
 # Only names with a job's id count: nothing else is made here.
@@ -163,6 +163,33 @@ job 'rm out.img; ln -s /run/t/secret/file out.img'; run > /dev/null 2>&1; rc=$?
 check "nor one that the VM's user left" '[ $rc = 13 ] && ! grep -q secret "$D/out.img"'
 job 'true'; as_svc truncate -s 17G "$D/in.img"; run > /dev/null 2>&1; rc=$?
 check "a too large input is refused" '[ $rc = 13 ]'
+
+# 8b. The disk of a compiler pass: only when it is asked for, and only the server's own copy.
+pass_job() { job "$1"; printf 'pass%508s' '' | as_svc tee "$D/pass.squashfs" > /dev/null; }
+SEE='[ ! -e pass.squashfs ] || printf "%s " "$(head -c 4 pass.squashfs)" "$(stat -c "%u %a" pass.squashfs)"; chmod 0600 pass.squashfs 2>/dev/null
+     echo x 2>/dev/null >> pass.squashfs && echo WRITES; python3 -I -c "import json; print([(d[\"path_on_host\"], d[\"is_read_only\"]) for d in json.load(open(\"vm.json\"))[\"drives\"]][4:])"'
+pass_job "$SEE"; out=$(run 20 pass 2>&1); rc=$?
+check "the disk of a pass is root's, read-only and the last" '[ $rc = 0 ] && [ "$out" = "pass 0 444 [('"'pass.squashfs'"', True)]" ]'; [ $rc = 0 ] || echo "$out"
+check "nothing of it is left" '[ -z "$(left "$J")" ]'
+pass_job 'ls pass.squashfs 2>/dev/null; grep -c pass vm.json'; out=$(run 2>/dev/null); rc=$?
+check "without the word the file is not looked at" '[ "$out" = 0 ]'
+job 'true'; run 20 pass > /dev/null 2>&1; rc=$?
+check "the word without the file is refused" '[ $rc = 13 ]'
+pass_job 'true'; for word in Pass pass.squashfs ../pass ""; do run 20 "$word" > /dev/null 2>&1; echo $?; done > $T/words; run 20 pass pass > /dev/null 2>&1; echo $? >> $T/words
+check "any other word is refused" '[ "$(sort -u $T/words)" = 2 ]'
+bad() { # bad <name> <message> <what makes the file, as root, in $D>
+    job 'echo RAN'; (cd "$D" && eval "$3"); want=$2
+    out=$(run 20 pass 2>&1); rc=$?
+    check "a pass disk that is $1 is refused" '[ $rc = 13 ] && [[ "$out" == *"$want"* ]] && [[ "$out" != *RAN* ]]'
+}
+sector="printf 'pass%508s' ''"
+bad "a link" "cannot copy" "$sector > $T/passfile; chmod 644 $T/passfile; as_svc ln -s $T/passfile pass.squashfs"
+bad "a pipe" "not a regular file" 'as_svc mkfifo pass.squashfs'
+bad "of another owner" "alone" "$sector > pass.squashfs; chmod 644 pass.squashfs"
+bad "a second name of a file" "alone" "$sector | as_svc tee pass.squashfs > /dev/null; as_svc ln pass.squashfs other"
+bad "empty" "size" 'as_svc touch pass.squashfs'
+bad "not of whole sectors" "size" 'printf 1234567 | as_svc tee pass.squashfs > /dev/null'
+bad "too large" "too large" 'as_svc truncate -s 1025M pass.squashfs'
 
 # 9. While the helper copies, the service user looks for a file of the jail
 # that it can open for writing, and for a descriptor of the slot locks.

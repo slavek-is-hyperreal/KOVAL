@@ -162,6 +162,42 @@ wait_for vms $S; as_svc touch "$J2/cancel"; wait $run
 [ "$(cat "$TMP/a")" = 12 ] && [ -z "$(left $S)" ] && ok "the stop file ends the VM" || bad "stop file: $(cat "$TMP/a") $(left $S)"
 sleeper 1; as_svc rm -f "$J2/vmlinux"; printf 'no kernel' | as_svc tee "$J2/vmlinux" > /dev/null
 [ "$(jail run $S 60 1 256)" = 13 ] && [ -z "$(left $S)" ] && ok "a VM that cannot start is an error" || bad "a VM that cannot start"
+
+# 5. The disk of a compiler pass (any squashfs serves, here the root image once more): the guest's init mounts it, the
+# guest cannot write to it, and only the service user's own copy is taken.
+as_svc rm -f "$J2/vmlinux"; give "$KERNEL" "$J2/vmlinux"
+give "$ROOTFS" "$J2/pass.squashfs"
+with_pass() { # with_pass <what the guest runs>
+    printf '%s' "$1" | as_svc tee "$W/ctl/cmd" > /dev/null; as_svc touch "$W/ctl/pass"
+    as_svc rm -f "$J2/ctl.img" "$J2/cancel" "$J2/in.img" "$J2/out.img"
+    as_svc truncate -s 16M "$J2/ctl.img"; as_svc mkfs.ext4 -q -F -O ^has_journal -d "$W/ctl" "$J2/ctl.img"
+    as_svc truncate -s 64M "$J2/in.img"; as_svc mkfs.ext4 -q -F -O ^has_journal -d "$W/in" "$J2/in.img"
+    as_svc truncate -s 16M "$J2/out.img"
+}
+said() { # what the guest wrote into said.txt
+    as_svc rm -rf "$W/out" "$W/meta"; as_svc mkdir "$W/out" "$W/meta"
+    as_svc python3 -I "$W/extract-output.py" "$J2/out.img" "$W/out" "$W/meta" > /dev/null; as_svc cat "$W/out/said.txt" 2>/dev/null
+}
+with_pass '{ [ -d /run/pass/usr ] && echo files; touch /run/pass/x || echo read-only; sh -c "echo x > /dev/vde" && sync; cat /sys/block/vde/ro; } > "$OUT/said.txt" 2>/dev/null'
+rc=$(jail run $S 60 1 256 pass); out=$(said | tr '\n' ' ')
+[ "$rc" = 0 ] && [ "$out" = "files read-only 1 " ] && ok "a pass is one more read-only disk" || bad "the disk of a pass: exit code $rc, the guest says '$out'"
+rc=$(jail run $S 60 1 256); out=$(said)
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "without its disk nothing runs in the guest" || bad "a build without the disk of its pass: exit code $rc, the guest says '$out'"
+as_svc ln "$J2/pass.squashfs" "$J2/second"
+[ "$(jail run $S 60 1 256 pass)" = 13 ] && ok "a pass disk with a second name is refused" || bad "a hard link as pass disk"
+as_svc rm -f "$J2/second" "$J2/pass.squashfs"
+as_svc ln -s "$ROOTFS" "$J2/pass.squashfs"
+[ "$(jail run $S 60 1 256 pass)" = 13 ] && ok "a link as pass disk is refused" || bad "a link as pass disk"
+as_svc rm -f "$J2/pass.squashfs"; install -m 0644 "$ROOTFS" "$J2/pass.squashfs"
+[ "$(jail run $S 60 1 256 pass)" = 13 ] && ok "a pass disk of another owner is refused" || bad "a pass disk of root"
+rm -f -- "$J2/pass.squashfs"
+for size in 0 1000 1025M; do
+    as_svc truncate -s "$size" "$J2/pass.squashfs"
+    [ "$(jail run $S 60 1 256 pass)" = 13 ] && ok "a pass disk of the size $size is refused" || bad "a pass disk of the size $size"
+    as_svc rm -f "$J2/pass.squashfs"
+done
+[ -z "$(left $S)" ] && ok "none of them leaves anything" || bad "left behind: $(left $S)"
+as_svc rm -f "$W/ctl/pass"
 rm -r --one-file-system -- "$J2" "$TMP"
 
 echo "job files kept for inspection: $J and $W"

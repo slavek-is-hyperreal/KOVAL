@@ -46,8 +46,16 @@ if [ -c /dev/ttyS0 ] && stty -F /dev/ttyS0 raw -echo 2>/dev/null; then
 fi
 
 cd "$W"
-bash -c "$(cat /run/ctl/cmd)" > "$L" 2>&1 < /dev/null
-echo $? > $M/exit_code
+# The files of a compiler pass, on a disk of their own. The compiler starts
+# programs from there, so it is not noexec. A build that should have a pass
+# never runs without it.
+if [ -e /run/ctl/pass ] && ! { mkdir -p /run/pass && mount -t squashfs -o ro,nosuid,nodev /dev/vde /run/pass; } > "$L" 2>&1; then
+    echo "koval: the disk of the compiler pass cannot be used" >> "$L"
+    echo 96 > $M/exit_code
+else
+    bash -c "$(cat /run/ctl/cmd)" > "$L" 2>&1 < /dev/null
+    echo $? > $M/exit_code
+fi
 # A last copy (at most 8 KiB), then the mirror stops.
 if [ -n "$MIRROR" ]; then
     touch /tmp/koval-mirror-stop
