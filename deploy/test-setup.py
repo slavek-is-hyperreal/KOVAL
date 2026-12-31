@@ -1373,7 +1373,12 @@ release(s, plugins="c,swarog")
 rc, out = s.run("--yes")
 check("... SWARog as a plugin waits for it, the others do not", rc == 0 and in_use(s) == ["c"] and "I leave swarog out" in out, out)
 shutil.copy(REPO + "/core/sandbox/koval-jail", s.root + "/usr/local/libexec/koval/koval-jail")
+# Copies of this second and the next ones are there: a run started right after another one.
+taken = [time.strftime("%Y%m%d-%H%M%S", time.localtime(time.time() + n)) for n in range(4)]
+for name in taken:
+    os.makedirs(s.root + "/etc/koval/backup-" + name, exist_ok=True)
 rc, out = s.run("--yes")
+check("a copy of the same second is there: another name is taken", rc == 0 and "is there already" not in out, out)
 check("... and comes in when the helper is new", rc == 0 and in_use(s) == ["c", "swarog"] and "KOVAL_DATA_DIR=/srv/koval core/sandbox/setup-host.sh" not in out, out)
 
 # ---- upgrade, and the way back --------------------------------------------------------------------------------------

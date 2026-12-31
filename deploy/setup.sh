@@ -29,6 +29,7 @@ KC_URL=${KC_URL:-http://127.0.0.1:8180}
 KC_REALM_URL=$KC_URL/realms/koval
 WAIT=${KOVAL_SETUP_WAIT:-300}
 STAMP=$(date +%Y%m%d-%H%M%S)
+while [ -e "$R/etc/koval/backup-$STAMP" ]; do sleep 1; STAMP=$(date +%Y%m%d-%H%M%S); done   # a run right after another one
 STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/koval-setup
 CONFIG=${KOVAL_CONFIG:-$HOME/.config/koval/config.json}
 SESSION=${KOVAL_OIDC_SESSION:-$(dirname "$CONFIG")/oidc-session.json}
