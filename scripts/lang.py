@@ -35,9 +35,10 @@ def escape(s):
 def parts():
     """Every directory of the repository that has translations of its own."""
     out = []
-    for here, dirs, _ in os.walk(ROOT):
+    for here, dirs, files in os.walk(ROOT):
         dirs[:] = [d for d in dirs if d not in ("target", "node_modules") and not d.startswith(".")]
-        if "lang" in dirs and "src" in dirs and any(f.endswith(".po") for f in os.listdir(os.path.join(here, "lang"))):
+        # The texts of a plugin package stand in its manifest: scripts/check-language-plugins.py.
+        if "manifest.json" not in files and "lang" in dirs and "src" in dirs and any(f.endswith(".po") for f in os.listdir(os.path.join(here, "lang"))):
             out.append(os.path.relpath(here, ROOT))
     return sorted(out)
 

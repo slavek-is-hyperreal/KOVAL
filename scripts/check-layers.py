@@ -42,7 +42,7 @@ def _except(task, why, source, *targets):
     EXCEPTIONS.extend((source, target, why, task) for target in targets)
 
 
-_except("11", "the server links the doctor", "core/server/Cargo.toml", "plugins/doctor")
+_except("11", "the server's own scan, used without a scanner plugin, is the doctor's", "core/server/Cargo.toml", "plugins/doctor")
 _except("11", "the doctor compiles SWARog's rules in; its test counts the folder", "plugins/doctor/src/rules.rs",
         "plugins/swarog/rules",
         *(f"plugins/swarog/rules/{n}.automagicon" for n in (

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""The manifests of the language plugins (plugins/c, plugins/rust, plugins/example) and what goes with them.
+"""The manifests of the plugins with a program (plugins/c, plugins/rust, plugins/example, plugins/doctor) and what goes with them.
 
     python3 -I scripts/check-language-plugins.py
 
 - Of C and Rust the `language` part is that of the example in formats/plugin/tests/samples, with which a test of the server
   compares the built-in language: so all three say the same.
-- The program knows every file that `detect` names and does not refuse, and every option.
+- The program of a language knows every file that `detect` names and does not refuse, and every option.
 - The Polish translation has every text of the manifest, of tools.json and of the program's answers, and nothing
   else.
 """
@@ -21,7 +21,7 @@ def texts(manifest):
     """The texts for people, as the format defines them."""
     out = {manifest["name"], manifest["summary"]}
     out |= {p["why"] for p in manifest["permissions"]} | {a["text"] for a in manifest["api"]["actions"]}
-    out |= {d["refuse"] for d in manifest["language"]["detect"] if "refuse" in d}
+    out |= {d["refuse"] for d in manifest.get("language", {"detect": []})["detect"] if "refuse" in d}
     f = manifest["function"]
     for thing in f["things"].values():
         out.update((thing["name"], thing["plural"]))
@@ -39,10 +39,11 @@ def known(program, name, pattern):
 def check(folder, example):
     bad = []
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
-    language = manifest["language"]
+    language = manifest.get("language", {"detect": []})
     if manifest["id"] != folder.name or example and language != example["language"]:
         bad.append("the id is not the name of the folder, or the language part differs from the example of the format")
-    program = (folder / "plugin").read_text(encoding="utf-8")
+    # The doctor's is compiled.
+    program = next(p for p in (folder / "plugin", folder / "src/plugin.rs") if p.exists()).read_text(encoding="utf-8")
     detected = {d["file"] for d in language["detect"] if "refuse" not in d}
     # A program that takes one file only compares with it, or opens what is named.
     systems = known(program, "SYSTEMS", r'"([\w.]+)": "\w+"') or set(re.findall(r'"detected"\) != "([\w.]+)"', program))
@@ -51,7 +52,7 @@ def check(folder, example):
     options = known(program, "OPTIONS", r'"(\w+)"')
     if options != set(language.get("options", {})):
         bad.append(f"the program knows the options {sorted(options)}")
-    wanted = texts(manifest) | set(re.findall(r'(?:answer\(out, "failed",|return) "([^"]+ [^"]+)"', program))
+    wanted = texts(manifest) | set(re.findall(r'(?:answer\(out, "failed",|return|\.then_some\() ?"([^"]+ [^"]+)"', program))
     for purposes in json.loads((folder / "tools.json").read_text(encoding="utf-8")).values():
         wanted |= set(purposes.values())
     po = (folder / "lang/pl.po").read_text(encoding="utf-8")
@@ -64,7 +65,7 @@ def check(folder, example):
 
 def main():
     examples = json.loads((ROOT / "formats/plugin/tests/samples/examples.json").read_text(encoding="utf-8"))["manifests"]
-    return 1 if any([check(ROOT / "plugins" / name, examples.get(name)) for name in ("c", "rust", "example")]) else 0
+    return 1 if any([check(ROOT / "plugins" / name, examples.get(name) if name != "doctor" else None) for name in ("c", "rust", "example", "doctor")]) else 0
 
 
 if __name__ == "__main__":

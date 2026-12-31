@@ -7,10 +7,12 @@
 The environment (KOVAL_FC_KERNEL, KOVAL_FC_ROOTFS, KOVAL_FC_ROOTFS_C, KOVAL_FC_BIN) is set by the caller.
 """
 import argparse
+import hashlib
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 SOURCES = "core/server/src"
@@ -24,6 +26,7 @@ GROUPS = {
     "c": ["test_build_c_fixtures_in_vm", "a_real_vm_builds_with_the_image_of_a_plugin", "a_real_vm_builds_a_language_that_the_server_does_not_know", "test_build_c_i686_in_vm", "test_cache_defines_reach_c_build_in_vm"],
     "c-more": ["test_time_travel_c_in_vm", "a_project_in_a_directory_with_its_own_run_path_in_vm", "test_ext_link_c_in_vm", "test_build_c_swarog_in_vm", "test_build_fp16_and_amx_in_vm",
                "every_build_system_finds_a_fetched_source_in_vm"],
+    "scanner": ["a_real_scanner_finds_the_same_as_the_server", "a_real_vm_has_the_disk_of_the_pass"],
 }
 # Here the program of the plugins builds, not the server's own scripts: so both ways are tried.
 BY_THE_PLUGIN = {"c-more", "rust-plugin"}
@@ -63,11 +66,33 @@ def check(root):
     return 1 if bad else 0
 
 
+def doctor_package(root, env):
+    """The scanner plugin as plugins/doctor/build.sh makes it, signed with keys made here; its place goes into env."""
+    work = Path(tempfile.mkdtemp(prefix="koval-doctor-"))
+    base, keys = env["KOVAL_FC_ROOTFS_C"], work / "keys"
+    koval = Path(env.get("CARGO_TARGET_DIR") or root / "target") / "debug/koval"
+    with open(base, "rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    steps = [
+        ["cargo", "build", "--locked", "-p", "koval-cli"],
+        [koval, "plugin", "keygen", "--publisher", "ci", "--name", "CI", "--keys", keys],
+        [root / "plugins/doctor/build.sh", "--base", base, "--base-sha256", digest, "--publisher", keys / "publisher.json", "--koval", koval, "--output", work],
+    ]
+    for step in steps:
+        subprocess.run(step, cwd=root, check=True)
+    made, = work.glob("doctor-*.kovalplugin-unsigned")
+    subprocess.run([koval, "plugin", "sign", made, "--keys", keys, "--output", work], cwd=root, check=True)
+    env["KOVAL_TEST_DOCTOR_PACKAGE"] = str(made).removesuffix("-unsigned")
+    env["KOVAL_TEST_DOCTOR_PUBLISHER"] = str(keys / "publisher.json")
+
+
 def run(root, group):
     names = GROUPS[group]
     env = dict(os.environ, KOVAL_TEST_FC="1", KOVAL_TEST_NETWORK="1")
     if group in BY_THE_PLUGIN:
         env["KOVAL_TEST_C_ENTRY"] = env["KOVAL_TEST_RUST_ENTRY"] = "/koval/plugin"
+    if group == "scanner":
+        doctor_package(root, env)
     cmd = ["cargo", "test", "--locked", "-p", "server", "--", "--test-threads=1", "--nocapture", *names]
     p = subprocess.Popen(cmd, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     skipped, passed = [], 0
