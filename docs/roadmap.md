@@ -226,7 +226,7 @@ Works and is tested there; comes with `v0.1.0`.
 | Dangerous acts: asked for anywhere, confirmed by a person in KOVAL's own panel or `koval` | in progress |
 | Guard G1 and G2 | **being connected**; it fetches the public lists by itself. What the server itself runs on is not compared yet |
 | Assembly A1 and A2 | `.S` files of C and C++ with ordinary instructions and SSE3 to SSE4.2 work in the development branch (needs a new image); inline blocks and the assembly of Rust crates: **in progress** |
-| 16-bit floats (FP16) and AMX in SWARog (before `v0.1.0`; owner, 2026-12-25) | in progress |
+| 16-bit floats (FP16) and AMX in SWARog (before `v0.1.0`; owner, 2026-12-25) | **in the development branch**; AMX in 64-bit Linux programs only; needs new images |
 
 **Then, before `v0.1.0`, in this order**
 
@@ -498,7 +498,7 @@ Apply SWARog between the fetch and build phases when a project's intrinsics exce
 - **Code behind checks at run time** (`is_x86_feature_detected!`, `xgetbv`): accepted when the guard is proven; an instruction the pass cannot lower still
   fails a SWARog build.
 - **Remaining LLVM versions** (16, 17, 20 to 22) and signed rule files with a record of every rule used.
-- **What is still refused:** 16-bit floats (FP16), AMX and a few smaller sets.
+- **What is still refused:** AVX512ER, most of AVX10.2 and a few smaller sets; AMX outside 64-bit Linux programs.
 
 Verification additions (2026-12-18):
 
@@ -575,7 +575,7 @@ Each stage is a separate piece of work with its own tests and merge (owner,
 3. **R1** after stage 5A and before the AVX-512 families (5B), because many
    AVX-512 forms carry their own rounding mode.
 4. **R4** after R1 and the AVX-512 families, because it also needs state shared by the whole program and is only an opt-in.
-5. **R6** (AMX tiles) after the VNNI lowerings of stage 5B, whose dot products it uses; written on a branch of its own, not merged; it holds nothing up (owner, 2026-12-24).
+5. **R6** (AMX tiles) after the VNNI lowerings of stage 5B, whose dot products it uses; in the development branch since the end of December (owner, 2026-12-24).
 6. **R7** (Key Locker without its protection, only on request) after R6 (owner, 2026-12-22).
 7. **R5** (virtual `CPUID`) last, and only after a separate decision.
 

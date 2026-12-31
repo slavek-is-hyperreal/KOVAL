@@ -42,7 +42,7 @@ With LLVM 19 or 23, build against that LLVM and use its `clang` and plugin (`SWA
 
 **Limits:**
 - x86 only; `swarog-as` does not replace AVX/AVX-512 in `.s`/`.S` files, inline assembly, or `nasm`/`yasm`. Inline assembly is in progress.
-- FP16 arithmetic and AMX are in progress; AVX512ER and most of AVX10.2 are refused.
+- FP16 arithmetic is replaced, and AMX in 64-bit Linux programs, both with newly built images; AVX512ER and most of AVX10.2 are refused.
 - Lowered instructions are larger and slower than native ones; approximations need an explicit opt-in (`SWAROG_ALLOW`).
 - Tested on LLVM 18, 19 and 23 only. Details: [plugins/swarog/README.md](plugins/swarog/README.md).
 
@@ -140,7 +140,7 @@ Full table, limits, workspace map and related projects: [docs/status.md](docs/st
 
 ## Where it stands
 
-The core loop works end to end, and this branch adds `swarog-as`, `[[fetch]]`, recipes, suggested options, the event log, `KOVAL_ROLE_MAP` and install codes. KOVAL Guard, the computer second factor, dangerous-act approvals, server plugin loading, access-request forms, inline assembly, FP16 and AMX are **in progress**. No release yet and no public server. See [docs/status.md](docs/status.md#status) and [docs/roadmap.md](docs/roadmap.md).
+The core loop works end to end, and this branch adds `swarog-as`, FP16 and AMX in SWARog, `[[fetch]]`, recipes, suggested options, the event log, `KOVAL_ROLE_MAP` and install codes. KOVAL Guard, the computer second factor, dangerous-act approvals, server plugin loading, access-request forms, and inline assembly are **in progress**. No release yet and no public server. See [docs/status.md](docs/status.md#status) and [docs/roadmap.md](docs/roadmap.md).
 
 ## Documents
 

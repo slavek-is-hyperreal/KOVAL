@@ -42,7 +42,7 @@ Dla LLVM 19 lub 23 trzeba zbudować wtyczkę pod tę samą wersję LLVM i użyć
 
 **Ograniczenia:**
 - Tylko x86; `swarog-as` nie podmienia AVX/AVX-512 w `.s`/`.S`, wstawek asemblerowych, `nasm` ani `yasm`. Wstawki są w trakcie prac.
-- Arytmetyka FP16 i AMX są w trakcie prac; AVX512ER i większość AVX10.2 są odrzucane.
+- Arytmetyka FP16 jest zastępowana, a AMX w 64-bitowych programach na Linuksa; jedno i drugie wymaga nowo zbudowanych obrazów. AVX512ER i większość AVX10.2 są odrzucane.
 - Zamienniki są większe i wolniejsze od prawdziwych instrukcji; przybliżenia wymagają jawnej zgody (`SWAROG_ALLOW`).
 - Przetestowane wyłącznie na LLVM 18, 19 i 23. Szczegóły (po angielsku): [plugins/swarog/README.md](plugins/swarog/README.md).
 
@@ -140,7 +140,7 @@ Pełna tabela, ograniczenia, układ katalogów i powiązane projekty: [docs/stat
 
 ## Stan prac
 
-Główna pętla działa od końca do końca, a ta gałąź dodaje `swarog-as`, `[[fetch]]`, przepisy, podpowiedzi opcji, dziennik zdarzeń, `KOVAL_ROLE_MAP` i kody instalacji. KOVAL Guard, komputer jako drugi składnik, potwierdzanie groźnych działań, wczytywanie wtyczek w serwerze, formularze próśb o dostęp, wstawki asemblerowe, FP16 oraz AMX są **w trakcie prac**. Wydania jeszcze nie ma, publicznego serwera też nie. Zobacz [docs/status.md](docs/status.md#status) i [docs/roadmap.md](docs/roadmap.md).
+Główna pętla działa od końca do końca, a ta gałąź dodaje `swarog-as`, FP16 i AMX w SWARogu, `[[fetch]]`, przepisy, podpowiedzi opcji, dziennik zdarzeń, `KOVAL_ROLE_MAP` i kody instalacji. KOVAL Guard, komputer jako drugi składnik, potwierdzanie groźnych działań, wczytywanie wtyczek w serwerze, formularze próśb o dostęp oraz wstawki asemblerowe są **w trakcie prac**. Wydania jeszcze nie ma, publicznego serwera też nie. Zobacz [docs/status.md](docs/status.md#status) i [docs/roadmap.md](docs/roadmap.md).
 
 ## Dokumentacja
 
