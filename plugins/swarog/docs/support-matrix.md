@@ -31,39 +31,39 @@ intrinsics (`llvm.fma`), the JSON lists the tested types.
 
 | LLVM | Rung | native | lowered | helper | untested | n/a | opt-in | refused | all |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| 18 | pentium-m-m32 | 192 | 1003 | 13 | 55 | 52 | 9 | 195 | 1519 |
-| 18 | haswell-m32 | 453 | 1 | 0 | 834 | 46 | 9 | 176 | 1519 |
-| 18 | x86-64 | 192 | 1081 | 15 | 27 | 0 | 9 | 195 | 1519 |
-| 18 | core2 | 229 | 1046 | 15 | 27 | 0 | 9 | 193 | 1519 |
+| 18 | pentium-m-m32 | 192 | 1000 | 16 | 55 | 52 | 9 | 195 | 1519 |
+| 18 | haswell-m32 | 453 | 0 | 1 | 834 | 46 | 9 | 176 | 1519 |
+| 18 | x86-64 | 192 | 1078 | 18 | 27 | 0 | 9 | 195 | 1519 |
+| 18 | core2 | 229 | 1043 | 18 | 27 | 0 | 9 | 193 | 1519 |
 | 18 | nehalem | 271 | 47 | 0 | 999 | 0 | 9 | 193 | 1519 |
 | 18 | westmere | 278 | 9 | 0 | 1030 | 0 | 9 | 193 | 1519 |
-| 18 | ivybridge | 361 | 935 | 14 | 23 | 0 | 9 | 177 | 1519 |
-| 18 | haswell | 453 | 850 | 8 | 23 | 0 | 9 | 176 | 1519 |
-| 18 | skylake-avx512 | 1022 | 187 | 0 | 150 | 0 | 4 | 156 | 1519 |
+| 18 | ivybridge | 361 | 934 | 15 | 23 | 0 | 9 | 177 | 1519 |
+| 18 | haswell | 453 | 849 | 9 | 23 | 0 | 9 | 176 | 1519 |
+| 18 | skylake-avx512 | 1022 | 186 | 1 | 150 | 0 | 4 | 156 | 1519 |
 | 18 | sierraforest | 564 | 9 | 0 | 814 | 0 | 4 | 128 | 1519 |
 | 18 | alderlake | 526 | 21 | 0 | 832 | 0 | 4 | 136 | 1519 |
 | 18 | icelake-server | 1092 | 21 | 0 | 247 | 0 | 4 | 155 | 1519 |
-| 19 | pentium-m-m32 | 192 | 1003 | 13 | 54 | 52 | 9 | 153 | 1476 |
-| 19 | haswell-m32 | 453 | 1 | 0 | 833 | 46 | 9 | 134 | 1476 |
-| 19 | x86-64 | 192 | 1081 | 15 | 26 | 0 | 9 | 153 | 1476 |
-| 19 | core2 | 229 | 1046 | 15 | 26 | 0 | 9 | 151 | 1476 |
+| 19 | pentium-m-m32 | 192 | 1000 | 16 | 54 | 52 | 9 | 153 | 1476 |
+| 19 | haswell-m32 | 453 | 0 | 1 | 833 | 46 | 9 | 134 | 1476 |
+| 19 | x86-64 | 192 | 1078 | 18 | 26 | 0 | 9 | 153 | 1476 |
+| 19 | core2 | 229 | 1043 | 18 | 26 | 0 | 9 | 151 | 1476 |
 | 19 | nehalem | 271 | 47 | 0 | 998 | 0 | 9 | 151 | 1476 |
 | 19 | westmere | 278 | 9 | 0 | 1029 | 0 | 9 | 151 | 1476 |
-| 19 | ivybridge | 361 | 935 | 14 | 22 | 0 | 9 | 135 | 1476 |
-| 19 | haswell | 453 | 850 | 8 | 22 | 0 | 9 | 134 | 1476 |
-| 19 | skylake-avx512 | 1022 | 187 | 0 | 149 | 0 | 4 | 114 | 1476 |
+| 19 | ivybridge | 361 | 934 | 15 | 22 | 0 | 9 | 135 | 1476 |
+| 19 | haswell | 453 | 849 | 9 | 22 | 0 | 9 | 134 | 1476 |
+| 19 | skylake-avx512 | 1022 | 186 | 1 | 149 | 0 | 4 | 114 | 1476 |
 | 19 | sierraforest | 564 | 9 | 0 | 813 | 0 | 4 | 86 | 1476 |
 | 19 | alderlake | 526 | 21 | 0 | 831 | 0 | 4 | 94 | 1476 |
 | 19 | icelake-server | 1092 | 21 | 0 | 246 | 0 | 4 | 113 | 1476 |
-| 23 | pentium-m-m32 | 192 | 1001 | 13 | 70 | 80 | 9 | 395 | 1760 |
-| 23 | haswell-m32 | 451 | 1 | 0 | 847 | 76 | 9 | 376 | 1760 |
-| 23 | x86-64 | 192 | 1107 | 15 | 42 | 0 | 9 | 395 | 1760 |
-| 23 | core2 | 229 | 1066 | 15 | 48 | 0 | 9 | 393 | 1760 |
+| 23 | pentium-m-m32 | 192 | 998 | 16 | 70 | 80 | 9 | 395 | 1760 |
+| 23 | haswell-m32 | 451 | 0 | 1 | 847 | 76 | 9 | 376 | 1760 |
+| 23 | x86-64 | 192 | 1104 | 18 | 42 | 0 | 9 | 395 | 1760 |
+| 23 | core2 | 229 | 1063 | 18 | 48 | 0 | 9 | 393 | 1760 |
 | 23 | nehalem | 271 | 47 | 0 | 1040 | 0 | 9 | 393 | 1760 |
 | 23 | westmere | 278 | 9 | 0 | 1071 | 0 | 9 | 393 | 1760 |
-| 23 | ivybridge | 361 | 977 | 14 | 22 | 0 | 9 | 377 | 1760 |
-| 23 | haswell | 451 | 894 | 8 | 22 | 0 | 9 | 376 | 1760 |
-| 23 | skylake-avx512 | 1020 | 217 | 0 | 163 | 0 | 4 | 356 | 1760 |
+| 23 | ivybridge | 361 | 976 | 15 | 22 | 0 | 9 | 377 | 1760 |
+| 23 | haswell | 451 | 893 | 9 | 22 | 0 | 9 | 376 | 1760 |
+| 23 | skylake-avx512 | 1020 | 216 | 1 | 163 | 0 | 4 | 356 | 1760 |
 | 23 | sierraforest | 562 | 9 | 0 | 857 | 0 | 4 | 328 | 1760 |
 | 23 | alderlake | 523 | 21 | 0 | 876 | 0 | 4 | 336 | 1760 |
 | 23 | icelake-server | 1090 | 21 | 0 | 290 | 0 | 4 | 355 | 1760 |
@@ -93,7 +93,7 @@ forms). LLVM majors with the same numbers share a row.
 | amx | `amx-tile` | 18, 19, 23 | untested 6, n/a 11, refused 1 | untested 6, n/a 11, refused 1 | lowered 13, untested 4, refused 1 | lowered 13, untested 4, refused 1 | untested 17, refused 1 | untested 17, refused 1 | lowered 13, untested 4, refused 1 | lowered 13, untested 4, refused 1 | lowered 13, untested 4, refused 1 | untested 17, refused 1 | lowered 13, untested 4, refused 1 | lowered 13, untested 4, refused 1 |
 | avx | `avx` | 18, 19, 23 | lowered 9 | native 9 | lowered 9 | lowered 9 | untested 9 | untested 9 | native 9 | native 9 | native 9 | native 9 | native 9 | native 9 |
 | avx | `avx2` | 18, 19, 23 | lowered 77 | native 77 | lowered 77 | lowered 77 | untested 77 | untested 77 | lowered 77 | native 77 | native 77 | native 77 | native 77 | native 77 |
-| avx | `f16c` | 18, 19, 23 | lowered 4 | native 4 | lowered 4 | lowered 4 | untested 4 | untested 4 | native 4 | native 4 | native 4 | native 4 | native 4 | native 4 |
+| avx | `f16c` | 18, 19, 23 | lowered 2, helper 2 | native 4 | lowered 2, helper 2 | lowered 2, helper 2 | untested 4 | untested 4 | native 4 | native 4 | native 4 | native 4 | native 4 | native 4 |
 | avx512 | `avx512bw` | 18, 19, 23 | untested 3 | untested 3 | lowered 3 | lowered 3 | untested 3 | untested 3 | lowered 3 | lowered 3 | native 3 | untested 3 | untested 3 | native 3 |
 | avx512 | `avx512cd` | 18, 19, 23 | refused 6 | refused 6 | refused 6 | refused 6 | refused 6 | refused 6 | refused 6 | refused 6 | native 6 | refused 6 | refused 6 | native 6 |
 | avx512 | `avx512dq` | 18, 19, 23 | refused 2 | refused 2 | refused 2 | refused 2 | refused 2 | refused 2 | refused 2 | refused 2 | native 2 | refused 2 | refused 2 | native 2 |
@@ -125,7 +125,7 @@ forms). LLVM majors with the same numbers share a row.
 | fma | `fma\|fma4` | 18, 19, 23 | helper 2 | native 2 | helper 2 | helper 2 | untested 2 | untested 2 | helper 2 | native 2 | native 2 | native 2 | native 2 | native 2 |
 | fp16a | `avx512fp16` | 18, 19, 23 | lowered 31 | untested 31 | lowered 31 | lowered 31 | untested 31 | untested 31 | lowered 31 | lowered 31 | lowered 31 | untested 31 | untested 31 | untested 31 |
 | fp16a | `avx512fp16+avx512vl` | 18, 19, 23 | lowered 20 | untested 20 | lowered 20 | lowered 20 | untested 20 | untested 20 | lowered 20 | lowered 20 | lowered 20 | untested 20 | untested 20 | untested 20 |
-| fp16b | `avx512fp16` | 18, 19, 23 | lowered 49, untested 1, n/a 6 | lowered 1, untested 49, n/a 6 | lowered 55, untested 1 | lowered 55, untested 1 | untested 56 | untested 56 | lowered 55, untested 1 | lowered 55, untested 1 | lowered 55, untested 1 | untested 56 | untested 56 | untested 56 |
+| fp16b | `avx512fp16` | 18, 19, 23 | lowered 48, helper 1, untested 1, n/a 6 | helper 1, untested 49, n/a 6 | lowered 54, helper 1, untested 1 | lowered 54, helper 1, untested 1 | untested 56 | untested 56 | lowered 54, helper 1, untested 1 | lowered 54, helper 1, untested 1 | lowered 54, helper 1, untested 1 | untested 56 | untested 56 | untested 56 |
 | fp16b | `avx512fp16+avx512vl` | 18, 19, 23 | lowered 52, untested 8 | untested 60 | lowered 52, untested 8 | lowered 52, untested 8 | untested 60 | untested 60 | lowered 52, untested 8 | lowered 52, untested 8 | lowered 52, untested 8 | untested 60 | untested 60 | untested 60 |
 | intext | `avx10.2` | 23 | lowered 12 | untested 12 | lowered 12 | lowered 12 | untested 12 | untested 12 | lowered 12 | lowered 12 | untested 12 | untested 12 | untested 12 | untested 12 |
 | intext | `avx512bitalg` | 18, 19, 23 | lowered 3 | untested 3 | lowered 3 | lowered 3 | untested 3 | untested 3 | lowered 3 | lowered 3 | untested 3 | untested 3 | untested 3 | native 3 |

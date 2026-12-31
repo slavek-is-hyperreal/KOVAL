@@ -1136,6 +1136,9 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
     if let Some(a) = meta.guest_report.as_ref().and_then(|r| r.inline_assembly.as_ref()) {
         meta.warnings.extend(a.warnings());
     }
+    if let Some(x) = meta.guest_report.as_ref().and_then(|r| r.x87.as_ref()) {
+        meta.warnings.extend(x.warnings());
+    }
     // An exception accepts nothing of a file that is not returned.
     let gone: Vec<String> = left_out.iter().map(|l| l.file.clone()).collect();
     let returned: Vec<swarog::ScanResult> = final_judged.remaining.iter().filter(|r| !gone.contains(&r.file)).cloned().collect();
@@ -1229,7 +1232,7 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
     meta.unproven = final_judged.unproven;
     // Warnings about the deprecated key also go to the live view and the job
     // log, where a person looks.
-    let in_log = ["[[swarog.exception]]", "is not in the result", "rebuild with SWARog did not happen", "nothing was checked", "not fully checked", crate::unread::NOT_READ];
+    let in_log = ["[[swarog.exception]]", "is not in the result", "rebuild with SWARog did not happen", "nothing was checked", "not fully checked", "on x87 (80-bit intermediates)", crate::unread::NOT_READ];
     log_warnings(v, meta.warnings.iter().filter(|w| in_log.iter().any(|t| w.contains(t))));
     if let Some(s) = second {
         s.cleanup();

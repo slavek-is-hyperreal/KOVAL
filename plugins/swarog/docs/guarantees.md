@@ -82,3 +82,28 @@ and describe the past. Where this page and the code disagree, find out which one
   `SWAROG_FMA_IMPL=int|odd` forces one of the two, for tests and benchmarks.
 - `fma-unfused` (opt-in) is a multiply and an add: two roundings, and other NaN bits.
 - Rounding modes and exception flags: see [Known limitations](../README.md#known-limitations-and-known-bugs).
+
+## x87 extended precision (32-bit targets without SSE/SSE2)
+
+- On 32-bit x86 targets without SSE (`float`) or without SSE2 (`double`), code compiled for
+  SSE/SSE2 or newer executes floating-point arithmetic on the 80-bit x87 unit.
+- Default mode (`SWAROG_X87=fast`): keeps 80-bit intermediates for speed and emits one warning
+  per module naming the affected types, plus the `x87` object in the JSON report. Integer-only
+  modules and targets with SSE2 never warn.
+- Exact mode (`SWAROG_X87=exact`, `[swarog] x87 = "exact"`):
+  - For `float`, every computed result is stored to and loaded from a 4-byte `volatile` stack slot,
+    which rounds the 64-bit x87 significand to the 24 bits of `binary32`: `+`, `-`, `*`, `/`, `sqrt`,
+    `a * b + c` (two roundings), sums and products over a vector (`_mm512_reduce_add_ps`), integers of
+    more than 24 bits, vector elements, constrained forms, and what a function outside the module returns.
+    Because `64 >= 2*24 + 2 = 50` and `x86_fp80` has a 15-bit exponent, the double rounding of `+`, `-`,
+    `*`, `/` and `sqrt` is innocuous for finite, subnormal, overflow, underflow and tie cases under
+    round-to-nearest-even (Figueroa 1995; Roux 2014).
+  - It happens at the end of the optimizer (pass `swarog-x87`, `lib/lower/x87.inc`), because the optimizer
+    makes new `float` operations, for example of `(float)((double)a + (double)b)`. It covers every function
+    without SSE, also one that was not compiled for SSE. With link-time optimization the linker may run the
+    optimizer once more, after it: not covered. A `float` returned by `musttail` from outside is not either.
+  - Functions of the C library (`sinf`) compute what that library computes; only their result is rounded.
+  - Remaining NaN differences on x87: `fld m32fp` quietens a signalling NaN on load (with `#IA`
+    masked, Linux default `0x037f`), and binary x87 ops choose the NaN with the larger
+    significand rather than the first operand as SSE/AVX/AVX-512 do.
+  - `double` is not exact yet (`64 < 2*53 + 2 = 108`); exact mode still warns for `double`.
