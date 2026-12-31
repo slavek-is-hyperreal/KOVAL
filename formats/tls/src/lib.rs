@@ -15,7 +15,7 @@
 use rustls::client::{KeyShareSelection, KeyShareSelector};
 use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
 use rustls::crypto::{CryptoProvider, SupportedKxGroup};
-use rustls::{AlertDescription, ClientConfig, RootCertStore};
+use rustls::{AlertDescription, ClientConfig, NamedGroup, RootCertStore};
 use std::error::Error;
 use std::sync::Arc;
 
@@ -25,8 +25,9 @@ pub mod testing;
 /// The strongest first; X25519MLKEM768 for the many servers that know only that one.
 static GROUPS: [&dyn SupportedKxGroup; 3] = [kx_group::SECP384R1MLKEM1024, kx_group::X25519MLKEM768, kx_group::SECP384R1];
 
-/// The same groups for a client that cannot choose its key shares: rustls then sends the first hybrid and P-384.
-/// With the most common hybrid first, a server that knows it is not left with P-384 as the only share it can use.
+/// The same groups for a client that cannot choose its key shares: rustls then sends one hybrid and one more group,
+/// P-384 as soon as it counts SecP384r1MLKEM1024 among the hybrids (0.23.49 does not). With the most common hybrid
+/// first, a server that knows it is not left with P-384 as the only share it can use.
 static GROUPS_FIXED_SHARES: [&dyn SupportedKxGroup; 3] = [kx_group::X25519MLKEM768, kx_group::SECP384R1MLKEM1024, kx_group::SECP384R1];
 
 /// Whether X25519 and P-256 are taken from a server that knows nothing better.
@@ -54,7 +55,8 @@ impl KeyShareSelector for HybridShares {
         supported
             .iter()
             .enumerate()
-            .filter(|(_, group)| group.name().post_quantum_secure())
+            // Not `post_quantum_secure()`: in rustls 0.23.49 it is false for the first one (rustls issue 3533).
+            .filter(|(_, group)| matches!(group.name(), NamedGroup::secp384r1MLKEM1024 | NamedGroup::X25519MLKEM768))
             .fold(KeyShareSelection::new(), |chosen, (at, _)| chosen.with(at))
     }
 }
@@ -116,7 +118,7 @@ pub fn nothing_in_common(e: &(dyn Error + 'static)) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{group, Met, NamedGroup, Peer, Version};
+    use super::testing::{group, Met, Peer, Version};
     use super::*;
     use std::net::TcpStream;
 

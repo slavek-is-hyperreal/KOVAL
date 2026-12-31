@@ -16,7 +16,7 @@ pub(crate) fn post_quantum(peer: Peer) {
 async fn webhooks_use_a_post_quantum_exchange() {
     let peer = peer();
     let opts = crate::webhook::WebhookOptions { allow_http: false, allow_private: true };
-    let (client, url) = crate::webhook::prepare_client(&format!("https://localhost:{}/hook", peer.port), &opts).await.unwrap();
+    let (client, url) = crate::webhook::prepare_client(&format!("https://127.0.0.1:{}/hook", peer.port), &opts).await.unwrap();
     assert!(client.post(url).send().await.is_err(), "nobody's certificate");
     post_quantum(peer);
 }

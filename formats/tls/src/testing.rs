@@ -7,10 +7,10 @@ use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use rustls::{HandshakeKind, RootCertStore, ServerConfig, ServerConnection};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub use rustls::crypto::aws_lc_rs::kx_group as group;
 pub use rustls::NamedGroup;
@@ -54,7 +54,7 @@ impl Peer {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
-            let (mut tcp, _) = listener.accept().unwrap();
+            let mut tcp = visitor(&listener);
             tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
             let mut tls = ServerConnection::new(Arc::new(config)).unwrap();
             while tls.is_handshaking() && tls.complete_io(&mut tcp).is_ok() {}
@@ -71,6 +71,22 @@ impl Peer {
     /// To be asked after the client has connected.
     pub fn met(self) -> Met {
         self.server.join().unwrap()
+    }
+}
+
+/// The first connection. A client that goes elsewhere is a failure of the test, not an endless wait.
+fn visitor(listener: &TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        match listener.accept() {
+            Ok((tcp, _)) => {
+                tcp.set_nonblocking(false).unwrap();
+                return tcp;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
+            Err(e) => panic!("nobody connected: {e}"),
+        }
     }
 }
 
