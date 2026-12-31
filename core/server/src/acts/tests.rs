@@ -1281,3 +1281,6 @@ fn what_the_database_does_not_say_is_not_known() {
     drop(conn);
     clean(w);
 }
+
+#[path = "root_tests.rs"]
+mod root_tests;

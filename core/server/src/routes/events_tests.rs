@@ -184,7 +184,7 @@ async fn no_filter_and_no_cursor_leads_to_lines_of_others() {
     w.ask("DELETE", &format!("/admin/tokens/{}", w.bob), ADMIN, String::new()).await;
     // An act on Alice herself: what was done to her is no line of hers.
     let begun = w.log.begun(w.admin, koval_log::event::Act::RightsGrant, w.alice).unwrap();
-    assert!(w.log.finish(w.admin, begun, true));
+    assert!(w.log.finish(&crate::acts::by(w.admin), begun, true));
     assert_eq!(w.all(&format!("/admin/events?person={}&event=act.begun", w.alice), ADMIN).await.len(), 1);
     for more in ["", "event=job.created", "event=act.begun", "event=address", "event=sign.in", "result=ok", "since=2020-01-01", "until=2099-01-01", "limit=1", "limit=2&foreign=1"] {
         for e in w.all(&format!("/events?{more}"), ALICE).await {
@@ -424,7 +424,7 @@ async fn ones_own_log_names_no_things_of_others() {
         w.log.record(&by, Event::Download { bytes: Some(5), sha384: None });
     }
     let begun = w.log.begun(w.alice, Act::AccountBlock, w.bob).unwrap();
-    assert!(w.log.finish(w.alice, begun, true));
+    assert!(w.log.finish(&crate::acts::by(w.alice), begun, true));
     let all = w.all("/events?foreign=1&limit=3", ALICE).await;
     let text = json!(all).to_string();
     assert!(!text.contains(&his) && !text.contains("target"), "{all:#?}");

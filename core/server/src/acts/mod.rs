@@ -14,13 +14,14 @@ pub mod accounts;
 pub mod act;
 pub mod factor;
 pub mod plugins;
+pub mod root;
 
 use crate::event_log::Begun;
 use crate::logbook::Logbook;
-use act::{Approval, Asked, AtOnce, DangerousAct, Line, Secrets, Snapshot, Stop};
+use act::{Approval, Asked, Asker, AtOnce, DangerousAct, Line, Secrets, Snapshot, Stop};
 use factor::{Confirm, Factors, NoFactors, NoProof, Proof, Purpose, Standing, Used};
 use koval_lang::{text, Text};
-use koval_log::event::{Act as LogAct, By, Digest, Entry, Event, Factor, Foreign};
+use koval_log::event::{Act as LogAct, Digest, Entry, Event, Factor, Foreign, ForeignKey};
 use koval_provenance::digest::sha384;
 use koval_provenance::{hex, jcs};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
@@ -107,6 +108,7 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         CREATE INDEX IF NOT EXISTS idx_acts_address ON acts(asked_at) WHERE address <> '';
         CREATE INDEX IF NOT EXISTS idx_act_proofs_used ON act_proofs(used_at);",
     )?;
+    root::migrate(conn)?;
     // The version before kept this table without the column.
     let there: bool = conn.query_row("SELECT COUNT(*) > 0 FROM pragma_table_info('act_people') WHERE name = 'by_file'", [], |r| r.get(0))?;
     if !there {
@@ -765,18 +767,22 @@ impl Engine {
 
     fn asked(wish: &Wish, who: &Who) -> Result<Asked, Stop> {
         let values = serde_json::from_str(&wish.values).map_err(|e| Stop::Failed(e.to_string()))?;
-        Ok(Asked { by: who.id, object: wish.object.clone(), values })
+        Ok(Asked { by: Asker::Person(who.id), object: wish.object.clone(), values })
     }
 
     /// The digest of a snapshot: what was asked, by whom, and all the text is
     /// made from. The wish is in it, so no two wishes have the same.
     fn digest(&self, wish: &Wish, asked: &Asked, s: &Snapshot) -> Result<[u8; 48], Stop> {
+        let Asker::Person(person) = asked.by else { return Err(Stop::Failed("a wish is a person's".into())) };
         let all = json!({
-            "schema": 1, "server": self.server, "wish": wish.id, "number": wish.number, "person": asked.by, "client": wish.client,
+            "schema": 1, "server": self.server, "wish": wish.id, "number": wish.number, "person": person, "client": wish.client,
             "act": wish.act, "object": asked.object, "values": asked.values, "facts": s.facts, "name": s.name, "lines": s.lines,
         });
-        let bytes = jcs::canonicalize(&jcs::with_large_numbers_as_text(all)).map_err(|e| Stop::Failed(e.to_string()))?;
-        Ok(sha384(&bytes))
+        digest_of(all)
+    }
+
+    fn heading(&self, act: &str) -> Line {
+        text!("KOVAL server {server}: dangerous act {act}.", server = self.server, act).into()
     }
 
     /// Looks, and keeps the text that is shown now.
@@ -790,7 +796,7 @@ impl Engine {
         let snapshot = act.look(tx, &asked)?;
         let digest = self.digest(wish, &asked, &snapshot)?;
         let word = word(&snapshot.name, &digest);
-        let mut lines = vec![Line::from(text!("KOVAL server {server}: dangerous act {act}.", server = self.server, act = wish.act))];
+        let mut lines = vec![self.heading(&wish.act)];
         lines.extend(snapshot.lines);
         lines.extend(snapshot.moment);
         let client = act::quoted(&wish.client);
@@ -800,8 +806,7 @@ impl Engine {
         } else {
             text!("Asked for by a program that calls itself {client} (not proven), {when}.", client, when)
         }));
-        let join = |of: fn(&Line) -> &str| lines.iter().map(of).collect::<Vec<_>>().join("\n\n");
-        let text = Line { en: join(|l| &l.en), pl: join(|l| &l.pl) };
+        let text = joined(&lines);
         let hex = format!("sha384:{}", hex(&digest));
         tx.execute(
             "UPDATE acts SET digest = ?2, word = ?3, en = ?4, pl = ?5, shown_ms = ?6 WHERE id = ?1 AND status = 'waiting'",
@@ -894,7 +899,7 @@ impl Engine {
         let done = self.approve_locked(&locked(conn), who, number, sent, log, may, &mut ending);
         // Forcing this line to disk holds up nobody who needs the database.
         if let Some((begun, done)) = ending {
-            if !log.finish(who.id, Some(begun), done) {
+            if !log.finish(&by(who.id), Some(begun), done) {
                 eprintln!("wish {number}: the event log has no ending for this act; the next start writes it\nżyczenie {number}: dziennik zdarzeń nie ma zakończenia tej czynności; zapisze je następny start");
             }
         }
@@ -993,7 +998,7 @@ impl Engine {
         // Forced to disk before anything is changed; no line, no change. The
         // wish goes on waiting. Under the lock of the database, unlike the
         // ending: between the look and the change nothing may come in between.
-        let begun = match log.act_begun(&entry(d.asked.by, d.snapshot, log), action, d.factor, d.snapshot, d.digest) {
+        let begun = match log.act_begun(&entry(&d, log), action, d.factor, d.snapshot, d.digest) {
             Some(b) => Some(b),
             None => {
                 tx.commit()?;
@@ -1085,6 +1090,7 @@ impl Engine {
     fn give_up(&self, record: &Record) {
         match record {
             Record::Wish { wish, .. } => drop(locked(&self.broken).insert(wish.id)),
+            Record::Root(_) => {}
         }
     }
 
@@ -1112,12 +1118,14 @@ struct Doing<'a> {
 /// The row that is stored with the change, and so says whether it was made.
 enum Record<'a> {
     Wish { wish: &'a Wish, proof: &'a Proof, now: i64 },
+    Root(root::Row<'a>),
 }
 
 impl std::fmt::Display for Record<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Record::Wish { wish, .. } => write!(f, "wish {}", wish.id),
+            Record::Root(_) => f.write_str("root"),
         }
     }
 }
@@ -1137,12 +1145,14 @@ impl Record<'_> {
                 // themselves: this one is done.
                 tx.execute("UPDATE acts SET status = 'approved', ended_at = ?2, values_json = '{}' WHERE id = ?1", params![wish.id, now]).map(drop)
             }
+            Record::Root(row) => row.write(tx).map(drop),
         }
     }
 
     fn is_kept(&self, conn: &Connection) -> Result<bool, rusqlite::Error> {
         match self {
             Record::Wish { wish, .. } => conn.query_row("SELECT status = 'approved' FROM acts WHERE id = ?1", [wish.id], |r| r.get(0)),
+            Record::Root(row) => row.is_there(conn),
         }
     }
 
@@ -1150,6 +1160,8 @@ impl Record<'_> {
     fn failed(&self, conn: &Connection) -> Result<(), rusqlite::Error> {
         match self {
             Record::Wish { wish, now, .. } => end(conn, wish.id, Status::Failed, *now),
+            // Nothing waits: whoever is there reads that nothing was done.
+            Record::Root(_) => Ok(()),
         }
     }
 }
@@ -1170,6 +1182,17 @@ pub struct Sent {
     pub secrets: Secrets,
 }
 
+fn digest_of(all: Value) -> Result<[u8; 48], Stop> {
+    let bytes = jcs::canonicalize(&jcs::with_large_numbers_as_text(all)).map_err(|e| Stop::Failed(e.to_string()))?;
+    Ok(sha384(&bytes))
+}
+
+/// The paragraphs as one text.
+fn joined(lines: &[Line]) -> Line {
+    let join = |of: fn(&Line) -> &str| lines.iter().map(of).collect::<Vec<_>>().join("\n\n");
+    Line { en: join(|l| &l.en), pl: join(|l| &l.pl) }
+}
+
 fn stopped(s: Stop) -> No {
     match s {
         Stop::Impossible(why) => No::Impossible(why),
@@ -1186,15 +1209,18 @@ fn run(at_once: AtOnce, conn: &Connection, act: &str) {
 
 /// Who a line is about.
 pub fn by(person: i64) -> Entry {
-    Entry { by: By::Person(person.max(0) as u64), ..Entry::default() }
+    Entry { by: Asker::Person(person).by(), ..Entry::default() }
 }
 
-fn entry(person: i64, s: &Snapshot, log: &Logbook) -> Entry {
+fn entry(d: &Doing, log: &Logbook) -> Entry {
     let mut foreign = Foreign::default();
-    for (key, words) in &s.named.words {
+    for (key, words) in &d.snapshot.named.words {
         foreign = log.foreign(foreign, *key, words);
     }
-    Entry { plugin: s.named.plugin.clone(), foreign, ..by(person) }
+    if let Record::Root(root::Row { origin: root::Origin { sudo: Some(name), .. }, .. }) = &d.record {
+        foreign = log.foreign(foreign, ForeignKey::Sudo, name);
+    }
+    Entry { by: d.asked.by.by(), plugin: d.snapshot.named.plugin.clone(), foreign, ..Entry::default() }
 }
 
 impl Logbook {

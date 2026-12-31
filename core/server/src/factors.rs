@@ -16,6 +16,7 @@ use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::Instant;
 
+use crate::acts::act::quoted;
 use crate::acts::factor::{Confirm, Factors, NoProof, Proof, Purpose, Used};
 use crate::logbook::Logbook;
 use crate::parts::Parts;
@@ -586,6 +587,11 @@ impl Service {
         Service::new(String::new(), Err(Text::verbatim("")))
     }
 
+    /// Whether this person has a computer that is good here.
+    pub fn works_for(&self, conn: &Connection, person: i64) -> Result<bool, rusqlite::Error> {
+        works(conn, person, &self.name)
+    }
+
     /// As it stands in proofs.
     pub fn name(&self) -> &str {
         &self.name
@@ -809,6 +815,8 @@ pub fn code_by_root(conn: &Connection, subject: &str, service: u32) -> Result<Ve
     let tx = begin(conn).map_err(database)?;
     let trouble = trouble(&tx, &facts.issuer, subject).map_err(database)?;
     let code = make_code_in(&tx, &key, &facts.issuer, subject, None, crate::clock::unix_now())?;
+    let about = text!("A one-time code was made with which the person {subject} at {issuer} can add a computer.", subject = quoted(subject), issuer = quoted(&facts.issuer));
+    crate::emergency::note(&tx, "factor.code", "factor code", about).map_err(database)?;
     tx.commit().map_err(database)?;
     let mut said = trouble;
     said.extend([
@@ -823,24 +831,6 @@ pub fn code_by_root(conn: &Connection, subject: &str, service: u32) -> Result<Ve
         said.push(text!("From another computer this needs a tunnel, open for as long as it is used: {command}", command));
     }
     Ok(said)
-}
-
-/// `server admin account unblock NUMBER`. Root's way back when nobody is left
-/// who could approve it.
-pub fn unblock_by_root(conn: &Connection, id: &str) -> Result<Text, Text> {
-    let id: i64 = id.parse().map_err(|_| text!("the number of an account is needed, as the list of accounts shows it"))?;
-    let tx = begin(conn).map_err(database)?;
-    let outcome = crate::db::restore_in(&tx, id, "root", &crate::clock::now_stored()).map_err(database)?;
-    match outcome {
-        crate::db::RestoreOutcome::Restored => {}
-        crate::db::RestoreOutcome::AlreadyActive => return Err(text!("account {id} is not blocked", id)),
-        crate::db::RestoreOutcome::NotAPrincipal => return Err(text!("{id} is no account of a person or a program: a token that was revoked stays revoked", id)),
-        crate::db::RestoreOutcome::NotFound => return Err(text!("there is no account {id}", id)),
-    }
-    tx.execute("INSERT INTO log_notes (kind, person) VALUES ('account.unblocked', ?1)", [id]).map_err(database)?;
-    let who: String = tx.query_row("SELECT subject FROM tokens WHERE id = ?1", [id], |r| r.get(0)).map_err(database)?;
-    tx.commit().map_err(database)?;
-    Ok(text!("Account {id} (person {who}) can sign in again. Its earlier jobs, webhooks, codes and invitations stay ended.", id, who = crate::acts::act::quoted(&who)))
 }
 
 #[cfg(test)]

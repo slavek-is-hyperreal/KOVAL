@@ -112,7 +112,7 @@ words! {
     Limit { Time => "time", Memory => "memory", Size => "size", Count => "count", Rate => "rate" }
     Scope { Own => "own", All => "all", Global => "global" }
     Role { Read => "read", Build => "build", Admin => "admin" }
-    Factor { Computer => "computer", Phone => "phone", Root => "root", None => "none" }
+    Factor { Computer => "computer", Phone => "phone", Root => "root", ReleaseList => "release-list", None => "none" }
     Act {
         PluginAuthorize => "plugin.authorize", PluginRemove => "plugin.remove", PluginImport => "plugin.import",
         PluginStop => "plugin.stop", PolicyWrite => "policy.write", RightsGrant => "rights.grant",
@@ -141,7 +141,7 @@ words! {
     }
     ForeignKey {
         Says => "says", Project => "project", Ref => "ref", Account => "account", Publisher => "publisher",
-        Server => "server", Path => "path", Params => "params"
+        Server => "server", Path => "path", Params => "params", Sudo => "sudo"
     }
 }
 

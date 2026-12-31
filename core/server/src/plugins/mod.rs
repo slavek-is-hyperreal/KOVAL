@@ -64,6 +64,14 @@ pub enum By {
 }
 
 impl By {
+    pub(crate) fn in_the_log(self) -> koval_log::event::By {
+        match self {
+            By::Core => koval_log::event::By::Core,
+            By::Root => koval_log::event::By::Root,
+            By::Person(n) => koval_log::event::By::Person(n.max(0) as u64),
+        }
+    }
+
     /// As the tables hold it: nothing, 0, or the row (which begins at 1).
     pub(crate) fn number(self) -> Option<i64> {
         match self {

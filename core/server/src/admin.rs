@@ -1,7 +1,7 @@
 //! Local administration commands: `server admin ...`.
 //!
-//! These run on the server host and open the database file directly; there is
-//! no HTTP route for them, so they need local filesystem access.
+//! These run on the server host; there is no HTTP route for them. Those here
+//! open the database file directly; the dangerous acts are in `crate::emergency`.
 
 use crate::clock::{self, secs, Duration, Timestamp};
 use crate::{auth, db};
@@ -173,6 +173,9 @@ pub fn log_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out: &
 
 /// Entry point for `server admin <args>`; returns the process exit code.
 pub fn run(args: &[String]) -> i32 {
+    if let Some(code) = crate::emergency::run(args) {
+        return code;
+    }
     match args.first().map(|s| s.as_str()) {
         Some("break-glass") => {
             let mut ttl = secs(3600);
@@ -198,9 +201,25 @@ pub fn run(args: &[String]) -> i32 {
                     }
                 }
             }
-            let db_path = std::env::var("KOVAL_DB").unwrap_or_else(|_| "koval.db".to_string());
-            let secret_dir = Path::new(&db_path).parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
-            let result = as_the_service(&db_path).map_err(|t| t.english().into()).and_then(|()| open_existing(&db_path)).and_then(|conn| break_glass(&conn, &secret_dir, ttl, clock::now()));
+            let db_path = match database() {
+                Ok(db) => db,
+                Err(e) => {
+                    eprintln!("break-glass failed: {}", shown(&e.english()));
+                    return 1;
+                }
+            };
+            let secret_dir = db_path.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
+            let result = as_the_service(&db_path).map_err(|t| t.english().into()).and_then(|()| open_existing(&db_path.to_string_lossy())).and_then(|conn| {
+                let minutes = (ttl.as_secs() + 59) / 60;
+                if !crate::emergency::ask_first("break-glass", "break-glass", "", &text!("The key is good for {minutes} minutes and lies in the file {file}.", minutes, file = secret_dir.join(BREAK_GLASS_FILE).display())).map_err(|t| t.show(koval_lang::current()))? {
+                    return Err(text!("nothing was done").show(koval_lang::current()).into());
+                }
+                let tx = crate::acts::begin(&conn)?;
+                let made = break_glass(&tx, &secret_dir, ttl, clock::now())?;
+                crate::emergency::note(&tx, "break-glass", "break-glass", text!("A break-glass key was made: whoever has it is an administrator until {until}, without the identity provider.", until = clock::stored(made.2)))?;
+                tx.commit()?;
+                Ok(made)
+            });
             match result {
                 Ok((path, token, expires)) => {
                     println!("Break-glass admin token written to {} (mode 0600), valid until {}.", path.display(), clock::stored(expires));
@@ -229,14 +248,12 @@ pub fn run(args: &[String]) -> i32 {
             if (what.as_str(), person.as_str()) != ("code", "--person") {
                 return usage();
             }
-            by_root(&|conn, service| crate::factors::code_by_root(conn, subject, service))
-        }
-        Some("account") => {
-            let [what, id] = &args[1..] else { return usage() };
-            if what != "unblock" {
-                return usage();
-            }
-            by_root(&|conn, _| crate::factors::unblock_by_root(conn, id).map(|said| vec![said]))
+            by_root(&|conn, service| {
+                if !crate::emergency::ask_first("factor.code", subject, "", &text!("For the person with the number {subject} at the identity provider.", subject = crate::acts::act::quoted(subject)))? {
+                    return Err(text!("nothing was done"));
+                }
+                crate::factors::code_by_root(conn, subject, service)
+            })
         }
         Some("provenance-keys") => crate::provenance::admin(&args[1..]),
         _ => usage(),
@@ -262,7 +279,7 @@ fn owner_to_become(me: u32, link: bool, owner: u32) -> Result<Option<u32>, Text>
 /// Before the database is opened: a command that was started as root goes on
 /// as the user the database belongs to, for good. What it writes is then the
 /// service's too.
-fn as_the_service(db_path: &str) -> Result<(), Text> {
+pub(crate) fn as_the_service(db_path: &Path) -> Result<(), Text> {
     use std::os::unix::fs::MetadataExt as _;
     // What is not there is said by whoever opens it.
     let Ok(meta) = std::fs::symlink_metadata(db_path) else { return Ok(()) };
@@ -276,6 +293,43 @@ fn as_the_service(db_path: &str) -> Result<(), Text> {
     Ok(())
 }
 
+/// Said before root looks for anything beside it.
+pub(crate) fn is_no_link(db_path: &Path) -> Result<(), Text> {
+    let link = std::fs::symlink_metadata(db_path).is_ok_and(|m| m.file_type().is_symlink());
+    // SAFETY: cannot fail.
+    owner_to_become(unsafe { libc::geteuid() }, link, 0).map(drop)
+}
+
+/// Where the installation keeps the settings of the service.
+const SETTINGS_FILE: &str = "/etc/koval/server.env";
+
+/// The database a command of root is about: `KOVAL_DB`, else the one in the
+/// settings of the installed service, so that `sudo koval-server admin ...` is
+/// enough; else `koval.db` here.
+pub(crate) fn database() -> Result<PathBuf, Text> {
+    match std::env::var_os("KOVAL_DB") {
+        Some(db) if !db.is_empty() => Ok(db.into()),
+        _ => installed_database(Path::new(SETTINGS_FILE), 0),
+    }
+}
+
+/// `owner`: whose the file must be: a command of root goes by it.
+fn installed_database(settings: &Path, owner: u32) -> Result<PathBuf, Text> {
+    use std::os::unix::fs::MetadataExt as _;
+    let Ok(meta) = std::fs::metadata(settings) else { return Ok("koval.db".into()) };
+    let path = settings.display();
+    if !meta.is_file() || meta.uid() != owner || meta.mode() & 0o022 != 0 {
+        return Err(text!("{path} is not taken: others can write it. Name the database in KOVAL_DB", path));
+    }
+    let content = std::fs::read_to_string(settings).map_err(|e| text!("{path}: {why}. Type the command with sudo, or name the database in KOVAL_DB", path, why = koval_lang::io(&e)))?;
+    // The last line counts, as for systemd.
+    let db = content.lines().rev().find_map(|l| l.trim().strip_prefix("KOVAL_DB=")).map(|v| v.trim().trim_matches(['"', '\'']).to_string());
+    match db.map(PathBuf::from) {
+        Some(db) if db.is_absolute() => Ok(db),
+        _ => Err(text!("{path} does not say where the database is (KOVAL_DB with a whole path). Name it in KOVAL_DB", path)),
+    }
+}
+
 /// What a command of root says, or why it did nothing.
 type Said = Result<Vec<Text>, Text>;
 
@@ -283,8 +337,7 @@ type Said = Result<Vec<Text>, Text>;
 /// language of who types it. The command is told whose the database is.
 fn by_root(act: &dyn Fn(&rusqlite::Connection, u32) -> Said) -> i32 {
     koval_lang::set(koval_lang::Lang::from_env());
-    let db_path = std::env::var("KOVAL_DB").unwrap_or_else(|_| "koval.db".to_string());
-    match as_the_service(&db_path).and_then(|()| open_existing(&db_path).map_err(|e| Text::verbatim(e.to_string()))).and_then(|conn| {
+    match database().and_then(|db_path| as_the_service(&db_path).map(|()| db_path)).and_then(|db_path| open_existing(&db_path.to_string_lossy()).map(|c| (c, db_path)).map_err(|e| Text::verbatim(e.to_string()))).and_then(|(conn, db_path)| {
         let service = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&db_path).map_err(|e| koval_lang::io(&e))?);
         act(&conn, service)
     }) {
@@ -302,7 +355,7 @@ fn by_root(act: &dyn Fn(&rusqlite::Connection, u32) -> Said) -> i32 {
 fn usage() -> i32 {
     eprintln!("usage: server admin break-glass [--ttl 1h] [--print]");
     eprintln!("       server admin factor code --person NUMBER");
-    eprintln!("       server admin account unblock ACCOUNT");
+    eprintln!("{}", crate::emergency::usage());
     eprintln!("       server admin roles check FILE");
     eprintln!("       server admin log check [FOLDER] [--head CLASS:SEQ:DIGEST]...");
     eprintln!("       server admin provenance-keys <generate|rotate|list|revoke <keyid>...> [--dir <directory>]");

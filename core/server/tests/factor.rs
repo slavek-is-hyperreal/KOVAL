@@ -218,9 +218,14 @@ fn root_unblocks_an_account() {
     d.db()
         .execute("INSERT INTO webhooks (token_id, url, secret, created_at, is_active) VALUES (?1, 'https://example.com/h', 'x', 't', 0)", [ada])
         .unwrap();
+    // Without a terminal only for whoever names exactly what is shown.
     let (good, said) = d.admin_bare(&["account", "unblock", &ada.to_string()]);
-    assert!(good && said.contains("ada-1"), "{said}");
-    assert!(d.active(ada));
+    assert!(!good && said.contains("ada-1") && said.contains("DANGER") && !d.active(ada), "{said}");
+    let digest = said.split_whitespace().find(|w| w.starts_with("sha384:")).unwrap().to_string();
+    let (good, said) = d.admin_bare(&["account", "unblock", &ada.to_string(), "--digest", &digest.replace(|c: char| c.is_ascii_digit(), "0")]);
+    assert!(!good && !d.active(ada), "{said}");
+    let (good, said) = d.admin_bare(&["account", "unblock", &ada.to_string(), "--digest", &digest]);
+    assert!(good && d.active(ada), "{said}");
     let hooks: i64 = d.db().query_row("SELECT COUNT(*) FROM webhooks WHERE is_active = 1", [], |r| r.get(0)).unwrap();
     assert_eq!(hooks, 0, "what the block ended stays ended");
     // Nothing to do, nobody there, and a secret that was revoked stays so.
@@ -232,14 +237,14 @@ fn root_unblocks_an_account() {
         .unwrap();
     let glass: i64 = d.db().query_row("SELECT id FROM tokens WHERE token_hash = 'g'", [], |r| r.get(0)).unwrap();
     for id in [eva.to_string(), "999".into(), glass.to_string(), "x".into(), String::new()] {
-        let (good, said) = d.admin(&["account", "unblock", &id], &[]);
+        let (good, said) = d.admin(&["account", "unblock", &id, "--digest", &digest], &[]);
         assert!(!good, "{id}: {said}");
     }
     assert!(!d.active(glass));
-    let _server = Server::start(&d, &[]);
-    let log = d.log_with("\"account.unblocked\"");
-    let line = log.lines().find(|l| l.contains("\"account.unblocked\"")).unwrap();
-    assert!(line.contains("\"by\":\"root\"") && line.contains(&format!("\"target\":{ada}")), "{line}");
+    // The command writes the lines itself while no server runs.
+    let log = d.log_with("\"act.done\"");
+    let line = log.lines().find(|l| l.contains("\"act.begun\"")).unwrap();
+    assert!(line.contains("\"by\":\"root\"") && line.contains("rights.grant") && line.contains(&format!("\"target\":{ada}")), "{line}");
 }
 
 /// The port in "API listening on http://ADDRESS:PORT...".
@@ -444,7 +449,7 @@ fn nothing_from_the_database_steers_roots_terminal() {
     drop(Server::start(&d, &[]));
     let id = d.person("ada\u{1b}[31m\u{202e}\nAccount 1 is fine", false);
     let (good, said) = d.admin_bare(&["account", "unblock", &id.to_string()]);
-    assert!(good && !said.contains(['\u{1b}', '\u{202e}']) && said.trim().lines().count() == 1, "{said:?}");
+    assert!(!good && !said.contains(['\u{1b}', '\u{202e}']) && !said.lines().any(|l| l.starts_with("Account 1")), "{said:?}");
     d.db().execute_batch("CREATE TRIGGER t BEFORE INSERT ON factor_codes BEGIN SELECT RAISE(ABORT, 'x\u{1b}]0;title\u{7}'); END;").unwrap();
     let (good, said) = d.admin_bare(&["factor", "code", "--person", "ada-1"]);
     assert!(!good && !said.contains(['\u{1b}', '\u{7}']), "{said:?}");

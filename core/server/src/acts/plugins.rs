@@ -2,7 +2,7 @@
 //! `policy.write`. What each of them is, shows and does stands in
 //! [`crate::plugins::acts`]; here it only meets the engine.
 
-use super::act::{After, Approval, Asked, DangerousAct, Line, Named, Snapshot, Stop};
+use super::act::{After, Approval, Asked, Asker, DangerousAct, Line, Named, Snapshot, Stop};
 use crate::plugins::store::Store;
 use crate::plugins::{acts, By, Refused, Said};
 use koval_lang::{text, Text};
@@ -91,7 +91,11 @@ impl DangerousAct for PluginAct {
     fn apply(&self, tx: &Connection, approval: &Approval) -> Result<After, String> {
         let asked = approval.asked;
         let act = acts::form(self.action(), &asked.object, &asked.values).map_err(why)?;
-        let after = acts::apply(tx, &act, approval.facts, By::Person(asked.by), crate::clock::unix_now()).map_err(why)?;
+        let by = match asked.by {
+            Asker::Person(id) => By::Person(id),
+            Asker::Root => By::Root,
+        };
+        let after = acts::apply(tx, &act, approval.facts, by, crate::clock::unix_now()).map_err(why)?;
         let jobs = after.at_once;
         let at_once = move |conn: &Connection| {
             if let Err(e) = acts::stop_jobs(conn, &jobs) {
