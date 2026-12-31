@@ -28,7 +28,7 @@ pub(super) fn root_act(id: i64, act: &str, name: &str, release: Option<&str>, te
         "sudo_claims": if release.is_some() { None } else { Some("slawek") }, "text": {"en": text, "pl": format!("PL {text}")}})
 }
 
-fn refusal(status: u16, reason: &str) -> Response {
+pub(super) fn refusal(status: u16, reason: &str) -> Response {
     (StatusCode::from_u16(status).unwrap(), Json(json!({"schema": 1, "code": "KV-A0003", "reason": reason, "message": reason}))).into_response()
 }
 
@@ -47,10 +47,7 @@ pub(super) fn routes() -> Router<Arc<World>> {
             w.acts.wishes.lock().unwrap().push((number.clone(), "koval-panel".into(), who.into(), "waiting".into()));
             (StatusCode::ACCEPTED, Json(json!({"schema": 1, "act": b["act"], "number": number, "status": "waiting", "message": "m", "text": {"en": "e", "pl": "p"},
                 "link": null, "koval": format!("koval approve {number}"), "until": "2026-12-31T10:17:30+00:00", "interval": 2}))).into_response()
-        }).get(|State(w): W| async move {
-            w.calls.lock().unwrap().push("GET /acts".into());
-            refusal(403, "place")
-        }))
+        }).get(approve::list))
         .route("/acts/:number", get(|State(w): W, Path(n): Path<String>, h: HeaderMap| async move {
             let who = match user(&h) { Ok(u) => u, Err(e) => return e };
             w.calls.lock().unwrap().push(format!("GET /acts/{n}"));
@@ -64,6 +61,7 @@ pub(super) fn routes() -> Router<Arc<World>> {
                 None => refusal(404, "not_found"),
             }
         }))
+        .merge(approve::routes())
         .route("/factors", get(|State(w): W, h: HeaderMap| async move {
             user(&h).map(|u| {
                 let one = json!({"id": 3, "kind": "computer", "name": "laptop", "key": "ab12cd34", "made_at": "2026-12-20T10:00:00+00:00", "used_at": "2026-12-31T09:00:00+00:00", "works": true});
@@ -90,11 +88,11 @@ pub(super) fn routes() -> Router<Arc<World>> {
         }))
 }
 
-fn calls(r: &Rig, of: &str) -> Vec<String> {
+pub(super) fn calls(r: &Rig, of: &str) -> Vec<String> {
     r.world.calls.lock().unwrap().iter().filter(|c| c.contains(of)).cloned().collect()
 }
 
-fn says(s: &Patch, key: &str, words: &str) {
+pub(super) fn says(s: &Patch, key: &str, words: &str) {
     let said = s[key].as_str().unwrap_or_else(|| panic!("{key}: {:?}", s[key]));
     // Lines are broken where the page ends.
     assert!(said.replace("\n", "").contains(words), "{key}: {said}");
@@ -114,7 +112,7 @@ impl Rig {
         self.world.acts.wishes.lock().unwrap().iter_mut().for_each(|w| w.3 = stands.into());
     }
 
-    fn now(&self, session: u64) -> Patch {
+    pub(super) fn now(&self, session: u64) -> Patch {
         self.world.screens.lock().unwrap()[&session].clone()
     }
 }
@@ -323,7 +321,7 @@ async fn late_and_broken_answers_about_root_stay_where_they_belong() {
 #[tokio::test]
 async fn every_row_of_buttons_fits() {
     let row = buttons_of(&crate::pages::panel(), "x_view");
-    for can in [vec!["server", "prev", "next", "before", "after"], vec!["server", "prev", "before", "after", "seen"], vec!["server", "history"], vec!["acts"], vec!["home"]] {
+    for can in [vec!["server", "prev", "next", "before", "after"], vec!["server", "prev", "before", "after", "seen"], vec!["server", "history"], vec!["acts"], vec!["home"], vec!["acts", "prev", "refuse", "not_mine", "approve"], vec!["acts", "next", "refuse", "not_mine"], vec!["acts", "read"], vec!["server", "open"]] {
         let shown: Vec<String> = can.iter().map(|c| format!("x_can={c}")).collect();
         let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
         for polish in [false, true] {
@@ -450,6 +448,10 @@ async fn every_look_fits_the_screen() {
     r.go(1, "att:482913").await;
     looks.push(("pl-card-gone".into(), r.until(1, "the end", |s| s["x_head"].as_str().unwrap().contains("nieznany")).await));
     for (name, s) in &looks {
+        for row in s["att_s"].as_array().unwrap() {
+            let words = row["cells"][0]["t"].as_str().unwrap();
+            assert!(words.chars().count() <= 36, "{name}: cut on a phone: {words}");
+        }
         look(name, s);
         if s["screen"] != "builds" {
             assert!(rows(s) <= 19, "{name}: {} rows", rows(s));

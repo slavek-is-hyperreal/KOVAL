@@ -6,7 +6,7 @@
 use super::account::Screen;
 use super::{Inner, Panel, Res, Session};
 use crate::view::{clean, patch, Patch};
-use koval_client::lang::plain::invisible;
+use koval_client::lang::plain::{invisible, is_seen_whole};
 use koval_client::lang::Lang;
 use koval_client::{text, ErrorCode, KovalError};
 use serde_json::Value;
@@ -16,6 +16,12 @@ use std::sync::Arc;
 /// Columns and lines of a text on the page.
 pub const WIDTH: usize = 76;
 pub const LINES: usize = 13;
+
+/// The longest word on the page for a phone, which breaks its lines itself.
+const NARROW: usize = 36;
+/// Stands in a page where a line was broken at a blank: the page for a phone
+/// breaks elsewhere. It never leaves this file.
+const SOFT: char = '\u{1}';
 
 /// One look at a screen. Every field is sent, so nothing of the look before
 /// stays. `x_view`, which makes the sheet be there at all, is sent only when a
@@ -41,7 +47,8 @@ pub struct Sheet {
 impl Sheet {
     pub fn patch(self) -> Patch {
         patch! {
-            "x_table" => self.table, "x_rows" => self.rows, "x_head" => self.head, "x_bad" => self.bad, "x_text" => fold(&self.text, WIDTH).join("\n"),
+            "x_table" => self.table, "x_rows" => self.rows, "x_head" => self.head, "x_bad" => self.bad, "x_text" => fold(&self.text.replace(SOFT, "\n"), WIDTH).join("\n"),
+            "x_soft" => cut(&self.text.replace(SOFT, ""), NARROW),
             "x_big" => self.big, "x_note" => self.note, "x_can" => self.can, "x_at" => self.at, "error" => "",
         }
     }
@@ -97,6 +104,12 @@ pub fn fold(text: &str, width: usize) -> Vec<String> {
     out
 }
 
+/// Words longer than `width` in pieces. OxiTerm does the rest at blanks.
+fn cut(text: &str, width: usize) -> String {
+    let line = |line: &str| line.split_inclusive(' ').map(|word| if word.trim_end().chars().map(wide).sum::<usize>() > width { fold(word, width).join("\n") } else { word.to_string() }).collect::<String>();
+    text.split('\n').map(line).collect::<Vec<_>>().join("\n")
+}
+
 /// A text that is read page by page.
 #[derive(Default, Clone)]
 pub struct Pages {
@@ -106,15 +119,34 @@ pub struct Pages {
     seen: usize,
 }
 
+/// A text of KOVAL that a person is to read before they decide, as it is drawn:
+/// whole, or `None`. The marks that keep a word of a stranger in its place are
+/// taken out for the page, and what is left has to be seen whole without them.
+pub fn whole(text: &str) -> Option<String> {
+    let drawn: String = text.chars().filter(|c| !invisible(*c) || *c == '\n').collect();
+    (!text.trim().is_empty() && is_seen_whole(text) && is_seen_whole(&drawn)).then_some(drawn)
+}
+
 impl Pages {
     pub fn new(text: &str, lines: usize) -> Pages {
-        let pages = fold(text, WIDTH).chunks(lines).map(|p| p.iter().map(|l| if l.is_empty() { " " } else { l.as_str() }).collect::<Vec<_>>().join("\n")).collect();
+        // The marks that hold a word of a stranger in its place are not drawn.
+        let text: String = text.chars().filter(|c| !invisible(*c) || *c == '\n').collect();
+        let mut all: Vec<(String, char)> = Vec::new();
+        for paragraph in text.split('\n') {
+            let folded = fold(paragraph, WIDTH);
+            let last = folded.len() - 1;
+            all.extend(folded.into_iter().enumerate().map(|(n, l)| {
+                let end = if n < last && l.ends_with(' ') { SOFT } else { '\n' };
+                (if l.is_empty() { " ".into() } else { l }, end)
+            }));
+        }
+        let page = |p: &[(String, char)]| p.iter().flat_map(|(l, end)| l.chars().chain([*end])).collect::<String>().trim_end_matches(['\n', SOFT]).to_string();
+        let pages = all.chunks(lines).map(page).collect();
         Pages { pages, at: 0, seen: 0 }
     }
 
-    /// The marks that hold a word of a stranger in its place are not drawn.
     pub fn text(&self) -> String {
-        self.pages.get(self.at).map(|p| p.chars().filter(|c| !invisible(*c) || *c == '\n').collect()).unwrap_or_default()
+        self.pages.get(self.at).cloned().unwrap_or_default()
     }
 
     pub fn turn(&mut self, on: bool) {
@@ -192,7 +224,7 @@ pub fn is_action(a: &str) -> bool {
 
 /// Changes something in KOVAL: one at a time.
 pub fn changes(a: &str) -> bool {
-    matches!(a, "x_seen" | "x_yes" | "x_ask")
+    matches!(a, "x_seen" | "x_yes" | "x_ask" | "x_read" | "x_open" | "x_approve" | "x_refuse" | "x_not_mine")
 }
 
 impl Panel {
@@ -276,6 +308,20 @@ mod tests {
                 assert!(fold(&text, width).iter().all(|l| l.chars().map(wide).sum::<usize>() <= width), "{width}: {text}");
             }
         }
+    }
+
+    /// On a phone nothing runs out of the picture: OxiTerm breaks only at blanks.
+    #[test]
+    fn the_text_for_a_phone_is_whole_and_has_no_long_word() {
+        let digest = format!("sha384:{}", "0123456789abcdef".repeat(6));
+        let text = format!("Let the plugin doctor in? It reads the finished programs, and what it says decides whether a build fails.\n\nDigest: {digest} end");
+        let p = Sheet { text: Pages::new(&text, 20).text(), ..Sheet::default() }.patch();
+        let (hard, soft) = (p["x_text"].as_str().unwrap(), p["x_soft"].as_str().unwrap());
+        assert!(!hard.contains(SOFT) && !soft.contains(SOFT));
+        assert!(soft.starts_with("Let the plugin doctor in? It reads the finished programs, and what it says decides whether a build fails."), "{soft}");
+        assert!(soft.split([' ', '\n']).all(|w| w.chars().count() <= NARROW));
+        let bare = |s: &str| s.replace([' ', '\n'], "");
+        assert!(bare(hard) == bare(&text) && bare(soft) == bare(&text));
     }
 
     #[test]

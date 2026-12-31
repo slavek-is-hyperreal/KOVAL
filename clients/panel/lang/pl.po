@@ -81,6 +81,34 @@ msgid "I have read it"
 msgstr "Przeczytane"
 
 #: clients/panel/src/pages.rs
+msgid "Word"
+msgstr "Słowo"
+
+#: clients/panel/src/pages.rs
+msgid "Phone code"
+msgstr "Kod z telefonu"
+
+#: clients/panel/src/pages.rs
+msgid "Open the part"
+msgstr "Otwórz część"
+
+#: clients/panel/src/pages.rs
+msgid "Read it here"
+msgstr "Przeczytaj tutaj"
+
+#: clients/panel/src/pages.rs
+msgid "Refuse"
+msgstr "Odrzuć"
+
+#: clients/panel/src/pages.rs
+msgid "Not mine"
+msgstr "To nie ja"
+
+#: clients/panel/src/pages.rs
+msgid "Approve"
+msgstr "Zatwierdź"
+
+#: clients/panel/src/pages.rs
 msgid "STATE"
 msgstr "STAN"
 
@@ -181,8 +209,8 @@ msgid "FAILED"
 msgstr "BŁĄD"
 
 #: clients/panel/src/panel/acts.rs
-msgid "not known"
-msgstr "nie wiadomo"
+msgid "unknown"
+msgstr "nieznane"
 
 #: clients/panel/src/panel/acts.rs
 msgid "give a blocked account its rights back"
@@ -220,13 +248,25 @@ msgstr "Ten panel poprosił Cię już o dwadzieścia czynności w ciągu doby. D
 msgid "KOVAL does not take it in this form."
 msgstr "KOVAL nie przyjmuje tego w takiej postaci."
 
-#: clients/panel/src/panel/acts.rs
+#: clients/panel/src/panel/acts.rs clients/panel/src/panel/approve.rs
 msgid "Your roles do not have this act."
 msgstr "Twoje role nie dają prawa do tej czynności."
 
 #: clients/panel/src/panel/acts.rs
 msgid "Nothing was asked for. {why}"
 msgstr "O nic nie poproszono. {why}"
+
+#: clients/panel/src/panel/acts.rs
+msgid "You did not ask for it: {count} acts of that program have ended, and it cannot ask you again for a day."
+msgstr "To nie Twoja prośba. Zakończone czynności tego programu: {count}; przez dobę nie może Cię o nic prosić."
+
+#: clients/panel/src/panel/acts.rs
+msgid "You did not ask for it: {count} acts of that program have ended."
+msgstr "To nie Twoja prośba. Zakończone czynności tego programu: {count}."
+
+#: clients/panel/src/panel/acts.rs
+msgid "! ROOT HAS ACTED ({count}). Read it"
+msgstr "! ROOT DZIAŁAŁ ({count}). Przeczytaj"
 
 #: clients/panel/src/panel/acts.rs
 msgid "! ROOT HAS ACTED on the server past the administrators ({count}). Read it"
@@ -257,12 +297,56 @@ msgid "? {number} is over, its end is not known here: {what}"
 msgstr "? {number} po terminie, wynik nieznany: {what}"
 
 #: clients/panel/src/panel/acts.rs
+msgid "! {number} WAITS for your approval"
+msgstr "! {number} CZEKA na Twoją zgodę"
+
+#: clients/panel/src/panel/acts.rs
+msgid "{number} approved and done"
+msgstr "{number} zatwierdzone i zrobione"
+
+#: clients/panel/src/panel/acts.rs
+msgid "! {number} FAILED"
+msgstr "! {number} NIE UDAŁO SIĘ"
+
+#: clients/panel/src/panel/acts.rs
+msgid "{number} refused"
+msgstr "{number} odrzucone"
+
+#: clients/panel/src/panel/acts.rs
+msgid "{number} too late"
+msgstr "{number} za późno"
+
+#: clients/panel/src/panel/acts.rs
+msgid "? {number} is over, end unknown"
+msgstr "? {number} po terminie, nie wiadomo"
+
+#: clients/panel/src/panel/acts.rs
 msgid "{count} more have ended: Approvals"
 msgstr "Zakończonych jest jeszcze {count}: Zgody"
 
 #: clients/panel/src/panel/acts.rs
-msgid "Only koval lists what other programs asked for in your name: koval approve"
-msgstr "O co w Twoim imieniu prosiły inne programy, pokaże tylko: koval approve"
+msgid "{count} more: Approvals"
+msgstr "Jeszcze {count}: Zgody"
+
+#: clients/panel/src/panel/acts.rs
+msgid "Other programs can ask in your name too. To see all requests, type: koval approve"
+msgstr "Inne programy też mogą prosić w Twoim imieniu. Wszystkie prośby pokaże: koval approve"
+
+#: clients/panel/src/panel/acts.rs
+msgid "The administrator's part is open."
+msgstr "Część administratora jest otwarta."
+
+#: clients/panel/src/panel/acts.rs
+msgid "With a code from your phone you open the administrator's part here: 8 hours at most, 15 minutes without use. It approves nothing. Without it each text takes a code of its own."
+msgstr "Kod z telefonu otwiera tu część administratora: najwyżej na 8 godzin, 15 minut bez używania. Niczego nie zatwierdza. Bez niej każdy tekst wymaga osobnego kodu."
+
+#: clients/panel/src/panel/acts.rs
+msgid "Dangerous acts that wait for you, whoever asked for them"
+msgstr "Niebezpieczne czynności, które na Ciebie czekają, bez względu na to, kto prosił"
+
+#: clients/panel/src/panel/acts.rs
+msgid "None."
+msgstr "Żadnej."
 
 #: clients/panel/src/panel/acts.rs
 msgid "Dangerous acts that you asked for in this panel"
@@ -273,8 +357,8 @@ msgid "None since you signed in."
 msgstr "Od zalogowania żadnej."
 
 #: clients/panel/src/panel/acts.rs
-msgid "An act is dangerous when it gives rights, takes a protection away or destroys something. Any program with your sign-in may ask for one; only you approve it. Only koval lists what other programs asked for in your name: koval approve"
-msgstr "Czynność jest niebezpieczna, gdy daje prawa, zdejmuje ochronę albo coś niszczy. Poprosić o nią może każdy program z Twoim logowaniem, ale zatwierdzasz tylko Ty. O co w Twoim imieniu prosiły inne programy, pokaże tylko: koval approve"
+msgid "An act is dangerous when it gives rights, takes a protection away or destroys something. Any program with your sign-in may ask for one; only you approve it. Other programs can ask in your name too. To see all requests, type: koval approve"
+msgstr "Czynność jest niebezpieczna, gdy daje prawa, zdejmuje ochronę albo coś niszczy. Poprosić o nią może każdy program z Twoim logowaniem, ale zatwierdzasz tylko Ty. Inne programy też mogą prosić w Twoim imieniu. Wszystkie prośby pokaże: koval approve"
 
 #: clients/panel/src/panel/acts.rs
 msgid "Act {number}: this panel cannot show it"
@@ -315,6 +399,14 @@ msgid "About:        {about}"
 msgstr "Dotyczy:      {about}"
 
 #: clients/panel/src/panel/acts.rs
+msgid "Asked for:    {when} by the program {client}, proven by its key, from {address}"
+msgstr "Prośba:       {when}, program {client}, potwierdzony kluczem, z adresu {address}"
+
+#: clients/panel/src/panel/acts.rs
+msgid "Asked for:    {when} by a program that calls itself {client} (NOT PROVEN), from {address}"
+msgstr "Prośba:       {when}, program, który nazywa się {client} (NIEPOTWIERDZONY), z adresu {address}"
+
+#: clients/panel/src/panel/acts.rs
 msgid "Asked for:    by this panel, not in this session"
 msgstr "Prośba:       z tego panelu, ale nie z tej sesji"
 
@@ -333,6 +425,10 @@ msgstr "Nie masz w KOVAL-u żadnego dodanego komputera, a bez niego niczego nie 
 #: clients/panel/src/panel/acts.rs
 msgid "koval takes the full text from the server itself, asks for the word in it and for the password of your key, and signs. This panel has no key of yours and signs nothing for you. The act waits 10 minutes, a little longer once you have opened its text. This screen sees the end by itself."
 msgstr "koval sam bierze z serwera pełny tekst, pyta o słowo z niego i o hasło Twojego klucza, i podpisuje. Ten panel nie ma żadnego Twojego klucza i niczego za Ciebie nie podpisze. Czynność czeka 10 minut, trochę dłużej, gdy otworzysz jej tekst. Koniec zobaczysz tu bez odświeżania."
+
+#: clients/panel/src/panel/acts.rs
+msgid "Best there: koval takes the text from the server itself, and your key signs it. Or here: the panel shows the text, and you have to believe the panel. Each step here takes a new code from your phone, unless the administrator's part is open."
+msgstr "Najlepiej tam: koval sam bierze tekst z serwera, a podpisuje Twój klucz. Można też tutaj: tekst pokazuje panel i trzeba mu wierzyć. Każdy krok wymaga nowego kodu z telefonu, chyba że część administratora jest otwarta."
 
 #: clients/panel/src/panel/acts.rs
 msgid "Approve or refuse it on a computer that you have added:"
@@ -377,6 +473,106 @@ msgstr "! Czynność {number}: NIE UDAŁO SIĘ"
 #: clients/panel/src/panel/acts.rs
 msgid "It was approved, but KOVAL could not do it. Nothing was changed, and it is not tried again. If you still want it, ask for it again."
 msgstr "Była zgoda, ale KOVAL nie mógł tego zrobić. Nic się nie zmieniło i KOVAL nie spróbuje ponownie. Jeśli nadal tego chcesz, poproś jeszcze raz."
+
+#: clients/panel/src/panel/approve.rs
+msgid "! {count} wrong codes were typed before this one. Were they yours? If not, somebody else is signed in as you: sign out everywhere at your identity provider."
+msgstr "! Błędne kody wpisane przed tym: {count}. To Twoje pomyłki? Jeśli nie, ktoś inny jest zalogowany jako Ty: wyloguj się wszędzie u dostawcy tożsamości."
+
+#: clients/panel/src/panel/approve.rs
+msgid "KOVAL does not take this panel's key (any more). Its administrator has to enter it again. Until then: koval approve {number}"
+msgstr "KOVAL nie uznaje (już) klucza tego panelu. Administrator musi go wpisać od nowa. Do tego czasu: koval approve {number}"
+
+#: clients/panel/src/panel/approve.rs
+msgid "The administrator's part has closed. Open it again with a new code."
+msgstr "Część administratora się zamknęła. Otwórz ją ponownie nowym kodem."
+
+#: clients/panel/src/panel/approve.rs
+msgid "Here a phone code is not enough, only the key of a computer counts: koval approve {number}"
+msgstr "Kod z telefonu tu nie wystarczy, liczy się tylko klucz komputera: koval approve {number}"
+
+#: clients/panel/src/panel/approve.rs
+msgid "You have no phone code in KOVAL. On a computer that you have added: koval approve {number}"
+msgstr "W KOVAL-u nie masz kodu z telefonu. Na dodanym komputerze: koval approve {number}"
+
+#: clients/panel/src/panel/approve.rs
+msgid "The code is wrong, or it was used already. Wait until your phone shows the next one."
+msgstr "Kod jest błędny albo został już użyty. Poczekaj, aż telefon pokaże następny."
+
+#: clients/panel/src/panel/approve.rs
+msgid "Your phone code is switched off after ten wrong ones, and has to be set up again. Were they not yours? Then somebody else is signed in as you. On a computer: koval approve {number}"
+msgstr "Kod z telefonu wyłączył się po dziesięciu błędnych i trzeba go ustawić od nowa. To nie Twoje pomyłki? W takim razie ktoś inny jest zalogowany jako Ty. Na komputerze: koval approve {number}"
+
+#: clients/panel/src/panel/approve.rs
+msgid "The clock of this panel and that of KOVAL differ too much. Tell the administrator of the server."
+msgstr "Zegar tego panelu i zegar KOVAL-a za bardzo się różnią. Powiedz administratorowi serwera."
+
+#: clients/panel/src/panel/approve.rs
+msgid "Not now. Wait half a minute and take a new code."
+msgstr "Nie teraz. Odczekaj pół minuty i weź nowy kod."
+
+#: clients/panel/src/panel/approve.rs
+msgid "The word does not fit. Nothing was done. The next try needs a new code."
+msgstr "Słowo nie pasuje. Nic nie zrobiono. Kolejna próba wymaga nowego kodu."
+
+#: clients/panel/src/panel/approve.rs
+msgid "This act is not yours, or it is over."
+msgstr "Ta czynność nie jest Twoja albo już się skończyła."
+
+#: clients/panel/src/panel/approve.rs
+msgid "KOVAL cannot do it now: {why}"
+msgstr "KOVAL nie może teraz tego zrobić: {why}"
+
+#: clients/panel/src/panel/approve.rs
+msgid "KOVAL cannot do it now."
+msgstr "KOVAL nie może teraz tego zrobić."
+
+#: clients/panel/src/panel/approve.rs
+msgid "It was approved, but it failed. Nothing was changed; ask for it again."
+msgstr "Była zgoda, ale się nie udało. Nic się nie zmieniło; poproś jeszcze raz."
+
+#: clients/panel/src/panel/approve.rs
+msgid "! Act {number}: NOTHING HAS HAPPENED YET. Read it to the end"
+msgstr "! Czynność {number}: JESZCZE NIC SIĘ NIE STAŁO. Przeczytaj do końca"
+
+#: clients/panel/src/panel/approve.rs
+msgid "The text holds signs that this panel cannot show, so it shows nothing of it and takes no approval. Something may be hidden there on purpose."
+msgstr "W tekście są znaki, których ten panel nie umie pokazać, więc nie pokazuje z niego nic i nie przyjmuje zgody. Ktoś mógł tam coś celowo ukryć."
+
+#: clients/panel/src/panel/approve.rs
+msgid "koval shows more of them, or says the same:"
+msgstr "koval pokaże więcej takich znaków albo powie to samo:"
+
+#: clients/panel/src/panel/approve.rs
+msgid "The request came from the address {address}."
+msgstr "Prośba przyszła z adresu {address}."
+
+#: clients/panel/src/panel/approve.rs
+msgid "To approve, type this word and a NEW code; the one that opened the text does not count. {from}"
+msgstr "Aby zatwierdzić, wpisz to słowo i NOWY kod; ten, który otworzył tekst, się nie liczy. {from}"
+
+#: clients/panel/src/panel/approve.rs
+msgid "A code has six digits."
+msgstr "Kod ma sześć cyfr."
+
+#: clients/panel/src/panel/approve.rs
+msgid "This is not the word. Nothing was sent; the code is still good."
+msgstr "To nie to słowo. Nic nie wysłano, kod nadal jest dobry."
+
+#: clients/panel/src/panel/approve.rs
+msgid "Saying no takes a new code too, so that nobody else can do it in your name. Type it and press again."
+msgstr "Odmowa też wymaga nowego kodu, żeby nikt inny nie odmówił w Twoim imieniu. Wpisz kod i naciśnij jeszcze raz."
+
+#: clients/panel/src/panel/approve.rs
+msgid "Something changed meanwhile. NOTHING WAS DONE. This is the text now; read it anew."
+msgstr "W międzyczasie coś się zmieniło. NIC NIE ZROBIONO. Oto obecny tekst, przeczytaj go od nowa."
+
+#: clients/panel/src/panel/approve.rs
+msgid "Act {number}: the answer was lost. IT IS NOT KNOWN whether it was done. The event log says what happened."
+msgstr "Czynność {number}: odpowiedź zginęła. NIE WIADOMO, czy została zrobiona. Co się stało, mówi dziennik zdarzeń."
+
+#: clients/panel/src/panel/approve.rs
+msgid "The administrator's part is open, until {until} at the latest. It ends after 15 minutes without use, and with your sign-in. It approves nothing."
+msgstr "Część administratora jest otwarta, najdłużej do {until}. Zamknie się po 15 minutach bez używania i razem z logowaniem. Niczego nie zatwierdza."
 
 #: clients/panel/src/panel/guard.rs
 msgid "MALICIOUS"
@@ -735,6 +931,10 @@ msgid "sudo gave no name."
 msgstr "sudo nie podało nazwy."
 
 #: clients/panel/src/panel/root.rs
+msgid "! The text holds signs that this panel cannot show, so nothing of it is shown here. Look at it with: koval admin root"
+msgstr "! W tekście są znaki, których ten panel nie umie pokazać, więc nie pokazuje z niego nic. Obejrzyj go przez: koval admin root"
+
+#: clients/panel/src/panel/root.rs
 msgid "What root did on the server"
 msgstr "Co root zrobił na serwerze"
 
@@ -808,7 +1008,7 @@ msgstr "nie rozumiem: {word}. Napisz na przykład: person=7 result=refused since
 
 #: clients/panel/src/panel/account/events.rs
 msgid "< Build"
-msgstr "< Zlecenie"
+msgstr "< Budowanie"
 
 #: clients/panel/src/panel/account/events.rs
 msgid "Older"

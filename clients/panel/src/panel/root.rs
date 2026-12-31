@@ -4,7 +4,7 @@
 //! told to KOVAL as seen, and only when the person says so.
 
 use super::account::{Busy, Screen};
-use super::page::{lang, moment, In, Pages, Sheet, LINES};
+use super::page::{lang, moment, In, Pages, whole, Sheet, LINES};
 use super::{Inner, Panel, Session};
 use crate::view::{clean, patch, Patch};
 use koval_client::{text, RootAct};
@@ -50,8 +50,7 @@ fn told(entry: &[RootAct], l: In) -> String {
         Some(name) => l.say(text!("sudo gave the name {name}; that is a claim, because root can write any name there.", name = clean(name, 60))),
         None => l.say(text!("sudo gave no name.")),
     };
-    // Every line cleaned by itself: the text is the server's, names in it are not.
-    let body = l.of(&a.text).split('\n').map(|line| clean(line, 4000)).collect::<Vec<_>>().join("\n");
+    let body = whole(l.of(&a.text)).unwrap_or_else(|| l.say(text!("! The text holds signs that this panel cannot show, so nothing of it is shown here. Look at it with: koval admin root")));
     format!("{sudo}\n\n{body}")
 }
 

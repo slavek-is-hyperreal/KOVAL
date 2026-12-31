@@ -13,6 +13,8 @@ use std::time::Duration;
 mod events;
 #[path = "acts_tests.rs"]
 mod acts;
+#[path = "approve_tests.rs"]
+mod approve;
 
 const APP_TOKEN: &str = "app-token-0123456789";
 const ID: &str = "11111111-2222-3333-4444-555555555555";
@@ -61,6 +63,7 @@ struct World {
     /// KOVAL cannot write its event log.
     log_down: Mutex<bool>,
     acts: acts::Acts,
+    keyed: approve::Keyed,
 }
 
 type W = State<Arc<World>>;
@@ -227,6 +230,10 @@ async fn rig(has_stream: bool) -> Rig {
 
 /// `config` gets the address of the identity provider.
 async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig {
+    rig_of(has_stream, config, None).await
+}
+
+async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Option<Arc<dyn crate::panel::approve::PanelKey>>) -> Rig {
     let world = Arc::new(World { status: Mutex::new("building".into()), has_stream, ..World::default() });
     let provider = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let issuer = format!("http://{}", provider.local_addr().unwrap());
@@ -324,7 +331,7 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
             StatusCode::OK
         }))
         .with_state(world.clone());
-    let panel = Panel::new(cfg, api::Koval::new(&listen(koval).await).unwrap(), api::Oxiterm::new(&listen(oxi).await, APP_TOKEN).unwrap());
+    let panel = Panel::with_key(cfg, api::Koval::new(&listen(koval).await).unwrap(), api::Oxiterm::new(&listen(oxi).await, APP_TOKEN).unwrap(), key);
     let events = listen(router(panel, APP_TOKEN.into())).await;
     Rig { world, events, http: reqwest::Client::new() }
 }

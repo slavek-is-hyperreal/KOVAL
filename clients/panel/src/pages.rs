@@ -33,6 +33,13 @@ fn label(name: &str) -> Option<Text> {
         "after" => text!("Later"),
         "history" => text!("Show all of it"),
         "seen" => text!("I have read it"),
+        "f_word" => text!("Word"),
+        "f_code" => text!("Phone code"),
+        "open" => text!("Open the part"),
+        "read" => text!("Read it here"),
+        "refuse" => text!("Refuse"),
+        "not_mine" => text!("Not mine"),
+        "approve" => text!("Approve"),
         "h_state" => text!("STATE"),
         "h_status" => text!("STATUS"),
         "h_project" => text!("PROJECT"),
@@ -82,7 +89,48 @@ pub fn panel() -> String {
     labelled(&PANEL.replace(PLACE, MORE))
 }
 
+/// The same page for a screen of 40 columns: OxiTerm takes `panel_mobile.thtml`
+/// in a browser narrower than 800 pixels, and scrolls it. Boxes lose their
+/// height, buttons and fields stand under each other, and a text comes in the
+/// form that breaks at every blank.
+pub fn phone() -> String {
+    let page = panel();
+    // The style and the top line are the same.
+    let Some((top, rest)) = page.split_once("<!-- ==== not logged in") else { return page };
+    let mut rest = rest
+        .replace("flex-direction: row; height: 3;", "flex-direction: column;")
+        .replace("flex-direction: row;", "flex-direction: column;")
+        .replace("rows=\"att\"", "rows=\"att_s\"")
+        .replace("height: 20; ", "")
+        .replace("flex: 1; overflow-y: auto;", "")
+        .replace("style=\"flex: 1; flex-direction: column;", "style=\"height: 14; flex-direction: column;")
+        .replace("bind-state=\"x_text\"", "bind-state=\"x_soft\" style=\"wrap: word; margin-top: 1;\" data=\"\"")
+        .replace(" data=\"\" style=\"margin-top: 1;\"", "");
+    for wide in ["78", "74", "62", "40"] {
+        rest = rest.replace(&format!("width: {wide};"), "width: 38;");
+    }
+    // The table gives each column what it needs, and narrows the widest.
+    while let Some(at) = rest.find("<th width=\"") {
+        let end = rest[at + 11..].find('"').map_or(at + 3, |n| at + 11 + n + 1);
+        rest.replace_range(at + 3..end, "");
+    }
+    format!("{}<!-- ==== not logged in{rest}", top.replace("width: 80; height: 24;", "width: 40;"))
+}
+
 pub fn write_to(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join("panel_mobile.thtml"), phone())?;
     std::fs::write(dir.join("panel.thtml"), panel())
+}
+
+#[test]
+fn the_page_for_a_phone_has_no_wide_thing() {
+    let page = phone();
+    for wide in ["width: 80", "width: 78", "width: 74", "width: 62", "height: 20;", "flex-direction: row; height: 3", "bind-state=\"x_text\"", "<th width"] {
+        assert!(!page.contains(wide), "{wide}");
+    }
+    assert!(page.contains("bind-state=\"x_soft\" style=\"wrap: word;"));
+    // Everything that can be pressed is on both.
+    let presses = |p: &str| p.matches("event-htmx=").count();
+    assert_eq!(presses(&page), presses(&panel()));
 }

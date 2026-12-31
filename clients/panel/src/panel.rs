@@ -6,6 +6,7 @@
 
 mod account;
 mod acts;
+pub mod approve;
 pub mod guard;
 pub mod page;
 mod root;
@@ -60,6 +61,8 @@ pub struct Panel {
     pub cfg: Config,
     pub koval: Koval,
     pub oxiterm: Oxiterm,
+    /// What proves to KOVAL that a request comes from this panel.
+    key: Option<Arc<dyn approve::PanelKey>>,
     sessions: Mutex<HashMap<u64, Arc<Session>>>,
     /// The number of an act in the address that a session was opened with,
     /// before anybody has signed in there.
@@ -101,6 +104,7 @@ struct Inner {
     /// What stands on the screen, as the page knows it.
     screen: String,
     acts: acts::State,
+    approve: approve::State,
     root: root::State,
     /// Follows the login, then the screen. Only one of them exists at a time.
     task: Task,
@@ -157,7 +161,7 @@ pub(crate) fn logged_out(error: &str) -> Patch {
     p.extend(patch! {
         "authed" => false, "screen" => "", "stage" => "", "title" => "hardware-aware builds", "who" => "",
         "user_code" => "", "login_url" => "", "d_proj" => "", "d_ref" => "", "d_info" => "", "d_recipe" => "", "d_st" => "", "d_title" => "", "d_error" => "",
-        "att" => Vec::<String>::new(), "att_note" => "", "serves" => false,
+        "att" => Vec::<String>::new(), "att_s" => Vec::<String>::new(), "att_note" => "", "serves" => false,
         "cancel" => "", "error" => error, "d_guard" => "", "d_guard_bad" => "",
     });
     p.extend(guard::empty());
@@ -166,7 +170,12 @@ pub(crate) fn logged_out(error: &str) -> Patch {
 
 impl Panel {
     pub fn new(cfg: Config, koval: Koval, oxiterm: Oxiterm) -> Arc<Self> {
-        Arc::new(Panel { cfg, koval, oxiterm, sessions: Mutex::default(), links: Mutex::default() })
+        // The panel's key comes with `koval_client::panel_key`; until then there is none.
+        Self::with_key(cfg, koval, oxiterm, None)
+    }
+
+    pub fn with_key(cfg: Config, koval: Koval, oxiterm: Oxiterm, key: Option<Arc<dyn approve::PanelKey>>) -> Arc<Self> {
+        Arc::new(Panel { cfg, koval, oxiterm, key, sessions: Mutex::default(), links: Mutex::default() })
     }
 
     fn get(&self, id: u64) -> Option<Arc<Session>> {
@@ -183,7 +192,7 @@ impl Panel {
         if all.len() >= MAX_SESSIONS && !all.contains_key(&id) {
             return None;
         }
-        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), guard: Default::default(), who: String::new(), asks: false, screen: String::new(), acts: Default::default(), root: Default::default(), task: Task::default() };
+        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), guard: Default::default(), who: String::new(), asks: false, screen: String::new(), acts: Default::default(), approve: Default::default(), root: Default::default(), task: Task::default() };
         let s = Arc::new(Session { id, inner: Arc::new(Mutex::new(inner)), refresh: Default::default() });
         all.insert(id, s.clone());
         Some(s)
@@ -192,10 +201,15 @@ impl Panel {
     /// The key that signs this session's requests about acts and of
     /// administrators, so that KOVAL tells the panel what only a proven program
     /// may know (docs/api.md, "The panel's own key"): the session's fresh key
-    /// while its part is open, else the panel's own. `None` today: then the
-    /// panel asks only what every program may ask, and names `koval` for the rest.
-    fn signer(&self, _s: &Session) -> Option<Arc<dyn Signer>> {
-        None
+    /// while its part is open, else the panel's own. `None` for a panel without
+    /// a key: it asks only what every program may ask, and names `koval` for the rest.
+    fn signer(&self, s: &Session) -> Option<Arc<dyn Signer>> {
+        let i = s.inner.lock().unwrap();
+        let (own, server) = (self.key.as_ref()?, i.approve.server.as_ref()?);
+        Some(match &i.approve.part {
+            Some(part) => part.signer(server),
+            None => own.signer(server),
+        })
     }
 
     /// The number of an act from the address of the page. It is kept until
@@ -310,6 +324,7 @@ impl Panel {
             i.account.other_language();
             let l = page::lang(&i);
             i.root.again(l);
+            i.approve.again(l);
         }
         let mut p = self.draw(s);
         // The words in the list of builds are values, not labels of the page.
@@ -416,6 +431,9 @@ impl Panel {
             i.who = view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 40);
             i.asks = ["rights.grant", "admin.lock", "plugin.authorize", "plugin.remove", "policy.write"].iter().any(|a| me.rights.contains_key(*a));
         }
+        self.take_place(s).await;
+        // At once: what waits stands on the first look at the first screen.
+        self.look_at_wishes(s).await;
         let mut p = logged_out("");
         p.extend(self.show_list(s, true).await?);
         let link = self.links.lock().unwrap().remove(&s.id).filter(|(_, at)| at.elapsed() < LINK_FOR);

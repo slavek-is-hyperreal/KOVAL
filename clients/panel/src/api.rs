@@ -127,12 +127,18 @@ impl Koval {
     /// `path` holds a number that was looked at. Also given: whether KOVAL
     /// could not write it into its log.
     pub async fn act(&self, signer: Option<&dyn Signer>, token: &str, method: reqwest::Method, path: &str, body: Option<&serde_json::Value>) -> Result<(serde_json::Value, bool), Refusal> {
+        self.call(signer, token, method, path, body).await.map(|d| (d.answer, d.unwritten))
+    }
+
+    pub async fn call(&self, signer: Option<&dyn Signer>, token: &str, method: reqwest::Method, path: &str, body: Option<&serde_json::Value>) -> Result<Did, Refusal> {
+        // An approval forces lines to disk and may move many files.
+        let patience = if path.ends_with("/approve") { Duration::from_secs(120) } else { TIMEOUT };
         let bytes = body.map(|b| b.to_string()).unwrap_or_default();
         let proof = match signer {
             Some(s) => s.sign(method.as_str(), path, sha384(bytes.as_bytes()), sha384(token.as_bytes()))?,
             None => None,
         };
-        let mut r = self.http.request(method, format!("{}{path}", self.base)).bearer_auth(token).timeout(TIMEOUT);
+        let mut r = self.http.request(method, format!("{}{path}", self.base)).bearer_auth(token).timeout(patience);
         if let Some(p) = proof {
             r = r.header(koval_provenance::proof::HEADER, p);
         }
@@ -140,14 +146,15 @@ impl Koval {
             r = r.header("content-type", "application/json").body(bytes);
         }
         let r = r.send().await.map_err(net)?;
+        let wrong_codes = r.headers().get("koval-wrong-codes").and_then(|v| v.to_str().ok()?.parse().ok()).unwrap_or(0);
         if r.status().is_success() {
             let unwritten = koval_client::events::not_written(r.headers());
             let body = whole(r, DOCUMENT).await?;
             // 204
             if body.is_empty() {
-                return Ok((serde_json::Value::Null, unwritten));
+                return Ok(Did { answer: serde_json::Value::Null, unwritten, wrong_codes });
             }
-            return serde_json::from_slice(&body).map(|v| (v, unwritten)).map_err(|_| Refusal::bad());
+            return serde_json::from_slice(&body).map(|answer| Did { answer, unwritten, wrong_codes }).map_err(|_| Refusal::bad());
         }
         let retry = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
         let status = r.status().as_u16();
@@ -157,6 +164,8 @@ impl Koval {
             reason: v["reason"].as_str().unwrap_or("").to_string(),
             text: serde_json::from_value(v["text"].clone()).ok(),
             e: Box::new(KovalError::from_http(status, &String::from_utf8_lossy(&text), retry)),
+            body: Box::new(v),
+            wrong_codes,
         })
     }
 
@@ -171,6 +180,15 @@ impl Koval {
     }
 }
 
+/// What KOVAL answered to a change.
+pub struct Did {
+    pub answer: serde_json::Value,
+    /// It is done and not in KOVAL's event log.
+    pub unwritten: bool,
+    /// So many wrong phone codes were typed before the right one of this request.
+    pub wrong_codes: u64,
+}
+
 /// Why KOVAL did not do what an act needs.
 pub struct Refusal {
     /// The server's word for programs; empty when it gave none.
@@ -178,6 +196,10 @@ pub struct Refusal {
     /// For people, where the server says it in both languages.
     pub text: Option<Both>,
     pub e: Box<KovalError>,
+    /// The whole answer.
+    pub body: Box<serde_json::Value>,
+    /// As in [`Did`].
+    pub wrong_codes: u64,
 }
 
 impl Refusal {
@@ -188,7 +210,7 @@ impl Refusal {
 
 impl From<KovalError> for Refusal {
     fn from(e: KovalError) -> Refusal {
-        Refusal { reason: String::new(), text: None, e: Box::new(e) }
+        Refusal { reason: String::new(), text: None, e: Box::new(e), body: Default::default(), wrong_codes: 0 }
     }
 }
 

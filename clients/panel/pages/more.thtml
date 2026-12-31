@@ -12,7 +12,17 @@
       <tr><th width="9">@h_state@</th><th width="8">@h_number@</th><th width="38">@h_act@</th><th>@h_about@</th></tr>
     </table>
     <text class="logt" bind-show="x_text" bind-state="x_text" style="margin-top: 1;"> </text>
-    <text class="big" bind-show="x_big" bind-state="x_big" style="margin-top: 1; margin-left: 3;"> </text>
+    <text class="big" bind-show="x_big" bind-state="x_big" style="wrap: word; margin-top: 1; margin-left: 3;"> </text>
+    <box style="flex-direction: row;">
+      <box bind-show="x_can=f_word" style="flex-direction: row; margin-right: 1;">
+        <box style="margin-top: 1; margin-right: 1;"><text class="txt">@f_word@</text></box>
+        <input type="text" name="Word" bind-value="x_word" style="height: 3; width: 34; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
+      </box>
+      <box bind-show="x_can=f_code" style="flex-direction: row;">
+        <box style="margin-top: 1; margin-right: 1;"><text class="txt">@f_code@</text></box>
+        <input type="password" name="Code from the phone" bind-value="x_code" style="height: 3; width: 12; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
+      </box>
+    </box>
     <text class="dim2" bind-show="x_note" bind-state="x_note" style="wrap: word; margin-top: 1;"> </text>
   </box>
   <box bind-show="x_view" style="flex-direction: row; height: 3; padding-left: 1;">
@@ -25,6 +35,11 @@
     <box class="btn" bind-show="x_can=after" event-htmx="x_after"><text class="txt">@after@</text></box>
     <box class="btn" bind-show="x_can=refresh" event-htmx="x_refresh"><text class="txt">@refresh@</text></box>
     <box class="btn" bind-show="x_can=history" event-htmx="x_history"><text class="txt">@history@</text></box>
+    <box class="btn-main" bind-show="x_can=open" event-htmx="x_open"><text class="txt">@open@</text></box>
+    <box class="btn" bind-show="x_can=read" event-htmx="x_read"><text class="txt">@read@</text></box>
+    <box class="btn" bind-show="x_can=refuse" event-htmx="x_refuse"><text class="txt">@refuse@</text></box>
+    <box class="btn" bind-show="x_can=not_mine" event-htmx="x_not_mine"><text class="txt">@not_mine@</text></box>
+    <box class="btn-bad" bind-show="x_can=approve" event-htmx="x_approve"><text class="txt">@approve@</text></box>
     <box class="btn-main" bind-show="x_can=seen" event-htmx="x_seen"><text class="txt">@seen@</text></box>
     <text bind-show="x_at=never" bind-state="x_at"> </text>
   </box>

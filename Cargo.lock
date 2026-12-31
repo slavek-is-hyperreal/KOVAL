@@ -1005,6 +1005,7 @@ name = "koval-panel"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "koval-client",
  "koval-provenance",
  "reqwest",
