@@ -324,7 +324,7 @@ pub struct KovalError {
 
 /// Whether a failed HTTP request has a cause that waiting does not remove.
 pub(crate) fn is_lasting(e: &reqwest::Error) -> bool {
-    e.is_builder() || e.is_redirect() || certificate_refused(e)
+    e.is_builder() || e.is_redirect() || certificate_refused(e) || koval_tls::nothing_in_common(e)
 }
 
 /// The TLS library names the refused certificate only deep in the chain of
@@ -334,6 +334,15 @@ fn certificate_refused(e: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 impl KovalError {
+    /// With what a failed request itself says about its cause.
+    pub(crate) fn because_of(self, e: &reqwest::Error) -> Self {
+        let error = self.lasting_if(is_lasting(e));
+        if koval_tls::nothing_in_common(e) {
+            return error.with_hint(text!("The server accepts nothing KOVAL offers. Usually it knows none of the key exchanges SecP384r1MLKEM1024, X25519MLKEM768 and P-384, or has only TLS 1.2 with a P-256 certificate. What whoever runs it can change: docs/install.md."));
+        }
+        error
+    }
+
     pub fn new(code: ErrorCode, message: impl Into<Text>) -> Self {
         let text = message.into();
         KovalError { code, message: text.english(), shown: Box::new(Shown { message: text, hint: None }), hint: None, retry_after_s: None, http_status: None, details: None, lasting: false }

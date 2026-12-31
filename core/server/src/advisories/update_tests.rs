@@ -775,3 +775,11 @@ fn a_pipe_or_a_link_out_of_the_folder_is_no_copy() {
     // A plain folder, as `advisories-check` takes one.
     assert!(Database::load(&other.0.join("copy")).is_ok());
 }
+
+#[test]
+fn the_bucket_is_asked_with_a_post_quantum_exchange() {
+    let peer = crate::tls_tests::peer();
+    let h = Https::at(&format!("https://localhost:{}", peer.port), true, Duration::from_secs(20)).unwrap();
+    assert!(h.runtime.block_on(h.once("x", None, 10)).is_err(), "nobody's certificate");
+    crate::tls_tests::post_quantum(peer);
+}

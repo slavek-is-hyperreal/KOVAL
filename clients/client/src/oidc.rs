@@ -80,8 +80,7 @@ fn err(code: ErrorCode, msg: impl Into<Text>) -> KovalError {
 }
 
 fn net(e: reqwest::Error) -> KovalError {
-    let lasting = crate::error::is_lasting(&e);
-    err(ErrorCode::Network, text!("identity provider request failed: {e}", e)).lasting_if(lasting)
+    err(ErrorCode::Network, text!("identity provider request failed: {e}", e)).because_of(&e)
 }
 
 pub fn http_client() -> Result<Client, KovalError> {

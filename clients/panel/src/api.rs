@@ -68,7 +68,7 @@ fn job_path(job: &str, what: &str) -> Result<String, KovalError> {
 impl Koval {
     pub fn new(base: &str) -> Result<Self, KovalError> {
         // no redirects: the bearer token goes to the configured server only
-        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(TIMEOUT).build().map_err(net)?;
+        let http = reqwest::Client::builder().use_preconfigured_tls(koval_tls::config()).redirect(reqwest::redirect::Policy::none()).connect_timeout(TIMEOUT).build().map_err(net)?;
         Ok(Koval { http, base: base.trim_end_matches('/').to_string() })
     }
 
@@ -186,7 +186,7 @@ pub struct Oxiterm {
 
 impl Oxiterm {
     pub fn new(base: &str, token: &str) -> Result<Self, KovalError> {
-        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(TIMEOUT).build().map_err(net)?;
+        let http = reqwest::Client::builder().use_preconfigured_tls(koval_tls::config()).redirect(reqwest::redirect::Policy::none()).timeout(TIMEOUT).build().map_err(net)?;
         Ok(Oxiterm { http, base: base.trim_end_matches('/').to_string(), token: token.to_string() })
     }
 
@@ -288,5 +288,18 @@ mod tests {
     fn events_and_comments() {
         assert_eq!(parse_event(": keep-alive\n\n"), None);
         assert_eq!(parse_event("id: 7\nevent: log\ndata: {\"a\":\ndata: 1}\n\n"), Some(Event { name: "log".into(), data: "{\"a\":\n1}".into() }));
+    }
+
+    #[tokio::test]
+    async fn both_clients_use_a_post_quantum_exchange() {
+        use koval_tls::testing::{group, NamedGroup, Peer, Version};
+        let known = [group::X25519, group::SECP384R1, group::X25519MLKEM768];
+        let (koval, oxiterm) = (Peer::start(&known, Version::Any), Peer::start(&known, Version::Any));
+        let at = |p: &Peer| format!("https://localhost:{}", p.port);
+        assert!(Koval::new(&at(&koval)).unwrap().http.get(at(&koval)).send().await.is_err(), "nobody's certificate");
+        assert!(Oxiterm::new(&at(&oxiterm), "t").unwrap().http.get(at(&oxiterm)).send().await.is_err());
+        for peer in [koval, oxiterm] {
+            assert_eq!(peer.met().used, Some(NamedGroup::X25519MLKEM768));
+        }
     }
 }

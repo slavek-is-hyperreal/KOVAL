@@ -98,6 +98,7 @@ pub struct Settings {
     security: Security,
     login: Option<(String, PathBuf)>,
     ca_file: Option<PathBuf>,
+    old_curves: koval_tls::OldCurves,
     from: String,
     to: Vec<String>,
     per_hour: i64,
@@ -119,7 +120,7 @@ impl Settings {
             return Err(text!("KOVAL_SMTP_PASSWORD is not a setting: write the password into a file and name it in KOVAL_SMTP_PASSWORD_FILE"));
         }
         let Some(host) = get("KOVAL_SMTP_HOST") else {
-            return match ["KOVAL_SMTP_PORT", "KOVAL_SMTP_SECURITY", "KOVAL_SMTP_USER", "KOVAL_SMTP_PASSWORD_FILE", "KOVAL_SMTP_CA_FILE", "KOVAL_MAIL_FROM", "KOVAL_MAIL_TO"]
+            return match ["KOVAL_SMTP_PORT", "KOVAL_SMTP_SECURITY", "KOVAL_SMTP_USER", "KOVAL_SMTP_PASSWORD_FILE", "KOVAL_SMTP_CA_FILE", "KOVAL_SMTP_OLD_CURVES", "KOVAL_MAIL_FROM", "KOVAL_MAIL_TO"]
                 .into_iter()
                 .find(|k| get(k).is_some())
             {
@@ -170,12 +171,18 @@ impl Settings {
                 .filter(|l| *l == Lang::ENGLISH || crate::LANGUAGES.files().iter().any(|(code, _)| *code == l.code()))
                 .ok_or_else(|| wrong("KOVAL_MAIL_LANG"))?,
         };
+        let old_curves = match get("KOVAL_SMTP_OLD_CURVES").as_deref() {
+            None | Some("0") => koval_tls::OldCurves::Refused,
+            Some("1") => koval_tls::OldCurves::Last,
+            Some(_) => return Err(wrong("KOVAL_SMTP_OLD_CURVES")),
+        };
         let settings = Settings {
             host,
             port,
             security,
             login,
             ca_file: get("KOVAL_SMTP_CA_FILE").map(PathBuf::from),
+            old_curves,
             from,
             to,
             per_hour,
@@ -192,6 +199,7 @@ impl Settings {
 
     /// Checks the certificate against Mozilla's list, or against the operator's own file alone.
     fn encryption(&self) -> Result<TlsParameters, Text> {
+        koval_tls::install(self.old_curves);
         let builder = TlsParameters::builder(self.host.clone());
         let builder = match &self.ca_file {
             None => builder.certificate_store(CertificateStore::WebpkiRoots),
@@ -445,6 +453,8 @@ enum Why {
     Timeout,
     /// The certificate or the encryption was refused.
     Tls,
+    /// The server knows no key exchange that KOVAL accepts.
+    NoCommon,
     /// The server does not offer what is needed (STARTTLS, a way to log in).
     NotOffered,
     Broken,
@@ -464,13 +474,16 @@ impl Failure {
             Why::Answer(n) => format!("{at} {n}"),
             Why::Timeout => format!("{at} timeout"),
             Why::Tls => format!("{at} tls"),
+            Why::NoCommon => format!("{at} no-common"),
             Why::NotOffered => format!("{at} not-offered"),
             Why::Broken => format!("{at} broken"),
         }
     }
 
     fn of(at: At, e: &lettre::transport::smtp::Error) -> Failure {
-        let why = if let Some(code) = e.status() {
+        let why = if koval_tls::nothing_in_common(e) {
+            Why::NoCommon
+        } else if let Some(code) = e.status() {
             Why::Answer(code.into())
         } else if e.is_client() {
             Why::NotOffered
@@ -499,6 +512,7 @@ fn explain(code: &str) -> Text {
     let why = match why {
         "timeout" => text!("the mail server did not answer in time"),
         "tls" => text!("the certificate of the mail server was refused"),
+        "no-common" => text!("the mail server accepts nothing KOVAL offers; usually it knows only X25519 or P-256, and KOVAL_SMTP_OLD_CURVES=1 allows them"),
         "not-offered" => text!("the mail server does not offer it"),
         "" | "broken" => text!("the connection broke or could not be made"),
         number => text!("the mail server answered {number}", number),
@@ -646,8 +660,8 @@ done"#;
         fn acceptor(&self, name: &str) -> TlsAcceptor {
             let cert = CertificateDer::from_pem_file(self.0.join(format!("{name}.pem"))).unwrap();
             let key = PrivateKeyDer::from_pem_file(self.0.join(format!("{name}.key"))).unwrap();
-            #[allow(deprecated)] // the same provider as reqwest's and lettre's
-            let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+            koval_tls::install(koval_tls::OldCurves::Refused);
+            let provider = tokio_rustls::rustls::crypto::CryptoProvider::get_default().unwrap().clone();
             let config = ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(vec![cert], key).unwrap();
             TlsAcceptor::from(Arc::new(config))
         }
@@ -1072,6 +1086,10 @@ done"#;
         };
         let s = with(&[]).unwrap().unwrap();
         assert_eq!((s.port, s.security, s.to.len(), s.per_hour, s.lang), (465, Security::Tls, 1, 20, Lang::ENGLISH));
+        assert_eq!(s.old_curves, koval_tls::OldCurves::Refused);
+        for (value, meant) in [("1", koval_tls::OldCurves::Last), ("0", koval_tls::OldCurves::Refused)] {
+            assert_eq!(with(&[("KOVAL_SMTP_OLD_CURVES", value)]).unwrap().unwrap().old_curves, meant);
+        }
         let s = with(&[("KOVAL_SMTP_SECURITY", "starttls"), ("KOVAL_MAIL_LANG", "pl")]).unwrap().unwrap();
         assert_eq!((s.port, s.security, s.lang.code()), (587, Security::StartTls, "pl".to_string()));
         for bad in [
@@ -1083,6 +1101,7 @@ done"#;
             ("KOVAL_SMTP_PASSWORD_FILE", "/only/file"),
             ("KOVAL_SMTP_PASSWORD", "in-the-open"),
             ("KOVAL_SMTP_CA_FILE", "/does/not/exist"),
+            ("KOVAL_SMTP_OLD_CURVES", "yes"),
             ("KOVAL_SMTP_CA_FILE", "/dev/null"),
             ("KOVAL_MAIL_FROM", ""),
             ("KOVAL_MAIL_FROM", "KOVAL <koval@example.org>"),
@@ -1130,10 +1149,29 @@ done"#;
     fn every_trouble_has_a_sentence_in_both_languages() {
         let pl = Lang::find("pl").unwrap();
         for at in [At::Settings, At::Connect, At::Encrypt, At::Login, At::Send] {
-            for why in [Why::Answer(535), Why::Timeout, Why::Tls, Why::NotOffered, Why::Broken] {
+            for why in [Why::Answer(535), Why::Timeout, Why::Tls, Why::NoCommon, Why::NotOffered, Why::Broken] {
                 let t = explain(&Failure { at, why }.code());
                 assert_ne!(t.show(pl), t.show(Lang::ENGLISH));
             }
         }
+    }
+
+    /// Encrypted from the start, and after STARTTLS the same settings.
+    #[tokio::test]
+    async fn mail_uses_a_post_quantum_exchange() {
+        use koval_tls::testing::{group, Peer, Version};
+        for (known, code) in [(&[group::X25519, group::SECP384R1, group::X25519MLKEM768][..], "connect tls"), (&[group::X25519, group::SECP256R1], "connect no-common")] {
+            let peer = Peer::start(known, Version::Any);
+            let s = settings("localhost", peer.port, "tls", None);
+            let connected = AsyncSmtpConnection::connect_tokio1(("localhost", peer.port), None, &ClientId::default(), Some(s.encryption().unwrap()), None).await;
+            assert_eq!(Failure::of(At::Connect, &connected.err().unwrap()).code(), code);
+            assert_eq!(peer.met().used.is_some(), code == "connect tls");
+        }
+        crate::tls_tests::post_quantum({
+            let peer = crate::tls_tests::peer();
+            let s = settings("localhost", peer.port, "tls", None);
+            let _ = AsyncSmtpConnection::connect_tokio1(("localhost", peer.port), None, &ClientId::default(), Some(s.encryption().unwrap()), None).await;
+            peer
+        });
     }
 }

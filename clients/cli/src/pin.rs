@@ -93,7 +93,7 @@ fn checked(url: &str, rules: &Rules) -> Result<(Url, Vec<SocketAddr>), Text> {
 }
 
 fn client(url: &Url, addresses: &[SocketAddr]) -> Result<Client, Text> {
-    let mut b = Client::builder().redirect(reqwest::redirect::Policy::none()).user_agent("koval").timeout(SILENCE);
+    let mut b = Client::builder().use_preconfigured_tls(koval_tls::config_for_downloads()).redirect(reqwest::redirect::Policy::none()).user_agent("koval").timeout(SILENCE);
     if let Some(host) = url.domain() {
         b = b.resolve_to_addrs(host, addresses);
     }
@@ -516,5 +516,17 @@ mod tests {
         let e = one(json!({ "name": "lib", "url": format!("{at}/r"), "git": true, "git_ref": "v1", "problem": "no_commit" }), &[]).unwrap();
         assert_eq!(e, [json!({ "name": "lib", "git": format!("{at}/r"), "commit": head })]);
         std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn a_download_uses_a_post_quantum_exchange() {
+        use koval_tls::testing::{group, NamedGroup, Peer, Version};
+        // The second one is like github.com (31 Dec 2026): old curves, where there is nothing else.
+        for (known, used) in [(&[group::X25519, group::SECP384R1, group::X25519MLKEM768][..], NamedGroup::X25519MLKEM768), (&[group::X25519, group::SECP256R1], NamedGroup::X25519)] {
+            let peer = Peer::start(known, Version::Any);
+            let (url, addresses) = checked(&format!("https://localhost:{}/a", peer.port), &LOCAL).unwrap();
+            assert!(client(&url, &addresses).unwrap().get(url).send().is_err(), "nobody's certificate");
+            assert_eq!(peer.met().used, Some(used));
+        }
     }
 }
