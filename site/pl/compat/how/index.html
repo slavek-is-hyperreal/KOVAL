@@ -121,7 +121,7 @@
 <li><b>Co noc:</b> ręcznie napisane testy zamienników idą przeciw emulatorowi Intela, dla trzech wersji kompilatora, na maszynach GitHuba, na głównej gałęzi.</li>
 <li><b>Przy każdej zmianie wysłanej na GitHuba:</b> testy, które nie potrzebują emulatora, i sprawdzenie, czy te strony mówią to, co pliki.</li>
 </ul>
-<p>Ostatnio zakończyło się 55 764 porównań (jedna funkcja, jeden procesor, jeden język). Zły wynik SWARoga dla zwykłych liczb: 0. To, co w ogóle się buduje, zmierzono 31 grudnia 2026.</p>
+<p>Ostatnio zakończyło się 56 675 porównań (jedna funkcja, jeden procesor, jeden język). Zły wynik SWARoga dla zwykłych liczb: 0. To, co w ogóle się buduje, zmierzono 31 grudnia 2026.</p>
 <table class="compat stack">
 <tr><th scope="col">Język, Procesor</th><th scope="col">Porównane zamieniane funkcje</th><th scope="col">Takie same w każdym przypadku</th><th scope="col">Ostatnio</th></tr>
 <tr><th scope="row">C, C++, Pentium M</th><td data-l="Porównane zamieniane funkcje">5811</td><td data-l="Takie same w każdym przypadku">5287</td><td data-l="Ostatnio">31 grudnia 2026</td></tr>
@@ -129,7 +129,7 @@
 <tr><th scope="row">C, C++, Core 2</th><td data-l="Porównane zamieniane funkcje">5853</td><td data-l="Takie same w każdym przypadku">5325</td><td data-l="Ostatnio">31 grudnia 2026</td></tr>
 <tr><th scope="row">C, C++, Ivy Bridge</th><td data-l="Porównane zamieniane funkcje">5572</td><td data-l="Takie same w każdym przypadku">5112</td><td data-l="Ostatnio">31 grudnia 2026</td></tr>
 <tr><th scope="row">C, C++, Haswell</th><td data-l="Porównane zamieniane funkcje">5293</td><td data-l="Takie same w każdym przypadku">4911</td><td data-l="Ostatnio">31 grudnia 2026</td></tr>
-<tr><th scope="row">Rust, Pentium M</th><td data-l="Porównane zamieniane funkcje">4818</td><td data-l="Takie same w każdym przypadku">4550</td><td data-l="Ostatnio">26 grudnia 2026</td></tr>
+<tr><th scope="row">Rust, Pentium M</th><td data-l="Porównane zamieniane funkcje">5729</td><td data-l="Takie same w każdym przypadku">5213</td><td data-l="Ostatnio">31 grudnia 2026</td></tr>
 <tr><th scope="row">Rust, każdy x86-64</th><td data-l="Porównane zamieniane funkcje">5850</td><td data-l="Takie same w każdym przypadku">5332</td><td data-l="Ostatnio">31 grudnia 2026</td></tr>
 <tr><th scope="row">Rust, Core 2</th><td data-l="Porównane zamieniane funkcje">5823</td><td data-l="Takie same w każdym przypadku">5309</td><td data-l="Ostatnio">31 grudnia 2026</td></tr>
 <tr><th scope="row">Rust, Ivy Bridge</th><td data-l="Porównane zamieniane funkcje">5550</td><td data-l="Takie same w każdym przypadku">5083</td><td data-l="Ostatnio">31 grudnia 2026</td></tr>
@@ -149,7 +149,7 @@ python3 -I tools/x86matrix/gentest.py run --llvm 18 \
   --sde SDE/sde64</pre>
 <p>W miejsce słów pisanych wielkimi literami wstaw pusty folder i folder z SDE. <code>--only NAZWA</code> sprawdza jedną funkcję w chwilę. Dla Rusta jest <code>rust_gentest.py</code>, dla AMX <code>amx_gentest.py</code>.</p>
 <h3>Wyniki jako dane</h3>
-<ul><li><a href="/compat/results-c.json">C: każda funkcja, jej stan i instrukcje</a> <small>396 kB</small></li><li><a href="/compat/results-cpp.json">C++: każda funkcja, jej stan i instrukcje</a> <small>396 kB</small></li><li><a href="/compat/results-rust.json">Rust: każda funkcja, jej stan i instrukcje</a> <small>373 kB</small></li><li><a href="/compat/results-instructions.json">Cały x86: każda instrukcja i jej stan, według sposobu</a> <small>233 kB</small></li><li><a href="/compat/reasons-c.json">C: powody wszystkiego, co nie jest pewne</a> <small>35 kB</small></li><li><a href="/compat/reasons-cpp.json">C++: powody wszystkiego, co nie jest pewne</a> <small>35 kB</small></li><li><a href="/compat/reasons-rust.json">Rust: powody wszystkiego, co nie jest pewne</a> <small>39 kB</small></li></ul>
+<ul><li><a href="/compat/results-c.json">C: każda funkcja, jej stan i instrukcje</a> <small>396 kB</small></li><li><a href="/compat/results-cpp.json">C++: każda funkcja, jej stan i instrukcje</a> <small>396 kB</small></li><li><a href="/compat/results-rust.json">Rust: każda funkcja, jej stan i instrukcje</a> <small>373 kB</small></li><li><a href="/compat/results-instructions.json">Cały x86: każda instrukcja i jej stan, według sposobu</a> <small>233 kB</small></li><li><a href="/compat/reasons-c.json">C: powody wszystkiego, co nie jest pewne</a> <small>35 kB</small></li><li><a href="/compat/reasons-cpp.json">C++: powody wszystkiego, co nie jest pewne</a> <small>35 kB</small></li><li><a href="/compat/reasons-rust.json">Rust: powody wszystkiego, co nie jest pewne</a> <small>31 kB</small></li></ul>
 <p>Pliki takie, jak piszą je testy, większe i z każdą znalezioną różnicą: <a href="https://github.com/slavek-is-hyperreal/KOVAL/tree/dev/plugins/swarog/matrix/x86">matrix/x86 na GitHubie</a>.</p>
 </section>
 </main>

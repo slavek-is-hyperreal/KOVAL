@@ -31,15 +31,16 @@ run_bf16() {
   # The oracle is always built with -O2: at -O0 LLVM 18 converts a returned __bf16 a second
   # time. No contraction: on haswell a * b - c in float would become a fused multiply-add.
   local s f name PF="-ffp-contract=off"
+  # (Files named bf16_*: other groups run in the same folder at the same time, and one has a test `fast`.)
   for s in plain fast; do
     local XF=$PF; [ $s = fast ] && XF="$PF -ffast-math"
-    if ! $CLANG -O2 $XF $W "$HERE/bf16_$s.c" -o "$s.oracle" 2> "$s.oracle.err" || ! "./$s.oracle" > "$s.oracle.out"; then
-      bad "bf16/$s: native build" "$(head -c 200 "$s.oracle.err")"; continue
+    if ! $CLANG -O2 $XF $W "$HERE/bf16_$s.c" -o "bf16_$s.oracle" 2> "bf16_$s.oracle.err" || ! "./bf16_$s.oracle" > "bf16_$s.oracle.out"; then
+      bad "bf16/$s: native build" "$(head -c 200 "bf16_$s.oracle.err")"; continue
     fi
     for f in -O2 -O0; do
       [ $s = fast ] && [ $f = -O0 ] && continue
       for name in core2 x86-64 haswell pentium-m; do
-        local n="$s$f.$name" M="" built=0
+        local n="bf16_$s$f.$name" M="" built=0
         # clang 18 knows __bf16 on i386 only with SSE2 asked for
         [ $name = pentium-m ] && M="$M32 -msse2"
         if swarog_cc $name "" $f $M $XF $W -c "$HERE/bf16_$s.c" -o "$n.o" 2> "$n.err"; then
@@ -52,8 +53,8 @@ run_bf16() {
         fi
         [ $built = 1 ] || { bad "bf16/$s $f on $name: build" "$(head -c 200 "$n.err")"; continue; }
         new_symbols "bf16/$s $f on $name" "$n.o" "$HERE/bf16_$s.c" "-O2 $M $XF $W"
-        if [ $name != haswell ]; then check "bf16/$s $f on $name prints what the native build prints" bash -c "./$n.bin | cmp - $s.oracle.out"
-        elif [ $HAVE_SDE = 1 ]; then check "bf16/$s $f on $name prints what the native build prints" bash -c "'$SDE' -hsw -- ./$n.bin | cmp - $s.oracle.out"
+        if [ $name != haswell ]; then check "bf16/$s $f on $name prints what the native build prints" bash -c "./$n.bin | cmp - bf16_$s.oracle.out"
+        elif [ $HAVE_SDE = 1 ]; then check "bf16/$s $f on $name prints what the native build prints" bash -c "'$SDE' -hsw -- ./$n.bin | cmp - bf16_$s.oracle.out"
         else skip "bf16/$s $f on $name" "SDE unset"; fi
       done
     done
