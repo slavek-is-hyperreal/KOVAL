@@ -71,6 +71,7 @@ _except("0b", "tests of the server read the guide and the example file of the ro
         "docs/koval-toml.md", "koval.toml")
 _except("0b", "a test of the server reads the guide", _S + "swarog.rs", "docs/koval-toml.md")
 _except("0b", "a test of the server reads the guide", _S + "recipe.rs", "docs/koval-toml.md")
+_except("0b", "a test of the server reads the guide", _S + "notices_tests.rs", "docs/notices.md")
 
 
 def zone(path):
