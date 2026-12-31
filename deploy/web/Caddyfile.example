@@ -15,6 +15,20 @@
 	}
 }
 
+# !!! For very old programs that know no other curve than P-256. NOT in use below, and nothing uses it by itself.
+# By writing "import koval_tls_with_p256" in place of "import koval_tls" for a name, YOU agree to this for that name:
+#   - Whoever records such a connection today may be able to read it later, sign-ins included. NIST calls P-256
+#     deprecated since 30 December 2026 and disallows it after 2027 (https://csrc.nist.gov/projects/crypto-transitions).
+#   - Newer programs still get the post-quantum exchange or P-384; only those that know neither get P-256.
+#   - The certificate stays one of P-384: a program that cannot check such a one does not get in with this either.
+# Do it for the name that needs it, best never for the panel, and take it back when the old program is gone.
+(koval_tls_with_p256) {
+	tls {
+		curves x25519mlkem768 secp384r1 secp256r1
+		key_type p384
+	}
+}
+
 # The server: koval, the installer of programs, webhooks.
 builds.example.org {
 	import koval_tls

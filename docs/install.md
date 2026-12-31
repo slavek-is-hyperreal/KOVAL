@@ -297,6 +297,10 @@ reach over https: the login pages of the Keycloak that the wizard installs open 
 for the server and the panel; its head says which lines belong into `server.env`. `deploy/web/test-caddy.py` tries its rules
 with the real Caddy, without installing anything.
 
+Very old programs know no other curve than P-256, and this configuration does not let them in. The file holds a second block for
+them, `koval_tls_with_p256`, with a warning; it counts only where you write its name yourself. **Such a connection may be read later
+by whoever records it today**, so use it only for the name that needs it, best never for the panel.
+
 Another web server in front of the panel (nginx, Apache) has to do the same. We have not tried one:
 
 - send every address with `session` in its query to `/`;

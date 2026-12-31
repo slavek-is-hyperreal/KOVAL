@@ -72,6 +72,11 @@ def caddyfile(text):
 
 p = subprocess.run([caddy, "adapt"] + caddyfile(example), env=env, capture_output=True, text=True, timeout=60)
 check("the example as it stands is a good Caddyfile", p.returncode == 0 and '"x25519mlkem768","secp384r1"' in p.stdout, p.stdout[-300:] + p.stderr)
+check("P-256 is not used by itself", p.returncode == 0 and "secp256r1" not in p.stdout, p.stdout[-300:])
+agreed = example.replace("builds.example.org {\n\timport koval_tls\n", "builds.example.org {\n\timport koval_tls_with_p256\n")
+p = subprocess.run([caddy, "adapt"] + caddyfile(agreed), env=env, capture_output=True, text=True, timeout=60)
+check("... only for the one name where somebody has agreed to it, and last", agreed != example and p.returncode == 0
+      and p.stdout.count("secp256r1") == 1 and '"secp384r1","secp256r1"' in p.stdout and p.stdout.count('"x25519mlkem768"') == 2, p.stdout[-300:] + p.stderr)
 behind = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1:%d" % panel
 text = example.replace("127.0.0.1:8090", "127.0.0.1:%d" % server).replace("127.0.0.1:8081", behind).replace("\timport koval_tls\n", "")
 text = re.sub(r"^(builds|panel)\.example\.org \{", lambda m: "http://%s.example.org:%d {\n\tbind 127.0.0.1" % (m[1], front), text, flags=re.M)
