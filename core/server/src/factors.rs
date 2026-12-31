@@ -426,6 +426,10 @@ impl Factors for Service {
         works(conn, person, &self.name)
     }
 
+    fn in_use(&self, conn: &Connection, person: i64) -> Result<bool, rusqlite::Error> {
+        in_use(conn, person, &self.name)
+    }
+
     fn blocked(&self, person: i64) {
         self.parts.close_of(person);
     }
@@ -645,6 +649,21 @@ pub fn works(conn: &Connection, person: i64, address: &str) -> Result<bool, rusq
     conn.query_row("SELECT COUNT(*) > 0 FROM factors WHERE person = ?1 AND removed_at IS NULL AND address = ?2", params![person, address], |r| r.get(0))
 }
 
+/// Without use for so long, a computer does not say any more that its owner is
+/// still there.
+const LATELY_S: i64 = 30 * 24 * 3600;
+
+/// Whether such a computer was added or used lately (opening a part and
+/// confirming count). A clock that was wrong makes this too strict or too
+/// kind for a while; the next use of a computer puts it right.
+pub fn in_use(conn: &Connection, person: i64, address: &str) -> Result<bool, rusqlite::Error> {
+    conn.query_row(
+        "SELECT COUNT(*) > 0 FROM factors WHERE person = ?1 AND removed_at IS NULL AND address = ?2 AND IFNULL(used_at, made_at) > ?3",
+        params![person, address, crate::clock::unix_now() - LATELY_S],
+        |r| r.get(0),
+    )
+}
+
 /// Removes one's own factor; its public key stays, for proofs that are kept.
 /// Parts that were opened with it close at their next request.
 pub fn remove(conn: &Connection, person: i64, id: i64, address: &str) -> Result<(), No> {
@@ -657,7 +676,7 @@ pub fn remove(conn: &Connection, person: i64, id: i64, address: &str) -> Result<
     if worked && !works(&tx, person, address)? {
         let admin: bool = tx.query_row("SELECT COUNT(*) > 0 FROM act_people WHERE person = ?1 AND admin = 1", [person], |r| r.get(0))?;
         let (issuer, _) = self::person(&tx, person)?;
-        if admin && crate::acts::accounts::remaining(&tx, &issuer, person, &|tx, id| works(tx, id, address))?.is_empty() {
+        if admin && crate::acts::accounts::remaining(&tx, &issuer, person, &|tx, id| in_use(tx, id, address))?.is_empty() {
             return Err(No::Last);
         }
     }

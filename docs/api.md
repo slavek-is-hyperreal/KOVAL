@@ -772,7 +772,7 @@ twenty parts a minute.
 |---|---|---|
 | `GET /factors` | `self.read` (`koval-read`) | `address` and `identity`: in every proof this server is named `address#identity`; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
 | `POST /factors/computers` | `self.read`, only with a sign-in of the client `koval-cli` | **201** with the `id` of the new factor |
-| `DELETE /factors/{id}` | `factor.remove` (`koval-admin`), signed by a part opened as `full` | **204**. One of your own; **404** for any other; **409** `last`: the last factor of the last administrator |
+| `DELETE /factors/{id}` | `factor.remove` (`koval-read`), signed by a part opened as `full` | **204**. One of your own; **404** for any other; **409** `last`: the last factor of the last administrator who has used one in the last 30 days |
 | `POST /parts` | `self.read`, only with a sign-in of the client `koval-cli` | **201** with `level`, `until`, `idle` (seconds): the administrator's part is open for a fresh key |
 | `DELETE /parts` | a request signed by the part | **204**: this part is closed |
 

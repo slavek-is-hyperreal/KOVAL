@@ -26,6 +26,12 @@ seconds and goes on by itself.
 `koval computer list` shows your computers and says which one you sit at. You can have ten.
 `koval computer remove ID` takes one away, after `koval unlock`: a stolen sign-in alone cannot do it. If you have lost your
 only computer, add a new one with a new code and remove the lost one from there. The last one of the last administrator stays.
+Everybody who can add a computer can remove it, also without the role of an administrator.
+
+**Administrators who remain.** Before an administrator goes (their last computer is removed, or they are blocked), the server
+asks who else is there. Only another administrator counts who has used a computer here within 30 days: opened the
+administrator's part or approved something. Whoever was away longer loses nothing: their computer works, and with
+the next `koval unlock` they count again.
 
 ## The administrator's part
 

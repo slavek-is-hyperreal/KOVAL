@@ -279,6 +279,27 @@ async fn an_administrator_with_a_computer_is_blocked_only_by_the_act() {
     assert!(!works(&n, row));
 }
 
+/// Nor does an administrator who has not used their computer for a month.
+#[tokio::test]
+async fn who_was_away_does_not_remain() {
+    let n = net().await;
+    let a = anna(&n, Level::Full).await;
+    computer(&n, "eva").await;
+    let used = |days: i64| {
+        let (at, eva) = (now() - days * 86_400, n.row("eva") as i64);
+        n.conn.lock().unwrap().execute("UPDATE factors SET made_at = ?1 WHERE person = ?2", [at, eva]).unwrap();
+    };
+    let number = a.ask(&n, "admin.lock", n.row("anna")).await;
+    used(31);
+    let (status, no) = a.post(&n, &format!("/acts/{number}/show"), json!({})).await;
+    assert_eq!((status, no["reason"].as_str()), (409, Some("impossible")), "{no}");
+    used(29);
+    a.show(&n, &number).await;
+    // Whoever was away is still an administrator, not blocked in the ordinary way.
+    used(31);
+    assert_eq!(a.delete(&n, n.row("eva")).await.1["reason"], "admin_lock");
+}
+
 /// Nobody has a computer: a stolen account of an administrator is blocked in
 /// the ordinary way, and one administrator remains.
 #[tokio::test]

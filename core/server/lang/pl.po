@@ -435,8 +435,8 @@ msgid "This account is no administrator with a working factor: block it in the o
 msgstr "To konto nie jest kontem administratora z działającym własnym składnikiem: zablokuj je w zwykły sposób."
 
 #: core/server/src/acts/accounts.rs
-msgid "This is the last administrator: only root on the server can block them."
-msgstr "To ostatni administrator: zablokować to konto może tylko root na serwerze."
+msgid "This is the last administrator who has used a computer here in the last 30 days: only root on the server can block them."
+msgstr "To ostatni administrator, który w ciągu ostatnich 30 dni użył tu swojego komputera: zablokować go może tylko root na serwerze."
 
 #: core/server/src/acts/accounts.rs
 msgid "This ADMINISTRATOR is blocked and can do nothing any more."

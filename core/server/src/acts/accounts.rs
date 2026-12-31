@@ -234,11 +234,11 @@ impl DangerousAct for AdminLock {
             return Err(Stop::Impossible(text!("This account is no administrator with a working factor: block it in the ordinary way.").into()));
         }
         let mut remain = Vec::new();
-        for id in remaining(tx, &a.issuer, a.id, &|tx, id| self.factors.works(tx, id))? {
+        for id in remaining(tx, &a.issuer, a.id, &|tx, id| self.factors.in_use(tx, id))? {
             remain.extend(account(tx, id)?);
         }
         if remain.is_empty() {
-            return Err(Stop::Impossible(text!("This is the last administrator: only root on the server can block them.").into()));
+            return Err(Stop::Impossible(text!("This is the last administrator who has used a computer here in the last 30 days: only root on the server can block them.").into()));
         }
         // Names and rights change with each sign-in: whoever is to be blocked
         // could put it off for ever. They are shown, and are no difference.

@@ -369,6 +369,32 @@ async fn a_computer_is_removed_by_its_person_with_an_open_part() {
     assert_eq!(signed(&n, &part, "DELETE", &format!("/factors/{evas_id}"), &eva, "").await.0, 204);
 }
 
+/// An administrator who has not used their computer for 30 days may be gone:
+/// they do not count as the one who remains, and lose nothing.
+#[tokio::test]
+async fn who_was_not_here_for_a_month_does_not_remain() {
+    let n = net().await;
+    let (annas, evas) = (computer(&n, "anna").await, computer(&n, "eva").await);
+    let anna = admin(&n, "anna");
+    let part = open(&n, &annas, "anna", Level::Full).await;
+    let id = n.count(&format!("SELECT id FROM factors WHERE person = {}", n.row("anna")));
+    let long_ago = |days: i64| {
+        let (at, eva) = (now() - days * 86_400, n.row("eva") as i64);
+        n.conn.lock().unwrap().execute("UPDATE factors SET made_at = ?1, used_at = ?1 WHERE person = ?2", [at, eva]).unwrap();
+    };
+    long_ago(31);
+    let remove = async || signed(&n, &part, "DELETE", &format!("/factors/{id}"), &anna, "").await;
+    let (status, no) = remove().await;
+    assert_eq!((status, no["reason"].as_str()), (409, Some("last")), "{no}");
+    // Eva's computer still works, and with its use she is there again.
+    open(&n, &evas, "eva", Level::Full).await;
+    assert_eq!(remove().await.0, 204);
+    // Never used, but added lately.
+    long_ago(29);
+    let eva = n.row("eva") as i64;
+    assert!(crate::factors::in_use(&n.conn.lock().unwrap(), eva, ADDRESS).unwrap());
+}
+
 /// Whoever may add a computer may remove it: a lost one, also without being an
 /// administrator.
 #[tokio::test]
