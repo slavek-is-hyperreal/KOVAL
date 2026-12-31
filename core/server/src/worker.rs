@@ -278,11 +278,14 @@ fn run_job(
     };
     // From here on a block of the plugin finds this job and stops it. Before the
     // cache is asked: its answer is a result of the same plugin.
-    for plugin in [&mut vm_cfg.plugin, &mut vm_cfg.scanning.by].into_iter().flatten() {
+    let pass = vm_cfg.pass.as_mut().and_then(|p| p.plugin_mut());
+    for plugin in [vm_cfg.plugin.as_mut(), vm_cfg.scanning.by.as_mut(), pass].into_iter().flatten() {
         if let Err(e) = plugin.start(conn_mutex, &job.id) {
             return fail_job(&String::from(e));
         }
     }
+    // A result that was made without SWARog is no result of its plugin.
+    let pass_not_used = |conn: &Connection| vm_cfg.pass.as_ref().and_then(|p| p.plugin()).map_or(Ok(()), |p| p.not_used(conn));
     let recorded = db::set_job_resolved_commit(&conn_mutex.lock().unwrap(), &job.id, &resolved_sha);
     if let Err(e) = recorded {
         return fail_job(&format!("internal error: cannot record the commit: {e}"));
@@ -380,6 +383,8 @@ fn run_job(
                 let conn = conn_mutex.lock().unwrap();
                 let same = look(&conn).filter(|(path, sha, _)| intact && *path == cached_path && *sha == cached_sha);
                 if same.is_some() {
+                    // Whether SWARog took part is what the cached result says.
+                    pass_not_used(&conn)?;
                     crate::plugins::run::take_from_cache(&conn, job.token_id, &cache_key, &job.id)?;
                 }
                 same
@@ -464,6 +469,9 @@ fn run_job(
                     None => swarog_plan.as_ref().and_then(|p| p.not_scanned()),
                 };
                 let doc = with_isa_scan(with_c_target(doc, needs.as_ref()), not_checked);
+                if !meta.as_ref().is_some_and(|m| m.applied) {
+                    pass_not_used(&conn_mutex.lock().unwrap())?;
+                }
                 build_metadata = crate::suggest::after_success(doc, &job, &build_dir, &meta_dir);
                 p
             }
@@ -614,8 +622,8 @@ pub(crate) fn c_default_flags(profile: &schema::HardwareProfile, config: &KovalT
 }
 
 /// SWARog policy (`[swarog]`) and plan of a job, for both backends; see
-/// `plugins/swarog/docs/koval-integration.md`. `None` without a VM: the plugin lives
-/// in the guest images.
+/// `plugins/swarog/docs/koval-integration.md`. `None` without a VM: SWARog lives
+/// in the guest images, or on the disk of its plugin.
 pub(crate) fn swarog_plan<'a>(
     raw_toml: &str,
     job: &Job,
@@ -623,7 +631,9 @@ pub(crate) fn swarog_plan<'a>(
     language: &Language,
     in_vm: bool,
     rootfs: impl Into<crate::sandbox::Image<'a>>,
+    passing: &crate::plugins::build::Passing,
 ) -> Result<Option<crate::swarog::Plan>, String> {
+    use crate::plugins::build::Passing;
     use crate::swarog::{self, Enable};
     let mut policy = swarog::parse_policy_or(raw_toml, swarog::enable_of(&language.pass_default))?;
     crate::recipe::tighten(&mut policy, &job.options)?;
@@ -641,7 +651,12 @@ pub(crate) fn swarog_plan<'a>(
     let plugin = if matches!(policy.enable, Enable::Off | Enable::Scan) {
         None
     } else {
-        match swarog::plugin_identity(rootfs) {
+        let found = match passing {
+            Passing::Image => swarog::plugin_identity(rootfs),
+            Passing::Plugin(p) => Ok(Some(p.identity.clone())),
+            Passing::Stopped(_) => Ok(None),
+        };
+        match found {
             Ok(p) => p,
             Err(e) if policy.enable == Enable::On => return Err(e),
             // Not "it has none": this image is not the authorized one.
@@ -656,7 +671,8 @@ pub(crate) fn swarog_plan<'a>(
     // build they only reach C code compiled by build scripts, which SWARog
     // does not handle either way; rustc itself cannot be replaced there.
     let none = HashMap::new();
-    let plan = swarog::plan(policy, &job.hardware, job.target.as_deref(), if Flags::of(language) == Flags::CFlags { env } else { &none }, plugin);
+    let mut plan = swarog::plan(policy, &job.hardware, job.target.as_deref(), if Flags::of(language) == Flags::CFlags { env } else { &none }, plugin);
+    plan.origin = passing.origin();
     if plan.first_with_swarog {
         plan.can_apply().map_err(|e| format!("{}: SWARog cannot be applied: {}", swarog::CODE_FAILED, e))?;
     }
@@ -909,6 +925,7 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
         applied: false,
         decision: String::new(),
         plugin: plan.plugin.clone(),
+        package: None,
         target_cpu: plan.target_cpu.to_string(),
         target_features: plan.features.clone(),
         scan: Vec::new(),
@@ -1022,8 +1039,8 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
             remaining_text(&judged1)
         ));
         if hinted {
-            let image = swarog::plugin_identity(v.rootfs).map(|p| p.is_some()).map_err(|e| eprintln!("SWARog hint of job {}: {}", v.job.id, e));
-            meta.hint = crate::swarog_hint::hint(&swarog::uncovered(&judged1.remaining, excs), image, v.job.job_type != "standard", !unread1.is_empty());
+            let image = plan.has_swarog(v.rootfs).map_err(|e| eprintln!("SWARog hint of job {}: {}", v.job.id, e));
+            meta.hint = crate::swarog_hint::hint(&swarog::uncovered(&judged1.remaining, excs), image, v.job.job_type != "standard", !unread1.is_empty()).map(|h| h.because(plan.origin.stopped()));
             meta.warnings.extend(meta.hint.as_ref().map(|h| h.text()));
         }
         meta.scan = scan1;
@@ -1259,6 +1276,9 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
     meta.warnings.extend(left_out.iter().map(|l| l.warning()));
     meta.left_out = left_out;
     meta.guarded = final_judged.guarded;
+    if let (true, swarog::PassOrigin::Plugin(p)) = (meta.applied, &plan.origin) {
+        meta.package = Some(p.clone());
+    }
     meta.unproven = final_judged.unproven;
     // Warnings about the deprecated key also go to the live view and the job
     // log, where a person looks.
@@ -1432,8 +1452,9 @@ pub(crate) fn finish_vm_run(
             truncate_stderr(&res.guest_log)
         );
         if cfg.pass.is_some() && res.guest_exit == Some(crate::sandbox::PASS_EXIT) {
-            // Said by the guest's first program, before anything of the project.
-            return Err(RunError::infrastructure(message));
+            // Said by the guest's first program, before anything of the project;
+            // another try would end the same.
+            return Err(RunError::from(message));
         }
         // Without an exit status the guest never got to the end of the build.
         let (message, broken) = match verdict {
@@ -2232,6 +2253,7 @@ mod tests {
         let plan = Plan {
             target_cpu: "x86-64",
             compilers: (crate::swarog::GUEST_CC, crate::swarog::GUEST_CXX),
+            origin: Default::default(),
             policy: Policy { enable: Enable::Auto, ..Default::default() },
             scan: true,
             unscannable: None,
@@ -2956,7 +2978,7 @@ fn main() {
             let mut flags = crate::backend::c::rule_flags(hardware, &config, toml_text).unwrap();
             flags.cflags.splice(0..0, c_default_flags(hardware, &config, job.target.as_deref()));
             flags.finalize();
-            let plan = swarog_plan(toml_text, &job, &build_config.env, crate::backend::by_id("c").unwrap().language(), true, &cfg.rootfs).unwrap().unwrap();
+            let plan = swarog_plan(toml_text, &job, &build_config.env, crate::backend::by_id("c").unwrap().language(), true, &cfg.rootfs, &crate::plugins::build::Passing::Image).unwrap().unwrap();
             let policy = crate::timetravel::parse_policy(toml_text).unwrap();
             let arguments = crate::options::Arguments { make: make.iter().map(|s| s.to_string()).collect(), ..Default::default() };
             let meta_dir = root.join(format!("meta-{}", name));
@@ -3242,6 +3264,7 @@ fn main() {
             not_checked: None,
         scan_broken: false,
             scanned_by: None,
+            package: None,
         };
         let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], &[], None, None).unwrap()).unwrap();
         doc["swarog"]["scan"][0]["address"] = serde_json::json!(0xffff_ffff_8100_0000u64);
@@ -3607,7 +3630,7 @@ fn main() {
         };
         let base = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config");
         let mut cfg = base.for_backend("c").expect("KOVAL_FC_ROOTFS_C");
-        let plugin = swarog::plugin_identity(&cfg.rootfs).expect("unsquashfs").expect("the C image has no SWARog manifest");
+        let plugin = swarog::test_images::identity(&cfg);
         eprintln!("plugin: {:?}", plugin);
         let hardware: schema::HardwareProfile = match std::env::var("KOVAL_TEST_PROFILE").ok().and_then(|p| std::fs::read_to_string(p).ok()) {
             Some(t) => serde_json::from_str(&t).unwrap(),
@@ -3775,7 +3798,7 @@ fn main() {
         for (backend, fixture, program, lacks, reported) in cases {
             let mut cfg = base.for_backend(backend).unwrap();
             cfg.jobs_dir = root.join("jobs");
-            let plugin = swarog::plugin_identity(&cfg.rootfs).expect("unsquashfs").expect("the image has no SWARog manifest");
+            let plugin = swarog::test_images::identity(&cfg);
             let src = fixtures.join(fixture);
             let config: KovalToml = toml::from_str(AUTO).unwrap();
             let build_config = forge::effective_build_config(&hardware, &config, None);
@@ -4497,7 +4520,7 @@ fn main() {
         let cc: HashMap<String, String> = [("CC".to_string(), "gcc".to_string())].into();
         // A file that is not an image: no plugin, which `auto` tolerates until it needs it.
         let no_image = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        let plan = |toml: &str, job: &Job, language: &str, in_vm: bool| swarog_plan(toml, job, &cc, crate::backend::by_id(language).unwrap().language(), in_vm, &no_image);
+        let plan = |toml: &str, job: &Job, language: &str, in_vm: bool| swarog_plan(toml, job, &cc, crate::backend::by_id(language).unwrap().language(), in_vm, &no_image, &crate::plugins::build::Passing::Image);
         let p = plan("", &job, "rust", true).unwrap().unwrap();
         assert!(p.scan && !p.first_with_swarog, "a Rust job is scanned by default, as a C/C++ job is");
         assert_eq!(p.policy.enable, crate::swarog::Enable::Scan, "without [swarog] a Rust job only gets warnings");
@@ -4510,7 +4533,7 @@ fn main() {
             assert!(plan("[swarog]\nenable = 3\n", &job, language, true).is_err(), "a bad [swarog] table fails the job");
         }
         let e = plan("[swarog]\nenable = true\n", &job, "rust", true).unwrap_err();
-        assert!(e.contains("no SWARog plugin") || e.contains("unsquashfs"), "{}", e);
+        assert!(e.contains("no SWARog for this build") || e.contains("unsquashfs"), "{}", e);
         // Host mode has no plugin: nothing is scanned, and `true` is an error.
         assert!(plan("", &job, "rust", false).unwrap().is_none());
         assert!(plan("[swarog]\nenable = true\n", &job, "rust", false).unwrap_err().starts_with("KV-B0003"));
@@ -4534,7 +4557,7 @@ fn main() {
         use uuid::Uuid;
         let lookup = |k: &str| if k == "KOVAL_SANDBOX" { Some("direct-dev".to_string()) } else { std::env::var(k).ok() };
         let mut cfg = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config").for_backend("rust").unwrap();
-        let plugin = swarog::plugin_identity(&cfg.rootfs).expect("unsquashfs").expect("the Rust image has no SWARog manifest");
+        let plugin = swarog::test_images::identity(&cfg);
         assert!(!plugin.wrapper_sha256.is_empty());
         eprintln!("plugin: {:?}", plugin);
         let hardware: schema::HardwareProfile = match std::env::var("KOVAL_TEST_PROFILE").ok().and_then(|p| std::fs::read_to_string(p).ok()) {
@@ -4642,7 +4665,7 @@ fn main() {
                 let e = res.expect_err("must fail");
                 eprintln!("[{}] error: {}", name, e.lines().take(4).collect::<Vec<_>>().join(" | "));
                 assert!(e.starts_with(code), "{}: {}", name, e);
-                let want = if has_plugin { "no-prepopulate-passes" } else { "no SWARog plugin" };
+                let want = if has_plugin { "no-prepopulate-passes" } else { "no SWARog for this build" };
                 assert!(e.contains(want), "{}", e);
                 continue;
             }
@@ -4725,7 +4748,7 @@ fn main() {
         use uuid::Uuid;
         let lookup = |k: &str| if k == "KOVAL_SANDBOX" { Some("direct-dev".to_string()) } else { std::env::var(k).ok() };
         let mut cfg = crate::sandbox::Config::from_lookup(lookup).expect("sandbox config").for_backend("rust").unwrap();
-        let plugin = swarog::plugin_identity(&cfg.rootfs).expect("unsquashfs").expect("the Rust image has no SWARog manifest");
+        let plugin = swarog::test_images::identity(&cfg);
         let root = std::env::temp_dir().join(format!("koval_rust_asm_{}", Uuid::new_v4()));
         cfg.jobs_dir = root.join("jobs");
         let mut ivy = schema::HardwareProfile::default();

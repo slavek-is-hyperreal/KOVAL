@@ -731,6 +731,7 @@ fn swarog_hint(h: &Value) -> Option<Vec<(usize, String)>> {
     for reason in h["reasons"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         let text = match reason {
             "no_swarog_in_image" => tr!("The server's Rust build image has no SWARog."),
+            "swarog_plugin_stopped" => tr!("This server cannot use SWARog now: {why}.", why = h["plugin_stopped"].as_str().unwrap_or("?")),
             "image_unreadable" => tr!("The server could not tell whether its Rust build image has SWARog."),
             "no_replacement" => tr!("SWARog has no replacement for: {features}.", features = list("features_without_replacement")),
             "unknown_features" => tr!("For some of the features it is not known whether SWARog replaces them."),

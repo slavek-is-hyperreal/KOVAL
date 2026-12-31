@@ -6,7 +6,7 @@
 # Any failure (the plugin does not load, does not lower, or changes a result) fails the image build.
 # Inputs: /tmp/sw/{swarog-src,fixture,llvm-src}.tar and the variables checked below.
 set -euo pipefail
-: "$COMMIT" "$SOURCE_SHA256" "$RUSTC_COMMIT" "$RUSTC_SRC_SHA256" "$LLVM_VERSION" "$LLVM_SUFFIX"
+: "$COMMIT" "$SOURCE_SHA256" "$SOURCE_TREE" "$RUSTC_COMMIT" "$RUSTC_SRC_SHA256" "$LLVM_VERSION" "$LLVM_SUFFIX"
 . /etc/profile.d/koval-rust.sh
 cd /tmp/sw
 for t in swarog-src fixture llvm-src; do tar -xf $t.tar; done
@@ -141,6 +141,7 @@ cat > /etc/koval/swarog.json <<JSON
   "swarog_version": "$VER",
   "commit": "$COMMIT",
   "source_sha256": "$SOURCE_SHA256",
+  "source_tree": "$SOURCE_TREE",
   "llvm_version": "$LLVM_VERSION",
   "llvm_source": "src/llvm-project of rustc $RUSTC_COMMIT",
   "llvm_source_tarball_sha256": "$RUSTC_SRC_SHA256",

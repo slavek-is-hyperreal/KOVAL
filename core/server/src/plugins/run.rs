@@ -9,7 +9,7 @@
 use super::store::Store;
 use super::tables::{self, why, Row};
 use super::{begin, locked, By, Refused, State};
-use koval_plugin_format::manifest::Manifest;
+use koval_plugin_format::manifest::{FileEntry, Manifest};
 use koval_plugin_format::package::check_stored;
 use koval_provenance::keys::KeyState;
 use rusqlite::{params, Connection};
@@ -24,6 +24,9 @@ use std::sync::Mutex;
 pub struct Ready {
     digest: String,
     manifest: Manifest,
+    job: String,
+    /// This start wrote the job down; else it was a result of the plugin before.
+    new: bool,
 }
 
 impl Ready {
@@ -33,9 +36,17 @@ impl Ready {
         let conn = locked(conn);
         let tx = begin(&conn)?;
         let manifest = allowed(&tx, digest)?;
-        tx.execute("INSERT OR IGNORE INTO job_plugins (job_id, digest) VALUES (?1, ?2)", [job, digest])?;
+        let new = tx.execute("INSERT OR IGNORE INTO job_plugins (job_id, digest) VALUES (?1, ?2)", [job, digest])? == 1;
         tx.commit()?;
-        Ok(Ready { digest: digest.to_string(), manifest })
+        Ok(Ready { digest: digest.to_string(), manifest, job: job.to_string(), new })
+    }
+
+    /// The job is no result of the plugin after all.
+    pub fn not_used(&self, conn: &Connection) -> Result<(), rusqlite::Error> {
+        if self.new {
+            conn.execute("DELETE FROM job_plugins WHERE job_id = ?1 AND digest = ?2", [&self.job, &self.digest])?;
+        }
+        Ok(())
     }
 
     pub fn digest(&self) -> &str {
@@ -67,6 +78,17 @@ impl Ready {
         modified(&locked(conn), &self.digest, now)?;
         Err(Refused::Modified)
     }
+}
+
+/// The small file `entry`, number `index` of an enabled plugin, compared with the
+/// manifest like every other. One that differs switches the plugin off.
+pub(super) fn read(conn: &Connection, store: &Store, digest: &str, entry: &FileEntry, index: usize) -> Result<Vec<u8>, Refused> {
+    let mut text = Vec::new();
+    if copy_checked(&store.file(digest, index), &mut text, entry.bytes, &entry.sha384)? {
+        return Ok(text);
+    }
+    modified(conn, digest, crate::clock::unix_now())?;
+    Err(Refused::Modified)
 }
 
 /// The manifest of a plugin that may run now: enabled, its signatures right, its

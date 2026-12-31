@@ -1,0 +1,43 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "SWARog"
+msgstr "SWARog"
+
+msgid "Replaces x86 instructions that the target processor lacks."
+msgstr "Zastępuje rozkazy x86, których docelowy procesor nie ma."
+
+msgid "Replaces instructions while C and C++ are compiled."
+msgstr "Zastępuje rozkazy podczas kompilacji C i C++."
+
+msgid "Replaces instructions while Rust is compiled."
+msgstr "Zastępuje rozkazy podczas kompilacji Rusta."
+
+msgid "Only missing instructions are replaced."
+msgstr "Zastępowane są tylko brakujące rozkazy."
+
+msgid "See the list of instructions"
+msgstr "Zobacz listę rozkazów"
+
+msgid "Instruction"
+msgstr "Rozkaz"
+
+msgid "Instructions"
+msgstr "Rozkazy"
+
+msgid "Name"
+msgstr "Nazwa"
+
+msgid "Processor"
+msgstr "Procesor"
+
+msgid "LLVM version"
+msgstr "Wersja LLVM"
+
+msgid "State"
+msgstr "Stan"
+
+msgid "Instructions and what happens to them"
+msgstr "Rozkazy i to, co się z nimi dzieje"

@@ -47,6 +47,12 @@ fn sha(data: &[u8]) -> String {
     koval_provenance::hex(&Sha384::digest(data))
 }
 
+/// Who the passes of a test package are.
+const PASSES: &str = r#"{
+ "19": {"pass": {"swarog_version": "9.9", "commit": "of the plugin", "llvm_version": "19.1.7", "plugin_path": "/p", "plugin_sha256": ""}, "compiler": {"llvm": "19.1.7"}},
+ "23": {"pass": {"swarog_version": "9.9", "commit": "of the plugin", "llvm_version": "23.1.8", "plugin_path": "/p", "plugin_sha256": ""}, "compiler": {"rustc": "rustc 1.101.0\nLLVM version: 23.1.8", "rustc_path": "/r"}}
+}"#;
+
 /// One of the examples of the format as a real package.
 fn package_with(name: &str, version: &str, pair: &Pair, change: impl FnOnce(&mut Value)) -> (Vec<u8>, String) {
     package_of(name, version, pair, None, change)
@@ -66,6 +72,7 @@ fn package_of(name: &str, version: &str, pair: &Pair, image: Option<Vec<u8>>, ch
         let data = match path.as_str() {
             "lang/pl.po" => "msgid \"\"\nmsgstr \"Language: pl\\n\"\n\nmsgid \"Name\"\nmsgstr \"Nazwa\"\n".into(),
             "rootfs.squashfs" | "pass.squashfs" if image.is_some() => image.take().unwrap_or_default(),
+            "data/passes.json" => PASSES.into(),
             p if p.ends_with(".md") => "# Plugin\n\nText.\n".into(),
             p => format!("content of {p}\n").into_bytes(),
         };
@@ -1516,7 +1523,7 @@ fn the_consent_leaves_no_part_of_the_manifest_out() {
     said("c", &["It is a language", "MiB of them are its image", "The list: koval admin plugin show sha384:", "4000 MiB of memory", "77 seconds", "i686-unknown-linux-gnu", "llvm-pass 19", "has the address GET /tools, for whoever has the rights: c.tool.read", keyid, "\"A publisher\"", "Nobody may use these actions of it: c.tool.read"], |m| {
         m["resources"] = json!({"min_memory_mib": 4000, "default_timeout_secs": 77});
     });
-    said("swarog", &["It is a compiler pass", "It is made for compilers with: llvm-pass 19, llvm-pass 23", "READS AND CHANGES YOUR SOURCE"], |_| {});
+    said("swarog", &["It is a compiler pass", "It is made for compilers with: llvm-pass 19, llvm-pass 23", "READS AND CHANGES YOUR SOURCE", "From then on builds with SWARog load it from this plugin"], |_| {});
     said("doctor", &["It is a scanner", "It reads files of the types", "reads the finished programs of every build that is scanned", "IT USES THINGS OF A BUILD: job.read", "doctor-view 1.0, \"https://plugins.example.org/doctor-view\"",
         "The program in its image that is started: /koval/plugin, with: scan, answer", "POST /check/{job} RUNS THE PLUGIN", "GET /report/{job} gives this part of the recorded result", "900 seconds, a request of 16 KiB, an answer of 1024 KiB"], |_| {});
     said("chat-notifier", &["It NEEDS A SECRET from you: chat_token, \"Chat access key\"", "You can give it the name of a server: own_server", "GET /messages gives a file of the package: data/messages.json"], |m| {

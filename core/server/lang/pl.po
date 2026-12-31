@@ -1347,6 +1347,14 @@ msgid "Afterwards builds of {language} fail, because of the version {version}, w
 msgstr "Potem budowania w języku {language} się nie udadzą z powodu wersji {version}, która jest wyłączona lub zablokowana. Zezwól na którąś wersję albo usuń także tamtą."
 
 #: core/server/src/plugins/acts.rs
+msgid "Afterwards builds with SWARog use the one of the build images. Where they hold none, such builds fail."
+msgstr "Potem budowania ze SWARogiem biorą go z obrazów budowania. Tam, gdzie obraz go nie ma, takie budowanie się nie uda."
+
+#: core/server/src/plugins/acts.rs
+msgid "Afterwards SWARog cannot be used, because of the version {version} of this plugin, which is switched off or blocked. Authorize a version, or remove that one too."
+msgstr "Potem nie da się użyć SWARoga z powodu wersji {version} tej wtyczki, która jest wyłączona lub zablokowana. Zezwól na którąś wersję albo usuń także tamtą."
+
+#: core/server/src/plugins/acts.rs
 msgid "The way back: import its package again and authorize it."
 msgstr "Cofnięcie: zaimportuj jej paczkę jeszcze raz i ją dopuść."
 
@@ -1465,6 +1473,10 @@ msgstr "Od tej chwili czyta gotowe programy z każdego budowania, które jest sk
 #: core/server/src/plugins/acts.rs
 msgid "It reads the finished programs of builds, in a machine of its own, when the policy names it as the required scanner. A build that it does not check then fails."
 msgstr "Czyta gotowe programy z budowania, we własnej maszynie, gdy zasady wymieniają ją jako wymagany skaner. Budowanie, którego wtedy nie sprawdzi, się nie udaje."
+
+#: core/server/src/plugins/acts.rs
+msgid "From then on builds with SWARog load it from this plugin and not from the build images. Which builds it changes stands below."
+msgstr "Od tej chwili budowania ze SWARogiem biorą go z tej wtyczki, a nie z obrazów budowania. Które budowania zmienia, stoi niżej."
 
 #: core/server/src/plugins/acts.rs
 msgid "This version of KOVAL uses no such plugin in builds yet."

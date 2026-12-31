@@ -1,9 +1,9 @@
 #!/bin/bash
 # The guest kernel and images on a GitHub runner (workflow vm-tests). One subcommand per step:
-#   key kernel|c|rust     cache key: digest of what the output is made of (for images also the ISO week)
+#   key KIND              KIND: kernel, c, rust, plain-c or plain-rust (images without SWARog); cache key: digest of what the output is made of (for images also the ISO week)
 #   host                  packages, /dev/kvm access, user namespaces, the pinned Firecracker
 #   kernel OUTDIR         core/sandbox/kernel/build.sh
-#   image c|rust OUTDIR   the image builders with their pinned outside inputs
+#   image KIND OUTDIR     the image builders with their pinned outside inputs
 #   digest DIR            one sha256 over the files the tests use
 #   boot KERNEL           one microVM with busybox: does Firecracker boot here at all?
 # `host` changes the machine it runs on (sudo): it is meant for a throwaway runner and refuses elsewhere.
@@ -33,8 +33,10 @@ key() {
     case $1 in
         kernel) inputs=("$SANDBOX/kernel") ;;
         c) inputs=("$C_DIR" "$PLUGIN_TOOLS" "$SWAROG" "$FIXTURES/c/cmake-avx2" "$FIXTURES/c/i686-make"); week=-$(date -u +%G-W%V) ;;
+        plain-c) inputs=("$C_DIR" "$PLUGIN_TOOLS" "$FIXTURES/c/cmake-avx2" "$FIXTURES/c/i686-make"); week=-$(date -u +%G-W%V) ;;
+        plain-rust) inputs=("$RUST_DIR" "$PLUGIN_TOOLS"); week=-$(date -u +%G-W%V) ;;
         rust) inputs=("$RUST_DIR" "$PLUGIN_TOOLS" "$SWAROG" "$FIXTURES/rust/avx2-demo"); week=-$(date -u +%G-W%V) ;;
-        *) die "key kernel|c|rust" ;;
+        *) die "key kernel|c|rust|plain-c|plain-rust" ;;
     esac
     # git object ids of the content, not the commit: an unrelated commit keeps the cache
     local ids=""
@@ -71,7 +73,8 @@ host() {
 kernel() { "$REPO/$SANDBOX/kernel/build.sh" "$1"; }
 
 image() {
-    local kind=$1 out=$2 w=${RUNNER_TEMP:?}/image-$1
+    local kind=${1#plain-} out=$2 w=${RUNNER_TEMP:?}/image-$1 swarog=1
+    [ "$kind" = "$1" ] || swarog=0
     mkdir -p "$w/in" "$w/keys" "$out"
     # mmdebstrap runs its hooks under a mapped uid: every directory above must let others through
     # mmdebstrap works as another (mapped) user and must be able to pass through the home of the runner
@@ -92,12 +95,13 @@ image() {
     local script=$REPO/$C_DIR/build-c-image.sh
     [ "$kind" = c ] || script=$REPO/$RUST_DIR/build-rust-image.sh
     local rc=0
-    BOOKWORM_KEYRING="$w/keys/usr/share/keyrings/debian-archive-keyring.gpg" WORK="$w/work" \
+    SWAROG=$swarog BOOKWORM_KEYRING="$w/keys/usr/share/keyrings/debian-archive-keyring.gpg" WORK="$w/work" \
         "$script" "$w/trixie.gpg" "$w/mmd/mmdebstrap" || rc=$?
     kill "$watch" || true
     echo "disk, peak seen: $(sort -n "$w/used" | tail -1) KiB used; $(df -h / /mnt 2>/dev/null | tail -n +2 | tr '\n' ' ')" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
     [ $rc = 0 ] || return $rc
-    cp "$w"/work/*.squashfs "$w"/work/*.sha256 "$w"/work/*.swarog.json "$w"/work/*.packages "$out/"
+    cp "$w"/work/*.squashfs "$w"/work/*.sha256 "$w"/work/*.packages "$out/"
+    [ $swarog = 0 ] || cp "$w"/work/*.swarog.json "$out/"
     # with the program of the plugin: the VM tests start it, and the server's own script needs nothing of it
     local f; f=$(ls "$out"/koval-"$kind"-*.squashfs)
     "$REPO/plugins/$kind/add-program.sh" "$f"

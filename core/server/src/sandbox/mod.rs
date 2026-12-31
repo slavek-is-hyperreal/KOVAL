@@ -97,11 +97,61 @@ pub struct Config {
     /// The program in the root image that builds (`entry` of the plugin's
     /// manifest); `None`: the server's own script does.
     pub entry: Option<String>,
-    /// The files of a compiler pass (`pass.squashfs` of its plugin), one more
-    /// read-only disk that the guest finds in `/run/pass`.
-    pub pass: Option<PluginImage>,
+    /// SWARog as a plugin, for the builds that are made with it.
+    pub pass: Option<Pass>,
     /// What reads the finished files ([`run_scan`] with a scanner).
     pub scanning: Scanning,
+}
+
+/// The files of a compiler pass (`pass.squashfs` of its plugin): one more
+/// read-only disk, which the guest puts in the place of the image's own.
+#[derive(Debug, Clone)]
+pub struct Pass {
+    pub disk: PassDisk,
+    /// The folder on it for the LLVM of the root image.
+    pub folder: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum PassDisk {
+    Plugin(Box<PluginImage>),
+    /// For tests of single builds.
+    #[cfg(test)]
+    File(PathBuf),
+}
+
+impl Pass {
+    pub fn plugin(&self) -> Option<&PluginImage> {
+        match &self.disk {
+            PassDisk::Plugin(p) => Some(p),
+            #[cfg(test)]
+            PassDisk::File(_) => None,
+        }
+    }
+
+    pub fn plugin_mut(&mut self) -> Option<&mut PluginImage> {
+        match &mut self.disk {
+            PassDisk::Plugin(p) => Some(p),
+            #[cfg(test)]
+            PassDisk::File(_) => None,
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        match &self.disk {
+            PassDisk::Plugin(p) => p.bytes,
+            #[cfg(test)]
+            PassDisk::File(f) => std::fs::metadata(f).map_or(0, |m| m.len()),
+        }
+    }
+
+    fn copy(&self, to: &Path) -> Result<(), String> {
+        match &self.disk {
+            PassDisk::Plugin(p) => p.copy(to),
+            #[cfg(test)]
+            PassDisk::File(f) => std::fs::copy(f, to).map(drop).map_err(|e| e.to_string()),
+        }
+    }
 }
 
 /// Where a root image lies, for reading what it says of itself.
@@ -193,6 +243,12 @@ impl Config {
             {
                 let var = if backend.language().fetch == "cargo" { "KOVAL_TEST_RUST_ENTRY" } else { "KOVAL_TEST_C_ENTRY" };
                 c.entry = std::env::var(var).ok();
+                // SWARog from the disk of the plugin, for images without it.
+                if let Ok(file) = std::env::var("KOVAL_TEST_PASS") {
+                    let llvm = &backend.language().hooks.as_ref().expect("a hook")[0].llvm;
+                    c.pass = Some(Pass { disk: PassDisk::File(file.into()), folder: format!("llvm-{llvm}") });
+                    crate::swarog::test_images::by_pass(&c.rootfs, &format!("llvm-{llvm}"));
+                }
             }
         }
         Ok(c)
@@ -364,7 +420,7 @@ pub const PASS_EXIT: i32 = 96;
 const PASS_MAX_BYTES: u64 = 1 << 30;
 
 /// What `koval-jail` refuses, said before a machine starts.
-fn check_pass(bytes: u64) -> Result<(), String> {
+pub(crate) fn check_pass(bytes: u64) -> Result<(), String> {
     if bytes == 0 || !bytes.is_multiple_of(512) || bytes > PASS_MAX_BYTES {
         return Err(format!("the files of the compiler pass cannot be a disk: {bytes} bytes; it needs whole sectors of 512 bytes and at most {PASS_MAX_BYTES} bytes"));
     }
@@ -524,7 +580,7 @@ pub fn run_scan(cfg: &Config, scanner: &PluginImage, s: &VmScan) -> Result<VmRes
                 std::fs::copy(from, &to).map_err(|e| format!("copy a file for the scanner: {e}"))?;
             }
         }
-        let m = Machine { id: s.id, job_dir, work, timeout: s.timeout_secs.min(HELPER_MAX_TIMEOUT), live: false };
+        let m = Machine { id: s.id, job_dir, work, timeout: s.timeout_secs.min(HELPER_MAX_TIMEOUT), live: false, pass: None };
         boot(&cfg, &m, &ctl, &input, bytes * 2 + (256 << 20) + ((s.files.len() as u64) << 14))
     })
 }
@@ -537,9 +593,12 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
         std::fs::write(ctl.join(name), data).map_err(|e| format!("write {}: {}", name, e))
     };
     write("init.sh", GUEST_INIT.as_bytes())?;
-    if let Some(p) = &cfg.pass {
-        check_pass(p.bytes)?;
-        write("pass", b"")?;
+    // Only a build with SWARog has the disk.
+    let swarog = b.env.get("KOVAL_SWAROG").is_some_and(|v| v == "1");
+    let pass = cfg.pass.as_ref().filter(|_| swarog);
+    if let Some(p) = pass {
+        check_pass(p.bytes())?;
+        write("pass", p.folder.as_bytes())?;
     }
     // The program of a plugin gets the request; the server's script the same as
     // separate files.
@@ -593,7 +652,6 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     // The server's own script for link rules reads the environment too. And the
     // wrapper of a compiler takes SWARog's settings from here only, where the
     // project's build scripts cannot write.
-    let swarog = b.env.get("KOVAL_SWAROG").is_some_and(|v| v == "1");
     if entry.is_none() || b.ext_link.is_some() || swarog {
         write("env", &nul_join(&env_lines)?)?;
     }
@@ -610,7 +668,7 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     let input = work.join("in");
     // The copy, the input disk with its headroom and the output disk: the
     // guest may fill both disks.
-    let needed = (dir_size(b.src) + b.vendor.map_or(0, dir_size) + b.fetched.map_or(0, dir_size)) * 3 + 7 * 1024 * 1024 * 1024 + [&cfg.plugin, &cfg.pass].into_iter().flatten().map(|p| p.bytes).sum::<u64>();
+    let needed = (dir_size(b.src) + b.vendor.map_or(0, dir_size) + b.fetched.map_or(0, dir_size)) * 3 + 7 * 1024 * 1024 * 1024 + cfg.plugin.as_ref().map_or(0, |p| p.bytes) + pass.map_or(0, Pass::bytes);
     crate::room::Limits::from_env().room(&cfg.jobs_dir, needed).map_err(|e| format!("{}: {}", crate::room::CODE_SERVER, e))?;
     copy_tree(b.src, &input.join("src"), work)?;
     if let Some(v) = b.vendor {
@@ -629,7 +687,7 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     }
     let input_size = dir_size(&input) * 2 + 6 * 1024 * 1024 * 1024;
     let timeout = launch_timeout(b.timeout_secs, b.time_travel, b.ext_link.is_some());
-    boot(cfg, &Machine { id: b.job_id, job_dir, work, timeout, live: true }, &ctl, &input, input_size)
+    boot(cfg, &Machine { id: b.job_id, job_dir, work, timeout, live: true, pass }, &ctl, &input, input_size)
 }
 
 /// One start of a machine.
@@ -641,6 +699,7 @@ struct Machine<'a> {
     timeout: u64,
     /// Whether its console goes to the live view of the job.
     live: bool,
+    pass: Option<&'a Pass>,
 }
 
 impl Machine<'_> {
@@ -668,7 +727,7 @@ fn boot(cfg: &Config, m: &Machine, ctl: &Path, input: &Path, input_size: u64) ->
         Some(p) => p.copy(&job_dir.join("rootfs.squashfs"))?,
         None => linked.push((&cfg.rootfs, "rootfs.squashfs")),
     }
-    if let Some(p) = &cfg.pass {
+    if let Some(p) = m.pass {
         p.copy(&job_dir.join("pass.squashfs"))?;
     }
     for (src, name) in linked {
@@ -744,7 +803,7 @@ fn launch_jail(cfg: &Config, machine: &Machine) -> Result<(), String> {
         std::fs::write(&cancel_file, b"").ok();
     });
     let mut args = vec!["-n", helper.as_str(), "run", job_id, &t, &v, &m];
-    if cfg.pass.is_some() {
+    if machine.pass.is_some() {
         args.push("pass");
     }
     // The helper passes the VM's console (serial port) through its stdout.
@@ -754,12 +813,20 @@ fn launch_jail(cfg: &Config, machine: &Machine) -> Result<(), String> {
     match out.status.code() {
         Some(0) => Ok(()),
         Some(11) => Err(format!("build timed out after {} s", timeout)),
-        _ => Err(format!(
-            "sandbox helper failed ({}): {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        )),
+        code => {
+            let said = String::from_utf8_lossy(&out.stderr);
+            if machine.pass.is_some() && knows_no_pass(code, &said) {
+                return Err("the installed koval-jail is older than this server and cannot give a build the disk of the plugin swarog; its administrator: core/sandbox/setup-host.sh".to_string());
+            }
+            Err(format!("sandbox helper failed ({}): {}", out.status, said.trim()))
+        }
     }
+}
+
+/// Whether the helper refused the word `pass` because it is older than it: its
+/// usage does not name it. The same exit status has other causes.
+fn knows_no_pass(code: Option<i32>, said: &str) -> bool {
+    code == Some(2) && said.contains("usage: koval-jail run") && !said.contains("[pass]")
 }
 
 fn launch_direct(cfg: &Config, machine: &Machine) -> Result<(), String> {
@@ -776,7 +843,7 @@ fn launch_direct(cfg: &Config, machine: &Machine) -> Result<(), String> {
         ],
         "machine-config": {"vcpu_count": cfg.vcpus, "mem_size_mib": cfg.mem_mib, "smt": false}
     });
-    if let (Some(_), Some(drives)) = (&cfg.pass, vm["drives"].as_array_mut()) {
+    if let (Some(_), Some(drives)) = (machine.pass, vm["drives"].as_array_mut()) {
         drives.push(serde_json::json!({"drive_id": "pass", "path_on_host": p("pass.squashfs"), "is_root_device": false, "is_read_only": true}));
     }
     let cfg_path = job_dir.join("vm.json");
@@ -811,6 +878,17 @@ fn launch_direct(cfg: &Config, machine: &Machine) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Exit status 2 alone does not say that the helper is old.
+    #[test]
+    fn an_old_helper_is_told_apart() {
+        let source = include_str!("../../../sandbox/koval-jail");
+        let today = source.lines().find_map(|l| l.strip_prefix("usage() { echo \"")?.split('"').next()).expect("its usage");
+        assert!(!knows_no_pass(Some(2), today), "{today}");
+        let old = today.replace(" [pass]", "");
+        assert!(old != today && knows_no_pass(Some(2), &old));
+        assert!(!knows_no_pass(Some(13), &old) && !knows_no_pass(Some(2), "sudo: a password is required"));
+    }
 
     /// `guest-build-c.sh` on a plain Makefile without a VM, with this
     /// machine's make and cc: the project's own `LDFLAGS`, however it assigns

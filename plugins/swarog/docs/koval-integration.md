@@ -16,6 +16,9 @@ share its policy, host scan, error codes and metadata; section 8 describes what 
   only loads into the LLVM it was built against, so the plugin is built **inside
   the image build**, against Debian's `llvm-19-dev` (shared `libLLVM-19.so`), with
   the image's own g++ and cmake. It is not a separate artifact copied in.
+- `plugins/swarog/build.sh` takes these files out of the finished images and makes the
+  signed plugin package `swarog` of them (`docs/plugins.md`). A build with SWARog then
+  has them on a read-only disk, under the same paths; everything below holds for both.
 - `plugins/c/build-c-image.sh` builds the image with `mmdebstrap --mode=unshare`
   only (no chrootless, fakechroot or sudo). It takes the committed `plugins/swarog/` tree at
   `HEAD` (`git archive`; a dirty `plugins/swarog/` is refused), so the recorded commit is
@@ -250,7 +253,8 @@ at run time are not scanned. Only files the job returns are scanned.
 
   - `plugin` comes from the image manifest, which the host reads out of the
     squashfs with `unsquashfs -cat`. The image is trusted. Nothing here comes from
-    the guest.
+    the guest. With the plugin package it comes from its `data/passes.json`, whose
+    digest is signed, and `package` names the package.
   - When SWARog was applied, the same document is also packed into the artifact as
     `koval-swarog.json`. A build output file with
     that name is refused, also when SWARog was not applied.
@@ -258,7 +262,8 @@ at run time are not scanned. Only files the job returns are scanned.
   - A job with `rebuild_failed` is not entered into the cache.
 - **Cache key.** the key has a `swarog` field (since `CACHE_KEY_VERSION` 4): the policy,
   the opt-ins, the target features, any `CC`/`CXX` override and the plugin identity
-  (version, commit, LLVM, sha256). The image digest was already in the key.
+  (version, commit, LLVM, sha256). The image digest was already in the key. With the
+  plugin package its digest is in it too.
 
 ## 6. Tests
 

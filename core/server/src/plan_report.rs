@@ -5,7 +5,7 @@ use crate::backend::Flags as FlagKind;
 use crate::cache::is_cacheable_job_type;
 use crate::forge::ForgeRule;
 use crate::queue::Job;
-use crate::swarog::Enable;
+use crate::swarog::{Enable, PassOrigin};
 use crate::{forge, planning};
 use std::path::Path;
 use schema::plan::{BuildPlan, PlanCache, PlanFlag, PlanImage, PlanPlugin, PlanSubmodule, PlanSwarog, PlanTimeTravel, PLAN_SCHEMA};
@@ -225,8 +225,9 @@ fn swarog_section(swarog: Option<&crate::swarog::Plan>, job_type: &str, scan_ima
         // `auto` never rebuilds a PGO job.
         let how = if job_type == "standard" { "[swarog] enable = \"auto\" in koval.toml or --swarog auto" } else { "[swarog] enable = true in koval.toml" };
         let can = match scan_image {
+            _ if matches!(p.origin, PassOrigin::Stopped(_)) => p.can_apply().err().unwrap_or_default(),
             Some(true) => format!("{how} switches SWARog on"),
-            Some(false) => "the build image has no SWARog".to_string(),
+            Some(false) => "this server has no SWARog for this build".to_string(),
             None => "whether the build image has SWARog could not be read".to_string(),
         };
         ("no", format!("enable = \"scan\": the binaries are only scanned; {can}"))
@@ -347,7 +348,8 @@ pub fn describe(
         let digest = |name: &str| d.iter().find(|(n, _)| n == name).and_then(|(_, set)| set.get("sha256")).cloned().unwrap_or_default();
         PlanImage { kernel: digest("kernel"), rootfs: digest("rootfs") }
     });
-    let plugins = [&plan.vm_cfg.plugin, &plan.vm_cfg.scanning.by].into_iter().flatten().map(|p| PlanPlugin { id: p.id.clone(), version: p.version.clone(), digest: p.digest.clone() }).collect();
+    let pass = plan.vm_cfg.pass.as_ref().and_then(|p| p.plugin());
+    let plugins = [plan.vm_cfg.plugin.as_ref(), plan.vm_cfg.scanning.by.as_ref(), pass].into_iter().flatten().map(|p| PlanPlugin { id: p.id.clone(), version: p.version.clone(), digest: p.digest.clone() }).collect();
     Ok(BuildPlan {
         schema: PLAN_SCHEMA,
         kind: "build_plan".to_string(),
@@ -406,6 +408,7 @@ mod tests {
         let base = Plan {
             target_cpu: "x86-64",
             compilers: (crate::swarog::GUEST_CC, crate::swarog::GUEST_CXX),
+            origin: Default::default(),
             policy: Policy { enable: Enable::Auto, ..Default::default() },
             scan: true,
             unscannable: None,
@@ -443,7 +446,7 @@ mod tests {
         for (image, job_type, said) in [
             (Some(true), "standard", "--swarog auto switches SWARog on"),
             (Some(true), "pgo_instrument", "[swarog] enable = true in koval.toml switches SWARog on"),
-            (Some(false), "standard", "the build image has no SWARog"),
+            (Some(false), "standard", "this server has no SWARog for this build"),
             (None, "standard", "could not be read"),
         ] {
             let s = swarog_section(Some(&scan), job_type, image);

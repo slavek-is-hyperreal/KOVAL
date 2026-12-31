@@ -49,9 +49,20 @@ fi
 
 cd "$W"
 # The files of a compiler pass, on a disk of their own. The compiler starts
-# programs from there, so it is not noexec. A build that should have a pass
-# never runs without it.
-if [ -e /run/ctl/pass ] && ! { mkdir -p /run/pass && mount -t squashfs -o ro,nosuid,nodev /dev/vde /run/pass; } > "$L" 2>&1; then
+# programs from there, so it is not noexec. $1 is the folder for the LLVM of
+# this image; its files take the place of those of the image, or of the empty
+# folders that an image without them has. (No name: the disk is only mounted.)
+give_pass() {
+    local from=/run/pass/$1 to=/usr/lib/koval
+    mkdir -p /run/pass && mount -t squashfs -o ro,nosuid,nodev /dev/vde /run/pass || return 1
+    [ -n "$1" ] || return 0
+    mount --bind "$from/swarog" $to/swarog || return 1
+    # The compilers of 32-bit builds, where the image makes such builds: both or
+    # none, or those of the image would load the pass of the plugin.
+    [ ! -d $to/i686 ] || mount --bind "$from/i686" $to/i686/swarog
+}
+# A build that should have a pass never runs without it.
+if [ -e /run/ctl/pass ] && ! give_pass "$(cat /run/ctl/pass)" > "$L" 2>&1; then
     echo "koval: the disk of the compiler pass cannot be used" >> "$L"
     code=96
 else

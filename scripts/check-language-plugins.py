@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The manifests of the plugins with a program (plugins/c, plugins/rust, plugins/example, plugins/doctor) and what goes with them.
+"""The manifests of the plugins with a program (plugins/c, plugins/rust, plugins/example, plugins/doctor), of plugins/swarog, and what goes with them.
 
     python3 -I scripts/check-language-plugins.py
 
@@ -43,7 +43,9 @@ def check(folder, example):
     if manifest["id"] != folder.name or example and language != example["language"]:
         bad.append("the id is not the name of the folder, or the language part differs from the example of the format")
     # The doctor's is compiled.
-    program = next(p for p in (folder / "plugin", folder / "src/plugin.rs") if p.exists()).read_text(encoding="utf-8")
+    program = "".join(p.read_text(encoding="utf-8") for p in (folder / "plugin", folder / "src/plugin.rs") if p.exists())
+    if bool(program) != ("entry" in manifest):
+        bad.append("a program without an entry in the manifest, or the other way round")
     detected = {d["file"] for d in language["detect"] if "refuse" not in d}
     # A program that takes one file only compares with it, or opens what is named.
     systems = known(program, "SYSTEMS", r'"([\w.]+)": "\w+"') or set(re.findall(r'"detected"\) != "([\w.]+)"', program))
@@ -53,7 +55,8 @@ def check(folder, example):
     if options != set(language.get("options", {})):
         bad.append(f"the program knows the options {sorted(options)}")
     wanted = texts(manifest) | set(re.findall(r'(?:answer\(out, "failed",|return|\.then_some\() ?"([^"]+ [^"]+)"', program))
-    for purposes in json.loads((folder / "tools.json").read_text(encoding="utf-8")).values():
+    tools = folder / "tools.json"
+    for purposes in json.loads(tools.read_text(encoding="utf-8")).values() if tools.exists() else ():
         wanted |= set(purposes.values())
     po = (folder / "lang/pl.po").read_text(encoding="utf-8")
     have = {json.loads(k): json.loads(v) for k, v in re.findall(r'^msgid (".+")\nmsgstr (".*")$', po, re.M)}
@@ -65,7 +68,7 @@ def check(folder, example):
 
 def main():
     examples = json.loads((ROOT / "formats/plugin/tests/samples/examples.json").read_text(encoding="utf-8"))["manifests"]
-    return 1 if any([check(ROOT / "plugins" / name, examples.get(name) if name != "doctor" else None) for name in ("c", "rust", "example", "doctor")]) else 0
+    return 1 if any([check(ROOT / "plugins" / name, examples.get(name) if name not in ("doctor", "swarog") else None) for name in ("c", "rust", "example", "doctor", "swarog")]) else 0
 
 
 if __name__ == "__main__":

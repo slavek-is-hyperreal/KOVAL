@@ -17,6 +17,8 @@
 #   TMPDIR      temp dir (default: $WORK/tmp)
 #   MIRROR / SECURITY_MIRROR  Debian mirrors (defaults deb.debian.org / security.debian.org)
 #   EXTRA_PACKAGES  comma-separated extra Debian packages
+#   SWAROG      1 (default) builds SWARog into the image; 0 leaves an empty folder, onto which KOVAL puts the files of the
+#               plugin `swarog` for the builds that need it (plugins/swarog/build.sh)
 #   RUSTC_SRC   an already downloaded rustc-<ver>-src.tar.xz (its hash is checked either way)
 #   SOURCE_DATE_EPOCH  file time normalisation (default 1795252544 = trixie InRelease date)
 # Usage: build-rust-image.sh [KEYRING MMDEBSTRAP]
@@ -51,9 +53,12 @@ RUST_TARGETS=(x86_64-unknown-linux-gnu x86_64-unknown-linux-musl i686-unknown-li
               aarch64-unknown-linux-gnu armv7-unknown-linux-gnueabihf arm-unknown-linux-gnueabihf wasm32-unknown-unknown)
 HOST_TRIPLE=x86_64-unknown-linux-gnu
 FIXTURE=core/server/tests/fixtures/rust/avx2-demo
-[ -z "$(git -C "$REPO" status --porcelain -- plugins/swarog "$FIXTURE")" ] || { echo "plugins/swarog/ or $FIXTURE has uncommitted changes; commit them first" >&2; exit 2; }
+SWAROG=${SWAROG:-1}
+case "$SWAROG" in 0|1) ;; *) echo "SWAROG must be 0 or 1" >&2; exit 2 ;; esac
+[ "$SWAROG" = 0 ] || [ -z "$(git -C "$REPO" status --porcelain -- plugins/swarog "$FIXTURE")" ] || { echo "plugins/swarog/ or $FIXTURE has uncommitted changes; commit them first" >&2; exit 2; }
 COMMIT=$(git -C "$REPO" rev-parse HEAD)
 OUT=$WORK/koval-rust-$RUST_VERSION-swarog-${COMMIT:0:12}-trixie
+[ "$SWAROG" = 1 ] || OUT=$WORK/koval-rust-$RUST_VERSION-${COMMIT:0:12}-trixie
 [ ! -e "$OUT.squashfs" ] || { echo "$OUT.squashfs exists; images are never overwritten" >&2; exit 2; }
 STAGE=$WORK/stage
 [ ! -e "$STAGE" ] || { echo "$STAGE exists from a previous run; remove it first" >&2; exit 2; }
@@ -92,12 +97,18 @@ PD_LLVM=$("$LLVM_PROFDATA" --version | sed -n 's/.*LLVM version \([0-9]*\)\..*/\
 cp "$M/channel-rust-$RUST_VERSION.toml" "$STAGE/etc/koval/channel-rust-$RUST_VERSION.toml"
 
 # ---- 2b. SWARog: sources of the plugin, and of the LLVM this rustc was built with ----
+SWAROG_HOOK=()
+if [ "$SWAROG" = 0 ]; then
+mkdir -p "$STAGE/usr/lib/koval/swarog"
+echo "an image without SWARog"
+else
 SWSTAGE=$WORK/swarog-stage
 [ ! -e "$SWSTAGE" ] || { echo "$SWSTAGE exists from a previous run; remove it first" >&2; exit 2; }
 mkdir -p "$SWSTAGE/llvm"
 git -C "$REPO" archive --format=tar --prefix=swarog/ "$COMMIT:plugins/swarog" > "$SWSTAGE/swarog-src.tar"
 git -C "$REPO" archive --format=tar --prefix=fixture/ "$COMMIT:$FIXTURE" > "$SWSTAGE/fixture.tar"
 SWAROG_SRC_SHA=$(sha256sum "$SWSTAGE/swarog-src.tar" | cut -d' ' -f1)
+SWAROG_SRC_TREE=$(git -C "$REPO" rev-parse --verify "$COMMIT:plugins/swarog") # the same content has the same id in every commit
 read -r SRC_URL SRC_SHA < <(python3 -I - "$M/channel-rust-$RUST_VERSION.toml" <<'PY'
 import sys, tomllib
 m = tomllib.load(open(sys.argv[1], "rb"))
@@ -124,11 +135,13 @@ set -eu
 mkdir "\$1/tmp/sw"
 cp "$SWSTAGE/swarog-src.tar" "$SWSTAGE/fixture.tar" "$SWSTAGE/llvm-src.tar" "$SWSTAGE/in-image.sh" "\$1/tmp/sw/"
 chroot "\$1" env -i HOME=/tmp/sw TMPDIR=/tmp/sw PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-  COMMIT=$COMMIT SOURCE_SHA256=$SWAROG_SRC_SHA RUSTC_COMMIT=$RUSTC_COMMIT RUSTC_SRC_SHA256=$SRC_SHA \
+  COMMIT=$COMMIT SOURCE_SHA256=$SWAROG_SRC_SHA SOURCE_TREE=$SWAROG_SRC_TREE RUSTC_COMMIT=$RUSTC_COMMIT RUSTC_SRC_SHA256=$SRC_SHA \
   LLVM_VERSION=$RUSTC_LLVM_FULL LLVM_SUFFIX=-rust-$RUST_VERSION-stable bash /tmp/sw/in-image.sh
 rm -r "\$1/tmp/sw"
 HOOK
 chmod 755 "$SWSTAGE/hook.sh"
+SWAROG_HOOK=("--customize-hook=$SWSTAGE/hook.sh \"\$1\"")
+fi
 
 # ---- 3. image metadata files ----
 IMG_TC=/opt/rust/rustup/toolchains/$RUST_VERSION-$HOST_TRIPLE
@@ -173,7 +186,7 @@ PKGS=bash,coreutils,tar,gzip,xz-utils,ca-certificates,git,build-essential,pkg-co
 PKGS+=,gcc-aarch64-linux-gnu,gcc-arm-linux-gnueabihf,libc6-dev-arm64-cross,libc6-dev-armhf-cross,musl-tools,iproute2,procps,python3
 # (python3: LLVM's and SWARog's CMake files need it)
 # llvm-19-dev: swarog-as is linked with Debian's LLVM 19. Build-only: swarog-rust-in-image.sh purges it.
-PKGS+=,llvm-19-dev
+[ "$SWAROG" = 0 ] || PKGS+=,llvm-19-dev
 # (libc6-dev-*-cross are only Recommends of the gcc cross packages; minbase skips Recommends, and linking needs crt1.o/libc)
 [ -z "${EXTRA_PACKAGES:-}" ] || PKGS+=,$EXTRA_PACKAGES
 rm -f "$OUT.tar"
@@ -186,13 +199,13 @@ perl "$MMDEBSTRAP" --mode=unshare --variant=minbase --keyring="$KEYRING" --inclu
   --customize-hook="copy-in $STAGE/etc /" \
   --customize-hook="copy-in $STAGE/usr /" \
   --customize-hook='for f in /usr/bin/aarch64-linux-gnu-gcc /usr/bin/arm-linux-gnueabihf-gcc /usr/bin/musl-gcc /usr/bin/ip /usr/bin/ps; do test -x "$1$f" || { echo "missing $f" >&2; exit 1; }; done' \
-  --customize-hook="$SWSTAGE/hook.sh \"\$1\"" \
+  "${SWAROG_HOOK[@]}" \
   --customize-hook='dpkg-query --admindir="$1/var/lib/dpkg" -W > "$1/etc/koval/packages.txt"' \
   "trixie" "$OUT.tar" \
   "deb $MIRROR trixie main" "deb $MIRROR trixie-updates main" "deb $SECURITY_MIRROR trixie-security main"
 
 tar -xOf "$OUT.tar" ./etc/koval/packages.txt > "$OUT.packages"
-tar -xOf "$OUT.tar" ./etc/koval/swarog.json | tee "$OUT.swarog.json"
+[ "$SWAROG" = 0 ] || tar -xOf "$OUT.tar" ./etc/koval/swarog.json | tee "$OUT.swarog.json"
 
 # ---- 5. squashfs (zstd); SOURCE_DATE_EPOCH (exported above) normalises all file and fs times ----
 mksquashfs - "$OUT.squashfs" -tar -comp zstd -Xcompression-level 15 -processors 2 \

@@ -36,9 +36,10 @@ The helper never trusts the caller:
 
 `koval-jail run` takes one more word at the end, `pass`: then the file
 `pass.squashfs` of the job directory becomes a fifth disk, read-only, which the
-guest's first program mounts at `/run/pass`. It must be a regular file with one
-name that belongs to the service user, of whole sectors and at most 1 GiB. No
-build asks for it yet. An older server works with the new helper; an older
+guest's first program mounts at `/run/pass` and puts in the place of the image's
+SWARog. It must be a regular file with one
+name that belongs to the service user, of whole sectors and at most 1 GiB. Only
+builds with SWARog from the plugin `swarog` ask for it. An older server works with the new helper; an older
 helper refuses the word, so no build runs without the disk that it should have.
 `selftest.sh` tries it in a real VM.
 

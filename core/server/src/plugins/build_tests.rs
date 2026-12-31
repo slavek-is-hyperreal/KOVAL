@@ -29,6 +29,8 @@ mod rust;
 mod any_language;
 #[path = "scanner_tests.rs"]
 mod scanner;
+#[path = "pass_tests.rs"]
+mod pass;
 
 struct Builds {
     w: World,
@@ -176,9 +178,6 @@ fn a_build_runs_in_the_image_of_the_enabled_plugin() {
     let next = b.w.enabled("c", "0.1.1");
     let third = b.builds();
     assert_eq!((b.booted().len(), b.plugins_of(&third)), (3, vec![next]));
-    // A kind that builds do not use is written into no job.
-    b.w.enabled("swarog", "0.1.0");
-    assert_eq!(b.plugins_of(&b.builds()).len(), 1);
 }
 
 /// A file of the control disk of VM number `n`; `None`: it is not there.
@@ -350,9 +349,9 @@ fn a_block_stops_the_build_that_runs() {
 fn a_spoiled_cached_result_leaves_nothing_behind() {
     let b = builds();
     let digest = b.w.enabled("c", "0.1.0");
-    let first = b.builds();
     // What was cached came from one more plugin, as a profile brings it.
     let more = b.w.enabled("swarog", "0.1.0");
+    let first = b.builds();
     locked(&b.w.conn).execute("INSERT INTO job_plugins (job_id, digest) VALUES (?1, ?2)", [&first, &more]).unwrap();
     assert_eq!(b.plugins_of(&b.builds()).len(), 2, "a good one is a result of both");
     assert_eq!(b.booted().len(), 1);
@@ -577,7 +576,7 @@ fn the_consent_says_whether_builds_use_the_plugin() {
     let said = |name: &str| english(&w.look(&acts::form(PLUGIN, &w.waiting(name, "0.1.0"), &consent()).unwrap()).unwrap());
     assert!(said("c").contains("every build of c runs in the image of this plugin"));
     assert!(said("doctor").contains("reads the finished programs of every build that is scanned"));
-    assert!(said("swarog").contains("uses no such plugin in builds yet"));
+    assert!(said("swarog").contains("load it from this plugin and not from the build images"));
 }
 
 fn from_env(k: &str) -> PathBuf {
@@ -600,9 +599,9 @@ impl Builds {
     /// A plugin with a real root image, authorized, and a real Firecracker:
     /// either the file that `build.sh` of the plugin made (`<own>_PACKAGE`, and
     /// its publisher's file `<own>_PUBLISHER`), or the example with this image.
-    fn real_plugin(&mut self, id: &str, image: &str, own: &str) -> String {
+    fn real_plugin(&mut self, id: &str, variable: &str, own: &str) -> String {
         let name = format!("{id}-0.1.0.kovalplugin");
-        let image = from_env(image);
+        let image = from_env(variable);
         let digest = match self.import_real(id, own) {
             Some(digest) => digest,
             None => {
@@ -618,7 +617,8 @@ impl Builds {
         let stored = self.image_of(&digest);
         let sha384 = sha384_of(&stored);
         let said = crate::swarog::plugin_identity(crate::sandbox::Image { path: &stored, of_plugin: Some(&sha384), passes: true }).unwrap();
-        assert!(said.is_some() && said == crate::swarog::plugin_identity(&image).unwrap(), "{said:?}");
+        assert_eq!(said, crate::swarog::plugin_identity(&image).unwrap());
+        assert_eq!(said.is_some(), !variable.contains("PLAIN"), "{said:?}");
         self.config.kernel = from_env("KOVAL_FC_KERNEL");
         self.config.firecracker = from_env("KOVAL_FC_BIN");
         digest
@@ -734,108 +734,42 @@ fn a_real_vm_ends_what_the_project_left_running() {
     }
 }
 
-impl Builds {
-    /// The compiler pass `swarog` with this file as its disk, authorized, for
-    /// builds of this configuration.
-    fn with_pass(&mut self, disk: Vec<u8>, version: &str) -> String {
-        let (data, digest) = package_of("swarog", version, &pairs()[0], Some(disk), |_| {});
-        let name = format!("swarog-{version}.kovalplugin");
-        self.w.put(&name, &data);
-        assert_eq!(self.w.import(&name).unwrap(), digest);
-        self.w.act(PLUGIN, &digest, consent()).unwrap();
-        self.config.pass = Some(crate::plugins::build::Image::of_drive(&self.w.conn, &self.w.store, &digest));
-        digest
-    }
-
-    /// A build as the worker does it, with the pass written down for it.
-    fn run_with_pass(&self) -> Done {
-        let job = self.add("standard");
-        let mut config = self.config.clone();
-        config.pass.as_mut().unwrap().start(&self.w.conn, &job.id).unwrap();
-        self.run_job(job, config)
-    }
-}
-
-/// The files of a compiler pass are one more disk of the build, the last one.
-#[test]
-fn a_pass_is_a_disk_of_the_build() {
-    let mut b = builds();
-    b.builds();
-    assert!(control(&b, 1, "pass").is_none() && !b.w.dir.join("pass1").exists(), "a build without a pass has no such disk");
-    let mut disk = b"the pass".to_vec();
-    disk.resize(1024, 0);
-    let digest = b.with_pass(disk.clone(), "0.1.0");
-    // Not without being written down as a user of the plugin.
-    b.url = remote(&b.w.dir.join("second"), &[("Makefile", "all:\n\ttrue\n")]).0;
-    let d = b.run();
-    assert!(d.status == "failed" && d.error.contains("no job was written down"), "{} {}", d.status, d.error);
-    let d = b.run_with_pass();
-    assert_eq!((d.status.as_str(), b.plugins_of(&d.id)), ("done", vec![digest]), "{}", d.error);
-    assert_eq!(std::fs::read(b.w.dir.join("pass2")).unwrap(), disk);
-    assert_eq!(control(&b, 2, "pass").unwrap(), "");
-    let drives: Vec<String> = std::fs::read_to_string(b.w.dir.join("drives2")).unwrap().lines().map(|l| l.split('"').nth(3).unwrap().to_string()).collect();
-    assert_eq!(drives, ["rootfs", "ctl", "input", "output", "pass"]);
-    // What koval-jail would refuse is said before a machine starts.
-    for (size, version) in [(0, "0.1.1"), (1000, "0.1.2")] {
-        b.with_pass(vec![1; size], version);
-        let d = b.run_with_pass();
-        assert!(d.status == "failed" && d.error.contains("cannot be a disk"), "{size}: {} {}", d.status, d.error);
-    }
-    assert_eq!(b.booted().len(), 2);
-}
-
-/// `pass.squashfs` in a real microVM: the build reads and starts what is on it
-/// and cannot change it; one that cannot be mounted stops the build before
-/// anything of the project runs. KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=...
-/// KOVAL_FC_BIN=... KOVAL_FC_ROOTFS_C=<a C image>
-#[test]
-fn a_real_vm_has_the_disk_of_the_pass() {
-    if std::env::var("KOVAL_TEST_FC").as_deref() != Ok("1") {
-        return eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
-    }
-    let mut b = builds();
-    b.config.kernel = from_env("KOVAL_FC_KERNEL");
-    b.config.firecracker = from_env("KOVAL_FC_BIN");
-    b.config.rootfs_c = Some(from_env("KOVAL_FC_ROOTFS_C"));
-    let (tree, image) = (b.w.dir.join("tree"), b.w.dir.join("made.squashfs"));
-    std::fs::create_dir_all(&tree).unwrap();
-    std::fs::write(tree.join("tool"), "#!/bin/sh\necho \"int main(void) { return 42; }\"\n").unwrap();
-    assert!(Command::new("chmod").arg("755").arg(tree.join("tool")).status().unwrap().success());
-    assert!(Command::new("mksquashfs").args([&tree, &image]).args(["-all-root", "-no-progress", "-quiet"]).status().unwrap().success());
-    b.with_pass(std::fs::read(&image).unwrap(), "0.1.0");
-    let makefile = "all: prog\n\t@echo PROJECT RUNS\nprog.c:\n\t/run/pass/tool > prog.c\n\t! touch /run/pass/new\n\t! mount -o remount,rw /run/pass\n\t! sh -c 'echo x > /dev/vde' && sync\n";
-    b.url = remote(&b.w.dir, &[("Makefile", makefile)]).0;
-    let d = b.run_with_pass();
-    assert_eq!(d.status, "done", "{}", d.error);
-    assert_eq!(Command::new(b.unpacked(&d.id, "prog")).status().unwrap().code(), Some(42));
-    // Whole sectors, and no file system.
-    b.with_pass(vec![7; 4096], "0.1.1");
-    b.url = remote(&b.w.dir.join("second"), &[("Makefile", makefile)]).0;
-    let d = b.run_with_pass();
-    assert!(d.status == "failed" && d.error.contains("the disk of the compiler pass cannot be used"), "{} {}", d.status, d.error);
-    assert!(!d.error.contains("PROJECT RUNS"), "{}", d.error);
-}
-
 const SIGNED: &str = "KOVAL_TEST_SIGNED_PLUGIN";
 
-/// In a process of its own, because the folder of the keys comes from the
-/// environment.
+/// The folder of new signing keys, in a process of its own: it comes from the
+/// environment. `None` in the first process, which has seen the test pass there;
+/// at its end the test writes the file `looked`.
+fn with_keys(test: &str) -> Option<PathBuf> {
+    if std::env::var_os(SIGNED).is_some() {
+        let keys = crate::provenance::keys_dir();
+        crate::provenance::generate_keys(&keys, false, "t").unwrap();
+        return Some(keys);
+    }
+    let dir = folder();
+    let o = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("plugins::tests::build::{test}"), "--nocapture"])
+        .env(SIGNED, "1")
+        .env("KOVAL_PROVENANCE_KEYS_DIR", dir.join("keys"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(dir.join("keys/looked").is_file(), "the child ran no test");
+    std::fs::remove_dir_all(dir).unwrap();
+    None
+}
+
+impl Builds {
+    /// The signed statement of a job, as text.
+    fn statement(&self, id: &str) -> String {
+        let bundle = std::fs::read(crate::provenance::bundle_path(&self.w.dir.join("artifacts"), id)).unwrap();
+        let bundle: koval_provenance::bundle::Bundle = serde_json::from_slice(&bundle).unwrap();
+        String::from_utf8(bundle.dsse_envelope.payload_bytes().unwrap()).unwrap()
+    }
+}
+
 #[test]
 fn the_signed_statement_names_the_plugin() {
-    if std::env::var_os(SIGNED).is_none() {
-        let dir = folder();
-        let o = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "plugins::tests::build::the_signed_statement_names_the_plugin", "--nocapture"])
-            .env(SIGNED, "1")
-            .env("KOVAL_PROVENANCE_KEYS_DIR", dir.join("keys"))
-            .output()
-            .unwrap();
-        assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
-        assert!(dir.join("keys/looked").is_file(), "the child ran no test");
-        return std::fs::remove_dir_all(dir).unwrap();
-    }
-    let keys = crate::provenance::keys_dir();
-    crate::provenance::generate_keys(&keys, false, "t").unwrap();
+    let Some(keys) = with_keys("the_signed_statement_names_the_plugin") else { return };
     let b = builds();
     let digest = b.w.enabled("c", "0.1.0");
     // Built, from the cache, and one that has another plugin from its profile.
@@ -846,9 +780,7 @@ fn the_signed_statement_names_the_plugin() {
     let more = b.run_job(more, b.config.clone());
     assert_eq!(more.status, "done", "{}", more.error);
     for (id, plugins) in [(built, vec!["plugin:c"]), (cached, vec!["plugin:c"]), (more.id, vec!["plugin:c", "plugin:doctor"])] {
-        let bundle = std::fs::read(crate::provenance::bundle_path(&b.w.dir.join("artifacts"), &id)).unwrap();
-        let bundle: koval_provenance::bundle::Bundle = serde_json::from_slice(&bundle).unwrap();
-        let statement: Value = serde_json::from_slice(&bundle.dsse_envelope.payload_bytes().unwrap()).unwrap();
+        let statement: Value = serde_json::from_str(&b.statement(&id)).unwrap();
         let all = statement["predicate"]["buildDefinition"]["resolvedDependencies"].as_array().unwrap();
         let want = json!({"name": "plugin:c", "annotations": {"version": "0.1.0"}, "digest": {"sha384": digest[7..]}});
         assert!(all.contains(&want), "{all:?}");
@@ -865,9 +797,7 @@ fn the_signed_statement_names_the_plugin() {
     b.says(3, &said);
     let id = b.builds();
     assert_eq!(b.record(&id)["swarog"]["scan"][0]["instructions"].as_u64(), Some(LARGE));
-    let bundle = std::fs::read(crate::provenance::bundle_path(&b.w.dir.join("artifacts"), &id)).unwrap();
-    let bundle: koval_provenance::bundle::Bundle = serde_json::from_slice(&bundle).unwrap();
-    let statement = String::from_utf8(bundle.dsse_envelope.payload_bytes().unwrap()).unwrap();
+    let statement = b.statement(&id);
     assert!(statement.contains(&format!("\"instructions\":\"{LARGE}\"")) && statement.contains("\"scanned_by\""), "{statement}");
     std::fs::write(keys.join("looked"), "").unwrap();
 }

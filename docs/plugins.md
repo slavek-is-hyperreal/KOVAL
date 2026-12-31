@@ -150,7 +150,7 @@ nothing: the person decides.
 
 ## A plugin in a build
 
-What works: enabled plugins of the kinds `language` and `scanner`. A language whose id is `c` or `rust`
+What works: enabled plugins of the kinds `language` and `scanner`, and the compiler pass `swarog`. A language whose id is `c` or `rust`
 gives the root image of every build of that language, in place of
 `KOVAL_FC_ROOTFS_C` or `KOVAL_FC_ROOTFS`; one with another id brings a language
 that KOVAL did not know. The image is copied for each VM and
@@ -270,8 +270,40 @@ packages out of a finished C or Rust image, about 13 MB.
 plugins/doctor/build.sh --base koval-c.squashfs --base-sha256 HEX --publisher publisher.json --koval "$(command -v koval)" --output out/
 ```
 
-What does not work yet: compiler passes and notifiers can be authorized and take
-part in no build; the consent says so.
+**The compiler pass `swarog`** gives builds SWARog in place of the one that the
+build images hold.
+
+- **When:** only a build that is made with SWARog gets its disk (`[swarog] enable = true`,
+  or the rebuild of `"auto"`). The files stand there under the paths that they have
+  in an image, for this one build and read-only.
+- **For whom:** the languages that it names (`change.build:c`, `change.build:rust`) and
+  whose `hooks` name an LLVM that it provides. It must be made for exactly the
+  compiler of the image: for C the same version of LLVM 19, for Rust the same
+  `rustc`. Otherwise SWARog cannot be applied, and the message names both.
+- **Without the plugin** all is as before: the SWARog of the image is used. An image
+  made with `SWAROG=0` (`plugins/c/build-c-image.sh`, `plugins/rust/build-rust-image.sh`)
+  has none; then a build that needs it fails and says so.
+- **Off, blocked or spoiled**, it does not quietly give way to the one of the image: SWARog
+  cannot be applied, and the message says why. Builds that need no SWARog go on. A block
+  cancels every running job that could have used it; one that began before it was only
+  switched off goes on with it. Removed, all of its versions: that of the image again.
+- A result is one of this plugin when it was built with SWARog: then it stands in the
+  signed statement and in `build_metadata.swarog.package`, and a block meets it. A
+  program that needed no SWARog is not taken away by a block. The plugin's digest is
+  in the cache key of every build that could have used it.
+
+`plugins/swarog/build.sh` takes the files out of a finished C image and a finished
+Rust image that hold SWARog, where it was built and tested; it compiles nothing.
+`koval plugin check` warns that it cannot tell the LLVM of the pass for Rust: the file
+does not name one, as rustc brings its own. KOVAL compares the compilers before a build.
+
+```sh
+plugins/swarog/build.sh --c-image koval-c-swarog.squashfs --c-sha256 HEX --rust-image koval-rust-swarog.squashfs --rust-sha256 HEX \
+    --publisher publisher.json --koval "$(command -v koval)" --output out/
+```
+
+What does not work yet: other compiler passes and notifiers can be authorized and
+take part in no build; the consent says so.
 
 ## Plugin package
 

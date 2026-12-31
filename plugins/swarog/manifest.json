@@ -1,0 +1,181 @@
+{
+  "format": 1,
+  "protocol": 0,
+  "id": "swarog",
+  "version": "0.1.0",
+  "kind": "compiler-pass",
+  "name": "SWARog",
+  "summary": "Replaces x86 instructions that the target processor lacks.",
+  "license": "MIT",
+  "publisher": "koval-project",
+  "created": "2026-12-31T00:00:00Z",
+  "hardware_profile_versions": [
+    "0"
+  ],
+  "files": [
+    {
+      "path": "data/instructions.json",
+      "role": "data"
+    },
+    {
+      "path": "data/passes.json",
+      "role": "data"
+    },
+    {
+      "path": "docs/en.md",
+      "role": "docs"
+    },
+    {
+      "path": "docs/pl.md",
+      "role": "docs"
+    },
+    {
+      "path": "lang/pl.po",
+      "role": "texts"
+    },
+    {
+      "path": "pass.squashfs",
+      "role": "drive"
+    }
+  ],
+  "provides": [
+    {
+      "interface": "llvm-pass",
+      "llvm": "19"
+    },
+    {
+      "interface": "llvm-pass",
+      "llvm": "23"
+    }
+  ],
+  "permissions": [
+    {
+      "name": "change.build:c",
+      "why": "Replaces instructions while C and C++ are compiled."
+    },
+    {
+      "name": "change.build:rust",
+      "why": "Replaces instructions while Rust is compiled."
+    },
+    {
+      "name": "hardware.read",
+      "why": "Only missing instructions are replaced."
+    }
+  ],
+  "sends_to": [],
+  "api": {
+    "actions": [
+      {
+        "name": "swarog.instruction.read",
+        "scope": "global",
+        "suggest": [
+          "koval-read"
+        ],
+        "text": "See the list of instructions"
+      }
+    ],
+    "routes": [
+      {
+        "id": "instructions",
+        "method": "GET",
+        "path": "/instructions",
+        "answer": "file",
+        "file": "data/instructions.json",
+        "needs": [
+          "swarog.instruction.read"
+        ]
+      }
+    ]
+  },
+  "function": {
+    "version": 0,
+    "things": {
+      "instruction": {
+        "name": "Instruction",
+        "plural": "Instructions",
+        "key": [
+          "id",
+          "cpu",
+          "llvm"
+        ],
+        "fields": {
+          "id": {
+            "type": "text",
+            "name": "Name"
+          },
+          "cpu": {
+            "type": "choice",
+            "name": "Processor",
+            "choices": [
+              "pentium-m-m32",
+              "x86-64",
+              "core2",
+              "ivybridge",
+              "haswell"
+            ]
+          },
+          "llvm": {
+            "type": "choice",
+            "name": "LLVM version",
+            "choices": [
+              "19",
+              "23"
+            ]
+          },
+          "state": {
+            "type": "state",
+            "name": "State",
+            "states": {
+              "native": "good",
+              "lowered": "good",
+              "helper": "good",
+              "generic": "good",
+              "opt-in": "attention",
+              "not-covered": "attention",
+              "n/a": "neutral",
+              "refused": "bad",
+              "crash": "bad"
+            }
+          }
+        },
+        "hints": {
+          "title": "id",
+          "important": [
+            "state"
+          ]
+        }
+      }
+    },
+    "questions": {
+      "instructions": {
+        "name": "Instructions and what happens to them",
+        "route": "instructions",
+        "gives": "many",
+        "thing": "instruction",
+        "filter": [
+          "cpu",
+          "llvm",
+          "state"
+        ],
+        "required_filter": [
+          "cpu",
+          "llvm"
+        ],
+        "search": [
+          "id"
+        ],
+        "sort": [
+          "id",
+          "state"
+        ],
+        "hints": {
+          "default": {
+            "cpu": "x86-64",
+            "llvm": "19"
+          }
+        }
+      }
+    },
+    "actions": {}
+  }
+}
