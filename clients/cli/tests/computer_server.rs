@@ -789,6 +789,8 @@ fn a_plugin_from_its_publisher_to_a_build_and_its_block() {
         let guest = author.0.join("guest");
         std::fs::create_dir_all(guest.join("koval-out")).unwrap();
         run_in(&repo, "cc", &["-o", guest.join("koval-out/hello").to_str().unwrap(), "hello.c"]);
+        // The plugin's own word that it is done.
+        std::fs::write(guest.join("koval-out/.koval-answer.json"), r#"{"protocol": 0, "status": "done"}"#).unwrap();
         std::fs::write(guest.join("exit_code"), "0").unwrap();
         std::fs::write(guest.join("log"), "log\n").unwrap();
         run_in(&guest, "tar", &["--format=posix", "-cf", at("bin/out.tar").to_str().unwrap(), "koval-out", "exit_code", "log"]);
