@@ -31,6 +31,7 @@ pub(crate) struct Net {
     /// Added to the time since the computer started, in milliseconds.
     pub later: Arc<std::sync::atomic::AtomicI64>,
     pub factors: Arc<crate::factors::Service>,
+    pub notices: Arc<crate::notices::Watch>,
     /// Added to the server's clock for phone codes, in seconds.
     pub ahead: Arc<std::sync::atomic::AtomicI64>,
     /// Where the key of the phone codes lies: not beside the database.
@@ -86,6 +87,8 @@ async fn net_of(started: i64, limit: usize) -> Net {
     let engine = crate::acts::Engine::with_factors("https://koval.example", factors.clone());
     let conn = Arc::new(Mutex::new(conn));
     let (queue, _jobs) = JobQueue::new(4);
+    let signin = crate::signin::SignIn::default().logged(log.clone()).with_acts(Arc::new(engine)).with_factors(factors.clone());
+    let notices = signin.notices.clone();
     let state = AppState {
         conn: conn.clone(),
         queue: Arc::new(queue),
@@ -93,12 +96,12 @@ async fn net_of(started: i64, limit: usize) -> Net {
         rate_limit_limit: limit,
         auth: crate::auth::AuthSettings {
             oidc: Arc::new(crate::oidc::OidcVerifier::new(idp.cfg())),
-            signin: Arc::new(crate::signin::SignIn::default().logged(log.clone()).with_acts(Arc::new(engine)).with_factors(factors.clone())),
+            signin: Arc::new(signin),
         },
         streams: Default::default(),
         plans: Default::default(),
     };
-    Net { idp, key, app: crate::router(state), conn, log, dir, later, factors, ahead, phone_dir, _jobs }
+    Net { idp, key, app: crate::router(state), conn, log, dir, later, factors, notices, ahead, phone_dir, _jobs }
 }
 
 impl Net {

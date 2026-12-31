@@ -156,6 +156,11 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     // Or the panel, signed with its own key: nobody here does that.
     ("POST",   "/factors/phone",                       "",        [401, 401, 403, 422, 403, 422, 403, 403, 403, 403, 403]),
     ("POST",   "/factors/phone/confirm",               "",        [401, 401, 403, 422, 403, 422, 403, 403, 403, 403, 403]),
+    // One's own notices: administrators, and only people.
+    ("GET",    "/notices",                             "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 403, 403]),
+    ("POST",   "/notices/seen",                        "",        [401, 401, 403, 403, 403, 422, 403, 403, 403, 403, 403]),
+    ("GET",    "/notices/choices",                     "",        [401, 401, 403, 403, 403, 200, 403, 403, 403, 403, 403]),
+    ("POST",   "/notices/choices",                     "",        [401, 401, 403, 403, 403, 422, 403, 403, 403, 403, 403]),
     // Only koval opens the administrator's part; closing needs a proof of the part.
     ("POST",   "/parts",                               "",        [401, 401, 403, 422, 403, 422, 403, 403, 403, 403, 403]),
     ("DELETE", "/parts",                               "",        [401, 401, 403, 403, 403, 403, 403, 403, 403, 403, 403]),
@@ -343,7 +348,7 @@ fn invitation(w: &World, owner: i64, used: bool) -> i64 {
         return made.id;
     }
     let who = crate::access_request::Person { issuer: "https://id.example", subject: "asks", name: None, email: None, email_verified: false };
-    crate::access_request::ask(&conn, &who, &made.code, now, None).unwrap()
+    crate::access_request::ask(&conn, &who, &made.code, now).unwrap()
 }
 
 /// One cell: the status the server answers this caller on this route.

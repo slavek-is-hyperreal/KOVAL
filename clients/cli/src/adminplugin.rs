@@ -33,6 +33,11 @@ pub enum AdminSubcommands {
         #[arg(long)]
         all: bool,
     },
+    /// What happened that you have not looked at yet; how you are told of it is yours to choose
+    Notices {
+        #[command(subcommand)]
+        command: Option<crate::notices::NoticeCommand>,
+    },
 }
 
 #[derive(Args, Debug)]

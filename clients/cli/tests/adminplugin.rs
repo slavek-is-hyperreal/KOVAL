@@ -232,6 +232,36 @@ fn acts_of_root_are_told_until_a_person_has_read_them() {
     assert!(asked.lock().unwrap().iter().all(|a| a.0.starts_with("GET")), "no terminal, so nobody has seen anything");
 }
 
+/// Notices: shown whole and harmless, named after other commands, and less of
+/// some is asked for as an act.
+#[test]
+fn notices_are_shown_and_less_of_them_is_asked_for() {
+    let text = json!({"en": "Authorize the plugin c.\n\nSecond\u{1b}[2J.", "pl": "Dopuść wtyczkę c."});
+    let list = json!({"schema": 1, "unseen_acts": 1, "acts": [{"id": 7, "act": "plugin.authorize", "name": "c 0.1.0", "by": 3, "mine": true, "at": "2026-12-31T10:00:00+00:00", "factor": "phone", "text": text}],
+        "notices": [{"id": 9, "reason": "waiting", "text": {"en": "A plugin waits", "pl": "Wtyczka czeka"}, "count": 40, "lines": [{"en": "Plugin x\u{202e}", "pl": "Wtyczka x"}], "first_at": "", "last_at": "2026-12-31T10:00:00+00:00", "mailed_at": null}]});
+    let choices = json!({"schema": 1, "mail_server": true, "address": null, "choices": [{"reason": "acts", "text": {"en": "A dangerous act was done", "pl": "Niebezpieczna czynność"}, "way": "daily", "way_text": {}, "first": "now", "at_once": true}]});
+    let lower = json!({"schema": 1, "code": "KV-U0004", "reason": "notice_lower", "message": "no", "text": {"en": "no", "pl": "nie"}, "ask": {"act": "notice.lower", "object": "acts", "values": {"way": "daily"}}});
+    let asked = json!({"schema": 1, "act": "notice.lower", "number": "482913", "status": "waiting", "message": "", "text": {"en": "It must be approved.", "pl": "Trzeba zatwierdzić."}, "link": null, "koval": "koval approve 482913", "until": "", "interval": 2});
+    let (s, sent) = server(vec![
+        ("GET /notices/choices", "200 OK", choices),
+        ("GET /notices", "200 OK\r\nkoval-acts-unseen: 1", list),
+        ("POST /notices/choices", "409 Conflict", lower),
+        ("POST /acts", "202 Accepted", asked),
+        ("GET /jobs", "200 OK\r\nkoval-acts-unseen: 1", json!([])),
+    ]);
+    let said = out(&koval(&["admin", "notices"], &s, "en"));
+    assert!(said.contains("c 0.1.0, approved in YOUR name") && said.contains("and 39 more") && !said.contains(['\u{1b}', '\u{202e}']), "{said}");
+    assert!(out(&koval(&["admin", "notices"], &s, "pl")).contains("Wtyczka czeka"));
+    assert!(String::from_utf8_lossy(&koval(&["job", "list"], &s, "en").stderr).contains("koval admin notices"));
+    let said = out(&koval(&["admin", "notices", "settings"], &s, "en"));
+    assert!(said.contains("at first: now") && said.contains("common mailbox"), "{said}");
+    let o = koval(&["admin", "notices", "set", "acts", "daily", "--json"], &s, "en");
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!((o.status.code(), &v["type"], &v["number"]), (Some(13), &json!("act_asked"), &json!("482913")));
+    // No terminal, so nobody has looked at anything.
+    assert!(sent.lock().unwrap().iter().all(|a| !a.0.contains("/seen")));
+}
+
 /// Polls of a status do not carry the number: they must not wipe it out.
 #[test]
 fn an_answer_that_says_nothing_of_root_changes_nothing() {

@@ -296,6 +296,270 @@ msgstr "dopóki to nie zostanie naprawione, nie można tworzyć ani używać kod
 msgid "no phone code works until this is put right: {why}"
 msgstr "żaden kod z telefonu nie zadziała, dopóki tego nie naprawisz: {why}"
 
+#: core/server/src/notices.rs
+msgid "at once, by mail"
+msgstr "od razu, mailem"
+
+#: core/server/src/notices.rs
+msgid "in the daily summary"
+msgstr "w dziennym podsumowaniu"
+
+#: core/server/src/notices.rs
+msgid "only in the panel and in koval"
+msgstr "tylko w panelu i w koval"
+
+#: core/server/src/notices.rs
+msgid "never"
+msgstr "nigdy"
+
+#: core/server/src/notices.rs
+msgid "at once for my own invitations, the others in the daily summary"
+msgstr "od razu, gdy to moje zaproszenie; pozostałe w dziennym podsumowaniu"
+
+#: core/server/src/notices.rs
+msgid "A dangerous act was done"
+msgstr "Wykonano niebezpieczną czynność"
+
+#: core/server/src/notices.rs
+msgid "Known vulnerability in what the server runs"
+msgstr "Znana podatność w tym, czego używa serwer"
+
+#: core/server/src/notices.rs
+msgid "The server cannot work as it should"
+msgstr "Serwer nie może pracować jak należy"
+
+#: core/server/src/notices.rs
+msgid "A second factor or an administrator changed"
+msgstr "Zmiana drugiego składnika albo administratora"
+
+#: core/server/src/notices.rs
+msgid "An administrator reads much of others"
+msgstr "Administrator dużo czyta u innych"
+
+#: core/server/src/notices.rs
+msgid "Somebody asks for access"
+msgstr "Ktoś prosi o dostęp"
+
+#: core/server/src/notices.rs
+msgid "Somebody did not ask for an act"
+msgstr "Ktoś nie prosił o czynność"
+
+#: core/server/src/notices.rs
+msgid "Many refused sign-ins"
+msgstr "Wiele odrzuconych logowań"
+
+#: core/server/src/notices.rs
+msgid "A plugin waits for consent"
+msgstr "Wtyczka czeka na zgodę"
+
+#: core/server/src/notices.rs
+msgid "Builds, sign-ins and downloads of others"
+msgstr "Budowy, logowania i pobrania innych osób"
+
+#: core/server/src/notices.rs
+msgid "Your notices were changed"
+msgstr "Zmieniono Twoje powiadomienia"
+
+#: core/server/src/notices.rs
+msgid "The event log cannot be written: no new build starts and no right is given."
+msgstr "Nie można pisać dziennika zdarzeń: nie rusza żadna nowa budowa i nikt nie dostaje praw."
+
+#: core/server/src/notices.rs
+msgid "The disk is nearly full: soon no build will start."
+msgstr "Dysk jest prawie pełny: wkrótce nie ruszy żadna budowa."
+
+#: core/server/src/notices.rs
+msgid "There are no signing keys that work: build results are not signed."
+msgstr "Nie ma działających kluczy podpisu: wyniki budów nie są podpisywane."
+
+#: core/server/src/notices.rs
+msgid "No language can be built: neither a plugin nor an image of the server works."
+msgstr "Nie da się budować w żadnym języku: nie działa ani wtyczka, ani obraz serwera."
+
+#: core/server/src/notices.rs
+msgid "Something is wrong; the server's own messages say what."
+msgstr "Coś jest nie tak; co, mówią komunikaty serwera."
+
+#: core/server/src/notices.rs
+msgid "A plugin was allowed, or its publisher is believed"
+msgstr "Dopuszczono wtyczkę albo uznano jej wydawcę"
+
+#: core/server/src/notices.rs
+msgid "A plugin was blocked or removed, or its publisher revoked"
+msgstr "Zablokowano albo usunięto wtyczkę, albo odwołano jej wydawcę"
+
+#: core/server/src/notices.rs
+msgid "A plugin was switched off"
+msgstr "Wyłączono wtyczkę"
+
+#: core/server/src/notices.rs
+msgid "The rules for plugins were changed"
+msgstr "Zmieniono zasady dla wtyczek"
+
+#: core/server/src/notices.rs
+msgid "A blocked account got its rights back"
+msgstr "Zablokowane konto odzyskało prawa"
+
+#: core/server/src/notices.rs
+msgid "An administrator was blocked"
+msgstr "Zablokowano administratora"
+
+#: core/server/src/notices.rs
+msgid "An account was blocked"
+msgstr "Zablokowano konto"
+
+#: core/server/src/notices.rs
+msgid "An administrator gets fewer notices"
+msgstr "Administrator dostaje mniej powiadomień"
+
+#: core/server/src/notices.rs
+msgid "Signing keys were revoked"
+msgstr "Odwołano klucze podpisu"
+
+#: core/server/src/notices.rs
+msgid "An emergency key was made, good without the identity provider"
+msgstr "Zrobiono klucz awaryjny, który działa bez dostawcy tożsamości"
+
+#: core/server/src/notices.rs
+msgid "A one-time code for a second factor was made"
+msgstr "Zrobiono jednorazowy kod do drugiego składnika"
+
+#: core/server/src/notices.rs
+msgid "The key of the panel was changed"
+msgstr "Zmieniono klucz panelu"
+
+#: core/server/src/notices.rs
+msgid "phone code"
+msgstr "kod z telefonu"
+
+#: core/server/src/notices.rs
+msgid "computer"
+msgstr "komputer"
+
+#: core/server/src/notices.rs
+msgid "{what}: {name}, approved in YOUR name"
+msgstr "{what}: {name}, zatwierdzono w TWOIM imieniu"
+
+#: core/server/src/notices.rs
+msgid "{what}: {name}, approved by account {who}"
+msgstr "{what}: {name}, zatwierdziło konto {who}"
+
+#: core/server/src/notices.rs
+msgid "{what}: {name}, by ROOT ON THE SERVER"
+msgstr "{what}: {name}, zrobił ROOT NA SERWERZE"
+
+#: core/server/src/notices.rs
+msgid "You said that you did not ask for an act; it came from the program {client}"
+msgstr "Zgłoszono w Twoim imieniu, że nie prosisz o czynność; poprosił o nią program {client}"
+
+#: core/server/src/notices.rs
+msgid "Account {who} did not ask for an act that the program {client} asked for in their name"
+msgstr "Konto {who} nie prosiło o czynność, o którą w jego imieniu poprosił program {client}"
+
+#: core/server/src/notices.rs
+msgid "Added as YOUR second factor: {kind}, number {id}"
+msgstr "Dodano jako TWÓJ drugi składnik: {kind}, numer {id}"
+
+#: core/server/src/notices.rs
+msgid "YOUR phone code was switched off after ten wrong ones. If they were not yours, somebody is signed in as you: sign out everywhere at the identity provider"
+msgstr "TWÓJ kod z telefonu wyłączono po dziesięciu błędnych. Jeśli nie były Twoje, ktoś jest zalogowany jako Ty: wyloguj się wszędzie u dostawcy tożsamości"
+
+#: core/server/src/notices.rs
+msgid "The phone code of administrator account {who} was switched off after ten wrong ones"
+msgstr "Kod z telefonu administratora, konto {who}, wyłączono po dziesięciu błędnych"
+
+#: core/server/src/notices.rs
+msgid "Removed as YOUR second factor: {kind}, number {id}"
+msgstr "Usunięto TWÓJ drugi składnik: {kind}, numer {id}"
+
+#: core/server/src/notices.rs
+msgid "Administrator account {who} has one second factor less: {kind}"
+msgstr "Administrator, konto {who}, ma o jeden drugi składnik mniej: {kind}"
+
+#: core/server/src/notices.rs
+msgid "Administrator account {who} was blocked"
+msgstr "Zablokowano administratora, konto {who}"
+
+#: core/server/src/notices.rs
+msgid "Administrator account {who} has read more than {many} programs and job logs of others within an hour"
+msgstr "Administrator, konto {who}, w ciągu godziny czytał ponad {many} programów i dzienników zadań innych osób"
+
+#: core/server/src/notices.rs
+msgid "{count} refused sign-ins within an hour"
+msgstr "Odrzucone logowania w ciągu godziny: {count}"
+
+#: core/server/src/notices.rs
+msgid "Request for access no. {id}"
+msgstr "Prośba o dostęp nr {id}"
+
+#: core/server/src/notices.rs
+msgid "Plugin {name} waits for consent"
+msgstr "Wtyczka {name} czeka na zgodę"
+
+#: core/server/src/notices.rs
+msgid "Build done: {project}, account {who}"
+msgstr "Budowa gotowa: {project}, konto {who}"
+
+#: core/server/src/notices.rs
+msgid "Build failed: {project}, account {who}"
+msgstr "Budowa nieudana: {project}, konto {who}"
+
+#: core/server/src/notices.rs
+msgid "Signed in: account {who}"
+msgstr "Zalogowano: konto {who}"
+
+#: core/server/src/notices.rs
+msgid "Downloaded a program: account {who}"
+msgstr "Pobrano program: konto {who}"
+
+#: core/server/src/notices.rs
+msgid "{reason}: from now on {new}, before {old}. If it was not you, somebody is signed in as you"
+msgstr "{reason}: od teraz {new}, dotąd {old}. Jeśli to nie Ty, ktoś jest zalogowany jako Ty"
+
+#: core/server/src/notices.rs
+msgid "Account {who}: {line}"
+msgstr "Konto {who}: {line}"
+
+#: core/server/src/notices.rs
+msgid "KOVAL server: {name}"
+msgstr "Serwer KOVAL: {name}"
+
+#: core/server/src/notices.rs
+msgid "- and {more} more"
+msgstr "- i jeszcze {more}"
+
+#: core/server/src/notices.rs
+msgid "Look at it with koval admin notices, or in the panel. Open the panel yourself: KOVAL never sends a link, and nothing can be approved with a message."
+msgstr "Zobacz to poleceniem koval admin notices albo w panelu. Panel otwórz samodzielnie: KOVAL nigdy nie wysyła odnośnika, a wiadomością nie da się niczego zatwierdzić."
+
+#: core/server/src/notices.rs
+msgid "What is sent, and when, each administrator sets for themselves: koval admin notices settings"
+msgstr "Co i kiedy przychodzi, każdy administrator ustawia u siebie: koval admin notices settings"
+
+#: core/server/src/notices.rs
+msgid "KOVAL: {reason} ({count})"
+msgstr "KOVAL: {reason} ({count})"
+
+#: core/server/src/notices.rs
+msgid "{reason}: {count}"
+msgstr "{reason}: {count}"
+
+#: core/server/src/notices.rs
+msgid "KOVAL: daily summary"
+msgstr "KOVAL: dzienne podsumowanie"
+
+#: core/server/src/notices.rs
+msgid "KOVAL sends the notices for your account to another address from now on, because the identity provider names another one for you. This is the last message to this address."
+msgstr "Od teraz KOVAL wysyła powiadomienia dla Twojego konta na inny adres, bo dostawca tożsamości podaje dla Ciebie inny. To ostatnia wiadomość na ten adres."
+
+#: core/server/src/notices.rs
+msgid "If you have not changed it, somebody else can sign in as you: tell the server's administrator and the one of the identity provider."
+msgstr "Jeśli to nie Twoja zmiana, ktoś inny może się logować jako Ty: powiedz o tym administratorowi serwera i administratorowi dostawcy tożsamości."
+
+#: core/server/src/notices.rs
+msgid "KOVAL: your address was changed"
+msgstr "KOVAL: zmienił się Twój adres"
+
 #: core/server/src/oidc.rs
 msgid "KOVAL_PUBLIC_URL is not set: no service of the role file can sign in, because its token must name that address"
 msgstr "Nie ustawiono KOVAL_PUBLIC_URL: żadna usługa z pliku ról nie może się zalogować, bo jej token musi zawierać ten adres"
@@ -547,6 +811,42 @@ msgstr "Prosi o nią program {client}, potwierdzony swoim kluczem, {when}."
 #: core/server/src/acts/mod.rs
 msgid "Asked for by a program that calls itself {client} (not proven), {when}."
 msgstr "Prosi o nią program, który podaje się za {client} (niepotwierdzony), {when}."
+
+#: core/server/src/acts/notices.rs
+msgid "Getting fewer notices must be approved by you in KOVAL."
+msgstr "To, że masz dostawać mniej powiadomień, musisz zatwierdzić w KOVAL-u."
+
+#: core/server/src/acts/notices.rs
+msgid "The object must be a reason that is told at once at first, and the values {example}."
+msgstr "Obiekt musi być powodem, o którym na początku mówi się od razu, a wartości muszą mieć postać {example}."
+
+#: core/server/src/acts/notices.rs
+msgid "Each administrator sets only their own notices. Root sets the mail server as a whole."
+msgstr "Każdy administrator ustawia tylko swoje powiadomienia. Root ustawia serwer poczty jako całość."
+
+#: core/server/src/acts/notices.rs
+msgid "That is not less than you get now: set it in the ordinary way."
+msgstr "To nie jest mniej, niż dostajesz teraz: ustaw to zwykłą drogą."
+
+#: core/server/src/acts/notices.rs
+msgid "YOU are told less, or later, of this: {reason}."
+msgstr "BĘDZIESZ dostawać mniej powiadomień albo później o tym: {reason}."
+
+#: core/server/src/acts/notices.rs
+msgid "Until now: {old}. From now on: {new}."
+msgstr "Dotąd: {old}. Od teraz: {new}."
+
+#: core/server/src/acts/notices.rs
+msgid "It is of what shows an attack. Whoever has your sign-in would want just this, so that you do not notice."
+msgstr "Chodzi o coś, po czym widać atak. Kto ma Twoje logowanie, chciałby właśnie tego, żeby nic nie było widać."
+
+#: core/server/src/acts/notices.rs
+msgid "The event log keeps everything, and dangerous acts go on being shown at the start of the panel and by koval."
+msgstr "Dziennik zdarzeń zapisuje wszystko, a niebezpieczne czynności nadal będą widoczne na początku panelu i w koval."
+
+#: core/server/src/acts/notices.rs
+msgid "Way back: koval admin notices set {reason} {old}"
+msgstr "Droga powrotna: koval admin notices set {reason} {old}"
 
 #: core/server/src/acts/plugins.rs
 msgid "Allowing a plugin, or believing its publisher, must be approved by you in KOVAL."
@@ -2284,13 +2584,21 @@ msgstr "za głębokie zagnieżdżenie"
 msgid "the name stands twice"
 msgstr "ta nazwa stoi dwa razy"
 
+#: core/server/src/routes/notices.rs core/server/src/routes/root_acts.rs
+msgid "You have a second factor here: open the administrator's part first (koval unlock, or your phone code in the panel), so that nobody else can hide this from you."
+msgstr "Masz tu drugi składnik: najpierw otwórz część administratora (koval unlock albo kod z telefonu w panelu), żeby nikt inny nie mógł tego przed Tobą ukryć."
+
+#: core/server/src/routes/notices.rs
+msgid "There is no such reason or way: GET /notices/choices names them."
+msgstr "Nie ma takiego powodu albo sposobu: wymienia je GET /notices/choices."
+
+#: core/server/src/routes/notices.rs
+msgid "Nothing was changed: to be told less of this is a dangerous act that you approve."
+msgstr "Niczego nie zmieniono: mniej powiadomień o tym to niebezpieczna czynność, którą zatwierdzasz."
+
 #: core/server/src/routes/plugins.rs
 msgid "An administrator blocked a plugin that took part in this build. Take the program only if you know why; then ask for it with accept_blocked=true."
 msgstr "Administrator zablokował wtyczkę, która brała udział w tym budowaniu. Weź program tylko wtedy, gdy wiesz, dlaczego; wtedy poproś o niego z accept_blocked=true."
-
-#: core/server/src/routes/root_acts.rs
-msgid "You have a second factor here: open the administrator's part first (koval unlock, or your phone code in the panel), so that nobody else can hide this from you."
-msgstr "Masz tu drugi składnik: najpierw otwórz część administratora (koval unlock albo kod z telefonu w panelu), żeby nikt inny nie mógł tego przed Tobą ukryć."
 
 #: core/server/src/routes/tokens.rs
 msgid "Nothing was done: account {id} is an administrator with a second factor. A person approves that it is blocked: koval act ask admin.lock {id}"

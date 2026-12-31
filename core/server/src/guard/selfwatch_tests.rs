@@ -100,6 +100,8 @@ fn what_the_server_runs_is_compared_and_told_once() {
     // An image that cannot be read is no repair.
     compare(&guard, &conn, thing(Some("gone")), &BTreeMap::new()).unwrap();
     assert_eq!(kept(), 1);
+    let noted: Vec<String> = conn.lock().unwrap().prepare("SELECT what FROM notice_inbox WHERE kind = 'guard'").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+    assert!(noted.len() == 1 && noted[0].contains("DEBIAN-CVE-1"), "{noted:?}");
     look(&STATUS.replace("2.41-12", "2.41-12+deb13u1"), None);
     assert_eq!((kept(), guard.server.found().unwrap().findings_count), (0, 0));
     // Without data: said, tried again, nothing ends.

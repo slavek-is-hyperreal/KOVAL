@@ -65,6 +65,9 @@ pub enum Output {
     Guard(Box<crate::guard::Said>),
     AdminPlugin(Box<crate::adminplugin::Said>),
     RootActs(crate::adminroot::Read),
+    Notices(Box<koval_client::client::UnseenNotices>),
+    NoticeChoices(koval_client::client::NoticeChoices),
+    NoticeSet { reason: String, way: String },
     Log(Box<crate::eventlog::Done>),
 }
 
@@ -312,6 +315,9 @@ impl Output {
             Output::Guard(said) => said.kind(),
             Output::AdminPlugin(said) => said.kind(),
             Output::RootActs(_) => "root_acts",
+            Output::Notices(_) => "notices",
+            Output::NoticeChoices(_) => "notice_choices",
+            Output::NoticeSet { .. } => "notice_set",
             Output::Log(done) => done.kind(),
             Output::Verified(_) => "verified",
             Output::Document(v) => v.get("type").and_then(|t| t.as_str()).unwrap_or("document"),
@@ -375,6 +381,9 @@ impl Output {
             Output::Guard(said) => said.to_json(),
             Output::AdminPlugin(said) => said.to_json(),
             Output::RootActs(read) => read.to_json(),
+            Output::Notices(n) => json!(n),
+            Output::NoticeChoices(c) => json!(c),
+            Output::NoticeSet { reason, way } => json!({ "reason": reason, "way": way }),
             Output::Log(done) => done.to_json(),
             Output::Document(v) => return v.clone(),
         };
@@ -509,6 +518,9 @@ impl Output {
             Output::Guard(said) => said.to_human(p),
             Output::AdminPlugin(said) => said.to_human(p),
             Output::RootActs(read) => read.to_human(p),
+            Output::Notices(n) => crate::notices::unseen_human(n, p),
+            Output::NoticeChoices(c) => crate::notices::choices_human(c, p),
+            Output::NoticeSet { reason, way } => tr!("{reason}: from now on {way}. You are told of this once in the old way.\n", reason, way),
             Output::Log(done) => done.to_human(p),
             Output::PgoSubmitted { job } => {
                 let bar = "=".repeat(55);

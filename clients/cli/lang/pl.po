@@ -226,7 +226,7 @@ msgstr "  ... i jeszcze {count} rodzaju {kind}"
 msgid "Builds it took part in (at most 200): {count}"
 msgstr "Budowania, w których brała udział (najwyżej 200): {count}"
 
-#: clients/cli/src/adminroot.rs
+#: clients/cli/src/adminroot.rs clients/cli/src/notices.rs
 msgid "Note:"
 msgstr "Uwaga:"
 
@@ -1720,6 +1720,74 @@ msgstr "nieznany kod błędu „{code}”"
 msgid "Run: koval schema --errors"
 msgstr "Listę pokaże: koval schema --errors"
 
+#: clients/cli/src/notices.rs
+msgid "this is shown again until you read it with the administrator's part open: koval unlock, then koval admin notices. So nobody who only has your sign-in can hide it from you."
+msgstr "to będzie widać dalej, dopóki nie przeczytasz tego z otwartą częścią administratora: koval unlock, potem koval admin notices. Dzięki temu nikt, kto ma tylko Twoje logowanie, nie ukryje tego przed Tobą."
+
+#: clients/cli/src/notices.rs
+msgid "the server could not be told that you have seen this, so it is shown again: {why}"
+msgstr "nie udało się przekazać serwerowi, że to już widać, więc pokaże się jeszcze raz: {why}"
+
+#: clients/cli/src/notices.rs
+msgid "dangerous acts were done that you have not looked at yet ({count}): koval admin notices"
+msgstr "wykonano niebezpieczne czynności, których jeszcze nie obejrzano ({count}): koval admin notices"
+
+#: clients/cli/src/notices.rs
+msgid "There is nothing that you have not looked at.\n"
+msgstr "Nie ma niczego, czego jeszcze nie obejrzano.\n"
+
+#: clients/cli/src/notices.rs
+msgid "{at}  {act}  {name}, approved in YOUR name"
+msgstr "{at}  {act}  {name}, zatwierdzono w TWOIM imieniu"
+
+#: clients/cli/src/notices.rs
+msgid "{at}  {act}  {name}, approved by account {by}"
+msgstr "{at}  {act}  {name}, zatwierdziło konto {by}"
+
+#: clients/cli/src/notices.rs
+msgid "And {more} more acts: type it again.\n"
+msgstr "I jeszcze czynności: {more}. Wpisz to jeszcze raz.\n"
+
+#: clients/cli/src/notices.rs
+msgid "and {more} more"
+msgstr "i jeszcze {more}"
+
+#: clients/cli/src/notices.rs
+msgid "at first: {way}"
+msgstr "na początku: {way}"
+
+#: clients/cli/src/notices.rs
+msgid "REASON"
+msgstr "POWÓD"
+
+#: clients/cli/src/notices.rs
+msgid "WAY"
+msgstr "SPOSÓB"
+
+#: clients/cli/src/notices.rs
+msgid "WHAT"
+msgstr "CO"
+
+#: clients/cli/src/notices.rs clients/cli/src/render.rs
+msgid "NOTE"
+msgstr "UWAGA"
+
+#: clients/cli/src/notices.rs
+msgid "The server sends no mail: all of it stands only here and in the panel.\n"
+msgstr "Serwer nie wysyła poczty: wszystko jest tylko tutaj i w panelu.\n"
+
+#: clients/cli/src/notices.rs
+msgid "Your mail goes to {address}, as your identity provider says.\n"
+msgstr "Twoja poczta idzie na adres {address}, który podaje Twój dostawca tożsamości.\n"
+
+#: clients/cli/src/notices.rs
+msgid "Your identity provider vouches for no address of yours: mail goes to the common mailbox of the administrators.\n"
+msgstr "Twój dostawca tożsamości nie potwierdza żadnego Twojego adresu: poczta idzie do wspólnej skrzynki administratorów.\n"
+
+#: clients/cli/src/notices.rs
+msgid "Ways: now, daily, panel, never. Another one: koval admin notices set REASON WAY\n"
+msgstr "Sposoby: now (od razu), daily (raz dziennie), panel (tylko w panelu), never (nigdy). Zmiana: koval admin notices set POWÓD SPOSÓB\n"
+
 #: clients/cli/src/phone.rs
 msgid "you have no phone code at this server"
 msgstr "nie masz kodu z telefonu na tym serwerze"
@@ -2359,10 +2427,6 @@ msgid "USED FROM"
 msgstr "UŻYTO Z"
 
 #: clients/cli/src/render.rs
-msgid "NOTE"
-msgstr "UWAGA"
-
-#: clients/cli/src/render.rs
 msgid "Withdrawn: {id}. A build it had started is being stopped.\n"
 msgstr "Wycofano: {id}. Zaczęte przez niego budowanie jest zatrzymywane.\n"
 
@@ -2471,6 +2535,10 @@ msgstr "ADRES"
 #: clients/cli/src/render.rs
 msgid "Webhook successfully deleted/deactivated.\n"
 msgstr "Webhook usunięto.\n"
+
+#: clients/cli/src/render.rs
+msgid "{reason}: from now on {way}. You are told of this once in the old way.\n"
+msgstr "{reason}: od teraz {way}. O tej zmianie dostaniesz raz wiadomość po staremu.\n"
 
 #: clients/cli/src/render.rs
 msgid ""
@@ -3865,6 +3933,26 @@ msgstr "Co root zrobił na samym serwerze z pominięciem administratorów, a cze
 #: koval --help
 msgid "Everything, also what you have seen; the newest 100"
 msgstr "Wszystko, także to, co już widziałeś(-aś); najnowsze 100"
+
+#: koval --help
+msgid "What happened that you have not looked at yet; how you are told of it is yours to choose"
+msgstr "Co się stało, a czego jeszcze nie obejrzano; jak masz się o tym dowiadywać, wybierasz sam(a)"
+
+#: koval --help
+msgid "How you are told, reason by reason"
+msgstr "Jak się dowiadujesz, powód po powodzie"
+
+#: koval --help
+msgid "Another way for one reason, only for yourself. Less of a reason that is told at once at first asks for a dangerous act, which you approve"
+msgstr "Inny sposób dla jednego powodu, tylko u siebie. Mniej o czymś, o czym na początku mówi się od razu, to prośba o niebezpieczną czynność, którą zatwierdzasz"
+
+#: koval --help
+msgid "Its name in `koval admin notices settings`"
+msgstr "Jego nazwa z `koval admin notices settings`"
+
+#: koval --help
+msgid "now, daily, panel or never"
+msgstr "now, daily, panel albo never"
 
 #: koval --help
 msgid "Hardware profile of this machine (measured now), or of a saved profile file"

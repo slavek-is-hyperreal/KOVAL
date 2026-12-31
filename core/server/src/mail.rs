@@ -31,6 +31,8 @@ use zeroize::Zeroizing;
 const HOUR_S: i64 = 3600;
 /// Letters that may wait at the same time; more are not taken.
 const MAX_WAITING: i64 = 500;
+/// So much of that room is for urgent ones alone.
+const URGENT_ROOM: i64 = 100;
 /// Seconds until the next try, after the first, second ... one. After the last the letter is given up.
 const AGAIN_S: [i64; 6] = [60, 300, 1800, 2 * HOUR_S, 6 * HOUR_S, 14 * HOUR_S];
 const LONGEST_WAIT_S: i64 = 14 * HOUR_S;
@@ -56,7 +58,12 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         CREATE INDEX IF NOT EXISTS idx_mail_waiting ON mail_outbox(state, next_at);
         CREATE INDEX IF NOT EXISTS idx_mail_about ON mail_outbox(about);
         CREATE TABLE IF NOT EXISTS mail_tries (at INTEGER NOT NULL);",
-    )
+    )?;
+    let there: bool = conn.query_row("SELECT COUNT(*) > 0 FROM pragma_table_info('mail_outbox') WHERE name = 'urgent'", [], |r| r.get(0))?;
+    if !there {
+        conn.execute("ALTER TABLE mail_outbox ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0", [])?;
+    }
+    Ok(())
 }
 
 /// `local@domain` in plain ASCII, the only form used here (RFC 5321, 4.1.2,
@@ -107,6 +114,11 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The mailbox of the administrators, as root has set it.
+    pub fn common(&self) -> &[String] {
+        &self.to
+    }
+
     pub fn from_env() -> Result<Option<Settings>, Text> {
         Settings::from_lookup(&|k| std::env::var(k).ok())
     }
@@ -319,22 +331,29 @@ enum Step {
     Wait(i64),
 }
 
-/// Stores a letter for every administrator, in the caller's transaction.
-/// `about` names what it tells about, for [`state_of`].
-pub fn enqueue(conn: &Connection, settings: &Settings, about: &str, letter: &Letter, now: i64) -> Result<(), rusqlite::Error> {
+/// Stores a letter for each address, in the caller's transaction. `about` names
+/// what it tells about, for [`state_of`]. `urgent`: it goes before the others,
+/// and has room of its own in the queue and within the hour. False: there is no
+/// room now, and nothing was stored.
+pub fn enqueue(conn: &Connection, to: &[String], about: &str, letter: &Letter, urgent: bool, now: i64) -> Result<bool, rusqlite::Error> {
     conn.execute("DELETE FROM mail_outbox WHERE state != 'waiting' AND created_at < ?1 - ?2", [now, KEEP_S])?;
-    for to in &settings.to {
-        let waiting: i64 = conn.query_row("SELECT COUNT(*) FROM mail_outbox WHERE state = 'waiting'", [], |r| r.get(0))?;
-        if waiting >= MAX_WAITING {
-            eprintln!("mail: {MAX_WAITING} letters are waiting, a new one is not taken");
-            return Ok(());
+    let waiting: i64 = conn.query_row("SELECT COUNT(*) FROM mail_outbox WHERE state = 'waiting'", [], |r| r.get(0))?;
+    if waiting + to.len() as i64 > MAX_WAITING - if urgent { 0 } else { URGENT_ROOM } {
+        // Whoever wants to store it tries again every few seconds.
+        static SAID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+        if (now - SAID.load(std::sync::atomic::Ordering::Relaxed)).abs() >= HOUR_S {
+            SAID.store(now, std::sync::atomic::Ordering::Relaxed);
+            eprintln!("mail: {waiting} letters are waiting, new ones are not taken");
         }
+        return Ok(false);
+    }
+    for to in to {
         conn.execute(
-            "INSERT INTO mail_outbox (about, message_id, recipient, subject, body, created_at, state, next_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'waiting', ?6)",
-            params![about, uuid::Uuid::new_v4().simple().to_string(), to, letter.subject, letter.body, now],
+            "INSERT INTO mail_outbox (about, message_id, recipient, subject, body, created_at, state, next_at, urgent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'waiting', ?6, ?7)",
+            params![about, uuid::Uuid::new_v4().simple().to_string(), to, letter.subject, letter.body, now, urgent],
         )?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// `waiting` or `failed` when one of the letters is, else `sent`; `None`: there is no letter.
@@ -353,6 +372,43 @@ pub fn last_trouble(conn: &Connection) -> Result<Option<Text>, rusqlite::Error> 
         .query_row("SELECT note FROM mail_outbox WHERE note IS NOT NULL AND state != 'sent' ORDER BY id DESC LIMIT 1", [], |r| r.get(0))
         .optional()?;
     Ok(note.map(|n| explain(&n)))
+}
+
+/// Words of strangers for a letter, and for everything else that tells of them:
+/// the one cleaner. One line of at most `max` characters, without what hides or
+/// turns its neighbours, and without what a mail program makes a link of: an
+/// address needs `://`, `@`, or a dot before a letter.
+pub fn plain_words(raw: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut count = 0;
+    for c in raw.chars() {
+        let c = match c {
+            c if c.is_whitespace() => ' ',
+            c if c.is_control() || crate::passes::invisible(c) || matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{fff0}'..='\u{ffff}' | '\u{e0000}'..='\u{10ffff}') => continue,
+            '"' => '\'',
+            '@' | '<' | '>' | '\\' => ' ',
+            // Other signs that are taken for a dot, a slash or a colon.
+            '\u{2024}' | '\u{3002}' | '\u{fe52}' | '\u{ff0e}' | '\u{ff61}' | '\u{2044}' | '\u{2215}' | '\u{ff0f}' | '\u{ff1a}' | '\u{fe55}' | '\u{ff20}' => ' ',
+            c => c,
+        };
+        if c == ' ' && (out.is_empty() || out.ends_with(' ')) {
+            continue;
+        }
+        let blank = c.is_alphabetic() && out.ends_with('.') || c == '/' && out.ends_with(':');
+        for c in blank.then_some(' ').into_iter().chain([c]) {
+            if count == max {
+                return koval_lang::plain::contained(&format!("{}…", out.trim_end()));
+            }
+            out.push(c);
+            count += 1;
+        }
+    }
+    koval_lang::plain::contained(out.trim_end())
+}
+
+/// The same in quotation marks, which nothing inside can end.
+pub fn quoted_words(raw: &str, max: usize) -> String {
+    format!("\"{}\"", plain_words(raw, max))
 }
 
 struct Due {
@@ -378,14 +434,21 @@ fn take(conn: &Connection, per_hour: i64, now: i64) -> Result<Next, rusqlite::Er
     tx.execute("DELETE FROM mail_tries WHERE at <= ?1 - ?2 OR at > ?1 + ?2", [now, HOUR_S])?;
     tx.execute("UPDATE mail_outbox SET next_at = ?1 WHERE state = 'waiting' AND next_at > ?1 + ?2", [now, LONGEST_WAIT_S])?;
     let (tried, oldest): (i64, Option<i64>) = tx.query_row("SELECT COUNT(*), MIN(at) FROM mail_tries", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let next: Option<(i64, i64)> = tx
-        .query_row("SELECT id, next_at FROM mail_outbox WHERE state = 'waiting' ORDER BY next_at, id LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+    // Of those that are due the urgent ones first.
+    let next: Option<(i64, i64, bool)> = tx
+        .query_row("SELECT id, next_at, urgent FROM mail_outbox WHERE state = 'waiting' ORDER BY next_at <= ?1 DESC, CASE WHEN next_at <= ?1 THEN urgent END DESC, next_at, id LIMIT 1", [now], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
         .optional()?;
     let wait = match next {
         None => HOUR_S,
-        Some((_, at)) if at > now => at - now,
-        Some(_) if tried >= per_hour => oldest.unwrap_or(now) + HOUR_S - now,
-        Some((id, _)) => {
+        Some((_, at, _)) if at > now => at - now,
+        // Urgent letters have as much room again.
+        Some((_, _, urgent)) if tried >= if urgent { 2 * per_hour } else { per_hour } => {
+            let again: Option<i64> = tx.query_row("SELECT MIN(next_at) FROM mail_outbox WHERE state = 'waiting' AND urgent = 1 AND next_at > ?1", [now], |r| r.get(0))?;
+            (oldest.unwrap_or(now) + HOUR_S).min(again.unwrap_or(i64::MAX)) - now
+        }
+        Some((id, ..)) => {
             tx.execute("INSERT INTO mail_tries (at) VALUES (?1)", [now])?;
             let due = tx.query_row(
                 "UPDATE mail_outbox SET tries = tries + 1 WHERE id = ?1
@@ -414,6 +477,11 @@ fn take(conn: &Connection, per_hour: i64, now: i64) -> Result<Next, rusqlite::Er
     };
     tx.commit()?;
     Ok(Next::Wait(wait))
+}
+
+/// A letter that nobody is to get any more.
+pub fn give_up(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
+    close(conn, id, "failed", "").map(drop)
 }
 
 /// The letter ends, and with it what it said and to whom.
@@ -679,6 +747,10 @@ done"#;
         RefusesRecipient,
         HangsUpAfterLetter,
         OnlyLoginMechanism,
+        /// A quarter of a second for each answer.
+        Slow,
+        HangsUpAtOnce,
+        HangsUpInLetter,
     }
 
     /// Lines the server got, `tls:` before those that came encrypted.
@@ -749,6 +821,9 @@ done"#;
         if mood == Mood::Silent {
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
+        if mood == Mood::HangsUpAtOnce {
+            return false;
+        }
         if greet && s.write_all(b"220 localhost ready\r\n").await.is_err() {
             return false;
         }
@@ -757,6 +832,9 @@ done"#;
             seen.lock().unwrap().push(format!("{}{l}", if tls { "tls:" } else { "" }));
             let word = l.split(' ').next().unwrap_or("").to_ascii_uppercase();
             let answer = if in_letter {
+                if mood == Mood::HangsUpInLetter {
+                    return false;
+                }
                 if l != "." {
                     continue;
                 }
@@ -802,6 +880,9 @@ done"#;
                     _ => "250 good".into(),
                 }
             };
+            if mood == Mood::Slow {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
             if s.write_all(format!("{answer}\r\n").as_bytes()).await.is_err() {
                 return false;
             }
@@ -854,7 +935,7 @@ done"#;
 
     fn put(c: &Mutex<Connection>, m: &Mailer, about: &str) {
         let l = Letter { subject: "KOVAL: prośba o dostęp".into(), body: "Pierwsza linia: żółw\n.\nQUIT\n".into() };
-        enqueue(&c.lock().unwrap(), &m.settings, about, &l, NOW).unwrap();
+        enqueue(&c.lock().unwrap(), &m.settings.to, about, &l, false, NOW).unwrap();
     }
 
     fn row(c: &Mutex<Connection>) -> (String, i64, Option<String>, String) {
@@ -976,6 +1057,57 @@ done"#;
         task.abort();
     }
 
+    /// Whatever the mail server does, notices are handed out and requests are
+    /// answered meanwhile, and no letter is lost.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_bad_mail_server_holds_nothing_up() {
+        use crate::notices::{note, tick, GATHER_S};
+        for (mood, end) in [
+            (Mood::Silent, None),
+            (Mood::SilentAfterLetter, None),
+            (Mood::Slow, Some("sent")),
+            (Mood::RefusesLogin, Some("login 535")),
+            (Mood::RefusesRecipient, Some("send 550")),
+            (Mood::HangsUpAtOnce, Some("connect broken")),
+            (Mood::HangsUpInLetter, Some("send broken")),
+        ] {
+            let fake = Fake::start(Security::Tls, mood).await;
+            let m = Arc::new(mailer(&fake, Security::Tls));
+            let n = crate::factors_tests::net().await;
+            // No administrator is known, so the letters go to the mailbox.
+            let bob = n.token("bob", &["koval-build"]);
+            let now = crate::clock::unix_now();
+            let hole = |i: i64| note(&n.conn.lock().unwrap(), "guard", None, None, Some(&format!("openssl 3.0.{i} CVE-2026-1"))).unwrap();
+            hole(0);
+            tick(&n.conn, Some(&m), now - GATHER_S).unwrap();
+            assert!(tick(&n.conn, Some(&m), now).unwrap(), "a letter is due");
+            let task = tokio::spawn(m.clone().run(n.conn.clone()));
+            let begun = std::time::Instant::now();
+            for i in 1..=50 {
+                hole(i);
+                tick(&n.conn, Some(&m), now + i).unwrap();
+                assert_eq!(n.send("GET", "/whoami", &bob, serde_json::Value::Null).await.0, 200);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert!(begun.elapsed() < Duration::from_secs(4), "{end:?}: {:?}", begun.elapsed());
+            let state = || row(&n.conn);
+            if let Some(end) = end {
+                for _ in 0..1000 {
+                    if state().0 == "sent" || state().2.is_some() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                let (state, _, why, _) = state();
+                assert_eq!(why.as_deref().unwrap_or(&state), end);
+                assert_eq!(state, if end == "sent" { "sent" } else { "waiting" }, "it is tried again");
+            }
+            // The others wait in their heap, all counted.
+            assert_eq!(n.count("SELECT count FROM notices WHERE mail = 1 AND mailed_at IS NULL"), 50);
+            task.abort();
+        }
+    }
+
     #[tokio::test]
     async fn a_new_letter_wakes_the_sender() {
         let fake = Fake::start(Security::Tls, Mood::Good).await;
@@ -1021,6 +1153,43 @@ done"#;
         assert!(matches!(take(&c.lock().unwrap(), 4, NOW + 10).unwrap(), Next::Wait(s) if s == HOUR_S - 10));
         assert_eq!(sent(NOW + HOUR_S - 1), 0);
         assert_eq!(sent(NOW + HOUR_S), 2);
+    }
+
+    /// Whatever fills the hour, an urgent letter is not behind it.
+    #[test]
+    fn urgent_letters_go_first_and_have_an_hour_of_their_own() {
+        let c = db();
+        let m = Mailer::new(settings("mail.example.org", 465, "tls", None));
+        for n in 0..4 {
+            put(&c, &m, &format!("r{n}")); // eight letters
+        }
+        assert!((0..4).all(|_| tried(&c, 4, NOW).is_some()) && tried(&c, 4, NOW).is_none());
+        let l = Letter { subject: "s".into(), body: "b".into() };
+        for _ in 0..6 {
+            assert!(enqueue(&c.lock().unwrap(), &["a@example.org".into()], "u", &l, true, NOW).unwrap());
+        }
+        let urgent = |id: i64| c.lock().unwrap().query_row("SELECT urgent FROM mail_outbox WHERE id = ?1", [id], |r| r.get::<_, bool>(0)).unwrap();
+        let sent: Vec<i64> = std::iter::from_fn(|| tried(&c, 4, NOW + 1)).collect();
+        assert!(sent.len() == 4 && sent.iter().all(|id| urgent(*id)), "{sent:?}");
+        // A failed one is tried again in a minute, though the hour is full for the others.
+        assert!(matches!(take(&c.lock().unwrap(), 4, NOW + 2).unwrap(), Next::Wait(s) if s <= HOUR_S));
+    }
+
+    /// Names of projects, plugins and people are one line without a link.
+    #[test]
+    fn words_of_strangers_are_harmless() {
+        let p = |s: &str| plain_words(s, 60);
+        assert_eq!(p("doctor 0.1.0"), "doctor 0.1.0");
+        assert_eq!(p("https://github.com/x/y"), "https: //github. com/x/y");
+        assert_eq!(p("a\r\nBcc: all@example.org\r\n\r\nHi"), "a Bcc: all example. org Hi");
+        assert_eq!(p("a\u{202e}b\u{200b}c\u{1b}[2J\u{0}"), "abc[2J");
+        assert_eq!(p("evil\u{3002}example\u{ff0f}x <b>"), "evil example x b");
+        assert_eq!(p(&"x".repeat(100)).chars().count(), 61);
+        assert_eq!(quoted_words("a\", approved by \"root", 60), "\"a', approved by 'root\"");
+        for s in ["www.evil.example", "http://1.2.3.4/x", "mailto:a@b.example", "evil.example:80"] {
+            let shown = p(s);
+            assert!(!shown.contains("://") && !shown.contains('@') && !shown.contains(".e"), "{shown}");
+        }
     }
 
     #[test]
@@ -1070,8 +1239,12 @@ done"#;
             put(&c, &m, &format!("r{n}"));
         }
         let n: i64 = c.lock().unwrap().query_row("SELECT COUNT(*) FROM mail_outbox", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, MAX_WAITING);
+        assert_eq!(n, MAX_WAITING - URGENT_ROOM);
         assert_eq!(state_of(&c.lock().unwrap(), "r259").unwrap(), None);
+        // The rest is for what cannot wait.
+        let l = Letter { subject: "s".into(), body: "b".into() };
+        let taken = (0..200).filter(|_| enqueue(&c.lock().unwrap(), &["a@example.org".into()], "u", &l, true, NOW).unwrap()).count();
+        assert_eq!(taken as i64, URGENT_ROOM);
     }
 
     #[test]

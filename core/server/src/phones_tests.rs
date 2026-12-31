@@ -208,6 +208,7 @@ async fn ten_wrong_codes_switch_it_off_for_good() {
     assert_eq!(p.open(&n, &FactorKey::generate().unwrap(), &p.next(&n)).await.1["reason"], "phone_off", "a right one too");
     assert_eq!(by(&n, &session, "GET", "/acts", &p.token, "").await.1["reason"], "part", "what it had opened is closed");
     assert_eq!(n.lines("factor.off").len(), 1);
+    assert_eq!(n.count("SELECT COUNT(*) FROM notice_inbox WHERE kind = 'factor.off' AND what = 'phone' AND person = (SELECT id FROM tokens WHERE subject = 'anna')"), 1);
     let (_, list) = raw(&n, "GET", "/factors", &p.token, Body::empty(), &[]).await;
     assert_eq!((&list["factors"][0]["kind"], &list["factors"][0]["works"], &list["factors"][0]["off"]), (&json!("phone"), &json!(false), &json!(true)));
     let anna = n.row("anna") as i64;

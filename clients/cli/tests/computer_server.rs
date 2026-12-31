@@ -18,7 +18,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use terminal::{on_a_terminal, read_request, request, Dir};
+use terminal::{on_a_terminal, on_a_terminal_by, read_request, request, Dir};
 
 const PASSWORD: &str = "correct horse battery";
 
@@ -443,27 +443,23 @@ fn a_phone_is_set_up_and_removed() {
     let (code, _) = h.code("anna");
     // Not at a terminal: an error at once.
     assert_eq!(said(h.koval(&home, server.port, "anna", &["phone", "add", "--json"])).0, Some(2));
-    // What is typed depends on what is shown: first only looked at.
-    let (_, seen) = on_a_terminal(h.koval(&home, server.port, "anna", &["phone", "add"]), &[("administrator:", code.as_str()), ("shows now:", "000000"), ("shows now:", "000000"), ("shows now:", "000000")]);
-    assert!(seen.contains("otpauth://totp/") && seen.contains("nothing was set up"), "{seen}");
+    // Three wrong ones: nothing is set up, and the code is used.
+    let (exit, seen) = on_a_terminal(h.koval(&home, server.port, "anna", &["phone", "add"]), &[("administrator:", code.as_str()), ("shows now:", "000000"), ("shows now:", "000000"), ("shows now:", "000000")]);
+    assert!(exit != Some(0) && seen.contains("otpauth://totp/") && seen.contains("nothing was set up"), "{seen}");
     assert_eq!(h.list(&home, server.port, "anna")["factors"].as_array().unwrap().len(), 0);
-    let secret = seen.split("secret=").nth(1).unwrap().split('&').next().unwrap().to_string();
-    // The setting up still waits: its number is only in koval's memory, so a
-    // new one is made over HTTP as the frontend does it.
-    let (code, _) = h.code("anna");
-    let token = h.provider.token("anna");
-    let post = |path: &str, body: Value| -> Value {
-        let mut c = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
-        let body = body.to_string();
-        write!(c, "POST {path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
-        let mut answer = String::new();
-        c.read_to_string(&mut answer).unwrap();
-        serde_json::from_str(answer.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+    // As a person does it: the digits come from the secret on the screen, typed
+    // when they are asked for, after one mistake.
+    let secret_in = |seen: &str| seen.rsplit("secret=").next().unwrap().split('&').next().unwrap().to_string();
+    let add = |code: &str| {
+        let mut steps: Vec<(&str, terminal::Answer)> = Vec::new();
+        let (code, right) = (code.to_string(), |seen: &str| digits(&secret_in(seen)));
+        let first = move |_: &str| code.clone();
+        steps.extend([("administrator:", &first as terminal::Answer), ("shows now:", &|_| "12 34".into()), ("shows now:", &right)]);
+        on_a_terminal_by(h.koval(&home, server.port, "anna", &["phone", "add"]), &steps)
     };
-    let made = post("/factors/phone", json!({"code": code}));
-    assert_ne!(made["secret"], json!(secret));
-    let done = post("/factors/phone/confirm", json!({"setup": made["setup"], "phone": digits(made["secret"].as_str().unwrap())}));
-    assert!(done["id"].is_i64(), "{done}");
+    let (exit, seen) = add(&h.code("anna").0);
+    assert!(exit == Some(0) && seen.contains("That is not it"), "{seen}");
+    let secret = secret_in(&seen);
     let list = h.list(&home, server.port, "anna");
     assert_eq!((&list["factors"][0]["kind"], &list["factors"][0]["works"], &list["factors"][0]["off"]), (&json!("phone"), &json!(true), &json!(false)));
     // To remove it takes an open part, here of a computer.
@@ -477,12 +473,12 @@ fn a_phone_is_set_up_and_removed() {
     // A part that is open for reading only is not in the way of a new phone.
     let (exit, seen) = on_a_terminal(h.koval(&home, server.port, "anna", &["unlock", "--read-only"]), &[("Password", PASSWORD)]);
     assert_eq!(exit, Some(0), "{seen}");
-    let (code, _) = h.code("anna");
-    let (_, seen) = on_a_terminal(h.koval(&home, server.port, "anna", &["phone", "add"]), &[("administrator:", code.as_str()), ("shows now:", "x"), ("shows now:", "x"), ("shows now:", "x")]);
-    assert!(seen.contains("otpauth://totp/"), "{seen}");
+    let (exit, seen) = add(&h.code("anna").0);
+    assert_eq!(exit, Some(0), "{seen}");
+    assert_eq!(h.list(&home, server.port, "anna")["factors"].as_array().unwrap().len(), 2);
     // The secret is nowhere the server keeps something.
     let all = h.all_it_keeps();
-    let kept = made["secret"].as_str().unwrap().as_bytes();
+    let kept = secret.as_bytes();
     assert!(!all.windows(kept.len()).any(|w| w == kept));
 }
 
@@ -514,6 +510,53 @@ fn a_computer_is_removed_with_its_key() {
     assert_eq!((exit, &v["key_deleted"]), (Some(0), &json!(true)), "{v}");
     assert!(laptop.keys().is_empty());
     assert_eq!(run(&laptop, &["lock", "--json"]).1["was_open"], false);
+}
+
+/// `koval admin notices` with the real server: shown, looked at, more of one
+/// and less of another, also while a part is open that may only read.
+#[test]
+fn notices_are_read_and_set_at_a_terminal() {
+    let (h, home) = (Host::new(), Dir::new());
+    let server = h.start(&[]);
+    added(&h, &home, server.port, "ada");
+    let run = |args: &[&str]| said(h.koval(&home, server.port, "ada", args));
+    let at = |args: &[&str]| on_a_terminal(h.koval(&home, server.port, "ada", args), &[]);
+    let left = || run(&["admin", "notices", "--json"]).1;
+    // The server's thread hands out every two seconds.
+    let end = std::time::Instant::now() + Duration::from_secs(30);
+    while !left().to_string().contains("Added as YOUR second factor") {
+        assert!(std::time::Instant::now() < end, "{}", left());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // Without the part open, or with one that may only read, it is shown and stays.
+    for unlock in [None, Some("--read-only")] {
+        if let Some(how) = unlock {
+            assert_eq!(on_a_terminal(h.koval(&home, server.port, "ada", &["unlock", how]), &[("Password", PASSWORD)]).0, Some(0));
+        }
+        let (exit, seen) = at(&["admin", "notices"]);
+        assert!(exit == Some(0) && seen.contains("Added as YOUR second factor: computer") && seen.contains("koval unlock, then koval admin notices"), "{unlock:?}: {seen}");
+    }
+    // More, or less of what is quiet from the start: at once.
+    assert_eq!(run(&["admin", "notices", "set", "waiting", "daily", "--json"]).0, Some(0));
+    // Less of what is told at once: only asked for.
+    let (exit, v) = run(&["admin", "notices", "set", "acts", "daily", "--json"]);
+    assert_eq!((exit, &v["type"]), (Some(13), &json!("act_asked")), "{v}");
+    let way = |reason: &str| run(&["admin", "notices", "settings", "--json"]).1["choices"].as_array().unwrap().iter().find(|c| c["reason"] == reason).unwrap()["way"].clone();
+    assert_eq!((way("waiting"), way("acts")), (json!("daily"), json!("now")));
+    let number = v["number"].as_str().unwrap().to_string();
+    let word = |seen: &str| seen.rsplit("Type ").next().unwrap().split(" to approve").next().unwrap().to_string();
+    let (exit, seen) = on_a_terminal_by(h.koval(&home, server.port, "ada", &["approve", &number]), &[("Password", &|_| PASSWORD.into()), ("Enter alone", &word)]);
+    assert!(exit == Some(0) && seen.contains("Until now: at once, by mail. From now on: in the daily summary."), "{seen}");
+    assert_eq!(way("acts"), json!("daily"));
+    // The act is named after every command until she has looked at it.
+    let warned = || String::from_utf8_lossy(&h.koval(&home, server.port, "ada", &["job", "list"]).output().unwrap().stderr).contains("koval admin notices");
+    assert!(warned());
+    let (exit, seen) = on_a_terminal(h.koval(&home, server.port, "ada", &["unlock"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    let (_, seen) = at(&["admin", "notices"]);
+    assert!(seen.contains("notice.lower") && seen.contains("approved in YOUR name") && !seen.contains("this is shown again"), "{seen}");
+    assert!(!warned());
+    assert_eq!(left()["acts"], json!([]));
 }
 
 /// The provider has ended the sign-in: nothing goes on being signed for it.

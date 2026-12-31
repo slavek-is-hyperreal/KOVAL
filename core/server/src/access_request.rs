@@ -21,7 +21,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 use serde::Serialize;
 use sha2::{Digest, Sha384};
 
-use crate::mail::{self, Letter, Mailer};
+use crate::mail::{self, Letter};
 
 /// How long an invitation password can be typed.
 pub const INVITATION_TTL_S: i64 = 7 * DAY_S;
@@ -293,10 +293,10 @@ pub fn waiting_since(conn: &Connection, issuer: &str, subject: &str) -> Result<O
     .optional()
 }
 
-/// Uses an invitation password up and makes the request; the letter to the
-/// administrators is stored in the same transaction and sent later. Gives the
-/// number of the request.
-pub fn ask(conn: &Connection, person: &Person, code: &str, now: i64, mailer: Option<&Mailer>) -> Result<i64, Refused> {
+/// Uses an invitation password up and makes the request; a trigger notes it in the
+/// same transaction for `crate::notices`, which tells the administrators. Gives
+/// the number of the request.
+pub fn ask(conn: &Connection, person: &Person, code: &str, now: i64) -> Result<i64, Refused> {
     if !is_number(person.subject) {
         return Err(Refused::Number);
     }
@@ -343,19 +343,14 @@ pub fn ask(conn: &Connection, person: &Person, code: &str, now: i64, mailer: Opt
         ],
     )?;
     let id = tx.last_insert_rowid();
-    if let Some(m) = mailer {
-        let request = one(&tx, id)?;
-        mail::enqueue(&tx, m.settings(), &about(id), &letter(&request, m.settings().lang), now)?;
-    }
     tx.commit()?;
-    if let Some(m) = mailer {
-        m.wake();
-    }
     Ok(id)
 }
 
-fn about(id: i64) -> String {
-    format!("access-request:{id}")
+/// The letter about one request that is still open.
+pub fn letter_of(conn: &Connection, id: i64, lang: Lang) -> Result<Option<Letter>, rusqlite::Error> {
+    let r = conn.query_row(&format!("{COLUMNS} WHERE r.id = ?1 AND r.closed_at IS NULL"), [id], request).optional()?;
+    Ok(r.map(|r| letter(&r, lang)))
 }
 
 /// A request as the administrators see it.
@@ -416,6 +411,7 @@ fn request(r: &rusqlite::Row) -> Result<Request, rusqlite::Error> {
     })
 }
 
+#[cfg(test)]
 fn one(conn: &Connection, id: i64) -> Result<Request, rusqlite::Error> {
     conn.query_row(&format!("{COLUMNS} WHERE r.id = ?1"), [id], request)
 }
@@ -425,7 +421,7 @@ pub fn requests(conn: &Connection) -> Result<Vec<Request>, rusqlite::Error> {
     let mut q = conn.prepare(&format!("{COLUMNS} WHERE r.closed_at IS NULL ORDER BY r.id DESC LIMIT 200"))?;
     let mut all = q.query_map([], request)?.collect::<Result<Vec<_>, _>>()?;
     for r in &mut all {
-        r.mail = mail::state_of(conn, &about(r.id))?;
+        r.mail = crate::notices::mail_of_request(conn, r.id)?;
     }
     Ok(all)
 }
@@ -590,7 +586,7 @@ mod tests {
         assert_eq!(i.expires_at, NOW + 7 * 24 * 3600);
         // As pasted from a message: small letters, blanks, a line end.
         let typed = format!(" {}\n", i.code.to_lowercase().replace('-', " "));
-        let id = ask(&c, &who("777"), &typed, NOW + 5, None).unwrap();
+        let id = ask(&c, &who("777"), &typed, NOW + 5).unwrap();
         let all = requests(&c).unwrap();
         assert_eq!(all.len(), 1);
         let r = &all[0];
@@ -599,7 +595,7 @@ mod tests {
         assert_eq!(r.mail, None, "without a mail server the list says so");
         assert_eq!(waiting_since(&c, ISSUER, "777").unwrap(), Some(NOW + 5));
         assert_eq!(invitations(&c, NOW + 6).unwrap()[0].state, "used");
-        assert_eq!(ask(&c, &who("888"), &i.code, NOW + 6, None), Err(Refused::Code));
+        assert_eq!(ask(&c, &who("888"), &i.code, NOW + 6), Err(Refused::Code));
         assert_eq!(invitations(&c, NOW + 6).unwrap()[0].note.as_deref(), Some("reused"));
         assert_eq!(count(&c, "tokens"), 2, "the person gets no account");
     }
@@ -608,7 +604,7 @@ mod tests {
     fn wrong_used_old_withdrawn_and_blocked_get_one_sentence_and_make_nothing() {
         let c = db();
         let used = invite(&c, 1, "", NOW).unwrap().code;
-        ask(&c, &who("first"), &used, NOW, None).unwrap();
+        ask(&c, &who("first"), &used, NOW).unwrap();
         let old = invite(&c, 1, "", NOW).unwrap().code;
         // The next two would still be young enough when they are tried.
         let withdrawn = invite(&c, 1, "", NOW + 60).unwrap();
@@ -621,7 +617,7 @@ mod tests {
         let later = NOW + INVITATION_TTL_S;
         let mut answers = Vec::new();
         for (n, code) in [used.as_str(), &old, &withdrawn.code, &ended, &blocked, "", "ABCDE-ABCDE-ABCDE-ABCDE", "'; DROP TABLE tokens"].iter().enumerate() {
-            answers.push(ask(&c, &who(&format!("p{n}")), code, later, None).unwrap_err().text().show(Lang::ENGLISH));
+            answers.push(ask(&c, &who(&format!("p{n}")), code, later).unwrap_err().text().show(Lang::ENGLISH));
         }
         assert!(answers.iter().all(|a| *a == answers[0]), "{answers:?}");
         assert_eq!(requests(&c).unwrap().len(), 1);
@@ -632,9 +628,9 @@ mod tests {
     fn it_works_to_the_last_second_of_seven_days() {
         let c = db();
         let a = invite(&c, 1, "", NOW).unwrap().code;
-        ask(&c, &who("a"), &a, NOW + INVITATION_TTL_S - 1, None).unwrap();
+        ask(&c, &who("a"), &a, NOW + INVITATION_TTL_S - 1).unwrap();
         let b = invite(&c, 1, "", NOW).unwrap().code;
-        assert_eq!(ask(&c, &who("b"), &b, NOW + INVITATION_TTL_S, None), Err(Refused::Code));
+        assert_eq!(ask(&c, &who("b"), &b, NOW + INVITATION_TTL_S), Err(Refused::Code));
     }
 
     #[test]
@@ -642,39 +638,39 @@ mod tests {
         let c = db();
         let good = invite(&c, 1, "", NOW).unwrap().code;
         for n in 0..5 {
-            assert_eq!(ask(&c, &who("x"), "wrong", NOW + n, None), Err(Refused::Code));
+            assert_eq!(ask(&c, &who("x"), "wrong", NOW + n), Err(Refused::Code));
         }
-        assert_eq!(ask(&c, &who("x"), "wrong", NOW + 9, None), Err(Refused::TooManyWrong));
-        assert_eq!(ask(&c, &who("x"), &good, NOW + 9, None), Err(Refused::TooManyWrong));
+        assert_eq!(ask(&c, &who("x"), "wrong", NOW + 9), Err(Refused::TooManyWrong));
+        assert_eq!(ask(&c, &who("x"), &good, NOW + 9), Err(Refused::TooManyWrong));
         assert_eq!(count(&c, "access_wrong"), 5, "refused tries leave no more rows");
         // The same number at another provider is another person.
         let other = Person { issuer: "https://other.example.org", ..who("x") };
-        assert_eq!(ask(&c, &other, "wrong", NOW + 9, None), Err(Refused::Code));
+        assert_eq!(ask(&c, &other, "wrong", NOW + 9), Err(Refused::Code));
         // The refused good one was not used up, and a day later it works.
-        assert_eq!(ask(&c, &who("x"), &good, NOW + DAY_S - 1, None), Err(Refused::TooManyWrong));
-        ask(&c, &who("x"), &good, NOW + DAY_S, None).unwrap();
+        assert_eq!(ask(&c, &who("x"), &good, NOW + DAY_S - 1), Err(Refused::TooManyWrong));
+        ask(&c, &who("x"), &good, NOW + DAY_S).unwrap();
     }
 
     #[test]
     fn a_good_password_does_not_start_the_count_again() {
         let c = db();
         for _ in 0..4 {
-            assert_eq!(ask(&c, &who("x"), "wrong", NOW, None), Err(Refused::Code));
+            assert_eq!(ask(&c, &who("x"), "wrong", NOW), Err(Refused::Code));
         }
         let good = invite(&c, 1, "", NOW).unwrap().code;
-        let id = ask(&c, &who("x"), &good, NOW, None).unwrap();
+        let id = ask(&c, &who("x"), &good, NOW).unwrap();
         close(&c, id, NOW).unwrap();
-        assert_eq!(ask(&c, &who("x"), "wrong", NOW, None), Err(Refused::Code));
-        assert_eq!(ask(&c, &who("x"), "wrong", NOW, None), Err(Refused::TooManyWrong));
+        assert_eq!(ask(&c, &who("x"), "wrong", NOW), Err(Refused::Code));
+        assert_eq!(ask(&c, &who("x"), "wrong", NOW), Err(Refused::TooManyWrong));
     }
 
     #[test]
     fn a_clock_that_was_wrong_locks_nobody_out_for_long() {
         let c = db();
         for _ in 0..5 {
-            assert_eq!(ask(&c, &who("x"), "wrong", NOW + 400 * DAY_S, None), Err(Refused::Code));
+            assert_eq!(ask(&c, &who("x"), "wrong", NOW + 400 * DAY_S), Err(Refused::Code));
         }
-        assert_eq!(ask(&c, &who("x"), "wrong", NOW, None), Err(Refused::Code));
+        assert_eq!(ask(&c, &who("x"), "wrong", NOW), Err(Refused::Code));
     }
 
     #[test]
@@ -682,13 +678,13 @@ mod tests {
         let c = db();
         let a = invite(&c, 1, "", NOW).unwrap().code;
         let b = invite(&c, 1, "", NOW).unwrap().code;
-        let id = ask(&c, &who("7"), &a, NOW, None).unwrap();
-        assert_eq!(ask(&c, &who("7"), &b, NOW, None), Err(Refused::Waiting));
+        let id = ask(&c, &who("7"), &a, NOW).unwrap();
+        assert_eq!(ask(&c, &who("7"), &b, NOW), Err(Refused::Waiting));
         // Not even a direct write makes two.
         assert!(c.execute("INSERT INTO access_requests (issuer, subject, email_verified, invitation, invited_by, created_at) VALUES (?1, '7', 0, 1, 1, 1)", [ISSUER]).is_err());
         assert!(close(&c, id, NOW).unwrap());
         assert!(!close(&c, id, NOW).unwrap());
-        ask(&c, &who("7"), &b, NOW, None).unwrap();
+        ask(&c, &who("7"), &b, NOW).unwrap();
         settled(&c, ISSUER, "7", NOW).unwrap();
         assert!(requests(&c).unwrap().is_empty());
     }
@@ -699,12 +695,12 @@ mod tests {
         let (project, git_ref) = ("https://example.com/a/b", "HEAD");
         let install = passes::make(&c, 1, project, git_ref, "192.0.2.1", NOW).unwrap().code;
         let invitation = invite(&c, 1, "", NOW).unwrap().code;
-        assert_eq!(ask(&c, &who("7"), &install, NOW, None), Err(Refused::Code));
+        assert_eq!(ask(&c, &who("7"), &install, NOW), Err(Refused::Code));
         assert!(matches!(passes::exchange(&c, &invitation, project, git_ref, "192.0.2.1", NOW), Err((passes::Refused::Code, _))));
         assert!(matches!(passes::find(&c, &invitation, NOW), Err(passes::Refused::Pass)));
         // Both still work where they belong.
         assert!(passes::exchange(&c, &install, project, git_ref, "192.0.2.1", NOW).is_ok());
-        ask(&c, &who("7"), &invitation, NOW, None).unwrap();
+        ask(&c, &who("7"), &invitation, NOW).unwrap();
         // The purpose is in the digest, not only in the table.
         assert_ne!(code_hash("ABC"), hex(&Sha384::digest("ABC")));
     }
@@ -714,7 +710,7 @@ mod tests {
         let f = File::new();
         let c = f.open();
         let code = invite(&c, 1, "for Ola", NOW).unwrap().code;
-        ask(&c, &who("7"), "SECRET-TYPED-WRONG", NOW, None).unwrap_err();
+        ask(&c, &who("7"), "SECRET-TYPED-WRONG", NOW).unwrap_err();
         drop(c);
         let bytes = std::fs::read(&f.0).unwrap();
         let has = |s: &str| bytes.windows(s.len()).any(|w| w == s.as_bytes());
@@ -727,11 +723,11 @@ mod tests {
         let f = File::new();
         let code = invite(&f.open(), 1, "", NOW).unwrap().code;
         for _ in 0..5 {
-            assert_eq!(ask(&f.open(), &who("bad"), "wrong", NOW, None), Err(Refused::Code));
+            assert_eq!(ask(&f.open(), &who("bad"), "wrong", NOW), Err(Refused::Code));
         }
-        assert_eq!(ask(&f.open(), &who("bad"), &code, NOW, None), Err(Refused::TooManyWrong));
-        ask(&f.open(), &who("good"), &code, NOW, None).unwrap();
-        assert_eq!(ask(&f.open(), &who("good"), &code, NOW, None), Err(Refused::Waiting));
+        assert_eq!(ask(&f.open(), &who("bad"), &code, NOW), Err(Refused::TooManyWrong));
+        ask(&f.open(), &who("good"), &code, NOW).unwrap();
+        assert_eq!(ask(&f.open(), &who("good"), &code, NOW), Err(Refused::Waiting));
     }
 
     /// `n` threads with a connection each start `f` together.
@@ -753,16 +749,16 @@ mod tests {
     fn of_many_at_once_one_wins_and_the_limit_counts_exactly() {
         let f = File::new();
         let code = invite(&f.open(), 1, "", NOW).unwrap().code;
-        let got = together(&f, 8, move |c, i| ask(c, &who(&format!("p{i}")), &code, NOW, None));
+        let got = together(&f, 8, move |c, i| ask(c, &who(&format!("p{i}")), &code, NOW));
         assert_eq!(got.iter().filter(|r| r.is_ok()).count(), 1, "{got:?}");
         assert_eq!(got.iter().filter(|r| **r == Err(Refused::Code)).count(), 7, "{got:?}");
 
-        let got = together(&f, 12, |c, _| ask(c, &who("one"), "wrong", NOW, None));
+        let got = together(&f, 12, |c, _| ask(c, &who("one"), "wrong", NOW));
         assert_eq!(got.iter().filter(|r| **r == Err(Refused::Code)).count(), 5, "{got:?}");
         assert_eq!(got.iter().filter(|r| **r == Err(Refused::TooManyWrong)).count(), 7, "{got:?}");
 
         let codes: Vec<String> = (0..6).map(|_| invite(&f.open(), 1, "", NOW).unwrap().code).collect();
-        let got = together(&f, 6, move |c, i| ask(c, &who("same"), &codes[i], NOW, None));
+        let got = together(&f, 6, move |c, i| ask(c, &who("same"), &codes[i], NOW));
         assert_eq!(got.iter().filter(|r| r.is_ok()).count(), 1, "{got:?}");
         assert_eq!(got.iter().filter(|r| **r == Err(Refused::Waiting)).count(), 5, "{got:?}");
 
@@ -775,9 +771,9 @@ mod tests {
         let c = db();
         let code = invite(&c, 1, "", NOW).unwrap().code;
         for bad in ["", "7\u{202e}8", "7 8", "7\n8", "żółw", &"9".repeat(256)] {
-            assert_eq!(ask(&c, &who(bad), &code, NOW, None), Err(Refused::Number), "{bad:?}");
+            assert_eq!(ask(&c, &who(bad), &code, NOW), Err(Refused::Number), "{bad:?}");
         }
-        ask(&c, &who(&"9".repeat(255)), &code, NOW, None).unwrap();
+        ask(&c, &who(&"9".repeat(255)), &code, NOW).unwrap();
     }
 
     #[test]
@@ -804,7 +800,7 @@ mod tests {
     fn sample(person: &Person, lang: Lang) -> Letter {
         let c = db();
         let code = invite(&c, 1, "for {number} from sales", NOW).unwrap().code;
-        let id = ask(&c, person, &code, NOW, None).unwrap();
+        let id = ask(&c, person, &code, NOW).unwrap();
         letter(&one(&c, id).unwrap(), lang)
     }
 
@@ -845,7 +841,7 @@ mod tests {
     fn the_role_file_takes_the_entry_only_after_root_filled_it() {
         let c = db();
         let code = invite(&c, 1, "", NOW).unwrap().code;
-        ask(&c, &who("000000000000000000009"), &code, NOW, None).unwrap();
+        ask(&c, &who("000000000000000000009"), &code, NOW).unwrap();
         let entry = requests(&c).unwrap().remove(0).role_entry;
         let example = include_str!("rolemap/testdata/role-mapping.google.example.json");
         let plugins = crate::rolemap::PluginActions::new();
@@ -860,34 +856,31 @@ mod tests {
     }
 
     #[test]
-    fn request_and_letters_are_stored_together() {
+    fn request_and_its_note_are_stored_together() {
         let c = db();
-        let vars = [("KOVAL_SMTP_HOST", "mail.example.org"), ("KOVAL_MAIL_FROM", "koval@example.org"), ("KOVAL_MAIL_TO", "a@example.org,b@example.org")];
-        let settings = mail::Settings::from_lookup(&|k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string()));
-        let m = Mailer::new(settings.unwrap().unwrap());
+        let notes = || -> i64 { c.query_row("SELECT COUNT(*) FROM notice_inbox WHERE kind = 'access'", [], |r| r.get(0)).unwrap() };
         let code = invite(&c, 1, "", NOW).unwrap().code;
-        ask(&c, &who("7"), "wrong", NOW, Some(&m)).unwrap_err();
-        assert_eq!(count(&c, "mail_outbox"), 0, "a wrong password sends nothing");
-        ask(&c, &who("7"), &code, NOW, Some(&m)).unwrap();
-        ask(&c, &who("7"), &code, NOW, Some(&m)).unwrap_err();
-        assert_eq!(count(&c, "mail_outbox"), 2, "one for each administrator");
-        assert_eq!(requests(&c).unwrap()[0].mail, Some("waiting"));
-        // Letters that cannot be stored take the request with them: the password stays good.
+        ask(&c, &who("7"), "wrong", NOW).unwrap_err();
+        assert_eq!(notes(), 0, "a wrong password tells nobody");
+        ask(&c, &who("7"), &code, NOW).unwrap();
+        ask(&c, &who("7"), &code, NOW).unwrap_err();
+        assert_eq!(notes(), 1);
+        // A note that cannot be stored takes the request with it: the password stays good.
         let again = invite(&c, 1, "", NOW).unwrap().code;
-        c.execute_batch("ALTER TABLE mail_outbox RENAME TO gone").unwrap();
-        assert!(matches!(ask(&c, &who("8"), &again, NOW, Some(&m)), Err(Refused::Failed(_))));
-        c.execute_batch("ALTER TABLE gone RENAME TO mail_outbox").unwrap();
-        ask(&c, &who("8"), &again, NOW, Some(&m)).unwrap();
+        c.execute_batch("ALTER TABLE notice_inbox RENAME TO gone; DROP TRIGGER notice_access; CREATE TRIGGER notice_access AFTER INSERT ON access_requests BEGIN SELECT RAISE(ABORT, 'full'); END;").unwrap();
+        assert!(matches!(ask(&c, &who("8"), &again, NOW), Err(Refused::Failed(_))));
+        c.execute_batch("DROP TRIGGER notice_access").unwrap();
+        ask(&c, &who("8"), &again, NOW).unwrap();
     }
 
     #[test]
     fn old_rows_go_away_and_open_requests_stay() {
         let c = db();
         let codes: Vec<String> = (0..2).map(|_| invite(&c, 1, "", NOW).unwrap().code).collect();
-        let done = ask(&c, &who("done"), &codes[0], NOW, None).unwrap();
-        ask(&c, &who("open"), &codes[1], NOW, None).unwrap();
+        let done = ask(&c, &who("done"), &codes[0], NOW).unwrap();
+        ask(&c, &who("open"), &codes[1], NOW).unwrap();
         close(&c, done, NOW).unwrap();
-        ask(&c, &who("x"), "wrong", NOW + 60 * DAY_S, None).unwrap_err();
+        ask(&c, &who("x"), "wrong", NOW + 60 * DAY_S).unwrap_err();
         assert_eq!((count(&c, "access_invitations"), count(&c, "access_requests")), (0, 1));
         assert_eq!(requests(&c).unwrap()[0].subject, "open");
     }

@@ -198,6 +198,8 @@ struct Book {
     warned: AtomicBool,
     /// One writer of the notes at a time: the ticking thread and the stop.
     draining: Mutex<()>,
+    /// Refused sign-ins, for the notices.
+    watch: std::sync::OnceLock<Arc<crate::notices::Watch>>,
 }
 
 /// The server's event log, or none at all (the tests of other things).
@@ -247,7 +249,7 @@ impl Logbook {
                 (None, Vec::new())
             }
         };
-        let book = Logbook(Some(Arc::new(Book { log, dir, seen: Default::default(), healthy: AtomicBool::new(true), warned: Default::default(), draining: Default::default() })));
+        let book = Logbook(Some(Arc::new(Book { log, dir, seen: Default::default(), healthy: AtomicBool::new(true), warned: Default::default(), draining: Default::default(), watch: Default::default() })));
         let mut all = true;
         for act in begun {
             all &= book.resolve(conn, act);
@@ -376,31 +378,48 @@ dziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
 
     /// The first request with a token of the provider (or with the break-glass
     /// token since the start) is its sign-in.
-    pub fn signed_in(&self, principal: i64, token_end: Option<u64>, from: IpAddr) {
-        let Some(book) = self.book() else { return };
-        let Some(log) = &book.log else { return };
+    /// True: it was that.
+    pub fn signed_in(&self, principal: i64, token_end: Option<u64>, from: IpAddr) -> bool {
+        let Some(book) = self.book() else { return false };
+        let Some(log) = &book.log else { return false };
         {
             let mut seen = locked(&book.seen);
             if seen.len() >= SEEN {
                 seen.clear();
             }
             if !seen.insert((principal, token_end)) {
-                return;
+                return false;
             }
         }
         // Signing in is never refused for the log.
         let _ = log.record_from(&person(principal), Event::SignIn { factor: Factor::None }, from);
+        true
     }
 
     /// A blocked account that came back.
     pub fn sign_refused(&self, principal: i64) {
+        self.count_refused();
         self.record(&person(principal), Event::SignRefused { why: Why::Blocked });
     }
 
     /// A caller without a valid identity: only a number per address.
     pub fn unknown(&self, from: IpAddr) {
+        self.count_refused();
         if let Some(log) = self.log() {
             log.unknown_caller(from);
+        }
+    }
+
+    /// Where refused sign-ins are counted; set once.
+    pub fn watched_by(&self, watch: Arc<crate::notices::Watch>) {
+        if let Some(book) = self.book() {
+            let _ = book.watch.set(watch);
+        }
+    }
+
+    fn count_refused(&self) {
+        if let Some(watch) = self.book().and_then(|b| b.watch.get()) {
+            watch.refused();
         }
     }
 

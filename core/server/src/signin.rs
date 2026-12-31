@@ -41,6 +41,8 @@ pub struct SignIn {
     pub acts: std::sync::Arc<crate::acts::Engine>,
     /// KOVAL's own second factor.
     pub factors: std::sync::Arc<crate::factors::Service>,
+    /// What is counted for the administrators' notices.
+    pub notices: std::sync::Arc<crate::notices::Watch>,
     failures: Mutex<HashMap<IpAddr, (Instant, u32)>>,
 }
 
@@ -55,6 +57,7 @@ impl Default for SignIn {
             mailer: None,
             acts: std::sync::Arc::new(crate::acts::Engine::without_factor("")),
             factors: std::sync::Arc::new(crate::factors::Service::without_key()),
+            notices: Default::default(),
             failures: Default::default(),
         }
     }
@@ -79,6 +82,7 @@ impl SignIn {
 
     /// The same, writing into the event log.
     pub fn logged(mut self, log: crate::logbook::Logbook) -> SignIn {
+        log.watched_by(self.notices.clone());
         self.log = log;
         self
     }

@@ -459,6 +459,8 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
         [],
     )?;
 
+    // Last: its triggers name tables of the others.
+    crate::notices::migrate(&conn)?;
     Ok(conn)
 }
 

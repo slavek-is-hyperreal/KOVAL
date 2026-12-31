@@ -57,6 +57,7 @@ pub mod admin;
 pub mod passes;
 pub mod access_request;
 pub mod mail;
+pub mod notices;
 pub mod provenance;
 pub mod live;
 pub mod apierr;
@@ -489,6 +490,27 @@ async fn serve(args: Vec<String>) {
 
     if let Some(m) = &mailer {
         tokio::spawn(m.clone().run(shared_conn.clone()));
+    }
+
+    {
+        let (sandbox, languages) = (sandbox::Config::from_env().ok(), shared_conn.clone());
+        let can_build = move || match &sandbox {
+            None => false,
+            Some(c) if c.mode == sandbox::Mode::HostUnsafeDev => true,
+            Some(c) => plugins::build::offers(&languages, c.plugins.as_ref(), c.mem_mib).is_ok_and(|all| all.iter().any(|o| match &o.plugin {
+                Ok(Some(_)) => true,
+                // The server's own image, which has to be there.
+                Ok(None) => [Some(&c.rootfs), c.rootfs_c.as_ref()].into_iter().flatten().any(|p| p.is_file()),
+                Err(_) => false,
+            })),
+        };
+        let probes = notices::Probes {
+            log: logbook.clone(),
+            artifacts: artifacts_dir.clone(),
+            languages: Box::new(can_build),
+            keys: Box::new(|| matches!(provenance::load_active(&provenance::keys_dir()), Ok(Some(_)))),
+        };
+        notices::run(shared_conn.clone(), mailer.clone(), auth.signin.notices.clone(), probes);
     }
 
     guard::alerts::watch(guard.clone(), shared_conn.clone());

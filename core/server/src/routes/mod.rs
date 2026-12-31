@@ -16,6 +16,7 @@ pub mod pgo;
 pub mod plan;
 pub mod plugins;
 pub mod root_acts;
+pub mod notices;
 pub mod whoami;
 pub mod access;
 pub mod acts;

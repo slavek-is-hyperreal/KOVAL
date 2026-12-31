@@ -657,6 +657,8 @@ fn refusing_needs_a_factor_and_disowning_ends_one_program() {
     assert_eq!([&a, &b, &c, &d].map(|n| w.stored(n)), [Status::Refused, Status::Refused, Status::Waiting, Status::Waiting]);
     no!(w.ask(&gui, "policy.write", "x"), No::Stopped);
     ask(&other);
+    let told: (i64, String) = locked(&w.conn).query_row("SELECT COUNT(*), MAX(what) FROM notice_inbox WHERE kind = 'disowned'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(told.0, 1, "one note, however many wishes ended: {told:?}");
     let l = w.lines("act.disowned");
     assert_eq!((l.len(), l[0].count), (1, Some(2)));
     // The proven koval is not stopped; who only uses its name is.
@@ -1284,3 +1286,34 @@ fn what_the_database_does_not_say_is_not_known() {
 
 #[path = "root_tests.rs"]
 mod root_tests;
+
+/// Forty acts, one after the other within a minute: one letter to each
+/// administrator that counts them, and forty lines in the event log.
+#[test]
+fn forty_acts_are_one_letter_and_forty_lines() {
+    let w = World::new();
+    let (ada, eva) = (w.admin("ada"), w.admin("eva"));
+    for (id, name) in [(ada, "ada"), (eva, "eva")] {
+        crate::notices::note_address(&locked(&w.conn), id, true, Some(&format!("{name}@example.org")), true).unwrap();
+    }
+    let (m, now) = (crate::notices::tests::mailer(), crate::clock::unix_now());
+    let tick = |at: i64| crate::notices::tick(&w.conn, Some(&m), at).unwrap();
+    for i in 0..40 {
+        let n = w.wish(eva, "policy.write", &format!("p{i}"));
+        let shown = w.text(eva, &n);
+        w.yes(eva, &n, &shown).unwrap();
+        tick(now + i);
+    }
+    let letters = || -> Vec<(String, String)> { locked(&w.conn).prepare("SELECT recipient, subject FROM mail_outbox ORDER BY recipient").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap() };
+    assert!(letters().is_empty());
+    for s in 40..=15 * 60 {
+        tick(now + s);
+    }
+    let l = letters();
+    assert_eq!(l.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["ada@example.org", "eva@example.org"]);
+    assert!(l.iter().all(|l| l.1.ends_with("(40)")), "{l:?}");
+    let done = w.lines("act.done");
+    assert_eq!((done.len(), w.lines("act.begun").len()), (40, 40));
+    assert!(done.iter().all(|r| r.person == Some(eva as u64)));
+    clean(w);
+}
