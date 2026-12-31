@@ -2,7 +2,8 @@
 //! Project names, refs, errors and logs come from users and builds, so every
 //! value passes `clean`.
 
-use koval_client::JobStatusView;
+use koval_client::lang::Lang;
+use koval_client::{text, JobStatusView};
 use schema::{JobSummary, TokenRecord, WebhookRecord};
 use serde_json::{json, Map, Value};
 use std::collections::VecDeque;
@@ -18,6 +19,58 @@ macro_rules! patch {
     }};
 }
 pub(crate) use patch;
+
+/// The time as the server writes it, UTC.
+pub fn stamp(secs: i64) -> String {
+    let (h, m, s) = (secs.rem_euclid(86_400) / 3600, secs.rem_euclid(3600) / 60, secs.rem_euclid(60));
+    format!("{}T{h:02}:{m:02}:{s:02}+00:00", day(secs))
+}
+
+/// OxiTerm ignores a patch of more than 100 keys as a whole and takes 64 KiB in
+/// a push. What opens a screen goes last, so that it opens filled; what closes
+/// the session goes first, so that nothing stands there while the rest comes.
+pub fn parts(p: &Patch) -> Vec<Patch> {
+    const KEYS: usize = 90;
+    const BYTES: usize = 48 * 1024;
+    let opens = |k: &str| matches!(k, "authed" | "screen");
+    let ends = p.get("authed").is_some_and(|v| v == false);
+    let mut keys: Vec<&String> = p.keys().collect();
+    keys.sort_by_key(|k| opens(k) != ends);
+    let mut out = vec![Patch::new()];
+    let mut bytes = 0;
+    for k in keys {
+        let more = k.len() + p[k].to_string().len();
+        if out.last().is_some_and(|l| !l.is_empty() && (l.len() >= KEYS || bytes + more > BYTES)) {
+            out.push(Patch::new());
+            bytes = 0;
+        }
+        bytes += more;
+        if let Some(l) = out.last_mut() {
+            l.insert(k.clone(), p[k].clone());
+        }
+    }
+    out
+}
+
+#[test]
+fn a_large_patch_goes_in_parts_and_in_order() {
+    let mut p = Patch::new();
+    for n in 0..150 {
+        p.insert(format!("k{n}"), "v".into());
+    }
+    p.insert("big".into(), "x".repeat(40_000).into());
+    p.insert("big2".into(), "x".repeat(40_000).into());
+    p.insert("screen".into(), "acts".into());
+    for (authed, first) in [(true, false), (false, true)] {
+        p.insert("authed".into(), authed.into());
+        let all = parts(&p);
+        assert!(all.len() >= 3 && all.iter().all(|a| a.len() <= 100 && serde_json::to_string(a).unwrap().len() <= 64 * 1024));
+        let at = if first { all.first() } else { all.last() }.unwrap();
+        assert!(at.contains_key("screen") && at.contains_key("authed"));
+        assert_eq!(all.into_iter().flatten().collect::<Patch>(), p);
+    }
+    assert_eq!(parts(&Patch::new()).len(), 1);
+}
 
 /// One printable line of at most `max` characters: no control, bidirectional
 /// or zero-width characters; tabs become spaces.
@@ -73,14 +126,32 @@ pub fn span(secs: i64) -> String {
 }
 
 fn ago(t: &str, now: i64) -> String {
-    match unix(t).map(|u| (now - u).max(0)) {
-        None => String::new(),
-        Some(0..=59) => "just now".into(),
-        Some(s @ 60..=3599) => format!("{} min ago", s / 60),
-        Some(s @ 3600..=86_399) => format!("{} h ago", s / 3600),
-        Some(86_400..=172_799) => "1 day ago".into(),
-        Some(s) => format!("{} days ago", s / 86_400),
-    }
+    ago_in(t, now, Lang::ENGLISH)
+}
+
+fn ago_in(t: &str, now: i64, lang: Lang) -> String {
+    let said = match unix(t).map(|u| (now - u).max(0)) {
+        None => return String::new(),
+        Some(0..=59) => text!("just now"),
+        Some(s @ 60..=3599) => text!("{count} min ago", count = s / 60),
+        Some(s @ 3600..=86_399) => text!("{count} h ago", count = s / 3600),
+        Some(86_400..=172_799) => text!("1 day ago"),
+        Some(s) => text!("{count} days ago", count = s / 86_400),
+    };
+    said.show(lang)
+}
+
+/// The class of the cell keeps the server's word.
+fn status_in(status: &str, lang: Lang) -> String {
+    let said = match status {
+        "done" => text!("done"),
+        "building" => text!("building"),
+        "queued" => text!("queued"),
+        "failed" => text!("failed"),
+        "cancelled" => text!("cancelled"),
+        other => return clean(other, 10),
+    };
+    said.show(lang)
 }
 
 pub fn is_final(status: &str) -> bool {
@@ -88,7 +159,7 @@ pub fn is_final(status: &str) -> bool {
 }
 
 /// The build list: rows of the `builds` table (OxiTerm U.Table items).
-pub fn builds(jobs: &[JobSummary], now: i64) -> Patch {
+pub fn builds(jobs: &[JobSummary], now: i64, lang: Lang) -> Patch {
     let rows: Vec<Value> = jobs
         .iter()
         .map(|j| {
@@ -96,17 +167,17 @@ pub fn builds(jobs: &[JobSummary], now: i64) -> Patch {
             json!({
                 "id": clean(&j.id, 36),
                 "cells": [
-                    {"t": st, "c": format!("s-{}", st.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())},
+                    {"t": status_in(&j.status, lang), "c": format!("s-{}", st.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())},
                     crate::panel::guard::cell(j.guard.as_ref()),
                     clean(&short_project(&j.project), 28),
                     {"t": clean(short_ref(&j.git_ref), 14), "c": "c-dim"},
-                    {"t": ago(&j.queued_at, now), "c": "c-dim"},
+                    {"t": ago_in(&j.queued_at, now, lang), "c": "c-dim"},
                 ],
             })
         })
         .collect();
     patch! {
-        "title" => match jobs.len() { 0 => "builds".to_string(), 1 => "1 build".to_string(), n => format!("{n} builds") },
+        "title" => match jobs.len() { 0 => text!("builds"), 1 => text!("1 build"), n => text!("builds: {count}", count = n) }.show(lang),
         "no_jobs" => jobs.is_empty(),
         "builds" => rows,
     }
@@ -116,6 +187,7 @@ pub fn builds(jobs: &[JobSummary], now: i64) -> Patch {
 /// them, so that no secret and no token stays in the page.
 pub fn cleared() -> Patch {
     let mut p = crate::panel::guard::cleared();
+    p.extend(crate::panel::page::empty());
     p.extend(patch! {
         "wh_url" => "", "wh_secret" => "", "wh_sel" => "", "wh_info" => "",
         "ic_project" => "", "ic_ref" => "", "ic_what" => "", "ic_code" => "", "ic_left" => "", "ic_command" => "", "ic_server" => "",
@@ -317,11 +389,11 @@ mod tests {
     fn list_rows_are_table_items() {
         let mut j = job(1, "failed\u{1b}");
         j.project = "https://x/a/b.git".into();
-        let p = builds(&[j], 1_797_699_600);
+        let p = builds(&[j], 1_797_699_600, Lang::ENGLISH);
         assert_eq!(p["builds"][0]["cells"][0], json!({"t": "failed", "c": "s-failed"}));
         assert_eq!(p["builds"][0]["cells"][2], "a/b");
         assert_eq!(p["builds"][0]["id"], "00000001-0000-0000-0000-000000000000");
-        assert_eq!(builds(&[], 0)["builds"], json!([]));
+        assert_eq!(builds(&[], 0, Lang::ENGLISH)["builds"], json!([]));
     }
 
     #[test]

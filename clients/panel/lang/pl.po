@@ -4,6 +4,380 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#: clients/panel/src/pages.rs
+msgid "server"
+msgstr "serwer"
+
+#: clients/panel/src/pages.rs
+msgid "approvals"
+msgstr "zgody"
+
+#: clients/panel/src/pages.rs
+msgid "what root did"
+msgstr "co zrobił root"
+
+#: clients/panel/src/pages.rs clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
+msgid "Refresh"
+msgstr "Odśwież"
+
+#: clients/panel/src/pages.rs
+msgid "Install codes"
+msgstr "Kody instalacji"
+
+#: clients/panel/src/pages.rs clients/panel/src/panel/server.rs
+msgid "Accounts"
+msgstr "Konta"
+
+#: clients/panel/src/pages.rs
+msgid "Server"
+msgstr "Serwer"
+
+#: clients/panel/src/pages.rs
+msgid "Ask for the block"
+msgstr "Poproś o blokadę"
+
+#: clients/panel/src/pages.rs
+msgid "Log out"
+msgstr "Wyloguj"
+
+#: clients/panel/src/pages.rs
+msgid "No builds yet. Start one with: koval build"
+msgstr "Nie ma jeszcze żadnego budowania. Zacznij od: koval build"
+
+#: clients/panel/src/pages.rs clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
+msgid "< Builds"
+msgstr "< Zlecenia"
+
+#: clients/panel/src/pages.rs
+msgid "< Server"
+msgstr "< Serwer"
+
+#: clients/panel/src/pages.rs
+msgid "< Approvals"
+msgstr "< Zgody"
+
+#: clients/panel/src/pages.rs
+msgid "Page back"
+msgstr "Wstecz"
+
+#: clients/panel/src/pages.rs
+msgid "Read on"
+msgstr "Czytaj dalej"
+
+#: clients/panel/src/pages.rs clients/panel/src/panel/account/events.rs
+msgid "Earlier"
+msgstr "Wcześniejsze"
+
+#: clients/panel/src/pages.rs clients/panel/src/panel/account/events.rs
+msgid "Later"
+msgstr "Późniejsze"
+
+#: clients/panel/src/pages.rs
+msgid "Show all of it"
+msgstr "Pokaż wszystko"
+
+#: clients/panel/src/pages.rs
+msgid "I have read it"
+msgstr "Przeczytane"
+
+#: clients/panel/src/pages.rs
+msgid "STATE"
+msgstr "STAN"
+
+#: clients/panel/src/pages.rs
+msgid "STATUS"
+msgstr "STAN"
+
+#: clients/panel/src/pages.rs
+msgid "PROJECT"
+msgstr "PROJEKT"
+
+#: clients/panel/src/pages.rs
+msgid "VERSION"
+msgstr "WERSJA"
+
+#: clients/panel/src/pages.rs
+msgid "WHEN"
+msgstr "KIEDY"
+
+#: clients/panel/src/pages.rs
+msgid "NUMBER"
+msgstr "NUMER"
+
+#: clients/panel/src/pages.rs
+msgid "WHAT IT DOES"
+msgstr "CO ROBI"
+
+#: clients/panel/src/pages.rs
+msgid "ABOUT"
+msgstr "DOTYCZY"
+
+#: clients/panel/src/view.rs
+msgid "just now"
+msgstr "przed chwilą"
+
+#: clients/panel/src/view.rs
+msgid "{count} min ago"
+msgstr "{count} min temu"
+
+#: clients/panel/src/view.rs
+msgid "{count} h ago"
+msgstr "{count} h temu"
+
+#: clients/panel/src/view.rs
+msgid "1 day ago"
+msgstr "wczoraj"
+
+#: clients/panel/src/view.rs
+msgid "{count} days ago"
+msgstr "{count} dni temu"
+
+#: clients/panel/src/view.rs clients/panel/src/panel/acts.rs
+msgid "done"
+msgstr "gotowe"
+
+#: clients/panel/src/view.rs
+msgid "building"
+msgstr "buduje"
+
+#: clients/panel/src/view.rs
+msgid "queued"
+msgstr "czeka"
+
+#: clients/panel/src/view.rs
+msgid "failed"
+msgstr "błąd"
+
+#: clients/panel/src/view.rs
+msgid "cancelled"
+msgstr "przerwane"
+
+#: clients/panel/src/view.rs
+msgid "builds"
+msgstr "budowania"
+
+#: clients/panel/src/view.rs
+msgid "1 build"
+msgstr "1 budowanie"
+
+#: clients/panel/src/view.rs
+msgid "builds: {count}"
+msgstr "budowania: {count}"
+
+#: clients/panel/src/panel/acts.rs
+msgid "WAITS"
+msgstr "CZEKA"
+
+#: clients/panel/src/panel/acts.rs
+msgid "refused"
+msgstr "odmowa"
+
+#: clients/panel/src/panel/acts.rs
+msgid "too late"
+msgstr "za późno"
+
+#: clients/panel/src/panel/acts.rs
+msgid "FAILED"
+msgstr "BŁĄD"
+
+#: clients/panel/src/panel/acts.rs
+msgid "not known"
+msgstr "nie wiadomo"
+
+#: clients/panel/src/panel/acts.rs
+msgid "give a blocked account its rights back"
+msgstr "oddać prawa zablokowanemu kontu"
+
+#: clients/panel/src/panel/acts.rs
+msgid "block an administrator"
+msgstr "zablokować administratora"
+
+#: clients/panel/src/panel/acts.rs
+msgid "let a plugin or a publisher in"
+msgstr "dopuścić wtyczkę albo wydawcę"
+
+#: clients/panel/src/panel/acts.rs
+msgid "block or remove a plugin or a publisher"
+msgstr "zablokować lub usunąć wtyczkę albo wydawcę"
+
+#: clients/panel/src/panel/acts.rs
+msgid "change the policy"
+msgstr "zmienić zasady"
+
+#: clients/panel/src/panel/acts.rs
+msgid "You have said that you did not ask for the acts of this panel, so it cannot ask you for a day. koval act ask works."
+msgstr "Padła od Ciebie odpowiedź „to nie ja prosiłem” na czynności z tego panelu, więc przez dobę panel nie może o nic prosić. Działa koval act ask."
+
+#: clients/panel/src/panel/acts.rs
+msgid "Three acts of this panel wait for you already. Approve or refuse one first, or wait ten minutes."
+msgstr "Trzy czynności z tego panelu już na Ciebie czekają. Najpierw zatwierdź albo odrzuć jedną z nich, albo odczekaj dziesięć minut."
+
+#: clients/panel/src/panel/acts.rs
+msgid "This panel has asked you for twenty acts within a day. koval act ask works."
+msgstr "Ten panel poprosił Cię już o dwadzieścia czynności w ciągu doby. Działa koval act ask."
+
+#: clients/panel/src/panel/acts.rs
+msgid "KOVAL does not take it in this form."
+msgstr "KOVAL nie przyjmuje tego w takiej postaci."
+
+#: clients/panel/src/panel/acts.rs
+msgid "Your roles do not have this act."
+msgstr "Twoje role nie dają prawa do tej czynności."
+
+#: clients/panel/src/panel/acts.rs
+msgid "Nothing was asked for. {why}"
+msgstr "O nic nie poproszono. {why}"
+
+#: clients/panel/src/panel/acts.rs
+msgid "! ROOT HAS ACTED on the server past the administrators ({count}). Read it"
+msgstr "! ROOT DZIAŁAŁ na serwerze z pominięciem administratorów ({count}). Przeczytaj"
+
+#: clients/panel/src/panel/acts.rs
+msgid "! {number} WAITS for your approval: {what}"
+msgstr "! {number} CZEKA na Twoją zgodę: {what}"
+
+#: clients/panel/src/panel/acts.rs
+msgid "{number} approved and done: {what}"
+msgstr "{number} zatwierdzone i zrobione: {what}"
+
+#: clients/panel/src/panel/acts.rs
+msgid "! {number} FAILED: {what}"
+msgstr "! {number} NIE UDAŁO SIĘ: {what}"
+
+#: clients/panel/src/panel/acts.rs
+msgid "{number} refused: {what}"
+msgstr "{number} odrzucone: {what}"
+
+#: clients/panel/src/panel/acts.rs
+msgid "{number} too late: {what}"
+msgstr "{number} za późno: {what}"
+
+#: clients/panel/src/panel/acts.rs
+msgid "? {number} is over, its end is not known here: {what}"
+msgstr "? {number} po terminie, wynik nieznany: {what}"
+
+#: clients/panel/src/panel/acts.rs
+msgid "{count} more have ended: Approvals"
+msgstr "Zakończonych jest jeszcze {count}: Zgody"
+
+#: clients/panel/src/panel/acts.rs
+msgid "Only koval lists what other programs asked for in your name: koval approve"
+msgstr "O co w Twoim imieniu prosiły inne programy, pokaże tylko: koval approve"
+
+#: clients/panel/src/panel/acts.rs
+msgid "Dangerous acts that you asked for in this panel"
+msgstr "Niebezpieczne czynności, o które prosisz w tym panelu"
+
+#: clients/panel/src/panel/acts.rs
+msgid "None since you signed in."
+msgstr "Od zalogowania żadnej."
+
+#: clients/panel/src/panel/acts.rs
+msgid "An act is dangerous when it gives rights, takes a protection away or destroys something. Any program with your sign-in may ask for one; only you approve it. Only koval lists what other programs asked for in your name: koval approve"
+msgstr "Czynność jest niebezpieczna, gdy daje prawa, zdejmuje ochronę albo coś niszczy. Poprosić o nią może każdy program z Twoim logowaniem, ale zatwierdzasz tylko Ty. O co w Twoim imieniu prosiły inne programy, pokaże tylko: koval approve"
+
+#: clients/panel/src/panel/acts.rs
+msgid "Act {number}: this panel cannot show it"
+msgstr "Czynność {number}: ten panel nie może jej pokazać"
+
+#: clients/panel/src/panel/acts.rs
+msgid ""
+"You are signed in as {who}. Another program asked for this act, or it is over, or it is not yours: KOVAL does not say which.\n"
+"\n"
+"Did you ask for something just now? Then look at it on a computer that you have added:"
+msgstr ""
+"Logowanie: {who}. O tę czynność prosił inny program albo już się skończyła, albo nie jest Twoja: KOVAL nie mówi, co z tego.\n"
+"\n"
+"Przed chwilą była od Ciebie jakaś prośba? Obejrzyj ją na komputerze dodanym do KOVAL-a:"
+
+#: clients/panel/src/panel/acts.rs
+msgid "Has somebody sent you this link, and you asked for nothing? Then do nothing. Opening the link has changed nothing."
+msgstr "Ktoś przysłał Ci ten link, a o nic nie prosisz? Nie rób nic. Otwarcie linku niczego nie zmieniło."
+
+#: clients/panel/src/panel/acts.rs
+msgid "Act {number}"
+msgstr "Czynność {number}"
+
+#: clients/panel/src/panel/acts.rs
+msgid "KOVAL does not answer now. How the act stands is not known."
+msgstr "KOVAL teraz nie odpowiada. Nie wiadomo, co z tą czynnością."
+
+#: clients/panel/src/panel/acts.rs
+msgid "This screen goes on asking by itself. Opening a link changes nothing."
+msgstr "Ten ekran sam pyta dalej. Otwarcie linku niczego nie zmienia."
+
+#: clients/panel/src/panel/acts.rs
+msgid "What it does: {what} ({act})"
+msgstr "Co robi:      {what} ({act})"
+
+#: clients/panel/src/panel/acts.rs
+msgid "About:        {about}"
+msgstr "Dotyczy:      {about}"
+
+#: clients/panel/src/panel/acts.rs
+msgid "Asked for:    by this panel, not in this session"
+msgstr "Prośba:       z tego panelu, ale nie z tej sesji"
+
+#: clients/panel/src/panel/acts.rs
+msgid "Asked for:    here, {when}"
+msgstr "Prośba:       stąd, {when}"
+
+#: clients/panel/src/panel/acts.rs
+msgid "! Act {number}: NOTHING HAS HAPPENED YET"
+msgstr "! Czynność {number}: JESZCZE NIC SIĘ NIE STAŁO"
+
+#: clients/panel/src/panel/acts.rs
+msgid "You have added no computer to KOVAL, and without one you cannot approve anything: koval computer add"
+msgstr "Nie masz w KOVAL-u żadnego dodanego komputera, a bez niego niczego nie zatwierdzisz: koval computer add"
+
+#: clients/panel/src/panel/acts.rs
+msgid "koval takes the full text from the server itself, asks for the word in it and for the password of your key, and signs. This panel has no key of yours and signs nothing for you. The act waits 10 minutes, a little longer once you have opened its text. This screen sees the end by itself."
+msgstr "koval sam bierze z serwera pełny tekst, pyta o słowo z niego i o hasło Twojego klucza, i podpisuje. Ten panel nie ma żadnego Twojego klucza i niczego za Ciebie nie podpisze. Czynność czeka 10 minut, trochę dłużej, gdy otworzysz jej tekst. Koniec zobaczysz tu bez odświeżania."
+
+#: clients/panel/src/panel/acts.rs
+msgid "Approve or refuse it on a computer that you have added:"
+msgstr "Zatwierdź albo odrzuć na komputerze dodanym do KOVAL-a:"
+
+#: clients/panel/src/panel/acts.rs
+msgid "Act {number}: approved, and it is done"
+msgstr "Czynność {number}: zatwierdzona i zrobiona"
+
+#: clients/panel/src/panel/acts.rs
+msgid "You approved it, and KOVAL did it."
+msgstr "Jest Twoja zgoda i KOVAL to zrobił."
+
+#: clients/panel/src/panel/acts.rs
+msgid "Act {number}: refused"
+msgstr "Czynność {number}: odmowa"
+
+#: clients/panel/src/panel/acts.rs
+msgid "Nothing has happened."
+msgstr "Nic się nie stało."
+
+#: clients/panel/src/panel/acts.rs
+msgid "Act {number}: too late"
+msgstr "Czynność {number}: za późno"
+
+#: clients/panel/src/panel/acts.rs
+msgid "Its time is over, or the server was restarted. Nothing has happened. If you still want it, ask for it again."
+msgstr "Minął jej czas albo serwer uruchomiono ponownie. Nic się nie stało. Jeśli nadal tego chcesz, poproś jeszcze raz."
+
+#: clients/panel/src/panel/acts.rs
+msgid "? Act {number}: over, and its end is not known here"
+msgstr "? Czynność {number}: po terminie, wynik nieznany"
+
+#: clients/panel/src/panel/acts.rs
+msgid "KOVAL tells how an act ended for an hour, and that is past. It may have been approved AND DONE. The event log says what happened."
+msgstr "KOVAL mówi o wyniku czynności przez godzinę, a ta już minęła. Mogła zostać zatwierdzona I ZROBIONA. Co się stało, mówi dziennik zdarzeń."
+
+#: clients/panel/src/panel/acts.rs
+msgid "! Act {number}: FAILED"
+msgstr "! Czynność {number}: NIE UDAŁO SIĘ"
+
+#: clients/panel/src/panel/acts.rs
+msgid "It was approved, but KOVAL could not do it. Nothing was changed, and it is not tried again. If you still want it, ask for it again."
+msgstr "Była zgoda, ale KOVAL nie mógł tego zrobić. Nic się nie zmieniło i KOVAL nie spróbuje ponownie. Jeśli nadal tego chcesz, poproś jeszcze raz."
+
 #: clients/panel/src/panel/guard.rs
 msgid "MALICIOUS"
 msgstr "ZŁOŚLIWY"
@@ -125,14 +499,6 @@ msgid "Guard: known vulnerabilities"
 msgstr "Guard: znane podatności"
 
 #: clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
-msgid "< Builds"
-msgstr "< Zlecenia"
-
-#: clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
-msgid "Refresh"
-msgstr "Odśwież"
-
-#: clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
 msgid "< Back"
 msgstr "< Wróć"
 
@@ -192,7 +558,7 @@ msgstr "Nie udało się odczytać jednego z obrazów budowania serwera: koval gu
 msgid "The server's build images could NOT be compared completely: koval guard status."
 msgstr "NIE udało się w pełni porównać obrazów budowania serwera: koval guard status."
 
-#: clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
+#: clients/panel/src/panel/guard.rs clients/panel/src/panel/root.rs clients/panel/src/panel/account/events.rs
 msgid "Loading..."
 msgstr "Wczytuję..."
 
@@ -320,6 +686,122 @@ msgstr "Ostrzeżenie NIE zostało dozwolone"
 msgid "Your roles do not have the right guard.allow; ask an administrator of the server. (KV-G0003)"
 msgstr "Twoje role nie mają uprawnienia guard.allow; poproś administratora serwera. (KV-G0003)"
 
+#: clients/panel/src/panel/page.rs
+msgid "Page {page} of {all}."
+msgstr "Strona {page} z {all}."
+
+#: clients/panel/src/panel/page.rs
+msgid "KOVAL does not answer ({code}). Nothing is known about what it did; try again."
+msgstr "KOVAL nie odpowiada ({code}). Nie wiadomo, co zrobił; spróbuj ponownie."
+
+#: clients/panel/src/panel/page.rs
+msgid "KOVAL gave an answer that this panel does not understand ({code})."
+msgstr "KOVAL odpowiedział czymś, czego ten panel nie rozumie ({code})."
+
+#: clients/panel/src/panel/page.rs
+msgid "Too many requests ({code}). Wait a minute and try again."
+msgstr "Za dużo zapytań ({code}). Odczekaj minutę i spróbuj ponownie."
+
+#: clients/panel/src/panel/page.rs
+msgid "Your login may not do this ({code})."
+msgstr "Twoje logowanie nie ma do tego prawa ({code})."
+
+#: clients/panel/src/panel/page.rs
+msgid "Nothing was done: KOVAL cannot write its event log ({code}). Tell the administrator of the server."
+msgstr "Nic nie zrobiono: KOVAL nie może pisać w dzienniku zdarzeń ({code}). Powiedz administratorowi serwera."
+
+#: clients/panel/src/panel/page.rs
+msgid "KOVAL says: {message} ({code})"
+msgstr "KOVAL odpowiada: {message} ({code})"
+
+#: clients/panel/src/panel/root.rs
+msgid ""
+"The list of the release {release} let these in, and no person read their texts:\n"
+"{names}\n"
+"\n"
+"That is usual after an installation or an update. Was there none? Then ask who has root on the server."
+msgstr ""
+"Dopuściła je lista wydania {release}, żaden człowiek nie czytał ich tekstów:\n"
+"{names}\n"
+"\n"
+"Tak jest po każdej instalacji i aktualizacji. Żadnej nie było? Zapytaj, kto ma roota na serwerze."
+
+#: clients/panel/src/panel/root.rs
+msgid "sudo gave the name {name}; that is a claim, because root can write any name there."
+msgstr "sudo podało nazwę {name}; to tylko deklaracja, bo root może tam wpisać cokolwiek."
+
+#: clients/panel/src/panel/root.rs
+msgid "sudo gave no name."
+msgstr "sudo nie podało nazwy."
+
+#: clients/panel/src/panel/root.rs
+msgid "What root did on the server"
+msgstr "Co root zrobił na serwerze"
+
+#: clients/panel/src/panel/root.rs
+msgid "Root has done nothing on this server past the administrators."
+msgstr "Root nic tu nie zrobił z pominięciem administratorów."
+
+#: clients/panel/src/panel/root.rs
+msgid "Root has done nothing here that you have not seen."
+msgstr "Nic nowego: wszystko, co zrobił tu root, masz już przeczytane."
+
+#: clients/panel/src/panel/root.rs
+msgid "Root is whoever has all rights on the server itself. Root can do dangerous acts without the approval of a person; each one is told to every administrator, also when the panel was not running."
+msgstr "Root to ktoś, kto na samym serwerze może wszystko. Niebezpieczne czynności robi bez niczyjej zgody, ale o każdej dowiaduje się każdy administrator, także gdy panel nie działał."
+
+#: clients/panel/src/panel/root.rs
+msgid "{number} of {all}"
+msgstr "{number} z {all}"
+
+#: clients/panel/src/panel/root.rs
+msgid "{when}  by the list of a release: {count}"
+msgstr "{when}  z listy wydania: {count}"
+
+#: clients/panel/src/panel/root.rs
+msgid "! {when}  ROOT ON THE SERVER: {act}  {name}"
+msgstr "! {when}  ROOT NA SERWERZE: {act}  {name}"
+
+#: clients/panel/src/panel/root.rs
+msgid "It is told again. You have added a computer, so only it can put this away; nobody who took your sign-in can hide it from you: koval unlock, then koval admin root"
+msgstr "Zobaczysz to ponownie. Masz dodany komputer, więc tylko z niego można to odłożyć; kto ukradnie logowanie, nie ukryje tego przed Tobą: koval unlock, potem koval admin root"
+
+#: clients/panel/src/panel/root.rs
+msgid "Read it to the end; then you can put it away."
+msgstr "Przeczytaj do końca, potem można to odłożyć."
+
+#: clients/panel/src/panel/root.rs
+msgid "Not put away: {why}"
+msgstr "Nie odłożono: {why}"
+
+#: clients/panel/src/panel/server.rs
+msgid "who has signed in; take access away, give it back"
+msgstr "kto się logował; odebrać dostęp, oddać dostęp"
+
+#: clients/panel/src/panel/server.rs
+msgid "Approvals"
+msgstr "Zgody"
+
+#: clients/panel/src/panel/server.rs
+msgid "dangerous acts that you asked for and nobody has approved yet"
+msgstr "niebezpieczne czynności, które czekają na Twoje „tak”"
+
+#: clients/panel/src/panel/server.rs
+msgid "Event log"
+msgstr "Dziennik zdarzeń"
+
+#: clients/panel/src/panel/server.rs
+msgid "who did what, and what was refused"
+msgstr "kto co zrobił i czego odmówiono"
+
+#: clients/panel/src/panel/server.rs
+msgid "Root's acts"
+msgstr "Czyny roota"
+
+#: clients/panel/src/panel/server.rs
+msgid "what root did on the server past the administrators"
+msgstr "co root zrobił na serwerze z pominięciem administratorów"
+
 #: clients/panel/src/panel/account/events.rs
 msgid "not understood: {word}. Write for example: person=7 result=refused since=2h event=sign.in job=<id>"
 msgstr "nie rozumiem: {word}. Napisz na przykład: person=7 result=refused since=2h event=sign.in job=<id>"
@@ -329,16 +811,8 @@ msgid "< Build"
 msgstr "< Zlecenie"
 
 #: clients/panel/src/panel/account/events.rs
-msgid "Later"
-msgstr "Późniejsze"
-
-#: clients/panel/src/panel/account/events.rs
 msgid "Older"
 msgstr "Starsze"
-
-#: clients/panel/src/panel/account/events.rs
-msgid "Earlier"
-msgstr "Wcześniejsze"
 
 #: clients/panel/src/panel/account/events.rs
 msgid "Newer"

@@ -73,7 +73,7 @@ fn asked(r: &Rig) -> Vec<String> {
 async fn an_administrator_reads_searches_and_turns_pages() {
     let r = rig(true).await;
     let s = r.login(1, "alice").await;
-    assert_eq!((&s["audits"], &s["audits_only"]), (&json!(true), &json!(false)));
+    assert_eq!((&s["audits"], &s["serves"]), (&json!(true), &json!(true)));
     let s = r.click(1, "evlog", json!({})).await;
     assert_eq!((&s["screen"], &s["ev_view"], &s["ev_mode"], &s["error"]), (&json!("events"), &json!("list"), &json!("all"), &json!("")));
     assert_eq!(asked(&r), ["GET /admin/events?limit=50&foreign=1"]);
@@ -164,7 +164,7 @@ async fn the_owner_of_a_build_reads_its_events() {
 async fn without_the_right_there_is_no_log_of_everybody() {
     let r = rig(true).await;
     let s = r.login(2, "bob").await;
-    assert_eq!((&s["audits"], &s["audits_only"]), (&json!(false), &json!(false)));
+    assert_eq!((&s["audits"], &s["serves"]), (&json!(false), &json!(false)));
     let s = r.click(2, "evlog", json!({})).await;
     assert_eq!((&s["ev_view"], &s["ev_rows"]), (&json!("denied"), &json!([])));
     assert!(s["error"].as_str().unwrap().contains("audit.read"));
@@ -172,14 +172,14 @@ async fn without_the_right_there_is_no_log_of_everybody() {
         assert_ne!(r.click(2, a, json!({"ev_filter": "person=7"})).await["ev_view"], "list", "{a}");
     }
     assert!(asked(&r).is_empty(), "KOVAL was not even asked");
-    // Somebody who audits and administers nothing has the entry on the list of builds.
+    // Somebody who audits and administers nothing has the entry under Server.
     let s = r.login(3, "audrey").await;
-    assert_eq!((&s["is_admin"], &s["audits_only"]), (&json!(false), &json!(true)));
+    assert_eq!((&s["is_admin"], &s["serves"]), (&json!(false), &json!(true)));
     assert_eq!(r.click(3, "evlog", json!({})).await["ev_view"], "list");
     // The right is taken away meanwhile: nothing of the log stays on the page.
     *r.world.demoted.lock().unwrap() = true;
     let s = r.click(3, "ev_refresh", json!({})).await;
-    assert_eq!((&s["ev_view"], &s["ev_rows"], &s["audits_only"]), (&json!("denied"), &json!([]), &json!(false)));
+    assert_eq!((&s["ev_view"], &s["ev_rows"], &s["audits"]), (&json!("denied"), &json!([]), &json!(false)));
 }
 
 #[tokio::test]
@@ -210,8 +210,6 @@ async fn every_trouble_has_its_words_and_a_logout_leaves_nothing() {
     for key in ["ev_rows", "ev_facts", "ev_what", "ev_filter", "ev_head", "ev_note"] {
         assert!(s[key] == "" || s[key] == json!([]), "{key}: {}", s[key]);
     }
-    // OxiTerm takes at most 100 keys in one patch.
-    assert!(super::super::panel::logged_out("").len() + 12 <= 100, "{}", super::super::panel::logged_out("").len());
 }
 
 #[tokio::test]

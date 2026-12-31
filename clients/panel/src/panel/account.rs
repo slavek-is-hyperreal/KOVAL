@@ -2,6 +2,7 @@
 //! it through koval-client and keeps no webhook secret.
 
 use super::{blocking, Panel, Res, Session};
+use crate::api::Refusal;
 use crate::view::{self, clean, patch, Patch};
 use koval_client::{ApiClient, ErrorCode, KovalError, StaticToken};
 use schema::{TokenRecord, WebhookRecord};
@@ -22,20 +23,23 @@ fn plain_row(id: i64, cells: &[String]) -> serde_json::Value {
 }
 
 #[derive(Clone, Copy, PartialEq, Default)]
-enum Screen {
+pub(super) enum Screen {
     #[default]
     Builds,
     Webhooks,
     Tokens,
     Install,
     Events,
+    Server,
+    Acts,
+    Root,
 }
 
 /// What the panel remembers of these screens for one session.
 #[derive(Default)]
 pub(super) struct State {
-    screen: Screen,
-    admin: bool,
+    pub screen: Screen,
+    pub admin: bool,
     /// May read everybody's event log.
     audits: bool,
     log: events::Shown,
@@ -51,6 +55,8 @@ pub(super) struct State {
     sure: bool,
     /// A change is on its way to KOVAL.
     pub busy: bool,
+    /// The account that only an act can block, with its name.
+    needs_act: Option<(i64, String)>,
     /// How a change ended after the user had left; told again on the account list.
     notice: Option<String>,
 }
@@ -63,6 +69,10 @@ impl State {
     pub fn auditing(mut self, audits: bool) -> Self {
         self.audits = audits;
         self
+    }
+
+    pub fn audits(&self) -> bool {
+        self.audits
     }
 
     /// The language of the screens that have two.
@@ -95,7 +105,7 @@ pub(super) fn empty() -> Patch {
 
 pub(super) fn is_action(a: &str) -> bool {
     matches!(a, "webhooks" | "wh_new" | "wh_add" | "wh_back" | "wh_delete" | "wh_delete_yes"
-        | "tokens" | "tk_back" | "tk_revoke" | "tk_revoke_yes" | "tk_restore"
+        | "tokens" | "tk_back" | "tk_revoke" | "tk_revoke_yes" | "tk_restore" | "tk_ask"
         | "install" | "ic_here" | "ic_make" | "ic_back" | "ic_withdraw" | "ic_withdraw_yes")
         || a.starts_with("ic_pick:")
         || events::is_action(a)
@@ -106,7 +116,7 @@ pub(super) fn is_action(a: &str) -> bool {
 /// Actions that change something in KOVAL: one at a time, so that a second press neither repeats one nor
 /// hides the answer to the first.
 pub(super) fn changes(a: &str) -> bool {
-    matches!(a, "wh_add" | "wh_delete_yes" | "tk_revoke_yes" | "tk_restore" | "ic_here" | "ic_make" | "ic_withdraw_yes")
+    matches!(a, "wh_add" | "wh_delete_yes" | "tk_revoke_yes" | "tk_restore" | "tk_ask" | "ic_here" | "ic_make" | "ic_withdraw_yes")
 }
 
 /// Marks a change in progress until dropped, also when the request is given up.
@@ -145,7 +155,7 @@ pub(super) fn plain(e: KovalError) -> KovalError {
 }
 
 impl Session {
-    fn nav(&self) -> u64 {
+    pub(super) fn nav(&self) -> u64 {
         self.inner.lock().unwrap().nav
     }
 }
@@ -157,7 +167,13 @@ impl Panel {
         let url = self.koval.base().to_string();
         let unwritten = Arc::<std::sync::atomic::AtomicBool>::default();
         let flag = unwritten.clone();
-        let got = blocking(move || f(&ApiClient::new(Some(url), &StaticToken(Some(token)))?.noting(flag))).await.map_err(plain);
+        let signer = self.signer(s);
+        let got = blocking(move || {
+            let c = ApiClient::new(Some(url), &StaticToken(Some(token)))?.noting(flag);
+            f(&if let Some(key) = signer { c.signed_by(key) } else { c })
+        })
+        .await
+        .map_err(plain);
         if unwritten.load(std::sync::atomic::Ordering::Relaxed) {
             s.inner.lock().unwrap().account.unwritten = true;
         }
@@ -187,6 +203,10 @@ impl Panel {
             "tk_revoke" => Ok(Self::make_sure(s, "tk_view")),
             "tk_revoke_yes" => Ok(self.change_token(s, false).await),
             "tk_restore" => Ok(self.change_token(s, true).await),
+            "tk_ask" => {
+                let Some((id, name)) = s.inner.lock().unwrap().account.needs_act.take() else { return Ok(Patch::new()) };
+                Ok(self.ask_act(s, "admin.lock", &id.to_string(), serde_json::json!({}), format!("{name} (id {id})")).await)
+            }
             a => Ok(match (a.split_once(':'), a.starts_with("wh_")) {
                 (Some((_, id)), true) => Self::pick_webhook(s, id),
                 (Some((_, id)), false) => Self::pick_token(s, id),
@@ -262,7 +282,7 @@ impl Panel {
 
     /// Enters a screen: everything typed or shown before is gone, the page says "Loading..." and the
     /// session is watched instead of the build list. False: the session no longer exists.
-    async fn enter_screen(self: &Arc<Self>, s: &Arc<Session>, screen: Screen, mut p: Patch) -> bool {
+    pub(super) async fn enter_screen(self: &Arc<Self>, s: &Arc<Session>, screen: Screen, mut p: Patch) -> bool {
         {
             let mut i = s.inner.lock().unwrap();
             i.account.screen = screen;
@@ -425,23 +445,37 @@ impl Panel {
         let nav = s.nav();
         let got = {
             let _busy = Busy::new(s);
-            self.ask(s, move |c| if restore { c.restore_token(id) } else { c.delete_token(id) }).await
+            if restore { self.ask(s, move |c| c.restore_token(id)).await.map_err(Refusal::from) } else { self.block(s, id).await }
         };
         if s.nav() != nav {
-            let Err(e) = got else { return Patch::new() };
+            let Err(Refusal { e, .. }) = got else { return Patch::new() };
             let what = if restore { "The account was not restored" } else { "The account was NOT blocked" };
             s.inner.lock().unwrap().account.notice = Some(format!("{what}: {}", clean(&e.message, 250)));
             return self.late(s, what, &e);
         }
         match got {
             Ok(()) => self.open_tokens(s, if restore { "Restored: the account can use KOVAL again." } else { "Revoked." }).await,
-            Err(e) if e.code == ErrorCode::Forbidden => Self::denied(s),
-            Err(e) => {
+            Err(no) if no.e.code == ErrorCode::Forbidden => Self::denied(s),
+            Err(Refusal { e, reason, .. }) => {
                 let mut p = view::cleared();
                 p.extend(self.failed(s, &e));
                 p.entry("tk_view").or_insert_with(|| "list".into());
+                // The server names the act that does it; asking gives nothing yet.
+                if reason == "admin_lock" {
+                    let mut i = s.inner.lock().unwrap();
+                    let name = i.account.tokens.iter().find(|t| t.id == id).map(|t| clean(&t.name, 40)).unwrap_or_default();
+                    i.account.needs_act = Some((id, name));
+                    p.insert("tk_can".into(), "ask".into());
+                }
                 p
             }
         }
+    }
+
+    async fn block(&self, s: &Session, id: i64) -> Result<(), Refusal> {
+        let token = self.token(s).await?;
+        let (_, unwritten) = self.koval.act(self.signer(s).as_deref(), &token, reqwest::Method::DELETE, &format!("/admin/tokens/{id}"), None).await.map_err(|no| Refusal { e: Box::new(plain(*no.e)), ..no })?;
+        s.inner.lock().unwrap().account.unwritten |= unwritten;
+        Ok(())
     }
 }

@@ -51,7 +51,7 @@ pub(super) fn is_action(a: &str) -> bool {
 /// This screen without anything on it.
 pub(super) fn empty() -> Patch {
     patch! {
-        "audits" => false, "audits_only" => false, "log_warn" => "", "ev_rows" => NONE, "ev_view" => "", "ev_note" => "", "ev_warn" => "",
+        "audits" => false, "log_warn" => "", "ev_rows" => NONE, "ev_view" => "", "ev_note" => "", "ev_warn" => "",
         "ev_head" => "", "ev_filter" => "", "ev_what" => "", "ev_facts" => "", "ev_said" => "",
     }
 }
@@ -302,7 +302,7 @@ impl Panel {
             *l = Shown { lang: l.lang, ..Shown::default() };
             let mut p = l.labels();
             p.extend(patch! {
-                "screen" => "events", "ev_view" => "denied", "ev_rows" => NONE, "ev_what" => "", "ev_facts" => "", "ev_note" => "", "ev_warn" => "", "audits" => false, "audits_only" => false,
+                "screen" => "events", "ev_view" => "denied", "ev_rows" => NONE, "ev_what" => "", "ev_facts" => "", "ev_note" => "", "ev_warn" => "", "audits" => false,
                 "error" => l.say(text!("Your login may not read the event log of everybody (the right audit.read). What happened to a build of yours stands on its page.")),
             });
             p

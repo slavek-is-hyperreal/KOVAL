@@ -1,0 +1,30 @@
+
+  <!-- ==== the server, approvals, root's acts, plugins, computers, reports: one sheet (panel/page.rs) ==== -->
+  <box bind-show="x_view" style="flex-direction: column; height: 20; padding-top: 1; padding-left: 1; padding-right: 1;">
+    <text class="head" bind-show="x_head" bind-state="x_head" style="wrap: word;"> </text>
+    <text class="err" bind-show="x_bad" bind-state="x_bad" style="wrap: word;"> </text>
+    <text class="err" bind-show="error" bind-state="error" style="wrap: word;"> </text>
+    <text class="wait" bind-show="log_warn" bind-state="log_warn" style="wrap: word;"> </text>
+    <table rows="x_rows" row-action="x_pick" bind-show="x_table=menu" max-col="60" style="width: 78; margin-top: 1;">
+      <tr><th width="16"> </th><th width="60"> </th></tr>
+    </table>
+    <table rows="x_rows" row-action="x_pick" bind-show="x_table=acts" max-col="46" style="width: 78; height: 9; overflow-y: auto; margin-top: 1;">
+      <tr><th width="9">@h_state@</th><th width="8">@h_number@</th><th width="38">@h_act@</th><th>@h_about@</th></tr>
+    </table>
+    <text class="logt" bind-show="x_text" bind-state="x_text" style="margin-top: 1;"> </text>
+    <text class="big" bind-show="x_big" bind-state="x_big" style="margin-top: 1; margin-left: 3;"> </text>
+    <text class="dim2" bind-show="x_note" bind-state="x_note" style="wrap: word; margin-top: 1;"> </text>
+  </box>
+  <box bind-show="x_view" style="flex-direction: row; height: 3; padding-left: 1;">
+    <box class="btn" bind-show="x_can=home" event-htmx="builds"><text class="txt">@builds@</text></box>
+    <box class="btn" bind-show="x_can=server" event-htmx="server"><text class="txt">@to_server@</text></box>
+    <box class="btn" bind-show="x_can=acts" event-htmx="acts"><text class="txt">@to_acts@</text></box>
+    <box class="btn" bind-show="x_can=prev" event-htmx="x_prev"><text class="txt">@prev@</text></box>
+    <box class="btn" bind-show="x_can=next" event-htmx="x_next"><text class="txt">@next@</text></box>
+    <box class="btn" bind-show="x_can=before" event-htmx="x_before"><text class="txt">@before@</text></box>
+    <box class="btn" bind-show="x_can=after" event-htmx="x_after"><text class="txt">@after@</text></box>
+    <box class="btn" bind-show="x_can=refresh" event-htmx="x_refresh"><text class="txt">@refresh@</text></box>
+    <box class="btn" bind-show="x_can=history" event-htmx="x_history"><text class="txt">@history@</text></box>
+    <box class="btn-main" bind-show="x_can=seen" event-htmx="x_seen"><text class="txt">@seen@</text></box>
+    <text bind-show="x_at=never" bind-state="x_at"> </text>
+  </box>

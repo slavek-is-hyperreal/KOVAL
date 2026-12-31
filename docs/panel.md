@@ -1,7 +1,7 @@
 # Panel (OxiUI)
 
 `koval-panel` is the App Server of KOVAL's panel: OxiTerm (OxiUI) draws the page
-`clients/panel/pages/panel.thtml` in a terminal over SSH or in a browser, and every click
+`panel.thtml` in a terminal over SSH or in a browser, and every click
 that needs data goes to `koval-panel`, which calls KOVAL's API **with the user's
 own token** and answers with a state patch. The page decides nothing.
 
@@ -15,6 +15,9 @@ own token** and answers with a state patch. The page decides nothing.
 | Install on another computer | From a build (its project and ref) or with an address and ref: a one-time code, the time left, the line to type there, the server it must name and a warning (English and Polish). One's own codes and passes with their notes, withdraw with a second confirmation. [api.md](api.md#installing-on-another-computer) |
 | Events of a build | From the page of a build: what happened to it, in order (`GET /build/{id}/events`) |
 | Event log (administrators, and whoever has `audit.read`) | Everybody's lines, newest first, 50 on a page (`GET /admin/events`); a search line; one line with all its fields, and from there the lines of the same person, build or event |
+| Server (administrators, auditors) | The way to Accounts, Approvals, the event log and what root did |
+| Approvals | The dangerous acts that this person asked for in the panel ([frontends.md](frontends.md)): what each does, that nothing has happened yet, the command `koval approve NUMBER`, and how it ended, without a refresh. The panel signs nothing for a person |
+| What root did | Each act of root past the administrators ([emergency.md](emergency.md)), whole, page by page; those of one release as one entry. It can be put away only after its last page was on the screen; whoever has added a computer puts it away there (`koval unlock`, `koval admin root`) |
 | Accounts (administrators) | The users and service accounts that have signed in, and a live break-glass token (`GET /admin/tokens`): block with a second confirmation, restore a blocked account |
 
 Webhooks and accounts are loaded when the screen is opened, after a change and on `Refresh`; they are not
@@ -38,6 +41,21 @@ Rules (from [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server)), and wh
   to start without one of at least 16 characters.
 - A signed-in session without input for 8 hours is logged out.
 
+## What waits for you
+
+Above the list of builds stand, one line each: acts of root that this person has not seen, acts that wait for their
+approval, and how others ended, until the person has opened them. A line opens its screen.
+
+- **A link `?act=NUMBER`** (six digits, given on by OxiTerm) is looked up after the sign-in and starts nothing. For the number of
+  another person, of another program or of an act that is over the panel says the same, because KOVAL does.
+- KOVAL tells how an act ended for an hour. After that the panel says that the end is not known, never that nothing happened.
+- What other programs asked for in a person's name KOVAL tells only to a program with a key of its own; the panel names `koval approve`.
+- `Polski` / `English` in the top line changes the language of the screens that have two; the older ones (one build, webhooks, install
+  codes, accounts) are English.
+
+The page is made from `clients/panel/pages/panel.thtml` and `more.thtml` by `koval-panel pages`: `@name@` is a label, once in each language
+(`src/pages.rs`), so the two files alone are no page.
+
 ## Webhooks and accounts
 
 **Who and when.** A person whose CI or chat should hear that a build ended adds a webhook once, then comes back
@@ -58,8 +76,8 @@ machines are added at the identity provider, not here.
 ## The event log
 
 **Who and when.** Somebody whose build failed or was cancelled wants to know what happened and when. An administrator, or an auditor who
-administers nothing, looks for one thing: who did this, what was refused last night. The entry is on `Accounts`; for an auditor
-on the list of builds.
+administers nothing, looks for one thing: who did this, what was refused last night. The entry is under
+`Server`.
 
 The search line takes `person=7 result=refused since=2h event=sign.in job=<id> plugin=<id> until=2026-12-25`, or only the values. What is
 not understood is said and nothing is asked. The sentences are the same as in `koval log`; `Polski` / `English` changes the
@@ -117,7 +135,7 @@ Needs an OxiTerm with the `<table>` element (OxiUI stage U.Table, December 2026)
 - Logins are kept in memory: restarting `koval-panel` logs everyone out.
 - The page of a build does not show its `build_metadata`, the build's warnings included
   (`koval job status --json` has them).
-- No build can be started from the panel yet; no personas; the only administrator screens are Accounts and Event log.
+- No build can be started from the panel yet; no personas; the administrator screens are those under Server.
   An administrator, too, sees only their own builds here; those of others: `koval job list --all`.
 - A webhook or account list shows at most 200 rows (`koval webhook list`, `koval token list` show all).
 - The webhook and account screens are checked by tests against a fake KOVAL and fake OxiTerm, and the page by

@@ -2,8 +2,10 @@
 //! pushes into OxiTerm sessions.
 
 use koval_client::answer::{too_large, Limit, DOCUMENT, LOG, ONE};
-use koval_client::client::check_job_id;
+use koval_client::client::{check_job_id, Both, Signer};
 use koval_client::{ErrorCode, JobStatusView, KovalError};
+use koval_provenance::digest::sha384;
+use schema::JobSummary;
 use serde::de::DeserializeOwned;
 use std::time::Duration;
 
@@ -112,6 +114,52 @@ impl Koval {
         }
     }
 
+    /// One's own builds, and how many acts of root this person has not seen: no
+    /// word of it means none.
+    pub async fn jobs(&self, token: &str) -> Result<(Vec<JobSummary>, u64), KovalError> {
+        let r = check(self.http.get(format!("{}/jobs", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await?;
+        let unseen = r.headers().get("koval-root-acts").and_then(|v| v.to_str().ok()?.parse().ok()).unwrap_or(0);
+        let body = whole(r, ONE).await?;
+        serde_json::from_slice(&body).map(|jobs| (jobs, unseen)).map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("unexpected answer: {e}")))
+    }
+
+    /// A call whose refusal has a word for programs (`docs/frontends.md`), signed when there is a key.
+    /// `path` holds a number that was looked at. Also given: whether KOVAL
+    /// could not write it into its log.
+    pub async fn act(&self, signer: Option<&dyn Signer>, token: &str, method: reqwest::Method, path: &str, body: Option<&serde_json::Value>) -> Result<(serde_json::Value, bool), Refusal> {
+        let bytes = body.map(|b| b.to_string()).unwrap_or_default();
+        let proof = match signer {
+            Some(s) => s.sign(method.as_str(), path, sha384(bytes.as_bytes()), sha384(token.as_bytes()))?,
+            None => None,
+        };
+        let mut r = self.http.request(method, format!("{}{path}", self.base)).bearer_auth(token).timeout(TIMEOUT);
+        if let Some(p) = proof {
+            r = r.header(koval_provenance::proof::HEADER, p);
+        }
+        if body.is_some() {
+            r = r.header("content-type", "application/json").body(bytes);
+        }
+        let r = r.send().await.map_err(net)?;
+        if r.status().is_success() {
+            let unwritten = koval_client::events::not_written(r.headers());
+            let body = whole(r, DOCUMENT).await?;
+            // 204
+            if body.is_empty() {
+                return Ok((serde_json::Value::Null, unwritten));
+            }
+            return serde_json::from_slice(&body).map(|v| (v, unwritten)).map_err(|_| Refusal::bad());
+        }
+        let retry = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok());
+        let status = r.status().as_u16();
+        let (text, _) = start(r, DOCUMENT).await;
+        let v: serde_json::Value = serde_json::from_slice(&text).unwrap_or_default();
+        Err(Refusal {
+            reason: v["reason"].as_str().unwrap_or("").to_string(),
+            text: serde_json::from_value(v["text"].clone()).ok(),
+            e: Box::new(KovalError::from_http(status, &String::from_utf8_lossy(&text), retry)),
+        })
+    }
+
     /// The live log (`text/event-stream`), open until the job ends.
     pub async fn log_stream(&self, job: &str, token: &str) -> Result<EventStream, KovalError> {
         let path = job_path(job, "log/stream")?;
@@ -120,6 +168,27 @@ impl Koval {
         let begun = tokio::time::timeout(STREAM_ANSWER, async { check(r.send().await.map_err(net)?).await }).await;
         let resp = begun.map_err(|_| KovalError::new(ErrorCode::Timeout, "KOVAL does not answer: the live log does not begin"))??;
         Ok(EventStream { resp, buf: Vec::new() })
+    }
+}
+
+/// Why KOVAL did not do what an act needs.
+pub struct Refusal {
+    /// The server's word for programs; empty when it gave none.
+    pub reason: String,
+    /// For people, where the server says it in both languages.
+    pub text: Option<Both>,
+    pub e: Box<KovalError>,
+}
+
+impl Refusal {
+    pub fn bad() -> Refusal {
+        KovalError::new(ErrorCode::BadResponse, "unexpected answer from KOVAL").into()
+    }
+}
+
+impl From<KovalError> for Refusal {
+    fn from(e: KovalError) -> Refusal {
+        Refusal { reason: String::new(), text: None, e: Box::new(e) }
     }
 }
 
@@ -193,6 +262,15 @@ impl Oxiterm {
     /// False when the session is gone: the caller drops its tokens. A network
     /// problem is not an answer about the session, so it counts as alive.
     pub async fn push(&self, session: u64, patch: &Patch) -> bool {
+        for part in crate::view::parts(patch) {
+            if !self.send(session, &part).await {
+                return false;
+            }
+        }
+        true
+    }
+
+    async fn send(&self, session: u64, patch: &Patch) -> bool {
         let r = self.http.post(format!("{}/sessions/{session}/patch", self.base)).bearer_auth(&self.token).json(patch).send().await;
         match r {
             Ok(r) if r.status().as_u16() == 404 => false,
