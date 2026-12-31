@@ -17,6 +17,7 @@ mod computer;
 mod download;
 mod eventlog;
 mod adminplugin;
+mod adminroot;
 mod guard;
 mod help;
 mod helper;
@@ -555,7 +556,7 @@ fn client(config: &Config, tokens: &dyn TokenSource) -> Result<ApiClient, KovalE
 
 /// Without the key of an open part.
 fn unsigned(config: &Config, tokens: &dyn TokenSource) -> Result<ApiClient, KovalError> {
-    Ok(ApiClient::new(config.effective_server_url(), tokens)?.noting(eventlog::UNWRITTEN.clone()))
+    Ok(ApiClient::new(config.effective_server_url(), tokens)?.noting(eventlog::UNWRITTEN.clone()).counting(adminroot::UNSEEN.clone()))
 }
 
 /// Largest hardware profile file read.
@@ -1442,10 +1443,10 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
             }
             Output::Plan(Box::new(plan))
         }
-        Commands::Admin(a) => {
-            let adminplugin::AdminSubcommands::Plugin(p) = a.command;
-            adminplugin::run(client(&config, &tokens)?, p.command)?
-        }
+        Commands::Admin(a) => match a.command {
+            adminplugin::AdminSubcommands::Plugin(p) => adminplugin::run(client(&config, &tokens)?, p.command)?,
+            adminplugin::AdminSubcommands::Root { all } => return adminroot::run(&client(&config, &tokens)?, all, r),
+        },
         Commands::Guard(g) => guard::run(client(&config, &tokens)?, g.command)?.into(),
         Commands::Build { request, wait, output, log } => {
             let after = After { wait, output, log, here: request.profile.is_none(), name: project_name(&request.project) };
@@ -1516,6 +1517,7 @@ fn main() {
         Ok(Some(out)) => {
             renderer.emit(&out);
             eventlog::warn(&renderer);
+            adminroot::warn(&renderer);
             // `plugin check` ends with what it found.
             if let Output::Plugin(done) = &out {
                 std::process::exit(done.exit_code());
@@ -1535,13 +1537,14 @@ fn main() {
                 std::process::exit(done.exit_code());
             }
         }
-        Ok(None) => {}
+        Ok(None) => adminroot::warn(&renderer),
         Err(e) => {
             // The provider does not renew the sign-in: nothing is signed for it.
             if e.code == ErrorCode::LoginRequired {
                 let _ = Config::load().map(|c| helper::lock_all(&c, None));
             }
             renderer.emit_error(&e);
+            adminroot::warn(&renderer);
             std::process::exit(e.exit().code());
         }
     }

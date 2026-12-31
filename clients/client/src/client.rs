@@ -127,6 +127,21 @@ pub struct Both {
     pub pl: String,
 }
 
+/// What root did on the server (`GET /admin/root-acts`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RootAct {
+    pub id: i64,
+    pub at: String,
+    pub act: String,
+    pub name: String,
+    /// `root`, or `release list`.
+    pub by: String,
+    pub release: Option<String>,
+    /// The name that `sudo` gave; whoever is root can write any there.
+    pub sudo_claims: Option<String>,
+    pub text: Both,
+}
+
 /// `POST /acts`: a wish that waits.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AskedAct {
@@ -235,6 +250,7 @@ pub struct ApiClient {
     jobs: &'static str,
     /// The server did something and could not write it into its event log.
     unwritten: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    root_acts: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// A job id as a path and URL segment. In an address `../admin/...` would
@@ -469,7 +485,7 @@ impl ApiClient {
             .timeout(None)
             .build()
             .map_err(|e| KovalError::new(ErrorCode::Network, text!("failed to build HTTP client: {e}", e)))?;
-        Ok(Self { token: digest, signer: None, client, stream_client, server_url: server_url.trim_end_matches('/').to_string(), jobs: "", unwritten: Default::default() })
+        Ok(Self { token: digest, signer: None, client, stream_client, server_url: server_url.trim_end_matches('/').to_string(), jobs: "", unwritten: Default::default(), root_acts: Default::default() })
     }
 
     /// With `all` the job calls reach the jobs of everybody (`/admin/...`):
@@ -483,6 +499,13 @@ impl ApiClient {
     /// event log; one flag may serve several clients.
     pub fn noting(mut self, unwritten: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Self {
         self.unwritten = unwritten;
+        self
+    }
+
+    /// Where to keep how many acts of root this person has not seen yet, as the
+    /// newest answer says.
+    pub fn counting(mut self, root_acts: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
+        self.root_acts = root_acts;
         self
     }
 
@@ -516,7 +539,28 @@ impl ApiClient {
     }
 
     fn send(&self, req: reqwest::blocking::RequestBuilder) -> Result<Response, KovalError> {
-        self.client.execute(self.finished(req)?).map_err(net_err)
+        let resp = self.client.execute(self.finished(req)?).map_err(net_err)?;
+        // Status polls do not carry it: without it nothing new is known.
+        if let Some(unseen) = resp.headers().get("koval-root-acts").and_then(|v| v.to_str().ok()?.parse().ok()) {
+            self.root_acts.store(unseen, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(resp)
+    }
+
+    /// What root did on the server: what this person has not seen yet, or all.
+    pub fn root_acts(&self, all: bool) -> Result<Vec<RootAct>, KovalError> {
+        let mut v: serde_json::Value = self.get(if all { "/admin/root-acts?all=true" } else { "/admin/root-acts" }, LIST)?;
+        read_as(v["acts"].take())
+    }
+
+    /// This person has seen just these. How many are left; `None`: the server
+    /// wants the administrator's part to be open.
+    pub fn root_acts_seen(&self, ids: &[i64]) -> Result<Option<u64>, KovalError> {
+        match self.of_act(self.send(self.client.post(self.url("/admin/root-acts/seen")).json(&serde_json::json!({ "ids": ids })))?)? {
+            Ok(v) => Ok(v["unseen"].as_u64().or(Some(0))),
+            Err((v, _)) if v["reason"] == "part" => Ok(None),
+            Err((_, e)) => Err(e),
+        }
     }
 
     /// Whether a change of this client is missing in the server's event log.

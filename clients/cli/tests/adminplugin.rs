@@ -195,3 +195,52 @@ fn how_a_wish_ended_is_the_exit_code() {
         assert_eq!((o.status.code(), &v["type"], &v["status"]), (Some(exit), &json!("act_ended"), &json!(status)));
     }
 }
+
+/// What root did past the administrators is told after every command, to a
+/// person; and a program that reads it has not shown it to anybody.
+#[test]
+fn acts_of_root_are_told_until_a_person_has_read_them() {
+    let act = |id: i64, more: Value| {
+        let mut a = json!({"id": id, "at": "2026-12-31T10:00:00+00:00", "act": "plugin.authorize", "name": format!("c 0.1.{id}"), "by": "root", "release": null, "sudo_claims": null,
+            "text": {"en": "Authorize the plugin c.\n\nSecond\u{1b}[2J.", "pl": "Dopuść wtyczkę c."}});
+        a.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        a
+    };
+    let acts = json!({"schema": 1, "unseen": 4, "acts": [act(1, json!({"sudo_claims": "sla\u{202e}wek"})), act(2, json!({"by": "release list", "release": "0.1.0"})), act(3, json!({"by": "release list", "release": "0.1.0"})), act(4, json!({}))]});
+    let list = json!({"schema": 1, "plugins": [], "publishers": [], "policy": {"languages": [], "scanners": [], "every_file_scanned": false}});
+    let (s, asked) = server(vec![("GET /admin/root-acts", "200 OK\r\nkoval-root-acts: 4", acts), ("GET /admin/plugins", "200 OK\r\nkoval-root-acts: 4", list)]);
+    for (lang, words) in [("en", ["ATTENTION", "root has acted", "(4)"]), ("pl", ["UWAGA", "root", "(4)"])] {
+        let o = koval(&["admin", "plugin", "list"], &s, lang);
+        let told = String::from_utf8_lossy(&o.stderr).to_string();
+        assert!(words.iter().all(|w| told.contains(w)) && told.contains("koval admin root"), "{told}");
+    }
+    let o = koval(&["admin", "plugin", "list", "--json"], &s, "en");
+    assert!(o.stderr.is_empty(), "{:?}", o.stderr);
+    // Also after a command that ends with an error.
+    let (t, _) = server(vec![("GET /admin/plugins", "404 Not Found\r\nkoval-root-acts: 4", json!({})), ("GET /jobs", "200 OK\r\nkoval-root-acts: 4", json!([]))]);
+    let o = koval(&["admin", "plugin", "show", &digest()], &t, "en");
+    assert!(o.status.code() != Some(0) && String::from_utf8_lossy(&o.stderr).contains("koval admin root"), "{o:?}");
+    let o = koval(&["job", "list"], &t, "en");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("koval admin root"), "{o:?}");
+    let said = out(&koval(&["admin", "root"], &s, "en"));
+    assert!(said.contains("ROOT ON THE SERVER") && said.contains("a claim") && said.contains("    Authorize the plugin c.") && !said.contains(['\u{1b}', '\u{202e}']), "{said}");
+    // What came with one release is one line.
+    assert!(said.lines().any(|l| l.contains("release 0.1.0") && l.contains("c 0.1.2, c 0.1.3")), "{said}");
+    let v: Value = serde_json::from_str(&out(&koval(&["admin", "root", "--json"], &s, "en"))).unwrap();
+    assert_eq!((&v["type"], &v["count"], &v["acts"][1]["by"]), (&json!("root_acts"), &json!(4), &json!("release list")));
+    out(&koval(&["admin", "root", "--all"], &s, "en"));
+    assert!(asked.lock().unwrap().iter().all(|a| a.0.starts_with("GET")), "no terminal, so nobody has seen anything");
+}
+
+/// Polls of a status do not carry the number: they must not wipe it out.
+#[test]
+fn an_answer_that_says_nothing_of_root_changes_nothing() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let job = "00000000-0000-0000-0000-000000000001";
+    let (s, _) = server(vec![("GET /jobs", "200 OK\r\nkoval-root-acts: 4", json!([])), ("GET /build", "200 OK", json!({}))]);
+    let count = Arc::new(AtomicU64::new(0));
+    let api = koval_client::ApiClient::new(Some(s), &koval_client::StaticToken(Some("t".into()))).unwrap().counting(count.clone());
+    api.list_jobs().unwrap();
+    let _ = api.job_status(job);
+    assert_eq!(count.load(Ordering::Relaxed), 4);
+}

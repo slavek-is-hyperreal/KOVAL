@@ -226,6 +226,38 @@ msgstr "  ... i jeszcze {count} rodzaju {kind}"
 msgid "Builds it took part in (at most 200): {count}"
 msgstr "Budowania, w których brała udział (najwyżej 200): {count}"
 
+#: clients/cli/src/adminroot.rs
+msgid "Note:"
+msgstr "Uwaga:"
+
+#: clients/cli/src/adminroot.rs
+msgid "this is shown again until you read it with the administrator's part open: koval unlock, then koval admin root. So nobody who only has your sign-in can hide it from you."
+msgstr "to będzie widać dalej, dopóki nie przeczytasz tego z otwartą częścią administratora: koval unlock, potem koval admin root. Dzięki temu nikt, kto ma tylko Twoje logowanie, nie ukryje tego przed Tobą."
+
+#: clients/cli/src/adminroot.rs
+msgid "ATTENTION:"
+msgstr "UWAGA:"
+
+#: clients/cli/src/adminroot.rs
+msgid "root has acted on the server past the administrators ({count}), and you have not seen it yet: koval admin root"
+msgstr "root działał na serwerze z pominięciem administratorów ({count}), a Ty jeszcze tego nie widziałeś(-aś): koval admin root"
+
+#: clients/cli/src/adminroot.rs
+msgid "Root has done nothing here that you have not seen. All of it: koval admin root --all\n"
+msgstr "Nie ma tu niczego od roota, czego jeszcze nie widziałeś(-aś). Wszystko: koval admin root --all\n"
+
+#: clients/cli/src/adminroot.rs
+msgid "{at}  by the list of the release {release}: {names}\n"
+msgstr "{at}  według listy wydania {release}: {names}\n"
+
+#: clients/cli/src/adminroot.rs
+msgid "{at}  {act}  {name}, by ROOT ON THE SERVER; sudo says {sudo} (a claim)"
+msgstr "{at}  {act}  {name}, zrobił ROOT NA SERWERZE; sudo podaje {sudo} (niepotwierdzone)"
+
+#: clients/cli/src/adminroot.rs
+msgid "{at}  {act}  {name}, by ROOT ON THE SERVER"
+msgstr "{at}  {act}  {name}, zrobił ROOT NA SERWERZE"
+
 #: clients/cli/src/approve.rs
 msgid "{number}: approved, and it is done.\n"
 msgstr "{number}: zatwierdzone i wykonane.\n"
@@ -3757,6 +3789,14 @@ msgstr "Podpisany plik"
 #: koval --help
 msgid "Ask to revoke a publisher for good: every plugin of theirs is blocked"
 msgstr "Poproś o unieważnienie wydawcy na stałe: każda jego wtyczka zostanie zablokowana"
+
+#: koval --help
+msgid "What root did on the server itself, past the administrators, and you have not seen yet"
+msgstr "Co root zrobił na samym serwerze z pominięciem administratorów, a czego jeszcze nie czytałeś(-aś)"
+
+#: koval --help
+msgid "Everything, also what you have seen; the newest 100"
+msgstr "Wszystko, także to, co już widziałeś(-aś); najnowsze 100"
 
 #: koval --help
 msgid "Hardware profile of this machine (measured now), or of a saved profile file"

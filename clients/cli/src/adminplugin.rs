@@ -27,6 +27,12 @@ pub struct AdminArgs {
 pub enum AdminSubcommands {
     /// The plugins on the server
     Plugin(AdminPluginArgs),
+    /// What root did on the server itself, past the administrators, and you have not seen yet
+    Root {
+        /// Everything, also what you have seen; the newest 100
+        #[arg(long)]
+        all: bool,
+    },
 }
 
 #[derive(Args, Debug)]
