@@ -39,7 +39,7 @@
 <section class="k-title">
 <h1><span class="cut"><svg viewBox="-4 -108 503 136" width="201" height="54" aria-hidden="true"><path fill="currentColor" d="M14 -76L18 0L1 1L-2 -76ZM7 -80L36 -80L57 -60L39 -32L9 -33L8 -43L31 -45L39 -58L31 -68L7 -68ZM35 -44L62 -4L50 4L21 -35Z"/><path fill="currentColor" fill-rule="evenodd" d="M91 -55L70 -44L62 -22L70 2L91 9L110 2L117 -25L109 -44ZM90 -39L80 -36L79 -22L80 -8L91 -4L98 -8L101 -24L97 -34Z"/><path fill="currentColor" fill-rule="evenodd" d="M149 -55L126 -43L120 -23L125 1L147 10L165 -3L175 -24L164 -43ZM148 -40L139 -33L136 -23L139 -10L146 -6L153 -12L156 -24L153 -35Z"/><path fill="currentColor" d="M175 -48L176 3L160 3L159 -48Z"/><path fill="currentColor" fill-rule="evenodd" d="M208 -56L186 -46L179 -24L188 -1L207 6L227 -4L232 -25L225 -46ZM207 -41L198 -35L196 -25L200 -12L207 -8L215 -13L215 -25L214 -37Z"/><path fill="currentColor" d="M235 -80L236 1L218 1L218 -79ZM259 -56L259 -2L243 -3L244 -56ZM246 -39L258 -60L278 -59L290 -40L290 -0L273 -1L274 -36L270 -45L266 -46L260 -31ZM273 -40L286 -60L307 -59L316 -41L320 -2L302 -1L300 -37L299 -46L295 -46L287 -32Z"/><path fill="currentColor" fill-rule="evenodd" d="M348 -59L328 -50L318 -27L328 -2L349 7L366 -7L377 -30L366 -53ZM348 -44L339 -40L336 -27L339 -13L347 -9L353 -16L360 -30L354 -41Z"/><path fill="currentColor" d="M374 -56L377 -3L361 -2L359 -55Z"/><path fill="currentColor" fill-rule="evenodd" d="M407 -53L389 -41L383 -22L391 1L411 6L427 -4L432 -25L424 -46ZM408 -39L400 -33L397 -23L402 -11L409 -7L416 -12L417 -24L415 -37Z"/><path fill="currentColor" d="M395 -47L399 24L383 25L379 -46Z"/><path fill="currentColor" fill-rule="evenodd" d="M469 -57L448 -46L439 -23L447 -2L467 7L485 -4L492 -25L487 -48ZM469 -42L460 -36L455 -23L458 -12L466 -7L472 -14L477 -26L474 -38Z"/><path fill="currentColor" d="M494 -53L495 2L480 2L479 -53Z"/></svg></span><span class="sr">Roadmapa</span></h1>
 <p class="lead">Co w KOVAL‑u i SWARogu działa, co powstaje i co jeszcze przed pierwszym wydaniem.</p>
-<p class="dim">Stan na <time datetime="2026-12-25">25 grudnia 2026</time>. Kolejność może się zmienić, terminów nie podajemy.</p>
+<p class="dim">Stan na <time datetime="2026-12-31">31 grudnia 2026</time>. Kolejność może się zmienić, terminów nie podajemy.</p>
 <ul class="states"><li><span class="pill pill-released">wydane</span> W wersji z numerem. Jeszcze żadnej nie ma.</li><li><span class="pill pill-done">na serwerze autora</span> Działa tam dziś, sprawdzone.</li><li><span class="pill pill-branch">w gałęzi roboczej</span> Działa tam i jest sprawdzone. Wejdzie z v0.1.0.</li><li><span class="pill pill-now">w toku</span> Powstaje albo jest podłączane. Nikt nie może tego jeszcze użyć, więc nie liczy się jako gotowe.</li><li><span class="pill pill-next">zaplanowane</span> Zdecydowane, nienapisane.</li></ul>
 </section>
 
@@ -69,14 +69,14 @@
   <li><b>Liczby 16-bitowe (FP16) i AMX</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>SWARog zamienia jedno i drugie, AMX w programach 64-bitowych. W czterech podstawowych działaniach sprawdzono każdą parę liczb 16-bitowych, w dwóch pełnych przebiegach, a <a href="/pl/compat/">pojedyncze funkcje</a> porównano z prawdziwą instrukcją albo z emulatorem Intela. Potrzebne są nowo zbudowane obrazy.</span></li>
   <li><b>Plik z przepisem</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>To, czego potrzebuje projekt, w formacie <code>koval.toml</code>, ale podane z zewnątrz: <code>koval build --recipe</code>. KOVAL umie zapisać w nim swoje podpowiedzi: <code>--write-recipe</code>.</span></li>
   <li><b>Dziennik zdarzeń</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Serwer zapisuje, kto co zrobił. Każdy czyta to, co jego, a administratorzy wszystko, w panelu i przez <code>koval log</code>. <code>koval log check</code> mówi, czy kopia dziennika jest cała.</span></li>
-  <li><b>Grunt pod wtyczki</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Foldery, które pokazują budowę, języki, które opisują się same, i format paczki z narzędziami dla autorów. Serwer jeszcze paczek nie przyjmuje.</span></li>
+  <li><b>Grunt pod wtyczki</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Foldery, które pokazują budowę, języki, które opisują się same, i format paczki z narzędziami dla autorów.</span></li>
 </ul>
 </section>
 
 <section class="stage stage-now">
 <h2>Teraz w toku</h2>
 <ul class="steps">
-  <li><b>Magazyn wtyczek</b> <span class="pill pill-now">w toku</span><br><span>Administrator przyjmuje wtyczkę, czyta, co jej wolno, pozwala na nią, wyłącza ją albo usuwa.</span></li>
+  <li><b>Magazyn wtyczek</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Administrator przyjmuje wtyczkę, czyta, co jej wolno, pozwala na nią, wyłącza ją albo usuwa.</span></li>
   <li><b>Potwierdzanie groźnych czynności</b> <span class="pill pill-now">w toku</span><br><span>Poprosić może każdy program, ale potwierdza tylko człowiek, w panelu KOVAL‑a albo w <code>koval</code>, gdy przeczyta, co dokładnie się stanie.</span></li>
   <li><b>KOVAL Guard</b> <span class="pill pill-now">w toku</span><br><span>Porównuje wersje w programie z publicznymi listami znanych podatności, które sam pobiera: przed budowaniem i ponownie, gdy pojawi się nowa. Lista tego, z czego składa się Twój program, zostaje na serwerze. Wykrywa opublikowane problemy i nie jest obietnicą, że program jest bezpieczny.</span></li>
 </ul>
@@ -86,11 +86,11 @@
 <h2>Potem, przed v0.1.0, w tej kolejności</h2>
 <p>Terminu nie ma. Warunek: instalator działa, a co najmniej 15 z 20 popularnych projektów buduje się i przechodzi sprawdzenie, w tym zstd, llama.cpp, whisper.cpp i OpenBLAS. Projekt, który potrzebuje opcji, liczy się tylko wtedy, gdy KOVAL sam je podpowie.</p>
 <ul class="steps">
-  <li><b>1. Polecenie awaryjne na serwerze</b> <span class="pill pill-next">zaplanowane</span><br><span>Dla administratora maszyny, z czerwoną ramką i własną stroną.</span></li>
-  <li><b>2. Własny drugi składnik KOVAL‑a</b> <span class="pill pill-now">w toku</span><br><span>Klucz na komputerze albo kod z telefonu, tak samo przy każdym dostawcy tożsamości. Części są napisane, niepodłączone.</span></li>
-  <li><b>3. Panel razem z instalacją</b> <span class="pill pill-next">zaplanowane</span><br><span>Dziś stawia się go ręcznie.</span></li>
-  <li><b>4. Nowe rzeczy w panelu i w <code>koval</code></b> <span class="pill pill-next">zaplanowane</span><br><span>Wtyczki, potwierdzanie, prośby o dostęp, cudze buildy dla administratorów, dla ludzi i z <code>--json</code> dla skryptów. Potem powiadomienia, które wybiera każdy administrator. Zasada: nowa funkcja jest gotowa dopiero, gdy ma ją panel, wiersz poleceń dla ludzi oraz ten dla agentów i skryptów.</span></li>
-  <li><b>5. Języki, doctor i SWARog stają się prawdziwymi wtyczkami</b> <span class="pill pill-next">zaplanowane</span><br><span>Najpierw C i C++, potem Rust i mały język na przykład, potem doctor i SWARog, i API wtyczek.</span></li>
+  <li><b>1. Polecenie awaryjne na serwerze</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Dla administratora maszyny, z czerwoną ramką i własną stroną.</span></li>
+  <li><b>2. Własny drugi składnik KOVAL‑a</b> <span class="pill pill-now">w toku</span><br><span>Klucz na komputerze albo kod z telefonu, tak samo przy każdym dostawcy tożsamości. Klucz działa w gałęzi roboczej, kod z telefonu powstaje.</span></li>
+  <li><b>3. Panel razem z instalacją</b> <span class="pill pill-now">w toku</span><br><span>Dziś stawia się go ręcznie.</span></li>
+  <li><b>4. Nowe rzeczy w panelu i w <code>koval</code></b> <span class="pill pill-now">w toku</span><br><span>Wtyczki, potwierdzanie, prośby o dostęp, cudze buildy dla administratorów, dla ludzi i z <code>--json</code> dla skryptów. Potem powiadomienia, które wybiera każdy administrator. Zasada: nowa funkcja jest gotowa dopiero, gdy ma ją panel, wiersz poleceń dla ludzi oraz ten dla agentów i skryptów.</span></li>
+  <li><b>5. Języki, doctor i SWARog stają się prawdziwymi wtyczkami</b> <span class="pill pill-now">w toku</span><br><span>C i C++, Rust, mały język na przykład, doctor i SWARog działają jako wtyczki w gałęzi roboczej. Brakuje jeszcze API wtyczek.</span></li>
   <li><b>6. Ostatni pełny test, dokumentacja i obrazki</b> <span class="pill pill-next">zaplanowane</span><br><span>Ktoś z zewnątrz musi umieć zrobić wtyczkę z samego przewodnika.</span></li>
 </ul>
 </section>
@@ -100,10 +100,11 @@
 <p>KOVAL nie jest robiony pod konkretne projekty i nie ma reguł na nazwę projektu. 20 projektów tylko mierzy ogólną pracę.</p>
 <ul class="steps">
   <li><b>Narzędzia do budowania jako klocki</b> <span class="pill pill-next">zaplanowane</span><br><span>Brakujące narzędzia i pakiety deweloperskie dokłada się jako gotowe części. Pierwszy klocek to Meson.</span></li>
-  <li><b>Zależności pobrane przed budowaniem</b> <span class="pill pill-next">zaplanowane</span><br><span>Niektóre projekty pobierają części w trakcie budowania, a maszyna budująca nie ma sieci. Te części poda się w <code>koval.toml</code> albo w pliku z przepisem, a KOVAL je podpowie.</span></li>
+  <li><b>Zależności pobrane przed budowaniem</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Niektóre projekty pobierają części w trakcie budowania, a maszyna budująca nie ma sieci. Te części podaje się w <code>koval.toml</code> albo w pliku z przepisem, a KOVAL je podpowiada.</span></li>
   <li><b>Asembler wewnątrz innego kodu</b> <span class="pill pill-next">zaplanowane</span><br><span>Proste wstawki asemblera w C, C++ i Ruście.</span></li>
   <li><b>Więcej dowodów doctora</b> <span class="pill pill-next">zaplanowane</span><br><span>Programy, które wybierają kod w czasie działania, przechodzą skan, gdy każdy wybór jest udowodniony. Skanu nie łagodzimy.</span></li>
   <li><b>Serwer pilnuje samego siebie</b> <span class="pill pill-next">zaplanowane</span><br><span>Guard porównuje też to, na czym działa sam KOVAL, i pokazuje, kto ma dostęp, choć dawno go nie używał.</span></li>
+  <li><b>Połączenia gotowe na komputery kwantowe</b> <span class="pill pill-now">w toku</span><br><span>Ktoś może dziś nagrać zaszyfrowany ruch i otworzyć go za kilka lat. Dlatego <code>koval</code>, serwer i panel będą uzgadniać klucze także metodą ML-KEM, odporną na komputery kwantowe. 30 grudnia 2026 NIST uznał małe krzywe eliptyczne, w tym P-256 i Ed25519, za przestarzałe (<a href="https://csrc.nist.gov/projects/crypto-transitions">NIST</a>). KOVAL od początku traktuje je jak złamane.</span></li>
   <li><b>Jeszcze raz 20 projektów</b> <span class="pill pill-next">zaplanowane</span><br><span>Zbudowane przed wydaniem i opublikowane z powodem przy każdym. Dzisiejszy wynik jest na stronie <a href="/pl/compat/#projects">Czy zadziała?</a>.</span></li>
 </ul>
 </section>

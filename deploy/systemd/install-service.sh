@@ -8,6 +8,8 @@
 # kernel and root filesystems (default /usr/local/lib/koval/images).
 # KOVAL_FETCH_SYSROOT is a pinned Rust toolchain directory readable by the
 # service user (needed only when /etc/koval/server.env is created).
+# Over an installation: the server is stopped, program, settings and database are saved as one set, and only then the
+# new files take their place; at the end stands the command that goes back. The same version again changes nothing.
 # A new line of server.env names the newest image file that matches the template's pattern (checksum, signature
 # and config files beside it are skipped); never a file that is not there: without one the line is empty, and said so.
 set -euo pipefail
@@ -65,6 +67,8 @@ for key in $IMAGE_KEYS; do
     value=$(newest "${pattern##*/}")
     sed -i "s|^$key=.*|$key=$value|" "$TMP_ENV"
 done
+# a server that knows no phone codes gets no setting for them
+grep -qaF KOVAL_PHONE_KEY_FILE "$1" || sed -i -e '/^KOVAL_PHONE_KEY_FILE=/d' "$TMP_ENV"
 # server.env as it will be: what is there, plus the settings that are new in the template (existing values are kept)
 ADDED=()
 if [ ! -f "$R/etc/koval/server.env" ]; then
@@ -84,35 +88,88 @@ fi
 # the new program says whether it would start with them, before anything is replaced
 "$HERE/../setup-lib/root.sh" check-config "$1" --file "$TMP_NEXT"
 
-install -d -o root -g root -m 0755 "$R/usr/local/lib/koval"
-install -o root -g root -m 0755 "$1" "$R/usr/local/lib/koval/koval-server"
-install -d -o koval -g koval -m 0700 "$R$D/db" "$R$D/artifacts" "$R$D/tmp"
-if [ ! -f "$R/etc/koval/server.env" ]; then
-    install -o root -g koval -m 0640 "$TMP_NEXT" "$R/etc/koval/server.env"
-else
-    [ ${#ADDED[@]} -eq 0 ] || [ -z "$(tail -c 1 "$R/etc/koval/server.env")" ] || echo >> "$R/etc/koval/server.env"
-    for line in ${ADDED[@]+"${ADDED[@]}"}; do
-        printf '%s\n' "$line" >> "$R/etc/koval/server.env"
-        echo "server.env: added ${line%%=*}"
-    done
-fi
-install -o root -g root -m 0644 "$TMP_UNIT" "$R/etc/systemd/system/koval.service"
+LIB=$R/usr/local/lib/koval UNITS=$R/etc/systemd/system ETC=$R/etc/koval DB=$R$D/db/koval.db
+install -d -o root -g root -m 0755 "$LIB" "$UNITS"
+install -d -o koval -g koval -m 0700 "$R$D/db" "$R$D/artifacts" "$R$D/tmp" "$R$D/keys"
 # The updater of the advisories: no rights of a build, no settings, no database.
 id -u koval-advisories >/dev/null 2>&1 ||
     useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin koval-advisories
 install -d -o koval-advisories -g koval-advisories -m 0755 "$R$D/advisories"
-install -o root -g root -m 0644 "$TMP_GUARD" "$R/etc/systemd/system/koval-advisories.service"
-install -o root -g root -m 0644 "$HERE/koval-advisories.timer" "$R/etc/systemd/system/koval-advisories.timer"
+# Everything new is laid beside the old first; what is the same is left out. So a full disk shows before anything stops.
+# What somebody has switched off stays off; a new unit is switched on, and so is one of an installation that did not end.
+was_off() {
+    [ -e "$UNITS/$1" ] && ! grep -qsx status=in-progress "$ETC/setup.state" && [ "$(systemctl is-enabled "$1" 2>/dev/null || true)" = disabled ]
+}
+SERVER_OFF=0; ! was_off koval.service || SERVER_OFF=1
+TIMER_OFF=0; ! was_off koval-advisories.timer || TIMER_OFF=1
+NEW_FILES=() PROGRAM=0 STOPPED=0 REPLACING=0 SAME=0 STAMP=""
+lay() {   # lay <mode> <group> <from> <to>
+    if cmp -s "$3" "$4"; then return 0; fi
+    NEW_FILES+=("$4")
+    if [ "$4" = "$ETC/server.env" ] && [ -e "$4" ]; then cp -a -- "$4" "$4.new"; cat "$3" > "$4.new"   # its owner and mode stay
+    else install -o root -g "$2" -m "$1" "$3" "$4.new"; fi
+}
+clean() {
+    local rc=$? f
+    rm -f -- "$TMP_ENV" "$TMP_UNIT" "$TMP_NEXT" "$TMP_GUARD"
+    [ $rc != 0 ] || return 0
+    for f in ${NEW_FILES[@]+"${NEW_FILES[@]}"}; do rm -f -- "$f.new"; done
+    [ $REPLACING = 0 ] || return 0
+    [ $STOPPED = 0 ] || systemctl start koval.service || true   # the old one, as it was
+    say "koval: stopped before anything was replaced; the server that was there goes on." \
+        "koval: przerwane, zanim cokolwiek zastąpiłem; dalej działa serwer, który był." >&2
+}
+trap clean EXIT
+if [ -e "$LIB/koval-server" ] && [ -e "$DB" ] && ! cmp -s "$1" "$LIB/koval-server"; then PROGRAM=1; fi
+if [ $PROGRAM = 1 ]; then   # room for the copy, for what the new program writes, and for the programs
+    need=$(( ($(stat -c %s "$DB") * 2 + $(stat -c %s "$1") * 2) / 1024 + 102400 ))
+    free=$(df -Pk "$R$D" | awk 'NR==2 { print $4 }')
+    [ "${free:-0}" -ge "$need" ] || { say "koval: $((${free:-0} / 1024)) MB are free in $D; the copy of the database before the upgrade needs $((need / 1024)) MB." \
+        "koval: w $D jest wolne $((${free:-0} / 1024)) MB; kopia bazy przed aktualizacją potrzebuje $((need / 1024)) MB." >&2; exit 1; }
+fi
+lay 0755 root "$1" "$LIB/koval-server"
+lay 0640 koval "$TMP_NEXT" "$ETC/server.env"
+lay 0644 root "$TMP_UNIT" "$UNITS/koval.service"
+lay 0644 root "$TMP_GUARD" "$UNITS/koval-advisories.service"
+lay 0644 root "$HERE/koval-advisories.timer" "$UNITS/koval-advisories.timer"
+if [ ${#NEW_FILES[@]} -eq 0 ] && systemctl is-active --quiet koval.service; then
+    say "This version is installed already and runs: nothing was changed." "Ta wersja jest już zainstalowana i działa: nic nie zmieniłem."
+    SAME=1
+fi
+way_back() {
+    [ -z "$STAMP" ] || say "The version of before is saved. The way back:  sudo deploy/setup-lib/root.sh restore $STAMP" \
+        "Poprzednia wersja jest zapisana. Droga powrotna:  sudo deploy/setup-lib/root.sh restore $STAMP"
+}
+if [ $SAME = 0 ]; then
+if [ $PROGRAM = 1 ]; then
+    # The new program changes the database at its first start, and the old one cannot go on with it afterwards. So first a
+    # whole set of the old: made while nothing writes, and read again before anything is replaced.
+    STAMP=${KOVAL_BACKUP_STAMP:-$(date +%Y%m%d-%H%M%S)}
+    [ ! -e "$ETC/backup-$STAMP" ] || STAMP=$STAMP-b
+    STOPPED=1; systemctl stop koval.service
+    "$HERE/../setup-lib/root.sh" backup "$D" "$STAMP" --program
+fi
+REPLACING=1
+for f in ${NEW_FILES[@]+"${NEW_FILES[@]}"}; do mv -fT -- "$f.new" "$f"; done
+for line in ${ADDED[@]+"${ADDED[@]}"}; do echo "server.env: added ${line%%=*}"; done
 systemctl daemon-reload
-systemctl enable koval.service
-systemctl restart koval.service
-systemctl enable --now koval-advisories.timer
+if [ $SERVER_OFF = 0 ]; then systemctl enable koval.service
+else say "koval.service was switched off for the start of the computer and stays so; it is started now." \
+    "koval.service ktoś wyłączył ze startu komputera i tak zostaje; teraz ją uruchamiam."; fi
+systemctl restart koval.service || { way_back; exit 1; }
+if [ $TIMER_OFF = 1 ]; then
+    say "koval-advisories.timer was switched off here and stays off: the known vulnerabilities are not brought up to date." \
+        "koval-advisories.timer ktoś tu wyłączył i zostaje wyłączony: lista znanych luk się nie odświeża."
+else systemctl enable --now koval-advisories.timer; fi
 # The first copy (about 100 MB) now and not in an hour; without a network the installation is still good.
-systemctl start --no-block koval-advisories.service ||
+[ $TIMER_OFF = 1 ] || systemctl start --no-block koval-advisories.service ||
     say "The advisories for KOVAL Guard could not be fetched now; the timer tries again every hour." \
         "Nie udało się teraz pobrać ostrzeżeń dla KOVAL Guarda; zegar próbuje co godzinę."
 sleep 2
 systemctl --no-pager --lines=5 status koval.service || true
+fi
+way_back
+PLUGINS=0; ! compgen -G "$R$D/db/plugin-store/store/*/" >/dev/null || PLUGINS=1
 TODO=0
 for key in $IMAGE_KEYS; do   # what server.env says now, the person's own lines included
     value=$(sed -n "s/^$key=//p" "$R/etc/koval/server.env" | tail -n 1 |
@@ -121,6 +178,10 @@ for key in $IMAGE_KEYS; do   # what server.env says now, the person's own lines 
         [ ! -f "$R$value" ] || continue
         say "WARNING: server.env: $key names no file: $value. The server refuses every job until this is repaired." \
             "UWAGA: server.env: $key wskazuje na plik, którego nie ma: $value. Serwer odrzuca każde zadanie, dopóki tego nie poprawisz." >&2
+    elif [ $PLUGINS = 1 ] && [ "$key" != KOVAL_FC_KERNEL ]; then
+        say "server.env: $key is empty: only a plugin can bring that language (sudo $LIB/koval-server admin plugin list)." \
+            "server.env: $key jest puste: ten język może dać tylko wtyczka (sudo $LIB/koval-server admin plugin list)."
+        continue
     elif [ "$key" = KOVAL_FC_ROOTFS_C ]; then
         say "server.env: $key is empty: C/C++ builds are off." "server.env: $key jest puste: budowanie C/C++ jest wyłączone."
     else

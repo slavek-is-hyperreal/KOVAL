@@ -11,12 +11,13 @@ deploy/setup.sh            # asks a few questions, shows the plan, asks once, do
 ```
 
 It ends with your own administrator account (with a second factor), your `koval` logged in, the server's
-address and one command to try. It speaks Polish with a Polish locale, else English.
+address and [what to do next](#the-first-administrator). It speaks Polish with a Polish locale, else English.
 
 - It shows every command that runs as root before anything changes, and asks for `sudo` only for those.
 - Stopped or failed? Run it again: finished steps are skipped.
-- An existing installation is not overwritten. Before a change to it, settings and the database are saved
-  (`/etc/koval/backup-<stamp>`, `<data dir>/backup/<stamp>`).
+- An existing installation is not overwritten; [`--upgrade`](#upgrade) does that. Before a change to it, settings and the
+  database are saved (`/etc/koval/backup-<stamp>`, `<data dir>/backup/<stamp>`).
+- The [panel](#the-panel) and the [plugins](#plugins-of-a-release) are offered; the server works without both.
 - It asks before downloading anything: system packages (apt), Rust libraries (crates.io), Rust
   (static.rust-lang.org), Firecracker (GitHub), the Keycloak image (quay.io).
 - You need no password from any file. You make your account in the wizard and set up the second factor at
@@ -49,9 +50,100 @@ cannot do yet (roles), is in [auth-keycloak.md](auth-keycloak.md#a-provider-of-y
 
 `key=value` lines: `data_dir`, `keycloak` (yes/no), `listen` (ADDRESS:PORT), `download` (yes/no, default
 no), `images_dir`, `firecracker_dir`, `rust_toolchain`, `server_binary`, `cli_binary`, `pause_lock`,
-`signing_keys` (yes/no, [signing keys](#signing-keys)), `apparmor` (yes/no, [AppArmor](#ubuntu-bwrap-and-apparmor)). Never a
-password: the account needs a person, so finish with `deploy/setup.sh --account` on a terminal. `sudo` must
-work without a password.
+`signing_keys` (yes/no, [signing keys](#signing-keys)), `apparmor` (yes/no, [AppArmor](#ubuntu-bwrap-and-apparmor)). For the
+[panel](#the-panel): `panel` (yes/no), `oxiterm_binary`, `panel_binary`, `panel_url`, and with an identity provider of your own
+`panel_client_id` and `panel_client_secret_file` (the path of a file, never the secret). For [plugins](#plugins-of-a-release):
+`plugins_dir`, `plugins` (names with commas, or `none`), `release_list`. Never a password: the account needs a person, so finish
+with `deploy/setup.sh --account` on a terminal. `sudo` must work without a password.
+
+## The first administrator
+
+Whoever has the role `koval-admin` at the identity provider does an administrator's ordinary work. Dangerous things, such as
+letting a plugin in, need also a key on a computer of yours ([second-factor.md](second-factor.md)). The first person gets the
+code for it from root. On a terminal the wizard offers to do all of this; by hand:
+
+1. `koval login`.
+2. `koval computer list` shows your number at the identity provider.
+3. On the server: `sudo /usr/local/lib/koval/koval-server admin factor code --person NUMBER`. It shows a red frame, asks for the
+   number and prints a code for 10 minutes.
+4. `koval computer add`, and type that code.
+
+**The server listens on an address of your network with plain http?** Then a computer can be added only through a tunnel, also on
+the server itself, because a key signs for the server's own address. On your computer, with 192.168.1.5:8090 as the example:
+
+```bash
+ssh -L 8090:192.168.1.5:8090 you@the-server          # leave it open
+koval config set-server http://127.0.0.1:8090 && koval login
+koval computer add                                   # the code as above
+```
+
+**Your provider sends no roles?** Then nobody is an administrator after the first login. The wizard shows your name and number and
+asks whether it shall write you into `/etc/koval/roles.json`; by hand `sudo deploy/setup-lib/root.sh roles-admin NUMBER`.
+A new installation always has that file ([roles.md](roles.md)); it names `koval` and the panel as the two places where dangerous
+acts can be approved. An existing one is never changed.
+
+## Plugins of a release
+
+A release brings a folder with signed plugins (languages, the scanner `doctor`, `swarog`) and the publisher's file
+`publisher.json`. The list of what belongs to it, `deploy/release/release.json` with key ids and digests, comes with the
+checkout and not with the folder: so a changed file is noticed.
+
+```bash
+deploy/setup.sh            # asks for the folder and which ones; unattended: plugins_dir=/path plugins=c,rust
+```
+
+- For each file the wizard says what it is, and does not offer one that differs from the list.
+- What you choose is let in by root's own command, `server admin release` ([emergency.md](emergency.md)): the publisher once, each
+  plugin once. Every administrator is told (`koval admin root`).
+- A new server needs at least one language: an image of its own, or a plugin. Without either the wizard says so and stops.
+- **What somebody has switched off, blocked or removed stays so,** also at an upgrade; the wizard names it at the end.
+- `swarog` as a plugin needs the helper `koval-jail` of this version. If yours is another one, the wizard leaves `swarog` out and
+  prints the command that installs the helper. Run it when no build runs, then the wizard again.
+
+There is no release with a list yet. Until then: plugins of your own, as [below](#c-c-and-rust-as-plugins).
+
+## The panel
+
+The [panel](panel.md) shows your builds in a browser or a terminal. It is optional. It needs the program `oxiterm-cli` of the
+project OxiTerm, in a version in which every tab of the browser has a sign-in of its own and no address carries a session; the
+wizard looks for that and refuses an older one, because there a link from a stranger could put you into *their* session.
+
+```bash
+deploy/setup.sh            # asks; unattended: panel=yes oxiterm_binary=/path/to/oxiterm-cli
+```
+
+| What it makes | |
+|---|---|
+| `koval-panel.service`, user `koval-panel` | signs people in and asks the server for them; keeps the sign-ins in memory only |
+| `koval-panel-web.service`, user `koval-panel-web` | the pages (OxiTerm), on `127.0.0.1:8081`, and for terminals over SSH on `127.0.0.1:2222`. It reaches nothing but this computer and sees no sign-in |
+| `/etc/koval/panel.env` | settings, no secret. Your changes stay |
+| `/etc/koval/panel/` | secrets, for root alone: that of the panel's client at the identity provider, and the one the two services share |
+
+**The secrets** are encrypted for this computer with `systemd-creds` (systemd 250 or newer; with the TPM where there is one), and
+each service gets only its own, as a [credential](https://systemd.io/CREDENTIALS/). A copy of these files on another computer is
+worth nothing: after a move install the panel again. Where systemd cannot do that they are plain files of root, and the
+installer says so. With our Keycloak the wizard fetches the client's secret itself. If you change it there, or with a provider of
+your own:
+
+```bash
+sudo deploy/setup-lib/root.sh panel-secret client-secret < FILE
+sudo deploy/systemd/install-panel.sh target/release/koval-panel /usr/local/lib/koval/oxiterm-cli
+```
+
+From another computer: `ssh -L 8081:127.0.0.1:8081 -L 8180:127.0.0.1:8180 you@the-server`, then `http://127.0.0.1:8081`.
+For the panel in a terminal put public SSH keys into `/var/lib/koval-panel-web/authorized_keys`.
+
+**Taken ports.** The panel wants 8081, 8092 and 2222. Take another one for the pages with `panel_url=http://127.0.0.1:PORT`; the
+other two stand in `panel.env`, so with those taken install by hand: write the file first, then run `install-panel.sh`.
+
+**Switched off stays off:** after `systemctl disable --now koval-panel koval-panel-web` an upgrade brings the files up to date and
+starts nothing. An installation that did not end (the panel gave no answer) is finished by the next `deploy/setup.sh`.
+
+**A provider of your own, on a server that exists:** the server has to know the panel's client. The wizard looks into the role file and
+prints the line that is missing; it does not write into that file.
+
+**To take it away:** `sudo systemctl disable --now koval-panel-web koval-panel`, then delete the two units, `/etc/koval/panel.env` and
+`/etc/koval/panel`. The server does not notice.
 
 ## Guest kernel and images
 
@@ -73,7 +165,8 @@ without them, run `deploy/setup.sh` again and name the directory.
 
 A language can also come as a signed [plugin](plugins.md#a-plugin-in-a-build) that an administrator authorizes: `c` instead of
 `koval-c-*.squashfs`, `rust` instead of `koval-rust-*.squashfs`. **An installation without them goes on as before**, and an update
-of the server changes nothing by itself. The wizard does not do these steps. For C and C++ (for Rust write `rust` for `c`):
+of the server changes nothing by itself. These are the steps for a package of your own; those of a release the wizard
+[lets in](#plugins-of-a-release). For C and C++ (for Rust write `rust` for `c`):
 
 ```bash
 # once: keys for signing; the secret ones stay with you
@@ -203,8 +296,26 @@ The server listens on `127.0.0.1:8090` and Keycloak on `127.0.0.1:8180`. From an
 ssh -L 8090:127.0.0.1:8090 -L 8180:127.0.0.1:8180 you@the-build-machine
 ```
 
-A public address needs your own TLS proxy, which the wizard does not set up; accounts work only on the
-machine itself or through such a tunnel.
+### A web server in front
+
+A public address needs a web server of your own with TLS, which the wizard does not set up, and an identity provider that people
+reach over https: the login pages of the Keycloak that the wizard installs open only on this computer.
+[deploy/web/Caddyfile.example](../deploy/web/Caddyfile.example) is a ready configuration for [Caddy](https://caddyserver.com/docs/),
+for the server and the panel; its head says which lines belong into `server.env`. `deploy/web/test-caddy.py` tries its rules
+with the real Caddy, without installing anything.
+
+Very old programs know no other curve than P-256, and this configuration does not let them in. The file holds a second block for
+them, `koval_tls_with_p256`, with a warning; it counts only where you write its name yourself. **Such a connection may be read later
+by whoever records it today**, so use it only for the name that needs it, best never for the panel.
+
+Another web server in front of the panel (nginx, Apache) has to do the same. We have not tried one:
+
+- send every address with `session` in its query to `/`;
+- answer `/sessions/` and `/metrics` with 404;
+- set `Content-Security-Policy: frame-ancestors 'none'` beside the panel's own, `X-Frame-Options: DENY`,
+  `Cross-Origin-Opener-Policy: same-origin` and, for the page itself, `Cache-Control: no-store`;
+- drop `X-Forwarded-User`; pass `Host` on, and the WebSocket at `/ws` with a time limit longer than a minute;
+- in front of the server allow a header line of 7 kB (nginx: `large_client_header_buffers 4 16k`).
 
 ## Roles and mail
 
@@ -222,6 +333,39 @@ that keeps the whole request also ends the jobs that were waiting at that moment
 record all of it. An install script that is asking for the status while the server is down asks up to 60
 times in all, 2 seconds apart, then stops with an error; run it again. Details: [architecture.md](architecture.md#what-a-restart-does).
 
+### Upgrade
+
+```bash
+git pull                          # or the checkout of the release
+deploy/setup.sh --upgrade         # shows the plan, asks once
+```
+
+It builds the programs, and then, in this order: asks the new server whether it starts with your settings; looks whether there is
+room for a copy; stops the server; saves program, settings and database as one set; reads the copy again; and only then replaces.
+If anything fails before that, the server that was there is started again. Your `koval` and an installed panel come along; images,
+the Rust for builds and the helper `koval-jail` do not. A second run changes nothing. A server that still takes API tokens is moved to
+accounts first (`deploy/setup.sh` without `--upgrade`). By hand `install-service.sh` does the same for the server alone.
+
+**The way back** stands at the end of the output:
+
+```bash
+sudo deploy/setup-lib/root.sh restore 20270115-101500
+```
+
+It puts program, settings and database of that moment back together. **Do not put only the old program back:** the new one has
+changed the form of the database at its first start. Some older programs refuse it, others start and do not know what it means that
+a plugin is blocked.
+
+- What happened since the copy is not in the old database: builds, accounts, added and removed computers, plugins. An account that
+  was blocked since then is open again.
+- Nothing is thrown away: what was there is kept as a set too, and the command prints its name; `restore` with it goes forward again.
+- Packages of plugins that the old database does not know are deleted when the server starts. After going forward again, import them again.
+- The panel is not turned back: it keeps the newer program. If the older database does not know the panel's own key, `restore`
+  prints the command that enters it again.
+- The [event log](log.md) goes on; it is not turned back.
+
+The sets are in `/etc/koval/backup-<stamp>` and `<data dir>/backup/<stamp>`. Nobody deletes them for you.
+
 Before a server program is replaced, `install-service.sh` (and the wizard) asks the new one, as the service user,
 whether it starts with the settings (`koval-server --check-config`). If not, it says why and nothing is changed.
 
@@ -230,7 +374,7 @@ After an update look at these (`deploy/setup.sh --check` prints them too):
 - `KOVAL_TRUSTED_PROXY` is one plain IP address, else the server does not start.
 - `KOVAL_PUBLIC_URL` is `http(s)://host[:port]`; else the installer of programs answers 400.
 - An identity provider of your own answers over https (plain http only on the same computer) without redirects.
-- A panel with a client secret needs `KOVAL_OIDC_ISSUER` ([panel.md](panel.md)).
+- A panel that you run by hand with a client secret needs `KOVAL_OIDC_ISSUER` ([panel.md](panel.md)).
 - A build in a VM wants about 8 GiB free (7 GiB and three times its source).
 - `MAX_RUNS` and `MAX_TOTAL_MEM_MIB` of `/etc/koval/jail.conf` limit all VMs together
   ([deployment-firecracker.md](deployment-firecracker.md)); they come with the jail helper (`setup-host.sh`).
@@ -249,7 +393,7 @@ the two scripts leave `build/rust-image/koval-rust-1.101.0-swarog-<commit12>-tri
 In the block below put the path of your kernel; without a C/C++ image leave out the two mentions of `C_IMAGE`.
 
 ```bash
-cargo build --release --locked -p server -p koval-cli
+cargo build --release --locked -p server -p koval-cli -p koval-panel
 sudo core/sandbox/setup-host.sh /path/to/release-v1.19.0-x86_64
 
 # your three files: the kernel (its name must start with vmlinux) and the images, one of each
@@ -272,6 +416,11 @@ sudo KOVAL_DATA_DIR=/srv/koval OPERATOR="$USER" deploy/keycloak/install.sh
 until curl -sf http://127.0.0.1:8180/realms/koval/.well-known/openid-configuration >/dev/null; do sleep 5; done
 KOVAL_DATA_DIR=/srv/koval deploy/keycloak/rotate-keys.sh
 install -D -m 0755 target/release/koval ~/.local/bin/koval      # ~/.local/bin must be on your PATH
+
+# the panel, if you want it
+KOVAL_DATA_DIR=/srv/koval KC_URL=http://127.0.0.1:8180 python3 -I deploy/setup-lib/helper.py kc-panel-secret |
+    sudo deploy/setup-lib/root.sh panel-secret client-secret
+sudo deploy/systemd/install-panel.sh target/release/koval-panel /path/to/oxiterm-cli
 ```
 
 `install-service.sh` writes into `/etc/koval/server.env` the newest file of `/usr/local/lib/koval/images` that
