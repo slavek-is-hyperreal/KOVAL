@@ -20,6 +20,12 @@
     <table rows="x_rows" row-action="x_pick" bind-show="x_table=publishers" max-col="40" style="width: 78; height: 9; overflow-y: auto; margin-top: 1;">
       <tr><th width="28">@h_publisher@</th><th width="40">@h_calls@</th><th>@h_keys@</th></tr>
     </table>
+    <table rows="x_rows" row-action="x_pick" bind-show="x_table=choices" max-col="60" style="width: 78; height: 12; overflow-y: auto; margin-top: 1;">
+      <tr><th width="16">@h_how@</th><th width="60">@h_reason@</th></tr>
+    </table>
+    <table rows="x_rows" row-action="x_set" bind-show="x_table=ways" max-col="60" style="width: 78; margin-top: 1;">
+      <tr><th width="16"> </th><th width="60"> </th></tr>
+    </table>
     <text class="logt" bind-show="x_text" bind-state="x_text" style="margin-top: 1;"> </text>
     <text class="big" bind-show="x_big" bind-state="x_big" style="wrap: word; margin-top: 1; margin-left: 3;"> </text>
     <box style="flex-direction: row;">
@@ -61,6 +67,7 @@
   <box bind-show="x_view" style="flex-direction: row; height: 3; padding-left: 1;">
     <box class="btn" bind-show="x_can=home" event-htmx="builds"><text class="txt">@builds@</text></box>
     <box class="btn" bind-show="x_can=server" event-htmx="server"><text class="txt">@to_server@</text></box>
+    <box class="btn" bind-show="x_can=notices" event-htmx="notices"><text class="txt">@to_notices@</text></box>
     <box class="btn" bind-show="x_can=acts" event-htmx="acts"><text class="txt">@to_acts@</text></box>
     <box class="btn" bind-show="x_can=plugins" event-htmx="plugins"><text class="txt">@plugins@</text></box>
     <box class="btn" bind-show="x_can=back" event-htmx="x_back"><text class="txt">@back@</text></box>
@@ -93,5 +100,6 @@
     <box class="btn" bind-show="x_can=lock" event-htmx="x_lock"><text class="txt">@lock@</text></box>
     <box class="btn-bad" bind-show="x_can=remove" event-htmx="x_remove"><text class="txt">@remove@</text></box>
     <box class="btn-main" bind-show="x_can=seen" event-htmx="x_seen"><text class="txt">@seen@</text></box>
+    <box class="btn" bind-show="x_can=ways" event-htmx="x_ways"><text class="txt">@ways@</text></box>
     <text bind-show="x_at=never" bind-state="x_at"> </text>
   </box>

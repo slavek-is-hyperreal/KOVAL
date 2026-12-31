@@ -19,6 +19,8 @@ mod computers;
 mod report;
 #[path = "plugins_tests.rs"]
 mod plugins;
+#[path = "notices_tests.rs"]
+mod notices;
 #[path = "approve_tests.rs"]
 mod approve;
 
@@ -69,6 +71,7 @@ struct World {
     /// KOVAL cannot write its event log.
     log_down: Mutex<bool>,
     acts: acts::Acts,
+    notices: notices::Notices,
     keyed: approve::Keyed,
     plugins: plugins::Plugins,
     /// More fields of the status of a build.
@@ -98,7 +101,7 @@ async fn late_error(w: &World) -> Result<(), axum::response::Response> {
 
 /// Alice is the administrator; bob is not and has no build role.
 fn admin(w: &World, h: &HeaderMap) -> Result<(), axum::response::Response> {
-    if h.contains_key(koval_provenance::proof::HEADER) && approve::unknown(w) { return Err(acts::refusal(403, "part")); }
+    if h.contains_key(koval_provenance::proof::HEADER) && approve::unknown(w, h) { return Err(acts::refusal(403, "part")); }
     match user(h)? {
         "alice" if !*w.demoted.lock().unwrap() => Ok(()),
         _ => Err(refuse(403, "KV-A0003", "Admin privileges required")),
@@ -253,11 +256,11 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
     let koval = Router::new()
         .route("/auth/config", get(move || async move { Json(json!({"schema": 1, "mode": "oidc", "issuer": issuer, "audience": "a", "cli_client_id": "c"})) }))
         .route("/whoami", get(|h: HeaderMap| async move {
-            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { json!({"audit.read": "all", "job.read": "all", "admin.lock": if u == "alice" { "all" } else { "none" }, "guard.allow": if u == "alice" { "all" } else { "none" }}) }})))
+            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { if u == "alice" { json!({"audit.read": "all", "job.read": "all", "admin.lock": "all", "guard.allow": "all", "notice.write": "own", "notice.lower": "own"}) } else { json!({"audit.read": "all", "job.read": "all"}) } }})))
         }))
         .route("/jobs", get(|State(w): W, h: HeaderMap| async move {
             late_error(&w).await?;
-            user(&h).map(|u| (acts::told_of_root(&w, u), Json(if u == "bob" { json!([]) } else {
+            user(&h).map(|u| (acts::told_of_root(&w, u), [notices::unseen(&w, u)], Json(if u == "bob" { json!([]) } else {
                 json!([{"id": w.job_id.lock().unwrap().clone().unwrap_or(ID.into()), "project": "https://example.org/a/widget.git", "git_ref": "main", "status": *w.status.lock().unwrap(),
                         "queued_at": "2026-12-19T10:00:00Z", "started_at": "2026-12-19T10:00:01Z", "finished_at": null}])
             })))
@@ -330,6 +333,7 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
         .merge(account_routes())
         .merge(events::routes())
         .merge(acts::routes())
+        .merge(notices::routes())
         .merge(plugins::routes())
         .merge(computers::routes())
         .layer(axum::middleware::from_fn_with_state(world.clone(), approve::note))

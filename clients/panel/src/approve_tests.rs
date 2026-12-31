@@ -49,6 +49,8 @@ pub(super) struct Keyed {
     used: Mutex<Vec<String>>,
     /// A part is open for one of these keys.
     parts: Mutex<Vec<String>>,
+    /// Parts that KOVAL has closed: what is signed with their keys is refused.
+    ended: Mutex<Vec<String>>,
     over: Mutex<bool>,
     /// KOVAL knows no key of this panel, and no part.
     no_key: Mutex<bool>,
@@ -66,14 +68,26 @@ pub(super) async fn note(State(w): W, request: axum::extract::Request, next: axu
     next.run(request).await
 }
 
-pub(super) fn unknown(w: &World) -> bool {
-    *w.keyed.no_key.lock().unwrap()
+pub(super) fn unknown(w: &World, h: &HeaderMap) -> bool {
+    *w.keyed.no_key.lock().unwrap() || signed_by(&w.keyed.ended, h)
 }
 
 /// Only a signed request has a place; the token of the person is in the signature.
 fn place(w: &World, h: &HeaderMap) -> Result<(), Response> {
-    if *w.keyed.no_key.lock().unwrap() && h.get(HEADER).is_some() { return Err(refusal(403, "part")); }
+    if h.get(HEADER).is_some() && unknown(w, h) { return Err(refusal(403, "part")); }
     if h.get(HEADER).is_some() { Ok(()) } else { w.calls.lock().unwrap().push("WITHOUT PLACE".into()); Err(refusal(403, "place")) }
+}
+
+/// Signed with the key of a part that is open, and not only with the panel's.
+pub(super) fn part_open(w: &World, h: &HeaderMap) -> bool {
+    signed_by(&w.keyed.parts, h)
+}
+
+fn signed_by(keys: &Mutex<Vec<String>>, h: &HeaderMap) -> bool {
+    use base64::Engine as _;
+    let id = h.get(HEADER).and_then(|v| v.to_str().ok()).map(|p| koval_provenance::proof::RequestProof::read(p).unwrap().key_id().to_string());
+    let of = |key: &String| koval_provenance::proof::KeyId::of(&base64::engine::general_purpose::STANDARD.decode(key).unwrap()).to_string();
+    id.is_some_and(|id| keys.lock().unwrap().iter().any(|k| of(k) == id))
 }
 
 pub(super) async fn list(State(w): W, h: HeaderMap) -> Response {
@@ -146,6 +160,18 @@ pub(super) async fn keyed() -> Rig {
     let r = rig_of(true, |_| Config::new("koval-panel", None, "").unwrap(), Some(Arc::new(Key(Arc::new(FactorKey::generate().unwrap()))))).await;
     r.login(1, "alice").await;
     r
+}
+
+impl Keyed {
+    pub(super) fn refuse_next(&self, answer: (u16, Value)) {
+        self.next.lock().unwrap().push(answer);
+    }
+
+    /// KOVAL closes every part, and knows the panel's own key still.
+    pub(super) fn parts_end(&self) {
+        let ended = std::mem::take(&mut *self.parts.lock().unwrap());
+        self.ended.lock().unwrap().extend(ended);
+    }
 }
 
 impl Rig {
@@ -375,6 +401,25 @@ async fn the_panel_does_not_keep_the_part_open_by_itself() {
     // What the person does is signed with the part.
     r.go(1, "tokens").await;
     assert!(r.world.keyed.signed.lock().unwrap().iter().any(|p| p.0 == "GET /admin/tokens" && p.1 != own));
+}
+
+/// The trial with a real server showed it: KOVAL takes twenty requests a minute,
+/// and with the part open each press sent two.
+#[tokio::test]
+async fn the_open_part_does_not_double_every_request() {
+    let r = keyed().await;
+    r.go(1, "acts").await;
+    r.click(1, "x_open", json!({"x_code": "444444"})).await;
+    r.go(1, "tokens").await;
+    r.world.keyed.signed.lock().unwrap().clear();
+    for a in ["tokens", "computers", "root", "tokens"] { r.go(1, a).await; }
+    let signed: Vec<String> = r.world.keyed.signed.lock().unwrap().iter().map(|x| x.0.clone()).collect();
+    assert_eq!(signed, ["GET /admin/tokens", "GET /admin/root-acts", "GET /admin/tokens"]);
+    // It ended a moment after KOVAL had taken its key: asked again without it.
+    r.world.keyed.parts.lock().unwrap().clear();
+    *r.world.keyed.no_key.lock().unwrap() = true;
+    r.go(1, "tokens").await;
+    assert_eq!(r.now(1)["tokens"].as_array().unwrap().len(), 3);
 }
 
 /// Without an open part a request of an administrator carries no key: the

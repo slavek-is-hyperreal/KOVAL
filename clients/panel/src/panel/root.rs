@@ -8,6 +8,7 @@ use super::page::{lang, moment, In, Pages, whole, Sheet, LINES};
 use super::{Inner, Panel, Session};
 use crate::view::{clean, patch, Patch};
 use koval_client::{text, RootAct};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -22,7 +23,7 @@ pub(super) struct State {
     all: bool,
     loading: bool,
     problem: Option<koval_client::KovalError>,
-    /// KOVAL keeps showing it: only a computer puts it away.
+    /// KOVAL keeps showing it: it wants the administrator's part open.
     part: bool,
 }
 
@@ -94,6 +95,14 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
         (None, _) => l.say(text!("! {when}  ROOT ON THE SERVER: {act}  {name}", when = moment(&a.at), act = clean(&a.act, 24), name = clean(&a.name, 40))),
     };
     if a.release.is_some() { s.head = head } else { s.bad = head }
+    if r.part && i.approve.part.is_none() {
+        s.note = l.needs_part(i, "koval admin root");
+        s.can.push("refresh");
+        if i.approve.server.is_some() {
+            s.can.extend(["f_code", "open"]);
+        }
+        return s;
+    }
     s.text = r.pages.text();
     r.pages.buttons(&mut s.can);
     if r.at > 0 {
@@ -103,9 +112,7 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
         s.can.push("after");
     }
     let mut note = vec![place, r.pages.note(l)];
-    if r.part {
-        note.push(l.say(text!("It is told again. You have added a computer, so only it can put this away; nobody who took your sign-in can hide it from you: koval unlock, then koval admin root")));
-    } else if !r.all {
+    if !r.all {
         if r.pages.read() {
             s.can.push("seen");
         } else {
@@ -154,14 +161,16 @@ impl Panel {
         self.draw(s)
     }
 
-    pub(super) async fn root(self: &Arc<Self>, s: &Arc<Session>, action: &str, at: &str) -> Patch {
+    pub(super) async fn root(self: &Arc<Self>, s: &Arc<Session>, action: &str, typed: &HashMap<String, String>) -> Patch {
+        let given = |k: &str| typed.get(k).map_or("", |v| v.trim());
         match action {
             "x_refresh" => {
                 let all = s.inner.lock().unwrap().root.all;
                 return self.open_root(s, all).await;
             }
             "x_history" => return self.open_root(s, true).await,
-            "x_seen" => return self.root_seen(s, at).await,
+            "x_seen" => return self.root_seen(s, given("x_at")).await,
+            "x_open" => return self.open_part(s, given("x_code")).await,
             _ => {}
         }
         {
@@ -202,6 +211,12 @@ impl Panel {
         if s.nav() != nav {
             // It goes on being told, so nothing is hidden by silence.
             return Patch::new();
+        }
+        if matches!(got, Ok(None)) {
+            // The part may have ended without a word.
+            if let Err(e) = self.look_at_part(s).await {
+                return self.failed(s, &e);
+            }
         }
         {
             let mut i = s.inner.lock().unwrap();

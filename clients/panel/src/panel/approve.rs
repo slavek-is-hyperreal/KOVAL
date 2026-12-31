@@ -64,6 +64,8 @@ pub(super) struct State {
     pub part: Option<Arc<dyn SessionKey>>,
     /// When a person last did something with it.
     used: Option<Instant>,
+    /// When KOVAL last took its key.
+    taken: Option<Instant>,
     reading: Option<Reading>,
     /// A no was pressed without a code: the field for it is there.
     asks_code: bool,
@@ -91,6 +93,8 @@ impl Reading {
 
 /// As KOVAL counts it.
 const IDLE: Duration = Duration::from_secs(15 * 60);
+/// So long nobody asks KOVAL whether the part is open still.
+const SURE: Duration = Duration::from_secs(60);
 
 impl State {
     /// Forgets a part that KOVAL has closed by now.
@@ -106,6 +110,11 @@ impl State {
         let key = self.part.as_ref()?.signer(server);
         self.used = Some(Instant::now());
         Some(key)
+    }
+
+    /// KOVAL took the key of the part a moment ago.
+    pub fn is_sure(&self) -> bool {
+        self.part.is_some() && self.taken.is_some_and(|at| at.elapsed() < SURE)
     }
 
     pub fn reads(&self) -> bool {
@@ -142,8 +151,8 @@ fn refused(no: &Refusal, number: &str, l: In) -> String {
         "no_factor" => text!("You have no phone code in KOVAL. On a computer that you have added: koval approve {number}", number),
         "wrong_proof" => text!("The code is wrong, or it was used already. Wait until your phone shows the next one."),
         "phone_off" => text!("Your phone code is switched off after ten wrong ones, and has to be set up again. Were they not yours? Then somebody else is signed in as you. On a computer: koval approve {number}", number),
-        "clock" => text!("The clock of this panel and that of KOVAL differ too much. Tell the administrator of the server."),
-        "wait" => text!("Not now. Wait half a minute and take a new code."),
+        // Without a number it is about the act and not about the signature.
+        "wait" if no.body["wait"].is_null() => text!("Not now. Wait half a minute and take a new code."),
         "word" => text!("The word does not fit. Nothing was done. The next try needs a new code."),
         "right" => text!("Your roles do not have this act."),
         "not_found" => text!("This act is not yours, or it is over."),
@@ -152,7 +161,7 @@ fn refused(no: &Refusal, number: &str, l: In) -> String {
             None => text!("KOVAL cannot do it now."),
         },
         "failed" => text!("It was approved, but it failed. Nothing was changed; ask for it again."),
-        _ => Text::verbatim(l.trouble(&no.e)),
+        _ => Text::verbatim(l.why(no)),
     };
     l.say(t)
 }
@@ -195,7 +204,7 @@ impl Panel {
             return;
         }
         // Without a signature: KOVAL knows a person from their first request on.
-        let got = self.ask(s, |c| c.factors()).await;
+        let got = self.factors(s).await;
         s.inner.lock().unwrap().approve.server = got.ok().map(|f| f.server());
     }
 
@@ -216,7 +225,11 @@ impl Panel {
             let signer = self.signer(s, by);
             match self.koval.act(signer.as_deref(), &token, method.clone(), path, body).await {
                 Ok((v, unwritten)) => {
-                    s.inner.lock().unwrap().account.unwritten |= unwritten;
+                    let mut i = s.inner.lock().unwrap();
+                    i.account.unwritten |= unwritten;
+                    if by != By::Itself {
+                        i.approve.taken = Some(Instant::now());
+                    }
                     return Ok((v, signer.is_some()));
                 }
                 Err(no) if signer.is_some() && matches!(no.reason.as_str(), "part" | "place") && self.forget_key(s, by) => {
@@ -425,7 +438,7 @@ impl Panel {
         };
         if got.is_ok() {
             let mut i = s.inner.lock().unwrap();
-            (i.approve.part, i.approve.used) = (Some(fresh), Some(Instant::now()));
+            (i.approve.part, i.approve.used, i.approve.taken) = (Some(fresh), Some(Instant::now()), Some(Instant::now()));
         }
         if s.nav() != nav {
             return Patch::new();

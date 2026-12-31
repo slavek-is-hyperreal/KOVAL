@@ -98,7 +98,7 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
     }
     s.table = "computers";
     s.rows = mine.factors.iter().map(|f| row(f, l)).collect();
-    s.head = c.said.clone().unwrap_or_else(|| l.say(if mine.factors.is_empty() { text!("You have added no computer. Without one you cannot approve a dangerous act.") } else { text!("What proves that it is you, beside your sign-in") }));
+    s.head = c.said.clone().unwrap_or_else(|| l.say(if mine.factors.is_empty() { if placed { text!("You have added no computer and no phone. Without one of them you cannot approve a dangerous act.") } else { text!("You have added no computer. Without one you cannot approve a dangerous act.") } } else { text!("What proves that it is you, beside your sign-in") }));
     s.text = l.say(text!("Add a computer: ask the server's administrator for a one-time code; your number is {number}. Then, on that computer:", number = clean(&mine.person.subject, 120)));
     s.big = "koval computer add --name laptop".into();
     s.note = l.say(text!("The server is {address}, {identity}: koval has to show the same.", address = clean(&mine.address, 100), identity = clean(&mine.identity, 40)));
@@ -121,7 +121,7 @@ impl Panel {
             return Patch::new();
         }
         let nav = s.nav();
-        let got = self.ask(s, |c| c.factors()).await;
+        let got = self.factors(s).await;
         if s.nav() != nav {
             return Patch::new();
         }
@@ -236,8 +236,7 @@ impl Panel {
             "not_found" => l.say(text!("Too late: the 10 minutes are over. Begin again with a new one-time code.")),
             "unavailable" => l.say(text!("This server takes no phone codes yet; its administrator has to set it up.")),
             "place" => l.say(text!("KOVAL does not take this panel's key. Tell the administrator of the server.")),
-            "crowded" => l.say(text!("Too many tries in your name within a minute. Were they not yours? Then somebody else is signed in as you.")),
-            _ => l.trouble(&no.e),
+            _ => l.why(no),
         };
         let mut p = fields();
         p.insert("error".into(), why.into());

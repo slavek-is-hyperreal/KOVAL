@@ -33,6 +33,10 @@ msgid "< Build"
 msgstr "< Budowanie"
 
 #: clients/panel/src/pages.rs
+msgid "notices"
+msgstr "powiadomienia"
+
+#: clients/panel/src/pages.rs
 msgid "what root did"
 msgstr "co zrobił root"
 
@@ -71,6 +75,14 @@ msgstr "< Zlecenia"
 #: clients/panel/src/pages.rs
 msgid "< More"
 msgstr "< Więcej"
+
+#: clients/panel/src/pages.rs
+msgid "< Notices"
+msgstr "< Powiadomienia"
+
+#: clients/panel/src/pages.rs
+msgid "How I am told"
+msgstr "Jak powiadamiać"
 
 #: clients/panel/src/pages.rs
 msgid "< Approvals"
@@ -127,6 +139,14 @@ msgstr "To nie ja"
 #: clients/panel/src/pages.rs
 msgid "Approve"
 msgstr "Zatwierdź"
+
+#: clients/panel/src/pages.rs
+msgid "HOW"
+msgstr "JAK"
+
+#: clients/panel/src/pages.rs
+msgid "WHAT HAPPENED"
+msgstr "CO SIĘ STAŁO"
 
 #: clients/panel/src/pages.rs
 msgid "NAME"
@@ -377,6 +397,10 @@ msgid "change the policy"
 msgstr "zmienić zasady"
 
 #: clients/panel/src/panel/acts.rs
+msgid "tell an administrator less, or later"
+msgstr "powiadamiać administratora rzadziej lub później"
+
+#: clients/panel/src/panel/acts.rs
 msgid "You have said that you did not ask for the acts of this panel, so it cannot ask you for a day. koval act ask works."
 msgstr "Padła od Ciebie odpowiedź „to nie ja prosiłem” na czynności z tego panelu, więc przez dobę panel nie może o nic prosić. Działa koval act ask."
 
@@ -415,6 +439,14 @@ msgstr "! ROOT DZIAŁAŁ ({count}). Przeczytaj"
 #: clients/panel/src/panel/acts.rs
 msgid "! ROOT HAS ACTED on the server past the administrators ({count}). Read it"
 msgstr "! ROOT DZIAŁAŁ na serwerze z pominięciem administratorów ({count}). Przeczytaj"
+
+#: clients/panel/src/panel/acts.rs
+msgid "! DANGEROUS ACTS ({count}). Read them"
+msgstr "! NIEBEZPIECZNE CZYNNOŚCI ({count})"
+
+#: clients/panel/src/panel/acts.rs
+msgid "! DANGEROUS ACTS were done that you have not looked at ({count}). Read them"
+msgstr "! Wykonano NIEBEZPIECZNE CZYNNOŚCI, nieprzeczytane: {count}. Przeczytaj"
 
 #: clients/panel/src/panel/acts.rs
 msgid "A plugin is imported. Read it"
@@ -571,6 +603,10 @@ msgid "! Act {number}: NOTHING HAS HAPPENED YET"
 msgstr "! Czynność {number}: JESZCZE NIC SIĘ NIE STAŁO"
 
 #: clients/panel/src/panel/acts.rs
+msgid "You have added no computer and no phone to KOVAL, and without one of them you cannot approve anything."
+msgstr "Nie masz w KOVAL-u dodanego komputera ani telefonu, a bez jednego z nich niczego nie zatwierdzisz."
+
+#: clients/panel/src/panel/acts.rs
 msgid "You have added no computer to KOVAL, and without one you cannot approve anything."
 msgstr "Nie masz w KOVAL-u żadnego dodanego komputera, a bez niego niczego nie zatwierdzisz."
 
@@ -655,10 +691,6 @@ msgid "Your phone code is switched off after ten wrong ones, and has to be set u
 msgstr "Kod z telefonu wyłączył się po dziesięciu błędnych i trzeba go ustawić od nowa. To nie Twoje pomyłki? W takim razie ktoś inny jest zalogowany jako Ty. Na komputerze: koval approve {number}"
 
 #: clients/panel/src/panel/approve.rs
-msgid "The clock of this panel and that of KOVAL differ too much. Tell the administrator of the server."
-msgstr "Zegar tego panelu i zegar KOVAL-a za bardzo się różnią. Powiedz administratorowi serwera."
-
-#: clients/panel/src/panel/approve.rs
 msgid "Not now. Wait half a minute and take a new code."
 msgstr "Nie teraz. Odczekaj pół minuty i weź nowy kod."
 
@@ -738,19 +770,19 @@ msgstr "działa"
 msgid "DOES NOT WORK"
 msgstr "NIE DZIAŁA"
 
-#: clients/panel/src/panel/computers.rs
+#: clients/panel/src/panel/computers.rs clients/panel/src/panel/notices.rs
 msgid "phone code"
 msgstr "telefon"
 
-#: clients/panel/src/panel/computers.rs
+#: clients/panel/src/panel/computers.rs clients/panel/src/panel/notices.rs
 msgid "computer"
 msgstr "komputer"
 
-#: clients/panel/src/panel/computers.rs
+#: clients/panel/src/panel/computers.rs clients/panel/src/panel/notices.rs
 msgid "never"
 msgstr "nigdy"
 
-#: clients/panel/src/panel/computers.rs clients/panel/src/panel/guard.rs clients/panel/src/panel/plugins.rs clients/panel/src/panel/report.rs clients/panel/src/panel/root.rs clients/panel/src/panel/account/events.rs
+#: clients/panel/src/panel/computers.rs clients/panel/src/panel/guard.rs clients/panel/src/panel/notices.rs clients/panel/src/panel/plugins.rs clients/panel/src/panel/report.rs clients/panel/src/panel/root.rs clients/panel/src/panel/account/events.rs
 msgid "Loading..."
 msgstr "Wczytuję..."
 
@@ -817,6 +849,10 @@ msgid "Before that: koval unlock"
 msgstr "Najpierw: koval unlock"
 
 #: clients/panel/src/panel/computers.rs
+msgid "You have added no computer and no phone. Without one of them you cannot approve a dangerous act."
+msgstr "Nie masz dodanego komputera ani telefonu. Bez jednego z nich nie zatwierdzisz niebezpiecznej czynności."
+
+#: clients/panel/src/panel/computers.rs
 msgid "You have added no computer. Without one you cannot approve a dangerous act."
 msgstr "Nie masz dodanego komputera. Bez niego nie zatwierdzisz niebezpiecznej czynności."
 
@@ -875,10 +911,6 @@ msgstr "Ten serwer jeszcze nie przyjmuje kodów z telefonu; administrator musi t
 #: clients/panel/src/panel/computers.rs
 msgid "KOVAL does not take this panel's key. Tell the administrator of the server."
 msgstr "KOVAL nie uznaje klucza tego panelu. Powiedz administratorowi serwera."
-
-#: clients/panel/src/panel/computers.rs
-msgid "Too many tries in your name within a minute. Were they not yours? Then somebody else is signed in as you."
-msgstr "Za dużo prób w Twoim imieniu w ciągu minuty. To nie Twoje? W takim razie ktoś inny jest zalogowany jako Ty."
 
 #: clients/panel/src/panel/guard.rs
 msgid "found {count}"
@@ -1208,9 +1240,169 @@ msgstr "Ostrzeżenie NIE zostało dozwolone"
 msgid "Your roles do not have the right guard.allow; ask an administrator of the server. (KV-G0003)"
 msgstr "Twoje role nie mają uprawnienia guard.allow; poproś administratora serwera. (KV-G0003)"
 
+#: clients/panel/src/panel/notices.rs
+msgid "NOT put away: you have a second factor here, and a sign-in alone cannot hide this from you. Type a code from your phone, open the administrator's part and press again. Or on your computer: koval unlock, then {command}"
+msgstr "NIE odłożono: masz tu drugi składnik, więc samo zalogowanie nie może tego przed Tobą ukryć. Wpisz kod z telefonu, otwórz część administratora i naciśnij jeszcze raz. Albo na swoim komputerze: koval unlock, a potem {command}"
+
+#: clients/panel/src/panel/notices.rs
+msgid "NOT put away: you have a second factor here, and a sign-in alone cannot hide this from you. On your computer: koval unlock, then {command}"
+msgstr "NIE odłożono: masz tu drugi składnik, więc samo zalogowanie nie może tego przed Tobą ukryć. Na swoim komputerze: koval unlock, a potem {command}"
+
+#: clients/panel/src/panel/notices.rs
+msgid "! The text holds signs that this panel cannot show, so nothing of it is shown and it stays here. Look at it with: koval admin notices"
+msgstr "! Tekst zawiera znaki, których ten panel nie umie pokazać, więc nie pokazuje go wcale, a wpis tu zostaje. Obejrzyj go przez: koval admin notices"
+
+#: clients/panel/src/panel/notices.rs
+msgid "! {when}  DANGEROUS ACT: {what}: {name}"
+msgstr "! {when}  NIEBEZPIECZNA CZYNNOŚĆ: {what}: {name}"
+
+#: clients/panel/src/panel/notices.rs
+msgid "Approved in YOUR name with: {factor}. Was it not you? Then somebody else is signed in as you."
+msgstr "Zatwierdzono w TWOIM imieniu, użyto: {factor}. To nie Ty? W takim razie ktoś inny jest zalogowany jako Ty."
+
+#: clients/panel/src/panel/notices.rs
+msgid "Approved by account {by} with: {factor}."
+msgstr "Zatwierdziło konto {by}, użyto: {factor}."
+
+#: clients/panel/src/panel/notices.rs
+msgid "{when}  {what}: {count}"
+msgstr "{when}  {what}: {count}"
+
+#: clients/panel/src/panel/notices.rs
+msgid "- and {count} more"
+msgstr "- i jeszcze {count}"
+
+#: clients/panel/src/panel/notices.rs
+msgid "at once"
+msgstr "od razu"
+
+#: clients/panel/src/panel/notices.rs
+msgid "at once, by mail"
+msgstr "od razu, pocztą"
+
+#: clients/panel/src/panel/notices.rs
+msgid "daily"
+msgstr "raz dziennie"
+
+#: clients/panel/src/panel/notices.rs
+msgid "in the daily summary"
+msgstr "w dziennym podsumowaniu"
+
+#: clients/panel/src/panel/notices.rs
+msgid "only here"
+msgstr "tylko tutaj"
+
+#: clients/panel/src/panel/notices.rs
+msgid "no mail: only in the panel and in koval"
+msgstr "bez poczty: tylko w panelu i w koval"
+
+#: clients/panel/src/panel/notices.rs
+msgid "never; the event log keeps it all the same"
+msgstr "nigdy; w dzienniku zdarzeń i tak zostaje"
+
+#: clients/panel/src/panel/notices.rs
+msgid "at once, mine"
+msgstr "od razu, moje"
+
+#: clients/panel/src/panel/notices.rs
+msgid "at once for my own invitations, the others in the summary"
+msgstr "od razu o moich zaproszeniach, reszta w podsumowaniu"
+
+#: clients/panel/src/panel/notices.rs
+msgid "{what}: how do you want to be told?"
+msgstr "{what}: jak chcesz się dowiadywać?"
+
+#: clients/panel/src/panel/notices.rs
+msgid "NOW: {what}"
+msgstr "TERAZ: {what}"
+
+#: clients/panel/src/panel/notices.rs
+msgid "Press the way you want. More counts at once. LESS of this, or later, is a dangerous act: the panel only asks for it, and nothing changes before you approve it. Else whoever has your sign-in would first of all make you deaf."
+msgstr "Naciśnij wybrany sposób. Częstsze powiadomienia działają od razu. RZADSZE lub późniejsze to niebezpieczna czynność: panel tylko o nią prosi i nic się nie zmieni, zanim jej nie zatwierdzisz. Inaczej ktoś z Twoim zalogowaniem zacząłby od wyciszenia ostrzeżeń."
+
+#: clients/panel/src/panel/notices.rs
+msgid "Press the way you want; it counts at once, and for you alone."
+msgstr "Naciśnij wybrany sposób; działa od razu i dotyczy tylko Ciebie."
+
+#: clients/panel/src/panel/notices.rs
+msgid "There is nothing that you have not looked at."
+msgstr "Wszystko już przeczytane."
+
+#: clients/panel/src/panel/notices.rs
+msgid "Here stands what an administrator should know of: dangerous acts of everybody, changed second factors, trouble of the server. It stays until you have read it, also with all mail switched off."
+msgstr "Tu trafia to, o czym administrator powinien wiedzieć: niebezpieczne czynności wszystkich, zmiany drugich składników, kłopoty serwera. Zostaje, dopóki tego nie przeczytasz, także przy wyłączonej poczcie."
+
+#: clients/panel/src/panel/notices.rs
+msgid "What you have not looked at"
+msgstr "Jeszcze nieprzeczytane"
+
+#: clients/panel/src/panel/notices.rs
+msgid "! Dangerous acts among it: {count}"
+msgstr "! W tym niebezpieczne czynności: {count}"
+
+#: clients/panel/src/panel/notices.rs
+msgid "Read to the end so far: {count} of {all}. Only that is put away."
+msgstr "Przeczytane do końca: {count} z {all}. Tylko to zostanie odłożone."
+
+#: clients/panel/src/panel/notices.rs
+msgid "More comes after these."
+msgstr "Po tych są następne."
+
+#: clients/panel/src/panel/notices.rs
+msgid "How you are told, reason by reason. Press one to change it"
+msgstr "Jak się dowiadujesz, powód po powodzie. Naciśnij, by zmienić"
+
+#: clients/panel/src/panel/notices.rs
+msgid "This server sends NO MAIL: nobody has set a mail server, so all of it stands only here and in koval."
+msgstr "Ten serwer NIE WYSYŁA POCZTY: nikt nie ustawił serwera poczty, więc wszystko widać tylko tutaj i w koval."
+
+#: clients/panel/src/panel/notices.rs
+msgid "Your mail goes to {address}, as your identity provider says."
+msgstr "Poczta idzie na adres {address}, który podał Twój dostawca tożsamości."
+
+#: clients/panel/src/panel/notices.rs
+msgid "Your identity provider vouches for NO ADDRESS of yours: your mail goes to the common mailbox of the administrators, if the server has one."
+msgstr "Twój dostawca tożsamości NIE POTWIERDZA ŻADNEGO ADRESU: poczta dla Ciebie idzie do wspólnej skrzynki administratorów, jeśli serwer ją ma."
+
+#: clients/panel/src/panel/notices.rs clients/panel/src/panel/root.rs
+msgid "Not put away: {why}"
+msgstr "Nie odłożono: {why}"
+
+#: clients/panel/src/panel/notices.rs
+msgid "Changed: {what}: {how}"
+msgstr "Zmieniono: {what}: {how}"
+
+#: clients/panel/src/panel/notices.rs
+msgid "this takes your approval; press it again and stay on the screen"
+msgstr "to wymaga Twojej zgody; naciśnij jeszcze raz i zostań na tym ekranie"
+
+#: clients/panel/src/panel/notices.rs
+msgid "{what}: your notices were NOT changed: {why}"
+msgstr "{what}: powiadomień NIE zmieniono: {why}"
+
 #: clients/panel/src/panel/page.rs
 msgid "Page {page} of {all}."
 msgstr "Strona {page} z {all}."
+
+#: clients/panel/src/panel/page.rs
+msgid "KOVAL has just started, and takes this in {seconds} seconds. Nothing was done and no code was used; press again then."
+msgstr "KOVAL dopiero wystartował i przyjmie to za {seconds} s. Nic nie zrobiono i żaden kod nie został zużyty; naciśnij wtedy jeszcze raz."
+
+#: clients/panel/src/panel/page.rs
+msgid "The clock of this panel and that of KOVAL differ too much. Tell the administrator of the server."
+msgstr "Zegar tego panelu i zegar KOVAL-a za bardzo się różnią. Powiedz administratorowi serwera."
+
+#: clients/panel/src/panel/page.rs
+msgid "KOVAL does not take the signature of this panel; perhaps its address was changed. Nothing was done. Sign out and in again."
+msgstr "KOVAL nie przyjmuje podpisu tego panelu; może zmienił się jego adres. Nic nie zrobiono. Wyloguj się i zaloguj ponownie."
+
+#: clients/panel/src/panel/page.rs
+msgid "Too many tries in your name within a minute. Were they not yours? Then somebody else is signed in as you."
+msgstr "Za dużo prób w Twoim imieniu w ciągu minuty. To nie Twoje? W takim razie ktoś inny jest zalogowany jako Ty."
+
+#: clients/panel/src/panel/page.rs
+msgid "This server takes no phone codes now; its administrator finds the reason in its log."
+msgstr "Ten serwer nie przyjmuje teraz kodów z telefonu; jego administrator znajdzie powód w jego dzienniku."
 
 #: clients/panel/src/panel/page.rs
 msgid "KOVAL does not answer ({code}). Nothing is known about what it did; try again."
@@ -1903,16 +2095,8 @@ msgid "! {when}  ROOT ON THE SERVER: {act}  {name}"
 msgstr "! {when}  ROOT NA SERWERZE: {act}  {name}"
 
 #: clients/panel/src/panel/root.rs
-msgid "It is told again. You have added a computer, so only it can put this away; nobody who took your sign-in can hide it from you: koval unlock, then koval admin root"
-msgstr "Zobaczysz to ponownie. Masz dodany komputer, więc tylko z niego można to odłożyć; kto ukradnie logowanie, nie ukryje tego przed Tobą: koval unlock, potem koval admin root"
-
-#: clients/panel/src/panel/root.rs
 msgid "Read it to the end; then you can put it away."
 msgstr "Przeczytaj do końca, potem można to odłożyć."
-
-#: clients/panel/src/panel/root.rs
-msgid "Not put away: {why}"
-msgstr "Nie odłożono: {why}"
 
 #: clients/panel/src/panel/server.rs
 msgid "what proves that it is you; how to add one"
@@ -1933,6 +2117,14 @@ msgstr "Zgody"
 #: clients/panel/src/panel/server.rs
 msgid "dangerous acts that wait for your yes or no"
 msgstr "niebezpieczne czynności czekające na Twoje „tak” lub „nie”"
+
+#: clients/panel/src/panel/server.rs
+msgid "Notices"
+msgstr "Powiadomienia"
+
+#: clients/panel/src/panel/server.rs
+msgid "what you have not looked at yet, and how you are told"
+msgstr "co jest jeszcze nieprzeczytane i jak się dowiadujesz"
 
 #: clients/panel/src/panel/server.rs
 msgid "Event log"

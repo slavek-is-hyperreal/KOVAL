@@ -99,8 +99,9 @@ pub(super) struct Wish {
 pub(super) struct State {
     wishes: Vec<Wish>,
     open: Option<String>,
-    /// Computers that work; `None`: not known.
-    computers: Option<usize>,
+    /// Nothing that works here can approve: no computer, and no phone code at a
+    /// panel with a key. `None`: not known.
+    empty_handed: Option<bool>,
     /// What happened to the acts of a program that this person disowned.
     said: Option<Text>,
     /// When KOVAL last listed what waits.
@@ -114,14 +115,18 @@ pub(super) fn is_number(n: &str) -> bool {
     n.len() == 6 && n.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// The acts of the server. Whoever has one of them can be asked.
+pub(super) const ACTS: [&str; 6] = ["rights.grant", "admin.lock", "plugin.authorize", "plugin.remove", "policy.write", "notice.lower"];
+
 /// What an act does, for people who do not know its name.
-fn kind(act: &str) -> Text {
+pub(super) fn kind(act: &str) -> Text {
     match act {
         "rights.grant" => text!("give a blocked account its rights back"),
         "admin.lock" => text!("block an administrator"),
         "plugin.authorize" => text!("let a plugin or a publisher in"),
         "plugin.remove" => text!("block or remove a plugin or a publisher"),
         "policy.write" => text!("change the policy"),
+        "notice.lower" => text!("tell an administrator less, or later"),
         other => Text::verbatim(clean(other, 40)),
     }
 }
@@ -136,8 +141,8 @@ fn not_asked(no: &Refusal, l: In) -> String {
             Some(both) => Text::verbatim(clean(l.of(both), 400)),
             None => text!("KOVAL does not take it in this form."),
         },
-        _ if no.e.http_status == Some(403) => text!("Your roles do not have this act."),
-        _ => Text::verbatim(l.trouble(&no.e)),
+        "" if no.e.http_status == Some(403) => text!("Your roles do not have this act."),
+        _ => Text::verbatim(l.why(no)),
     };
     l.say(text!("Nothing was asked for. {why}", why))
 }
@@ -217,6 +222,11 @@ pub(super) fn attention(i: &Inner) -> Patch {
         brief("root", text!("! ROOT HAS ACTED ({count}). Read it", count = i.root.unseen), "s-failed");
         let said = l.say(text!("! ROOT HAS ACTED on the server past the administrators ({count}). Read it", count = i.root.unseen));
         rows.push(json!({"id": "root", "cells": [{"t": said, "c": "s-failed"}]}));
+    }
+    if i.notices.unseen > 0 {
+        brief("notices", text!("! DANGEROUS ACTS ({count}). Read them", count = i.notices.unseen), "s-failed");
+        let said = l.say(text!("! DANGEROUS ACTS were done that you have not looked at ({count}). Read them", count = i.notices.unseen));
+        rows.push(json!({"id": "notices", "cells": [{"t": said, "c": "s-failed"}]}));
     }
     if let Some((good, said)) = &i.plugins.imported {
         brief("import", if *good { text!("A plugin is imported. Read it") } else { text!("! An import FAILED. Read it") }, if *good { "s-queued" } else { "s-failed" });
@@ -321,8 +331,8 @@ fn card(w: &Wish, i: &Inner, l: In) -> Sheet {
             s.head = l.say(text!("! Act {number}: NOTHING HAS HAPPENED YET", number));
             if i.acts.silent {
                 s.bad = l.say(text!("KOVAL does not answer now. How the act stands is not known."));
-            } else if i.acts.computers == Some(0) {
-                s.bad = l.say(text!("You have added no computer to KOVAL, and without one you cannot approve anything."));
+            } else if i.acts.empty_handed == Some(true) {
+                s.bad = l.say(if i.approve.server.is_some() { text!("You have added no computer and no phone to KOVAL, and without one of them you cannot approve anything.") } else { text!("You have added no computer to KOVAL, and without one you cannot approve anything.") });
                 s.can.push("computers_here");
             }
             s.big = format!("koval approve {number}");
@@ -456,8 +466,12 @@ impl Panel {
     }
 
     pub(super) async fn follow_wishes(self: Arc<Self>, s: Arc<Session>) {
-        let mine = self.ask(&s, |c| c.factors()).await;
-        s.inner.lock().unwrap().acts.computers = mine.ok().map(|f| f.factors.iter().filter(|f| f.works && f.kind == "computer").count());
+        let mine = self.factors(&s).await;
+        {
+            let mut i = s.inner.lock().unwrap();
+            let placed = i.approve.server.is_some();
+            i.acts.empty_handed = mine.ok().map(|f| !f.factors.iter().any(|f| f.works && (placed || f.kind == "computer")));
+        }
         let mut new = true;
         loop {
             new |= self.look_at_wishes(&s).await;

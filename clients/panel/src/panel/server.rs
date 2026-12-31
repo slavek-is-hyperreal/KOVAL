@@ -19,6 +19,9 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
         row("plugins", text!("Plugins"), text!("what builds and reads results; import, let in, policy"));
     }
     row("acts", text!("Approvals"), text!("dangerous acts that wait for your yes or no"));
+    if i.notices.may {
+        row("notices", text!("Notices"), text!("what you have not looked at yet, and how you are told"));
+    }
     if i.account.audits() {
         row("evlog", text!("Event log"), text!("who did what, and what was refused"));
         row("root", text!("Root's acts"), text!("what root did on the server past the administrators"));
@@ -33,6 +36,7 @@ impl Panel {
             "x_pick:acts" => self.open_acts(s).await,
             "x_pick:plugins" => self.open_plugins(s, None).await,
             "x_pick:computers" => self.open_computers(s, None).await,
+            "x_pick:notices" => self.open_notices(s).await,
             "x_pick:root" => self.open_root(s, false).await,
             "x_pick:tokens" => self.account(s, "tokens", &Default::default()).await.unwrap_or_default(),
             "x_pick:evlog" => self.account(s, "evlog", &Default::default()).await.unwrap_or_default(),

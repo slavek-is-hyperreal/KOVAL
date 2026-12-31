@@ -731,6 +731,6 @@ impl Panel {
 fn refused(no: &Refusal, l: In) -> String {
     match &no.text {
         Some(both) => clean(l.of(both), 400),
-        None => l.trouble(&no.e),
+        None => l.why(no),
     }
 }
