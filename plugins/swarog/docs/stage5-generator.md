@@ -134,7 +134,7 @@ Results (`tested-llvm*.json`, known differences) exist for LLVM 18 only. LLVM 19
 | **Fixed 2026-12-22** (`fp/wide vectors in pieces`, mutation 83): silent wrong results, `inChunks` built invalid shuffles with four or more chunks (LLVM 18, 19, 23) | 16-wide or wider half and float, 8-wide double: half conversions and arithmetic, rounding | R5 |
 | `llvm.fma` on FP16 (`_mm_fmadd_ph` and the family): the pass emits a call with `half` arguments to a `double` helper; `clang` then stops with "Cannot select" (hand programs with a runtime mask and without one, LLVM 18, 19, 23) | targets without FMA or AVX512-FP16 (core2, Ivy Bridge seen) | R1 |
 | Invalid IR for a 16-wide `fpext` from half (`_mm512_mask_cvtph_ps` family): the same bug as the first row | targets without F16C | R2 |
-| `vcvtps2ph` with a directed rounding immediate ignores MXCSR.DAZ (also LLVM 19, 23) | targets without F16C | R3 |
+| `vcvtps2ph` with a directed rounding immediate ignores MXCSR.DAZ (also LLVM 19, 23; equal since the run of 2026-12-31) | targets without F16C | R3 |
 | Unsigned 32-bit to half gives -0 for 0 under round-down (repaired in stage 5C, [fp16b](stage5c-fp16b.md)) | targets without AVX512-FP16 | R4 |
 | FP16 add and multiply: another NaN payload than native | targets without AVX512-FP16 | the `case` of `_mm_mul_ph` in `tested-llvm18.json` |
 | FMA4 intrinsics (`_mm256_macc_ps`, `_mm_macc_pd`, ...) lowered for a CPU without FMA call libm `fma`/`fmaf`, not the exact helper (the FMA rule applies only in functions compiled for FMA). The program needs libm; results are not verified (no FMA4 reference) | core2, Ivy Bridge (checked), by construction every rung without FMA | `nm -u` of `_mm256_macc_ps` compiled with `-mfma4` and lowered for core2 |

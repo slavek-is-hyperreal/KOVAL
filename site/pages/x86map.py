@@ -145,7 +145,7 @@ class Tests:
     def ran(self, name, rung):
         return name in self.rungs.get(rung, {})
 
-    def verdict(self, name, rung, feats):
+    def verdict(self, name, rung):
         """(cell, key of the reason or None) of a replaced function."""
         row = self.rungs.get(rung, {}).get(name)
         if row is not None:
@@ -165,7 +165,7 @@ class Tests:
             return "far", "elsewhere"
         if keys:
             return "unt", keys[0]
-        return "unt", "fp16late" if "avx512fp16" in feats else "never"
+        return "unt", "never"
 
 
 def cells_of(states, name, verdict):
@@ -223,7 +223,7 @@ def load_c(data):
             row = s18["intrinsics"][n]
             if row["s"][rungs18.index(rung)] not in "LHG" and not reserved_mode_only(s18, row):
                 return "unt", "newer"
-            return tests.verdict(n, rung, cat[n]["features"])
+            return tests.verdict(n, rung)
         cells, keys = cells_of(states, n, verdict)
         out[n] = (cat[n]["features"], cells, cat[n], keys)
     return out
@@ -251,15 +251,15 @@ def load_rust(data):
     for n in public(cat):
         feats, calls = c[n]["features"] if n in c else cat[n]["features"], cat[n]["llvm"]
 
-        def verdict(rung, n=n, feats=feats, calls=calls):
-            cell, key = tests.verdict(n, rung, feats)
+        def verdict(rung, n=n, calls=calls):
+            cell, key = tests.verdict(n, rung)
             if tests.ran(n, rung) or cell == "bad":
                 return cell, key
             # a C test result counts only for the same llvm.x86.* calls; no calls on both sides is no evidence
             if calls and n in c18 and sorted(calls) == sorted(c18[n]["llvm"]) and (key == "never" or key == "elsewhere" and in_c.ran(n, rung)):
-                other, why = in_c.verdict(n, rung, feats)
+                other, why = in_c.verdict(n, rung)
                 if key == "never" or other in ("ok", "diff", "bad"):  # C on this processor before Rust on another one
-                    return ("okc", None) if other == "ok" else (other, why if why in ("never", "fp16late") else "c+" + why)
+                    return ("okc", None) if other == "ok" else (other, why if why == "never" else "c+" + why)
             if key != "never":
                 return cell, key
             if n not in c18:

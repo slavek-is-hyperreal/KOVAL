@@ -49,12 +49,13 @@
 <li>Intel Xeon w maszynach GitHuba, do pojedynczych pytań</li>
 <li>Celeron M z rodziny Pentium M, bez SSE3, dla zestawu całych programów testowych</li>
 </ul></div>
-<div><h3>Dwa razy mylił się emulator</h3><ul>
+<div><h3>Trzy razy mylił się emulator</h3><ul>
 <li><b>Zero razy nieskończoność, plus „nie-liczba”</b>, na ułamkach 16-bitowych. Emulator odpowiada nową „nie-liczbą”; trzy rodzaje Xeona oddają tę, którą dodano. SWARog robi tak jak one.</li>
 <li><b>Odejmowanie z zaokrąglaniem w dół</b>, gdy maska wstawia w niektóre miejsca zera. Emulator wpisuje tam −0, EPYC wpisuje 0. SWARog robi tak jak EPYC.</li>
+<li><b>Mnożenie tabel (AMX) na ułamkach 16-bitowych</b>, gdy w wyniku leży już skrajnie mała liczba ujemna i nic się nie dodaje. Emulator daje −0, pięć Xeonów daje 0. SWARog robi tak jak one.</li>
 </ul></div>
 </div>
-<p class="dim">Zapisane po angielsku w <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage5b-float512.md">stage5b-float512.md</a>, <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage5-generator.md">stage5-generator.md</a> i <a href="{{repo}}/blob/dev/plugins/swarog/docs/real-hardware.md">real-hardware.md</a>. Pliki z wynikami nie mówią przy każdej funkcji, z którym z tych dwóch ją porównano.</p>
+<p class="dim">Zapisane po angielsku w <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage5b-float512.md">stage5b-float512.md</a>, <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage5-generator.md">stage5-generator.md</a>, <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage6-amx.md">stage6-amx.md</a> i <a href="{{repo}}/blob/dev/plugins/swarog/docs/real-hardware.md">real-hardware.md</a>. Pliki z wynikami nie mówią przy każdej funkcji, z którym z tych dwóch ją porównano.</p>
 </section>
 
 <section>
@@ -96,7 +97,7 @@ cmake --build build
 python3 -I tools/x86matrix/gentest.py run --llvm 18 \
   --plugin build/SWARogLower-llvm18.so --work FOLDER --rung core2 \
   --sde SDE/sde64</pre>
-<p>W miejsce słów pisanych wielkimi literami wstaw pusty folder i folder z SDE. <code>--only NAZWA</code> sprawdza jedną funkcję w chwilę. Dla Rusta jest <code>rust_gentest.py</code>.</p>
+<p>W miejsce słów pisanych wielkimi literami wstaw pusty folder i folder z SDE. <code>--only NAZWA</code> sprawdza jedną funkcję w chwilę. Dla Rusta jest <code>rust_gentest.py</code>, dla AMX <code>amx_gentest.py</code>.</p>
 <h3>Wyniki jako dane</h3>
 {{data:files}}
 <p>Pliki takie, jak piszą je testy, większe i z każdą znalezioną różnicą: <a href="{{data:raw}}">matrix/x86 na GitHubie</a>.</p>
