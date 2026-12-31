@@ -1,0 +1,53 @@
+# KOVAL behind Caddy (2.8 or newer; docs/install.md, "A web server in front"). Put your two names in place of
+# builds.example.org and panel.example.org. Caddy gets the certificates itself; both names must lead to this computer.
+#   caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
+# In /etc/koval/server.env:
+#   KOVAL_PUBLIC_URL=https://builds.example.org
+#   KOVAL_TRUSTED_PROXY=127.0.0.1
+#   KOVAL_PANEL_URL=https://panel.example.org
+# and in /etc/koval/panel.env the name in OXITERM_ALLOWED_HOSTS (the wizard does that: panel_url=https://...).
+
+(koval_tls) {
+	# No curve of 256 bits by itself: the post-quantum exchange, else P-384 (docs/provenance.md, trust levels).
+	tls {
+		curves x25519mlkem768 secp384r1
+		key_type p384
+	}
+}
+
+# The server: koval, the installer of programs, webhooks.
+builds.example.org {
+	import koval_tls
+	reverse_proxy 127.0.0.1:8090
+}
+
+# The panel. Its address is one that strangers can put into a link, so the rules below stand here as well as in the panel.
+panel.example.org {
+	import koval_tls
+
+	# A sign-in never travels in an address: such a link leads to the plain page.
+	@session query session=*
+	redir @session / 303
+
+	# Only koval-panel itself, on this computer, may push into a page.
+	@inside path /sessions/* /metrics /metrics/*
+	respond @inside 404
+
+	header {
+		# no other page may show the panel inside itself
+		+Content-Security-Policy "frame-ancestors 'none'"
+		X-Frame-Options DENY
+		# the page that opened this one loses its hold on it
+		Cross-Origin-Opener-Policy same-origin
+		Referrer-Policy no-referrer
+		Strict-Transport-Security "max-age=31536000"
+		defer
+	}
+	@page path / /index.html
+	header @page >Cache-Control no-store
+
+	reverse_proxy 127.0.0.1:8081 {
+		# who somebody is says the sign-in, never a header
+		header_up -X-Forwarded-User
+	}
+}
