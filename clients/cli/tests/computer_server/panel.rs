@@ -404,6 +404,8 @@ fn an_act_is_refused_and_another_program_is_stopped() {
     let key = h.panel_key("panel-key");
     let server = h.start_with(&key);
     let p = h.panel(server.port, Some(&key.0));
+    // The server tells the administrators that it knows by then.
+    p.sign_in(&h, 2, "bob");
     p.sign_in(&h, 1, "ada");
     let ada = p.phone(&h, 1, "ada");
     p.open_part(1, &ada);
@@ -430,7 +432,6 @@ fn an_act_is_refused_and_another_program_is_stopped() {
     let (status, body) = ask();
     assert!(status == 403 && body.contains("\"stopped\""), "{status} {body}");
     // Another administrator hears of it.
-    p.sign_in(&h, 2, "bob");
     p.press(2, "server", &[]);
     p.press(2, "x_pick:notices", &[]);
     for _ in 0..5 {
