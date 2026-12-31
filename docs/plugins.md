@@ -150,7 +150,7 @@ nothing: the person decides.
 
 ## A plugin in a build
 
-What works: an enabled plugin of the kind `language`. One whose id is `c` or `rust`
+What works: enabled plugins of the kinds `language` and `scanner`. A language whose id is `c` or `rust`
 gives the root image of every build of that language, in place of
 `KOVAL_FC_ROOTFS_C` or `KOVAL_FC_ROOTFS`; one with another id brings a language
 that KOVAL did not know. The image is copied for each VM and
@@ -211,9 +211,45 @@ plugins/c/build.sh --image koval-c.squashfs --sha256 HEX --publisher publisher.j
 plugins/rust/build.sh --image koval-rust.squashfs --sha256 HEX --publisher publisher.json --koval "$(command -v koval)" --output out/
 ```
 
-What does not work yet: scanners, compiler passes and notifiers can be
-authorized and take part in no build; the consent says so. While the policy asks
-for a scanner, every build fails, instead of passing unread.
+**A scanner** reads the finished files of a build in a machine of its own, with
+no network and nothing of the source, and says which instructions the target
+processor lacks and which of them run only after a CPUID test.
+
+- **Which one:** the scanner that the policy names (`koval admin plugin policy
+  --scanner ID`), else an enabled plugin with the id `doctor`, else KOVAL's own
+  scan in a child process of the server. Exactly one reads a build; a policy with
+  two of them fails every build.
+- **What it must do:** answer for every x86 program and static library that KOVAL
+  itself found in the result, with sums that are right. A scanner that is switched
+  off, blocked or missing while the policy names it, that crashes, takes too long
+  or gives an answer of another form fails the build with `KV-B0013`. That also
+  holds with `[swarog] enable = "scan"`, where KOVAL's own scan only warns when it
+  breaks down. A scanner that says "nothing found" in the right form is believed.
+- **What stays with KOVAL:** what a finding means (`on_violation`, exceptions, the
+  rebuild with SWARog, libraries that are left out) and the list of the files that
+  nobody read: scripts, archives, programs for other processors.
+- With a scanner in the policy, a project cannot switch the scan off. A result for
+  another processor than x86 has nothing for it to read and goes on, with the
+  warning that nothing was checked, unless it holds an x86 program after all.
+- `--every-file-scanned`: a build fails when it returns a file that can be run or
+  unpacked and that nobody read. It needs no scanner plugin.
+- The job is written down as one of this plugin; its digest is in the cache key, in
+  the signed statement and in `build_metadata.swarog.scanned_by`.
+- It costs one more start of a VM for each build that is scanned, two when the
+  build is repeated with SWARog. It has the memory of `KOVAL_FC_MEM_MIB`, where
+  KOVAL's own scan may take 4 GiB: a program of hundreds of megabytes may need a
+  larger setting. The scan ends after 30 minutes at the latest.
+
+`plugins/doctor/build.sh` makes the plugin `doctor`: the program that it holds is
+the code of KOVAL's own scan, so both find the same. Its image is a few Debian
+packages out of a finished C or Rust image, about 13 MB.
+
+```sh
+plugins/doctor/build.sh --base koval-c.squashfs --base-sha256 HEX --publisher publisher.json --koval "$(command -v koval)" --output out/
+```
+
+What does not work yet: compiler passes and notifiers can be authorized and take
+part in no build; the consent says so.
 
 ## Plugin package
 

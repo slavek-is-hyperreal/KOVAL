@@ -195,7 +195,7 @@ const CATALOG: &[(ErrorCode, CodeInfo)] = &[
         summary: "A source of [[fetch]] was refused: a mistake in the table, an address the server may not fetch from, a redirect, a content with another digest, or an archive that is not unpacked (links out of it, devices, a zip).",
         hint: "The message names the entry and the reason. Every entry has a name and either url with sha256, sha384 or sha512, or git with the full commit." }),
     (ErrorCode::PluginRefused, CodeInfo { code: "KV-B0013", name: "plugin_refused", exit: ExitCode::BuildFailed,
-        summary: "The build needs a plugin that it cannot have: an administrator switched it off or blocked it, it does not fit this server, or the policy of plugins asks for a scanner.",
+        summary: "The build needs a plugin that it cannot have: an administrator switched it off or blocked it, it does not fit this server, or a scanner did not check the finished programs as the policy or an enabled scanner demands.",
         hint: "The message names the plugin and the reason. An administrator of the server can authorize a version of it, remove it, or change the policy." }),
     (ErrorCode::Infra, CodeInfo { code: "KV-I0001", name: "server_error", exit: ExitCode::Infra,
         summary: "The server reported an infrastructure error (HTTP 5xx or queue full).", hint: "Retry with backoff." }),

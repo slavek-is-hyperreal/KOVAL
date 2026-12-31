@@ -9,7 +9,8 @@
 //! | [`acts`] | the dangerous acts: snapshot, do, way back; and switching off |
 //! | [`difference`] | what is new against the version in use |
 //! | [`run`] | the only way to the files of a plugin; which job used which plugin |
-//! | [`build`] | which plugin a build uses, and what it takes from it |
+//! | [`build`] | which plugins a build uses, and what it takes from them |
+//! | [`scan`] | a scanner reads the finished files in its machine; what it says is checked |
 //!
 //! **Nothing here gives a right by itself.** An import ends in `waiting`, and
 //! nothing that waits can run: [`run::Ready`] is made only from an `enabled`
@@ -27,6 +28,7 @@ pub mod build;
 pub mod difference;
 pub mod look;
 pub mod run;
+pub mod scan;
 pub mod store;
 pub mod tables;
 

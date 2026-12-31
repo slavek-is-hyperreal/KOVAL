@@ -1,11 +1,16 @@
-//! Which plugins a build uses. Today that is one: an enabled `language` plugin.
-//! One whose id is that of a built-in language (`c`, `rust`) builds in place of
+//! Which plugins a build uses: an enabled `language` plugin and a `scanner`.
+//! A language whose id is that of a built-in language (`c`, `rust`) builds in place of
 //! the server's own image and script; any other id is a language more.
 //! KOVAL starts the machine, the plugin's `entry` builds, and what its `language`
 //! part says holds in place of the server's own description. Nothing here uses
-//! a compiler pass, a scanner or a notifier.
+//! a compiler pass or a notifier.
 //!
-//! **Choosing is not using.** [`offers`] looks, for a plan and for a job alike.
+//! The scanner reads the finished files in a machine of its own ([`super::scan`]):
+//! the one that the policy requires, else the plugin [`OWN_SCANNER`], else the
+//! server's own scan.
+//!
+//! **Choosing is not using.** [`offers`] and [`scanning`] look, for a plan and
+//! for a job alike.
 //! Only [`Image::start`] writes down that a job uses the plugin, after the same
 //! checks, and without it [`Image::copy`] gives nothing.
 
@@ -14,7 +19,7 @@ use super::store::Store;
 use super::tables::{self, Row};
 use super::{locked, Refused, State};
 use crate::backend::{self, BuildBackend};
-use koval_plugin_format::manifest::{Language, PluginKind, Role};
+use koval_plugin_format::manifest::{Language, Manifest, PluginKind, Role};
 use rusqlite::Connection;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -29,6 +34,14 @@ const PROFILE_VERSION: &str = "0";
 
 /// What the VM of a language build puts on its disks.
 const GIVEN: [&str; 3] = ["source.read", "hardware.read", "output.write"];
+/// What that of a scanner does.
+const GIVEN_TO_SCANNER: [&str; 3] = ["artifact.read", "hardware.read", "findings.write"];
+
+/// The id of the scanner that takes the place of the server's own scan without
+/// being named in the policy.
+pub const OWN_SCANNER: &str = "doctor";
+/// The file type that a scanner must read (static libraries of such files too).
+const FILE_TYPE: &str = "elf-x86";
 
 /// Why there is no build.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +79,7 @@ impl From<Stop> for String {
     }
 }
 
-/// The root image of a language plugin.
+/// The root image of a language or scanner, or the disk of a compiler pass.
 #[derive(Clone)]
 pub struct Image {
     pub digest: String,
@@ -99,6 +112,14 @@ impl Image {
         self.store.file(&self.digest, self.index)
     }
 
+    /// The disk of an enabled compiler pass, for tests.
+    #[cfg(test)]
+    pub(super) fn of_drive(conn: &Mutex<Connection>, store: &Arc<Store>, digest: &str) -> Image {
+        let m = run::allowed(&locked(conn), digest).unwrap();
+        let index = m.files.iter().position(|f| f.role == Role::Drive).unwrap();
+        Image { digest: digest.to_string(), id: m.id.clone(), version: m.version.clone(), bytes: m.files[index].bytes, entry: None, language: None, timeout_secs: None, passes: false, index, store: store.clone(), used: None }
+    }
+
     /// Writes down that `job` uses the plugin, if it still may.
     pub fn start(&mut self, conn: &Arc<Mutex<Connection>>, job: &str) -> Result<(), Stop> {
         let ready = Ready::start(conn, &self.digest, job)?;
@@ -113,25 +134,77 @@ impl Image {
     }
 }
 
-/// No scanner runs in builds yet, so a build that needs one fails, instead of
-/// passing unread.
-pub fn check_policy(conn: &Mutex<Connection>) -> Result<(), Stop> {
-    let policy = tables::policy(&locked(conn))?;
-    if !policy.scanners.is_empty() {
-        return Err(say(format!("the policy of this server requires the scanners {}, and this version of KOVAL cannot run scanners yet", policy.scanners.join(", "))));
-    }
-    if policy.every_file_scanned {
-        return Err(say("the policy of this server requires that a scanner reads every executable file, and this version of KOVAL cannot run scanners yet"));
-    }
-    Ok(())
+/// How the finished files of a build are read.
+#[derive(Debug, Clone, Default)]
+pub struct Scanning {
+    /// The scanner; `None`: the server's own scan.
+    pub by: Option<Image>,
+    /// The policy names it, so no build goes on without it.
+    pub required: bool,
+    /// The policy wants every file read that can be run or unpacked.
+    pub every_file: bool,
 }
 
-/// What builds of one language run in.
+impl Scanning {
+    /// Text for the cache key, empty as long as there is neither a scanner nor a
+    /// policy: a result says who read it, and how strictly.
+    pub fn cache_string(&self) -> String {
+        let mut c = self.by.as_ref().map_or(String::new(), |p| format!(";scanner=plugin:{}={}", p.id, p.digest));
+        for (on, what) in [(self.required, ";scanner_required"), (self.every_file, ";every_file_scanned")] {
+            if on {
+                c.push_str(what);
+            }
+        }
+        c
+    }
+
+    /// The scanner in words, for messages.
+    pub fn name(&self) -> Option<String> {
+        self.by.as_ref().map(|p| format!("the scanner {} {}", p.id, p.version))
+    }
+}
+
+/// What reads the finished files, by the policy and the enabled plugins.
+/// `scans`: this build is scanned; `Err` with the reason when the project itself
+/// switched that off, `Ok(false)` when there is nothing to scan for its target.
+pub fn scanning(conn: &Mutex<Connection>, store: Option<&Arc<Store>>, mem_mib: u32, scans: Result<bool, &str>) -> Result<Scanning, Stop> {
+    let conn = locked(conn);
+    let policy = tables::policy(&conn)?;
+    let named = match policy.scanners.as_slice() {
+        [] => None,
+        [one] => Some(one.as_str()),
+        more => return Err(say(format!("the policy of this server requires the scanners {}, and this version of KOVAL runs one scanner for each build", more.join(", ")))),
+    };
+    let mut scanning = Scanning { by: None, required: named.is_some(), every_file: policy.every_file_scanned };
+    let id = named.unwrap_or(OWN_SCANNER);
+    match (scans, named) {
+        (Ok(true), _) => {}
+        (Err(why), Some(id)) => return Err(say(format!("the policy of this server requires the scanner {id}, and this project is built without a scan: {why}"))),
+        _ => return Ok(scanning),
+    }
+    let row = match decides(&conn, PluginKind::Scanner, id, None)? {
+        Decides::OwnImage if named.is_some() => return Err(say(format!("the policy of this server requires the scanner {id}, and no such plugin is authorized"))),
+        Decides::OwnImage => return Ok(scanning),
+        Decides::Stopped(r) => {
+            let state = if r.state == State::Blocked { "blocked" } else { "switched off" };
+            return Err(say(format!("the scanner {} {} that reads the finished programs is {state} on this server. An administrator can authorize a version of it, or remove this one", r.id, r.version)));
+        }
+        Decides::Plugin(row) => row,
+    };
+    let (m, name) = usable(&conn, &row, "scan", &GIVEN_TO_SCANNER, mem_mib)?;
+    if !m.scanner.as_ref().is_some_and(|s| s.file_types.iter().any(|t| t == FILE_TYPE)) {
+        return Err(say(format!("{name} cannot scan: it does not read files of the type {FILE_TYPE}")));
+    }
+    scanning.by = Some(root_image(store, &row, &m, name)?);
+    Ok(scanning)
+}
+
+/// What builds of one language run in, or what scans them.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Decides {
     Plugin(Row),
     /// Nobody consented to a plugin for it, or what they consented to is
-    /// removed: the image of the server's settings.
+    /// removed: the image of the server's settings, or its own scan.
     OwnImage,
     /// This version was in use once and is off or blocked now. Going on with
     /// another image would hide that.
@@ -141,9 +214,9 @@ pub enum Decides {
 /// Asked by builds, and by the text of a removal: `without` is then the digest
 /// that will be gone. A version that an update replaced stops nothing, and does
 /// not come back by itself.
-pub fn decides(conn: &Connection, language: &str, without: Option<&str>) -> Result<Decides, rusqlite::Error> {
-    let kind = tables::kind_word(PluginKind::Language);
-    let mut rows: Vec<Row> = tables::list(conn)?.into_iter().filter(|r| r.id == language && r.kind == kind && Some(r.digest.as_str()) != without).collect();
+pub fn decides(conn: &Connection, kind: PluginKind, id: &str, without: Option<&str>) -> Result<Decides, rusqlite::Error> {
+    let kind = tables::kind_word(kind);
+    let mut rows: Vec<Row> = tables::list(conn)?.into_iter().filter(|r| r.id == id && r.kind == kind && Some(r.digest.as_str()) != without).collect();
     if let Some(at) = rows.iter().position(|r| r.state == State::Enabled) {
         return Ok(Decides::Plugin(rows.swap_remove(at)));
     }
@@ -195,7 +268,7 @@ pub fn offers(conn: &Mutex<Connection>, store: Option<&Arc<Store>>, mem_mib: u32
 /// `None`: no plugin with this id was ever consented to, and none is built in.
 fn offer(conn: &Connection, store: Option<&Arc<Store>>, id: String, mem_mib: u32) -> Result<Option<Offer>, Stop> {
     let built_in = backend::by_id(&id);
-    let (row, stopped) = match decides(conn, &id, None)? {
+    let (row, stopped) = match decides(conn, PluginKind::Language, &id, None)? {
         Decides::OwnImage => return Ok(built_in.map(own)),
         Decides::Plugin(row) => (row, false),
         Decides::Stopped(row) => (row, true),
@@ -230,13 +303,39 @@ fn is_stopped(r: &Row, built_in: bool) -> Stop {
     ))
 }
 
-/// The root image of an enabled plugin, when this server can build with it.
-fn image(conn: &Connection, store: Option<&Arc<Store>>, row: &Row, backend: &dyn BuildBackend, mem_mib: u32) -> Result<Image, Stop> {
+/// The manifest of an enabled plugin with a program, and its name in messages,
+/// when the machine that it gets here is what it needs. `does`: build or scan.
+fn usable(conn: &Connection, row: &Row, does: &str, given: &[&str], mem_mib: u32) -> Result<(Manifest, String), Stop> {
     let m = run::allowed(conn, &row.digest)?;
     let name = format!("the plugin {} {}", m.id, m.version);
-    if let Some(p) = GIVEN.iter().find(|p| !m.permission(p)) {
-        return Err(say(format!("{name} cannot build: it does not ask for {p}, which the machine of a build always gives")));
+    if let Some(p) = given.iter().find(|p| !m.permission(p)) {
+        return Err(say(format!("{name} cannot {does}: it does not ask for {p}, which the machine of a {does} always gives")));
     }
+    let wants = m.resources.as_ref().map_or(0, |r| r.min_memory_mib);
+    if wants > u64::from(mem_mib) {
+        return Err(say(format!("{name} needs {wants} MiB of memory, and a {does} gets {mem_mib} MiB on this server (KOVAL_FC_MEM_MIB)")));
+    }
+    let profiles = m.hardware_profile_versions.as_deref().unwrap_or_default();
+    if !profiles.iter().any(|v| v == PROFILE_VERSION) {
+        return Err(say(format!("{name} cannot {does}: it reads the hardware profiles of the versions {}, and this version of KOVAL writes version {PROFILE_VERSION}", profiles.join(", "))));
+    }
+    Ok((m, name))
+}
+
+fn root_image(store: Option<&Arc<Store>>, row: &Row, m: &Manifest, name: String) -> Result<Image, Stop> {
+    let (index, file) = m.files.iter().enumerate().find(|(_, f)| f.role == Role::Rootfs).ok_or_else(|| Stop::Failed(format!("{name} has no root image")))?;
+    let store = store.ok_or_else(|| Stop::Failed(format!("{name} is enabled and the plugin store was not handed to the build")))?;
+    // The format refuses a language or scanner without a program.
+    let entry = m.entry.clone();
+    let language = m.language.clone().filter(|_| entry.is_some());
+    let passes = language.as_ref().is_none_or(|l| l.hooks.iter().flatten().any(|h| h.interface == "llvm-pass"));
+    let timeout_secs = m.resources.as_ref().filter(|_| entry.is_some()).map(|r| r.default_timeout_secs);
+    Ok(Image { digest: row.digest.clone(), id: m.id.clone(), version: m.version.clone(), bytes: file.bytes, entry, language, timeout_secs, passes, index, store: store.clone(), used: None })
+}
+
+/// The root image of an enabled language, when this server can build with it.
+fn image(conn: &Connection, store: Option<&Arc<Store>>, row: &Row, backend: &dyn BuildBackend, mem_mib: u32) -> Result<Image, Stop> {
+    let (m, name) = usable(conn, row, "build", &GIVEN, mem_mib)?;
     let ours = backend.language();
     if !m.language.as_ref().is_some_and(|l| l.fetch == ours.fetch && l.flags == ours.flags) {
         return Err(say(format!("{name} cannot build: it wants its flags or its dependencies in another way than this version of KOVAL gives them")));
@@ -246,20 +345,5 @@ fn image(conn: &Connection, store: Option<&Arc<Store>>, row: &Row, backend: &dyn
     if ours.fetch == "cargo" && !m.language.as_ref().is_some_and(cargo_only) {
         return Err(say(format!("{name} cannot build: with dependencies by cargo this version of KOVAL knows projects with a Cargo.toml only, and no options of a plugin")));
     }
-    let wants = m.resources.as_ref().map_or(0, |r| r.min_memory_mib);
-    if wants > u64::from(mem_mib) {
-        return Err(say(format!("{name} needs {wants} MiB of memory, and a build gets {mem_mib} MiB on this server (KOVAL_FC_MEM_MIB)")));
-    }
-    // The format refuses a language without a program.
-    let entry = m.entry.clone();
-    let language = m.language.clone().filter(|_| entry.is_some());
-    let passes = language.as_ref().is_none_or(|l| l.hooks.iter().flatten().any(|h| h.interface == "llvm-pass"));
-    let timeout_secs = m.resources.as_ref().filter(|_| entry.is_some()).map(|r| r.default_timeout_secs);
-    let profiles = m.hardware_profile_versions.as_deref().unwrap_or_default();
-    if !profiles.iter().any(|v| v == PROFILE_VERSION) {
-        return Err(say(format!("{name} cannot build: it reads the hardware profiles of the versions {}, and this version of KOVAL writes version {PROFILE_VERSION}", profiles.join(", "))));
-    }
-    let (index, file) = m.files.iter().enumerate().find(|(_, f)| f.role == Role::Rootfs).ok_or_else(|| Stop::Failed(format!("{name} has no root image")))?;
-    let store = store.ok_or_else(|| Stop::Failed(format!("{name} is enabled and the plugin store was not handed to the build")))?;
-    Ok(Image { digest: row.digest.clone(), id: m.id.clone(), version: m.version.clone(), bytes: file.bytes, entry, language, timeout_secs, passes, index, store: store.clone(), used: None })
+    root_image(store, row, &m, name)
 }

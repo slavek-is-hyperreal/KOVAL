@@ -277,8 +277,10 @@ fn run_job(
     };
     // From here on a block of the plugin finds this job and stops it. Before the
     // cache is asked: its answer is a result of the same plugin.
-    if let Some(Err(e)) = vm_cfg.plugin.as_mut().map(|p| p.start(conn_mutex, &job.id)) {
-        return fail_job(&String::from(e));
+    for plugin in [&mut vm_cfg.plugin, &mut vm_cfg.scanning.by].into_iter().flatten() {
+        if let Err(e) = plugin.start(conn_mutex, &job.id) {
+            return fail_job(&String::from(e));
+        }
     }
     let recorded = db::set_job_resolved_commit(&conn_mutex.lock().unwrap(), &job.id, &resolved_sha);
     if let Err(e) = recorded {
@@ -740,7 +742,51 @@ pub(crate) fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<VmB
         Some(dir)
     };
     let beside = vendored.as_deref().or(fetched.as_deref());
-    build_checked(v, &|vm_id, with_swarog| backend.run_in_vm(cfg, v, beside, vm_id, with_swarog))
+    let run = |vm_id: &str, with_swarog: bool| backend.run_in_vm(cfg, v, beside, vm_id, with_swarog);
+    let reader = Reader {
+        scanner: cfg.scanning.by.as_ref().map(Into::into),
+        required: cfg.scanning.required,
+        every_file: cfg.scanning.every_file,
+        read: &|dir, flags, second| match &cfg.scanning.by {
+            Some(p) => crate::plugins::scan::read(cfg, p, &scan_id(&v.job.id, second), dir, flags),
+            None => own_scan(dir, flags),
+        },
+    };
+    build_checked_by(v, &run, &reader)
+}
+
+/// The server's own scan, in its child processes.
+fn own_scan(dir: &Path, flags: &[String]) -> Result<crate::plugins::scan::Read, crate::isaguard::Failure> {
+    let (scans, unread) = crate::swarog::scan_outputs(dir, flags)?;
+    let judged = crate::isaguard::judge(&scans, dir, flags, &crate::isaguard::default_prover);
+    Ok(crate::plugins::scan::Read { scans, unread, judged })
+}
+
+/// `(directory, features of the target, of the second build)`.
+type ReadFiles<'a> = dyn Fn(&Path, &[String], bool) -> Result<crate::plugins::scan::Read, crate::isaguard::Failure> + 'a;
+
+/// What reads the finished files of a job, and what the policy of plugins wants.
+struct Reader<'a> {
+    /// `None`: the server's own scan.
+    scanner: Option<crate::plugins::scan::ScannedBy>,
+    /// The policy names a scanner.
+    required: bool,
+    every_file: bool,
+    read: &'a ReadFiles<'a>,
+}
+
+impl Reader<'_> {
+    /// The files that the policy wants read and nobody read.
+    fn missed(&self, unread: &crate::unread::Unread) -> Result<(), String> {
+        use crate::unread::Kind;
+        let x86 = unread.by_kind.contains_key(&Kind::UnscannedX86);
+        let policy = match (self.every_file && unread.notable > 0, self.required && x86) {
+            (true, _) => "wants every file scanned that can be run or unpacked",
+            (_, true) => "requires a scanner for x86 programs",
+            _ => return Ok(()),
+        };
+        Err(format!("{}: the policy of this server {policy}: {}", crate::plugins::build::CODE, unread.warning().unwrap_or_default()))
+    }
 }
 
 /// Writes the job's hardware profile for the guest (`KOVAL_HARDWARE_JSON`).
@@ -798,7 +844,7 @@ impl From<RunError> for String {
 /// With a SWARog plan the returned binaries are scanned on the host against
 /// the target profile, and (`enable = "auto"`) the project is rebuilt once
 /// with SWARog when the plain build contains instructions the target lacks.
-fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>) -> Result<VmBuilt, String> {
+fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>, reader: &Reader) -> Result<VmBuilt, String> {
     use crate::isaguard;
     use crate::leftout::{self, Verdict};
     use crate::swarog::{self, Enable, OnViolation};
@@ -820,7 +866,11 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
             if let Some(why) = other.and_then(|p| p.not_scanned()) {
                 log_warnings(v, [not_checked_warning(why)].iter());
             }
-            let r = time_travel_report(v, &built.out_dir).and_then(|tt| {
+            let unread = match reader.required || reader.every_file {
+                true => crate::unread::list(&built.out_dir, &Default::default()).and_then(|u| reader.missed(&u)),
+                false => Ok(()),
+            };
+            let r = unread.and_then(|()| time_travel_report(v, &built.out_dir)).and_then(|tt| {
                 let ext = ext_link_report(v, &built.out_dir)?;
                 package_outputs(&built.out_dir, &v.archive).map(|p| (p, None, tt, ext, built.needs.clone()))
             });
@@ -851,10 +901,18 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         unread: Default::default(),
         not_checked: None,
         scan_broken: false,
+        scanned_by: reader.scanner.clone(),
     };
     let first = run(&v.job.id, plan.first_with_swarog)?;
-    let (scan1, unread1) = match swarog::scan_outputs(&first.out_dir, flags) {
+    // A scanner that breaks down ends the job, whatever the project accepts.
+    let scanner_failed = std::cell::Cell::new(false);
+    let read = |dir: &Path, second: bool| (reader.read)(dir, flags, second).inspect_err(|e| scanner_failed.set(e.broken && reader.scanner.is_some()));
+    let crate::plugins::scan::Read { scans: scan1, unread: unread1, judged: judged1 } = match read(&first.out_dir, false) {
         Ok(s) => s,
+        Err(e) if scanner_failed.get() => {
+            first.cleanup();
+            return Err(e.message);
+        }
         Err(e) if plan.policy.enable == Enable::Scan => {
             meta.scan_broken = e.broken;
             meta.warnings.push(format!("ISA scan failed: {}", e));
@@ -868,7 +926,6 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     // What is proven guarded by a CPUID test does not count; what is left may
     // be accepted by [[swarog.exception]] (deprecated, recorded as warnings).
     let excs = &plan.policy.exceptions;
-    let judge = |s: &[swarog::ScanResult], dir: &Path| isaguard::judge(s, dir, flags, &isaguard::default_prover);
     // What the project or the request names must be in the result: a goal of
     // make, a program name, or a [[swarog.exception]] for the file.
     let named = |file: &str| {
@@ -885,7 +942,6 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     };
     let unread_text = |unread: &[(String, String)]| unread.iter().map(|(_, e)| format!("{}\n", e)).collect::<String>();
     let remaining_text = |j: &isaguard::Judged| swarog::violations_text(&swarog::uncovered(&j.remaining, excs));
-    let judged1 = judge(&scan1, &first.out_dir);
     let verdict1 = verdict(&judged1, &unread1, &first.out_dir).inspect_err(|_| first.cleanup())?;
     crate::suggest::note_scan(v.meta_dir, &swarog::uncovered(&judged1.remaining, excs));
     // The static libraries that are left out of the returned build.
@@ -957,14 +1013,14 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
         let text = remaining_text(&judged1) + &unread_text(&unread1);
         let pgo = v.job.job_type != "standard";
         log_warnings(v, crate::suggest::before_rebuild(v.job, v.build_dir, v.meta_dir).iter());
-        let attempt: Result<(VmRun, swarog::Scanned), RunError> = if pgo {
+        let attempt: Result<(VmRun, crate::plugins::scan::Read), RunError> = if pgo {
             Err(RunError::from("PGO jobs are not rebuilt with SWARog under enable = \"auto\" (set enable = true)".to_string()))
         } else {
             plan.can_apply().map_err(RunError::from).and_then(|_| {
                 let id = second_build_id(&v.job.id);
                 begin_second_build(v.archive.parent().unwrap_or(Path::new(".")), &v.job.id);
                 let built = run(&id, true)?;
-                match swarog::scan_outputs(&built.out_dir, flags) {
+                match read(&built.out_dir, true) {
                     Ok(s) => Ok((built, s)),
                     Err(e) => {
                         built.cleanup();
@@ -980,11 +1036,15 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
                 chosen.cleanup();
                 return Err(e.message.clone());
             }
+            // Nor is a scanner that did not check the rebuilt program.
+            if scanner_failed.get() {
+                chosen.cleanup();
+                return Err(e.message.replacen("ISA scan failed: ", "", 1));
+            }
         }
         meta.rebuild_failed = attempt.as_ref().err().filter(|e| e.infrastructure).map(|e| e.message.clone());
         let attempt = attempt.map_err(String::from);
-        let attempt = attempt.and_then(|(run, (s, unread))| {
-            let j = judge(&s, &run.out_dir);
+        let attempt = attempt.and_then(|(run, crate::plugins::scan::Read { scans: s, unread, judged: j })| {
             match verdict(&j, &unread, &run.out_dir) {
                 Ok(vd) => Ok((run, s, j, vd)),
                 Err(e) => {
@@ -1149,6 +1209,13 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
             return Err(e);
         }
     };
+    if let Err(e) = reader.missed(&meta.unread) {
+        chosen.cleanup();
+        if let Some(s) = second {
+            s.cleanup();
+        }
+        return Err(e);
+    }
     if let Some(warning) = meta.unread.warning() {
         let claims_clean = meta.decision.contains("scan clean") || meta.decision.starts_with("every instruction");
         if meta.not_checked.is_none() && claims_clean {
@@ -1183,6 +1250,12 @@ fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>)
     crate::suggest::note_outputs(v.meta_dir, &chosen.out_dir);
     chosen.cleanup();
     result.map(|(p, tt, ext)| (p, Some(meta), tt, ext, needs))
+}
+
+/// [`build_checked_by`] with the server's own scan and no policy.
+#[cfg(test)]
+fn build_checked(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunError>) -> Result<VmBuilt, String> {
+    build_checked_by(v, run, &Reader { scanner: None, required: false, every_file: false, read: &|dir, flags, _| own_scan(dir, flags) })
 }
 
 /// What a 32-bit build's error about instructions outside the target adds.
@@ -1246,9 +1319,8 @@ pub(crate) const MAKE_MARKER: &str = "--koval-make--";
 
 /// What the end of a plugin's program means (`formats/plugin/PROTOCOL.md`). An
 /// error comes with whether the plugin or its image is at fault, not the project.
-fn plugin_verdict(cfg: &crate::sandbox::Config, entry: &str, res: &crate::sandbox::VmResult) -> Result<(), (String, bool)> {
+pub(crate) fn plugin_verdict(who: &str, entry: &str, res: &crate::sandbox::VmResult) -> Result<(), (String, bool)> {
     use koval_plugin_format::protocol::Status;
-    let who = cfg.plugin.as_ref().map_or("the plugin".to_string(), |p| format!("the plugin {} {}", p.id, p.version));
     let said = res.answer.as_ref().and_then(|a| a.sentence());
     match (res.guest_exit, res.answer.as_ref().map(|a| a.status)) {
         (Some(0), Some(Status::Done)) => Ok(()),
@@ -1294,7 +1366,10 @@ pub(crate) fn finish_vm_run(
         }
     };
     save_build_log(artifacts_dir, v, vm_id, &res.guest_log);
-    let verdict = cfg.entry.as_deref().map(|entry| plugin_verdict(cfg, entry, &res));
+    let verdict = cfg.entry.as_deref().map(|entry| {
+        let who = cfg.plugin.as_ref().map_or("the plugin".to_string(), |p| format!("the plugin {} {}", p.id, p.version));
+        plugin_verdict(&who, entry, &res)
+    });
     if res.guest_exit != Some(0) || matches!(verdict, Some(Err(_))) {
         crate::suggest::note_downloads(v.meta_dir, &res.out_dir);
         // A failing link-layer oracle stops the guest before the build; the
@@ -1323,6 +1398,10 @@ pub(crate) fn finish_vm_run(
             res.guest_exit,
             truncate_stderr(&res.guest_log)
         );
+        if cfg.pass.is_some() && res.guest_exit == Some(crate::sandbox::PASS_EXIT) {
+            // Said by the guest's first program, before anything of the project.
+            return Err(RunError::infrastructure(message));
+        }
         // Without an exit status the guest never got to the end of the build.
         let (message, broken) = match verdict {
             Some(Err((said, broken))) => (format!("{code}{what} failed: {said}\n{}", truncate_stderr(&res.guest_log)), broken),
@@ -1762,20 +1841,31 @@ pub fn read_project_file(path: &Path) -> Result<Option<String>, String> {
 /// instead of 4), so that the next start of the server can tell whose work
 /// directory it finds.
 fn second_build_id(job_id: &str) -> String {
+    vm_id(job_id, 8)
+}
+
+/// The VM id of the scanner that reads the first or the second build. An id of
+/// its own: a machine begins by emptying its folder, and the files it shall read
+/// lie in that of the build.
+fn scan_id(job_id: &str, second: bool) -> String {
+    vm_id(job_id, if second { 10 } else { 9 })
+}
+
+fn vm_id(job_id: &str, version: u8) -> String {
     match uuid::Uuid::parse_str(job_id) {
         Ok(id) => {
             let mut bytes = id.into_bytes();
-            bytes[6] = (bytes[6] & 0x0f) | 0x80;
+            bytes[6] = (bytes[6] & 0x0f) | (version << 4);
             uuid::Uuid::from_bytes(bytes).to_string()
         }
         Err(_) => uuid::Uuid::new_v4().to_string(),
     }
 }
 
-/// The job a VM id belongs to (see [`second_build_id`]).
+/// The job a VM id belongs to (see [`second_build_id`] and [`scan_id`]).
 pub(crate) fn job_of_vm_id(vm_id: &str) -> String {
     let mut id = vm_id.to_string();
-    if id.len() == 36 && id.as_bytes()[14] == b'8' {
+    if id.len() == 36 && matches!(id.as_bytes()[14], b'8' | b'9' | b'a') {
         id.replace_range(14..15, "4");
     }
     id
@@ -3118,6 +3208,7 @@ fn main() {
             unread: Default::default(),
             not_checked: None,
         scan_broken: false,
+            scanned_by: None,
         };
         let mut doc: serde_json::Value = serde_json::from_str(&metadata_json(Some(&meta), &[], &[], None, None).unwrap()).unwrap();
         doc["swarog"]["scan"][0]["address"] = serde_json::json!(0xffff_ffff_8100_0000u64);

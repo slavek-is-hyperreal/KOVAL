@@ -61,15 +61,9 @@ const REPORT_MAX_SITES: usize = 2000;
 /// Bytes of their texts: the record goes into the database and the signed statement.
 const REPORT_MAX_SITE_TEXT: usize = 512 << 10;
 /// Largest file the scanner reads.
-pub(crate) const SCAN_MAX_FILE_BYTES: u64 = 512 << 20;
-/// Violations listed per binary in errors and metadata.
-const SCAN_LIST_MAX: usize = 20;
-/// Undecodable places inside known functions of one file that are kept for the
-/// jump-table rule of `code::reached_unknown` (the walk needs none of them).
-/// In doubt, the ones past the limit count as reached.
-const SCAN_UNDECODABLE_MAX: usize = if cfg!(test) { 4 } else { 1 << 20 };
-/// Addresses of reached undecodable bytes named per file.
-const SCAN_UNKNOWN_AT: usize = 3;
+pub(crate) const SCAN_MAX_FILE_BYTES: u64 = swarog_doctor::MAX_FILE_BYTES;
+/// `swarog_doctor::scan::UNDECODABLE_MAX`; a test reaches a small one.
+const SCAN_UNDECODABLE_MAX: usize = if cfg!(test) { 4 } else { swarog_doctor::scan::UNDECODABLE_MAX };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -736,274 +730,13 @@ pub fn plan(
 // Host-side ISA scan
 // ---------------------------------------------------------------------------
 
-/// The ISA feature table is shared with `swarog doctor` (crate
-/// `swarog-doctor`), so the scan and the doctor agree on what a target lacks.
-use swarog_doctor::isa;
+// The scan is the doctor's (crate `swarog-doctor`), so the server, its scanner
+// plugin and `swarog doctor` agree on what a target lacks.
+pub use schema::scan::{ScanResult, Violation};
 
-/// One instruction the target cannot execute.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Violation {
-    pub address: String,
-    pub instruction: String,
-    pub needs: Vec<String>,
-    /// Nearest preceding function symbol, when the binary has a symbol table.
-    pub function: Option<String>,
-    /// `unguarded` or `unknown`, and why, once the guard analysis ran.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub guard: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    /// For the Rust hint (`swarog_hint`).
-    #[serde(skip)]
-    pub origin: crate::swarog_hint::Origin,
-    /// Instructions this entry stands for (the guard analysis lists groups).
-    #[serde(skip)]
-    pub count: u64,
-}
-
-/// Result of scanning one file.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ScanResult {
-    pub file: String,
-    pub instructions: u64,
-    /// Number of instructions outside the target ISA.
-    pub outside: u64,
-    /// The first `SCAN_LIST_MAX` of them.
-    pub violations: Vec<Violation>,
-    /// Instructions outside the target, counted per mnemonic.
-    pub by_mnemonic: BTreeMap<String, u64>,
-    /// The same instructions counted per missing feature set (`"lzcnt"`,
-    /// `"avx2+fma"`): complete, unlike `violations`, so that exceptions are
-    /// judged on every instruction.
-    pub by_needs: BTreeMap<String, u64>,
-    /// `tzcnt` encodings (F3 0F BC) on a target without BMI1: LLVM emits
-    /// `rep bsf` this way for a nonzero input, where both agree. Reported,
-    /// not counted as violations (as `plugins/swarog/tools/check-isa.sh` does).
-    pub tzcnt_on_non_bmi: u64,
-    /// `prefetchw` instructions of 64-bit code on a target without them:
-    /// accepted as a hint (`swarog_doctor::isa::is_prefetchw_hint` cites the
-    /// manuals), not counted as violations.
-    pub prefetchw_as_hint: u64,
-    /// Places in executable sections that do not decode: data in code, or
-    /// instructions newer than the decoder.
-    pub undecodable: u64,
-    /// Those of them that control flow reaches (`swarog_doctor::code::reached_unknown`,
-    /// as in the doctor): what they need is not checked. Object files are not
-    /// linked, so no path is walked in them: their places are only counted,
-    /// and whether they are code is not known. A returned program that links
-    /// them is checked on its own.
-    pub undecodable_reached: u64,
-    /// Addresses of the first of them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub undecodable_reached_at: Vec<String>,
-    /// The walk gave up (`swarog_doctor::code::WALK_MAX`): not fully checked,
-    /// and `undecodable_reached` may lack places.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub walk_cut: bool,
-}
-
-impl ScanResult {
-    /// Whether what the file needs is not known in full.
-    pub fn not_fully_checked(&self) -> bool {
-        self.undecodable_reached > 0 || self.walk_cut
-    }
-}
-
-/// An ELF header that names an x86 machine, whatever else it says.
-fn is_x86_elf(b: &[u8]) -> bool {
-    let machine = |le: bool| {
-        b.get(18..20).map(|m| {
-            let m = [m[0], m[1]];
-            if le { u16::from_le_bytes(m) } else { u16::from_be_bytes(m) }
-        })
-    };
-    b.len() >= 20 && &b[..4] == b"\x7fELF" && matches!(machine(b[5] == 1), Some(62 | 3))
-}
-
-/// Counts the instructions of one ELF file that the target lacks into `r`.
-/// `Ok(false)` when it is not x86 ELF. The executable bytes, the functions
-/// and the decoding are `swarog_doctor::code`'s, as in the doctor, so both
-/// count the same instructions. A file that cannot be read in full is an
-/// error: what was not decoded must not pass as clean.
-fn scan_bytes_of(bytes: &[u8], profile_flags: &[String], member: Option<&str>, r: &mut ScanResult) -> Result<bool, String> {
-    use iced_x86::Mnemonic;
-    use swarog_doctor::{code, elf};
-    let Some(e) = elf::Elf::parse(bytes) else {
-        return if is_x86_elf(bytes) {
-            Err("a malformed x86 ELF file cannot be scanned".to_string())
-        } else {
-            Ok(false)
-        };
-    };
-    let view = code::view(&e, bytes);
-    if !view.problems.is_empty() {
-        return Err(format!("the file cannot be scanned in full: {}", view.problems.join("; ")));
-    }
-    let functions = code::functions(&e, bytes, &view.ranges);
-    let starts: Vec<u64> = functions.iter().map(|f| f.start).collect();
-    // Names as the file spells them.
-    let mut names: Vec<(u64, &str)> = e
-        .symtab
-        .iter()
-        .filter(|s| s.typ == elf::STT_FUNC && s.value != 0 && e.etype != elf::ET_REL)
-        .map(|s| (s.value, s.name.as_str()))
-        .collect();
-    names.sort_unstable();
-    let has = |names: &[&str]| names.iter().any(|n| profile_flags.iter().any(|f| f == n));
-    let has_bmi1 = has(&["bmi1"]);
-    let mut fmt = iced_x86::FastFormatter::new();
-    let mut text = String::new();
-    let mut stray = None;
-    let mut invalid = Vec::new();
-    let mut invalid_dropped = 0usize;
-    code::sweep(e.bitness, bytes, &view.ranges, &starts, |ins, aligned| {
-        let known = || {
-            let i = functions.partition_point(|f| f.start <= ins.ip());
-            i > 0 && ins.ip() < functions[i - 1].end
-        };
-        if aligned && known() {
-            stray = stray.or_else(|| view.stray(ins));
-        }
-        if ins.is_invalid() {
-            r.undecodable += 1;
-            // Outside every known function only the walk can reach it.
-            if known() {
-                if invalid.len() < SCAN_UNDECODABLE_MAX {
-                    invalid.push(ins.ip());
-                } else {
-                    invalid_dropped += 1;
-                }
-            }
-            return;
-        }
-        r.instructions += 1;
-        let lacks = isa::missing(ins, profile_flags);
-        let missing: Vec<String> = lacks.iter().map(|m| m.name.clone()).collect();
-        if missing.is_empty() {
-            return;
-        }
-        if ins.mnemonic() == Mnemonic::Tzcnt && !has_bmi1 && missing == ["bmi1"] {
-            r.tzcnt_on_non_bmi += 1;
-            return;
-        }
-        if isa::is_prefetchw_hint(ins, &lacks, profile_flags) {
-            r.prefetchw_as_hint += 1;
-            return;
-        }
-        r.outside += 1;
-        text.clear();
-        fmt.format(ins, &mut text);
-        let mn = text.split_whitespace().next().unwrap_or("?").to_string();
-        *r.by_mnemonic.entry(mn).or_insert(0) += 1;
-        let mut key = missing.clone();
-        key.sort();
-        key.dedup();
-        *r.by_needs.entry(key.join("+")).or_insert(0) += 1;
-        if r.violations.len() < SCAN_LIST_MAX {
-            let ip = ins.ip();
-            // In a relocatable object every section starts at 0, so an
-            // address names no function: the member is named instead.
-            let function = member.map(str::to_string).or_else(|| {
-                let idx = names.partition_point(|(a, _)| *a <= ip);
-                (idx > 0).then(|| names[idx - 1].1.to_string())
-            });
-            let origin = crate::swarog_hint::origin(function.as_deref());
-            r.violations.push(Violation { address: format!("{:#x}", ip), instruction: text.clone(), needs: missing, function, guard: None, reason: None, origin, count: 1 });
-        }
-    });
-    if let Some(t) = stray {
-        return Err(format!("the file cannot be scanned in full: code branches to {t:#x}, in an area not marked executable"));
-    }
-    if !view.relocatable {
-        let reached = code::reached_unknown(&e, bytes, &view.ranges, &functions, &invalid);
-        r.walk_cut |= reached.cut;
-        let reached = reached.at;
-        r.undecodable_reached += (reached.len() + invalid_dropped) as u64;
-        // The sweep does not count what a branch into an instruction reaches.
-        r.undecodable = r.undecodable.max(r.undecodable_reached);
-        let room = SCAN_UNKNOWN_AT.saturating_sub(r.undecodable_reached_at.len());
-        r.undecodable_reached_at.extend(reached.iter().take(room).map(|a| format!("{a:#x}")));
-    }
-    Ok(true)
-}
-
-/// The name of an archive member from its header field `raw`; `long` is the
-/// name table. A BSD long name stands before the contents and is cut off them.
-fn member_name(raw: &str, long: &[u8], data: &mut &[u8]) -> String {
-    let name = if let Some(n) = raw.strip_prefix("#1/").and_then(|n| n.parse::<usize>().ok()).filter(|n| *n <= data.len()) {
-        let (name, rest) = data.split_at(n);
-        *data = rest;
-        String::from_utf8_lossy(name).trim_end_matches('\0').to_string()
-    } else if let Some(rest) = raw.strip_prefix('/').and_then(|o| long.get(o.parse::<usize>().ok()?..)) {
-        let len = rest.iter().position(|c| *c == b'\n').unwrap_or(rest.len());
-        String::from_utf8_lossy(&rest[..len]).to_string()
-    } else {
-        raw.to_string()
-    };
-    name.trim_end_matches('/').chars().filter(|c| !c.is_control()).take(200).collect()
-}
-
-/// Scans one file against the target's probe flags. `Ok(None)` when it is
-/// neither an x86 ELF file nor a static library holding one (scripts, data).
+/// Scans one file; `Ok(None)`: it holds no x86 code (`swarog_doctor::scan::file`).
 pub fn scan_elf(path: &Path, profile_flags: &[String]) -> Result<Option<ScanResult>, String> {
-    use std::io::Read;
-    use swarog_doctor::code;
-    let show = path.display();
-    let meta = std::fs::symlink_metadata(path).map_err(|e| format!("{}: {}", show, e))?;
-    if !meta.is_file() {
-        return Ok(None);
-    }
-    if meta.len() > SCAN_MAX_FILE_BYTES {
-        let mut head = Vec::new();
-        std::fs::File::open(path)
-            .and_then(|f| f.take(64).read_to_end(&mut head))
-            .map_err(|e| format!("{}: {}", show, e))?;
-        if is_x86_elf(&head) || head.starts_with(b"!<arch>\n") {
-            return Err(format!("{}: too large to scan", show));
-        }
-        return Ok(None);
-    }
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {}", show, e))?;
-    let mut r = ScanResult {
-        file: path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-        ..Default::default()
-    };
-    let mut x86 = false;
-    match code::archive(&bytes) {
-        Some(members) => {
-            // The table of long member names, as GNU ar writes it.
-            let mut long: &[u8] = &[];
-            for (raw, mut data) in members.map_err(|e| format!("{}: {}", show, e))? {
-                if raw == "//" {
-                    long = data;
-                }
-                if matches!(raw.as_str(), "/" | "//" | "/SYM64/" | "__.SYMDEF") {
-                    continue;
-                }
-                let name = member_name(&raw, long, &mut data);
-                if data.is_empty() {
-                    continue;
-                }
-                // A member that is not scanned is not clean: an object of
-                // another kind, or code that does not exist yet (bitcode and
-                // slim link-time-optimisation objects).
-                let lto = || format!("{}: member {} holds link-time-optimisation code, which cannot be scanned (build without LTO)", show, name);
-                if data.starts_with(b"BC\xc0\xde") || data.starts_with(&[0xde, 0xc0, 0x17, 0x0b]) {
-                    return Err(lto());
-                }
-                let before = r.instructions;
-                if !scan_bytes_of(data, profile_flags, Some(&name), &mut r).map_err(|e| format!("{}({}): {}", show, name, e))? {
-                    return Err(format!("{}: member {} is not an x86 object file that can be scanned", show, name));
-                }
-                if r.instructions == before && data.windows(9).any(|w| w == b".gnu.lto_") {
-                    return Err(lto());
-                }
-                x86 = true;
-            }
-        }
-        None => x86 = scan_bytes_of(&bytes, profile_flags, None, &mut r).map_err(|e| format!("{}: {}", show, e))?,
-    }
-    Ok(x86.then_some(r))
+    swarog_doctor::scan::file(path, &path.display().to_string(), profile_flags, SCAN_UNDECODABLE_MAX)
 }
 
 /// Scans every file of the output directory that the artifact may hold (see
@@ -1046,7 +779,7 @@ pub fn scan_outputs(dir: &Path, profile_flags: &[String]) -> Result<Scanned, cra
 /// of a finding out, so it stands beside the result.
 #[derive(Serialize, Deserialize)]
 pub struct ScanAnswer {
-    files: Vec<(ScanResult, Vec<crate::swarog_hint::Origin>)>,
+    files: Vec<(ScanResult, Vec<schema::scan::Origin>)>,
     unreadable: Vec<(String, String)>,
 }
 
@@ -1728,8 +1461,11 @@ pub struct Metadata {
     pub plugin: Option<PluginIdentity>,
     pub target_cpu: String,
     pub target_features: Vec<String>,
-    /// Host-side scan of the returned binaries (trusted).
+    /// The scan of the returned binaries, by the server itself or by `scanned_by`.
     pub scan: Vec<ScanResult>,
+    /// The scanner plugin that read them; absent: the server itself did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scanned_by: Option<crate::plugins::scan::ScannedBy>,
     /// Scan of the first build when it was rebuilt with SWARog (`auto`).
     pub scan_without_swarog: Option<Vec<ScanResult>>,
     /// Reports the pass wrote in the guest (untrusted claims).
@@ -2532,13 +2268,13 @@ mod tests {
 
     #[test]
     fn exception_is_judged_on_all_instructions_not_the_listed_ones() {
-        // more findings than SCAN_LIST_MAX: the covered feature is listed first,
+        // more findings than schema::scan::LIST_MAX: the covered feature is listed first,
         // the uncovered one only shows in by_needs.
         let mut r = ScanResult { file: "lib.so".into(), outside: 0, ..Default::default() };
-        for i in 0..(SCAN_LIST_MAX as u64 + 5) {
+        for i in 0..(schema::scan::LIST_MAX as u64 + 5) {
             r.outside += 1;
             *r.by_needs.entry("lzcnt".into()).or_insert(0) += 1;
-            if r.violations.len() < SCAN_LIST_MAX {
+            if r.violations.len() < schema::scan::LIST_MAX {
                 r.violations.push(Violation { address: format!("{:#x}", i), instruction: "lzcnt".into(), needs: vec!["lzcnt".into()], function: None, guard: None, reason: None, origin: Default::default(), count: 1 });
             }
         }

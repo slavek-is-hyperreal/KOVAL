@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod guard;
 pub mod plan;
+pub mod scan;
 
 // The hardware profile (docs/hardware-profile.md). Kept in its own file: the served probe binaries are
 // checked against it (scripts/check-probes.py).
