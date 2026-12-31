@@ -48,6 +48,7 @@ KOVAL_ROLE_MAP=/etc/koval/roles.json
 KOVAL_SANDBOX=firecracker
 KOVAL_FC_JOBS_DIR=/srv/koval/jobs
 ENV
+chmod 0640 /etc/koval/server.env   # root's command takes no settings that others can write
 R=$REPO/deploy/setup-lib/root.sh
 "$R" roles http://127.0.0.1:1/realms/koval koval-api koval-cli koval-panel
 "$REPO/deploy/systemd/install-service.sh" "$W/server" > "$W/install.log" 2>&1 || { say_logs; exit 1; }
