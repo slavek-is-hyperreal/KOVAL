@@ -2600,20 +2600,21 @@ msgstr "Wstawki asemblerowe:"
 msgid "{replaced} block(s) replaced, {left} instruction(s) the target lacks left as they were, {kept} block(s) with nothing found, as the build reports (places: --json)"
 msgstr "według budowania zastąpiono bloków: {replaced}, zostawiono instrukcji, których procesor nie ma: {left}, bloków, w których nic nie znaleziono: {kept} (miejsca: --json)"
 
-msgid "x87:"
-msgstr "x87:"
-
 #: clients/cli/src/render.rs
 msgid "float and double"
 msgstr "float i double"
+
+#: clients/cli/src/render.rs
+msgid "the build reports {modules} module(s) run {kinds} arithmetic on x87 (80-bit intermediates); low bits may differ from SSE/AVX (double is not exact yet)"
+msgstr "według budowania moduły ({modules}) liczą arytmetykę {kinds} na jednostce x87 (80-bitowe wyniki pośrednie); najniższe bity mogą różnić się od SSE/AVX (double nie jest jeszcze dokładny)"
 
 #: clients/cli/src/render.rs
 msgid "the build reports {modules} module(s) run {kinds} arithmetic on x87 (80-bit intermediates); low bits may differ from SSE/AVX (set [swarog] x87 = \"exact\" for float; double is not exact yet)"
 msgstr "według budowania moduły ({modules}) liczą arytmetykę {kinds} na jednostce x87 (80-bitowe wyniki pośrednie); najniższe bity mogą różnić się od SSE/AVX (ustaw [swarog] x87 = \"exact\" dla float; double nie jest jeszcze dokładny)"
 
 #: clients/cli/src/render.rs
-msgid "the build reports {modules} module(s) run {kinds} arithmetic on x87 (80-bit intermediates); low bits may differ from SSE/AVX (double is not exact yet)"
-msgstr "według budowania moduły ({modules}) liczą arytmetykę {kinds} na jednostce x87 (80-bitowe wyniki pośrednie); najniższe bity mogą różnić się od SSE/AVX (double nie jest jeszcze dokładny)"
+msgid "x87:"
+msgstr "x87:"
 
 #: clients/cli/src/render.rs
 msgid "the build reports {modules} module(s) with exact float rounding on x87"
