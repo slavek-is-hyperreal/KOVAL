@@ -46,6 +46,8 @@ struct World {
     short_tokens: Mutex<bool>,
     /// A refresh takes this long.
     slow_refresh_ms: Mutex<u64>,
+    /// The list and the status of a build come so late, as an error.
+    late_builds_ms: Mutex<Option<u64>>,
     /// The id of the build in the list, when not [`ID`].
     job_id: Mutex<Option<String>>,
     /// Refreshes so far; the provider takes each refresh token once.
@@ -69,6 +71,12 @@ fn user(h: &HeaderMap) -> Result<&'static str, axum::response::Response> {
 
 fn refuse(status: u16, code: &str, message: &str) -> axum::response::Response {
     (StatusCode::from_u16(status).unwrap(), Json(json!({"code": code, "message": message}))).into_response()
+}
+
+async fn late_error(w: &World) -> Result<(), axum::response::Response> {
+    let Some(ms) = *w.late_builds_ms.lock().unwrap() else { return Ok(()) };
+    tokio::time::sleep(Duration::from_millis(ms)).await;
+    Err(refuse(500, "KV-I0001", "too late"))
 }
 
 /// Alice is the administrator; bob is not and has no build role.
@@ -224,12 +232,14 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
             user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { json!({"audit.read": "all", "job.read": "all", "guard.allow": if u == "alice" { "all" } else { "none" }}) }})))
         }))
         .route("/jobs", get(|State(w): W, h: HeaderMap| async move {
+            late_error(&w).await?;
             user(&h).map(|u| Json(if u == "bob" { json!([]) } else {
                 json!([{"id": w.job_id.lock().unwrap().clone().unwrap_or(ID.into()), "project": "https://example.org/a/widget.git", "git_ref": "main", "status": *w.status.lock().unwrap(),
                         "queued_at": "2026-12-19T10:00:00Z", "started_at": "2026-12-19T10:00:01Z", "finished_at": null}])
             }))
         }))
         .route("/build/:id/status", get(|State(w): W, h: HeaderMap| async move {
+            late_error(&w).await?;
             user(&h).map(|_| Json(json!({"status": *w.status.lock().unwrap(), "queued_at": "2026-12-19T10:00:00Z", "started_at": "2026-12-19T10:00:01Z",
                 "finished_at": null, "error_msg": null, "position": null, "job_type": "standard"})))
         }))
@@ -512,6 +522,26 @@ async fn late_answers_of_guard_find_their_place() {
     let s = r.click(1, "gd_lang", json!({})).await;
     assert!(s["gd_state_bad"] == "" && !s["gd_head"].as_str().unwrap().contains("Brak"), "nothing is known yet: {s:?}");
     assert_eq!(task.await.unwrap()["gd_alerts"][0]["id"], "GA-0123abcd");
+}
+
+/// Nor does the error of the list or of a build that was left.
+#[tokio::test]
+async fn late_errors_of_builds_stay_where_they_belong() {
+    let r = Arc::new(rig(true).await);
+    r.login(1, "secret-alice").await;
+    for action in ["refresh".to_string(), "builds".into(), format!("open_build:{ID}")] {
+        r.click(1, "builds", json!({})).await;
+        *r.world.late_builds_ms.lock().unwrap() = Some(400);
+        let task = tokio::spawn({ let (r, action) = (r.clone(), action.clone()); async move { r.click(1, action, json!({})).await } });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(r.click(1, "guard", json!({})).await["screen"], "guard");
+        let s = task.await.unwrap();
+        assert_eq!((&s["screen"], &s["error"]), (&json!("guard"), &json!("")), "{action}");
+        // On the screen that asked it is told.
+        let s = r.click(1, "refresh", json!({})).await;
+        assert!(s["error"].as_str().unwrap().contains("too late"), "{action}: {s:?}");
+        *r.world.late_builds_ms.lock().unwrap() = None;
+    }
 }
 
 /// Square corners everywhere (owner, December 2026), and a row of buttons fits.
