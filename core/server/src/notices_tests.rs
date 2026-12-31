@@ -251,6 +251,64 @@ fn one_summary_a_day_after_its_hour() {
     assert_eq!(w.count(&format!("SELECT COUNT(*) FROM notices WHERE person = {ada}")), 2);
 }
 
+/// What waited for somebody who is blocked, or no administrator any more, is not
+/// sent: neither the heaps nor what lies in the queue. The others get theirs.
+#[test]
+fn who_is_no_administrator_any_more_gets_nothing_that_waited() {
+    for blocked in [true, false] {
+        let w = World::new();
+        let (ada, eva) = (w.admin("ada"), w.admin("eva"));
+        let six = NOW - 10 * HOUR_S + DAY_S + SUMMARY_AT_S;
+        w.act(eva, "first 1.0");
+        w.tick(NOW);
+        w.tick(NOW + GATHER_S);
+        assert_eq!(w.count("SELECT COUNT(*) FROM mail_outbox"), 2, "the mail server does not answer");
+        // Held back by that letter, and for the summary.
+        w.act(eva, "second 1.0");
+        note(&locked(&w.conn), "refused", None, Some(250), None).unwrap();
+        w.tick(NOW + 2 * GATHER_S);
+        if blocked {
+            crate::db::revoke_token(&locked(&w.conn), ada).unwrap();
+        } else {
+            let conn = locked(&w.conn);
+            note_person(&conn, ada, false, "").unwrap();
+            note_address(&conn, ada, false, Some("ada@example.org"), true).unwrap();
+        }
+        w.tick(NOW + 3 * GATHER_S);
+        assert_eq!(w.count("SELECT COUNT(*) FROM mail_outbox WHERE state = 'waiting' AND recipient = 'ada@example.org'"), 0, "blocked: {blocked}");
+        assert_eq!(w.count("SELECT COUNT(*) FROM mail_outbox WHERE state = 'waiting' AND recipient = 'eva@example.org'"), 1);
+        w.letters();
+        let mut to = Vec::new();
+        for now in (NOW + APART_S..=six + HOUR_S).step_by(600) {
+            w.tick(now);
+            to.extend(w.letters().into_iter().map(|l| (l.0, l.1.contains("summary"))));
+        }
+        assert!(to.iter().all(|t| t.0 == "eva@example.org"), "blocked: {blocked}: {to:?}");
+        assert!(to.iter().any(|t| t.1) && to.iter().any(|t| !t.1), "{to:?}");
+        // Nothing is tried for ever, and what happened stays to be looked at.
+        assert_eq!(w.count("SELECT COUNT(*) FROM notices WHERE mail = 1 AND mailed_at IS NULL"), 0);
+        assert!(w.count(&format!("SELECT COUNT(*) FROM notices WHERE person = {ada} AND mail = 0")) >= 2);
+    }
+}
+
+/// The last factor is removed and the thief goes on at once: the letter about
+/// it still finds its address, which is forgotten after that.
+#[test]
+fn the_letter_about_the_last_factor_is_sent_before_the_address_goes() {
+    let w = World::new();
+    let bob = w.person("bob", false, false);
+    let id = w.factor(bob);
+    let request = || note_address(&locked(&w.conn), bob, false, Some("bob@example.org"), true).unwrap();
+    request();
+    w.tick(NOW);
+    w.tick(NOW + GATHER_S);
+    w.letters();
+    w.sql(&format!("UPDATE factors SET removed_at = 1 WHERE id = {id}"));
+    let sent = w.run(NOW + HOUR_S, NOW + HOUR_S + 200, &mut |_| request());
+    assert!(sent.len() == 1 && sent[0].2.contains("Removed as YOUR second factor"), "{sent:?}");
+    assert_eq!(address_of(&locked(&w.conn), bob).unwrap(), None);
+}
+
 /// Begun before six, held back by the letter before it, and over the day's limit
 /// after six: that is for the next summary, not for a second one today.
 #[test]
@@ -473,6 +531,11 @@ fn an_address_is_kept_only_of_whoever_is_told() {
     let id = w.factor(bob);
     assert!(kept(false));
     w.sql(&format!("UPDATE factors SET removed_at = 1 WHERE id = {id}"));
+    assert!(kept(false), "the letter about it is still to be written");
+    w.tick(NOW);
+    assert!(kept(false));
+    w.tick(NOW + GATHER_S);
+    assert_eq!(w.letters().len(), 1);
     assert!(!kept(false));
 }
 

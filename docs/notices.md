@@ -3,6 +3,8 @@
 KOVAL tells its administrators when something happens that they should know of. **Each administrator decides for themselves, reason by reason**, how: at once by mail, in the daily summary, only
 in the panel and in `koval`, or never. Nobody can set it for somebody else, root neither: root only sets the mail server as a whole.
 
+**State: `koval` and mail do all of this today; the panel's screens for it follow.**
+
 ```bash
 koval admin notices                     # what you have not looked at yet
 koval admin notices settings            # how you are told
@@ -39,6 +41,7 @@ Ways: `now`, `daily`, `panel`, `never`; `access` has `invited` too.
 - **Your address is the one that your identity provider vouches for** (`email` with `email_verified`). It cannot be typed at KOVAL: whoever has your sign-in could lead your notices away. If the provider
   names another one, the old address is told. Administrators without such an address are told through the common mailbox, `KOVAL_MAIL_TO`: one letter for all of them.
   KOVAL keeps the address only of administrators and of people with a second factor here.
+- Whoever is blocked, or is no administrator any more, gets nothing that was still waiting to be sent.
 - **No letter holds a link, and nothing can be approved with a letter.** Names of projects, plugins and people stand in it as one line, without what a mail program would make a link of.
 - A mail server that is slow, silent or refuses holds nothing up: letters wait in a queue and are tried again for a day (its settings are the `KOVAL_SMTP_*` and `KOVAL_MAIL_*` lines of `deploy/systemd/server.env.example`). Without a mail server all stays in the panel and in `koval`.
 

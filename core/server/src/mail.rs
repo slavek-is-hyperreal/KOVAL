@@ -479,6 +479,11 @@ fn take(conn: &Connection, per_hour: i64, now: i64) -> Result<Next, rusqlite::Er
     Ok(Next::Wait(wait))
 }
 
+/// A letter that nobody is to get any more.
+pub fn give_up(conn: &Connection, id: i64) -> Result<(), rusqlite::Error> {
+    close(conn, id, "failed", "").map(drop)
+}
+
 /// The letter ends, and with it what it said and to whom.
 fn close(conn: &Connection, id: i64, state: &str, note: &str) -> Result<usize, rusqlite::Error> {
     conn.execute("UPDATE mail_outbox SET state = ?2, note = NULLIF(?3, ''), recipient = '', subject = '', body = '' WHERE id = ?1", params![id, state, note])

@@ -300,7 +300,10 @@ pub fn note_address(conn: &Connection, person: i64, admin: bool, address: Option
     let is_told = admin
         || conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM factors WHERE person = ?1 AND removed_at IS NULL)
-                 OR EXISTS (SELECT 1 FROM factor_codes c JOIN tokens t ON t.issuer = c.issuer AND t.subject = c.subject WHERE t.id = ?1 AND c.used_at IS NULL AND c.ended_at IS NULL)",
+                 OR EXISTS (SELECT 1 FROM factor_codes c JOIN tokens t ON t.issuer = c.issuer AND t.subject = c.subject WHERE t.id = ?1 AND c.used_at IS NULL AND c.ended_at IS NULL)
+                 -- What was just noted is still to be sent there.
+                 OR EXISTS (SELECT 1 FROM notice_inbox WHERE person = ?1 AND kind LIKE 'factor.%')
+                 OR EXISTS (SELECT 1 FROM notices WHERE person = ?1 AND reason = 'factors' AND mail = 1 AND mailed_at IS NULL)",
             [person],
             |r| r.get(0),
         )?;
@@ -720,8 +723,30 @@ fn heaps(conn: &Connection, which: &str, p: &[&dyn rusqlite::ToSql]) -> Result<V
         .collect()
 }
 
+/// Of a row of `notices`: its person is blocked, or no administrator any more
+/// (their own second factor is told to them all the same).
+const GONE: &str = "notices.person <> 0 AND (NOT EXISTS (SELECT 1 FROM tokens t WHERE t.id = notices.person AND t.is_active = 1)
+    OR notices.reason <> 'factors' AND NOT EXISTS (SELECT 1 FROM act_people p WHERE p.person = notices.person AND p.admin = 1))";
+
+/// Between a note and its letter lie minutes, up to a day for the summary, and
+/// longer while the mail server is silent: what waits for somebody who has no
+/// right to it any more is not sent. In the panel it stays theirs.
+fn drop_letters_of_the_gone(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let heaps = format!("mail = 1 AND mailed_at IS NULL AND ({GONE} OR notices.person <> 0 AND NOT EXISTS (SELECT 1 FROM notice_people a WHERE a.person = notices.person))");
+    // Without a write when there is nothing.
+    if conn.query_row(&format!("SELECT EXISTS (SELECT 1 FROM notices WHERE {heaps})"), [], |r| r.get(0))? {
+        conn.execute(&format!("UPDATE notices SET mail = 0 WHERE {heaps}"), [])?;
+    }
+    let queued: Vec<i64> = conn
+        .prepare(&format!("SELECT o.id FROM mail_outbox o JOIN notices ON notices.id = CAST(substr(o.about, 8) AS INTEGER) WHERE o.state = 'waiting' AND o.about LIKE 'notice:%' AND {GONE}"))?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    queued.into_iter().try_for_each(|id| mail::give_up(conn, id))
+}
+
 /// Letters that are due go into the queue.
 fn post(conn: &Connection, mailer: &Mailer, now: i64) -> Result<bool, rusqlite::Error> {
+    drop_letters_of_the_gone(conn)?;
     // A time in the future is left over from a clock that was wrong.
     let due = heaps(conn, "way = 'now' AND (first_at <= ?1 OR first_at > ?2)", &[&(now - GATHER_S), &now])?;
     let boundary = (now - SUMMARY_AT_S).div_euclid(DAY_S) * DAY_S + SUMMARY_AT_S;
