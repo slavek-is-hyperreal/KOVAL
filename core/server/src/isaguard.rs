@@ -20,7 +20,7 @@
 //! question and prints one JSON answer; what follows from the answer is
 //! decided in the server. No answer is a [`Failure`], never an empty result.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -30,12 +30,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::swarog::{ScanResult, Violation};
+use schema::scan::{clean, Counts, Proof};
 
 /// Part of the cache key: bump when what is accepted changes, or what a cached
 /// job's metadata says about the check.
 pub const POLICY_VERSION: u32 = 5;
 /// Kinds of evidence that are a proof (`swarog_doctor::analyze::GuardEvidence`).
-const PROOFS: &[&str] = &["cpuid_branch", "ifunc"];
+pub const PROOFS: [&str; 2] = ["cpuid_branch", "ifunc"];
 /// First argument of the server binary that runs one analysis.
 pub const SUBCOMMAND: &str = "__isa-guard";
 
@@ -48,151 +49,13 @@ const ADDRESS_SPACE: u64 = 8 << 30;
 const CPU_SECONDS: u64 = 600;
 /// Largest answer to a [`Question`]; also the limit of what one build can put
 /// into its record through the scan and the call sites.
-const MAX_ANSWER: u64 = 32 << 20;
+const MAX_ANSWER: u64 = schema::scan::MAX_FINDINGS;
 /// First argument after [`SUBCOMMAND`] when a [`Question`] follows.
 const OUTPUTS: &str = "--outputs";
-/// Unproven sites, warnings and listed tests per file.
-const LIST_MAX: usize = 20;
-const TEXT_MAX: usize = 200;
-
-/// Instruction counts per missing feature set (the scan's `by_needs` keys).
-pub type Counts = BTreeMap<String, u64>;
-
-/// One group of instructions that was not proven.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Site {
-    pub function: Option<String>,
-    pub address: String,
-    pub mnemonic: String,
-    pub needs: Vec<String>,
-    pub count: u64,
-    /// `unguarded` or `unknown`.
-    pub state: String,
-    pub code: String,
-    pub text: String,
-    #[serde(default)]
-    pub origin: crate::swarog_hint::Origin,
-}
-
-/// The answer of the analysis of one file.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Proof {
-    pub outside: u64,
-    pub guarded: Counts,
-    pub unguarded: Counts,
-    pub unknown: Counts,
-    /// Unproven instructions per reason code.
-    pub reasons: BTreeMap<String, u64>,
-    /// Unproven instructions per mnemonic.
-    pub mnemonics: BTreeMap<String, u64>,
-    /// CPU features the accepted instructions' tests prove.
-    pub tests: Vec<String>,
-    /// The first unproven groups.
-    pub sites: Vec<Site>,
-    /// Defects in the tests (`missing_os_check`, `wrong_feature_test`).
-    pub findings: Vec<String>,
-}
-
-fn clean(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).take(TEXT_MAX).collect()
-}
 
 /// The analysis itself (runs in the child process).
 pub fn analyze_file(path: &Path, flags: &[String]) -> Result<Proof, String> {
-    use swarog_doctor::analyze::{analyze, Classes, GuardState};
-    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if !meta.is_file() || meta.len() > swarog_doctor::MAX_FILE_BYTES {
-        return Err("not a file the analysis reads".to_string());
-    }
-    let b = std::fs::read(path).map_err(|e| e.to_string())?;
-    if swarog_doctor::code::archive(&b).is_some() {
-        return archive_proof(path, flags);
-    }
-    let elf = swarog_doctor::elf::Elf::parse(&b).ok_or("not an x86 ELF file the analysis can read")?;
-    let rules = swarog_doctor::rules::builtin();
-    let a = analyze(&b, &elf, flags, &rules, &mut Classes::new());
-    let mut p = Proof { outside: a.outside, ..Default::default() };
-    let mut tests = BTreeSet::new();
-    let mut sites: Vec<Site> = Vec::new();
-    for f in &a.functions {
-        for g in &f.sites {
-            let key = g.features.join("+");
-            let kind = g.evidence.as_ref().map(|e| e.kind);
-            if g.guard == GuardState::Guarded && kind.is_some_and(|k| PROOFS.contains(&k)) {
-                *p.guarded.entry(key).or_insert(0) += g.count;
-                tests.extend(g.evidence.iter().flat_map(|e| e.tests.iter().cloned()));
-                continue;
-            }
-            let (state, code, text) = match (g.guard, &g.reason) {
-                (GuardState::Unguarded, _) => ("unguarded", "no_guard", "this file has no CPU feature test at all".to_string()),
-                (GuardState::Guarded, _) => (
-                    "unknown",
-                    "unknown_evidence",
-                    "the analysis calls this guarded on evidence the server does not accept".to_string(),
-                ),
-                (GuardState::Unknown, Some(r)) => ("unknown", r.code, r.text.clone()),
-                (GuardState::Unknown, None) => ("unknown", "no_proof", "no proof was made".to_string()),
-            };
-            let counts = if state == "unguarded" { &mut p.unguarded } else { &mut p.unknown };
-            *counts.entry(key).or_insert(0) += g.count;
-            *p.reasons.entry(code.to_string()).or_insert(0) += g.count;
-            *p.mnemonics.entry(g.mnemonic.clone()).or_insert(0) += g.count;
-            sites.push(Site {
-                function: f.demangled.as_deref().map(clean),
-                origin: crate::swarog_hint::origin(f.name.as_deref()),
-                address: g.addresses.first().cloned().unwrap_or_default(),
-                mnemonic: g.mnemonic.clone(),
-                needs: g.features.clone(),
-                count: g.count,
-                state: state.to_string(),
-                code: code.to_string(),
-                text: clean(&text),
-            });
-        }
-    }
-    // Unguarded first; the report's order otherwise.
-    sites.sort_by_key(|s| s.state != "unguarded");
-    sites.truncate(LIST_MAX);
-    p.sites = sites;
-    p.tests = tests.into_iter().take(64).collect();
-    p.findings = a
-        .findings
-        .iter()
-        .take(LIST_MAX)
-        .map(|f| clean(&format!("{} in {}: {}", f.code, f.function.as_deref().unwrap_or("?"), f.text)))
-        .collect();
-    Ok(p)
-}
-
-/// A static library is not linked, so nothing in it can be proven: every
-/// instruction the scan counts stays unknown.
-fn archive_proof(path: &Path, flags: &[String]) -> Result<Proof, String> {
-    let r = crate::swarog::scan_elf(path, flags)?.ok_or("no x86 code")?;
-    Ok(Proof {
-        outside: r.outside,
-        unknown: r.by_needs.clone(),
-        reasons: [("relocatable_object".to_string(), r.outside)].into(),
-        mnemonics: r.by_mnemonic.clone(),
-        sites: r
-            .violations
-            .iter()
-            .take(LIST_MAX)
-            .map(|v| Site {
-                function: v.function.as_deref().map(clean),
-                origin: v.origin,
-                address: v.address.clone(),
-                mnemonic: clean(&v.instruction),
-                needs: v.needs.clone(),
-                count: 1,
-                state: "unknown".to_string(),
-                code: "relocatable_object".to_string(),
-                text: "an object file is not linked: its branches lead nowhere yet".to_string(),
-            })
-            .collect(),
-        ..Default::default()
-    })
+    swarog_doctor::scan::prove(path, flags, &PROOFS.map(String::from))
 }
 
 /// What the server asks about a directory of returned files.
@@ -460,16 +323,23 @@ fn total(c: &Counts) -> u64 {
     c.values().fold(0, |a, b| a.saturating_add(*b))
 }
 
-/// The proof must account for exactly the instructions the scan found.
-fn consistent(r: &ScanResult, p: &Proof) -> bool {
+/// The sum per missing feature set; `None`: a number too large to be true.
+fn sum<'a>(all: impl IntoIterator<Item = &'a Counts>) -> Option<Counts> {
     let mut sum = Counts::new();
-    for c in [&p.guarded, &p.unguarded, &p.unknown] {
-        for (k, v) in c {
-            let e = sum.entry(k.clone()).or_insert(0);
-            *e = e.saturating_add(*v);
-        }
+    for (k, v) in all.into_iter().flatten() {
+        let e = sum.entry(k.clone()).or_insert(0);
+        *e = e.checked_add(*v)?;
     }
-    p.outside == r.outside && sum == r.by_needs
+    Some(sum)
+}
+
+/// The instructions behind a proof that counts, when the proof accounts for
+/// exactly the instructions that the scan found.
+pub fn proven(r: &ScanResult, p: &Proof) -> Option<Counts> {
+    let guarded = sum(p.guarded.values())?;
+    let all = sum([&guarded, &p.unguarded, &p.unknown])?;
+    let known = p.guarded.keys().all(|kind| PROOFS.contains(&kind.as_str()));
+    (known && p.outside == r.outside && all == r.by_needs).then_some(guarded)
 }
 
 /// Everything in `r` is unproven, for one reason.
@@ -505,17 +375,15 @@ pub fn judge(scans: &[ScanResult], dir: &Path, flags: &[String], prover: &Prover
         } else {
             prover(&dir.join(&r.file), flags, left).and_then(|p| {
                 let size = serde_json::to_vec(&p).map_or(usize::MAX, |v| v.len());
-                if !consistent(r, &p) {
-                    Err("the analysis and the scan disagree".to_string())
-                } else if size > room {
-                    Err("the findings of all files together are too long".to_string())
-                } else {
-                    room -= size;
-                    Ok(p)
+                let guarded = proven(r, &p).ok_or("the analysis and the scan disagree")?;
+                if size > room {
+                    return Err("the findings of all files together are too long".to_string());
                 }
+                room -= size;
+                Ok((p, guarded))
             })
         };
-        let p = match proof {
+        let (p, guarded) = match proof {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("ISA guard analysis of {}: {}", r.file, e);
@@ -528,13 +396,13 @@ pub fn judge(scans: &[ScanResult], dir: &Path, flags: &[String], prover: &Prover
         for f in &p.findings {
             j.warnings.push(format!("{}: {}", r.file, clean(f)));
         }
-        let accepted = total(&p.guarded);
+        let accepted = total(&guarded);
         if accepted > 0 {
-            j.guarded.push(GuardedFile { file: r.file.clone(), instructions: accepted, by_needs: p.guarded.clone(), tests: p.tests.clone() });
+            j.guarded.push(GuardedFile { file: r.file.clone(), instructions: accepted, by_needs: guarded.clone(), tests: p.tests.clone() });
         }
         let mut out = r.clone();
         out.outside = r.outside.saturating_sub(accepted);
-        for (k, v) in &p.guarded {
+        for (k, v) in &guarded {
             let e = out.by_needs.entry(k.clone()).or_insert(0);
             *e = e.saturating_sub(*v);
         }
@@ -778,16 +646,28 @@ mod tests {
         let more = |_: &Path, _: &[String], _: Duration| {
             let mut p = good.clone();
             p.outside += 1;
-            p.guarded.values_mut().for_each(|v| *v += 1);
+            p.guarded.values_mut().flat_map(|c| c.values_mut()).for_each(|v| *v += 1);
             Ok(p)
         };
         let other = |_: &Path, _: &[String], _: Duration| {
             let mut p = good.clone();
-            p.guarded = [("fma".to_string(), p.outside)].into();
+            p.guarded = [("ifunc".to_string(), [("fma".to_string(), p.outside)].into())].into();
+            Ok(p)
+        };
+        // A kind of evidence that the server does not accept.
+        let kind = |_: &Path, _: &[String], _: Duration| {
+            let mut p = good.clone();
+            p.guarded = p.guarded.into_values().map(|c| ("a_promise".to_string(), c)).collect();
+            Ok(p)
+        };
+        // Sums that are right only when they overflow or stop at the largest number.
+        let large = |_: &Path, _: &[String], _: Duration| {
+            let mut p = good.clone();
+            p.unknown = scans[0].by_needs.keys().map(|k| (k.clone(), u64::MAX)).collect();
             Ok(p)
         };
         let nothing = |_: &Path, _: &[String], _: Duration| Ok(Proof::default());
-        for prover in [&fail as &Prover, &more, &other, &nothing] {
+        for prover in [&fail as &Prover, &more, &other, &kind, &large, &nothing] {
             let j = judge(&scans, &d, &ivy(), prover);
             assert_eq!(j.remaining[0].outside, scans[0].outside);
             assert_eq!(j.remaining[0].by_needs, scans[0].by_needs);
@@ -853,7 +733,7 @@ mod tests {
         std::fs::remove_file(d.join("a.c")).unwrap();
         let (scans, _) = crate::swarog::scan_outputs(&d, &ivy()).unwrap();
         let v = &scans[0].violations[0];
-        assert_eq!((v.origin, v.count), (crate::swarog_hint::Origin::Rust, 1), "{v:?}");
+        assert_eq!((v.origin, v.count), (schema::scan::Origin::Rust, 1), "{v:?}");
         std::fs::remove_dir_all(d).ok();
     }
 

@@ -322,7 +322,7 @@ pub fn describe(
         let digest = |name: &str| d.iter().find(|(n, _)| n == name).and_then(|(_, set)| set.get("sha256")).cloned().unwrap_or_default();
         PlanImage { kernel: digest("kernel"), rootfs: digest("rootfs") }
     });
-    let plugins = plan.vm_cfg.plugin.iter().map(|p| PlanPlugin { id: p.id.clone(), version: p.version.clone(), digest: p.digest.clone() }).collect();
+    let plugins = [&plan.vm_cfg.plugin, &plan.vm_cfg.scanning.by].into_iter().flatten().map(|p| PlanPlugin { id: p.id.clone(), version: p.version.clone(), digest: p.digest.clone() }).collect();
     Ok(BuildPlan {
         schema: PLAN_SCHEMA,
         kind: "build_plan".to_string(),

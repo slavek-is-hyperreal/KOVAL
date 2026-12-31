@@ -1,8 +1,8 @@
 #!/bin/bash
-# A language plugin as one file: takes a finished root image, adds the program that KOVAL starts (add-program.sh) and
+# A language or scanner plugin as one file: takes a finished root image, adds the program that KOVAL starts (add-program.sh) and
 # packs it with the manifest, the guides, the translations and the list of tools of the folder PLUGIN. No network and
 # no root; the image given is not changed.
-#   build.sh PLUGIN --image FILE --sha256 HEX --publisher publisher.json --koval PATH --output DIR
+#   build.sh PLUGIN --image FILE --sha256 HEX --publisher publisher.json --koval PATH --output DIR [--program FILE]
 # --sha256 is the digest the image must have (the script that makes it writes it beside the image). The package is one
 # of the publisher in the publisher file, whoever manifest.json names. The result is not signed: `koval plugin sign`.
 set -euo pipefail
@@ -11,11 +11,11 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 die() { echo "build.sh: $*" >&2; exit 2; }
 [ -f "${1:-}/manifest.json" ] || die "the first argument is the folder of a plugin"
 PLUGIN=$(cd "$1" && pwd); shift
-IMAGE='' SHA='' PUBLISHER='' KOVAL='' OUTPUT=''
+IMAGE='' SHA='' PUBLISHER='' KOVAL='' OUTPUT='' PROGRAM=$PLUGIN/plugin
 while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || die "$1 needs a value"
     case "$1" in
-        --image) IMAGE=$2 ;; --sha256) SHA=$2 ;; --publisher) PUBLISHER=$2 ;; --koval) KOVAL=$2 ;; --output) OUTPUT=$2 ;;
+        --image) IMAGE=$2 ;; --sha256) SHA=$2 ;; --publisher) PUBLISHER=$2 ;; --koval) KOVAL=$2 ;; --output) OUTPUT=$2 ;; --program) PROGRAM=$2 ;;
         *) die "unknown argument: $1" ;;
     esac
     shift 2
@@ -33,7 +33,7 @@ mkdir -p "$SRC/docs" "$SRC/lang" "$SRC/data"
 cp -- "$IMAGE" "$SRC/rootfs.squashfs"
 chmod 644 "$SRC/rootfs.squashfs"
 echo "$SHA  $SRC/rootfs.squashfs" | sha256sum -c --quiet - || die "$IMAGE does not have the digest $SHA"
-"$HERE/add-program.sh" "$PLUGIN" "$SRC/rootfs.squashfs"
+"$HERE/add-program.sh" "$PLUGIN" "$SRC/rootfs.squashfs" "$PROGRAM"
 
 unsquashfs -cat "$SRC/rootfs.squashfs" etc/koval/packages.txt > "$WORK/packages.txt" || die "$IMAGE has no list of its packages"
 unsquashfs -cat "$SRC/rootfs.squashfs" etc/koval/plugin.json > "$WORK/image.json" 2>/dev/null || echo '{}' > "$WORK/image.json"

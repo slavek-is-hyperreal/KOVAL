@@ -1083,6 +1083,14 @@ msgid "From then on it builds the projects that have its files and that no other
 msgstr "Od tej chwili buduje projekty, które mają jej pliki i których nie weźmie wcześniej inny język: kto jest pytany pierwszy, mówi polityka, potem Rust i C."
 
 #: core/server/src/plugins/acts.rs
+msgid "From then on it reads the finished programs of every build that is scanned, in a machine of its own and in place of KOVAL's own scan. A build that it does not check fails."
+msgstr "Od tej chwili czyta gotowe programy z każdego budowania, które jest skanowane, we własnej maszynie i zamiast skanu samego KOVAL-a. Budowanie, którego nie sprawdzi, się nie udaje."
+
+#: core/server/src/plugins/acts.rs
+msgid "It reads the finished programs of builds, in a machine of its own, when the policy names it as the required scanner. A build that it does not check then fails."
+msgstr "Czyta gotowe programy z budowania, we własnej maszynie, gdy zasady wymieniają ją jako wymagany skaner. Budowanie, którego wtedy nie sprawdzi, się nie udaje."
+
+#: core/server/src/plugins/acts.rs
 msgid "This version of KOVAL uses no such plugin in builds yet."
 msgstr "Ta wersja KOVAL-a nie używa jeszcze takich wtyczek przy budowaniu."
 
@@ -1303,8 +1311,12 @@ msgid "Afterwards a build fails when no scanner has read an executable file."
 msgstr "Potem budowanie się nie uda, gdy jakiegoś pliku wykonywalnego nie przeczyta żaden skaner."
 
 #: core/server/src/plugins/acts.rs
-msgid "ATTENTION: this version of KOVAL cannot run scanners yet. While the policy asks for one, EVERY BUILD FAILS."
-msgstr "UWAGA: ta wersja KOVAL-a nie umie jeszcze uruchamiać skanerów. Dopóki zasady wymagają skanera, KAŻDE BUDOWANIE SIĘ NIE UDA."
+msgid "ATTENTION: this version of KOVAL runs one scanner for each build. While the policy asks for more, EVERY BUILD FAILS."
+msgstr "UWAGA: ta wersja KOVAL-a uruchamia jeden skaner na budowanie. Dopóki zasady wymagają więcej, KAŻDE BUDOWANIE SIĘ NIE UDA."
+
+#: core/server/src/plugins/acts.rs
+msgid "A build fails when that scanner is switched off or does not check it, and when its project switches the scan off."
+msgstr "Budowanie się nie udaje, gdy ten skaner jest wyłączony albo go nie sprawdzi, a także gdy projekt wyłącza skan."
 
 #: core/server/src/plugins/acts.rs
 msgid "The way back: set it as it was."

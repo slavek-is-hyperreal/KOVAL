@@ -1,0 +1,49 @@
+msgid ""
+msgstr ""
+"Language: pl\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Doctor"
+msgstr "Doktor"
+
+msgid "Finds instructions that the target processor cannot run."
+msgstr "Znajduje rozkazy, których docelowy procesor nie wykona."
+
+msgid "Reads the finished programs and libraries."
+msgstr "Czyta gotowe programy i biblioteki."
+
+msgid "Compares them with the target processor."
+msgstr "Porównuje je z docelowym procesorem."
+
+msgid "Returns what it found."
+msgstr "Oddaje to, co znalazł."
+
+msgid "See what is in the image of the doctor"
+msgstr "Zobacz, co jest w obrazie doktora"
+
+msgid "Package"
+msgstr "Pakiet"
+
+msgid "Packages in this image"
+msgstr "Pakiety w tym obrazie"
+
+msgid "Name"
+msgstr "Nazwa"
+
+msgid "Version"
+msgstr "Wersja"
+
+msgid "Purpose"
+msgstr "Do czego"
+
+msgid "starts the scanner"
+msgstr "uruchamia skaner"
+
+msgid "copies the log"
+msgstr "kopiuje dziennik"
+
+msgid "packs what goes back"
+msgstr "pakuje to, co wraca"
+
+msgid "the findings of all files together are too long"
+msgstr "znaleziska ze wszystkich plików są razem za długie"

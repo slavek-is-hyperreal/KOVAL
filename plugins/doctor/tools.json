@@ -1,0 +1,7 @@
+{
+  "packages": {
+    "bash": "starts the scanner",
+    "coreutils": "copies the log",
+    "tar": "packs what goes back"
+  }
+}

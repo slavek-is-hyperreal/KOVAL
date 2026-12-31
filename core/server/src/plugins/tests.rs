@@ -65,7 +65,7 @@ fn package_of(name: &str, version: &str, pair: &Pair, image: Option<Vec<u8>>, ch
         let path = f["path"].as_str().unwrap().to_string();
         let data = match path.as_str() {
             "lang/pl.po" => "msgid \"\"\nmsgstr \"Language: pl\\n\"\n\nmsgid \"Name\"\nmsgstr \"Nazwa\"\n".into(),
-            "rootfs.squashfs" if image.is_some() => image.take().unwrap_or_default(),
+            "rootfs.squashfs" | "pass.squashfs" if image.is_some() => image.take().unwrap_or_default(),
             p if p.ends_with(".md") => "# Plugin\n\nText.\n".into(),
             p => format!("content of {p}\n").into_bytes(),
         };
@@ -1515,7 +1515,7 @@ fn the_consent_leaves_no_part_of_the_manifest_out() {
         m["resources"] = json!({"min_memory_mib": 4000, "default_timeout_secs": 77});
     });
     said("swarog", &["It is a compiler pass", "It is made for compilers with: llvm-pass 19, llvm-pass 23", "READS AND CHANGES YOUR SOURCE"], |_| {});
-    said("doctor", &["It is a scanner", "It reads files of the types", "uses no such plugin in builds yet", "IT USES THINGS OF A BUILD: job.read", "doctor-view 1.0, \"https://plugins.example.org/doctor-view\"",
+    said("doctor", &["It is a scanner", "It reads files of the types", "reads the finished programs of every build that is scanned", "IT USES THINGS OF A BUILD: job.read", "doctor-view 1.0, \"https://plugins.example.org/doctor-view\"",
         "The program in its image that is started: /koval/plugin, with: scan, answer", "POST /check/{job} RUNS THE PLUGIN", "GET /report/{job} gives this part of the recorded result", "900 seconds, a request of 16 KiB, an answer of 1024 KiB"], |_| {});
     said("chat-notifier", &["It NEEDS A SECRET from you: chat_token, \"Chat access key\"", "You can give it the name of a server: own_server", "GET /messages gives a file of the package: data/messages.json"], |m| {
         m["publisher"] = json!("koval-project");

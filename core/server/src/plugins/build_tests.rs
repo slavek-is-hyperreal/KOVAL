@@ -19,12 +19,15 @@ const IMAGE: &str = "content of rootfs.squashfs\n";
 /// Start number `n` keeps its root image as `booted<n>` and gives back
 /// `<n>.tar`, or `1.tar`. With the file `slow` it takes long.
 const VMM: &str = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho >> \"$d/launches\"\nn=$(($(wc -l < \"$d/launches\")))\ncp rootfs.squashfs \"$d/booted$n\"; cp ctl.img \"$d/ctl$n\"\n\
-[ ! -f \"$d/slow\" ] || exec sleep 100\nt=\"$d/$n.tar\"; [ -f \"$t\" ] || t=\"$d/1.tar\"\ncat \"$t\" > out.img\n";
+[ ! -f pass.squashfs ] || { cp pass.squashfs \"$d/pass$n\"; grep -o '\"drive_id\":\"[a-z]*\"' vm.json > \"$d/drives$n\"; }\n\
+[ ! -f \"$d/slow\" ] && [ ! -f \"$d/slow$n\" ] || exec sleep 100\nt=\"$d/$n.tar\"; [ -f \"$t\" ] || t=\"$d/1.tar\"\ncat \"$t\" > out.img\n";
 
 #[path = "rust_build_tests.rs"]
 mod rust;
 #[path = "any_language_tests.rs"]
 mod any_language;
+#[path = "scanner_tests.rs"]
+mod scanner;
 
 struct Builds {
     w: World,
@@ -172,8 +175,8 @@ fn a_build_runs_in_the_image_of_the_enabled_plugin() {
     let next = b.w.enabled("c", "0.1.1");
     let third = b.builds();
     assert_eq!((b.booted().len(), b.plugins_of(&third)), (3, vec![next]));
-    // Only languages are used: no other plugin is written into a job.
-    b.w.enabled("doctor", "0.1.0");
+    // A kind that builds do not use is written into no job.
+    b.w.enabled("swarog", "0.1.0");
     assert_eq!(b.plugins_of(&b.builds()).len(), 1);
 }
 
@@ -505,29 +508,12 @@ fn a_store_that_was_not_handed_over_is_an_error() {
 }
 
 #[test]
-fn a_policy_that_needs_a_scanner_stops_every_build() {
-    let b = builds();
-    b.w.enabled("doctor", "0.1.0");
-    let set = |scanners: Value, every: bool| {
-        let act = acts::form("policy.write", "policy", &json!({"policy": {"languages": [], "scanners": scanners, "every_file_scanned": every}})).unwrap();
-        let seen = b.w.look(&act).unwrap();
-        b.w.apply(&act, &seen).unwrap();
-        english(&seen).contains("EVERY BUILD FAILS")
-    };
-    assert!(set(json!(["doctor"]), false));
-    b.refuses("requires the scanners doctor");
-    assert!(set(json!([]), true));
-    b.refuses("reads every executable file");
-    assert!(!set(json!([]), false));
-    b.builds();
-}
-
-#[test]
 fn the_consent_says_whether_builds_use_the_plugin() {
     let w = world();
     let said = |name: &str| english(&w.look(&acts::form(PLUGIN, &w.waiting(name, "0.1.0"), &consent()).unwrap()).unwrap());
     assert!(said("c").contains("every build of c runs in the image of this plugin"));
-    assert!(said("doctor").contains("uses no such plugin in builds yet"));
+    assert!(said("doctor").contains("reads the finished programs of every build that is scanned"));
+    assert!(said("swarog").contains("uses no such plugin in builds yet"));
 }
 
 fn from_env(k: &str) -> PathBuf {
@@ -535,21 +521,27 @@ fn from_env(k: &str) -> PathBuf {
 }
 
 impl Builds {
+    /// The file that `build.sh` of the plugin made (`<own>_PACKAGE`), and its
+    /// publisher's (`<own>_PUBLISHER`), imported.
+    fn import_real(&self, id: &str, own: &str) -> Option<String> {
+        let package = std::env::var(format!("{own}_PACKAGE")).ok()?;
+        let name = format!("{id}-0.1.0.kovalplugin");
+        let file = std::fs::read_to_string(from_env(&format!("{own}_PUBLISHER"))).unwrap();
+        let publisher = serde_json::from_str::<Value>(&file).unwrap()["id"].as_str().unwrap().to_string();
+        self.w.act("plugin.authorize", &publisher, json!({"do": "add_publisher", "file": file})).unwrap();
+        std::fs::copy(package, self.w.dir.join("import").join(&name)).unwrap();
+        Some(self.w.import(&name).unwrap())
+    }
+
     /// A plugin with a real root image, authorized, and a real Firecracker:
     /// either the file that `build.sh` of the plugin made (`<own>_PACKAGE`, and
     /// its publisher's file `<own>_PUBLISHER`), or the example with this image.
     fn real_plugin(&mut self, id: &str, image: &str, own: &str) -> String {
         let name = format!("{id}-0.1.0.kovalplugin");
         let image = from_env(image);
-        let digest = match std::env::var(format!("{own}_PACKAGE")) {
-            Ok(package) => {
-                let file = std::fs::read_to_string(from_env(&format!("{own}_PUBLISHER"))).unwrap();
-                let publisher = serde_json::from_str::<Value>(&file).unwrap()["id"].as_str().unwrap().to_string();
-                self.w.act("plugin.authorize", &publisher, json!({"do": "add_publisher", "file": file})).unwrap();
-                std::fs::copy(package, self.w.dir.join("import").join(&name)).unwrap();
-                self.w.import(&name).unwrap()
-            }
-            Err(_) => {
+        let digest = match self.import_real(id, own) {
+            Some(digest) => digest,
+            None => {
                 let (data, digest) = package_of(id, "0.1.0", &pairs()[0], Some(std::fs::read(&image).unwrap()), |_| {});
                 self.w.put(&name, &data);
                 drop(data);
@@ -637,6 +629,88 @@ fn a_real_vm_builds_with_the_image_of_a_plugin() {
     assert!(log.contains("-fprofile-instr-use=/run/in/meta/merged.profdata") && !log.contains("warning:"), "{log}");
 }
 
+impl Builds {
+    /// The compiler pass `swarog` with this file as its disk, authorized, for
+    /// builds of this configuration.
+    fn with_pass(&mut self, disk: Vec<u8>, version: &str) -> String {
+        let (data, digest) = package_of("swarog", version, &pairs()[0], Some(disk), |_| {});
+        let name = format!("swarog-{version}.kovalplugin");
+        self.w.put(&name, &data);
+        assert_eq!(self.w.import(&name).unwrap(), digest);
+        self.w.act(PLUGIN, &digest, consent()).unwrap();
+        self.config.pass = Some(crate::plugins::build::Image::of_drive(&self.w.conn, &self.w.store, &digest));
+        digest
+    }
+
+    /// A build as the worker does it, with the pass written down for it.
+    fn run_with_pass(&self) -> Done {
+        let job = self.add("standard");
+        let mut config = self.config.clone();
+        config.pass.as_mut().unwrap().start(&self.w.conn, &job.id).unwrap();
+        self.run_job(job, config)
+    }
+}
+
+/// The files of a compiler pass are one more disk of the build, the last one.
+#[test]
+fn a_pass_is_a_disk_of_the_build() {
+    let mut b = builds();
+    b.builds();
+    assert!(control(&b, 1, "pass").is_none() && !b.w.dir.join("pass1").exists(), "a build without a pass has no such disk");
+    let mut disk = b"the pass".to_vec();
+    disk.resize(1024, 0);
+    let digest = b.with_pass(disk.clone(), "0.1.0");
+    // Not without being written down as a user of the plugin.
+    b.url = remote(&b.w.dir.join("second"), &[("Makefile", "all:\n\ttrue\n")]).0;
+    let d = b.run();
+    assert!(d.status == "failed" && d.error.contains("no job was written down"), "{} {}", d.status, d.error);
+    let d = b.run_with_pass();
+    assert_eq!((d.status.as_str(), b.plugins_of(&d.id)), ("done", vec![digest]), "{}", d.error);
+    assert_eq!(std::fs::read(b.w.dir.join("pass2")).unwrap(), disk);
+    assert_eq!(control(&b, 2, "pass").unwrap(), "");
+    let drives: Vec<String> = std::fs::read_to_string(b.w.dir.join("drives2")).unwrap().lines().map(|l| l.split('"').nth(3).unwrap().to_string()).collect();
+    assert_eq!(drives, ["rootfs", "ctl", "input", "output", "pass"]);
+    // What koval-jail would refuse is said before a machine starts.
+    for (size, version) in [(0, "0.1.1"), (1000, "0.1.2")] {
+        b.with_pass(vec![1; size], version);
+        let d = b.run_with_pass();
+        assert!(d.status == "failed" && d.error.contains("cannot be a disk"), "{size}: {} {}", d.status, d.error);
+    }
+    assert_eq!(b.booted().len(), 2);
+}
+
+/// `pass.squashfs` in a real microVM: the build reads and starts what is on it
+/// and cannot change it; one that cannot be mounted stops the build before
+/// anything of the project runs. KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=...
+/// KOVAL_FC_BIN=... KOVAL_FC_ROOTFS_C=<a C image>
+#[test]
+fn a_real_vm_has_the_disk_of_the_pass() {
+    if std::env::var("KOVAL_TEST_FC").as_deref() != Ok("1") {
+        return eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+    }
+    let mut b = builds();
+    b.config.kernel = from_env("KOVAL_FC_KERNEL");
+    b.config.firecracker = from_env("KOVAL_FC_BIN");
+    b.config.rootfs_c = Some(from_env("KOVAL_FC_ROOTFS_C"));
+    let (tree, image) = (b.w.dir.join("tree"), b.w.dir.join("made.squashfs"));
+    std::fs::create_dir_all(&tree).unwrap();
+    std::fs::write(tree.join("tool"), "#!/bin/sh\necho \"int main(void) { return 42; }\"\n").unwrap();
+    assert!(Command::new("chmod").arg("755").arg(tree.join("tool")).status().unwrap().success());
+    assert!(Command::new("mksquashfs").args([&tree, &image]).args(["-all-root", "-no-progress", "-quiet"]).status().unwrap().success());
+    b.with_pass(std::fs::read(&image).unwrap(), "0.1.0");
+    let makefile = "all: prog\n\t@echo PROJECT RUNS\nprog.c:\n\t/run/pass/tool > prog.c\n\t! touch /run/pass/new\n\t! mount -o remount,rw /run/pass\n\t! sh -c 'echo x > /dev/vde' && sync\n";
+    b.url = remote(&b.w.dir, &[("Makefile", makefile)]).0;
+    let d = b.run_with_pass();
+    assert_eq!(d.status, "done", "{}", d.error);
+    assert_eq!(Command::new(b.unpacked(&d.id, "prog")).status().unwrap().code(), Some(42));
+    // Whole sectors, and no file system.
+    b.with_pass(vec![7; 4096], "0.1.1");
+    b.url = remote(&b.w.dir.join("second"), &[("Makefile", makefile)]).0;
+    let d = b.run_with_pass();
+    assert!(d.status == "failed" && d.error.contains("the disk of the compiler pass cannot be used"), "{} {}", d.status, d.error);
+    assert!(!d.error.contains("PROJECT RUNS"), "{}", d.error);
+}
+
 const SIGNED: &str = "KOVAL_TEST_SIGNED_PLUGIN";
 
 /// In a process of its own, because the folder of the keys comes from the
@@ -661,7 +735,8 @@ fn the_signed_statement_names_the_plugin() {
     let digest = b.w.enabled("c", "0.1.0");
     // Built, from the cache, and one that has another plugin from its profile.
     let (built, cached, more) = (b.builds(), b.builds(), b.add("standard"));
-    let doctor = b.w.enabled("doctor", "0.1.0");
+    // Not enabled: it would scan this build.
+    let doctor = b.w.waiting("doctor", "0.1.0");
     locked(&b.w.conn).execute("INSERT INTO job_plugins (job_id, digest) VALUES (?1, ?2)", [&more.id, &doctor]).unwrap();
     let more = b.run_job(more, b.config.clone());
     assert_eq!(more.status, "done", "{}", more.error);
@@ -676,6 +751,19 @@ fn the_signed_statement_names_the_plugin() {
         assert_eq!((names[0], &names[1..]), ("image:kernel", &plugins[..]));
     }
     assert_eq!(b.booted().len(), 1);
+    // A count of a scanner that JSON of other programs cannot hold is kept
+    // whole in the record, and signed as text.
+    const LARGE: u64 = (1 << 53) + 1;
+    b.w.act(PLUGIN, &doctor, consent()).unwrap();
+    let mut said = b.honest(0);
+    said["files"][0]["code"]["scan"]["instructions"] = json!(LARGE);
+    b.says(3, &said);
+    let id = b.builds();
+    assert_eq!(b.record(&id)["swarog"]["scan"][0]["instructions"].as_u64(), Some(LARGE));
+    let bundle = std::fs::read(crate::provenance::bundle_path(&b.w.dir.join("artifacts"), &id)).unwrap();
+    let bundle: koval_provenance::bundle::Bundle = serde_json::from_slice(&bundle).unwrap();
+    let statement = String::from_utf8(bundle.dsse_envelope.payload_bytes().unwrap()).unwrap();
+    assert!(statement.contains(&format!("\"instructions\":\"{LARGE}\"")) && statement.contains("\"scanned_by\""), "{statement}");
     std::fs::write(keys.join("looked"), "").unwrap();
 }
 
