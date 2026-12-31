@@ -14,7 +14,7 @@ use super::store::Store;
 use super::tables::{self, Row};
 use super::{locked, Refused, State};
 use crate::backend::{self, BuildBackend};
-use koval_plugin_format::manifest::{Language, PluginKind, Role};
+use koval_plugin_format::manifest::{Language, Manifest, PluginKind, Role};
 use rusqlite::Connection;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -97,6 +97,18 @@ impl Image {
     /// in a sandbox: a VM gets a checked copy.
     pub fn stored(&self) -> PathBuf {
         self.store.file(&self.digest, self.index)
+    }
+
+    /// The SHA-384 that this file has by the manifest.
+    pub fn sha384(&self, conn: &Mutex<Connection>) -> Result<String, Stop> {
+        let papers = tables::papers(&locked(conn), &self.digest)?;
+        let manifest = Manifest::parse(&papers.0).map_err(Refused::from)?;
+        manifest.files.get(self.index).map(|f| f.sha384.clone()).ok_or_else(|| Refused::NotFound.into())
+    }
+
+    /// The file in the store is not that of the manifest.
+    pub fn spoiled(&self, conn: &Mutex<Connection>) -> Result<(), Stop> {
+        Ok(run::modified(&locked(conn), &self.digest, crate::clock::unix_now())?)
     }
 
     /// Writes down that `job` uses the plugin, if it still may.

@@ -425,6 +425,10 @@ fn run_job(
     let mut unfinished = false;
     let archive_path = if in_vm {
         let stored = vm_cfg.plugin.as_ref().map(|p| p.stored());
+        let sha384 = match vm_cfg.plugin.as_ref().map(|p| p.sha384(conn_mutex)).transpose() {
+            Ok(s) => s,
+            Err(e) => return fail_job(&String::from(e)),
+        };
         let vm = VmJob {
             job: &job,
             build_dir: &build_dir,
@@ -444,7 +448,7 @@ fn run_job(
             time_travel: time_travel.as_ref(),
             ext_link: ext_link.as_ref(),
             rootfs: match &stored {
-                Some(path) => crate::sandbox::Image { path, of_plugin: true, passes: vm_cfg.passes() },
+                Some(path) => crate::sandbox::Image { path, of_plugin: sha384.as_deref(), passes: vm_cfg.passes() },
                 None => (&vm_cfg.rootfs).into(),
             },
             fetch: &fetch,
@@ -638,6 +642,8 @@ pub(crate) fn swarog_plan<'a>(
         match swarog::plugin_identity(rootfs) {
             Ok(p) => p,
             Err(e) if policy.enable == Enable::On => return Err(e),
+            // Not "it has none": this image is not the authorized one.
+            Err(e) if e.starts_with(crate::plugins::build::CODE) => return Err(e),
             Err(e) => {
                 eprintln!("SWARog unavailable for job {}: {}", job.id, e);
                 None

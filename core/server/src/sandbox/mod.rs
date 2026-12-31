@@ -104,15 +104,15 @@ pub struct Config {
 pub struct Image<'a> {
     pub path: &'a Path,
     /// Made by a publisher, not by this server's administrator: read it only
-    /// in a sandbox.
-    pub of_plugin: bool,
+    /// in a sandbox, and only when it has this SHA-384, that of its manifest.
+    pub of_plugin: Option<&'a str>,
     /// Whether its compilers load compiler passes, as its manifest says.
     pub passes: bool,
 }
 
 impl<'a, P: AsRef<Path> + ?Sized> From<&'a P> for Image<'a> {
     fn from(path: &'a P) -> Image<'a> {
-        Image { path: path.as_ref(), of_plugin: false, passes: true }
+        Image { path: path.as_ref(), of_plugin: None, passes: true }
     }
 }
 

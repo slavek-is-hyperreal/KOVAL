@@ -624,7 +624,8 @@ impl Builds {
         self.w.act(PLUGIN, &digest, consent()).unwrap();
         // What the image says of SWARog, read in the sandbox, is what it holds.
         let stored = self.image_of(&digest);
-        let said = crate::swarog::plugin_identity(crate::sandbox::Image { path: &stored, of_plugin: true, passes: true }).unwrap();
+        let sha384 = sha384_of(&stored);
+        let said = crate::swarog::plugin_identity(crate::sandbox::Image { path: &stored, of_plugin: Some(&sha384), passes: true }).unwrap();
         assert!(said.is_some() && said == crate::swarog::plugin_identity(&image).unwrap(), "{said:?}");
         self.config.kernel = from_env("KOVAL_FC_KERNEL");
         self.config.firecracker = from_env("KOVAL_FC_BIN");
@@ -743,6 +744,27 @@ fn the_signed_statement_names_the_plugin() {
     std::fs::write(keys.join("looked"), "").unwrap();
 }
 
+fn sha384_of(path: &Path) -> String {
+    use sha2::Digest;
+    koval_provenance::hex(&sha2::Sha384::digest(std::fs::read(path).unwrap()))
+}
+
+/// The plan of a project that wants SWARog asks the image too: one that is not
+/// the authorized one is not asked, and the plugin is off.
+#[test]
+fn a_plan_does_not_believe_a_changed_image() {
+    if no_bwrap() {
+        return eprintln!("skipped: no bwrap");
+    }
+    let mut b = builds();
+    b.url = remote(&b.w.dir, &[("Makefile", "all:\n"), ("koval.toml", "[swarog]\nenable = \"auto\"\n")]).0;
+    let digest = b.w.enabled("c", "0.1.0");
+    std::fs::write(b.image_of(&digest), IMAGE.replace('c', "k")).unwrap();
+    let (status, plan) = b.plan();
+    assert!(status == StatusCode::UNPROCESSABLE_ENTITY && plan["code"] == CODE && plan["message"].as_str().unwrap().contains("not the ones that were authorized"), "{status} {plan}");
+    assert_eq!(b.w.state(&digest), Some(State::Disabled));
+}
+
 /// A real image: what it says of SWARog is read in the sandbox.
 #[test]
 fn what_an_image_says_of_itself_is_read_in_the_sandbox() {
@@ -766,16 +788,27 @@ fn what_an_image_says_of_itself_is_read_in_the_sandbox() {
         to
     };
     let identity = |commit: &str| json!({"swarog_version": "1", "commit": commit, "llvm_version": "19", "plugin_path": "/p", "plugin_sha256": "a".repeat(64)}).to_string();
-    let ask = |path: &Path| plugin_identity(crate::sandbox::Image { path, of_plugin: true, passes: true });
+    let ask_for = |path: &Path, sha384: &str| plugin_identity(crate::sandbox::Image { path, of_plugin: Some(sha384), passes: true });
+    let ask = |path: &Path| ask_for(path, &sha384_of(path));
     assert_eq!(ask(&image("good", Some(&identity("abc")))).unwrap().unwrap().commit, "abc");
+    // Another image in its place is not believed, whatever it says; what was
+    // read once from the right one holds.
+    let (good, other) = (dir.join("good.squashfs"), image("other", Some(&identity("def"))));
+    let refused = ask_for(&other, &"0".repeat(96)).unwrap_err();
+    assert!(refused.starts_with(CODE) && refused.contains("not the ones that were authorized"), "{refused}");
+    let sha384 = sha384_of(&good);
+    std::fs::copy(&other, &good).unwrap();
+    assert_eq!(ask_for(&good, &sha384).unwrap().unwrap().commit, "abc");
+    assert_eq!(ask(&other).unwrap().unwrap().commit, "def");
     assert_eq!(ask(&image("none", None)), Ok(None));
     assert!(ask(&image("words", Some(&identity("a\nb")))).unwrap_err().contains("commit"));
     assert!(ask(&image("nonsense", Some("x"))).is_err());
     // Too long, or no image: an error, and never "it has none".
-    assert_eq!(store::file_of_image(tool, &image("long", Some(&"x".repeat(3000))), IMAGE_MANIFEST, 2000), Err(Refused::Reader));
+    let of = |path: &Path| store::file_of_image(tool, path, &sha384_of(path), IMAGE_MANIFEST, 2000);
+    assert_eq!(of(&image("long", Some(&"x".repeat(3000)))), Err(Refused::Reader));
     std::fs::write(dir.join("junk"), "junk").unwrap();
-    assert_eq!(store::file_of_image(tool, &dir.join("junk"), IMAGE_MANIFEST, 2000), Err(Refused::Reader));
+    assert_eq!(of(&dir.join("junk")), Err(Refused::Reader));
     std::os::unix::fs::symlink(dir.join("good.squashfs"), dir.join("link")).unwrap();
-    assert!(store::file_of_image(tool, &dir.join("link"), IMAGE_MANIFEST, 2000).is_err());
+    assert!(of(&dir.join("link")).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }

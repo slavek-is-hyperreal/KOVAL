@@ -252,8 +252,9 @@ pub fn plan(
         None => sandbox_cfg.for_backend(backend.id()).map_err(Server)?,
     };
     let stored = vm_cfg.plugin.as_ref().map(|p| p.stored());
+    let sha384 = vm_cfg.plugin.as_ref().map(|p| p.sha384(ctx.conn)).transpose().map_err(stop)?;
     let image = match &stored {
-        Some(path) => crate::sandbox::Image { path, of_plugin: true, passes: vm_cfg.passes() },
+        Some(path) => crate::sandbox::Image { path, of_plugin: sha384.as_deref(), passes: vm_cfg.passes() },
         None => (&vm_cfg.rootfs).into(),
     };
     let cflags = Flags::of(&language) == Flags::CFlags;
@@ -304,6 +305,12 @@ pub fn plan(
     let swarog = swarog_plan(files.project(), job, &build_config.env, &language, in_vm, image).map_err(|e| {
         // Messages of the project's policy start with its file or a KV code;
         // the others come from reading the build image.
+        if e.starts_with(crate::plugins::build::CODE) {
+            // Its files are not those that were authorized: off, as at a build.
+            if let Some(Err(e)) = vm_cfg.plugin.as_ref().map(|p| p.spoiled(ctx.conn)) {
+                return stop(e);
+            }
+        }
         if e.starts_with("KV-") || e.starts_with("koval.toml") || e.starts_with("recipe") || e.starts_with("swarog.allow") {
             Project(e)
         } else {
