@@ -1,7 +1,7 @@
 //! The webhook and account screens: what a click there does. KOVAL decides who may do what; the panel asks
 //! it through koval-client and keeps no webhook secret.
 
-use super::{blocking, Panel, Res, Session};
+use super::{blocking, By, Panel, Res, Session};
 use crate::api::Refusal;
 use crate::view::{self, clean, patch, Patch};
 use koval_client::{ApiClient, ErrorCode, KovalError, StaticToken};
@@ -170,17 +170,17 @@ impl Panel {
         let url = self.koval.base().to_string();
         let unwritten = Arc::<std::sync::atomic::AtomicBool>::default();
         let flag = unwritten.clone();
-        // Only with the open part: the panel's own key opens nothing here. KOVAL
-        // says "part" to one that has ended, so it is asked first, for nothing.
-        let part = s.inner.lock().unwrap().approve.part.is_some();
-        if part {
-            if let Err(no) = self.act(s, reqwest::Method::GET, "/acts", None).await {
+        // Only with the open part. KOVAL refuses everything signed with one that
+        // has ended, so it is asked first, for nothing.
+        s.inner.lock().unwrap().approve.expire();
+        if s.inner.lock().unwrap().approve.part.is_some() {
+            if let Err(no) = self.act(s, By::Person, reqwest::Method::GET, "/acts", None).await {
                 if no.e.http_status == Some(401) {
                     return Err(*no.e);
                 }
             }
         }
-        let signer = if s.inner.lock().unwrap().approve.part.is_some() { self.signer(s) } else { None };
+        let signer = self.signer(s, By::Administrator);
         let got = blocking(move || {
             let c = ApiClient::new(Some(url), &StaticToken(Some(token)))?.noting(flag);
             f(&if let Some(key) = signer { c.signed_by(key) } else { c })
@@ -486,6 +486,6 @@ impl Panel {
     }
 
     async fn block(&self, s: &Session, id: i64) -> Result<(), Refusal> {
-        self.act(s, reqwest::Method::DELETE, &format!("/admin/tokens/{id}"), None).await.map(drop).map_err(|no| Refusal { e: Box::new(plain(*no.e)), ..no })
+        self.act(s, By::Administrator, reqwest::Method::DELETE, &format!("/admin/tokens/{id}"), None).await.map(drop).map_err(|no| Refusal { e: Box::new(plain(*no.e)), ..no })
     }
 }

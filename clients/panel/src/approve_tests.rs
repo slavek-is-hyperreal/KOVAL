@@ -53,6 +53,17 @@ pub(super) struct Keyed {
     /// KOVAL knows no key of this panel, and no part.
     no_key: Mutex<bool>,
     wrong: Mutex<u64>,
+    /// Address and key id of every signed request.
+    signed: Mutex<Vec<(String, String)>>,
+}
+
+/// In front of the stand-in: notes who signs what.
+pub(super) async fn note(State(w): W, request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    if let Some(proof) = request.headers().get(HEADER).and_then(|v| v.to_str().ok()) {
+        let id = koval_provenance::proof::RequestProof::read(proof).unwrap().key_id().to_string();
+        w.keyed.signed.lock().unwrap().push((format!("{} {}", request.method(), request.uri().path()), id));
+    }
+    next.run(request).await
 }
 
 pub(super) fn unknown(w: &World) -> bool {
@@ -340,4 +351,41 @@ async fn a_part_that_ended_is_forgotten() {
     assert_eq!(r.now(1)["tokens"].as_array().unwrap().len(), 3);
     r.go(1, "computers").await;
     assert!(!r.now(1)["x_can"].to_string().contains("lock"));
+}
+
+/// KOVAL closes the administrator's part after 15 minutes without use, and each
+/// request signed with its key is a use. So only what a person does is signed
+/// with it, never a question that the panel asks by itself.
+#[tokio::test]
+async fn the_panel_does_not_keep_the_part_open_by_itself() {
+    let r = keyed().await;
+    r.world.acts.wishes.lock().unwrap().push(("111222".into(), "koval-panel".into(), "alice".into(), "waiting".into()));
+    r.go(1, "acts").await;
+    r.click(1, "x_open", json!({"x_code": "444444"})).await;
+    let own = r.world.keyed.signed.lock().unwrap().iter().find(|x| x.0 == "POST /parts").unwrap().1.clone();
+    // With a signed act of the panel's own that waits, on both screens that ask by themselves.
+    r.asks(1).await;
+    r.world.keyed.signed.lock().unwrap().clear();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    r.go(1, "builds").await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let polls = r.world.keyed.signed.lock().unwrap().clone();
+    assert!(polls.iter().any(|p| p.0 == "GET /acts") && polls.iter().any(|p| p.0.starts_with("GET /acts/")), "{polls:?}");
+    assert!(polls.iter().all(|p| p.1 == own), "{polls:?}");
+    // What the person does is signed with the part.
+    r.go(1, "tokens").await;
+    assert!(r.world.keyed.signed.lock().unwrap().iter().any(|p| p.0 == "GET /admin/tokens" && p.1 != own));
+}
+
+/// Without an open part a request of an administrator carries no key: the
+/// panel's own opens nothing there.
+#[tokio::test]
+async fn the_panels_own_key_signs_nothing_of_administrators() {
+    let r = keyed().await;
+    r.go(1, "tokens").await;
+    r.go(1, "tk_pick:2").await;
+    r.go(1, "tk_revoke").await;
+    r.go(1, "tk_revoke_yes").await;
+    assert_eq!(calls(&r, "DELETE /admin/tokens").len(), 1);
+    assert!(!r.world.keyed.signed.lock().unwrap().iter().any(|p| p.0.contains("/admin/")));
 }

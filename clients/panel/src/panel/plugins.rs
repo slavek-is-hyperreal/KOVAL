@@ -5,7 +5,7 @@
 
 use super::account::{Busy, Screen};
 use super::page::{fields, lang, In, Pages, Sheet, LINES};
-use super::{Inner, Panel, Session};
+use super::{By, Inner, Panel, Session};
 use crate::api::Refusal;
 use crate::view::{clean, patch, Patch};
 use koval_client::lang::Text;
@@ -661,7 +661,7 @@ impl Panel {
         let got = {
             let _busy = Busy::new(s);
             let (method, path) = if d == Deed::Disable { (reqwest::Method::POST, format!("/admin/plugins/{digest}/disable")) } else { (reqwest::Method::DELETE, format!("/admin/plugins/{digest}")) };
-            self.act(s, method, &path, None).await
+            self.act(s, By::Administrator, method, &path, None).await
         };
         let l = lang(&s.inner.lock().unwrap());
         match got {
@@ -697,7 +697,7 @@ impl Panel {
         }
         let (panel, session, file) = (self.clone(), s.clone(), file.to_string());
         tokio::spawn(async move {
-            let got = panel.act(&session, reqwest::Method::POST, "/admin/plugins/import", Some(&json!({"file": file}))).await;
+            let got = panel.act(&session, By::Administrator, reqwest::Method::POST, "/admin/plugins/import", Some(&json!({"file": file}))).await;
             let here = {
                 let mut i = session.inner.lock().unwrap();
                 i.plugins.importing = None;

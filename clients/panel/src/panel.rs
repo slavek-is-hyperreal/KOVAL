@@ -89,6 +89,19 @@ impl Drop for Task {
     }
 }
 
+/// Who is behind a request. KOVAL closes the administrator's part after 15
+/// minutes without use, and each request signed with its key is a use.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    /// The panel asks again and again: never with the key of the part.
+    Itself,
+    /// A person pressed something about acts and factors: the part, else the
+    /// panel's own key, which is a place.
+    Person,
+    /// The same under `/admin`, where the panel's own key opens nothing.
+    Administrator,
+}
+
 struct Inner {
     last_event: Instant,
     login: Login,
@@ -199,18 +212,23 @@ impl Panel {
         Some(s)
     }
 
-    /// The key that signs this session's requests about acts and of
-    /// administrators, so that KOVAL tells the panel what only a proven program
-    /// may know (docs/api.md, "The panel's own key"): the session's fresh key
-    /// while its part is open, else the panel's own. `None` for a panel without
-    /// a key, or whose key nobody has entered at the server: it asks only what every program may ask, and names `koval` for the rest.
-    fn signer(&self, s: &Session) -> Option<Arc<dyn Signer>> {
-        let i = s.inner.lock().unwrap();
-        let (own, server) = (self.key.as_ref()?, i.approve.server.as_ref()?);
-        Some(match &i.approve.part {
-            Some(part) => part.signer(server),
-            None => own.signer(server),
-        })
+    /// The key that signs a request of this session (docs/api.md, "The panel's
+    /// own key"). `None` for a panel without a key, or whose key nobody has
+    /// entered at the server: it asks only what every program may ask.
+    fn signer(&self, s: &Session, by: By) -> Option<Arc<dyn Signer>> {
+        let mut i = s.inner.lock().unwrap();
+        let server = i.approve.server.clone()?;
+        let own = || self.key.as_ref().map(|k| k.signer(&server));
+        match by {
+            By::Itself => own(),
+            By::Person => i.approve.use_part(&server).or_else(own),
+            By::Administrator => i.approve.use_part(&server),
+        }
+    }
+
+    /// Whether KOVAL tells this session what waits, as far as is known here.
+    fn placed(&self, s: &Session) -> bool {
+        self.key.is_some() && s.inner.lock().unwrap().approve.server.is_some()
     }
 
     /// The number of an act from the address of the page. It is kept until

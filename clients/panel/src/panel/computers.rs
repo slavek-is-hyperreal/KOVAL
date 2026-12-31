@@ -148,7 +148,7 @@ impl Panel {
         let nav = s.nav();
         match action {
             "x_refresh" => self.open_computers(s, None).await,
-            "x_phone" if self.signer(s).is_some() => {
+            "x_phone" if self.placed(s) => {
                 s.inner.lock().unwrap().computers.form = true;
                 self.fresh(s)
             }

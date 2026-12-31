@@ -100,7 +100,7 @@ pub(super) fn says(s: &Patch, key: &str, words: &str) {
 
 impl Rig {
     /// Blocks an administrator through the account list, which needs an act.
-    async fn asks(&self, session: u64) -> Patch {
+    pub(super) async fn asks(&self, session: u64) -> Patch {
         *self.world.needs_act.lock().unwrap() = true;
         for a in ["tokens", "tk_pick:2", "tk_revoke", "tk_revoke_yes"] {
             self.go(session, a).await;

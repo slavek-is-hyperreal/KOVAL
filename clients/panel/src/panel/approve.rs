@@ -8,7 +8,7 @@
 use super::acts::Stands;
 use super::account::Busy;
 use super::page::{fields, lang, moment, whole, In, Pages, Sheet, WIDTH};
-use super::{Inner, Panel, Session};
+use super::{By, Inner, Panel, Session};
 use crate::api::Refusal;
 use crate::view::{clean, patch, Patch};
 use koval_client::client::{ShownAct, Signer};
@@ -17,6 +17,7 @@ use koval_client::{text, ErrorCode, KovalError};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// The key of the panel. `server`: the server's name as proofs hold it.
 pub trait PanelKey: Send + Sync {
@@ -61,6 +62,8 @@ pub(super) struct State {
     pub server: Option<String>,
     /// The administrator's part of this session is open with this key.
     pub part: Option<Arc<dyn SessionKey>>,
+    /// When a person last did something with it.
+    used: Option<Instant>,
     reading: Option<Reading>,
     /// A no was pressed without a code: the field for it is there.
     asks_code: bool,
@@ -86,7 +89,25 @@ impl Reading {
     }
 }
 
+/// As KOVAL counts it.
+const IDLE: Duration = Duration::from_secs(15 * 60);
+
 impl State {
+    /// Forgets a part that KOVAL has closed by now.
+    pub fn expire(&mut self) {
+        if self.part.is_some() && self.used.is_none_or(|at| at.elapsed() >= IDLE) {
+            self.part = None;
+        }
+    }
+
+    /// The key of the open part, for something that a person does.
+    pub fn use_part(&mut self, server: &str) -> Option<Arc<dyn Signer>> {
+        self.expire();
+        let key = self.part.as_ref()?.signer(server);
+        self.used = Some(Instant::now());
+        Some(key)
+    }
+
     pub fn reads(&self) -> bool {
         self.reading.is_some()
     }
@@ -181,27 +202,27 @@ impl Panel {
     /// A key that KOVAL does not take (any more): a part that has ended, or a
     /// panel's key that nobody has entered there. It is forgotten, so that the
     /// next request goes without it. False: there was none.
-    pub(super) fn forget_key(&self, s: &Session) -> bool {
+    fn forget_key(&self, s: &Session, by: By) -> bool {
         let mut i = s.inner.lock().unwrap();
-        i.approve.part.take().is_some() || i.approve.server.take().is_some()
+        by != By::Itself && i.approve.part.take().is_some() || i.approve.server.take().is_some()
     }
 
     /// A call that needs no key, but is signed while there is one. A refused key
     /// means that nothing was done, so it is asked again with the next one.
     /// Also given: whether it was signed.
-    pub(super) async fn act(&self, s: &Session, method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<(Value, bool), Refusal> {
+    pub(super) async fn act(&self, s: &Session, by: By, method: reqwest::Method, path: &str, body: Option<&Value>) -> Result<(Value, bool), Refusal> {
         loop {
             let token = self.token(s).await?;
-            let signer = self.signer(s);
+            let signer = self.signer(s, by);
             match self.koval.act(signer.as_deref(), &token, method.clone(), path, body).await {
                 Ok((v, unwritten)) => {
                     s.inner.lock().unwrap().account.unwritten |= unwritten;
                     return Ok((v, signer.is_some()));
                 }
-                Err(no) if signer.is_some() && matches!(no.reason.as_str(), "part" | "place") && self.forget_key(s) => {
+                Err(no) if signer.is_some() && matches!(no.reason.as_str(), "part" | "place") && self.forget_key(s, by) => {
                     // What waits is told to nobody without a key, and the
                     // question would be a refusal in the event log.
-                    if path == "/acts" && body.is_none() && self.signer(s).is_none() {
+                    if path == "/acts" && body.is_none() && !self.placed(s) {
                         return Err(no);
                     }
                 }
@@ -213,7 +234,7 @@ impl Panel {
     /// One signed call. A part that KOVAL has closed is forgotten here too.
     pub(super) async fn signed(&self, s: &Session, path: &str, body: &Value) -> Result<Value, Refusal> {
         let token = self.token(s).await?;
-        let got = self.koval.call(self.signer(s).as_deref(), &token, reqwest::Method::POST, path, Some(body)).await;
+        let got = self.koval.call(self.signer(s, By::Person).as_deref(), &token, reqwest::Method::POST, path, Some(body)).await;
         let mut i = s.inner.lock().unwrap();
         match got {
             Ok(did) => {
@@ -238,7 +259,7 @@ impl Panel {
             let i = s.inner.lock().unwrap();
             (lang(&i), i.approve.part.is_some())
         };
-        if self.signer(s).is_none() {
+        if !self.placed(s) {
             return Patch::new();
         }
         let body = match (open, is_code(code)) {
@@ -386,7 +407,7 @@ impl Panel {
     pub(super) async fn open_part(self: &Arc<Self>, s: &Arc<Session>, code: &str) -> Patch {
         use base64::Engine as _;
         let l = lang(&s.inner.lock().unwrap());
-        let Some(key) = self.key.clone().filter(|_| self.signer(s).is_some()) else { return Patch::new() };
+        let Some(key) = self.key.clone().filter(|_| self.placed(s)) else { return Patch::new() };
         if !is_code(code) {
             return patch! { "x_code" => "", "error" => l.say(text!("A code has six digits.")) };
         }
@@ -403,7 +424,8 @@ impl Panel {
             self.signed(s, "/parts", &body).await
         };
         if got.is_ok() {
-            s.inner.lock().unwrap().approve.part = Some(fresh);
+            let mut i = s.inner.lock().unwrap();
+            (i.approve.part, i.approve.used) = (Some(fresh), Some(Instant::now()));
         }
         if s.nav() != nav {
             return Patch::new();

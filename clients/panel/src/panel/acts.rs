@@ -8,7 +8,7 @@
 
 use super::account::{Busy, Screen};
 use super::page::{lang, moment, In, Sheet};
-use super::{Inner, Panel, Session};
+use super::{By, Inner, Panel, Session};
 use crate::api::Refusal;
 use crate::view::{clean, patch, Patch};
 use koval_client::client::{AskedAct, WaitingAct};
@@ -407,7 +407,7 @@ impl Panel {
     async fn stands(&self, s: &Session, number: &str, signed: bool) -> Result<(String, Stands), Refusal> {
         let path = format!("/acts/{number}");
         let (v, _) = if signed {
-            self.act(s, reqwest::Method::GET, &path, None).await?
+            self.act(s, By::Itself, reqwest::Method::GET, &path, None).await?
         } else {
             self.koval.act(None, &self.token(s).await?, reqwest::Method::GET, &path, None).await?
         };
@@ -419,10 +419,10 @@ impl Panel {
         let numbers = s.inner.lock().unwrap().acts.waiting();
         let mut changed = false;
         let due = s.inner.lock().unwrap().acts.listed.is_none_or(|at| at.elapsed() >= LIST);
-        if due && self.signer(s).is_some() {
+        if due && self.placed(s) {
             s.inner.lock().unwrap().acts.listed = Some(std::time::Instant::now());
             // Without its key the panel is not told, and does not ask again.
-            let got = self.act(s, reqwest::Method::GET, "/acts", None).await;
+            let got = self.act(s, By::Itself, reqwest::Method::GET, "/acts", None).await;
             let mut i = s.inner.lock().unwrap();
             if let Ok(Ok(list)) = got.map(|(mut v, _)| serde_json::from_value::<Vec<WaitingAct>>(v["acts"].take())) {
                 changed |= i.acts.take(list);
@@ -434,7 +434,7 @@ impl Panel {
             let mut signed = before.signed;
             let mut got = self.stands(s, &number, signed).await;
             // Nobody knows how the act of a link was asked for.
-            if before.stands == Stands::Silent && got.as_ref().is_err_and(|no| no.e.http_status == Some(404)) && self.signer(s).is_some() {
+            if before.stands == Stands::Silent && got.as_ref().is_err_and(|no| no.e.http_status == Some(404)) && self.placed(s) {
                 signed = !signed;
                 got = self.stands(s, &number, signed).await;
             }
@@ -466,7 +466,7 @@ impl Panel {
                 return;
             }
             new = false;
-            if s.inner.lock().unwrap().acts.waiting().is_empty() && self.signer(&s).is_none() {
+            if s.inner.lock().unwrap().acts.waiting().is_empty() && !self.placed(&s) {
                 return self.keep_alive(s).await;
             }
             tokio::time::sleep(EVERY).await;
@@ -524,7 +524,7 @@ impl Panel {
 
     async fn asked(&self, s: &Session, act: &str, object: &str, values: Value) -> Result<(AskedAct, bool), Refusal> {
         let body = json!({"act": act, "object": object, "values": values});
-        let (v, signed) = self.act(s, reqwest::Method::POST, "/acts", Some(&body)).await?;
+        let (v, signed) = self.act(s, By::Person, reqwest::Method::POST, "/acts", Some(&body)).await?;
         let a: AskedAct = serde_json::from_value(v).map_err(|_| Refusal::bad())?;
         if is_number(&a.number) { Ok((a, signed)) } else { Err(Refusal::bad()) }
     }

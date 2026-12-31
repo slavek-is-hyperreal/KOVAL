@@ -235,6 +235,7 @@ impl Panel {
     /// The screen as the state has it now, in the reader's language.
     pub(super) fn draw(&self, s: &Session) -> Patch {
         let mut i = s.inner.lock().unwrap();
+        i.approve.expire();
         if i.account.screen == Screen::Acts {
             i.acts.look();
         }

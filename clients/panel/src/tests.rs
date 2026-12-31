@@ -332,6 +332,7 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
         .merge(acts::routes())
         .merge(plugins::routes())
         .merge(computers::routes())
+        .layer(axum::middleware::from_fn_with_state(world.clone(), approve::note))
         .with_state(world.clone());
     let oxi = Router::new()
         .route("/sessions/:id/patch", post(|State(w): W, Path(id): Path<u64>, h: HeaderMap, body: String| async move {
