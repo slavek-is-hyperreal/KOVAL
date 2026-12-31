@@ -65,6 +65,8 @@ fn the_kernel_says_its_version_also_across_two_pieces() {
     }
     std::fs::write(&file, "nothing").unwrap();
     assert_eq!((kernel_version(&file), kernel_version(&d.0.join("none"))), (None, None));
+    // A file without an end.
+    assert_eq!(kernel_version(Path::new("/dev/zero")), None);
 }
 
 /// Only what has a repair is an alert, told once and to administrators; it ends

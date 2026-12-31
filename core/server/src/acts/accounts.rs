@@ -245,7 +245,7 @@ impl DangerousAct for AdminLock {
             remain.extend(account(tx, id)?);
         }
         if remain.is_empty() && !by_root {
-            return Err(Stop::Impossible(text!("This is the last administrator who has used a computer here in the last 30 days: only root on the server can block them.").into()));
+            return Err(Stop::Impossible(text!("This is the last administrator who has used a second factor here in the last 30 days: only root on the server can block them.").into()));
         }
         // Names and rights change with each sign-in: whoever is to be blocked
         // could put it off for ever. They are shown, and are no difference.
@@ -266,7 +266,7 @@ impl DangerousAct for AdminLock {
         lines.push(text!("Their waiting and running jobs end, their webhooks, codes, passes and invitations too. That is not brought back.").into());
         if remain.is_empty() {
             // Only root comes here.
-            lines.push(text!("NO ADMINISTRATOR REMAINS who has used a computer here in the last 30 days.").into());
+            lines.push(text!("NO ADMINISTRATOR REMAINS who has used a second factor here in the last 30 days.").into());
             lines.push(text!("Way back: only root on the server gives the account its rights back.").into());
         } else {
             lines.push(text!("Administrators that remain: accounts {ids}.", ids).into());

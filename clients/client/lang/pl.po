@@ -84,6 +84,18 @@ msgstr "strumień logu: serwer nie odpowiedział w ciągu {seconds} s"
 msgid "download: the server did not answer within 120 s"
 msgstr "pobieranie: serwer nie odpowiedział przez 120 s"
 
+#: clients/client/src/client.rs
+msgid "this code is not valid for you. A code works once, for 10 minutes, and only for the person it was made for"
+msgstr "ten kod nie jest dla Ciebie ważny. Kod działa raz, przez 10 minut i tylko dla osoby, dla której go zrobiono"
+
+#: clients/client/src/client.rs
+msgid "the time for the first digits is over: ask for a new one-time code"
+msgstr "minął czas na pierwsze cyfry: poproś o nowy kod jednorazowy"
+
+#: clients/client/src/client.rs
+msgid "this server takes no phone codes now"
+msgstr "ten serwer nie przyjmuje teraz kodów z telefonu"
+
 #: clients/client/src/config.rs
 msgid "cannot read the configuration file {path}: {io}"
 msgstr "nie udało się odczytać pliku ustawień {path}: {io}"
@@ -759,6 +771,26 @@ msgstr "nie da się odczytać pliku z KOVAL_OIDC_CLIENT_SECRET_FILE: {e}"
 #: clients/client/src/oidc.rs
 msgid "KOVAL_OIDC_CLIENT_SECRET_FILE is empty"
 msgstr "plik z KOVAL_OIDC_CLIENT_SECRET_FILE jest pusty"
+
+#: clients/client/src/panel_key.rs
+msgid "{path}: {why}"
+msgstr "{path}: {why}"
+
+#: clients/client/src/panel_key.rs
+msgid "no key could be made: {why}"
+msgstr "nie udało się zrobić klucza: {why}"
+
+#: clients/client/src/panel_key.rs
+msgid "{path} can be read by everybody on this computer: set its mode to 0600 and make a new key"
+msgstr "{path} może czytać każdy na tym komputerze: ustaw tryb 0600 i zrób nowy klucz"
+
+#: clients/client/src/panel_key.rs
+msgid "{path} is not the secret of a panel's key"
+msgstr "{path} nie jest sekretem klucza panelu"
+
+#: clients/client/src/panel_key.rs
+msgid "the panel's key gave no proof"
+msgstr "klucz panelu nie dał podpisu"
 
 #: clients/client/src/redirect.rs
 msgid "The configured address must be one that answers itself."

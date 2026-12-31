@@ -19,9 +19,8 @@ pub mod recovery;
 pub mod routes;
 mod signin;
 mod emergency;
-// Used from row 6e on; its tests run already.
-#[cfg_attr(not(test), allow(dead_code))]
 mod phone_code;
+mod phones;
 pub mod webhook;
 pub mod worker;
 pub mod cache;
@@ -71,6 +70,7 @@ pub mod logbook;
 pub mod rights;
 pub mod factors;
 pub mod parts;
+pub mod panel_key;
 pub mod acts;
 #[cfg(test)]
 mod oidc_tests;
@@ -98,6 +98,8 @@ mod rights_tests;
 mod factors_tests;
 #[cfg(test)]
 mod parts_tests;
+#[cfg(test)]
+mod panel_key_tests;
 #[cfg(test)]
 mod approve_tests;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
@@ -375,7 +377,11 @@ async fn serve(args: Vec<String>) {
         if let Err(why) = &key {
             eprintln!("{}", rolefile::both(&koval_lang::text!("no code for a second factor can be made or used until this is put right: {why}", why = why.clone())));
         }
-        (facts.address.clone(), Arc::new(factors::Service::new(facts.name(), key).with_parts(parts::Parts::after(&conn).expect("Failed to read when the last proof was taken"))))
+        let (phones, trouble) = phones::Phones::start(&conn, std::path::Path::new(&db_path), &|k| std::env::var(k).ok()).expect("Failed to write which key guards the phone codes");
+        if let Some(why) = trouble {
+            eprintln!("{}", rolefile::both(&koval_lang::text!("no phone code works until this is put right: {why}", why)));
+        }
+        (facts.address.clone(), Arc::new(factors::Service::new(facts.name(), key).with_phones(phones).with_parts(parts::Parts::after(&conn).expect("Failed to read when the last proof was taken"))))
     };
 
     // The store of plugins, and what a stopped import left in it.

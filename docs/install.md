@@ -252,9 +252,16 @@ In the same directory lies `factor.key`, with which the server checks the one-ti
 until the old file is back; those that were added stay. If it is gone for good, stop the server, make it forget the
 old one (`sudo -u koval sqlite3 /srv/koval/db/koval.db "DELETE FROM server_facts WHERE name = 'key'"`) and start it: it makes a new one.
 
+**The key of the phone codes** lies in a file of its own, which `KOVAL_PHONE_KEY_FILE` names (a whole path). The server makes it at its first start with the
+setting, 0600, and takes it only when it is its own and nobody else can read it. It must **not** lie in the folder of the database, also not through a link: a
+copy of that folder would hold the secrets of the phones and the key to them. Put it into your backup, apart from the database. Without the setting there are no phone codes. **Set it only when the panel has its own key** ([api.md](api.md#the-panels-own-key)): before that a phone code opens nothing, and
+still counts as a second factor of its person. If the file is lost,
+no phone code counts until it is back; the server says so at its start and never makes another one by itself. Gone for good: stop the server, let it forget the old one
+(`sudo -u koval sqlite3 /srv/koval/db/koval.db "DELETE FROM server_facts WHERE name = 'phone_key'"`), start it, and let everybody set up their phone again.
+
 **Putting back an older database** puts the second factors back as they were on that day. A computer that was removed
 since then counts again, one that was added since then is unknown, and a one-time code that was used since then can be
-used again until its 10 minutes are over. Afterwards let every administrator look at `koval computer list`.
+used again until its 10 minutes are over. A phone code that was removed or switched off since then counts again, too. Afterwards let every administrator look at `koval computer list`.
 
 ## Ubuntu, bwrap and AppArmor
 

@@ -20,6 +20,7 @@ use crate::acts::act::quoted;
 use crate::acts::factor::{Confirm, Factors, NoProof, Proof, Purpose, Used};
 use crate::logbook::Logbook;
 use crate::parts::Parts;
+use crate::phones::Phones;
 use koval_lang::{text, Text};
 use koval_provenance::proof::{identity_is_sound, server_is_sound, server_name, Act, ActProof, Person, Refusal, MAX_AGE_S, MAX_AHEAD_S, PUBLIC_KEY_LEN};
 use ring::hmac;
@@ -78,7 +79,8 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         );
         CREATE INDEX IF NOT EXISTS idx_factors_person ON factors(person);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_factor_codes_open ON factor_codes(issuer, subject) WHERE used_at IS NULL AND ended_at IS NULL;",
-    )
+    )?;
+    crate::phones::migrate(conn)
 }
 
 /// What root's commands and the next start have to know about this server.
@@ -152,7 +154,7 @@ impl Facts {
 
 /// The start of the server, once its port is known. The second is the key, or
 /// why there is none: then no code can be made or used, and all else goes on.
-pub fn start(conn: &Connection, keys: &Path, issuer: &str, subject_at: &str, port: u16, get: &dyn Fn(&str) -> Option<String>) -> Result<(Facts, Result<Key, Text>), rusqlite::Error> {
+pub(crate) fn start(conn: &Connection, keys: &Path, issuer: &str, subject_at: &str, port: u16, get: &dyn Fn(&str) -> Option<String>) -> Result<(Facts, Result<Key, Text>), rusqlite::Error> {
     let before = Facts::read(conn)?;
     let identity = conn.query_row("SELECT value FROM server_facts WHERE name = 'identity'", [], |r| r.get::<_, String>(0)).optional()?.filter(|i| identity_is_sound(i));
     let path = std::path::absolute(keys.join(KEY_FILE)).unwrap_or_else(|_| keys.join(KEY_FILE));
@@ -186,7 +188,7 @@ fn is_for(mode: u32, uid: u32, owner: u32) -> bool {
 }
 
 /// The user this process works as.
-fn me() -> u32 {
+pub(crate) fn me() -> u32 {
     // SAFETY: geteuid has no arguments and cannot fail.
     unsafe { libc::geteuid() }
 }
@@ -242,7 +244,7 @@ pub fn follow_provider(conn: &Connection, issuer: &str, subject_at: &str) -> Res
 
 /// Guards the codes. It lies with the signing keys, not with the database, so
 /// that one stolen copy does not hold both.
-pub struct Key(hmac::Key);
+pub(crate) struct Key(hmac::Key);
 
 impl Key {
     /// Reads the key and compares it with the one this server has used.
@@ -258,38 +260,12 @@ impl Key {
     /// Makes the key, or takes one that is there already: a start that was
     /// killed may have left it. [`Self::read`] takes only the server's own.
     fn first(path: &Path, owner: u32) -> Result<Key, Text> {
-        match std::fs::symlink_metadata(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => make_key(path).map_err(|e| unusable(path, &e))?,
-            _ => {}
-        }
+        make_once(path)?;
         Key::read(path, owner)
     }
 
     fn read(path: &Path, owner: u32) -> Result<Key, Text> {
-        use std::io::Read as _;
-        use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
-        let strange = || text!("{path} is not taken: it must be a file of the server's user that nobody else can read (0600, no link), in a folder that nobody else can change", path = path.display());
-        // The folder may be reached through links that root has set; what
-        // counts is who can put files into it.
-        let dir = std::fs::metadata(path.parent().unwrap_or(Path::new("."))).map_err(|e| unusable(path, &e))?;
-        if dir.mode() & 0o022 != 0 || ![owner, 0].contains(&dir.uid()) {
-            return Err(strange());
-        }
-        // Without waiting for the other end of a pipe.
-        let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).map_err(|e| match e.raw_os_error() {
-            Some(libc::ELOOP) => strange(),
-            _ => unusable(path, &e),
-        })?;
-        let meta = file.metadata().map_err(|e| unusable(path, &e))?;
-        if !meta.is_file() || !is_for(meta.mode(), meta.uid(), owner) {
-            return Err(strange());
-        }
-        let mut bytes = Zeroizing::new(Vec::with_capacity(KEY_LEN + 1));
-        file.take(KEY_LEN as u64 + 1).read_to_end(&mut bytes).map_err(|e| unusable(path, &e))?;
-        if bytes.len() != KEY_LEN {
-            return Err(text!("{path} is damaged: put the old file back", path = path.display()));
-        }
-        Ok(Key(hmac::Key::new(hmac::HMAC_SHA384, &bytes)))
+        Ok(Key(hmac::Key::new(hmac::HMAC_SHA384, &read_secret(path, owner)?)))
     }
 
     /// Which key it is; says nothing about its content.
@@ -312,6 +288,42 @@ impl Key {
         typed.extend(code.chars().filter(|c| !matches!(c, '-' | ' ')).take(2 * CODE_LEN).map(|c| c.to_ascii_uppercase()));
         typed
     }
+}
+
+/// Makes the file of a key where there is nothing.
+pub(crate) fn make_once(path: &Path) -> Result<(), Text> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => make_key(path).map_err(|e| unusable(path, &e)),
+        _ => Ok(()),
+    }
+}
+
+/// The bytes of a key: only from a file that is `owner`'s alone.
+pub(crate) fn read_secret(path: &Path, owner: u32) -> Result<Zeroizing<Vec<u8>>, Text> {
+    use std::io::Read as _;
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+    let strange = || text!("{path} is not taken: it must be a file of the server's user that nobody else can read (0600, no link), in a folder that nobody else can change", path = path.display());
+    // The folder may be reached through links that root has set; what
+    // counts is who can put files into it.
+    let dir = std::fs::metadata(path.parent().unwrap_or(Path::new("."))).map_err(|e| unusable(path, &e))?;
+    if dir.mode() & 0o022 != 0 || ![owner, 0].contains(&dir.uid()) {
+        return Err(strange());
+    }
+    // Without waiting for the other end of a pipe.
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).map_err(|e| match e.raw_os_error() {
+        Some(libc::ELOOP) => strange(),
+        _ => unusable(path, &e),
+    })?;
+    let meta = file.metadata().map_err(|e| unusable(path, &e))?;
+    if !meta.is_file() || !is_for(meta.mode(), meta.uid(), owner) {
+        return Err(strange());
+    }
+    let mut bytes = Zeroizing::new(Vec::with_capacity(KEY_LEN + 1));
+    file.take(KEY_LEN as u64 + 1).read_to_end(&mut bytes).map_err(|e| unusable(path, &e))?;
+    if bytes.len() != KEY_LEN {
+        return Err(text!("{path} is damaged: put the old file back", path = path.display()));
+    }
+    Ok(bytes)
 }
 
 fn unusable(path: &Path, e: &std::io::Error) -> Text {
@@ -355,7 +367,7 @@ fn new_code() -> Result<String, Text> {
     Ok(code)
 }
 
-fn begin(conn: &Connection) -> Result<Transaction<'_>, rusqlite::Error> {
+pub(crate) fn begin(conn: &Connection) -> Result<Transaction<'_>, rusqlite::Error> {
     Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
 }
 
@@ -398,8 +410,11 @@ fn signed_acts<'a>(what: &Confirm<'a>) -> Vec<Act<'a>> {
 
 impl Factors for Service {
     fn confirm(&self, tx: &Connection, what: &Confirm, proof: &Proof) -> Result<Result<Used, NoProof>, rusqlite::Error> {
-        let Proof::Computer(text) = proof else { return Ok(Err(NoProof::NeedsComputer)) };
-        if !works(tx, what.person, &self.name)? {
+        let text = match proof {
+            Proof::Computer(text) => text,
+            Proof::Phone(code) => return self.typed(tx, what.person, code),
+        };
+        if !self.works_for(tx, what.person)? {
             return Ok(Err(NoProof::NoFactor));
         }
         let Ok(read) = ActProof::read(text) else { return Ok(Err(NoProof::Wrong)) };
@@ -427,11 +442,11 @@ impl Factors for Service {
     }
 
     fn works(&self, conn: &Connection, person: i64) -> Result<bool, rusqlite::Error> {
-        works(conn, person, &self.name)
+        self.works_for(conn, person)
     }
 
     fn in_use(&self, conn: &Connection, person: i64) -> Result<bool, rusqlite::Error> {
-        in_use(conn, person, &self.name)
+        in_use(conn, person, &self.name, self.phones.is_there())
     }
 
     fn blocked(&self, person: i64) {
@@ -462,6 +477,15 @@ pub enum No {
     Last,
     /// The key that guards codes is missing or wrong.
     Unavailable,
+    /// Not from a protected place; nothing was looked at.
+    Place,
+    /// No phone waits for its first code under this number.
+    NoSetup,
+    /// A phone code that is wrong or was used before.
+    PhoneCode,
+    /// The phone code is off after ten wrong ones.
+    PhoneOff,
+    NoFactor,
     Log,
     Failed(String),
 }
@@ -494,11 +518,21 @@ pub struct NewComputer<'a> {
     pub crowded: bool,
 }
 
+/// A try at a one-time code.
+pub struct Try<'a> {
+    /// The row of the person who is signed in.
+    pub person: i64,
+    pub code: &'a str,
+    /// See [`Room::Shared`].
+    pub crowded: bool,
+}
+
 /// The second factor of this server while it runs.
 pub struct Service {
     /// See [`Facts::name`].
     name: String,
-    key: Option<Key>,
+    pub(crate) key: Option<Key>,
+    pub phones: Phones,
     tries: Mutex<HashMap<(i64, Door), Minute>>,
     pub parts: Parts,
 }
@@ -542,8 +576,13 @@ const ADDRESSES: usize = 8;
 const SHARED: usize = 1000;
 
 impl Service {
-    pub fn new(name: String, key: Result<Key, Text>) -> Service {
-        Service { name, key: key.ok(), tries: Default::default(), parts: Parts::started_at(crate::clock::unix_now()) }
+    pub(crate) fn new(name: String, key: Result<Key, Text>) -> Service {
+        Service { name, key: key.ok(), phones: Phones::default(), tries: Default::default(), parts: Parts::started_at(crate::clock::unix_now()) }
+    }
+
+    pub fn with_phones(mut self, phones: Phones) -> Service {
+        self.phones = phones;
+        self
     }
 
     pub fn with_parts(mut self, parts: Parts) -> Service {
@@ -587,9 +626,9 @@ impl Service {
         Service::new(String::new(), Err(Text::verbatim("")))
     }
 
-    /// Whether this person has a computer that is good here.
+    /// Whether this person has a computer that is good here, or a phone code.
     pub fn works_for(&self, conn: &Connection, person: i64) -> Result<bool, rusqlite::Error> {
-        works(conn, person, &self.name)
+        works(conn, person, &self.name, self.phones.is_there())
     }
 
     /// As it stands in proofs.
@@ -636,7 +675,7 @@ impl Service {
         if !log.may_give() {
             return Err(No::Log);
         }
-        if !use_code(&tx, guard, &issuer, &subject, new, now)? {
+        if !use_code(&tx, guard, &issuer, &subject, &Try { person: new.person, code: new.code, crowded: new.crowded }, now)? {
             // The try counts.
             tx.commit()?;
             return Err(No::Code);
@@ -653,39 +692,44 @@ impl Service {
     }
 }
 
-/// Whether the person has an added computer that is good for this address.
-pub fn works(conn: &Connection, person: i64, address: &str) -> Result<bool, rusqlite::Error> {
-    conn.query_row("SELECT COUNT(*) > 0 FROM factors WHERE person = ?1 AND removed_at IS NULL AND address = ?2", params![person, address], |r| r.get(0))
+/// A factor of person ?1 that works: a computer added for the address ?2, or a
+/// phone code that is not switched off, while the server has their key (?3).
+const WORKS: &str = "person = ?1 AND removed_at IS NULL AND off_at IS NULL AND (kind = 'computer' AND address = ?2 OR kind = 'phone' AND ?3)";
+
+pub fn works(conn: &Connection, person: i64, address: &str, phones: bool) -> Result<bool, rusqlite::Error> {
+    conn.query_row(&format!("SELECT COUNT(*) > 0 FROM factors WHERE {WORKS}"), params![person, address, phones], |r| r.get(0))
 }
 
-/// Without use for so long, a computer does not say any more that its owner is
+/// Without use for so long, a factor does not say any more that its owner is
 /// still there.
 const LATELY_S: i64 = 30 * 24 * 3600;
 
-/// Whether such a computer was added or used lately (opening a part and
+/// Whether such a factor was added or used lately (opening a part and
 /// confirming count). A clock that was wrong makes this too strict or too
-/// kind for a while; the next use of a computer puts it right.
-pub fn in_use(conn: &Connection, person: i64, address: &str) -> Result<bool, rusqlite::Error> {
+/// kind for a while; the next use of a factor puts it right.
+pub fn in_use(conn: &Connection, person: i64, address: &str, phones: bool) -> Result<bool, rusqlite::Error> {
     conn.query_row(
-        "SELECT COUNT(*) > 0 FROM factors WHERE person = ?1 AND removed_at IS NULL AND address = ?2 AND IFNULL(used_at, made_at) > ?3",
-        params![person, address, crate::clock::unix_now() - LATELY_S],
+        &format!("SELECT COUNT(*) > 0 FROM factors WHERE {WORKS} AND IFNULL(used_at, made_at) > ?4"),
+        params![person, address, phones, crate::clock::unix_now() - LATELY_S],
         |r| r.get(0),
     )
 }
 
 /// Removes one's own factor; its public key stays, for proofs that are kept.
 /// Parts that were opened with it close at their next request.
-pub fn remove(conn: &Connection, person: i64, id: i64, address: &str) -> Result<(), No> {
+pub fn remove(conn: &Connection, person: i64, id: i64, service: &Service) -> Result<(), No> {
     let tx = begin(conn)?;
-    let worked = works(&tx, person, address)?;
+    let worked = service.works_for(&tx, person)?;
     let removed = tx.execute("UPDATE factors SET removed_at = ?3 WHERE id = ?1 AND person = ?2 AND removed_at IS NULL", params![id, person, crate::clock::unix_now()])?;
     if removed != 1 {
         return Err(No::NotFound);
     }
-    if worked && !works(&tx, person, address)? {
+    // The secret of a phone is of no use any more.
+    tx.execute("DELETE FROM factor_phones WHERE factor = ?1", [id])?;
+    if worked && !service.works_for(&tx, person)? {
         let admin: bool = tx.query_row("SELECT COUNT(*) > 0 FROM act_people WHERE person = ?1 AND admin = 1", [person], |r| r.get(0))?;
         let (issuer, _) = self::person(&tx, person)?;
-        if admin && crate::acts::accounts::remaining(&tx, &issuer, person, &|tx, id| in_use(tx, id, address))?.is_empty() {
+        if admin && crate::acts::accounts::remaining(&tx, &issuer, person, &|tx, id| service.in_use(tx, id))?.is_empty() {
             return Err(No::Last);
         }
     }
@@ -698,7 +742,7 @@ pub fn person(conn: &Connection, id: i64) -> Result<(String, String), rusqlite::
     conn.query_row("SELECT issuer, subject FROM tokens WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
 }
 
-fn note(tx: &Connection, kind: &str, person: i64, num: i64, what: Option<&str>) -> Result<(), rusqlite::Error> {
+pub(crate) fn note(tx: &Connection, kind: &str, person: i64, num: i64, what: Option<&str>) -> Result<(), rusqlite::Error> {
     tx.execute("INSERT INTO log_notes (kind, person, num, what) VALUES (?1, ?2, ?3, ?4)", params![kind, person, num, what]).map(drop)
 }
 
@@ -731,7 +775,7 @@ pub fn end_codes_of_others(conn: &Connection, issuer: Option<&str>) -> Result<()
 
 /// Uses the person's open code up, or counts a wrong try. The caller commits
 /// in both cases.
-fn use_code(tx: &Connection, key: &Key, issuer: &str, subject: &str, new: &NewComputer, now: i64) -> Result<bool, rusqlite::Error> {
+pub(crate) fn use_code(tx: &Connection, key: &Key, issuer: &str, subject: &str, new: &Try, now: i64) -> Result<bool, rusqlite::Error> {
     let (person, code) = (new.person, new.code);
     let open = open_code(tx, key, issuer, subject, code, now)?;
     if let Some(OpenCode { id, .. }) = open.as_ref().filter(|c| c.right) {
@@ -766,16 +810,19 @@ pub fn proof_id(factor: i64, text: &str) -> String {
 }
 
 /// One's own factors, for `GET /factors`.
-pub fn list(conn: &Connection, person: i64, name: &str) -> Result<Vec<serde_json::Value>, rusqlite::Error> {
+pub fn list(conn: &Connection, person: i64, name: &str, phones: bool) -> Result<Vec<serde_json::Value>, rusqlite::Error> {
     let time = |s: i64| crate::clock::Timestamp::from_second(s).map(crate::clock::stored).unwrap_or_default();
-    conn.prepare("SELECT id, kind, name, key_id, made_at, used_at, address FROM factors WHERE person = ?1 AND removed_at IS NULL ORDER BY id")?
+    conn.prepare("SELECT id, kind, name, key_id, made_at, used_at, address, off_at IS NOT NULL FROM factors WHERE person = ?1 AND removed_at IS NULL ORDER BY id")?
         .query_map([person], |r| {
-            let made_for: String = r.get(6)?;
+            let (kind, made_for, off): (String, String, bool) = (r.get(1)?, r.get(6)?, r.get(7)?);
+            // A key signs for one address; made for another one it is of no use here.
+            let works = if kind == "phone" { phones && !off } else { made_for == name };
             Ok(serde_json::json!({
-                "id": r.get::<_, i64>(0)?, "kind": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?, "key": r.get::<_, Option<String>>(3)?,
+                "id": r.get::<_, i64>(0)?, "kind": kind, "name": r.get::<_, String>(2)?, "key": r.get::<_, Option<String>>(3)?,
                 "made_at": time(r.get(4)?), "used_at": r.get::<_, Option<i64>>(5)?.map(time),
-                // A key signs for one address; made for another one it is of no use here.
-                "works": made_for == name,
+                "works": works,
+                // After ten wrong codes.
+                "off": off,
             }))
         })?
         .collect()
@@ -815,7 +862,7 @@ pub fn code_by_root(conn: &Connection, subject: &str, service: u32) -> Result<Ve
     let tx = begin(conn).map_err(database)?;
     let trouble = trouble(&tx, &facts.issuer, subject).map_err(database)?;
     let code = make_code_in(&tx, &key, &facts.issuer, subject, None, crate::clock::unix_now())?;
-    let about = text!("A one-time code was made with which the person {subject} at {issuer} can add a computer.", subject = quoted(subject), issuer = quoted(&facts.issuer));
+    let about = text!("A one-time code was made with which the person {subject} at {issuer} can add a computer or set up a phone code.", subject = quoted(subject), issuer = quoted(&facts.issuer));
     crate::emergency::note(&tx, "factor.code", "factor code", about).map_err(database)?;
     tx.commit().map_err(database)?;
     let mut said = trouble;
@@ -823,7 +870,7 @@ pub fn code_by_root(conn: &Connection, subject: &str, service: u32) -> Result<Ve
         text!("One-time code for the second factor of person {subject} at {issuer}:", subject, issuer = facts.issuer),
         Text::verbatim(format!("\n    {code}\n")),
         text!("It works once, for 10 minutes, and only for this person. An earlier code of theirs has ended."),
-        text!("They sign in on their own computer (koval login), then type: koval computer add"),
+        text!("They sign in on their own computer (koval login), then type: koval computer add. For the six digits of a phone instead: koval phone add, or the panel"),
         text!("The server's address there: {address}", address = facts.address),
         text!("Its identity, which koval must show too: {identity}", identity = facts.identity),
     ]);

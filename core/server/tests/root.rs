@@ -243,3 +243,28 @@ chown -R 0:0 {root}
     assert!(part("stopped").contains("exit 0") && said.contains("files of others: 0") && said.contains("readable by others: 0"), "{said}");
     assert!(part("again").contains("exit 0"), "{said}");
 }
+
+/// The panel's key: shown first, entered with its own digest, told to every
+/// administrator, and taken away again. The same with and without a server.
+#[test]
+fn the_panels_key_is_entered_by_root() {
+    let d = Dir::new();
+    let file = d.0.join("panel-key.pub");
+    let key = koval_provenance::proof::FactorKey::generate().unwrap();
+    std::fs::write(&file, format!("koval-panel-key-v1.pub {}\n", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, key.public_key()))).unwrap();
+    let file = file.to_str().unwrap();
+    let kept = || -> i64 { rusqlite::Connection::open(d.0.join("db/koval.db")).unwrap().query_row("SELECT COUNT(*) FROM server_facts WHERE name = 'panel_key'", [], |r| r.get(0)).unwrap() };
+    let server = d.server(&[]);
+    drop(server);
+    let (exit, said) = d.admin(&["panel", "key", file, "--show"]);
+    assert!(exit == Some(0) && said.contains("DANGER") && said.contains("koval-panel") && kept() == 0, "{said}");
+    // Nobody is there to ask, and the wrong digest is none.
+    assert!(d.admin(&["panel", "key", file]).0 == Some(1) && d.admin(&["panel", "key", file, "--digest", "x"]).0 == Some(1) && kept() == 0);
+    let (exit, said) = d.admin(&["panel", "key", file, "--digest", &key.id().to_string()]);
+    assert!(exit == Some(0) && kept() == 1, "{said}");
+    let (_, record) = d.admin(&["record"]);
+    assert!(record.contains("panel.key") && record.contains(&key.id().to_string()), "{record}");
+    let (exit, said) = d.admin(&["panel", "key", "--none"]);
+    assert!(exit == Some(0) && kept() == 0, "{said}");
+    assert_eq!(d.admin(&["panel", "key", "/dev/null", "--digest", "x"]).0, Some(1));
+}

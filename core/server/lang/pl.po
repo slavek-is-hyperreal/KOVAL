@@ -128,7 +128,7 @@ msgstr "to, co baza danych mówi o tym serwerze, jest uszkodzone: uruchom serwer
 msgid "KOVAL_PUBLIC_URL ({given}) cannot be the address for the second factor: that needs https://NAME or https://NAME:PORT, in lower case, without the usual port. Until then a second factor works only on this computer or through an SSH tunnel."
 msgstr "KOVAL_PUBLIC_URL ({given}) nie może być adresem dla drugiego składnika (second factor): potrzebne jest https://NAZWA albo https://NAZWA:PORT, małymi literami i bez zwykłego portu. Do tego czasu drugi składnik działa tylko na tym komputerze albo przez tunel SSH."
 
-#: core/server/src/factors.rs
+#: core/server/src/factors.rs core/server/src/phones.rs
 msgid "{path} is not the key this server used before: put the old file back"
 msgstr "{path} to nie ten klucz, którego serwer używał wcześniej: przywróć poprzedni plik"
 
@@ -136,7 +136,7 @@ msgstr "{path} to nie ten klucz, którego serwer używał wcześniej: przywróć
 msgid "{path} is not taken: it must be a file of the server's user that nobody else can read (0600, no link), in a folder that nobody else can change"
 msgstr "Plik {path} nie jest przyjęty: musi należeć do użytkownika serwera, nikt inny nie może go czytać (0600, bez dowiązania), a jego folderu nikt inny nie może zmieniać"
 
-#: core/server/src/factors.rs
+#: core/server/src/factors.rs core/server/src/phones.rs
 msgid "{path} is damaged: put the old file back"
 msgstr "Plik {path} jest uszkodzony: przywróć poprzedni"
 
@@ -169,8 +169,8 @@ msgid "this version of the server has not run on this database yet: start it onc
 msgstr "ta wersja serwera jeszcze nie działała z tą bazą danych: uruchom ją raz, potem spróbuj ponownie"
 
 #: core/server/src/factors.rs
-msgid "A one-time code was made with which the person {subject} at {issuer} can add a computer."
-msgstr "Zrobiono jednorazowy kod, którym osoba {subject} u dostawcy {issuer} może dodać komputer."
+msgid "A one-time code was made with which the person {subject} at {issuer} can add a computer or set up a phone code."
+msgstr "Zrobiono jednorazowy kod, którym osoba {subject} u dostawcy {issuer} może dodać komputer albo ustawić kod z telefonu."
 
 #: core/server/src/factors.rs
 msgid "One-time code for the second factor of person {subject} at {issuer}:"
@@ -181,8 +181,8 @@ msgid "It works once, for 10 minutes, and only for this person. An earlier code 
 msgstr "Działa raz, przez 10 minut i tylko dla tej osoby. Jej wcześniejszy kod przestał działać."
 
 #: core/server/src/factors.rs
-msgid "They sign in on their own computer (koval login), then type: koval computer add"
-msgstr "Ta osoba loguje się na swoim komputerze (koval login), a potem wpisuje: koval computer add"
+msgid "They sign in on their own computer (koval login), then type: koval computer add. For the six digits of a phone instead: koval phone add, or the panel"
+msgstr "Ta osoba loguje się na swoim komputerze (koval login), a potem wpisuje: koval computer add. Jeśli woli sześć cyfr z telefonu: koval phone add albo panel"
 
 #: core/server/src/factors.rs
 msgid "The server's address there: {address}"
@@ -292,6 +292,10 @@ msgstr "Serwer zatrzymał się w trakcie wysyłania."
 msgid "no code for a second factor can be made or used until this is put right: {why}"
 msgstr "dopóki to nie zostanie naprawione, nie można tworzyć ani używać kodów do drugiego składnika: {why}"
 
+#: core/server/src/main.rs
+msgid "no phone code works until this is put right: {why}"
+msgstr "żaden kod z telefonu nie zadziała, dopóki tego nie naprawisz: {why}"
+
 #: core/server/src/oidc.rs
 msgid "KOVAL_PUBLIC_URL is not set: no service of the role file can sign in, because its token must name that address"
 msgstr "Nie ustawiono KOVAL_PUBLIC_URL: żadna usługa z pliku ról nie może się zalogować, bo jej token musi zawierać ten adres"
@@ -300,6 +304,32 @@ msgstr "Nie ustawiono KOVAL_PUBLIC_URL: żadna usługa z pliku ról nie może si
 msgid "{name} is ignored: the role file says it now"
 msgstr "{name} jest pomijane: teraz mówi o tym plik ról"
 
+#: core/server/src/panel_key.rs
+msgid "this is not the public part of a panel's key: koval-panel new-key writes it into a file that ends in .pub"
+msgstr "to nie jest jawna część klucza panelu: zapisuje ją koval-panel new-key do pliku z końcówką .pub"
+
+#: core/server/src/panel_key.rs
+msgid ""
+"Key: {id}\n"
+"\n"
+"Requests that this key has signed count as coming from KOVAL's panel, for people signed in there. The panel can then show them the text of a dangerous act and take their phone code for it. The key alone opens nothing."
+msgstr ""
+"Klucz: {id}\n"
+"\n"
+"Żądania podpisane tym kluczem liczą się jako przysłane przez panel KOVAL, dla osób, które się w nim zalogowały. Panel może im wtedy pokazać tekst niebezpiecznej czynności i odebrać do niej kod z telefonu. Sam klucz niczego nie otwiera."
+
+#: core/server/src/phones.rs
+msgid "{setting} is not set"
+msgstr "nie ustawiono {setting}"
+
+#: core/server/src/phones.rs core/server/src/rolefile.rs
+msgid "{setting} must be a path from the root folder: {path}"
+msgstr "{setting} musi być pełną ścieżką, od katalogu głównego: {path}"
+
+#: core/server/src/phones.rs
+msgid "{path} lies in the folder of the database, or its place cannot be told: a copy of that folder would hold the secrets of the phones and their key. Name another folder"
+msgstr "{path} leży w folderze bazy albo nie da się ustalić, gdzie leży: kopia tego folderu miałaby i sekrety telefonów, i klucz do nich. Podaj inny folder"
+
 #: core/server/src/provenance.rs
 msgid "Keys: {keys}"
 msgstr "Klucze: {keys}"
@@ -307,10 +337,6 @@ msgstr "Klucze: {keys}"
 #: core/server/src/provenance.rs
 msgid "Signing keys were revoked: {keys}"
 msgstr "Odwołano klucze podpisu: {keys}"
-
-#: core/server/src/rolefile.rs
-msgid "{setting} must be a path from the root folder: {path}"
-msgstr "{setting} musi być pełną ścieżką, od katalogu głównego: {path}"
 
 #: core/server/src/rolefile.rs
 msgid "told to read the role file again, but this server was started without one: set {setting} and restart it"
@@ -459,8 +485,8 @@ msgid "This account is no administrator with a working factor: block it in the o
 msgstr "To konto nie jest kontem administratora z działającym własnym składnikiem: zablokuj je w zwykły sposób."
 
 #: core/server/src/acts/accounts.rs
-msgid "This is the last administrator who has used a computer here in the last 30 days: only root on the server can block them."
-msgstr "To ostatni administrator, który w ciągu ostatnich 30 dni użył tu swojego komputera: zablokować go może tylko root na serwerze."
+msgid "This is the last administrator who has used a second factor here in the last 30 days: only root on the server can block them."
+msgstr "To ostatni administrator, który w ostatnich 30 dniach używał tu drugiego składnika: zablokować go może tylko root na serwerze."
 
 #: core/server/src/acts/accounts.rs
 msgid "This ADMINISTRATOR is blocked and can do nothing any more."
@@ -483,8 +509,8 @@ msgid "Their waiting and running jobs end, their webhooks, codes, passes and inv
 msgstr "Czekające i trwające zadania tego konta skończą się, tak samo jego webhooki, kody, przepustki i zaproszenia. Tego nie da się przywrócić."
 
 #: core/server/src/acts/accounts.rs
-msgid "NO ADMINISTRATOR REMAINS who has used a computer here in the last 30 days."
-msgstr "NIE ZOSTAJE ŻADEN ADMINISTRATOR, który w ostatnich 30 dniach używał tu komputera."
+msgid "NO ADMINISTRATOR REMAINS who has used a second factor here in the last 30 days."
+msgstr "NIE ZOSTAJE ŻADEN ADMINISTRATOR, który w ostatnich 30 dniach używał tu drugiego składnika."
 
 #: core/server/src/acts/accounts.rs
 msgid "Way back: only root on the server gives the account its rights back."
@@ -1055,6 +1081,10 @@ msgid "Switched off. Builds that run now end with it; build its programs again i
 msgstr "Wyłączono. Budowy, które teraz trwają, skończą się z nią; jeśli jej nie ufasz, zbuduj jej programy jeszcze raz."
 
 #: core/server/src/emergency/mod.rs
+msgid "Done. Every administrator is shown it until they have seen it."
+msgstr "Zrobione. Każdy administrator będzie to widział, dopóki tego nie przeczyta."
+
+#: core/server/src/emergency/mod.rs
 msgid "a server uses this database, but it does not listen to commands of root beside it ({path}): nothing was done. It is still starting, or it is older than this program (restart it), or it could not make the socket (its messages say why)"
 msgstr "jakiś serwer używa tej bazy, ale nie słucha obok niej poleceń roota ({path}): nic nie zrobiono. Jeszcze się uruchamia, jest starszy niż ten program (uruchom go ponownie) albo nie mógł zrobić gniazda (powód jest w jego komunikatach)"
 
@@ -1085,10 +1115,6 @@ msgstr "nic nie zrobiono: --digest nazywa coś innego niż to, co widać. Suma t
 #: core/server/src/emergency/mod.rs
 msgid "nothing was done: there is no terminal to ask at. Read the text above. If all of it is right, type the same command with --digest {digest}"
 msgstr "nic nie zrobiono: nie ma terminala, przy którym można zapytać. Przeczytaj tekst wyżej. Jeśli wszystko się zgadza, wpisz to samo polecenie z --digest {digest}"
-
-#: core/server/src/emergency/mod.rs
-msgid "Done. Every administrator is shown it until they have seen it."
-msgstr "Zrobione. Każdy administrator będzie to widział, dopóki tego nie przeczyta."
 
 #: core/server/src/emergency/mod.rs
 msgid "nothing was done: something changed meanwhile. The digest of what is shown now: {digest}"
@@ -1293,6 +1319,14 @@ msgstr "serwer przerwał w połowie; miejsce jest w jego komunikatach"
 #: core/server/src/emergency/serve.rs
 msgid "the list of a release can only add publishers and authorize plugins"
 msgstr "lista wydania może tylko dodawać wydawców i dopuszczać wtyczki"
+
+#: core/server/src/emergency/serve.rs
+msgid "The panel has a new key: {id}."
+msgstr "Panel ma nowy klucz: {id}."
+
+#: core/server/src/emergency/serve.rs
+msgid "The panel has no key any more."
+msgstr "Panel nie ma już klucza."
 
 #: core/server/src/emergency/serve.rs
 msgid "The plugin {name} was switched off. Digest: {digest}"
@@ -2255,12 +2289,12 @@ msgid "An administrator blocked a plugin that took part in this build. Take the 
 msgstr "Administrator zablokował wtyczkę, która brała udział w tym budowaniu. Weź program tylko wtedy, gdy wiesz, dlaczego; wtedy poproś o niego z accept_blocked=true."
 
 #: core/server/src/routes/root_acts.rs
-msgid "You have added a computer: open the administrator's part first (koval unlock), so that nobody else can hide this from you."
-msgstr "Masz dodany komputer: najpierw otwórz część administratora (koval unlock), żeby nikt inny nie mógł tego przed Tobą ukryć."
+msgid "You have a second factor here: open the administrator's part first (koval unlock, or your phone code in the panel), so that nobody else can hide this from you."
+msgstr "Masz tu drugi składnik: najpierw otwórz część administratora (koval unlock albo kod z telefonu w panelu), żeby nikt inny nie mógł tego przed Tobą ukryć."
 
 #: core/server/src/routes/tokens.rs
-msgid "Nothing was done: account {id} is an administrator with an added computer. A person approves that it is blocked: koval act ask admin.lock {id}"
-msgstr "Nic się nie stało: konto {id} to administrator z dodanym komputerem. Jego zablokowanie zatwierdza człowiek: koval act ask admin.lock {id}"
+msgid "Nothing was done: account {id} is an administrator with a second factor. A person approves that it is blocked: koval act ask admin.lock {id}"
+msgstr "Nic nie zrobiono: konto {id} to administrator z drugim składnikiem. Jego zablokowanie zatwierdza człowiek: koval act ask admin.lock {id}"
 
 #: core/server/src/routes/tokens.rs
 msgid "Nothing was done: this is the last administrator. Only root on the server blocks it, with break-glass."

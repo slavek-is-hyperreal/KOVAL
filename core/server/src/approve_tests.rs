@@ -126,9 +126,9 @@ async fn nothing_else_approves() {
         assert_eq!((status, no["reason"].as_str()), (403, Some(reason)), "{why}: {no}");
         assert!(!works(&n, eva), "{why}");
     }
-    // A phone code is not there yet, and says nothing about the text.
+    // Anna has no phone, and that says nothing about the text.
     let phone = json!({"snapshot": shown["snapshot"], "word": shown["word"], "proof": {"phone": "123456"}});
-    assert_eq!(a.post(&n, &format!("/acts/{number}/approve"), phone).await.1["reason"], "needs_computer");
+    assert_eq!(a.post(&n, &format!("/acts/{number}/approve"), phone).await.1["reason"], "no_factor");
     // The open part alone never approves; the lasting key still does.
     assert_eq!(a.post(&n, &format!("/acts/{number}/approve"), body(&shown, &of(&right))).await.0, 200);
     assert!(works(&n, eva));
