@@ -1029,6 +1029,9 @@ These jobs have `error_msg` `KV-C0001: cancelled: the account that asked for it 
 - **401 Unauthorized**: Missing or invalid authentication token.
 - **403 Forbidden**: Access denied — Administrator privileges required.
 - **404 Not Found** (`KV-N0001`): No row with this id.
+- **409 Conflict** (`KV-U0004`), nothing was done; `text` says it in both languages, `reason` is
+  `admin_lock` (an administrator with an added computer: ask for the act [`admin.lock`](frontends.md)),
+  `last` (the last administrator) or `program` (a service account does not block administrators). Break-glass blocks them all.
 
 ##### Example Command
 ```bash

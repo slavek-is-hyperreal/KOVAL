@@ -9,7 +9,10 @@ use crate::db;
 use crate::routes::AppState;
 use crate::event_log::Begun;
 use crate::logbook::Logbook;
-use koval_log::event::Act;
+use crate::acts::accounts::{not_here, NotHere};
+use crate::acts::act::Line;
+use koval_lang::text;
+use koval_log::event::{Act, Event, Why};
 
 /// `GET /admin/tokens`: the principals of the identity provider (blocked ones too,
 /// so that an administrator finds the id to restore) and the break-glass
@@ -44,17 +47,40 @@ async fn block(state: AppState, caller: Caller, id: i64) -> Response {
         Ok(false) => return crate::apierr::err(StatusCode::NOT_FOUND, "no such token"),
         Err(e) => return database(e),
     }
-    // Announced first; taking rights away goes on also when that fails.
     let log = state.auth.signin.log.clone();
+    let factors = state.auth.signin.factors.clone();
+    let looked = not_here(&locked(), &*factors, id, caller.kind);
+    match looked {
+        Ok(None) => {}
+        Ok(Some(why)) => return not_blocked(&log, &caller, id, why),
+        Err(e) => return database(e),
+    }
+    // Announced first; taking rights away goes on also when that fails.
     let begun = begin(&log, caller.id, Act::AccountBlock, id).await.ok().flatten();
+    let mut elsewhere = None;
     let (blocked, failed) = {
         // The lock is held until the running jobs are told to stop, so that no
         // job starts or ends in between.
         let conn = locked();
         let _ = crate::logbook::expect(&conn, &begun);
-        match db::revoke_token(&conn, id) {
+        // Asked again in the same transaction: somebody may have become the last
+        // administrator, or have added a computer, since the look.
+        let change = || -> Result<Result<Vec<String>, NotHere>, rusqlite::Error> {
+            let tx = crate::acts::begin(&conn)?;
+            if let Some(why) = not_here(&tx, &*factors, id, caller.kind)? {
+                return Ok(Err(why));
+            }
+            let running = db::revoke_in(&tx, id)?;
+            tx.commit()?;
+            Ok(Ok(running))
+        };
+        match change() {
             Err(e) => (false, Some(e)),
-            Ok(running) => {
+            Ok(Err(why)) => {
+                elsewhere = Some(why);
+                (false, None)
+            }
+            Ok(Ok(running)) => {
                 state.auth.signin.factors.parts.close_of(id);
                 let mut failed = None;
                 for job in running {
@@ -79,10 +105,24 @@ async fn block(state: AppState, caller: Caller, id: i64) -> Response {
     if !end(&log, caller.id, begun, blocked).await && blocked {
         eprintln!("account {id}: blocked, but the event log could not be written\nkonto {id}: zablokowane, ale nie udało się zapisać tego w dzienniku zdarzeń");
     }
-    match failed {
-        Some(e) => database(e),
-        None => StatusCode::NO_CONTENT.into_response(),
+    match (failed, elsewhere) {
+        (Some(e), _) => database(e),
+        (None, Some(why)) => not_blocked(&log, &caller, id, why),
+        (None, None) => StatusCode::NO_CONTENT.into_response(),
     }
+}
+
+/// Nothing was done, and what to do instead, in both languages.
+fn not_blocked(log: &Logbook, caller: &Caller, id: i64, why: NotHere) -> Response {
+    log.record(&crate::acts::by(caller.id), Event::ActDenied { act: Some(Act::AdminLock), why: Why::NoFactor });
+    let (reason, text) = match why {
+        NotHere::Act => ("admin_lock", text!("Nothing was done: account {id} is an administrator with an added computer. A person approves that it is blocked: koval act ask admin.lock {id}", id)),
+        NotHere::Last => ("last", text!("Nothing was done: this is the last administrator. Only root on the server blocks it, with break-glass.")),
+        NotHere::Program => ("program", text!("Nothing was done: only a person, or root on the server with break-glass, blocks an administrator.")),
+    };
+    let (status, text) = (StatusCode::CONFLICT, Line::from(text));
+    let message = text.en.clone();
+    (status, Json(serde_json::json!({"schema": 1, "code": crate::apierr::code_for(status), "reason": reason, "message": message, "text": text}))).into_response()
 }
 
 /// [`Logbook::begun`] waits for the disk: not on a thread that serves requests,

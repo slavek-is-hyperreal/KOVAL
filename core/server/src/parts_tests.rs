@@ -553,6 +553,8 @@ async fn blocking_closes_the_part() {
     let part = open(&n, &computer(&n, "anna").await, "anna", Level::Full).await;
     let evas = open(&n, &computer(&n, "eva").await, "eva", Level::Full).await;
     let (anna, eva, row) = (admin(&n, "anna"), admin(&n, "eva"), n.row("anna"));
+    // Not an administrator any more: such an account is blocked without an act.
+    n.conn.lock().unwrap().execute("UPDATE act_people SET admin = 0 WHERE person = ?1", [row as i64]).unwrap();
     assert_eq!(signed(&n, &evas, "DELETE", &format!("/admin/tokens/{row}"), &eva, "").await.0, 204);
     assert_eq!(signed(&n, &evas, "POST", &format!("/admin/tokens/{row}/restore"), &eva, "").await.0, 204);
     assert_eq!(signed(&n, &part, "GET", "/acts", &anna, "").await.1["reason"], "part");

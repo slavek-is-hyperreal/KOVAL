@@ -125,6 +125,14 @@ sessions at the identity provider, or block the account.
 The [event log](log.md) keeps `factor.code`, `factor.code_tried`, `factor.code_foreign` and `factor.added` (`first` for the first one
 of a person: ask them whether it was them).
 
+**Blocking an administrator** (`koval token delete`, "Revoke" in the panel) depends on whether they have added a computer:
+
+- With a computer it is a dangerous act: `koval act ask admin.lock NUMBER`, and a person approves it with `koval approve`.
+- Without one, any other administrator who signs in blocks them at once, as every other account. So a server where nobody has
+  added a computer yet can still stop a stolen sign-in.
+- Never the last administrator, and never by a service account. Root can block everybody: `koval token delete NUMBER` with a
+  [break-glass token](auth-keycloak.md#break-glass-when-the-identity-provider-is-broken).
+
 A blocked account that nobody can unblock any more, because it was the only administrator's:
 
 ```bash

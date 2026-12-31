@@ -587,7 +587,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `act wait` | `<number> [--timeout <s>]` | Waits for its end; exit 0, 5, 12, 1 or 13. |
 | `token list` | *(none)* | Lists the users and service accounts, blocked ones too, and a live break-glass token (admin). |
 | `token restore` | `<id>` | Unblocks an account blocked by `token delete` (admin). |
-| `token delete` | `<id>` | Blocks an account, or ends a break-glass token (admin). |
+| `token delete` | `<id>` | Blocks an account, or ends a break-glass token (admin). Of an administrator with an added computer: `act ask admin.lock <id>` ([second-factor.md](second-factor.md#for-the-administrator)). |
 | `job list` | `[--all]` | Lists the last 50 jobs of the caller; `--all` (admin) lists every user's. |
 | `build` | the options of `plan`, `[--wait] [--output <dir>] [--log]` | Starts a build; `--wait` follows it, `--output` also downloads the result. |
 | `job status` | `<job_id> [--all] [--write-recipe <file> [--recipe <file>] [--pin [--pin-dir <dir>]]]` | Shows the full status of a job. `--write-recipe` writes the options KOVAL suggests as a new [recipe](koval-toml.md#a-recipe-from-kovals-suggestions) instead (`"type": "recipe_written"`); `--pin` downloads, once and on this computer, the sources that the project names without a digest or commit, and writes what came ([`[[fetch]]`](koval-toml.md#sources-the-build-would-download-fetch)); `--pin-dir` keeps the archives; `--recipe` names the one the job had. |

@@ -36,6 +36,10 @@ impl Anna {
         signed(n, &self.part, "POST", path, &self.token, &body.to_string()).await
     }
 
+    async fn delete(&self, n: &Net, row: u64) -> (u16, Value) {
+        signed(n, &self.part, "DELETE", &format!("/admin/tokens/{row}"), &self.token, "").await
+    }
+
     async fn ask(&self, n: &Net, act: &str, object: u64) -> String {
         let (status, a) = self.post(n, "/acts", json!({"act": act, "object": object.to_string()})).await;
         assert_eq!(status, 202, "{a}");
@@ -238,4 +242,62 @@ async fn a_proof_leaves_its_time() {
     assert!(running.confirm(&conn, &what(person), &show(now())).unwrap().is_ok());
     let (until, used) = kept(&conn);
     assert!(until > begun && used >= begun, "{until} {used} {begun}");
+}
+/// `DELETE /admin/tokens/{id}` is no second way to what `admin.lock` does.
+#[tokio::test]
+async fn an_administrator_with_a_computer_is_blocked_only_by_the_act() {
+    let n = net().await;
+    let a = anna(&n, Level::Full).await;
+    let evas = computer(&n, "eva").await;
+    let (eva, row) = (admin(&n, "eva"), n.row("eva"));
+    for answer in [
+        a.delete(&n, row).await,
+        raw(&n, "DELETE", &format!("/admin/tokens/{row}"), &a.token, Body::empty(), &[]).await,
+        // Not by oneself either.
+        raw(&n, "DELETE", &format!("/admin/tokens/{row}"), &eva, Body::empty(), &[]).await,
+    ] {
+        assert_eq!((answer.0, answer.1["reason"].as_str()), (409, Some("admin_lock")), "{}", answer.1);
+        assert!(answer.1["message"].as_str().unwrap().contains(&format!("koval act ask admin.lock {row}")) && answer.1["text"]["pl"].is_string());
+        assert!(works(&n, row));
+    }
+    assert_eq!((n.lines("act.denied").len(), n.lines("act.begun").len()), (3, 0));
+    // The way that is named works.
+    let me = Person { issuer: &n.idp.issuer, subject: "anna" };
+    let number = a.ask(&n, "admin.lock", row).await;
+    let shown = a.show(&n, &number).await;
+    let proof = a.key.sign_act(&yes_to(&number, me, &shown), ADDRESS, now()).unwrap();
+    assert_eq!(a.post(&n, &format!("/acts/{number}/approve"), body(&shown, &proof)).await.0, 200);
+    assert!(!works(&n, row));
+    drop(evas);
+    // Anna is the last one now; root still blocks her.
+    let row = n.row("anna");
+    assert_eq!(a.delete(&n, row).await.1["reason"], "admin_lock");
+    let (path, ..) = crate::admin::break_glass(&n.conn.lock().unwrap(), &n.dir, jiff::SignedDuration::from_secs(3600), crate::clock::now()).unwrap();
+    let glass = std::fs::read_to_string(path).unwrap();
+    let glass = glass.trim();
+    assert_eq!(raw(&n, "DELETE", &format!("/admin/tokens/{row}"), glass, Body::empty(), &[]).await.0, 204);
+    assert!(!works(&n, row));
+}
+
+/// Nobody has a computer: a stolen account of an administrator is blocked in
+/// the ordinary way, and one administrator remains.
+#[tokio::test]
+async fn without_computers_the_last_administrator_stays() {
+    let n = net().await;
+    let (anna, eva) = (admin(&n, "anna"), admin(&n, "eva"));
+    for t in [&anna, &eva] {
+        assert_eq!(raw(&n, "GET", "/whoami", t, Body::empty(), &[]).await.0, 200);
+    }
+    let (annas, evas) = (n.row("anna"), n.row("eva"));
+    assert_eq!(raw(&n, "DELETE", &format!("/admin/tokens/{evas}"), &anna, Body::empty(), &[]).await.0, 204);
+    assert!(!works(&n, evas));
+    let (status, no) = raw(&n, "DELETE", &format!("/admin/tokens/{annas}"), &anna, Body::empty(), &[]).await;
+    assert_eq!((status, no["reason"].as_str()), (409, Some("last")), "{no}");
+    assert!(works(&n, annas));
+    // Whoever is no administrator is blocked as before.
+    let ola = n.token("ola", &["koval-build"]);
+    raw(&n, "GET", "/whoami", &ola, Body::empty(), &[]).await;
+    let olas = n.row("ola");
+    assert_eq!(raw(&n, "DELETE", &format!("/admin/tokens/{olas}"), &anna, Body::empty(), &[]).await.0, 204);
+    assert!(!works(&n, olas));
 }
