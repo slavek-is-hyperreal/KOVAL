@@ -21,6 +21,7 @@
 #   root.sh panel-programs <koval-panel> <oxiterm-cli>     can these two become the panel? changes nothing
 #   root.sh panel-secret <client-secret|app-token|panel-key> < FILE  a secret of the panel, encrypted for this computer where
 #                                                          systemd can do that; the same one again changes nothing
+#   root.sh panel-client <client>                          does the installed server take sign-ins of this client as the panel's?
 #   root.sh panel-answers <port>                           does the running panel answer, with the rules for its pages?
 #   root.sh roles <issuer> <audience> <cli client> <panel client>
 #                                                          the role file of a new installation; one that is there stays
@@ -193,6 +194,10 @@ restore)
 Builds, accounts, second factors and plugins since that copy are not in this database (docs/install.md, Upgrade)." \
         "Przywrócone: program, ustawienia i baza z $stamp. To, co było do teraz, zostaje: root.sh restore $now wraca do przodu.
 Budowań, kont, drugich składników i wtyczek późniejszych niż ta kopia w tej bazie nie ma (docs/install.md, Upgrade)."
+    [ ! -e "$ETC/panel/panel-key.pub" ] || say "The panel's own key may be unknown to this database. If the panel says it is no place for this:
+    sudo /usr/local/lib/koval/koval-server admin panel key /etc/koval/panel/panel-key.pub" \
+        "Ta baza może nie znać klucza panelu. Jeśli panel powie, że nie jest miejscem do tego:
+    sudo /usr/local/lib/koval/koval-server admin panel key /etc/koval/panel/panel-key.pub"
     ;;
 copy-toolchain)
     src=$2; dst=$R$3
@@ -343,6 +348,38 @@ panel-secret)
     fi
     : > "$dir/.new"   # install-panel.sh starts the panel again
     ;;
+panel-client)
+    env_of() { [ ! -r "$ETC/server.env" ] || sed -n "s/^$1=//p" "$ETC/server.env" | tail -n 1 | tr -d "\"' \t\r"; }
+    map=$(env_of KOVAL_ROLE_MAP); clients=$(env_of KOVAL_OIDC_CLIENTS); cli=$(env_of KOVAL_OIDC_CLI_CLIENT)
+    if [ -z "$map" ]; then
+        # without a role file only a client with this very name is the panel, and only when it is let in
+        [ "$2" != koval-panel ] || [[ ",${clients:-${cli:-koval-cli},koval-panel}," != *",koval-panel,"* ]] || exit 0
+        say "koval: this server would refuse the panel's sign-ins: without a role file it takes only a client named koval-panel, and not when
+KOVAL_OIDC_CLIENTS leaves it out. For $2: a role file (docs/roles.md), with KOVAL_ROLE_MAP in /etc/koval/server.env." \
+            "koval: ten serwer odrzucałby logowania z panelu: bez pliku ról przyjmuje tylko klienta o nazwie koval-panel, i nie wtedy, gdy
+KOVAL_OIDC_CLIENTS go pomija. Dla $2: plik ról (docs/roles.md) i KOVAL_ROLE_MAP w /etc/koval/server.env." >&2
+        exit 1
+    fi
+    rc=0; python3 -I - "$R$map" "$2" <<'PY' || rc=$?
+import json, sys
+c = json.load(open(sys.argv[1], encoding="utf-8"))["providers"][0]["clients"].get("koval-panel")
+sys.exit(3 if c is None or c.get("id", "koval-panel") != sys.argv[2] else 0 if c.get("protected_place") is True and "koval-admin" in c.get("ceiling", []) else 4)
+PY
+    [ $rc != 0 ] || exit 0
+    id=""; [ "$2" = koval-panel ] || id="\"id\": \"$2\", "
+    line="\"koval-panel\": {$id\"ceiling\": [\"koval-admin\"], \"protected_place\": true}"
+    case $rc in
+        3) say "koval: the role file $map does not name the panel's client $2, so the server would refuse its sign-ins. Put this into \"clients\":
+    $line
+then: sudo systemctl reload koval" "koval: plik ról $map nie wymienia klienta panelu $2, więc serwer odrzucałby logowania. Wpisz to w \"clients\":
+    $line
+potem: sudo systemctl reload koval" >&2; exit 1 ;;
+        4) say "Note: in the role file $map the panel is no place for an administrator's work. If it shall be:
+    $line" "Uwaga: w pliku ról $map panel nie jest miejscem do pracy administratora. Jeśli ma być:
+    $line" ;;
+        *) say "koval: the role file $map cannot be read" "koval: nie da się odczytać pliku ról $map" >&2; exit 1 ;;
+    esac
+    ;;
 panel-answers)
     port=$2 i=0 head=""
     until head=$(curl -s --max-time 5 -D - -o /dev/null "http://127.0.0.1:$port/" | tr -d '\r') && [ -n "$head" ]; do
@@ -361,7 +398,9 @@ roles)
     f=$ETC/roles.json
     for v in "${@:2}"; do [[ $v =~ ^[A-Za-z0-9._~:/%-]+$ ]] || { echo "odd value: $v" >&2; exit 2; }; done
     [ $# -eq 5 ] || { echo "usage: root.sh roles <issuer> <audience> <cli client> <panel client>" >&2; exit 2; }
-    if [ -e "$f" ]; then say "roles.json is there already, left as it is" "roles.json już jest, zostawiam bez zmian"; exit 0; fi
+    # what an interrupted run has made and nobody has touched may be made anew, for another provider for example
+    made=$(cat "$ETC/.roles-made" 2>/dev/null || true)
+    if [ -e "$f" ] && [ "$(sha256sum < "$f")" != "$made" ]; then say "roles.json is there already, left as it is" "roles.json już jest, zostawiam bez zmian"; exit 0; fi
     install -d -m 0755 "$ETC"
     python3 -I - "$@" > "$f.new" <<'PY'
 import json, sys
@@ -375,6 +414,7 @@ print(json.dumps({"schema": 1, "roles": {}, "providers": [{
     "people": [], "clients": {"koval-cli": client("koval-cli", cli), "koval-panel": client("koval-panel", panel)},
     "services": []}]}, indent=2, ensure_ascii=False))
 PY
+    sha256sum < "$f.new" > "$ETC/.roles-made"
     own root:koval "$f.new"; chmod 0640 "$f.new"; mv -f -- "$f.new" "$f"
     say "roles.json written: who may do what (docs/roles.md)" "roles.json zapisany: kto co może (docs/roles.md)"
     ;;

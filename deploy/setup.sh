@@ -238,7 +238,8 @@ find_binaries() {
     if [ -z "$CLI_BIN" ]; then CLI_BIN=$target/release/koval; ! have cargo || NEED_BUILD=1; fi
 }
 # ---- the panel: koval-panel of this checkout, and OxiTerm, which draws its pages ----------------------------
-panel_installed() { [ -e "$R/etc/systemd/system/koval-panel.service" ]; }
+panel_begun() { [ -e "$R/etc/systemd/system/koval-panel.service" ]; }
+panel_installed() { panel_begun && [ "$(state_get panel || true)" = installed ]; }   # it has answered once
 oxiterm_has_rules() { [ -x "$1" ] && grep -qaF "Cross-Origin-Opener-Policy" "$1" && grep -qaF "frame-ancestors 'none'" "$1"; }
 find_oxiterm() {   # OXITERM: the program, OXITERM_STATE: ok | old | none
     local c; OXITERM=""; OXITERM_STATE=none
@@ -477,6 +478,7 @@ look() {
     fi
     local panel; panel=$(say "the panel" "panel")
     if panel_installed; then row OK "$panel" "$(say "installed" "zainstalowany")"
+    elif panel_begun; then row NOTE "$panel" "$(say "its installation did not end: deploy/setup.sh finishes it" "jego instalacja się nie skończyła: dokończy ją deploy/setup.sh")"
     else case $OXITERM_STATE in
         ok) row OK "$panel" "$(say "not installed; OxiTerm for it: $OXITERM" "nie zainstalowany; OxiTerm do niego: $OXITERM")" ;;
         old) row NOTE "$panel" "$(say "not installed; $OXITERM is too old for it (docs/install.md, The panel)" "nie zainstalowany; $OXITERM jest na niego za stary (docs/install.md, The panel)")" ;;
@@ -682,6 +684,9 @@ ask_panel() {
     fi
     local answer default=no given
     [ "$OXITERM_STATE" != ok ] || [ "$INSTALL" = existing ] || default=yes
+    if panel_begun; then
+        default=yes; [ "$OXITERM_STATE" = ok ] || { OXITERM=$R$LIBK/oxiterm-cli; ! oxiterm_has_rules "$OXITERM" || OXITERM_STATE=ok; }
+    fi
     while :; do
         ask answer "${A[panel]:-$default}" "Install the panel (yes/no)" "Zainstalować panel (yes/no, czyli tak/nie)" \
             "The panel shows your builds in a browser. It needs the program oxiterm-cli of the project OxiTerm. KOVAL works without it." \
@@ -732,7 +737,7 @@ od kogoś obcego może wpuścić Cię do JEGO sesji. Weź nowszego OxiTerma albo
     fi
     local port web=8081; [[ ! $PANEL_URL =~ ^http://[^:]+:([0-9]+)$ ]] || web=${BASH_REMATCH[1]}
     for port in "$web" 8092 2222; do
-        ! port_busy "$port" || die "the panel needs the port $port, which another program has; nothing was changed (docs/install.md, The panel)" \
+        panel_begun || ! port_busy "$port" || die "the panel needs the port $port, which another program has; nothing was changed (docs/install.md, The panel)" \
             "panel potrzebuje portu $port, a ma go inny program; nic nie zmieniłem (docs/install.md, The panel)"
     done
     if no_keycloak_here; then
@@ -747,6 +752,9 @@ od kogoś obcego może wpuścić Cię do JEGO sesji. Weź nowszego OxiTerma albo
             [[ $PANEL_SECRET_FILE = /* ]] || PANEL_SECRET_FILE=$FROM/$PANEL_SECRET_FILE
             [ -s "$PANEL_SECRET_FILE" ] && [ -r "$PANEL_SECRET_FILE" ] || die "cannot read $PANEL_SECRET_FILE" "nie mogę odczytać $PANEL_SECRET_FILE"
         fi
+    fi
+    if [ "$INSTALL" = existing ]; then
+        "${SUDO[@]}" "$REPO/deploy/setup-lib/root.sh" panel-client "$PANEL_CLIENT" || die "nothing was changed" "nic nie zmieniłem"
     fi
     PANEL_WANTED=1
 }
@@ -1139,7 +1147,7 @@ s_image_settings() {
 s_complete() {
     local images=no; ! can_build || images=yes
     local own=() k v; [ $OWN = 0 ] || own=("issuer=$ISSUER" "audience=$AUDIENCE" "cli_client_id=$CLI_ID")
-    for k in plugins release enabled languages; do v=$(state_get $k || true); [ -z "$v" ] || own+=("$k=$v"); done
+    for k in plugins release enabled languages panel; do v=$(state_get $k || true); [ -z "$v" ] || own+=("$k=$v"); done
     root "$REPO/deploy/setup-lib/root.sh" state complete "data_dir=$DATA" "listen=$LISTEN" "images=$images" ${own[@]+"${own[@]}"}
 }
 s_start() {   # one that does not come up may be a new server program still set to the old sign-in: the switch cures it

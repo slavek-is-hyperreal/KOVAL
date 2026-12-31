@@ -96,6 +96,12 @@ id -u koval-advisories >/dev/null 2>&1 ||
     useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin koval-advisories
 install -d -o koval-advisories -g koval-advisories -m 0755 "$R$D/advisories"
 # Everything new is laid beside the old first; what is the same is left out. So a full disk shows before anything stops.
+# What somebody has switched off stays off; a new unit is switched on, and so is one of an installation that did not end.
+was_off() {
+    [ -e "$UNITS/$1" ] && ! grep -qsx status=in-progress "$ETC/setup.state" && [ "$(systemctl is-enabled "$1" 2>/dev/null || true)" = disabled ]
+}
+SERVER_OFF=0; ! was_off koval.service || SERVER_OFF=1
+TIMER_OFF=0; ! was_off koval-advisories.timer || TIMER_OFF=1
 NEW_FILES=() PROGRAM=0 STOPPED=0 REPLACING=0 SAME=0 STAMP=""
 lay() {   # lay <mode> <group> <from> <to>
     if cmp -s "$3" "$4"; then return 0; fi
@@ -147,11 +153,16 @@ REPLACING=1
 for f in ${NEW_FILES[@]+"${NEW_FILES[@]}"}; do mv -fT -- "$f.new" "$f"; done
 for line in ${ADDED[@]+"${ADDED[@]}"}; do echo "server.env: added ${line%%=*}"; done
 systemctl daemon-reload
-systemctl enable koval.service
+if [ $SERVER_OFF = 0 ]; then systemctl enable koval.service
+else say "koval.service was switched off for the start of the computer and stays so; it is started now." \
+    "koval.service ktoś wyłączył ze startu komputera i tak zostaje; teraz ją uruchamiam."; fi
 systemctl restart koval.service || { way_back; exit 1; }
-systemctl enable --now koval-advisories.timer
+if [ $TIMER_OFF = 1 ]; then
+    say "koval-advisories.timer was switched off here and stays off: the known vulnerabilities are not brought up to date." \
+        "koval-advisories.timer ktoś tu wyłączył i zostaje wyłączony: lista znanych luk się nie odświeża."
+else systemctl enable --now koval-advisories.timer; fi
 # The first copy (about 100 MB) now and not in an hour; without a network the installation is still good.
-systemctl start --no-block koval-advisories.service ||
+[ $TIMER_OFF = 1 ] || systemctl start --no-block koval-advisories.service ||
     say "The advisories for KOVAL Guard could not be fetched now; the timer tries again every hour." \
         "Nie udało się teraz pobrać ostrzeżeń dla KOVAL Guarda; zegar próbuje co godzinę."
 sleep 2

@@ -21,6 +21,14 @@ stop() { say "koval: $1" "koval: $2" >&2; exit 1; }
 ENV=$R/etc/koval/panel.env SECRETS=$R/etc/koval/panel LIB=$R/usr/local/lib/koval UNITS=$R/etc/systemd/system
 setting() { [ ! -r "$1" ] || sed -n "s/^$2=//p" "$1" | tail -n 1 | tr -d "\"' \t\r"; }
 
+# setup.state says "panel=installed" only after the panel has answered. A unit that is switched off without that is an
+# installation that did not end; with it, somebody has switched the panel off, and it stays off.
+DONE=0; [ "$(setting "$R/etc/koval/setup.state" panel)" != installed ] || DONE=1
+OFF=0
+for u in koval-panel koval-panel-web; do
+    if [ $DONE = 1 ] && [ -e "$UNITS/$u.service" ] && [ "$(systemctl is-enabled $u.service 2>/dev/null || true)" = disabled ]; then OFF=1; fi
+done
+
 # ---- may these two programs become the panel? ----
 "$ROOT_SH" panel-programs "$PANEL" "$OXITERM"
 
@@ -130,9 +138,17 @@ put 644 "$T/koval-panel.service" "$UNITS/koval-panel.service"
 put 644 "$T/koval-panel-web.service" "$UNITS/koval-panel-web.service"
 # a secret that was given anew counts from the next start
 [ ! -e "$SECRETS/.new" ] || changed=1
+if [ $OFF = 1 ]; then
+    [ $changed = 0 ] || systemctl daemon-reload
+    say "The panel was switched off here and stays off; its files are up to date. To use it: sudo systemctl enable --now koval-panel koval-panel-web" \
+        "Panel ktoś tu wyłączył i zostaje wyłączony; jego pliki są aktualne. Żeby go używać: sudo systemctl enable --now koval-panel koval-panel-web"
+    exit 0
+fi
+[ $DONE = 1 ] || changed=1
 if [ $changed = 0 ] && systemctl is-active --quiet koval-panel.service && systemctl is-active --quiet koval-panel-web.service; then
     say "The panel is installed already: nothing was changed." "Panel jest już zainstalowany: nic nie zmieniłem."; exit 0
 fi
+"$ROOT_SH" state-set panel=unfinished
 systemctl daemon-reload
 systemctl enable koval-panel.service koval-panel-web.service
 systemctl restart koval-panel.service koval-panel-web.service   # everybody signs in again
@@ -144,4 +160,5 @@ WEB=$(setting "$ENV" KOVAL_PANEL_WEB_PORT)
     stop "the panel does not answer as it must (above); its pages are switched off again. The KOVAL server is not touched." \
          "panel nie odpowiada tak, jak musi (wyżej); jego strony wyłączyłem. Serwera KOVAL to nie dotyczy."
 }
+"$ROOT_SH" state-set panel=installed
 say "The panel answers at http://127.0.0.1:$WEB (for people: $URL)." "Panel odpowiada pod http://127.0.0.1:$WEB (dla ludzi: $URL)."

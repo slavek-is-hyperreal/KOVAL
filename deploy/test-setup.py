@@ -208,6 +208,7 @@ ROOTBIN = {
     "chown": "exit 0",
     "install": 'a=(); while [ $# -gt 0 ]; do case $1 in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done; exec REAL_INSTALL "${a[@]}"',
     "systemctl": '''f=${0%/rootbin/*}; echo "systemctl $*" >> "$f/systemctl.log"
+[ "$1" != is-enabled ] || { grep -qsx "$2" "$f/disabled" && echo disabled || echo enabled; }
 [ "$1" != is-active ] || [ ! -e "$f/is_stopped" ]''',
     "sleep": "exit 0",
     # as systemd does it: the file of settings, then the settings of the unit; a credential that is missing ends it
@@ -275,7 +276,7 @@ class System:
 
     def run(self, *args, lang="C.UTF-8", stdin=""):
         env = {"PATH": self.fake + "/bin", "HOME": self.home, "LANG": lang, "FAKE": self.fake, "REPO": REPO,
-               "KOVAL_SETUP_TEST_ROOT": self.root, "KOVAL_SETUP_WAIT": "3", "TMPDIR": self.dir, "CARGO_TARGET_DIR": self.dir + "/target",
+               "KOVAL_SETUP_TEST_ROOT": self.root, "KOVAL_SETUP_WAIT": "3", "KOVAL_PANEL_TRIES": "2", "TMPDIR": self.dir, "CARGO_TARGET_DIR": self.dir + "/target",
                "KOVAL_CONFIG": self.home + "/.config/koval/config.json", "KC_URL": "http://127.0.0.1:1"}  # nothing listens there: never a real Keycloak
         if "--yes" in args:
             path = self.dir + "/answers"
@@ -1230,12 +1231,50 @@ before = s.get("etc/koval/server.env", True)
 rc, out = s.run("--yes")
 env = s.get("etc/koval/server.env", True)
 check("the panel on an existing server: saved first, installed, the server learns its address and nothing else", rc == 0
-      and "root.sh backup" in s.sudo()[0] and env == before + "KOVAL_PANEL_URL=http://127.0.0.1:8081\n"
+      and "root.sh panel-client" in s.sudo()[0] and "root.sh backup" in s.sudo()[1] and env == before + "KOVAL_PANEL_URL=http://127.0.0.1:8081\n"
       and s.get("usr/local/lib/koval/koval-server", True) == "the old server" and s.get(UNIT, True), out + env)
 s = old_installation("oidc")
 rc, out = s.run("--yes")
 check("an existing server that nobody asks about gets no panel and no plugin", rc == 0 and not s.sudo()
       and not s.get(UNIT, True), out)
+
+s = with_panel()
+s.set("panel_silent", "1")
+rc, out = s.run("--yes")
+os.remove(s.fake + "/panel_silent")
+rc_check, seen = s.run("--check")
+rc2, out2 = s.run("--yes")
+check("a panel that gave no answer: the next run finishes it", rc != 0 and "did not end" in seen and rc2 == 0
+      and "The panel answers" in out2 and "panel=installed" in s.get("etc/koval/setup.state", True), out + seen + out2)
+UNITS = ("koval-panel.service", "koval-panel-web.service", "koval-advisories.timer")
+s.set("disabled", "\n".join(UNITS))
+write(s.fake + "/panel", PANEL + "# newer\n")
+write(s.fake + "/server", SERVER + "# newer\n")
+before = len(open(s.fake + "/systemctl.log").read())
+rc, out = s.run("--upgrade", "--yes")
+calls = open(s.fake + "/systemctl.log").read()[before:]
+check("what somebody switched off stays off at an upgrade: panel and timer; their files are new", rc == 0
+      and not re.search(r"(start|enable)\b.*(panel|advisories)", re.sub(r"is-enabled.*", "", calls)) and "stays off" in out
+      and "# newer" in s.get("usr/local/lib/koval/koval-panel", True), out + calls)
+
+for name, client, more, ok, why in (
+        ("no role file, another name", "kp", "", False, "only a client named koval-panel"),
+        ("no role file, the usual name", "koval-panel", "", True, ""),
+        ("the usual name is not on the list", "koval-panel", "KOVAL_OIDC_CLIENTS=koval-cli\n", False, "KOVAL_OIDC_CLIENTS"),
+        ("a role file without the panel", "kp", {"koval-cli": {}}, False, '"koval-panel": {"id": "kp", "ceiling": ["koval-admin"], "protected_place": true}'),
+        ("a role file with it", "kp", {"koval-panel": {"id": "kp", "ceiling": ["koval-admin"], "protected_place": True}}, True, ""),
+        ("a role file that protects it not", "kp", {"koval-panel": {"id": "kp"}}, True, "no place for an administrator")):
+    s = old_installation("oidc")
+    s.set("issuer", "https://idp.example/realms/koval")
+    if isinstance(more, dict):
+        s.put("etc/koval/roles.json", json.dumps({"providers": [{"clients": more}]}))
+        more = "KOVAL_ROLE_MAP=/etc/koval/roles.json\n"
+    with open(s.root + "/etc/koval/server.env", "a") as f:
+        f.write(more)
+    s.answers = {"download": "yes", "panel": "yes", "oxiterm_binary": s.fake + "/oxiterm-cli", "panel_client_id": client}
+    rc, out = s.run("--yes")
+    check("panel's client, %s: %s" % (name, "goes on" if ok else "stops before any change"), (rc == 0) == ok and why in out
+          and bool(s.get(UNIT, True)) == ok and (ok or len(s.sudo()) == 1), out)
 
 # ---- the plugins of a release -------------------------------------------------------------------------------------
 KINDS = {"c": "language", "rust": "language", "doctor": "scanner", "swarog": "compiler-pass"}
@@ -1476,11 +1515,15 @@ check("at an address in a network the computer is added through a tunnel", "ssh 
 s = System()
 root_script(s, "roles", "https://id.example.org", "a", "koval-cli", "koval-panel")
 write(s.root + "/usr/local/lib/koval/koval-server", SERVER)
+rc, out = root_script(s, "roles", "https://other.example.org", "a", "koval-cli", "koval-panel")
+check("a role file of an interrupted run follows another provider", rc == 0 and "https://other.example.org" in s.get("etc/koval/roles.json", True), out)
 rc, out = root_script(s, "roles-admin", "42-abc", "a@example.org")
 people = json.loads(s.get("etc/koval/roles.json", True))["providers"][0]["people"]
 check("the first administrator is written into the role file", rc == 0
       and people == [{"subject": "42-abc", "koval_roles": ["koval-admin"], "note": "a@example.org"}]
       and "reload koval.service" in open(s.fake + "/systemctl.log").read(), out)
+rc, out = root_script(s, "roles", "https://third.example.org", "a", "koval-cli", "koval-panel")
+check("... one that a person or root has changed since is never replaced", "https://third" not in s.get("etc/koval/roles.json", True), out)
 rc, out = root_script(s, "roles-admin", "42-abc", "a@example.org")
 check("... once", rc == 0 and "already" in out, out)
 s.set("bad_roles", "1")

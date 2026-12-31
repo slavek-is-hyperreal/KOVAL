@@ -136,6 +136,12 @@ For the panel in a terminal put public SSH keys into `/var/lib/koval-panel-web/a
 **Taken ports.** The panel wants 8081, 8092 and 2222. Take another one for the pages with `panel_url=http://127.0.0.1:PORT`; the
 other two stand in `panel.env`, so with those taken install by hand: write the file first, then run `install-panel.sh`.
 
+**Switched off stays off:** after `systemctl disable --now koval-panel koval-panel-web` an upgrade brings the files up to date and
+starts nothing. An installation that did not end (the panel gave no answer) is finished by the next `deploy/setup.sh`.
+
+**A provider of your own, on a server that exists:** the server has to know the panel's client. The wizard looks into the role file and
+prints the line that is missing; it does not write into that file.
+
 **To take it away:** `sudo systemctl disable --now koval-panel-web koval-panel`, then delete the two units, `/etc/koval/panel.env` and
 `/etc/koval/panel`. The server does not notice.
 
@@ -342,6 +348,8 @@ a plugin is blocked.
   was blocked since then is open again.
 - Nothing is thrown away: what was there is kept as a set too, and the command prints its name; `restore` with it goes forward again.
 - Packages of plugins that the old database does not know are deleted when the server starts. After going forward again, import them again.
+- The panel is not turned back: it keeps the newer program. If the older database does not know the panel's own key, `restore`
+  prints the command that enters it again.
 - The [event log](log.md) goes on; it is not turned back.
 
 The sets are in `/etc/koval/backup-<stamp>` and `<data dir>/backup/<stamp>`. Nobody deletes them for you.
