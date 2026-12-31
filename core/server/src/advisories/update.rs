@@ -122,6 +122,7 @@ impl Https {
 
     fn at(base: &str, https_only: bool, time: Duration) -> Result<Https, String> {
         let client = reqwest::Client::builder()
+            .use_preconfigured_tls(koval_tls::config())
             .https_only(https_only)
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
@@ -136,7 +137,10 @@ impl Https {
     }
 
     async fn once(&self, path: &str, etag: Option<&str>, max: u64) -> Result<Answer, (bool, String)> {
-        let again = |e: reqwest::Error| (true, format!("{path}: {}", e.without_url()));
+        let again = |e: reqwest::Error| match koval_tls::nothing_in_common(&e) {
+            true => (false, format!("{path}: {}", koval_tls::NOTHING_IN_COMMON)),
+            false => (true, format!("{path}: {}", e.without_url())),
+        };
         let mut request = self.client.get(format!("{}/{path}", self.base));
         if let Some(etag) = etag {
             request = request.header(reqwest::header::IF_NONE_MATCH, etag);

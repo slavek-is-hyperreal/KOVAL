@@ -386,8 +386,8 @@ Why these:
   RUSTSEC-2026-0707 (branches on secret values on some targets; release builds
   for x86_64 were not affected according to the advisory).
 - `aws-lc-rs` (ISC / Apache-2.0) has a FIPS 140-3 validated module and
-  ML-DSA, but version 1.20 exposes **no SLH-DSA**, and it builds C code with
-  CMake (not pure Rust). It remains the candidate for a FIPS-validated
+  ML-DSA, but version 1.20 exposes **no SLH-DSA**, and it builds C code
+  (not pure Rust; the FIPS module also needs CMake and Go). KOVAL's outgoing TLS uses it already. It remains the candidate for a FIPS-validated
   ML-DSA slot.
 
 Both signature slots sit behind the `Signer` trait

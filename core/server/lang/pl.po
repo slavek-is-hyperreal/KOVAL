@@ -249,6 +249,10 @@ msgid "the certificate of the mail server was refused"
 msgstr "certyfikat serwera poczty został odrzucony"
 
 #: core/server/src/mail.rs
+msgid "the mail server accepts nothing KOVAL offers; usually it knows only X25519 or P-256, and KOVAL_SMTP_OLD_CURVES=1 allows them"
+msgstr "serwer poczty nie przyjmuje niczego, co KOVAL proponuje; zwykle zna tylko X25519 lub P-256, a pozwala na nie KOVAL_SMTP_OLD_CURVES=1"
+
+#: core/server/src/mail.rs
 msgid "the mail server does not offer it"
 msgstr "serwer poczty tego nie oferuje"
 

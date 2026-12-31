@@ -313,7 +313,7 @@ async fn watched<T>(future: impl std::future::Future<Output = T>, check: &dyn Fn
 /// A client that connects only to the addresses that were checked, and the
 /// address to ask.
 fn client(url: &str) -> Result<(reqwest::Client, reqwest::Url), Fail> {
-    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).user_agent("koval");
+    let builder = reqwest::Client::builder().use_preconfigured_tls(koval_tls::config_for_downloads()).redirect(reqwest::redirect::Policy::none()).user_agent("koval");
     let built = |b: reqwest::ClientBuilder| b.build().map_err(|e| Stop(format!("{}: {e}", crate::room::CODE_SERVER)));
     #[cfg(test)]
     {

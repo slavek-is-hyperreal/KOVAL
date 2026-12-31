@@ -1,0 +1,19 @@
+[package]
+name = "koval-tls"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "How every program of KOVAL encrypts its outgoing connections: one place for the key exchange, with ML-KEM first."
+
+[features]
+# A local server with chosen key exchanges, for the tests of the crates that connect. Needs `openssl` in PATH.
+testing = []
+
+[dependencies]
+# Without the feature `ring`: its provider has no post-quantum key exchange, and what is not compiled in cannot be
+# taken by accident.
+rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+webpki-roots = "1"
+
+[dev-dependencies]
+koval-tls = { path = ".", features = ["testing"] }

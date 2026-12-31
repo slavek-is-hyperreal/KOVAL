@@ -239,7 +239,7 @@ pub fn fetch_key_list(server_url: &str) -> Result<KeyList, KovalError> {
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| KovalError::new(ErrorCode::Network, text!("failed to build HTTP client: {e}", e)))?;
-    let resp = client.get(&url).send().map_err(|e| KovalError::new(ErrorCode::Network, text!("cannot fetch {url}: {e}", url, e)))?;
+    let resp = client.get(&url).send().map_err(|e| KovalError::new(ErrorCode::Network, text!("cannot fetch {url}: {e}", url, e)).because_of(&e))?;
     let resp = crate::redirect::refuse(resp, crate::redirect::Setting::Server)?;
     if !resp.status().is_success() {
         let status = resp.status().as_u16();

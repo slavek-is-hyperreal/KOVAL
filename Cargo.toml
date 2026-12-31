@@ -15,6 +15,7 @@ members = ["formats/lang",
     "formats/plugin-check",
     "formats/log",
     "formats/source",
+    "formats/tls",
     "plugins/swarog/rustc-wrapper",
 ]
 

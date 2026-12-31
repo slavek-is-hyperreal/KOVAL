@@ -150,8 +150,8 @@ registers ML-DSA algorithm names for JOSE. Until that ships, access tokens are
 signed classically (ES384) and kept short-lived; they are
 session credentials, not long-term signatures. Provenance signatures on
 artifacts stay ML-DSA-87 + SLH-DSA. Without a role file only `ES384` is taken
-(ML-DSA is a marked extension point), so enabling ML-DSA tokens needs a code change as well. TLS in front of Keycloak and KOVAL should use hybrid
-ML-KEM key exchange where the proxy supports it.
+(ML-DSA is a marked extension point), so enabling ML-DSA tokens needs a code change as well. TLS in front of Keycloak and KOVAL should use a hybrid
+key exchange with ML-KEM; the settings are in [install.md](install.md#key-exchanges-in-the-web-server).
 
 Owner decision 2026-12-18: classical token signatures only on **P-384
 (ES384)**, with **fast key rotation**, until Keycloak ships ML-DSA. The NSA

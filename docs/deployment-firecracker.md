@@ -159,7 +159,7 @@ configured": the installer warns about such a line.
   added.
 - It listens on `127.0.0.1:8090` (`KOVAL_BIND`, `KOVAL_PORT`). The template gives each VM 2 vCPUs and 4096 MiB (`KOVAL_FC_VCPUS`, `KOVAL_FC_MEM_MIB`; the server's own default is 2048 MiB). Put a
   TLS-terminating reverse proxy with hybrid post-quantum key exchange in
-  front of it before exposing it to other machines.
+  front of it before exposing it to other machines ([settings](install.md#key-exchanges-in-the-web-server)).
 - Nobody signs in without the identity provider of `KOVAL_OIDC_ISSUER`
   ([auth-keycloak.md](auth-keycloak.md)).
 - `NoNewPrivileges`, `ProtectKernelTunables`, `ProtectControlGroups` and
