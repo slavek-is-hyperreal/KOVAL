@@ -34,6 +34,8 @@ struct World {
     slow_ms: Mutex<u64>,
     /// Revoke and restore fail.
     fail_change: Mutex<bool>,
+    /// An administrator with a computer is not blocked by a revoke.
+    needs_act: Mutex<bool>,
     /// Alice has lost the admin role since the login.
     demoted: Mutex<bool>,
     /// OxiTerm refuses every push, which the panel logs.
@@ -148,6 +150,8 @@ fn account_routes() -> Router<Arc<World>> {
             let ms = *w.slow_ms.lock().unwrap();
             tokio::time::sleep(Duration::from_millis(ms)).await;
             if *w.fail_change.lock().unwrap() { return refuse(500, "KV-I0001", "database is locked"); }
+            // As core/server/src/routes/tokens.rs says it.
+            if *w.needs_act.lock().unwrap() { return refuse(409, "KV-U0004", "Nothing was done: account 1234567 is an administrator with an added computer. A person approves that it is blocked: koval act ask admin.lock 1234567"); }
             StatusCode::NO_CONTENT.into_response()
         }))
         .route("/admin/tokens/:id/restore", post(|State(w): W, Path(id): Path<i64>, h: HeaderMap| async move {
@@ -786,6 +790,31 @@ async fn a_second_yes_or_leaving_does_not_hide_what_happened() {
     let s = r.world.screens.lock().unwrap()[&1].clone();
     assert!(s["error"].as_str().unwrap().starts_with("The account was NOT blocked"), "{s:?}");
     assert!(r.go(1, "tokens").await["tk_info"].as_str().unwrap().contains("NOT blocked"));
+}
+
+/// The command that does it instead is on the screen whole, also on another one.
+#[tokio::test]
+async fn how_an_administrator_is_blocked_is_said_whole() {
+    let r = rig(true).await;
+    r.login(1, "secret-alice").await;
+    *r.world.needs_act.lock().unwrap() = true;
+    let command = |s: &Patch, field: &str| s[field].as_str().unwrap().contains("koval act ask admin.lock 1234567");
+    r.go(1, "tokens").await;
+    r.go(1, "tk_pick:2").await;
+    r.go(1, "tk_revoke").await;
+    let s = r.go(1, "tk_revoke_yes").await;
+    assert!(command(&s, "error"), "{}", s["error"]);
+    r.go(1, "tokens").await;
+    r.go(1, "tk_pick:2").await;
+    r.go(1, "tk_revoke").await;
+    *r.world.slow_ms.lock().unwrap() = 400;
+    tokio::join!(r.go(1, "tk_revoke_yes"), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        r.go(1, "builds").await
+    });
+    let s = r.world.screens.lock().unwrap()[&1].clone();
+    assert!(command(&s, "error"), "{}", s["error"]);
+    assert!(command(&r.go(1, "tokens").await, "tk_info"));
 }
 
 #[tokio::test]
