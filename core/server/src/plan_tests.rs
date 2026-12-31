@@ -931,7 +931,7 @@ fn plan_of_a_c_project_has_the_jobs_key_and_flags() {
     assert!(plan.cache_defines);
     // What only a build can tell is not guessed; no plugin means no rebuild.
     assert_eq!((plan.swarog.mode.as_str(), plan.swarog.applied.as_str(), plan.swarog.isa_scan.as_str()), ("auto", "no", "after_build"));
-    assert!(plan.swarog.reason.contains("no SWARog plugin"), "{}", plan.swarog.reason);
+    assert!(plan.swarog.reason.contains("this server has no SWARog for this build"), "{}", plan.swarog.reason);
     assert!(plan.warnings.iter().any(|w| w.contains("deprecated")), "{:?}", plan.warnings);
     assert!(plan.warnings.iter().any(|w| w.contains("rustflags and features do nothing")), "{:?}", plan.warnings);
 }

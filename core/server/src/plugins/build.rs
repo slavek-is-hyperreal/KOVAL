@@ -1,9 +1,13 @@
-//! Which plugins a build uses: an enabled `language` plugin and a `scanner`.
+//! Which plugins a build uses: an enabled `language` plugin, a `scanner`, and
+//! the compiler pass [`OWN_PASS`].
 //! A language whose id is that of a built-in language (`c`, `rust`) builds in place of
 //! the server's own image and script; any other id is a language more.
 //! KOVAL starts the machine, the plugin's `entry` builds, and what its `language`
 //! part says holds in place of the server's own description. Nothing here uses
-//! a compiler pass or a notifier.
+//! another compiler pass or a notifier.
+//!
+//! SWARog comes from the enabled plugin when it is made for the language and
+//! its LLVM ([`passing`]), else from the root image as before.
 //!
 //! The scanner reads the finished files in a machine of its own ([`super::scan`]):
 //! the one that the policy requires, else the plugin [`OWN_SCANNER`], else the
@@ -19,9 +23,10 @@ use super::store::Store;
 use super::tables::{self, Row};
 use super::{locked, Refused, State};
 use crate::backend::{self, BuildBackend};
+use crate::swarog::{Compiler, PluginIdentity};
 use koval_plugin_format::manifest::{Language, Manifest, PluginKind, Role};
 use rusqlite::Connection;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -124,19 +129,17 @@ impl Image {
         Ok(run::modified(&locked(conn), &self.digest, crate::clock::unix_now())?)
     }
 
-    /// The disk of an enabled compiler pass, for tests.
-    #[cfg(test)]
-    pub(super) fn of_drive(conn: &Mutex<Connection>, store: &Arc<Store>, digest: &str) -> Image {
-        let m = run::allowed(&locked(conn), digest).unwrap();
-        let index = m.files.iter().position(|f| f.role == Role::Drive).unwrap();
-        Image { digest: digest.to_string(), id: m.id.clone(), version: m.version.clone(), bytes: m.files[index].bytes, entry: None, language: None, timeout_secs: None, passes: false, index, store: store.clone(), used: None }
-    }
-
     /// Writes down that `job` uses the plugin, if it still may.
     pub fn start(&mut self, conn: &Arc<Mutex<Connection>>, job: &str) -> Result<(), Stop> {
         let ready = Ready::start(conn, &self.digest, job)?;
         self.used = Some((Arc::new(ready), conn.clone()));
         Ok(())
+    }
+
+    /// Takes back what [`Image::start`] wrote down: the result of the job was
+    /// made without the plugin. What the job had from elsewhere stays.
+    pub fn not_used(&self, conn: &Connection) -> Result<(), rusqlite::Error> {
+        self.used.as_ref().map_or(Ok(()), |(ready, _)| ready.not_used(conn))
     }
 
     /// The image as the new file `to`, compared with the manifest on the way.
@@ -234,6 +237,137 @@ pub fn scanning(conn: &Mutex<Connection>, store: Option<&Arc<Store>>, mem_mib: u
     }
     scanning.by = Some(root_image(store, &row, &m, name)?);
     Ok(scanning)
+}
+
+/// The id of the compiler pass that builds can use.
+pub const OWN_PASS: &str = "swarog";
+/// Who its passes are, by LLVM ([`PassOf`]).
+const PASSES_FILE: &str = "data/passes.json";
+const PASSES_MAX: u64 = 1 << 20;
+
+/// One entry of [`PASSES_FILE`].
+#[derive(serde::Deserialize)]
+struct PassOf {
+    pass: PluginIdentity,
+    compiler: Compiler,
+}
+
+/// Where the SWARog of a build comes from.
+#[derive(Debug, Clone)]
+pub enum Passing {
+    /// From the root image, if it holds one: there is no plugin for this.
+    Image,
+    Plugin(Box<Pass>),
+    /// Nobody gives one, and why: a plugin that is off, blocked or does not
+    /// fit does not give way to the image in silence.
+    Stopped(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct Pass {
+    pub disk: Image,
+    pub folder: String,
+    pub identity: PluginIdentity,
+    /// The compiler that it was made for.
+    pub compiler: Compiler,
+}
+
+/// What the plugin [`OWN_PASS`] gives builds of the language `id`. Whatever is
+/// wrong with the plugin ends no build here: SWARog cannot be applied then, for
+/// that reason, and what needs none goes on. Whether it was made for the very
+/// compiler of the image is asked by the caller.
+pub fn passing(conn: &Mutex<Connection>, store: Option<&Arc<Store>>, id: &str, language: &Language) -> Result<Passing, Stop> {
+    let conn = locked(conn);
+    let (row, stopped) = match decides(&conn, PluginKind::CompilerPass, OWN_PASS, None)? {
+        Decides::OwnImage => return Ok(Passing::Image),
+        Decides::Plugin(row) => (row, false),
+        Decides::Stopped(row) => (row, true),
+    };
+    // Not for this language, or for one that loads no passes.
+    let wanted: Vec<&str> = language.hooks.iter().flatten().filter(|h| h.interface == "llvm-pass").map(|h| h.llvm.as_str()).collect();
+    if wanted.is_empty() || super::acts::readable(&conn, &row.digest)?.is_some_and(|m| !m.permission(&format!("change.build:{id}"))) {
+        return Ok(Passing::Image);
+    }
+    let name = format!("the plugin {} {}", row.id, row.version);
+    if stopped {
+        let state = if row.state == State::Blocked { "blocked" } else { "switched off" };
+        return Ok(Passing::Stopped(format!("{name} is {state} on this server; an administrator can authorize a version of it, or remove this one")));
+    }
+    match fitting(&conn, store, &row, &wanted) {
+        Ok(pass) => Ok(Passing::Plugin(Box::new(pass))),
+        Err(Unfit::Why(why)) => Ok(Passing::Stopped(format!("{name} {why}"))),
+        Err(Unfit::Stop(e)) => Err(e),
+    }
+}
+
+/// Why an enabled pass is not used.
+enum Unfit {
+    /// Goes on after the name of the plugin.
+    Why(String),
+    /// The server's own fault.
+    Stop(Stop),
+}
+
+impl From<Refused> for Unfit {
+    fn from(e: Refused) -> Unfit {
+        match e {
+            Refused::Failed(_) => Unfit::Stop(e.into()),
+            e => Unfit::Why(format!("cannot be used: {}", e.said().en.trim_end_matches('.'))),
+        }
+    }
+}
+
+fn fitting(conn: &Connection, store: Option<&Arc<Store>>, row: &Row, wanted: &[&str]) -> Result<Pass, Unfit> {
+    let m = run::allowed(conn, &row.digest)?;
+    let no = |why: String| Err(Unfit::Why(why));
+    if !m.permission("hardware.read") || !m.hardware_profile_versions.iter().flatten().any(|v| v == PROFILE_VERSION) {
+        return no(format!("does not read hardware profiles of version {PROFILE_VERSION}"));
+    }
+    let Some(llvm) = m.provides.iter().flatten().map(|h| h.llvm.as_str()).find(|l| wanted.contains(l)) else {
+        return no(format!("has no pass for LLVM {}, which this language uses", wanted.join(", ")));
+    };
+    let drives: Vec<(usize, u64)> = m.files.iter().enumerate().filter(|(_, f)| f.role == Role::Drive).map(|(i, f)| (i, f.bytes)).collect();
+    let [(index, bytes)] = drives[..] else {
+        return no(format!("has {} disks, and this version of KOVAL gives a build one", drives.len()));
+    };
+    if let Err(why) = crate::sandbox::check_pass(bytes) {
+        return no(format!("cannot be used: {why}"));
+    }
+    let store = store.ok_or_else(|| Unfit::Stop(Stop::Failed(format!("the plugin {} is enabled and the plugin store was not handed to the build", m.id))))?;
+    let Some(papers) = m.files.iter().position(|f| f.path == PASSES_FILE && f.bytes <= PASSES_MAX) else {
+        return no(format!("has no {PASSES_FILE}"));
+    };
+    let text = run::read(conn, store, &row.digest, &m.files[papers], papers)?;
+    let of: Result<BTreeMap<String, PassOf>, _> = serde_json::from_slice(&text);
+    let Some(of) = of.ok().and_then(|mut all| all.remove(llvm)) else {
+        return no(format!("says nothing of its pass for LLVM {llvm} in {PASSES_FILE}"));
+    };
+    if let Err(what) = of.pass.check() {
+        return no(format!("has no plain {what} in {PASSES_FILE}"));
+    }
+    let disk = Image { digest: row.digest.clone(), id: m.id.clone(), version: m.version.clone(), bytes, entry: None, language: None, timeout_secs: None, passes: false, index, store: store.clone(), used: None };
+    Ok(Pass { disk, folder: format!("llvm-{llvm}"), identity: of.pass, compiler: of.compiler })
+}
+
+impl Passing {
+    /// The same for the image with this compiler (`None`: it does not say).
+    pub fn for_compiler(self, has: Option<Compiler>) -> Passing {
+        let Passing::Plugin(p) = &self else { return self };
+        if has.as_ref() == Some(&p.compiler) {
+            return self;
+        }
+        let has = has.map_or("one that it does not name".to_string(), |c| c.to_string());
+        Passing::Stopped(format!("the plugin {} {} was made for {}, and the build image has {has}", p.disk.id, p.disk.version, p.compiler))
+    }
+
+    pub fn origin(&self) -> crate::swarog::PassOrigin {
+        use crate::swarog::PassOrigin;
+        match self {
+            Passing::Image => PassOrigin::Image,
+            Passing::Plugin(p) => PassOrigin::Plugin((&p.disk).into()),
+            Passing::Stopped(why) => PassOrigin::Stopped(why.clone()),
+        }
+    }
 }
 
 /// What builds of one language run in, or what scans them.

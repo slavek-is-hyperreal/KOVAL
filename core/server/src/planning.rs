@@ -301,7 +301,7 @@ pub fn plan(
     // the project's own rules. TODO: move cflags/ldflags into forge.
     let mut c_flags = crate::backend::c::CFlags::default();
     let mut c_flags_rules = String::new();
-    let swarog = swarog_plan(files.project(), job, &build_config.env, &language, in_vm, image).map_err(|e| {
+    let of_image = |e: String| {
         // Messages of the project's policy start with its file or a KV code;
         // the others come from reading the build image.
         if e.starts_with(crate::plugins::build::CODE) {
@@ -315,7 +315,29 @@ pub fn plan(
         } else {
             Server(e)
         }
-    })?;
+    };
+    let mut passing = match in_vm {
+        true => crate::plugins::build::passing(ctx.conn, sandbox_cfg.plugins.as_ref(), &language_id, &language).map_err(stop)?,
+        false => crate::plugins::build::Passing::Image,
+    };
+    if let crate::plugins::build::Passing::Plugin(p) = &passing {
+        passing = match crate::swarog::image_compiler(image, p.folder.trim_start_matches("llvm-")) {
+            Ok(has) => passing.for_compiler(has),
+            // Its image is not the authorized one: nothing is built in it.
+            Err(e) if e.starts_with(crate::plugins::build::CODE) => return Err(of_image(e)),
+            Err(e) => {
+                eprintln!("The compiler of the build image, for the plugin swarog: {e}");
+                crate::plugins::build::Passing::Stopped("the server cannot read which compiler its build image has, and the plugin swarog is made for one compiler".to_string())
+            }
+        };
+    }
+    let swarog = swarog_plan(files.project(), job, &build_config.env, &language, in_vm, image, &passing).map_err(of_image)?;
+    if let crate::plugins::build::Passing::Plugin(p) = passing {
+        // Only a job that can have a build with SWARog uses it.
+        if swarog.as_ref().is_some_and(|s| s.plugin.is_some() && s.can_apply().is_ok()) {
+            vm_cfg.pass = Some(crate::sandbox::Pass { disk: crate::sandbox::PassDisk::Plugin(Box::new(p.disk)), folder: p.folder });
+        }
+    }
     // What reads the finished files. Without a VM only the server's own scan could.
     let scans = match &swarog {
         _ if !in_vm => Err("KOVAL_SANDBOX=host-unsafe-dev"),
@@ -470,8 +492,7 @@ pub fn plan(
     let scan_image = swarog
         .as_ref()
         .filter(|p| p.policy.enable == crate::swarog::Enable::Scan)
-        .and_then(|_| crate::swarog::plugin_identity(image).ok())
-        .map(|p| p.is_some());
+        .and_then(|p| p.has_swarog(image).ok());
     Ok(Plan {
         target: job.target.clone(),
         resolved_sha,

@@ -506,7 +506,7 @@ pub struct PluginIdentity {
 impl PluginIdentity {
     /// Of an image that a publisher made: short plain words and digests, as they
     /// go into the plan and the signed statement. The name of what is not.
-    fn check(&self) -> Result<(), &'static str> {
+    pub(crate) fn check(&self) -> Result<(), &'static str> {
         let plain = |s: &str| s.len() <= 500 && koval_plugin_format::text::is_plain_line(s);
         let digest = |s: &str| s.is_empty() || (s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
         let fields = [
@@ -537,27 +537,96 @@ impl PluginIdentity {
     }
 }
 
-/// The longest SWARog manifest that the image of a plugin may hold.
+/// The longest file of the image of a plugin that is read.
 const MAX_IMAGE_MANIFEST: u64 = 1 << 20;
 
-/// Reads the plugin manifest out of the squashfs image with `unsquashfs`
-/// (nothing from the guest is used). The image of the server's settings is
-/// trusted; one that came with a plugin is read in a sandbox, after it was
-/// compared with the plugin's manifest. `Ok(None)` when the image has no SWARog,
-/// or its compilers load no passes. Cached per (path, size, mtime), and that of a
-/// plugin per digest: the first look hashes the whole image.
+/// Reads SWARog's manifest out of the root image. `Ok(None)` when the image has
+/// no SWARog, or its compilers load no passes.
 pub fn plugin_identity<'a>(image: impl Into<crate::sandbox::Image<'a>>) -> Result<Option<PluginIdentity>, String> {
-    let crate::sandbox::Image { path: rootfs, of_plugin, passes } = image.into();
-    if !passes {
+    let image = image.into();
+    if !image.passes {
         return Ok(None);
     }
-    use std::sync::{Mutex, OnceLock};
     #[cfg(test)]
-    if let Some(id) = test_images::get(rootfs) {
-        return Ok(Some(id));
+    if let Some(id) = test_images::get(image.path) {
+        return Ok(id);
     }
+    let Some(text) = image_file(image, IMAGE_MANIFEST)? else { return Ok(None) };
+    let id: PluginIdentity = serde_json::from_slice(&text).map_err(|e| format!("build image {}: bad {}: {}", image.path.display(), IMAGE_MANIFEST, e))?;
+    if image.of_plugin.is_some() {
+        id.check().map_err(|what| format!("the image of a plugin: its {IMAGE_MANIFEST} has no plain {what}"))?;
+    }
+    Ok(Some(id))
+}
+
+/// The compiler that loads a pass: a pass fits exactly this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Compiler {
+    Rust {
+        /// All of `rustc -vV`: it names the commit and LLVM's version.
+        rustc: String,
+        /// The pass's wrapper starts no other.
+        rustc_path: String,
+    },
+    Clang {
+        /// `19.1.7`
+        llvm: String,
+    },
+}
+
+impl std::fmt::Display for Compiler {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let text = match self {
+            Compiler::Clang { llvm } => format!("LLVM {llvm}"),
+            Compiler::Rust { rustc, .. } => {
+                let of = |start: &str| rustc.lines().find_map(|l| l.strip_prefix(start)).unwrap_or("?");
+                format!("{} with LLVM {}", rustc.lines().next().unwrap_or("rustc ?"), of("LLVM version: "))
+            }
+        };
+        f.write_str(&koval_plugin_format::text::clean_line(&text, 160))
+    }
+}
+
+/// The compiler of a root image, as its records in `/etc/koval` say: `llvm` is
+/// the number of the language's hook. `None`: they do not.
+pub fn image_compiler(image: crate::sandbox::Image, llvm: &str) -> Result<Option<Compiler>, String> {
+    #[derive(Deserialize)]
+    struct Toolchain {
+        rustc: String,
+        rustc_path: String,
+    }
+    #[cfg(test)]
+    if let Some(c) = test_images::compiler(image.path) {
+        return c.map(Some);
+    }
+    if let Some(text) = image_file(image, "etc/koval/plugin.json")? {
+        if let Ok(t) = serde_json::from_slice::<Toolchain>(&text) {
+            return Ok(Some(Compiler::Rust { rustc: t.rustc, rustc_path: t.rustc_path }));
+        }
+    }
+    let Some(text) = image_file(image, "etc/koval/packages.txt")? else { return Ok(None) };
+    Ok(llvm_package(&String::from_utf8_lossy(&text), llvm).map(|llvm| Compiler::Clang { llvm }))
+}
+
+/// The version of `libllvm<llvm>` in a list of Debian packages, without epoch
+/// and revision: `libllvm19:amd64\t1:19.1.7-3+b1` gives `19.1.7`.
+fn llvm_package(list: &str, llvm: &str) -> Option<String> {
+    let version = list.lines().filter_map(|l| l.split_once('\t')).find(|(name, _)| name.split(':').next() == Some(&format!("libllvm{llvm}")))?.1;
+    let version = version.split_once(':').map_or(version, |(_, v)| v);
+    Some(version.rsplit_once('-').map_or(version, |(v, _)| v).to_string())
+}
+
+/// A small file of a root image, read with `unsquashfs` (nothing from the guest
+/// is used). The image of the server's settings is trusted; one that came with a
+/// plugin is read in a sandbox, after it was compared with the plugin's
+/// manifest. Cached per (path, size, mtime), and that of a plugin per digest: the
+/// first look hashes the whole image.
+fn image_file(image: crate::sandbox::Image, name: &str) -> Result<Option<Vec<u8>>, String> {
+    use std::sync::{Mutex, OnceLock};
+    let crate::sandbox::Image { path: rootfs, of_plugin, .. } = image;
     type Key = (std::path::PathBuf, u64, std::time::SystemTime);
-    type Entries = BTreeMap<String, (Key, Option<PluginIdentity>)>;
+    type Entries = BTreeMap<(String, String), (Key, Option<Vec<u8>>)>;
     static CACHE: OnceLock<Mutex<Entries>> = OnceLock::new();
     let (ks, key): (String, Key) = match of_plugin {
         Some(sha384) => (format!("sha384:{sha384}"), (Default::default(), 0, std::time::UNIX_EPOCH)),
@@ -566,6 +635,7 @@ pub fn plugin_identity<'a>(image: impl Into<crate::sandbox::Image<'a>>) -> Resul
             (rootfs.to_string_lossy().to_string(), (rootfs.to_path_buf(), m.len(), m.modified().map_err(|e| e.to_string())?))
         }
     };
+    let ks = (ks, name.to_string());
     let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
     if let Some((k, v)) = cache.lock().unwrap().get(&ks) {
         if *k == key {
@@ -577,27 +647,16 @@ pub fn plugin_identity<'a>(image: impl Into<crate::sandbox::Image<'a>>) -> Resul
         .find(|p| Path::new(p).is_file())
         .ok_or("unsquashfs (squashfs-tools) is needed on the host to read the SWARog manifest of the build image")?;
     let found = if let Some(sha384) = of_plugin {
-        crate::plugins::store::file_of_image(tool, rootfs, sha384, IMAGE_MANIFEST, MAX_IMAGE_MANIFEST).map_err(|e| match e {
+        crate::plugins::store::file_of_image(tool, rootfs, sha384, name, MAX_IMAGE_MANIFEST).map_err(|e| match e {
             crate::plugins::Refused::Modified => String::from(crate::plugins::build::Stop::from(e)),
             e => format!("the image of a plugin: {}", e.said().en),
         })?
     } else {
-        let out = std::process::Command::new(tool)
-            .arg("-cat")
-            .arg(rootfs)
-            .arg(IMAGE_MANIFEST)
-            .output()
-            .map_err(|e| format!("unsquashfs: {}", e))?;
+        let out = std::process::Command::new(tool).arg("-cat").arg(rootfs).arg(name).output().map_err(|e| format!("unsquashfs: {}", e))?;
         Some(out.stdout).filter(|o| out.status.success() && !o.is_empty())
     };
-    let v: Option<PluginIdentity> = found
-        .map(|text| serde_json::from_slice(&text).map_err(|e| format!("build image {}: bad {}: {}", rootfs.display(), IMAGE_MANIFEST, e)))
-        .transpose()?;
-    if let Some(id) = v.as_ref().filter(|_| of_plugin.is_some()) {
-        id.check().map_err(|what| format!("the image of a plugin: its {IMAGE_MANIFEST} has no plain {what}"))?;
-    }
-    cache.lock().unwrap().insert(ks, (key, v.clone()));
-    Ok(v)
+    cache.lock().unwrap().insert(ks, (key, found.clone()));
+    Ok(found)
 }
 
 /// Test builds only: lets a test say that a stand-in image has the plugin, so
@@ -608,21 +667,77 @@ pub(crate) mod test_images {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
-    static IMAGES: Mutex<Vec<(PathBuf, PluginIdentity)>> = Mutex::new(Vec::new());
+    static IMAGES: Mutex<Vec<(PathBuf, Option<PluginIdentity>)>> = Mutex::new(Vec::new());
 
     pub fn serve(rootfs: &Path, id: PluginIdentity) {
-        IMAGES.lock().unwrap_or_else(|e| e.into_inner()).push((rootfs.to_path_buf(), id));
+        IMAGES.lock().unwrap_or_else(|e| e.into_inner()).push((rootfs.to_path_buf(), Some(id)));
     }
 
-    pub(super) fn get(rootfs: &Path) -> Option<PluginIdentity> {
+    /// This one holds no SWARog.
+    pub fn plain(rootfs: &Path) {
+        IMAGES.lock().unwrap_or_else(|e| e.into_inner()).push((rootfs.to_path_buf(), None));
+    }
+
+    /// What was said last. `None`: nothing.
+    pub(super) fn get(rootfs: &Path) -> Option<Option<PluginIdentity>> {
         let images = IMAGES.lock().unwrap_or_else(|e| e.into_inner());
-        images.iter().find(|(p, _)| p == rootfs).map(|(_, id)| id.clone())
+        images.iter().rev().find(|(p, _)| p == rootfs).map(|(_, id)| id.clone())
+    }
+
+    /// Who the SWARog of a VM test is.
+    pub fn identity(cfg: &crate::sandbox::Config) -> PluginIdentity {
+        super::plugin_identity(&cfg.rootfs).expect("unsquashfs").expect("the image has no SWARog manifest")
+    }
+
+    /// From here on this image, which holds none, answers with the pass of
+    /// KOVAL_TEST_PASS in `folder`, which its builds get.
+    pub fn by_pass(rootfs: &Path, folder: &str) {
+        let disk = std::env::var("KOVAL_TEST_PASS").expect("KOVAL_TEST_PASS");
+        assert_eq!(super::image_file(rootfs.into(), super::IMAGE_MANIFEST), Ok(None), "an image without SWARog");
+        let all: serde_json::Value = serde_json::from_slice(&std::fs::read(std::env::var("KOVAL_TEST_PASSES").expect("KOVAL_TEST_PASSES")).unwrap()).unwrap();
+        eprintln!("SWARog from {disk}, {folder}");
+        serve(rootfs, serde_json::from_value(all[folder.trim_start_matches("llvm-")]["pass"].clone()).unwrap());
+    }
+
+    static COMPILERS: Mutex<Vec<(PathBuf, Result<super::Compiler, String>)>> = Mutex::new(Vec::new());
+
+    pub fn compiled_by(rootfs: &Path, compiler: super::Compiler) {
+        COMPILERS.lock().unwrap_or_else(|e| e.into_inner()).push((rootfs.to_path_buf(), Ok(compiler)));
+    }
+
+    /// Its records cannot be read.
+    pub fn silent(rootfs: &Path) {
+        COMPILERS.lock().unwrap_or_else(|e| e.into_inner()).push((rootfs.to_path_buf(), Err("no image".into())));
+    }
+
+    pub(super) fn compiler(rootfs: &Path) -> Option<Result<super::Compiler, String>> {
+        let all = COMPILERS.lock().unwrap_or_else(|e| e.into_inner());
+        all.iter().rev().find(|(p, _)| p == rootfs).map(|(_, c)| c.clone())
     }
 }
 
 // ---------------------------------------------------------------------------
 // Plan of one job
 // ---------------------------------------------------------------------------
+
+/// Where the SWARog of a build comes from, as `plugins::build::Passing` found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum PassOrigin {
+    #[default]
+    Image,
+    Plugin(crate::plugins::scan::ScannedBy),
+    /// Nowhere, and why.
+    Stopped(String),
+}
+
+impl PassOrigin {
+    pub fn stopped(&self) -> Option<&str> {
+        match self {
+            PassOrigin::Stopped(why) => Some(why),
+            _ => None,
+        }
+    }
+}
 
 /// What the worker does for one job.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -639,6 +754,7 @@ pub struct Plan {
     /// The project sets `CC`/`CXX` itself; SWARog cannot be applied.
     pub compiler_overridden: Option<String>,
     pub plugin: Option<PluginIdentity>,
+    pub origin: PassOrigin,
     /// `-mcpu` of the pass, and the guest's compiler wrappers (`ctarget`).
     pub target_cpu: &'static str,
     pub compilers: (&'static str, &'static str),
@@ -663,6 +779,14 @@ impl Plan {
         if self.policy.x87 == X87::Exact {
             s.push_str(";x87=exact");
         }
+        // Nothing for the SWARog of the image, so those keys stay too. A scanned
+        // result only says whether there is one.
+        match (&self.origin, self.policy.enable) {
+            (PassOrigin::Image, _) | (_, Enable::Off) => {}
+            (PassOrigin::Plugin(_), Enable::Scan) => s.push_str(";pass=plugin"),
+            (PassOrigin::Plugin(p), _) => s.push_str(&format!(";pass=plugin:{}={}", p.id, p.digest)),
+            (PassOrigin::Stopped(_), _) => s.push_str(";pass=stopped"),
+        }
         s
     }
 
@@ -677,8 +801,11 @@ impl Plan {
 
     /// True when a SWARog build can run at all in this image.
     pub fn can_apply(&self) -> Result<(), String> {
+        if let Some(why) = self.origin.stopped() {
+            return Err(why.to_string());
+        }
         if self.plugin.is_none() {
-            return Err("the build image has no SWARog plugin (rebuild it with plugins/c/build-c-image.sh or build-rust-image.sh)".to_string());
+            return Err("this server has no SWARog for this build: no authorized plugin swarog is for this language, and the build image holds none".to_string());
         }
         if let Some(cc) = &self.compiler_overridden {
             return Err(format!("[[rules]] env sets {} itself; SWARog needs the image's clang wrapper (remove it or set [swarog] enable = false)", cc));
@@ -687,6 +814,15 @@ impl Plan {
             return Err(why.clone());
         }
         Ok(())
+    }
+
+    /// Whether a build in this image could have SWARog, for advice.
+    pub fn has_swarog(&self, image: crate::sandbox::Image) -> Result<bool, String> {
+        match &self.origin {
+            PassOrigin::Image => plugin_identity(image).map(|p| p.is_some()),
+            PassOrigin::Plugin(_) => Ok(true),
+            PassOrigin::Stopped(_) => Ok(false),
+        }
     }
 
     /// Guest environment of a C/C++ SWARog build: the pass's settings and the
@@ -758,6 +894,7 @@ pub fn plan(
         features,
         compiler_overridden,
         plugin,
+        origin: PassOrigin::Image,
         policy,
     }
 }
@@ -1573,8 +1710,11 @@ pub struct Metadata {
     pub applied: bool,
     /// Why SWARog was (or was not) applied, in words.
     pub decision: String,
-    /// Plugin from the image manifest (trusted).
+    /// Who the pass is: from the image's manifest, or from the plugin `package`.
     pub plugin: Option<PluginIdentity>,
+    /// The plugin whose files were used; absent: those of the image, or none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package: Option<crate::plugins::scan::ScannedBy>,
     pub target_cpu: String,
     pub target_features: Vec<String>,
     /// The scan of the returned binaries, by the server itself or by `scanned_by`.
@@ -2462,5 +2602,17 @@ mod tests {
         assert!(w.len() == 1 && w[0].contains("double and float") && w[0].contains("double is not exact yet"), "{w:?}");
         let ok = X87Summary { modules: 0, types: Vec::new(), float_exact_modules: 1, exact_mode: true };
         assert!(ok.warnings().is_empty());
+    }
+
+    #[test]
+    fn the_compiler_of_an_image_is_read_from_its_lists() {
+        let list = "libc6:amd64\t2.41-12\nlibllvm18:amd64\t1:18.1.8-1\nlibllvm19:amd64\t1:19.1.7-3+b1\nllvm-19\t1:19.1.9-1\n";
+        assert_eq!(llvm_package(list, "19").as_deref(), Some("19.1.7"));
+        assert_eq!(llvm_package("libllvm19\t20.1-rc1-2\n", "19").as_deref(), Some("20.1-rc1"));
+        assert_eq!(llvm_package(list, "23"), None);
+        let of = |json: &str| serde_json::from_str::<Compiler>(json);
+        assert_eq!(of(r#"{"llvm":"19.1.7"}"#).unwrap().to_string(), "LLVM 19.1.7");
+        assert_eq!(of(r#"{"rustc":"rustc 1.101.0 (abc)\nLLVM version: 23.1.8","rustc_path":"/r"}"#).unwrap().to_string(), "rustc 1.101.0 (abc) with LLVM 23.1.8");
+        assert!(of(r#"{"llvm":"19","more":1}"#).is_err());
     }
 }

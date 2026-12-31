@@ -171,7 +171,17 @@ pub fn state(tx: &Connection, act: &Act) -> Result<Value, Refused> {
                     build::Decides::Stopped(r) => json!({"stopped_by": r.version}),
                 },
             };
-            Ok(json!({"do": "remove", "builds": builds, "returns": returns, "digest": digest, "id": row.id, "version": row.version, "publisher": row.publisher, "from": row.state}))
+            // Of the compiler pass that builds use: where they have it from afterwards.
+            let pass = match (row.kind == tables::kind_word(PluginKind::CompilerPass) && row.id == build::OWN_PASS, &row.why) {
+                (false, _) => Value::Null,
+                (true, Some(w)) if row.state == State::Disabled && w == why::REPLACED => Value::Null,
+                _ => match build::decides(tx, PluginKind::CompilerPass, &row.id, Some(digest))? {
+                    build::Decides::Plugin(_) => Value::Null,
+                    build::Decides::OwnImage => json!({"own_image": true}),
+                    build::Decides::Stopped(r) => json!({"stopped_by": r.version}),
+                },
+            };
+            Ok(json!({"do": "remove", "builds": builds, "pass": pass, "returns": returns, "digest": digest, "id": row.id, "version": row.version, "publisher": row.publisher, "from": row.state}))
         }
         Act::SetPolicy { policy } => {
             check_policy(tx, policy)?;
@@ -378,6 +388,11 @@ pub fn text(state: &Value) -> Vec<Text> {
             } else if let Some(version) = state["builds"]["stopped_by"].as_str() {
                 out.push(text!("Afterwards builds of {language} fail, because of the version {version}, which is switched off or blocked. Authorize a version, or remove that one too.", language = id, version));
             }
+            if state["pass"]["own_image"] == true {
+                out.push(text!("Afterwards builds with SWARog use the one of the build images. Where they hold none, such builds fail."));
+            } else if let Some(version) = state["pass"]["stopped_by"].as_str() {
+                out.push(text!("Afterwards SWARog cannot be used, because of the version {version} of this plugin, which is switched off or blocked. Authorize a version, or remove that one too.", version));
+            }
             out.push(if state["returns"] == true {
                 text!("The way back: import its package again and authorize it.")
             } else {
@@ -452,6 +467,8 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
         text!("From then on it reads the finished programs of every build that is scanned, in a machine of its own and in place of KOVAL's own scan. A build that it does not check fails.")
     } else if word(state, "kind") == "scanner" {
         text!("It reads the finished programs of builds, in a machine of its own, when the policy names it as the required scanner. A build that it does not check then fails.")
+    } else if word(state, "kind") == "compiler-pass" && id == build::OWN_PASS {
+        text!("From then on builds with SWARog load it from this plugin and not from the build images. Which builds it changes stands below.")
     } else {
         text!("This version of KOVAL uses no such plugin in builds yet.")
     });

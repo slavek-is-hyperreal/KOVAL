@@ -47,7 +47,7 @@ const STD_32_BIT: &[&str] = &["cmov", "sse", "sse2"];
 pub struct Hint {
     /// `can_help`, `may_help` or `cannot_help`.
     pub verdict: &'static str,
-    /// Stable codes: `no_swarog_in_image`, `image_unreadable`,
+    /// Stable codes: `no_swarog_in_image`, `swarog_plugin_stopped`, `image_unreadable`,
     /// `no_replacement`, `unknown_features`, `opt_in`, `precompiled_std`,
     /// `std_32_bit`, `outside_rust_code`, `no_symbols`, `not_all_listed`,
     /// `not_fully_checked`.
@@ -60,6 +60,9 @@ pub struct Hint {
     /// Flags of `koval build` that do the same for one build; absent when a
     /// request cannot ask for what is needed.
     pub build_option: Option<String>,
+    /// Why the plugin with SWARog is not used, with `swarog_plugin_stopped`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugin_stopped: Option<String>,
 }
 
 /// `image` is whether the build image has SWARog (`Err`: it could not be read);
@@ -153,10 +156,21 @@ pub fn hint(scans: &[ScanResult], image: Result<bool, ()>, pgo: bool, unread: bo
             build_option = Some(format!("--swarog auto{allow}"));
         }
     }
-    Some(Hint { verdict, reasons, features_without_replacement: without.into_iter().collect(), opt_ins, koval_toml, build_option })
+    Some(Hint { verdict, reasons, features_without_replacement: without.into_iter().collect(), opt_ins, koval_toml, build_option, plugin_stopped: None })
 }
 
 impl Hint {
+    /// The same when not the image lacks SWARog, but its plugin is not used.
+    pub fn because(mut self, stopped: Option<&str>) -> Hint {
+        if let Some(why) = stopped {
+            for r in self.reasons.iter_mut().filter(|r| **r == "no_swarog_in_image") {
+                *r = "swarog_plugin_stopped";
+                self.plugin_stopped = Some(why.to_string());
+            }
+        }
+        self
+    }
+
     /// The English warning. `koval` says the same from the fields.
     pub fn text(&self) -> String {
         let mut t = String::from(PREFIX);
@@ -169,6 +183,7 @@ impl Hint {
             t.push('\n');
             t.push_str(&match *reason {
                 "no_swarog_in_image" => "The server's Rust build image has no SWARog.".to_string(),
+                "swarog_plugin_stopped" => format!("This server cannot use SWARog now: {}.", self.plugin_stopped.as_deref().unwrap_or("?")),
                 "image_unreadable" => "The server could not tell whether its Rust build image has SWARog.".to_string(),
                 "no_replacement" => format!("SWARog has no replacement for: {}.", self.features_without_replacement.join(", ")),
                 "unknown_features" => "For some of the features it is not known whether SWARog replaces them.".to_string(),
@@ -243,6 +258,19 @@ mod tests {
         assert_eq!((p.enable, p.on_violation), (Enable::Auto, OnViolation::Error));
         let t = h.text();
         assert!(t.starts_with(PREFIX) && t.contains("\n[swarog]\nenable = \"auto\"\n") && t.contains("--swarog auto"), "{t}");
+    }
+
+    /// A plugin that is off is the reason then, and not the image.
+    #[test]
+    fn a_plugin_that_is_not_used_is_named() {
+        let h = |image| hint(&found(&[(Some(RUST), "avx2")]), image, false, false).unwrap();
+        let why = "the plugin swarog 0.1.0 is blocked on this server";
+        let stopped = h(Ok(false)).because(Some(why));
+        assert_eq!((stopped.verdict, stopped.reasons.as_slice(), stopped.plugin_stopped.as_deref()), ("cannot_help", ["swarog_plugin_stopped"].as_slice(), Some(why)));
+        assert!(stopped.text().contains(why) && !stopped.text().contains("build image has no SWARog"), "{}", stopped.text());
+        let lacking = h(Ok(false)).because(None);
+        assert_eq!((lacking.reasons.as_slice(), serde_json::to_value(&lacking).unwrap().get("plugin_stopped")), (["no_swarog_in_image"].as_slice(), None));
+        assert_eq!(h(Ok(true)).because(Some(why)).plugin_stopped, None);
     }
 
     #[test]

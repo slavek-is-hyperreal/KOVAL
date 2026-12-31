@@ -2677,6 +2677,10 @@ msgid "The server's Rust build image has no SWARog."
 msgstr "Obraz budowania dla Rusta na tym serwerze nie ma SWARoga."
 
 #: clients/cli/src/render.rs
+msgid "This server cannot use SWARog now: {why}."
+msgstr "Ten serwer nie może teraz użyć SWARoga: {why}."
+
+#: clients/cli/src/render.rs
 msgid "The server could not tell whether its Rust build image has SWARog."
 msgstr "Serwer nie potrafił ustalić, czy jego obraz budowania dla Rusta ma SWARoga."
 
