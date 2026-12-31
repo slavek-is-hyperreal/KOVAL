@@ -164,7 +164,12 @@ class Synthetic(WithFiles):
             return self.rules(edit(LOWER, replace={"function": "lowerFmaGeneric", "helpers": list(names)}))
         r = self.run_tool("generate", "--llvm", "19", use("fma_f32", "fma_f64"))
         self.assertIn('return lowerFmaGeneric(X); }, "fma_f32,fma_f64"}', r.stdout)
-        every = ("fma_f32", "fma_f64", "fma_rc_f32", "fma_rc_f64", "clmul_ct64", "clmul_ct32")  # every helper of helpers/src
+        # every exported name of helpers/src, read here in another way than the tool does it
+        every = set()
+        for path in glob.glob(os.path.join(HERE, "..", "helpers", "src", "*.rs")):
+            with open(path, encoding="utf-8") as f:
+                every |= {n for line in f if not line.startswith((" ", "/")) for n in re.findall(r"\bswarog_(\w+)\s*[(,]", line)}
+        self.assertLessEqual({"fma_f32", "fma_f64", "fma_rc_f32", "fma_rc_f64", "clmul_ct64", "clmul_ct32", "bf16_from_f32", "half_fma"}, every)
         self.assertEqual(self.run_tool("check", "--tests", TESTS, use(*every)).returncode, 0)
         self.refused(use("fma_f32", "fma_f16"), "rule 'a.lower': helper 'fma_f16' is not defined in helpers/src", "check", "--tests", TESTS)
         self.refused(use(*(n for n in every if n != "fma_f64")), "helpers/src: no rule names fma_f64$", "check", "--tests", TESTS)
