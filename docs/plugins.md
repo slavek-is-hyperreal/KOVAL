@@ -163,6 +163,8 @@ warning, and it is not cached.
 - The job is written down as one of this plugin, so a block stops it, and its
   result is not given out or reused afterwards. The plugin's digest is in the
   cache key and in the [signed statement](provenance.md).
+- The policy is asked again before the result is kept. One that was made stricter meanwhile holds: the build fails with
+  `KV-B0013`, and nothing of it is signed or cached.
 - Off or blocked, it does not quietly give way to the server's own image: builds
   of the language fail with `KV-B0013` until a version is authorized or this one
   is removed. Then the server's own image is used again. A version that an

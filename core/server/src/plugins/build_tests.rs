@@ -17,9 +17,10 @@ use tower::util::ServiceExt;
 const IMAGE: &str = "content of rootfs.squashfs\n";
 
 /// Start number `n` keeps its root image as `booted<n>` and gives back
-/// `<n>.tar`, or `1.tar`. With the file `slow` it takes long.
+/// `<n>.tar`, or `1.tar`. With the file `slow` it takes long, and as long as
+/// there is a file `hold` it waits.
 const VMM: &str = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho >> \"$d/launches\"\nn=$(($(wc -l < \"$d/launches\")))\ncp rootfs.squashfs \"$d/booted$n\"; cp ctl.img \"$d/ctl$n\"\n\
-[ ! -f \"$d/slow\" ] || exec sleep 100\nt=\"$d/$n.tar\"; [ -f \"$t\" ] || t=\"$d/1.tar\"\ncat \"$t\" > out.img\n";
+[ ! -f \"$d/slow\" ] || exec sleep 100\nwhile [ -f \"$d/hold\" ]; do sleep 0.1; done\nt=\"$d/$n.tar\"; [ -f \"$t\" ] || t=\"$d/1.tar\"\ncat \"$t\" > out.img\n";
 
 #[path = "rust_build_tests.rs"]
 mod rust;
@@ -360,6 +361,47 @@ fn a_spoiled_cached_result_leaves_nothing_behind() {
     std::fs::rename(b.w.dir.join("kept.tar"), b.w.dir.join("1.tar")).unwrap();
     let again = b.builds();
     assert_eq!((b.booted().len(), b.plugins_of(&again)), (3, vec![digest]));
+}
+
+/// A policy that was made stricter while a program was built holds for it.
+#[test]
+fn a_stricter_policy_holds_for_the_build_that_runs() {
+    let b = builds();
+    let set = |scanners: Value, every: bool| {
+        b.w.act("policy.write", "policy", json!({"policy": {"languages": [], "scanners": scanners, "every_file_scanned": every}})).unwrap();
+    };
+    let during = |change: &dyn Fn()| {
+        let before = b.booted().len();
+        std::fs::write(b.w.dir.join("hold"), "").unwrap();
+        let mut job = b.add("standard");
+        // Each time another key.
+        job.options.make_args = vec![format!("N={before}")];
+        let id = job.id.clone();
+        let (conn, artifacts, config) = (b.w.conn.clone(), b.w.dir.join("artifacts"), b.config.clone());
+        let build = std::thread::spawn(move || crate::worker::process_job_with(&conn, job, &artifacts, move || Ok(config)).map_err(|e| e.to_string()));
+        let started = std::time::Instant::now();
+        while b.booted().len() == before {
+            assert!(started.elapsed().as_secs() < 60, "the VM never started");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        change();
+        std::fs::remove_file(b.w.dir.join("hold")).unwrap();
+        build.join().unwrap().unwrap();
+        b.done(id)
+    };
+    let refused = |d: Done| {
+        assert!(d.status == "failed" && d.error.starts_with(CODE) && d.error.contains("made stricter"), "{} {}", d.status, d.error);
+        let kept: i64 = locked(&b.w.conn).query_row("SELECT (SELECT COUNT(*) FROM user_cache WHERE job_id = ?1) + (SELECT COUNT(*) FROM artifacts WHERE job_id = ?1)", [&d.id], |r| r.get(0)).unwrap();
+        assert!(kept == 0 && !b.w.dir.join(format!("artifacts/{}.tar.gz", d.id)).exists());
+    };
+    refused(during(&|| set(json!([]), true)));
+    set(json!([]), false);
+    // The same policy again asks for nothing more.
+    assert_eq!(during(&|| set(json!([]), false)).status, "done");
+    refused(during(&|| {
+        b.w.enabled("doctor", "0.1.0");
+        set(json!(["doctor"]), false);
+    }));
 }
 
 #[test]

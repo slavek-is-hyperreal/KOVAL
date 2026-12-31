@@ -126,6 +126,31 @@ pub fn check_policy(conn: &Mutex<Connection>) -> Result<(), Stop> {
     Ok(())
 }
 
+/// What the policy asks of every build, as it was when a job was planned.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Demands {
+    scanners: Vec<String>,
+    every_file: bool,
+}
+
+pub fn demands(conn: &Connection) -> Result<Demands, Stop> {
+    let policy = tables::policy(conn)?;
+    Ok(Demands { scanners: policy.scanners, every_file: policy.every_file_scanned })
+}
+
+impl Demands {
+    /// Asked at the commit of a job: a policy that was approved while it was
+    /// built holds for it too. One that asks for less changes nothing. (Which
+    /// plugin builds is another matter: a job that began goes on with its own.)
+    pub fn still_enough(&self, conn: &Connection) -> Result<(), Stop> {
+        let now = demands(conn)?;
+        if now.scanners.iter().any(|s| !self.scanners.contains(s)) || (now.every_file && !self.every_file) {
+            return Err(say("the policy of this server was made stricter while this was built, and the result was not kept: build again"));
+        }
+        Ok(())
+    }
+}
+
 /// What builds of one language run in.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Decides {

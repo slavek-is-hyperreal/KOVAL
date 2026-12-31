@@ -127,6 +127,8 @@ pub struct Plan {
     pub language: Language,
     pub detection: Detection,
     pub vm_cfg: crate::sandbox::Config,
+    /// What the policy asked for; asked again before the result is kept.
+    pub demands: crate::plugins::build::Demands,
     pub c_flags: crate::backend::c::CFlags,
     pub swarog: Option<crate::swarog::Plan>,
     /// Under `enable = "scan"`, whether the build image has SWARog (`None`: it
@@ -210,6 +212,8 @@ pub fn plan(
         crate::plugins::build::Stop::Say(m) => Project(m),
         crate::plugins::build::Stop::Failed(m) => Server(m),
     };
+    // Before anything that the policy decides.
+    let demands = crate::plugins::build::demands(&ctx.conn.lock().unwrap()).map_err(stop)?;
     let mut offers = match in_vm {
         true => crate::plugins::build::offers(ctx.conn, sandbox_cfg.plugins.as_ref(), sandbox_cfg.mem_mib).map_err(stop)?,
         false => crate::plugins::build::own_offers(),
@@ -469,6 +473,7 @@ pub fn plan(
         language,
         detection,
         vm_cfg,
+        demands,
         c_flags,
         swarog,
         scan_image,

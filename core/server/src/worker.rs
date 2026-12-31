@@ -259,6 +259,7 @@ fn run_job(
         backend,
         detection,
         mut vm_cfg,
+        demands,
         c_flags,
         swarog: swarog_plan,
         ext_link,
@@ -351,6 +352,14 @@ fn run_job(
         }
     };
 
+    // The point of no return: a cancel that came first wins, and so does a
+    // stricter policy. `Err`: why the job ends here.
+    let begin_commit = || -> Result<(), String> {
+        let conn = conn_mutex.lock().unwrap();
+        demands.still_enough(&conn)?;
+        if live.begin_commit() { Ok(()) } else { Err(CANCELLED_MSG.to_string()) }
+    };
+
     if cacheable {
         let look = |conn: &Connection| lookup_cached_artifact(conn, job.token_id, &cache_key);
         let cached = look(&conn_mutex.lock().unwrap());
@@ -375,10 +384,9 @@ fn run_job(
             };
             if let Some((_, _, cached_meta)) = hit {
                 let cached_meta = crate::suggest::for_job(cached_meta, &job);
-                // Point of no return: from here the job is signed and finishes.
-                if !live.begin_commit() {
+                if let Err(why) = begin_commit() {
                     std::fs::remove_file(&archive_path).ok();
-                    return fail_job(CANCELLED_MSG);
+                    return fail_job(&why);
                 }
                 live.set_phase("sign");
                 crate::logbook::note(&conn_mutex.lock().unwrap(), "cache.hit", Some(&job.id), None, None);
@@ -491,9 +499,9 @@ fn run_job(
 
     // Point of no return: a cancel that came first wins (the artifact is
     // removed, nothing is signed, cached or stored); later ones are refused.
-    if !live.begin_commit() {
+    if let Err(why) = begin_commit() {
         std::fs::remove_file(&archive_path).ok();
-        return fail_job(CANCELLED_MSG);
+        return fail_job(&why);
     }
     live.set_phase("sign");
 
