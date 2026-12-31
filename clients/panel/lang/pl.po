@@ -5,6 +5,38 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 
 #: clients/panel/src/panel/guard.rs
+msgid "refused"
+msgstr "odmowa"
+
+#: clients/panel/src/panel/guard.rs
+msgid "found {count}"
+msgstr "wykryto {count}"
+
+#: clients/panel/src/panel/guard.rs
+msgid "allowed {count}"
+msgstr "za zgodą {count}"
+
+#: clients/panel/src/panel/guard.rs
+msgid "none known"
+msgstr "brak znan."
+
+#: clients/panel/src/panel/guard.rs
+msgid "not all read"
+msgstr "nie całe"
+
+#: clients/panel/src/panel/guard.rs
+msgid "{count} unknown"
+msgstr "niezn. {count}"
+
+#: clients/panel/src/panel/guard.rs
+msgid "all unknown"
+msgstr "nieznane"
+
+#: clients/panel/src/panel/guard.rs
+msgid "not checked"
+msgstr "nie badano"
+
+#: clients/panel/src/panel/guard.rs
 msgid "MALICIOUS"
 msgstr "ZŁOŚLIWY"
 

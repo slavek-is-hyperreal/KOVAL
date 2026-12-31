@@ -30,6 +30,8 @@ const MAX_SENT: usize = 50;
 /// its answer is read (`worker::run_with_timeout` keeps no more).
 const SECONDS: u64 = 120;
 const MAX_ANSWER: usize = 16 << 20;
+/// So much of the file of a kernel is searched for its version.
+const MAX_KERNEL: u64 = if cfg!(test) { 4 << 20 } else { 256 << 20 };
 
 /// Where the things are that the server runs. Those that are not set are left out.
 #[derive(Debug, Clone, Default)]
@@ -112,7 +114,8 @@ fn parts_of_image(read: &dyn Fn(&str) -> Result<String, String>) -> Result<(Vec<
 /// `Linux version 6.18.71 ...` in the file of a kernel.
 fn kernel_version(path: &Path) -> Option<String> {
     const WORD: &[u8] = b"Linux version ";
-    let mut file = std::fs::File::open(path).ok()?;
+    // A kernel says it early; whatever else stands there is not read to its end.
+    let mut file = std::fs::File::open(path).ok()?.take(MAX_KERNEL);
     let (mut held, mut piece) = (Vec::new(), vec![0; 1 << 20]);
     loop {
         let n = file.read(&mut piece).ok()?;
