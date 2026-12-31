@@ -121,7 +121,7 @@
 <li><b>Every night:</b> the hand-written tests of the replacements run against Intel’s emulator, for three versions of the compiler, on GitHub’s machines, on the main branch.</li>
 <li><b>With every change sent to GitHub:</b> the tests that need no emulator, and a check that these pages say what the files say.</li>
 </ul>
-<p>Last time, 55,764 comparisons (one function, one processor, one language) ended. In 0 of them SWARog’s result was wrong for ordinary numbers. What builds at all was measured on 31 December 2026.</p>
+<p>Last time, 56,675 comparisons (one function, one processor, one language) ended. In 0 of them SWARog’s result was wrong for ordinary numbers. What builds at all was measured on 31 December 2026.</p>
 <table class="compat stack">
 <tr><th scope="col">Language, Processor</th><th scope="col">Replaced functions compared</th><th scope="col">The same in every case</th><th scope="col">Last time</th></tr>
 <tr><th scope="row">C, C++, Pentium M</th><td data-l="Replaced functions compared">5,811</td><td data-l="The same in every case">5,287</td><td data-l="Last time">31 December 2026</td></tr>
@@ -129,7 +129,7 @@
 <tr><th scope="row">C, C++, Core 2</th><td data-l="Replaced functions compared">5,853</td><td data-l="The same in every case">5,325</td><td data-l="Last time">31 December 2026</td></tr>
 <tr><th scope="row">C, C++, Ivy Bridge</th><td data-l="Replaced functions compared">5,572</td><td data-l="The same in every case">5,112</td><td data-l="Last time">31 December 2026</td></tr>
 <tr><th scope="row">C, C++, Haswell</th><td data-l="Replaced functions compared">5,293</td><td data-l="The same in every case">4,911</td><td data-l="Last time">31 December 2026</td></tr>
-<tr><th scope="row">Rust, Pentium M</th><td data-l="Replaced functions compared">4,818</td><td data-l="The same in every case">4,550</td><td data-l="Last time">26 December 2026</td></tr>
+<tr><th scope="row">Rust, Pentium M</th><td data-l="Replaced functions compared">5,729</td><td data-l="The same in every case">5,213</td><td data-l="Last time">31 December 2026</td></tr>
 <tr><th scope="row">Rust, any x86-64</th><td data-l="Replaced functions compared">5,850</td><td data-l="The same in every case">5,332</td><td data-l="Last time">31 December 2026</td></tr>
 <tr><th scope="row">Rust, Core 2</th><td data-l="Replaced functions compared">5,823</td><td data-l="The same in every case">5,309</td><td data-l="Last time">31 December 2026</td></tr>
 <tr><th scope="row">Rust, Ivy Bridge</th><td data-l="Replaced functions compared">5,550</td><td data-l="The same in every case">5,083</td><td data-l="Last time">31 December 2026</td></tr>
@@ -149,7 +149,7 @@ python3 -I tools/x86matrix/gentest.py run --llvm 18 \
   --sde SDE/sde64</pre>
 <p>In place of the words in capitals put an empty folder and the folder of SDE. <code>--only NAME</code> tests a single function in a moment. For Rust it is <code>rust_gentest.py</code>, for AMX <code>amx_gentest.py</code>.</p>
 <h3>The results as data</h3>
-<ul><li><a href="/compat/results-c.json">C: every function, its state and its instructions</a> <small>396 kB</small></li><li><a href="/compat/results-cpp.json">C++: every function, its state and its instructions</a> <small>396 kB</small></li><li><a href="/compat/results-rust.json">Rust: every function, its state and its instructions</a> <small>373 kB</small></li><li><a href="/compat/results-instructions.json">All x86: every instruction and its state, by way</a> <small>233 kB</small></li><li><a href="/compat/reasons-c.json">C: the reasons for everything that is not sure</a> <small>35 kB</small></li><li><a href="/compat/reasons-cpp.json">C++: the reasons for everything that is not sure</a> <small>35 kB</small></li><li><a href="/compat/reasons-rust.json">Rust: the reasons for everything that is not sure</a> <small>39 kB</small></li></ul>
+<ul><li><a href="/compat/results-c.json">C: every function, its state and its instructions</a> <small>396 kB</small></li><li><a href="/compat/results-cpp.json">C++: every function, its state and its instructions</a> <small>396 kB</small></li><li><a href="/compat/results-rust.json">Rust: every function, its state and its instructions</a> <small>373 kB</small></li><li><a href="/compat/results-instructions.json">All x86: every instruction and its state, by way</a> <small>233 kB</small></li><li><a href="/compat/reasons-c.json">C: the reasons for everything that is not sure</a> <small>35 kB</small></li><li><a href="/compat/reasons-cpp.json">C++: the reasons for everything that is not sure</a> <small>35 kB</small></li><li><a href="/compat/reasons-rust.json">Rust: the reasons for everything that is not sure</a> <small>31 kB</small></li></ul>
 <p>The files as the tests write them, larger and with every difference found: <a href="https://github.com/slavek-is-hyperreal/KOVAL/tree/dev/plugins/swarog/matrix/x86">matrix/x86 on GitHub</a>.</p>
 </section>
 </main>

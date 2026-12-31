@@ -80,8 +80,8 @@
   "sha256": "bc21996d5b44ebf5529a21ca0f4f5a9a1630a229734c7d351c6811bcc69c1623"
  },
  "tested-rust-llvm23.json, pentium-m-m32": {
-  "measured": "2026-12-26",
-  "sha256": "bde446bfe397e66b182926598b075bca734c93fcc980b13f1425f3972627089c"
+  "measured": "2026-12-31",
+  "sha256": "ba45cb69ae6c7609c2572ffe0224ab6e5d9f830d765da27e86b4afcbbb0eac42"
  },
  "tested-rust-llvm23.json, x86-64": {
   "measured": "2026-12-31",
