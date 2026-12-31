@@ -369,6 +369,22 @@ async fn a_computer_is_removed_by_its_person_with_an_open_part() {
     assert_eq!(signed(&n, &part, "DELETE", &format!("/factors/{evas_id}"), &eva, "").await.0, 204);
 }
 
+/// Whoever may add a computer may remove it: a lost one, also without being an
+/// administrator.
+#[tokio::test]
+async fn everybody_removes_their_own_computer() {
+    let n = net().await;
+    let (ola, key) = (n.token("ola", &["koval-build"]), FactorKey::generate().unwrap());
+    let body = n.body("ola", &key, &n.code("ola"), ADDRESS, now());
+    assert_eq!(n.send("POST", "/factors/computers", &ola, body).await.0, 201);
+    let (part, body) = opening(&n, &key, "ola", Level::Full, now());
+    assert_eq!(n.send("POST", "/parts", &ola, body).await.0, 201);
+    let id = n.count("SELECT id FROM factors");
+    assert_eq!(n.send("DELETE", &format!("/factors/{id}"), &ola, Value::Null).await.0, 403, "not with the sign-in alone");
+    assert_eq!(signed(&n, &part, "DELETE", &format!("/factors/{id}"), &ola, "").await.0, 204);
+    assert_eq!(n.count("SELECT COUNT(*) FROM factors WHERE removed_at IS NULL"), 0);
+}
+
 /// A start forgets which proofs were taken, but not until when: also with a
 /// clock that was set back in between none is taken twice.
 #[tokio::test]
