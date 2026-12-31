@@ -207,11 +207,12 @@ Nobody can sign in while the provider is down or misconfigured. On the server ho
 database makes a short-lived administrator token; no HTTP route does this and the provider is not asked:
 
 ```bash
-sudo -u koval env KOVAL_DB=/srv/koval/db/koval.db /usr/local/lib/koval/koval-server admin break-glass --ttl 1h
+sudo /usr/local/lib/koval/koval-server admin break-glass --ttl 1h
 export KOVAL_TOKEN=$(sudo cat /srv/koval/db/break_glass_token)   # then use koval as usual
 ```
 
-The default lifetime is 1 h, the maximum 24 h. A new one revokes the earlier one. The secret is written to
+At a terminal the command shows a red frame and asks before it does anything: [emergency.md](emergency.md). The default
+lifetime is 1 h, the maximum 24 h. A new one revokes the earlier one. The secret is written to
 `break_glass_token` in the database directory with mode 0600 and printed only with `--print`. The panel does not
 take it.
 

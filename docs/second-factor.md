@@ -110,10 +110,11 @@ computer; add that one with a code of its own.
 ## For the administrator
 
 ```bash
-sudo -u koval env KOVAL_DB=/srv/koval/db/koval.db /usr/local/lib/koval/koval-server admin factor code --person NUMBER
+sudo /usr/local/lib/koval/koval-server admin factor code --person NUMBER
 ```
 
-Started as root, the command goes on as the user the database belongs to.
+Started as root, the command goes on as the user the database belongs to. At a terminal it shows a red frame and asks for
+the person's number first: [emergency.md](emergency.md).
 
 `NUMBER` is the person's number at the identity provider (`sub`, or what `subject_at` of the [role file](roles.md) names).
 Give the code to that person in a way that is not their sign-in here: by word or by telephone, after you have
@@ -137,11 +138,9 @@ of a person: ask them whether it was them).
 - With a computer it is a dangerous act: `koval act ask admin.lock NUMBER`, and a person approves it with `koval approve`.
 - Without one, any other administrator who signs in blocks them at once, as every other account. So a server where nobody has
   added a computer yet can still stop a stolen sign-in.
-- Never the last administrator, and never by a service account. Root can block everybody: `koval token delete NUMBER` with a
-  [break-glass token](auth-keycloak.md#break-glass-when-the-identity-provider-is-broken).
+- Never the last administrator, and never by a service account. Root on the server can block and unblock everybody, also the
+  only administrator, whom nobody else could give the rights back: [emergency.md](emergency.md).
 
-A blocked account that nobody can unblock any more, because it was the only administrator's:
-
-```bash
-sudo -u koval env KOVAL_DB=/srv/koval/db/koval.db /usr/local/lib/koval/koval-server admin account unblock ACCOUNT
-```
+**What root did on the server** ([emergency.md](emergency.md)) is told to each administrator by `koval` after every command
+until that person has read it: `koval admin root`. Whoever has added a computer reads it with the administrator's part open
+(`koval unlock`), else it goes on being told: a stolen sign-in cannot put it out of their sight.

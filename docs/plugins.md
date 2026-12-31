@@ -215,6 +215,22 @@ plugins/c/build.sh --image koval-c.squashfs --sha256 HEX --publisher publisher.j
 plugins/rust/build.sh --image koval-rust.squashfs --sha256 HEX --publisher publisher.json --koval "$(command -v koval)" --output out/
 ```
 
+**The list of a release.** An installer that nobody sits at lets the project's publisher and plugins in with
+`server admin release LIST --from FOLDER` ([emergency.md](emergency.md)). LIST comes with the release, belongs to root and
+nobody else can write it; FOLDER holds the files, which are only compared with it:
+
+```json
+{"schema": 1, "release": "0.1.0",
+ "publishers": [{"id": "koval-project", "file": "publisher.json", "keys": ["<key id>", "<key id>"]}],
+ "plugins": [{"id": "c", "version": "0.1.0", "file": "c-0.1.0.kovalplugin", "digest": "sha384:...", "grants": {}}]}
+```
+
+`keys` are the ids of all keys in the publisher's file, `digest` is the plugin's digest, `grants` its rights for roles, written
+out also when there are none. A file that differs is not let in, and the command ends with 1. A second run changes nothing. What
+somebody has decided on this server stays: a plugin that was switched off, blocked or removed, a newer version, other
+rights, a revoked publisher (`LEFT AS IT IS`, exit 0); a publisher with other keys than the list waits for a person (exit 1).
+The record says `release list`, not `root`.
+
 **A scanner** reads the finished files of a build in a machine of its own, with
 no network and nothing of the source, and says which instructions the target
 processor lacks and which of them run only after a CPUID test.

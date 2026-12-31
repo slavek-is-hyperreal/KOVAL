@@ -189,6 +189,12 @@ There is one way in, an OpenID Connect identity provider, and one exception:
 - **Access tokens (JWT).** The server is an OIDC resource server: JWKS is fetched from the issuer's discovery document and cached, signature (ES384 only; `KOVAL_OIDC_ALGS` cannot enable 256-bit curves, `none` or `HS*`), `iss`, `aud`, `azp`, `exp` and `nbf` are checked, and the client roles `koval-read`, `koval-build`, `koval-admin` (Keycloak's `resource_access` claim) map to permissions. Each `sub` is a row in `tokens`, so jobs, webhooks and rate limits keep one integer owner key per user. See `auth-keycloak.md`.
 - **Break-glass.** `server admin break-glass`, run on the host, creates an expiring admin token that needs no provider. The database keeps an indexed lookup id and a SHA-256 hash.
 
+- **Root on the server** ([emergency.md](emergency.md)): the dangerous acts of `core/server/src/acts/` without an
+  administrator, from `core/server/src/emergency/`. While the server runs, `server admin` only talks to it, over the socket
+  `<KOVAL_DB>.admin`, where the kernel says who is calling and only root is answered; a stopped server is worked for by the
+  command itself, under the server's lock and as the service's user. Never both. The acts, their texts and their one
+  transaction are the same ones that a person approves.
+
 The server does not start without an issuer. API tokens of earlier versions are switched off at start.
 
 Jobs are owned by their principal; another principal's job returns 404, also to an administrator. Things of others stand only under `/admin/...` and need the scope `all` of the route's action; the server does not start with a row of its route table that breaks this rule (`core/server/src/routes/table.rs`). A sliding-window rate limiter in SQLite (60 s window) answers `429` when exceeded.

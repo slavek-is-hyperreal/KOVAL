@@ -234,7 +234,8 @@ On the server host, when a secret key may have been copied:
 2. `server admin provenance-keys list`, then
    `server admin provenance-keys revoke <keyid>...`. A thief who read the key
    directory has every key in it, the retired ones too: revoke all of them.
-   An unknown id changes nothing.
+   An unknown id changes nothing. At a terminal it asks first, behind a red
+   frame: a revocation cannot be undone ([emergency.md](emergency.md)).
 3. `server admin provenance-keys rotate` makes a new pair. Until then builds
    are unsigned, or fail with `KOVAL_PROVENANCE_REQUIRED=1`.
 4. Give the users the new `GET /keys` document over a channel they trust, and
