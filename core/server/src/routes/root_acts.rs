@@ -76,7 +76,7 @@ pub async fn seen_handler(State(state): State<AppState>, Extension(caller): Exte
         match state.auth.signin.factors.works_for(&conn, caller.id) {
             Ok(false) => {}
             Ok(true) => {
-                let said = Line::from(text!("You have added a computer: open the administrator's part first (koval unlock), so that nobody else can hide this from you."));
+                let said = Line::from(text!("You have a second factor here: open the administrator's part first (koval unlock, or your phone code in the panel), so that nobody else can hide this from you."));
                 return (StatusCode::FORBIDDEN, Json(json!({"schema": 1, "code": crate::apierr::code_for(StatusCode::FORBIDDEN), "reason": "part", "message": said.en, "text": said}))).into_response();
             }
             Err(e) => return answer(Err(e)),

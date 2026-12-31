@@ -485,6 +485,10 @@ msgid "second factor removed"
 msgstr "usunięto drugi składnik"
 
 #: formats/log/src/tell.rs
+msgid "ATTENTION: phone code switched off after ten wrong ones"
+msgstr "UWAGA: kod z telefonu wyłączony po dziesięciu błędnych"
+
+#: formats/log/src/tell.rs
 msgid "administrator's part opened"
 msgstr "otwarto część administratora"
 

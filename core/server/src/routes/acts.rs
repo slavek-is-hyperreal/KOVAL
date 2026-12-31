@@ -69,6 +69,8 @@ fn no(why: No) -> Response {
         No::Right(action) => say(StatusCode::FORBIDDEN, "right", &format!("Your roles, through this program, do not have {action}.")),
         No::Proof(NoProof::NoFactor) => say(StatusCode::FORBIDDEN, "no_factor", "This needs your own factor: the key of a computer or a phone code."),
         No::Proof(NoProof::Wrong) => say(StatusCode::FORBIDDEN, "wrong_proof", "The proof is wrong or was used before."),
+        No::Proof(NoProof::PhoneOff) => say(StatusCode::FORBIDDEN, "phone_off", "The phone code was switched off after ten wrong ones. Set it up again with a one-time code from an administrator of the server."),
+        No::Proof(NoProof::Unavailable) => say(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "This server cannot check phone codes now; its administrator finds the reason in its log."),
         No::Proof(NoProof::NeedsComputer) => say(StatusCode::FORBIDDEN, "needs_computer", "This act takes only the key of a computer."),
         No::Proof(NoProof::Clock { ahead }) => super::factors::clock(ahead),
         No::Proof(NoProof::Wait(s)) => wait("wait", "Not now; try again with a new proof.", s),
@@ -104,6 +106,7 @@ fn refused(state: &AppState, caller: &Caller, act: Option<&'static str>, why: No
         No::Place | No::Proof(NoProof::NeedsComputer) => Why::NoPermission,
         No::Stopped => Why::Blocked,
         No::Proof(NoProof::NoFactor) => Why::NoFactor,
+        No::Proof(NoProof::PhoneOff) => Why::Disabled,
         No::Proof(NoProof::Wrong | NoProof::Clock { .. }) => Why::WrongProof,
         _ => return no(why),
     };

@@ -102,20 +102,28 @@ pub(super) fn empty() -> Patch {
     }
 }
 
-/// The column of the build list (ideas/panel-ux.md, 4).
+/// The column of the build list (ideas/panel-ux.md, 4), in English.
 pub fn cell(g: Option<&GuardSummary>) -> Value {
-    let Some(g) = g else { return json!({"t": "not checked", "c": "c-dim"}) };
+    cell_in(g, Lang::ENGLISH)
+}
+
+/// The same in the reader's language. The column has 13 characters, with the
+/// mark of old data.
+pub fn cell_in(g: Option<&GuardSummary>, lang: Lang) -> Value {
+    let none = GuardSummary { verdict: "not_checked".into(), ..Default::default() };
+    let g = g.unwrap_or(&none);
     let (text, class) = match g.verdict.as_str() {
-        "refused" => ("refused".to_string(), "s-failed"),
-        "found" => (format!("found {}", g.found), "s-failed"),
-        "allowed" => (format!("allowed {}", g.allowed), "s-queued"),
-        "none_known" => ("none known".to_string(), "c-dim"),
-        "none_known_partial" if g.unknown == 0 => ("not all read".to_string(), "c-dim"),
-        "none_known_partial" => (format!("{} unknown", g.unknown), "c-dim"),
-        "nothing_identified" => ("all unknown".to_string(), "c-dim"),
-        "not_checked" => ("not checked".to_string(), "c-dim"),
-        other => (clean(other, 12), "c-dim"),
+        "refused" => (text!("refused"), "s-failed"),
+        "found" => (text!("found {count}", count = g.found), "s-failed"),
+        "allowed" => (text!("allowed {count}", count = g.allowed), "s-queued"),
+        "none_known" => (text!("none known"), "c-dim"),
+        "none_known_partial" if g.unknown == 0 => (text!("not all read"), "c-dim"),
+        "none_known_partial" => (text!("{count} unknown", count = g.unknown), "c-dim"),
+        "nothing_identified" => (text!("all unknown"), "c-dim"),
+        "not_checked" => (text!("not checked"), "c-dim"),
+        other => (Text::verbatim(clean(other, 12)), "c-dim"),
     };
+    let text = text.show(lang);
     json!({"t": if g.stale { format!("{text} *") } else { text }, "c": class})
 }
 
@@ -696,6 +704,30 @@ mod tests {
         let p = l.one(&strict);
         assert_eq!((&p["gd_can_allow"], &p["gd_can_all"], &p["gd_only_all"]), (&json!(false), &json!(true), &json!(true)));
         assert!(p["gd_facts"].as_str().unwrap().contains("repaired in 1.0.1. No version is known"));
+    }
+
+    /// The word in the list of builds: every verdict in both languages, and in
+    /// Polish within the 13 characters of the column.
+    #[test]
+    fn the_column_speaks_polish() {
+        let pl = Lang::find("pl").unwrap();
+        for (verdict, english, polish) in [
+            ("refused", "refused", "odmowa"),
+            ("found", "found 12", "wykryto 12"),
+            ("allowed", "allowed 12", "za zgodą 12"),
+            ("none_known", "none known", "brak znan."),
+            ("none_known_partial", "12 unknown", "niezn. 12"),
+            ("nothing_identified", "all unknown", "nieznane"),
+            ("not_checked", "not checked", "nie badano"),
+        ] {
+            let g = GuardSummary { verdict: verdict.into(), found: 12, allowed: 12, unknown: 12, stale: true };
+            let (en, pl) = (cell(Some(&g)), cell_in(Some(&g), pl));
+            assert_eq!((en["t"].as_str(), pl["t"].as_str()), (Some(&*format!("{english} *")), Some(&*format!("{polish} *"))));
+            assert_eq!(en["c"], pl["c"]);
+            assert!(pl["t"].as_str().unwrap().chars().count() <= 13, "{polish}");
+        }
+        let partial = GuardSummary { verdict: "none_known_partial".into(), stale: true, ..Default::default() };
+        assert_eq!((cell_in(Some(&partial), pl)["t"].as_str(), cell_in(None, pl)["t"].as_str()), (Some("nie całe *"), Some("nie badano")));
     }
 
     /// Every word of the screen, in Polish, and no English one left between them.

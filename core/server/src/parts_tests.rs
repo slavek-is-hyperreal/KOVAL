@@ -392,7 +392,7 @@ async fn who_was_not_here_for_a_month_does_not_remain() {
     // Never used, but added lately.
     long_ago(29);
     let eva = n.row("eva") as i64;
-    assert!(crate::factors::in_use(&n.conn.lock().unwrap(), eva, ADDRESS).unwrap());
+    assert!(crate::factors::in_use(&n.conn.lock().unwrap(), eva, ADDRESS, false).unwrap());
 }
 
 /// Whoever may add a computer may remove it: a lost one, also without being an
@@ -601,7 +601,7 @@ async fn the_time_of_a_signed_request_is_kept_too() {
     let request = said("GET", "/acts", &anna, "");
     let proof = part.sign(&request, later).unwrap();
     let person = crate::db::principal_id_for_test(&conn, "anna");
-    let right = parts.begin(&proof, crate::parts::Sender { person, client: "koval-cli" }, later).and_then(|b| b.finish(&request, later));
+    let right = parts.begin(&proof, crate::parts::Sender { person, client: "koval-cli" }, None, later).and_then(|b| b.finish(&request, later));
     assert!(parts.take(&conn, &right.ok().unwrap(), ADDRESS, later).is_ok());
     let until: i64 = conn.query_row("SELECT CAST(value AS INTEGER) FROM server_facts WHERE name = 'proofs_until'", [], |r| r.get(0)).unwrap();
     assert!(until >= later, "{until} {later}");

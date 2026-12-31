@@ -116,7 +116,7 @@ async fn block(state: AppState, caller: Caller, id: i64) -> Response {
 fn not_blocked(log: &Logbook, caller: &Caller, id: i64, why: NotHere) -> Response {
     log.record(&crate::acts::by(caller.id), Event::ActDenied { act: Some(Act::AdminLock), why: Why::NoFactor });
     let (reason, text) = match why {
-        NotHere::Act => ("admin_lock", text!("Nothing was done: account {id} is an administrator with an added computer. A person approves that it is blocked: koval act ask admin.lock {id}", id)),
+        NotHere::Act => ("admin_lock", text!("Nothing was done: account {id} is an administrator with a second factor. A person approves that it is blocked: koval act ask admin.lock {id}", id)),
         NotHere::Last => ("last", text!("Nothing was done: this is the last administrator. Only root on the server blocks it, with break-glass.")),
         NotHere::Program => ("program", text!("Nothing was done: only a person, or root on the server with break-glass, blocks an administrator.")),
     };

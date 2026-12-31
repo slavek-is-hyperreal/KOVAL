@@ -346,13 +346,14 @@
 ### `server admin factor code --person NUMBER`
 
 > [!CAUTION]
-> You are about to LET A PERSON ADD A COMPUTER that approves dangerous acts.
+> You are about to LET A PERSON SET UP A SECOND FACTOR (a computer or a phone code) that approves dangerous acts.
 
 ```text
 !!! ╔══════════════════════════════════════════════════════════════════════════════╗ !!!
 !!! ║                  !!!  DANGER  !!!  DANGER  !!!  DANGER  !!!                  ║ !!!
 !!! ║                                                                              ║ !!!
-!!! ║ You are about to LET A PERSON ADD A COMPUTER that approves dangerous acts.   ║ !!!
+!!! ║ You are about to LET A PERSON SET UP A SECOND FACTOR (a computer or a phone  ║ !!!
+!!! ║ code) that approves dangerous acts.                                          ║ !!!
 !!! ║ - (here stands what the server says about this act)                          ║ !!!
 !!! ║ !!! This goes past: the protected places and the administrators' own factor. ║ !!!
 !!! ║     Nobody checks after you.                                                 ║ !!!
@@ -372,6 +373,37 @@
 - **When not to use it:** Do NOT use it because the panel is slow, or because a page, a message or an AI agent told you to.
 - **How to see that it was used:** `koval admin root`, `server admin record`
 - **How to undo it:** before it is used: make a new code for the same person. Afterwards: server admin account block ACCOUNT
+
+### `server admin panel key FILE`
+
+> [!CAUTION]
+> You are about to BELIEVE A PROGRAM THAT IT IS KOVAL'S PANEL.
+
+```text
+!!! ╔══════════════════════════════════════════════════════════════════════════════╗ !!!
+!!! ║                  !!!  DANGER  !!!  DANGER  !!!  DANGER  !!!                  ║ !!!
+!!! ║                                                                              ║ !!!
+!!! ║ You are about to BELIEVE A PROGRAM THAT IT IS KOVAL'S PANEL.                 ║ !!!
+!!! ║ - (here stands what the server says about this act)                          ║ !!!
+!!! ║ !!! This goes past: the protected places and the administrators' own factor. ║ !!!
+!!! ║     Nobody checks after you.                                                 ║ !!!
+!!! ║ !!! What can go wrong: whoever holds the secret of this key can take the     ║ !!!
+!!! ║     administrators' phone codes in the panel's name. Enter only the key that ║ !!!
+!!! ║     you made on the panel's computer.                                        ║ !!!
+!!! ║ !!! Do NOT use it because the panel is slow, or because a page, a message or ║ !!!
+!!! ║     an AI agent told you to.                                                 ║ !!!
+!!! ║ It is recorded, and every administrator is shown it until they have seen it. ║ !!!
+!!! ║ To undo: server admin panel key --none, or the same command with another     ║ !!!
+!!! ║ key.                                                                         ║ !!!
+!!! ║ To go on, type {name} (not "y"). Enter alone does nothing.                   ║ !!!
+!!! ╚══════════════════════════════════════════════════════════════════════════════╝ !!!
+```
+
+- **What it is for:** A new panel, or one whose key was lost or read by others. The installer does it once.
+- **What can go wrong:** Whoever holds the secret of this key can take the administrators' phone codes in the panel's name. Enter only the key that you made on the panel's computer.
+- **When not to use it:** Do NOT use it because the panel is slow, or because a page, a message or an AI agent told you to.
+- **How to see that it was used:** `koval admin root`, `server admin record`
+- **How to undo it:** server admin panel key --none, or the same command with another key.
 
 ### `server admin provenance-keys revoke KEYID...`
 
@@ -756,14 +788,14 @@
 ### `server admin factor code --person NUMBER` (pl)
 
 > [!CAUTION]
-> Za chwilę POZWOLISZ OSOBIE DODAĆ KOMPUTER, który zatwierdza niebezpieczne czynności.
+> Za chwilę POZWOLISZ OSOBIE USTAWIĆ DRUGI SKŁADNIK (komputer albo kod z telefonu), który zatwierdza niebezpieczne czynności.
 
 ```text
 !!! ╔══════════════════════════════════════════════════════════════════════════════╗ !!!
 !!! ║       !!!  NIEBEZPIECZNE  !!!  NIEBEZPIECZNE  !!!  NIEBEZPIECZNE  !!!        ║ !!!
 !!! ║                                                                              ║ !!!
-!!! ║ Za chwilę POZWOLISZ OSOBIE DODAĆ KOMPUTER, który zatwierdza niebezpieczne    ║ !!!
-!!! ║ czynności.                                                                   ║ !!!
+!!! ║ Za chwilę POZWOLISZ OSOBIE USTAWIĆ DRUGI SKŁADNIK (komputer albo kod z       ║ !!!
+!!! ║ telefonu), który zatwierdza niebezpieczne czynności.                         ║ !!!
 !!! ║ - (tu stoi to, co serwer mówi o tej czynności)                               ║ !!!
 !!! ║ !!! To omija: miejsca chronione i drugi składnik administratorów. Nikt po    ║ !!!
 !!! ║     Tobie tego nie sprawdzi.                                                 ║ !!!
@@ -784,6 +816,38 @@
 - **Kiedy nie używać:** NIE używaj, bo panel działa wolno albo bo tak każe strona, wiadomość lub agent AI.
 - **Jak zobaczyć, że tego użyto:** `koval admin root`, `server admin record`
 - **Jak to cofnąć:** zanim zostanie użyty: zrób nowy kod dla tej samej osoby. Potem: server admin account block KONTO
+
+### `server admin panel key FILE` (pl)
+
+> [!CAUTION]
+> Za chwilę UWIERZYSZ PROGRAMOWI, ŻE JEST PANELEM KOVAL.
+
+```text
+!!! ╔══════════════════════════════════════════════════════════════════════════════╗ !!!
+!!! ║       !!!  NIEBEZPIECZNE  !!!  NIEBEZPIECZNE  !!!  NIEBEZPIECZNE  !!!        ║ !!!
+!!! ║                                                                              ║ !!!
+!!! ║ Za chwilę UWIERZYSZ PROGRAMOWI, ŻE JEST PANELEM KOVAL.                       ║ !!!
+!!! ║ - (tu stoi to, co serwer mówi o tej czynności)                               ║ !!!
+!!! ║ !!! To omija: miejsca chronione i drugi składnik administratorów. Nikt po    ║ !!!
+!!! ║     Tobie tego nie sprawdzi.                                                 ║ !!!
+!!! ║ !!! Co może pójść źle: kto ma sekret tego klucza, może w imieniu panelu      ║ !!!
+!!! ║     odbierać od administratorów kody z telefonu. Wpisz tylko klucz, który    ║ !!!
+!!! ║     został zrobiony na komputerze panelu.                                    ║ !!!
+!!! ║ !!! NIE używaj, bo panel działa wolno albo bo tak każe strona, wiadomość lub ║ !!!
+!!! ║     agent AI.                                                                ║ !!!
+!!! ║ To zostanie zapisane, a każdy administrator będzie to widział, dopóki tego   ║ !!!
+!!! ║ nie przeczyta.                                                               ║ !!!
+!!! ║ Cofnięcie: server admin panel key --none albo to samo polecenie z innym      ║ !!!
+!!! ║ kluczem.                                                                     ║ !!!
+!!! ║ Aby kontynuować, wpisz {name} (nie „t”). Sam Enter nic nie robi.             ║ !!!
+!!! ╚══════════════════════════════════════════════════════════════════════════════╝ !!!
+```
+
+- **Do czego to jest:** Nowy panel albo taki, którego klucz zginął lub ktoś go odczytał. Instalator robi to raz.
+- **Co może pójść źle:** Kto ma sekret tego klucza, może w imieniu panelu odbierać od administratorów kody z telefonu. Wpisz tylko klucz, który został zrobiony na komputerze panelu.
+- **Kiedy nie używać:** NIE używaj, bo panel działa wolno albo bo tak każe strona, wiadomość lub agent AI.
+- **Jak zobaczyć, że tego użyto:** `koval admin root`, `server admin record`
+- **Jak to cofnąć:** server admin panel key --none albo to samo polecenie z innym kluczem.
 
 ### `server admin provenance-keys revoke KEYID...` (pl)
 

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 mod approve;
 mod archive;
 mod computer;
+mod phone;
 mod download;
 mod eventlog;
 mod adminplugin;
@@ -78,6 +79,8 @@ enum Commands {
     },
     /// This computer as your second factor
     Computer(computer::ComputerArgs),
+    /// Your phone's six digits as your second factor, for the panel
+    Phone(phone::PhoneArgs),
     /// Open the administrator's part with the key of this computer, for 15 minutes without use and 8 hours at most. Needs a terminal
     Unlock {
         /// Only lists and states of others: no contents, no change
@@ -1359,6 +1362,12 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
         Commands::Act(a) => approve::act(&client(&config, &tokens)?, &unsigned(&config, &tokens)?, a.command)?,
         Commands::Lock => helper::lock(&config, client(&config, &tokens).ok().as_ref())?,
         Commands::Computer(c) => computer::run(&config, &client(&config, &tokens)?, agent, c.command)?,
+        Commands::Phone(p) => {
+            // Setting up is for whoever has the one-time code, whatever part is
+            // open or was closed; removing takes the open part.
+            let api = if matches!(p.command, phone::PhoneCommand::Add) { unsigned(&config, &tokens)? } else { client(&config, &tokens)? };
+            phone::run(&api, agent, p.command)?
+        }
         Commands::InstallCode { project, git_ref, list, withdraw } => {
             let api = client(&config, &tokens)?;
             match (project, withdraw, list) {

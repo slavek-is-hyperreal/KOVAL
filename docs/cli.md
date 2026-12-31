@@ -580,6 +580,8 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `logout` | *(none)* | Revokes and deletes the stored login. |
 | `install-code` | `<project> [--ref <ref>]`, `--list`, `--withdraw <id>` | A one-time code for the installer on another computer. |
 | `computer add` | `[--name <name>] [--tunnel]` | Makes a key on this computer and adds it as your second factor; needs a one-time code and a terminal. |
+| `phone add` | *(none)* | Sets up the six digits of your phone as a second factor for the panel ([second-factor.md](second-factor.md#the-phone-code)); needs a one-time code and a terminal. |
+| `phone remove` | *(none)* | Removes your phone code; needs `koval unlock`. |
 | `computer list` | *(none)* | Your second factors at this server. |
 | `computer remove` | `<id>` | Removes one of your computers; needs `koval unlock`. The last one of the last administrator stays. |
 | `unlock` | `[--read-only]` | Opens the administrator's part with the key of this computer ([second-factor.md](second-factor.md#the-administrators-part)); needs a terminal. |

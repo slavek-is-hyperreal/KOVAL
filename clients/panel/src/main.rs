@@ -76,7 +76,8 @@ async fn main() -> std::process::ExitCode {
         ["serve"] => serve().await,
         ["--check-config"] => settings::check(),
         ["pages", dir] => pages::write_to(dir.as_ref()).map_err(|e| format!("{dir}: {e}")),
-        _ => Err("usage: koval-panel serve | koval-panel --check-config | koval-panel pages <dir>  (docs/panel.md)".into()),
+        ["new-key", file] => koval_client::panel_key::PanelKey::make(file.as_ref()).map_err(|e| e.to_string()).map(|(id, public)| println!("{id}\n{}", public.display())),
+        _ => Err("usage: koval-panel serve | koval-panel --check-config | koval-panel pages <dir> | koval-panel new-key <file>  (docs/panel.md)".into()),
     };
     match r {
         Ok(()) => std::process::ExitCode::SUCCESS,

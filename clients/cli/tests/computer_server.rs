@@ -102,10 +102,12 @@ impl Drop for Running {
 impl Host {
     fn new() -> Host {
         let dir = Dir::new();
-        for sub in ["db", "tmp", "jobs", "artifacts", "keys"] {
+        for sub in ["db", "tmp", "jobs", "artifacts", "keys", "phones"] {
             std::fs::create_dir_all(dir.0.join(sub)).unwrap();
         }
-        std::fs::set_permissions(dir.0.join("keys"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        for sub in ["keys", "phones"] {
+            std::fs::set_permissions(dir.0.join(sub), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         Host { dir, provider: Provider::start() }
     }
 
@@ -123,7 +125,7 @@ impl Host {
 
     fn start_in(&self, mut c: Command, more: &[(&str, &str)]) -> Running {
         let at = |sub: &str| self.dir.0.join(sub);
-        c.env_clear().env("PATH", "/usr/bin:/bin").env("TMPDIR", at("tmp")).env("KOVAL_DB", at("db/koval.db")).env("KOVAL_PROVENANCE_KEYS_DIR", at("keys"));
+        c.env_clear().env("PATH", "/usr/bin:/bin").env("TMPDIR", at("tmp")).env("KOVAL_DB", at("db/koval.db")).env("KOVAL_PROVENANCE_KEYS_DIR", at("keys")).env("KOVAL_PHONE_KEY_FILE", at("phones/phone.key"));
         c.env("KOVAL_ARTIFACTS_DIR", at("artifacts")).env("KOVAL_FC_JOBS_DIR", at("jobs")).env("KOVAL_OIDC_ISSUER", &self.provider.issuer);
         c.env("KOVAL_BIND", "127.0.0.1").env("KOVAL_PORT", "0").envs(more.iter().copied());
         let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
@@ -411,6 +413,77 @@ fn an_opened_part_signs_for_other_commands_until_it_is_locked() {
     assert_eq!(run(&laptop, &["lock", "--json"]).1["was_open"], true);
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
     assert_eq!(run(&laptop, &["token", "list", "--json"]).0, Some(0));
+}
+
+/// The six digits by RFC 6238, as a phone calculates them.
+fn digits(base32: &str) -> String {
+    let (mut bits, mut have, mut key) = (0u64, 0, Vec::new());
+    for c in base32.bytes() {
+        bits = bits << 5 | b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".iter().position(|a| *a == c).unwrap() as u64;
+        have += 5;
+        if have >= 8 {
+            have -= 8;
+            key.push((bits >> have) as u8);
+            bits &= (1 << have) - 1;
+        }
+    }
+    let step = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 30;
+    let tag = ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &key), &step.to_be_bytes());
+    let t = tag.as_ref();
+    let at = usize::from(t[19] & 15);
+    format!("{:06}", (u32::from_be_bytes([t[at], t[at + 1], t[at + 2], t[at + 3]]) & 0x7fff_ffff) % 1_000_000)
+}
+
+/// The real `koval` and the real server: a phone from root's code to the list,
+/// and away again. The digits come from the secret on the screen.
+#[test]
+fn a_phone_is_set_up_and_removed() {
+    let (h, home) = (Host::new(), Dir::new());
+    let server = h.start(&[]);
+    let (code, _) = h.code("anna");
+    // Not at a terminal: an error at once.
+    assert_eq!(said(h.koval(&home, server.port, "anna", &["phone", "add", "--json"])).0, Some(2));
+    // What is typed depends on what is shown: first only looked at.
+    let (_, seen) = on_a_terminal(h.koval(&home, server.port, "anna", &["phone", "add"]), &[("administrator:", code.as_str()), ("shows now:", "000000"), ("shows now:", "000000"), ("shows now:", "000000")]);
+    assert!(seen.contains("otpauth://totp/") && seen.contains("nothing was set up"), "{seen}");
+    assert_eq!(h.list(&home, server.port, "anna")["factors"].as_array().unwrap().len(), 0);
+    let secret = seen.split("secret=").nth(1).unwrap().split('&').next().unwrap().to_string();
+    // The setting up still waits: its number is only in koval's memory, so a
+    // new one is made over HTTP as the frontend does it.
+    let (code, _) = h.code("anna");
+    let token = h.provider.token("anna");
+    let post = |path: &str, body: Value| -> Value {
+        let mut c = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        let body = body.to_string();
+        write!(c, "POST {path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        let mut answer = String::new();
+        c.read_to_string(&mut answer).unwrap();
+        serde_json::from_str(answer.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+    };
+    let made = post("/factors/phone", json!({"code": code}));
+    assert_ne!(made["secret"], json!(secret));
+    let done = post("/factors/phone/confirm", json!({"setup": made["setup"], "phone": digits(made["secret"].as_str().unwrap())}));
+    assert!(done["id"].is_i64(), "{done}");
+    let list = h.list(&home, server.port, "anna");
+    assert_eq!((&list["factors"][0]["kind"], &list["factors"][0]["works"], &list["factors"][0]["off"]), (&json!("phone"), &json!(true), &json!(false)));
+    // To remove it takes an open part, here of a computer.
+    let (exit, v) = said(h.koval(&home, server.port, "anna", &["phone", "remove", "--json"]));
+    assert!(exit != Some(0) && v.to_string().contains("koval unlock"), "{v}");
+    added(&h, &home, server.port, "anna");
+    let (exit, seen) = on_a_terminal(h.koval(&home, server.port, "anna", &["unlock"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    assert_eq!(said(h.koval(&home, server.port, "anna", &["phone", "remove", "--json"])).0, Some(0));
+    assert_eq!(h.list(&home, server.port, "anna")["factors"].as_array().unwrap().len(), 1);
+    // A part that is open for reading only is not in the way of a new phone.
+    let (exit, seen) = on_a_terminal(h.koval(&home, server.port, "anna", &["unlock", "--read-only"]), &[("Password", PASSWORD)]);
+    assert_eq!(exit, Some(0), "{seen}");
+    let (code, _) = h.code("anna");
+    let (_, seen) = on_a_terminal(h.koval(&home, server.port, "anna", &["phone", "add"]), &[("administrator:", code.as_str()), ("shows now:", "x"), ("shows now:", "x"), ("shows now:", "x")]);
+    assert!(seen.contains("otpauth://totp/"), "{seen}");
+    // The secret is nowhere the server keeps something.
+    let all = h.all_it_keeps();
+    let kept = made["secret"].as_str().unwrap().as_bytes();
+    assert!(!all.windows(kept.len()).any(|w| w == kept));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use crate::answer::{self, Limit, DOCUMENT, LIST, LOG, ONE};
+use zeroize::Zeroizing;
 use crate::error::{ErrorCode, KovalError};
 use crate::redirect::{self, Setting};
 use crate::text;
@@ -91,6 +92,9 @@ pub struct FactorsView {
     pub identity: String,
     /// Who the server takes one for, as a new key signs it.
     pub person: PersonView,
+    /// Whether the server takes phone codes; `None`: it is older than they are.
+    #[serde(default)]
+    pub phone_codes: Option<bool>,
     pub factors: Vec<FactorView>,
 }
 
@@ -116,8 +120,41 @@ pub struct FactorView {
     pub key: Option<String>,
     pub made_at: String,
     pub used_at: Option<String>,
-    /// False: made for another address than the server has now.
+    /// False: made for another address than the server has now, or a phone code
+    /// that does not count.
     pub works: bool,
+    /// Switched off after ten wrong codes.
+    #[serde(default)]
+    pub off: bool,
+}
+
+/// A text that is wiped from memory when it goes.
+#[derive(Deserialize)]
+#[serde(from = "String")]
+pub struct Wiped(Zeroizing<String>);
+
+impl From<String> for Wiped {
+    fn from(s: String) -> Wiped {
+        Wiped(Zeroizing::new(s))
+    }
+}
+
+impl std::ops::Deref for Wiped {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A phone that waits for its first code. No `Debug`: it holds the secret.
+#[derive(Deserialize)]
+pub struct PhoneSetup {
+    pub setup: String,
+    /// 32 characters to type.
+    pub secret: Wiped,
+    /// For a QR code.
+    pub otpauth: Wiped,
+    pub until: String,
 }
 
 /// A text of the server in both languages.
@@ -208,6 +245,16 @@ pub enum Opened {
     Wait(u64),
     /// This computer's clock is so many seconds ahead.
     Clock(i64),
+}
+
+/// What the server says to a phone code that is to open a part.
+#[derive(Debug, Clone)]
+pub enum PhoneOpened {
+    Yes(Part),
+    /// Wrong, or used before: the next one may be right.
+    Wrong,
+    /// Switched off after ten wrong ones; it has to be set up again.
+    Off,
 }
 
 /// What the server says to a new key.
@@ -832,6 +879,45 @@ impl ApiClient {
     }
 
     /// `DELETE /factors/{id}`: needs the open part.
+    /// What was typed goes only into the request.
+    fn of_phone(&self, path: &str, body: serde_json::Value) -> Result<Result<serde_json::Value, String>, KovalError> {
+        match self.of_act(self.send(self.client.post(self.url(path)).json(&body))?)? {
+            Ok(v) => Ok(Ok(v)),
+            Err((v, e)) => match v["reason"].as_str() {
+                Some(reason @ ("wrong_proof" | "phone_off")) => Ok(Err(reason.to_string())),
+                Some("code") => Err(e.shown_as(text!("this code is not valid for you. A code works once, for 10 minutes, and only for the person it was made for"))),
+                Some("not_found") => Err(e.shown_as(text!("the time for the first digits is over: ask for a new one-time code"))),
+                Some("unavailable") => Err(e.shown_as(text!("this server takes no phone codes now"))),
+                reason => Err(crowded(reason, e)),
+            },
+        }
+    }
+
+    /// `POST /factors/phone`: a new secret, for a one-time code.
+    pub fn begin_phone(&self, code: &str) -> Result<PhoneSetup, KovalError> {
+        match self.of_phone("/factors/phone", serde_json::json!({ "code": code }))? {
+            Ok(v) => read_as(v),
+            Err(reason) => Err(KovalError::new(ErrorCode::BadResponse, reason)),
+        }
+    }
+
+    /// The first digits of the phone. `None`: they are not right.
+    pub fn confirm_phone(&self, setup: &str, digits: &str) -> Result<Option<i64>, KovalError> {
+        Ok(self.of_phone("/factors/phone/confirm", serde_json::json!({ "setup": setup, "phone": digits }))?.ok().and_then(|v| v["id"].as_i64()))
+    }
+
+    /// For the panel, signed with its own key: opens the administrator's part
+    /// for the key of one session ([`crate::panel_key::Session`]).
+    pub fn open_part_by_phone(&self, public_key: &[u8], digits: &str) -> Result<PhoneOpened, KovalError> {
+        use base64::Engine as _;
+        let key = base64::engine::general_purpose::STANDARD.encode(public_key);
+        match self.of_phone("/parts", serde_json::json!({ "key": key, "level": "full", "phone": digits }))? {
+            Ok(v) => read_as(v).map(PhoneOpened::Yes),
+            Err(reason) if reason == "phone_off" => Ok(PhoneOpened::Off),
+            Err(_) => Ok(PhoneOpened::Wrong),
+        }
+    }
+
     pub fn remove_factor(&self, id: i64) -> Result<(), KovalError> {
         self.delete(&format!("/factors/{id}"))
     }

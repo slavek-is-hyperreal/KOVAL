@@ -5,7 +5,10 @@ something a thief of the sign-in does not have: a key on your computer, locked w
 It has nothing to do with the second factor of your identity provider (the six digits at the login of Keycloak, Google
 or Microsoft); that one stays as it is.
 
-**State: you can add your computer, open the administrator's part with it, and approve dangerous acts.** Ordinary
+There is a second kind for the panel, where no such computer is at hand: [the six digits of your phone](#the-phone-code). The
+computer is the stronger one: it signs just the text that you have read, while for the phone code you have to believe the page in front of you.
+
+**State: you can add your computer, open the administrator's part with it, and approve dangerous acts. A phone code can be set up; it opens and approves something only in a panel that has its own key.** Ordinary
 administrator's work does not ask for it yet: whoever has your sign-in can still do that without your computer.
 
 ## Adding your computer
@@ -29,7 +32,7 @@ only computer, add a new one with a new code and remove the lost one from there.
 Everybody who can add a computer can remove it, also without the role of an administrator.
 
 **Administrators who remain.** Before an administrator goes (their last computer is removed, or they are blocked), the server
-asks who else is there. Only another administrator counts who has used a computer here within 30 days: opened the
+asks who else is there. Only another administrator counts who has used a second factor here within 30 days: opened the
 administrator's part or approved something. Whoever was away longer loses nothing: their computer works, and with
 the next `koval unlock` they count again.
 
@@ -54,6 +57,29 @@ the server restarts. The end of the sign-in ends the parts at all your servers.
 - The key of the open part is locked into memory, away from the swap, as far as the limits of your system let it.
 - Before `koval` hands the password to that process, it waits until that process has closed its memory to other programs.
 - A second `koval unlock` ends the first and takes its place. The server keeps four open parts of one person.
+
+## The phone code
+
+Six digits that change every 30 seconds (TOTP, [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238)), from the program that you use for other sign-ins too.
+They work **only in KOVAL's panel**, which proves itself to the server with a key of its own ([api.md](api.md#the-panels-own-key)). Sent
+from anywhere else a code is refused before anybody looks at it, so a stolen sign-in can neither use one nor spoil yours.
+
+```bash
+koval phone add        # asks for the administrator's one-time code, shows the secret once, then asks for the first digits
+koval phone remove     # needs koval unlock
+```
+
+The panel can do the same. `koval computer list` shows the phone beside your computers. You have one phone code; a new one replaces the old one as soon as
+its first digits were right.
+
+- **Each code works once.** An act needs one to open the administrator's part or the text, and the next one to approve. The code of now counts, the one before and the one after.
+- **Ten wrong ones in a row switch it off**, for good: ask for a new one-time code and set it up again. What it had opened closes. Your computers go on working.
+- After a right code you are told how many wrong ones came before it. **Were they not yours, somebody at the panel is signed in as you:** sign out
+  everywhere at the identity provider.
+- It cannot add a computer or another phone, neither yours nor anybody else's: that takes a one-time code.
+- **What it does not protect from:** a false page that looks like the panel and passes your digits on at once. Open the panel yourself, never through a link in a message;
+  KOVAL sends none. With `koval approve` this cannot happen.
+- Right after a start of the server wait for the next digits.
 
 ## Dangerous acts
 
@@ -123,14 +149,14 @@ database keeps only a digest of it, under a key that lies elsewhere (`factor.key
 
 The next time you make a code for the same person, the command first says what happened to the earlier ones:
 
-- **five or more wrong codes were typed**: if it was not the person, somebody else is signed in as them. Have them sign out
+- **five or more wrong one-time codes were typed**: if it was not the person, somebody else is signed in as them. Have them sign out
   everywhere at the identity provider.
 - **somebody else typed the code**, with the number of that account: they got it from somewhere.
 
 Does the log have `factor.denied` for one person every minute, and it is not them? Then somebody else uses their sign-in: end its
 sessions at the identity provider, or block the account.
 
-The [event log](log.md) keeps `factor.code`, `factor.code_tried`, `factor.code_foreign` and `factor.added` (`first` for the first one
+The [event log](log.md) keeps `factor.code`, `factor.code_tried`, `factor.code_foreign`, `factor.off` (a phone code after ten wrong ones) and `factor.added` (`first` for the first one
 of a person: ask them whether it was them).
 
 **Blocking an administrator** (`koval token delete`, "Revoke" in the panel) depends on whether they have added a computer:

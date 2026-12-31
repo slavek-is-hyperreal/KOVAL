@@ -39,7 +39,7 @@ pub const CORE_ACTIONS: &[&str] = &[
 /// and planned ones) and parts of KOVAL.
 pub const RESERVED_IDS: &[&str] = &[
     "act", "admin", "api", "approve", "auth", "build", "completions", "computer", "config", "core", "events", "explain", "guard", "help",
-    "install-code", "keycloak", "keys", "koval", "koval-cli", "koval-panel", "lock", "log", "login", "logout", "people", "plan", "plugins", "probe",
+    "install-code", "keycloak", "keys", "koval", "koval-cli", "koval-panel", "lock", "log", "login", "logout", "people", "phone", "plan", "plugins", "probe",
     "schema", "server", "token", "tokens", "unlock", "user", "users", "verify", "version", "whoami",
 ];
 

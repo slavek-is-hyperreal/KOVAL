@@ -66,6 +66,12 @@ impl Secret {
         Zeroizing::new(format!("otpauth://totp/{server}:{person}?secret={}&issuer={server}&algorithm=SHA1&digits=6&period={STEP_S}", *secret))
     }
 
+    /// What the phone shows at `now`.
+    #[cfg(test)]
+    pub(crate) fn at(&self, now: i64) -> String {
+        format!("{:06}", self.code((now / STEP_S).unsigned_abs()))
+    }
+
     /// RFC 4226, section 5.3, with six digits.
     fn code(&self, step: u64) -> u32 {
         let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &self.0[..]);

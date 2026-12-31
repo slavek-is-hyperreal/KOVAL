@@ -299,8 +299,8 @@
    "final": false,
    "past": "key",
    "head": {
-    "en": "You are about to LET A PERSON ADD A COMPUTER that approves dangerous acts.",
-    "pl": "Za chwilę POZWOLISZ OSOBIE DODAĆ KOMPUTER, który zatwierdza niebezpieczne czynności."
+    "en": "You are about to LET A PERSON SET UP A SECOND FACTOR (a computer or a phone code) that approves dangerous acts.",
+    "pl": "Za chwilę POZWOLISZ OSOBIE USTAWIĆ DRUGI SKŁADNIK (komputer albo kod z telefonu), który zatwierdza niebezpieczne czynności."
    },
    "why": {
     "en": "The first administrator of a server, or one who has lost their last computer.",
@@ -313,6 +313,29 @@
    "undo": {
     "en": "before it is used: make a new code for the same person. Afterwards: server admin account block ACCOUNT",
     "pl": "zanim zostanie użyty: zrób nowy kod dla tej samej osoby. Potem: server admin account block KONTO"
+   }
+  },
+  {
+   "key": "panel.key",
+   "command": "server admin panel key FILE",
+   "type": "{name}",
+   "final": false,
+   "past": "key",
+   "head": {
+    "en": "You are about to BELIEVE A PROGRAM THAT IT IS KOVAL'S PANEL.",
+    "pl": "Za chwilę UWIERZYSZ PROGRAMOWI, ŻE JEST PANELEM KOVAL."
+   },
+   "why": {
+    "en": "A new panel, or one whose key was lost or read by others. The installer does it once.",
+    "pl": "Nowy panel albo taki, którego klucz zginął lub ktoś go odczytał. Instalator robi to raz."
+   },
+   "wrong": {
+    "en": "whoever holds the secret of this key can take the administrators' phone codes in the panel's name. Enter only the key that you made on the panel's computer.",
+    "pl": "kto ma sekret tego klucza, może w imieniu panelu odbierać od administratorów kody z telefonu. Wpisz tylko klucz, który został zrobiony na komputerze panelu."
+   },
+   "undo": {
+    "en": "server admin panel key --none, or the same command with another key.",
+    "pl": "server admin panel key --none albo to samo polecenie z innym kluczem."
    }
   },
   {
