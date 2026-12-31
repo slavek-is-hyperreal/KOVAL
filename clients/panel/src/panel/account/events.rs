@@ -37,9 +37,15 @@ pub(super) struct Shown {
     picked: Option<usize>,
 }
 
+/// That of the panel's own process, until the reader chooses. Tests begin in
+/// English whatever the computer speaks, and ask for Polish by the button.
+fn first_language() -> Lang {
+    if cfg!(test) { Lang::ENGLISH } else { Lang::from_env() }
+}
+
 impl Default for Shown {
     fn default() -> Self {
-        Shown { lang: Lang::from_env(), build: None, query: EventQuery::default(), typed: String::new(), lines: vec![], told: vec![], began: vec![], next: None, picked: None }
+        Shown { lang: first_language(), build: None, query: EventQuery::default(), typed: String::new(), lines: vec![], told: vec![], began: vec![], next: None, picked: None }
     }
 }
 

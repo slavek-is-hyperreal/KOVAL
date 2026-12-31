@@ -347,6 +347,7 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
         .with_state(world.clone());
     let panel = Panel::with_key(cfg, api::Koval::new(&listen(koval).await).unwrap(), api::Oxiterm::new(&listen(oxi).await, APP_TOKEN).unwrap(), key);
     let events = listen(router(panel, APP_TOKEN.into())).await;
+    koval_tls::install(koval_tls::OldCurves::Refused);
     Rig { world, events, http: reqwest::Client::new() }
 }
 

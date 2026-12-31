@@ -75,6 +75,8 @@ pub mod acts;
 #[cfg(test)]
 mod oidc_tests;
 #[cfg(test)]
+mod tls_tests;
+#[cfg(test)]
 mod test_signer;
 #[cfg(test)]
 mod role_tests;

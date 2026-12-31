@@ -123,11 +123,12 @@ pub fn redact_url(raw: &str) -> String {
 
 /// Validates the URL, resolves the host, vets every address and builds a client pinned to the
 /// vetted address with redirects disabled.
-async fn prepare_client(raw: &str, opts: &WebhookOptions) -> Result<(reqwest::Client, reqwest::Url), String> {
+pub(crate) async fn prepare_client(raw: &str, opts: &WebhookOptions) -> Result<(reqwest::Client, reqwest::Url), String> {
     let url = validate_webhook_url(raw, opts)?;
     let host = url.host_str().ok_or_else(|| "no host".to_string())?.to_string();
     let port = url.port_or_known_default().ok_or_else(|| "no port".to_string())?;
     let mut builder = reqwest::Client::builder()
+        .use_preconfigured_tls(koval_tls::config())
         .timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy();
@@ -232,10 +233,11 @@ fn send(job_id: String, payload_bytes: Vec<u8>, webhooks: Vec<(String, String)>,
                         );
                     }
                     Err(e) => {
-                        eprintln!(
-                            "Webhook delivery error to {}, attempt {}: {}",
-                            shown, attempts, e.without_url()
-                        );
+                        let why = match koval_tls::nothing_in_common(&e) {
+                            true => koval_tls::NOTHING_IN_COMMON.to_string(),
+                            false => e.without_url().to_string(),
+                        };
+                        eprintln!("Webhook delivery error to {}, attempt {}: {}", shown, attempts, why);
                     }
                 }
             }

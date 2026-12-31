@@ -17,7 +17,7 @@ pub(crate) enum Setting {
 
 /// The builder every HTTP client of this crate starts from.
 pub(crate) fn client() -> ClientBuilder {
-    reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none())
+    reqwest::blocking::Client::builder().use_preconfigured_tls(koval_tls::config()).redirect(reqwest::redirect::Policy::none())
 }
 
 /// Refuses a redirect. To be called before the status or the body is read.

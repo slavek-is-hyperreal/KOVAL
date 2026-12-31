@@ -20,6 +20,8 @@ pub mod token;
 pub mod verify;
 #[cfg(test)]
 mod redirect_tests;
+#[cfg(test)]
+mod tls_tests;
 
 pub use koval_lang::{self as lang, text, tr, word};
 pub use koval_log;

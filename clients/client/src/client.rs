@@ -460,13 +460,12 @@ fn send_within(client: &Client, req: reqwest::blocking::Request, patience: Durat
 }
 
 fn net_err(e: reqwest::Error) -> KovalError {
-    let lasting = crate::error::is_lasting(&e);
     let error = if e.is_timeout() {
         KovalError::new(ErrorCode::Timeout, text!("request timed out: {e}", e))
     } else {
         KovalError::new(ErrorCode::Network, text!("network request failed: {e}", e))
     };
-    error.lasting_if(lasting)
+    error.because_of(&e)
 }
 
 /// Turn a non-success response into a typed error.

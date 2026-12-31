@@ -8,7 +8,8 @@ description = "Typed client for the KOVAL HTTP API. Prints nothing, never touche
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking", "multipart"] }
+koval-tls = { path = "../../formats/tls" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-no-provider", "blocking", "multipart"] }
 koval-lang = { path = "../../formats/lang" }
 koval-log = { path = "../../formats/log" }
 schema = { path = "../../formats/schema" }
@@ -26,3 +27,6 @@ unicode-normalization = { version = "0.1.26", default-features = false }
 # Of the key file: opening without waiting, and whose process this is.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+koval-tls = { path = "../../formats/tls", features = ["testing"] }

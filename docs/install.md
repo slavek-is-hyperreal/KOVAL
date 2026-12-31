@@ -317,12 +317,53 @@ Another web server in front of the panel (nginx, Apache) has to do the same. We 
 - drop `X-Forwarded-User`; pass `Host` on, and the WebSocket at `/ws` with a time limit longer than a minute;
 - in front of the server allow a header line of 7 kB (nginx: `large_client_header_buffers 4 16k`).
 
+### Key exchanges in the web server
+
+KOVAL's programs (`koval`, the panel, and the server when it asks the identity provider) accept only these key
+exchanges, the strongest first: SecP384r1MLKEM1024 and X25519MLKEM768, which stay closed to a quantum computer, and
+P-384 for servers without them. A web server that knows only X25519 and P-256 is refused, and `koval` says so. The same holds for the
+web server in front of Keycloak, for the receivers of webhooks and for the mail server.
+
+A server that has only TLS 1.2 also needs a certificate of RSA or P-384: with one of P-256 it is refused, for in TLS 1.2 the curves
+of the key exchange are also those of the certificate. Switch TLS 1.3 on, or change the certificate.
+
+| Web server | Post-quantum | What to do |
+|---|---|---|
+| nginx with OpenSSL 3.5 or newer (Debian 13) | yes | nothing (`X25519MLKEM768` is in OpenSSL's own list), or the stricter line below |
+| nginx with an older OpenSSL (Debian 12, Ubuntu 24.04) | no, P-384 | works with TLS 1.3 on; do not take `secp384r1` out of `ssl_ecdh_curve`. Plan the update |
+| Caddy 2.10 or newer | yes | nothing, or the stricter line of our example |
+| Caddy 2.9 | no, P-384 | works; update it |
+| Caddy 2.8 or older | no | does not work without `curves secp384r1`; update it |
+
+```nginx
+# nginx, in server { }: the strongest first, no 256-bit curve alone
+ssl_protocols TLSv1.3;
+ssl_ecdh_curve "SecP384r1MLKEM1024:X25519MLKEM768 / secp384r1";
+```
+
+For Caddy the line is in [deploy/web/Caddyfile.example](../deploy/web/Caddyfile.example) (Caddy 2.11 has no SecP384r1MLKEM1024 yet).
+
+Which one is used, seen from another computer (OpenSSL 3.5 or newer):
+
+```bash
+openssl s_client -connect koval.example.org:443 -groups SecP384r1MLKEM1024:X25519MLKEM768:P-384 </dev/null | grep -iE 'negotiated|temp key'
+```
+
+Programs of other people that know neither do not get in with these lines (the block for them is
+[above](#a-web-server-in-front)). Sources: nginx,
+[ssl_ecdh_curve](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_ecdh_curve); Caddy,
+[tls](https://caddyserver.com/docs/caddyfile/directives/tls).
+
 ## Roles and mail
 
 `KOVAL_ROLE_MAP` in `/etc/koval/server.env` names a file with the identity provider and the roles of people and programs
 ([roles.md](roles.md), with examples for Keycloak and Google). Without it the server works with the `KOVAL_OIDC_*`
 settings. After a change of the file: `systemctl reload koval`; a file with a mistake changes nothing.
 The `KOVAL_SMTP_*` settings in the same place switch on mail to administrators about requests for access.
+The mail server must know one of the key exchanges [above](#key-exchanges-in-the-web-server). Gmail, Office 365, Fastmail,
+Amazon SES, OVH, Interia and Onet did on 31 December 2026; `smtp.wp.pl` and `poczta.o2.pl` knew only P-256. For such a
+server there is `KOVAL_SMTP_OLD_CURVES=1`: whoever records the connection today may read the password of the mailbox once
+such a curve is broken, so use a mailbox that serves nothing else.
 
 ## Restarts and updates
 
