@@ -268,6 +268,7 @@ impl KeySource {
     fn new(map: &RoleMap) -> Arc<KeySource> {
         // The keys belong to the issuer only when they come from the address it names (RFC 8725, 3.8).
         let http = reqwest::Client::builder()
+            .use_preconfigured_tls(koval_tls::config())
             .timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -318,7 +319,10 @@ impl KeySource {
 
     /// A JSON document from exactly this address, of a bounded size.
     async fn get<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T, String> {
-        let mut r = self.http.get(url).send().await.map_err(|e| e.to_string())?;
+        let mut r = self.http.get(url).send().await.map_err(|e| match koval_tls::nothing_in_common(&e) {
+            true => format!("{url}: {}", koval_tls::NOTHING_IN_COMMON),
+            false => e.to_string(),
+        })?;
         // Also a redirect is no answer.
         if r.status() != reqwest::StatusCode::OK {
             return Err(format!("{url} answered {}", r.status()));

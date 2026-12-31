@@ -104,6 +104,7 @@ impl Rig {
     }
 
     async fn call(&self, method: &str, path: &str, bearer: Option<&str>, body: Option<String>) -> Answer {
+        koval_tls::install();
         let mut r = reqwest::Client::new().request(method.parse().unwrap(), format!("{}{path}", self.url));
         if let Some(t) = bearer {
             r = r.header("authorization", format!("Bearer {t}"));
@@ -734,6 +735,7 @@ async fn a_large_body_is_not_waited_for_without_a_sign_in() {
 #[tokio::test(flavor = "multi_thread")]
 async fn clients_behind_the_named_proxy_are_counted_apart() {
     let r = rig().await;
+    koval_tls::install();
     let client = reqwest::Client::new();
     let mut wrong = Vec::new();
     for (n, (proxy, form)) in [("127.0.0.1", "192.0.2.{}"), ("127.0.0.1", "203.0.113.7, 192.0.2.{}"), ("127.0.0.1", "192.0.2.{}:4711"), ("127.0.0.1", "[2001:db8:0:{}::1]:4711"), ("::ffff:127.0.0.1", "192.0.2.{}")].into_iter().enumerate() {

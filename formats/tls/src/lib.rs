@@ -69,6 +69,9 @@ pub fn install() {
     let _ = provider(&GROUPS_FIXED_SHARES).install_default();
 }
 
+/// For the messages of the server, which are English.
+pub const NOTHING_IN_COMMON: &str = "the server there knows none of the key exchanges KOVAL accepts (SecP384r1MLKEM1024, X25519MLKEM768, P-384)";
+
 /// Whether the connection failed because the server accepts nothing of what we offer. The server does not say
 /// which part it misses; with our settings it is nearly always the key exchange.
 pub fn nothing_in_common(e: &(dyn Error + 'static)) -> bool {

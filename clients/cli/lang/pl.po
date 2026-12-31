@@ -1749,6 +1749,10 @@ msgid "the download cannot be started"
 msgstr "nie da się rozpocząć pobierania"
 
 #: clients/cli/src/pin.rs
+msgid "the server there knows none of the key exchanges KOVAL accepts (SecP384r1MLKEM1024, X25519MLKEM768, P-384)"
+msgstr "tamten serwer nie zna żadnej z wymian kluczy, które KOVAL przyjmuje (SecP384r1MLKEM1024, X25519MLKEM768, P-384)"
+
+#: clients/cli/src/pin.rs
 msgid "the connection failed"
 msgstr "połączenie się nie powiodło"
 

@@ -68,7 +68,7 @@ fn job_path(job: &str, what: &str) -> Result<String, KovalError> {
 impl Koval {
     pub fn new(base: &str) -> Result<Self, KovalError> {
         // no redirects: the bearer token goes to the configured server only
-        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(TIMEOUT).build().map_err(net)?;
+        let http = reqwest::Client::builder().use_preconfigured_tls(koval_tls::config()).redirect(reqwest::redirect::Policy::none()).connect_timeout(TIMEOUT).build().map_err(net)?;
         Ok(Koval { http, base: base.trim_end_matches('/').to_string() })
     }
 
@@ -186,7 +186,7 @@ pub struct Oxiterm {
 
 impl Oxiterm {
     pub fn new(base: &str, token: &str) -> Result<Self, KovalError> {
-        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(TIMEOUT).build().map_err(net)?;
+        let http = reqwest::Client::builder().use_preconfigured_tls(koval_tls::config()).redirect(reqwest::redirect::Policy::none()).timeout(TIMEOUT).build().map_err(net)?;
         Ok(Oxiterm { http, base: base.trim_end_matches('/').to_string(), token: token.to_string() })
     }
 

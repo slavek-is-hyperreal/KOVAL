@@ -192,6 +192,7 @@ impl Settings {
 
     /// Checks the certificate against Mozilla's list, or against the operator's own file alone.
     fn encryption(&self) -> Result<TlsParameters, Text> {
+        koval_tls::install();
         let builder = TlsParameters::builder(self.host.clone());
         let builder = match &self.ca_file {
             None => builder.certificate_store(CertificateStore::WebpkiRoots),
@@ -445,6 +446,8 @@ enum Why {
     Timeout,
     /// The certificate or the encryption was refused.
     Tls,
+    /// The server knows no key exchange that KOVAL accepts.
+    NoCommon,
     /// The server does not offer what is needed (STARTTLS, a way to log in).
     NotOffered,
     Broken,
@@ -464,13 +467,16 @@ impl Failure {
             Why::Answer(n) => format!("{at} {n}"),
             Why::Timeout => format!("{at} timeout"),
             Why::Tls => format!("{at} tls"),
+            Why::NoCommon => format!("{at} no-common"),
             Why::NotOffered => format!("{at} not-offered"),
             Why::Broken => format!("{at} broken"),
         }
     }
 
     fn of(at: At, e: &lettre::transport::smtp::Error) -> Failure {
-        let why = if let Some(code) = e.status() {
+        let why = if koval_tls::nothing_in_common(e) {
+            Why::NoCommon
+        } else if let Some(code) = e.status() {
             Why::Answer(code.into())
         } else if e.is_client() {
             Why::NotOffered
@@ -499,6 +505,7 @@ fn explain(code: &str) -> Text {
     let why = match why {
         "timeout" => text!("the mail server did not answer in time"),
         "tls" => text!("the certificate of the mail server was refused"),
+        "no-common" => text!("the mail server knows none of the key exchanges KOVAL accepts (SecP384r1MLKEM1024, X25519MLKEM768, P-384)"),
         "not-offered" => text!("the mail server does not offer it"),
         "" | "broken" => text!("the connection broke or could not be made"),
         number => text!("the mail server answered {number}", number),
@@ -646,9 +653,8 @@ done"#;
         fn acceptor(&self, name: &str) -> TlsAcceptor {
             let cert = CertificateDer::from_pem_file(self.0.join(format!("{name}.pem"))).unwrap();
             let key = PrivateKeyDer::from_pem_file(self.0.join(format!("{name}.key"))).unwrap();
-            #[allow(deprecated)] // the same provider as reqwest's and lettre's
-            let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
-            let config = ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(vec![cert], key).unwrap();
+            koval_tls::install();
+            let config = ServerConfig::builder().with_no_client_auth().with_single_cert(vec![cert], key).unwrap();
             TlsAcceptor::from(Arc::new(config))
         }
     }
@@ -1130,7 +1136,7 @@ done"#;
     fn every_trouble_has_a_sentence_in_both_languages() {
         let pl = Lang::find("pl").unwrap();
         for at in [At::Settings, At::Connect, At::Encrypt, At::Login, At::Send] {
-            for why in [Why::Answer(535), Why::Timeout, Why::Tls, Why::NotOffered, Why::Broken] {
+            for why in [Why::Answer(535), Why::Timeout, Why::Tls, Why::NoCommon, Why::NotOffered, Why::Broken] {
                 let t = explain(&Failure { at, why }.code());
                 assert_ne!(t.show(pl), t.show(Lang::ENGLISH));
             }

@@ -93,7 +93,7 @@ fn checked(url: &str, rules: &Rules) -> Result<(Url, Vec<SocketAddr>), Text> {
 }
 
 fn client(url: &Url, addresses: &[SocketAddr]) -> Result<Client, Text> {
-    let mut b = Client::builder().redirect(reqwest::redirect::Policy::none()).user_agent("koval").timeout(SILENCE);
+    let mut b = Client::builder().use_preconfigured_tls(koval_tls::config()).redirect(reqwest::redirect::Policy::none()).user_agent("koval").timeout(SILENCE);
     if let Some(host) = url.domain() {
         b = b.resolve_to_addrs(host, addresses);
     }
@@ -115,7 +115,10 @@ fn archive(url: &str, rules: &Rules, budget: &mut Budget, mut keep: Option<&mut 
     let mut at = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
         let (parsed, addresses) = checked(&at, rules)?;
-        let mut answer = client(&parsed, &addresses)?.get(parsed.clone()).send().map_err(|_| text!("the connection failed"))?;
+        let mut answer = client(&parsed, &addresses)?.get(parsed.clone()).send().map_err(|e| match koval_tls::nothing_in_common(&e) {
+            true => text!("the server there knows none of the key exchanges KOVAL accepts (SecP384r1MLKEM1024, X25519MLKEM768, P-384)"),
+            false => text!("the connection failed"),
+        })?;
         let status = answer.status();
         if status.is_redirection() {
             let to = answer.headers().get("location").and_then(|l| l.to_str().ok()).and_then(|l| parsed.join(l).ok());

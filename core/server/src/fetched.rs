@@ -313,7 +313,7 @@ async fn watched<T>(future: impl std::future::Future<Output = T>, check: &dyn Fn
 /// A client that connects only to the addresses that were checked, and the
 /// address to ask.
 fn client(url: &str) -> Result<(reqwest::Client, reqwest::Url), Fail> {
-    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).user_agent("koval");
+    let builder = reqwest::Client::builder().use_preconfigured_tls(koval_tls::config()).redirect(reqwest::redirect::Policy::none()).user_agent("koval");
     let built = |b: reqwest::ClientBuilder| b.build().map_err(|e| Stop(format!("{}: {e}", crate::room::CODE_SERVER)));
     #[cfg(test)]
     {
@@ -355,7 +355,10 @@ fn download(url: &str, digest: &str, to: &Path, limits: &Limits, clock: &Clock, 
         _ => Box::new(<sha2::Sha512 as sha2::Digest>::new()),
     };
     let server = |e: std::io::Error| Stop(format!("{}: {e}", crate::room::CODE_SERVER));
-    let failed = |_: reqwest::Error| Refused("it cannot be downloaded: the connection failed".to_string());
+    let failed = |e: reqwest::Error| {
+        let why = if koval_tls::nothing_in_common(&e) { koval_tls::NOTHING_IN_COMMON } else { "the connection failed" };
+        Refused(format!("it cannot be downloaded: {why}"))
+    };
     let work = async {
         check()?;
         let (client, address) = client(url)?;

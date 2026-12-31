@@ -10,7 +10,8 @@ koval-client = { path = "../client" }
 schema = { path = "../../formats/schema" }
 axum = "0.7"
 tokio = { version = "1.38", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+koval-tls = { path = "../../formats/tls" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-no-provider"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 

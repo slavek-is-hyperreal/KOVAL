@@ -28,7 +28,8 @@ koval-provenance = { path = "../../formats/provenance" }
 koval-source = { path = "../../formats/source" }
 zeroize = "1"
 # Already in the tree (koval-client): the one download of `--write-recipe --pin`, src/pin.rs.
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
+koval-tls = { path = "../../formats/tls" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-no-provider", "blocking"] }
 
 [dev-dependencies]
 koval-tls = { path = "../../formats/tls", features = ["testing"] }

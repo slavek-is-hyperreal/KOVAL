@@ -8,7 +8,8 @@ description = "Typed client for the KOVAL HTTP API. Prints nothing, never touche
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking", "multipart"] }
+koval-tls = { path = "../../formats/tls" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-no-provider", "blocking", "multipart"] }
 koval-lang = { path = "../../formats/lang" }
 koval-log = { path = "../../formats/log" }
 schema = { path = "../../formats/schema" }
