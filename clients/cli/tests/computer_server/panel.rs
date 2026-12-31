@@ -429,6 +429,22 @@ fn an_act_is_refused_and_another_program_is_stopped() {
     says(&p.now(1), "x_head", "1 acts of that program have ended, and it cannot ask you again for a day");
     let (status, body) = ask();
     assert!(status == 403 && body.contains("\"stopped\""), "{status} {body}");
+    // Another administrator hears of it.
+    p.sign_in(&h, 2, "bob");
+    p.press(2, "server", &[]);
+    p.press(2, "x_pick:notices", &[]);
+    for _ in 0..5 {
+        if p.read_on(2)["x_text"].as_str().unwrap().contains("did not ask") {
+            break;
+        }
+        // The server hands notices out every two seconds.
+        std::thread::sleep(Duration::from_secs(4));
+        p.press(2, "server", &[]);
+        p.press(2, "x_pick:notices", &[]);
+    }
+    let s = p.now(2);
+    let read = p.sent.lock().unwrap().contains("did not ask for an act that the program");
+    assert!(read, "{}", filled(&s));
     // The panel is no stranger: it goes on asking.
     p.ask_for_policy(1);
 }

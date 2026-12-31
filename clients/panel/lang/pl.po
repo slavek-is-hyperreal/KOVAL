@@ -1325,6 +1325,10 @@ msgid "Press the way you want; it counts at once, and for you alone."
 msgstr "Naciśnij wybrany sposób; działa od razu i dotyczy tylko Ciebie."
 
 #: clients/panel/src/panel/notices.rs
+msgid "What you had read is put away. KOVAL did NOT answer what else there is; unread dangerous acts: {count}. Press Refresh in a minute."
+msgstr "To, co przeczytane, zostało odłożone. KOVAL NIE odpowiedział, co jeszcze jest; nieprzeczytane niebezpieczne czynności: {count}. Naciśnij Odśwież za minutę."
+
+#: clients/panel/src/panel/notices.rs
 msgid "There is nothing that you have not looked at."
 msgstr "Wszystko już przeczytane."
 

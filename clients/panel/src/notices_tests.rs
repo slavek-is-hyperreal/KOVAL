@@ -130,18 +130,22 @@ async fn only_what_stood_on_the_page_to_its_end_is_put_away() {
 }
 
 /// The trial with a real server: what was done is not called an error because
-/// KOVAL takes no more questions in this minute.
+/// KOVAL takes no more questions in this minute, and what is not known is said.
 #[tokio::test]
-async fn what_is_put_away_leaves_the_page_also_without_an_answer() {
+async fn what_is_put_away_is_said_also_when_kovals_next_answer_is_missing() {
     let r = rig(true).await;
-    *r.world.notices.acts.lock().unwrap() = vec![act(3, "admin.lock", "account 9", false, "text")];
-    *r.world.notices.notices.lock().unwrap() = vec![notice(8, 1, &["Added"])];
+    let long = (0..30).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+    *r.world.notices.acts.lock().unwrap() = vec![act(3, "admin.lock", "account 9", false, "text"), act(4, "admin.lock", "account 8", false, &long)];
     r.login(1, "alice").await;
     r.go(1, "notices").await;
     *r.world.fail_change.lock().unwrap() = true;
     let s = r.seen(1).await;
-    assert_eq!((&s["x_bad"], &s["error"]), (&json!(""), &json!("")));
-    says(&s, "x_head", "nothing that you have not looked at");
+    look("notices-unsure", &s);
+    says(&s, "x_bad", "What you had read is put away. KOVAL did NOT answer what else there is; unread dangerous acts: 1.");
+    assert!(s["x_head"] == "What you have not looked at" || s["x_head"] == "", "{}", s["x_head"]);
+    assert!(can(&s, "refresh") && !can(&s, "seen"));
+    *r.world.fail_change.lock().unwrap() = false;
+    says(&r.go(1, "x_refresh").await, "x_text", "account 8");
 }
 
 #[tokio::test]

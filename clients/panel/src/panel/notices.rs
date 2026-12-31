@@ -38,6 +38,8 @@ pub(super) struct State {
     problem: Option<String>,
     read: Option<UnseenNotices>,
     pages: Pages,
+    /// KOVAL did not say what there is beside what stands here.
+    unsure: bool,
     /// Acts, then notices: whether the page can show it at all.
     shows: Vec<bool>,
     /// Another one with each text, so that a press belongs to its own.
@@ -174,6 +176,11 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
 fn unseen(s: &mut Sheet, i: &Inner, l: In) {
     let n = &i.notices;
     let Some(read) = &n.read else { return };
+    if n.unsure {
+        s.bad = l.say(text!("What you had read is put away. KOVAL did NOT answer what else there is; unread dangerous acts: {count}. Press Refresh in a minute.", count = read.unseen_acts));
+        s.can.push("refresh");
+        return;
+    }
     if n.shows.is_empty() {
         s.head = l.say(text!("There is nothing that you have not looked at."));
         s.note = l.say(text!("Here stands what an administrator should know of: dangerous acts of everybody, changed second factors, trouble of the server. It stays until you have read it, also with all mail switched off."));
@@ -333,7 +340,7 @@ impl Panel {
             return Patch::new();
         }
         match got {
-            Ok((v, _)) => self.put_away(s, &body, v["unseen_acts"].as_u64().unwrap_or(0)).await,
+            Ok((v, _)) => self.put_away(s, v["unseen_acts"].as_u64().unwrap_or(0)).await,
             Err(no) if matches!(no.reason.as_str(), "part" | "read_only") => {
                 s.inner.lock().unwrap().notices.part = true;
                 self.draw(s)
@@ -346,13 +353,18 @@ impl Panel {
         }
     }
 
-    /// What KOVAL has put away leaves the page, whatever comes of the next question:
-    /// what has come since, and a notice that has grown.
-    async fn put_away(self: &Arc<Self>, s: &Arc<Session>, body: &Value, left: u64) -> Patch {
+    /// What KOVAL has put away is not called an error, whatever comes of the next
+    /// question: what else there is, what has come since, a notice that has grown.
+    async fn put_away(self: &Arc<Self>, s: &Arc<Session>, left: u64) -> Patch {
         let nav = s.nav();
         let new = self.act(s, By::Administrator, Method::GET, "/notices", None).await;
         if s.nav() != nav {
             return Patch::new();
+        }
+        if let Err(no) = &new {
+            if no.e.http_status == Some(401) {
+                return self.failed(s, &no.e);
+            }
         }
         {
             let mut i = s.inner.lock().unwrap();
@@ -360,14 +372,7 @@ impl Panel {
             let n = &mut i.notices;
             match new.ok().and_then(|(v, _)| serde_json::from_value::<UnseenNotices>(v).ok()) {
                 Some(new) => n.read = Some(new),
-                None => {
-                    if let Some(read) = &mut n.read {
-                        let gone = |of: &str, id: i64| body[of].as_array().is_some_and(|all| all.iter().any(|x| *x == id || x["id"] == id));
-                        read.acts.retain(|a| !gone("acts", a.id));
-                        read.notices.retain(|x| !gone("notices", x.id));
-                        read.unseen_acts = left;
-                    }
-                }
+                None => (n.unsure, n.read) = (true, Some(UnseenNotices { unseen_acts: left, acts: vec![], notices: vec![] })),
             }
             n.unseen = n.read.as_ref().map_or(left, |r| r.unseen_acts);
             n.again(l);
