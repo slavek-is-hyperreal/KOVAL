@@ -234,7 +234,9 @@ processor lacks and which of them run only after a CPUID test.
 - `--every-file-scanned`: a build fails when it returns a file that can be run or
   unpacked and that nobody read. It needs no scanner plugin.
 - The job is written down as one of this plugin; its digest is in the cache key, in
-  the signed statement and in `build_metadata.swarog.scanned_by`.
+  the signed statement and, when it read anything, in
+  `build_metadata.swarog.scanned_by`. A result without an x86 file starts no
+  second machine.
 - It costs one more start of a VM for each build that is scanned, two when the
   build is repeated with SWARog. It has the memory of `KOVAL_FC_MEM_MIB`, where
   KOVAL's own scan may take 4 GiB: a program of hundreds of megabytes may need a

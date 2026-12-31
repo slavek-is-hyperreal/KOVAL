@@ -759,7 +759,7 @@ pub(crate) fn build_in_vm(cfg: &crate::sandbox::Config, v: &VmJob) -> Result<VmB
 fn own_scan(dir: &Path, flags: &[String]) -> Result<crate::plugins::scan::Read, crate::isaguard::Failure> {
     let (scans, unread) = crate::swarog::scan_outputs(dir, flags)?;
     let judged = crate::isaguard::judge(&scans, dir, flags, &crate::isaguard::default_prover);
-    Ok(crate::plugins::scan::Read { scans, unread, judged })
+    Ok(crate::plugins::scan::Read { scans, unread, judged, ..Default::default() })
 }
 
 /// `(directory, features of the target, of the second build)`.
@@ -776,10 +776,12 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// The files that the policy wants read and nobody read.
-    fn missed(&self, unread: &crate::unread::Unread) -> Result<(), String> {
+    /// The files that the policy wants read and nobody read. A scanner that was
+    /// `asked` has answered for every x86 file (`plugins::scan`): what it could
+    /// not read is for the settings of the project.
+    fn missed(&self, unread: &crate::unread::Unread, asked: bool) -> Result<(), String> {
         use crate::unread::Kind;
-        let x86 = unread.by_kind.contains_key(&Kind::UnscannedX86);
+        let x86 = !asked && unread.by_kind.contains_key(&Kind::UnscannedX86);
         let policy = match (self.every_file && unread.notable > 0, self.required && x86) {
             (true, _) => "wants every file scanned that can be run or unpacked",
             (_, true) => "requires a scanner for x86 programs",
@@ -867,7 +869,7 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
                 log_warnings(v, [not_checked_warning(why)].iter());
             }
             let unread = match reader.required || reader.every_file {
-                true => crate::unread::list(&built.out_dir, &Default::default()).and_then(|u| reader.missed(&u)),
+                true => crate::unread::list(&built.out_dir, &Default::default()).and_then(|u| reader.missed(&u, false)),
                 false => Ok(()),
             };
             let r = unread.and_then(|()| time_travel_report(v, &built.out_dir)).and_then(|tt| {
@@ -901,13 +903,13 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
         unread: Default::default(),
         not_checked: None,
         scan_broken: false,
-        scanned_by: reader.scanner.clone(),
+        scanned_by: None,
     };
     let first = run(&v.job.id, plan.first_with_swarog)?;
     // A scanner that breaks down ends the job, whatever the project accepts.
     let scanner_failed = std::cell::Cell::new(false);
     let read = |dir: &Path, second: bool| (reader.read)(dir, flags, second).inspect_err(|e| scanner_failed.set(e.broken && reader.scanner.is_some()));
-    let crate::plugins::scan::Read { scans: scan1, unread: unread1, judged: judged1 } = match read(&first.out_dir, false) {
+    let crate::plugins::scan::Read { scans: scan1, unread: unread1, judged: judged1, no_code: no_code1, by } = match read(&first.out_dir, false) {
         Ok(s) => s,
         Err(e) if scanner_failed.get() => {
             first.cleanup();
@@ -915,6 +917,8 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
         }
         Err(e) if plan.policy.enable == Enable::Scan => {
             meta.scan_broken = e.broken;
+            // It read the files and refused one.
+            meta.scanned_by = reader.scanner.clone();
             meta.warnings.push(format!("ISA scan failed: {}", e));
             Default::default()
         }
@@ -944,6 +948,7 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
     let remaining_text = |j: &isaguard::Judged| swarog::violations_text(&swarog::uncovered(&j.remaining, excs));
     let verdict1 = verdict(&judged1, &unread1, &first.out_dir).inspect_err(|_| first.cleanup())?;
     crate::suggest::note_scan(v.meta_dir, &swarog::uncovered(&judged1.remaining, excs));
+    let (mut no_code2, mut by2) = (Vec::new(), None);
     // The static libraries that are left out of the returned build.
     let mut left_out = Vec::new();
     let mut chosen = first;
@@ -1044,7 +1049,8 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
         }
         meta.rebuild_failed = attempt.as_ref().err().filter(|e| e.infrastructure).map(|e| e.message.clone());
         let attempt = attempt.map_err(String::from);
-        let attempt = attempt.and_then(|(run, crate::plugins::scan::Read { scans: s, unread, judged: j })| {
+        let attempt = attempt.and_then(|(run, crate::plugins::scan::Read { scans: s, unread, judged: j, no_code, by })| {
+            (no_code2, by2) = (no_code, by);
             match verdict(&j, &unread, &run.out_dir) {
                 Ok(vd) => Ok((run, s, j, vd)),
                 Err(e) => {
@@ -1201,7 +1207,10 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
     }
     // Every returned file the scan did not read is named. A script or an ARM
     // program beside a clean one is not "clean".
-    let read: std::collections::BTreeSet<&str> = meta.scan.iter().map(|r| r.file.as_str()).chain(gone.iter().map(String::as_str)).collect();
+    // Those of the build that is returned: `second` is there when it is the rebuilt one.
+    let (no_code, by) = if second.is_some() { (no_code2, by2) } else { (no_code1, by) };
+    meta.scanned_by = by.or(meta.scanned_by.take());
+    let read: std::collections::BTreeSet<&str> = meta.scan.iter().map(|r| &r.file).chain(&gone).chain(&no_code).map(String::as_str).collect();
     meta.unread = match crate::unread::list(&chosen.out_dir, &read) {
         Ok(u) => u,
         Err(e) => {
@@ -1212,7 +1221,7 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
             return Err(e);
         }
     };
-    if let Err(e) = reader.missed(&meta.unread) {
+    if let Err(e) = reader.missed(&meta.unread, true) {
         chosen.cleanup();
         if let Some(s) = second {
             s.cleanup();

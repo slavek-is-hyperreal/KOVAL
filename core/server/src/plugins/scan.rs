@@ -58,6 +58,10 @@ pub struct Read {
     /// Static libraries that cannot be scanned (file, reason).
     pub unread: Vec<(String, String)>,
     pub judged: Judged,
+    /// Libraries that a scanner read and that hold no code.
+    pub no_code: Vec<String>,
+    /// The scanner that ran; the server's own scan, or none, leaves it out.
+    pub by: Option<ScannedBy>,
 }
 
 /// The files of the result that a scanner must read, by their first bytes.
@@ -119,7 +123,7 @@ pub fn read(cfg: &Config, scanner: &Image, vm_id: &str, dir: &Path, flags: &[Str
         let name = path.strip_prefix(dir).ok().and_then(Path::to_str).unwrap_or_default();
         checked.proofs.get(name).cloned().unwrap_or_else(|| Err("the scanner gave no proof".to_string()))
     });
-    Ok(Read { scans: checked.scans, unread: checked.unreadable, judged })
+    Ok(Read { scans: checked.scans, unread: checked.unreadable, judged, no_code: checked.no_code, by: Some(scanner.into()) })
 }
 
 /// The last lines of a log, as one line.
@@ -147,6 +151,7 @@ struct Checked {
     scans: Vec<ScanResult>,
     /// (file, message)
     unreadable: Vec<(String, String)>,
+    no_code: Vec<String>,
     proofs: BTreeMap<String, Result<Proof, String>>,
 }
 
@@ -159,7 +164,7 @@ fn check(asked: &[AskedFile], said: Findings) -> Result<Checked, String> {
     for (a, seen) in asked.iter().zip(said.files) {
         let wrong = |what: &str| format!("what it says of {} cannot be true: {what}", clean(&a.name));
         match seen {
-            Seen::NoCode {} if a.kind == FileType::Archive => {}
+            Seen::NoCode {} if a.kind == FileType::Archive => out.no_code.push(a.name.clone()),
             Seen::NoCode {} => return Err(wrong("an x86 program without x86 code")),
             Seen::Unreadable { why } => {
                 let why = text(&why);

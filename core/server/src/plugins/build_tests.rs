@@ -20,7 +20,7 @@ const IMAGE: &str = "content of rootfs.squashfs\n";
 /// `<n>.tar`, or `1.tar`. With the file `slow` it takes long.
 const VMM: &str = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho >> \"$d/launches\"\nn=$(($(wc -l < \"$d/launches\")))\ncp rootfs.squashfs \"$d/booted$n\"; cp ctl.img \"$d/ctl$n\"\n\
 [ ! -f pass.squashfs ] || { cp pass.squashfs \"$d/pass$n\"; grep -o '\"drive_id\":\"[a-z]*\"' vm.json > \"$d/drives$n\"; }\n\
-[ ! -f \"$d/slow\" ] || exec sleep 100\nt=\"$d/$n.tar\"; [ -f \"$t\" ] || t=\"$d/1.tar\"\ncat \"$t\" > out.img\n";
+[ ! -f \"$d/slow\" ] && [ ! -f \"$d/slow$n\" ] || exec sleep 100\nt=\"$d/$n.tar\"; [ -f \"$t\" ] || t=\"$d/1.tar\"\ncat \"$t\" > out.img\n";
 
 #[path = "rust_build_tests.rs"]
 mod rust;

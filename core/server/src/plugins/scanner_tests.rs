@@ -31,7 +31,9 @@ impl Builds {
         let _ = std::fs::remove_dir_all(&guest);
         std::fs::create_dir_all(guest.join("koval-out")).unwrap();
         for (name, data) in files {
-            std::fs::write(guest.join("koval-out").join(name), data).unwrap();
+            let at = guest.join("koval-out").join(name);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, data).unwrap();
         }
         std::fs::write(guest.join("exit_code"), exit).unwrap();
         std::fs::write(guest.join("log"), "the scanner's log\n").unwrap();
@@ -227,6 +229,79 @@ fn a_file_that_nobody_read_is_named_or_stops_the_build() {
     b.url = remote(&b.w.dir.join("rust"), &[("Cargo.toml", "[package]\nname = \"fx\"\nversion = \"0.1.0\"\n"), ("Cargo.lock", "version = 3\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n"), ("src/main.rs", "fn main() {}\n")]).0;
     let d = b.run_as("standard", Config { mode: crate::sandbox::Mode::HostUnsafeDev, ..b.config.clone() });
     assert!(d.status == "failed" && d.error.contains("only builds in the Firecracker sandbox"), "{}", d.error);
+}
+
+/// The scanner answered for every file: what it could not read is then the
+/// project's settings' matter, also when the policy names the scanner.
+#[test]
+fn a_library_without_code_or_that_cannot_be_read_is_an_answer() {
+    let mut b = builds();
+    b.koval_toml("[swarog]\non_violation = \"warn\"\n");
+    b.w.enabled("doctor", "0.1.0");
+    let member = |data: &str| format!("!<arch>\n{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n{data}", "a.o/", 0, 0, 0, 100644, data.len()).into_bytes();
+    // One member with nothing in it, and one that is text.
+    let (empty, text) = (member(""), member("text"));
+    let program = std::fs::read(b.program(0)).unwrap();
+    let paths = [("lib/empty.a", b.w.dir.join("empty.a")), ("lib/text.a", b.w.dir.join("text.a")), ("prog", b.program(0))];
+    std::fs::write(&paths[0].1, &empty).unwrap();
+    std::fs::write(&paths[1].1, &text).unwrap();
+    let findings = honest(&paths.each_ref().map(|(n, p)| (*n, p.as_path())));
+    assert!(matches!(findings.files[..], [Seen::NoCode {}, Seen::Unreadable { .. }, Seen::Code { .. }]), "{findings:?}");
+    let both = serde_json::to_value(findings).unwrap();
+    b.policy(&["doctor"], false);
+    b.gives(1, &[(ANSWER_FILE, DONE.as_bytes()), ("prog", &program), ("lib/empty.a", &empty), ("lib/text.a", &text)], "0");
+    b.says(2, &both);
+    let r = b.record(&b.builds());
+    let unread = r["swarog"]["unread"]["files"].to_string();
+    assert!(unread.contains("lib/text.a") && !unread.contains("lib/empty.a"), "{r}");
+    // Every file: the empty one was read, the other was not.
+    b.policy(&["doctor"], true);
+    b.gives(3, &[(ANSWER_FILE, DONE.as_bytes()), ("prog", &program), ("lib/empty.a", &empty)], "0");
+    let mut one = both.clone();
+    one["files"].as_array_mut().unwrap().remove(1);
+    b.says(4, &one);
+    b.builds();
+    b.koval_toml("[swarog]\non_violation = \"warn\"\n");
+    b.gives(5, &[(ANSWER_FILE, DONE.as_bytes()), ("prog", &program), ("lib/empty.a", &empty), ("lib/text.a", &text)], "0");
+    b.says(6, &both);
+    b.stops("wants every file scanned that can be run or unpacked: 1 returned file(s)");
+}
+
+/// Nothing to scan: no machine starts, and the record names no scanner.
+#[test]
+fn a_scanner_that_was_not_asked_is_not_named() {
+    let b = builds();
+    b.gives(1, &[(ANSWER_FILE, DONE.as_bytes()), ("run.sh", b"#!/bin/sh\n")], "0");
+    b.w.enabled("doctor", "0.1.0");
+    let r = b.record(&b.builds());
+    assert_eq!(b.booted().len(), 1);
+    assert!(r["swarog"].get("scanned_by").is_none() && r["isa_scan"]["status"] == "not_run", "{r}");
+}
+
+/// A block of the scanner stops the scan that runs.
+#[test]
+fn a_block_stops_the_scan_that_runs() {
+    let b = builds();
+    let digest = b.w.enabled("doctor", "0.1.0");
+    std::fs::write(b.w.dir.join("slow2"), "").unwrap();
+    let job = b.add("standard");
+    let id = job.id.clone();
+    let (conn, artifacts, config) = (b.w.conn.clone(), b.w.dir.join("artifacts"), b.config.clone());
+    let build = std::thread::spawn(move || crate::worker::process_job_with(&conn, job, &artifacts, move || Ok(config)).map_err(|e| e.to_string()));
+    let started = std::time::Instant::now();
+    while b.booted().len() < 2 {
+        assert!(started.elapsed().as_secs() < 60 && !build.is_finished(), "{}", b.done(id.clone()).error);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let after = b.w.act(REMOVE, &digest, block()).unwrap();
+    assert_eq!(after.at_once, std::slice::from_ref(&id));
+    acts::stop_jobs(&locked(&b.w.conn), &after.at_once).unwrap();
+    build.join().unwrap().unwrap();
+    let d = b.done(id);
+    assert_eq!((d.status.as_str(), d.error.as_str()), ("cancelled", acts::BLOCKED));
+    assert!(started.elapsed().as_secs() < 90, "it ran to its end");
+    let left: Vec<_> = std::fs::read_dir(b.w.dir.join("jobs")).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]
