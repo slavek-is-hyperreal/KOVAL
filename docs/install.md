@@ -211,6 +211,7 @@ web server in front of Keycloak, for the receivers of webhooks and for the mail 
 | nginx with OpenSSL 3.5 or newer (Debian 13) | yes | nothing (`X25519MLKEM768` is in OpenSSL's own list), or the stricter line below |
 | nginx with an older OpenSSL (Debian 12, Ubuntu 24.04) | no, P-384 | works; do not take `secp384r1` out of `ssl_ecdh_curve`. Plan the update |
 | Caddy 2.10 or newer | yes | nothing; the stricter line below adds P-384 |
+| Caddy 2.9 | no, P-384 | works; update it |
 | Caddy 2.8 or older | no | does not work without `curves secp384r1`; update it |
 
 ```nginx
