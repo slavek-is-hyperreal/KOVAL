@@ -63,7 +63,7 @@ fn text<'a>(shown: &'a Value, lang: &str) -> &'a str {
 }
 
 fn yes_to<'a>(number: &'a str, person: Person<'a>, shown: &'a Value) -> Act<'a> {
-    Act::Approve { wish: number, person, snapshot: digest(shown), en: text(shown, "en"), pl: text(shown, "pl") }
+    Act::Approve { wish: number, person, snapshot: digest(shown), lang: "en", text: text(shown, "en") }
 }
 
 fn body(shown: &Value, proof: &str) -> Value {
@@ -106,14 +106,14 @@ async fn nothing_else_approves() {
     let shown = a.show(&n, &number).await;
     let right = yes_to(&number, me, &shown);
     let of = |act: &Act| a.key.sign_act(act, ADDRESS, now()).unwrap();
-    let Act::Approve { snapshot, en, pl, .. } = right else { unreachable!() };
+    let Act::Approve { snapshot, lang, text: en, .. } = right else { unreachable!() };
     let session = a.part.sign(&koval_provenance::proof::Request { method: "POST", path: "/x", body: [0; 48], token: [0; 48], server: ADDRESS }, now()).unwrap();
     for (why, proof, reason) in [
-        ("another text", of(&Act::Approve { wish: &number, person: me, snapshot, en: "Nothing dangerous.", pl }), "wrong_proof"),
-        ("another Polish text", of(&Act::Approve { wish: &number, person: me, snapshot, en, pl: "Nic groźnego." }), "wrong_proof"),
-        ("another snapshot", of(&Act::Approve { wish: &number, person: me, snapshot: [1; 48], en, pl }), "wrong_proof"),
-        ("another wish", of(&Act::Approve { wish: "000000", person: me, snapshot, en, pl }), "wrong_proof"),
-        ("in the name of somebody else", of(&Act::Approve { wish: &number, person: Person { subject: "mallory", ..me }, snapshot, en, pl }), "wrong_proof"),
+        ("another text", of(&Act::Approve { wish: &number, person: me, snapshot, lang, text: "Nothing dangerous." }), "wrong_proof"),
+        ("the text as one of the other language", of(&Act::Approve { wish: &number, person: me, snapshot, lang: "pl", text: en }), "wrong_proof"),
+        ("another snapshot", of(&Act::Approve { wish: &number, person: me, snapshot: [1; 48], lang, text: en }), "wrong_proof"),
+        ("another wish", of(&Act::Approve { wish: "000000", person: me, snapshot, lang, text: en }), "wrong_proof"),
+        ("in the name of somebody else", of(&Act::Approve { wish: &number, person: Person { subject: "mallory", ..me }, snapshot, lang, text: en }), "wrong_proof"),
         ("showing", of(&Act::ShowText { wish: &number, person: me }), "wrong_proof"),
         ("refusing", of(&Act::Refuse { wish: &number, person: me }), "wrong_proof"),
         ("for another server", a.key.sign_act(&right, "https://other.example", now()).unwrap(), "wrong_proof"),
@@ -243,6 +243,21 @@ async fn a_proof_leaves_its_time() {
     let (until, used) = kept(&conn);
     assert!(until > begun && used >= begun, "{until} {used} {begun}");
 }
+
+/// Whoever reads Polish signs the Polish text, once like the English one.
+#[tokio::test]
+async fn the_text_is_signed_in_the_language_it_was_read_in() {
+    let n = net().await;
+    let (a, eva) = (anna(&n, Level::Full).await, blocked(&n).await);
+    let number = a.ask(&n, "rights.grant", eva).await;
+    let shown = a.show(&n, &number).await;
+    let act = Act::Approve { wish: &number, person: Person { issuer: &n.idp.issuer, subject: "anna" }, snapshot: digest(&shown), lang: "pl", text: text(&shown, "pl") };
+    let proof = a.key.sign_act(&act, ADDRESS, now()).unwrap();
+    assert_eq!(a.post(&n, &format!("/acts/{number}/approve"), body(&shown, &proof)).await.0, 200);
+    assert!(works(&n, eva));
+    assert_eq!(a.post(&n, &format!("/acts/{number}/approve"), body(&shown, &proof)).await.0, 403, "the proof is used up");
+}
+
 /// `DELETE /admin/tokens/{id}` is no second way to what `admin.lock` does.
 #[tokio::test]
 async fn an_administrator_with_a_computer_is_blocked_only_by_the_act() {

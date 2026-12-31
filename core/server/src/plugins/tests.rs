@@ -1423,7 +1423,9 @@ fn holds(w: &mut World, kinds: &[(&str, usize)]) {
 }
 
 fn consent_text(w: &World, digest: &str) -> String {
-    english(&w.look(&acts::form(PLUGIN, digest, &consent()).unwrap()).unwrap())
+    let text = english(&w.look(&acts::form(PLUGIN, digest, &consent()).unwrap()).unwrap());
+    assert!(koval_lang::plain::is_seen_whole(&text), "nobody could approve it: {text:?}");
+    text
 }
 
 #[test]

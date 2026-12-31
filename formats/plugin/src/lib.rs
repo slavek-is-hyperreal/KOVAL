@@ -29,7 +29,6 @@ mod po;
 pub mod protocol;
 pub mod publisher;
 pub mod text;
-mod unicode;
 pub mod zip;
 
 pub use koval_lang::{current, Text};

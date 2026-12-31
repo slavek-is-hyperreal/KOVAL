@@ -67,7 +67,8 @@ koval approve 482913 --refuse
 koval approve 482913 --not-mine    # you did not ask: everything of that program ends, and it cannot ask you for a day
 ```
 
-`koval approve` takes the text from the server itself and signs exactly what it has shown, in both languages. Read it: which
+`koval approve` takes the text from the server itself and signs exactly what it has shown, in the language in which
+it has shown it. A text with characters that cannot be seen is neither shown nor signed. Read it: which
 act, about whom, what cannot be undone. The word stands in the question and changes with the text. Enter alone does nothing.
 It asks for the password each time, also after `koval unlock`, so a program that uses your open part cannot approve anything.
 

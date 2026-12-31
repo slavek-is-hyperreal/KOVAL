@@ -259,9 +259,10 @@ pub enum Act<'a> {
         person: Person<'a>,
         /// SHA-384 of the snapshot the texts were made from.
         snapshot: [u8; 48],
-        /// The whole texts as they were received and shown.
-        en: &'a str,
-        pl: &'a str,
+        /// The language in which the person read the text: `en` or `pl`.
+        lang: &'a str,
+        /// The whole text, as it was received and shown in that language.
+        text: &'a str,
     },
     /// Shows the text of one wish; approves nothing.
     ShowText { wish: &'a str, person: Person<'a> },
@@ -281,7 +282,7 @@ impl Act<'_> {
         let short = |s: &str| (1..=MAX_SERVER).contains(&s.len());
         let who = |p: &Person| short(p.issuer) && short(p.subject);
         match self {
-            Act::Approve { wish, person, en, pl, .. } => short(wish) && who(person) && [en, pl].iter().all(|t| (1..=MAX_SHOWN).contains(&t.len())),
+            Act::Approve { wish, person, lang, text, .. } => short(wish) && who(person) && short(lang) && (1..=MAX_SHOWN).contains(&text.len()),
             Act::ShowText { wish, person } | Act::Refuse { wish, person } | Act::Disown { wish, person } => short(wish) && who(person),
             Act::OpenPart { person, .. } => who(person),
             Act::Enrol { person, name } => who(person) && short(name),
@@ -290,8 +291,8 @@ impl Act<'_> {
 
     fn message(&self, key: &KeyId, time: i64, nonce: &Nonce, server: &str) -> Vec<u8> {
         let (kind, all) = match self {
-            Act::Approve { wish, person, snapshot, en, pl } => {
-                ("approve", fields(&[wish.as_bytes(), person.issuer.as_bytes(), person.subject.as_bytes(), snapshot, en.as_bytes(), pl.as_bytes()]))
+            Act::Approve { wish, person, snapshot, lang, text } => {
+                ("approve", fields(&[wish.as_bytes(), person.issuer.as_bytes(), person.subject.as_bytes(), snapshot, lang.as_bytes(), text.as_bytes()]))
             }
             Act::ShowText { wish, person } => ("show", fields(&[wish.as_bytes(), person.issuer.as_bytes(), person.subject.as_bytes()])),
             Act::Refuse { wish, person } => ("refuse", fields(&[wish.as_bytes(), person.issuer.as_bytes(), person.subject.as_bytes()])),
