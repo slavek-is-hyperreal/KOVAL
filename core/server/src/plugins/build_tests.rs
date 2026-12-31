@@ -717,7 +717,10 @@ fn a_real_vm_ends_what_the_project_left_running() {
         let goes_on = "#!/bin/sh\nwhile :; do echo $1 > /run/meta/exit_code; cp /run/in/src/answer.json /run/in/koval-out/.koval-answer.json; done\n";
         let make = format!("all: prog\n\tcp prog /run/in/koval-out/\n\techo LAST WORDS\n\tsetsid sh goes-on.sh {code} > /dev/null 2>&1 & sleep 1\n\t{last}\n");
         b.url = remote(&b.w.dir.join(format!("left{n}")), &[("Makefile", &make), ("prog.c", "int main(void) { return 0; }\n"), ("goes-on.sh", goes_on), ("answer.json", answer)]).0;
-        let d = b.run();
+        // Named, the ordinary target is what a build without one is for.
+        let mut job = b.add("standard");
+        job.target = Some(crate::ctarget::X86_64.into());
+        let d = b.run_job(job, b.config.clone());
         let log = b.ask("GET", &format!("/build/{}/log", d.id)).1;
         assert!(log.contains("LAST WORDS"), "{log}");
         d
