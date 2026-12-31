@@ -385,6 +385,21 @@ async fn everybody_removes_their_own_computer() {
     assert_eq!(n.count("SELECT COUNT(*) FROM factors WHERE removed_at IS NULL"), 0);
 }
 
+/// What was noted in a change that was taken back is noted again.
+#[tokio::test]
+async fn a_time_that_was_not_kept_is_written_again() {
+    let n = net().await;
+    let (parts, conn) = (crate::parts::Parts::started_at(now() - 1000), n.conn.lock().unwrap());
+    let kept = || conn.query_row("SELECT CAST(value AS INTEGER) FROM server_facts WHERE name = 'proofs_until'", [], |r| r.get::<_, i64>(0)).unwrap_or(0);
+    let at = now();
+    let tx = conn.unchecked_transaction().unwrap();
+    parts.note_time(&tx, at).unwrap();
+    tx.rollback().unwrap();
+    assert!(kept() < at);
+    parts.note_time(&conn, at + 1).unwrap();
+    assert!(kept() > at);
+}
+
 /// A start forgets which proofs were taken, but not until when: also with a
 /// clock that was set back in between none is taken twice.
 #[tokio::test]
