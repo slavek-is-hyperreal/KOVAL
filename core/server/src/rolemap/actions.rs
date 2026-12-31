@@ -111,7 +111,8 @@ pub const ACTIONS: &[Action] = &[
     row("pair.revoke", O, BUILDERS, false),
     // The design marks admin without saying which of the two scopes: the lower.
     row("factor.read", OA, ADMIN_OWN, false),
-    row("factor.remove", O, ADMIN_OWN, false),
+    // Whoever may add one (`self.read`) may take it away.
+    row("factor.remove", O, EVERYBODY, false),
     row("notice.write", O, ADMIN_OWN, false),
     row("invite.write", A, ADMIN_ALL, false),
     row("audit.read", A, ADMIN_ALL, false),

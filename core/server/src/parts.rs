@@ -142,7 +142,11 @@ impl Parts {
         let mut until = self.taken_until.lock().unwrap_or_else(|e| e.into_inner());
         if now > *until {
             conn.execute("INSERT OR REPLACE INTO server_facts (name, value) VALUES ('proofs_until', ?1)", [(now + AHEAD_S).to_string()])?;
-            *until = now + AHEAD_S;
+            // Inside a transaction it is not kept yet, and may be taken back:
+            // the next one writes it again.
+            if conn.is_autocommit() {
+                *until = now + AHEAD_S;
+            }
         }
         Ok(())
     }

@@ -87,6 +87,8 @@ These need a proof by the program's own key; for every other program they answer
 
 `proof` is `{"phone": "123456"}` or `{"computer": "koval1-act.…"}`.
 
+- **The proof of an approval** (`approve`) holds the language and the text in it that the person has read, `en` or `pl`, as the server
+  sent it. The server takes either. Do not let a person sign a text that you had to clean before you could show it.
 - **Show `text` whole and add none of your own**, but for `address`: where the request came from. It stands beside the text because it is
   deleted after 30 days, and the text of an approved act is kept. The person types `word`, such as `account 17 7K2M`; then comes a **new** proof.
   What opened the text, or the administrator's part, never approves.

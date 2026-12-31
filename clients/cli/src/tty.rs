@@ -32,6 +32,12 @@ impl Terminal {
         std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").map(|tty| Terminal(tty, PATIENCE)).map_err(|_| no_person())
     }
 
+    /// Writes into a file instead.
+    #[cfg(test)]
+    pub fn into_file(file: std::fs::File) -> Terminal {
+        Terminal(file, PATIENCE)
+    }
+
     pub fn say(&mut self, line: &str) {
         use std::io::Write as _;
         let _ = writeln!(self.0, "{line}");

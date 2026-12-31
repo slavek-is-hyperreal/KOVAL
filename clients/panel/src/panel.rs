@@ -388,12 +388,12 @@ impl Panel {
 
     async fn show_list(self: &Arc<Self>, s: &Arc<Session>, load: bool) -> Res<Patch> {
         let nav = s.inner.lock().unwrap().nav;
-        if load {
-            self.load_jobs(s).await?;
-        }
+        let loaded = if load { self.load_jobs(s).await } else { Ok(()) };
+        // Neither the list nor its error belongs on another screen.
         if s.inner.lock().unwrap().nav != nav {
             return Ok(Patch::new());
         }
+        loaded?;
         s.inner.lock().unwrap().account.leave();
         self.follow(s, self.clone().follow_list(s.clone()));
         let mut p = view::cleared();
@@ -449,10 +449,11 @@ impl Panel {
         let mut p = view::cleared();
         p.extend(LogTail::default().patch());
         p.extend(patch! { "screen" => "build", "log_note" => "Loading..." });
-        p.extend(self.status_patch(s, &job).await?.0);
+        let status = self.status_patch(s, &job).await;
         if s.inner.lock().unwrap().nav != nav {
             return Ok(Patch::new());
         }
+        p.extend(status?.0);
         s.inner.lock().unwrap().open = Some(job.clone());
         // pushed and not returned: the log pushes of the new task must come after it
         if self.push(s, &p).await {

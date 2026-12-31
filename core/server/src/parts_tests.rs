@@ -369,6 +369,63 @@ async fn a_computer_is_removed_by_its_person_with_an_open_part() {
     assert_eq!(signed(&n, &part, "DELETE", &format!("/factors/{evas_id}"), &eva, "").await.0, 204);
 }
 
+/// An administrator who has not used their computer for 30 days may be gone:
+/// they do not count as the one who remains, and lose nothing.
+#[tokio::test]
+async fn who_was_not_here_for_a_month_does_not_remain() {
+    let n = net().await;
+    let (annas, evas) = (computer(&n, "anna").await, computer(&n, "eva").await);
+    let anna = admin(&n, "anna");
+    let part = open(&n, &annas, "anna", Level::Full).await;
+    let id = n.count(&format!("SELECT id FROM factors WHERE person = {}", n.row("anna")));
+    let long_ago = |days: i64| {
+        let (at, eva) = (now() - days * 86_400, n.row("eva") as i64);
+        n.conn.lock().unwrap().execute("UPDATE factors SET made_at = ?1, used_at = ?1 WHERE person = ?2", [at, eva]).unwrap();
+    };
+    long_ago(31);
+    let remove = async || signed(&n, &part, "DELETE", &format!("/factors/{id}"), &anna, "").await;
+    let (status, no) = remove().await;
+    assert_eq!((status, no["reason"].as_str()), (409, Some("last")), "{no}");
+    // Eva's computer still works, and with its use she is there again.
+    open(&n, &evas, "eva", Level::Full).await;
+    assert_eq!(remove().await.0, 204);
+    // Never used, but added lately.
+    long_ago(29);
+    let eva = n.row("eva") as i64;
+    assert!(crate::factors::in_use(&n.conn.lock().unwrap(), eva, ADDRESS).unwrap());
+}
+
+/// Whoever may add a computer may remove it: a lost one, also without being an
+/// administrator.
+#[tokio::test]
+async fn everybody_removes_their_own_computer() {
+    let n = net().await;
+    let (ola, key) = (n.token("ola", &["koval-build"]), FactorKey::generate().unwrap());
+    let body = n.body("ola", &key, &n.code("ola"), ADDRESS, now());
+    assert_eq!(n.send("POST", "/factors/computers", &ola, body).await.0, 201);
+    let (part, body) = opening(&n, &key, "ola", Level::Full, now());
+    assert_eq!(n.send("POST", "/parts", &ola, body).await.0, 201);
+    let id = n.count("SELECT id FROM factors");
+    assert_eq!(n.send("DELETE", &format!("/factors/{id}"), &ola, Value::Null).await.0, 403, "not with the sign-in alone");
+    assert_eq!(signed(&n, &part, "DELETE", &format!("/factors/{id}"), &ola, "").await.0, 204);
+    assert_eq!(n.count("SELECT COUNT(*) FROM factors WHERE removed_at IS NULL"), 0);
+}
+
+/// What was noted in a change that was taken back is noted again.
+#[tokio::test]
+async fn a_time_that_was_not_kept_is_written_again() {
+    let n = net().await;
+    let (parts, conn) = (crate::parts::Parts::started_at(now() - 1000), n.conn.lock().unwrap());
+    let kept = || conn.query_row("SELECT CAST(value AS INTEGER) FROM server_facts WHERE name = 'proofs_until'", [], |r| r.get::<_, i64>(0)).unwrap_or(0);
+    let at = now();
+    let tx = conn.unchecked_transaction().unwrap();
+    parts.note_time(&tx, at).unwrap();
+    tx.rollback().unwrap();
+    assert!(kept() < at);
+    parts.note_time(&conn, at + 1).unwrap();
+    assert!(kept() > at);
+}
+
 /// A start forgets which proofs were taken, but not until when: also with a
 /// clock that was set back in between none is taken twice.
 #[tokio::test]
@@ -522,6 +579,8 @@ async fn blocking_closes_the_part() {
     let part = open(&n, &computer(&n, "anna").await, "anna", Level::Full).await;
     let evas = open(&n, &computer(&n, "eva").await, "eva", Level::Full).await;
     let (anna, eva, row) = (admin(&n, "anna"), admin(&n, "eva"), n.row("anna"));
+    // Not an administrator any more: such an account is blocked without an act.
+    n.conn.lock().unwrap().execute("UPDATE act_people SET admin = 0 WHERE person = ?1", [row as i64]).unwrap();
     assert_eq!(signed(&n, &evas, "DELETE", &format!("/admin/tokens/{row}"), &eva, "").await.0, 204);
     assert_eq!(signed(&n, &evas, "POST", &format!("/admin/tokens/{row}/restore"), &eva, "").await.0, 204);
     assert_eq!(signed(&n, &part, "GET", "/acts", &anna, "").await.1["reason"], "part");

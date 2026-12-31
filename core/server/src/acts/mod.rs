@@ -430,7 +430,7 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// No other writer in between, from the first look on.
-fn begin(conn: &Connection) -> Result<Transaction<'_>, rusqlite::Error> {
+pub(crate) fn begin(conn: &Connection) -> Result<Transaction<'_>, rusqlite::Error> {
     Transaction::new_unchecked(conn, TransactionBehavior::Immediate)
 }
 

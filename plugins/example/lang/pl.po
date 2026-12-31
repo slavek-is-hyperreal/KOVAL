@@ -47,3 +47,6 @@ msgstr "{file} nie jest tekstem UTF-8"
 
 msgid "the compiler refused the translated program"
 msgstr "kompilator odrzucił przetłumaczony program"
+
+msgid "runs the program of this plugin"
+msgstr "uruchamia program tej wtyczki"

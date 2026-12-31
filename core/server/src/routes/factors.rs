@@ -68,7 +68,7 @@ fn refused(state: &AppState, caller: &Caller, door: Door, room: Room, why: No) -
         }
         No::TooMany => return no(StatusCode::CONFLICT, "too_many", "You have ten computers here; remove one first."),
         No::NotFound => return no(StatusCode::NOT_FOUND, "not_found", "You have no second factor with this number."),
-        No::Last => return no(StatusCode::CONFLICT, "last", "This is the last second factor of the last administrator: add another one first."),
+        No::Last => return no(StatusCode::CONFLICT, "last", "This is the last second factor of the last administrator who has used one in the last 30 days: add another one first."),
         No::KnownKey => return no(StatusCode::CONFLICT, "known_key", "This key was added before; make a new one."),
         No::Wait(s) => return waiting(s),
         No::Clock { ahead } => (Why::WrongProof, clock(ahead)),

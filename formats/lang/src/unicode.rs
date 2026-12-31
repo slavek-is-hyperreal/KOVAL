@@ -2,9 +2,16 @@
 //! `unicodedata`): general categories, and the default ignorable and blank
 //! characters that the categories do not tell.
 
+/// Whether `c` is in one of the tables, which are in order.
+pub fn within(table: &[(u32, u32)], c: char) -> bool {
+    let c = u32::from(c);
+    let i = table.partition_point(|&(_, end)| end < c);
+    table.get(i).is_some_and(|&(start, _)| start <= c)
+}
+
 /// Controls, format characters, line and paragraph separators, private use,
 /// noncharacters, default ignorables and blank look-alikes.
-pub(crate) const INVISIBLE: &[(u32, u32)] = &[
+pub const INVISIBLE: &[(u32, u32)] = &[
     (0x0000, 0x001F),
     (0x007F, 0x009F),
     (0x00AD, 0x00AD),
@@ -54,7 +61,7 @@ pub(crate) const INVISIBLE: &[(u32, u32)] = &[
 ];
 
 /// Combining marks (general category M).
-pub(crate) const MARKS: &[(u32, u32)] = &[
+pub const MARKS: &[(u32, u32)] = &[
     (0x0300, 0x034E),
     (0x0350, 0x036F),
     (0x0483, 0x0489),

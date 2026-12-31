@@ -20,7 +20,20 @@ pub fn invisible(c: char) -> bool {
 /// lines.
 const MARKS: usize = 2;
 
-/// `s` with at most two combining marks on a letter, and, when something in it
+/// Of the scripts beyond Latin, Greek, Cyrillic, Hebrew and Arabic, where
+/// vowels and tones are marks too.
+const MORE_MARKS: usize = 4;
+
+/// How many marks, this one the last, a letter may carry.
+fn most_marks(c: char) -> usize {
+    if is_mark(c) { MARKS } else { MORE_MARKS }
+}
+
+fn marks_with(c: char, before: usize) -> usize {
+    if crate::unicode::within(crate::unicode::MARKS, c) { before + 1 } else { 0 }
+}
+
+/// `s` with few combining marks on a letter (two, in some scripts four), and, when something in it
 /// is written from the right, between a first strong isolate and its end
 /// (Unicode Standard Annex 9, 2.6): it keeps its order inside and turns nothing
 /// round outside. The last step before a text is shown: [`hides`] knows these
@@ -28,13 +41,33 @@ const MARKS: usize = 2;
 pub fn contained(s: &str) -> String {
     let (mut out, mut marks, mut turns) = (String::with_capacity(s.len()), 0, false);
     for c in s.chars() {
-        marks = if is_mark(c) { marks + 1 } else { 0 };
-        if marks <= MARKS {
+        marks = marks_with(c, marks);
+        if marks <= most_marks(c) {
             out.push(c);
         }
         turns |= is_right_to_left(c);
     }
     if turns { format!("\u{2068}{out}\u{2069}") } else { out }
+}
+
+/// Whether a person who sees `s` on a screen has seen all of it, in its order:
+/// for a text that is signed. Lines may end; what is written from the right
+/// stands within one line between the two signs of [`contained`]; nothing
+/// hides, and no letter carries a pile of marks.
+pub fn is_seen_whole(s: &str) -> bool {
+    s.split('\n').all(|line| {
+        let (mut inside, mut marks) = (false, 0);
+        for c in line.chars() {
+            marks = marks_with(c, marks);
+            match c {
+                '\u{2068}' if !inside => inside = true,
+                '\u{2069}' if inside => inside = false,
+                c if invisible(c) || marks > most_marks(c) || (is_right_to_left(c) && !inside) => return false,
+                _ => {}
+            }
+        }
+        !inside
+    })
 }
 
 /// Combining marks of the general blocks, and those of Hebrew and Arabic.
@@ -83,9 +116,9 @@ mod tests {
     /// know what hides asks [`hides`] or [`invisible`].
     #[test]
     fn no_other_file_has_a_list_of_its_own() {
-        // The table of the plugin format is made from the Unicode data and
+        // The table for the plugin format is made from the Unicode data and
         // holds more (its test compares the two).
-        const KNOWN: [&str; 2] = ["formats/lang/src/plain.rs", "formats/plugin/src/unicode.rs"];
+        const KNOWN: [&str; 2] = ["formats/lang/src/plain.rs", "formats/lang/src/unicode.rs"];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut dirs: Vec<_> = ["core", "formats", "clients"].iter().map(|d| root.join(d)).collect();
         let (mut read, mut found) = (0, Vec::new());
@@ -126,6 +159,26 @@ mod tests {
         assert_eq!(contained("zażółć ñ"), "zażółć ñ");
         assert_eq!(contained("a\u{300}\u{301}\u{302}\u{303}b\u{300}"), "a\u{300}\u{301}b\u{300}");
         assert_eq!(contained("x\u{5d0}"), "\u{2068}x\u{5d0}\u{2069}");
+        // Real words, and a pile of the same marks.
+        for word in ["ที่นี่", "हिन्दी", "བརྒྱུད"] {
+            assert_eq!(contained(word), word);
+        }
+        assert_eq!(contained(&format!("\u{e01}{}", "\u{e47}".repeat(20))), format!("\u{e01}{}", "\u{e47}".repeat(4)));
         assert_eq!(contained(&format!("\u{628}{}", "\u{64b}".repeat(9))), "\u{2068}\u{628}\u{64b}\u{64b}\u{2069}");
+    }
+
+    #[test]
+    fn what_is_signed_is_seen_whole() {
+        for good in ["", "Block account 17: \"ola\".\nZażółć gęślą jaźń ✓", "a \u{2068}\u{5d0}\u{5d1} 12\u{2069} b\n\u{2068}\u{5d0}\u{2069}"] {
+            assert!(is_seen_whole(good), "{good:?}");
+        }
+        for bad in [
+            "a\u{200b}b", "a\tb", "a\r\nb", "\u{1b}[2J", "\u{202e}abc", "\u{5d0} 12", "\u{2068}\u{5d0}", "\u{5d0}\u{2069}", "\u{2068}\u{5d0}\n\u{2069}", "\u{2068}\u{2068}\u{5d0}\u{2069}\u{2069}",
+            "\u{2067}a\u{2069}", "a\u{300}\u{300}\u{300}",
+        ] {
+            assert!(!is_seen_whole(bad), "{bad:?}");
+        }
+        // What the server makes of a stranger's words is seen whole.
+        assert!(is_seen_whole(&contained(&format!("\u{5d0} 1{}", "\u{5b0}".repeat(9)))));
     }
 }

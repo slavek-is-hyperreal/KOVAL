@@ -163,6 +163,8 @@ warning, and it is not cached.
 - The job is written down as one of this plugin, so a block stops it, and its
   result is not given out or reused afterwards. The plugin's digest is in the
   cache key and in the [signed statement](provenance.md).
+- The policy is asked again before the result is kept. One that was made stricter meanwhile holds: the build fails with
+  `KV-B0013`, and nothing of it is signed or cached.
 - Off or blocked, it does not quietly give way to the server's own image: builds
   of the language fail with `KV-B0013` until a version is authorized or this one
   is removed. Then the server's own image is used again. A version that an
@@ -195,13 +197,15 @@ warning, and it is not cached.
 - **A language with an id of its own** gets its flags and dependencies in one of
   the two ways that KOVAL has: `"flags": "cflags"` with `"fetch": "none"`, or
   `"flags": "rustflags"` with `"fetch": "cargo"`, for 64-bit and 32-bit x86 or the
-  targets of Rust. Others are refused, and so is one of the second kind that
+  targets of Rust (the list in `core/server/src/targets.rs`). A target beyond that list is refused also when a manifest names
+  it: KOVAL has no flags and no checks for it. Others are refused, and so is one of the second kind that
   names another file than `Cargo.toml` or has options. `plugins/example` is the smallest one: a
   program of 60 lines and a manifest.
 
 **Making the plugins `c` and `rust`.** `plugins/c/build.sh` and
 `plugins/rust/build.sh` take a finished image, add the program and pack it
-(`formats/plugin/tools/build.sh`); they need no network and no root. Then sign the
+(`formats/plugin/tools/build.sh`); they need no network and no root. `data/tools.json` in the package says what the
+main tools are for, `data/packages.txt` lists every package of the image. Then sign the
 package, import it and ask for consent. Until somebody consents, the language is
 built as before with `KOVAL_FC_ROOTFS_C` or `KOVAL_FC_ROOTFS`, and so it is again
 when the plugin is removed.

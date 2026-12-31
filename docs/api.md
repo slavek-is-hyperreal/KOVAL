@@ -205,6 +205,7 @@ Triggers a new background compilation job using a target hardware profile suppli
 - **package** (String, Optional): Rust only; C/C++ projects ignore it. The package to build, by its `name` (`cargo build -p`): normally the root package or a member of the workspace. Its programs are returned. A name that the project's `Cargo.lock` does not have fails the build (`KV-B0001`, also in `POST /plan`); without a readable lock cargo refuses it at build time instead. For the `features` of `koval.toml` see [koval-toml.md](koval-toml.md#cargotoml-feature-declarations).
 - **binary** (String, Optional): The name of one program to build (e.g. `"server"`). With `package`, that program of that package. Without `package`, cargo looks for it where `cargo build` at the root would: in a workspace with a root package that is the root package only (unless `default-members` says otherwise), so name the package too for a member's program. If both fields are omitted or `null`, a workspace without a root package is built as a whole, and otherwise what `cargo build` builds at the root.
 - **target** (String, Optional): The cross-compilation target triple. Supported triples are:
+  - `x86_64-unknown-linux-gnu` (what a build without `target` is for, named; it counts as another request in the cache)
   - `aarch64-unknown-linux-gnu`
   - `armv7-unknown-linux-gnueabihf`
   - `x86_64-unknown-linux-musl`
@@ -772,7 +773,7 @@ twenty parts a minute.
 |---|---|---|
 | `GET /factors` | `self.read` (`koval-read`) | `address` and `identity`: in every proof this server is named `address#identity`; `person`: `issuer` and `subject` as proofs name you; `factors`: your own |
 | `POST /factors/computers` | `self.read`, only with a sign-in of the client `koval-cli` | **201** with the `id` of the new factor |
-| `DELETE /factors/{id}` | `factor.remove` (`koval-admin`), signed by a part opened as `full` | **204**. One of your own; **404** for any other; **409** `last`: the last factor of the last administrator |
+| `DELETE /factors/{id}` | `factor.remove` (`koval-read`), signed by a part opened as `full` | **204**. One of your own; **404** for any other; **409** `last`: the last factor of the last administrator who has used one in the last 30 days |
 | `POST /parts` | `self.read`, only with a sign-in of the client `koval-cli` | **201** with `level`, `until`, `idle` (seconds): the administrator's part is open for a fresh key |
 | `DELETE /parts` | a request signed by the part | **204**: this part is closed |
 
@@ -1029,6 +1030,9 @@ These jobs have `error_msg` `KV-C0001: cancelled: the account that asked for it 
 - **401 Unauthorized**: Missing or invalid authentication token.
 - **403 Forbidden**: Access denied — Administrator privileges required.
 - **404 Not Found** (`KV-N0001`): No row with this id.
+- **409 Conflict** (`KV-U0004`), nothing was done; `text` says it in both languages, `reason` is
+  `admin_lock` (an administrator with an added computer: ask for the act [`admin.lock`](frontends.md)),
+  `last` (the last administrator) or `program` (a service account does not block administrators). Break-glass blocks them all.
 
 ##### Example Command
 ```bash

@@ -71,6 +71,7 @@ RUSTFLAGS="-C target-feature=+sse3,+ssse3,+sse4.1,+sse4.2,+popcnt,+avx,+f16c,+ae
 
 - **What is applied.** Only features that the probe reports and that are on an allow-list: sse3, ssse3, sse4.1, sse4.2, popcnt, avx, avx2, fma, f16c, bmi1, bmi2, lzcnt, movbe, aes, pclmulqdq, sha, avx512f/bw/cd/dq/vl on x86; neon, crc, aes, sha2, dotprod on aarch64. Unknown flags are ignored, and a feature whose prerequisite is missing (for example `avx2` without `avx`) is dropped. `-C target-cpu=native` is never used, because the build host is not the target machine.
 - **Architecture.** The profile's architecture is inferred from its flags and must match the job's `target` triple (a job without `target` is built for the build host's architecture). Building `aarch64-unknown-linux-gnu` from an x86 profile gets no default flags.
+- **The project's own cargo configuration.** cargo takes flags from one place only. When KOVAL gives any, `rustflags` in the project's `.cargo/config.toml` have no effect; when it gives none (`hardware = false` or a target of another architecture, and no rule with `rustflags`), cargo uses those of the project. `koval plan` says in `warnings` which of the two it is.
 - **Order.** The defaults come first and the project's own `rustflags` rules are appended after them, so the project's flags win.
 - **Opt out.** Add this to `koval.toml` to build without the defaults:
 

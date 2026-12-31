@@ -250,6 +250,7 @@ Open `core/server/src/targets.rs` and add the triple to `SUPPORTED_TARGETS`:
 
 ```rust
 pub const SUPPORTED_TARGETS: &[&str] = &[
+    "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
     "armv7-unknown-linux-gnueabihf",
     "x86_64-unknown-linux-musl",
@@ -337,6 +338,7 @@ the `400 Bad Request` validation path — no route changes are needed.
 | `i686-unknown-linux-gnu` | x86 (32-bit), C/C++ projects | The same machines; Rust jobs are built for the musl target | none (the toolchain is in the C/C++ guest image) |
 | `arm-unknown-linux-gnueabihf` | ARM32 (ARMv6 hard float) | Raspberry Pi 1, Raspberry Pi Zero (ARMv6) | `gcc-arm-linux-gnueabihf` |
 | `wasm32-unknown-unknown` | WebAssembly | Browser and runtime modules | none (installed in the guest image only) |
+| `x86_64-unknown-linux-gnu` | x86_64 | What a build without a target is for, named | *(no cross-linker needed)* |
 | *(none)* | native | Build box architecture | *(no cross-linker needed)* |
 
 ---

@@ -362,7 +362,8 @@ impl Panel {
         if e.code == ErrorCode::Unauthorized {
             return self.failed(s, e);
         }
-        patch! { "error" => clean(&format!("{what}: {} ({})", e.message, e.code.code()), 200) }
+        // Room for a refusal that names the command to use instead.
+        patch! { "error" => clean(&format!("{what}: {} ({})", e.message, e.code.code()), 300) }
     }
 
     /// No account screen for this login: the entry goes too.
@@ -429,7 +430,7 @@ impl Panel {
         if s.nav() != nav {
             let Err(e) = got else { return Patch::new() };
             let what = if restore { "The account was not restored" } else { "The account was NOT blocked" };
-            s.inner.lock().unwrap().account.notice = Some(format!("{what}: {}", clean(&e.message, 100)));
+            s.inner.lock().unwrap().account.notice = Some(format!("{what}: {}", clean(&e.message, 250)));
             return self.late(s, what, &e);
         }
         match got {

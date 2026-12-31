@@ -112,6 +112,18 @@ impl Image {
         self.store.file(&self.digest, self.index)
     }
 
+    /// The SHA-384 that this file has by the manifest.
+    pub fn sha384(&self, conn: &Mutex<Connection>) -> Result<String, Stop> {
+        let papers = tables::papers(&locked(conn), &self.digest)?;
+        let manifest = Manifest::parse(&papers.0).map_err(Refused::from)?;
+        manifest.files.get(self.index).map(|f| f.sha384.clone()).ok_or_else(|| Refused::NotFound.into())
+    }
+
+    /// The file in the store is not that of the manifest.
+    pub fn spoiled(&self, conn: &Mutex<Connection>) -> Result<(), Stop> {
+        Ok(run::modified(&locked(conn), &self.digest, crate::clock::unix_now())?)
+    }
+
     /// The disk of an enabled compiler pass, for tests.
     #[cfg(test)]
     pub(super) fn of_drive(conn: &Mutex<Connection>, store: &Arc<Store>, digest: &str) -> Image {
@@ -143,6 +155,31 @@ pub struct Scanning {
     pub required: bool,
     /// The policy wants every file read that can be run or unpacked.
     pub every_file: bool,
+}
+
+/// What the policy asks of every build, as it was when a job was planned.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Demands {
+    scanners: Vec<String>,
+    every_file: bool,
+}
+
+pub fn demands(conn: &Connection) -> Result<Demands, Stop> {
+    let policy = tables::policy(conn)?;
+    Ok(Demands { scanners: policy.scanners, every_file: policy.every_file_scanned })
+}
+
+impl Demands {
+    /// Asked at the commit of a job: a policy that was approved while it was
+    /// built holds for it too. One that asks for less changes nothing. (Which
+    /// plugin builds is another matter: a job that began goes on with its own.)
+    pub fn still_enough(&self, conn: &Connection) -> Result<(), Stop> {
+        let now = demands(conn)?;
+        if now.scanners.iter().any(|s| !self.scanners.contains(s)) || (now.every_file && !self.every_file) {
+            return Err(say("the policy of this server was made stricter while this was built, and the result was not kept: build again"));
+        }
+        Ok(())
+    }
 }
 
 impl Scanning {

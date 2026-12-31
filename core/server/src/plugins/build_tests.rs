@@ -17,10 +17,11 @@ use tower::util::ServiceExt;
 const IMAGE: &str = "content of rootfs.squashfs\n";
 
 /// Start number `n` keeps its root image as `booted<n>` and gives back
-/// `<n>.tar`, or `1.tar`. With the file `slow` it takes long.
+/// `<n>.tar`, or `1.tar`. With the file `slow` it takes long, and as long as
+/// there is a file `hold` it waits.
 const VMM: &str = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho >> \"$d/launches\"\nn=$(($(wc -l < \"$d/launches\")))\ncp rootfs.squashfs \"$d/booted$n\"; cp ctl.img \"$d/ctl$n\"\n\
 [ ! -f pass.squashfs ] || { cp pass.squashfs \"$d/pass$n\"; grep -o '\"drive_id\":\"[a-z]*\"' vm.json > \"$d/drives$n\"; }\n\
-[ ! -f \"$d/slow\" ] && [ ! -f \"$d/slow$n\" ] || exec sleep 100\nt=\"$d/$n.tar\"; [ -f \"$t\" ] || t=\"$d/1.tar\"\ncat \"$t\" > out.img\n";
+[ ! -f \"$d/slow\" ] && [ ! -f \"$d/slow$n\" ] || exec sleep 100\nwhile [ -f \"$d/hold\" ]; do sleep 0.1; done\nt=\"$d/$n.tar\"; [ -f \"$t\" ] || t=\"$d/1.tar\"\ncat \"$t\" > out.img\n";
 
 #[path = "rust_build_tests.rs"]
 mod rust;
@@ -343,6 +344,69 @@ fn a_block_stops_the_build_that_runs() {
     assert!(started.elapsed().as_secs() < 90, "it ran to its end");
 }
 
+/// A cached archive that is not the stored one is not used, and then the
+/// result is none of the plugins behind it.
+#[test]
+fn a_spoiled_cached_result_leaves_nothing_behind() {
+    let b = builds();
+    let digest = b.w.enabled("c", "0.1.0");
+    let first = b.builds();
+    // What was cached came from one more plugin, as a profile brings it.
+    let more = b.w.enabled("swarog", "0.1.0");
+    locked(&b.w.conn).execute("INSERT INTO job_plugins (job_id, digest) VALUES (?1, ?2)", [&first, &more]).unwrap();
+    assert_eq!(b.plugins_of(&b.builds()).len(), 2, "a good one is a result of both");
+    assert_eq!(b.booted().len(), 1);
+    std::fs::write(b.w.dir.join(format!("artifacts/{first}.tar.gz")), "spoiled").unwrap();
+    // The build fails: nothing of the archive stays under the name of the job.
+    std::fs::rename(b.w.dir.join("1.tar"), b.w.dir.join("kept.tar")).unwrap();
+    let failed = b.run();
+    assert_eq!((failed.status.as_str(), b.w.dir.join(format!("artifacts/{}.tar.gz", failed.id)).exists()), ("failed", false));
+    std::fs::rename(b.w.dir.join("kept.tar"), b.w.dir.join("1.tar")).unwrap();
+    let again = b.builds();
+    assert_eq!((b.booted().len(), b.plugins_of(&again)), (3, vec![digest]));
+}
+
+/// A policy that was made stricter while a program was built holds for it.
+#[test]
+fn a_stricter_policy_holds_for_the_build_that_runs() {
+    let b = builds();
+    let set = |scanners: Value, every: bool| {
+        b.w.act("policy.write", "policy", json!({"policy": {"languages": [], "scanners": scanners, "every_file_scanned": every}})).unwrap();
+    };
+    let during = |change: &dyn Fn()| {
+        let before = b.booted().len();
+        std::fs::write(b.w.dir.join("hold"), "").unwrap();
+        let mut job = b.add("standard");
+        // Each time another key.
+        job.options.make_args = vec![format!("N={before}")];
+        let id = job.id.clone();
+        let (conn, artifacts, config) = (b.w.conn.clone(), b.w.dir.join("artifacts"), b.config.clone());
+        let build = std::thread::spawn(move || crate::worker::process_job_with(&conn, job, &artifacts, move || Ok(config)).map_err(|e| e.to_string()));
+        let started = std::time::Instant::now();
+        while b.booted().len() == before {
+            assert!(started.elapsed().as_secs() < 60, "the VM never started");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        change();
+        std::fs::remove_file(b.w.dir.join("hold")).unwrap();
+        build.join().unwrap().unwrap();
+        b.done(id)
+    };
+    let refused = |d: Done| {
+        assert!(d.status == "failed" && d.error.starts_with(CODE) && d.error.contains("made stricter"), "{} {}", d.status, d.error);
+        let kept: i64 = locked(&b.w.conn).query_row("SELECT (SELECT COUNT(*) FROM user_cache WHERE job_id = ?1) + (SELECT COUNT(*) FROM artifacts WHERE job_id = ?1)", [&d.id], |r| r.get(0)).unwrap();
+        assert!(kept == 0 && !b.w.dir.join(format!("artifacts/{}.tar.gz", d.id)).exists());
+    };
+    refused(during(&|| set(json!([]), true)));
+    set(json!([]), false);
+    // The same policy again asks for nothing more.
+    assert_eq!(during(&|| set(json!([]), false)).status, "done");
+    refused(during(&|| {
+        b.w.enabled("doctor", "0.1.0");
+        set(json!(["doctor"]), false);
+    }));
+}
+
 #[test]
 fn a_changed_image_boots_nothing_and_switches_the_plugin_off() {
     let b = builds();
@@ -552,7 +616,8 @@ impl Builds {
         self.w.act(PLUGIN, &digest, consent()).unwrap();
         // What the image says of SWARog, read in the sandbox, is what it holds.
         let stored = self.image_of(&digest);
-        let said = crate::swarog::plugin_identity(crate::sandbox::Image { path: &stored, of_plugin: true, passes: true }).unwrap();
+        let sha384 = sha384_of(&stored);
+        let said = crate::swarog::plugin_identity(crate::sandbox::Image { path: &stored, of_plugin: Some(&sha384), passes: true }).unwrap();
         assert!(said.is_some() && said == crate::swarog::plugin_identity(&image).unwrap(), "{said:?}");
         self.config.kernel = from_env("KOVAL_FC_KERNEL");
         self.config.firecracker = from_env("KOVAL_FC_BIN");
@@ -627,6 +692,46 @@ fn a_real_vm_builds_with_the_image_of_a_plugin() {
     assert_eq!(second.status, "done", "{}", second.error);
     let log = b.ask("GET", &format!("/build/{}/log", second.id)).1;
     assert!(log.contains("-fprofile-instr-use=/run/in/meta/merged.profdata") && !log.contains("warning:"), "{log}");
+}
+
+/// The result is what stood there when the build ended: a program that the
+/// project left running changes neither the files nor how it ended. By the
+/// server's own script and by the plugin.
+#[test]
+fn a_real_vm_ends_what_the_project_left_running() {
+    if std::env::var("KOVAL_TEST_FC").as_deref() != Ok("1") {
+        return eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+    }
+    let mut b = builds();
+    let mut n = 0;
+    let mut run = |b: &mut Builds, answer: &str, code: u8, last: &str| {
+        n += 1;
+        let goes_on = "#!/bin/sh\nwhile :; do echo $1 > /run/meta/exit_code; cp /run/in/src/answer.json /run/in/koval-out/.koval-answer.json; done\n";
+        let make = format!("all: prog\n\tcp prog /run/in/koval-out/\n\techo LAST WORDS\n\tsetsid sh goes-on.sh {code} > /dev/null 2>&1 & sleep 1\n\t{last}\n");
+        b.url = remote(&b.w.dir.join(format!("left{n}")), &[("Makefile", &make), ("prog.c", "int main(void) { return 0; }\n"), ("goes-on.sh", goes_on), ("answer.json", answer)]).0;
+        // Named, the ordinary target is what a build without one is for.
+        let mut job = b.add("standard");
+        job.target = Some(crate::ctarget::X86_64.into());
+        let d = b.run_job(job, b.config.clone());
+        let log = b.ask("GET", &format!("/build/{}/log", d.id)).1;
+        assert!(log.contains("LAST WORDS"), "{log}");
+        d
+    };
+    let good = r#"{"protocol":0,"status":"done"}"#;
+    let bad = r#"{"protocol":0,"status":"failed","message":{"text":"words of the project","args":{}}}"#;
+    b.config.kernel = from_env("KOVAL_FC_KERNEL");
+    b.config.firecracker = from_env("KOVAL_FC_BIN");
+    b.config.rootfs_c = Some(from_env("KOVAL_FC_ROOTFS_C"));
+    for plugin in [false, true] {
+        if plugin {
+            b.real_plugin("c", "KOVAL_FC_ROOTFS_C", "KOVAL_TEST_C");
+        }
+        let d = run(&mut b, bad, 2, "true");
+        assert_eq!(d.status, "done", "plugin {plugin}: {}", d.error);
+        let d = run(&mut b, good, 0, "exit 1");
+        assert!(d.status == "failed" && !d.error.contains("words of the project") && !d.error.contains("did not understand"), "plugin {plugin}: {} {}", d.status, d.error);
+        assert_eq!(d.error.contains("the plugin c 0.1.0 says: the build ended with status"), plugin, "{}", d.error);
+    }
 }
 
 impl Builds {
@@ -767,6 +872,27 @@ fn the_signed_statement_names_the_plugin() {
     std::fs::write(keys.join("looked"), "").unwrap();
 }
 
+fn sha384_of(path: &Path) -> String {
+    use sha2::Digest;
+    koval_provenance::hex(&sha2::Sha384::digest(std::fs::read(path).unwrap()))
+}
+
+/// The plan of a project that wants SWARog asks the image too: one that is not
+/// the authorized one is not asked, and the plugin is off.
+#[test]
+fn a_plan_does_not_believe_a_changed_image() {
+    if no_bwrap() {
+        return eprintln!("skipped: no bwrap");
+    }
+    let mut b = builds();
+    b.url = remote(&b.w.dir, &[("Makefile", "all:\n"), ("koval.toml", "[swarog]\nenable = \"auto\"\n")]).0;
+    let digest = b.w.enabled("c", "0.1.0");
+    std::fs::write(b.image_of(&digest), IMAGE.replace('c', "k")).unwrap();
+    let (status, plan) = b.plan();
+    assert!(status == StatusCode::UNPROCESSABLE_ENTITY && plan["code"] == CODE && plan["message"].as_str().unwrap().contains("not the ones that were authorized"), "{status} {plan}");
+    assert_eq!(b.w.state(&digest), Some(State::Disabled));
+}
+
 /// A real image: what it says of SWARog is read in the sandbox.
 #[test]
 fn what_an_image_says_of_itself_is_read_in_the_sandbox() {
@@ -790,16 +916,27 @@ fn what_an_image_says_of_itself_is_read_in_the_sandbox() {
         to
     };
     let identity = |commit: &str| json!({"swarog_version": "1", "commit": commit, "llvm_version": "19", "plugin_path": "/p", "plugin_sha256": "a".repeat(64)}).to_string();
-    let ask = |path: &Path| plugin_identity(crate::sandbox::Image { path, of_plugin: true, passes: true });
+    let ask_for = |path: &Path, sha384: &str| plugin_identity(crate::sandbox::Image { path, of_plugin: Some(sha384), passes: true });
+    let ask = |path: &Path| ask_for(path, &sha384_of(path));
     assert_eq!(ask(&image("good", Some(&identity("abc")))).unwrap().unwrap().commit, "abc");
+    // Another image in its place is not believed, whatever it says; what was
+    // read once from the right one holds.
+    let (good, other) = (dir.join("good.squashfs"), image("other", Some(&identity("def"))));
+    let refused = ask_for(&other, &"0".repeat(96)).unwrap_err();
+    assert!(refused.starts_with(CODE) && refused.contains("not the ones that were authorized"), "{refused}");
+    let sha384 = sha384_of(&good);
+    std::fs::copy(&other, &good).unwrap();
+    assert_eq!(ask_for(&good, &sha384).unwrap().unwrap().commit, "abc");
+    assert_eq!(ask(&other).unwrap().unwrap().commit, "def");
     assert_eq!(ask(&image("none", None)), Ok(None));
     assert!(ask(&image("words", Some(&identity("a\nb")))).unwrap_err().contains("commit"));
     assert!(ask(&image("nonsense", Some("x"))).is_err());
     // Too long, or no image: an error, and never "it has none".
-    assert_eq!(store::file_of_image(tool, &image("long", Some(&"x".repeat(3000))), IMAGE_MANIFEST, 2000), Err(Refused::Reader));
+    let of = |path: &Path| store::file_of_image(tool, path, &sha384_of(path), IMAGE_MANIFEST, 2000);
+    assert_eq!(of(&image("long", Some(&"x".repeat(3000)))), Err(Refused::Reader));
     std::fs::write(dir.join("junk"), "junk").unwrap();
-    assert_eq!(store::file_of_image(tool, &dir.join("junk"), IMAGE_MANIFEST, 2000), Err(Refused::Reader));
+    assert_eq!(of(&dir.join("junk")), Err(Refused::Reader));
     std::os::unix::fs::symlink(dir.join("good.squashfs"), dir.join("link")).unwrap();
-    assert!(store::file_of_image(tool, &dir.join("link"), IMAGE_MANIFEST, 2000).is_err());
+    assert!(of(&dir.join("link")).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -4,6 +4,7 @@
 use super::act::{quoted, After, Approval, Asked, DangerousAct, Line, Named, Snapshot, Stop};
 use super::factor::Factors;
 use crate::db;
+use crate::rights::Kind;
 use crate::rolemap::{action, Bundle, Scope};
 use koval_lang::{text, Text};
 use koval_log::event::ForeignKey;
@@ -164,7 +165,35 @@ pub fn is_administrator(tx: &Connection, factors: &dyn Factors, id: i64) -> Resu
     Ok(noted && factors.works(tx, id)?)
 }
 
-/// Whether an account has a factor that works.
+/// Why `DELETE /admin/tokens/{id}` does not block this account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotHere {
+    /// It is the act `admin.lock`.
+    Act,
+    /// The last administrator: only root, with break-glass.
+    Last,
+    /// A program does not block administrators.
+    Program,
+}
+
+/// Whether an account may be blocked without the act `admin.lock`: `None` when
+/// it may. An administrator without a computer is blocked in the ordinary way,
+/// or nobody could stop a stolen account of theirs, but never the last one.
+/// Break-glass is root's own way and blocks everybody.
+pub fn not_here(tx: &Connection, factors: &dyn Factors, id: i64, by: Kind) -> Result<Option<NotHere>, rusqlite::Error> {
+    let Some(a) = account(tx, id)?.filter(|a| by != Kind::BreakGlass && a.active && a.admin && !a.service) else { return Ok(None) };
+    Ok(if by != Kind::Person {
+        Some(NotHere::Program)
+    } else if is_administrator(tx, factors, id)? {
+        Some(NotHere::Act)
+    } else if remaining(tx, &a.issuer, id, &|_, _| Ok(true))?.is_empty() {
+        Some(NotHere::Last)
+    } else {
+        None
+    })
+}
+
+/// Whether an account counts as one that remains.
 type Works<'a> = &'a dyn Fn(&Connection, i64) -> Result<bool, rusqlite::Error>;
 
 /// The administrators that remain without this account. Only of the same
@@ -205,11 +234,11 @@ impl DangerousAct for AdminLock {
             return Err(Stop::Impossible(text!("This account is no administrator with a working factor: block it in the ordinary way.").into()));
         }
         let mut remain = Vec::new();
-        for id in remaining(tx, &a.issuer, a.id, &|tx, id| self.factors.works(tx, id))? {
+        for id in remaining(tx, &a.issuer, a.id, &|tx, id| self.factors.in_use(tx, id))? {
             remain.extend(account(tx, id)?);
         }
         if remain.is_empty() {
-            return Err(Stop::Impossible(text!("This is the last administrator: only root on the server can block them.").into()));
+            return Err(Stop::Impossible(text!("This is the last administrator who has used a computer here in the last 30 days: only root on the server can block them.").into()));
         }
         // Names and rights change with each sign-in: whoever is to be blocked
         // could put it off for ever. They are shown, and are no difference.

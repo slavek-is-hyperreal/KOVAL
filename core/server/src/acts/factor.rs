@@ -67,6 +67,13 @@ pub trait Factors: Send + Sync {
     /// Whether the person has a factor that works. When in doubt: no.
     fn works(&self, conn: &Connection, person: i64) -> Result<bool, rusqlite::Error>;
 
+    /// Whether the person has used a factor that works lately. Only for the
+    /// question who else is there when an administrator goes: a "no" keeps
+    /// somebody in, and takes nothing from the one it is said of.
+    fn in_use(&self, conn: &Connection, person: i64) -> Result<bool, rusqlite::Error> {
+        self.works(conn, person)
+    }
+
     /// The account was blocked just now: what it has open ends.
     fn blocked(&self, _person: i64) {}
 }

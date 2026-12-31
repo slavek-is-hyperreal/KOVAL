@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -24,12 +25,12 @@ class Program(unittest.TestCase):
         (self.dir / "out").mkdir()
         shutil.copy(PLUGIN, self.dir / "plugin")
 
-    def run_with(self, status=0, script="", **change):
+    def run_with(self, status=0, script="", before=(), **change):
         (self.dir / "build.sh").write_text(f"{script}\nexit {status}\n")
         request = dict(REQUEST, out=str(self.dir / "out"), **change)
         (self.dir / "request.json").write_text(json.dumps(request))
         env = {"PATH": "/usr/bin:/bin", "KOVAL_CTL": str(self.dir / "ctl")}
-        done = subprocess.run([sys.executable, "-I", self.dir / "plugin", "build", self.dir / "request.json"], env=env, capture_output=True, text=True)
+        done = subprocess.run([*before, sys.executable, "-I", self.dir / "plugin", "build", self.dir / "request.json"], env=env, capture_output=True, text=True)
         answer = self.dir / "out/.koval-answer.json"
         return done.returncode, json.loads(answer.read_text()) if answer.exists() else None
 
@@ -55,6 +56,27 @@ class Program(unittest.TestCase):
     def test_an_answer_of_the_project_is_not_kept(self):
         code, answer = self.run_with(1, script=f"ln -s /etc/passwd {self.dir}/out/.koval-answer.json")
         self.assertEqual((code, answer["status"]), (1, "failed"))
+
+    def test_nothing_of_the_project_is_in_the_way_of_the_answer(self):
+        out = self.dir / "out"
+        for script in (f"mkdir -p {out}/.koval-answer.json/x", f"mkfifo {out}/.koval-answer.json", f"rm -r {out}", f"mv {out} {out}2; ln -s {out}2 {out}"):
+            for status, ended in ((0, "done"), (1, "failed")):
+                self.setUp()
+                out2 = self.dir / "out"
+                code, answer = self.run_with(status, script=script.replace(str(out), str(out2)))
+                self.assertEqual((code, answer["status"]), (status, ended), script)
+                self.assertFalse(out2.is_symlink())
+
+    def test_nothing_of_the_build_goes_on_after_it(self):
+        root = ["unshare", "--user", "--map-root-user"]
+        if subprocess.run([*root, "unshare", "--pid", "--fork", "--mount-proc", "true"], capture_output=True).returncode:
+            self.skipTest("no user namespaces here")
+        mark = self.dir / "goes-on"
+        script = f"(for i in $(seq 100); do echo {{}} > {self.dir}/out/.koval-answer.json; date +%s%N > {mark}; sleep 0.02; done) > /dev/null 2>&1 &\nsleep 0.3"
+        self.assertEqual(self.run_with(1, script=script, before=root)[1]["status"], "failed")
+        last = mark.read_text()
+        time.sleep(0.3)
+        self.assertEqual(mark.read_text(), last)
 
     def test_what_is_not_understood(self):
         for change in ({"protocol": 1}, {"command": "scan"}, {"detected": "Cargo.toml"}, {"src": "/etc"}, {"options": {"other": ["x"]}},

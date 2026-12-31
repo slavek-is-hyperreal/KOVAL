@@ -15,7 +15,7 @@ pub fn sentence(f: &Finding) -> Text {
     match f.code {
         "refused" => match &f.text {
             Some(why) => text!("KOVAL does not take this package: {why}", why = why.clone()),
-            None => text!("KOVAL does not take this package: {why}", why = f.value),
+            None => text!("KOVAL does not take this package: {why}", why = koval_lang::plain::contained(&clean_line(&f.value, 300))),
         },
         "private_key" => text!("a private key is inside: {file}", file),
         "entry_missing" => text!("the program that KOVAL would start is not in the image: {file}", file),
@@ -55,7 +55,7 @@ pub fn sentence(f: &Finding) -> Text {
         "script_address" => text!("a script that uses the network names {value}, not in sends_to: {file}", value, file),
         "fetch_script" => text!("a script starts {value}: {file}", value, file),
         "eval_decoded" => text!("a script runs text that it decodes: {file}", file),
-        "raw_syscall" => text!("network system call past the C library, number {value}: {file}", value = clean_line(&f.value, 60), file),
+        "raw_syscall" => text!("network system call past the C library, number {value}: {file}", value = koval_lang::plain::contained(&clean_line(&f.value, 60)), file),
         "packed" => text!("packed, or without section table, so it cannot be read: {file}", file),
         "c_library" if f.package == Some(false) => {
             text!("not examined: system calls in a file that exports what a C library exports, and that the image's own list of packages does NOT name: {file}", file)
@@ -114,7 +114,8 @@ pub fn quoted(s: &str) -> String {
     } else {
         clean_line(&s, 60)
     };
-    format!("\"{short}\"")
+    // Last of all, so that it turns and covers nothing around it, and a person can sign a text that holds it.
+    format!("\"{}\"", koval_lang::plain::contained(&short))
 }
 
 /// A path of an image: what is not ASCII is shown by its number, so that no
@@ -122,4 +123,25 @@ pub fn quoted(s: &str) -> String {
 pub fn quoted_path(s: &str) -> String {
     let plain: String = s.chars().map(|c| if c.is_ascii() { c.to_string() } else { c.escape_unicode().to_string() }).collect();
     quoted(&plain)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Level, SINGLE};
+
+    /// These sentences stand in the text of a consent, which is signed only when all of it can be seen.
+    #[test]
+    fn what_was_found_can_be_seen_whole() {
+        let long = "\u{5d0}".repeat(80);
+        for value in ["plain", "\u{5d0}\u{5d1} 12", "a\u{301}\u{302}\u{303}\u{304}b", "\u{628}\u{64b}\u{64c}\u{64d} 7", "x\u{202e}y\u{200b}\n\u{1b}[2J", &long] {
+            for code in SINGLE {
+                let f = Finding { line: Some(3), value: value.into(), ..Finding::new(Level::Warning, code, value, "") };
+                for lang in ["en", "pl"] {
+                    let said = sentence(&f).show(koval_lang::Lang::find(lang).unwrap());
+                    assert!(koval_lang::plain::is_seen_whole(&said), "{code} {lang}: {said:?}");
+                }
+            }
+        }
+    }
 }

@@ -435,8 +435,8 @@ msgid "This account is no administrator with a working factor: block it in the o
 msgstr "To konto nie jest kontem administratora z działającym własnym składnikiem: zablokuj je w zwykły sposób."
 
 #: core/server/src/acts/accounts.rs
-msgid "This is the last administrator: only root on the server can block them."
-msgstr "To ostatni administrator: zablokować to konto może tylko root na serwerze."
+msgid "This is the last administrator who has used a computer here in the last 30 days: only root on the server can block them."
+msgstr "To ostatni administrator, który w ciągu ostatnich 30 dni użył tu swojego komputera: zablokować go może tylko root na serwerze."
 
 #: core/server/src/acts/accounts.rs
 msgid "This ADMINISTRATOR is blocked and can do nothing any more."
@@ -1061,6 +1061,10 @@ msgstr "Pliki: nowe {new}, zmienione {changed}, usunięte {gone}."
 #: core/server/src/plugins/acts.rs
 msgid "No other version of it is in use."
 msgstr "Żadna inna jej wersja nie jest używana."
+
+#: core/server/src/plugins/acts.rs
+msgid "It has {count} files, together {all} MiB; {image} MiB of them are its image, with every program in it. The list: koval admin plugin show {digest}"
+msgstr "Liczba plików: {count}, razem {all} MiB; z tego {image} MiB to jej obraz z każdym programem, który w nim jest. Lista: koval admin plugin show {digest}"
 
 #: core/server/src/plugins/acts.rs
 msgid "The plugin says of itself: {name}. {summary}"
@@ -1861,3 +1865,15 @@ msgstr "ta nazwa stoi dwa razy"
 #: core/server/src/routes/plugins.rs
 msgid "An administrator blocked a plugin that took part in this build. Take the program only if you know why; then ask for it with accept_blocked=true."
 msgstr "Administrator zablokował wtyczkę, która brała udział w tym budowaniu. Weź program tylko wtedy, gdy wiesz, dlaczego; wtedy poproś o niego z accept_blocked=true."
+
+#: core/server/src/routes/tokens.rs
+msgid "Nothing was done: account {id} is an administrator with an added computer. A person approves that it is blocked: koval act ask admin.lock {id}"
+msgstr "Nic się nie stało: konto {id} to administrator z dodanym komputerem. Jego zablokowanie zatwierdza człowiek: koval act ask admin.lock {id}"
+
+#: core/server/src/routes/tokens.rs
+msgid "Nothing was done: this is the last administrator. Only root on the server blocks it, with break-glass."
+msgstr "Nic się nie stało: to ostatni administrator. Może go zablokować tylko root na serwerze, tokenem awaryjnym (break-glass)."
+
+#: core/server/src/routes/tokens.rs
+msgid "Nothing was done: only a person, or root on the server with break-glass, blocks an administrator."
+msgstr "Nic się nie stało: administratora blokuje tylko człowiek albo root na serwerze tokenem awaryjnym (break-glass)."

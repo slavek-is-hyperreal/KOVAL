@@ -10,7 +10,7 @@ use crate::tty::Terminal;
 use clap::{Args, Subcommand};
 use koval_client::client::{ApprovedAct, AskedAct, Opened, ShownAct, Signer, WaitingAct};
 use koval_client::error::{ErrorCode, KovalError};
-use koval_client::text::{one_line, plain};
+use koval_client::text::one_line;
 use koval_client::{text, tr, ApiClient, Config, ExitCode};
 use koval_provenance::proof::{Act, FactorKey, Level, Person, Request, RequestSigner};
 use std::time::{Duration, Instant};
@@ -152,8 +152,9 @@ fn decide(api: &ApiClient, person: &mut Terminal, key: &FactorKey, me: Person, s
     let mut shown = api.show_act(number)?;
     let mut new = true;
     for _ in 0..TRIES {
+        let (lang, text) = read_in(&shown);
         if new {
-            show(person, &shown);
+            show(person, &shown, text)?;
         }
         let typed = person.ask(&tr!("Type {word} to approve this. Enter alone does nothing:", word = one_line(&shown.word)), false)?;
         if typed.trim().is_empty() {
@@ -168,8 +169,8 @@ fn decide(api: &ApiClient, person: &mut Terminal, key: &FactorKey, me: Person, s
         }
         let snapshot = shown.snapshot.strip_prefix("sha384:").and_then(koval_provenance::unhex).and_then(|b| b.try_into().ok());
         let snapshot = snapshot.ok_or_else(|| KovalError::new(ErrorCode::BadResponse, text!("the server sent no digest of the text")))?;
-        // The texts as they were received and shown, in both languages.
-        let act = Act::Approve { wish: number, person: me, snapshot, en: &shown.text.en, pl: &shown.text.pl };
+        // The text as it was received and shown, and nothing that was not.
+        let act = Act::Approve { wish: number, person: me, snapshot, lang, text };
         let proof = key.sign_act(&act, server, crate::computer::now()).map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("no key could be made: {why}", why = e)))?;
         match api.approve_act(number, &shown, &typed, &proof)? {
             ApprovedAct::Done => return Ok(Ended::done(number, "approved")),
@@ -188,14 +189,23 @@ fn same_word(typed: &str, word: &str) -> bool {
     typed.split_whitespace().collect::<Vec<_>>().join(" ").eq_ignore_ascii_case(word)
 }
 
-fn show(person: &mut Terminal, shown: &ShownAct) {
-    let text = if koval_client::lang::current().code() == "pl" { &shown.text.pl } else { &shown.text.en };
+/// The language in which this person reads, and the text in it.
+fn read_in(shown: &ShownAct) -> (&'static str, &str) {
+    if koval_client::lang::current().code() == "pl" { ("pl", &shown.text.pl) } else { ("en", &shown.text.en) }
+}
+
+/// Shows the text as it is, or not at all: what is signed is what was seen.
+fn show(person: &mut Terminal, shown: &ShownAct, text: &str) -> Result<(), KovalError> {
+    if text.is_empty() || !koval_client::lang::plain::is_seen_whole(text) {
+        return Err(KovalError::new(ErrorCode::BadResponse, text!("the server's text holds characters that cannot be seen, or is empty. Nothing was signed and nothing was done; tell the server's administrator")));
+    }
     person.say("");
-    person.say(&plain(text));
+    person.say(text);
     person.say("");
     if !shown.address.is_empty() {
         person.say(&tr!("The request came from the address {address}.", address = one_line(&shown.address)));
     }
+    Ok(())
 }
 
 /// `signed` and `bare` as for [`approve`].
@@ -259,6 +269,24 @@ pub fn row(a: &WaitingAct) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_text_that_is_seen_whole_is_shown_and_signed() {
+        let shown = |en: &str| serde_json::from_value::<ShownAct>(serde_json::json!({"number": "482913", "snapshot": "sha384:", "word": "w", "text": {"en": en, "pl": "Tekst."}, "address": "", "until": ""})).unwrap();
+        let path = std::env::temp_dir().join(format!("koval-approve-{}", std::process::id()));
+        let mut person = Terminal::into_file(std::fs::File::create(&path).unwrap());
+        let mut say = |en: &str| show(&mut person, &shown(en), en).is_ok();
+        assert!(say("Block \"\u{2068}\u{5d0} 12\u{2069}\"."));
+        for bad in ["", "Remove\u{200b} it.", "\u{1b}[2JAuthorize", "\u{5d0} 12"] {
+            assert!(!say(bad), "{bad:?}");
+        }
+        let said = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(said.contains("\u{2068}\u{5d0} 12\u{2069}"), "the text is shown as it was signed");
+        let both = shown("Text.");
+        assert_eq!(read_in(&both), ("en", "Text."));
+    }
 
     #[test]
     fn a_word_is_compared_as_the_server_does() {

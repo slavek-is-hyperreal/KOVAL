@@ -34,6 +34,8 @@ struct World {
     slow_ms: Mutex<u64>,
     /// Revoke and restore fail.
     fail_change: Mutex<bool>,
+    /// An administrator with a computer is not blocked by a revoke.
+    needs_act: Mutex<bool>,
     /// Alice has lost the admin role since the login.
     demoted: Mutex<bool>,
     /// OxiTerm refuses every push, which the panel logs.
@@ -46,6 +48,8 @@ struct World {
     short_tokens: Mutex<bool>,
     /// A refresh takes this long.
     slow_refresh_ms: Mutex<u64>,
+    /// The list and the status of a build come so late, as an error.
+    late_builds_ms: Mutex<Option<u64>>,
     /// The id of the build in the list, when not [`ID`].
     job_id: Mutex<Option<String>>,
     /// Refreshes so far; the provider takes each refresh token once.
@@ -69,6 +73,12 @@ fn user(h: &HeaderMap) -> Result<&'static str, axum::response::Response> {
 
 fn refuse(status: u16, code: &str, message: &str) -> axum::response::Response {
     (StatusCode::from_u16(status).unwrap(), Json(json!({"code": code, "message": message}))).into_response()
+}
+
+async fn late_error(w: &World) -> Result<(), axum::response::Response> {
+    let Some(ms) = *w.late_builds_ms.lock().unwrap() else { return Ok(()) };
+    tokio::time::sleep(Duration::from_millis(ms)).await;
+    Err(refuse(500, "KV-I0001", "too late"))
 }
 
 /// Alice is the administrator; bob is not and has no build role.
@@ -140,6 +150,8 @@ fn account_routes() -> Router<Arc<World>> {
             let ms = *w.slow_ms.lock().unwrap();
             tokio::time::sleep(Duration::from_millis(ms)).await;
             if *w.fail_change.lock().unwrap() { return refuse(500, "KV-I0001", "database is locked"); }
+            // As core/server/src/routes/tokens.rs says it.
+            if *w.needs_act.lock().unwrap() { return refuse(409, "KV-U0004", "Nothing was done: account 1234567 is an administrator with an added computer. A person approves that it is blocked: koval act ask admin.lock 1234567"); }
             StatusCode::NO_CONTENT.into_response()
         }))
         .route("/admin/tokens/:id/restore", post(|State(w): W, Path(id): Path<i64>, h: HeaderMap| async move {
@@ -224,12 +236,14 @@ async fn rig_with(has_stream: bool, config: impl FnOnce(&str) -> Config) -> Rig 
             user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { json!({"audit.read": "all", "job.read": "all", "guard.allow": if u == "alice" { "all" } else { "none" }}) }})))
         }))
         .route("/jobs", get(|State(w): W, h: HeaderMap| async move {
+            late_error(&w).await?;
             user(&h).map(|u| Json(if u == "bob" { json!([]) } else {
                 json!([{"id": w.job_id.lock().unwrap().clone().unwrap_or(ID.into()), "project": "https://example.org/a/widget.git", "git_ref": "main", "status": *w.status.lock().unwrap(),
                         "queued_at": "2026-12-19T10:00:00Z", "started_at": "2026-12-19T10:00:01Z", "finished_at": null}])
             }))
         }))
         .route("/build/:id/status", get(|State(w): W, h: HeaderMap| async move {
+            late_error(&w).await?;
             user(&h).map(|_| Json(json!({"status": *w.status.lock().unwrap(), "queued_at": "2026-12-19T10:00:00Z", "started_at": "2026-12-19T10:00:01Z",
                 "finished_at": null, "error_msg": null, "position": null, "job_type": "standard"})))
         }))
@@ -514,6 +528,26 @@ async fn late_answers_of_guard_find_their_place() {
     assert_eq!(task.await.unwrap()["gd_alerts"][0]["id"], "GA-0123abcd");
 }
 
+/// Nor does the error of the list or of a build that was left.
+#[tokio::test]
+async fn late_errors_of_builds_stay_where_they_belong() {
+    let r = Arc::new(rig(true).await);
+    r.login(1, "secret-alice").await;
+    for action in ["refresh".to_string(), "builds".into(), format!("open_build:{ID}")] {
+        r.click(1, "builds", json!({})).await;
+        *r.world.late_builds_ms.lock().unwrap() = Some(400);
+        let task = tokio::spawn({ let (r, action) = (r.clone(), action.clone()); async move { r.click(1, action, json!({})).await } });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(r.click(1, "guard", json!({})).await["screen"], "guard");
+        let s = task.await.unwrap();
+        assert_eq!((&s["screen"], &s["error"]), (&json!("guard"), &json!("")), "{action}");
+        // On the screen that asked it is told.
+        let s = r.click(1, "refresh", json!({})).await;
+        assert!(s["error"].as_str().unwrap().contains("too late"), "{action}: {s:?}");
+        *r.world.late_builds_ms.lock().unwrap() = None;
+    }
+}
+
 /// Square corners everywhere (owner, December 2026), and a row of buttons fits.
 #[test]
 fn the_page_has_square_corners_and_the_guard_buttons_fit() {
@@ -756,6 +790,31 @@ async fn a_second_yes_or_leaving_does_not_hide_what_happened() {
     let s = r.world.screens.lock().unwrap()[&1].clone();
     assert!(s["error"].as_str().unwrap().starts_with("The account was NOT blocked"), "{s:?}");
     assert!(r.go(1, "tokens").await["tk_info"].as_str().unwrap().contains("NOT blocked"));
+}
+
+/// The command that does it instead is on the screen whole, also on another one.
+#[tokio::test]
+async fn how_an_administrator_is_blocked_is_said_whole() {
+    let r = rig(true).await;
+    r.login(1, "secret-alice").await;
+    *r.world.needs_act.lock().unwrap() = true;
+    let command = |s: &Patch, field: &str| s[field].as_str().unwrap().contains("koval act ask admin.lock 1234567");
+    r.go(1, "tokens").await;
+    r.go(1, "tk_pick:2").await;
+    r.go(1, "tk_revoke").await;
+    let s = r.go(1, "tk_revoke_yes").await;
+    assert!(command(&s, "error"), "{}", s["error"]);
+    r.go(1, "tokens").await;
+    r.go(1, "tk_pick:2").await;
+    r.go(1, "tk_revoke").await;
+    *r.world.slow_ms.lock().unwrap() = 400;
+    tokio::join!(r.go(1, "tk_revoke_yes"), async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        r.go(1, "builds").await
+    });
+    let s = r.world.screens.lock().unwrap()[&1].clone();
+    assert!(command(&s, "error"), "{}", s["error"]);
+    assert!(command(&r.go(1, "tokens").await, "tk_info"));
 }
 
 #[tokio::test]

@@ -5,16 +5,10 @@
 //! refused ([`is_line`], [`is_block`]); a text produced later is cleaned
 //! ([`clean_line`], [`clean_block`]).
 
-use crate::unicode::{INVISIBLE, MARKS};
+use koval_lang::unicode::{within, INVISIBLE, MARKS};
 
 /// The most combining marks one letter may carry.
 const MAX_MARKS: usize = 4;
-
-fn within(table: &[(u32, u32)], c: char) -> bool {
-    let c = u32::from(c);
-    let i = table.partition_point(|&(_, end)| end < c);
-    table.get(i).is_some_and(|&(start, _)| start <= c)
-}
 
 /// Control, direction, invisible and private characters. Escape sequences
 /// begin with a control character and are refused with it.
