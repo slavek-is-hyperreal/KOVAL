@@ -70,9 +70,18 @@ impl Drop for Ended {
     }
 }
 
+/// What is typed after a text: made from all that stands on the terminal then.
+pub type Answer<'a> = &'a dyn Fn(&str) -> String;
+
 /// Runs `koval` with a terminal of its own. Each step waits for a text and
 /// then types. Returns the exit code and all that stood on the terminal.
-pub fn on_a_terminal(mut c: Command, steps: &[(&str, &str)]) -> (Option<i32>, String) {
+pub fn on_a_terminal(c: Command, steps: &[(&str, &str)]) -> (Option<i32>, String) {
+    let typed: Vec<_> = steps.iter().map(|(_, t)| move |_: &str| t.to_string()).collect();
+    on_a_terminal_by(c, &steps.iter().zip(&typed).map(|((wait_for, _), t)| (*wait_for, t as Answer)).collect::<Vec<_>>())
+}
+
+/// The same for a person who types what depends on what they read.
+pub fn on_a_terminal_by(mut c: Command, steps: &[(&str, Answer)]) -> (Option<i32>, String) {
     // Closed in every other program from the start (openpty(3) cannot do that):
     // a `koval` of a test beside this one would hold this terminal open.
     // SAFETY: a plain call with constants.
@@ -114,6 +123,7 @@ pub fn on_a_terminal(mut c: Command, steps: &[(&str, &str)]) -> (Option<i32>, St
         }
         // The prompt stands before the terminal is read.
         std::thread::sleep(Duration::from_millis(100));
+        let typed = typed(&seen.lock().unwrap());
         to.write_all(typed.as_bytes()).unwrap();
         to.write_all(b"\r").unwrap();
     }

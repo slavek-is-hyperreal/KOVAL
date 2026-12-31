@@ -257,6 +257,71 @@ pub enum PhoneOpened {
     Off,
 }
 
+/// `GET /notices` (`docs/notices.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnseenNotices {
+    pub unseen_acts: u64,
+    pub acts: Vec<UnseenAct>,
+    pub notices: Vec<Notice>,
+}
+
+/// A dangerous act that was done.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnseenAct {
+    pub id: i64,
+    pub act: String,
+    pub name: String,
+    /// The account that approved it.
+    pub by: i64,
+    pub mine: bool,
+    pub at: String,
+    pub factor: String,
+    pub text: Both,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Notice {
+    pub id: i64,
+    pub reason: String,
+    pub text: serde_json::Value,
+    pub count: i64,
+    pub lines: Vec<serde_json::Value>,
+    pub first_at: String,
+    pub last_at: String,
+    pub mailed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoticeChoices {
+    pub mail_server: bool,
+    pub address: Option<String>,
+    pub choices: Vec<NoticeChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoticeChoice {
+    pub reason: String,
+    pub text: serde_json::Value,
+    pub way: String,
+    pub first: String,
+    pub at_once: bool,
+}
+
+/// What became of a change.
+#[derive(Debug, Clone)]
+pub enum ChosenNotice {
+    /// Nothing was changed: this act has to be asked for and approved.
+    Ask(ActToAsk),
+    Done,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ActToAsk {
+    pub act: String,
+    pub object: String,
+    pub values: serde_json::Value,
+}
+
 /// What the server says to a new key.
 #[derive(Debug, Clone)]
 pub enum Added {
@@ -280,7 +345,7 @@ pub trait Signer: Send + Sync {
 
 /// Whether the part is of use for this path: things of others, and the acts.
 fn is_signed(path: &str) -> bool {
-    ["/admin/", "/acts", "/parts", "/factors/"].iter().any(|p| path.starts_with(p))
+    ["/admin/", "/acts", "/parts", "/factors/", "/notices"].iter().any(|p| path.starts_with(p))
 }
 
 pub struct ApiClient {
@@ -298,6 +363,7 @@ pub struct ApiClient {
     /// The server did something and could not write it into its event log.
     unwritten: std::sync::Arc<std::sync::atomic::AtomicBool>,
     root_acts: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    acts_unseen: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// A job id as a path and URL segment. In an address `../admin/...` would
@@ -532,7 +598,7 @@ impl ApiClient {
             .timeout(None)
             .build()
             .map_err(|e| KovalError::new(ErrorCode::Network, text!("failed to build HTTP client: {e}", e)))?;
-        Ok(Self { token: digest, signer: None, client, stream_client, server_url: server_url.trim_end_matches('/').to_string(), jobs: "", unwritten: Default::default(), root_acts: Default::default() })
+        Ok(Self { token: digest, signer: None, client, stream_client, server_url: server_url.trim_end_matches('/').to_string(), jobs: "", unwritten: Default::default(), root_acts: Default::default(), acts_unseen: Default::default() })
     }
 
     /// With `all` the job calls reach the jobs of everybody (`/admin/...`):
@@ -553,6 +619,12 @@ impl ApiClient {
     /// newest answer says.
     pub fn counting(mut self, root_acts: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
         self.root_acts = root_acts;
+        self
+    }
+
+    /// The same for dangerous acts of any administrator.
+    pub fn counting_acts(mut self, acts_unseen: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
+        self.acts_unseen = acts_unseen;
         self
     }
 
@@ -591,7 +663,43 @@ impl ApiClient {
         if let Some(unseen) = resp.headers().get("koval-root-acts").and_then(|v| v.to_str().ok()?.parse().ok()) {
             self.root_acts.store(unseen, std::sync::atomic::Ordering::Relaxed);
         }
+        if let Some(unseen) = resp.headers().get("koval-acts-unseen").and_then(|v| v.to_str().ok()?.parse().ok()) {
+            self.acts_unseen.store(unseen, std::sync::atomic::Ordering::Relaxed);
+        }
         Ok(resp)
+    }
+
+    /// What this administrator has not looked at yet.
+    pub fn notices(&self) -> Result<UnseenNotices, KovalError> {
+        self.get("/notices", LIST)
+    }
+
+    /// This person has looked at just these. How many acts are left; `None`:
+    /// the server wants the administrator's part to be open.
+    ///
+    /// Each notice with the number it counted when it was shown: one that has
+    /// grown since stays.
+    pub fn notices_seen(&self, acts: &[i64], notices: &[(i64, i64)]) -> Result<Option<u64>, KovalError> {
+        let notices: Vec<serde_json::Value> = notices.iter().map(|(id, count)| serde_json::json!({ "id": id, "count": count })).collect();
+        match self.of_act(self.send(self.client.post(self.url("/notices/seen")).json(&serde_json::json!({ "acts": acts, "notices": notices })))?)? {
+            Ok(v) => Ok(v["unseen_acts"].as_u64().or(Some(0))),
+            // A part that is open for reading only is not enough either.
+            Err((v, _)) if v["reason"] == "part" || v["reason"] == "read_only" => Ok(None),
+            Err((_, e)) => Err(e),
+        }
+    }
+
+    pub fn notice_choices(&self) -> Result<NoticeChoices, KovalError> {
+        self.get("/notices/choices", LIST)
+    }
+
+    /// One reason, for oneself.
+    pub fn choose_notice(&self, reason: &str, way: &str) -> Result<ChosenNotice, KovalError> {
+        match self.of_act(self.send(self.client.post(self.url("/notices/choices")).json(&serde_json::json!({ "reason": reason, "way": way })))?)? {
+            Ok(_) => Ok(ChosenNotice::Done),
+            Err((mut v, _)) if v["reason"] == "notice_lower" => read_as(v["ask"].take()).map(ChosenNotice::Ask),
+            Err((_, e)) => Err(e),
+        }
     }
 
     /// What root did on the server: what this person has not seen yet, or all.
@@ -605,7 +713,8 @@ impl ApiClient {
     pub fn root_acts_seen(&self, ids: &[i64]) -> Result<Option<u64>, KovalError> {
         match self.of_act(self.send(self.client.post(self.url("/admin/root-acts/seen")).json(&serde_json::json!({ "ids": ids })))?)? {
             Ok(v) => Ok(v["unseen"].as_u64().or(Some(0))),
-            Err((v, _)) if v["reason"] == "part" => Ok(None),
+            // A part that is open for reading only is not enough either.
+            Err((v, _)) if v["reason"] == "part" || v["reason"] == "read_only" => Ok(None),
             Err((_, e)) => Err(e),
         }
     }
