@@ -236,7 +236,8 @@ fn a_file_that_nobody_read_is_named_or_stops_the_build() {
 #[test]
 fn a_library_without_code_or_that_cannot_be_read_is_an_answer() {
     let mut b = builds();
-    b.koval_toml("[swarog]\non_violation = \"warn\"\n");
+    // Else the library that cannot be read is left out of the result.
+    b.koval_toml("[swarog]\nenable = \"scan\"\n");
     b.w.enabled("doctor", "0.1.0");
     let member = |data: &str| format!("!<arch>\n{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n{data}", "a.o/", 0, 0, 0, 100644, data.len()).into_bytes();
     // One member with nothing in it, and one that is text.
@@ -261,7 +262,7 @@ fn a_library_without_code_or_that_cannot_be_read_is_an_answer() {
     one["files"].as_array_mut().unwrap().remove(1);
     b.says(4, &one);
     b.builds();
-    b.koval_toml("[swarog]\non_violation = \"warn\"\n");
+    b.koval_toml("[swarog]\nenable = \"scan\"\n");
     b.gives(5, &[(ANSWER_FILE, DONE.as_bytes()), ("prog", &program), ("lib/empty.a", &empty), ("lib/text.a", &text)], "0");
     b.says(6, &both);
     b.stops("wants every file scanned that can be run or unpacked: 1 returned file(s)");
