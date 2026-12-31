@@ -191,7 +191,7 @@ def main():
     release = dict(x.split(": ", 1) for x in common.run([a.rustc, "-vV"]).stdout.splitlines() if ": " in x)
     if release["release"] != catalog["rustc"]:
         sys.exit("rustc %s, but the catalogue is of %s" % (release["release"], catalog["rustc"]))
-    a.gates = catalog["gates"]
+    a.gates = sorted({*catalog["gates"], "f16"})  # the wrappers name the type itself
     if a.no_host:
         gentest.host_features = lambda: set()
     gentest.Build = Build

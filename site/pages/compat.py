@@ -541,6 +541,18 @@ def random_note(x, l):
                            "Liczby losowe i numer procesora (RDRAND, RDSEED, RDTSCP, RDPID) pokazujemy dla zwykłego programu pod Linuksem, w którym SWARog pyta o nie system operacyjny. ")[l] + refused)
 
 
+def half_note(l):
+    return "<p>%s</p>" % ("In the development branch SWARog replaces the calculations with 16-bit floats (FP16), also in 32-bit programs, with results rounded to 16 bits as the processor rounds them. An installation gets this together with build images made from that branch.",
+                          "W gałęzi roboczej SWARog zamienia rachunki na liczbach 16-bitowych (FP16), także w programach 32-bitowych, a wyniki zaokrągla do 16 bitów tak jak procesor. Instalacja dostaje to razem z obrazami do budowania zrobionymi z tej gałęzi.")[l]
+
+
+def tile_note(x, l):
+    nightly = x.slug == "rust"
+    return "<p>%s</p>" % (("In the development branch SWARog computes AMX in software: the tables that the processor would hold live in the memory of the program. This is for ordinary 64-bit Linux programs; a 32-bit program cannot ask for AMX at all. The results are those of the real instruction, apart from the rare cases that the letters below explain. The speed is not: one table product takes thousands of steps in place of a few dozen. A program that first asks Linux whether AMX is there still hears no, and takes its other way. An installation gets this together with build images made from that branch.",
+                           "W gałęzi roboczej SWARog liczy AMX programowo: tabele, które trzymałby procesor, leżą w pamięci programu. Dotyczy to zwykłych 64-bitowych programów na Linuksa; program 32-bitowy w ogóle nie może poprosić o AMX. Wyniki są takie jak z prawdziwej instrukcji, poza rzadkimi przypadkami, które wyjaśniają litery niżej. Szybkość nie: jedno mnożenie tabel to tysiące kroków zamiast kilkudziesięciu. Program, który najpierw pyta Linuksa, czy jest AMX, nadal słyszy, że nie, i idzie swoją drugą drogą. Instalacja dostaje to razem z obrazami do budowania zrobionymi z tej gałęzi.")[l]
+                          + ((" Rust offers these functions only in its nightly version, and KOVAL builds with the stable one.", " Rust daje te funkcje tylko w wersji nightly, a KOVAL buduje stabilną.")[l] if nightly else ""))
+
+
 def headline(words, rest):
     """The name in cut letters and the rest of the title in plain ones."""
     return '<h1 class="k-head">%s%s</h1>' % (F.cut(words), ' <span class="k-rest">%s</span>' % rest if rest else "")
@@ -566,7 +578,7 @@ def list_pages(pages, x, dates, l, p):
         title = "%s %s" % (full, spoken)
         desc = t("%s and what happens to each on five processors when KOVAL builds with SWARog." % x86map.count(len(names), 0).capitalize(),
                  "%s i to, co się z każdą dzieje na pięciu procesorach, gdy KOVAL buduje ze SWARogiem." % x86map.count(len(names), 1))
-        about = [random_note(x, l) if any("rdrand" in n or "rdtscp" in n or "rdpid" in n for n in names) else ""]
+        about = [random_note(x, l) if any("rdrand" in n or "rdtscp" in n or "rdpid" in n for n in names) else ""] + [half_note(l)] * (name[0] == "AVX-512 FP16") + [tile_note(x, l)] * (name[0] == "AMX")
         some = pieces(names)
         if len(some) == 1:
             pages.add(l, path, title, desc, head(names, full, spoken, desc, []) + about + [legend(l), function_rows(x, names, l)])
