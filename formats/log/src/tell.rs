@@ -261,6 +261,7 @@ fn what(r: &Record) -> Text {
             _ => text!("another second factor added"),
         },
         "factor.removed" => text!("second factor removed"),
+        "factor.off" => text!("ATTENTION: phone code switched off after ten wrong ones"),
         "part.opened" => match r.what.as_deref() {
             Some("full") => text!("administrator's part opened"),
             _ => text!("administrator's part opened for reading"),

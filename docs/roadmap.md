@@ -78,7 +78,14 @@ The current version of each decision; the date is when it was last changed.
   Ed25519 + ML-DSA proposal): ML-DSA-87 + SLH-DSA for Koval's own
   signatures. **256-bit elliptic curves (P-256, Curve25519/Ed25519,
   secp256k1) are treated as broken**; P-384 is interim only, with fast key
-  rotation (Keycloak token keys: ES384, rotated every 6 hours).
+  rotation (Keycloak token keys: ES384, rotated every 6 hours). Since
+  2026-12-30 NIST calls curves below 384 bits, P-256 and Ed25519 among them,
+  deprecated, and plans to disallow them after 2027 except for checking old
+  signatures and data that is already protected
+  ([NIST](https://csrc.nist.gov/projects/crypto-transitions)).
+- **Connections get a post-quantum key exchange before `v0.1.0`** (owner,
+  2026-12-31): every program of KOVAL that opens a TLS connection offers a
+  hybrid with ML-KEM first. **In progress**; today the exchange is classical.
 - **Input trust levels** (2026-12-18): upstream releases signed with weak
   keys are still accepted and checked, never as the only evidence; every
   input records `strong` / `pinned` / `weak` / `none` (`provenance.md`).
@@ -222,7 +229,7 @@ Works and is tested there; comes with `v0.1.0`.
 
 | What | State |
 |---|---|
-| Store for plugins in the server: take, authorize, switch off, remove | the core is written; **not usable** before the second factor below, and no build uses a plugin yet |
+| Store for plugins in the server: take, authorize, switch off, remove | **in the development branch**: with `koval` and with root's command; builds use plugins. The panel's screens are missing |
 | Dangerous acts: asked for anywhere, confirmed by a person in KOVAL's own panel or `koval` | in progress |
 | Guard G1 and G2 | **being connected**; it fetches the public lists by itself. What the server itself runs on is not compared yet |
 | Assembly A1 and A2 | `.S` files of C and C++ with ordinary instructions and SSE3 to SSE4.2 work in the development branch (needs a new image); inline blocks and the assembly of Rust crates: **in progress** |
@@ -230,13 +237,13 @@ Works and is tested there; comes with `v0.1.0`.
 
 **Then, before `v0.1.0`, in this order**
 
-1. The emergency command on the server itself, clearly marked, with its page.
+1. The emergency command on the server itself, clearly marked, with its page: **in the development branch**.
 2. KOVAL's own second factor (the parts for a computer's key and a phone code are written, **being connected**).
 3. The panel as part of the installation.
 4. In the panel and in `koval`: plugins, confirming, access requests; in the panel also other people's builds for administrators and the suggested options.
-5. C and C++ as a package of their own.
+5. C and C++ as a package of their own: **in the development branch**.
 6. Notices that each administrator chooses, Rust as a package, a toy language made from the guide alone, the server's messages in one form.
-7. The doctor in a machine of its own, then SWARog as a file of its own.
+7. The doctor in a machine of its own, then SWARog as a file of its own: **in the development branch**.
 8. The API of plugins.
 9. Beside these: [Guard](#koval-guard-known-vulnerabilities) G1 and G2, the first [block](#build-images-from-blocks) (Meson), and the
    [general causes](#popular-projects-build-as-they-are) why projects fail, measured by the suite of 20.

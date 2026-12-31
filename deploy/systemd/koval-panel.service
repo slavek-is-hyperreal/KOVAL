@@ -1,0 +1,49 @@
+[Unit]
+Description=KOVAL panel: signs people in and asks KOVAL for them
+After=network-online.target koval.service
+Wants=network-online.target
+
+# A user of its own: it holds the sign-ins of people, only in memory, and never talks to a browser itself.
+[Service]
+Type=simple
+User=koval-panel
+Group=koval-panel
+EnvironmentFile=/etc/koval/panel.env
+# the secrets, from files of root that this user cannot read (install-panel.sh writes these lines)
+@CREDENTIALS@
+ExecStart=/usr/local/lib/koval/koval-panel serve
+WorkingDirectory=/
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+ProtectSystem=strict
+InaccessiblePaths=-@DATA@ -/etc/koval
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+# names are looked up through systemd-resolved (AF_UNIX) or directly (AF_NETLINK lists the addresses)
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+LimitCORE=0
+MemoryMax=512M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

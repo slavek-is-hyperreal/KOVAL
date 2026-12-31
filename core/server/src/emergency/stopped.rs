@@ -83,7 +83,7 @@ pub fn answer(db: &Path, request: &Request) -> Result<Answer, Text> {
     let looks = matches!(request, Request::Show { .. } | Request::Plugins {} | Request::Record { .. });
     let log = if looks { Logbook::default() } else { Logbook::open_for_root(logbook::Settings::from_lookup(&get).map_err(Text::verbatim)?.config(), &conn).map_err(Text::verbatim)? };
     // Nobody proves anything here: only who has a computer is asked.
-    let factors = Arc::new(Service::new(facts.name(), Err(Text::verbatim(""))));
+    let factors = Arc::new(Service::new(facts.name(), Err(Text::verbatim(""))).with_phones(crate::phones::Phones::again(&conn)));
     let store = Arc::new(store);
     let engine = Engine::with_factors(&facts.address, factors).with_acts(acts::plugins::all(&store));
     let served = Served { conn: Arc::new(Mutex::new(conn)), engine: Arc::new(engine), store, log };

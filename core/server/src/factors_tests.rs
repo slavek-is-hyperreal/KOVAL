@@ -31,12 +31,17 @@ pub(crate) struct Net {
     /// Added to the time since the computer started, in milliseconds.
     pub later: Arc<std::sync::atomic::AtomicI64>,
     pub factors: Arc<crate::factors::Service>,
+    /// Added to the server's clock for phone codes, in seconds.
+    pub ahead: Arc<std::sync::atomic::AtomicI64>,
+    /// Where the key of the phone codes lies: not beside the database.
+    pub phone_dir: std::path::PathBuf,
     _jobs: tokio::sync::mpsc::Receiver<crate::queue::Job>,
 }
 
 impl Drop for Net {
     fn drop(&mut self) {
         std::fs::remove_dir_all(&self.dir).ok();
+        std::fs::remove_dir_all(&self.phone_dir).ok();
     }
 }
 
@@ -66,11 +71,18 @@ async fn net_of(started: i64, limit: usize) -> Net {
     let get = |k: &str| (k == "KOVAL_PUBLIC_URL").then(|| "https://koval.example".to_string());
     conn.execute("INSERT INTO server_facts (name, value) VALUES ('identity', 'ABCD-EFGH-JKLM-NPQR')", []).unwrap();
     let (facts, factor_key) = crate::factors::start(&conn, &dir, &idp.issuer, "sub", 8080, &get).unwrap();
+    let phone_dir = std::env::temp_dir().join(format!("koval_phones_{}", uuid::Uuid::new_v4()));
+    let phone_key = phone_dir.join("phone.key").display().to_string();
+    let (phones, trouble) = crate::phones::Phones::start(&conn, &dir.join("koval.db"), &|k| (k == crate::phones::SETTING).then(|| phone_key.clone())).unwrap();
+    assert!(trouble.is_none(), "{trouble:?}");
+    let ahead: Arc<std::sync::atomic::AtomicI64> = Default::default();
+    let more = ahead.clone();
+    let phones = phones.with_clock(Arc::new(move || crate::clock::unix_now() + more.load(std::sync::atomic::Ordering::SeqCst)));
     // Started long ago: a fresh start has its own test.
     let later: Arc<std::sync::atomic::AtomicI64> = Default::default();
     let more = later.clone();
     let parts = crate::parts::Parts::started_at(crate::clock::unix_now() - started).with_clock(Arc::new(move || crate::acts::since_boot() + more.load(std::sync::atomic::Ordering::SeqCst)));
-    let factors = Arc::new(crate::factors::Service::new(facts.name(), factor_key).with_parts(parts));
+    let factors = Arc::new(crate::factors::Service::new(facts.name(), factor_key).with_parts(parts).with_phones(phones));
     let engine = crate::acts::Engine::with_factors("https://koval.example", factors.clone());
     let conn = Arc::new(Mutex::new(conn));
     let (queue, _jobs) = JobQueue::new(4);
@@ -86,7 +98,7 @@ async fn net_of(started: i64, limit: usize) -> Net {
         streams: Default::default(),
         plans: Default::default(),
     };
-    Net { idp, key, app: crate::router(state), conn, log, dir, later, factors, _jobs }
+    Net { idp, key, app: crate::router(state), conn, log, dir, later, factors, ahead, phone_dir, _jobs }
 }
 
 impl Net {

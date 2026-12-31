@@ -1,5 +1,5 @@
 //! KOVAL's own factor, as far as acts need it. The keys of added computers are
-//! `crate::factors`; phone codes are not there yet. With [`NoFactors`] no act
+//! `crate::factors`, the phone codes `crate::phones`. With [`NoFactors`] no act
 //! can be approved.
 
 use koval_log::event::Factor;
@@ -50,6 +50,10 @@ pub enum NoProof {
     NoFactor,
     /// Wrong or used before.
     Wrong,
+    /// The phone code is off after ten wrong ones.
+    PhoneOff,
+    /// The server has no key for phone codes, or a wrong one.
+    Unavailable,
     /// This act takes only the key of a computer.
     NeedsComputer,
     /// Not now; a new one in so many seconds.

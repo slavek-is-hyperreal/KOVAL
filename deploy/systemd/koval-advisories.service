@@ -18,7 +18,7 @@ IOSchedulingClass=idle
 
 ProtectSystem=strict
 ReadWritePaths=@DATA@/advisories
-InaccessiblePaths=-/etc/koval -@DATA@/db -@DATA@/artifacts -@DATA@/jobs -@DATA@/jail -@DATA@/tmp -@DATA@/backup -@DATA@/keycloak
+InaccessiblePaths=-/etc/koval -@DATA@/db -@DATA@/artifacts -@DATA@/jobs -@DATA@/jail -@DATA@/tmp -@DATA@/backup -@DATA@/keycloak -@DATA@/keys
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

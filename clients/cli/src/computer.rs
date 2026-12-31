@@ -210,7 +210,7 @@ impl Listed {
             .view
             .factors
             .iter()
-            .map(|f| serde_json::json!({"id": f.id, "kind": f.kind, "name": f.name, "key": f.key, "made_at": f.made_at, "used_at": f.used_at, "works": f.works, "this_computer": self.is_this(&f.key)}))
+            .map(|f| serde_json::json!({"id": f.id, "kind": f.kind, "name": f.name, "key": f.key, "made_at": f.made_at, "used_at": f.used_at, "works": f.works, "off": f.off, "this_computer": self.is_this(&f.key)}))
             .collect();
         serde_json::json!({"address": self.view.address, "identity": self.view.identity, "person": self.view.person.subject, "key_made_for": self.this_computer.as_ref().map(|k| &k.1), "count": factors.len(), "factors": factors})
     }
@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn a_list_shows_no_sign_of_the_server_that_steers_the_terminal() {
         let person = koval_client::client::PersonView { issuer: "i".into(), subject: "s\u{1b}[2K".into() };
-        let view = FactorsView { address: "https://evil\u{1b}[2K\r\n".into(), identity: "\u{1b}[1A".into(), person, factors: vec![] };
+        let view = FactorsView { address: "https://evil\u{1b}[2K\r\n".into(), identity: "\u{1b}[1A".into(), person, phone_codes: None, factors: vec![] };
         let l = Listed { this_computer: Some(("k".into(), "https://good.example#ABCD-EFGH-JKLM-NPQR".into())), view };
         let shown = Output::Factors(Box::new(l)).to_human(crate::render::Painter(false));
         assert!(shown.contains("ATTENTION") && !shown.contains(['\u{1b}', '\r']), "{shown:?}");

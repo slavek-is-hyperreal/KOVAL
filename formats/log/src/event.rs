@@ -358,6 +358,8 @@ events! {
     FactorAdded { grant: u64, what: Ident } => "factor.added", Lasting, Gate;
     /// By its own person.
     FactorRemoved { grant: u64 } => "factor.removed", Lasting, Always;
+    /// The phone code `grant`, after ten wrong ones.
+    FactorOff { grant: u64 } => "factor.off", Lasting, Always;
     FactorDenied { why: Why } => "factor.denied", Refused, After;
     /// The administrator's part, with the computer `grant`; `what`: `full` or `read`.
     PartOpened { grant: u64, what: Ident } => "part.opened", Lasting, Gate;
@@ -416,7 +418,7 @@ impl Event {
     pub fn severity(&self) -> Severity {
         use Event::*;
         match self {
-            Refused { .. } | ActDenied { .. } | FactorDenied { .. } | FactorCodeTried { .. } | FactorCodeForeign { .. } | ActDisowned { .. } | SendRefused { .. } | SignRefused { .. } | LimitHit { .. } | RefusalsCounted { .. } | Recovered { .. } | Restored { .. } => {
+            Refused { .. } | ActDenied { .. } | FactorDenied { .. } | FactorCodeTried { .. } | FactorCodeForeign { .. } | FactorOff { .. } | ActDisowned { .. } | SendRefused { .. } | SignRefused { .. } | LimitHit { .. } | RefusalsCounted { .. } | Recovered { .. } | Restored { .. } => {
                 Severity::Warn
             }
             Access { allowed: false, .. } | PluginBlock {} => Severity::Warn,
@@ -507,6 +509,7 @@ impl Event {
             FactorCodeForeign { .. } => "a code for a second factor was typed by somebody else",
             FactorAdded { what, .. } => return format!("a second factor was added: {}", what.as_str()),
             FactorRemoved { .. } => "a second factor was removed",
+            FactorOff { .. } => "a phone code was switched off after ten wrong ones",
             PartOpened { what, .. } => return format!("the administrator's part was opened: {}", what.as_str()),
             FactorDenied { why } => return format!("a second factor was refused: {}", why.word()),
             AccountUnblocked { .. } => "root unblocked an account",
@@ -566,7 +569,7 @@ impl Event {
             Sign { key, sha384 } => (r.key, r.sha384) = (key.as_ref().and_then(text), sha384.as_ref().and_then(dig)),
             FactorAdded { grant, what } | PartOpened { grant, what } => (r.grant, r.what) = (Some(*grant), text(what)),
             FactorDenied { why } => (r.why, r.result) = (word(why.word()), word("refused")),
-            FactorRemoved { grant } | FactorCode { grant } | FactorCodeTried { grant } | FactorCodeForeign { grant } | CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
+            FactorRemoved { grant } | FactorOff { grant } | FactorCode { grant } | FactorCodeTried { grant } | FactorCodeForeign { grant } | CodeMade { grant } | PassGiven { grant } | PassUsed { grant } | GrantWithdrawn { grant } => r.grant = Some(*grant),
             InvitationMade { grant } | InvitationWithdrawn { grant } | RequestMade { grant } | RequestClosed { grant } => r.grant = Some(*grant),
             GuardVerdict { verdict: what } | GuardAlert { alert: what } | GuardAlertClosed { alert: what } | GuardTakenBack { advisory: what } | GuardServerAlert { advisory: what } => r.what = text(what),
             GuardAllowed { exception } | GuardAllowEnded { exception } => r.what = text(exception),

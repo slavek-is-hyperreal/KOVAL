@@ -10,6 +10,7 @@ macro_rules! log {
 mod api;
 mod pages;
 mod panel;
+mod settings;
 mod view;
 #[cfg(test)]
 mod tests;
@@ -17,7 +18,9 @@ mod tests;
 koval_client::lang::languages!("pl");
 
 use axum::{extract::State, http::HeaderMap, http::StatusCode, response::IntoResponse, routing::post, Json, Router};
-use panel::{Config, Event, Panel};
+#[cfg(test)]
+use panel::Config;
+use panel::{Event, Panel};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -59,26 +62,11 @@ fn router(panel: Arc<Panel>, token: String) -> Router {
     Router::new().route("/events", post(events)).with_state(Arc::new(App { panel, token }))
 }
 
-fn env(k: &str, default: &str) -> String {
-    std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
-}
-
 async fn serve() -> Result<(), String> {
-    let token = env("OXITERM_APP_TOKEN", "");
-    if token.len() < 16 {
-        return Err("set OXITERM_APP_TOKEN to the shared secret of OxiTerm (at least 16 characters)".into());
-    }
-    let secret = match env("KOVAL_PANEL_CLIENT_SECRET_FILE", "").as_str() {
-        "" => None,
-        f => Some(koval_client::oidc::read_secret_file(f).map_err(|e| e.to_string())?),
-    };
-    let cfg = Config::new(&env("KOVAL_PANEL_CLIENT_ID", "koval-panel"), secret, &env("KOVAL_OIDC_ISSUER", ""))?;
-    let koval = api::Koval::new(&env("KOVAL_URL", "http://127.0.0.1:8090")).map_err(|e| e.to_string())?;
-    let oxiterm = api::Oxiterm::new(&env("OXITERM_URL", "http://127.0.0.1:8081"), &token).map_err(|e| e.to_string())?;
-    let listen = env("KOVAL_PANEL_LISTEN", "127.0.0.1:8092");
-    let l = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("cannot listen on {listen}: {e}"))?;
-    eprintln!("koval-panel: listening on {listen}");
-    axum::serve(l, router(Panel::new(cfg, koval, oxiterm), token)).await.map_err(|e| e.to_string())
+    let s = settings::read(&|k| std::env::var(k).ok())?;
+    let l = tokio::net::TcpListener::bind(&s.listen).await.map_err(|e| format!("cannot listen on {}: {e}", s.listen))?;
+    eprintln!("koval-panel: listening on {}", s.listen);
+    axum::serve(l, router(Panel::new(s.config, s.koval, s.oxiterm), s.token)).await.map_err(|e| e.to_string())
 }
 
 #[tokio::main]
@@ -86,8 +74,10 @@ async fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let r = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["serve"] => serve().await,
+        ["--check-config"] => settings::check(),
         ["pages", dir] => pages::write_to(dir.as_ref()).map_err(|e| format!("{dir}: {e}")),
-        _ => Err("usage: koval-panel serve | koval-panel pages <dir>  (docs/panel.md)".into()),
+        ["new-key", file] => koval_client::panel_key::PanelKey::make(file.as_ref()).map_err(|e| e.to_string()).map(|(id, public)| println!("{id}\n{}", public.display())),
+        _ => Err("usage: koval-panel serve | koval-panel --check-config | koval-panel pages <dir> | koval-panel new-key <file>  (docs/panel.md)".into()),
     };
     match r {
         Ok(()) => std::process::ExitCode::SUCCESS,

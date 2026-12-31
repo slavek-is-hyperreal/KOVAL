@@ -13,6 +13,7 @@ use rusqlite::{params, Connection, OptionalExtension as _};
 
 use crate::factors::No;
 use crate::logbook::Logbook;
+use crate::panel_key::PanelKey;
 
 /// Without use.
 pub const IDLE_S: i64 = 15 * 60;
@@ -30,8 +31,10 @@ pub type Steady = Arc<dyn Fn() -> i64 + Send + Sync>;
 struct Part {
     person: i64,
     client: String,
-    /// The computer it was opened with.
+    /// What it was opened with.
     factor: i64,
+    /// Opened with a phone code, through the panel that has this key.
+    panel: Option<KeyId>,
     level: Level,
     public_key: Vec<u8>,
     opened: i64,
@@ -42,7 +45,7 @@ pub struct Parts {
     open: Mutex<HashMap<KeyId, Part>>,
     /// Proofs that were taken, of requests and of acts: a memory for each
     /// person, so that nobody can fill what others need. Only people with an
-    /// added computer get one.
+    /// added computer, or signed in at the panel, get one.
     proofs: Mutex<HashMap<i64, Arc<Memory>>>,
     /// Empty; those of the people are made from it.
     first: Memory,
@@ -72,8 +75,22 @@ pub enum NotSigned {
     Proof(Refusal),
 }
 
+/// Whose key has signed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signed {
+    /// An open part.
+    Part(PartKey),
+    /// The panel itself ([`crate::panel_key`]): a place, and no open part.
+    Panel(KeyId),
+}
+
+/// The extension of a request that the panel's own key has signed.
+#[derive(Debug, Clone, Copy)]
+pub struct FromPanel(pub KeyId);
+
 /// A proof of which all is right that can be known before the body is there.
 pub struct Begun {
+    panel: bool,
     person: i64,
     proof: RequestProof,
     public_key: Vec<u8>,
@@ -82,6 +99,7 @@ pub struct Begun {
 
 /// A proof that is right. Its one-time value is not used up yet.
 pub struct Right {
+    panel: bool,
     person: i64,
     key: KeyId,
     pub level: Level,
@@ -90,8 +108,8 @@ pub struct Right {
 }
 
 /// The open part this request was signed with.
-#[derive(Debug, Clone, Copy)]
-pub struct Signed {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PartKey {
     pub key: KeyId,
     pub level: Level,
 }
@@ -181,12 +199,22 @@ impl Parts {
     }
 
     /// Looks at a proof before the body of its request is read.
-    pub fn begin(&self, text: &str, of: Sender, now: i64) -> Result<Begun, NotSigned> {
+    /// `panel`: the panel's key in force.
+    pub fn begin(&self, text: &str, of: Sender, panel: Option<&PanelKey>, now: i64) -> Result<Begun, NotSigned> {
         let proof = RequestProof::read(text).map_err(NotSigned::Proof)?;
+        if let Some(public_key) = panel.filter(|p| p.id() == proof.key_id()).and_then(PanelKey::public_key) {
+            // A token that somebody has taken from another program is no
+            // sign-in at the panel.
+            if of.client != crate::panel_key::CLIENT {
+                return Err(NotSigned::Part);
+            }
+            proof.is_in_time(now).map_err(NotSigned::Proof)?;
+            return Ok(Begun { panel: true, person: of.person, public_key, level: Level::Full, proof });
+        }
         let open = self.locked();
         let part = open.get(&proof.key_id()).filter(|p| p.person == of.person && p.client == of.client).ok_or(NotSigned::Part)?;
         proof.is_in_time(now).map_err(NotSigned::Proof)?;
-        Ok(Begun { person: part.person, public_key: part.public_key.clone(), level: part.level, proof })
+        Ok(Begun { panel: false, person: part.person, public_key: part.public_key.clone(), level: part.level, proof })
     }
 
     /// Opens a part for `key`. The proof is of an added computer of this person.
@@ -233,38 +261,72 @@ impl Parts {
             return Err(No::Proof);
         }
         conn.execute("UPDATE factors SET used_at = ?2 WHERE id = ?1", params![factor, now])?;
+        self.add(of, factor, level, key, None, log);
+        Ok(())
+    }
+
+    /// Whether a part is open for this key.
+    pub fn is_open(&self, key: &KeyId) -> bool {
+        self.locked().contains_key(key)
+    }
+
+    /// The person has proven themselves: requests that `key` signs count from now on.
+    pub(crate) fn add(&self, of: Sender, factor: i64, level: Level, key: &[u8], panel: Option<KeyId>, log: &Logbook) {
         let mut open = self.locked();
         while open.values().filter(|p| p.person == of.person).count() >= PARTS {
             let Some(oldest) = open.iter().filter(|(_, p)| p.person == of.person).min_by_key(|(_, p)| p.used).map(|(k, _)| *k) else { break };
             open.remove(&oldest);
         }
         let steady = (self.steady)();
-        open.insert(session, Part { person: of.person, client: of.client.into(), factor, level, public_key: key.to_vec(), opened: steady, used: steady });
+        open.insert(KeyId::of(key), Part { person: of.person, client: of.client.into(), factor, panel, level, public_key: key.to_vec(), opened: steady, used: steady });
         if let Some(what) = koval_log::event::Ident::new(level_word(level)) {
             log.record(&crate::acts::by(of.person), koval_log::event::Event::PartOpened { grant: factor.max(0) as u64, what });
         }
-        Ok(())
     }
 
     /// Uses a right proof up: only if the part is still open and its computer
     /// still added. Before the request is counted, so that one that is sent
     /// again takes nothing from the room of the person's `koval`.
     pub fn take(&self, conn: &Connection, right: &Right, address: &str, now: i64) -> Result<Signed, NotSigned> {
+        if right.panel {
+            // Another one may have been entered while the body was read.
+            if !crate::panel_key::read(conn).is_ok_and(|p| p.is_some_and(|p| p.id() == right.key)) {
+                return Err(NotSigned::Part);
+            }
+            self.use_up(conn, right, now)?;
+            return Ok(Signed::Panel(right.key));
+        }
         let mut open = self.locked();
         let part = open.get_mut(&right.key).ok_or(NotSigned::Part)?;
-        let added = conn.query_row("SELECT COUNT(*) FROM factors WHERE id = ?1 AND removed_at IS NULL AND address = ?2", params![part.factor, address], |r| r.get::<_, i64>(0));
+        let added = match part.panel {
+            None => conn.query_row("SELECT COUNT(*) FROM factors WHERE id = ?1 AND removed_at IS NULL AND address = ?2", params![part.factor, address], |r| r.get::<_, i64>(0)),
+            // Another key of the panel ends what was opened through the old one.
+            Some(panel) if crate::panel_key::read(conn).is_ok_and(|p| p.is_some_and(|p| p.id() == panel)) => {
+                conn.query_row("SELECT COUNT(*) FROM factors WHERE id = ?1 AND removed_at IS NULL AND off_at IS NULL", [part.factor], |r| r.get(0))
+            }
+            Some(_) => Ok(0),
+        };
         if added != Ok(1) {
             open.remove(&right.key);
             return Err(NotSigned::Part);
         }
-        self.note_time(conn, now).map_err(|_| NotSigned::Proof(Refusal::Busy))?;
-        self.proofs_of(right.person).take(&right.key, &right.nonce, right.time, now).map_err(NotSigned::Proof)?;
+        self.use_up(conn, right, now)?;
         part.used = (self.steady)();
-        Ok(Signed { key: right.key, level: right.level })
+        Ok(Signed::Part(PartKey { key: right.key, level: right.level }))
+    }
+
+    fn use_up(&self, conn: &Connection, right: &Right, now: i64) -> Result<(), NotSigned> {
+        self.note_time(conn, now).map_err(|_| NotSigned::Proof(Refusal::Busy))?;
+        self.proofs_of(right.person).take(&right.key, &right.nonce, right.time, now).map_err(NotSigned::Proof)
     }
 
     pub fn close(&self, key: &KeyId) {
         self.locked().remove(key);
+    }
+
+    /// Those that were opened with this factor.
+    pub fn close_with(&self, factor: i64) {
+        self.locked().retain(|_, p| p.factor != factor);
     }
 
     /// Of an account that is blocked: unblocked, it has none open.
@@ -278,6 +340,6 @@ impl Begun {
         let later = Later::default();
         let key = self.proof.verify(&self.public_key, self.level, request, now, &later).map_err(NotSigned::Proof)?;
         let (nonce, time) = later.0.get().ok_or(NotSigned::Proof(Refusal::Malformed))?;
-        Ok(Right { person: self.person, key, level: self.level, nonce, time })
+        Ok(Right { panel: self.panel, person: self.person, key, level: self.level, nonce, time })
     }
 }
