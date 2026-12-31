@@ -211,7 +211,7 @@ sqlite3 koval.db
   ```
   *(Expected status results: `"queued"`, `"building"`, `"done"`, `"failed"`, `"cancelled"`)*.
 
-* **Give somebody access**: do not insert rows by hand. Add them at the identity provider; on the host, `server admin break-glass` makes a short-lived admin token.
+* **Give somebody access**: do not insert rows by hand. Add them at the identity provider; on the host, `server admin break-glass` makes a short-lived admin token ([emergency.md](emergency.md)).
 
 ---
 

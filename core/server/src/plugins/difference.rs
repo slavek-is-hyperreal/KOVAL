@@ -30,7 +30,7 @@ pub struct Difference {
 }
 
 /// `1.2.10` after `1.2.9`; the format allows only numbers.
-fn numbers(version: &str) -> Vec<u64> {
+pub fn numbers(version: &str) -> Vec<u64> {
     let mut n: Vec<u64> = version.split('.').map(|p| p.parse().unwrap_or(0)).collect();
     n.resize(3.max(n.len()), 0);
     n

@@ -216,6 +216,7 @@
         "computer",
         "phone",
         "root",
+        "release-list",
         "none"
       ],
       "maxLength": 200,

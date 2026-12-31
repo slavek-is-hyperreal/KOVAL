@@ -285,6 +285,43 @@ pub fn hardware_digest(profile: &schema::HardwareProfile) -> DigestSet {
     digest::digest_reader(&bytes[..]).unwrap_or_default()
 }
 
+/// Shows the red frame before a revocation; the key ids on the command line
+/// are the exact yes where no person sits. Then goes on as the user the
+/// folder belongs to, so that the server can read what is written.
+fn confirmed(dir: &Path, ids: &[String]) -> Result<(), String> {
+    use koval_lang::text;
+    let show = |t: koval_lang::Text| t.show(koval_lang::current());
+    if let Ok(dir) = std::fs::canonicalize(dir) {
+        crate::admin::as_the_service(&dir).map_err(show)?;
+    }
+    // Enough to compare, and short enough to type.
+    let short: String = ids[0].rsplit(':').next().unwrap_or_default().chars().take(8).collect();
+    let said = crate::emergency::ask_first("key.revoke", &format!("revoke {short}"), "", &text!("Keys: {keys}", keys = ids.join(", ")));
+    if said.map_err(show)? { Ok(()) } else { Err(show(text!("nothing was done"))) }
+}
+
+/// Tells every administrator, where this is the key folder of the server whose
+/// database is found. A revocation never waits for it, or fails because of it.
+fn noted(dir: &Path, ids: &[String]) {
+    use koval_lang::text;
+    let tell = || -> Result<bool, Box<dyn std::error::Error>> {
+        let db = crate::admin::database().map_err(|t| t.english())?;
+        if !db.exists() {
+            return Ok(false);
+        }
+        let conn = crate::admin::open_existing(&db.to_string_lossy())?;
+        let key_file: String = conn.query_row("SELECT value FROM server_facts WHERE name = 'key_file'", [], |r| r.get(0))?;
+        if Path::new(&key_file).parent().and_then(|p| std::fs::canonicalize(p).ok()) != Some(std::fs::canonicalize(dir)?) {
+            return Ok(false);
+        }
+        crate::emergency::note(&conn, "key.revoke", "provenance-keys", text!("Signing keys were revoked: {keys}", keys = ids.join(", ")))?;
+        Ok(true)
+    };
+    if !tell().unwrap_or(false) {
+        eprintln!("The administrators could not be told of it: tell them yourself.");
+    }
+}
+
 /// Admin command `server admin provenance-keys <generate|rotate|list|revoke>`.
 /// Prints key ids and the directory, never secret material.
 pub fn admin(args: &[String]) -> i32 {
@@ -335,11 +372,12 @@ pub fn admin(args: &[String]) -> i32 {
                 1
             }
         },
-        Some("revoke") if !ids.is_empty() => match revoke_keys(&dir, &ids) {
+        Some("revoke") if !ids.is_empty() => match confirmed(&dir, &ids).and_then(|()| revoke_keys(&dir, &ids)) {
             Ok(before) => {
                 for k in &before {
                     println!("Revoked: {}  {}", k.alg, k.keyid);
                 }
+                noted(&dir, &ids);
                 println!("Verifiers now refuse every signature of these keys, also on builds made before today.");
                 println!("Give users the new key list (GET /keys): a saved key file does not change by itself.");
                 if before.iter().any(|k| k.state() == KeyState::Active) {

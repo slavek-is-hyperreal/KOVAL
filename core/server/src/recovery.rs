@@ -61,6 +61,17 @@ pub fn lock_database(db_path: &Path) -> Result<File, String> {
     }
 }
 
+/// [`lock_database`], for a start: waits so long while somebody else holds it.
+pub fn wait_for_database(db_path: &Path, patience: std::time::Duration) -> Result<File, String> {
+    let until = std::time::Instant::now() + patience;
+    loop {
+        match lock_database(db_path) {
+            Err(_) if std::time::Instant::now() < until => std::thread::sleep(std::time::Duration::from_millis(100)),
+            done => return done,
+        }
+    }
+}
+
 struct Row {
     id: String,
     token_id: i64,

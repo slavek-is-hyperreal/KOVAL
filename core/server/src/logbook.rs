@@ -220,6 +220,16 @@ impl Logbook {
     /// folder that cannot be written is not an error: the server starts, and
     /// starts nothing that needs a line.
     pub fn open(config: Config, conn: &Connection) -> Result<Logbook, String> {
+        let book = Logbook::open_for_root(config, conn)?;
+        if let Some(version) = Ident::new(env!("CARGO_PKG_VERSION")) {
+            book.record(&Entry::default(), Event::ServerStart { version });
+        }
+        Ok(book)
+    }
+
+    /// The same for a command of root while no server runs: no server starts,
+    /// so no line says so.
+    pub fn open_for_root(config: Config, conn: &Connection) -> Result<Logbook, String> {
         prepare(conn).map_err(|e| e.to_string())?;
         let dir = config.dir.clone();
         let (log, begun) = match EventLog::open(config, Masker::new()) {
@@ -248,9 +258,6 @@ impl Logbook {
             let _ = conn.execute_batch("DELETE FROM log_pending; DELETE FROM log_marks;");
         }
         book.learn_secrets();
-        if let Some(version) = Ident::new(env!("CARGO_PKG_VERSION")) {
-            book.record(&Entry::default(), Event::ServerStart { version });
-        }
         Ok(book)
     }
 
@@ -325,11 +332,12 @@ dziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
 
     /// [`Logbook::begun`] for an object that has a name and no number.
     #[allow(clippy::result_unit_err)]
-    pub fn begun_on(&self, by: i64, act: Act, object: Option<Ident>) -> Result<Option<Begun>, ()> {
+    pub fn begun_on(&self, by: &Entry, act: Act, object: Option<Ident>) -> Result<Option<Begun>, ()> {
         let need = act.need();
+        let factor = if by.by == By::Root { Factor::Root } else { Factor::None };
         let begun = match self.book() {
             None => return Ok(None),
-            Some(book) => book.log.as_ref().and_then(|l| l.begun(&person(by), act, Factor::None, object, None, None).ok()),
+            Some(book) => book.log.as_ref().and_then(|l| l.begun(by, act, factor, object, None, None).ok()),
         };
         if begun.is_none() && need != Need::Always { Err(()) } else { Ok(begun) }
     }
@@ -358,11 +366,11 @@ dziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
     }
 
     /// The ending of [`Logbook::begun`]. False when the act has no whole record.
-    pub fn finish(&self, by: i64, begun: Option<Begun>, done: bool) -> bool {
+    pub fn finish(&self, by: &Entry, begun: Option<Begun>, done: bool) -> bool {
         match (self.book(), begun) {
             (None, _) => true,
             (Some(_), None) => false,
-            (Some(book), Some(b)) => book.log.as_ref().is_some_and(|l| l.finish(&person(by), b, done)),
+            (Some(book), Some(b)) => book.log.as_ref().is_some_and(|l| l.finish(by, b, done)),
         }
     }
 
@@ -563,6 +571,14 @@ dziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
         self.webhooks(conn);
         self.drain(conn);
         log.close_with(Ident::new(env!("CARGO_PKG_VERSION")).map(|version| Event::ServerStop { version }));
+    }
+
+    /// The end of [`Logbook::open_for_root`]: the notes become lines, and all is
+    /// on disk.
+    pub fn close_for_root(&self, conn: &Mutex<Connection>) {
+        let Some(log) = self.log() else { return };
+        self.drain(conn);
+        log.close_with(None);
     }
 
     /// The last line of `class`, for tests and the database.

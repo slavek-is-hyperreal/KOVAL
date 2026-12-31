@@ -60,6 +60,7 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("guard_alerts", "guard alerts", &["count", "alerts"]),
     ("guard_exception", "guard allow", &["id", "project", "package", "binary", "advisory", "component", "version", "reason", "until", "made_at", "by_admin", "active", "ended_why", "given_by"]),
     ("guard_exceptions", "guard allowed", &["count", "exceptions"]),
+    ("root_acts", "admin root", &["count", "acts"]),
     ("admin_plugins", "admin plugin list", &["plugins", "publishers", "policy"]),
     ("admin_plugin", "admin plugin show", &["plugin", "manifest", "unreadable", "in_use", "difference", "findings", "jobs"]),
     ("admin_plugin_imported", "admin plugin import", &["digest", "id", "version", "state", "result"]),

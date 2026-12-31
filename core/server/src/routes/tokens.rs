@@ -134,7 +134,7 @@ async fn begin(log: &Logbook, by: i64, act: Act, target: i64) -> Result<Option<B
 
 async fn end(log: &Logbook, by: i64, begun: Option<Begun>, done: bool) -> bool {
     let log = log.clone();
-    tokio::task::spawn_blocking(move || log.finish(by, begun, done)).await.unwrap_or(false)
+    tokio::task::spawn_blocking(move || log.finish(&crate::acts::by(by), begun, done)).await.unwrap_or(false)
 }
 
 /// `POST /admin/tokens/:id/restore`: unblocks a principal that an

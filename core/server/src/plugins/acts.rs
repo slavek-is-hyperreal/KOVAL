@@ -21,11 +21,12 @@ use super::build;
 use super::run;
 use super::store::{is_digest, Store};
 use super::tables::{self, why, Grants, Policy, Row};
-use super::{By, Refused, State};
+use super::{begin, locked, By, Refused, State};
 use crate::acts::act::quoted;
 use crate::rolemap::Bundle;
 use koval_lang::{text, Text};
-use koval_log::event::{Digest, Ident, Plugin as LogPlugin};
+use crate::logbook::Logbook;
+use koval_log::event::{Act as LogAct, Digest, Entry, Foreign, Ident, Plugin as LogPlugin};
 use koval_plugin_check::report::Item;
 use koval_plugin_check::{is_error, say, COUNTED, NOT_JUDGED, SINGLE};
 use koval_plugin_format::manifest::{is_id, Answer, Manifest, PluginKind, Role};
@@ -823,6 +824,28 @@ pub fn disable_in(tx: &Connection, digest: &str, by: By, now: i64) -> Result<(),
         return Err(Refused::State(row.state));
     }
     Ok(tables::set_state(tx, digest, State::Disabled, Some(why::PERSON), None, by, now)?)
+}
+
+/// [`disable_in`] with its two lines in the event log; it goes on when they
+/// cannot be written. `also`: a record of whoever did it, stored with it.
+pub fn disable_now(conn: &Mutex<Connection>, log: &Logbook, digest: &str, by: By, foreign: Foreign, also: &dyn Fn(&Connection) -> Result<(), rusqlite::Error>) -> Result<(), Refused> {
+    let row = find(&locked(conn), digest)?;
+    if row.state != State::Enabled {
+        return Err(Refused::State(row.state));
+    }
+    let entry = Entry { by: by.in_the_log(), foreign, ..Entry::default() };
+    // Beginning and ending wait for the disk: outside the database's lock.
+    let begun = log.begun_on(&entry, LogAct::PluginStop, tables::log_object(digest)).ok().flatten();
+    let done = (|| {
+        let conn = locked(conn);
+        let tx = begin(&conn)?;
+        disable_in(&tx, digest, by, crate::clock::unix_now())?;
+        also(&tx)?;
+        crate::logbook::committed(&tx, &begun)?;
+        Ok(tx.commit()?)
+    })();
+    log.finish(&entry, begun, done.is_ok());
+    done
 }
 
 /// [`disable_in`] in a transaction of its own.

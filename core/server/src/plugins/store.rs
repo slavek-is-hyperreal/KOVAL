@@ -182,6 +182,11 @@ impl Store {
         Ok(Store { sandbox, reserve: 0, ..Store::open(folder)? })
     }
 
+    /// Where packages are put for an import.
+    pub fn import_folder(&self) -> &Path {
+        &self.import
+    }
+
     fn folder(&self, digest: &str) -> PathBuf {
         self.store.join(digest.strip_prefix("sha384:").unwrap_or(digest))
     }

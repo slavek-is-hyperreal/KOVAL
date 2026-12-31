@@ -18,6 +18,7 @@ pub mod queue;
 pub mod recovery;
 pub mod routes;
 mod signin;
+mod emergency;
 // Used from row 6e on; its tests run already.
 #[cfg_attr(not(test), allow(dead_code))]
 mod phone_code;
@@ -297,7 +298,8 @@ async fn serve(args: Vec<String>) {
 
     // One server per database: the queue and the running builds live in the
     // memory of one process. Held until the process ends.
-    let _database_lock = match recovery::lock_database(std::path::Path::new(&db_path)) {
+    // A command of root may hold it for a moment.
+    let _database_lock = match recovery::wait_for_database(std::path::Path::new(&db_path), std::time::Duration::from_secs(5)) {
         Ok(lock) => lock,
         Err(e) => {
             eprintln!("{e}");
@@ -386,6 +388,9 @@ async fn serve(args: Vec<String>) {
             std::process::exit(1);
         }
     };
+    if let Err(e) = emergency::stopped::remember(&shared_conn.lock().unwrap_or_else(|e| e.into_inner()), plugin_store.import_folder().parent().expect("it lies in the folder of the plugins"), &|k| std::env::var(k).ok()) {
+        eprintln!("commands of root will not work while the server is stopped: {e}\npolecenia roota nie zadziałają przy zatrzymanym serwerze: {e}");
+    }
     if let Err(e) = plugin_store.clean(&shared_conn) {
         let said = e.said();
         eprintln!("plugin store: {} The next import cleans it.\nmagazyn wtyczek: {} Posprząta następny import.", said.en, said.pl);
@@ -486,6 +491,7 @@ async fn serve(args: Vec<String>) {
     stop_on_signal(logbook, shared_conn.clone());
 
     // 8. Build App State and Axum Router
+    let served = emergency::serve::Served { conn: shared_conn.clone(), engine: auth.signin.acts.clone(), store: plugin_store.clone(), log: auth.signin.log.clone() };
     let state = AppState {
         conn: shared_conn,
         queue: shared_queue,
@@ -497,6 +503,12 @@ async fn serve(args: Vec<String>) {
     };
 
     let app = router(state).layer(axum::Extension(plugin_store));
+
+    // Last: root's command finds a server that is ready, or none.
+    if let Err(e) = emergency::door::open(std::path::Path::new(&db_path), served, 0, Default::default()) {
+        let path = emergency::door::beside(std::path::Path::new(&db_path));
+        eprintln!("WARNING: no socket for commands of root at {}: {e}. Until this is put right they work only while the server is stopped (docs/emergency.md).\nUWAGA: nie ma gniazda dla poleceń roota w {}: {e}. Dopóki tego nie naprawisz, działają tylko przy zatrzymanym serwerze (docs/emergency.md).", path.display(), path.display());
+    }
 
     println!("Koval API listening on http://{}...", addr);
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())

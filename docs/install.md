@@ -93,7 +93,8 @@ koval admin plugin authorize sha384:...
 ```
 
 `publisher add` and `authorize` only ask: you approve each with `koval approve`, on a computer that you
-[added](second-factor.md). Builds of the language use the server's own image until `authorize` is approved, and the plugin
+[added](second-factor.md). A new server where nobody has a computer yet: root does both on the server
+([emergency.md](emergency.md)). Builds of the language use the server's own image until `authorize` is approved, and the plugin
 alone from the next build on. Then `KOVAL_FC_ROOTFS_C` (for Rust `KOVAL_FC_ROOTFS`) may stay empty. The
 way back is `koval admin plugin remove`: with the own image still set, it builds again. The first build of each project after
 such a change is not answered from the cache.

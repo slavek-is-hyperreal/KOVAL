@@ -36,7 +36,10 @@ settings, how long a fetch took and what it fetched.
 A program that asks for a dangerous act ([frontends.md](frontends.md)) leaves `act.asked`. A step the server refused (no factor, a wrong
 proof, a program that may not) leaves `act.denied` with `why`. "Refuse" leaves `act.refused`, and
 "I did not ask for this" `act.disowned` with the number of wishes that ended. An approved act has `act.begun`, with the factor
-and the digest of what the person has read, and then `act.done` or `act.not_done`.
+and the digest of what the person has read, and then `act.done` or `act.not_done`. An act of root on the server
+([emergency.md](emergency.md)) has the same lines with `by: root`; `factor` is then `root`, or `release-list` when the list of
+a release named the plugin and no person read the text. The name that `sudo` gave stands in `foreign.sudo`: a claim,
+because whoever is root can write any name there. When the server was stopped, there is no `server.start` before it.
 
 While the log cannot be written: no new job, no code, pass or invitation, no unblocking, no advisory accepted for a time ([guard.md](guard.md)), and no role file that gives more
 than the one in force (`503` `KV-L0001`). Cancelling, blocking, withdrawing and a role file that only takes away go on; the
@@ -296,7 +299,7 @@ file, because those are not stable.
 | `why` | reason, from a fixed list | attribute koval.reason |
 | `limit` | which limit was hit | attribute koval.limit |
 | `act` | dangerous act or stop | attribute koval.act |
-| `factor` | computer, phone, root or none | attribute koval.factor |
+| `factor` | computer, phone, root, release-list or none | attribute koval.factor |
 | `of` | id of the line this one belongs to | attribute koval.of |
 | `of_class` | class a file or a recovery is about | attribute koval.of_class |
 | `file` | name of a file of the log | attribute koval.file (log.file.name is the collector's) |

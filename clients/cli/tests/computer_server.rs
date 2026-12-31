@@ -110,8 +110,19 @@ impl Host {
     }
 
     fn start(&self, more: &[(&str, &str)]) -> Running {
+        self.start_in(Command::new(server_program()), more)
+    }
+
+    /// The server in a user namespace in which the user of the test is root: so
+    /// a command that this user types is root's for the server.
+    fn start_for_root(&self, more: &[(&str, &str)]) -> Running {
+        let mut c = Command::new("unshare");
+        c.args(["--user", "--map-root-user"]).arg(server_program());
+        self.start_in(c, more)
+    }
+
+    fn start_in(&self, mut c: Command, more: &[(&str, &str)]) -> Running {
         let at = |sub: &str| self.dir.0.join(sub);
-        let mut c = Command::new(server_program());
         c.env_clear().env("PATH", "/usr/bin:/bin").env("TMPDIR", at("tmp")).env("KOVAL_DB", at("db/koval.db")).env("KOVAL_PROVENANCE_KEYS_DIR", at("keys"));
         c.env("KOVAL_ARTIFACTS_DIR", at("artifacts")).env("KOVAL_FC_JOBS_DIR", at("jobs")).env("KOVAL_OIDC_ISSUER", &self.provider.issuer);
         c.env("KOVAL_BIND", "127.0.0.1").env("KOVAL_PORT", "0").envs(more.iter().copied());
@@ -136,17 +147,17 @@ impl Host {
         running
     }
 
-    /// `server admin factor code` as root types it: the database, and nothing
-    /// else of the server's settings.
+    /// `server admin ...` as root types it: the database, and nothing else of
+    /// the server's settings.
+    fn admin(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(server_program());
+        c.env_clear().env("PATH", "/usr/bin:/bin").env("KOVAL_LANG", "en").env("KOVAL_DB", self.dir.0.join("db/koval.db"));
+        c.current_dir(self.dir.0.join("tmp")).arg("admin").args(args);
+        c
+    }
+
     fn code(&self, person: &str) -> (String, String) {
-        let out = Command::new(server_program())
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("KOVAL_DB", self.dir.0.join("db/koval.db"))
-            .current_dir(self.dir.0.join("tmp"))
-            .args(["admin", "factor", "code", "--person", person])
-            .output()
-            .unwrap();
+        let out = self.admin(&["factor", "code", "--person", person]).output().unwrap();
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success(), "{said}");
         let code = said.split_whitespace().find(|w| w.len() == 9 && w.as_bytes()[4] == b'-' && w.bytes().all(|b| b == b'-' || b.is_ascii_uppercase() || b.is_ascii_digit()));
@@ -758,18 +769,25 @@ impl Host {
     }
 }
 
-/// From a publisher nobody knows to a program built with their plugin, and to
-/// its end, in the real server. An administrator without a computer does all
-/// they did before, and approves nothing.
-///
-/// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_BIN=... KOVAL_FC_ROOTFS_C=<C image>:
-/// with that image and a real machine; else with stand-ins.
-#[test]
-fn a_plugin_from_its_publisher_to_a_build_and_its_block() {
+/// Everything a build with the plugin `c` needs, and a server that has it.
+struct Stage {
+    server: Running,
+    author: Dir,
+    package: PathBuf,
+    publisher: String,
+    profile: String,
+    image: PathBuf,
+    /// A real machine and image, from the settings of the VM tests.
+    real: bool,
+    /// Whether packages can be made and imported here.
+    sandbox: bool,
+}
+
+fn stage(h: &Host, for_root: bool) -> Stage {
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let real = env("KOVAL_TEST_FC").is_some_and(|v| v.as_os_str() == "1");
     let sandbox = works_here("bwrap", &["--unshare-all", "--ro-bind", "/", "/", "true"]) && works_here("mksquashfs", &["-version"]);
-    let (h, laptop, author) = (Host::new(), Dir::new(), Dir::new());
+    let author = Dir::new();
     let at = |name: &str| h.dir.0.join(name);
 
     // What a build needs: a project, `git`, and a machine.
@@ -808,15 +826,15 @@ fn a_plugin_from_its_publisher_to_a_build_and_its_block() {
         at("no-image")
     };
     let (package, publisher) = package(&author.0, &image);
-    let publisher = publisher.to_str().unwrap();
+    let publisher = publisher.to_str().unwrap().to_string();
     let profile = author.0.join("profile.json");
     std::fs::write(&profile, serde_json::to_string(&schema::HardwareProfile::default()).unwrap()).unwrap();
-    let profile = profile.to_str().unwrap();
+    let profile = profile.to_str().unwrap().to_string();
 
     let text = |p: &Path| p.to_str().unwrap().to_string();
     let (path, none) = (format!("{}:/usr/bin:/bin", text(&at("bin"))), text(&at("no-image")));
     let (kernel, machine) = (text(&kernel), text(&machine));
-    let server = h.start(&[
+    let settings: [(&str, &str); 8] = [
         ("PATH", &path),
         ("KOVAL_SANDBOX", "direct-dev"),
         ("KOVAL_FC_KERNEL", &kernel),
@@ -825,7 +843,23 @@ fn a_plugin_from_its_publisher_to_a_build_and_its_block() {
         ("KOVAL_FC_ROOTFS_C", &none),
         ("KOVAL_DISK_RESERVE_MIB", "0"),
         ("KOVAL_RATE_LIMIT", "1000"),
-    ]);
+    ];
+    let server = if for_root { h.start_for_root(&settings) } else { h.start(&settings) };
+    Stage { server, author, package, publisher, profile, image, real, sandbox }
+}
+
+/// From a publisher nobody knows to a program built with their plugin, and to
+/// its end, in the real server. An administrator without a computer does all
+/// they did before, and approves nothing.
+///
+/// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_BIN=... KOVAL_FC_ROOTFS_C=<C image>:
+/// with that image and a real machine; else with stand-ins.
+#[test]
+fn a_plugin_from_its_publisher_to_a_build_and_its_block() {
+    let (h, laptop) = (Host::new(), Dir::new());
+    let Stage { server, author, package, publisher, profile, image, real, sandbox } = stage(&h, false);
+    let (publisher, profile) = (publisher.as_str(), profile.as_str());
+    let at = |name: &str| h.dir.0.join(name);
     let port = server.port;
     added(&h, &laptop, port, "ada");
 
@@ -907,4 +941,198 @@ fn a_plugin_from_its_publisher_to_a_build_and_its_block() {
     assert!(h.log_has("\"act.done\""));
     let done = h.all_it_keeps().windows(10).filter(|w| *w == b"\"act.done\"").count();
     assert!(done >= 4, "{done}");
+}
+
+/// A command of root, without a terminal. Its exit code and all it said.
+fn by_root(h: &Host, args: &[&str]) -> (Option<i32>, String) {
+    let out = h.admin(args).output().unwrap();
+    (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+/// Whether user namespaces are allowed here; the VPS of the tests has none.
+fn may_be_root() -> bool {
+    works_here("unshare", &["--user", "--map-root-user", "true"])
+}
+
+/// A fresh server, where nobody has signed in and nobody has a computer: root's
+/// command alone lets the first publisher and plugin in, a build uses it, and
+/// every administrator is told.
+#[test]
+fn a_fresh_server_gets_its_publisher_and_plugin_from_root_alone() {
+    if !may_be_root() {
+        return eprintln!("skipped: no user namespaces");
+    }
+    let (h, laptop) = (Host::new(), Dir::new());
+    let Stage { server, author: _author, package, publisher, profile, image, real, sandbox } = stage(&h, true);
+    let port = server.port;
+
+    // Without a person at a terminal the frame is shown and nothing is done.
+    let (exit, said_) = by_root(&h, &["publisher", "add", &publisher]);
+    assert!(exit == Some(1) && said_.contains("DANGER") && said_.contains("koval-project") && said_.contains("nothing was done"), "{said_}");
+    let (exit, said_) = by_root(&h, &["publisher", "add", &publisher, "--digest", &format!("sha384:{}", "0".repeat(96))]);
+    assert!(exit == Some(1) && said_.contains("something else"), "{said_}");
+    assert!(by_root(&h, &["plugin", "list"]).1.contains("no publisher"));
+    // "y" is no yes, and Enter alone is a no.
+    let (exit, seen) = on_a_terminal(h.admin(&["publisher", "add", &publisher]), &[("> ", "y"), ("> ", "")]);
+    assert!(exit == Some(1) && seen.contains("This is not koval-project"), "{seen}");
+    assert!(by_root(&h, &["plugin", "list"]).1.contains("no publisher"));
+    // As root, with the name that sudo leaves.
+    let mut polish = Command::new("unshare");
+    polish.args(["--user", "--map-root-user"]).arg(server_program()).args(["admin", "publisher", "add", &publisher]);
+    polish.env_clear().env("PATH", "/usr/bin:/bin").env("KOVAL_DB", h.dir.0.join("db/koval.db")).env("KOVAL_LANG", "pl").env("SUDO_USER", "slawek").env("TERM", "xterm");
+    let (exit, seen) = on_a_terminal(polish, &[("> ", "koval-project")]);
+    assert!(exit == Some(0) && seen.contains("NIEBEZPIECZNE") && seen.contains("\u{1b}[1;31m"), "{seen}");
+    assert!(by_root(&h, &["plugin", "list"]).1.contains("Publisher: koval-project"));
+    if !sandbox {
+        return eprintln!("skipped from the import on: no bwrap or no mksquashfs");
+    }
+
+    let (exit, said_) = by_root(&h, &["plugin", "import", package.to_str().unwrap()]);
+    assert!(exit == Some(0) && said_.contains("c 0.1.0") && said_.contains("waits for consent"), "{said_}");
+    assert_eq!(std::fs::read_dir(h.dir.0.join("db/plugin-store/import")).unwrap().count(), 0, "the copy is gone");
+    // What waits builds nothing.
+    let (_, exit, v) = h.build(port, &profile);
+    assert!(if real { exit != Some(0) } else { std::fs::read(h.dir.0.join("bin/booted")).unwrap() == std::fs::read(h.dir.0.join("no-image")).unwrap() }, "{v}");
+    let (exit, seen) = on_a_terminal(h.admin(&["plugin", "authorize", "c"]), &[("> ", "c 0.1.0")]);
+    assert!(exit == Some(0) && seen.contains("programs are built in its image") && seen.contains("server admin plugin disable c"), "{seen}");
+    let (state, digest) = h.plugin(port);
+    assert_eq!(state, "enabled");
+    let (_, exit, v) = h.build(port, &profile);
+    assert_eq!(exit, Some(0), "{v}");
+    if !real {
+        assert!(std::fs::read(h.dir.0.join("bin/booted")).unwrap() == std::fs::read(&image).unwrap(), "another image was started");
+    }
+
+    // Each administrator is told after every command, until that one has read it.
+    let told = |person: &str| String::from_utf8_lossy(&h.koval(&laptop, port, person, &["admin", "plugin", "list"]).output().unwrap().stderr).contains("koval admin root");
+    assert!(told("ada") && told("bob"));
+    let (exit, seen) = on_a_terminal(h.koval(&laptop, port, "ada", &["admin", "root"]), &[]);
+    assert!(exit == Some(0) && seen.contains("ROOT ON THE SERVER") && seen.contains("koval-project") && seen.contains(&digest), "{seen}");
+    assert!(!told("ada") && told("bob"), "it counts for nobody else");
+
+    // Switched off without a frame, on again by its digest, and blocked: root
+    // does it all while the server runs.
+    assert_eq!(by_root(&h, &["plugin", "disable", "c"]).0, Some(0));
+    let (_, exit, v) = h.build(port, &profile);
+    assert!(exit != Some(0) && v.to_string().contains("KV-B0013"), "{v}");
+    let (exit, said_) = by_root(&h, &["plugin", "authorize", "c", "--digest", &digest]);
+    assert!(exit == Some(1), "somebody decided about it before: its own digest is not enough: {said_}");
+    let shown = said_.split_whitespace().rfind(|w| w.starts_with("sha384:")).unwrap().to_string();
+    assert_eq!(by_root(&h, &["plugin", "authorize", "c", "--digest", &shown]).0, Some(0));
+    assert_eq!(h.build(port, &profile).1, Some(0));
+    let (exit, seen) = on_a_terminal(h.admin(&["plugin", "block", "c", "--reason", "its key was stolen"]), &[("> ", "c 0.1.0")]);
+    assert!(exit == Some(0) && seen.contains("its key was stolen"), "{seen}");
+    assert_eq!(h.plugin(port).0, "blocked");
+    assert!(h.log_has("\"sudo\":\"slawek\""));
+
+    // The same place while the server is stopped.
+    drop(server);
+    let (exit, said_) = by_root(&h, &["plugin", "list"]);
+    assert!(exit == Some(0) && said_.contains("BLOCKED"), "{said_}");
+    let (exit, seen) = on_a_terminal(h.admin(&["plugin", "authorize", "c"]), &[("> ", "c 0.1.0")]);
+    // Without the frame, which breaks the lines.
+    let flat = seen.replace(['║', '!', '\r'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(exit == Some(0) && flat.contains("its key was stolen"), "the block of before is told: {flat}");
+    let (exit, said_) = by_root(&h, &["record"]);
+    assert!(exit == Some(0) && said_.matches("plugin.authorize").count() >= 4 && said_.contains("slawek") && said_.contains("a claim"), "{said_}");
+    let server = h.start_for_root(&[]);
+    assert_eq!(h.plugin(server.port).0, "enabled");
+}
+
+/// Without a person: the list that came with a release, and only what it names.
+#[test]
+fn a_release_list_lets_in_what_it_names_and_goes_against_nobody() {
+    if !may_be_root() {
+        return eprintln!("skipped: no user namespaces");
+    }
+    let h = Host::new();
+    let Stage { server, author, package, publisher, sandbox, .. } = stage(&h, true);
+    let folder = author.0.join("release");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::copy(&publisher, folder.join("publisher.json")).unwrap();
+    std::fs::copy(&package, folder.join("c-0.1.0.kovalplugin")).unwrap();
+    let keys: Vec<Value> = serde_json::from_str::<Value>(&std::fs::read_to_string(&publisher).unwrap()).unwrap()["keys"].as_array().unwrap().iter().map(|k| k["keyid"].clone()).collect();
+    let list = author.0.join("release.json");
+    let write = |keys: &Value, plugins: Value| {
+        std::fs::write(&list, json!({"schema": 1, "release": "0.1.0", "publishers": [{"id": "koval-project", "file": "publisher.json", "keys": keys}], "plugins": plugins}).to_string()).unwrap();
+        std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o644)).unwrap();
+    };
+    let run = || by_root(&h, &["release", list.to_str().unwrap(), "--from", folder.to_str().unwrap()]);
+    let keys = json!(keys);
+    let known = || by_root(&h, &["plugin", "list"]).1;
+
+    // Other keys than the list names; a list that others can write.
+    write(&json!(["mldsa87:00", "slhdsa:00"]), json!([]));
+    let (exit, said_) = run();
+    assert!(exit == Some(1) && said_.contains("its keys are others") && known().contains("no publisher"), "{said_}");
+    write(&keys, json!([]));
+    std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(run().0 == Some(1) && known().contains("no publisher"));
+    // A link in the folder: root would open for others what only root can read.
+    std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o644)).unwrap();
+    std::fs::remove_file(folder.join("publisher.json")).unwrap();
+    std::os::unix::fs::symlink(&publisher, folder.join("publisher.json")).unwrap();
+    assert!(run().0 == Some(1) && known().contains("no publisher"));
+    std::fs::remove_file(folder.join("publisher.json")).unwrap();
+    std::fs::copy(&publisher, folder.join("publisher.json")).unwrap();
+    if !sandbox {
+        return eprintln!("skipped from the import on: no bwrap or no mksquashfs");
+    }
+    // The file in the folder is not the one of the list: nothing of it stays.
+    let plugin = |digest: &str| json!([{"id": "c", "version": "0.1.0", "file": "c-0.1.0.kovalplugin", "digest": digest, "grants": {}}]);
+    write(&keys, plugin(&format!("sha384:{}", "0".repeat(96))));
+    let (exit, said_) = run();
+    assert!(exit == Some(1) && said_.contains("its digest is another") && !known().contains("c 0.1.0"), "{said_}");
+    // The right one.
+    let (exit, said_) = by_root(&h, &["plugin", "import", package.to_str().unwrap()]);
+    let digest = said_.split_whitespace().find(|w| w.starts_with("sha384:")).unwrap_or_else(|| panic!("{exit:?} {said_}")).to_string();
+    assert_eq!(by_root(&h, &["plugin", "throw-away", "c"]).0, Some(0));
+    write(&keys, plugin(&digest));
+    let (exit, said_) = run();
+    assert!(exit == Some(0) && said_.contains("known already") && said_.contains("c 0.1.0: authorized"), "{said_}");
+    assert_eq!(h.plugin(server.port), ("enabled".to_string(), digest.clone()));
+    // Again: nothing to do. After somebody switched it off: it stays off.
+    let (exit, said_) = run();
+    assert!(exit == Some(0) && said_.contains("in use already"), "{said_}");
+    assert_eq!(by_root(&h, &["plugin", "disable", "c"]).0, Some(0));
+    let (exit, said_) = run();
+    assert!(exit == Some(0) && said_.contains("LEFT AS IT IS"), "{said_}");
+    assert_eq!(h.plugin(server.port).0, "disabled");
+    // It is told as what it was.
+    let v = said(h.koval(&Dir::new(), server.port, "bob", &["admin", "root", "--json"])).1;
+    let by: Vec<_> = v["acts"].as_array().unwrap().iter().map(|a| (a["act"].as_str().unwrap(), a["by"].as_str().unwrap(), a["release"].as_str())).collect();
+    assert_eq!(by, [("plugin.authorize", "release list", Some("0.1.0")), ("plugin.authorize", "release list", Some("0.1.0")), ("plugin.stop", "root", None)], "{v}");
+    assert!(h.log_has("\"release-list\""));
+}
+
+/// A person who is not root, at a server that runs: told what to type.
+#[test]
+fn a_running_server_takes_nothing_from_others() {
+    let h = Host::new();
+    let server = h.start(&[]);
+    for args in [&["plugin", "list"][..], &["account", "unblock", "1"], &["record"]] {
+        let (exit, said_) = by_root(&h, args);
+        assert!(exit == Some(1) && said_.contains("only from root") && said_.contains("sudo"), "{said_}");
+    }
+    // The older commands go on as before, also as the service's user.
+    assert!(h.code("ada").1.contains("koval computer add"));
+    let (exit, said_) = by_root(&h, &["break-glass", "--ttl", "1m"]);
+    assert!(exit == Some(0) && said_.contains("DANGER") && said_.contains("valid until"), "{said_}");
+    // In a terminal too, as the wizard calls it: only root is asked there.
+    let (exit, seen) = on_a_terminal(h.admin(&["break-glass", "--ttl", "1m"]), &[]);
+    assert!(exit == Some(0) && seen.contains("DANGER"), "{seen}");
+    if may_be_root() {
+        let as_root = || {
+            let mut c = Command::new("unshare");
+            c.args(["--user", "--map-root-user"]).arg(server_program()).args(["admin", "break-glass", "--ttl", "1m"]);
+            c.env_clear().env("PATH", "/usr/bin:/bin").env("KOVAL_LANG", "en").env("KOVAL_DB", h.dir.0.join("db/koval.db"));
+            c
+        };
+        let (exit, seen) = on_a_terminal(as_root(), &[("> ", "y"), ("> ", "")]);
+        assert!(exit == Some(1) && !seen.contains("valid until"), "{seen}");
+        let (exit, seen) = on_a_terminal(as_root(), &[("> ", "break-glass")]);
+        assert!(exit == Some(0) && seen.contains("valid until"), "{seen}");
+    }
+    let told = String::from_utf8_lossy(&h.koval(&Dir::new(), server.port, "ada", &["admin", "root"]).output().unwrap().stdout).to_string();
+    assert!(told.contains("break-glass") && told.contains("one-time code"), "{told}");
 }

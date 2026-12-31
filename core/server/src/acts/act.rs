@@ -12,11 +12,29 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use zeroize::Zeroizing;
 
+/// Who stands behind an act.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asker {
+    /// The row of the person who asked. Only the same person approves.
+    Person(i64),
+    /// Root on the server itself ([`super::root`]).
+    Root,
+}
+
+impl Asker {
+    /// As the event log names them.
+    pub fn by(self) -> koval_log::event::By {
+        match self {
+            Asker::Person(id) => koval_log::event::By::Person(id.max(0) as u64),
+            Asker::Root => koval_log::event::By::Root,
+        }
+    }
+}
+
 /// What somebody asked for, as it was asked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Asked {
-    /// The row of the person who asked. Only the same person approves.
-    pub by: i64,
+    pub by: Asker,
     pub object: String,
     pub values: Value,
 }
@@ -78,7 +96,7 @@ pub struct Named {
 }
 
 /// One paragraph in both languages.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Line {
     pub en: String,
     pub pl: String,

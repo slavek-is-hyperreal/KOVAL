@@ -253,8 +253,12 @@ msgid "install pass {n}"
 msgstr "przepustka instalacyjna {n}"
 
 #: formats/log/src/tell.rs
-msgid "root"
-msgstr "root"
+msgid "release list, by root on the server"
+msgstr "lista wydania, przez roota na serwerze"
+
+#: formats/log/src/tell.rs
+msgid "root on the server"
+msgstr "root na serwerze"
 
 #: formats/log/src/tell.rs
 msgid "belongs to {n}"

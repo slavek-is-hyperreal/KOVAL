@@ -31,7 +31,7 @@ Required permission per endpoint (role, each role includes the one above it). A 
 | `koval-build`, signed in as a person | `POST /install-codes` |
 | `koval-read`, signed in as a person | `GET /install-codes`, `DELETE /install-codes/{id}` |
 | `koval-build` | `POST /build`, `POST /plan`, `DELETE /guard/exceptions/{id}`, `POST /build/{id}/cancel`, `POST /forge/install`, `POST /pgo/profiles/{id}`, `POST /webhooks` |
-| `koval-admin` | `GET /admin/jobs`, `GET /admin/build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `/guard`, `POST /admin/build/{id}/cancel`, `POST /guard/exceptions`, `GET /admin/guard/alerts`, `/admin/guard/exceptions`, `POST /admin/guard/exceptions`, `DELETE /admin/guard/exceptions/{id}`, `GET /admin/tokens`, `DELETE /admin/tokens/{id}`, `POST /admin/tokens/{id}/restore`, `GET /admin/access/invitations`, `DELETE /admin/access/invitations/{id}`, `GET /admin/access/requests`, `DELETE /admin/access/requests/{id}`, `GET /admin/events`, `GET /admin/build/{id}/events` |
+| `koval-admin` | `GET /admin/jobs`, `GET /admin/build/{id}/status`, `/binary`, `/log`, `/log/stream`, `/provenance`, `/guard`, `POST /admin/build/{id}/cancel`, `POST /guard/exceptions`, `GET /admin/guard/alerts`, `/admin/guard/exceptions`, `POST /admin/guard/exceptions`, `DELETE /admin/guard/exceptions/{id}`, `GET /admin/tokens`, `DELETE /admin/tokens/{id}`, `POST /admin/tokens/{id}/restore`, `GET /admin/access/invitations`, `DELETE /admin/access/invitations/{id}`, `GET /admin/access/requests`, `DELETE /admin/access/requests/{id}`, `GET /admin/events`, `GET /admin/build/{id}/events`, `GET /admin/root-acts`, `POST /admin/root-acts/seen` |
 | `koval-admin`, signed in as a person | `POST /admin/access/invitations` |
 
 ### Things of Others: `/admin`
@@ -62,6 +62,7 @@ Every address outside `/admin/` gives only the caller's own things, **also to an
 | Address of the event log | Action | Like |
 |---|---|---|
 | `GET /admin/events` | `audit.read:all` | `GET /events`, of everybody |
+| `GET /admin/root-acts`, `POST /admin/root-acts/seen` | `audit.read:all` | [what root did on the server](#what-root-did-on-the-server) |
 | `GET /admin/build/{id}/events` | `audit.read:all` | `GET /build/{id}/events`, with what everybody did to it |
 
 ### Plugins
@@ -1086,6 +1087,26 @@ Somebody who can sign in at the provider but has no role here asks for one with 
 - `DELETE /admin/access/requests/{id}`: dealt with; `204` or `404`. It tells the person nothing. A request also closes by itself when the person signs in with a role.
 
 Open invitations of an administrator end when the account is blocked, and when the server sees a newer token of theirs without the role.
+
+#### What root did on the server
+
+Root on the server can act past the administrators ([emergency.md](emergency.md)). **Every administrator is to be shown that
+until just this person has seen it**, in `koval` and in every other frontend that an administrator uses.
+
+- Every answer to a person with `audit.read:all` has the header `koval-root-acts: N` while there are N acts that this person
+  has not seen (not on status polls). Without the header there is nothing to show.
+- `GET /admin/root-acts`: what this person has not seen yet, oldest first, at most 100:
+  `{"schema": 1, "unseen": N, "acts": [{"id", "at", "act", "name", "by", "release", "sudo_claims", "text": {"en", "pl"}}]}`.
+  With `?all=true` everything, newest first, 100 at a time; go on with `&before=ID`. Reading marks nothing.
+  - **act**: an act such as `plugin.authorize`, `rights.grant` or `admin.lock`, or `plugin.stop`, `break-glass`, `factor.code`,
+    `key.revoke`. New words may come.
+  - **by**: `root`, or `release list`: then **release** names the release whose list named the plugin, and no person read the
+    text. Show the acts of one release as one line, so that the others stay rare.
+  - **sudo_claims**: the name that `sudo` gave, or `null`. Say that it is a claim: whoever is root can write any name.
+  - **text**: what root was shown, whole. Words of strangers in it are cleaned as in the text of an act.
+- `POST /admin/root-acts/seen` with `{"ids": [1, 2]}`: this person has seen **just these**; send only ids that stood on the screen,
+  and never for a program that merely read them. `200` `{"schema": 1, "unseen": N}`. People only. Whoever has added a computer
+  needs the administrator's part open; else `403` with `reason` `part`, and the acts go on being shown.
 
 ---
 

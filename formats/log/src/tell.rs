@@ -165,7 +165,8 @@ fn who(r: &Record, view: View) -> Text {
         return text!("install pass {n}", n);
     }
     match (r.by.as_deref(), r.person, view) {
-        (Some("root"), ..) => text!("root"),
+        (Some("root"), ..) if r.factor.as_deref() == Some("release-list") => text!("release list, by root on the server"),
+        (Some("root"), ..) => text!("root on the server"),
         (_, Some(n), View::Everybody) if about_a_thing(&r.event) => text!("belongs to {n}", n),
         (_, Some(n), View::Everybody) => text!("person {n}", n),
         (_, Some(_), View::Own) if about_a_thing(&r.event) => text!("yours"),

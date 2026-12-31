@@ -481,6 +481,8 @@ fails with `KV-V0001` (exit 20); each comparison is a `statement.job`,
 
 `koval plugin keygen|pack|sign|check` make, sign and examine `.kovalplugin` files. They work on local files and need no server, token or configuration. How they work and what `check` cannot find: [plugins.md](plugins.md#making-and-examining-a-package-koval-plugin).
 
+`koval admin root` shows what root did on the server itself, past the administrators ([emergency.md](emergency.md)): what you have not seen yet, or everything with `--all`. Until you have read it at a terminal, `koval` says so after every command. `--json` shows it too and marks nothing as seen.
+
 `koval admin plugin` works on the plugins of the server. What is dangerous there is only asked for: the answer (`act_asked`) says that nothing has happened yet and `koval` ends with exit 13; the person approves it with `koval approve NUMBER` ([second-factor.md](second-factor.md#dangerous-acts)). Neither `--json` nor a pipe confirms anything.
 
 `koval job download` refuses the result of a build in which a plugin took part that is blocked now (`details.reason` is `blocked_plugin`). `--accept-blocked` takes it all the same, for this one job; the server writes that into its event log.

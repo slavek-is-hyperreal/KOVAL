@@ -1,7 +1,7 @@
 //! The acts about people: giving a blocked account its rights back, and
 //! blocking an administrator.
 
-use super::act::{quoted, After, Approval, Asked, DangerousAct, Line, Named, Snapshot, Stop};
+use super::act::{quoted, After, Approval, Asked, Asker, DangerousAct, Line, Named, Snapshot, Stop};
 use super::factor::Factors;
 use crate::db;
 use crate::rights::Kind;
@@ -144,7 +144,10 @@ impl DangerousAct for RightsGrant {
 
     fn apply(&self, tx: &Connection, approval: &Approval) -> Result<After, String> {
         let id = number(&approval.asked.object).ok_or("no account")?;
-        let by = db::principal_subject(tx, approval.asked.by).map_err(|e| e.to_string())?;
+        let by = match approval.asked.by {
+            Asker::Person(id) => db::principal_subject(tx, id).map_err(|e| e.to_string())?,
+            Asker::Root => "root".to_string(),
+        };
         match db::restore_in(tx, id, &by, &crate::clock::now_stored()).map_err(|e| e.to_string())? {
             db::RestoreOutcome::Restored => Ok(After::default()),
             other => Err(format!("{other:?}")),
@@ -154,6 +157,8 @@ impl DangerousAct for RightsGrant {
 
 /// `admin.lock`: blocks an administrator, never the last one. (Removing a
 /// factor of somebody else is the same action; it comes with the factors.)
+/// Root blocks every account with it, the last administrator's too: whoever
+/// comes this way has no other one.
 pub struct AdminLock {
     factors: Arc<dyn Factors>,
 }
@@ -230,14 +235,16 @@ impl DangerousAct for AdminLock {
         if !a.active {
             return Err(Stop::Impossible(text!("This account is blocked already.").into()));
         }
-        if !is_administrator(tx, &*self.factors, a.id)? {
+        let by_root = asked.by == Asker::Root;
+        let admin = is_administrator(tx, &*self.factors, a.id)?;
+        if !admin && !by_root {
             return Err(Stop::Impossible(text!("This account is no administrator with a working factor: block it in the ordinary way.").into()));
         }
         let mut remain = Vec::new();
         for id in remaining(tx, &a.issuer, a.id, &|tx, id| self.factors.in_use(tx, id))? {
             remain.extend(account(tx, id)?);
         }
-        if remain.is_empty() {
+        if remain.is_empty() && !by_root {
             return Err(Stop::Impossible(text!("This is the last administrator who has used a computer here in the last 30 days: only root on the server can block them.").into()));
         }
         // Names and rights change with each sign-in: whoever is to be blocked
@@ -246,18 +253,28 @@ impl DangerousAct for AdminLock {
         let names = [&a].into_iter().chain(&remain).map(|r| format!("{} {}", r.id, quoted(&r.name))).collect::<Vec<_>>().join(", ");
         let (id, subject, issuer) = (a.id, quoted(&a.subject), quoted(&a.issuer));
         let mut lines: Vec<Line> = vec![
-            text!("This ADMINISTRATOR is blocked and can do nothing any more.").into(),
+            if admin || a.admin {
+                text!("This ADMINISTRATOR is blocked and can do nothing any more.").into()
+            } else {
+                text!("This account is blocked and can do nothing any more.").into()
+            },
             text!("Account {id}: number {subject} at {issuer}.", id, subject, issuer).into(),
         ];
-        if a.id == asked.by {
+        if asked.by == Asker::Person(a.id) {
             lines.push(text!("This is YOUR OWN account.").into());
         }
         lines.push(text!("Their waiting and running jobs end, their webhooks, codes, passes and invitations too. That is not brought back.").into());
-        lines.push(text!("Administrators that remain: accounts {ids}.", ids).into());
-        lines.push(text!("Way back: one of them gives the account its rights back.").into());
+        if remain.is_empty() {
+            // Only root comes here.
+            lines.push(text!("NO ADMINISTRATOR REMAINS who has used a computer here in the last 30 days.").into());
+            lines.push(text!("Way back: only root on the server gives the account its rights back.").into());
+        } else {
+            lines.push(text!("Administrators that remain: accounts {ids}.", ids).into());
+            lines.push(text!("Way back: one of them gives the account its rights back.").into());
+        }
         let running: i64 = tx.query_row("SELECT COUNT(*) FROM jobs WHERE token_id = ?1 AND status IN ('queued', 'building')", [a.id], |r| r.get(0))?;
         Ok(Snapshot {
-            facts: json!({"id": a.id, "issuer": a.issuer, "subject": a.subject, "remain": remain.iter().map(|r| r.id).collect::<Vec<_>>()}),
+            facts: json!({"id": a.id, "issuer": a.issuer, "subject": a.subject, "admin": admin || a.admin, "remain": remain.iter().map(|r| r.id).collect::<Vec<_>>()}),
             name: a.word(),
             lines,
             moment: vec![text!("Names of these accounts now: {names}.", names).into(), text!("Jobs that end now: {running}.", running).into()],

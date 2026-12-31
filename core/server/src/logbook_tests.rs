@@ -313,7 +313,7 @@ async fn while_the_log_is_down_rights_are_not_given_and_are_still_taken() {
     assert!(!log.may_give());
     assert!(log.begun(1, Act::RightsGrant, user).is_err());
     let block = log.begun(1, Act::AccountBlock, user).unwrap();
-    assert!(!log.finish(1, block, true), "goes on, and it is shown");
+    assert!(!log.finish(&person(1), block, true), "goes on, and it is shown");
     drop(log);
     // The way out of docs/log.md: move the line aside, start again.
     std::fs::write(dir.join("torn").join(format!("{}.{}", file.file_name().unwrap().to_string_lossy(), sound.len())), "not a line\n").unwrap();

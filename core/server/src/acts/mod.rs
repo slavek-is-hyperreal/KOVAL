@@ -14,13 +14,14 @@ pub mod accounts;
 pub mod act;
 pub mod factor;
 pub mod plugins;
+pub mod root;
 
 use crate::event_log::Begun;
 use crate::logbook::Logbook;
-use act::{Approval, Asked, AtOnce, DangerousAct, Line, Secrets, Snapshot, Stop};
+use act::{Approval, Asked, Asker, AtOnce, DangerousAct, Line, Secrets, Snapshot, Stop};
 use factor::{Confirm, Factors, NoFactors, NoProof, Proof, Purpose, Standing, Used};
 use koval_lang::{text, Text};
-use koval_log::event::{Act as LogAct, By, Digest, Entry, Event, Factor, Foreign};
+use koval_log::event::{Act as LogAct, Digest, Entry, Event, Factor, Foreign, ForeignKey};
 use koval_provenance::digest::sha384;
 use koval_provenance::{hex, jcs};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
@@ -107,6 +108,7 @@ pub fn migrate(conn: &Connection) -> Result<(), rusqlite::Error> {
         CREATE INDEX IF NOT EXISTS idx_acts_address ON acts(asked_at) WHERE address <> '';
         CREATE INDEX IF NOT EXISTS idx_act_proofs_used ON act_proofs(used_at);",
     )?;
+    root::migrate(conn)?;
     // The version before kept this table without the column.
     let there: bool = conn.query_row("SELECT COUNT(*) > 0 FROM pragma_table_info('act_people') WHERE name = 'by_file'", [], |r| r.get(0))?;
     if !there {
@@ -765,18 +767,22 @@ impl Engine {
 
     fn asked(wish: &Wish, who: &Who) -> Result<Asked, Stop> {
         let values = serde_json::from_str(&wish.values).map_err(|e| Stop::Failed(e.to_string()))?;
-        Ok(Asked { by: who.id, object: wish.object.clone(), values })
+        Ok(Asked { by: Asker::Person(who.id), object: wish.object.clone(), values })
     }
 
     /// The digest of a snapshot: what was asked, by whom, and all the text is
     /// made from. The wish is in it, so no two wishes have the same.
     fn digest(&self, wish: &Wish, asked: &Asked, s: &Snapshot) -> Result<[u8; 48], Stop> {
+        let Asker::Person(person) = asked.by else { return Err(Stop::Failed("a wish is a person's".into())) };
         let all = json!({
-            "schema": 1, "server": self.server, "wish": wish.id, "number": wish.number, "person": asked.by, "client": wish.client,
+            "schema": 1, "server": self.server, "wish": wish.id, "number": wish.number, "person": person, "client": wish.client,
             "act": wish.act, "object": asked.object, "values": asked.values, "facts": s.facts, "name": s.name, "lines": s.lines,
         });
-        let bytes = jcs::canonicalize(&jcs::with_large_numbers_as_text(all)).map_err(|e| Stop::Failed(e.to_string()))?;
-        Ok(sha384(&bytes))
+        digest_of(all)
+    }
+
+    fn heading(&self, act: &str) -> Line {
+        text!("KOVAL server {server}: dangerous act {act}.", server = self.server, act).into()
     }
 
     /// Looks, and keeps the text that is shown now.
@@ -790,7 +796,7 @@ impl Engine {
         let snapshot = act.look(tx, &asked)?;
         let digest = self.digest(wish, &asked, &snapshot)?;
         let word = word(&snapshot.name, &digest);
-        let mut lines = vec![Line::from(text!("KOVAL server {server}: dangerous act {act}.", server = self.server, act = wish.act))];
+        let mut lines = vec![self.heading(&wish.act)];
         lines.extend(snapshot.lines);
         lines.extend(snapshot.moment);
         let client = act::quoted(&wish.client);
@@ -800,8 +806,7 @@ impl Engine {
         } else {
             text!("Asked for by a program that calls itself {client} (not proven), {when}.", client, when)
         }));
-        let join = |of: fn(&Line) -> &str| lines.iter().map(of).collect::<Vec<_>>().join("\n\n");
-        let text = Line { en: join(|l| &l.en), pl: join(|l| &l.pl) };
+        let text = joined(&lines);
         let hex = format!("sha384:{}", hex(&digest));
         tx.execute(
             "UPDATE acts SET digest = ?2, word = ?3, en = ?4, pl = ?5, shown_ms = ?6 WHERE id = ?1 AND status = 'waiting'",
@@ -894,7 +899,7 @@ impl Engine {
         let done = self.approve_locked(&locked(conn), who, number, sent, log, may, &mut ending);
         // Forcing this line to disk holds up nobody who needs the database.
         if let Some((begun, done)) = ending {
-            if !log.finish(who.id, Some(begun), done) {
+            if !log.finish(&by(who.id), Some(begun), done) {
                 eprintln!("wish {number}: the event log has no ending for this act; the next start writes it\nżyczenie {number}: dziennik zdarzeń nie ma zakończenia tej czynności; zapisze je następny start");
             }
         }
@@ -979,12 +984,21 @@ impl Engine {
             tx.commit()?;
             return Err(No::Word);
         }
+        let record = Record::Wish { wish: &wish, proof: &sent.proof, now };
+        self.carry_out(conn, tx, Doing { act, record, asked: &asked, snapshot: &snapshot, digest: &digest, factor: used.factor, secrets: &sent.secrets }, log, ending)
+    }
+
+    /// The one way in which an approved act is done: the line that it begins,
+    /// the change, the record, the commit. `tx` was begun before the snapshot
+    /// was made, and has let nobody in between.
+    fn carry_out(&self, conn: &Connection, tx: Transaction, d: Doing, log: &Logbook, ending: &mut Option<(Begun, bool)>) -> Result<bool, No> {
+        let (action, which) = (d.act.action(), d.record.to_string());
         // Before the line: from there on every way out has to end it.
         tx.execute_batch("SAVEPOINT act")?;
         // Forced to disk before anything is changed; no line, no change. The
         // wish goes on waiting. Under the lock of the database, unlike the
         // ending: between the look and the change nothing may come in between.
-        let begun = match log.act_begun(&entry(who.id, &snapshot, log), act.action(), used.factor, &snapshot, &digest) {
+        let begun = match log.act_begun(&entry(&d, log), action, d.factor, d.snapshot, d.digest) {
             Some(b) => Some(b),
             None => {
                 tx.commit()?;
@@ -993,24 +1007,16 @@ impl Engine {
         };
         #[cfg(test)]
         self.cut_at(Cut::AfterBegun)?;
-        let approval = Approval { asked: &asked, facts: &snapshot.facts, factor: used.factor, secrets: &sent.secrets };
-        let done = catch_unwind(AssertUnwindSafe(|| act.apply(&tx, &approval))).unwrap_or_else(|_| Err("it panicked".into()));
+        let approval = Approval { asked: d.asked, facts: &d.snapshot.facts, factor: d.factor, secrets: d.secrets };
+        let done = catch_unwind(AssertUnwindSafe(|| d.act.apply(&tx, &approval))).unwrap_or_else(|_| Err("it panicked".into()));
         #[cfg(test)]
         self.cut_at(Cut::AfterChange)?;
         let after = done.and_then(|after| {
             let kept = || -> Result<(), rusqlite::Error> {
                 if let Some(work) = &after.later {
-                    tx.execute("INSERT INTO act_work (act, work) VALUES (?1, ?2)", params![wish.act, work.to_string()])?;
+                    tx.execute("INSERT INTO act_work (act, work) VALUES (?1, ?2)", params![action, work.to_string()])?;
                 }
-                // The signature of a computer stays as evidence; a code is none.
-                let signature = match &sent.proof {
-                    Proof::Computer(text) => Some(text),
-                    Proof::Phone(_) => None,
-                };
-                tx.execute("UPDATE acts SET factor = ?2, proof = ?3 WHERE id = ?1", params![wish.id, used.factor.word(), signature])?;
-                // Whatever the act did to waiting wishes, as when somebody blocks
-                // themselves: this one is done.
-                tx.execute("UPDATE acts SET status = 'approved', ended_at = ?2, values_json = '{}' WHERE id = ?1", params![wish.id, now])?;
+                d.record.keep(&tx, d.factor)?;
                 crate::logbook::committed(&tx, &begun)?;
                 tx.execute_batch("RELEASE act")
             };
@@ -1020,48 +1026,48 @@ impl Engine {
             Ok(after) => after,
             Err(why) => {
                 // A full disk may have ended the transaction already.
-                let taken_back = take_back(tx, wish.id, now);
-                return Err(self.undone(conn, &wish, begun, &why, taken_back.is_ok(), ending));
+                let taken_back = take_back(tx, &d.record);
+                return Err(self.undone(conn, action, &d.record, begun, &why, taken_back.is_ok(), ending));
             }
         };
         if let Err(e) = tx.commit() {
             let why = e.to_string();
-            match Self::kept(conn, wish.id) {
+            match Self::kept(conn, &d.record) {
                 Kept::Yes => {}
-                Kept::No => return Err(self.undone(conn, &wish, begun, &why, false, ending)),
+                Kept::No => return Err(self.undone(conn, action, &d.record, begun, &why, false, ending)),
                 Kept::Unknown => {
                     // No ending in the log: the next start asks the database.
                     // Until then nobody uses the wish again.
-                    locked(&self.broken).insert(wish.id);
-                    return Err(No::Failed(format!("{} (wish {}): the database does not say whether it was done; restart the server: {why}", wish.act, wish.id)));
+                    self.give_up(&d.record);
+                    return Err(No::Failed(format!("{action} ({which}): the database does not say whether it was done; restart the server: {why}")));
                 }
             }
             // An error of COMMIT does not always mean that nothing was kept.
-            eprintln!("{} (wish {}): done, though the database reported: {why}\n{} (życzenie {}): wykonane, choć baza danych zgłosiła: {why}", wish.act, wish.id, wish.act, wish.id);
+            eprintln!("{action} ({which}): done, though the database reported: {why}\n{action} ({which}): wykonane, choć baza danych zgłosiła: {why}");
         }
         #[cfg(test)]
         self.cut_at(Cut::AfterCommit)?;
         if let Some(at_once) = after.at_once {
-            run(at_once, conn, &wish.act);
+            run(at_once, conn, action);
         }
         *ending = begun.map(|b| (b, true));
         Ok(after.later.is_some())
     }
 
     /// After a COMMIT that reported an error, with nothing left open.
-    fn kept(conn: &Connection, wish: i64) -> Kept {
+    fn kept(conn: &Connection, record: &Record) -> Kept {
         if !conn.is_autocommit() {
             let _ = conn.execute_batch("ROLLBACK");
         }
-        Self::stored(conn, wish)
+        Self::stored(conn, record)
     }
 
-    fn stored(conn: &Connection, wish: i64) -> Kept {
+    fn stored(conn: &Connection, record: &Record) -> Kept {
         // Inside a transaction one sees what is not committed.
         if !conn.is_autocommit() {
             return Kept::Unknown;
         }
-        match conn.query_row("SELECT status = 'approved' FROM acts WHERE id = ?1", [wish], |r| r.get(0)) {
+        match record.is_kept(conn) {
             Ok(true) => Kept::Yes,
             Ok(false) => Kept::No,
             Err(_) => Kept::Unknown,
@@ -1070,13 +1076,22 @@ impl Engine {
 
     /// The change was taken back: the wish is `failed`, also when the
     /// transaction that should have said so is gone.
-    fn undone(&self, conn: &Connection, wish: &Wish, begun: Option<Begun>, why: &str, marked: bool, ending: &mut Option<(Begun, bool)>) -> No {
-        eprintln!("{} (wish {}): not done: {why}\n{} (życzenie {}): nie wykonano: {why}", wish.act, wish.id, wish.act, wish.id);
-        if !marked && end(conn, wish.id, Status::Failed, self.wall()).is_err() {
-            locked(&self.broken).insert(wish.id);
+    #[allow(clippy::too_many_arguments)]
+    fn undone(&self, conn: &Connection, action: &str, record: &Record, begun: Option<Begun>, why: &str, marked: bool, ending: &mut Option<(Begun, bool)>) -> No {
+        eprintln!("{action} ({record}): not done: {why}\n{action} ({record}): nie wykonano: {why}");
+        if !marked && record.failed(conn).is_err() {
+            self.give_up(record);
         }
         *ending = begun.map(|b| (b, false));
         No::Undone
+    }
+
+    /// Nothing could be stored about its end: nobody uses the wish again.
+    fn give_up(&self, record: &Record) {
+        match record {
+            Record::Wish { wish, .. } => drop(locked(&self.broken).insert(wish.id)),
+            Record::Root(_) => {}
+        }
     }
 
     /// The "process" dies here: the test drops everything.
@@ -1089,10 +1104,72 @@ impl Engine {
     }
 }
 
+/// An act that is about to be done, with the snapshot it was approved for.
+struct Doing<'a> {
+    act: &'a dyn DangerousAct,
+    record: Record<'a>,
+    asked: &'a Asked,
+    snapshot: &'a Snapshot,
+    digest: &'a str,
+    factor: Factor,
+    secrets: &'a Secrets,
+}
+
+/// The row that is stored with the change, and so says whether it was made.
+enum Record<'a> {
+    Wish { wish: &'a Wish, proof: &'a Proof, now: i64 },
+    Root(root::Row<'a>),
+}
+
+impl std::fmt::Display for Record<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Record::Wish { wish, .. } => write!(f, "wish {}", wish.id),
+            Record::Root(_) => f.write_str("root"),
+        }
+    }
+}
+
+impl Record<'_> {
+    /// In the transaction of the change.
+    fn keep(&self, tx: &Connection, factor: Factor) -> Result<(), rusqlite::Error> {
+        match self {
+            Record::Wish { wish, proof, now } => {
+                // The signature of a computer stays as evidence; a code is none.
+                let signature = match proof {
+                    Proof::Computer(text) => Some(text),
+                    Proof::Phone(_) => None,
+                };
+                tx.execute("UPDATE acts SET factor = ?2, proof = ?3 WHERE id = ?1", params![wish.id, factor.word(), signature])?;
+                // Whatever the act did to waiting wishes, as when somebody blocks
+                // themselves: this one is done.
+                tx.execute("UPDATE acts SET status = 'approved', ended_at = ?2, values_json = '{}' WHERE id = ?1", params![wish.id, now]).map(drop)
+            }
+            Record::Root(row) => row.write(tx).map(drop),
+        }
+    }
+
+    fn is_kept(&self, conn: &Connection) -> Result<bool, rusqlite::Error> {
+        match self {
+            Record::Wish { wish, .. } => conn.query_row("SELECT status = 'approved' FROM acts WHERE id = ?1", [wish.id], |r| r.get(0)),
+            Record::Root(row) => row.is_there(conn),
+        }
+    }
+
+    /// The change was not made.
+    fn failed(&self, conn: &Connection) -> Result<(), rusqlite::Error> {
+        match self {
+            Record::Wish { wish, now, .. } => end(conn, wish.id, Status::Failed, *now),
+            // Nothing waits: whoever is there reads that nothing was done.
+            Record::Root(_) => Ok(()),
+        }
+    }
+}
+
 /// The change goes, the used proof stays, and the wish is `failed`.
-fn take_back(tx: Transaction, wish: i64, now: i64) -> Result<(), rusqlite::Error> {
+fn take_back(tx: Transaction, record: &Record) -> Result<(), rusqlite::Error> {
     tx.execute_batch("ROLLBACK TO act; RELEASE act")?;
-    end(&tx, wish, Status::Failed, now)?;
+    record.failed(&tx)?;
     tx.commit()
 }
 
@@ -1103,6 +1180,17 @@ pub struct Sent {
     pub word: String,
     pub proof: Proof,
     pub secrets: Secrets,
+}
+
+fn digest_of(all: Value) -> Result<[u8; 48], Stop> {
+    let bytes = jcs::canonicalize(&jcs::with_large_numbers_as_text(all)).map_err(|e| Stop::Failed(e.to_string()))?;
+    Ok(sha384(&bytes))
+}
+
+/// The paragraphs as one text.
+fn joined(lines: &[Line]) -> Line {
+    let join = |of: fn(&Line) -> &str| lines.iter().map(of).collect::<Vec<_>>().join("\n\n");
+    Line { en: join(|l| &l.en), pl: join(|l| &l.pl) }
 }
 
 fn stopped(s: Stop) -> No {
@@ -1121,15 +1209,18 @@ fn run(at_once: AtOnce, conn: &Connection, act: &str) {
 
 /// Who a line is about.
 pub fn by(person: i64) -> Entry {
-    Entry { by: By::Person(person.max(0) as u64), ..Entry::default() }
+    Entry { by: Asker::Person(person).by(), ..Entry::default() }
 }
 
-fn entry(person: i64, s: &Snapshot, log: &Logbook) -> Entry {
+fn entry(d: &Doing, log: &Logbook) -> Entry {
     let mut foreign = Foreign::default();
-    for (key, words) in &s.named.words {
+    for (key, words) in &d.snapshot.named.words {
         foreign = log.foreign(foreign, *key, words);
     }
-    Entry { plugin: s.named.plugin.clone(), foreign, ..by(person) }
+    if let Record::Root(root::Row { origin: root::Origin { sudo: Some(name), .. }, .. }) = &d.record {
+        foreign = log.foreign(foreign, ForeignKey::Sudo, name);
+    }
+    Entry { by: d.asked.by.by(), plugin: d.snapshot.named.plugin.clone(), foreign, ..Entry::default() }
 }
 
 impl Logbook {

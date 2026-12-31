@@ -85,12 +85,40 @@ msgid "{at} cannot be read: {why}"
 msgstr "Nie można odczytać {at}: {why}"
 
 #: core/server/src/admin.rs
+msgid "The key is good for {minutes} minutes and lies in the file {file}."
+msgstr "Klucz działa przez {minutes} min i leży w pliku {file}."
+
+#: core/server/src/admin.rs core/server/src/provenance.rs core/server/src/emergency/mod.rs
+msgid "nothing was done"
+msgstr "nic nie zrobiono"
+
+#: core/server/src/admin.rs
+msgid "A break-glass key was made: whoever has it is an administrator until {until}, without the identity provider."
+msgstr "Zrobiono klucz awaryjny (break-glass): kto go ma, jest administratorem do {until}, bez dostawcy tożsamości."
+
+#: core/server/src/admin.rs
+msgid "For the person with the number {subject} at the identity provider."
+msgstr "Dla osoby o numerze {subject} u dostawcy tożsamości."
+
+#: core/server/src/admin.rs
 msgid "KOVAL_DB is a link; name the file itself"
 msgstr "KOVAL_DB to dowiązanie; podaj sam plik"
 
 #: core/server/src/admin.rs
 msgid "this command cannot go on as the user the database belongs to: {why}"
 msgstr "to polecenie nie może działać dalej jako użytkownik, do którego należy baza danych: {why}"
+
+#: core/server/src/admin.rs
+msgid "{path} is not taken: others can write it. Name the database in KOVAL_DB"
+msgstr "nie biorę pliku {path}: inni mogą go zmieniać. Podaj bazę w KOVAL_DB"
+
+#: core/server/src/admin.rs
+msgid "{path}: {why}. Type the command with sudo, or name the database in KOVAL_DB"
+msgstr "{path}: {why}. Wpisz polecenie z sudo albo podaj bazę w KOVAL_DB"
+
+#: core/server/src/admin.rs
+msgid "{path} does not say where the database is (KOVAL_DB with a whole path). Name it in KOVAL_DB"
+msgstr "{path} nie mówi, gdzie jest baza (KOVAL_DB z pełną ścieżką). Podaj ją w KOVAL_DB"
 
 #: core/server/src/factors.rs
 msgid "what the database says about this server is damaged: start the server again, then ask again"
@@ -120,7 +148,7 @@ msgstr "Nie można użyć pliku {path}: {why}"
 msgid "there is no random source"
 msgstr "brak źródła liczb losowych"
 
-#: core/server/src/factors.rs
+#: core/server/src/factors.rs core/server/src/emergency/stopped.rs
 msgid "the database failed: {why}"
 msgstr "błąd bazy danych: {why}"
 
@@ -136,9 +164,13 @@ msgstr "UWAGA: wcześniejszy kod tej osoby wpisało konto {account}. Skądś go 
 msgid "--person needs the person's number at the identity provider: one line of at most {most} characters"
 msgstr "--person wymaga numeru osoby u dostawcy tożsamości: jeden wiersz, najwyżej {most} znaków"
 
-#: core/server/src/factors.rs
+#: core/server/src/factors.rs core/server/src/emergency/stopped.rs
 msgid "this version of the server has not run on this database yet: start it once, then ask again"
 msgstr "ta wersja serwera jeszcze nie działała z tą bazą danych: uruchom ją raz, potem spróbuj ponownie"
+
+#: core/server/src/factors.rs
+msgid "A one-time code was made with which the person {subject} at {issuer} can add a computer."
+msgstr "Zrobiono jednorazowy kod, którym osoba {subject} u dostawcy {issuer} może dodać komputer."
 
 #: core/server/src/factors.rs
 msgid "One-time code for the second factor of person {subject} at {issuer}:"
@@ -163,26 +195,6 @@ msgstr "Jego tożsamość, którą koval też musi pokazać: {identity}"
 #: core/server/src/factors.rs
 msgid "From another computer this needs a tunnel, open for as long as it is used: {command}"
 msgstr "Z innego komputera potrzebny jest tunel, otwarty tak długo, jak się z niego korzysta: {command}"
-
-#: core/server/src/factors.rs
-msgid "the number of an account is needed, as the list of accounts shows it"
-msgstr "potrzebny jest numer konta, taki jak na liście kont"
-
-#: core/server/src/factors.rs
-msgid "account {id} is not blocked"
-msgstr "konto {id} nie jest zablokowane"
-
-#: core/server/src/factors.rs
-msgid "{id} is no account of a person or a program: a token that was revoked stays revoked"
-msgstr "{id} to nie jest konto osoby ani programu: unieważniony token pozostaje unieważniony"
-
-#: core/server/src/factors.rs
-msgid "there is no account {id}"
-msgstr "nie ma konta {id}"
-
-#: core/server/src/factors.rs
-msgid "Account {id} (person {who}) can sign in again. Its earlier jobs, webhooks, codes and invitations stay ended."
-msgstr "Konto {id} (osoba {who}) znów może się logować. Jego dawne zadania, webhooki, kody i zaproszenia pozostają zakończone."
 
 #: core/server/src/mail.rs
 msgid "{name} has a wrong value"
@@ -283,6 +295,14 @@ msgstr "Nie ustawiono KOVAL_PUBLIC_URL: żadna usługa z pliku ról nie może si
 #: core/server/src/oidc.rs
 msgid "{name} is ignored: the role file says it now"
 msgstr "{name} jest pomijane: teraz mówi o tym plik ról"
+
+#: core/server/src/provenance.rs
+msgid "Keys: {keys}"
+msgstr "Klucze: {keys}"
+
+#: core/server/src/provenance.rs
+msgid "Signing keys were revoked: {keys}"
+msgstr "Odwołano klucze podpisu: {keys}"
 
 #: core/server/src/rolefile.rs
 msgid "{setting} must be a path from the root folder: {path}"
@@ -443,6 +463,10 @@ msgid "This ADMINISTRATOR is blocked and can do nothing any more."
 msgstr "To konto ADMINISTRATORA zostanie zablokowane i nic już nie będzie mogło zrobić."
 
 #: core/server/src/acts/accounts.rs
+msgid "This account is blocked and can do nothing any more."
+msgstr "To konto zostaje zablokowane i nic już nie może."
+
+#: core/server/src/acts/accounts.rs
 msgid "Account {id}: number {subject} at {issuer}."
 msgstr "Konto {id}: numer {subject} u {issuer}."
 
@@ -453,6 +477,14 @@ msgstr "To jest TWOJE WŁASNE konto."
 #: core/server/src/acts/accounts.rs
 msgid "Their waiting and running jobs end, their webhooks, codes, passes and invitations too. That is not brought back."
 msgstr "Czekające i trwające zadania tego konta skończą się, tak samo jego webhooki, kody, przepustki i zaproszenia. Tego nie da się przywrócić."
+
+#: core/server/src/acts/accounts.rs
+msgid "NO ADMINISTRATOR REMAINS who has used a computer here in the last 30 days."
+msgstr "NIE ZOSTAJE ŻADEN ADMINISTRATOR, który w ostatnich 30 dniach używał tu komputera."
+
+#: core/server/src/acts/accounts.rs
+msgid "Way back: only root on the server gives the account its rights back."
+msgstr "Droga powrotna: prawa odda temu kontu tylko root na serwerze."
 
 #: core/server/src/acts/accounts.rs
 msgid "Administrators that remain: accounts {ids}."
@@ -470,7 +502,7 @@ msgstr "Nazwy tych kont teraz: {names}."
 msgid "Jobs that end now: {running}."
 msgstr "Zadania, które teraz się skończą: {running}."
 
-#: core/server/src/acts/mod.rs
+#: core/server/src/acts/mod.rs core/server/src/acts/root.rs
 msgid "The object or the values are too long, or the values are no JSON object."
 msgstr "Przedmiot albo wartości są za długie, albo wartości nie są obiektem JSON."
 
@@ -929,6 +961,346 @@ msgstr "Żeby ją sprawdzić: po porównaniu z operatorem zapisz klucze serwera 
 #: core/server/src/assets/install.sh
 msgid "The SHA-256 of the archive installed here: %s"
 msgstr "SHA-256 zainstalowanego tu archiwum: %s"
+
+#: core/server/src/emergency/door.rs
+msgid "the socket {path} cannot be used: {why}"
+msgstr "gniazda {path} nie da się użyć: {why}"
+
+#: core/server/src/emergency/door.rs
+msgid "{path} is no socket: somebody has put something else there. Nothing was done"
+msgstr "{path} nie jest gniazdem: ktoś położył tam coś innego. Nic nie zrobiono"
+
+#: core/server/src/emergency/door.rs
+msgid "at {path} answers user {there}, not the server's user {owner}: somebody has put another socket there. Nothing was done"
+msgstr "w {path} odpowiada użytkownik {there}, a nie użytkownik serwera {owner}: ktoś podłożył tam inne gniazdo. Nic nie zrobiono"
+
+#: core/server/src/emergency/door.rs
+msgid "the server does not answer at its socket: nothing was done. Look at its messages, and try again"
+msgstr "serwer nie odpowiada przy swoim gnieździe: nic nie zrobiono. Zobacz jego komunikaty i spróbuj jeszcze raz"
+
+#: core/server/src/emergency/door.rs
+msgid "the server that runs is of version {version} and does not understand this command: nothing was done. Restart the server, then type the command again"
+msgstr "działający serwer ma wersję {version} i nie rozumie tego polecenia: nic nie zrobiono. Uruchom serwer ponownie i wpisz polecenie jeszcze raz"
+
+#: core/server/src/emergency/door.rs
+msgid "the server takes this only from root: nothing was done. Type the same command with sudo; for a server in a container, as root inside it"
+msgstr "serwer przyjmuje to tylko od roota: nic nie zrobiono. Wpisz to samo polecenie z sudo; dla serwera w kontenerze: jako root w środku"
+
+#: core/server/src/emergency/door.rs
+msgid "the server has closed the connection: nothing was done"
+msgstr "serwer zamknął połączenie: nic nie zrobiono"
+
+#: core/server/src/emergency/door.rs
+msgid "the answer of the server was lost: IT IS NOT KNOWN WHETHER IT WAS DONE. Look before you do it again: server admin record, server admin plugin list"
+msgstr "odpowiedź serwera przepadła: NIE WIADOMO, CZY TO ZROBIONO. Sprawdź, zanim powtórzysz: server admin record, server admin plugin list"
+
+#: core/server/src/emergency/door.rs
+msgid "the answer of the server was lost: nothing was done"
+msgstr "odpowiedź serwera przepadła: nic nie zrobiono"
+
+#: core/server/src/emergency/mod.rs core/server/src/emergency/release.rs
+msgid "{path}: {why}"
+msgstr "{path}: {why}"
+
+#: core/server/src/emergency/mod.rs
+msgid "{path} is too large"
+msgstr "{path} jest za duży"
+
+#: core/server/src/emergency/mod.rs
+msgid "{path} is no text (UTF-8)"
+msgstr "{path} nie jest tekstem (UTF-8)"
+
+#: core/server/src/emergency/mod.rs
+msgid "{path} is no plain file"
+msgstr "{path} nie jest zwykłym plikiem"
+
+#: core/server/src/emergency/mod.rs
+msgid "unknown option {option}"
+msgstr "nieznana opcja {option}"
+
+#: core/server/src/emergency/mod.rs
+msgid "{option} needs a value"
+msgstr "{option} wymaga wartości"
+
+#: core/server/src/emergency/mod.rs
+msgid "--grant needs an action and a role, such as doctor.report.read=koval-read"
+msgstr "--grant wymaga czynności i roli, na przykład doctor.report.read=koval-read"
+
+#: core/server/src/emergency/mod.rs
+msgid "--show and --digest do not go together"
+msgstr "--show i --digest nie idą razem"
+
+#: core/server/src/emergency/mod.rs
+msgid "Imported: {id} {version}, state: {state}. What KOVAL found in its files: {result}"
+msgstr "Zaimportowano: {id} {version}, stan: {state}. Co KOVAL znalazł w plikach: {result}"
+
+#: core/server/src/emergency/mod.rs
+msgid "Digest: {digest}"
+msgstr "Suma: {digest}"
+
+#: core/server/src/emergency/mod.rs
+msgid "It does nothing before it is authorized: server admin plugin authorize {id}"
+msgstr "Nic nie robi, dopóki jej nie dopuścisz: server admin plugin authorize {id}"
+
+#: core/server/src/emergency/mod.rs
+msgid "Thrown away."
+msgstr "Wyrzucono."
+
+#: core/server/src/emergency/mod.rs
+msgid "Switched off. Builds that run now end with it; build its programs again if you do not trust it."
+msgstr "Wyłączono. Budowy, które teraz trwają, skończą się z nią; jeśli jej nie ufasz, zbuduj jej programy jeszcze raz."
+
+#: core/server/src/emergency/mod.rs
+msgid "a server uses this database, but it does not listen to commands of root beside it ({path}): nothing was done. It is still starting, or it is older than this program (restart it), or it could not make the socket (its messages say why)"
+msgstr "jakiś serwer używa tej bazy, ale nie słucha obok niej poleceń roota ({path}): nic nie zrobiono. Jeszcze się uruchamia, jest starszy niż ten program (uruchom go ponownie) albo nie mógł zrobić gniazda (powód jest w jego komunikatach)"
+
+#: core/server/src/emergency/mod.rs
+msgid "the server gave an answer that this program does not understand"
+msgstr "serwer dał odpowiedź, której ten program nie rozumie"
+
+#: core/server/src/emergency/mod.rs
+msgid "nothing was done: the text of this act holds characters that cannot be seen, so nobody can say yes to it"
+msgstr "nic nie zrobiono: w tekście tej czynności są znaki, których nie widać, więc nikt nie może się na nią zgodzić"
+
+#: core/server/src/emergency/mod.rs core/server/src/emergency/terminal.rs
+msgid "the terminal cannot be used: {why}"
+msgstr "nie da się użyć terminala: {why}"
+
+#: core/server/src/emergency/mod.rs
+msgid "This is not {word}. Enter alone does nothing."
+msgstr "To nie jest {word}. Sam Enter nic nie robi."
+
+#: core/server/src/emergency/mod.rs
+msgid "Nothing was done. The digest of what was shown: {digest}"
+msgstr "Nic nie zrobiono. Suma tego, co pokazano: {digest}"
+
+#: core/server/src/emergency/mod.rs
+msgid "nothing was done: --digest names something else than what is shown. The digest of what is shown: {digest}"
+msgstr "nic nie zrobiono: --digest nazywa coś innego niż to, co widać. Suma tego, co widać: {digest}"
+
+#: core/server/src/emergency/mod.rs
+msgid "nothing was done: there is no terminal to ask at. Read the text above. If all of it is right, type the same command with --digest {digest}"
+msgstr "nic nie zrobiono: nie ma terminala, przy którym można zapytać. Przeczytaj tekst wyżej. Jeśli wszystko się zgadza, wpisz to samo polecenie z --digest {digest}"
+
+#: core/server/src/emergency/mod.rs
+msgid "Done. Every administrator is shown it until they have seen it."
+msgstr "Zrobione. Każdy administrator będzie to widział, dopóki tego nie przeczyta."
+
+#: core/server/src/emergency/mod.rs
+msgid "nothing was done: something changed meanwhile. The digest of what is shown now: {digest}"
+msgstr "nic nie zrobiono: w międzyczasie coś się zmieniło. Suma tego, co widać teraz: {digest}"
+
+#: core/server/src/emergency/mod.rs
+msgid "Something changed meanwhile. Nothing was done; this is the text now:"
+msgstr "W międzyczasie coś się zmieniło. Nic nie zrobiono; teraz tekst brzmi:"
+
+#: core/server/src/emergency/mod.rs
+msgid "there is no plugin with this digest"
+msgstr "nie ma wtyczki o tej sumie"
+
+#: core/server/src/emergency/mod.rs
+msgid "there are several versions of {which}; name one by its digest: server admin plugin list"
+msgstr "jest kilka wersji {which}; wskaż jedną jej sumą: server admin plugin list"
+
+#: core/server/src/emergency/mod.rs
+msgid "there is no plugin {which} for which this is possible: server admin plugin list"
+msgstr "nie ma wtyczki {which}, z którą da się to zrobić: server admin plugin list"
+
+#: core/server/src/emergency/mod.rs
+msgid "waits for consent"
+msgstr "czeka na zgodę"
+
+#: core/server/src/emergency/mod.rs
+msgid "in use"
+msgstr "w użyciu"
+
+#: core/server/src/emergency/mod.rs
+msgid "switched off"
+msgstr "wyłączona"
+
+#: core/server/src/emergency/mod.rs
+msgid "BLOCKED"
+msgstr "ZABLOKOWANA"
+
+#: core/server/src/emergency/mod.rs
+msgid "removed"
+msgstr "usunięta"
+
+#: core/server/src/emergency/mod.rs
+msgid "ERRORS"
+msgstr "BŁĘDY"
+
+#: core/server/src/emergency/mod.rs
+msgid "NOT ALL COULD BE JUDGED"
+msgstr "NIE WSZYSTKO DAŁO SIĘ OCENIĆ"
+
+#: core/server/src/emergency/mod.rs
+msgid "warnings"
+msgstr "ostrzeżenia"
+
+#: core/server/src/emergency/mod.rs
+msgid "nothing found"
+msgstr "nic nie znaleziono"
+
+#: core/server/src/emergency/mod.rs
+msgid "NOBODY HAS LOOKED"
+msgstr "NIKT NIE SPRAWDZIŁ"
+
+#: core/server/src/emergency/mod.rs
+msgid "Publisher: {id}, who calls themselves {name}"
+msgstr "Wydawca: {id}, nazywa siebie {name}"
+
+#: core/server/src/emergency/mod.rs
+msgid "The server believes no publisher, so it takes no plugin."
+msgstr "Serwer nie wierzy żadnemu wydawcy, więc nie przyjmie żadnej wtyczki."
+
+#: core/server/src/emergency/mod.rs
+msgid "Policy: {policy}"
+msgstr "Zasady: {policy}"
+
+#: core/server/src/emergency/mod.rs
+msgid "Root has done nothing here."
+msgstr "Root nic tu nie zrobił."
+
+#: core/server/src/emergency/mod.rs
+msgid "{when}  {act}  {name}, by the list of the release {release}"
+msgstr "{when}  {act}  {name}, według listy wydania {release}"
+
+#: core/server/src/emergency/mod.rs
+msgid "{when}  {act}  {name}, by root on the server; sudo says {sudo} (a claim)"
+msgstr "{when}  {act}  {name}, zrobił root na serwerze; sudo podaje {sudo} (niepotwierdzone)"
+
+#: core/server/src/emergency/mod.rs
+msgid "{when}  {act}  {name}, by root on the server"
+msgstr "{when}  {act}  {name}, zrobił root na serwerze"
+
+#: core/server/src/emergency/mod.rs
+msgid "{path} is no name of a package"
+msgstr "{path} nie jest nazwą paczki"
+
+#: core/server/src/emergency/mod.rs
+msgid "{path} is there already: give its name alone, or delete it"
+msgstr "{path} już tam jest: podaj samą nazwę albo usuń ten plik"
+
+#: core/server/src/emergency/mod.rs
+msgid "the package cannot be copied to {path}: {why}. For a server in a container: put it into its import folder and give its name alone"
+msgstr "nie da się skopiować paczki do {path}: {why}. Dla serwera w kontenerze: połóż ją w jego folderze importu i podaj samą nazwę"
+
+#: core/server/src/emergency/release.rs
+msgid "{path} is not taken: the list of a release must be a file of root that nobody else can write, and no link"
+msgstr "nie biorę {path}: lista wydania musi być plikiem roota, którego nikt inny nie może zmieniać, i nie może być dowiązaniem"
+
+#: core/server/src/emergency/release.rs
+msgid "{path} is no list of a release: {why}"
+msgstr "{path} nie jest listą wydania: {why}"
+
+#: core/server/src/emergency/release.rs
+msgid "other rights for roles were given to it here"
+msgstr "tutaj dano jej inne prawa dla ról"
+
+#: core/server/src/emergency/release.rs
+msgid "it was switched off, blocked or removed here"
+msgstr "tutaj ją wyłączono, zablokowano albo usunięto"
+
+#: core/server/src/emergency/release.rs
+msgid "a newer version is in use"
+msgstr "w użyciu jest nowsza wersja"
+
+#: core/server/src/emergency/release.rs
+msgid "another version was switched off, blocked or removed here"
+msgstr "tutaj inną jej wersję wyłączono, zablokowano albo usunięto"
+
+#: core/server/src/emergency/release.rs
+msgid "the server names something else than the list: nothing was done"
+msgstr "serwer nazywa coś innego niż lista: nic nie zrobiono"
+
+#: core/server/src/emergency/release.rs
+msgid "nothing was done: something changed meanwhile. Run it again"
+msgstr "nic nie zrobiono: w międzyczasie coś się zmieniło. Uruchom to jeszcze raz"
+
+#: core/server/src/emergency/release.rs
+msgid "LEFT AS IT IS: {what}: {why}"
+msgstr "ZOSTAJE, JAK JEST: {what}: {why}"
+
+#: core/server/src/emergency/release.rs
+msgid "the file {file} is not the one of the list, its keys are others: nothing was done"
+msgstr "plik {file} nie jest tym z listy, ma inne klucze: nic nie zrobiono"
+
+#: core/server/src/emergency/release.rs
+msgid "this publisher was revoked here"
+msgstr "tutaj tego wydawcę odwołano"
+
+#: core/server/src/emergency/release.rs
+msgid "Publisher {id}: known already."
+msgstr "Wydawca {id}: już znany."
+
+#: core/server/src/emergency/release.rs
+msgid "the server knows other keys of this publisher. See server admin publisher renew"
+msgstr "serwer zna inne klucze tego wydawcy. Zobacz server admin publisher renew"
+
+#: core/server/src/emergency/release.rs
+msgid "Publisher {id}: added, by the list of the release {release}."
+msgstr "Wydawca {id}: dodany według listy wydania {release}."
+
+#: core/server/src/emergency/release.rs
+msgid "the file {file} is not the one of the list, its digest is another: it was not authorized"
+msgstr "plik {file} nie jest tym z listy, ma inną sumę: nie dopuszczono go"
+
+#: core/server/src/emergency/release.rs
+msgid "KOVAL found errors in its files; it waits for a person"
+msgstr "KOVAL znalazł błędy w jej plikach; czeka na człowieka"
+
+#: core/server/src/emergency/release.rs
+msgid "Plugin {name}: in use already."
+msgstr "Wtyczka {name}: już w użyciu."
+
+#: core/server/src/emergency/release.rs
+msgid "Plugin {name}: authorized, by the list of the release {release}."
+msgstr "Wtyczka {name}: dopuszczona według listy wydania {release}."
+
+#: core/server/src/emergency/release.rs
+msgid "these wait for a person: {names}"
+msgstr "te czekają na człowieka: {names}"
+
+#: core/server/src/emergency/serve.rs
+msgid "the server could not do this: {why}"
+msgstr "serwer nie mógł tego zrobić: {why}"
+
+#: core/server/src/emergency/serve.rs
+msgid "this server has no act of this name"
+msgstr "ten serwer nie zna czynności o tej nazwie"
+
+#: core/server/src/emergency/serve.rs
+msgid "nothing was done: the event log cannot be written. Make room on its disk, or see docs/log.md"
+msgstr "nic nie zrobiono: nie można pisać dziennika zdarzeń. Zrób miejsce na jego dysku albo zobacz docs/log.md"
+
+#: core/server/src/emergency/serve.rs
+msgid "it failed and nothing was changed. The server's own messages say why"
+msgstr "nie udało się i nic nie zmieniono. Powód jest w komunikatach serwera"
+
+#: core/server/src/emergency/serve.rs
+msgid "the server could not do this, or does not know whether it did: {why}"
+msgstr "serwer nie mógł tego zrobić albo nie wie, czy zrobił: {why}"
+
+#: core/server/src/emergency/serve.rs
+msgid "the server stopped in the middle of this; its own messages say where"
+msgstr "serwer przerwał w połowie; miejsce jest w jego komunikatach"
+
+#: core/server/src/emergency/serve.rs
+msgid "the list of a release can only add publishers and authorize plugins"
+msgstr "lista wydania może tylko dodawać wydawców i dopuszczać wtyczki"
+
+#: core/server/src/emergency/serve.rs
+msgid "The plugin {name} was switched off. Digest: {digest}"
+msgstr "Wyłączono wtyczkę {name}. Suma: {digest}"
+
+#: core/server/src/emergency/stopped.rs
+msgid "nothing was done: a server has started meanwhile, or another command is at work ({why}). Type the command again"
+msgstr "nic nie zrobiono: w międzyczasie ruszył serwer albo pracuje inne polecenie ({why}). Wpisz polecenie jeszcze raz"
+
+#: core/server/src/emergency/terminal.rs
+msgid "nobody answered at the terminal for {minutes} minutes: nothing was done"
+msgstr "nikt nie odpowiedział przy terminalu przez {minutes} min: nic nie zrobiono"
 
 #: core/server/src/plugins/acts.rs
 msgid "Block the plugin {id} {version}, signed by {publisher}. Digest: {digest}"
@@ -1865,6 +2237,10 @@ msgstr "ta nazwa stoi dwa razy"
 #: core/server/src/routes/plugins.rs
 msgid "An administrator blocked a plugin that took part in this build. Take the program only if you know why; then ask for it with accept_blocked=true."
 msgstr "Administrator zablokował wtyczkę, która brała udział w tym budowaniu. Weź program tylko wtedy, gdy wiesz, dlaczego; wtedy poproś o niego z accept_blocked=true."
+
+#: core/server/src/routes/root_acts.rs
+msgid "You have added a computer: open the administrator's part first (koval unlock), so that nobody else can hide this from you."
+msgstr "Masz dodany komputer: najpierw otwórz część administratora (koval unlock), żeby nikt inny nie mógł tego przed Tobą ukryć."
 
 #: core/server/src/routes/tokens.rs
 msgid "Nothing was done: account {id} is an administrator with an added computer. A person approves that it is blocked: koval act ask admin.lock {id}"

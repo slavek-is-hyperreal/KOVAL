@@ -1266,15 +1266,21 @@ fn what_the_database_does_not_say_is_not_known() {
     let admin = w.admin("anna");
     let n = w.wish(admin, "policy.write", "new");
     let conn = locked(&w.conn);
-    let id: i64 = conn.query_row("SELECT id FROM acts WHERE number = ?1", [&n], |r| r.get(0)).unwrap();
-    assert_eq!(Engine::kept(&conn, id), Kept::No);
+    let wish = conn.query_row(&format!("SELECT {WISH} FROM acts WHERE number = ?1"), [&n], wish_of).unwrap();
+    let proof = Proof::Computer(String::new());
+    let record = super::Record::Wish { wish: &wish, proof: &proof, now: 0 };
+    let kept = || Engine::kept(&conn, &record);
+    assert_eq!(kept(), Kept::No);
     conn.execute_batch("BEGIN; UPDATE acts SET status = 'approved';").unwrap();
-    assert_eq!(Engine::stored(&conn, id), Kept::Unknown, "not committed");
-    assert_eq!(Engine::kept(&conn, id), Kept::No, "rolled back");
+    assert_eq!(Engine::stored(&conn, &record), Kept::Unknown, "not committed");
+    assert_eq!(kept(), Kept::No, "rolled back");
     conn.execute_batch("UPDATE acts SET status = 'approved';").unwrap();
-    assert_eq!(Engine::kept(&conn, id), Kept::Yes);
+    assert_eq!(kept(), Kept::Yes);
     conn.execute_batch("ALTER TABLE acts RENAME TO elsewhere;").unwrap();
-    assert_eq!(Engine::kept(&conn, id), Kept::Unknown);
+    assert_eq!(kept(), Kept::Unknown);
     drop(conn);
     clean(w);
 }
+
+#[path = "root_tests.rs"]
+mod root_tests;

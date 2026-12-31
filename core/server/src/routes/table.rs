@@ -248,6 +248,9 @@ pub static ROUTES: &[Route] = &[
     route(GET, "/build/:id/events", Needs(&[("job.read", OWN)]), NotFound, h!(events::build_handler)).contents(),
     route(GET, "/admin/events", Needs(&[("audit.read", ALL)]), NeedsScopeAll, h!(events::everybody_handler)).contents(),
     route(GET, "/admin/build/:id/events", Needs(&[("audit.read", ALL)]), NeedsScopeAll, h!(events::build_handler)).contents(),
+    // What root did on the server, for each administrator until they have seen it.
+    route(GET, "/admin/root-acts", Needs(&[("audit.read", ALL)]), NeedsScopeAll, h!(root_acts::list_handler)),
+    route(POST, "/admin/root-acts/seen", Needs(&[("audit.read", ALL)]), NeedsScopeAll, h!(root_acts::seen_handler)).body(16 * 1024).people_only(),
 ];
 
 /// What is wrong with a row, so that the server does not start with it.
@@ -399,8 +402,13 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     }
     let by = caller.id;
     let pass = caller.pass.as_ref().map(|p| p.id);
+    let who = (!row.poll).then(|| caller.clone());
     request.extensions_mut().insert(caller);
-    let response = next.run(request).await;
+    let mut response = next.run(request).await;
+    // After the handler: it may have marked some as seen.
+    if let Some(n) = who.and_then(|who| root_acts::waiting_for(&state, &who)) {
+        response.headers_mut().insert(root_acts::HEADER, n.into());
+    }
     // What the handler itself refused has its line too.
     if response.status() == StatusCode::FORBIDDEN && response.extensions().get::<Told>().is_none() {
         if let Needs(needs) = row.access {

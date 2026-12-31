@@ -138,7 +138,7 @@ You see your number when you sign in without a role ([`GET /access/request`](api
 own administration. In the same way at least one of `koval-cli` and `koval-panel` must have the ceiling `koval-admin`.
 `koval-server --check-config` tells before a restart whether the server would start. KOVAL cannot see whether
 anybody *holds* a role that `map` names; if nobody does, `server admin break-glass` lets you in for at most 24 hours
-([auth-keycloak.md](auth-keycloak.md#break-glass-when-the-identity-provider-is-broken)).
+([auth-keycloak.md](auth-keycloak.md#break-glass-when-the-identity-provider-is-broken), [emergency.md](emergency.md)).
 
 ## From an older version
 

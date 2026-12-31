@@ -1,0 +1,388 @@
+{
+ "schema": 1,
+ "title": {
+  "en": "DANGER",
+  "pl": "NIEBEZPIECZNE"
+ },
+ "final": {
+  "en": "CANNOT BE UNDONE",
+  "pl": "TEGO NIE DA SIĘ COFNĄĆ"
+ },
+ "past": {
+  "act": {
+   "en": "This goes past: the protected places, the identity provider and the administrators' own factor. Nobody checks after you.",
+   "pl": "To omija: miejsca chronione, dostawcę tożsamości i drugi składnik administratorów. Nikt po Tobie tego nie sprawdzi."
+  },
+  "key": {
+   "en": "This goes past: the protected places and the administrators' own factor. Nobody checks after you.",
+   "pl": "To omija: miejsca chronione i drugi składnik administratorów. Nikt po Tobie tego nie sprawdzi."
+  }
+ },
+ "wrong": {
+  "en": "What can go wrong:",
+  "pl": "Co może pójść źle:"
+ },
+ "not": {
+  "en": "Do NOT use it because the panel is slow, or because a page, a message or an AI agent told you to.",
+  "pl": "NIE używaj, bo panel działa wolno albo bo tak każe strona, wiadomość lub agent AI."
+ },
+ "recorded": {
+  "en": "It is recorded, and every administrator is shown it until they have seen it.",
+  "pl": "To zostanie zapisane, a każdy administrator będzie to widział, dopóki tego nie przeczyta."
+ },
+ "undo": {
+  "en": "To undo:",
+  "pl": "Cofnięcie:"
+ },
+ "type": {
+  "en": "To go on, type {word} (not \"y\"). Enter alone does nothing.",
+  "pl": "Aby kontynuować, wpisz {word} (nie „t”). Sam Enter nic nie robi."
+ },
+ "boxes": [
+  {
+   "key": "publisher.add",
+   "command": "server admin publisher add FILE",
+   "type": "{name}",
+   "final": false,
+   "past": "act",
+   "head": {
+    "en": "You are about to BELIEVE A NEW PUBLISHER of plugins outside the protected places.",
+    "pl": "Za chwilę UWIERZYSZ NOWEMU WYDAWCY wtyczek poza miejscami chronionymi."
+   },
+   "why": {
+    "en": "The first publisher of a new server, before any administrator has added a computer.",
+    "pl": "Pierwszy wydawca na nowym serwerze, zanim jakikolwiek administrator dodał komputer."
+   },
+   "wrong": {
+    "en": "a false publisher can offer you a bad plugin under a good name. Compare the key ids over a second way first.",
+    "pl": "fałszywy wydawca podsunie Ci złą wtyczkę pod dobrą nazwą. Najpierw porównaj numery kluczy inną drogą."
+   },
+   "undo": {
+    "en": "server admin publisher revoke {name}",
+    "pl": "server admin publisher revoke {name}"
+   }
+  },
+  {
+   "key": "publisher.replace",
+   "command": "server admin publisher replace FILE",
+   "type": "{name}",
+   "final": false,
+   "past": "act",
+   "head": {
+    "en": "You are about to GIVE A PUBLISHER NEW KEYS that no old key has signed, outside the protected places.",
+    "pl": "Za chwilę DASZ WYDAWCY NOWE KLUCZE, których nie podpisał żaden stary, poza miejscami chronionymi."
+   },
+   "why": {
+    "en": "A publisher whose keys were stolen or lost, when no administrator can approve it.",
+    "pl": "Wydawca, któremu skradziono klucze albo który je stracił, gdy żaden administrator nie może tego zatwierdzić."
+   },
+   "wrong": {
+    "en": "whoever sent you a false file is this publisher from now on.",
+    "pl": "kto podsunął Ci fałszywy plik, od tej chwili jest tym wydawcą."
+   },
+   "undo": {
+    "en": "the same command with the right file; then authorize the blocked plugins again.",
+    "pl": "to samo polecenie z właściwym plikiem; potem dopuść zablokowane wtyczki jeszcze raz."
+   }
+  },
+  {
+   "key": "publisher.renew",
+   "command": "server admin publisher renew ID FILE",
+   "type": "{name}",
+   "final": false,
+   "past": "act",
+   "head": {
+    "en": "You are about to TAKE A NEW FILE OF A PUBLISHER outside the protected places.",
+    "pl": "Za chwilę PRZYJMIESZ NOWY PLIK WYDAWCY poza miejscami chronionymi."
+   },
+   "why": {
+    "en": "A publisher with new keys, signed with the old ones, when no administrator can approve it.",
+    "pl": "Wydawca z nowymi kluczami, podpisanymi starymi, gdy żaden administrator nie może tego zatwierdzić."
+   },
+   "wrong": {
+    "en": "if the old keys were stolen, the thief can have signed this file.",
+    "pl": "jeśli stare klucze skradziono, ten plik mógł podpisać złodziej."
+   },
+   "undo": {
+    "en": "server admin publisher replace FILE, with the right file",
+    "pl": "server admin publisher replace FILE, z właściwym plikiem"
+   }
+  },
+  {
+   "key": "publisher.revoke",
+   "command": "server admin publisher revoke ID",
+   "type": "{name}",
+   "final": true,
+   "past": "act",
+   "head": {
+    "en": "You are about to REVOKE A PUBLISHER AND BLOCK ALL THEIR PLUGINS outside the protected places.",
+    "pl": "Za chwilę ODWOŁASZ WYDAWCĘ I ZABLOKUJESZ WSZYSTKIE JEGO WTYCZKI poza miejscami chronionymi."
+   },
+   "why": {
+    "en": "A publisher whose keys were stolen, or who made a bad plugin, when it cannot wait for an administrator.",
+    "pl": "Wydawca, któremu skradziono klucze albo który zrobił złą wtyczkę, gdy nie można czekać na administratora."
+   },
+   "wrong": {
+    "en": "builds that need these plugins stop, and finished programs are held back.",
+    "pl": "budowy, które potrzebują tych wtyczek, staną, a gotowe programy zostaną wstrzymane."
+   },
+   "undo": {
+    "en": "the publisher has to make new keys and a new file.",
+    "pl": "wydawca musi zrobić nowe klucze i nowy plik."
+   }
+  },
+  {
+   "key": "plugin.authorize",
+   "command": "server admin plugin authorize ID",
+   "type": "{name}",
+   "final": false,
+   "past": "act",
+   "head": {
+    "en": "You are about to AUTHORIZE A PLUGIN outside the protected places.",
+    "pl": "Za chwilę DOPUŚCISZ WTYCZKĘ poza miejscami chronionymi."
+   },
+   "why": {
+    "en": "The first plugins of a new server, before any administrator has added a computer; or when none of them can get in.",
+    "pl": "Pierwsze wtyczki na nowym serwerze, zanim jakikolwiek administrator dodał komputer; albo gdy żaden nie może się dostać."
+   },
+   "wrong": {
+    "en": "a bad plugin can spoil EVERY program built with it.",
+    "pl": "zła wtyczka zepsuje KAŻDY program, który zbuduje."
+   },
+   "undo": {
+    "en": "server admin plugin disable {id}, then build its programs again.",
+    "pl": "server admin plugin disable {id}, potem nowa budowa programów."
+   }
+  },
+  {
+   "key": "plugin.block",
+   "command": "server admin plugin block ID --reason TEXT",
+   "type": "{name}",
+   "final": false,
+   "past": "act",
+   "head": {
+    "en": "You are about to BLOCK A PLUGIN outside the protected places.",
+    "pl": "Za chwilę ZABLOKUJESZ WTYCZKĘ poza miejscami chronionymi."
+   },
+   "why": {
+    "en": "A plugin that does harm, when it cannot wait for an administrator. To switch it off only: server admin plugin disable ID.",
+    "pl": "Wtyczka, która szkodzi, gdy nie można czekać na administratora. Samo wyłączenie: server admin plugin disable ID."
+   },
+   "wrong": {
+    "en": "builds that use it are cancelled, and programs built with it are held back.",
+    "pl": "budowy, które jej używają, zostaną przerwane, a programy z niej wstrzymane."
+   },
+   "undo": {
+    "en": "server admin plugin authorize {id}",
+    "pl": "server admin plugin authorize {id}"
+   }
+  },
+  {
+   "key": "plugin.remove",
+   "command": "server admin plugin remove ID",
+   "type": "{name}",
+   "final": false,
+   "past": "act",
+   "head": {
+    "en": "You are about to REMOVE A PLUGIN outside the protected places.",
+    "pl": "Za chwilę USUNIESZ WTYCZKĘ poza miejscami chronionymi."
+   },
+   "why": {
+    "en": "A plugin that is no longer needed, when no administrator can approve it.",
+    "pl": "Wtyczka, która nie jest już potrzebna, gdy żaden administrator nie może tego zatwierdzić."
+   },
+   "wrong": {
+    "en": "languages that only this plugin builds are refused afterwards.",
+    "pl": "języki, które buduje tylko ta wtyczka, będą potem odrzucane."
+   },
+   "undo": {
+    "en": "import its package again and authorize it, if the text above says that this is possible.",
+    "pl": "zaimportuj jej paczkę jeszcze raz i ją dopuść, jeśli tekst wyżej mówi, że to możliwe."
+   }
+  },
+  {
+   "key": "policy.write",
+   "command": "server admin policy [--language ID]... [--scanner ID]... [--every-file-scanned] | --none",
+   "type": "{name}",
+   "final": false,
+   "past": "act",
+   "head": {
+    "en": "You are about to CHANGE WHAT EVERY BUILD MUST USE outside the protected places.",
+    "pl": "Za chwilę ZMIENISZ TO, CZEGO MUSI UŻYWAĆ KAŻDA BUDOWA, poza miejscami chronionymi."
+   },
+   "why": {
+    "en": "A policy that stops every build, when no administrator can change it.",
+    "pl": "Zasady, które zatrzymują każdą budowę, gdy żaden administrator nie może ich zmienić."
+   },
+   "wrong": {
+    "en": "a scanner that you leave out checks nothing any more; one that is not there stops every build.",
+    "pl": "skaner, który pominiesz, niczego już nie sprawdza; taki, którego nie ma, zatrzyma każdą budowę."
+   },
+   "undo": {
+    "en": "the same command with the values of before; they stand above.",
+    "pl": "to samo polecenie z poprzednimi wartościami; stoją wyżej."
+   }
+  },
+  {
+   "key": "account.unblock",
+   "command": "server admin account unblock ACCOUNT",
+   "type": "{name}",
+   "final": false,
+   "past": "act",
+   "head": {
+    "en": "You are about to GIVE A BLOCKED ACCOUNT ITS RIGHTS BACK outside the protected places.",
+    "pl": "Za chwilę ODDASZ ZABLOKOWANEMU KONTU JEGO PRAWA poza miejscami chronionymi."
+   },
+   "why": {
+    "en": "The only administrator was blocked, and nobody is left who could approve it.",
+    "pl": "Zablokowano jedynego administratora i nie ma już nikogo, kto mógłby to zatwierdzić."
+   },
+   "wrong": {
+    "en": "somebody blocked this account for a reason. If its sign-in was stolen, the thief is back.",
+    "pl": "ktoś zablokował to konto z jakiegoś powodu. Jeśli skradziono jego logowanie, złodziej wraca."
+   },
+   "undo": {
+    "en": "server admin account block {id}",
+    "pl": "server admin account block {id}"
+   }
+  },
+  {
+   "key": "account.block",
+   "command": "server admin account block ACCOUNT",
+   "type": "{name}",
+   "final": false,
+   "past": "act",
+   "head": {
+    "en": "You are about to BLOCK AN ACCOUNT outside the protected places.",
+    "pl": "Za chwilę ZABLOKUJESZ KONTO poza miejscami chronionymi."
+   },
+   "why": {
+    "en": "A stolen sign-in of an administrator, when no other administrator can block it.",
+    "pl": "Skradzione logowanie administratora, gdy żaden inny administrator nie może go zablokować."
+   },
+   "wrong": {
+    "en": "its jobs, webhooks and codes end for good. It can be the last administrator: then only root is left.",
+    "pl": "jego zadania, webhooki i kody kończą się na dobre. To może być ostatni administrator: wtedy zostaje tylko root."
+   },
+   "undo": {
+    "en": "server admin account unblock {id}",
+    "pl": "server admin account unblock {id}"
+   }
+  },
+  {
+   "key": "break-glass",
+   "command": "server admin break-glass [--ttl 1h]",
+   "type": "break-glass",
+   "final": false,
+   "past": "act",
+   "head": {
+    "en": "You are about to MAKE A KEY THAT OPENS THE ADMINISTRATOR'S PART without the identity provider.",
+    "pl": "Za chwilę ZROBISZ KLUCZ, KTÓRY OTWIERA CZĘŚĆ ADMINISTRATORA bez dostawcy tożsamości."
+   },
+   "why": {
+    "en": "Nobody can sign in, because the identity provider is down or wrongly set up.",
+    "pl": "Nikt nie może się zalogować, bo dostawca tożsamości nie działa albo jest źle ustawiony."
+   },
+   "wrong": {
+    "en": "whoever reads the file break_glass_token is an administrator until its time is over. An earlier one ends now.",
+    "pl": "kto przeczyta plik break_glass_token, jest administratorem, dopóki nie minie jego czas. Wcześniejszy właśnie się kończy."
+   },
+   "undo": {
+    "en": "koval token delete NUMBER (koval token list shows it), or make a new one with --ttl 1s.",
+    "pl": "koval token delete NUMER (pokazuje go koval token list) albo zrób nowy z --ttl 1s."
+   }
+  },
+  {
+   "key": "factor.code",
+   "command": "server admin factor code --person NUMBER",
+   "type": "{name}",
+   "final": false,
+   "past": "key",
+   "head": {
+    "en": "You are about to LET A PERSON ADD A COMPUTER that approves dangerous acts.",
+    "pl": "Za chwilę POZWOLISZ OSOBIE DODAĆ KOMPUTER, który zatwierdza niebezpieczne czynności."
+   },
+   "why": {
+    "en": "The first administrator of a server, or one who has lost their last computer.",
+    "pl": "Pierwszy administrator serwera albo taki, który stracił ostatni komputer."
+   },
+   "wrong": {
+    "en": "a code that you give to the wrong person, together with a stolen sign-in, makes that person an administrator for good.",
+    "pl": "kod podany niewłaściwej osobie, razem ze skradzionym logowaniem, robi z niej administratora na stałe."
+   },
+   "undo": {
+    "en": "before it is used: make a new code for the same person. Afterwards: server admin account block ACCOUNT",
+    "pl": "zanim zostanie użyty: zrób nowy kod dla tej samej osoby. Potem: server admin account block KONTO"
+   }
+  },
+  {
+   "key": "key.revoke",
+   "command": "server admin provenance-keys revoke KEYID...",
+   "type": "{name}",
+   "final": true,
+   "past": "key",
+   "head": {
+    "en": "You are about to REVOKE KEYS THAT SIGNED BUILD RESULTS.",
+    "pl": "Za chwilę ODWOŁASZ KLUCZE, którymi podpisano wyniki budów."
+   },
+   "why": {
+    "en": "A secret key of the server may have been copied.",
+    "pl": "Tajny klucz serwera mógł zostać skopiowany."
+   },
+   "wrong": {
+    "en": "every program that these keys have signed is refused from now on, and builds are not signed until there are new keys.",
+    "pl": "każdy program podpisany tymi kluczami będzie od teraz odrzucany, a budowy nie będą podpisywane, dopóki nie ma nowych kluczy."
+   },
+   "undo": {
+    "en": "there is no way back: server admin provenance-keys rotate, then build the programs again.",
+    "pl": "nie ma odwrotu: server admin provenance-keys rotate, potem nowa budowa programów."
+   }
+  }
+ ],
+ "page": {
+  "title": {
+   "en": "The emergency way",
+   "pl": "Droga awaryjna"
+  },
+  "intro": {
+   "en": "Root on the server can do every dangerous act without an administrator. This is for a new server, a lost last computer, and the time when nobody can sign in. Everything else belongs into the panel or `koval`.",
+   "pl": "Root na serwerze może wykonać każdą niebezpieczną czynność bez administratora. To jest na nowy serwer, na utratę ostatniego komputera i na czas, gdy nikt nie może się zalogować. Wszystko inne należy do panelu albo `koval`."
+  },
+  "how": {
+   "en": "How to use it",
+   "pl": "Jak używać"
+  },
+  "how_text": {
+   "en": "Type the commands on the server itself, as root: `sudo /usr/local/lib/koval/koval-server admin ...`; `server` stands for that program below. In a container, inside it. While the server runs, it does the act itself and takes this only from root; when it is stopped, the command does it as the service's user. The command shows a red frame with the text that an administrator would read, and asks for the name and version. `--show` shows it and does nothing. Without a terminal it does nothing, unless `--digest` names exactly what was shown: the digest that `--show` prints, or for a plugin the digest of the plugin. Rights for roles are given only by `--grant`. Three older commands, `break-glass`, `factor code` and `provenance-keys revoke`, know neither `--show` nor `--digest`: they ask when root types them at a terminal, and otherwise show the frame and go on, because installers call them.",
+   "pl": "Wpisuj polecenia na samym serwerze, jako root: `sudo /usr/local/lib/koval/koval-server admin ...`; niżej ten program to `server`. W kontenerze: w środku. Gdy serwer działa, sam wykonuje czynność i przyjmuje ją tylko od roota; gdy stoi, robi to polecenie, jako użytkownik usługi. Polecenie pokazuje czerwoną ramkę z tekstem, który czytałby administrator, i pyta o nazwę z wersją. `--show` pokazuje ją i nic nie robi. Bez terminala nic nie robi, chyba że `--digest` nazywa dokładnie to, co pokazano: sumę, którą wypisuje `--show`, a przy wtyczce sumę wtyczki. Prawa dla ról daje tylko `--grant`. Trzy starsze polecenia, `break-glass`, `factor code` i `provenance-keys revoke`, nie znają `--show` ani `--digest`: pytają, gdy root wpisuje je przy terminalu, a w innym razie pokazują ramkę i działają dalej, bo wywołują je instalatory."
+  },
+  "for": {
+   "en": "What it is for",
+   "pl": "Do czego to jest"
+  },
+  "wrong": {
+   "en": "What can go wrong",
+   "pl": "Co może pójść źle"
+  },
+  "not": {
+   "en": "When not to use it",
+   "pl": "Kiedy nie używać"
+  },
+  "see": {
+   "en": "How to see that it was used",
+   "pl": "Jak zobaczyć, że tego użyto"
+  },
+  "see_text": {
+   "en": "`koval admin root` and `koval log` show it to every administrator; on the server: `server admin record`. Root can also change the record: no software of ours prevents that, only a copy of the log on another computer ([log.md](log.md)).",
+   "pl": "`koval admin root` i `koval log` pokazują to każdemu administratorowi; na serwerze: `server admin record`. Root może też zmienić zapis: żaden nasz program temu nie zapobiegnie, tylko kopia dziennika na innym komputerze ([log.md](log.md))."
+  },
+  "undo": {
+   "en": "How to undo it",
+   "pl": "Jak to cofnąć"
+  },
+  "says": {
+   "en": "(here stands what the server says about this act)",
+   "pl": "(tu stoi to, co serwer mówi o tej czynności)"
+  }
+ }
+}
