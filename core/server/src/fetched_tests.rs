@@ -261,7 +261,7 @@ async fn a_download_uses_a_post_quantum_exchange() {
     let peer = crate::tls_tests::peer();
     let url = format!("https://fetched.invalid/{}/a.tar.gz", uuid::Uuid::new_v4());
     crate::worker::test_remotes::serve(&url, Path::new(&format!("https://localhost:{}/a.tar.gz", peer.port)));
-    let (client, address) = client(&url).unwrap();
+    let (client, address) = client(&url).ok().unwrap();
     assert!(client.get(address).send().await.is_err(), "nobody's certificate");
     crate::tls_tests::post_quantum(peer);
 }

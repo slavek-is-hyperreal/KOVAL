@@ -654,7 +654,8 @@ done"#;
             let cert = CertificateDer::from_pem_file(self.0.join(format!("{name}.pem"))).unwrap();
             let key = PrivateKeyDer::from_pem_file(self.0.join(format!("{name}.key"))).unwrap();
             koval_tls::install();
-            let config = ServerConfig::builder().with_no_client_auth().with_single_cert(vec![cert], key).unwrap();
+            let provider = tokio_rustls::rustls::crypto::CryptoProvider::get_default().unwrap().clone();
+            let config = ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(vec![cert], key).unwrap();
             TlsAcceptor::from(Arc::new(config))
         }
     }
