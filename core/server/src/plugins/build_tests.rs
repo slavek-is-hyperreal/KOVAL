@@ -340,6 +340,28 @@ fn a_block_stops_the_build_that_runs() {
     assert!(started.elapsed().as_secs() < 90, "it ran to its end");
 }
 
+/// A cached archive that is not the stored one is not used, and then the
+/// result is none of the plugins behind it.
+#[test]
+fn a_spoiled_cached_result_leaves_nothing_behind() {
+    let b = builds();
+    let digest = b.w.enabled("c", "0.1.0");
+    let first = b.builds();
+    // What was cached came from one more plugin, as a profile brings it.
+    let more = b.w.enabled("swarog", "0.1.0");
+    locked(&b.w.conn).execute("INSERT INTO job_plugins (job_id, digest) VALUES (?1, ?2)", [&first, &more]).unwrap();
+    assert_eq!(b.plugins_of(&b.builds()).len(), 2, "a good one is a result of both");
+    assert_eq!(b.booted().len(), 1);
+    std::fs::write(b.w.dir.join(format!("artifacts/{first}.tar.gz")), "spoiled").unwrap();
+    // The build fails: nothing of the archive stays under the name of the job.
+    std::fs::rename(b.w.dir.join("1.tar"), b.w.dir.join("kept.tar")).unwrap();
+    let failed = b.run();
+    assert_eq!((failed.status.as_str(), b.w.dir.join(format!("artifacts/{}.tar.gz", failed.id)).exists()), ("failed", false));
+    std::fs::rename(b.w.dir.join("kept.tar"), b.w.dir.join("1.tar")).unwrap();
+    let again = b.builds();
+    assert_eq!((b.booted().len(), b.plugins_of(&again)), (3, vec![digest]));
+}
+
 #[test]
 fn a_changed_image_boots_nothing_and_switches_the_plugin_off() {
     let b = builds();

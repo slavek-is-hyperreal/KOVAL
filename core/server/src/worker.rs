@@ -352,16 +352,9 @@ fn run_job(
     };
 
     if cacheable {
-        let cached = {
-            let conn = conn_mutex.lock().unwrap();
-            let found = lookup_cached_artifact(&conn, job.token_id, &cache_key);
-            if found.is_some() {
-                crate::plugins::run::take_from_cache(&conn, job.token_id, &cache_key, &job.id)?;
-            }
-            found
-        };
-        if let Some((cached_path, cached_sha, cached_meta)) = cached {
-            let cached_meta = crate::suggest::for_job(cached_meta, &job);
+        let look = |conn: &Connection| lookup_cached_artifact(conn, job.token_id, &cache_key);
+        let cached = look(&conn_mutex.lock().unwrap());
+        if let Some((cached_path, cached_sha, _)) = cached {
             // Serve a copy under this job's own id: every request has its own
             // job and archive. The build metadata goes with it.
             let archive_path = artifacts_dir.join(format!("{}.tar.gz", job.id));
@@ -369,7 +362,19 @@ fn run_job(
             // not get a fresh signature. On a mismatch the job is built again
             // (and its artifact replaces the cache entry).
             let intact = std::fs::copy(&cached_path, &archive_path).is_ok() && archive_matches(&archive_path, &cached_sha);
-            if intact {
+            // Only a copy that is good makes this a result of the plugins behind
+            // it; under one lock with another look, so that a block comes
+            // before or stops the job.
+            let hit = {
+                let conn = conn_mutex.lock().unwrap();
+                let same = look(&conn).filter(|(path, sha, _)| intact && *path == cached_path && *sha == cached_sha);
+                if same.is_some() {
+                    crate::plugins::run::take_from_cache(&conn, job.token_id, &cache_key, &job.id)?;
+                }
+                same
+            };
+            if let Some((_, _, cached_meta)) = hit {
+                let cached_meta = crate::suggest::for_job(cached_meta, &job);
                 // Point of no return: from here the job is signed and finishes.
                 if !live.begin_commit() {
                     std::fs::remove_file(&archive_path).ok();
@@ -384,6 +389,8 @@ fn run_job(
                 cleanup_job_dirs(&build_dir, &meta_dir);
                 return finish_job_done(conn_mutex, &job, &archive_path, file_size, cached_sha, None, cached_meta.as_deref());
             }
+            // Nothing of it stays when the build then fails.
+            std::fs::remove_file(&archive_path).ok();
         }
     }
 
