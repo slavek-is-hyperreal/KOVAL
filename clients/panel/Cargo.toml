@@ -7,6 +7,7 @@ description = "KOVAL's panel: an OxiTerm App Server that shows one user's builds
 
 [dependencies]
 koval-client = { path = "../client" }
+koval-plugin-check = { path = "../../formats/plugin-check" }
 koval-provenance = { path = "../../formats/provenance" }
 schema = { path = "../../formats/schema" }
 axum = "0.7"

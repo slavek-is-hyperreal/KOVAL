@@ -13,6 +13,12 @@ use std::time::Duration;
 mod events;
 #[path = "acts_tests.rs"]
 mod acts;
+#[path = "computers_tests.rs"]
+mod computers;
+#[path = "report_tests.rs"]
+mod report;
+#[path = "plugins_tests.rs"]
+mod plugins;
 #[path = "approve_tests.rs"]
 mod approve;
 
@@ -64,6 +70,9 @@ struct World {
     log_down: Mutex<bool>,
     acts: acts::Acts,
     keyed: approve::Keyed,
+    plugins: plugins::Plugins,
+    /// More fields of the status of a build.
+    status_more: Mutex<Value>,
 }
 
 type W = State<Arc<World>>;
@@ -254,8 +263,10 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
         }))
         .route("/build/:id/status", get(|State(w): W, h: HeaderMap| async move {
             late_error(&w).await?;
-            user(&h).map(|_| Json(json!({"status": *w.status.lock().unwrap(), "queued_at": "2026-12-19T10:00:00Z", "started_at": "2026-12-19T10:00:01Z",
-                "finished_at": null, "error_msg": null, "position": null, "job_type": "standard"})))
+            let more = w.status_more.lock().unwrap().clone();
+            let with = |mut v: Value| { v.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default()); v };
+            user(&h).map(|_| Json(with(json!({"status": *w.status.lock().unwrap(), "queued_at": "2026-12-19T10:00:00Z", "started_at": "2026-12-19T10:00:01Z",
+                "finished_at": null, "error_msg": null, "position": null, "job_type": "standard"}))))
         }))
         .route("/build/:id/log", get(|h: HeaderMap| async move { user(&h).map(|_| "polled \u{1b}[31mline\n") }))
         .route("/build/:id/log/stream", get(|State(w): W, h: HeaderMap| async move {
@@ -318,6 +329,8 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
         .merge(account_routes())
         .merge(events::routes())
         .merge(acts::routes())
+        .merge(plugins::routes())
+        .merge(computers::routes())
         .with_state(world.clone());
     let oxi = Router::new()
         .route("/sessions/:id/patch", post(|State(w): W, Path(id): Path<u64>, h: HeaderMap, body: String| async move {

@@ -127,7 +127,7 @@ async fn an_act_is_asked_for_and_its_end_is_seen() {
     says(&s, "x_head", "NOTHING HAS HAPPENED YET");
     says(&s, "x_text", "block an administrator (admin.lock)");
     says(&s, "x_text", "oidc:ci-server");
-    assert_eq!(s["x_can"], json!(["acts"]));
+    assert_eq!(s["x_can"], json!(["acts", "computers_here"]));
     assert_eq!(calls(&r, "POST /acts"), [r#"POST /acts {"act":"admin.lock","object":"2","values":{}}"#]);
     // It waits at the top of the first screen, and both are there to see how it ends.
     let s = r.go(1, "builds").await;
@@ -321,7 +321,7 @@ async fn late_and_broken_answers_about_root_stay_where_they_belong() {
 #[tokio::test]
 async fn every_row_of_buttons_fits() {
     let row = buttons_of(&crate::pages::panel(), "x_view");
-    for can in [vec!["server", "prev", "next", "before", "after"], vec!["server", "prev", "before", "after", "seen"], vec!["server", "history"], vec!["acts"], vec!["home"], vec!["acts", "prev", "refuse", "not_mine", "approve"], vec!["acts", "next", "refuse", "not_mine"], vec!["acts", "read"], vec!["server", "open"]] {
+    for can in [vec!["server", "prev", "next", "before", "after"], vec!["server", "prev", "before", "after", "seen"], vec!["server", "history"], vec!["acts", "computers_here"], vec!["server", "phone", "lock"], vec!["computers", "confirm"], vec!["computers", "remove"], vec!["home"], vec!["server", "prev", "next", "publishers", "policy"], vec!["server", "publishers", "policy", "import"], vec!["plugins", "prev", "next", "do"], vec!["publishers", "prev", "next", "revoke"], vec!["plugins", "every", "ask"], vec!["plugins", "import_yes"], vec!["do", "yes"], vec!["back"], vec!["acts", "prev", "refuse", "not_mine", "approve"], vec!["acts", "next", "refuse", "not_mine"], vec!["acts", "read"], vec!["server", "open"]] {
         let shown: Vec<String> = can.iter().map(|c| format!("x_can={c}")).collect();
         let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
         for polish in [false, true] {
@@ -416,7 +416,7 @@ async fn every_look_fits_the_screen() {
     let mut looks: Vec<(String, Patch)> = Vec::new();
     looks.push(("card-foreign".into(), r.login(1, "alice").await));
     r.asks(1).await;
-    looks.push(("card-waits".into(), r.until(1, "the act", |s| s["x_bad"].as_str().unwrap().contains("computer add")).await));
+    looks.push(("card-waits".into(), r.until(1, "the act", |s| s["x_bad"].as_str().unwrap().contains("no computer") || s["x_bad"].as_str().unwrap().contains("żadnego dodanego")).await));
     looks.push(("builds-attention".into(), r.go(1, "builds").await));
     r.go(1, "server").await;
     looks.push(("menu".into(), r.now(1)));
@@ -441,7 +441,7 @@ async fn every_look_fits_the_screen() {
     r.go(1, "acts").await;
     looks.push(("pl-acts".into(), r.now(1)));
     r.go(1, "att:482913").await;
-    looks.push(("pl-card-waits".into(), r.until(1, "the act", |s| s["x_bad"].as_str().unwrap().contains("computer add")).await));
+    looks.push(("pl-card-waits".into(), r.until(1, "the act", |s| s["x_bad"].as_str().unwrap().contains("no computer") || s["x_bad"].as_str().unwrap().contains("żadnego dodanego")).await));
     r.go(1, "att:111222").await;
     looks.push(("pl-card-foreign".into(), r.now(1)));
     r.world.acts.wishes.lock().unwrap().clear();

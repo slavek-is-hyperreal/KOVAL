@@ -98,6 +98,11 @@ impl Koval {
         self.read(&job_path(job, "status")?, Some(token), DOCUMENT).await
     }
 
+    /// The same document whole, for what [`JobStatusView`] has no field for.
+    pub async fn known(&self, job: &str, token: &str) -> Result<serde_json::Value, KovalError> {
+        self.read(&job_path(job, "status")?, Some(token), DOCUMENT).await
+    }
+
     /// Whether it stands in KOVAL's event log.
     pub async fn cancel(&self, job: &str, token: &str) -> Result<bool, KovalError> {
         let path = job_path(job, "cancel")?;
@@ -132,7 +137,12 @@ impl Koval {
 
     pub async fn call(&self, signer: Option<&dyn Signer>, token: &str, method: reqwest::Method, path: &str, body: Option<&serde_json::Value>) -> Result<Did, Refusal> {
         // An approval forces lines to disk and may move many files.
-        let patience = if path.ends_with("/approve") { Duration::from_secs(120) } else { TIMEOUT };
+        let patience = match path {
+            p if p.ends_with("/approve") => Duration::from_secs(120),
+            // KOVAL unpacks and reads the whole package first.
+            "/admin/plugins/import" => Duration::from_secs(45 * 60),
+            _ => TIMEOUT,
+        };
         let bytes = body.map(|b| b.to_string()).unwrap_or_default();
         let proof = match signer {
             Some(s) => s.sign(method.as_str(), path, sha384(bytes.as_bytes()), sha384(token.as_bytes()))?,

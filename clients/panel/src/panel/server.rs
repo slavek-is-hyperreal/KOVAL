@@ -11,8 +11,12 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
     let l = lang(i);
     let mut rows = Vec::new();
     let mut row = |id: &str, name, what| rows.push(json!({"id": id, "cells": [l.say(name), {"t": l.say(what), "c": "c-dim"}]}));
+    row("computers", text!("Computers"), text!("what proves that it is you; how to add one"));
     if i.account.admin {
         row("tokens", text!("Accounts"), text!("who has signed in; take access away, give it back"));
+    }
+    if i.account.admin {
+        row("plugins", text!("Plugins"), text!("what builds, what reads the results; import, let in, switch off, policy"));
     }
     row("acts", text!("Approvals"), text!("dangerous acts that you asked for and nobody has approved yet"));
     if i.account.audits() {
@@ -27,6 +31,8 @@ impl Panel {
     pub(super) async fn server(self: &Arc<Self>, s: &Arc<Session>, action: &str) -> Patch {
         match action {
             "x_pick:acts" => self.open_acts(s).await,
+            "x_pick:plugins" => self.open_plugins(s, None).await,
+            "x_pick:computers" => self.open_computers(s, None).await,
             "x_pick:root" => self.open_root(s, false).await,
             "x_pick:tokens" => self.account(s, "tokens", &Default::default()).await.unwrap_or_default(),
             "x_pick:evlog" => self.account(s, "evlog", &Default::default()).await.unwrap_or_default(),

@@ -7,8 +7,11 @@
 mod account;
 mod acts;
 pub mod approve;
+mod computers;
 pub mod guard;
 pub mod page;
+mod plugins;
+mod report;
 mod root;
 mod server;
 
@@ -106,6 +109,9 @@ struct Inner {
     acts: acts::State,
     approve: approve::State,
     root: root::State,
+    plugins: plugins::State,
+    computers: computers::State,
+    report: report::State,
     /// Follows the login, then the screen. Only one of them exists at a time.
     task: Task,
 }
@@ -192,7 +198,7 @@ impl Panel {
         if all.len() >= MAX_SESSIONS && !all.contains_key(&id) {
             return None;
         }
-        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), guard: Default::default(), who: String::new(), asks: false, screen: String::new(), acts: Default::default(), approve: Default::default(), root: Default::default(), task: Task::default() };
+        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, nav: 0, account: Default::default(), guard: Default::default(), who: String::new(), asks: false, screen: String::new(), acts: Default::default(), approve: Default::default(), root: Default::default(), plugins: Default::default(), computers: Default::default(), report: Default::default(), task: Task::default() };
         let s = Arc::new(Session { id, inner: Arc::new(Mutex::new(inner)), refresh: Default::default() });
         all.insert(id, s.clone());
         Some(s)
@@ -284,6 +290,10 @@ impl Panel {
             if ev.action != "lang" {
                 i.nav += 1;
             }
+            // What is on the way out: a secret of a phone does not outlive its screen.
+            if i.account.screen != account::Screen::Computers || !ev.action.starts_with("x_") && ev.action != "lang" {
+                i.computers.leave();
+            }
             if !guard::is_action(&ev.action) {
                 i.guard.leave();
             }
@@ -325,7 +335,9 @@ impl Panel {
             let l = page::lang(&i);
             i.root.again(l);
             i.approve.again(l);
+            i.report.again(l);
         }
+        self.plugins_pages(s);
         let mut p = self.draw(s);
         // The words in the list of builds are values, not labels of the page.
         let i = s.inner.lock().unwrap();

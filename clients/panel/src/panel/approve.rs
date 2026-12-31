@@ -158,7 +158,7 @@ impl Panel {
     }
 
     /// One signed call. A part that KOVAL has closed is forgotten here too.
-    async fn signed(&self, s: &Session, path: &str, body: &Value) -> Result<Value, Refusal> {
+    pub(super) async fn signed(&self, s: &Session, path: &str, body: &Value) -> Result<Value, Refusal> {
         let token = self.token(s).await?;
         let got = self.koval.call(self.signer(s).as_deref(), &token, reqwest::Method::POST, path, Some(body)).await;
         let mut i = s.inner.lock().unwrap();
@@ -367,6 +367,6 @@ impl Panel {
     }
 }
 
-fn is_code(c: &str) -> bool {
+pub(super) fn is_code(c: &str) -> bool {
     c.len() == 6 && c.bytes().all(|b| b.is_ascii_digit())
 }

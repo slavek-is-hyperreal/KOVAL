@@ -48,6 +48,9 @@ tr:hover  { background-color: #263445; }
       <text class="dim" bind-show="screen=events" style="margin-left: 2;">event log / dziennik zdarzeń</text>
       <box bind-show="screen=server"><text class="dim" style="margin-left: 2;">@t_server@</text></box>
       <box bind-show="screen=acts"><text class="dim" style="margin-left: 2;">@t_acts@</text></box>
+      <box bind-show="screen=plugins"><text class="dim" style="margin-left: 2;">@t_plugins@</text></box>
+      <box bind-show="screen=computers"><text class="dim" style="margin-left: 2;">@t_computers@</text></box>
+      <box bind-show="screen=report"><text class="dim" style="margin-left: 2;">@t_report@</text></box>
       <box bind-show="screen=root"><text class="dim" style="margin-left: 2;">@t_root@</text></box>
       <text class="dim" bind-show="authed=false" style="margin-left: 2;">hardware-aware builds</text>
     </box>
@@ -96,7 +99,7 @@ tr:hover  { background-color: #263445; }
     <box class="btn" event-htmx="guard"><text class="txt">Guard</text></box>
     <box class="btn" event-htmx="webhooks"><text class="txt">Webhooks</text></box>
     <box class="btn" event-htmx="install"><text class="txt">@install@</text></box>
-    <box class="btn" bind-show="serves" event-htmx="server"><text class="txt">@server@</text></box>
+    <box class="btn" event-htmx="server"><text class="txt">@server@</text></box>
     <box class="btn" event-htmx="logout"><text class="txt">@logout@</text></box>
   </box>
 
@@ -126,6 +129,7 @@ tr:hover  { background-color: #263445; }
   <box bind-show="screen=build" style="flex-direction: row; height: 3; padding-left: 1;">
     <box class="btn" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
     <box class="btn" event-htmx="ev_here"><text class="txt">Events</text></box>
+    <box class="btn" event-htmx="report"><text class="txt">@report@</text></box>
     <box class="btn-bad" bind-show="cancel=ask" event-htmx="cancel"><text class="txt">Cancel build</text></box>
     <box class="btn" bind-show="cancel=ask" event-htmx="ic_here"><text class="txt">Install on another computer</text></box>
     <box class="btn" bind-show="d_st=done" event-htmx="ic_here"><text class="txt">Install on another computer</text></box>

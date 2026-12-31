@@ -218,6 +218,10 @@ pub(super) fn attention(i: &Inner) -> Patch {
         let said = l.say(text!("! ROOT HAS ACTED on the server past the administrators ({count}). Read it", count = i.root.unseen));
         rows.push(json!({"id": "root", "cells": [{"t": said, "c": "s-failed"}]}));
     }
+    if let Some((good, said)) = &i.plugins.imported {
+        brief("import", if *good { text!("A plugin is imported. Read it") } else { text!("! An import FAILED. Read it") }, if *good { "s-queued" } else { "s-failed" });
+        rows.push(json!({"id": "import", "cells": [{"t": clean(&l.say(said.clone()), 76), "c": if *good { "s-queued" } else { "s-failed" }}]}));
+    }
     // What waits is never left out; KOVAL lets three of a program wait.
     let waits = i.acts.wishes.iter().filter(|w| w.stands == Stands::Waiting);
     let ended: Vec<&Wish> = i.acts.wishes.iter().filter(|w| !w.stands.open() && w.stands != Stands::Unknown && !w.looked).collect();
@@ -318,7 +322,8 @@ fn card(w: &Wish, i: &Inner, l: In) -> Sheet {
             if i.acts.silent {
                 s.bad = l.say(text!("KOVAL does not answer now. How the act stands is not known."));
             } else if i.acts.computers == Some(0) {
-                s.bad = l.say(text!("You have added no computer to KOVAL, and without one you cannot approve anything: koval computer add"));
+                s.bad = l.say(text!("You have added no computer to KOVAL, and without one you cannot approve anything."));
+                s.can.push("computers_here");
             }
             s.big = format!("koval approve {number}");
             s.note = l.say(text!("koval takes the full text from the server itself, asks for the word in it and for the password of your key, and signs. This panel has no key of yours and signs nothing for you. The act waits 10 minutes, a little longer once you have opened its text. This screen sees the end by itself."));

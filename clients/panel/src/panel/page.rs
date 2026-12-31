@@ -56,7 +56,7 @@ impl Sheet {
 
 /// What a person types on these screens.
 pub fn fields() -> Patch {
-    patch! { "x_word" => "", "x_code" => "", "x_file" => "", "x_reason" => "", "x_grants" => "", "x_langs" => "", "x_scan" => "" }
+    patch! { "x_word" => "", "x_code" => "", "x_once" => "", "x_file" => "", "x_reason" => "", "x_grants" => "", "x_langs" => "", "x_scan" => "" }
 }
 
 /// Nothing of these screens.
@@ -154,6 +154,10 @@ impl Pages {
         self.seen = self.seen.max(self.at);
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.pages.is_empty()
+    }
+
     /// Every page was on the screen.
     pub fn read(&self) -> bool {
         self.seen + 1 >= self.pages.len()
@@ -219,12 +223,12 @@ pub fn moment(t: &str) -> String {
 }
 
 pub fn is_action(a: &str) -> bool {
-    matches!(a, "lang" | "server" | "acts" | "root") || a.starts_with("x_") || a.starts_with("att:")
+    matches!(a, "lang" | "server" | "acts" | "root" | "plugins" | "computers" | "report") || a.starts_with("x_") || a.starts_with("att:")
 }
 
 /// Changes something in KOVAL: one at a time.
 pub fn changes(a: &str) -> bool {
-    matches!(a, "x_seen" | "x_yes" | "x_ask" | "x_read" | "x_open" | "x_approve" | "x_refuse" | "x_not_mine")
+    matches!(a, "x_seen" | "x_yes" | "x_ask" | "x_read" | "x_open" | "x_approve" | "x_refuse" | "x_not_mine" | "x_revoke" | "x_phone_code" | "x_confirm" | "x_remove")
 }
 
 impl Panel {
@@ -238,6 +242,9 @@ impl Panel {
             Screen::Server => super::server::sheet(&i).patch(),
             Screen::Acts => super::acts::sheet(&i).patch(),
             Screen::Root => super::root::sheet(&i).patch(),
+            Screen::Computers => super::computers::sheet(&i).patch(),
+            Screen::Report => super::report::sheet(&i).patch(),
+            Screen::Plugins => super::plugins::sheet(&i).patch(),
             _ => Patch::new(),
         }
     }
@@ -263,15 +270,22 @@ impl Panel {
             }
             "acts" => Ok(self.open_acts(s).await),
             "root" => Ok(self.open_root(s, false).await),
+            "computers" => Ok(self.open_computers(s, None).await),
+            "report" => Ok(self.open_report(s).await),
+            "plugins" => Ok(self.open_plugins(s, None).await),
             a if a.starts_with("att:") => match a.strip_prefix("att:").unwrap_or("") {
                 "root" => Ok(self.open_root(s, false).await),
                 "acts" => Ok(self.open_acts(s).await),
+                "import" => Ok(self.open_plugins(s, None).await),
                 id => Ok(self.open_wish(s, id).await),
             },
             _ => match screen {
                 Screen::Server => Ok(self.server(s, action).await),
                 Screen::Acts => Ok(self.acts(s, action, state).await),
                 Screen::Root => Ok(self.root(s, action, state.get("x_at").map_or("", String::as_str)).await),
+                Screen::Computers => Ok(self.computers(s, action, state).await),
+                Screen::Report => Ok(self.report(s, action).await),
+                Screen::Plugins => Ok(self.plugins(s, action, state).await),
                 // A press on a picture that is not there any more.
                 _ => Ok(Patch::new()),
             },

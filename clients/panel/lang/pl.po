@@ -5,12 +5,32 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 
 #: clients/panel/src/pages.rs
-msgid "server"
-msgstr "serwer"
+msgid "more"
+msgstr "więcej"
 
 #: clients/panel/src/pages.rs
 msgid "approvals"
 msgstr "zgody"
+
+#: clients/panel/src/pages.rs
+msgid "plugins"
+msgstr "wtyczki"
+
+#: clients/panel/src/pages.rs
+msgid "your computers"
+msgstr "Twoje komputery"
+
+#: clients/panel/src/pages.rs
+msgid "report of a build"
+msgstr "raport z budowania"
+
+#: clients/panel/src/pages.rs
+msgid "Report"
+msgstr "Raport"
+
+#: clients/panel/src/pages.rs clients/panel/src/panel/account/events.rs
+msgid "< Build"
+msgstr "< Budowanie"
 
 #: clients/panel/src/pages.rs
 msgid "what root did"
@@ -29,8 +49,8 @@ msgid "Accounts"
 msgstr "Konta"
 
 #: clients/panel/src/pages.rs
-msgid "Server"
-msgstr "Serwer"
+msgid "More"
+msgstr "Więcej"
 
 #: clients/panel/src/pages.rs
 msgid "Ask for the block"
@@ -49,8 +69,8 @@ msgid "< Builds"
 msgstr "< Zlecenia"
 
 #: clients/panel/src/pages.rs
-msgid "< Server"
-msgstr "< Serwer"
+msgid "< More"
+msgstr "< Więcej"
 
 #: clients/panel/src/pages.rs
 msgid "< Approvals"
@@ -107,6 +127,130 @@ msgstr "To nie ja"
 #: clients/panel/src/pages.rs
 msgid "Approve"
 msgstr "Zatwierdź"
+
+#: clients/panel/src/pages.rs
+msgid "NAME"
+msgstr "NAZWA"
+
+#: clients/panel/src/pages.rs
+msgid "LAST USED"
+msgstr "UŻYTY"
+
+#: clients/panel/src/pages.rs
+msgid "One-time code"
+msgstr "Kod jednorazowy"
+
+#: clients/panel/src/pages.rs
+msgid "< Computers"
+msgstr "< Komputery"
+
+#: clients/panel/src/pages.rs clients/panel/src/panel/server.rs
+msgid "Computers"
+msgstr "Komputery"
+
+#: clients/panel/src/pages.rs clients/panel/src/panel/computers.rs
+msgid "Set up a phone code"
+msgstr "Ustaw kod z telefonu"
+
+#: clients/panel/src/pages.rs
+msgid "Go on"
+msgstr "Dalej"
+
+#: clients/panel/src/pages.rs
+msgid "It shows this code"
+msgstr "Taki kod pokazuje"
+
+#: clients/panel/src/pages.rs
+msgid "Close the part"
+msgstr "Zamknij część"
+
+#: clients/panel/src/pages.rs
+msgid "Take it away"
+msgstr "Odbierz mu prawo"
+
+#: clients/panel/src/pages.rs
+msgid "PLUGIN"
+msgstr "WTYCZKA"
+
+#: clients/panel/src/pages.rs
+msgid "KIND"
+msgstr "RODZAJ"
+
+#: clients/panel/src/pages.rs
+msgid "PUBLISHER"
+msgstr "WYDAWCA"
+
+#: clients/panel/src/pages.rs
+msgid "CALLS ITSELF"
+msgstr "NAZYWA SIĘ"
+
+#: clients/panel/src/pages.rs
+msgid "KEYS"
+msgstr "KLUCZE"
+
+#: clients/panel/src/pages.rs
+msgid "File"
+msgstr "Plik"
+
+#: clients/panel/src/pages.rs
+msgid "Reason"
+msgstr "Powód"
+
+#: clients/panel/src/pages.rs
+msgid "Roles"
+msgstr "Role"
+
+#: clients/panel/src/pages.rs
+msgid "Languages"
+msgstr "Języki"
+
+#: clients/panel/src/pages.rs
+msgid "Scanner"
+msgstr "Skaner"
+
+#: clients/panel/src/pages.rs
+msgid "< Plugins"
+msgstr "< Wtyczki"
+
+#: clients/panel/src/pages.rs clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
+msgid "< Back"
+msgstr "< Wróć"
+
+#: clients/panel/src/pages.rs
+msgid "Publishers"
+msgstr "Wydawcy"
+
+#: clients/panel/src/pages.rs
+msgid "Policy"
+msgstr "Zasady"
+
+#: clients/panel/src/pages.rs
+msgid "Import..."
+msgstr "Wgraj..."
+
+#: clients/panel/src/pages.rs
+msgid "Import"
+msgstr "Wgraj"
+
+#: clients/panel/src/pages.rs
+msgid "What can be done"
+msgstr "Co można zrobić"
+
+#: clients/panel/src/pages.rs
+msgid "Unread files: switch"
+msgstr "Pliki bez odczytu: zmień"
+
+#: clients/panel/src/pages.rs
+msgid "Ask to revoke"
+msgstr "Poproś o odwołanie"
+
+#: clients/panel/src/pages.rs
+msgid "Ask for it"
+msgstr "Poproś o to"
+
+#: clients/panel/src/pages.rs
+msgid "Yes, do it"
+msgstr "Tak, zrób to"
 
 #: clients/panel/src/pages.rs
 msgid "STATE"
@@ -273,6 +417,14 @@ msgid "! ROOT HAS ACTED on the server past the administrators ({count}). Read it
 msgstr "! ROOT DZIAŁAŁ na serwerze z pominięciem administratorów ({count}). Przeczytaj"
 
 #: clients/panel/src/panel/acts.rs
+msgid "A plugin is imported. Read it"
+msgstr "Wtyczka wgrana. Przeczytaj"
+
+#: clients/panel/src/panel/acts.rs
+msgid "! An import FAILED. Read it"
+msgstr "! Wgranie NIE WYSZŁO. Przeczytaj"
+
+#: clients/panel/src/panel/acts.rs
 msgid "! {number} WAITS for your approval: {what}"
 msgstr "! {number} CZEKA na Twoją zgodę: {what}"
 
@@ -419,8 +571,8 @@ msgid "! Act {number}: NOTHING HAS HAPPENED YET"
 msgstr "! Czynność {number}: JESZCZE NIC SIĘ NIE STAŁO"
 
 #: clients/panel/src/panel/acts.rs
-msgid "You have added no computer to KOVAL, and without one you cannot approve anything: koval computer add"
-msgstr "Nie masz w KOVAL-u żadnego dodanego komputera, a bez niego niczego nie zatwierdzisz: koval computer add"
+msgid "You have added no computer to KOVAL, and without one you cannot approve anything."
+msgstr "Nie masz w KOVAL-u żadnego dodanego komputera, a bez niego niczego nie zatwierdzisz."
 
 #: clients/panel/src/panel/acts.rs
 msgid "koval takes the full text from the server itself, asks for the word in it and for the password of your key, and signs. This panel has no key of yours and signs nothing for you. The act waits 10 minutes, a little longer once you have opened its text. This screen sees the end by itself."
@@ -550,7 +702,7 @@ msgstr "Prośba przyszła z adresu {address}."
 msgid "To approve, type this word and a NEW code; the one that opened the text does not count. {from}"
 msgstr "Aby zatwierdzić, wpisz to słowo i NOWY kod; ten, który otworzył tekst, się nie liczy. {from}"
 
-#: clients/panel/src/panel/approve.rs
+#: clients/panel/src/panel/approve.rs clients/panel/src/panel/computers.rs
 msgid "A code has six digits."
 msgstr "Kod ma sześć cyfr."
 
@@ -573,6 +725,156 @@ msgstr "Czynność {number}: odpowiedź zginęła. NIE WIADOMO, czy została zro
 #: clients/panel/src/panel/approve.rs
 msgid "The administrator's part is open, until {until} at the latest. It ends after 15 minutes without use, and with your sign-in. It approves nothing."
 msgstr "Część administratora jest otwarta, najdłużej do {until}. Zamknie się po 15 minutach bez używania i razem z logowaniem. Niczego nie zatwierdza."
+
+#: clients/panel/src/panel/computers.rs
+msgid "works"
+msgstr "działa"
+
+#: clients/panel/src/panel/computers.rs
+msgid "DOES NOT WORK"
+msgstr "NIE DZIAŁA"
+
+#: clients/panel/src/panel/computers.rs
+msgid "phone code"
+msgstr "telefon"
+
+#: clients/panel/src/panel/computers.rs
+msgid "computer"
+msgstr "komputer"
+
+#: clients/panel/src/panel/computers.rs
+msgid "never"
+msgstr "nigdy"
+
+#: clients/panel/src/panel/computers.rs clients/panel/src/panel/guard.rs clients/panel/src/panel/plugins.rs clients/panel/src/panel/report.rs clients/panel/src/panel/root.rs clients/panel/src/panel/account/events.rs
+msgid "Loading..."
+msgstr "Wczytuję..."
+
+#: clients/panel/src/panel/computers.rs
+msgid "Your phone: type this into its program for codes"
+msgstr "Telefon: wpisz to do programu z kodami"
+
+#: clients/panel/src/panel/computers.rs
+msgid ""
+"It is shown this once, for 10 minutes. Whoever has it has your codes: no picture of it, no copy. Kind: by time, 6 digits, 30 seconds.\n"
+"{address}"
+msgstr ""
+"Widać to tylko ten jeden raz, przez 10 minut. Kto to ma, ma Twoje kody: bez zdjęć i bez kopii. Rodzaj: czasowe, 6 cyfr, 30 sekund.\n"
+"{address}"
+
+#: clients/panel/src/panel/computers.rs
+msgid "Then type the first code that the phone shows. Only after that does it work, and an earlier phone of yours ends."
+msgstr "Potem wpisz pierwszy kod, który pokaże telefon. Dopiero wtedy zacznie działać, a Twój poprzedni telefon przestanie."
+
+#: clients/panel/src/panel/computers.rs
+msgid ""
+"Ask the server's administrator for a one-time code and tell them your number:\n"
+"  {number}\n"
+"The code works once, for 10 minutes, for you alone."
+msgstr ""
+"Poproś administratora serwera o kod jednorazowy i podaj mu swój numer:\n"
+"  {number}\n"
+"Kod działa raz, przez 10 minut, tylko dla Ciebie."
+
+#: clients/panel/src/panel/computers.rs
+msgid "Added:     {when}"
+msgstr "Dodany:    {when}"
+
+#: clients/panel/src/panel/computers.rs
+msgid "Last used: {when}"
+msgstr "Użyty:     {when}"
+
+#: clients/panel/src/panel/computers.rs
+msgid "Key:       {key}"
+msgstr "Klucz:     {key}"
+
+#: clients/panel/src/panel/computers.rs
+msgid "! It does not work: it was made for another address of this server, or it is switched off. Add it anew."
+msgstr "! Nie działa: powstał dla innego adresu tego serwera albo jest wyłączony. Dodaj go od nowa."
+
+#: clients/panel/src/panel/computers.rs
+msgid ""
+"\n"
+"Taken away it is worth nothing any more. Is it lost? Then take it away now."
+msgstr ""
+"\n"
+"Po odebraniu prawa jest już bezwartościowy. Zgubiony? Zrób to od razu."
+
+#: clients/panel/src/panel/computers.rs
+msgid ""
+"\n"
+"Is it lost, or not yours any more? Take it away from another computer that you have added; a stolen sign-in alone cannot do that:"
+msgstr ""
+"\n"
+"Zgubiony albo już nie Twój? Odbierz mu prawo z innego dodanego komputera; samo skradzione logowanie tego nie potrafi:"
+
+#: clients/panel/src/panel/computers.rs
+msgid "Before that: koval unlock"
+msgstr "Najpierw: koval unlock"
+
+#: clients/panel/src/panel/computers.rs
+msgid "You have added no computer. Without one you cannot approve a dangerous act."
+msgstr "Nie masz dodanego komputera. Bez niego nie zatwierdzisz niebezpiecznej czynności."
+
+#: clients/panel/src/panel/computers.rs
+msgid "What proves that it is you, beside your sign-in"
+msgstr "Co oprócz logowania potwierdza, że to Ty"
+
+#: clients/panel/src/panel/computers.rs
+msgid "Add a computer: ask the server's administrator for a one-time code; your number is {number}. Then, on that computer:"
+msgstr "Dodawanie komputera: poproś administratora serwera o kod jednorazowy; Twój numer to {number}. Potem na tym komputerze:"
+
+#: clients/panel/src/panel/computers.rs
+msgid "The server is {address}, {identity}: koval has to show the same."
+msgstr "Serwer to {address}, {identity}: koval musi pokazać to samo."
+
+#: clients/panel/src/panel/computers.rs
+msgid "Type the one-time code."
+msgstr "Wpisz kod jednorazowy."
+
+#: clients/panel/src/panel/computers.rs
+msgid "Your phone code works."
+msgstr "Twój kod z telefonu działa."
+
+#: clients/panel/src/panel/computers.rs
+msgid "The administrator's part is closed."
+msgstr "Część administratora jest zamknięta."
+
+#: clients/panel/src/panel/computers.rs
+msgid "The panel has forgotten the key of the administrator's part. KOVAL did not answer; there it ends after 15 minutes."
+msgstr "Panel zapomniał klucz części administratora. KOVAL nie odpowiedział; po jego stronie skończy się ona po 15 minutach."
+
+#: clients/panel/src/panel/computers.rs
+msgid "It is taken away."
+msgstr "Prawo odebrane."
+
+#: clients/panel/src/panel/computers.rs
+msgid "It was NOT taken away: {why}"
+msgstr "Prawa NIE odebrano: {why}"
+
+#: clients/panel/src/panel/computers.rs
+msgid "This one-time code is not valid for you: mistyped, over, used, or for somebody else. Ask for a new one."
+msgstr "Ten kod jednorazowy u Ciebie nie działa: pomyłka, po czasie, użyty albo dla kogoś innego. Poproś o nowy."
+
+#: clients/panel/src/panel/computers.rs
+msgid "The phone shows another code than KOVAL expects. Wait for the next one; is the clock of the phone right?"
+msgstr "KOVAL spodziewał się innego kodu. Poczekaj na następny; czy zegar telefonu dobrze chodzi?"
+
+#: clients/panel/src/panel/computers.rs
+msgid "Too late: the 10 minutes are over. Begin again with a new one-time code."
+msgstr "Za późno: minęło 10 minut. Zacznij od nowa z nowym kodem jednorazowym."
+
+#: clients/panel/src/panel/computers.rs
+msgid "This server takes no phone codes yet; its administrator has to set it up."
+msgstr "Ten serwer jeszcze nie przyjmuje kodów z telefonu; administrator musi to włączyć."
+
+#: clients/panel/src/panel/computers.rs
+msgid "KOVAL does not take this panel's key. Tell the administrator of the server."
+msgstr "KOVAL nie uznaje klucza tego panelu. Powiedz administratorowi serwera."
+
+#: clients/panel/src/panel/computers.rs
+msgid "Too many tries in your name within a minute. Were they not yours? Then somebody else is signed in as you."
+msgstr "Za dużo prób w Twoim imieniu w ciągu minuty. To nie Twoje? W takim razie ktoś inny jest zalogowany jako Ty."
 
 #: clients/panel/src/panel/guard.rs
 msgid "MALICIOUS"
@@ -694,10 +996,6 @@ msgstr "Znalezione lub zmienione po zbudowaniu."
 msgid "Guard: known vulnerabilities"
 msgstr "Guard: znane podatności"
 
-#: clients/panel/src/panel/guard.rs clients/panel/src/panel/account/events.rs
-msgid "< Back"
-msgstr "< Wróć"
-
 #: clients/panel/src/panel/guard.rs
 msgid "Everybody's"
 msgstr "Wszystkich"
@@ -753,10 +1051,6 @@ msgstr "Nie udało się odczytać jednego z obrazów budowania serwera: koval gu
 #: clients/panel/src/panel/guard.rs
 msgid "The server's build images could NOT be compared completely: koval guard status."
 msgstr "NIE udało się w pełni porównać obrazów budowania serwera: koval guard status."
-
-#: clients/panel/src/panel/guard.rs clients/panel/src/panel/root.rs clients/panel/src/panel/account/events.rs
-msgid "Loading..."
-msgstr "Wczytuję..."
 
 #: clients/panel/src/panel/guard.rs
 msgid "No open alerts."
@@ -910,6 +1204,620 @@ msgstr "Nic nie zrobiono: KOVAL nie może pisać w dzienniku zdarzeń ({code}). 
 msgid "KOVAL says: {message} ({code})"
 msgstr "KOVAL odpowiada: {message} ({code})"
 
+#: clients/panel/src/panel/plugins.rs
+msgid "waits"
+msgstr "czeka"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "in use"
+msgstr "używana"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "off"
+msgstr "wyłączona"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "BLOCKED"
+msgstr "ZABLOK."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "removed"
+msgstr "usunięta"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "language"
+msgstr "język"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "scanner"
+msgstr "skaner"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "compiler pass"
+msgstr "krok kompilat."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "notifier"
+msgstr "powiadomienia"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "ERRORS"
+msgstr "BŁĘDY"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "NOT ALL COULD BE JUDGED"
+msgstr "NIE WSZYSTKO DAŁO SIĘ OCENIĆ"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "warnings"
+msgstr "ostrzeżenia"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "nothing found (that is no proof)"
+msgstr "nic nie znaleziono (to nie dowód)"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "NOBODY HAS LOOKED"
+msgstr "NIKT NIE SPRAWDZAŁ"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "{what}: the plugin {name}"
+msgstr "{what}: wtyczka {name}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "{what}: {own}"
+msgstr "{what}: {own}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "! {what}: FAILS, because the plugin {name} is {state}"
+msgstr "! {what}: NIE DZIAŁA, bo wtyczka {name} jest {state}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Builds of {language}"
+msgstr "Budowanie {language}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "KOVAL's own image"
+msgstr "własny obraz KOVAL-a"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Reads the finished programs"
+msgstr "Czyta gotowe programy"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "KOVAL's own scan"
+msgstr "własny skan KOVAL-a"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "! Reads the finished programs: EVERY BUILD FAILS, the policy wants the scanner {id} and it is not let in"
+msgstr "! Czyta gotowe programy: KAŻDE BUDOWANIE UPADA, zasady wymagają skanera {id}, a on nie jest dopuszczony"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "! Reads the finished programs: EVERY BUILD FAILS, the policy wants {count} scanners and this KOVAL runs one"
+msgstr "! Czyta gotowe programy: KAŻDE BUDOWANIE UPADA, zasady wymagają skanerów w liczbie {count}, a ten KOVAL uruchamia jeden"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "the one in the build image, if that holds one; this list cannot tell"
+msgstr "z obrazu do budowania, jeśli tam jest; ta lista tego nie wie"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "{name}: {state}; {kind}; publisher {publisher}"
+msgstr "{name}: {state}; {kind}; wydawca {publisher}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Reason: {reason}"
+msgstr "Powód: {reason}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "! KOVAL switched it off: its files are not those that were let in."
+msgstr "! KOVAL ją wyłączył: jej pliki nie są tymi, które dopuszczono."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "What KOVAL found in its files: {result}"
+msgstr "Co KOVAL znalazł w jej plikach: {result}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "  KOVAL SAW ITSELF: {finding}"
+msgstr "  KOVAL WIDZIAŁ SAM: {finding}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "  ERROR: {finding}"
+msgstr "  BŁĄD: {finding}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "  warning: {finding}"
+msgstr "  ostrzeżenie: {finding}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "  and {count} more of the kind {kind}"
+msgstr "  i jeszcze {count} rodzaju {kind}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "It says of itself: {name}. {summary}"
+msgstr "Mówi o sobie: {name}. {summary}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "May: {permission}, because: {why}"
+msgstr "Wolno jej: {permission}, bo: {why}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Sends to: {server}"
+msgstr "Wysyła do: {server}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Offers {action}: {text}. Roles that may use it: {roles}"
+msgstr "Udostępnia {action}: {text}. Role, którym wolno: {roles}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "! Its record breaks a rule of this version of KOVAL, so it cannot be shown and does not start."
+msgstr "! Jej zapis łamie regułę tej wersji KOVAL-a, więc nie da się go pokazać, a wtyczka nie ruszy."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Compared with the version in use, {version}:"
+msgstr "W porównaniu z używaną wersją {version}:"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "new permissions"
+msgstr "nowe uprawnienia"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "new actions"
+msgstr "nowe działania"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "now for things of all people"
+msgstr "teraz dotyczy rzeczy wszystkich"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "addresses that now run the plugin"
+msgstr "adresy, które teraz uruchamiają wtyczkę"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "new or changed addresses"
+msgstr "nowe lub zmienione adresy"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "permissions no longer asked for"
+msgstr "uprawnienia, o które już nie prosi"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "actions that are gone"
+msgstr "działania, których już nie ma"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "new files"
+msgstr "nowe pliki"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "changed files"
+msgstr "zmienione pliki"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "files that are gone"
+msgstr "pliki, których już nie ma"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "other parts that differ"
+msgstr "inne różnice"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "  ! It is OLDER than the version in use."
+msgstr "  ! Jest STARSZA niż używana wersja."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Builds it took part in (at most 200 are counted): {count}"
+msgstr "Budowania z jej udziałem (liczone najwyżej 200): {count}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Digest: {digest}"
+msgstr "Suma: {digest}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "File {path} ({role}), {bytes} bytes, SHA-384 {sha384}"
+msgstr "Plik {path} ({role}), bajtów {bytes}, SHA-384 {sha384}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "! Let it in"
+msgstr "! Dopuść"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "asks for your approval; then builds use it"
+msgstr "prosi o Twoją zgodę; potem budowania jej używają"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Throw it away"
+msgstr "Wyrzuć"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "at once; the package can be imported again"
+msgstr "od razu; paczkę można wgrać ponownie"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Switch it off"
+msgstr "Wyłącz"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "at once; running builds end with it, new ones do not get it"
+msgstr "od razu; trwające budowania skończą z nią, nowe jej nie dostaną"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "! Block it"
+msgstr "! Zablokuj"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "asks for your approval; then its builds stop, its programs are held back"
+msgstr "prosi o zgodę; potem zatrzymuje budowania i jej programy"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "! Remove it"
+msgstr "! Usuń"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "asks for your approval; then its files are gone"
+msgstr "prosi o Twoją zgodę; potem jej plików już nie ma"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Import a plugin"
+msgstr "Wgrywanie wtyczki"
+
+#: clients/panel/src/panel/plugins.rs
+msgid ""
+"Somebody with access to the server puts the file into its import folder:\n"
+"  KOVAL_PLUGIN_DIR/import, by default plugin-store/import beside the database\n"
+"Type its name here, without a path. A package gets no right by the import: KOVAL reads it, and it waits until you let it in. That can take minutes; you can go on meanwhile."
+msgstr ""
+"Ktoś z dostępem do serwera kładzie plik w folderze do wgrywania:\n"
+"  KOVAL_PLUGIN_DIR/import, zwykle plugin-store/import obok bazy\n"
+"Tu wpisz jego nazwę, bez ścieżki. Wgranie nie daje paczce żadnych praw: KOVAL ją czyta, a ona czeka, aż ją dopuścisz. To może trwać kilka minut; w tym czasie możesz robić co innego."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Publishers: whose plugins this server takes"
+msgstr "Wydawcy: czyje wtyczki przyjmuje ten serwer"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "The stored publishers cannot be read; the server's own messages say why."
+msgstr "Nie da się odczytać zapisanych wydawców; powód jest w komunikatach serwera."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "None, so this server takes no plugin."
+msgstr "Żaden, więc ten serwer nie przyjmie żadnej wtyczki."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Add one, or give one new keys, on your computer, where you have its file: koval admin plugin publisher add FILE. Compare the key ids over a second way first."
+msgstr "Wydawcę dodasz i nowe klucze podasz u siebie, tam gdzie masz jego plik: koval admin plugin publisher add PLIK. Najpierw porównaj numery kluczy inną drogą."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Publisher {id}"
+msgstr "Wydawca {id}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Revoking is for good: every plugin of this publisher is blocked, and builds that need one fail."
+msgstr "Odwołanie jest na zawsze: każda wtyczka tego wydawcy zostanie zablokowana, a budowania, które jej potrzebują, upadną."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "{name}: what can be done"
+msgstr "{name}: co można zrobić"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "! marks a dangerous act: this panel only asks for it, and nothing happens before you approve it."
+msgstr "! oznacza czynność niebezpieczną: panel tylko o nią prosi, a bez Twojej zgody nic się nie stanie."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "KOVAL reads {file}; that can take minutes"
+msgstr "KOVAL czyta {file}; to może potrwać kilka minut"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "There are no plugins on this server."
+msgstr "Na tym serwerze nie ma wtyczek."
+
+#: clients/panel/src/panel/plugins.rs clients/panel/src/panel/server.rs
+msgid "Plugins"
+msgstr "Wtyczki"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Some builds fail now; read below."
+msgstr "Część budowań teraz upada; powód poniżej."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Policy: what every build must keep to"
+msgstr "Zasady: czego musi się trzymać każde budowanie"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "The stored policy cannot be read; the server's own messages say why. A new one is not offered here, because it would replace what nobody can see."
+msgstr "Nie da się odczytać zapisanych zasad; powód jest w komunikatach serwera. Nowych tu nie ustawisz, bo zastąpiłyby coś, czego nikt nie widzi."
+
+#: clients/panel/src/panel/plugins.rs
+msgid ""
+"In force: languages {languages}; scanners {scanners}; every file that can be run was read: {every}\n"
+"Languages: ids in the order in which they are asked whose a project is, then rust, c, the others. Scanner: at most one; once it is named, no build passes without it."
+msgstr ""
+"Obowiązuje: języki {languages}; skanery {scanners}; każdy plik do uruchomienia odczytany: {every}\n"
+"Języki: nazwy w kolejności, w jakiej KOVAL pyta, czyj jest projekt; potem rust, c i reszta. Skaner: najwyżej jeden; gdy jest wpisany, bez niego nie przejdzie żadne budowanie."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "yes"
+msgstr "tak"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "no"
+msgstr "nie"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "New: a build FAILS when a file that can be run was read by no scanner. The whole old policy is replaced."
+msgstr "Nowe: budowanie UPADA, gdy jakiegoś pliku do uruchomienia nie czytał żaden skaner. Zastąpią całe dotychczasowe zasady."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "New: files that no scanner read are only named. The whole old policy is replaced."
+msgstr "Nowe: pliki, których nie czytał żaden skaner, są tylko wymienione. Zastąpią całe dotychczasowe zasady."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "  {action}; its author proposes: {roles}"
+msgstr "  {action}; autor proponuje: {roles}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "It offers nothing that a role could be allowed to use. The text that you approve holds all that it may do and what KOVAL found in it."
+msgstr "Nie udostępnia nic, co można by przyznać roli. Tekst, który zatwierdzasz, mówi, co jej wolno i co KOVAL w niej znalazł."
+
+#: clients/panel/src/panel/plugins.rs
+msgid ""
+"Which roles may use what it offers? Write ACTION=ROLE, with blanks between them; what is not named is not given.\n"
+"{offers}"
+msgstr ""
+"Które role mogą korzystać z tego, co udostępnia? Wpisz DZIAŁANIE=ROLA, rozdzielone spacjami; czego nie wpiszesz, tego nie przyznajesz.\n"
+"{offers}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Ask to let {name} in?"
+msgstr "Poprosić o dopuszczenie {name}?"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Throw {name} away?"
+msgstr "Wyrzucić {name}?"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "It was never in use, so no build misses it."
+msgstr "Nigdy nie była używana, więc żadnemu budowaniu jej nie zabraknie."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Switch {name} off?"
+msgstr "Wyłączyć {name}?"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "It happens at once. Builds that run now end with it. New builds that need it FAIL until you let a version in again or remove this one: KOVAL does not quietly take its own image instead."
+msgstr "To stanie się od razu. Trwające budowania skończą z nią. Nowe, które jej potrzebują, UPADNĄ, dopóki nie dopuścisz jakiejś wersji albo nie usuniesz tej: KOVAL nie weźmie po cichu własnego obrazu."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Ask to block {name}?"
+msgstr "Poprosić o zablokowanie {name}?"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "After your approval its running builds are stopped, and its programs are given out only to whoever says that they want them all the same. Everybody who asks for one reads your reason (at most 200 characters):"
+msgstr "Po Twojej zgodzie jej budowania staną, a jej programy dostanie tylko ten, kto wyraźnie powie, że mimo to chce. Twój powód przeczyta każdy, kto o program poprosi (najwyżej 200 znaków):"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Ask to remove {name}?"
+msgstr "Poprosić o usunięcie {name}?"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "After your approval its files are gone from the server. The text that you approve says what builds use afterwards."
+msgstr "Po Twojej zgodzie jej pliki znikną z serwera. Tekst, który zatwierdzasz, mówi, czego budowania użyją potem."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Key {id} ({algorithm}): {status}"
+msgstr "Klucz {id} ({algorithm}): {status}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "They call themselves {name}. Their file has the number {counter}."
+msgstr "Nazywa się {name}. Jego plik ma numer {counter}."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "One scanner at most: with two of them every build fails."
+msgstr "Najwyżej jeden skaner: przy dwóch upada każde budowanie."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "languages {languages}; scanners {scanners}"
+msgstr "języki {languages}; skanery {scanners}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Not understood: {word}. Write for example doctor.report.read=koval-read"
+msgstr "Niezrozumiałe: {word}. Napisz na przykład doctor.report.read=koval-read"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Give the reason."
+msgstr "Podaj powód."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "{name} is switched off."
+msgstr "{name} jest wyłączona."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "{name} is thrown away."
+msgstr "{name} jest wyrzucona."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "{name} was NOT switched off: {why}"
+msgstr "{name} NIE została wyłączona: {why}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "{name} was NOT thrown away: {why}"
+msgstr "{name} NIE została wyrzucona: {why}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "Give the name of the file, without a path."
+msgstr "Podaj nazwę pliku, bez ścieżki."
+
+#: clients/panel/src/panel/plugins.rs
+msgid "{name} is imported and waits for you. Found in its files: {result}"
+msgstr "{name} jest wgrana i czeka na Ciebie. W jej plikach: {result}"
+
+#: clients/panel/src/panel/plugins.rs
+msgid "{file} was NOT imported: {why}"
+msgstr "{file} NIE wgrano: {why}"
+
+#: clients/panel/src/panel/report.rs
+msgid "! BLOCKED: an administrator blocked the plugin {name} {version}, which took part in this build. Reason: {reason}. The program is given out only with: koval job download {job} --accept-blocked"
+msgstr "! ZABLOKOWANA wtyczka: administrator zablokował {name} {version}, która brała udział w tym budowaniu. Powód: {reason}. Program dostaniesz tylko przez: koval job download {job} --accept-blocked"
+
+#: clients/panel/src/panel/report.rs
+msgid "KOVAL recorded nothing more about this build. That says nothing good and nothing bad."
+msgstr "KOVAL nie zapisał o tym budowaniu nic więcej. To nie jest ani dobra, ani zła wiadomość."
+
+#: clients/panel/src/panel/report.rs
+msgid "! NOT CHECKED against the processor: {why}"
+msgstr "! NIE SPRAWDZONO, czy pasuje do procesora: {why}"
+
+#: clients/panel/src/panel/report.rs
+msgid "! Checked against the processor, but NOT ALL OF IT: {why}"
+msgstr "! Sprawdzono, czy pasuje do procesora, ale NIE WSZYSTKO: {why}"
+
+#: clients/panel/src/panel/report.rs
+msgid "Checked against the processor: every program was read."
+msgstr "Sprawdzono, czy pasuje do procesora: każdy program został odczytany."
+
+#: clients/panel/src/panel/report.rs
+msgid "Run at other dates and times: passed (the build machine says so)."
+msgstr "Uruchomienie pod innymi datami: udane (tak mówi maszyna budująca)."
+
+#: clients/panel/src/panel/report.rs
+msgid "! Run at other dates and times: it FAILS at some of them."
+msgstr "! Uruchomienie pod innymi datami: pod niektórymi NIE DZIAŁA."
+
+#: clients/panel/src/panel/report.rs
+msgid "! Run at other dates and times: could not be tried."
+msgstr "! Uruchomienie pod innymi datami: nie dało się sprawdzić."
+
+#: clients/panel/src/panel/report.rs
+msgid "Needs the system library glibc {version} or newer."
+msgstr "Potrzebuje biblioteki systemowej glibc {version} lub nowszej."
+
+#: clients/panel/src/panel/report.rs
+msgid "Warning: {text}"
+msgstr "Ostrzeżenie: {text}"
+
+#: clients/panel/src/panel/report.rs
+msgid "All of it, for programs: koval job status {job} --json"
+msgstr "Wszystko, dla programów: koval job status {job} --json"
+
+#: clients/panel/src/panel/report.rs
+msgid "Read by the scanner {name} {version}."
+msgstr "Czytał skaner {name} {version}."
+
+#: clients/panel/src/panel/report.rs
+msgid "Read by KOVAL's own scan."
+msgstr "Czytał własny skan KOVAL-a."
+
+#: clients/panel/src/panel/report.rs
+msgid "Processor: {cpu}. Decision: {decision}"
+msgstr "Procesor: {cpu}. Decyzja: {decision}"
+
+#: clients/panel/src/panel/report.rs
+msgid "SWARog, which replaces missing instructions: used, from the plugin {name} {version}."
+msgstr "SWARog, który zastępuje brakujące instrukcje: użyty, z wtyczki {name} {version}."
+
+#: clients/panel/src/panel/report.rs
+msgid "SWARog, which replaces missing instructions: used, from the build image."
+msgstr "SWARog, który zastępuje brakujące instrukcje: użyty, z obrazu do budowania."
+
+#: clients/panel/src/panel/report.rs
+msgid "SWARog, which replaces missing instructions: not used."
+msgstr "SWARog, który zastępuje brakujące instrukcje: nieużyty."
+
+#: clients/panel/src/panel/report.rs
+msgid "  {file}: {count} instructions that this processor lacks"
+msgstr "  {file}: instrukcje, których ten procesor nie ma: {count}"
+
+#: clients/panel/src/panel/report.rs
+msgid "  {file}: {count} of them run only after the program has asked the processor (proven)"
+msgstr "  {file}: z tego {count} działa dopiero, gdy program zapyta procesor (udowodnione)"
+
+#: clients/panel/src/panel/report.rs
+msgid "  ! {file}: NOT PROVEN that they never run. Without a test: {unguarded}; not known: {unknown}"
+msgstr "  ! {file}: NIE UDOWODNIONO, że się nie uruchomią. Bez sprawdzenia: {unguarded}; nie wiadomo: {unknown}"
+
+#: clients/panel/src/panel/report.rs
+msgid "! {count} returned files that can be run or unpacked were read by nobody:"
+msgstr "! Pliki do uruchomienia lub rozpakowania, których nikt nie czytał: {count}"
+
+#: clients/panel/src/panel/report.rs
+msgid "Assembly files: {replaced} instructions replaced, {refused} NOT replaced"
+msgstr "Pliki asemblera: zastąpione instrukcje {replaced}, NIEZASTĄPIONE {refused}"
+
+#: clients/panel/src/panel/report.rs
+msgid "Assembly inside the program: {replaced} blocks replaced, {refused} instructions NOT replaced"
+msgstr "Asembler w środku programu: zastąpione bloki {replaced}, NIEZASTĄPIONE instrukcje {refused}"
+
+#: clients/panel/src/panel/report.rs
+msgid "  ! {place}: {instruction} stays, {count} times: {why}"
+msgstr "  ! {place}: {instruction} zostaje, razy {count}: {why}"
+
+#: clients/panel/src/panel/report.rs
+msgid "  and {count} more places"
+msgstr "  i jeszcze miejsc: {count}"
+
+#: clients/panel/src/panel/report.rs
+msgid "  ! {file} was not read: {why}"
+msgstr "  ! {file} nieodczytany: {why}"
+
+#: clients/panel/src/panel/report.rs
+msgid "Accepted by an exception in koval.toml: {file}, {reason}"
+msgstr "Dopuszczone wyjątkiem w koval.toml: {file}, {reason}"
+
+#: clients/panel/src/panel/report.rs
+msgid "SWARog may help. Try: koval build {option}"
+msgstr "SWARog może pomóc. Spróbuj: koval build {option}"
+
+#: clients/panel/src/panel/report.rs
+msgid "Options that MAY help. Nobody has tried them, and KOVAL never sets them by itself:"
+msgstr "Opcje, które MOGĄ pomóc. Nikt ich nie wypróbował, a KOVAL nigdy nie ustawia ich sam:"
+
+#: clients/panel/src/panel/report.rs
+msgid "a switch of the project for a processor feature"
+msgstr "przełącznik projektu dla cechy procesora"
+
+#: clients/panel/src/panel/report.rs
+msgid "a switch that lets the program choose while it runs"
+msgstr "przełącznik, dzięki któremu program wybiera w czasie działania"
+
+#: clients/panel/src/panel/report.rs
+msgid "the project's own setting for the processor"
+msgstr "własne ustawienie projektu dla procesora"
+
+#: clients/panel/src/panel/report.rs
+msgid "your request names another processor"
+msgstr "w zleceniu podano inny procesor"
+
+#: clients/panel/src/panel/report.rs
+msgid "the name of a configuration of the project"
+msgstr "nazwa konfiguracji projektu"
+
+#: clients/panel/src/panel/report.rs
+msgid "the build file lies in this folder"
+msgstr "plik budowania leży w tym folderze"
+
+#: clients/panel/src/panel/report.rs
+msgid "a library that the program needs is not in the result"
+msgstr "w wyniku brakuje biblioteki, której program potrzebuje"
+
+#: clients/panel/src/panel/report.rs
+msgid "  {field} = {value}: {why}"
+msgstr "  {field} = {value}: {why}"
+
+#: clients/panel/src/panel/report.rs
+msgid "  The build wanted to download {name} from {url}; name it in koval.toml under [[fetch]]"
+msgstr "  Budowanie chciało pobrać {name} z {url}; wpisz to w koval.toml pod [[fetch]]"
+
+#: clients/panel/src/panel/report.rs
+msgid "  The project was not searched to its end; there may be more."
+msgstr "  Projektu nie przeszukano do końca; może być tego więcej."
+
+#: clients/panel/src/panel/report.rs
+msgid "The whole command for the next try: koval job status {job}. As a file for koval build --recipe: koval job status {job} --write-recipe=FILE"
+msgstr "Gotowe polecenie na następną próbę: koval job status {job}. Jako plik dla koval build --recipe: koval job status {job} --write-recipe=PLIK"
+
+#: clients/panel/src/panel/report.rs
+msgid "What KOVAL knows about the build {id} of {project}"
+msgstr "Co KOVAL wie o budowaniu {id} projektu {project}"
+
 #: clients/panel/src/panel/root.rs
 msgid ""
 "The list of the release {release} let these in, and no person read their texts:\n"
@@ -975,8 +1883,16 @@ msgid "Not put away: {why}"
 msgstr "Nie odłożono: {why}"
 
 #: clients/panel/src/panel/server.rs
+msgid "what proves that it is you; how to add one"
+msgstr "co potwierdza, że to Ty; jak dodać komputer"
+
+#: clients/panel/src/panel/server.rs
 msgid "who has signed in; take access away, give it back"
 msgstr "kto się logował; odebrać dostęp, oddać dostęp"
+
+#: clients/panel/src/panel/server.rs
+msgid "what builds, what reads the results; import, let in, switch off, policy"
+msgstr "co buduje i co czyta wyniki; wgrać, dopuścić, wyłączyć, zasady"
 
 #: clients/panel/src/panel/server.rs
 msgid "Approvals"
@@ -1005,10 +1921,6 @@ msgstr "co root zrobił na serwerze z pominięciem administratorów"
 #: clients/panel/src/panel/account/events.rs
 msgid "not understood: {word}. Write for example: person=7 result=refused since=2h event=sign.in job=<id>"
 msgstr "nie rozumiem: {word}. Napisz na przykład: person=7 result=refused since=2h event=sign.in job=<id>"
-
-#: clients/panel/src/panel/account/events.rs
-msgid "< Build"
-msgstr "< Budowanie"
 
 #: clients/panel/src/panel/account/events.rs
 msgid "Older"

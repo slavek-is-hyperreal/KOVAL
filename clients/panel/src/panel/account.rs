@@ -33,6 +33,9 @@ pub(super) enum Screen {
     Server,
     Acts,
     Root,
+    Plugins,
+    Computers,
+    Report,
 }
 
 /// What the panel remembers of these screens for one session.
