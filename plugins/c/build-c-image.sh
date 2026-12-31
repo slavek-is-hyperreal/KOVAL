@@ -20,6 +20,8 @@
 #               from the snapshot, which makes the package set reproducible
 #   LLVM_PKG_VERSION  required version of clang-19 / llvm-19-dev (default 1:19.1.7-3+b1); the build fails
 #               on any other version, because the plugin must match the compiler exactly
+#   SWAROG      1 (default) builds SWARog into the image; 0 leaves two empty folders, onto which KOVAL puts the files of
+#               the plugin `swarog` for the builds that need it (plugins/swarog/build.sh)
 #   SWAROG_CTEST  1 (default) runs SWARog's ctest without Intel SDE inside the image build; 0 skips it
 #   EXTRA_PACKAGES  comma-separated extra Debian packages
 #   SOURCE_DATE_EPOCH  file time normalisation (default 1795252544 = trixie InRelease date)
@@ -45,6 +47,8 @@ export TMPDIR=${TMPDIR:-$WORK/tmp}; mkdir -p "$TMPDIR"
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1795252544}
 LLVM_PKG_VERSION=${LLVM_PKG_VERSION:-1:19.1.7-3+b1}
 SWAROG_CTEST=${SWAROG_CTEST:-1}
+SWAROG=${SWAROG:-1}
+case "$SWAROG" in 0|1) ;; *) echo "SWAROG must be 0 or 1" >&2; exit 2 ;; esac
 if [ -n "${SNAPSHOT:-}" ]; then
   [[ "$SNAPSHOT" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || { echo "SNAPSHOT must look like 20261217T000000Z" >&2; exit 2; }
   MIRROR=${MIRROR:-http://snapshot.debian.org/archive/debian/$SNAPSHOT}
@@ -64,21 +68,28 @@ SYSROOT_PKGS=libc6-dev,libc6,libstdc++-12-dev,libstdc++6,libgcc-12-dev,libgcc-s1
 
 # ---- 1. SWARog source: the committed plugins/swarog/ tree at HEAD ----
 cd "$REPO"
-[ -z "$(git status --porcelain -- plugins/swarog)" ] || { echo "plugins/swarog/ has uncommitted changes; commit them first" >&2; exit 2; }
+[ "$SWAROG" = 0 ] || [ -z "$(git status --porcelain -- plugins/swarog)" ] || { echo "plugins/swarog/ has uncommitted changes; commit them first" >&2; exit 2; }
 COMMIT=$(git rev-parse HEAD)
 C12=${COMMIT:0:12}
 OUT=$WORK/koval-c-swarog-$C12-trixie
+[ "$SWAROG" = 1 ] || OUT=$WORK/koval-c-$C12-trixie
 STAGE=$WORK/stage-$C12
 for f in "$OUT.squashfs" "$OUT.tar"; do
   [ ! -e "$f" ] || { echo "$f exists; images are never overwritten (remove it yourself or commit a change)" >&2; exit 2; }
 done
 [ ! -e "$STAGE" ] || { echo "$STAGE exists from a previous run; remove it first" >&2; exit 2; }
 mkdir -p "$STAGE/etc/koval" "$STAGE/usr/lib/koval/swarog/bin"
-git archive --format=tar --prefix=swarog/ "$COMMIT:plugins/swarog" > "$STAGE/swarog-src.tar"
+[ "$SWAROG" = 0 ] || git archive --format=tar --prefix=swarog/ "$COMMIT:plugins/swarog" > "$STAGE/swarog-src.tar"
 # the fixture used for the smoke test is part of the same commit
 git archive --format=tar --prefix=fixture/ "$COMMIT" core/server/tests/fixtures/c/cmake-avx2 core/server/tests/fixtures/c/i686-make > "$STAGE/fixture.tar"
-SRC_SHA=$(sha256sum "$STAGE/swarog-src.tar" | cut -d' ' -f1)
-echo "SWARog source: commit $COMMIT, git archive sha256 $SRC_SHA"
+SRC_SHA=
+if [ "$SWAROG" = 1 ]; then
+  SRC_SHA=$(sha256sum "$STAGE/swarog-src.tar" | cut -d' ' -f1)
+  echo "SWARog source: commit $COMMIT, git archive sha256 $SRC_SHA"
+else
+  rmdir "$STAGE/usr/lib/koval/swarog/bin"
+  echo "an image without SWARog"
+fi
 
 # ---- 2. archive keys: only the pinned RSA-4096 keys, fingerprints checked ----
 export GNUPGHOME=$WORK/gnupg-$C12; mkdir -p -m 700 "$GNUPGHOME"
@@ -103,7 +114,8 @@ done
 gpg --batch --export "${BOOKWORM_KEYS[@]}" > "$BW_KEYS_OUT"
 
 # ---- 3. files copied into the image ----
-for t in cc c++; do
+WRAPPERS=(cc c++); [ "$SWAROG" = 1 ] || WRAPPERS=()
+for t in "${WRAPPERS[@]}"; do
   drv=clang-19; [ "$t" = c++ ] && drv=clang++-19
   cat > "$STAGE/usr/lib/koval/swarog/bin/$t" <<WRAP
 #!/bin/sh
@@ -126,7 +138,7 @@ for n in gcc cc gcc-14 i686-linux-gnu-gcc i686-linux-gnu-gcc-14 g++ c++ g++-14 i
   ln -s compiler "$I686/bin/$n"
 done
 for n in as ld; do ln -s "$n" "$I686/bin/i686-linux-gnu-$n"; done
-for t in cc c++; do
+for t in "${WRAPPERS[@]}"; do
   drv=clang-19; [ "$t" = c++ ] && drv=clang++-19
   cat > "$I686/swarog/$t" <<WRAP
 #!/bin/sh
@@ -159,10 +171,11 @@ PKGS+=,clang-19,llvm-19-dev,python3
 PKGS+=,gcc-multilib,g++-multilib,libclang-rt-19-dev
 # rustc compiles SWARog's bitcode helpers (plugins/swarog/docs/helpers.md). Debian 13's rustc uses the libllvm19
 # package itself, so the bitcode comes from the plugin's own LLVM. Build-only: the hook below purges it.
-BUILD_PKGS=rustc
+BUILD_PKGS=rustc; [ "$SWAROG" = 1 ] || BUILD_PKGS=
 [ -z "${EXTRA_PACKAGES:-}" ] || PKGS+=,$EXTRA_PACKAGES
 CHROOT_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Hook scripts run by mmdebstrap with the rootfs as $1 (inside the user namespace).
+COMPILERS="gcc:g++ clang:clang++"; [ "$SWAROG" = 0 ] || COMPILERS+=" swarog"
 cat > "$STAGE/hook-swarog.sh" <<HOOK
 #!/bin/sh
 set -eu
@@ -185,10 +198,11 @@ dangling=\$(find "\$Y/usr/include" "\$Y/usr/lib" "\$Y/lib" -xtype l)
 [ -z "\$dangling" ] || { echo "dangling links in the sysroot: \$dangling" >&2; exit 1; }
 [ -e "\$Y/usr/lib/i386-linux-gnu/libc.so.6" ] || [ -e "\$Y/lib/i386-linux-gnu/libc.so.6" ] || { echo "no libc in the sysroot" >&2; exit 1; }
 mkdir -p "\$R/tmp/swb"
-tar -xf "\$R/tmp/swarog-src.tar" -C "\$R/tmp/swb"
+[ $SWAROG = 0 ] || tar -xf "\$R/tmp/swarog-src.tar" -C "\$R/tmp/swb"
 tar -xf "\$R/tmp/fixture.tar" -C "\$R/tmp/swb"
 chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp TMPDIR=/tmp sh -euc '
   cd /tmp/swb
+  if [ $SWAROG = 1 ]; then
   cmake -S swarog -B build -DLLVM_DIR=/usr/lib/llvm-19/lib/cmake/llvm -DCMAKE_BUILD_TYPE=Release \
         -DSWAROG_HELPER_RUSTC=/usr/bin/rustc -DSWAROG_COMMIT=$COMMIT > cmake.log
   cmake --build build -j2 > build.log
@@ -209,6 +223,7 @@ chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp TMPDIR=/tmp sh -euc '
     grep -q "outside ivb: 0" isa.\$o.txt
     grep -q "llvm.x86.avx2.permd" rep.\$o/*.json
   done
+  fi
   # 32-bit: the fixture with gcc, clang and the SWARog wrapper, -O0 and -O2; the results start with
   # the Debian 12 libraries of the sysroot and need nothing newer; SWARog lowers the AVX2 kernel
   Y=/usr/lib/koval/i686/sysroot
@@ -217,7 +232,7 @@ chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp TMPDIR=/tmp sh -euc '
   /usr/lib/koval/i686/bin/gcc -o gen32 \$F/gen.c
   ./gen32 > table.h
   mkdir -p rep32
-  for c in gcc:g++ clang:clang++ swarog; do
+  for c in $COMPILERS; do
     if [ \$c = swarog ]; then cc=/usr/lib/koval/i686/swarog/cc; cxx=/usr/lib/koval/i686/swarog/c++
     else cc=/usr/lib/koval/i686/bin/\${c%:*}; cxx=/usr/lib/koval/i686/bin/\${c#*:}; fi
     for o in O0 O2; do
@@ -235,6 +250,7 @@ chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp TMPDIR=/tmp sh -euc '
     done
   done
   [ \$(sort -u sums | wc -l) = 1 ]
+  [ $SWAROG = 1 ] || exit 0
   mkdir -p rep32k
   SWAROG_TARGET_CPU=pentium-m SWAROG_REPORT=/tmp/swb/rep32k /usr/lib/koval/i686/swarog/cc -O2 -mavx2 \
     -c fixture/core/server/tests/fixtures/c/cmake-avx2/src/kernel.c -o k32.o
@@ -246,6 +262,7 @@ chroot "\$R" env -i PATH=$CHROOT_PATH HOME=/tmp TMPDIR=/tmp sh -euc '
     tail -3 ctest.log
   fi
 '
+if [ $SWAROG = 0 ]; then rm -r "\$R/tmp/swb" "\$R/tmp/fixture.tar"; exit 0; fi
 # The plugin holds the bitcode; the image must not offer a Rust toolchain it does not declare.
 helper=\$(sed -n 's/^const char HelperCompiler\[\] = "\(.*\)";/\1/p' "\$R/tmp/swb/build/generated/SWARogHelpers.inc")
 case "\$helper" in *", LLVM 19."*) ;; *) echo "the helpers were not built with LLVM 19: '\$helper'" >&2; exit 1;; esac
@@ -266,15 +283,16 @@ rm -r "\$R/tmp/swb" "\$R/tmp/swarog-src.tar" "\$R/tmp/fixture.tar"
 HOOK
 chmod 755 "$STAGE/hook-swarog.sh"
 
+SOURCE_HOOK=(); [ "$SWAROG" = 0 ] || SOURCE_HOOK=("--customize-hook=upload $STAGE/swarog-src.tar /tmp/swarog-src.tar")
 rm -f "$OUT.tar"
-perl "$MMDEBSTRAP" --mode=unshare --variant=minbase --keyring="$KEYS_OUT" --include="$PKGS,$BUILD_PKGS" \
+perl "$MMDEBSTRAP" --mode=unshare --variant=minbase --keyring="$KEYS_OUT" --include="$PKGS${BUILD_PKGS:+,$BUILD_PKGS}" \
   --aptopt='Acquire::Languages "none"' \
   --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt='path-exclude=/usr/share/doc/*' \
   --dpkgopt='path-include=/usr/share/doc/*/copyright' --dpkgopt='path-exclude=/usr/share/info/*' \
   --dpkgopt='path-exclude=/usr/share/locale/*' \
   --customize-hook="copy-in $STAGE/usr /" \
   --customize-hook='mkdir -p "$1/etc/koval"' \
-  --customize-hook="upload $STAGE/swarog-src.tar /tmp/swarog-src.tar" \
+  "${SOURCE_HOOK[@]}" \
   --customize-hook="upload $STAGE/fixture.tar /tmp/fixture.tar" \
   --customize-hook="upload $STAGE/sysroot.tar /tmp/sysroot.tar" \
   --customize-hook="$STAGE/hook-swarog.sh \"\$1\"" \
@@ -283,8 +301,10 @@ perl "$MMDEBSTRAP" --mode=unshare --variant=minbase --keyring="$KEYS_OUT" --incl
   "deb $MIRROR trixie main" "deb $MIRROR trixie-updates main" "deb $SECURITY_MIRROR trixie-security main"
 
 tar -xOf "$OUT.tar" ./etc/koval/packages.txt > "$OUT.packages"
-tar -xOf "$OUT.tar" ./etc/koval/swarog.json > "$OUT.swarog.json"
-cat "$OUT.swarog.json"
+if [ "$SWAROG" = 1 ]; then
+  tar -xOf "$OUT.tar" ./etc/koval/swarog.json > "$OUT.swarog.json"
+  cat "$OUT.swarog.json"
+fi
 rm -f "$STAGE/sysroot.tar"
 
 # ---- 5. squashfs (zstd); SOURCE_DATE_EPOCH (exported above) normalises all file and fs times ----
