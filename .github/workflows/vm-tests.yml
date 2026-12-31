@@ -24,6 +24,8 @@ jobs:
       kernel: ${{ steps.k.outputs.kernel }}
       c: ${{ steps.k.outputs.c }}
       rust: ${{ steps.k.outputs.rust }}
+      plain-c: ${{ steps.k.outputs.plain-c }}
+      plain-rust: ${{ steps.k.outputs.plain-rust }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +34,7 @@ jobs:
       - id: k
         run: |
           set -euo pipefail
-          for x in kernel c rust; do k=$(scripts/ci-vm-images.sh key $x); echo "$x=$k" >> "$GITHUB_OUTPUT"; done
+          for x in kernel c rust plain-c plain-rust; do k=$(scripts/ci-vm-images.sh key $x); echo "$x=$k" >> "$GITHUB_OUTPUT"; done
 
   kernel:
     needs: keys
@@ -148,6 +150,35 @@ jobs:
           path: ~/koval-vm/rust
           key: ${{ needs.keys.outputs.rust }}
 
+  # Without SWARog: what the plugin `swarog` is for.
+  image-plain:
+    needs: keys
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [plain-c, plain-rust]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: ~/koval-vm/${{ matrix.kind }}
+          key: ${{ needs.keys.outputs[matrix.kind] }}
+      - name: Build (only when nothing is cached for this content)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          scripts/ci-vm-images.sh host
+          scripts/ci-vm-images.sh image ${{ matrix.kind }} ~/koval-vm/${{ matrix.kind }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/koval-vm/${{ matrix.kind }}
+          key: ${{ needs.keys.outputs[matrix.kind] }}
+
   vm:
     needs: [keys, kernel, image-c, image-rust, boot]
     runs-on: ubuntu-24.04
@@ -197,6 +228,64 @@ jobs:
           . <(grep ^KOVAL_FC_BIN= "$GITHUB_ENV"); export KOVAL_FC_BIN
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c llvm-tools
           python3 -I scripts/ci-vm-tests.py run "${{ matrix.group }}"
+
+  swarog-plugin:
+    needs: [keys, kernel, image-c, image-rust, image-plain, boot]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/koval-vm/kernel
+          key: ${{ needs.keys.outputs.kernel }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/koval-vm/c
+          key: ${{ needs.keys.outputs.c }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/koval-vm/rust
+          key: ${{ needs.keys.outputs.rust }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/koval-vm/plain-c
+          key: ${{ needs.keys.outputs.plain-c }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/koval-vm/plain-rust
+          key: ${{ needs.keys.outputs.plain-rust }}
+          fail-on-cache-miss: true
+      - name: The kernel files are the ones the build job saw
+        run: test "$(scripts/ci-vm-images.sh digest ~/koval-vm/kernel)" = "${{ needs.kernel.outputs.digest }}"
+      - name: The c files are the ones the build job saw
+        run: test "$(scripts/ci-vm-images.sh digest ~/koval-vm/c)" = "${{ needs.image-c.outputs.digest }}"
+      - name: The rust files are the ones the build job saw
+        run: test "$(scripts/ci-vm-images.sh digest ~/koval-vm/rust)" = "${{ needs.image-rust.outputs.digest }}"
+      - name: Where the kernel and the images are (exactly one of each kind)
+        run: |
+          set -euo pipefail
+          one() { local f=($HOME/koval-vm/$1); [ ${#f[@]} = 1 ] && [ -f "${f[0]}" ] || { echo "not exactly one file for $1" >&2; exit 1; }; echo "${f[0]}"; }
+          k=$(one kernel/vmlinux); r=$(one 'rust/koval-rust-*.squashfs'); c=$(one 'c/koval-c-*.squashfs')
+          {
+            echo "KOVAL_FC_KERNEL=$k"
+            echo "KOVAL_FC_ROOTFS=$r"
+            echo "KOVAL_FC_ROOTFS_C=$c"
+            echo "KOVAL_TEST_PLAIN_ROOTFS=$(one 'plain-rust/koval-rust-*.squashfs')"
+            echo "KOVAL_TEST_PLAIN_ROOTFS_C=$(one 'plain-c/koval-c-*.squashfs')"
+          } >> "$GITHUB_ENV"
+      - name: Run the group
+        run: |
+          scripts/ci-vm-images.sh host
+          . <(grep ^KOVAL_FC_BIN= "$GITHUB_ENV"); export KOVAL_FC_BIN
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal -c llvm-tools
+          python3 -I scripts/ci-vm-tests.py run swarog-plugin
 
   jailer:
     needs: [keys, kernel, image-c, image-rust, boot]
@@ -482,7 +571,7 @@ jobs:
 
   # the one job whose result says it all: a job that was skipped because another failed is not a pass
   verdict:
-    needs: [keys, kernel, boot, image-c, image-rust, vm, jailer, amd-verdict, live]
+    needs: [keys, kernel, boot, image-c, image-rust, image-plain, vm, swarog-plugin, jailer, amd-verdict, live]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
