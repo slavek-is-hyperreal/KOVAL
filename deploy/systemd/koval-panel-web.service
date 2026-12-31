@@ -1,0 +1,54 @@
+[Unit]
+Description=KOVAL panel: the pages, for browsers and terminals (OxiTerm)
+After=network-online.target koval-panel.service
+Wants=koval-panel.service
+
+# Another user than koval-panel: this is the program that reads what strangers send. It never sees a sign-in, and
+# it reaches nothing but this computer.
+[Service]
+Type=simple
+User=koval-panel-web
+Group=koval-panel-web
+EnvironmentFile=/etc/koval/panel.env
+@CREDENTIALS@
+# OxiTerm takes the secret only from its environment; here it comes from the credential, not from a file of settings.
+ExecStart=/bin/sh -c 'OXITERM_APP_TOKEN=$$(cat /run/credentials/koval-panel-web.service/app-token) && export OXITERM_APP_TOKEN && exec /usr/local/lib/koval/oxiterm-cli serve /usr/local/lib/koval/panel/panel.thtml --host 127.0.0.1 --port "$$KOVAL_PANEL_SSH_PORT" --web-port "$$KOVAL_PANEL_WEB_PORT"'
+# its SSH key (made at the first start) and authorized_keys, if somebody wants the panel in a terminal
+StateDirectory=koval-panel-web
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/koval-panel-web
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+ProtectSystem=strict
+InaccessiblePaths=-@DATA@ -/etc/koval
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+LimitCORE=0
+MemoryMax=1G
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target
