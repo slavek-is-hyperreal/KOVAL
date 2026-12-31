@@ -181,7 +181,7 @@ class Build:
             f.write(self.driver(names))
         if a.language == "rust":
             unit = os.path.join(w, "lib%s.a" % tag)
-            cmd = [a.rustc, "--edition=2024", "--crate-type=staticlib", "--crate-name=u", "-Cpanic=abort", "-Copt-level=%d" % (3 if opt else 0),
+            cmd = [a.rustc, "--edition=2024", "--crate-type=staticlib", "--crate-name=u", "-Cpanic=abort", "-Copt-level=%d" % (3 if opt == 2 else 1),
                    "-Cdebug-assertions=off", "-Coverflow-checks=off", "-Ccodegen-units=1", "--error-format=short", "-o", unit, src]
             cmd += ["-Zllvm-plugins=" + a.plugin] if rung else []
         else:
@@ -321,6 +321,8 @@ def main():
         result.update(rustc=release["release"], commit=release["commit-hash"])
     names = sorted(n for n, e in cat.items() if any(f.startswith("amx") for f in e["features"]) and not n.endswith("_internal") and re.search(a.only, n))
     build, runner, failed = Build(a), gentest.Runner(a.sde), False
+    # The second reference of Rust is built at opt-level 1, not 0: there LLVM (18, 19, 23) puts tiles of different shapes into one
+    # register under one configuration, so the native __tile_dp* are wrong (seen 2026-12-31; a scalar sum agrees with the others).
     refs = [run(runner, build.program("ref%d" % o, names, cat, None, o), gentest.NEWEST, len(names)) for o in (2, 0)]
     for rung in a.rung.split(","):
         idx = [r["name"] for r in states["rungs"]].index(rung)

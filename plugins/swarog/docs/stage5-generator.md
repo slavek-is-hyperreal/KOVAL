@@ -73,7 +73,8 @@ FP16 runs there like everything else; AMX has a program of its own.
 holds 1 KB. One wrapper per function configures and loads the tiles, calls the function once and stores the result. 840 cases:
 every kind of value under every MXCSR mode, shapes from 1 x 1 to full, strides of both signs, all tile numbers. Raw bytes are
 compared, the configuration read back and the control bits of MXCSR included. `--break REGEX` spoils a function, which must then
-fail. The reference is always the emulator, so run it on an Intel processor: on an AMD one SDE gives other NaNs of tiles.
+fail. In Rust the second reference is built at opt-level 1: at 0 LLVM (18, 19, 23) gives tiles of different shapes one register and one
+configuration, and the native `__tile_dp*` compute wrong sums. The reference is always the emulator, so run it on an Intel processor: on an AMD one SDE gives other NaNs of tiles.
 
 **Where the emulator is wrong.** Rounding down, SDE 10.17 writes -0 into the elements that zero-masking leaves out of a 256 or
 512-bit `vsubps`/`vsubpd` (add, mul, div and the 128-bit forms are right); an AMD EPYC (Genoa) writes 0, and so does the lowering. These functions were therefore compared with that

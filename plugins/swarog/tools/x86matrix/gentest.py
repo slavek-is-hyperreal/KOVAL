@@ -691,6 +691,18 @@ def known_entry(known, rung, name, result, case=None):
     return None
 
 
+# clang 18 to 23 checks the rounding number of these scalar forms not at all: the catalogue has every byte, and one that Intel
+# does not define stops the compiler, also for the reference ("Cannot select")
+UNCHECKED_ROUNDING = re.compile(r"_mm_(mask3_fn?msub_round_s[dsh]|maskz_fc?madd_round_sch)$")
+
+
+def defined_rounding(cat):
+    """Leaves those functions the numbers that Intel defines: the current direction and the four with exceptions off."""
+    for n, e in cat.items():
+        if UNCHECKED_ROUNDING.match(n) and "imms" in e:
+            e["imms"] = [x for x in e["imms"] if x[-1] in (4, 8, 9, 10, 11)]
+
+
 def select(cat, states, rung, only, codes=("lowered", "helper", "generic")):
     """The names to test on a rung: what the pass claims to lower there (states file)."""
     names, skipped = [], {}
@@ -738,6 +750,7 @@ def main():
     if a.sde and not os.access(a.sde, os.X_OK):
         sys.exit("SDE %s is not executable" % a.sde)
     cat = st.load_catalog(a.catalog or os.path.join(common.MATRIXDIR, "intrinsics-llvm%d.json" % a.llvm))
+    defined_rounding(cat)
     states_path = a.states or os.path.join(common.MATRIXDIR, "states-llvm%d.json" % a.llvm)
     states = None if a.all_states else common.load(states_path)
     tools = st.tools_of(a.llvm_bin, a.llvm)
