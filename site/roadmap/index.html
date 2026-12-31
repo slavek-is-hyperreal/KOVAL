@@ -39,7 +39,7 @@
 <section class="k-title">
 <h1><span class="cut"><svg viewBox="-4 -108 443 136" width="177" height="54" aria-hidden="true"><path fill="currentColor" d="M16 -80L17 0L0 -0L1 -80ZM8 -81L38 -81L58 -62L38 -33L11 -35L11 -45L31 -47L39 -60L32 -69L8 -69ZM35 -45L61 -5L49 2L21 -36Z"/><path fill="currentColor" fill-rule="evenodd" d="M92 -59L72 -49L62 -25L71 -2L91 8L112 -0L120 -25L112 -48ZM91 -43L82 -40L80 -25L83 -12L91 -7L100 -11L103 -25L99 -37Z"/><path fill="currentColor" fill-rule="evenodd" d="M145 -55L124 -45L118 -23L126 2L146 8L166 -3L175 -26L165 -46ZM145 -41L137 -35L134 -23L139 -10L145 -7L154 -12L156 -25L154 -37Z"/><path fill="currentColor" d="M173 -53L176 2L160 2L158 -52Z"/><path fill="currentColor" fill-rule="evenodd" d="M209 -55L187 -45L181 -24L187 1L207 7L228 -3L234 -26L225 -47ZM209 -40L200 -35L199 -24L200 -10L206 -6L215 -13L217 -25L215 -37Z"/><path fill="currentColor" d="M237 -77L236 3L219 3L219 -77ZM258 -53L258 -2L243 -2L244 -53ZM245 -37L259 -59L277 -57L287 -40L288 0L272 0L272 -36L269 -44L265 -45L258 -29ZM272 -39L286 -58L305 -55L314 -38L318 -1L300 -1L299 -33L297 -44L293 -43L285 -31Z"/><path fill="currentColor" fill-rule="evenodd" d="M344 -58L326 -47L320 -23L329 -3L347 4L363 -6L373 -29L364 -52ZM345 -43L337 -39L336 -25L340 -14L346 -10L351 -16L357 -29L352 -40Z"/><path fill="currentColor" d="M373 -55L376 -1L360 -0L358 -54Z"/><path fill="currentColor" fill-rule="evenodd" d="M409 -54L389 -44L382 -23L391 3L412 9L430 -4L435 -25L427 -46ZM409 -40L400 -34L396 -23L403 -9L410 -5L418 -11L419 -24L417 -36Z"/><path fill="currentColor" d="M397 -50L401 26L384 27L380 -49Z"/></svg></span><span class="sr">Roadmap</span></h1>
 <p class="lead">What in KOVAL and SWARog works, what is being built, and what comes before the first release.</p>
-<p class="dim">As of <time datetime="2026-12-25">25 December 2026</time>. The order may change, and there are no dates.</p>
+<p class="dim">As of <time datetime="2026-12-31">31 December 2026</time>. The order may change, and there are no dates.</p>
 <ul class="states"><li><span class="pill pill-released">released</span> In a version with a number. There is none yet.</li><li><span class="pill pill-done">on the author's server</span> Works there today, tested.</li><li><span class="pill pill-branch">in the development branch</span> Works and is tested there. Comes with v0.1.0.</li><li><span class="pill pill-now">in progress</span> Being written or connected. Nobody can use it yet, so it does not count as done.</li><li><span class="pill pill-next">planned</span> Decided, not written.</li></ul>
 </section>
 
@@ -69,14 +69,14 @@
   <li><b>16-bit floats (FP16) and AMX</b> <span class="pill pill-branch">in the development branch</span><br><span>SWARog replaces both, AMX in 64-bit programs. Every pair of 16-bit numbers was tried in the four basic operations, in two complete runs, and the <a href="/compat/">single functions</a> were compared with the real instruction or Intel's emulator. It needs newly built images.</span></li>
   <li><b>A recipe file</b> <span class="pill pill-branch">in the development branch</span><br><span>What a project needs, in the format of <code>koval.toml</code> but given from outside: <code>koval build --recipe</code>. KOVAL can write its suggestions into one: <code>--write-recipe</code>.</span></li>
   <li><b>The event log</b> <span class="pill pill-branch">in the development branch</span><br><span>The server writes down who did what. Everybody reads what is theirs, administrators read all of it, in the panel and with <code>koval log</code>. <code>koval log check</code> tells whether a copy of the log is whole.</span></li>
-  <li><b>Ground for plugins</b> <span class="pill pill-branch">in the development branch</span><br><span>Folders that show the design, languages that describe themselves, and a package format with tools for authors. The server does not take packages yet.</span></li>
+  <li><b>Ground for plugins</b> <span class="pill pill-branch">in the development branch</span><br><span>Folders that show the design, languages that describe themselves, and a package format with tools for authors.</span></li>
 </ul>
 </section>
 
 <section class="stage stage-now">
 <h2>In progress now</h2>
 <ul class="steps">
-  <li><b>Store for plugins</b> <span class="pill pill-now">in progress</span><br><span>An administrator takes a plugin in, reads what it may do, allows it, switches it off or removes it.</span></li>
+  <li><b>Store for plugins</b> <span class="pill pill-branch">in the development branch</span><br><span>An administrator takes a plugin in, reads what it may do, allows it, switches it off or removes it.</span></li>
   <li><b>Confirming dangerous acts</b> <span class="pill pill-now">in progress</span><br><span>Any program may ask for one, but only a person confirms it, in KOVAL's own panel or in <code>koval</code>, after reading exactly what will happen.</span></li>
   <li><b>KOVAL Guard</b> <span class="pill pill-now">in progress</span><br><span>Compares the versions in your program with public lists of known vulnerabilities, which it fetches by itself: before a build, and again when a new one is published. The list of what your program is made of stays on the server. It finds published problems, and is not a promise that a program is safe.</span></li>
 </ul>
@@ -86,11 +86,11 @@
 <h2>Then, before v0.1.0, in this order</h2>
 <p>There is no date. The gate: the installer works, and at least 15 of 20 popular projects build and pass their check, among them zstd, llama.cpp, whisper.cpp and OpenBLAS. A project that needs options counts only when KOVAL suggests them itself.</p>
 <ul class="steps">
-  <li><b>1. Emergency command on the server</b> <span class="pill pill-next">planned</span><br><span>For the administrator of the machine, with a red box and a page of its own.</span></li>
-  <li><b>2. A second factor of KOVAL's own</b> <span class="pill pill-now">in progress</span><br><span>A key on your computer or a code from your phone, the same with every identity provider. Written in parts, not connected.</span></li>
-  <li><b>3. The panel comes with the installation</b> <span class="pill pill-next">planned</span><br><span>Today it is set up by hand.</span></li>
-  <li><b>4. The new things in the panel and in <code>koval</code></b> <span class="pill pill-next">planned</span><br><span>Plugins, confirming, requests for access, builds of others for administrators, for people and with <code>--json</code> for scripts. Then notices, chosen by each administrator. The rule: a new feature is finished only when it is in the panel, in the command line for people, and in the one for agents and scripts.</span></li>
-  <li><b>5. Languages, doctor and SWARog become real plugins</b> <span class="pill pill-next">planned</span><br><span>First C and C++, then Rust and a small example language, then the doctor and SWARog, and the API of plugins.</span></li>
+  <li><b>1. Emergency command on the server</b> <span class="pill pill-branch">in the development branch</span><br><span>For the administrator of the machine, with a red box and a page of its own.</span></li>
+  <li><b>2. A second factor of KOVAL's own</b> <span class="pill pill-now">in progress</span><br><span>A key on your computer or a code from your phone, the same with every identity provider. The key works in the development branch, the code from the phone is being written.</span></li>
+  <li><b>3. The panel comes with the installation</b> <span class="pill pill-now">in progress</span><br><span>Today it is set up by hand.</span></li>
+  <li><b>4. The new things in the panel and in <code>koval</code></b> <span class="pill pill-now">in progress</span><br><span>Plugins, confirming, requests for access, builds of others for administrators, for people and with <code>--json</code> for scripts. Then notices, chosen by each administrator. The rule: a new feature is finished only when it is in the panel, in the command line for people, and in the one for agents and scripts.</span></li>
+  <li><b>5. Languages, doctor and SWARog become real plugins</b> <span class="pill pill-now">in progress</span><br><span>C and C++, Rust, a small example language, the doctor and SWARog work as plugins in the development branch. The API of plugins is still missing.</span></li>
   <li><b>6. A last complete test, documents and pictures</b> <span class="pill pill-next">planned</span><br><span>An outsider must be able to build a plugin from the guide alone.</span></li>
 </ul>
 </section>
@@ -100,10 +100,11 @@
 <p>KOVAL is not made to fit particular projects, and it ships no rules by project name. The 20 projects only measure the general work.</p>
 <ul class="steps">
   <li><b>Build tools as blocks</b> <span class="pill pill-next">planned</span><br><span>Missing tools and development packages are added as ready parts. The first block is Meson.</span></li>
-  <li><b>Dependencies fetched before the build</b> <span class="pill pill-next">planned</span><br><span>Some projects download parts while they build, and the build machine has no network. These parts will be named in <code>koval.toml</code> or in a recipe file, and KOVAL will suggest them.</span></li>
+  <li><b>Dependencies fetched before the build</b> <span class="pill pill-branch">in the development branch</span><br><span>Some projects download parts while they build, and the build machine has no network. These parts are named in <code>koval.toml</code> or in a recipe file, and KOVAL suggests them.</span></li>
   <li><b>Assembly inside other code</b> <span class="pill pill-next">planned</span><br><span>Simple blocks of assembly in C, C++ and Rust.</span></li>
   <li><b>More proofs by the doctor</b> <span class="pill pill-next">planned</span><br><span>Programs that choose their code while they run pass the scan when each choice is proven. The scan is not relaxed.</span></li>
   <li><b>The server watches itself</b> <span class="pill pill-next">planned</span><br><span>Guard compares also what KOVAL itself runs on, and shows who has access and has not used it for a long time.</span></li>
+  <li><b>Connections ready for quantum computers</b> <span class="pill pill-now">in progress</span><br><span>Somebody could record encrypted traffic today and open it years later. So <code>koval</code>, the server and the panel will agree on their keys with ML-KEM, a method made against quantum computers. On 30 December 2026 NIST called the small elliptic curves, P-256 and Ed25519 among them, deprecated (<a href="https://csrc.nist.gov/projects/crypto-transitions">NIST</a>). KOVAL has treated them as broken from the start.</span></li>
   <li><b>The 20 projects again</b> <span class="pill pill-next">planned</span><br><span>Built before the release and published with the reason for each. Today's result is on the <a href="/compat/#projects">page “Will it work?”</a>.</span></li>
 </ul>
 </section>
