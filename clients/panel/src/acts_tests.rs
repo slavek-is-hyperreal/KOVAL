@@ -447,7 +447,7 @@ async fn every_look_fits_the_screen() {
     looks.push(("pl-root-text".into(), r.go(1, "x_after").await));
     looks.push(("pl-fit-notices".into(), r.go(1, "notices").await));
     looks.push(("pl-fit-notice-ways".into(), r.go(1, "x_ways").await));
-    looks.push(("pl-fit-notice-way".into(), r.go(1, "x_pick:acts").await));
+    looks.push(("pl-fit-notice-way".into(), r.go(1, "x_pick:access").await));
     looks.push(("pl-builds-attention".into(), r.go(1, "builds").await));
     r.go(1, "server").await;
     looks.push(("pl-menu".into(), r.now(1)));
@@ -466,6 +466,13 @@ async fn every_look_fits_the_screen() {
             assert!(words.chars().count() <= 36, "{name}: cut on a phone: {words}");
         }
         look(name, s);
+        // Its second column is 60 wide, and a cell is cut without a sign.
+        if s["x_table"] == "ways" || s["x_table"] == "choices" {
+            for row in s["x_rows"].as_array().unwrap() {
+                let words = row["cells"][1]["t"].as_str().or(row["cells"][1].as_str()).unwrap();
+                assert!(words.chars().count() <= 60, "{name}: cut: {words}");
+            }
+        }
         if s["screen"] != "builds" {
             assert!(rows(s) <= 19, "{name}: {} rows", rows(s));
         }

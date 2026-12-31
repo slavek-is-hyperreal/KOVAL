@@ -1305,8 +1305,8 @@ msgid "at once, mine"
 msgstr "od razu, moje"
 
 #: clients/panel/src/panel/notices.rs
-msgid "at once for my own invitations, the others in the summary"
-msgstr "od razu o moich zaproszeniach, reszta w podsumowaniu"
+msgid "my own invitations at once, the others daily"
+msgstr "moje zaproszenia od razu, pozostałe raz dziennie"
 
 #: clients/panel/src/panel/notices.rs
 msgid "{what}: how do you want to be told?"

@@ -120,7 +120,7 @@ fn way(word: &str) -> (Text, Text) {
         "daily" => (text!("daily"), text!("in the daily summary")),
         "panel" => (text!("only here"), text!("no mail: only in the panel and in koval")),
         "never" => (text!("never"), text!("never; the event log keeps it all the same")),
-        "invited" => (text!("at once, mine"), text!("at once for my own invitations, the others in the summary")),
+        "invited" => (text!("at once, mine"), text!("my own invitations at once, the others daily")),
         other => (Text::verbatim(clean(other, 14)), Text::verbatim(clean(other, 40))),
     }
 }
