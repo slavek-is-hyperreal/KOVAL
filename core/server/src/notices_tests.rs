@@ -251,6 +251,30 @@ fn one_summary_a_day_after_its_hour() {
     assert_eq!(w.count(&format!("SELECT COUNT(*) FROM notices WHERE person = {ada}")), 2);
 }
 
+/// Begun before six, held back by the letter before it, and over the day's limit
+/// after six: that is for the next summary, not for a second one today.
+#[test]
+fn what_the_limit_moves_after_the_summary_waits_for_the_next() {
+    let w = World::new();
+    let ada = w.admin("ada");
+    let six = NOW - 10 * HOUR_S + DAY_S + SUMMARY_AT_S;
+    let plugin = |at: i64| {
+        note(&locked(&w.conn), "plugin", None, None, Some("p 1.0")).unwrap();
+        w.tick(at);
+    };
+    w.sql(&format!("INSERT INTO notice_choices VALUES ({ada}, 'waiting', 'now')"));
+    w.sql(&format!("INSERT INTO notice_mails (person, reason, limited, at) SELECT {ada}, 'refused', 1, {six} - 3600 FROM (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {A_DAY} - 2) SELECT i FROM n)"));
+    note(&locked(&w.conn), "refused", None, Some(200), None).unwrap();
+    plugin(six - 700);
+    assert_eq!(w.run(six - 690, six - 600, &mut |_| {}).len(), 1, "the nineteenth letter");
+    plugin(six - 500);
+    let sent = w.run(six - 10, six + HOUR_S, &mut |_| {});
+    assert_eq!(sent.len(), 1, "the summary is the twentieth: {sent:?}");
+    assert!(sent[0].1.contains("daily summary"));
+    let sent = w.run(six + DAY_S, six + DAY_S + 60, &mut |_| {});
+    assert!(sent.len() == 1 && sent[0].2.contains("p 1.0"), "{sent:?}");
+}
+
 #[test]
 fn each_reason_goes_to_the_right_people() {
     let w = World::new();
