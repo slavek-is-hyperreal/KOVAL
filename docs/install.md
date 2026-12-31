@@ -317,10 +317,13 @@ exchanges, the strongest first: SecP384r1MLKEM1024 and X25519MLKEM768, which sta
 P-384 for servers without them. A web server that knows only X25519 and P-256 is refused, and `koval` says so. The same holds for the
 web server in front of Keycloak, for the receivers of webhooks and for the mail server.
 
+A server that has only TLS 1.2 also needs a certificate of RSA or P-384: with one of P-256 it is refused, for in TLS 1.2 the curves
+of the key exchange are also those of the certificate. Switch TLS 1.3 on, or change the certificate.
+
 | Web server | Post-quantum | What to do |
 |---|---|---|
 | nginx with OpenSSL 3.5 or newer (Debian 13) | yes | nothing (`X25519MLKEM768` is in OpenSSL's own list), or the stricter line below |
-| nginx with an older OpenSSL (Debian 12, Ubuntu 24.04) | no, P-384 | works; do not take `secp384r1` out of `ssl_ecdh_curve`. Plan the update |
+| nginx with an older OpenSSL (Debian 12, Ubuntu 24.04) | no, P-384 | works with TLS 1.3 on; do not take `secp384r1` out of `ssl_ecdh_curve`. Plan the update |
 | Caddy 2.10 or newer | yes | nothing, or the stricter line of our example |
 | Caddy 2.9 | no, P-384 | works; update it |
 | Caddy 2.8 or older | no | does not work without `curves secp384r1`; update it |

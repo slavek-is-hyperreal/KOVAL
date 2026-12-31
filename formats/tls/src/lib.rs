@@ -9,8 +9,8 @@
 //! ([`config_for_downloads`]), and mail when the administrator says so ([`install`]).
 //!
 //! Every client is made with [`config`]. Clients that take only the default of the process (mail) call
-//! [`install`] first. No other provider is compiled in: a client that was forgotten stops with a panic in its
-//! first test, instead of falling back quietly.
+//! [`install`] first. No other provider is compiled in: a client that was forgotten panics, or, after [`install`],
+//! gets the settings of mail. It never gets those of a library.
 
 use rustls::client::{KeyShareSelection, KeyShareSelector};
 use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
@@ -68,7 +68,8 @@ pub fn config() -> ClientConfig {
 }
 
 /// Like [`config`], but a server that knows only X25519 or P-256 is taken too: github.com was one on 31 Dec 2026.
-/// Only for public files whose digest is checked or written down, never for a token or anything private.
+/// Only for public files whose digest is checked or written down, never for a token or anything private. Where the
+/// digest is only written down, the connection alone vouches for the file.
 pub fn config_for_downloads() -> ClientConfig {
     trusting(mozilla(), OldCurves::Last)
 }
@@ -97,10 +98,11 @@ pub fn install(old: OldCurves) {
 }
 
 /// For the messages of the server, which are English.
-pub const NOTHING_IN_COMMON: &str = "the server there knows none of the key exchanges KOVAL accepts (SecP384r1MLKEM1024, X25519MLKEM768, P-384)";
+pub const NOTHING_IN_COMMON: &str = "the server there accepts nothing KOVAL offers; usually it knows none of the key exchanges SecP384r1MLKEM1024, X25519MLKEM768 and P-384, or has only TLS 1.2 with a P-256 certificate";
 
 /// Whether the connection failed because the server accepts nothing of what we offer. The server does not say
-/// which part it misses; with our settings it is nearly always the key exchange.
+/// which part it misses. With our settings it is usually the key exchange, or a certificate of P-256 in TLS 1.2: there
+/// the list of groups also says which curves a certificate may have (RFC 8422, 5.3).
 pub fn nothing_in_common(e: &(dyn Error + 'static)) -> bool {
     let mut next = Some(e);
     while let Some(e) = next {

@@ -512,7 +512,7 @@ fn explain(code: &str) -> Text {
     let why = match why {
         "timeout" => text!("the mail server did not answer in time"),
         "tls" => text!("the certificate of the mail server was refused"),
-        "no-common" => text!("the mail server knows none of the key exchanges KOVAL accepts (SecP384r1MLKEM1024, X25519MLKEM768, P-384); KOVAL_SMTP_OLD_CURVES=1 allows it the old ones"),
+        "no-common" => text!("the mail server accepts nothing KOVAL offers; usually it knows only X25519 or P-256, and KOVAL_SMTP_OLD_CURVES=1 allows them"),
         "not-offered" => text!("the mail server does not offer it"),
         "" | "broken" => text!("the connection broke or could not be made"),
         number => text!("the mail server answered {number}", number),
@@ -1086,6 +1086,10 @@ done"#;
         };
         let s = with(&[]).unwrap().unwrap();
         assert_eq!((s.port, s.security, s.to.len(), s.per_hour, s.lang), (465, Security::Tls, 1, 20, Lang::ENGLISH));
+        assert_eq!(s.old_curves, koval_tls::OldCurves::Refused);
+        for (value, meant) in [("1", koval_tls::OldCurves::Last), ("0", koval_tls::OldCurves::Refused)] {
+            assert_eq!(with(&[("KOVAL_SMTP_OLD_CURVES", value)]).unwrap().unwrap().old_curves, meant);
+        }
         let s = with(&[("KOVAL_SMTP_SECURITY", "starttls"), ("KOVAL_MAIL_LANG", "pl")]).unwrap().unwrap();
         assert_eq!((s.port, s.security, s.lang.code()), (587, Security::StartTls, "pl".to_string()));
         for bad in [

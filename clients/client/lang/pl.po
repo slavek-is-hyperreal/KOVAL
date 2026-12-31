@@ -525,8 +525,8 @@ msgid "Pass --keys <file> (a saved GET /keys document) or configure the server U
 msgstr "Podaj --keys <plik> (zapisany dokument GET /keys) albo ustaw adres serwera i użyj --fetch-keys."
 
 #: clients/client/src/error.rs
-msgid "The server knows none of the key exchanges KOVAL accepts: SecP384r1MLKEM1024, X25519MLKEM768 or P-384. Whoever runs it has to switch one of them on in its web server (docs/install.md)."
-msgstr "Serwer nie zna żadnej z wymian kluczy, które KOVAL przyjmuje: SecP384r1MLKEM1024, X25519MLKEM768 ani P-384. Kto go prowadzi, musi włączyć jedną z nich w swoim serwerze WWW (docs/install.md)."
+msgid "The server accepts nothing KOVAL offers. Usually it knows none of the key exchanges SecP384r1MLKEM1024, X25519MLKEM768 and P-384, or has only TLS 1.2 with a P-256 certificate. What whoever runs it can change: docs/install.md."
+msgstr "Serwer nie przyjmuje niczego, co KOVAL proponuje. Zwykle nie zna żadnej z wymian kluczy SecP384r1MLKEM1024, X25519MLKEM768 i P-384 albo ma tylko TLS 1.2 z certyfikatem P-256. Co może zmienić ten, kto go prowadzi: docs/install.md."
 
 #: clients/client/src/error.rs
 msgid "{what} (HTTP {status})"

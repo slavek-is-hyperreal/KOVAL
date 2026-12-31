@@ -338,7 +338,7 @@ impl KovalError {
     pub(crate) fn because_of(self, e: &reqwest::Error) -> Self {
         let error = self.lasting_if(is_lasting(e));
         if koval_tls::nothing_in_common(e) {
-            return error.with_hint(text!("The server knows none of the key exchanges KOVAL accepts: SecP384r1MLKEM1024, X25519MLKEM768 or P-384. Whoever runs it has to switch one of them on in its web server (docs/install.md)."));
+            return error.with_hint(text!("The server accepts nothing KOVAL offers. Usually it knows none of the key exchanges SecP384r1MLKEM1024, X25519MLKEM768 and P-384, or has only TLS 1.2 with a P-256 certificate. What whoever runs it can change: docs/install.md."));
         }
         error
     }
