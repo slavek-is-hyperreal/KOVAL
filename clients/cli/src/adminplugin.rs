@@ -318,6 +318,10 @@ fn show(v: &Value, p: Painter) -> String {
         for x in items(m, "permissions") {
             say_line(tr!("Asks for: {permission}, because: {why}", permission = one_line(word_of(x, "name")), why = say::quoted(word_of(x, "why"))));
         }
+        say_line(tr!("Files, with the size in bytes and the SHA-384:"));
+        for f in items(m, "files") {
+            say_line(format!("  {} ({}) {} {}", one_line(word_of(f, "path")), one_line(word_of(f, "role")), f["bytes"].as_u64().unwrap_or(0), one_line(word_of(f, "sha384"))));
+        }
     } else {
         say_line(tr!("Its record breaks a rule of this version of KOVAL, so it cannot be shown."));
     }

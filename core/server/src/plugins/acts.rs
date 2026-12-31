@@ -28,7 +28,7 @@ use koval_lang::{text, Text};
 use koval_log::event::{Digest, Ident, Plugin as LogPlugin};
 use koval_plugin_check::report::Item;
 use koval_plugin_check::{is_error, say, COUNTED, NOT_JUDGED, SINGLE};
-use koval_plugin_format::manifest::{is_id, Answer, Manifest, PluginKind};
+use koval_plugin_format::manifest::{is_id, Answer, Manifest, PluginKind, Role};
 use koval_plugin_format::package::check_stored;
 use koval_plugin_format::publisher::{Publisher, Publishers};
 use koval_plugin_format::text::is_plain_line;
@@ -242,6 +242,7 @@ fn authorize_state(tx: &Connection, digest: &str, grants: &Grants) -> Result<Val
         "actions": m.api.actions, "grants_before": row.grants, "grants": grants,
         "resources": m.resources, "language": m.language, "provides": m.provides, "scanner": m.scanner, "settings": m.settings,
         "entry": m.entry, "commands": m.commands, "routes": m.api.routes, "renderers": m.renderers, "license": m.license,
+        "files": {"count": m.files.len(), "bytes": m.files.iter().map(|f| f.bytes).sum::<u64>(), "image": m.files.iter().filter(|f| matches!(f.role, Role::Rootfs | Role::Drive)).map(|f| f.bytes).sum::<u64>()},
         "findings": found(tx, digest)?, "findings_in_use": match &in_use { Some(r) => found(tx, &r.digest)?, None => Value::Null },
         "in_use": in_use.map(|r| json!({"digest": r.digest, "version": r.version, "grants": r.grants})), "difference": difference,
     }))
@@ -431,6 +432,9 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
     } else if state["from"] != "enabled" {
         out.push(text!("No other version of it is in use."));
     }
+    // The list has a line for each file: one step away.
+    let mib = |field: &str| state["files"][field].as_u64().unwrap_or(0).div_ceil(1 << 20);
+    out.push(text!("It has {count} files, together {all} MiB; {image} MiB of them are its image, with every program in it. The list: koval admin plugin show {digest}", count = state["files"]["count"].as_u64().unwrap_or(0), all = mib("bytes"), image = mib("image"), digest));
     findings_text(state, out);
     out.push(text!("The plugin says of itself: {name}. {summary}", name = quoted(word(state, "name")), summary = quoted(word(state, "summary"))));
     for p in items(state, "permissions") {

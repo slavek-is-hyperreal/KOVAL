@@ -204,7 +204,8 @@ warning, and it is not cached.
 
 **Making the plugins `c` and `rust`.** `plugins/c/build.sh` and
 `plugins/rust/build.sh` take a finished image, add the program and pack it
-(`formats/plugin/tools/build.sh`); they need no network and no root. Then sign the
+(`formats/plugin/tools/build.sh`); they need no network and no root. `data/tools.json` in the package says what the
+main tools are for, `data/packages.txt` lists every package of the image. Then sign the
 package, import it and ask for consent. Until somebody consents, the language is
 built as before with `KOVAL_FC_ROOTFS_C` or `KOVAL_FC_ROOTFS`, and so it is again
 when the plugin is removed.

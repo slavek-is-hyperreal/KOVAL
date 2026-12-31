@@ -1063,6 +1063,10 @@ msgid "No other version of it is in use."
 msgstr "Żadna inna jej wersja nie jest używana."
 
 #: core/server/src/plugins/acts.rs
+msgid "It has {count} files, together {all} MiB; {image} MiB of them are its image, with every program in it. The list: koval admin plugin show {digest}"
+msgstr "Liczba plików: {count}, razem {all} MiB; z tego {image} MiB to jej obraz z każdym programem, który w nim jest. Lista: koval admin plugin show {digest}"
+
+#: core/server/src/plugins/acts.rs
 msgid "The plugin says of itself: {name}. {summary}"
 msgstr "Wtyczka mówi o sobie: {name}. {summary}"
 

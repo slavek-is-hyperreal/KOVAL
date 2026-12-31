@@ -6,6 +6,8 @@
     "binutils": "assembler and linker",
     "lld-19": "linker",
     "cmake": "build system",
-    "make": "build system"
+    "make": "build system",
+    "python3": "runs the program of this plugin",
+    "bash": "runs the build script"
   }
 }

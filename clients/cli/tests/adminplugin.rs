@@ -73,7 +73,8 @@ fn row() -> Value {
 fn one() -> Value {
     json!({
         "schema": 1, "plugin": row(), "unreadable": false, "in_use": null, "jobs": [],
-        "manifest": {"name": "Doctor", "summary": "Reads\u{1b}[2J programs", "permissions": [{"name": "artifact.read", "why": "It \"reads\" them."}]},
+        "manifest": {"name": "Doctor", "summary": "Reads\u{1b}[2J programs", "permissions": [{"name": "artifact.read", "why": "It \"reads\" them."}],
+            "files": [{"path": "rootfs.squashfs", "role": "rootfs", "bytes": 431, "sha384": "cd"}]},
         "difference": {"version": "0.0.9", "actions_wider": ["doctor.report.read"], "files_changed": ["rootfs.squashfs"]},
         "findings": {"result": "error", "sha384": "00", "hosts": 2, "totals": {"private_key": 3, "dlopen": 7, "address": 9},
             "list": [{"code": "private_key", "file": "image/a\nb", "line": null, "value": "", "in_package_list": null}, {"code": "dlopen", "file": "x", "line": null, "value": "", "in_package_list": null}]},
@@ -93,7 +94,7 @@ fn the_list_and_one_plugin_in_both_languages() {
     assert_eq!((&v["type"], &v["plugins"][0]["state"]), (&json!("admin_plugins"), &json!("waiting")));
 
     let said = out(&koval(&["admin", "plugin", "show", &digest()], &s, "en"));
-    for word in ["ERRORS", "ERROR a private key is inside", "... and 2 more of the kind private_key", "load code (dlopen): 7", "servers not in sends_to: 2", "now for things of all people: doctor.report.read", "Asks for: artifact.read"] {
+    for word in ["ERRORS", "ERROR a private key is inside", "... and 2 more of the kind private_key", "load code (dlopen): 7", "servers not in sends_to: 2", "now for things of all people: doctor.report.read", "Asks for: artifact.read", "  rootfs.squashfs (rootfs) 431 cd"] {
         assert!(said.contains(word), "no {word:?} in {said}");
     }
     assert!(!said.contains('\u{1b}') && !said.contains("a\nb"), "{said:?}");

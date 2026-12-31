@@ -602,7 +602,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `pgo upload` | `<instrument_job_id> <profiles_dir>` | Uploads raw profiles, merges them and triggers the optimization build. |
 | `verify` | `<artifact> [--bundle <file> \| --job <id> [--all]] [--keys <file> \| --fetch-keys] [--project <url>] [--commit <sha>]` | Verifies both post-quantum signatures, the artifact digest and the log inclusion proof; exit 20 on failure. |
 | `admin plugin list` | | Plugins of the server, publishers, policy (administrators, as all of `admin`). |
-| `admin plugin show` | `<digest>` | One plugin, what is new in it, and what KOVAL found in its files. |
+| `admin plugin show` | `<digest>` | One plugin, what is new in it, its files, and what KOVAL found in them. |
 | `admin plugin import` | `<file>` | Takes a package from the server's import folder; it gets no right by that. Can take minutes. |
 | `admin plugin throw-away`, `disable` | `<digest>` | Throws away what waits; switches off at once. |
 | `admin plugin authorize` | `<digest> [--grant <action>=<role>]...` | **Asks** for consent. |
