@@ -195,7 +195,8 @@ warning, and it is not cached.
 - **A language with an id of its own** gets its flags and dependencies in one of
   the two ways that KOVAL has: `"flags": "cflags"` with `"fetch": "none"`, or
   `"flags": "rustflags"` with `"fetch": "cargo"`, for 64-bit and 32-bit x86 or the
-  targets of Rust. Others are refused, and so is one of the second kind that
+  targets of Rust (the list in `core/server/src/targets.rs`). A target beyond that list is refused also when a manifest names
+  it: KOVAL has no flags and no checks for it. Others are refused, and so is one of the second kind that
   names another file than `Cargo.toml` or has options. `plugins/example` is the smallest one: a
   program of 60 lines and a manifest.
 

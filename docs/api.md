@@ -205,6 +205,7 @@ Triggers a new background compilation job using a target hardware profile suppli
 - **package** (String, Optional): Rust only; C/C++ projects ignore it. The package to build, by its `name` (`cargo build -p`): normally the root package or a member of the workspace. Its programs are returned. A name that the project's `Cargo.lock` does not have fails the build (`KV-B0001`, also in `POST /plan`); without a readable lock cargo refuses it at build time instead. For the `features` of `koval.toml` see [koval-toml.md](koval-toml.md#cargotoml-feature-declarations).
 - **binary** (String, Optional): The name of one program to build (e.g. `"server"`). With `package`, that program of that package. Without `package`, cargo looks for it where `cargo build` at the root would: in a workspace with a root package that is the root package only (unless `default-members` says otherwise), so name the package too for a member's program. If both fields are omitted or `null`, a workspace without a root package is built as a whole, and otherwise what `cargo build` builds at the root.
 - **target** (String, Optional): The cross-compilation target triple. Supported triples are:
+  - `x86_64-unknown-linux-gnu` (what a build without `target` is for, named; it counts as another request in the cache)
   - `aarch64-unknown-linux-gnu`
   - `armv7-unknown-linux-gnueabihf`
   - `x86_64-unknown-linux-musl`
