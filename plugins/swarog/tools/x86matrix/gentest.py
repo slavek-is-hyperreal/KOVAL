@@ -421,9 +421,9 @@ def oracle_chip(entry, host, sde):
 
 
 def lane_width(name):
-    """Bytes of a floating point element of the result, or 0."""
-    m = re.search(r"_(ps|ss|pd|sd|ph|sh)($|_)", name)
-    return {"ps": 4, "ss": 4, "pd": 8, "sd": 8, "ph": 2, "sh": 2}[m.group(1)] if m else 0
+    """Bytes of a floating point element of the result, or 0. pch and sch: pairs of halves."""
+    m = re.search(r"_(ps|ss|pd|sd|ph|sh|pch|sch)($|_)", name)
+    return {"ps": 4, "ss": 4, "pd": 8, "sd": 8}.get(m.group(1), 2) if m else 0
 
 
 def is_nan(chunk, width):
@@ -432,8 +432,51 @@ def is_nan(chunk, width):
     return body > (((1 << (8 * width - 1 - frac)) - 1) << frac)
 
 
-# differing keys of one intrinsic that are examined case by case
-MAX_KEYS = 70
+# SDE 10.17 gives the default NaN for 0 * infinity + NaN in the FP16 fused forms; Intel's manual and real processors
+# give the NaN of the addend, as the lowering does (docs/stage5c-fp16b.md)
+FP16_FUSED = re.compile(r"_(f(n)?m(add|sub|addsub|subadd)(_round)?_(ph|sh)|(f?c?mul|fc?madd)(_round)?_(pch|sch))$")
+
+
+def fused_nan(x, y, z):
+    """(NaN of x * y + z by the manual or None where no operand is one, did the addend win over 0 * infinity)."""
+    for v in (x, y):
+        if v & 0x7fff > 0x7c00:
+            return v | 0x200, False
+    if z is None or z & 0x7fff <= 0x7c00:
+        return None, False
+    return z | 0x200, {x & 0x7fff, y & 0x7fff} == {0, 0x7c00}
+
+
+def emulator_nan(name, inputs, at, low, ref):
+    """Is the 16-bit element at byte `at` such a case? Its operands decide, each in its own role."""
+    if not FP16_FUSED.search(name) or ref != "00fe":
+        return False
+    fields = [bytes.fromhex(t) for n, _, t in (f.partition("=") for f in inputs.split()) if n.startswith("in")]
+    vectors = [v for v in fields if len(v) >= 16]  # masks are shorter
+    product = "mul" in name
+    if product and "_mask_" in name:
+        vectors = vectors[1:]  # the first one only fills the elements that the mask leaves out
+    if len(vectors) != (2 if product else 3):
+        return False
+    came = int.from_bytes(bytes.fromhex(low), "little")
+    half = lambda v, i: int.from_bytes(v[i:i + 2], "little")
+    if not name.endswith("ch"):
+        nan, won = fused_nan(*(half(v, at) for v in vectors))
+        return won and nan == came
+    # complex: t = a.x * b.re + c, then t -/+ a.y * b.im (x is the part asked for, y the other one)
+    here, pair = at, at & ~3
+    other = pair + 2 if here == pair else pair
+    a, b = vectors[:2]
+    t, first = fused_nan(half(a, here), half(b, pair), None if product else half(vectors[2], here))
+    if t is None:
+        return False
+    nan, second = fused_nan(half(a, other), half(b, pair + 2), t)
+    return nan == came == t and (first or second)
+
+
+# differing keys of one intrinsic that are examined case by case: more than any function has (256 immediates, 7 modes),
+# so that a difference with a known reason cannot hide another one
+MAX_KEYS = 2000
 
 
 def spread(keys, n):
@@ -478,7 +521,7 @@ def compare(name, index, ran, lowered, refs, dumps):
     low, ref2, ref0 = (dumps(w, examined) for w in ("low", "ref2", "ref0"))
     width = lane_width(name)
     step = 2 * (width or 1)
-    failing, unstable_cases, nan_only, first, real = set(), 0, bool(width), None, {}
+    failing, unstable_cases, nan_only, first, real, emulator = set(), 0, bool(width), None, {}, True
     for key in sorted(ref2):
         a, b, c = low.get(key), ref2[key], ref0.get(key)
         if a is None or c is None:
@@ -492,13 +535,14 @@ def compare(name, index, ran, lowered, refs, dumps):
             x, y, z = a["out"][k:k + step], b["out"][k:k + step], c["out"][k:k + step]
             if x != y and x != z:
                 bad = True
+                emulator = emulator and emulator_nan(name, a["in"], k // 2, x, y)
                 if not (width and is_nan(x, width) and is_nan(y, width)):
                     nan_only = False
                     real.setdefault(key[:2], key)
         if bad:
             failing.add(key)
             if a["mem"] != b["mem"]:
-                nan_only = False
+                nan_only = emulator = False
                 real.setdefault(key[:2], key)
             # the reproducer: the default mode first
             if first is None or (key[1] != 0, key) < (first[1] != 0, first):
@@ -519,6 +563,8 @@ def compare(name, index, ran, lowered, refs, dumps):
            "_failing": failing | {(v, m, -1) for v, m in hidden}}
     # [immediate variant, MXCSR mode] with a difference that is not one not-a-number for another, one case of the first
     row["real"] = [list(k) for k in sorted(set(real) | set(hidden))][:40]
+    if emulator and failing and not hidden:
+        row["cause"] = "emulnan"  # every differing element is that case
     if real:
         k = real[min(real, key=lambda q: (q[1] != 0, q))]
         row["real_case"] = {"variant": k[0], "mxcsr_mode": k[1], "inputs": low[k]["in"],
@@ -558,10 +604,7 @@ def run_rung(a, tools, cat, rung, names, work):
             rows[n] = {"r": "n/a", "why": "not available in 32-bit mode"}
             continue
         chip = oracle_chip(cat[n], host, a.sde)
-        if chip is None:
-            rows[n] = {"r": "no-oracle", "why": "no hardware or SDE reference (%s)" % ",".join(cat[n]["features"])}
-        else:
-            groups.setdefault(chip, []).append(n)
+        groups.setdefault(chip or "none", []).append(n)
     jobs = [(chip, k, part) for chip, ns in sorted(groups.items()) for k, part in enumerate(chunks(cat, ns))]
 
     def one(job):
@@ -570,7 +613,10 @@ def run_rung(a, tools, cat, rung, names, work):
         d = os.path.join(work, tag)
         os.makedirs(d, exist_ok=True)
         low, refused = build.compile(d, "low", part, rung, a.opt, {})
-        left = [n for n in part if any((n, v) not in refused for v in range(len(cat[n].get("imms", [[]]))))]
+        if chip == "none":  # nothing to compare with: only whether it builds
+            whys = {n: [refused.get((n, v)) for v in range(len(cat[n].get("imms", [[]])))] for n in part}
+            return {n: {"r": "refused", "why": w[0]} if all(w) else
+                    {"r": "no-oracle", "why": "no hardware or SDE reference (%s)" % ",".join(cat[n]["features"])} for n, w in whys.items()}
         lh, lb = runner.results(low, None if native_rung else RUNG_CHIP[rung], bits, part)
         refs = []
         for opt in (2, 0):
@@ -645,6 +691,18 @@ def known_entry(known, rung, name, result, case=None):
     return None
 
 
+# clang 18 to 23 checks the rounding number of these scalar forms not at all: the catalogue has every byte, and one that Intel
+# does not define stops the compiler, also for the reference ("Cannot select")
+UNCHECKED_ROUNDING = re.compile(r"_mm_(mask3_fn?msub_round_s[dsh]|maskz_fc?madd_round_sch)$")
+
+
+def defined_rounding(cat):
+    """Leaves those functions the numbers that Intel defines: the current direction and the four with exceptions off."""
+    for n, e in cat.items():
+        if UNCHECKED_ROUNDING.match(n) and "imms" in e:
+            e["imms"] = [x for x in e["imms"] if x[-1] in (4, 8, 9, 10, 11)]
+
+
 def select(cat, states, rung, only, codes=("lowered", "helper", "generic")):
     """The names to test on a rung: what the pass claims to lower there (states file)."""
     names, skipped = [], {}
@@ -692,6 +750,7 @@ def main():
     if a.sde and not os.access(a.sde, os.X_OK):
         sys.exit("SDE %s is not executable" % a.sde)
     cat = st.load_catalog(a.catalog or os.path.join(common.MATRIXDIR, "intrinsics-llvm%d.json" % a.llvm))
+    defined_rounding(cat)
     states_path = a.states or os.path.join(common.MATRIXDIR, "states-llvm%d.json" % a.llvm)
     states = None if a.all_states else common.load(states_path)
     tools = st.tools_of(a.llvm_bin, a.llvm)
@@ -728,8 +787,8 @@ def main():
         fpenv = {n for n in bad if rows[n]["r"] == "mismatch-mxcsr" and rows[n].get("origin") == "generic"}
         for n in sorted(bad):
             entry = known_entry(known, rung, n, rows[n]["r"], rows[n].get("case"))
-            tag = "KNOWN-MISMATCH" if entry else "FPENV (generic IR)" if n in fpenv else "MISMATCH"
-            failed |= not entry and n not in fpenv
+            tag = "EMULATOR" if "cause" in rows[n] else "KNOWN-MISMATCH" if entry else "FPENV (generic IR)" if n in fpenv else "MISMATCH"
+            failed |= not entry and n not in fpenv and "cause" not in rows[n]
             row = rows[n]
             print("  %s %s %s %s" % (tag, rung, n, row["why"][:200] if "variants" not in row else
                                    "%s: immediates %s (%d of %d), MXCSR modes %s" % (

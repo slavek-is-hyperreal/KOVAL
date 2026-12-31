@@ -49,12 +49,13 @@
 <li>Intel Xeons in the machines of GitHub, for single questions</li>
 <li>a Celeron M of the Pentium M family without SSE3, for a set of whole test programs</li>
 </ul></div>
-<div><h3>Twice the emulator was wrong</h3><ul>
+<div><h3>Three times the emulator was wrong</h3><ul>
 <li><b>Zero times infinity, plus “not a number”</b>, with 16-bit fractions. The emulator answers with a new “not a number”; three kinds of Xeon hand back the one that was added. SWARog does as they do.</li>
 <li><b>A subtraction with rounding down</b>, where a mask puts zeros into some places. The emulator writes −0 there, the EPYC writes 0. SWARog does as the EPYC does.</li>
+<li><b>Products of tables (AMX) with 16-bit fractions</b>, where an extremely small negative number already lies in the result and nothing is added. The emulator gives −0, five Xeons give 0. SWARog does as they do.</li>
 </ul></div>
 </div>
-<p class="dim">Written down in <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage5b-float512.md">stage5b-float512.md</a>, <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage5-generator.md">stage5-generator.md</a> and <a href="{{repo}}/blob/dev/plugins/swarog/docs/real-hardware.md">real-hardware.md</a>. The files of results do not say for each function which of the two it met.</p>
+<p class="dim">Written down in <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage5b-float512.md">stage5b-float512.md</a>, <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage5-generator.md">stage5-generator.md</a>, <a href="{{repo}}/blob/dev/plugins/swarog/docs/stage6-amx.md">stage6-amx.md</a> and <a href="{{repo}}/blob/dev/plugins/swarog/docs/real-hardware.md">real-hardware.md</a>. The files of results do not say for each function which of the two it met.</p>
 </section>
 
 <section>
@@ -96,7 +97,7 @@ cmake --build build
 python3 -I tools/x86matrix/gentest.py run --llvm 18 \
   --plugin build/SWARogLower-llvm18.so --work DIR --rung core2 \
   --sde SDE/sde64</pre>
-<p>In place of the words in capitals put an empty folder and the folder of SDE. <code>--only NAME</code> tests a single function in a moment. For Rust it is <code>rust_gentest.py</code>.</p>
+<p>In place of the words in capitals put an empty folder and the folder of SDE. <code>--only NAME</code> tests a single function in a moment. For Rust it is <code>rust_gentest.py</code>, for AMX <code>amx_gentest.py</code>.</p>
 <h3>The results as data</h3>
 {{data:files}}
 <p>The files as the tests write them, larger and with every difference found: <a href="{{data:raw}}">matrix/x86 on GitHub</a>.</p>

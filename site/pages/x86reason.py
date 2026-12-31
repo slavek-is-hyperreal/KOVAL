@@ -27,13 +27,21 @@ TEXT = {
                  "Zgodne w zwykłym użyciu. Gdy skrajnie małe liczby mają być zerem, emulator Intela daje inny wynik, ale instrukcja Intela zgadza się z naszym; nie próbowano na prawdziwym procesorze."),
     "emulzero": ("Right, but this comparison ran against Intel's emulator, which is wrong in one case: when it subtracts 256 or 512 bits with a mask that puts zeros in, rounding down, it gives −0 in the elements left out. A real processor (AMD EPYC Genoa) gives 0, as SWARog does.",
                  "Wynik jest dobry, ale to porównanie szło z emulatorem Intela, który myli się w jednym przypadku: przy odejmowaniu 256 albo 512 bitów z maską wstawiającą zera i zaokrąglaniu w dół daje w pominiętych elementach −0. Prawdziwy procesor (AMD EPYC Genoa) daje 0, tak jak SWARog."),
+    "emulnan": ("Right, but this comparison ran against Intel's emulator, which is wrong in one case of 16-bit floats: zero times infinity, plus a “not a number” value (NaN). It answers with a new NaN. Real Xeon processors and Intel's manual return the NaN that was added, as SWARog does.",
+                "Wynik jest dobry, ale to porównanie szło z emulatorem Intela, który myli się w jednym przypadku liczb 16-bitowych: zero razy nieskończoność plus wartość „nie-liczba” (NaN). Odpowiada nowym NaN. Prawdziwe procesory Xeon i instrukcja Intela oddają ten NaN, który dodano, tak jak SWARog."),
+    "emulnancx": ("Equal in ordinary use. Complex numbers of 16-bit floats: for zero times infinity plus NaN Intel's emulator gives another NaN than SWARog. Intel's manual agrees with ours, and in the simpler functions real processors do too; the complex ones have not been tried on a real processor for this case.",
+                  "Zgodne w zwykłym użyciu. Liczby zespolone z liczb 16-bitowych: dla zera razy nieskończoność plus NaN emulator Intela daje inny NaN niż SWARog. Instrukcja Intela zgadza się z naszym, a w prostszych funkcjach także prawdziwe procesory; zespolonych w tym przypadku nie próbowano na prawdziwym procesorze."),
+    "emulden": ("Right, but this comparison ran against Intel's emulator, which is wrong in one case of this AMX product: when an extremely small negative number is already in the result and nothing is added to it. The emulator gives −0. Five real Xeon processors and Intel's manual give 0, as SWARog does.",
+                "Wynik jest dobry, ale to porównanie szło z emulatorem Intela, który myli się w jednym przypadku tego mnożenia AMX: gdy w wyniku leży już skrajnie mała liczba ujemna i nic się do niej nie dodaje. Emulator daje −0. Pięć prawdziwych procesorów Xeon i instrukcja Intela dają 0, tak jak SWARog."),
+    "emuldencx": ("Equal in ordinary use. When an extremely small negative number is already in the result and nothing is added to it, Intel's emulator gives −0 and SWARog 0, as Intel's manual says. This AMX product of complex numbers has not been tried on a real processor.",
+                  "Zgodne w zwykłym użyciu. Gdy w wyniku leży już skrajnie mała liczba ujemna i nic się do niej nie dodaje, emulator Intela daje −0, a SWARog 0, tak jak mówi instrukcja Intela. Tego mnożenia AMX na liczbach zespolonych nie próbowano na prawdziwym procesorze."),
+    "emulinf": ("Equal in ordinary use. When plus infinity and minus infinity meet in one sum, SWARog gives “not a number” (NaN) and Intel's emulator sometimes minus infinity. Which of the two a real processor gives is not known: no processor at hand has this part of AMX.",
+                "Zgodne w zwykłym użyciu. Gdy w jednej sumie spotkają się plus i minus nieskończoność, SWARog daje „nie-liczbę” (NaN), a emulator Intela czasem minus nieskończoność. Co daje prawdziwy procesor, nie wiadomo: nie mamy żadnego z tą częścią AMX."),
     "order": ("Equal for ordinary numbers. This function adds, multiplies or compares all elements in an order that is not fixed, so a list with NaN in it can end differently.",
               "Zgodne dla zwykłych liczb. Ta funkcja łączy wszystkie elementy w kolejności, która nie jest ustalona, więc lista z NaN w środku może dać inny wynik."),
     # builds, but not surely compared
     "elsewhere": ("Compared on another processor and fine there; on this one not yet.", "Porównane na innym procesorze i tam dobre; na tym jeszcze nie."),
     "never": ("Not compared on any processor yet; it is waiting for its turn.", "Nie porównane jeszcze na żadnym procesorze; czeka na swoją kolej."),
-    "fp16late": ("Calculates with 16-bit floats (FP16). That part of SWARog is being replaced; it is compared when the new one is in.",
-             "Liczy na liczbach 16-bitowych (FP16). Ta część SWARoga jest właśnie wymieniana; porównamy ją, gdy nowa będzie na miejscu."),
     "noemu": ("Only some AMD processors have it. We have none of them, and Intel's emulator does not know it, so there is nothing to compare with.",
               "Mają to tylko niektóre procesory AMD. Nie mamy takiego, a emulator Intela tego nie zna, więc nie ma z czym porównać."),
     "unstable": ("Compared, without a verdict: the real instruction itself gives two answers for some values (mostly NaN), depending on how the compiler arranges it.",
@@ -104,6 +112,9 @@ def only_there(where, row):
 def of_result(name, row, known):
     """The key for a row of the tests that is not "ok"."""
     r, why = row["r"], row.get("why", "")
+    if "cause" in row:  # every differing element is a known fault of the emulator (gentest.py, amx_gentest.py)
+        never_on_hardware = re.search(r"_[ps]ch$|_cmm(im|rl)fp16ps$", name) and row["cause"] in ("emulnan", "emulden")
+        return row["cause"] + ("cx" if never_on_hardware else "")
     if r in ("mismatch", "mismatch-mxcsr", "oracle-unstable"):
         for k in known:
             if "reason" in k and r in k["results"] and only_there(k.get("only"), row) and (k.get("name") == name or "match" in k and re.search(k["match"], name)):
