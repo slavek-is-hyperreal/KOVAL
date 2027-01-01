@@ -1,0 +1,109 @@
+clean: schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: scan clean: SWARog not needed
+  isa_scan: null
+guarded: schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: every instruction outside the target is guarded by CPUID: SWARog not needed
+  isa_scan: null
+on: schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: enable = true: built with SWARog
+  isa_scan: null
+on, warn: schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: enable = true: built with SWARog
+  isa_scan: null
+  warning: instructions outside the target remain after SWARog:
+on, error: error: # the binaries built with SWARog still contain instructions the target CPU cannot execute (vector code in assembly files, most inline assembly and prebuilt objects are not lowered); set [swarog] on_violation = "warn" to accept:
+  ends:   # # needs # in # UNGUARDED (no_guard: this file has no CPU feature test at all)
+rebuilt: schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: auto: the plain build had instructions outside the target; rebuilt with SWARog, scan clean
+  isa_scan: null
+rebuilt, bytes: isa_scan schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: auto: rebuilt with SWARog; part of the result could not be checked
+  isa_scan: {"reason":"some returned code was not fully checked (see swarog.warnings)","status":"incomplete"}
+  warning: prog: not fully checked: the code runs into bytes that cannot be decoded # # newer instructions than the decoder knows, or data taken for code; what they need was not checked against the target CPU
+still outside: schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: auto: instructions outside the target, SWARog not applied: the SWARog build still has instructions outside the target:
+  isa_scan: null
+  warning: the artifact contains instructions the target CPU cannot execute (fine only if they sit behind a CPUID check):
+still outside, error: error: # the binaries contain instructions the target CPU cannot execute, and SWARog could not fix that (the SWARog build still has instructions outside the target:
+  ends:   # # needs # in # UNGUARDED (no_guard: this file has no CPU feature test at all)
+refused rebuild: error: # the binaries contain instructions the target CPU cannot execute, and SWARog could not fix that (no):
+  ends:   # # needs # in # UNGUARDED (no_guard: this file has no CPU feature test at all)
+scan: schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: scan only: instructions outside the target, SWARog not enabled
+  isa_scan: null
+  warning: the artifact contains instructions the target CPU cannot execute, and no CPUID guard could be proven for them. This is fine if they run only after a CPUID check; otherwise add [swarog] enable = "auto" to koval.toml:
+bytes: isa_scan schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: scan only: no verdict
+  isa_scan: {"reason":"some returned code was not fully checked (see swarog.warnings)","status":"incomplete"}
+  warning: prog: not fully checked: the code runs into bytes that cannot be decoded # # newer instructions than the decoder knows, or data taken for code; what they need was not checked against the target CPU
+bytes, error: error: ISA scan failed: prog: not fully checked: the code runs into bytes that cannot be decoded # # newer instructions than the decoder knows, or data taken for code; what they need was not checked against the target CPU
+  ends: set [swarog] on_violation = "warn" to accept
+exception: schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: scan clean: SWARog not needed
+  isa_scan: null
+  warning: [[swarog.exception]] is deprecated and will be removed in a later release: code proven to run only after a CPUID test is accepted without it. It is still honoured for code that cannot be proven; # of # entries accepted something in this build.
+  warning: prog: # instruction(s) outside the target accepted by [[swarog.exception]] "prog" (features # reason: test; until: roadmap item)
+  warning: prog: wrong_feature_test in # runs # instructions after a test of # which this target passes
+exception not needed: schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: scan clean: SWARog not needed
+  isa_scan: null
+  warning: [[swarog.exception]] is deprecated and will be removed in a later release: code proven to run only after a CPUID test is accepted without it. It is still honoured for code that cannot be proven; # of # entries accepted something in this build.
+  warning: [[swarog.exception]] "prog" (features # is not needed for this target and build; remove it if no other target needs it
+unread: isa_scan schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: scan clean: SWARog not needed; some returned files were not read
+  isa_scan: {"reason":"some returned files that can be run or unpacked were not read (see swarog.unread)","status":"incomplete"}
+  warning: # returned file(s) that can be run or unpacked were not read by the ISA scan, so they were not checked against the target CPU: a.tar.gz (archive), arm (ELF for # install.sh (script) (see swarog.unread)
+  unread: "archive"
+  unread: "ELF for AArch64"
+  unread: "script"
+scripts only: isa_scan schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: nothing was checked: the result holds no # program or library
+  isa_scan: {"reason":"the result holds no x86 program or library","status":"not_run"}
+  warning: nothing was checked against the target CPU: the result holds no # program or library
+  warning: # returned file(s) that can be run or unpacked were not read by the ISA scan, so they were not checked against the target CPU: a.tar.gz (archive), arm (ELF for # install.sh (script) (see swarog.unread)
+  unread: "archive"
+  unread: "ELF for AArch64"
+  unread: "script"
+broken: isa_scan schema swarog
+  members: applied decision exceptions guarded guest_report plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: nothing was checked: the ISA scan could not read the result (see swarog.warnings and swarog.left_out)
+  isa_scan: {"reason":"the ISA scan could not read the result (see swarog.warnings and swarog.left_out)","status":"not_run"}
+  warning: ISA scan failed: # a malformed # ELF file cannot be scanned
+  warning: nothing was checked against the target CPU: the ISA scan could not read the result (see swarog.warnings and swarog.left_out)
+  warning: # returned file(s) that can be run or unpacked were not read by the ISA scan, so they were not checked against the target CPU: broken # program the scan could not read), prog # program the scan could not read) (see swarog.unread)
+  unread: "x86 program the scan could not read"
+  unread: "x86 program the scan could not read"
+broken, error: error: ISA scan failed: # a malformed # ELF file cannot be scanned
+  ends: ISA scan failed: # a malformed # ELF file cannot be scanned
+library: schema swarog
+  members: applied decision exceptions guarded guest_report left_out plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: auto: only static libraries had instructions outside the target; SWARog not applied
+  isa_scan: null
+  warning: lib/liba.a is not in the result: # instruction(s) the target cannot execute, with no provable guard (first: # # needs # relocatable_object: an object file is not linked: its branches lead nowhere yet). Programs and shared libraries linked with it are checked on their own; pkg-config or CMake files of the project may still name it
+  left out: # # needs # relocatable_object: an object file is not linked: its branches lead nowhere yet
+library, lost: schema swarog
+  members: applied decision exceptions guarded guest_report left_out plugin policy rebuild_failed scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: auto: the rebuild with SWARog did not happen: build timed out after # s
+  isa_scan: null
+  warning: the rebuild with SWARog did not happen, because that build did not finish (build timed out after # s). This result is not cached: build again to get the rebuild.
+  warning: lib/liba.a is not in the result: # instruction(s) the target cannot execute, with no provable guard (first: # # needs # relocatable_object: an object file is not linked: its branches lead nowhere yet). Programs and shared libraries linked with it are checked on their own; pkg-config or CMake files of the project may still name it
+  left out: # # needs # relocatable_object: an object file is not linked: its branches lead nowhere yet
+rust: schema swarog
+  members: applied decision exceptions guarded guest_report hint plugin policy scan scan_without_swarog target_cpu target_features unproven unread warnings
+  decision: scan only: instructions outside the target, SWARog not enabled
+  isa_scan: null
+  warning: the artifact contains instructions the target CPU cannot execute, and no CPUID guard could be proven for them. This is fine if they run only after a CPUID check:
+  warning: SWARog hint: SWARog can be switched on for this project to replace these instructions (by default a Rust project is only checked).

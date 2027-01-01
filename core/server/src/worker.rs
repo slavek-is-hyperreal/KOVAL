@@ -4166,6 +4166,93 @@ fn main() {
 
     const CLEAN_DECISION: &str = "scan clean: SWARog not needed";
 
+    /// What stands for a program that reads the English: words with a digit
+    /// (addresses, counts, codes) are `#`, and of a long text the first line.
+    fn pinned(text: &str) -> String {
+        let line = text.lines().next().unwrap_or("");
+        // The mnemonic is the choice of the compiler that made the program.
+        let varies = |w: &str| w.contains(|c: char| c.is_ascii_digit()) || w.starts_with("vp") || w.starts_with("vmov");
+        line.split(' ').map(|w| if varies(w) { "#" } else { w }).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Every sentence of the report as the record in the archive, the signed
+    /// statement and `--json` have it.
+    fn pinned_document(name: &str, m: &crate::swarog::Metadata) -> String {
+        let doc = job_document(m);
+        let signed = crate::suggest::for_signing(&doc.to_string()).unwrap();
+        let record = serde_json::json!(m);
+        assert_eq!(signed["swarog"], record, "{name}: the archive and the statement say the same");
+        let mut out = format!("{name}: {}\n", signed.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" "));
+        out += &format!("  members: {}\n", record.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" "));
+        out += &format!("  decision: {}\n", pinned(record["decision"].as_str().unwrap()));
+        out += &format!("  isa_scan: {}\n", signed["isa_scan"]);
+        for w in record["warnings"].as_array().unwrap() {
+            out += &format!("  warning: {}\n", pinned(w.as_str().unwrap()));
+        }
+        for l in record["left_out"].as_array().into_iter().flatten() {
+            out += &format!("  left out: {}\n", pinned(l["reason"].as_str().unwrap()));
+        }
+        for f in record["unread"]["files"].as_array().unwrap() {
+            out += &format!("  unread: {}\n", f["reason"]);
+        }
+        out
+    }
+
+    type Case = (&'static str, Result<crate::swarog::Metadata, String>);
+
+    /// Builds that together say every kind of sentence.
+    fn cases() -> Vec<Case> {
+        use crate::isaguard::fixtures::{ivy, GUARDED, UNGUARDED, WRONG};
+        const SCAN: &str = "[swarog]\nenable = \"scan\"\n";
+        const WARN: &str = "[swarog]\non_violation = \"warn\"\n";
+        const ON: &str = "[swarog]\nenable = true\n";
+        const ON_WARN: &str = "[swarog]\nenable = true\non_violation = \"warn\"\n";
+        const EXC: &str = "[[swarog.exception]]\nfile = \"prog\"\nfeatures = [\"avx2\"]\nreason = \"test\"\nuntil = \"roadmap item\"\n";
+        let script = |_| vec![file("install.sh", b"#!/bin/sh\n", 0o755), file("arm", &arm_elf(), 0o755), file("a.tar.gz", b"\x1f\x8b\x08", 0o644)];
+        let broken = |_| vec![file("broken", b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00", 0o755)];
+        let with = |toml, binary, files: &dyn Fn(bool) -> Vec<Returned>| checked_with(&ivy(), toml, binary, Err("no rebuild"), files).0;
+        let library = |lost| with_static_library("", false, &[], true, lost).map(|r| r.0);
+        vec![
+            ("clean", checked("", CLEAN, Err("no")).0),
+            ("guarded", checked("", GUARDED, Err("no")).0),
+            ("on", checked(ON, CLEAN, Ok(CLEAN)).0),
+            ("on, warn", checked(ON_WARN, UNGUARDED, Ok(UNGUARDED)).0),
+            ("on, error", checked(ON, UNGUARDED, Ok(UNGUARDED)).0),
+            ("rebuilt", checked("", UNGUARDED, Ok(CLEAN)).0),
+            ("rebuilt, bytes", checked(WARN, UNGUARDED, Ok(UNKNOWN)).0),
+            ("still outside", checked(WARN, UNGUARDED, Ok(UNGUARDED)).0),
+            ("still outside, error", checked("", UNGUARDED, Ok(UNGUARDED)).0),
+            ("refused rebuild", checked("", UNGUARDED, Err("no")).0),
+            ("scan", checked(SCAN, UNGUARDED, Err("no")).0),
+            ("bytes", checked(SCAN, UNKNOWN, Err("no")).0),
+            ("bytes, error", checked("", UNKNOWN, Err("no")).0),
+            ("exception", checked(EXC, WRONG, Err("no")).0),
+            ("exception not needed", checked(EXC, GUARDED, Err("no")).0),
+            ("unread", with("", Some(CLEAN), &script)),
+            ("scripts only", with("", None, &script)),
+            ("broken", with(SCAN, Some(CLEAN), &broken)),
+            ("broken, error", with("", Some(CLEAN), &broken)),
+            ("library", library(false)),
+            ("library, lost", library(true)),
+            ("rust", checked_as(true, &ivy(), "", Some(RUST_AVX2), Err("no"), &|_| Vec::new()).0),
+        ]
+    }
+
+    /// The English of a report goes into signed statements and archives, and
+    /// programs read it: a change of it must be meant.
+    #[test]
+    fn the_english_of_a_report_stays_as_it_is() {
+        let said: String = cases()
+            .into_iter()
+            .map(|(name, r)| match r {
+                Ok(m) => pinned_document(name, &m),
+                Err(e) => format!("{name}: error: {}\n  ends: {}\n", pinned(&e), pinned(e.trim_end().lines().last().unwrap())),
+            })
+            .collect();
+        println!("{said}");
+        assert_eq!(said, include_str!("report_pinned.txt"));
+    }
+
     #[test]
     fn a_script_beside_a_scanned_program_is_named() {
         let (doc, log) = returns(Some(CLEAN), &[file("install.sh", b"#!/bin/sh\ntrue\n", 0o755), file("include/a.h", b"int a;\n", 0o644)]);
