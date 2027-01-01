@@ -207,6 +207,19 @@ fn named_at_a_second_place_without_a_test() {
     );
 }
 
+/// "This or nothing" without a branch: a mask, no new address.
+#[test]
+fn chosen_by_a_mask() {
+    proven_in(
+        "mask",
+        &(r#"NI static void init(struct ops *o) { o->f = base;
+            if (has_avx2()) { BRANCH; long p; __asm__("lea avx2(%%rip),%0\n neg %1\n and %1,%0" : "=&r"(p), "+r"((long){1}) : : "cc"); if (p) o->f = (fn *)p; } }"#
+            .to_string()
+            + &main_with("")),
+        &[PIE],
+    );
+}
+
 #[test]
 fn compared_without_a_test() {
     refused(
@@ -317,6 +330,7 @@ fn stored_as_an_offset() {
     let fetch = |code: &str| format!("__asm__(\".type fetch,@function\\nfetch: {code}\\nret\\n.size fetch,.-fetch\\n\"); void *fetch(void);");
     for (name, asm) in [
         ("self", data("keep: .long avx2-.") + &fetch("lea keep(%rip),%rcx\\nmovslq (%rcx),%rax\\nadd %rcx,%rax")),
+        ("self-far", data("keep: .fill 20000,1,1\\n.long avx2-.") + &fetch("lea keep(%rip),%rcx\\nadd $20000,%rcx\\nmovslq (%rcx),%rax\\nadd %rcx,%rax")),
         ("from-table", data("keep: .long base-keep, 0, avx2-keep") + &fetch("lea keep(%rip),%rcx\\nmovslq 8(%rcx),%rax\\nadd %rcx,%rax")),
         ("inside", data("keep: .long avx2+4-keep, avx2+5-keep") + &fetch("lea keep(%rip),%rcx\\nmovslq 4(%rcx),%rax\\nadd %rcx,%rax")),
         ("from-got", fetch("lea _GLOBAL_OFFSET_TABLE_(%rip),%rcx\\nmovabs $avx2@GOTOFF,%rax\\nadd %rcx,%rax")),
@@ -336,7 +350,7 @@ fn stored_as_an_offset() {
 #[test]
 fn stored_as_an_offset_from_the_start_of_the_file() {
     let d = dir("start");
-    let asm = r#"__asm__(".section .rodata\n.balign 4\nkeep: .long 0x5aa5c33c\n.text\n"
+    let asm = r#"__asm__(".section .rodata\n.balign 4\n.fill 20000,1,1\nkeep: .long 0x5aa5c33c\n.text\n"
         ".type fetch,@function\nfetch: mov keep(%rip),%eax\nlea __ehdr_start(%rip),%rcx\nadd %rcx,%rax\nret\n.size fetch,.-fetch\n");
         void *fetch(void);"#;
     let src = format!("{PRELUDE}{INIT}{asm}{}", main_with("if (argc > 3) ((fn *)fetch())(a);"));
@@ -437,14 +451,20 @@ fn an_address_as_a_number() {
 #[test]
 fn an_instruction_that_is_not_decoded() {
     // `movabs` swallows the `lea`: entered at the label through a pointer.
-    let asm = "__asm__(\".text\\nret\\n.byte 0x48,0xb8\\nfetch: .byte 0x48,0x8d,0x05\\n.long avx2-.-4\\nret\\n.byte 0,0,0,0,0,0\\n.fill 16,1,0xcc\\n\"); void *fetch(void); ";
-    refused_in(
-        "swallowed",
-        &with_have(asm, "if (argc > 3) ((fn *)fetch())(a);"),
-        &["hidden_address", "unknown_code", "named_untested"],
-        false,
-        &[PIE],
-    );
+    let asm = "\\nret\\n.byte 0x48,0xb8\\nfetch: .byte 0x48,0x8d,0x05\\n.long avx2-.-4\\nret\\n.byte 0,0,0,0,0,0\\n.fill 80,1,0xcc\\n\"); void *fetch(void);\n";
+    for (name, before) in [
+        // Behind the end of a function, and in one that nothing gives an end.
+        ("swallowed", "__asm__(\".text\\n.type before,@function\\nbefore: ret\\n.size before,.-before"),
+        ("swallowed-in", "__asm__(\".text\\n.type before,@function\\nbefore: ret"),
+    ] {
+        refused_in(
+            name,
+            &with_have(&format!("{before}{asm}"), "void *(*volatile go)(void) = fetch; if (argc > 3) ((fn *)go())(a);"),
+            &["hidden_address"],
+            false,
+            &[PIE],
+        );
+    }
 }
 
 /// The function that names it can be entered behind its test.
@@ -495,9 +515,9 @@ fn run_into_from_the_code_before() {
 /// run into it.
 #[test]
 fn run_into_from_inside_an_instruction() {
-    // `mov $0x90909090,%ebx` and `ret`; its last three bytes are `nop`s, and so is what follows.
+    // `mov $0x90909090,%ebx`: its last three bytes are `nop`s.
     let src = format!(
-        "{HAVE}__asm__(\".text\\n.type before,@function\\nbefore: jmp 1f+2\\n.size before,.-before\\nret\\n1: .byte 0xbb,0x90,0x90,0x90,0xb8\\n.type target,@function\\ntarget: vpaddd %ymm0,%ymm0,%ymm0\\nret\\n.size target,.-target\\n\"); void before(void); void target(void);\n"
+        "{HAVE}__asm__(\".text\\n.type before,@function\\nbefore: jmp 1f+2\\n.size before,.-before\\nret\\n1: .byte 0xbb,0x90,0x90,0x90,0x90\\n.type target,@function\\ntarget: vpaddd %ymm0,%ymm0,%ymm0\\nret\\n.size target,.-target\\n\"); void before(void); void target(void);\n"
     ) + "NI static void init(struct ops *o) { o->f = base; have = has_avx2(); if (have) { BRANCH; o->g = (fn *)target; o->f = avx2; } }"
         + &main_with("if (argc > 3) before(); if (have) o->g(a);");
     for (label, f) in build("inside-before", &src, false, &[PIE], false) {

@@ -565,8 +565,8 @@ pub fn analyze(
     let needs: Vec<Need> = sites.iter().map(|(_, s)| s.need).collect();
     let proof = match refs {
         Some(r) => {
-            let unread = level2::Unread { invalid: &invalid, reached: !unknown.is_empty() || a.walk_cut };
-            level2::solve(r, e, b, &fs, &needs, &resolvers.keys().copied().collect(), &unread)
+            let unread = !unknown.is_empty() || a.walk_cut;
+            level2::solve(r, e, b, &fs, &needs, &resolvers.keys().copied().collect(), unread)
         }
         None => level2::Result2::default(),
     };

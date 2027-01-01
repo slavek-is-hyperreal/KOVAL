@@ -343,7 +343,7 @@ proof:
 | a word in data: a variable, a constant table, `.init_array`, the start values of thread-local data, packed relocations, 32-bit words in a fixed-address file; a GOT slot that is used in another way than by a plain load | `address_in_data` |
 | a dynamic symbol of any type in the function (`dlsym` finds it), the entry point, init and fini functions, ifunc resolvers, personality routines | `outside_entry` |
 | code of no known function that reaches or names it | `unknown_code` |
-| a 32-bit offset in the file that gives the address from the offset's own place, from an address that code takes at most 16 KiB before it, or from the start of the file, the GOT or a label that code adds something to; bytes that are not decoded for certain and would be an operand with this address; an address just beside the function; the address of a neighbour and a distance | `hidden_address` |
+| a 32-bit offset in the file that gives the address from the offset's own place, from an address that code takes at most 16 KiB before it, or from the start of the file, the GOT or a label that code adds something to; bytes that would be the operand of a `lea` or a branch with this address, where the decoding has another instruction; an address just beside the function; the address of a neighbour and a distance | `hidden_address` |
 | a way in behind the function's start. What the function tests itself does not count then either | `inner_address` |
 | the whole file: the program runs into bytes that do not decode, relocations of an unusual kind, exception tables that cannot be read, code that adds something unknown to the address of a function or asks where it is (`call` to the next instruction) | `not_complete` |
 
@@ -359,8 +359,8 @@ What it assumes, beside the assumptions of the first proof: a program does not
 get addresses of its own code from outside (by reading its file, its memory map
 or an input); it does not compute the address of one function from the address
 of another through memory, or from a base that lies further away than the table
-says; instructions in the middle of a known function are not hidden between data
-that decodes as other instructions; all cores can do the same.
+says; it is not moved to a lesser processor while it runs, and all cores can do
+the same.
 
 KOVAL's server does not accept this kind of evidence yet: in a build's scan
 these sites stay `unknown`, with the code `unknown_evidence`.

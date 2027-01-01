@@ -123,6 +123,7 @@ mutate origin-table-relative $O 'if bases.contains(&to.wrapping_sub(v)) {' 'if b
 mutate origin-table-inside $O 'if other.is_some() {' 'if other.is_some() && at == 0 {'
 mutate origin-file-start $O 'filter(|a| *a >= image && *a - image < headers)' 'filter(|a| *a == 1)'
 mutate origin-got-offset $O 's.name.starts_with(".got") || s.name == ".text")' 's.name == ".text")'
-mutate origin-hidden-bytes $O 'if is(to) && !padding && !self.explained(to, at) {' 'if is(to) && !padding && !self.explained(to, at) && at == 0 {'
+mutate origin-hidden-bytes $O $'if is(to) && !self.explained(to, at) {\n                        refuse(to, No::Hidden, at);' 'if is(to) && !self.explained(to, at) {'
+mutate origin-mask $O '            | Mnemonic::Neg' '            | Mnemonic::And | Mnemonic::Neg'
 mutate origin-kinds-apart analyze.rs '(GuardState::Guarded, "address_origin"),' '(GuardState::Guarded, ""),'
 exit $fail

@@ -116,14 +116,14 @@ fn ends(x: &Instruction) -> bool {
     ) || matches!(x.mnemonic(), Mnemonic::Int3 | Mnemonic::Hlt)
 }
 
-/// Instructions whose result is not their input any more.
+/// Instructions whose result is another address than their input. Not the
+/// masks with which compilers write "this or 0" without a branch.
 fn computes(m: Mnemonic) -> bool {
     matches!(
         m,
         Mnemonic::Add
             | Mnemonic::Sub
             | Mnemonic::Lea
-            | Mnemonic::And
             | Mnemonic::Or
             | Mnemonic::Adc
             | Mnemonic::Sbb
@@ -136,12 +136,15 @@ fn computes(m: Mnemonic) -> bool {
     )
 }
 
-/// What the caller knows about the bytes of the file that were not read.
-pub struct Unread<'a> {
-    /// Places that do not decode, in order.
-    pub invalid: &'a [u64],
-    /// Control flow reaches some of them, or not everything was followed.
-    pub reached: bool,
+/// After these bytes come the 4 of a distance from the instruction's end:
+/// `lea r, [rip + d]`, `call`, `jmp`, `jcc` and `xbegin`.
+fn operand(before: &[u8]) -> bool {
+    match before {
+        [.., 0x8d, m] if m & 0xc7 == 0x05 => true,
+        [.., 0x0f, c] if c & 0xf0 == 0x80 => true,
+        [.., 0xc7, 0xf8] | [.., 0xe8 | 0xe9] => true,
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,6 +200,15 @@ struct Word {
     at: u64,
 }
 
+/// What the tables for exceptions say.
+#[derive(Default)]
+struct Unwound {
+    /// (landing pad, the start of the function whose calls lead there).
+    pads: Vec<(u64, u64)>,
+    /// Personality routines.
+    entered: Vec<u64>,
+}
+
 /// What code computes from addresses in code.
 #[derive(Default)]
 struct Computed {
@@ -224,8 +236,9 @@ pub(super) struct Origins {
 }
 
 impl Solver<'_> {
-    /// Runs the proof for the units of `wanted`.
-    pub(super) fn origins(&self, wanted: &BTreeSet<usize>, unread: &Unread) -> Origins {
+    /// Runs the proof for the units of `wanted`. `unread`: control flow reaches
+    /// bytes that do not decode, or not all of it was followed.
+    pub(super) fn origins(&self, wanted: &BTreeSet<usize>, unread: bool) -> Origins {
         let mut o = Origins {
             graph: Graph { edges: HashMap::new(), refused: HashMap::new(), entry: HashMap::new() },
             incoming: HashMap::new(),
@@ -244,23 +257,23 @@ impl Solver<'_> {
         o
     }
 
-    fn find(&self, wanted: &BTreeSet<usize>, unread: &Unread, g: &mut Graph) -> Result<(), Incomplete> {
-        if unread.reached {
+    fn find(&self, wanted: &BTreeSet<usize>, unread: bool, g: &mut Graph) -> Result<(), Incomplete> {
+        if unread {
             return Err(Incomplete::Undecoded);
         }
         let words = self.words()?;
-        let (pads, entered) = self.unwinding()?;
+        let unwound = self.unwinding()?;
         if let Some(at) = self.seen.here {
             return Err(Incomplete::Computed(at));
         }
-        let computed = self.computed()?;
-        let outside = self.outside(&entered);
+        let computed = self.computed(&words)?;
+        let outside = self.outside(&unwound.entered);
         let mut todo: Vec<usize> = wanted.iter().copied().collect();
         while let Some(u) = todo.pop() {
             if g.edges.contains_key(&u) {
                 continue;
             }
-            let (edges, no) = self.ways(u, &words, &pads, &computed, &outside);
+            let (edges, no) = self.ways(u, &words, &unwound.pads, &computed, &outside);
             todo.extend(edges.iter().map(|e| e.from));
             g.edges.insert(u, edges);
             if let Some(no) = no {
@@ -271,7 +284,7 @@ impl Solver<'_> {
         // The bytes of the whole file, only for what would count.
         let used: BTreeSet<usize> = g.entry.iter().filter(|(_, p)| **p != 0).map(|(u, _)| *u).collect();
         if !used.is_empty() {
-            self.hidden(&used, unread, &words, &computed, g)?;
+            self.hidden(&used, &words, &computed, g)?;
             g.solve();
         }
         Ok(())
@@ -540,8 +553,7 @@ impl Solver<'_> {
 
     /// Landing pads with the function whose calls lead there, and personality
     /// routines. Unlike the first proof, this one must know them all.
-    #[allow(clippy::type_complexity)]
-    fn unwinding(&self) -> Result<(Vec<(u64, u64)>, Vec<u64>), Incomplete> {
+    fn unwinding(&self) -> Result<Unwound, Incomplete> {
         let (e, b) = (self.file.elf, self.file.bytes);
         let Some(s) = e.section(".eh_frame") else {
             return Ok(Default::default());
@@ -550,13 +562,13 @@ impl Solver<'_> {
         let mut eh = EhFrame::new(e.data(b, s), LittleEndian);
         eh.set_address_size(8);
         let bases = BaseAddresses::default().set_eh_frame(s.addr).set_text(at(".text")).set_got(at(".got"));
-        let (mut pads, mut entered) = (Vec::new(), Vec::new());
+        let mut u = Unwound::default();
         let mut entries = eh.entries(&bases);
         let bad = |_| Incomplete::Unwind;
         while let Some(x) = entries.next().map_err(bad)? {
             let p = match x {
                 CieOrFde::Cie(c) => {
-                    entered.extend(c.personality().and_then(|p| match p {
+                    u.entered.extend(c.personality().and_then(|p| match p {
                         Pointer::Direct(a) => Some(a),
                         // A slot in data: found there.
                         Pointer::Indirect(_) => None,
@@ -573,16 +585,17 @@ impl Solver<'_> {
             };
             let mut of = BTreeMap::new();
             table.and_then(|t| lsda(t, f.initial_address(), &mut of)).ok_or(Incomplete::Unwind)?;
-            pads.extend(of.into_keys().map(|p| (p, f.initial_address())));
+            u.pads.extend(of.into_keys().map(|p| (p, f.initial_address())));
         }
-        pads.sort_unstable();
-        Ok((pads, entered))
+        u.pads.sort_unstable();
+        Ok(u)
     }
 
     /// Code that computes with an address in code. Followed in a straight
     /// line, from where the address is taken to where the register is lost.
-    fn computed(&self) -> Result<Computed, Incomplete> {
+    fn computed(&self, words: &[Word]) -> Result<Computed, Incomplete> {
         let f = &self.file;
+        let places: HashSet<u64> = words.iter().map(|w| w.at).collect();
         let mut c = Computed::default();
         let mut info = InstructionInfoFactory::new();
         for r in self.code.iter().filter(|r| r.kind == Use::Take) {
@@ -592,8 +605,8 @@ impl Solver<'_> {
             };
             let Some(o) = f.elf.vaddr_to_off(r.ip) else { continue };
             let Some(b) = f.bytes.get(o..f.bytes.len().min(o + (end - r.ip) as usize)) else { continue };
-            // Of another function, and not of this one or of data in code.
-            let foreign = f.func_at(r.to).is_some_and(|i| self.unit_of_ref(r) != Some(f.unit_of[i]));
+            // Another function, and not a place in this one or data in code.
+            let foreign = f.func_at(r.to).is_some_and(|i| f.fs[i].start == r.to && self.unit_of_ref(r) != Some(f.unit_of[i]));
             let mut held: BTreeMap<Register, u64> = BTreeMap::new();
             for (i, x) in Decoder::with_ip(64, b, r.ip, DecoderOptions::NONE).iter().enumerate() {
                 if x.is_invalid() {
@@ -601,6 +614,12 @@ impl Solver<'_> {
                 }
                 let d = x.op0_register().full_register();
                 if i == 0 {
+                    // A number loaded from constant data that only looks like
+                    // an address: no relocation makes it one.
+                    let loaded = x.is_ip_rel_memory_operand() && x.mnemonic() != Mnemonic::Lea;
+                    if loaded && !places.contains(&x.ip_rel_memory_address()) {
+                        break;
+                    }
                     // The address is a number that is added to a register.
                     let lea = x.memory_index() != Register::None || !matches!(x.memory_base(), Register::None | Register::RIP);
                     if computes(x.mnemonic()) && (x.mnemonic() != Mnemonic::Lea || lea) {
@@ -701,7 +720,6 @@ impl Solver<'_> {
     fn hidden(
         &self,
         used: &BTreeSet<usize>,
-        unread: &Unread,
         words: &[Word],
         computed: &Computed,
         g: &mut Graph,
@@ -741,8 +759,6 @@ impl Solver<'_> {
                 .map(|s| s.addr)
                 .filter(|a| bases.contains(a)),
         );
-        // Functions whose bytes are not all instructions.
-        let unsure: BTreeSet<usize> = unread.invalid.iter().filter_map(|a| f.func_at(*a)).collect();
         let mut pairs = 0u64;
         for (s, d) in self.contents() {
             let code = s.flags & elf::SHF_EXECINSTR != 0;
@@ -758,16 +774,12 @@ impl Solver<'_> {
                 if fixed && is(v) && !(code && self.explained(v, at)) {
                     refuse(v, No::Hidden, at);
                 }
-                if code && f.func_at(at).is_none_or(|i| unsure.contains(&i)) {
-                    // Inside the long nops that stand between functions.
-                    let padding = matches!(v, 0 | 0x80 | 0x84 | 0x801f | 0x841f)
-                        && d[i.saturating_sub(5)..i + 1].windows(2).any(|n| n == [0x0f, 0x1f]);
-                    // The end of the instruction is up to 4 bytes behind it.
-                    for more in [0, 1, 2, 4] {
-                        let to = at.wrapping_add(4 + more).wrapping_add(v);
-                        if is(to) && !padding && !self.explained(to, at) {
-                            refuse(to, No::Hidden, at);
-                        }
+                // Wherever the decoding may have gone wrong: the operand of an
+                // instruction that takes an address or goes there.
+                if code && operand(&d[..i]) {
+                    let to = at.wrapping_add(4).wrapping_add(v);
+                    if is(to) && !self.explained(to, at) {
+                        refuse(to, No::Hidden, at);
                     }
                 }
                 // Words of tables are aligned; 0 is the base itself.

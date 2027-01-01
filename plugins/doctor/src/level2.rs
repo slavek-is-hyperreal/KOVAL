@@ -32,7 +32,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
 
 mod origin;
-pub use origin::Unread;
 
 /// More functions than this involved in feature tests: give up.
 const MAX_UNITS: usize = 20_000;
@@ -676,7 +675,8 @@ fn range(v: &[Ref], lo: u64, hi: u64) -> &[Ref] {
 
 /// Proves guards for `needs`. `resolvers`: the functions that are ifunc
 /// resolvers (their returned pointers are calls made with what is proven on
-/// the path that returns each).
+/// the path that returns each). `unread`: the program runs into bytes that do
+/// not decode, or not all its branches were followed.
 pub fn solve(
     c: Collector,
     e: &Elf,
@@ -684,7 +684,7 @@ pub fn solve(
     fs: &[Func],
     needs: &[Need],
     resolvers: &BTreeSet<usize>,
-    unread: &Unread,
+    unread: bool,
 ) -> Result2 {
     let mut none = Result2 {
         verdicts: needs.iter().map(|_| None).collect(),
@@ -1730,7 +1730,7 @@ impl<'a> Solver<'a> {
     }
 
     /// The second proof, for what the first one left because of a pointer.
-    fn second(&self, needs: &[Need], unread: &Unread, r: &mut Result2) {
+    fn second(&self, needs: &[Need], unread: bool, r: &mut Result2) {
         let asked = |v: &Option<Rc<Verdict>>| v.as_deref().is_some_and(origin::applies);
         let wanted: BTreeSet<usize> = needs
             .iter()
