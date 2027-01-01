@@ -328,3 +328,14 @@ fn a_wrong_call_asks_the_server_for_nothing_else() {
     }
     assert!(asked.lock().unwrap().iter().all(|a| a.0 == "GET /plugins"), "{asked:?}");
 }
+
+/// What the plugin is to blame for does not get better by asking again.
+#[test]
+fn an_error_of_the_plugin_is_no_fault_to_wait_for() {
+    for (status, code) in [("502 Bad Gateway", "KV-X0001"), ("501 Not Implemented", "KV-X0002")] {
+        let (s, _) = server(vec![("GET /plugins/swarog", status, json!({"schema": 1, "code": code, "message": "no", "plugin": "swarog"})), ("GET /plugins", "200 OK", in_use())]);
+        let o = koval(&["--json", "plugin", "call", "swarog", "instructions", "--filter", "cpu=x"], &s, "en");
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|_| serde_json::from_slice(&o.stderr).unwrap());
+        assert_eq!((o.status.code(), &v["code"], &v["retryable"]), (Some(2), &json!(code), &json!(false)), "{v}");
+    }
+}

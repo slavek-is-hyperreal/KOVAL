@@ -146,6 +146,15 @@ fn a_report_is_given_without_asking_the_scanner() {
     let hit = b.builds();
     assert_eq!(b.ask("GET", &format!("/plugins/doctor/api/report/{hit}")).0, StatusCode::OK);
     assert_eq!(b.booted().len(), 2, "nothing was started");
+    // A script beside it: nobody has read that.
+    let program = std::fs::read(b.program(0)).unwrap();
+    b.koval_toml("[swarog]\nenable = \"scan\"\n");
+    b.gives(3, &[(ANSWER_FILE, DONE.as_bytes()), ("prog", &program), ("run.sh", b"#!/bin/sh\n")], "0");
+    b.says(4, &b.honest(0));
+    let id = b.builds();
+    assert_eq!(b.record(&id)["isa_scan"]["status"], "incomplete");
+    let report: Value = serde_json::from_str(&b.ask("GET", &format!("/plugins/doctor/api/report/{id}")).1).unwrap();
+    assert_eq!((&report["complete"], &report["items"][1]), (&json!(false), &json!({"file": "run.sh", "verdict": "not_read"})), "{report}");
 }
 
 /// Whatever a scanner does instead of answering: the build fails, also where the

@@ -97,6 +97,10 @@ msgid "reading about plugins"
 msgstr "odczyt informacji o wtyczkach"
 
 #: formats/log/src/tell.rs
+msgid "asking a plugin"
+msgstr "pytanie do wtyczki"
+
+#: formats/log/src/tell.rs
 msgid "importing a plugin"
 msgstr "wczytanie wtyczki"
 

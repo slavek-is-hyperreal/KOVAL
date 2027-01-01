@@ -328,6 +328,20 @@ async fn the_log_names_who_called_what() {
     let all = a.n.lines("access");
     assert!(all.iter().all(|l| l.action.as_deref() == Some("plugin.action")), "{all:?}");
     assert!(all.iter().all(|l| l.digest.is_some() && l.version.as_deref() == Some("0.1.0")));
+    // Whose build it is sees that an administrator asked; who asked for a build
+    // of somebody else sees no more than that they asked.
+    let said = |v: &Value| -> Vec<String> {
+        let all = v["events"].as_array().unwrap().iter().filter(|l| l["action"] == "plugin.action");
+        all.flat_map(|l| {
+            let t = koval_log::tell::tell(&serde_json::from_value(l.clone()).unwrap(), koval_log::tell::View::Own);
+            ["en", "pl"].map(|lang| koval_lang::Lang::find(lang).unwrap()).map(|lang| format!("{}: {}", t.who.show(lang), t.what.show(lang)))
+        })
+        .collect()
+    };
+    let (olas, evas) = (said(&a.get(&format!("/build/{job}/events"), &ola).await.json()), said(&a.get("/events", &eva).await.json()));
+    assert!(olas.contains(&"an administrator: request allowed: the address report of the plugin doctor 0.1.0".to_string()), "{olas:?}");
+    assert!(evas.contains(&"you: request allowed: asking a plugin".to_string()) && !format!("{evas:?}").contains(&job), "{evas:?}");
+    assert!(!format!("{olas:?}{evas:?}").contains("plugin.action"), "{olas:?} {evas:?}");
 }
 
 /// Reports of others' builds count for `reading` like their logs; one's own,

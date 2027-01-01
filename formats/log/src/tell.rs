@@ -104,6 +104,7 @@ fn action(word: &str) -> Text {
         "account.read" => text!("reading accounts"),
         "account.block" => text!("blocking an account"),
         "plugin.read" => text!("reading about plugins"),
+        "plugin.action" => text!("asking a plugin"),
         "plugin.import" => text!("importing a plugin"),
         "plugin.stop" => text!("disabling a plugin"),
         "plugin.authorize" => text!("authorizing a plugin"),

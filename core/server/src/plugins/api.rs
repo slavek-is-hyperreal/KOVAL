@@ -65,7 +65,8 @@ pub enum Missing {
 
 /// What the scanner with this digest returned for a build, out of the record
 /// that was decided on and signed (`build_metadata`), and whether it is all:
-/// every file was read in full, and every finding is listed.
+/// every file that can be run or unpacked was read in full, and every finding
+/// is listed.
 ///
 /// `report` has a row for each file, `findings` the instructions that the
 /// target lacks, of each file the first [`schema::scan::LIST_MAX`].
@@ -118,7 +119,8 @@ pub fn recorded(metadata: &Value, digest: &str) -> Result<(Value, bool), Missing
         whole = false;
         report.push(json!({"file": left["file"], "verdict": "left_out"}));
     }
-    whole &= number(&swarog["unread"]["total"]) == 0;
+    // Those that can be run or unpacked; a header needs no scanner.
+    whole &= number(&swarog["unread"]["notable"]) == 0;
     report.extend(list(&swarog["unread"]["files"]).iter().map(|u| json!({"file": u["file"], "verdict": "not_read"})));
     Ok((json!({"report": report, "findings": findings}), whole))
 }
@@ -429,17 +431,47 @@ mod tests {
         assert!(s.contains("b\\nc") && s.contains("1.5"));
     }
 
+    /// Of the types that the worker writes, so that a field which gets another
+    /// name there cannot turn a finding into silence here.
     fn metadata() -> Value {
-        let scan = |file: &str, outside: u64, listed: usize| {
-            let v: Vec<Value> = (0..listed).map(|n| json!({"address": format!("{n:#x}"), "instruction": "vpaddd", "needs": ["avx2"], "function": null})).collect();
-            json!({"file": file, "instructions": 100, "outside": outside, "violations": v, "undecodable_reached": 0})
+        use crate::isaguard::{GuardedFile, UnprovenFile};
+        use schema::scan::{Counts, ScanResult, Violation};
+        let one = |n: u64| Violation { address: format!("{n:#x}"), instruction: "vpaddd".into(), needs: vec!["avx2".into()], function: None, guard: None, reason: None, origin: Default::default(), count: 1 };
+        let scan = |file: &str, outside: u64| ScanResult { file: file.into(), instructions: 100, outside, violations: (0..outside).map(one).collect(), ..Default::default() };
+        let counts = |all: &[(&str, u64)]| all.iter().map(|(k, n)| (k.to_string(), *n)).collect::<Counts>();
+        let meta = crate::swarog::Metadata {
+            policy: crate::swarog::parse_policy("[swarog]\nenable = \"scan\"\n").unwrap(),
+            applied: false,
+            decision: String::new(),
+            plugin: None,
+            package: None,
+            target_cpu: "x86-64".into(),
+            target_features: vec![],
+            scan: vec![scan("clean", 0), scan("guarded", 2), scan("bad", 3)],
+            scanned_by: Some(crate::plugins::scan::ScannedBy { id: "doctor".into(), version: "0.1.0".into(), digest: "d1".into() }),
+            scan_without_swarog: None,
+            guest_report: None,
+            exceptions: vec![],
+            guarded: vec![GuardedFile { file: "guarded".into(), instructions: 2, by_needs: counts(&[("avx2", 2)]), tests: vec![] }],
+            unproven: vec![UnprovenFile { file: "bad".into(), unguarded: counts(&[("avx2", 1)]), unknown: counts(&[("avx2", 1), ("fma", 1)]), reasons: Default::default() }],
+            hint: None,
+            left_out: vec![],
+            rebuild_failed: None,
+            warnings: vec![],
+            unread: Default::default(),
+            scan_broken: false,
+            not_checked: None,
         };
-        json!({"schema": 1, "swarog": {
-            "scanned_by": {"id": "doctor", "version": "0.1.0", "digest": "d1"},
-            "scan": [scan("clean", 0, 0), scan("guarded", 2, 2), scan("bad", 3, 3)],
-            "guarded": [{"file": "guarded", "instructions": 2}],
-            "unproven": [{"file": "bad", "unguarded": {"avx2": 1}, "unknown": {"avx2": 1, "fma": 1}}],
-            "unread": {"total": 0, "files": []}}})
+        json!({"schema": 1, "swarog": meta})
+    }
+
+    /// The same record with one part of it in place of its own, of its own type.
+    fn with(part: &str, value: impl serde::Serialize) -> impl Fn(&mut Value) {
+        let (part, value) = (part.to_string(), json!(value));
+        move |m| {
+            assert!(part == "left_out" || m["swarog"].get(&part).is_some(), "{part}");
+            m["swarog"][&part] = value.clone();
+        }
     }
 
     #[test]
@@ -457,10 +489,25 @@ mod tests {
         };
         change(&|m| m["isa_scan"] = json!({"status": "not_run"}));
         change(&|m| m["swarog"]["scan"][2]["outside"] = json!(30));
-        assert!(change(&|m| m["swarog"]["scan"][0]["undecodable_reached"] = json!(1)).starts_with("clean=incomplete"));
-        assert!(change(&|m| m["swarog"]["scan"][0]["walk_cut"] = json!(true)).starts_with("clean=incomplete"));
-        assert!(change(&|m| m["swarog"]["unread"] = json!({"total": 1, "files": [{"file": "run.sh"}]})).ends_with("run.sh=not_read"));
-        assert!(change(&|m| m["swarog"]["left_out"] = json!([{"file": "lib/a.a"}])).ends_with("lib/a.a=left_out"));
+        let scan = |s: schema::scan::ScanResult| with("scan", vec![schema::scan::ScanResult { file: "x".into(), ..s }]);
+        assert_eq!(change(&scan(schema::scan::ScanResult { undecodable_reached: 1, ..Default::default() })), "x=incomplete");
+        assert_eq!(change(&scan(schema::scan::ScanResult { walk_cut: true, ..Default::default() })), "x=incomplete");
+        let left = |file: &str| with("left_out", vec![crate::leftout::LeftOut { file: file.into(), instructions: 0, reason: String::new() }]);
+        assert!(change(&left("lib/a.a")).ends_with("lib/a.a=left_out"));
+        let unread = |kind: crate::unread::Kind, notable: u64| {
+            let file = crate::unread::UnreadFile { file: "other".into(), kind, reason: String::new() };
+            with("unread", crate::unread::Unread { total: 1, notable, by_kind: Default::default(), files: vec![file] })
+        };
+        assert!(change(&unread(crate::unread::Kind::Script, 1)).ends_with("other=not_read"));
+        // A header is named, and nobody misses a scan of it.
+        let mut m = metadata();
+        unread(crate::unread::Kind::Header, 0)(&mut m);
+        let (doc, whole) = recorded(&m, "d1").unwrap();
+        assert!(whole && verdicts(&doc).ends_with("other=not_read"));
+        // What was taken out is not "fits", also when it was scanned.
+        let mut m = metadata();
+        left("bad")(&mut m);
+        assert!(verdicts(&recorded(&m, "d1").unwrap().0).ends_with("bad=left_out"));
     }
 
     #[test]

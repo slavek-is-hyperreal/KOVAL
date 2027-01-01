@@ -51,7 +51,8 @@ name that stands twice or an unknown role is an error with its line, never a gue
   things, `:all` everybody's. `GET /whoami` shows the actions a request really has.
 - **An action of a plugin** can stand there too, without a scope: `"doctor.report.read"`, beside `plugin.read`, which every address of a
   plugin needs ([api.md](api.md#the-interface-of-a-plugin)). It counts only while a plugin that has it is enabled; the server cannot tell at its start
-  and says so for each. The three built-in roles get such actions from the administrator who consents to the plugin, and only there.
+  and says so for each. Through a program with a lower ceiling than `koval-admin` only what was also given to a built-in role within that ceiling counts.
+  The three built-in roles get such actions from the administrator who consents to the plugin, and only there.
 - **Things of others stand apart.** `:all` counts only at the addresses under `/admin/`
   ([api.md](api.md#things-of-others-admin)) and in `koval` only with `--all`. Everywhere else an administrator, too, sees
   and touches only their own things. Someone with the role `auditor` above reads the status and the log of every build,
