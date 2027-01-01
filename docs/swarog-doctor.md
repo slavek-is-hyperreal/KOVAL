@@ -355,18 +355,23 @@ the table: in a file without symbols nothing says where a table ends), an
 address that is taken before the test and chosen after it (`cmov`), flags that
 are themselves in a heap object.
 
-What it assumes, beside the assumptions of the first proof: a program does not
-get addresses of its own code from outside (by reading its file, its memory map
-or an input); it does not compute the address of one function from the address
-of another through memory, in vector registers or across a jump (such
-arithmetic is followed in a straight line only), or from a base that lies
-further away than the table says, nor the address of a flag from an offset; `and`
-of two registers means "this address or 0" and `xor` with `or` and a test a
-comparison, as compilers write them without a branch; an address is not taken
-apart and put together again, and one whose low byte was overwritten before a
-`ret` or a call is not meant; a table of offsets ends where code names the next address; bytes that are not decoded do not hold
-a short jump (one byte of distance) into a function, or a way into its middle; it is not moved to a lesser processor while it runs, and all cores can do
-the same.
+What it assumes, beside the assumptions of the first proof:
+
+- A program does not get addresses of its own code from outside: by reading its
+  file, its memory map or an input.
+- It does not compute the address of one function from the address of another
+  through memory, in vector registers or across a jump. Such arithmetic is
+  followed in a straight line only.
+- Some uses mean what compilers mean by them: `and` of two registers is "this
+  address or 0"; `xor`, then `or` and a test, is a comparison; a register whose
+  low byte was overwritten before a `ret` or a call is dead. An address is not
+  taken apart and put together again.
+- Offsets lie at most 16 KiB behind their base, a table of them ends where code
+  names the next address, and none leads to a flag.
+- Bytes that are not decoded do not hold a short jump (one byte of distance)
+  into a function, or a way into its middle.
+- The program is not moved to a lesser processor while it runs, and all cores
+  can do the same.
 
 KOVAL's server does not accept this kind of evidence yet: in a build's scan
 these sites stay `unknown`, with the code `unknown_evidence`.
