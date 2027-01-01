@@ -92,6 +92,30 @@ koval token restore 2   # unblock
 
 ---
 
+## 3d. Asking for a Role
+
+Signed in, but every command ends with `KV-A0003`? Then nobody has given you a role here.
+
+```bash
+koval access                                  # your number, and whether a request of yours waits
+koval access request                          # asks for the invitation password of an administrator, at the terminal
+koval access request --password-file FILE     # the same for a program; - is standard input
+```
+The password works once and gives no right: the administrators see your request with your number. Five wrong ones within a day, and none is looked at until the day is over. With `--json`, `details.reason` has the word of the server ([api.md](api.md#requests-for-access)).
+
+For administrators:
+
+```bash
+koval admin access invite --label "for Eve"   # a password for one person, good for seven days, shown only now
+koval admin access invitations                # all of them, without their passwords
+koval admin access withdraw 7
+koval admin access requests                   # who asks, each with the line for the role file
+koval admin access close 4                    # dealt with; it gives nothing
+```
+**KOVAL gives no role by itself.** Root writes the line, with a role in it, into the role file on the server and loads it ([roles.md](roles.md#somebody-asks-for-access)); without a role file the role is given at the identity provider. Name and address in a request were typed by a stranger: `--json` has them only with `--foreign`.
+
+---
+
 ## 3c. This Computer as Your Second Factor
 
 What it is for and how it goes: [second-factor.md](second-factor.md).
@@ -596,6 +620,11 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `act wait` | `<number> [--timeout <s>]` | Waits for its end; exit 0, 5, 12, 1 or 13. |
 | `token list` | *(none)* | Lists the users and service accounts, blocked ones too, and a live break-glass token (admin). |
 | `token restore` | `<id>` | Unblocks an account blocked by `token delete` (admin). |
+| `access` | *(none)* | Your number at the identity provider, whether you have a role here, and whether a request of yours waits. |
+| `access request` | `[--password-file <file>]` | Asks for a role with an invitation password, typed at the terminal or read from a file (`-`: standard input). |
+| `admin access requests`, `close` | `[--foreign]`, `<id>` | Who asks for a role, with the line for the role file; puts a request away. |
+| `admin access invite` | `[--label <text>]` | Makes an invitation password, shown once. |
+| `admin access invitations`, `withdraw` | *(none)*, `<id>` | Lists the invitations; ends an open one. |
 | `token delete` | `<id>` | Blocks an account, or ends a break-glass token (admin). Of an administrator with an added computer: `act ask admin.lock <id>` ([second-factor.md](second-factor.md#for-the-administrator)). |
 | `job list` | `[--all]` | Lists the last 50 jobs of the caller; `--all` (admin) lists every user's. |
 | `build` | the options of `plan`, `[--wait] [--output <dir>] [--log]` | Starts a build; `--wait` follows it, `--output` also downloads the result. |
@@ -633,6 +662,7 @@ Global options on every command: `--json`, `--color <auto|always|never>`, `--no-
 | `guard check` | the options of `plan` | Compares a project with the known advisories; exit 5 when a build would be refused. |
 | `guard alerts` | `[--closed] [--all]` | Known advisories in what was built earlier. |
 | `guard allow` | `<project> --advisory <id> --part <name@version> --until <date> --reason <text> [--package <name>] [--binary <name>] [--all]` | Accepts one advisory for a time, at most 90 days. |
+| `guard parts` | `<job_id> [--all]` | Every part of a build that Guard found, and where it comes from. |
 | `guard allowed` | `[--all]` | What is accepted now. |
 | `guard disallow` | `<id> [--all]` | Ends an exception. |
 | `schema` | `[--commands] [--errors] [--output <type>]` | Machine-readable description of the CLI. |
