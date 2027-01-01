@@ -214,7 +214,7 @@ Works and is tested there; comes with `v0.1.0`.
 - **The report of a build** in the panel and `koval`, in English and Polish.
 - **Installer with a one-time code:** the new computer asks for a code that a signed-in person makes on another device (`install.md`).
 - **More C and C++ projects build as they are:** a project in a subfolder (`[c] source_dir`), programs of CMake projects find their own libraries, git works inside the build.
-- **Administrators apart:** things of others only under `/admin` and with `--all` in `koval`; the ordinary routes show only one's own (`api.md`). The panel shows builds of others only through Guard and the event log yet.
+- **Administrators apart:** things of others only under `/admin` and with `--all` in `koval`; the ordinary routes show only one's own (`api.md`). The panel has them under More, on a screen of their own; reading a log there takes a press and is written down.
 - **Suggested build options:** when a C or C++ build fails, KOVAL works out from the project's own files which options may help, and `koval` prints the command. The panel shows them in the report of a build.
 - **Event log, writing:** the server writes down who did what, with a check of the files (`server admin log check`, `log.md`). While it cannot be written, no new job starts.
 - **Event log, reading:** `koval log` and the panel show everybody their own lines and the story of their builds; administrators see everybody's (`koval log --all`, `log.md`).
@@ -245,7 +245,7 @@ Works and is tested there; comes with `v0.1.0`.
 1. The emergency command on the server itself, clearly marked, with its page: **in the development branch**.
 2. KOVAL's own second factor: a computer's key and a phone code work **in the development branch**; that an administrator's ordinary work needs it is the last step.
 3. The panel as part of the installation: **in the development branch**.
-4. In the panel and in `koval`: plugins, confirming, access requests, suggested options: **in the development branch**. Other people's builds in the panel are missing.
+4. In the panel and in `koval`: plugins, confirming, access requests, suggested options, builds of others: **in the development branch**.
 5. C and C++ as a package of their own: **in the development branch**.
 6. Notices that each administrator chooses, Rust as a package, a toy language made from the guide alone, the server's messages in one form: **in the development branch**, the toy language too.
 7. The doctor in a machine of its own, then SWARog as a file of its own: **in the development branch**.
