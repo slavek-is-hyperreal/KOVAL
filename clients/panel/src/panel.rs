@@ -20,7 +20,7 @@ use crate::api::{Koval, Oxiterm};
 use crate::view::{self, patch, LogTail, Patch};
 use koval_client::oidc::{self, DeviceAuthorization, DevicePoll, OidcSettings, StoredSession};
 use koval_client::client::Signer;
-use koval_client::{ErrorCode, KovalError};
+use koval_client::{ErrorCode, JobStatusView, KovalError};
 use schema::{AuthConfigResponse, JobSummary};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -110,6 +110,8 @@ struct Inner {
     jobs: Vec<JobSummary>,
     /// The build on screen; `None` is the list.
     open: Option<JobSummary>,
+    /// Its last status, for its words in the other language.
+    facts: Option<JobStatusView>,
     /// Counts the user's actions: a late answer must not change a screen they have left.
     nav: u64,
     account: account::State,
@@ -359,6 +361,10 @@ impl Panel {
         let i = s.inner.lock().unwrap();
         p.extend(view::builds(&i.jobs, now(), i.account.lang()));
         p.extend(acts::attention(&i));
+        if let (Some(_), Some(st)) = (&i.open, &i.facts) {
+            p.extend(patch! { "d_error" => view::error(st, i.account.lang()) });
+            p.extend(guard::facts(st, i.account.lang()));
+        }
         p
     }
 
@@ -623,9 +629,11 @@ impl Panel {
 
     async fn status_patch(&self, s: &Session, job: &JobSummary) -> Res<(Patch, bool)> {
         let st = self.koval.status(&job.id, &self.token(s).await?).await?;
-        let mut p = view::build(job, &st, now());
-        p.extend(guard::facts(&st, s.inner.lock().unwrap().account.lang()));
+        let l = s.inner.lock().unwrap().account.lang();
+        let mut p = view::build(job, &st, now(), l);
+        p.extend(guard::facts(&st, l));
         let done = view::is_final(&st.status.status);
+        s.inner.lock().unwrap().facts = Some(st);
         if done {
             p.extend(patch! { "cancel" => "" });
         } else {

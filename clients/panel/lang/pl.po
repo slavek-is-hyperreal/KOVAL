@@ -1887,6 +1887,10 @@ msgid "! BLOCKED: an administrator blocked the plugin {name} {version}, which to
 msgstr "! ZABLOKOWANA wtyczka: administrator zablokował {name} {version}, która brała udział w tym budowaniu. Powód: {reason}. Program dostaniesz tylko przez: koval job download {job} --accept-blocked"
 
 #: clients/panel/src/panel/report.rs
+msgid "It ended with this message:"
+msgstr "Zakończyło się z takim komunikatem:"
+
+#: clients/panel/src/panel/report.rs
 msgid "KOVAL recorded nothing more about this build. That says nothing good and nothing bad."
 msgstr "KOVAL nie zapisał o tym budowaniu nic więcej. To nie jest ani dobra, ani zła wiadomość."
 
@@ -1975,16 +1979,16 @@ msgid "Assembly inside the program: {replaced} blocks replaced, {refused} instru
 msgstr "Asembler w środku programu: zastąpione bloki {replaced}, NIEZASTĄPIONE instrukcje {refused}"
 
 #: clients/panel/src/panel/report.rs
-msgid "  ! {place}: {instruction} stays, {count} times: {why}"
-msgstr "  ! {place}: {instruction} zostaje, razy {count}: {why}"
+msgid "  ! {place}: {instruction} stays, {count} times; the build says: {why}"
+msgstr "  ! {place}: {instruction} zostaje, razy {count}; budowanie mówi: {why}"
 
 #: clients/panel/src/panel/report.rs
 msgid "  and {count} more places"
 msgstr "  i jeszcze miejsc: {count}"
 
 #: clients/panel/src/panel/report.rs
-msgid "  ! {file} was not read: {why}"
-msgstr "  ! {file} nieodczytany: {why}"
+msgid "  ! {file} was not read; the build says: {why}"
+msgstr "  ! {file} nieodczytany; budowanie mówi: {why}"
 
 #: clients/panel/src/panel/report.rs
 msgid "Accepted by an exception in koval.toml: {file}, {reason}"

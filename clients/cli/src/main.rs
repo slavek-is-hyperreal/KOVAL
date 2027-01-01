@@ -663,10 +663,10 @@ fn read_profraw_dir(dir: &str) -> Result<Vec<(String, Vec<u8>)>, KovalError> {
 }
 
 /// The error of a job that ended `failed`.
-fn job_failed(named: Named, error_msg: Option<&str>) -> KovalError {
+fn job_failed(named: Named, reason: Option<Text>) -> KovalError {
     let job = named.id;
-    let msg = error_msg.unwrap_or("build failed").to_string();
-    let code = ErrorCode::of_failed_job(&msg);
+    let msg = reason.unwrap_or_else(|| text!("build failed"));
+    let code = ErrorCode::of_failed_job(&msg.english());
     let mut failed = KovalError::new(code, text!("job {job} failed: {msg}", job, msg));
     if code == ErrorCode::BuildFailed {
         failed = failed.with_hint(text!("Read the log: koval job log {job}, then fix the project.", job = named.typed()));
@@ -675,10 +675,10 @@ fn job_failed(named: Named, error_msg: Option<&str>) -> KovalError {
 }
 
 /// [`job_failed`], with what the server suggests to build again with.
-fn with_suggestions(named: Named, error_msg: Option<&str>, metadata: Option<&serde_json::Value>) -> KovalError {
+fn with_suggestions(named: Named, view: &koval_client::JobStatusView) -> KovalError {
     let none = serde_json::Value::Null;
-    let suggested = metadata.map_or(&none, |m| &m["suggestions"]);
-    let mut failed = job_failed(named, error_msg.map(|e| suggest::without_server_text(e, suggested)));
+    let suggested = view.build_metadata.as_ref().map_or(&none, |m| &m["suggestions"]);
+    let mut failed = job_failed(named, view.reason(suggest::shown(view)));
     if let Some(lines) = suggest::block(suggested, &named.typed()) {
         let lines: String = lines.into_iter().map(|(indent, line)| format!("\n{:indent$}{line}", "")).collect();
         failed = failed.with_hint(text!("Read the log: koval job log {job}{lines}", job = named.typed(), lines));
@@ -793,7 +793,7 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, n
             }
             "failed" => {
                 finish(&spinner);
-                return Err(with_suggestions(named, view.status.error_msg.as_deref(), view.build_metadata.as_ref()));
+                return Err(with_suggestions(named, &view));
             }
             "cancelled" => {
                 finish(&spinner);
@@ -812,10 +812,10 @@ fn job_wait(connect: &dyn Fn() -> Result<ApiClient, KovalError>, r: &Renderer, n
 
 /// What the status says about a failed job: the log stream does not say why.
 /// A few attempts, so that one lost request does not blame the project.
-fn failure_reason(connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str) -> Option<String> {
+fn failure_reason(connect: &dyn Fn() -> Result<ApiClient, KovalError>, job: &str) -> Option<Text> {
     for tries in 0..4 {
         match connect().and_then(|api| api.job_status(job)) {
-            Ok(v) => return v.status.error_msg,
+            Ok(v) => return v.reason(false),
             Err(e) if tries < 3 && (e.is_temporary() || e.code == ErrorCode::RateLimited) => std::thread::sleep(link::pause(tries, e.retry_after_s)),
             Err(_) => break,
         }
@@ -831,7 +831,7 @@ fn final_status(connect: &dyn Fn() -> Result<ApiClient, KovalError>, named: Name
         "done" => Ok(Output::LogEnd { job: job.to_string(), status: status.to_string() }),
         "failed" => {
             match failure_reason(connect, job) {
-                Some(msg) if ErrorCode::of_failed_job(&msg) != ErrorCode::BuildFailed => Err(job_failed(named, Some(&msg))),
+                Some(msg) if ErrorCode::of_failed_job(&msg.english()) != ErrorCode::BuildFailed => Err(job_failed(named, Some(msg))),
                 _ => Err(KovalError::new(ErrorCode::BuildFailed, text!("job {job} failed", job)).with_hint(text!("Read the error with: koval job status {job}", job = named.typed()))),
             }
         }

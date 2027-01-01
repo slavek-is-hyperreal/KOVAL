@@ -4,6 +4,7 @@
 
 use crate::mode::Mode;
 use anstyle::{AnsiColor, Style};
+use koval_client::client::said;
 use koval_client::error::KovalError;
 use crate::words;
 use koval_client::lang;
@@ -171,14 +172,14 @@ pub fn source_word(s: &str) -> &str {
 }
 
 /// What SWARog did, as a sentence that starts with it.
-fn swarog_line(applied: bool, decision: Option<&str>) -> String {
+fn swarog_line(applied: bool, decision: Option<&str>, metadata: &Value) -> String {
     let raw = decision.unwrap_or("");
-    let known = words::swarog(raw);
+    let known = words::swarog(raw, metadata);
     if !raw.is_empty() && known != raw {
         return known;
     }
     let state = if applied { word!("applied") } else { word!("not applied") };
-    format!("{state} - {}", if raw.is_empty() { word!("no reason given") } else { raw })
+    format!("{state} - {}", if raw.is_empty() { word!("no reason given").to_string() } else { said(metadata, raw).show(lang::current()) })
 }
 
 /// The summary or hint of an `explain` document in the chosen language.
@@ -607,9 +608,8 @@ fn status_human(job: &str, named: &str, s: &JobStatusView, p: Painter) -> String
     if let Some(x) = st.position {
         out += &tr!("  Position:  {x}\n", x);
     }
-    if let Some(x) = &st.error_msg {
-        let suggested = s.build_metadata.as_ref().map_or(&Value::Null, |m| &m["suggestions"]);
-        out += &tr!("  Error:     {title}\n", title = p.red(&plain(crate::suggest::without_server_text(x, suggested))));
+    if let Some(x) = s.reason(crate::suggest::shown(s)) {
+        out += &tr!("  Error:     {title}\n", title = p.red(&plain(&x.show(lang::current()))));
     }
     if let Some(x) = &s.recipe {
         out += &tr!("  Recipe:    sha384 {x}\n", x = one_line(&x.sha384));
@@ -634,7 +634,7 @@ fn metadata_human(m: &Value, job: &str, p: Painter) -> String {
     let mut warnings = Vec::new();
     let sw = &m["swarog"];
     if let Some(applied) = sw["applied"].as_bool() {
-        line("SWARog:", swarog_line(applied, sw["decision"].as_str()));
+        line("SWARog:", swarog_line(applied, sw["decision"].as_str(), m));
     }
     // Files that can be run or unpacked and that the scan did not read
     // (absent from an older server).
@@ -701,7 +701,7 @@ fn metadata_human(m: &Value, job: &str, p: Painter) -> String {
     }
     // The server's hint in the person's language; its English warning is then
     // left out. A verdict this client does not know keeps the server's words.
-    let hint = swarog_hint(&sw["hint"]);
+    let hint = swarog_hint(&sw["hint"], m);
     // The same for `notes`.
     let notes = crate::suggest::notes(&m["notes"]);
     let own = |w: &String| {
@@ -709,12 +709,12 @@ fn metadata_human(m: &Value, job: &str, p: Painter) -> String {
             || (notes.is_some() && w.starts_with("Result note: "))
             || (x87_types.is_some() && w.starts_with("the build reports: ") && w.contains("on x87 (80-bit intermediates)"))
     };
-    warnings.extend(texts(&sw["warnings"]).into_iter().chain(texts(&m["warnings"])).filter(|w| !own(w)));
+    warnings.extend(texts(&sw["warnings"]).into_iter().chain(texts(&m["warnings"])).filter(|w| !own(w)).map(|w| said(m, &w).show(lang::current())));
     warnings.extend(notes.iter().flatten().cloned());
     let tt = &m["time_travel"];
     if let Some(verdict) = tt["verdict"].as_str() {
         line(word!("Time test:"), tr!("{verdict} (real time and {count} other instant(s))", verdict = verdict_word(verdict), count = count(&tt["instants"])));
-        warnings.extend(texts(&tt["warnings"]));
+        warnings.extend(texts(&tt["warnings"]).iter().map(|w| said(m, w).show(lang::current())));
     }
     if count(&m["source"]["submodules"]) > 0 {
         line(word!("Submodules:"), format!("{}", count(&m["source"]["submodules"])));
@@ -738,7 +738,7 @@ fn metadata_human(m: &Value, job: &str, p: Painter) -> String {
 
 /// `build_metadata.swarog.hint` as `(indent, line)`: what SWARog can do for a
 /// Rust project that is only scanned, and how to switch it on.
-fn swarog_hint(h: &Value) -> Option<Vec<(usize, String)>> {
+fn swarog_hint(h: &Value, metadata: &Value) -> Option<Vec<(usize, String)>> {
     let list = |k: &str| h[k].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>().join(", ");
     let head = match h["verdict"].as_str()? {
         "can_help" => tr!("SWARog can be switched on for this project to replace these instructions (by default a Rust project is only checked)."),
@@ -750,7 +750,7 @@ fn swarog_hint(h: &Value) -> Option<Vec<(usize, String)>> {
     for reason in h["reasons"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         let text = match reason {
             "no_swarog_in_image" => tr!("The server's Rust build image has no SWARog."),
-            "swarog_plugin_stopped" => tr!("This server cannot use SWARog now: {why}.", why = h["plugin_stopped"].as_str().unwrap_or("?")),
+            "swarog_plugin_stopped" => tr!("This server cannot use SWARog now: {why}.", why = said(metadata, h["plugin_stopped"].as_str().unwrap_or("?"))),
             "image_unreadable" => tr!("The server could not tell whether its Rust build image has SWARog."),
             "no_replacement" => tr!("SWARog has no replacement for: {features}.", features = list("features_without_replacement")),
             "unknown_features" => tr!("For some of the features it is not known whether SWARog replaces them."),

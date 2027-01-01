@@ -1,6 +1,7 @@
 use crate::answer::{self, Limit, DOCUMENT, LIST, LOG, ONE};
 use zeroize::Zeroizing;
 use crate::error::{ErrorCode, KovalError};
+use crate::lang::{Lang, Text};
 use crate::redirect::{self, Setting};
 use crate::text;
 use crate::token::TokenSource;
@@ -19,6 +20,10 @@ pub struct JobStatusView {
     pub status: schema::JobStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact_sha256: Option<String>,
+    /// `error_msg` in both languages, without the suggestions at its end.
+    /// Absent when the server has only the English.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_text: Option<Both>,
     /// What the server recorded about the build (`docs/api.md`, section 2):
     /// SWARog decision and scan, time test, needed glibc. Kept as sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -162,6 +167,56 @@ pub struct PhoneSetup {
 pub struct Both {
     pub en: String,
     pub pl: String,
+}
+
+impl Both {
+    pub fn text(&self) -> Text {
+        Text::given(self.en.as_str(), vec![(polish(), self.pl.clone())])
+    }
+}
+
+fn polish() -> Lang {
+    Lang::find("pl").unwrap_or(Lang::ENGLISH)
+}
+
+/// A sentence of `build_metadata` with the Polish that the server sent beside
+/// it (`texts`). Words of the project, of the build or of a plugin have none,
+/// and neither has anything from an older server.
+pub fn said(metadata: &serde_json::Value, english: &str) -> Text {
+    let of = |l: &serde_json::Value| (l["en"] == english).then(|| l["pl"].as_str().map(str::to_string))?;
+    match metadata["texts"].as_array().into_iter().flatten().find_map(of) {
+        Some(pl) => Text::given(english, vec![(polish(), pl)]),
+        None => Text::verbatim(english),
+    }
+}
+
+/// How the English paragraph with suggestions at the end of `error_msg` starts.
+const SUGGESTS: &str = "\nKoval suggests";
+
+impl JobStatusView {
+    /// Why the job failed or was cancelled. `own_advice`: the caller says the
+    /// server's suggestions itself. A reader of Polish is told when the server
+    /// has the sentence in English only.
+    pub fn reason(&self, own_advice: bool) -> Option<Text> {
+        let whole = self.status.error_msg.as_deref()?;
+        let (said, advice) = whole.split_at(whole.rfind(SUGGESTS).unwrap_or(whole.len()));
+        let advice = if own_advice { "" } else { advice };
+        let english = format!("{said}{advice}");
+        let pl = match self.error_text.as_ref().filter(|b| b.en == said) {
+            Some(both) => format!("{}{advice}", both.pl),
+            None => only_english(&english).show(polish()),
+        };
+        Some(Text::given(english, vec![(polish(), pl)]))
+    }
+}
+
+/// For a reader of another language: what the code means, and that the rest is
+/// the server's English.
+fn only_english(text: &str) -> Text {
+    match text.split_once(':').and_then(|(code, _)| ErrorCode::from_code(code)) {
+        Some(code) => text!("{meaning} The server has the rest in English only: {text}", meaning = code.summary(), text),
+        None => text!("(The server has this message in English only.) {text}", text),
+    }
 }
 
 /// What root did on the server (`GET /admin/root-acts`).
@@ -1107,6 +1162,32 @@ impl ApiClient {
 mod tests {
     use super::*;
     use crate::token::StaticToken;
+
+    /// Both languages when the server has them, the English and a word about it
+    /// when it has not: a server or a build from before.
+    #[test]
+    fn a_reason_is_said_in_the_language_of_the_reader() {
+        let view = |more: serde_json::Value| -> JobStatusView {
+            let mut v = serde_json::json!({"status": "failed", "queued_at": "t", "started_at": null, "finished_at": null, "position": null, "error_msg": "KV-B0002: it does not fit\nKoval suggests to build again"});
+            v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            serde_json::from_value(v).unwrap()
+        };
+        let both = view(serde_json::json!({"error_text": {"en": "KV-B0002: it does not fit", "pl": "KV-B0002: nie pasuje"}}));
+        let said = |v: &JobStatusView, own| { let t = v.reason(own).unwrap(); (t.english(), t.show(polish())) };
+        assert_eq!(said(&both, true), ("KV-B0002: it does not fit".into(), "KV-B0002: nie pasuje".into()));
+        assert_eq!(said(&both, false).1, "KV-B0002: nie pasuje\nKoval suggests to build again");
+        // A Polish that belongs to another text is not shown.
+        let (old, other) = (view(serde_json::json!({})), view(serde_json::json!({"error_text": {"en": "x", "pl": "nie to"}})));
+        for v in [old, other] {
+            let (en, pl) = said(&v, true);
+            assert_eq!(en, "KV-B0002: it does not fit");
+            assert!(pl.ends_with(&en) && pl.contains("tylko po angielsku") && pl.contains("docelowy procesor"), "{pl}");
+        }
+        assert!(view(serde_json::json!({"error_msg": null})).reason(true).is_none());
+        let doc = serde_json::json!({"texts": [{"en": "scan clean", "pl": "czysto"}]});
+        assert_eq!((super::said(&doc, "scan clean").show(polish()), super::said(&doc, "scan clean").english()), ("czysto".into(), "scan clean".into()));
+        assert_eq!(super::said(&serde_json::json!({}), "scan clean").show(polish()), "scan clean");
+    }
 
     #[test]
     fn too_many_tries_are_said_in_the_persons_language() {

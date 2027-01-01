@@ -7,7 +7,8 @@ use super::account::Screen;
 use super::page::{lang, In, Pages, Sheet, LINES};
 use super::{Inner, Panel, Session};
 use crate::view::{clean, Patch};
-use koval_client::text;
+use koval_client::client::said;
+use koval_client::{text, JobStatusView};
 use koval_plugin_check::say::quoted;
 use schema::JobSummary;
 use serde_json::Value;
@@ -21,7 +22,7 @@ pub(super) struct State {
     job: Option<JobSummary>,
     loading: bool,
     problem: Option<String>,
-    /// `build_metadata` and `blocked_plugins` of the status.
+    /// The whole status.
     known: Value,
     pages: Pages,
 }
@@ -44,12 +45,35 @@ fn number(v: &Value) -> u64 {
     v.as_u64().unwrap_or(0)
 }
 
+/// Words of a stranger of one line, in quotes that they cannot close.
+fn words(s: &str, max: usize) -> String {
+    format!("\"{}\"", koval_client::lang::plain::contained(&clean(&s.replace('"', "'"), max)))
+}
+
 impl In {
+    /// A sentence of the server, in the language of the reader when the server
+    /// sent it in both.
+    fn sentence(self, m: &Value, english: &str, max: usize) -> String {
+        clean(&self.say(said(m, english)).replace('\n', " "), max)
+    }
+
+    /// What a program in the build says. A sentence of SWARog that the server
+    /// knows has its Polish; anything else are a stranger's words, as they came.
+    fn claim(self, m: &Value, english: &str, max: usize) -> String {
+        let known = items(m, "texts").iter().any(|l| l["en"] == english);
+        if known { self.sentence(m, english, max) } else { words(english, max) }
+    }
+
     fn report(self, known: &Value, job: &str) -> String {
         let m = &known["build_metadata"];
         let mut out = Vec::new();
         for p in items(known, "blocked_plugins") {
             out.push(self.say(text!("! BLOCKED: an administrator blocked the plugin {name} {version}, which took part in this build. Reason: {reason}. The program is given out only with: koval job download {job} --accept-blocked", name = clean(word(p, "id"), 40), version = clean(word(p, "version"), 20), reason = quoted(word(p, "reason")), job)));
+        }
+        let status: Option<JobStatusView> = serde_json::from_value(known.clone()).ok();
+        if let Some(why) = status.and_then(|s| s.reason(true)) {
+            out.push(self.say(text!("It ended with this message:")));
+            out.extend(self.say(why).lines().take(PLACES).map(|l| format!("  {}", clean(l, 600))));
         }
         if !m.is_object() {
             out.push(self.say(text!("KOVAL recorded nothing more about this build. That says nothing good and nothing bad.")));
@@ -57,13 +81,13 @@ impl In {
         }
         let s = &m["swarog"];
         match word(&m["isa_scan"], "status") {
-            "not_run" => out.push(self.say(text!("! NOT CHECKED against the processor: {why}", why = clean(word(&m["isa_scan"], "reason"), 400)))),
-            "incomplete" => out.push(self.say(text!("! Checked against the processor, but NOT ALL OF IT: {why}", why = clean(word(&m["isa_scan"], "reason"), 400)))),
+            "not_run" => out.push(self.say(text!("! NOT CHECKED against the processor: {why}", why = self.sentence(m, word(&m["isa_scan"], "reason"), 400)))),
+            "incomplete" => out.push(self.say(text!("! Checked against the processor, but NOT ALL OF IT: {why}", why = self.sentence(m, word(&m["isa_scan"], "reason"), 400)))),
             _ if s.is_object() => out.push(self.say(text!("Checked against the processor: every program was read."))),
             _ => {}
         }
         if s.is_object() {
-            self.swarog(s, &mut out);
+            self.swarog(m, &mut out);
         }
         if let Some(verdict) = m["time_travel"]["verdict"].as_str() {
             out.push(self.say(match verdict {
@@ -77,20 +101,21 @@ impl In {
         }
         self.suggestions(&m["suggestions"], job, &mut out);
         for w in items(m, "warnings") {
-            out.push(self.say(text!("Warning: {text}", text = clean(w.as_str().unwrap_or(""), 600))));
+            out.push(self.say(text!("Warning: {text}", text = self.sentence(m, w.as_str().unwrap_or(""), 600))));
         }
         out.push(self.say(text!("All of it, for programs: koval job status {job} --json", job)));
         out.join("\n")
     }
 
-    fn swarog(self, s: &Value, out: &mut Vec<String>) {
+    fn swarog(self, m: &Value, out: &mut Vec<String>) {
+        let s = &m["swarog"];
         let by = &s["scanned_by"];
         out.push(if by.is_object() {
             self.say(text!("Read by the scanner {name} {version}.", name = clean(word(by, "id"), 40), version = clean(word(by, "version"), 20)))
         } else {
             self.say(text!("Read by KOVAL's own scan."))
         });
-        out.push(self.say(text!("Processor: {cpu}. Decision: {decision}", cpu = clean(word(s, "target_cpu"), 40), decision = clean(word(s, "decision"), 400))));
+        out.push(self.say(text!("Processor: {cpu}. Decision: {decision}", cpu = clean(word(s, "target_cpu"), 40), decision = self.sentence(m, word(s, "decision"), 400))));
         let package = &s["package"];
         out.push(match (s["applied"] == true, package.is_object()) {
             (true, true) => self.say(text!("SWARog, which replaces missing instructions: used, from the plugin {name} {version}.", name = clean(word(package, "id"), 40), version = clean(word(package, "version"), 20))),
@@ -113,7 +138,8 @@ impl In {
         if number(&unread["notable"]) > 0 {
             out.push(self.say(text!("! {count} returned files that can be run or unpacked were read by nobody:", count = number(&unread["notable"]))));
             for f in items(unread, "files").iter().take(20) {
-                out.push(format!("  {} ({})", quoted(word(f, "file")), clean(word(f, "kind"), 30)));
+                let what = if word(f, "reason").is_empty() { "kind" } else { "reason" };
+                out.push(format!("  {} ({})", quoted(word(f, "file")), self.sentence(m, word(f, what), 60)));
             }
         }
         let report = &s["guest_report"];
@@ -128,13 +154,13 @@ impl In {
             for p in left.iter().take(PLACES) {
                 let line = number(&p["line"]);
                 let at = if line > 0 { format!("{}:{line}", quoted(word(p, "file"))) } else { quoted(word(p, "file")) };
-                out.push(self.say(text!("  ! {place}: {instruction} stays, {count} times: {why}", place = at, instruction = clean(word(p, "instruction"), 40), count = number(&p["count"]).max(1), why = clean(word(p, "reason"), 300))));
+                out.push(self.say(text!("  ! {place}: {instruction} stays, {count} times; the build says: {why}", place = at, instruction = clean(word(p, "instruction"), 40), count = number(&p["count"]).max(1), why = self.claim(m, word(p, "reason"), 300))));
             }
             if left.len() > PLACES {
                 out.push(self.say(text!("  and {count} more places", count = left.len() - PLACES)));
             }
             for f in items(a, "files_not_read") {
-                out.push(self.say(text!("  ! {file} was not read: {why}", file = quoted(word(f, "file")), why = clean(word(f, "reason"), 200))));
+                out.push(self.say(text!("  ! {file} was not read; the build says: {why}", file = quoted(word(f, "file")), why = self.claim(m, word(f, "reason"), 200))));
             }
         }
         for e in items(s, "exceptions") {
@@ -145,7 +171,7 @@ impl In {
             out.push(self.say(text!("SWARog may help. Try: koval build {option}", option = clean(option, 300))));
         }
         for w in items(s, "warnings") {
-            out.push(self.say(text!("Warning: {text}", text = clean(w.as_str().unwrap_or(""), 600))));
+            out.push(self.say(text!("Warning: {text}", text = self.sentence(m, w.as_str().unwrap_or(""), 600))));
         }
     }
 
