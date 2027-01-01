@@ -57,11 +57,10 @@ impl In {
         clean(&self.say(said(m, english)).replace('\n', " "), max)
     }
 
-    /// What a program in the build says. A sentence of SWARog that the server
-    /// knows has its Polish; anything else are a stranger's words, as they came.
+    /// What a program in the build says, always in quotes: also a sentence of
+    /// SWARog that the server translates can hold any words in place of a name.
     fn claim(self, m: &Value, english: &str, max: usize) -> String {
-        let known = items(m, "texts").iter().any(|l| l["en"] == english);
-        if known { self.sentence(m, english, max) } else { words(english, max) }
+        words(&self.say(said(m, english)), max)
     }
 
     fn report(self, known: &Value, job: &str) -> String {

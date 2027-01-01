@@ -179,6 +179,11 @@ fn takes(language: &Language, given: &[(&str, usize)]) -> Result<(), Said> {
     Ok(())
 }
 
+/// What is said of the root of the project, for another directory of it.
+fn of_that_directory(e: &Said) -> Said {
+    e.with(("project repository root", "that directory"), ("katalogu głównym repozytorium projektu", "tym katalogu"))
+}
+
 /// Decides how `checkout` would be built.
 pub fn plan(
     job: &Job,
@@ -220,7 +225,7 @@ pub fn plan(
         false => crate::plugins::build::own_offers(),
     };
     let of_dir = |e: Said| match &source_dir {
-        Some(dir) => Project(said!("source_dir {path}: {why}", path = format!("{:?}", dir.path), why = e.with(("project repository root", "that directory"), ("katalogu głównym repozytorium projektu", "tym katalogu")))),
+        Some(dir) => Project(said!("source_dir {path}: {why}", path = format!("{:?}", dir.path), why = of_that_directory(&e))),
         None => Project(e),
     };
     let asked: Vec<_> = offers.iter().map(|o| (o.id.as_str(), o.backend, &o.language)).collect();
@@ -531,4 +536,24 @@ fn selects_toolchain(build_dir: &Path) -> bool {
     ["rust-toolchain", "rust-toolchain.toml", ".cargo/config", ".cargo/config.toml", ".cargo"]
         .iter()
         .any(|f| std::fs::symlink_metadata(build_dir.join(f)).is_ok_and(|m| !m.is_dir()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Polish of these sentences holds the words that are replaced.
+    #[test]
+    fn what_is_said_of_the_root_is_said_of_a_directory_in_both_languages() {
+        let empty = std::env::temp_dir().join(format!("koval_nothing_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&empty).unwrap();
+        let offers = crate::plugins::build::own_offers();
+        let asked: Vec<_> = offers.iter().map(|o| (o.id.as_str(), o.backend, &o.language)).collect();
+        let nothing = crate::backend::select_from(&asked, &empty, None, None).err().unwrap();
+        std::fs::remove_dir_all(&empty).unwrap();
+        for e in [nothing, said!("{file} not found in project repository root", file = "x"), said!("Cargo.toml not found in project repository root")] {
+            let line = of_that_directory(&e).line().unwrap();
+            assert!(line.en.contains("that directory") && line.pl.contains("w tym katalogu") && !line.pl.contains("repozytorium"), "{line:?}");
+        }
+    }
 }

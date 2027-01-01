@@ -91,10 +91,11 @@ async fn report_of(more: Value) -> (Rig, String, String) {
 async fn sentences_of_the_server_are_in_the_language_of_the_reader() {
     let (r, english, polish) = report_of(in_both()).await;
     look("pl-report-both", &r.now(1));
-    for (en, pl) in [("2 files were not read", "nie przeczytano 2 plików"), ("Decision: rebuilt with SWARog", "zbudowano ze SWARogiem"), ("Warning: look here", "spójrz tu"), ("(script)", "(skrypt)"), ("the build says: it has a prefix", "ma przedrostek")] {
+    for (en, pl) in [("2 files were not read", "nie przeczytano 2 plików"), ("Decision: rebuilt with SWARog", "zbudowano ze SWARogiem"), ("Warning: look here", "spójrz tu"), ("(script)", "(skrypt)"), ("the build says: \"it has a prefix\"", "ma przedrostek")] {
         assert!(english.contains(en) && !english.contains(pl), "{en}: {english}");
-        assert!(polish.contains(pl) && !polish.contains(en.rsplit(": ").next().unwrap()), "{pl}: {polish}");
+        assert!(polish.contains(pl) && !polish.contains(en.rsplit(": ").next().unwrap().trim_matches('"')), "{pl}: {polish}");
     }
+    assert!(polish.contains("budowanie mówi: \"ma przedrostek\""), "{polish}");
     // Words that the server has no Polish for are the build's: as they came, and marked.
     assert!(polish.contains("budowanie mówi: \"too long\"") && polish.contains("budowanie mówi: \"no rule\""), "{polish}");
 }

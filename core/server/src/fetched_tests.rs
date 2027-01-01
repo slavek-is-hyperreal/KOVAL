@@ -277,3 +277,11 @@ async fn a_download_takes_an_old_exchange_where_there_is_no_other() {
     assert!(client.get(address).send().await.is_err(), "nobody's certificate");
     assert_eq!(peer.met().used, Some(NamedGroup::X25519));
 }
+
+#[test]
+fn an_address_is_no_project_in_either_language() {
+    for bad in ["http://example.com/a", "https://u:p@example.com/a", "https://example.com/a?b", "https://exa mple.com/a", "https://example.com:x/"] {
+        let line = check_address(bad).unwrap_err().line().unwrap_or_else(|| panic!("{bad}: only English"));
+        assert!(!line.en.contains("project") && !line.pl.contains("projekt"), "{line:?}");
+    }
+}

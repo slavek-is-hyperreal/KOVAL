@@ -111,7 +111,7 @@ struct Inner {
     /// The build on screen; `None` is the list.
     open: Option<JobSummary>,
     /// Its last status, for its words in the other language.
-    facts: Option<JobStatusView>,
+    facts: Option<(String, JobStatusView)>,
     /// Counts the user's actions: a late answer must not change a screen they have left.
     nav: u64,
     account: account::State,
@@ -361,7 +361,7 @@ impl Panel {
         let i = s.inner.lock().unwrap();
         p.extend(view::builds(&i.jobs, now(), i.account.lang()));
         p.extend(acts::attention(&i));
-        if let (Some(_), Some(st)) = (&i.open, &i.facts) {
+        if let Some((_, st)) = i.facts.as_ref().filter(|(job, _)| i.open.as_ref().is_some_and(|o| o.id == *job)) {
             p.extend(patch! { "d_error" => view::error(st, i.account.lang()) });
             p.extend(guard::facts(st, i.account.lang()));
         }
@@ -633,7 +633,7 @@ impl Panel {
         let mut p = view::build(job, &st, now(), l);
         p.extend(guard::facts(&st, l));
         let done = view::is_final(&st.status.status);
-        s.inner.lock().unwrap().facts = Some(st);
+        s.inner.lock().unwrap().facts = Some((job.id.clone(), st));
         if done {
             p.extend(patch! { "cancel" => "" });
         } else {

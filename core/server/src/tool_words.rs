@@ -210,6 +210,23 @@ mod tests {
         }
     }
 
+    /// The sentences of the limits and of the sandbox are copies here: what their
+    /// makers say today must still be known.
+    #[test]
+    fn what_the_limits_and_the_sandbox_say_is_known() {
+        let limits = |reserve| crate::room::Limits { bytes: 5 << 20, files: 7, reserve };
+        let here = std::env::temp_dir();
+        let full = limits(u64::MAX >> 1).guard(&[&here], |_| std::thread::sleep(std::time::Duration::from_millis(1))).unwrap_err();
+        let late = crate::room::Clock::start(&here, 0).left().unwrap_err();
+        for s in [limits(0).too_large(), late, full] {
+            assert!(said(&s).line().is_some(), "only English: {s}");
+        }
+        let sandbox = include_str!("sandbox/mod.rs");
+        for s in ["build timed out after {", "\"build cancelled\"", "build output rejected: REJECTED:", "sandbox not configured: {", "must point to an existing file"] {
+            assert!(sandbox.contains(s), "the sandbox says it in other words: {s}");
+        }
+    }
+
     #[test]
     fn every_sentence_has_a_polish_and_keeps_its_names() {
         for k in KNOWN {

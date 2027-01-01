@@ -91,7 +91,8 @@ fn for_the_installer(full: &serde_json::Value) -> serde_json::Value {
         short["error_msg"] = crate::passes::one_line(text).into();
     }
     if let Some(text) = full["error_text"]["pl"].as_str() {
-        short["error_msg_pl"] = crate::passes::one_line(text).into();
+        // The script lets no quotation marks above U+017F through.
+        short["error_msg_pl"] = crate::passes::one_line(&text.replace(['„', '”'], "'")).into();
     }
     for (name, value) in [("artifact_sha256", &full["artifact_sha256"]), ("glibc_required", &full["build_metadata"]["c_target"]["glibc_required"])] {
         if value.is_string() {
@@ -113,8 +114,8 @@ mod tests {
         assert_eq!(for_the_installer(&done), json!({"status": "done", "artifact_sha256": "ab", "glibc_required": "2.36"}));
         let failed = json!({"status": "failed", "error_msg": "one\r\n\u{1b}[2Jtwo\u{202e}\u{9b}\u{2028}\tthree\n"});
         assert_eq!(for_the_installer(&failed), json!({"status": "failed", "error_msg": "one two three"}));
-        let both = json!({"status": "failed", "error_msg": "no\nKoval suggests", "error_text": {"en": "no", "pl": "nie\n\u{1b}[2Jtak"}});
-        assert_eq!(for_the_installer(&both), json!({"status": "failed", "error_msg": "no Koval suggests", "error_msg_pl": "nie tak"}));
+        let both = json!({"status": "failed", "error_msg": "no\nKoval suggests", "error_text": {"en": "no", "pl": "nie\n\u{1b}[2J„tak”"}});
+        assert_eq!(for_the_installer(&both), json!({"status": "failed", "error_msg": "no Koval suggests", "error_msg_pl": "nie 'tak'"}));
         assert_eq!(for_the_installer(&json!({"status": "queued", "position": 3})), json!({"status": "queued"}));
     }
 }
