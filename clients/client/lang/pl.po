@@ -113,6 +113,14 @@ msgid "'{id}' is not a job id"
 msgstr "„{id}” nie jest numerem zlecenia"
 
 #: clients/client/src/client.rs
+msgid "this address is about a build: name the job after it"
+msgstr "ten adres dotyczy budowania: podaj po nim zadanie"
+
+#: clients/client/src/client.rs
+msgid "this address is not about a build: leave the job out"
+msgstr "ten adres nie dotyczy budowania: opuść zadanie"
+
+#: clients/client/src/client.rs
 msgid "download interrupted: {e}"
 msgstr "pobieranie przerwane: {e}"
 

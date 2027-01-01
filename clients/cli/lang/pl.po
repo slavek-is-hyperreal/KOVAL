@@ -3471,14 +3471,6 @@ msgid "See what you may call: koval plugin call {id}"
 msgstr "Zobacz, z czego wolno Ci korzystać: koval plugin call {id}"
 
 #: clients/cli/src/plugin/call.rs
-msgid "this address is about a build: name the job after it"
-msgstr "ten adres dotyczy budowania: podaj po nim zadanie"
-
-#: clients/cli/src/plugin/call.rs
-msgid "this address is not about a build: leave the job out"
-msgstr "ten adres nie dotyczy budowania: opuść zadanie"
-
-#: clients/cli/src/plugin/call.rs
 msgid "--filter needs a field and a value, such as cpu=core2"
 msgstr "--filter wymaga pola i wartości, na przykład cpu=core2"
 

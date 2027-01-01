@@ -478,6 +478,21 @@ pub fn check_job_id(id: &str) -> Result<(), KovalError> {
     }
 }
 
+/// The address of a plugin with the build in its place. `route`: as it stands
+/// under `routes` in `GET /plugins`.
+pub fn plugin_path(route: &serde_json::Value, job: Option<&str>) -> Result<String, KovalError> {
+    let path = route["path"].as_str().unwrap_or("").to_string();
+    match (route["job"].as_str(), job) {
+        (Some(param), Some(job)) => {
+            check_job_id(job)?;
+            Ok(path.replace(&format!("{{{param}}}"), job))
+        }
+        (Some(_), None) => Err(KovalError::new(ErrorCode::UsageGeneric, text!("this address is about a build: name the job after it"))),
+        (None, Some(_)) => Err(KovalError::new(ErrorCode::UsageGeneric, text!("this address is not about a build: leave the job out"))),
+        (None, None) => Ok(path),
+    }
+}
+
 /// What is asked of a list that a plugin gives.
 #[derive(Debug, Clone, Default)]
 pub struct PluginQuestion {
