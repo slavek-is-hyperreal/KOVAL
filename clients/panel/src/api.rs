@@ -61,10 +61,11 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// For the live log to begin, or to be refused.
 const STREAM_ANSWER: Duration = if cfg!(test) { Duration::from_secs(3) } else { TIMEOUT };
 
-/// `/build/{id}/{what}`. The id is KOVAL's word, and one part of an address.
-fn job_path(job: &str, what: &str) -> Result<String, KovalError> {
+/// `/build/{id}/{what}`, or the same under `/admin` for a build of somebody
+/// else. The id is KOVAL's word, and one part of an address.
+pub fn job_path(others: bool, job: &str, what: &str) -> Result<String, KovalError> {
     check_job_id(job).map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("KOVAL names a bad job id: {}", e.message)))?;
-    Ok(format!("/build/{job}/{what}"))
+    Ok(format!("{}/build/{job}/{what}", if others { "/admin" } else { "" }))
 }
 
 impl Koval {
@@ -94,24 +95,25 @@ impl Koval {
         serde_json::from_slice(&body).map_err(|e| KovalError::new(ErrorCode::BadResponse, format!("unexpected answer: {e}")))
     }
 
-    pub async fn status(&self, job: &str, token: &str) -> Result<JobStatusView, KovalError> {
-        self.read(&job_path(job, "status")?, Some(token), DOCUMENT).await
+    /// Never signed, so it may be asked again and again: also of a build of somebody else.
+    pub async fn status(&self, others: bool, job: &str, token: &str) -> Result<JobStatusView, KovalError> {
+        self.read(&job_path(others, job, "status")?, Some(token), DOCUMENT).await
     }
 
     /// The same document whole, for what [`JobStatusView`] has no field for.
     pub async fn known(&self, job: &str, token: &str) -> Result<serde_json::Value, KovalError> {
-        self.read(&job_path(job, "status")?, Some(token), DOCUMENT).await
+        self.read(&job_path(false, job, "status")?, Some(token), DOCUMENT).await
     }
 
-    /// Whether it stands in KOVAL's event log.
+    /// One's own. Whether it stands in KOVAL's event log.
     pub async fn cancel(&self, job: &str, token: &str) -> Result<bool, KovalError> {
-        let path = job_path(job, "cancel")?;
+        let path = job_path(false, job, "cancel")?;
         check(self.http.post(format!("{}{path}", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await.map(|r| !koval_client::events::not_written(r.headers()))
     }
 
-    /// The log so far, as text. No log yet is an empty one.
+    /// The log so far of one's own build, as text. No log yet is an empty one.
     pub async fn log(&self, job: &str, token: &str) -> Result<String, KovalError> {
-        let path = job_path(job, "log")?;
+        let path = job_path(false, job, "log")?;
         match check(self.http.get(format!("{}{path}", self.base)).bearer_auth(token).timeout(TIMEOUT).send().await.map_err(net)?).await {
             Ok(r) => Ok(String::from_utf8_lossy(&whole(r, LOG).await?).into_owned()),
             Err(e) if e.code == ErrorCode::NotFound => Ok(String::new()),
@@ -180,10 +182,16 @@ impl Koval {
         })
     }
 
-    /// The live log (`text/event-stream`), open until the job ends.
-    pub async fn log_stream(&self, job: &str, token: &str) -> Result<EventStream, KovalError> {
-        let path = job_path(job, "log/stream")?;
-        let r = self.http.get(format!("{}{path}", self.base)).bearer_auth(token).header("accept", "text/event-stream");
+    /// The live log (`text/event-stream`), open until the job ends. Signed only
+    /// where a person has just pressed for the log of somebody else's build.
+    pub async fn log_stream(&self, signer: Option<&dyn Signer>, others: bool, job: &str, token: &str) -> Result<EventStream, KovalError> {
+        let path = job_path(others, job, "log/stream")?;
+        let mut r = self.http.get(format!("{}{path}", self.base)).bearer_auth(token).header("accept", "text/event-stream");
+        if let Some(s) = signer {
+            if let Some(proof) = s.sign("GET", &path, sha384(b""), sha384(token.as_bytes()))? {
+                r = r.header(koval_provenance::proof::HEADER, proof);
+            }
+        }
         // No time limit on the stream, so there is one on its beginning.
         let begun = tokio::time::timeout(STREAM_ANSWER, async { check(r.send().await.map_err(net)?).await }).await;
         let resp = begun.map_err(|_| KovalError::new(ErrorCode::Timeout, "KOVAL does not answer: the live log does not begin"))??;
@@ -362,7 +370,7 @@ mod tests {
             assert!(e.code == ErrorCode::BadResponse && e.message.contains("larger than 1 MiB"), "{e}");
             assert!(sent(sender).await < 24);
             let (url, sender) = answers("200 OK", 88);
-            let e = of(&url).status("j1", "t").await.unwrap_err();
+            let e = of(&url).status(false, "j1", "t").await.unwrap_err();
             assert!(e.message.contains("larger than 64 MiB") && sent(sender).await < 88, "{e}");
             let (url, sender) = answers("200 OK", 40);
             let e = of(&url).log("j1", "t").await.unwrap_err();
@@ -388,7 +396,7 @@ mod tests {
                 std::future::pending::<()>().await;
             };
             let e = tokio::select! {
-                r = tokio::time::timeout(Duration::from_secs(8), koval.log_stream("j1", "t")) => r.expect("the panel waits for ever").err().unwrap(),
+                r = tokio::time::timeout(Duration::from_secs(8), koval.log_stream(None, false, "j1", "t")) => r.expect("the panel waits for ever").err().unwrap(),
                 () = silent => unreachable!(),
             };
             assert_eq!(e.code, ErrorCode::Timeout, "{e}");

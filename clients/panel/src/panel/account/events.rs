@@ -3,6 +3,8 @@
 //! in quotation marks, on the page of one line only.
 
 use super::{Screen, NONE};
+use crate::panel::others::Opened;
+use crate::panel::page::In;
 use crate::panel::{Panel, Res, Session};
 use crate::view::{self, clean, patch, short_project, Patch};
 use koval_client::events::{record, EventPage, EventQuery};
@@ -11,7 +13,6 @@ use koval_client::koval_log::record::Record;
 use koval_client::koval_log::tell::{counted, quoted, story, tell, Told, View};
 use koval_client::lang::{Lang, Text};
 use koval_client::{text, ErrorCode};
-use schema::JobSummary;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -28,7 +29,7 @@ enum Of {
     Everybody,
     /// What this person did and what is theirs.
     Own,
-    Build(Box<JobSummary>),
+    Build(Box<Opened>),
 }
 
 /// What this screen shows for one session.
@@ -68,7 +69,7 @@ pub(super) fn is_action(a: &str) -> bool {
 pub(super) fn empty() -> Patch {
     patch! {
         "audits" => false, "log_warn" => "", "ev_rows" => NONE, "ev_view" => "", "ev_note" => "", "ev_warn" => "",
-        "ev_head" => "", "ev_filter" => "", "ev_what" => "", "ev_facts" => "", "ev_said" => "",
+        "ev_head" => "", "ev_whose" => "", "ev_filter" => "", "ev_what" => "", "ev_facts" => "", "ev_said" => "",
     }
 }
 
@@ -145,8 +146,15 @@ impl Shown {
             // The other language, in that language.
             "ev_l_lang" => if self.lang == Lang::ENGLISH { "Polski" } else { "English" },
             "ev_said" => self.say(text!("Written by others, not by KOVAL, stands in quotation marks.")),
+            "ev_whose" => match &self.of {
+                Of::Build(b) => b.warning(In(self.lang)),
+                _ => String::new(),
+            },
             "ev_head" => match &self.of {
-                Of::Build(job) => self.say(text!("What happened to the build {id} of {project} (times: UTC)", id = clean(&job.id, 8).trim_end_matches('~'), project = quoted(&clean(&short_project(&job.project), 30)))),
+                Of::Build(b) => {
+                    let (id, project) = (clean(&b.job.id, 8), quoted(&clean(&short_project(&b.job.project), 30)));
+                    self.say(text!("What happened to the build {id} of {project} (times: UTC)", id = id.trim_end_matches('~'), project))
+                }
                 Of::Own => self.say(text!("What you did and what is yours (UTC). Search, e.g.: result=refused since=2h")),
                 Of::Everybody => self.say(text!("What everybody did (UTC). Search, e.g.: person=7 result=refused since=2h")),
             },
@@ -159,7 +167,11 @@ impl Shown {
     }
 
     fn view(&self) -> View {
-        if matches!(self.of, Of::Everybody) { View::Everybody } else { View::Own }
+        match &self.of {
+            Of::Everybody => View::Everybody,
+            Of::Build(b) if b.others() => View::Everybody,
+            _ => View::Own,
+        }
     }
 
     fn rows(&self) -> Vec<Value> {
@@ -242,12 +254,13 @@ impl Panel {
                 return Ok(self.first_page(s, true).await);
             }
             "ev_here" => {
-                let Some(job) = s.inner.lock().unwrap().open.clone() else { return Ok(Patch::new()) };
+                let Some(b) = s.inner.lock().unwrap().open.clone() else { return Ok(Patch::new()) };
+                let others = b.others();
                 self.with_log(s, |l| {
-                    let query = EventQuery { job: Some(job.id.clone()), foreign: true, ..Default::default() };
-                    *l = Shown { lang: l.lang, of: Of::Build(Box::new(job)), query, ..Shown::default() };
+                    let query = EventQuery { all: others, job: Some(b.job.id.clone()), foreign: true, ..Default::default() };
+                    *l = Shown { lang: l.lang, of: Of::Build(Box::new(b)), query, ..Shown::default() };
                 });
-                return Ok(self.first_page(s, true).await);
+                return Ok(self.first_page(s, !others || audits).await);
             }
             _ if screen != Screen::Events => return Ok(Patch::new()),
             _ => {}
@@ -271,7 +284,7 @@ impl Panel {
         let typed = match action {
             "ev_leave" => {
                 return match self.with_log(s, |l| std::mem::take(&mut l.of)) {
-                    Of::Build(job) => self.open_build(s, &format!("open_build:{}", job.id)).await,
+                    Of::Build(b) => Ok(self.show(s, *b).await),
                     Of::Own => {
                         self.open(s, Screen::Server, "server").await;
                         Ok(Patch::new())

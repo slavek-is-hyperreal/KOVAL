@@ -5,7 +5,7 @@
 
 use crate::render::{table, Output, Painter};
 use clap::Args;
-use koval_client::client::{check_job_id, PluginQuestion};
+use koval_client::client::{plugin_path, PluginQuestion};
 use koval_client::error::{ErrorCode, KovalError};
 use koval_client::text::one_line;
 use koval_client::{text, tr, word, ApiClient};
@@ -79,16 +79,7 @@ pub fn call(api: &ApiClient, a: CallArgs) -> Result<Output, KovalError> {
         KovalError::new(ErrorCode::NotFound, text!("the plugin {id} has no address {address} that you may call", id = one_line(&id), address = one_line(&address)))
             .with_hint(text!("See what you may call: koval plugin call {id}", id = one_line(&id)))
     })?;
-    let mut path = word_of(route, "path").to_string();
-    match (route["job"].as_str(), &a.job) {
-        (Some(param), Some(job)) => {
-            check_job_id(job)?;
-            path = path.replace(&format!("{{{param}}}"), job);
-        }
-        (Some(_), None) => return Err(usage(text!("this address is about a build: name the job after it"))),
-        (None, Some(_)) => return Err(usage(text!("this address is not about a build: leave the job out"))),
-        (None, None) => {}
-    }
+    let path = plugin_path(route, a.job.as_deref())?;
     let filter = a.filter.iter().map(|f| f.split_once('=').map(|(f, v)| (f.to_string(), v.to_string())).ok_or_else(|| usage(text!("--filter needs a field and a value, such as cpu=core2")))).collect::<Result<_, _>>()?;
     let question = PluginQuestion { filter, search: a.search, sort: a.sort, limit: a.limit, after: a.after };
     Ok(Said::Answer(api.call_plugin(a.all, word_of(route, "method"), &path, &question)?).into())

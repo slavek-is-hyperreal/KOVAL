@@ -41,6 +41,8 @@ pub(super) enum Screen {
     Asking,
     Access,
     Allowed,
+    Others,
+    Said,
 }
 
 /// What the panel remembers of these screens for one session.
@@ -180,14 +182,8 @@ impl Panel {
         // Only with the open part. KOVAL refuses everything signed with one that
         // has ended, so it is asked first, for nothing; not when it has just taken
         // the key, because it counts requests by the minute.
-        let (open, sure) = {
-            let mut i = s.inner.lock().unwrap();
-            i.approve.expire();
-            (i.approve.part.is_some(), i.approve.is_sure())
-        };
-        if open && !sure {
-            self.look_at_part(s).await?;
-        }
+        let sure = s.inner.lock().unwrap().approve.is_sure();
+        self.sure_of_part(s).await?;
         let (f, signer) = (Arc::new(f), self.signer(s, By::Administrator));
         let signed = signer.is_some();
         let got = self.ask_with(s, signer, f.clone()).await;
@@ -199,6 +195,17 @@ impl Panel {
             }
         }
         got
+    }
+
+    /// Before something is signed by other means than [`Panel::act`]: a part
+    /// that has ended is forgotten. An error: the sign-in is over.
+    pub(super) async fn sure_of_part(&self, s: &Session) -> Res<()> {
+        let (open, sure) = {
+            let mut i = s.inner.lock().unwrap();
+            i.approve.expire();
+            (i.approve.part.is_some(), i.approve.is_sure())
+        };
+        if open && !sure { self.look_at_part(s).await } else { Ok(()) }
     }
 
     /// Asks KOVAL for nothing with the key of the part, which is forgotten when it

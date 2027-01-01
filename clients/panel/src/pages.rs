@@ -18,6 +18,29 @@ fn label(name: &str) -> Option<Text> {
         "t_asking" => text!("no role yet"),
         "t_access" => text!("access"),
         "t_allowed" => text!("allowed"),
+        "t_others" => text!("others' builds"),
+        "t_said" => text!("what plugins say"),
+        "st_done" => text!("done"),
+        "st_building" => text!("building"),
+        "st_queued" => text!("queued"),
+        "st_failed" => text!("failed"),
+        "st_cancelled" => text!("cancelled"),
+        "log_loading" => text!("Loading..."),
+        "log_empty" => text!("No output yet."),
+        "log_none" => text!("This build left no log."),
+        "log_cut" => text!("... older lines: koval job log"),
+        "log_cut_others" => text!("... older lines: koval job log ID --all"),
+        "log_unread" => text!("The log is not read. Press \"Read log\" if you need it: KOVAL writes that down, and the owner sees that an administrator has looked. Whoever reads more than 50 logs, programs or results of others within an hour is reported to the administrators."),
+        "log_stopped" => text!("The live log has stopped here, and the build may still go on. Press \"Read log\" to go on; that is a new reading."),
+        "events" => text!("Events"),
+        "cancel" => text!("Cancel build"),
+        "cancel_yes" => text!("Yes, cancel it"),
+        "keep" => text!("Keep building"),
+        "install_there" => text!("Install elsewhere"),
+        "read_log" => text!("Read log"),
+        "entries" => text!("More entries"),
+        "said" => text!("Ask plugins"),
+        "h_whose" => text!("WHOSE"),
         "access" => text!("Who asks"),
         "invitations" => text!("Invitations"),
         "invite" => text!("Invite somebody"),
@@ -163,6 +186,7 @@ pub fn phone() -> String {
     let Some((top, rest)) = page.split_once("<!-- ==== not logged in") else { return page };
     let mut rest = rest
         .replace("flex-direction: row; height: 3;", "flex-direction: column;")
+        .replace("flex-direction: row; height: 1;", "flex-direction: column;")
         .replace("flex-direction: row;", "flex-direction: column;")
         .replace("rows=\"att\"", "rows=\"att_s\"")
         .replace("height: 20; ", "")
@@ -190,7 +214,7 @@ pub fn write_to(dir: &Path) -> std::io::Result<()> {
 #[test]
 fn the_page_for_a_phone_has_no_wide_thing() {
     let page = phone();
-    for wide in ["width: 80", "width: 78", "width: 74", "width: 62", "height: 20;", "flex-direction: row; height: 3", "bind-state=\"x_text\"", "<th width"] {
+    for wide in ["width: 80", "width: 78", "width: 74", "width: 62", "height: 20;", "flex-direction: row; height: 3", "flex-direction: column; height: 1;", "bind-state=\"x_text\"", "<th width"] {
         assert!(!page.contains(wide), "{wide}");
     }
     assert!(page.contains("bind-state=\"x_soft\" style=\"wrap: word;"));

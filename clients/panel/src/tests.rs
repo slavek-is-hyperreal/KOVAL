@@ -23,6 +23,8 @@ mod plugins;
 mod notices;
 #[path = "access_tests.rs"]
 mod access;
+#[path = "others_tests.rs"]
+mod others;
 #[path = "approve_tests.rs"]
 mod approve;
 
@@ -77,6 +79,7 @@ struct World {
     keyed: approve::Keyed,
     plugins: plugins::Plugins,
     access: access::Access,
+    others: others::Others,
     /// More fields of the status of a build.
     status_more: Mutex<Value>,
 }
@@ -161,10 +164,11 @@ fn account_routes() -> Router<Arc<World>> {
         .route("/admin/tokens", get(|State(w): W, h: HeaderMap| async move {
             w.calls.lock().unwrap().push("GET /admin/tokens".into());
             if let Err(e) = admin(&w, &h) { return e; }
+            let carol = if *w.others.long_name.lock().unwrap() { "oidc:carol-with-a-name-of-forty-characters-xy" } else { "oidc:carol" };
             Json(json!([
                 {"id": 1, "name": "break-glass", "created_at": "2026-12-01T10:00:00Z"},
                 {"id": 2, "name": "oidc:ci-server", "created_at": "2026-12-02T10:00:00Z", "oidc": true},
-                {"id": 3, "name": "oidc:carol", "created_at": "2026-12-03T10:00:00Z", "oidc": true, "active": false},
+                {"id": 3, "name": carol, "created_at": "2026-12-03T10:00:00Z", "oidc": true, "active": false},
             ])).into_response()
         }))
         .route("/admin/tokens/:id", axum::routing::delete(|State(w): W, Path(id): Path<i64>, h: HeaderMap| async move {
@@ -261,7 +265,7 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
         .route("/auth/config", get(move || async move { Json(json!({"schema": 1, "mode": "oidc", "issuer": issuer, "audience": "a", "cli_client_id": "c"})) }))
         .route("/whoami", get(|State(w): W, h: HeaderMap| async move {
             if let Some(no) = access::without_role(&w, &h) { return Err(no); }
-            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { if u == "alice" { json!({"audit.read": "all", "job.read": "all", "admin.lock": "all", "guard.allow": "all", "job.create": "own", "invite.write": "all", "notice.write": "own", "notice.lower": "own"}) } else { json!({"audit.read": "all", "job.read": "all"}) } }})))
+            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { if u == "alice" { json!({"audit.read": "all", "job.read": "all", "admin.lock": "all", "job.cancel": "all", "guard.allow": "all", "job.create": "own", "invite.write": "all", "notice.write": "own", "notice.lower": "own"}) } else { json!({"audit.read": "all", "job.read": "all"}) } }})))
         }))
         .route("/jobs", get(|State(w): W, h: HeaderMap| async move {
             late_error(&w).await?;
@@ -340,6 +344,7 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
         .merge(acts::routes())
         .merge(notices::routes())
         .merge(access::routes())
+        .merge(others::routes())
         .merge(plugins::routes())
         .merge(computers::routes())
         .layer(axum::middleware::from_fn_with_state(world.clone(), approve::note))
@@ -351,8 +356,14 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
             if *w.refuse_push.lock().unwrap() { return StatusCode::INTERNAL_SERVER_ERROR; }
             assert!(body.len() <= 64 * 1024, "OxiTerm takes 64 KiB: {}", body.len());
             assert!(serde_json::from_str::<Patch>(&body).unwrap().len() <= 100, "OxiTerm ignores more than 100 keys");
-            w.sent.lock().unwrap().push_str(&body);
-            w.screens.lock().unwrap().entry(id).or_default().extend(serde_json::from_str::<Patch>(&body).unwrap());
+            let ms = if body.contains("their ") { *w.others.slow_push_ms.lock().unwrap() } else { 0 };
+            let take = async move {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                w.sent.lock().unwrap().push_str(&body);
+                w.screens.lock().unwrap().entry(id).or_default().extend(serde_json::from_str::<Patch>(&body).unwrap());
+            };
+            // What has come is taken, also when the sender has hung up.
+            if ms > 0 { tokio::spawn(take).await.unwrap() } else { take.await }
             StatusCode::OK
         }))
         .with_state(world.clone());
@@ -638,7 +649,7 @@ async fn a_job_id_is_checked_before_it_is_part_of_an_address() {
     });
     let koval = api::Koval::new(&listen(any).await).unwrap();
     for bad in ["../admin/tokens/1/restore#", "..", "a/b", "a%2fb", "a?b", "a#b", "a\\b", ""] {
-        let ends = [koval.cancel(bad, "t").await.err(), koval.log(bad, "t").await.err(), koval.log_stream(bad, "t").await.err()];
+        let ends = [koval.cancel(bad, "t").await.err(), koval.log(bad, "t").await.err(), koval.log_stream(None, true, bad, "t").await.err()];
         assert_eq!(*seen.lock().unwrap(), Vec::<String>::new(), "{bad}");
         assert!(ends.iter().all(|e| e.as_ref().is_some_and(|e| e.code == koval_client::ErrorCode::BadResponse)), "{bad}: {ends:?}");
     }

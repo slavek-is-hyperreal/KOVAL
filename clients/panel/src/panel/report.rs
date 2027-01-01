@@ -4,13 +4,13 @@
 //! Names of files, functions and options come from the project: strangers' words.
 
 use super::account::Screen;
-use super::page::{lang, In, Pages, Sheet, LINES};
+use super::page::{lang, room, In, Pages, Sheet};
+use super::others::Opened;
 use super::{Inner, Panel, Session};
 use crate::view::{clean, Patch};
 use koval_client::client::{said, GuardParts};
 use koval_client::{text, JobStatusView};
 use koval_plugin_check::say::quoted;
-use schema::JobSummary;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -21,7 +21,7 @@ const PARTS: usize = 2000;
 
 #[derive(Default)]
 pub(super) struct State {
-    job: Option<JobSummary>,
+    pub job: Option<Opened>,
     loading: bool,
     problem: Option<String>,
     /// The whole status.
@@ -220,21 +220,28 @@ impl In {
     }
 }
 
+fn head(b: &Opened, l: In) -> String {
+    l.say(text!("What KOVAL knows about the build {id} of {project}", id = clean(&b.job.id, 8).trim_end_matches('~'), project = quoted(&crate::view::short_project(&b.job.project))))
+}
+
 pub(super) fn sheet(i: &Inner) -> Sheet {
     let (l, r) = (lang(i), &i.report);
     let mut s = Sheet { can: vec!["build"], ..Sheet::default() };
-    let Some(job) = &r.job else { return s };
-    s.head = l.say(text!("What KOVAL knows about the build {id} of {project}", id = clean(&job.id, 8).trim_end_matches('~'), project = quoted(&crate::view::short_project(&job.project))));
+    let Some(b) = &r.job else { return s };
+    (s.head, s.bad) = (head(b, l), b.warning(l));
     if r.loading {
         s.note = l.say(text!("Loading..."));
     } else if let Some(why) = &r.problem {
-        s.bad = why.clone();
+        s.bad = [s.bad, why.clone()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
         s.can.push("refresh");
     } else {
         if r.parts.is_some() {
             s.can = vec!["back"];
         } else if r.known["guard"].is_object() {
             s.can.push("parts");
+        }
+        if r.parts.is_none() {
+            s.can.push("said");
         }
         s.text = r.pages.text();
         s.note = r.pages.note(l);
@@ -245,9 +252,9 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
 
 impl State {
     pub fn again(&mut self, l: In) {
-        if let Some(job) = self.job.as_ref().filter(|_| !self.loading) {
-            let id = clean(&job.id, 64);
-            self.pages = Pages::new(&self.parts.as_ref().map_or_else(|| l.report(&self.known, &id), |p| l.parts(p, &id)), LINES);
+        if let Some(b) = self.job.as_ref().filter(|_| !self.loading) {
+            let id = b.typed();
+            self.pages = Pages::new(&self.parts.as_ref().map_or_else(|| l.report(&self.known, &id), |p| l.parts(p, &id)), room(&head(b, l), &b.warning(l)));
         }
     }
 }
@@ -266,7 +273,8 @@ impl Panel {
         }
         let nav = s.nav();
         let got = match self.token(s).await {
-            Ok(token) => self.koval.known(&job.id, &token).await,
+            _ if job.others() => self.look_at(s, &job).await,
+            Ok(token) => self.koval.known(&job.job.id, &token).await,
             Err(e) => Err(e),
         };
         if s.nav() != nav {
@@ -297,12 +305,16 @@ impl Panel {
             "x_refresh" => self.open_report(s).await,
             "x_build" => {
                 let Some(job) = s.inner.lock().unwrap().report.job.clone() else { return Patch::new() };
-                self.open_build(s, &format!("open_build:{}", job.id)).await.unwrap_or_else(|e| self.failed(s, &e))
+                self.show(s, job).await
             }
             "x_parts" => {
                 let (nav, job) = (s.nav(), s.inner.lock().unwrap().report.job.clone());
                 let Some(job) = job else { return Patch::new() };
-                let got = self.ask(s, move |c| c.guard_parts(&job.id)).await;
+                let got = match crate::api::job_path(true, &job.job.id, "guard") {
+                    Ok(path) if job.others() => self.admin(s, &path).await,
+                    Err(e) => Err(e),
+                    _ => self.ask(s, move |c| c.guard_parts(&job.job.id)).await,
+                };
                 if s.nav() != nav {
                     return Patch::new();
                 }
@@ -320,6 +332,7 @@ impl Panel {
                 }
                 self.draw(s)
             }
+            "x_said" => self.open_said(s).await,
             "x_back" => {
                 {
                     let mut i = s.inner.lock().unwrap();

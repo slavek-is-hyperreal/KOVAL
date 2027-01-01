@@ -21,6 +21,98 @@ msgid "allowed"
 msgstr "dozwolone"
 
 #: clients/panel/src/pages.rs
+msgid "others' builds"
+msgstr "cudze budowania"
+
+#: clients/panel/src/pages.rs
+msgid "what plugins say"
+msgstr "co mówią wtyczki"
+
+#: clients/panel/src/pages.rs clients/panel/src/view.rs clients/panel/src/panel/acts.rs
+msgid "done"
+msgstr "gotowe"
+
+#: clients/panel/src/pages.rs clients/panel/src/view.rs
+msgid "building"
+msgstr "buduje"
+
+#: clients/panel/src/pages.rs clients/panel/src/view.rs
+msgid "queued"
+msgstr "czeka"
+
+#: clients/panel/src/pages.rs clients/panel/src/view.rs
+msgid "failed"
+msgstr "błąd"
+
+#: clients/panel/src/pages.rs clients/panel/src/view.rs
+msgid "cancelled"
+msgstr "przerwane"
+
+#: clients/panel/src/pages.rs clients/panel/src/panel/access.rs clients/panel/src/panel/allowed.rs clients/panel/src/panel/computers.rs clients/panel/src/panel/guard.rs clients/panel/src/panel/notices.rs clients/panel/src/panel/others.rs clients/panel/src/panel/plugins.rs clients/panel/src/panel/report.rs clients/panel/src/panel/root.rs clients/panel/src/panel/said.rs clients/panel/src/panel/account/events.rs
+msgid "Loading..."
+msgstr "Wczytuję..."
+
+#: clients/panel/src/pages.rs
+msgid "No output yet."
+msgstr "Jeszcze nic nie wypisano."
+
+#: clients/panel/src/pages.rs
+msgid "This build left no log."
+msgstr "To budowanie nie zostawiło logu."
+
+#: clients/panel/src/pages.rs
+msgid "... older lines: koval job log"
+msgstr "... starsze linie: koval job log"
+
+#: clients/panel/src/pages.rs
+msgid "... older lines: koval job log ID --all"
+msgstr "... starsze linie: koval job log ID --all"
+
+#: clients/panel/src/pages.rs
+msgid "The log is not read. Press \"Read log\" if you need it: KOVAL writes that down, and the owner sees that an administrator has looked. Whoever reads more than 50 logs, programs or results of others within an hour is reported to the administrators."
+msgstr "Log nie jest wczytany. Jeśli go potrzebujesz, naciśnij „Czytaj log”: KOVAL to zapisze, a właściciel zobaczy, że zajrzał tu administrator. Gdy ktoś w ciągu godziny przeczyta ponad 50 cudzych logów, programów lub wyników, dowiedzą się o tym administratorzy."
+
+#: clients/panel/src/pages.rs
+msgid "The live log has stopped here, and the build may still go on. Press \"Read log\" to go on; that is a new reading."
+msgstr "Podgląd logu zatrzymał się tutaj, a budowanie może jeszcze trwać. Aby czytać dalej, naciśnij „Czytaj log”; to będzie kolejne czytanie."
+
+#: clients/panel/src/pages.rs
+msgid "Events"
+msgstr "Zdarzenia"
+
+#: clients/panel/src/pages.rs
+msgid "Cancel build"
+msgstr "Anuluj"
+
+#: clients/panel/src/pages.rs
+msgid "Yes, cancel it"
+msgstr "Tak, anuluj"
+
+#: clients/panel/src/pages.rs
+msgid "Keep building"
+msgstr "Buduj dalej"
+
+#: clients/panel/src/pages.rs
+msgid "Install elsewhere"
+msgstr "Kod instalacji"
+
+#: clients/panel/src/pages.rs
+msgid "Read log"
+msgstr "Czytaj log"
+
+#: clients/panel/src/pages.rs
+msgid "More entries"
+msgstr "Dalsze wpisy"
+
+#: clients/panel/src/pages.rs
+msgid "Ask plugins"
+msgstr "Zapytaj wtyczki"
+
+#: clients/panel/src/pages.rs
+msgid "WHOSE"
+msgstr "CZYJE"
+
+#: clients/panel/src/pages.rs
 msgid "Who asks"
 msgstr "Kto prosi"
 
@@ -396,6 +488,10 @@ msgstr "CO ROBI"
 msgid "ABOUT"
 msgstr "DOTYCZY"
 
+#: clients/panel/src/panel.rs
+msgid "[some lines were skipped here; all of them: koval job log {job}]"
+msgstr "[tu pominięto część linii; wszystkie: koval job log {job}]"
+
 #: clients/panel/src/view.rs
 msgid "just now"
 msgstr "przed chwilą"
@@ -416,26 +512,6 @@ msgstr "wczoraj"
 msgid "{count} days ago"
 msgstr "{count} dni temu"
 
-#: clients/panel/src/view.rs clients/panel/src/panel/acts.rs
-msgid "done"
-msgstr "gotowe"
-
-#: clients/panel/src/view.rs
-msgid "building"
-msgstr "buduje"
-
-#: clients/panel/src/view.rs
-msgid "queued"
-msgstr "czeka"
-
-#: clients/panel/src/view.rs
-msgid "failed"
-msgstr "błąd"
-
-#: clients/panel/src/view.rs
-msgid "cancelled"
-msgstr "przerwane"
-
 #: clients/panel/src/view.rs
 msgid "builds"
 msgstr "budowania"
@@ -447,6 +523,34 @@ msgstr "1 budowanie"
 #: clients/panel/src/view.rs
 msgid "builds: {count}"
 msgstr "budowania: {count}"
+
+#: clients/panel/src/view.rs
+msgid "number {n} in the queue, {when}"
+msgstr "numer {n} w kolejce, {when}"
+
+#: clients/panel/src/view.rs
+msgid "waiting in the queue"
+msgstr "czeka w kolejce"
+
+#: clients/panel/src/view.rs
+msgid "running for {time}"
+msgstr "trwa {time}"
+
+#: clients/panel/src/view.rs
+msgid "took {time}, finished {when}{sha}"
+msgstr "trwało {time}, koniec {when}{sha}"
+
+#: clients/panel/src/view.rs
+msgid "finished {when}{sha}"
+msgstr "koniec {when}{sha}"
+
+#: clients/panel/src/view.rs
+msgid "build {id}"
+msgstr "budowanie {id}"
+
+#: clients/panel/src/view.rs
+msgid "built with a recipe, sha384 {digest}"
+msgstr "zbudowano według przepisu, sha384 {digest}"
 
 #: clients/panel/src/panel/access.rs
 msgid "none"
@@ -559,10 +663,6 @@ msgstr "? Czy ktoś prosi tu o rolę? NIE wiadomo: KOVAL nie odpowiedział"
 #: clients/panel/src/panel/access.rs
 msgid "? Who asks for a role: not known"
 msgstr "? Kto prosi o rolę: nie wiadomo"
-
-#: clients/panel/src/panel/access.rs clients/panel/src/panel/allowed.rs clients/panel/src/panel/computers.rs clients/panel/src/panel/guard.rs clients/panel/src/panel/notices.rs clients/panel/src/panel/plugins.rs clients/panel/src/panel/report.rs clients/panel/src/panel/root.rs clients/panel/src/panel/account/events.rs
-msgid "Loading..."
-msgstr "Wczytuję..."
 
 #: clients/panel/src/panel/access.rs
 msgid "Invitation {id}, for one person, until {until}"
@@ -1848,6 +1948,62 @@ msgstr "to wymaga Twojej zgody; naciśnij jeszcze raz i zostań na tym ekranie"
 msgid "{what}: your notices were NOT changed: {why}"
 msgstr "{what}: powiadomień NIE zmieniono: {why}"
 
+#: clients/panel/src/panel/others.rs
+msgid "! NOT YOURS: a build of {whose}. Reading its log, its program or what plugins say is written down and counted."
+msgstr "! NIE TWOJE: to budowanie robi {whose}. Czytanie jego logu, programu lub słów wtyczek jest zapisywane i liczone."
+
+#: clients/panel/src/panel/others.rs
+msgid "{name} (account {n})"
+msgstr "{name} (konto {n})"
+
+#: clients/panel/src/panel/others.rs
+msgid "account {n}"
+msgstr "konto {n}"
+
+#: clients/panel/src/panel/others.rs
+msgid "an account that is not known here"
+msgstr "konto, którego tu nie znamy"
+
+#: clients/panel/src/panel/others.rs
+msgid "not known"
+msgstr "nie wiadomo"
+
+#: clients/panel/src/panel/others.rs
+msgid "The newest builds of EVERYBODY on this server"
+msgstr "Najnowsze budowania WSZYSTKICH na tym serwerze"
+
+#: clients/panel/src/panel/others.rs
+msgid "! These are things of OTHERS. Whoever reads a log or a program here is written down and counted."
+msgstr "! To są rzeczy INNYCH. Każde czytanie logu lub programu jest tu zapisywane i liczone."
+
+#: clients/panel/src/panel/others.rs
+msgid "yours"
+msgstr "Twoje"
+
+#: clients/panel/src/panel/others.rs
+msgid "Nobody has built anything here yet."
+msgstr "Nikt jeszcze niczego tu nie zbudował."
+
+#: clients/panel/src/panel/others.rs
+msgid "Whose a build is stands in the event log, which your roles do not let you read (audit.read)."
+msgstr "Czyje jest budowanie, mówi dziennik zdarzeń, a Twoje role nie dają prawa do jego czytania (audit.read)."
+
+#: clients/panel/src/panel/others.rs
+msgid "The newest 50. Nothing here is renewed by itself. In koval: koval job list --all"
+msgstr "Najnowsze 50. Ta lista sama się nie odświeża. W koval: koval job list --all"
+
+#: clients/panel/src/panel/others.rs
+msgid "! Cancel the build of {whose}? It is NOT yours. What is built so far is lost, and its owner sees that an administrator did it."
+msgstr "! Anulować? To budowanie NIE jest Twoje, robi je {whose}. To, co już powstało, przepadnie, a właściciel zobaczy, że zrobił to administrator."
+
+#: clients/panel/src/panel/others.rs
+msgid "This page does not renew itself any more, and shows what was there before. Press Refresh. ({code})"
+msgstr "Ta strona już się nie odświeża sama i pokazuje stan sprzed chwili. Naciśnij Odśwież. ({code})"
+
+#: clients/panel/src/panel/others.rs
+msgid "It was NOT cancelled: {why}"
+msgstr "NIE anulowano: {why}"
+
 #: clients/panel/src/panel/page.rs
 msgid "Page {page} of {all}."
 msgstr "Strona {page} z {all}."
@@ -2582,6 +2738,38 @@ msgstr "! {when}  ROOT NA SERWERZE: {act}  {name}"
 msgid "Read it to the end; then you can put it away."
 msgstr "Przeczytaj do końca, potem można to odłożyć."
 
+#: clients/panel/src/panel/said.rs
+msgid "(an empty list)"
+msgstr "(pusta lista)"
+
+#: clients/panel/src/panel/said.rs
+msgid "Entries here: {shown} of {total}."
+msgstr "Wpisy tutaj: {shown} z {total}."
+
+#: clients/panel/src/panel/said.rs
+msgid "No plugin in use has anything about this build that you may ask for. An administrator lets a role ask when they let a plugin in."
+msgstr "Żadna używana wtyczka nie ma o tym budowaniu nic, o co możesz zapytać. Prawo do pytań daje rolom administrator, gdy dopuszcza wtyczkę."
+
+#: clients/panel/src/panel/said.rs
+msgid "Choose what to ask. No program of the plugin runs for it: KOVAL gives what it kept from the build."
+msgstr "Wybierz, o co zapytać. Program wtyczki się przy tym nie uruchamia: KOVAL podaje to, co zachował z budowania."
+
+#: clients/panel/src/panel/said.rs
+msgid "{count} more need a question of their own: koval plugin call"
+msgstr "Kolejne, które wymagają własnego pytania: {count}. Użyj: koval plugin call"
+
+#: clients/panel/src/panel/said.rs
+msgid "The plugin {name} {version} says this ({address}), not KOVAL:"
+msgstr "Mówi to wtyczka {name} {version} ({address}), a nie KOVAL:"
+
+#: clients/panel/src/panel/said.rs
+msgid "What plugins say about the build {id} of {project}"
+msgstr "Co wtyczki mówią o budowaniu {id} projektu {project}"
+
+#: clients/panel/src/panel/said.rs
+msgid "! This is NOT ALL: a file was not read in full, or only the first findings of a file are listed."
+msgstr "! To NIE WSZYSTKO: jakiegoś pliku nie przeczytano w całości albo wymieniono tylko pierwsze znaleziska."
+
 #: clients/panel/src/panel/server.rs
 msgid "what proves that it is you; how to add one"
 msgstr "co potwierdza, że to Ty; jak dodać komputer"
@@ -2601,6 +2789,14 @@ msgstr "Dostęp"
 #: clients/panel/src/panel/server.rs
 msgid "who asks for a role here; invitation passwords"
 msgstr "kto prosi tu o rolę; hasła zaproszeń"
+
+#: clients/panel/src/panel/server.rs
+msgid "Others' builds"
+msgstr "Cudze budowania"
+
+#: clients/panel/src/panel/server.rs
+msgid "what others build here; each reading of a log is written down"
+msgstr "co budują tu inni; każde czytanie logu jest zapisywane"
 
 #: clients/panel/src/panel/server.rs
 msgid "Approvals"
