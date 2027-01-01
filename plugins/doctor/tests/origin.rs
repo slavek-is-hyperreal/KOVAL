@@ -268,6 +268,11 @@ fn a_flag_that_something_unseen_can_set() {
         ) + &main_with("").replace("init(o);", &format!("{extra} init(o);"))
     };
     proven_in("flag-own", &with("", ""), &[PIE, FIXED]);
+    // Stores with an immediate beside each other: read with a wrong length,
+    // one looks like a store to its neighbour.
+    let row = "__asm__(\".bss\\n.balign 4\\n.globl fa,fb,fc\\n.type fa,@object\\n.type fb,@object\\n.type fc,@object\\n.hidden fa,fb,fc\\nfa: .zero 4\\n.size fa,4\\nfb: .zero 4\\n.size fb,4\\nfc: .zero 4\\n.size fc,4\\n.text\\n\"); extern int fa, fb, fc;";
+    let set = "if (has_avx2()) { fa = 1; fb = 1; fc = 1; } if (argc > 3) { fa = 0; fb = 0; fc = 0; } if (fa && fb && fc) { struct ops q; init(&q); }";
+    proven_in("flag-row", &with(row, set), &[PIE, FIXED]);
     let hidden = "__asm__(\".text\\n.type before,@function\\nbefore: ret\\n.size before,.-before\\nret\\n.byte 0x48,0xb8\\nset: .byte 0xc7,0x05\\n.long have-.-8\\n.long 1\\nret\\n.byte 0,0,0,0,0,0\\n.fill 80,1,0xcc\\n\"); void set(void);";
     let setter = known("set", "push %rbx\\ncall has_avx2\\ntest %eax,%eax\\nje 1f\\nset_in: movl $1,have(%rip)\\n1: pop %rbx\\nret")
         + &known("other", "push %rbx\\ncall set_in\\nret");
@@ -440,6 +445,13 @@ fn assembly_that_names_it() {
         ("own-label", known("fetch", "lea keep(%rip),%rcx\\nmovslq (%rcx),%rax\\n1: lea 1b(%rip),%rcx\\nadd %rcx,%rax\\nret\\n.section .rodata\\n.balign 4\\n.fill 20000,1,1\\nkeep: .long avx2-1b\\n.text"), &["hidden_address"]),
         // The slot of the GOT, and a read of it that is not plain.
         ("got-slot", known("fetch", "lea avx2@GOTPCREL(%rip),%rcx\\nmov (%rcx),%rax\\nret"), &["address_in_data"]),
+        // The same slot beside a plain use of it, after the test.
+        (
+            "got-slot-too",
+            known("fetch", "lea avx2@GOTPCREL(%rip),%rcx\\nmov (%rcx),%rax\\nret")
+                + &known("user", "xor %eax,%eax\\ncmpl $0,have(%rip)\\nje 1f\\npushq avx2@GOTPCREL(%rip)\\npop %rax\\n1: ret"),
+            &["address_in_data"],
+        ),
         ("got-wide", known("fetch", "movdqu avx2@GOTPCREL(%rip),%xmm0\\nmovq %xmm0,%rax\\nret"), &["address_in_data"]),
         // Before it, or behind its first instruction.
         ("biased", known("fetch", "lea avx2-8(%rip),%rax\\nret"), &["hidden_address", "inner_address"]),
@@ -560,6 +572,19 @@ fn run_into_from_inside_an_instruction() {
             assert_eq!(t["guard"], "unknown", "{label}: {t}");
         }
     }
+}
+
+/// The same, and it takes the test of the function with it.
+#[test]
+fn run_past_the_test_from_inside_an_instruction() {
+    // `ret $0x84c7`; from its second byte on a store that ends behind the `je`.
+    let asm = r#"__asm__(".text\n.type before,@function\nbefore: jmp 1f+1\n.size before,.-before\nret\n1: .byte 0xc2,0xc7,0x84\n"
+        ".type fetch,@function\nfetch: cmpl $0,have(%rip)\nje 2f\nlea avx2(%rip),%rax\nret\n2: xor %eax,%eax\nret\n.size fetch,.-fetch\n.fill 80,1,0xcc\n");
+        void before(void); void *fetch(void);
+        "#;
+    let use_ = "fn *p = (fn *)fetch(); if (p) p(a);";
+    proven_in("past-none", &with_have(&asm.replace("jmp 1f+1", "ret"), use_), &[PIE]);
+    refused_in("past", &with_have(asm, &format!("{use_} if (argc > 3) before();")), &["named_untested"], false, &[PIE]);
 }
 
 /// A landing pad in another part of the function that throws: the handler

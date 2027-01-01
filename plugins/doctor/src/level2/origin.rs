@@ -141,6 +141,16 @@ fn computes(m: Mnemonic) -> bool {
     )
 }
 
+/// The bytes before a ModRM byte leave open how long the immediate behind the
+/// operand is: the opcode has forms with one, and it is not certain that the
+/// instruction starts there, or behind a REX prefix.
+fn several_lengths(before: &[u8]) -> bool {
+    let (Some(op), prefix) = (before.last(), before.len().checked_sub(2).map(|i| before[i])) else {
+        return true;
+    };
+    matches!(op, 0x80 | 0x81 | 0x83 | 0xc0 | 0xc1 | 0xc6 | 0xc7 | 0xf6 | 0xf7) && prefix.is_none_or(|p| matches!(p, 0x66 | 0x0f))
+}
+
 /// After these bytes come the 4 of a distance from the instruction's end:
 /// `lea r, [rip + d]`, `call`, `jmp`, `jcc` and `xbegin`.
 fn operand(before: &[u8]) -> bool {
@@ -345,18 +355,19 @@ impl Solver<'_> {
             for (i, w) in d.windows(4).enumerate() {
                 let (v, at) = (u32::from_le_bytes([w[0], w[1], w[2], w[3]]), s.addr + i as u64);
                 // Noted as an operand of an instruction that the analysis saw.
-                let noted = |(lo, hi): (u64, u64)| {
-                    let refs = range(&self.data, lo.saturating_sub(u64::from(u8::MAX)), hi);
-                    refs.iter().any(|r| r.ip < at && at < r.ip + 15)
-                };
-                if e.etype == 2 && of(u64::from(v)).is_some_and(|o| !(code && noted(o))) {
+                let noted = |to: u64| range(&self.data, to, to + 1).iter().any(|r| r.ip < at && at < r.ip + 15);
+                if e.etype == 2 && of(u64::from(v)).is_some() && !(code && noted(u64::from(v))) {
                     return Err(Incomplete::Flag(at));
                 }
                 if code && i > 0 && d[i - 1] & 0xc7 == 0x05 {
                     // An immediate of up to 4 bytes can stand behind it.
+                    let end = |more: u64| at.wrapping_add(4 + more).wrapping_add(v as i32 as i64 as u64);
+                    // With another length the same bytes are another operand,
+                    // but only for the opcodes that have such a form.
+                    let seen = !several_lengths(&d[..i - 1]) && [0, 1, 2, 4].iter().any(|m| noted(end(*m)));
                     for more in [0, 1, 2, 4] {
-                        let to = at.wrapping_add(4 + more).wrapping_add(v as i32 as i64 as u64);
-                        if of(to).is_some_and(|o| !noted(o)) {
+                        let to = end(more);
+                        if of(to).is_some() && !seen && !noted(to) {
                             return Err(Incomplete::Flag(at));
                         }
                     }
@@ -472,7 +483,7 @@ impl Solver<'_> {
                     // Beside it: another function, or a jump table of one, or
                     // what the loader calls as it stands.
                     let other = f.func_at(w.to).is_some_and(|i| f.fs[i].start == w.to || self.own_table(w.at, f.unit_of[i], computed));
-                    if !other && !self.called_as_it_stands(w.at) {
+                    if !other && !self.called_as_it_stands(w.at, w.to) {
                         refuse(No::Hidden, w.to, w.at);
                     }
                     continue;
@@ -501,8 +512,13 @@ impl Solver<'_> {
         }
     }
 
-    /// A word of `.init_array` and its like.
-    fn called_as_it_stands(&self, at: u64) -> bool {
+    /// A word of `.init_array` and its like, or a slot of the GOT that still
+    /// leads to its stub in the PLT.
+    fn called_as_it_stands(&self, at: u64, to: u64) -> bool {
+        let stub = |s: &elf::Section| s.name.starts_with(".plt") && s.addr <= to && to - s.addr < s.size as u64;
+        if self.in_got(at) && self.file.elf.sections.iter().any(stub) {
+            return true;
+        }
         let lists = [elf::SHT_INIT_ARRAY, elf::SHT_FINI_ARRAY, elf::SHT_PREINIT_ARRAY];
         self.file.elf.sections.iter().any(|s| lists.contains(&s.typ) && s.addr <= at && at - s.addr < s.size as u64)
     }
@@ -942,7 +958,7 @@ impl Solver<'_> {
                     let k = starts.partition_point(|s| s.0 <= to);
                     if let Some((s, _)) = starts.get(k).filter(|s| s.0 - to <= NEAR) {
                         let other = here.is_some_and(|i| f.fs[i].start == to || self.own_table(at, f.unit_of[i], computed));
-                        if !other && !self.called_as_it_stands(at) {
+                        if !other && !self.called_as_it_stands(at, to) {
                             refuse(*s, No::Hidden, at);
                         }
                     }
@@ -954,7 +970,8 @@ impl Solver<'_> {
                 }
             }
         }
-        // Tables of offsets from their own start, as far as they are one.
+        // Tables of offsets from their own start, as far as they are one; the
+        // next address that code names begins another.
         for v in [&self.seen.named[..], &self.data[..], &self.code[..]] {
             for r in v.iter().filter(|r| r.kind == Use::Take) {
                 let from = self.unit_of_ref(r);
@@ -963,6 +980,9 @@ impl Solver<'_> {
                 }
                 for k in 0..TABLE / 4 {
                     let at = r.to + k * 4;
+                    if k > 0 && f.referenced(at) {
+                        break;
+                    }
                     let Some(w) = e.vaddr_to_off(at).and_then(|o| f.bytes.get(o..o + 4)) else { break };
                     let to = r.to.wrapping_add(i32::from_le_bytes([w[0], w[1], w[2], w[3]]) as i64 as u64);
                     if f.image.region(to) != Region::Code {

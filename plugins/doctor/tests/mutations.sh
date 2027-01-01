@@ -97,7 +97,7 @@ mutate origin-own-tests $O 'self.refused.get(&u).is_none_or(|r| !r.inside)' 'sel
 mutate origin-beside $O 'if r.kind == Use::Take && !other {' 'if r.kind == Use::Take && !other && r.to == 0 {'
 mutate origin-runs-into $O 'facts: self.facts_at(g, from.ip()), way: Way::Direct }' 'facts: !0 >> 1, way: Way::Direct }'
 mutate origin-padding $O 'Mnemonic::Nop if !start => before,' 'Mnemonic::Nop if !start => None,'
-mutate origin-inside-before $O 'self.runs.push((x.next_ip(), *x, NO_FN));' ''
+mutate origin-inside-before $O 'self.runs.push((f.start, *x, NO_FN));' ''
 mutate origin-number $O '                            return Err(Incomplete::Computed(x.ip()));
 ' ''
 mutate origin-after-call $O 'if self.stops(from) {' 'if self.stops(from) || from.flow_control() == FlowControl::Call {'
@@ -127,11 +127,11 @@ mutate origin-hidden-bytes $O $'if is(to) && !self.explained(to, at) {\n        
 mutate origin-mask $O '            | Mnemonic::Neg' '            | Mnemonic::And | Mnemonic::Neg'
 mutate origin-tested-units $O '        used.extend(tested);' '        drop(tested);'
 mutate origin-over-start $O 'if from.next_ip() > lo {' 'if from.next_ip() > lo && lo == 0 {'
-mutate origin-word-beside $O 'if !other && !self.called_as_it_stands(w.at) {' 'if !other && w.at == 0 {'
+mutate origin-word-beside $O 'if !other && !self.called_as_it_stands(w.at, w.to) {' 'if !other && w.at == 0 {'
 mutate origin-pad-base $O '*enc == 0xff || enc & 0x70 == 0' '*enc == 0xff || *enc != 0'
 mutate origin-flags $O '        self.flags_are_private()?;' ''
-mutate origin-flag-word $O 'if e.etype == 2 && of(u64::from(v)).is_some_and(|o| !(code && noted(o))) {' 'if e.etype == 2 && at == 0 {'
-mutate origin-flag-operand $O 'if of(to).is_some_and(|o| !noted(o)) {' 'if of(to).is_some_and(|o| !noted(o)) && at == 0 {'
+mutate origin-flag-word $O 'if e.etype == 2 && of(u64::from(v)).is_some() && !(code && noted(u64::from(v))) {' 'if e.etype == 2 && at == 0 {'
+mutate origin-flag-operand $O 'if of(to).is_some() && !seen && !noted(to) {' 'if of(to).is_some() && !seen && !noted(to) && at == 0 {'
 mutate origin-flag-setter $O $'                if no.inside {\n' $'                if no.inside && u == usize::MAX {\n'
 mutate origin-kinds-apart analyze.rs '(GuardState::Guarded, "address_origin"),' '(GuardState::Guarded, ""),'
 exit $fail
