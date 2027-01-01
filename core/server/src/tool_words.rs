@@ -109,6 +109,7 @@ const KNOWN: &[&str] = &[
     known!("the loader writes addresses into this file in a way that is not read"),
     known!("the tables for exceptions of this file cannot be read"),
     known!("the code at {address} computes with the address of a function"),
+    known!("what is at {address} could write a flag that holds CPU features, in a way that is not followed"),
     known!("this file is too large to look for every address in it"),
     known!("code outside every known function"),
     known!("this instruction starts inside another one: a branch leads into the middle of an instruction, or data is decoded as code"),

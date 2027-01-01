@@ -2555,6 +2555,10 @@ msgid "the code at {address} computes with the address of a function"
 msgstr "kod pod {address} liczy na adresie funkcji"
 
 #: core/server/src/tool_words.rs
+msgid "what is at {address} could write a flag that holds CPU features, in a way that is not followed"
+msgstr "to, co jest pod {address}, mogłoby zapisać znacznik z cechami procesora w sposób, którego się nie śledzi"
+
+#: core/server/src/tool_words.rs
 msgid "this file is too large to look for every address in it"
 msgstr "ten plik jest za duży, żeby szukać w nim wszystkich adresów"
 

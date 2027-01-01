@@ -35,7 +35,7 @@ use schema::scan::{clean, Counts, Proof};
 
 /// Part of the cache key: bump when what is accepted changes, or what a cached
 /// job's metadata says about the check.
-pub const POLICY_VERSION: u32 = 5;
+pub const POLICY_VERSION: u32 = 6;
 /// Kinds of evidence that are a proof (`swarog_doctor::analyze::GuardEvidence`).
 pub const PROOFS: [&str; 2] = ["cpuid_branch", "ifunc"];
 /// First argument of the server binary that runs one analysis.
