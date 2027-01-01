@@ -98,7 +98,7 @@ each x86 ELF file (`elf-x86`) and each static library (`archive`).
 |---|---|
 | `files` | a list: `path` for the scanner, `name` in the result, `type` |
 | `features` | what the target processor can do, as the hardware profile names it |
-| `proofs` | the kinds of proof that the core accepts: `cpuid_branch`, `ifunc` |
+| `proofs` | the kinds of proof that the core accepts: `cpuid_branch`, `ifunc`. What a scanner proves in another way belongs to `unknown` |
 | `out` | where the answer goes |
 
 Beside `.koval-answer.json` the scanner writes `findings.json` into `out`, at

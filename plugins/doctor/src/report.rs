@@ -190,7 +190,7 @@ pub struct Report {
     pub notes: Vec<Note>,
 }
 
-pub const GUARD_NOTE: &str = "level 2, static and heuristic. `guarded`: every path to the instruction passes a successful CPUID test of the features it needs (evidence: cpuid_branch), for an ifunc implementation on the path of the resolver that returns it (evidence: ifunc). `unguarded`: the file has no guard mechanism at all (no ifunc, no cpuid/xgetbv, no CPU-feature symbols); a caller in another module (or a dlopen after a check) can still guard it. `unknown`: not proven, see `reason`. `findings` lists tests of the wrong feature. Confirm with a run under Intel SDE emulating the target.";
+pub const GUARD_NOTE: &str = "level 2, static and heuristic. `guarded`: every path to the instruction passes a successful CPUID test of the features it needs (evidence: cpuid_branch), for an ifunc implementation on the path of the resolver that returns it (evidence: ifunc), for a function called through pointers at every place that its address can come from (evidence: address_origin). `unguarded`: the file has no guard mechanism at all (no ifunc, no cpuid/xgetbv, no CPU-feature symbols); a caller in another module (or a dlopen after a check) can still guard it. `unknown`: not proven, see `reason`. `findings` lists tests of the wrong feature. Confirm with a run under Intel SDE emulating the target.";
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -798,7 +798,7 @@ pub fn human(r: &Report, verbose: bool) -> String {
                     ),
                     _ => writeln!(
                         o,
-                        "            evidence: {} tests {} at {}{}{}",
+                        "            evidence: {} tests {} at {}{}{}{}",
                         ev.kind,
                         ev.tests.join(", "),
                         ev.branches.join(", "),
@@ -806,6 +806,11 @@ pub fn human(r: &Report, verbose: bool) -> String {
                             String::new()
                         } else {
                             format!("; called at {}", ev.callers.join(", "))
+                        },
+                        if ev.named_at.is_empty() {
+                            String::new()
+                        } else {
+                            format!("; its address is taken only at {}", ev.named_at.join(", "))
                         },
                         if ev.os_support_checked == Some(false) {
                             "; operating-system support not tested"
@@ -823,6 +828,10 @@ pub fn human(r: &Report, verbose: bool) -> String {
                 .collect();
             for r in reasons {
                 let _ = writeln!(o, "            not proven: {}", r);
+            }
+            let origins: BTreeSet<&str> = func.sites.iter().filter_map(|g| g.origin_reason.as_ref()).map(|r| r.text.as_str()).collect();
+            for r in origins {
+                let _ = writeln!(o, "            origin: {}", r);
             }
             for h in &func.hints {
                 let _ = writeln!(o, "            hint: {}", h);

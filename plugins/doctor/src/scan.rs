@@ -266,7 +266,10 @@ pub fn prove(path: &Path, flags: &[String], proofs: &[String]) -> Result<Proof, 
                     "unknown_evidence",
                     "the analysis calls this guarded on evidence the server does not accept".to_string(),
                 ),
-                (GuardState::Unknown, Some(r)) => ("unknown", r.code, r.text.clone()),
+                (GuardState::Unknown, Some(r)) => {
+                    let more = g.origin_reason.as_ref().map(|o| format!("; {}", o.text)).unwrap_or_default();
+                    ("unknown", r.code, r.text.clone() + &more)
+                }
                 (GuardState::Unknown, None) => ("unknown", "no_proof", "no proof was made".to_string()),
             };
             let counts = if state == "unguarded" { &mut p.unguarded } else { &mut p.unknown };
