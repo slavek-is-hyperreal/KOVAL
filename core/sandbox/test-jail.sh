@@ -191,6 +191,37 @@ bad "empty" "size" 'as_svc touch pass.squashfs'
 bad "not of whole sectors" "size" 'printf 1234567 | as_svc tee pass.squashfs > /dev/null'
 bad "too large" "too large" 'as_svc truncate -s 1025M pass.squashfs'
 
+# 8c. Blocks: as many more disks as the word says, after that of a pass, each under the same rules.
+block_job() { # block_job <text of the VM> <number of blocks>
+    job "$1"; for i in $(seq "$2"); do printf 'blk%s%508s' "$i" '' | as_svc tee "$D/block$i.squashfs" > /dev/null; done
+}
+DISKS='python3 -I -c "import json; print(*[(d[\"drive_id\"], d[\"path_on_host\"], d[\"is_read_only\"]) for d in json.load(open(\"vm.json\"))[\"drives\"]][4:])"'
+block_job "head -c 4 block1.squashfs; head -c 4 block2.squashfs; stat -c ' %u %a' block2.squashfs; echo x 2>/dev/null >> block1.squashfs && echo WRITES; $DISKS" 2
+printf 'pass%508s' '' | as_svc tee "$D/pass.squashfs" > /dev/null
+out=$(run 20 pass blocks=2 2>&1); rc=$?
+check "blocks are root's, read-only, in their order and after a pass" '[ $rc = 0 ] && [ "$out" = "blk1blk2 0 444
+$(printf "('"'%s', '%s.squashfs'"', True) " pass pass block1 block1 block2 block2 | sed "s/ $//")" ]'; [ $rc = 0 ] || echo "$out"
+block_job "$DISKS" 2; out=$(run 20 blocks=1 2>&1); rc=$?
+check "only as many as were asked for" '[ $rc = 0 ] && [[ "$out" == *block1* ]] && [[ "$out" != *block2* ]] && [[ "$out" != *pass* ]]'
+check "nothing of them is left" '[ -z "$(left "$J")" ]'
+block_job 'true' 1; run 20 blocks=2 > /dev/null 2>&1; rc=$?
+check "a block that is not there is refused" '[ $rc = 13 ]'
+block_job 'true' 2; for word in blocks blocks= blocks=0 blocks=9 blocks=01 blocks=1x blocks=-1 "blocks=1 2" "blocks=a[0]" Blocks=1; do run 20 "$word" > /dev/null 2>&1; echo $?; done > $T/words
+for two in "blocks=1 pass" "blocks=1 blocks=1" "pass blocks=1 pass"; do run 20 $two > /dev/null 2>&1; echo $?; done >> $T/words
+check "any other word or order is refused" '[ "$(sort -u $T/words)" = 2 ]'
+spoiled() { # spoiled <name> <message> <what makes the second of two blocks, as root, in $D>
+    block_job 'echo RAN' 1; (cd "$D" && eval "$3"); want=$2
+    out=$(run 20 blocks=2 2>&1); rc=$?
+    check "a block that is $1 is refused" '[ $rc = 13 ] && [[ "$out" == *"block2.squashfs"*"$want"* ]] && [[ "$out" != *RAN* ]]'
+}
+spoiled "a link" "" "as_svc ln -s block1.squashfs block2.squashfs"
+spoiled "a pipe" "not a regular file" 'as_svc mkfifo block2.squashfs'
+spoiled "of another owner" "alone" "$sector > block2.squashfs; chmod 644 block2.squashfs"
+spoiled "a second name of a file" "alone" "as_svc ln block1.squashfs block2.squashfs"
+spoiled "empty" "size" 'as_svc touch block2.squashfs'
+spoiled "not of whole sectors" "size" 'printf 1234567 | as_svc tee block2.squashfs > /dev/null'
+spoiled "too large" "too large" 'as_svc truncate -s 1025M block2.squashfs'
+
 # 9. While the helper copies, the service user looks for a file of the jail
 # that it can open for writing, and for a descriptor of the slot locks.
 job 'sleep 1'; head -c 300M /dev/zero | tr '\0' x | as_svc tee "$D/in.img" > /dev/null

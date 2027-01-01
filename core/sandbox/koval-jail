@@ -16,11 +16,13 @@
 #     name "cancel" there and follows no link; files are opened by the small
 #     program COPY, with that user's rights.
 #
-# Usage: koval-jail run <job-uuid> <timeout-secs> <vcpus> <mem-mib> [pass]
+# Usage: koval-jail run <job-uuid> <timeout-secs> <vcpus> <mem-mib> [pass] [blocks=<1-8>]
 #   Input files are read from $JOBS_BASE/<job-uuid>/ (owned by the service
 #   user): vmlinux, rootfs.squashfs, ctl.img, in.img, out.img. With the word
-#   "pass" also pass.squashfs, the files of a compiler pass: one more read-only
-#   disk, the last. Without the word a file of that name is not looked at.
+#   "pass" also pass.squashfs, the files of a compiler pass, and with "blocks=N"
+#   block1.squashfs to blockN.squashfs, tools that the root image does not have:
+#   each is one more read-only disk, in this order after the others. Without the
+#   word a file of that name is not looked at.
 #   On exit, out.img is copied back to the same directory, owned by the
 #   service user. Exit codes: 0 VM finished, 11 timeout, 12 cancelled,
 #   2 usage, 13 error.
@@ -70,7 +72,7 @@ readonly JAILS="$CHROOT_BASE/firecracker" # the jailer adds the name of the prog
 readonly CGROUPS=/sys/fs/cgroup/koval
 
 die() { echo "koval-jail: $*" >&2; exit 13; }
-usage() { echo "usage: koval-jail run <job-uuid> <timeout-secs> <vcpus> <mem-mib> [pass]" >&2; exit 2; }
+usage() { echo "usage: koval-jail run <job-uuid> <timeout-secs> <vcpus> <mem-mib> [pass] [blocks=<1-8>]" >&2; exit 2; }
 
 # No leading zeros: $((...)) would read them as octal.
 is_uint_in() { [[ "$1" =~ ^[1-9][0-9]{0,8}$ ]] && [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
@@ -79,11 +81,17 @@ is_uint_in() { [[ "$1" =~ ^[1-9][0-9]{0,8}$ ]] && [ "$1" -ge "$2" ] && [ "$1" -l
 [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" = "$SERVICE_USER" ] || die "only $SERVICE_USER may use this helper"
 is_uint_in "$MAX_RUNS" 1 "$UID_COUNT" || die "$CONF: MAX_RUNS must be 1 to $UID_COUNT"
 is_uint_in "$MAX_TOTAL_MEM_MIB" 128 999999999 || die "$CONF: MAX_TOTAL_MEM_MIB must be 128 or more"
-[ $# -eq 5 ] || { [ $# -eq 6 ] && [ "$6" = pass ]; } || usage
-[ "$1" = run ] || usage
-PASS=(); [ $# -eq 5 ] || PASS=(pass.squashfs)
-readonly PASS
+[ $# -ge 5 ] && [ "$1" = run ] || usage
 JOB_ID=$2; TIMEOUT=$3; VCPUS=$4; MEM=$5
+shift 5
+MORE=() # the disks besides the usual ones, in their order
+if [ "${1:-}" = pass ]; then MORE+=(pass.squashfs); shift; fi
+if [[ "${1:-}" =~ ^blocks=([1-8])$ ]]; then
+    for ((n = 1; n <= BASH_REMATCH[1]; n++)); do MORE+=("block$n.squashfs"); done
+    shift
+fi
+[ $# -eq 0 ] || usage
+readonly MORE
 [[ "$JOB_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || usage
 is_uint_in "$TIMEOUT" 1 "$MAX_TIMEOUT" || usage
 is_uint_in "$VCPUS" 1 "$MAX_VCPUS" || usage
@@ -104,7 +112,8 @@ uid, limit = int(sys.argv[5]), int(sys.argv[6])
 into, names = sys.argv[7] == "in", sys.argv[8:]
 SAFE = os.O_NOFOLLOW | os.O_NONBLOCK
 BLOCK = 1 << 18
-MOST = {"vmlinux": 256 << 20, "ctl.img": 64 << 20, "rootfs.squashfs": 4 << 30, "out.img": 2 << 30, "pass.squashfs": 1 << 30}
+MOST = {"vmlinux": 256 << 20, "ctl.img": 64 << 20, "rootfs.squashfs": 4 << 30, "out.img": 2 << 30}
+USUAL = {"vmlinux", "rootfs.squashfs", "ctl.img", "in.img", "out.img"}
 user = pwd.getpwnam(service)
 
 def as_root():
@@ -126,20 +135,20 @@ def next_data(fd, pos, size):
             return pos, size
         raise
 
-def check_pass(fd):
-    """The server always writes this file itself, as a checked copy: a file of
-    somebody else, or one with a second name, is not that copy. (Kernel and root
-    image may be hard links to the files of the installation.)"""
+def check_more(fd):
+    """A pass or a block. The server always writes this file itself, as a checked
+    copy: a file of somebody else, or one with a second name, is not that copy.
+    (Kernel and root image may be hard links to the files of the installation.)"""
     of = os.fstat(fd)
     if of.st_uid != user.pw_uid or of.st_nlink != 1:
-        sys.exit("koval-jail: pass.squashfs is not a file of %s alone" % service)
+        sys.exit("koval-jail: %s is not a file of %s alone" % (name, service))
     # Firecracker cuts a disk down to whole sectors.
     if of.st_size == 0 or of.st_size % 512:
-        sys.exit("koval-jail: pass.squashfs has a size that no disk has")
+        sys.exit("koval-jail: %s has a size that no disk has" % name)
 
 def copy(src, dst):
     size = os.fstat(src).st_size
-    if size > min(limit, MOST.get(name, limit)):
+    if size > min(limit, MOST.get(name, limit if name in USUAL else 1 << 30)):
         sys.exit("koval-jail: %s is too large" % name)
     os.ftruncate(dst, 0); os.ftruncate(dst, size)
     pos, end = next_data(src, 0, size)
@@ -169,8 +178,8 @@ try:
         ours = os.open(name, (os.O_WRONLY | os.O_CREAT | os.O_EXCL if into else os.O_RDONLY) | SAFE, 0o600, dir_fd=inside)
         if not all(stat.S_ISREG(os.fstat(fd).st_mode) for fd in (theirs, ours)):
             sys.exit("koval-jail: %s is not a regular file" % name)
-        if name == "pass.squashfs":
-            check_pass(theirs)
+        if name not in USUAL:
+            check_more(theirs)
         if into and name in ("in.img", "out.img"):
             os.fchown(ours, uid, uid)
         elif into:
@@ -285,11 +294,11 @@ trap 'exit 143' TERM INT HUP QUIT
 install -d -o root -g root -m 0711 "$JAILS"
 mkdir -m 0711 "$JAILS/$RUN_ID"
 mkdir -m 0700 "$JAIL_ROOT"
-copy_files in vmlinux rootfs.squashfs ctl.img in.img out.img "${PASS[@]}" || exit 13
+copy_files in vmlinux rootfs.squashfs ctl.img in.img out.img "${MORE[@]}" || exit 13
 
 # Fixed VM configuration. Paths are relative to the jail root. No network.
 BOOT_ARGS='reboot=k panic=1 pci=off ro root=/dev/vda rootfstype=squashfs init=/bin/sh -- -c "mount -t proc proc /proc; mount -t tmpfs tmpfs /run; mkdir /run/ctl /run/in /run/meta; mount -t ext4 -o ro,noload /dev/vdb /run/ctl; exec /bin/bash /run/ctl/init.sh"'
-python3 -I - "$JAIL_ROOT/vm.json" "$VCPUS" "$MEM" "$BOOT_ARGS" "${PASS[@]}" <<'PY'
+python3 -I - "$JAIL_ROOT/vm.json" "$VCPUS" "$MEM" "$BOOT_ARGS" "${MORE[@]}" <<'PY'
 import json, sys
 path, vcpus, mem, boot = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 cfg = {
@@ -302,9 +311,9 @@ cfg = {
     ],
     "machine-config": {"vcpu_count": vcpus, "mem_size_mib": mem, "smt": False},
 }
-# The guest knows its disks by their order: this one is /dev/vde.
+# The guest knows its disks by their order: these begin with /dev/vde.
 for name in sys.argv[5:]:
-    cfg["drives"].append({"drive_id": "pass", "path_on_host": name, "is_root_device": False, "is_read_only": True})
+    cfg["drives"].append({"drive_id": name.split(".")[0], "path_on_host": name, "is_root_device": False, "is_read_only": True})
 with open(path, "w") as fh:
     json.dump(cfg, fh)
 PY
