@@ -202,7 +202,8 @@ x86-64 target, and in 32-bit code, it stays a violation.
 Every site (an instruction the target lacks) gets one state:
 
 - **`guarded`**: proven by the data-flow analysis below: every path to it
-  passes a CPUID test of the features it needs.
+  passes a CPUID test of the features it needs. For a function that is called
+  through pointers a second proof is tried ("Where an address comes from").
 - **`unguarded`**: the file has no guard mechanism at all: no ifunc symbol,
   no `IRELATIVE` relocation, no `cpuid`/`xgetbv`, no CPU-feature symbol
   (`__cpu_model`, `__cpu_indicator_init`, `std_detect`, glibc's
@@ -257,7 +258,8 @@ no CPU feature test at all).
    to it proves. A function that is exported, whose address is taken, or that
    unknown code reaches starts with nothing. Function pointers count when the
    analysis follows them completely: a private pointer that only
-   feature-tested code sets (Rust's memchr) is a guard, a table is not.
+   feature-tested code sets (Rust's memchr) is a guard, a table is not. What
+   this leaves `unknown` gets the second proof below.
 
 `evidence` names the facts, the branches that establish them, and the calls in
 between. For AVX and AVX-512 code `os_support_checked` says whether the test
@@ -309,6 +311,60 @@ stripped files included (except as noted below for stripped fixed-address
 files). Clones for an `arch=` level that tests the CPU's model or type rather
 than features are not.
 
+### Where an address comes from
+
+Many programs ask the processor once and write the addresses of functions into
+a structure, often on the heap. No analysis of this kind can follow such a
+pointer. The second proof does not try: it asks where the address can come
+from (`evidence.kind = "address_origin"`). It is tried only for sites that the
+first proof leaves `unknown` because of a pointer, and never changes a result
+of the first.
+
+**The argument.** Suppose that every direct way into a function (call, jump,
+code that runs into it) happens after a test that proves feature F, and that
+every place where an address in this function can come into being runs only
+after such a test. Take the first moment at which an instruction of the
+function runs. Either control came there directly, after the test; or through a
+pointer, whose value was made earlier at one of those places, after the test.
+What a processor can do does not change while a program runs, so F holds. Where
+the pointer was kept, which thread read it and in which order memory was
+written does not matter. Callers are judged in the same way; functions that are
+reached only from each other prove nothing.
+
+A place counts when it is an instruction in a known function that names the
+address, or loads it from its slot in the GOT; what is proven there is what the
+first analysis says. Everything else that could make the address refuses the
+proof:
+
+| Way | `origin_reason.code` |
+|---|---|
+| a place without a test of the feature, or after a test of another one | `named_untested` |
+| a direct call or jump, or the code before (over padding, or after a call that may return), without it; an exception handler in another part of the function that throws | `called_untested` |
+| a word in data: a variable, a constant table, `.init_array`, the start values of thread-local data, packed relocations, 32-bit words in a fixed-address file; a GOT slot that is used in another way than by a plain load | `address_in_data` |
+| a dynamic symbol of any type in the function (`dlsym` finds it), the entry point, init and fini functions, ifunc resolvers, personality routines | `outside_entry` |
+| code of no known function that reaches or names it | `unknown_code` |
+| a 32-bit offset in the file that gives the address from the offset's own place, from an address that code takes at most 16 KiB before it, or from the start of the file, the GOT or a label that code adds something to; bytes that are not decoded for certain and would be an operand with this address; an address just beside the function; the address of a neighbour and a distance | `hidden_address` |
+| a way in behind the function's start. What the function tests itself does not count then either | `inner_address` |
+| the whole file: the program runs into bytes that do not decode, relocations of an unusual kind, exception tables that cannot be read, code that adds something unknown to the address of a function or asks where it is (`call` to the next instruction) | `not_complete` |
+
+Numbers in data can look like an offset by chance. Then a proof is lost, and
+nothing else.
+
+Not covered, and `unknown`: constant tables (also when only tested code names
+the table: in a file without symbols nothing says where a table ends), an
+address that is taken before the test and chosen after it (`cmov`), flags that
+are themselves in a heap object.
+
+What it assumes, beside the assumptions of the first proof: a program does not
+get addresses of its own code from outside (by reading its file, its memory map
+or an input); it does not compute the address of one function from the address
+of another through memory, or from a base that lies further away than the table
+says; instructions in the middle of a known function are not hidden between data
+that decodes as other instructions; all cores can do the same.
+
+KOVAL's server does not accept this kind of evidence yet: in a build's scan
+these sites stay `unknown`, with the code `unknown_evidence`.
+
 Known misses, all reported `unknown`: glibc, shared or statically linked
 (the features are in `_dl_x86_cpu_features`, whose uses the analysis cannot
 all see); libatomic's 16-byte atomics (the cached `cpuid` word is copied
@@ -342,8 +398,8 @@ states:
 
 What the analysis does not see, or assumes:
 
-- Flags passed as arguments, kept in heap or `this` objects, or held in
-  dispatch tables (ffmpeg, dav1d, PyTorch ATen, ggml); libraries that keep
+- Flags passed as arguments, kept in heap or `this` objects; functions in
+  constant dispatch tables; libraries that keep
   features in an exported or overridable variable (OpenSSL's
   `OPENSSL_ia32cap_P`, which the environment can set).
 - `<cpuid.h>`'s `__get_cpuid()` at `-O0`, where the result is only valid
@@ -390,7 +446,7 @@ target, is instead left out of the result with a warning, unless it is asked for
 by name or nothing else would be returned ([koval-toml.md](koval-toml.md)). For each file with instructions outside the target the server runs
 the analysis in a child process (time, memory and output limits) and removes
 from the findings only the instructions **proven** (`evidence.kind` of
-`cpuid_branch` or `ifunc`). Everything else fails the build, as `unguarded` or
+`cpuid_branch` or `ifunc`; `address_origin` is not accepted). Everything else fails the build, as `unguarded` or
 `unknown` with the reason. In particular:
 
 - 32-bit files and static libraries: nothing is accepted.
@@ -457,11 +513,11 @@ included). With `--json`, one JSON document on stdout:
       "address": "0x908c0", "guard": "guarded",
       "evidence": {"kind": "cpuid_branch", "resolver": null, "dispatched": null, "via": [],
                    "tests": ["lzcnt"], "branches": ["0x9099f in ma_dr_flac__decode...", "..."],
-                   "callers": [], "os_support_checked": null},
+                   "callers": [], "named_at": [], "os_support_checked": null},
       "hints": ["reads 0x115388, which ma_dr_flac_open(...) writes after executing cpuid"],
       "outside": 20,
       "sites": [{"mnemonic": "lzcnt", "features": ["lzcnt"], "swarog": "unknown",
-                 "count": 20, "guard": "guarded", "evidence": {"...": "..."}, "reason": null,
+                 "count": 20, "guard": "guarded", "evidence": {"...": "..."}, "reason": null, "origin_reason": null,
                  "addresses": ["..."], "locations": []}]
     }],
     "findings": [{"code": "wrong_feature_test", "function": "main", "address": "0x1234",
@@ -506,14 +562,17 @@ Field contract:
   `evidence` is then that of one of them. `sites[]` groups instructions by
   mnemonic, missing feature set, state and reason; each group has its own
   `guard`, `evidence` (`null` unless guarded) and `reason` (`code` and `text`,
-  `null` unless unknown). The counts are per instruction, so a function with
+  `null` unless unknown). `origin_reason` (`code` and `text`) says why the
+  second proof does not help either; `null` where it was not tried. Sites with
+  the evidence `address_origin` are never in one group with others. The counts are per instruction, so a function with
   one proven and one unproven site adds to both;
   `addresses` and `locations` list at most 8. `features` uses the server
   scan's names (`avx2`, `sse4_1`, `lzcnt`, `avx512_vnni`), the names
   `[[swarog.exception]]` takes.
-- `evidence.kind`: `cpuid_branch` or `ifunc`. Both have `tests`, `branches`,
-  `callers` and `os_support_checked`; `ifunc` also `resolver`, `dispatched`
-  and `via` (otherwise `null` or empty).
+- `evidence.kind`: `cpuid_branch`, `ifunc` or `address_origin`. All have `tests`,
+  `branches`, `callers` and `os_support_checked`; `ifunc` also `resolver`,
+  `dispatched` and `via`, `address_origin` also `named_at`: places where the
+  address is taken (otherwise `null` or empty).
 - `files[].not_analysed`: why the file is not fully analysed (empty when it
   is); `files[].error`: why it was not analysed at all.
 - `files[].undecodable`: places in code sections that are no instruction the
