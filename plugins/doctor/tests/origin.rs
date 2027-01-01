@@ -471,17 +471,18 @@ fn an_instruction_that_is_not_decoded() {
 #[test]
 fn the_naming_function_is_entered_in_the_middle() {
     let fetch = known("fetch", "xor %eax,%eax\\ncmpl $0,have(%rip)\\nje 1f\\nfetch_in: lea avx2(%rip),%rax\\n1: ret");
-    for (name, other, call) in [
-        ("middle-call", known("other", "call fetch_in\\nret"), "if (argc > 3) ((fn *)other())(a);"),
-        ("middle-taken", known("other", "lea fetch_in(%rip),%rax\\nret"), "if (argc > 3) ((fn *)((void *(*)(void))other())())(a);"),
-        (
-            "middle-data",
-            "__asm__(\".data\\n.balign 8\\n.globl other\\nother: .quad fetch_in\\n.text\\n\"); extern void *(*volatile other)(void);\n".to_string(),
-            "if (argc > 3) ((fn *)other())(a);",
-        ),
+    let data = |s: &str| format!("__asm__(\".data\\n.balign 8\\n.globl other\\nother: {s}\\n.text\\n\"); extern void *(*volatile other)(void);\n");
+    let offset = "__asm__(\".section .rodata\\n.balign 4\\nkeep: .long fetch_in-keep\\n.text\\n\");".to_string();
+    let call = "if (argc > 3) ((fn *)other())(a);";
+    for (name, other, call, way) in [
+        ("middle-call", known("other", "call fetch_in\\nret"), call, PIE),
+        ("middle-taken", known("other", "lea fetch_in(%rip),%rax\\nret"), "if (argc > 3) ((fn *)((void *(*)(void))other())())(a);", PIE),
+        ("middle-data", data(".quad fetch_in"), call, PIE),
+        ("middle-half", data(".long fetch_in, 0"), call, FIXED),
+        ("middle-offset", offset + &known("other", "lea keep(%rip),%rcx\\nmovslq (%rcx),%rax\\nadd %rcx,%rax\\njmp *%rax"), call, PIE),
     ] {
         let src = with_have(&(fetch.clone() + &other), &format!("fn *p = (fn *)fetch(); if (p) p(a); {call}"));
-        refused_in(name, &src, &["inner_address", "named_untested", "address_in_data"], false, &[PIE]);
+        refused_in(name, &src, &["inner_address", "named_untested", "address_in_data"], false, &[way]);
     }
 }
 
@@ -515,9 +516,9 @@ fn run_into_from_the_code_before() {
 /// run into it.
 #[test]
 fn run_into_from_inside_an_instruction() {
-    // `mov $0x90909090,%ebx`: its last three bytes are `nop`s.
+    // `ret $0x9090`: its last two bytes are `nop`s.
     let src = format!(
-        "{HAVE}__asm__(\".text\\n.type before,@function\\nbefore: jmp 1f+2\\n.size before,.-before\\nret\\n1: .byte 0xbb,0x90,0x90,0x90,0x90\\n.type target,@function\\ntarget: vpaddd %ymm0,%ymm0,%ymm0\\nret\\n.size target,.-target\\n\"); void before(void); void target(void);\n"
+        "{HAVE}__asm__(\".text\\n.type before,@function\\nbefore: jmp 1f+1\\n.size before,.-before\\nret\\n1: .byte 0xc2,0x90,0x90\\n.type target,@function\\ntarget: vpaddd %ymm0,%ymm0,%ymm0\\nret\\n.size target,.-target\\n\"); void before(void); void target(void);\n"
     ) + "NI static void init(struct ops *o) { o->f = base; have = has_avx2(); if (have) { BRANCH; o->g = (fn *)target; o->f = avx2; } }"
         + &main_with("if (argc > 3) before(); if (have) o->g(a);");
     for (label, f) in build("inside-before", &src, false, &[PIE], false) {

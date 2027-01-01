@@ -125,5 +125,6 @@ mutate origin-file-start $O 'filter(|a| *a >= image && *a - image < headers)' 'f
 mutate origin-got-offset $O 's.name.starts_with(".got") || s.name == ".text")' 's.name == ".text")'
 mutate origin-hidden-bytes $O $'if is(to) && !self.explained(to, at) {\n                        refuse(to, No::Hidden, at);' 'if is(to) && !self.explained(to, at) {'
 mutate origin-mask $O '            | Mnemonic::Neg' '            | Mnemonic::And | Mnemonic::Neg'
+mutate origin-tested-units $O '        used.extend(tested);' '        drop(tested);'
 mutate origin-kinds-apart analyze.rs '(GuardState::Guarded, "address_origin"),' '(GuardState::Guarded, ""),'
 exit $fail

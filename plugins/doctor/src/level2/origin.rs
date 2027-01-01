@@ -23,7 +23,7 @@ use std::collections::HashSet;
 /// How far from its base an entry of an offset table is looked for.
 const TABLE: u64 = 1 << 14;
 /// Pairs of a word and a base that are looked at in one file.
-const MAX_PAIRS: u64 = 500_000_000;
+const MAX_PAIRS: u64 = 2_000_000_000;
 /// How far outside a function an address still counts as its own (`f - 8`).
 const NEAR: u64 = 64;
 
@@ -281,8 +281,12 @@ impl Solver<'_> {
             }
         }
         g.solve();
-        // The bytes of the whole file, only for what would count.
-        let used: BTreeSet<usize> = g.entry.iter().filter(|(_, p)| **p != 0).map(|(u, _)| *u).collect();
+        // The bytes of the whole file, only for what would count: what holds
+        // at an entry, and where it was tested.
+        let mut used: BTreeSet<usize> = g.entry.iter().filter(|(_, p)| **p != 0).map(|(u, _)| *u).collect();
+        let tested = used.iter().flat_map(|u| &g.edges[u]).filter(|e| e.facts != 0).map(|e| e.from);
+        let tested: Vec<usize> = tested.collect();
+        used.extend(tested);
         if !used.is_empty() {
             self.hidden(&used, &words, &computed, g)?;
             g.solve();
@@ -433,7 +437,7 @@ impl Solver<'_> {
     }
 
     /// The word belongs to a jump table of the unit: the next address below it
-    /// that anything names is named by this unit alone.
+    /// that anything names is named by this unit alone, which has such a jump.
     fn own_table(&self, at: u64, u: usize, computed: &Computed) -> bool {
         let below = |v: &[Ref]| {
             let i = v.partition_point(|r| r.to <= at);
@@ -443,6 +447,7 @@ impl Solver<'_> {
             return false;
         };
         at - base <= TABLE
+            && self.file.unit(u).code.iter().any(|x| x.flow_control() == FlowControl::IndirectBranch)
             && computed.named.range(base..=at).next().is_none()
             && [&self.seen.named[..], &self.data[..]]
                 .iter()
@@ -640,7 +645,9 @@ impl Solver<'_> {
                     if matches!(a, OpAccess::Read | OpAccess::CondRead | OpAccess::ReadWrite | OpAccess::ReadCondWrite) {
                         reads.push(r);
                     }
-                    if matches!(a, OpAccess::Write | OpAccess::ReadWrite) {
+                    // Undefined for a zero input, so nothing that is kept.
+                    let scan = a == OpAccess::CondWrite && matches!(x.mnemonic(), Mnemonic::Bsf | Mnemonic::Bsr);
+                    if scan || matches!(a, OpAccess::Write | OpAccess::ReadWrite) {
                         writes.push(r);
                     }
                 }
@@ -762,6 +769,10 @@ impl Solver<'_> {
         let mut pairs = 0u64;
         for (s, d) in self.contents() {
             let code = s.flags & elf::SHF_EXECINSTR != 0;
+            pairs += (d.len() * far.len()) as u64;
+            if pairs > MAX_PAIRS {
+                return Err(Incomplete::TooLarge);
+            }
             for (i, w) in d.windows(4).enumerate() {
                 let at = s.addr + i as u64;
                 let v = i32::from_le_bytes([w[0], w[1], w[2], w[3]]) as i64 as u64;
