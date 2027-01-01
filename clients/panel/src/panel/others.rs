@@ -65,11 +65,11 @@ pub(super) struct Whose {
 }
 
 impl Whose {
-    /// The name comes from the identity provider: a stranger's word, in quotes
+    /// At most 30 letters of it, which fit in one line of a phone. The name comes from the identity provider: a stranger's word, in quotes
     /// that it cannot close. The number is KOVAL's.
     pub fn say(&self, l: In) -> String {
         match (self.account, &self.name) {
-            (Some(n), Some(name)) => l.say(text!("{name} (account {n})", name = quoted(name, 40), n)),
+            (Some(n), Some(name)) => l.say(text!("{name} (account {n})", name = quoted(name, 30), n)),
             (Some(n), None) => l.say(text!("account {n}", n)),
             (None, _) => l.say(text!("an account that is not known here")),
         }
