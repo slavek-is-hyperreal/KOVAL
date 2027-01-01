@@ -9,16 +9,16 @@ msgid "more"
 msgstr "więcej"
 
 #: clients/panel/src/pages.rs
-msgid "you have no role here yet"
-msgstr "nie masz tu jeszcze roli"
+msgid "no role yet"
+msgstr "bez roli"
 
 #: clients/panel/src/pages.rs
-msgid "who asks for a role"
-msgstr "kto prosi o rolę"
+msgid "access"
+msgstr "dostęp"
 
 #: clients/panel/src/pages.rs
-msgid "what Guard allows"
-msgstr "na co Guard pozwala"
+msgid "allowed"
+msgstr "dozwolone"
 
 #: clients/panel/src/pages.rs
 msgid "Who asks"

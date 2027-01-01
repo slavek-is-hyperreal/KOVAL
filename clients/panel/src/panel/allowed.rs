@@ -40,7 +40,7 @@ fn why_over(e: &GuardException) -> Option<Text> {
 
 fn row(e: &GuardException, l: In) -> Value {
     let end = if why_over(e).is_some() { l.say(text!("over")) } else { clean(&e.until, 10) };
-    json!({"id": e.id.to_string(), "cells": [clean(&e.advisory, 20), clean(&format!("{} {}", e.component, e.version), 26), clean(&short_project(&e.program.project), 18), {"t": end, "c": if e.active { "s-queued" } else { "c-dim" }}]})
+    json!({"id": e.id.to_string(), "cells": [clean(&e.advisory, 20), clean(&format!("{} {}", e.component, e.version), 24), clean(&short_project(&e.program.project), 16), {"t": end, "c": if e.active { "s-queued" } else { "c-dim" }}]})
 }
 
 pub(super) fn sheet(i: &Inner) -> Sheet {

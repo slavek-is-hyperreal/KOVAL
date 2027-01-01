@@ -424,6 +424,16 @@ async fn all_parts_of_a_build_stand_behind_its_report() {
     assert!(can(&r.go(1, "x_back").await, "parts"));
 }
 
+/// A day that has lost its last digit is another day: the columns leave room for it.
+#[test]
+fn the_last_column_of_what_is_allowed_holds_a_day() {
+    let page = crate::pages::panel();
+    let head = page.split("x_table=allowed").nth(1).unwrap().split("</tr>").next().unwrap();
+    let wide: usize = head.split("<th width=\"").skip(1).map(|w| w.split('"').next().unwrap().parse::<usize>().unwrap()).sum();
+    // One column is lost to each mark of the row that is chosen.
+    assert!(wide + 2 + 10 <= 76, "{wide}");
+}
+
 /// Every set of buttons that these screens show fits 80 columns, in both languages.
 #[test]
 fn the_buttons_fit() {

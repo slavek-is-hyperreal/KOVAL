@@ -15,9 +15,9 @@ const PLACE: &str = "  <!-- more -->\n";
 fn label(name: &str) -> Option<Text> {
     Some(match name {
         "t_server" => text!("more"),
-        "t_asking" => text!("you have no role here yet"),
-        "t_access" => text!("who asks for a role"),
-        "t_allowed" => text!("what Guard allows"),
+        "t_asking" => text!("no role yet"),
+        "t_access" => text!("access"),
+        "t_allowed" => text!("allowed"),
         "access" => text!("Who asks"),
         "invitations" => text!("Invitations"),
         "invite" => text!("Invite somebody"),

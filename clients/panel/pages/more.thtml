@@ -33,7 +33,7 @@
       <tr><th width="13">@h_state@</th><th width="8">@h_number@</th><th width="36">@h_for@</th><th>@h_until@</th></tr>
     </table>
     <table rows="x_rows" row-action="x_pick" bind-show="x_table=allowed" max-col="28" style="width: 78; height: 11; overflow-y: auto; margin-top: 1;">
-      <tr><th width="21">@h_advisory@</th><th width="27">@h_part@</th><th width="19">@h_project@</th><th>@h_until@</th></tr>
+      <tr><th width="21">@h_advisory@</th><th width="25">@h_part@</th><th width="17">@h_project@</th><th>@h_until@</th></tr>
     </table>
     <text class="logt" bind-show="x_text" bind-state="x_text" style="margin-top: 1;"> </text>
     <text class="big" bind-show="x_big" bind-state="x_big" style="wrap: word; margin-top: 1; margin-left: 3;"> </text>
