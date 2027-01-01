@@ -178,21 +178,23 @@ fn sentence(text: &str) -> Option<Said> {
     Some(Text::new(&crate::LANGUAGES, known, args).into())
 }
 
-/// A sentence of a tool, several with `; ` between them, or one behind its
-/// code (`no_guard: this file has ...`).
+/// One sentence, or several with `; ` between them, when all are known.
+fn sentences(text: &str) -> Option<Said> {
+    sentence(text).or_else(|| Some(Said::join(&text.split("; ").map(sentence).collect::<Option<Vec<Said>>>()?, "; ")))
+}
+
+/// What a tool says: its sentences, or those behind a code
+/// (`no_guard: this file has ...`).
 pub fn said(text: &str) -> Said {
-    if let Some(s) = sentence(text) {
+    if let Some(s) = sentences(text) {
         return s;
     }
     if let Some((code, rest)) = text.split_once(": ").filter(|(c, _)| !c.is_empty() && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())) {
-        if let Some(s) = sentence(rest) {
+        if let Some(s) = sentences(rest) {
             return Said::from(format!("{code}: ")) + &s;
         }
     }
-    match text.split("; ").map(sentence).collect::<Option<Vec<Said>>>() {
-        Some(all) => Said::join(&all, "; "),
-        None => text.into(),
-    }
+    text.into()
 }
 
 /// The answer that did not come: `isaguard::Failure`.
