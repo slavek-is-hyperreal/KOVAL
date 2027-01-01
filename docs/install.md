@@ -97,6 +97,9 @@ deploy/setup.sh            # asks for the folder and which ones; unattended: plu
   plugin once. Every administrator is told (`koval admin root`).
 - A new server needs at least one language: an image of its own, or a plugin. Without either the wizard says so and stops.
 - **What somebody has switched off, blocked or removed stays so,** also at an upgrade; the wizard names it at the end.
+- The list gives no role a right to [ask the plugins](plugins.md#the-interface-of-a-plugin). To let everybody read what the doctor found
+  in their own builds: `koval admin plugin authorize DIGEST --grant doctor.report.read=koval-read`, then approve it. An upgrade does
+  not change that for the same version; a new version starts without it.
 - `swarog` as a plugin needs the helper `koval-jail` of this version. If yours is another one, the wizard leaves `swarog` out and
   prints the command that installs the helper. Run it when no build runs, then the wizard again.
 
