@@ -314,15 +314,12 @@ fn follow(x: &Instruction, held: &mut Held, info: &InstructionInfo, fixed: bool)
     if let (Some(a), true) = (mixed, explicit(0) && matches!(m, Xor | Or)) {
         held.insert(d, (a, MIXED));
     }
-    // Handed on as it is. One that is partly overwritten is most often dead:
-    // its low byte is a `bool` that is returned.
-    use Register::{R8, R9, RAX, RCX, RDI, RDX, RSI};
-    let out: &[Register] = match x.flow_control() {
-        FlowControl::Return => &[RAX],
-        FlowControl::Call | FlowControl::IndirectCall => &[RDI, RSI, RDX, RCX, R8, R9],
-        _ => &[],
-    };
-    unknown = unknown.or(out.iter().filter_map(|r| held.get(r)).find(|h| h.1 == MIXED).map(|h| h.0));
+    // Returned as it is. One that is partly overwritten is most often dead: its
+    // low byte is a `bool`. So are both at a call, where nothing tells whether
+    // the register is an argument.
+    if x.flow_control() == FlowControl::Return {
+        unknown = unknown.or(held.get(&Register::RAX).filter(|h| h.1 == MIXED).map(|h| h.0));
+    }
     if let Some(a) = made {
         step.named.push(a);
     }

@@ -363,8 +363,9 @@ What it assumes, beside the assumptions of the first proof:
   through memory, in vector registers or across a jump. Such arithmetic is
   followed in a straight line only.
 - Some uses mean what compilers mean by them: `and` of two registers is "this
-  address or 0"; `xor`, then `or` and a test, is a comparison; a register whose
-  low byte was overwritten before a `ret` or a call is dead. An address is not
+  address or 0"; `xor`, then `or` and a test, is a comparison, and what it
+  leaves in a register is dead at a call; so is a register whose low byte was
+  overwritten, at a call and at a `ret`. An address is not
   taken apart and put together again.
 - Offsets lie at most 16 KiB behind their base, a table of them ends where code
   names the next address, and none leads to a flag or into the middle of an

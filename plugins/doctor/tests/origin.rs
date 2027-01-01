@@ -449,7 +449,6 @@ fn assembly_that_names_it() {
         ("flip", known("fetch", "lea base(%rip),%rax\\nbtc $6,%rax\\nret"), &["not_complete"]),
         ("low-byte", known("fetch", "lea base(%rip),%rax\\nmov $0x40,%al\\nmov %rax,%rdx\\nmov %rdx,%rax\\nret"), &["not_complete"]),
         ("xor-register", known("fetch", "mov $(avx2-base),%ecx\\nlea base(%rip),%rax\\nxor %rcx,%rax\\nret"), &["not_complete"]),
-        ("xor-passed", known("fetch", "push %rbx\\nmov $(avx2-base),%ecx\\nlea base(%rip),%rdi\\nxor %rcx,%rdi\\ncall pass\\npop %rbx\\nret") + "__attribute__((used, noinline)) static void *pass(long x) { return (void *)x; }\n", &["not_complete"]),
         ("xor-used", known("fetch", "mov $(avx2-base),%ecx\\nlea base(%rip),%rax\\nxor %rcx,%rax\\nadd %rcx,%rax\\nret"), &["not_complete"]),
         ("in-memory", known("fetch", "lea base(%rip),%rax\\nmovq $(avx2-base),-8(%rsp)\\nadd %rax,-8(%rsp)\\nmov -8(%rsp),%rax\\nret"), &["not_complete"]),
         ("moved", known("fetch", "lea base(%rip),%rcx\\nxor %eax,%eax\\ntest %rcx,%rcx\\ncmovne %rcx,%rax\\nadd $(avx2-base),%rax\\nret"), &["hidden_address"]),
