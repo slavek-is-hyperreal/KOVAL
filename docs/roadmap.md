@@ -237,7 +237,7 @@ Works and is tested there; comes with `v0.1.0`.
 | Store for plugins in the server: take, authorize, switch off, remove | **in the development branch**: with `koval`, in the panel and with root's command; builds use plugins |
 | Dangerous acts: asked for anywhere, confirmed by a person in KOVAL's own panel or `koval` | **in the development branch**; ordinary work of an administrator does not ask for the second factor yet |
 | Guard G1 and G2 | **being connected**; it fetches the public lists by itself. What the server itself runs on is not compared yet |
-| Assembly A1 and A2 | `.S` files of C and C++ with ordinary instructions and SSE3 to SSE4.2 work in the development branch (needs a new image); inline blocks and the assembly of Rust crates: **in progress** |
+| Assembly A1 and A2 | `.S` files of C and C++ and of Rust crates with ordinary instructions and SSE3 to SSE4.2, and inline blocks of one such instruction: **in the development branch** (needs new images) |
 | 16-bit floats (FP16) and AMX in SWARog (before `v0.1.0`; owner, 2026-12-25) | **in the development branch**; AMX in 64-bit Linux programs only; needs new images |
 
 **Then, before `v0.1.0`, in this order**
@@ -285,7 +285,7 @@ The general causes that are left, from the runs of 25 December 2026:
 
 | Cause | What removes it | State |
 |---|---|---|
-| Code in `.S` files and inline assembly uses instructions that the processor lacks | [assembly](#assembly-automatic-replacement) A1 and A2, before `v0.1.0` (owner, 2026-12-25) | in progress |
+| Code in `.S` files and inline assembly uses instructions that the processor lacks | [assembly](#assembly-automatic-replacement) A1 and A2, before `v0.1.0` (owner, 2026-12-25) | in the development branch |
 | The program chooses its code while it runs, and the scan cannot prove the choice | more proofs in the doctor; the scan is not relaxed to make a project pass | some proofs work, more planned |
 | A build tool is missing (Meson) | tools as [blocks](#build-images-from-blocks) | planned |
 | Development packages are missing (OpenSSL) | packages as blocks | planned |

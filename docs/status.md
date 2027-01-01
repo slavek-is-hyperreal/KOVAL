@@ -189,7 +189,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | Dry run of a build (`POST /plan`, `koval plan`) | Works |
 | Live build log (SSE) and job cancel | Works. The dependency fetch is not shown |
 | SWARog in C/C++ and Rust builds (x86) | Partial: intrinsics work; AVX-512 coverage is partial. FP16, and AMX in 64-bit Linux programs, work in the development branch (needs new images) |
-| SWARog assembly (`swarog-as`, `.s`/`.S` in C, C++ and Rust, [assembly.md](../plugins/swarog/docs/assembly.md)) | Partial: 94 general-purpose and SSE3–SSE4.2 instructions (needs rebuilt images); no AVX, inline asm or `nasm`/`yasm`. Inline assembly is **in progress** |
+| SWARog assembly (`swarog-as`, `.s`/`.S` in C, C++ and Rust, [assembly.md](../plugins/swarog/docs/assembly.md)) | Partial: 94 general-purpose and SSE3–SSE4.2 instructions (needs rebuilt images); of inline assembly in C, C++ and Rust blocks of one such instruction; no AVX, no longer inline blocks, no `nasm`/`yasm` |
 | CPUID-guard proofs in the ISA scan | Partial: x86-64 guards only; dispatch tables and some flags cannot be proven |
 | Link-layer replacements (SWARog Ext, `[swarog_ext] link`) | Partial: C/C++, opt-in, two rules (`ct-memcmp`, `audit-unbounded-copy`) |
 | Cache parameters of the target (`[cache] defines`) | Partial: compile-time constants and GCC `--param`; `koval.toml` rules on cache sizes are planned |

@@ -41,7 +41,7 @@ SWAROG_TARGET_CPU=ivybridge clang-18 -O2 -mavx2 \
 Dla LLVM 19 lub 23 trzeba zbudować wtyczkę pod tę samą wersję LLVM i użyć jej `clang` oraz pliku `.so` (`SWARogLower-llvm19.so` / `SWARogLower-llvm23.so`). Dla Rusta droga prowadzi przez bitcode, `opt` i `llc` ([plugins/swarog/README.md](plugins/swarog/README.md#how-it-works)).
 
 **Ograniczenia:**
-- Tylko x86; `swarog-as` nie podmienia AVX/AVX-512 w `.s`/`.S`, wstawek asemblerowych, `nasm` ani `yasm`. Wstawki są w trakcie prac.
+- Tylko x86; `swarog-as` nie podmienia AVX/AVX-512 w `.s`/`.S` ani kodu `nasm` i `yasm`. We wstawkach asemblerowych podmienia tylko bloki z jedną instrukcją: SSE3 do SSE4.2 albo małą całkowitoliczbową.
 - Arytmetyka FP16 jest zastępowana, a AMX w 64-bitowych programach na Linuksa; jedno i drugie wymaga nowo zbudowanych obrazów. AVX512ER i większość AVX10.2 są odrzucane.
 - Zamienniki są większe i wolniejsze od prawdziwych instrukcji; przybliżenia wymagają jawnej zgody (`SWAROG_ALLOW`).
 - Przetestowane wyłącznie na LLVM 18, 19 i 23. Szczegóły (po angielsku): [plugins/swarog/README.md](plugins/swarog/README.md).
@@ -88,7 +88,7 @@ deploy/setup.sh            # pokazuje plan, zanim cokolwiek zmieni
 - **Gotowe jądro i obrazy maszyn wirtualnych nie są publikowane.** Buduje się je samemu skryptami `core/sandbox/kernel/build.sh`, `plugins/rust/build-rust-image.sh` i `plugins/c/build-c-image.sh` ([docs/install.md](docs/install.md#guest-kernel-and-images)). Bez nich serwer wstaje, ale nic nie zbuduje.
 - Wymagany jest dostawca tożsamości OpenID Connect; nie ma już starych tokenów API.
 - Rust wymaga `Cargo.lock` i zależności wyłącznie z crates.io. C/C++ pobiera zadeklarowane `[[fetch]]` i włączone submoduły gita przed startem VM; bez Mesona.
-- Kilka nowych części jest **w trakcie podpinania** (nie działają jeszcze od końca do końca): KOVAL Guard, komputer jako drugi składnik, potwierdzanie groźnych działań, wczytywanie wtyczek w serwerze i formularze próśb o dostęp ([docs/status.md](docs/status.md#status)).
+- Kilka nowych części działa w tej gałęzi, ale **nie jest skończonych**: KOVAL Guard, drugi składnik, potwierdzanie groźnych działań i wtyczki w serwerze ([docs/status.md](docs/status.md#status)).
 
 <details>
 <summary>Krótkie polecenia po uruchomieniu serwera (CLI i ręczna instalacja)</summary>
@@ -140,7 +140,7 @@ Pełna tabela, ograniczenia, układ katalogów i powiązane projekty: [docs/stat
 
 ## Stan prac
 
-Główna pętla działa od końca do końca, a ta gałąź dodaje `swarog-as`, FP16 i AMX w SWARogu, `[[fetch]]`, przepisy, podpowiedzi opcji, dziennik zdarzeń, `KOVAL_ROLE_MAP` i kody instalacji. KOVAL Guard, komputer jako drugi składnik, potwierdzanie groźnych działań, wczytywanie wtyczek w serwerze, formularze próśb o dostęp oraz wstawki asemblerowe są **w trakcie prac**. Wydania jeszcze nie ma, publicznego serwera też nie. Zobacz [docs/status.md](docs/status.md#status) i [docs/roadmap.md](docs/roadmap.md).
+Główna pętla działa od końca do końca, a ta gałąź dodaje `swarog-as`, FP16 i AMX w SWARogu, `[[fetch]]`, przepisy, podpowiedzi opcji, dziennik zdarzeń, `KOVAL_ROLE_MAP`, kody instalacji, prośby o dostęp i powiadomienia. KOVAL Guard, drugi składnik, potwierdzanie groźnych działań i wtyczki w serwerze są **w trakcie prac**. Wydania jeszcze nie ma, publicznego serwera też nie. Zobacz [docs/status.md](docs/status.md#status) i [docs/roadmap.md](docs/roadmap.md).
 
 ## Dokumentacja
 
