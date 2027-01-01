@@ -1,12 +1,11 @@
 //! What the server says about sources, with a stand-in `git` on its PATH:
 //! the version it needs, and an address that answers with a redirect.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const SHA: &str = "0123456789012345678901234567890123456789";
@@ -61,11 +60,11 @@ impl Server {
             .env("KOVAL_BIND", "127.0.0.1")
             .env("KOVAL_PORT", "0")
             .env("KOVAL_OIDC_ISSUER", "http://127.0.0.1:1/realms/koval")
-            .stdout(Stdio::piped())
+            .stdout(Stdio::null())
             .stderr(std::fs::File::create(dir.join("server.err")).unwrap())
             .spawn()
             .unwrap();
-        let port = port_of(&mut child);
+        let port = port_of(&mut child, &dir.join("server.err"));
         let mut s = Server { child, dir, port, admin: String::new() };
         let glass = Command::new(env!("CARGO_BIN_EXE_server"))
             .env_clear()
@@ -121,17 +120,17 @@ impl Server {
 
 /// The port the server got (it was started with port 0), from its own words:
 /// a port chosen here could be taken by another program before the server binds it.
-fn port_of(child: &mut Child) -> u16 {
-    let out = BufReader::new(child.stdout.take().unwrap());
-    let (sender, port) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in out.lines().map_while(Result::ok) {
-            if let Some((_, rest)) = line.split_once("listening on http://127.0.0.1:") {
-                sender.send(rest.trim_end_matches('.').parse::<u16>().unwrap()).ok();
-            }
+fn port_of(child: &mut Child, messages: &Path) -> u16 {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let said = std::fs::read_to_string(messages).unwrap();
+        let line = said.split_inclusive('\n').filter(|l| l.ends_with('\n')).find_map(|l| l.trim_end().split_once("listening on http://127.0.0.1:"));
+        if let Some((_, rest)) = line {
+            return rest.trim_end_matches('.').parse().unwrap();
         }
-    });
-    port.recv_timeout(Duration::from_secs(60)).expect("the server did not start")
+        assert!(Instant::now() < end && child.try_wait().unwrap().is_none(), "the server did not start: {said}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 impl Drop for Server {

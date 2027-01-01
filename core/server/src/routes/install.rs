@@ -369,7 +369,7 @@ pub async fn forge_install_handler(
             return failed(e);
         }
         if let Some(id) = bound {
-            eprintln!("install pass {id}: build {} begun", job.id);
+            tracing::info!(job = %job.id, "install pass {id}: build begun");
         }
     }
 

@@ -224,7 +224,7 @@ impl Engine {
         let done = self.root_locked(&locked(conn), order, digest, origin, log, &mut ending);
         if let Some((begun, done)) = ending {
             if !log.finish(&Entry { by: Asker::Root.by(), ..Entry::default() }, Some(begun), done) {
-                eprintln!("root: the event log has no ending for this act; the next start writes it\nroot: dziennik zdarzeń nie ma zakończenia tej czynności; zapisze je następny start");
+                tracing::error!(pl = "root: dziennik zdarzeń nie ma zakończenia tej czynności; zapisze je następny start", "root: the event log has no ending for this act; the next start writes it");
             }
         }
         #[cfg(test)]
@@ -232,7 +232,7 @@ impl Engine {
         if done? {
             // It is done; what is left is repeated at the next start.
             if let Err(e) = self.finish_work(conn) {
-                eprintln!("acts: {e}");
+                tracing::error!("acts: {e}");
             }
         }
         Ok(())

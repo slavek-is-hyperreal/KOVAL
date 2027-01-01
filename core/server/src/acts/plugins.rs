@@ -99,7 +99,7 @@ impl DangerousAct for PluginAct {
         let jobs = after.at_once;
         let at_once = move |conn: &Connection| {
             if let Err(e) = acts::stop_jobs(conn, &jobs) {
-                eprintln!("plugins: {}", why(e));
+                tracing::error!("plugins: {}", why(e));
             }
         };
         Ok(After { at_once: Some(Box::new(at_once)), later: after.later })

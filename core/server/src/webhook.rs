@@ -172,7 +172,7 @@ pub async fn deliver(payload: WebhookPayload, webhooks: Vec<(String, String)>) {
 pub async fn deliver_with_opts(payload: WebhookPayload, webhooks: Vec<(String, String)>, opts: WebhookOptions) {
     match serde_json::to_vec(&payload) {
         Ok(bytes) => send(payload.job_id, bytes, webhooks, opts),
-        Err(e) => eprintln!("Webhook delivery payload serialization failed: {:?}", e),
+        Err(e) => tracing::error!("Webhook delivery payload serialization failed: {e:?}"),
     }
 }
 
@@ -192,7 +192,7 @@ fn send(job_id: String, payload_bytes: Vec<u8>, webhooks: Vec<(String, String)>,
             let (client, parsed) = match prepare_client(&url, &opts).await {
                 Ok(v) => v,
                 Err(e) => {
-                    eprintln!("Webhook delivery to {} refused: {}", shown, e);
+                    tracing::warn!(job, "Webhook delivery to {shown} refused: {e}");
                     note_sent(&job, false, 0);
                     return;
                 }
@@ -211,7 +211,7 @@ fn send(job_id: String, payload_bytes: Vec<u8>, webhooks: Vec<(String, String)>,
                 let ts = crate::clock::unix_now();
                 let signature = generate_signature(&secret, ts, &payload_bytes_clone);
                 if signature.is_empty() {
-                    eprintln!("Webhook delivery to {} aborted: signing failed", shown);
+                    tracing::error!(job, "Webhook delivery to {shown} aborted: signing failed");
                     return;
                 }
                 let req = client.post(parsed.clone())
@@ -227,21 +227,18 @@ fn send(job_id: String, payload_bytes: Vec<u8>, webhooks: Vec<(String, String)>,
                         return; // Successfully delivered!
                     }
                     Ok(resp) => {
-                        eprintln!(
-                            "Webhook delivery to {} failed with status: {}, attempt: {}",
-                            shown, resp.status(), attempts
-                        );
+                        tracing::warn!(job, "Webhook delivery to {shown} failed with status: {}, attempt: {attempts}", resp.status());
                     }
                     Err(e) => {
                         let why = match koval_tls::nothing_in_common(&e) {
                             true => koval_tls::NOTHING_IN_COMMON.to_string(),
                             false => e.without_url().to_string(),
                         };
-                        eprintln!("Webhook delivery error to {}, attempt {}: {}", shown, attempts, why);
+                        tracing::warn!(job, "Webhook delivery error to {shown}, attempt {attempts}: {why}");
                     }
                 }
             }
-            eprintln!("Webhook delivery to {} failed after 3 attempts.", shown);
+            tracing::error!(job, "Webhook delivery to {shown} failed after 3 attempts.");
             note_sent(&job, false, payload_bytes_clone.len());
         });
     }

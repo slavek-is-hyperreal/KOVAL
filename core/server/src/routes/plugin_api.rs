@@ -38,7 +38,7 @@ const NO_JOB: &str = "Job not found";
 
 /// The plugin's part of the answer cannot be given.
 fn broken(m: &Manifest, why: &str) -> Response {
-    eprintln!("plugin {} {}: an address of its interface has no answer: {why}", m.id, m.version);
+    tracing::warn!("plugin {} {}: an address of its interface has no answer: {why}", m.id, m.version);
     let body = json!({"schema": 1, "code": "KV-X0001", "message": format!("the plugin {} has no answer here that can be given: {why}", m.id), "plugin": m.id});
     (StatusCode::BAD_GATEWAY, Json(body)).into_response()
 }

@@ -435,7 +435,7 @@ fn unpack_apart(archive: &Path, into: &Path, limits: &Limits, clock: &Clock, sto
     if o.status.code() == Some(1) && !said.is_empty() {
         return Err(refused(Said::stored(&said)));
     }
-    eprintln!("unpacking {} failed ({}): {}", archive.display(), o.status, String::from_utf8_lossy(&o.stderr).chars().take(1000).collect::<String>());
+    tracing::warn!("unpacking {} failed ({}): {}", archive.display(), o.status, String::from_utf8_lossy(&o.stderr).chars().take(1000).collect::<String>());
     Err(Stop(said!("{code}: the server cannot unpack an archive in its sandbox (bwrap); its administrator: deploy/setup.sh --check", code = crate::room::CODE_SERVER)))
 }
 
@@ -455,6 +455,7 @@ pub fn sandbox_args(exe: &Path, archive: &Path, into: &Path, limits: &Limits, se
 
 /// `server __unpack <archive> <directory> <bytes> <entries>`: 0, or 1 with the
 /// reason on stdout.
+#[expect(clippy::print_stdout, reason = "the answer of a helper process")]
 pub fn child_main(args: &[String]) -> i32 {
     std::fs::write("/proc/self/oom_score_adj", "500").ok();
     let numbers = |a: &String, b: &String| Some((a.parse().ok()?, b.parse().ok()?));
@@ -471,6 +472,7 @@ pub fn child_main(args: &[String]) -> i32 {
 
 /// `server __unpack-apart <archive> <directory> <bytes> <entries>`: as a build
 /// unpacks, sandbox included.
+#[expect(clippy::print_stdout, reason = "the answer of a helper process")]
 pub fn apart_main(args: &[String]) -> i32 {
     let [archive, into, bytes, entries] = args else { return 2 };
     let (Ok(bytes), Ok(files)) = (bytes.parse(), entries.parse()) else { return 2 };

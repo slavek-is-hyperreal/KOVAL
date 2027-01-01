@@ -108,7 +108,7 @@ pub fn wind_down(state: &AppState, pass: Option<i64>) {
     let Some(id) = pass else { return };
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     if let Err(e) = passes::wind_down(&conn, id, crate::clock::unix_now()) {
-        eprintln!("install pass {id}: {e}");
+        tracing::warn!("install pass {id}: {e}");
     }
 }
 
@@ -160,7 +160,7 @@ pub async fn make_handler(
         Ok(m) => m,
         Err(e) => return refusal(e),
     };
-    eprintln!("install code {}: made by principal {owner} from {from}", made.id);
+    tracing::info!("install code {}: made by principal {owner} from {from}", made.id);
     let command = crate::routes::install::command_line(&server, &project, &git_ref);
     secret(
         StatusCode::CREATED,
@@ -191,7 +191,7 @@ pub async fn withdraw_handler(State(state): State<AppState>, Extension(caller): 
         Ok(None) => return crate::apierr::err(StatusCode::NOT_FOUND, "no such code or pass"),
         Err(e) => return refusal(e.into()),
     };
-    eprintln!("install code {id}: withdrawn");
+    tracing::info!("install code {id}: withdrawn");
     if let Some(job) = job {
         const WHY: &str = koval_lang::known!("KV-C0001: cancelled: the install pass that asked for it was withdrawn");
         let now = crate::clock::now_stored();
@@ -261,7 +261,7 @@ pub async fn exchange_handler(State(state): State<AppState>, peer: Option<Connec
     };
     match answer {
         Ok(e) => {
-            eprintln!("install pass: given to {from}");
+            tracing::info!("an install pass was given to {from}");
             secret(StatusCode::OK, serde_json::json!({"pass": e.pass, "maker": e.maker, "expires_in": passes::PASS_TTL_S}))
         }
         Err((e, note)) => {
@@ -270,7 +270,7 @@ pub async fn exchange_handler(State(state): State<AppState>, peer: Option<Connec
                 tokio::spawn(async move {
                     let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
                     if let Err(e) = note.write(&conn) {
-                        eprintln!("install code: {e}");
+                        tracing::warn!("why an install code was refused could not be stored: {e}");
                     }
                 });
             }

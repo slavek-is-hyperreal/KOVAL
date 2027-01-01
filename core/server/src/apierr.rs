@@ -27,7 +27,7 @@ pub fn err(status: StatusCode, message: impl std::fmt::Display) -> Response {
     let message = if status.is_server_error() {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let id = &id[..8];
-        eprintln!("internal error (ref {id}): {message}");
+        tracing::error!("internal error (ref {id}): {message}");
         format!("internal error (ref {id})")
     } else {
         message.to_string()

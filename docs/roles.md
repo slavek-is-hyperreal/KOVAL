@@ -103,7 +103,7 @@ sudo systemctl reload koval.service
 sudo journalctl -u koval -n 40
 ```
 
-The log says what changed, or why the file was not taken; then **the roles of before stay in force**. Under
+The log says what changed (`WARN`), or why the file was not taken (`ERROR`); then **the roles of before stay in force**. Under
 another service manager send SIGHUP to the server's own process only: `git` and `cargo` that it has started would end. A server that was started without a role file says so and
 needs a restart. A dedicated command that also shows the answer is planned.
 

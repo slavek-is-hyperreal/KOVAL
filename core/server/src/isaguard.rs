@@ -141,6 +141,7 @@ pub fn ask<T: DeserializeOwned>(dir: &Path, question: &Question) -> Result<T, Fa
 
 /// `server __isa-guard <file> <flag,flag,...>`: prints the proof as JSON.
 /// `server __isa-guard --outputs <dir> <question>`: prints the answer.
+#[expect(clippy::print_stdout, clippy::print_stderr, reason = "the answer of a helper process")]
 pub fn child_main(args: &[String]) -> i32 {
     // When memory runs out, this process ends and not the server.
     std::fs::write("/proc/self/oom_score_adj", "500").ok();
@@ -178,6 +179,7 @@ pub fn child_main(args: &[String]) -> i32 {
 
 /// `server __isa-judge <dir> <flag,flag,...>`: scans a directory and proves
 /// what it can, as a build job does (the analyses in child processes).
+#[expect(clippy::print_stdout, clippy::print_stderr, reason = "the answer of a helper process")]
 pub fn judge_main(args: &[String]) -> i32 {
     let [dir, flags] = args else {
         eprintln!("usage: __isa-judge <dir> <flags>");
@@ -401,7 +403,7 @@ pub fn judge(scans: &[ScanResult], dir: &Path, flags: &[String], prover: &Prover
         let (p, guarded) = match proof {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("ISA guard analysis of {}: {}", r.file, e);
+                tracing::warn!("ISA guard analysis of {}: {}", r.file, e);
                 let (out, u) = not_proven(r, "analysis_failed", &e);
                 j.remaining.push(out);
                 j.unproven.push(u);

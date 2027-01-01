@@ -517,7 +517,7 @@ fn is_of_another(state: &AppState, job: Option<&str>, person: i64) -> bool {
 /// For the notices. What cannot be noted holds nobody up; the log has its line.
 fn tell(state: &AppState, kind: &str, person: i64) {
     if let Err(e) = crate::notices::note(&state.conn.lock().unwrap_or_else(|e| e.into_inner()), kind, Some(person), None, None) {
-        eprintln!("notices: {e}");
+        tracing::warn!("notices: {e}");
     }
 }
 

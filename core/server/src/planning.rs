@@ -329,7 +329,7 @@ pub fn plan(
             // Its image is not the authorized one: nothing is built in it.
             Err(e) if e.starts_with(crate::plugins::build::CODE) => return Err(of_image(e)),
             Err(e) => {
-                eprintln!("The compiler of the build image, for the plugin swarog: {}", &*e);
+                tracing::warn!("The compiler of the build image, for the plugin swarog: {}", &*e);
                 crate::plugins::build::Passing::Stopped(said!("the server cannot read which compiler its build image has, and the plugin swarog is made for one compiler"))
             }
         };

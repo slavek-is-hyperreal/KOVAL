@@ -217,7 +217,7 @@ pub fn tick(guard: &Guard, conn: &Arc<Mutex<Connection>>) -> Result<Vec<Message>
                 seen.insert(whose, mark);
             }
             Ok(None) => {}
-            Err(e) => eprintln!("Guard: the builds of a program could not be compared: {e}"),
+            Err(e) => tracing::warn!("Guard: the builds of a program could not be compared: {e}"),
         }
     }
     if new_data {
@@ -491,17 +491,17 @@ pub fn watch(guard: Arc<Guard>, conn: Arc<Mutex<Connection>>) {
                         m.send(&runtime);
                     }
                 }
-                Err(e) => eprintln!("Guard: the stored builds could not be compared: {e}"),
+                Err(e) => tracing::warn!("Guard: the stored builds could not be compared: {e}"),
             }
             // Once a day, and after each start.
             if cleaned != Some(clock::today()) {
                 match clean_up(&conn, clock::now()) {
                     Ok(0) => {}
-                    Ok(n) => println!("Guard: removed the lists of parts of {n} old builds.\nGuard: usunięto listy części starych budowań: {n}."),
-                    Err(e) => eprintln!("Guard: old lists of parts could not be removed: {e}"),
+                    Ok(n) => tracing::info!(pl = format!("Guard: usunięto listy części starych budowań: {n}."), "Guard: removed the lists of parts of {n} old builds."),
+                    Err(e) => tracing::warn!("Guard: old lists of parts could not be removed: {e}"),
                 }
                 if let Err(e) = forget_old(&guard, &conn) {
-                    eprintln!("Guard: old findings could not be removed: {e}");
+                    tracing::warn!("Guard: old findings could not be removed: {e}");
                 }
                 cleaned = Some(clock::today());
             }

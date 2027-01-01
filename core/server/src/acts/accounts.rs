@@ -306,7 +306,7 @@ fn stop_jobs(conn: &Connection, running: Vec<String>) {
             }
             None => {
                 if let Err(e) = db::finish_job(conn, &job, "cancelled", &crate::clock::now_stored(), Some(crate::worker::OWNER_REVOKED_MSG)) {
-                    eprintln!("job {job}: {e}");
+                    tracing::error!(job = %job, "{e}");
                 }
             }
         }

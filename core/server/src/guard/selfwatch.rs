@@ -257,7 +257,7 @@ fn compare(guard: &Guard, conn: &Mutex<Connection>, things: Vec<GuardServerThing
     let limits = Limits { read: READ, only: Some(Arc::new(only.collect())), debian_releases: releases.into_iter().cloned().collect(), ..Limits::everything() };
     let loaded = Database::load_with(&guard.settings.dir, &limits);
     if let Err(e) = &loaded {
-        eprintln!("Guard: what the server runs could not be compared: {}", e.text());
+        tracing::warn!("Guard: what the server runs could not be compared: {}", e.text());
     }
     let inventory = Inventory { components: parts.keys().cloned().collect(), failed: Vec::new() };
     let judged = super::judged(&guard.settings, loaded.as_ref(), &inventory, Policy::Warn, &[], clock::unix_now());
@@ -311,7 +311,11 @@ fn compare(guard: &Guard, conn: &Mutex<Connection>, things: Vec<GuardServerThing
     if new.is_empty() {
         return Ok((usable, Vec::new()));
     }
-    eprintln!("Guard: {} known vulnerabilities with a repair in what this server runs: koval guard status\nGuard: znane podatności z poprawką w tym, czego używa ten serwer: {}: koval guard status", new.len(), new.len());
+    tracing::warn!(
+        pl = format!("Guard: znane podatności z poprawką w tym, czego używa ten serwer: {}: koval guard status", new.len()),
+        "Guard: {} known vulnerabilities with a repair in what this server runs: koval guard status",
+        new.len()
+    );
     let hooks = alerts::administrators_hooks(&conn.lock().unwrap_or_else(|e| e.into_inner()))?;
     let event = GuardServerEvent { schema: 1, event: EVENT.into(), sent_at: at, count: new.len(), findings: new.into_iter().take(MAX_SENT).collect() };
     let message = (!hooks.is_empty()).then(|| alerts::Message { hooks, body: serde_json::json!(event) });
@@ -329,7 +333,7 @@ pub fn watch(guard: Arc<Guard>, places: Places, conn: Arc<Mutex<Connection>>) {
     std::thread::spawn(move || loop {
         match tick(&guard, &places, &conn) {
             Ok(messages) => messages.into_iter().for_each(|m| m.send(&runtime)),
-            Err(e) => eprintln!("Guard: what the server runs could not be compared: {e}"),
+            Err(e) => tracing::warn!("Guard: what the server runs could not be compared: {e}"),
         }
         std::thread::sleep(std::time::Duration::from_secs(60));
     });

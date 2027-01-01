@@ -1,3 +1,8 @@
+// Whoever runs the server reads `tracing` messages, cleaned in one place
+// (src/messages.rs). What answers a command says so beside itself (`expect`);
+// clippy.toml has the rest of this rule.
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro))]
+
 use axum::{
     Router,
 };
@@ -12,6 +17,7 @@ pub mod auth;
 pub mod backend;
 pub mod buildid;
 pub mod db;
+#[expect(clippy::print_stderr, reason = "one message, of a variable that koval.toml may not set")]
 pub mod forge;
 pub mod hwdefaults;
 pub mod queue;
@@ -55,12 +61,14 @@ pub mod room;
 mod jwt;
 pub mod oidc;
 pub mod rolefile;
+#[expect(clippy::print_stdout, clippy::print_stderr, clippy::disallowed_methods, reason = "the answers of `server admin` and `--check-config`")]
 pub mod admin;
 pub mod passes;
 pub mod access_request;
 pub mod mail;
 pub mod notices;
 pub mod provenance;
+mod messages;
 pub mod live;
 pub mod apierr;
 pub mod clock;
@@ -151,7 +159,7 @@ fn write_the_log(log: logbook::Logbook, conn: Arc<Mutex<rusqlite::Connection>>, 
             log.tick(&conn);
             if turn % 5 == 0 {
                 if let Err(e) = acts.tick(&conn) {
-                    eprintln!("acts: {e}");
+                    tracing::error!("acts: {e}");
                 }
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
@@ -179,6 +187,12 @@ fn stop_on_signal(log: logbook::Logbook, conn: Arc<Mutex<rusqlite::Connection>>)
     });
 }
 
+/// Why the server does not start, in the words of `--check-config`.
+fn refuse(why: &str) -> ! {
+    messages::report(tracing::Level::ERROR, why);
+    std::process::exit(1);
+}
+
 /// Every route of the server (`routes::table`), with what stands in front of
 /// them all.
 fn router(state: AppState) -> Router {
@@ -193,6 +207,8 @@ fn router(state: AppState) -> Router {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // Before everything that could say something.
+    messages::start();
     // Before the runtime: under the child's memory limit its threads may not
     // start, and the child would hang instead of ending.
     // Child of the ISA scan (no configuration, no database, no network).
@@ -238,22 +254,25 @@ async fn serve(args: Vec<String>) {
     if args.get(1).map(|s| s.as_str()) == Some("--check-config") {
         std::process::exit(admin::check_config());
     }
+    // From here on this is the server. A wrong setting of the messages is
+    // refused with the others, in the next step.
+    messages::serve(messages::Settings::from_lookup(&|k| std::env::var(k).ok()).unwrap_or_default());
     // Who may come in is read before anything is touched: a server that
     // refuses to start leaves the database as it was.
-    let (oidc_cfg, warnings) = admin::read_settings(&|k| std::env::var(k).ok()).unwrap_or_else(|e| {
-        eprintln!("{e}");
-        std::process::exit(1);
-    });
-    warnings.iter().for_each(|w| eprintln!("{w}"));
-    println!("Starting Koval Server...");
-    println!("Identity provider: {}", oidc_cfg.issuer);
+    let (oidc_cfg, warnings) = admin::read_settings(&|k| std::env::var(k).ok()).unwrap_or_else(|e| refuse(&e));
+    warnings.iter().for_each(|w| messages::report(tracing::Level::WARN, w));
+    tracing::info!("Starting Koval Server...");
+    tracing::info!("Identity provider: {}", oidc_cfg.issuer);
     match provenance::load_active(&provenance::keys_dir()) {
         Ok(Some(_)) => {}
-        Ok(None) => eprintln!("WARNING: no signing keys: build results are NOT signed (server admin provenance-keys generate).\nUWAGA: brak kluczy podpisu: wyniki NIE są podpisywane (server admin provenance-keys generate)."),
-        Err(e) => eprintln!("WARNING: the signing keys cannot be used: {e}\nUWAGA: kluczy podpisu nie da się użyć: {e}"),
+        Ok(None) => tracing::warn!(
+            pl = "brak kluczy podpisu: wyniki NIE są podpisywane (server admin provenance-keys generate).",
+            "no signing keys: build results are NOT signed (server admin provenance-keys generate)."
+        ),
+        Err(e) => tracing::error!(pl = format!("kluczy podpisu nie da się użyć: {e}"), "the signing keys cannot be used: {e}"),
     }
     if std::env::var_os("KOVAL_ADMIN_TOKEN").is_some() {
-        eprintln!("KOVAL_ADMIN_TOKEN is ignored: there are no API tokens any more.\nKOVAL_ADMIN_TOKEN jest pomijane: tokenów API już nie ma.");
+        tracing::warn!(pl = "KOVAL_ADMIN_TOKEN jest pomijane: tokenów API już nie ma.", "KOVAL_ADMIN_TOKEN is ignored: there are no API tokens any more.");
     }
 
     // 1. Load configuration from environment variables
@@ -277,20 +296,18 @@ async fn serve(args: Vec<String>) {
     // The cache key names the running executable: read it before anything can
     // replace it, and do not serve a cache without it.
     if let Err(e) = buildid::server() {
-        eprintln!("{e}");
-        std::process::exit(1);
+        refuse(&e.to_string());
     }
 
     if let Some(warning) = source::start_warning() {
-        eprintln!("{warning}");
+        messages::report(tracing::Level::WARN, &warning);
     }
 
     let mailer = match mail::Settings::from_env() {
         Ok(settings) => settings.map(|s| Arc::new(mail::Mailer::new(s))),
         Err(e) => {
-            eprintln!("{}", e.show(koval_lang::Lang::ENGLISH));
-            eprintln!("{}", e.show(koval_lang::Lang::find("pl").unwrap_or(koval_lang::Lang::ENGLISH)));
-            std::process::exit(1);
+            let english = koval_lang::Lang::ENGLISH;
+            refuse(&format!("{}\n{}", e.show(english), e.show(koval_lang::Lang::find("pl").unwrap_or(english))))
         }
     };
 
@@ -298,8 +315,7 @@ async fn serve(args: Vec<String>) {
     let guard = match advisories::check::Settings::from_env() {
         Ok(settings) => guard::share(guard::Guard::open(settings)),
         Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
+            refuse(&e.to_string())
         }
     };
 
@@ -309,8 +325,7 @@ async fn serve(args: Vec<String>) {
     let _database_lock = match recovery::wait_for_database(std::path::Path::new(&db_path), std::time::Duration::from_secs(5)) {
         Ok(lock) => lock,
         Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(1);
+            refuse(&e.to_string())
         }
     };
 
@@ -320,10 +335,7 @@ async fn serve(args: Vec<String>) {
     // Before anything below changes a right or a job, so that it is noted.
     let logbook = logbook::Settings::from_lookup(&|k| std::env::var(k).ok())
         .and_then(|s| logbook::Logbook::open(s.config(), &conn))
-        .unwrap_or_else(|e| {
-            eprintln!("{e}");
-            std::process::exit(1);
-        });
+        .unwrap_or_else(|e| refuse(&e));
 
     // Codes made before the restart cannot be matched any more.
     passes::end_open_codes(&conn, clock::unix_now()).expect("Failed to end old install codes");
@@ -335,8 +347,7 @@ async fn serve(args: Vec<String>) {
     let by_sub = oidc_cfg.role_file.as_ref().is_none_or(|f| f.1.subject_at() == ["sub"]);
     let bound = if by_sub { db::bind_issuer(&conn, &oidc_cfg.issuer).expect("Failed to bind the accounts to the issuer") } else { 0 };
     if bound > 0 {
-        println!("{bound} account(s) of an earlier version belong to {} now.", oidc_cfg.issuer);
-        println!("Konta z poprzedniej wersji ({bound}) należą teraz do {}.", oidc_cfg.issuer);
+        tracing::info!(pl = format!("Konta z poprzedniej wersji ({bound}) należą teraz do {}.", oidc_cfg.issuer), "{bound} account(s) of an earlier version belong to {} now.", oidc_cfg.issuer);
     }
     // People of another provider cannot sign in any more.
     // With another number for everybody, nobody of before can.
@@ -351,8 +362,10 @@ async fn serve(args: Vec<String>) {
     // jobs could be put back into the queue.
     let switched_off = db::deactivate_api_tokens(&conn).expect("Failed to switch off old API tokens");
     if switched_off > 0 {
-        println!("Switched off {switched_off} API token(s) of an earlier version: people and machines sign in through the identity provider now.");
-        println!("Wyłączono tokeny API z poprzedniej wersji ({switched_off}): ludzie i maszyny logują się teraz przez dostawcę tożsamości.");
+        tracing::warn!(
+            pl = format!("Wyłączono tokeny API z poprzedniej wersji ({switched_off}): ludzie i maszyny logują się teraz przez dostawcę tożsamości."),
+            "Switched off {switched_off} API token(s) of an earlier version: people and machines sign in through the identity provider now."
+        );
     }
 
     let shared_conn = Arc::new(Mutex::new(conn));
@@ -378,11 +391,11 @@ async fn serve(args: Vec<String>) {
         let (facts, key) = factors::start(&conn, &provenance::keys_dir(), &oidc_cfg.issuer, &subject_at, addr.port(), &|k| std::env::var(k).ok())
             .expect("Failed to write what this server is");
         if let Err(why) = &key {
-            eprintln!("{}", rolefile::both(&koval_lang::text!("no code for a second factor can be made or used until this is put right: {why}", why = why.clone())));
+            messages::report(tracing::Level::ERROR, &rolefile::both(&koval_lang::text!("no code for a second factor can be made or used until this is put right: {why}", why = why.clone())));
         }
         let (phones, trouble) = phones::Phones::start(&conn, std::path::Path::new(&db_path), &|k| std::env::var(k).ok()).expect("Failed to write which key guards the phone codes");
         if let Some(why) = trouble {
-            eprintln!("{}", rolefile::both(&koval_lang::text!("no phone code works until this is put right: {why}", why)));
+            messages::report(tracing::Level::ERROR, &rolefile::both(&koval_lang::text!("no phone code works until this is put right: {why}", why)));
         }
         (facts.address.clone(), Arc::new(factors::Service::new(facts.name(), key).with_phones(phones).with_parts(parts::Parts::after(&conn).expect("Failed to read when the last proof was taken"))))
     };
@@ -395,24 +408,21 @@ async fn serve(args: Vec<String>) {
                 plugins::Refused::Failed(why) => why,
                 e => e.said().en,
             };
-            eprintln!("koval-server: the folder of the plugins cannot be used ({}): {why}\nkoval-server: nie można użyć folderu wtyczek ({}): {why}", plugins::store::SETTING, plugins::store::SETTING);
-            std::process::exit(1);
+            let setting = plugins::store::SETTING;
+            refuse(&format!("koval-server: the folder of the plugins cannot be used ({setting}): {why}\nkoval-server: nie można użyć folderu wtyczek ({setting}): {why}"))
         }
     };
     if let Err(e) = emergency::stopped::remember(&shared_conn.lock().unwrap_or_else(|e| e.into_inner()), plugin_store.import_folder().parent().expect("it lies in the folder of the plugins"), &|k| std::env::var(k).ok()) {
-        eprintln!("commands of root will not work while the server is stopped: {e}\npolecenia roota nie zadziałają przy zatrzymanym serwerze: {e}");
+        tracing::warn!(pl = format!("polecenia roota nie zadziałają przy zatrzymanym serwerze: {e}"), "commands of root will not work while the server is stopped: {e}");
     }
     if let Err(e) = plugin_store.clean(&shared_conn) {
         let said = e.said();
-        eprintln!("plugin store: {} The next import cleans it.\nmagazyn wtyczek: {} Posprząta następny import.", said.en, said.pl);
+        tracing::warn!(pl = format!("magazyn wtyczek: {} Posprząta następny import.", said.pl), "plugin store: {} The next import cleans it.", said.en);
     }
 
     // Dangerous acts: any program asks, the person approves with KOVAL's own
     // factor.
-    let panel = acts::panel_address(&|k| std::env::var(k).ok()).unwrap_or_else(|e| {
-        eprintln!("{e}");
-        std::process::exit(1);
-    });
+    let panel = acts::panel_address(&|k| std::env::var(k).ok()).unwrap_or_else(|e| refuse(&e));
     let engine = acts::Engine::with_factors(&address, second_factor.clone()).with_panel(panel);
     let engine = Arc::new(engine.with_acts(acts::plugins::all(&plugin_store)));
     // After the event log was opened: it knows which acts were begun.
@@ -425,7 +435,7 @@ async fn serve(args: Vec<String>) {
     // Rebuild logs of older servers go into their job's log.
     let merged = worker::merge_old_rebuild_logs(&artifacts_dir);
     if merged > 0 {
-        println!("Merged {merged} old rebuild log(s) into their job logs.");
+        tracing::info!("Merged {merged} old rebuild log(s) into their job logs.");
     }
 
     // 5. Authentication settings. The provider is not asked yet: break-glass
@@ -443,25 +453,26 @@ async fn serve(args: Vec<String>) {
     // signal would end the program, and systemd takes that for a wanted end.
     {
         if let Some(path) = &role_file {
-            println!("Role file: {}", path.display());
+            tracing::info!("Role file: {}", path.display());
         }
         let mut told = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).expect("SIGHUP cannot be received");
         let (oidc, conn, log) = (auth.oidc.clone(), shared_conn.clone(), logbook.clone());
         tokio::spawn(async move {
             while told.recv().await.is_some() {
                 let Some(path) = role_file.clone() else {
-                    eprintln!("{}", rolefile::both(&rolefile::not_set()));
+                    messages::report(tracing::Level::WARN, &rolefile::both(&rolefile::not_set()));
                     continue;
                 };
                 let (oidc, conn, log) = (oidc.clone(), conn.clone(), log.clone());
                 let read = tokio::task::spawn_blocking(move || {
                     let issuer = std::env::var("KOVAL_OIDC_ISSUER").ok();
                     match rolefile::reload_logged(&path, rolefile::ROOT, issuer.as_deref(), &oidc, &conn, &log) {
-                        Ok(said) | Err(said) => eprintln!("{said}"),
+                        Ok(said) => messages::report_roles(tracing::Level::WARN, &said),
+                        Err(said) => messages::report_roles(tracing::Level::ERROR, &said),
                     }
                 });
                 if let Err(e) = read.await {
-                    eprintln!("role file: {e}");
+                    tracing::error!("role file: {e}");
                 }
             }
         });
@@ -474,12 +485,12 @@ async fn serve(args: Vec<String>) {
         let jobs_dir = sandbox::jobs_dir(std::env::var("KOVAL_FC_JOBS_DIR").ok());
         let swept = recovery::sweep(&conn, &std::env::temp_dir(), &jobs_dir);
         if swept > 0 {
-            println!("Removed {swept} work directories of an earlier run.");
+            tracing::info!("Removed {swept} work directories of an earlier run.");
         }
         recovered
     };
     if recovered.ended > 0 || !recovered.backlog.is_empty() {
-        println!("After the restart: {} job(s) failed, {} back in the queue.", recovered.ended, recovered.backlog.len());
+        tracing::info!("After the restart: {} job(s) failed, {} back in the queue.", recovered.ended, recovered.backlog.len());
     }
     for (payload, hooks) in recovered.notices {
         tokio::spawn(webhook::deliver(payload, hooks));
@@ -488,7 +499,7 @@ async fn serve(args: Vec<String>) {
     // 7. Spawn background compilation worker loop
     let worker = BuildWorker::new(shared_conn.clone(), receiver, artifacts_dir.clone()).logged(logbook.clone()).with_plugins(plugin_store.clone());
     worker.start(recovered.backlog);
-    println!("Background build worker pipeline started successfully.");
+    tracing::info!("Background build worker pipeline started successfully.");
 
     if let Some(m) = &mailer {
         tokio::spawn(m.clone().run(shared_conn.clone()));
@@ -539,10 +550,14 @@ async fn serve(args: Vec<String>) {
     // Last: root's command finds a server that is ready, or none.
     if let Err(e) = emergency::door::open(std::path::Path::new(&db_path), served, 0, Default::default()) {
         let path = emergency::door::beside(std::path::Path::new(&db_path));
-        eprintln!("WARNING: no socket for commands of root at {}: {e}. Until this is put right they work only while the server is stopped (docs/emergency.md).\nUWAGA: nie ma gniazda dla poleceń roota w {}: {e}. Dopóki tego nie naprawisz, działają tylko przy zatrzymanym serwerze (docs/emergency.md).", path.display(), path.display());
+        let path = path.display();
+        tracing::error!(
+            pl = format!("nie ma gniazda dla poleceń roota w {path}: {e}. Dopóki tego nie naprawisz, działają tylko przy zatrzymanym serwerze (docs/emergency.md)."),
+            "no socket for commands of root at {path}: {e}. Until this is put right they work only while the server is stopped (docs/emergency.md)."
+        );
     }
 
-    println!("Koval API listening on http://{}...", addr);
+    tracing::info!("Koval API listening on http://{}...", addr);
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .await.expect("Axum engine runtime failure");
 }

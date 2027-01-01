@@ -117,7 +117,7 @@ pub async fn ask_handler(State(state): State<AppState>, peer: Option<ConnectInfo
     };
     match access::ask(&conn, &who, &asked.password, crate::clock::unix_now()) {
         Ok(id) => {
-            eprintln!("request for access {id}: made from {from}");
+            tracing::info!("request for access {id}: made from {from}");
             private(StatusCode::CREATED, json!({"schema": 1, "id": id, "number": d.subject()}))
         }
         Err(e) => {
@@ -154,7 +154,7 @@ pub async fn invite_handler(State(state): State<AppState>, Extension(caller): Ex
     }
     match access::invite(&conn, caller.id, &asked.label, crate::clock::unix_now()) {
         Ok(made) => {
-            eprintln!("invitation {}: made by principal {}", made.id, caller.id);
+            tracing::info!("invitation {}: made by principal {}", made.id, caller.id);
             private(StatusCode::CREATED, json!({"schema": 1, "id": made.id, "password": made.code, "expires_at": made.expires_at}))
         }
         Err(e) => refusal(e),
@@ -175,7 +175,7 @@ pub async fn withdraw_handler(State(state): State<AppState>, Extension(caller): 
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     match access::withdraw(&conn, id, crate::clock::unix_now()) {
         Ok(true) => {
-            eprintln!("invitation {id}: withdrawn by principal {}", caller.id);
+            tracing::info!("invitation {id}: withdrawn by principal {}", caller.id);
             StatusCode::NO_CONTENT.into_response()
         }
         Ok(false) => crate::apierr::err(StatusCode::NOT_FOUND, "no such open invitation"),
@@ -202,7 +202,7 @@ pub async fn close_handler(State(state): State<AppState>, Extension(caller): Ext
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     match access::close(&conn, id, crate::clock::unix_now()) {
         Ok(true) => {
-            eprintln!("request for access {id}: closed by principal {}", caller.id);
+            tracing::info!("request for access {id}: closed by principal {}", caller.id);
             StatusCode::NO_CONTENT.into_response()
         }
         Ok(false) => crate::apierr::err(StatusCode::NOT_FOUND, "no such open request"),

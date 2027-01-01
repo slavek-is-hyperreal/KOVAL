@@ -312,7 +312,7 @@ impl KeySource {
                 Algorithm::Es384 => "P-384",
                 Algorithm::Rs256 => "RSA of 2048 to 8192 bits",
             };
-            eprintln!("oidc: {uri} lists no key for {} ({kind}, with a kid): nobody can sign in", self.algorithm.name());
+            tracing::error!("oidc: {uri} lists no key for {} ({kind}, with a kid): nobody can sign in", self.algorithm.name());
         }
         Ok(keys)
     }
@@ -429,12 +429,12 @@ impl OidcVerifier {
         let fetch = tokio::spawn(async move {
             match source.fetch().await {
                 Ok(map) => *source.keys.write().unwrap() = (map, Some(now)),
-                Err(e) => eprintln!("oidc: JWKS fetch failed: {e}"),
+                Err(e) => tracing::error!("oidc: JWKS fetch failed: {e}"),
             }
             drop(last);
         });
         if let Err(e) = fetch.await {
-            eprintln!("oidc: JWKS fetch failed: {e}");
+            tracing::error!("oidc: JWKS fetch failed: {e}");
         }
     }
 
@@ -487,12 +487,12 @@ impl OidcVerifier {
         let claims = Value::Object(claims);
         let decision = map.decide(&claims, header.typ.as_deref(), self.cfg.public_url.as_deref(), plugins).map_err(|refused| {
             if self.refused.now(now) {
-                eprintln!("oidc: token refused: {refused} (told once a minute)");
+                tracing::warn!("oidc: token refused: {refused} (told once a minute)");
             }
             OidcError::Invalid(refused.reason())
         })?;
         if self.cfg.role_file.is_some() && decision.roles_missing() && map.reads_roles() && self.no_roles.now(now) {
-            eprintln!("oidc: a good token had no list of roles where \"roles_at\" of the role file says (told once a minute)");
+            tracing::warn!("oidc: a good token had no list of roles where \"roles_at\" of the role file says (told once a minute)");
         }
         let claims = claims.as_object().expect("made above");
         let email = text_of(claims, "email");

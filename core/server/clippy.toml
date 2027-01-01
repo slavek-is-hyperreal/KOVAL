@@ -1,0 +1,5 @@
+# A message of the running server is a `tracing` message (src/messages.rs); main.rs forbids the macros that print.
+disallowed-methods = [
+  { path = "std::io::stdout", reason = "a message of the server is a tracing message; the answer of a command says so with `expect`" },
+  { path = "std::io::stderr", reason = "a message of the server is a tracing message; the answer of a command says so with `expect`" },
+]

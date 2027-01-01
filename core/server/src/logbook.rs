@@ -182,7 +182,7 @@ pub fn note(conn: &Connection, kind: &str, job: Option<&str>, what: Option<&str>
     let done = conn.execute("INSERT INTO log_notes (kind, job, what, digest) VALUES (?1, ?2, ?3, ?4)", params![kind, job, what, digest]);
     if let Err(e) = done {
         if !e.to_string().contains("no such table") {
-            eprintln!("event log: a line could not be noted: {e}\ndziennik zdarzeń: nie udało się zanotować wiersza: {e}");
+            tracing::error!(pl = format!("dziennik zdarzeń: nie udało się zanotować wiersza: {e}"), "event log: a line could not be noted: {e}");
         }
     }
 }
@@ -244,8 +244,11 @@ impl Logbook {
                     crate::event_log::LogError::Full => "no room".to_string(),
                     crate::event_log::LogError::Disk(e) => e.to_string(),
                 };
-                eprintln!("koval-server: the event log in {} cannot be opened ({why}): no new job and nothing that gives rights until this is put right and the server is restarted.", dir.display());
-                eprintln!("koval-server: nie można otworzyć dziennika zdarzeń w {} ({why}): żadnych nowych zadań ani nadawania praw, dopóki to nie zostanie naprawione, a serwer uruchomiony ponownie.", dir.display());
+                let dir = dir.display();
+                tracing::error!(
+                    pl = format!("koval-server: nie można otworzyć dziennika zdarzeń w {dir} ({why}): żadnych nowych zadań ani nadawania praw, dopóki to nie zostanie naprawione, a serwer uruchomiony ponownie."),
+                    "koval-server: the event log in {dir} cannot be opened ({why}): no new job and nothing that gives rights until this is put right and the server is restarted."
+                );
                 (None, Vec::new())
             }
         };
@@ -271,7 +274,7 @@ impl Logbook {
             Ok(mark) => mark.flatten().is_some(),
             Err(e) => {
                 // Not knowing is no ending: the next start asks again.
-                eprintln!("event log: {}: {e}\ndziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
+                tracing::error!(pl = format!("dziennik zdarzeń: {}: {e}", begun.act.word()), "event log: {}: {e}", begun.act.word());
                 return false;
             }
         };
@@ -279,8 +282,7 @@ impl Logbook {
         if let (false, Some(snapshot)) = (done, &begun.sha384) {
             if let Err(e) = crate::acts::not_done(conn, snapshot) {
                 // Left without an ending: the next start asks again.
-                eprintln!("event log: {}: {e}
-dziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
+                tracing::error!(pl = format!("dziennik zdarzeń: {}: {e}", begun.act.word()), "event log: {}: {e}", begun.act.word());
                 return false;
             }
         }
@@ -467,10 +469,8 @@ dziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
     /// in lines about that person's things, so that nobody can blank out what
     /// stands about others.
     pub fn learn_secrets(&self) {
-        if let Some(file) = std::env::var_os("KOVAL_SMTP_PASSWORD_FILE") {
-            if let Ok(text) = std::fs::read_to_string(file) {
-                self.learn(text.trim_end_matches(['\n', '\r']));
-            }
+        if let Some(secret) = crate::messages::learn_secrets() {
+            self.learn(&secret);
         }
     }
 
@@ -565,15 +565,15 @@ dziennik zdarzeń: {}: {e}", begun.act.word(), begun.act.word());
         if let Some(log) = &book.log {
             log.tick();
             if log.bytes(Class::Lasting) >= LASTING_WARNS && !book.warned.swap(true, Ordering::Relaxed) {
-                eprintln!("event log: the class lasting holds more than 1 GiB and is never deleted (docs/log.md).\ndziennik zdarzeń: klasa lasting ma ponad 1 GiB i nigdy nie jest usuwana (docs/log.md).");
+                tracing::warn!(pl = "dziennik zdarzeń: klasa lasting ma ponad 1 GiB i nigdy nie jest usuwana (docs/log.md).", "event log: the class lasting holds more than 1 GiB and is never deleted (docs/log.md).");
             }
         }
         let healthy = self.may_give();
         if book.healthy.swap(healthy, Ordering::Relaxed) != healthy {
             if healthy {
-                eprintln!("event log: it can be written again.\ndziennik zdarzeń: znów można go pisać.");
+                tracing::info!(pl = "dziennik zdarzeń: znów można go pisać.", "event log: it can be written again.");
             } else {
-                eprintln!("event log: it cannot be written: no new job and nothing that gives rights (docs/log.md).\ndziennik zdarzeń: nie można go pisać: żadnych nowych zadań ani nadawania praw (docs/log.md).");
+                tracing::error!(pl = "dziennik zdarzeń: nie można go pisać: żadnych nowych zadań ani nadawania praw (docs/log.md).", "event log: it cannot be written: no new job and nothing that gives rights (docs/log.md).");
             }
         }
     }

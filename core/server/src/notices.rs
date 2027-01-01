@@ -993,7 +993,7 @@ pub fn run(conn: Arc<Mutex<Connection>>, mailer: Option<Arc<Mailer>>, watch: Arc
         let mut wrong = Vec::new();
         for n in 0u64..=u64::MAX {
             if let Err(e) = turn(n, &conn, mailer.as_deref(), &watch, &probes, &mut wrong, crate::clock::unix_now()) {
-                eprintln!("notices: {e}");
+                tracing::error!("notices: {e}");
             }
             std::thread::sleep(Duration::from_secs(PAUSE_S));
         }

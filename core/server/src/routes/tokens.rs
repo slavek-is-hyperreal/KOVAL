@@ -103,7 +103,7 @@ async fn block(state: AppState, caller: Caller, id: i64) -> Response {
         }
     };
     if !end(&log, caller.id, begun, blocked).await && blocked {
-        eprintln!("account {id}: blocked, but the event log could not be written\nkonto {id}: zablokowane, ale nie udało się zapisać tego w dzienniku zdarzeń");
+        tracing::error!(pl = format!("konto {id}: zablokowane, ale nie udało się zapisać tego w dzienniku zdarzeń"), "account {id}: blocked, but the event log could not be written");
     }
     match (failed, elsewhere) {
         (Some(e), _) => database(e),

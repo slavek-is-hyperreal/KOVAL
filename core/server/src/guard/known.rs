@@ -72,7 +72,11 @@ pub fn keep(conn: &Connection, parts: &[Known], by: Option<i64>) -> Result<(), r
                     if std::mem::replace(&mut full, true) {
                         continue;
                     }
-                    eprintln!("Guard: account {} has brought {MAX_OF_ONE} findings by builds that did not end well; more are not remembered\nGuard: konto {} wniosło {MAX_OF_ONE} znalezisk budowaniami, które się nie udały; dalszych się nie zapamiętuje", by.unwrap_or(0), by.unwrap_or(0));
+                    let by = by.unwrap_or(0);
+                    tracing::warn!(
+                        pl = format!("Guard: konto {by} wniosło {MAX_OF_ONE} znalezisk budowaniami, które się nie udały; dalszych się nie zapamiętuje"),
+                        "Guard: account {by} has brought {MAX_OF_ONE} findings by builds that did not end well; more are not remembered"
+                    );
                     continue;
                 }
                 room -= conn.execute("INSERT INTO guard_known (part, advisory, finding, brought_by, seen_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE SET finding = ?3, gone_at = NULL", params![part, f.id, text, by, today])? as i64;
@@ -192,7 +196,7 @@ pub fn compare(guard: &Guard, conn: &Mutex<Connection>) -> Result<Option<Vec<Gua
     tx.commit()?;
     for (.., f) in &gone {
         let what = format!("{} ({} {})", f.id, f.component, f.version.as_deref().unwrap_or(""));
-        eprintln!("Guard: the advisories no longer say {what}, which was found here; look whether that is right: koval guard status\nGuard: ostrzeżenia nie mówią już {what}, co tu znaleziono; sprawdź, czy słusznie: koval guard status");
+        tracing::warn!(pl = format!("Guard: ostrzeżenia nie mówią już {what}, co tu znaleziono; sprawdź, czy słusznie: koval guard status"), "Guard: the advisories no longer say {what}, which was found here; look whether that is right: koval guard status");
     }
     Ok(Some(gone.into_iter().map(|(.., f)| told(f, at.clone())).collect()))
 }

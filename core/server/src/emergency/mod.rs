@@ -82,6 +82,7 @@ pub fn usage() -> &'static str {
 }
 
 /// `None`: no command of this module.
+#[expect(clippy::print_stderr, reason = "the answer of a command")]
 pub fn run(args: &[String]) -> Option<i32> {
     sudo_once();
     started_as_root();
@@ -407,6 +408,7 @@ impl Command {
     }
 }
 
+#[expect(clippy::print_stdout, reason = "the answer of a command")]
 fn say(t: &Text) {
     println!("{}", danger::plain(&t.show(current())));
 }
@@ -512,6 +514,7 @@ impl Person {
     }
 
     /// Shows the frame, or says that it cannot be seen whole.
+    #[expect(clippy::print_stderr, reason = "the red frame, where there is no terminal")]
     pub fn show(&mut self, s: &danger::Subject) -> Result<(), Text> {
         let columns = self.0.as_ref().map_or(88, Terminal::columns);
         let red = self.0.is_some() && std::env::var_os("NO_COLOR").is_none() && std::env::var("TERM").is_ok_and(|t| t != "dumb");
@@ -697,6 +700,7 @@ fn result(word: &str) -> Text {
     }
 }
 
+#[expect(clippy::print_stdout, reason = "the answer of a command")]
 fn list(place: &mut Place) -> Done {
     let all = listed(place)?;
     let word = |v: &Value, field: &str| danger::plain(v[field].as_str().unwrap_or("-"));
@@ -716,6 +720,7 @@ fn list(place: &mut Place) -> Done {
     Ok(())
 }
 
+#[expect(clippy::print_stdout, reason = "the answer of a command")]
 fn record(place: &mut Place) -> Done {
     let mut before = None;
     let mut any = false;
