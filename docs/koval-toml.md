@@ -522,7 +522,8 @@ A project with a `meson.build`, and no `CMakeLists.txt` beside it, is built with
 Meson. Meson is not in the build image: the server needs the
 [block](#tools-that-the-build-image-does-not-have-image-blocks) `meson`, which the
 project then gets by itself; without it the job fails before the VM starts and
-says so.
+says so. **Not yet proven with the real Meson**: until now this was tried with a
+stand-in that takes the same commands.
 
 - Koval runs `meson setup --prefix=/usr --libdir=lib --buildtype=release
   --wrap-mode=nodownload`, then `meson compile` and `meson install`. Flags of the
@@ -567,7 +568,8 @@ built for that. A request names blocks with `blocks` (`koval build --block meson
   with other versions of the packages that it needs.
 - No file of a block takes the place of one of the image or of another block: then
   the job fails before anything of the project runs.
-- The tools cannot be changed by the build (the disk is read-only).
+- A build cannot change the block: its disk is read-only, and each build has a copy of
+  its own. (Like all of its machine, it can hide the tools from itself.)
 - The SHA-256 of each block is part of the cache key and stands in the signed
   statement (`image:block:meson`); `koval plan` names the block, its digest and who
   asked for it.

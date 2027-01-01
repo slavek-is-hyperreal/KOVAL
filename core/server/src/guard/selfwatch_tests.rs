@@ -223,6 +223,23 @@ fn an_image_that_could_not_be_read_is_looked_at_again() {
     assert_ne!(guard.server.found().unwrap().checked_at, first.checked_at);
 }
 
+/// A server whose languages are all plugins has no image of its own, and may
+/// have blocks.
+#[test]
+fn a_block_is_looked_at_without_an_image_of_the_server() {
+    let d = dir();
+    let copy = d.0.join("copy");
+    data(&copy, "2.41-12+deb13u1");
+    let (conn, guard) = a_guard(&copy);
+    let file = d.0.join("block");
+    std::fs::write(&file, "x").unwrap();
+    let places = Places { blocks: vec![("block_meson".to_string(), file)], ..Default::default() };
+    tick_by(&guard, &places, &conn, &|_, name| image(name)).unwrap();
+    let found = guard.server.found().expect("a look");
+    assert_eq!((found.things[0].what.as_str(), found.things[0].problem.as_deref()), ("block_meson", None));
+    assert!(found.things[0].parts > 0);
+}
+
 /// The data go away after a good look: what was found stays, and nobody is told
 /// any more that nothing else is known.
 #[test]

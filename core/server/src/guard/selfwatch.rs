@@ -223,7 +223,7 @@ pub fn tick(guard: &Guard, places: &Places, conn: &Mutex<Connection>) -> Result<
 }
 
 fn tick_by(guard: &Guard, places: &Places, conn: &Mutex<Connection>, read: Read) -> Result<Vec<alerts::Message>, rusqlite::Error> {
-    if places.images.is_empty() {
+    if places.images.is_empty() && places.blocks.is_empty() {
         return Ok(Vec::new());
     }
     let data = match manifest_of(&guard.settings.dir, READ) {

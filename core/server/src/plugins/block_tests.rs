@@ -327,6 +327,29 @@ fn a_real_vm_builds_with_a_block() {
     assert_eq!(sha256(&block), before);
 }
 
+/// A Rust project whose build script starts a tool of a block, in a real
+/// microVM. KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_BIN=...
+/// KOVAL_FC_ROOTFS=<the Rust image> KOVAL_FC_ROOTFS_C=<a C image of the same day>
+#[test]
+fn a_real_vm_builds_rust_with_a_block() {
+    if std::env::var("KOVAL_TEST_FC").as_deref() != Ok("1") {
+        return eprintln!("skipped: set KOVAL_TEST_FC=1 to run");
+    }
+    let mut b = builds();
+    b.real_machine();
+    b.config.rootfs = from_env("KOVAL_FC_ROOTFS");
+    b.made_block("tool", &[("usr/bin/koval-tool", "#!/bin/sh\necho 42\n")]);
+    b.of_files(&[
+        ("Cargo.toml", "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("Cargo.lock", "version = 3\n\n[[package]]\nname = \"fx\"\nversion = \"0.1.0\"\n"),
+        ("build.rs", "fn main() { let o = std::process::Command::new(\"koval-tool\").output().unwrap(); println!(\"cargo:rustc-env=SAID={}\", String::from_utf8(o.stdout).unwrap().trim()); }\n"),
+        ("src/main.rs", "fn main() { println!(\"the tool said {}\", env!(\"SAID\")); }\n"),
+        ("koval.toml", "[image]\nblocks = [\"tool\"]\n"),
+    ]);
+    let id = b.builds();
+    assert_eq!(run(&mut Command::new(b.unpacked(&id, "fx"))), "the tool said 42\n");
+}
+
 /// What a build cannot do with a block, in a real microVM: change it, or get
 /// one that is in the way of the image, of another block, or no disk at all.
 /// The variables are those of `a_real_vm_builds_with_a_block`.

@@ -178,7 +178,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | One-command installer (`/install/{project}`, `/forge/install`, `koval install-code`) | Partial: works for projects the server can build; prebuilt probes are unsigned; one-time codes work on this branch. Three measuring levels, up to 5 minutes |
 | HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, private target addresses refused), build cache | Works. Every user has an own cache; admins see others only under `/admin` and `--all` |
 | Rust backend: vendored dependencies, cross targets, PGO, workspaces | Works for programs from crates.io dependencies |
-| C/C++ backend (CMake, autotools, make, Meson with a block, `[c] source_dir`) | Partial: x86_64 and i686; [limits below](#what-builds-today) |
+| C/C++ backend (CMake, autotools, make, `[c] source_dir`; Meson with a block, not yet proven with the real Meson) | Partial: x86_64 and i686; [limits below](#what-builds-today) |
 | Sources fetched before build (`[[fetch]]`), recipes (`--recipe`), suggested options | Works in this branch (CLI prints suggestions and `--write-recipe --pin`; the panel shows them in the report of a build) |
 | Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works |
 | Default hardware rules for projects without `koval.toml` | Works |
