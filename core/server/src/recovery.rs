@@ -19,12 +19,11 @@ use crate::queue::Job;
 
 /// A build was running when the server stopped. `KV-I0001` tells clients that
 /// the server is the cause, not the project.
-pub const INTERRUPTED: &str =
-    "KV-I0001: the KOVAL server stopped while this build was running. The project is not at fault: start the job again.";
+pub const INTERRUPTED: &str = koval_lang::known!("KV-I0001: the KOVAL server stopped while this build was running. The project is not at fault: start the job again.");
 /// A waiting job whose request is not completely stored.
-pub const INCOMPLETE: &str = "KV-I0001: the KOVAL server restarted and has no complete record of this waiting job's request. The project is not at fault: start the job again.";
+pub const INCOMPLETE: &str = koval_lang::known!("KV-I0001: the KOVAL server restarted and has no complete record of this waiting job's request. The project is not at fault: start the job again.");
 /// A waiting job of an account that was blocked or has expired.
-pub const OWNER_INACTIVE: &str = "not started: the account that asked for it is not active";
+pub const OWNER_INACTIVE: &str = koval_lang::known!("not started: the account that asked for it is not active");
 
 #[derive(Default)]
 pub struct Recovery {

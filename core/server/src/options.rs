@@ -5,6 +5,7 @@
 //! them as NUL-separated words. The rules below keep a value from changing what
 //! Koval itself decides (compilers, flags, install prefix) and bound its size.
 
+use crate::said::{said, Said};
 use std::path::{Path, PathBuf};
 
 use schema::{BuildOptions, SwarogEnable};
@@ -35,9 +36,9 @@ const MAKE_OWNED: &[&str] = &[
     "PKG_CONFIG_LIBDIR",
 ];
 
-fn value_ok(v: &str) -> Result<(), String> {
+fn value_ok(v: &str) -> Result<(), Said> {
     match v.chars().find(|c| !(c.is_ascii_alphanumeric() || ".+_,/:=@-".contains(*c))) {
-        Some(bad) => Err(format!("character {:?} is not allowed (allowed: A-Z a-z 0-9 . _ + , / : = @ -)", bad)),
+        Some(bad) => Err(said!("character {bad} is not allowed (allowed: A-Z a-z 0-9 . _ + , / : = @ -)", bad = format!("{:?}", bad))),
         None => Ok(()),
     }
 }
@@ -49,82 +50,82 @@ fn word_ok(w: &str) -> bool {
 }
 
 /// The name a `configure` argument is about (`--enable-x`, or a bare word).
-fn configure_name(a: &str) -> Result<&str, String> {
+fn configure_name(a: &str) -> Result<&str, Said> {
     if let Some(option) = a.strip_prefix("--") {
         let (name, value) = match option.split_once('=') {
             Some((n, v)) => (n, Some(v)),
             None => (option, None),
         };
         if !word_ok(name) || !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
-            return Err("not --name or --name=value".to_string());
+            return Err(said!("not --name or --name=value"));
         }
         value.map_or(Ok(()), value_ok)?;
         if CONFIGURE_OWNED.iter().any(|o| o.starts_with(name)) {
-            return Err("Koval sets the directories and the machine of configure".to_string());
+            return Err(said!("Koval sets the directories and the machine of configure"));
         }
         if name.starts_with("koval") {
-            return Err("names starting with koval are reserved".to_string());
+            return Err(said!("names starting with koval are reserved"));
         }
         return Ok(name);
     }
     if word_ok(a) {
         return Ok(a);
     }
-    Err("expected --name, --name=value or one bare word (no other options, no VAR=value)".to_string())
+    Err(said!("expected --name, --name=value or one bare word (no other options, no VAR=value)"))
 }
 
 /// The name a `make` argument is about: the variable of `VAR=value`, or a goal.
-fn make_name(a: &str) -> Result<&str, String> {
+fn make_name(a: &str) -> Result<&str, Said> {
     let Some((name, value)) = a.split_once('=') else {
-        return if word_ok(a) { Ok(a) } else { Err("expected VAR=value or a goal name (no options)".to_string()) };
+        return if word_ok(a) { Ok(a) } else { Err(said!("expected VAR=value or a goal name (no options)")) };
     };
     let variable = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     if !variable {
-        return Err("not VAR=value".to_string());
+        return Err(said!("not VAR=value"));
     }
     value_ok(value)?;
     // Case counts here: make variables like `path` are the project's own.
     if crate::forge::redirects_tools(name) || MAKE_OWNED.contains(&name) || name.starts_with("KOVAL_") || name.starts_with("SWAROG_") {
-        return Err("Koval sets this variable (use koval.toml cflags, cxxflags or ldflags for flags)".to_string());
+        return Err(said!("Koval sets this variable (use koval.toml cflags, cxxflags or ldflags for flags)"));
     }
     Ok(name)
 }
 
-fn check_list(what: &str, list: &[String], name: fn(&str) -> Result<&str, String>) -> Result<(), String> {
+fn check_list(what: &str, list: &[String], name: fn(&str) -> Result<&str, Said>) -> Result<(), Said> {
     if list.len() > LIST_MAX {
-        return Err(format!("too many {}: {} (at most {})", what, list.len(), LIST_MAX));
+        return Err(said!("too many {what}: {count} (at most {list_max})", what, count = list.len(), list_max = LIST_MAX));
     }
     let mut seen: Vec<&str> = Vec::new();
     for a in list {
         let shown: String = a.chars().take(40).collect();
         if a.len() > ENTRY_MAX_BYTES {
-            return Err(format!("invalid {} entry {:?}...: longer than {} bytes", what, shown, ENTRY_MAX_BYTES));
+            return Err(said!("invalid {what} entry {shown}...: longer than {entry_max_bytes} bytes", what, shown = format!("{:?}", shown), entry_max_bytes = ENTRY_MAX_BYTES));
         }
-        let n = name(a).map_err(|e| format!("invalid {} entry {:?}: {}", what, shown, e))?;
+        let n = name(a).map_err(|e| said!("invalid {what} entry {shown}: {why}", what, shown = format!("{:?}", shown), why = e))?;
         if seen.contains(&n) {
-            return Err(format!("invalid {} entry {:?}: {} is given more than once", what, shown, n));
+            return Err(said!("invalid {what} entry {shown}: {name} is given more than once", what, shown = format!("{:?}", shown), name = n));
         }
         seen.push(n);
     }
     Ok(())
 }
 
-pub fn validate_configure_args(list: &[String]) -> Result<(), String> {
+pub fn validate_configure_args(list: &[String]) -> Result<(), Said> {
     check_list("configure_args", list, configure_name)
 }
 
-pub fn validate_make_args(list: &[String]) -> Result<(), String> {
+pub fn validate_make_args(list: &[String]) -> Result<(), Said> {
     check_list("make_args", list, make_name)
 }
 
 /// A `source_dir`: a plain relative path inside the checkout.
-fn validate_source_dir(dir: &str) -> Result<(), String> {
+fn validate_source_dir(dir: &str) -> Result<(), Said> {
     let shown: String = dir.chars().take(40).collect();
     if dir.len() > ENTRY_MAX_BYTES {
-        return Err(format!("invalid source_dir {:?}...: longer than {} bytes", shown, ENTRY_MAX_BYTES));
+        return Err(said!("invalid source_dir {shown}...: longer than {entry_max_bytes} bytes", shown = format!("{:?}", shown), entry_max_bytes = ENTRY_MAX_BYTES));
     }
-    crate::submodules::validate_path(dir).and_then(|()| value_ok(dir)).map_err(|e| format!("invalid source_dir {:?}: {}", shown, e))
+    crate::submodules::validate_path(dir).and_then(|()| value_ok(dir)).map_err(|e| said!("invalid source_dir {shown}: {why}", shown = format!("{:?}", shown), why = e))
 }
 
 /// Where a job looks for its project, when not in the root of the checkout.
@@ -136,10 +137,10 @@ pub struct SourceDir {
 }
 
 /// `source_dir` of the request, else `[c] source_dir` of `koval.toml`.
-pub fn source_dir(raw_toml: &str, request: &BuildOptions) -> Result<Option<SourceDir>, String> {
+pub fn source_dir(raw_toml: &str, request: &BuildOptions) -> Result<Option<SourceDir>, Said> {
     let of_file = c_table(raw_toml)?.source_dir;
     if let Some(dir) = &of_file {
-        validate_source_dir(dir).map_err(|e| format!("koval.toml [c]: {}", e))?;
+        validate_source_dir(dir).map_err(|e| said!("koval.toml [c]: {why}", why = e))?;
     }
     if let Some(dir) = &request.source_dir {
         validate_source_dir(dir)?;
@@ -151,38 +152,38 @@ pub fn source_dir(raw_toml: &str, request: &BuildOptions) -> Result<Option<Sourc
 impl SourceDir {
     /// The directory in this checkout. No part of the path may be a link: what
     /// is looked at here and what the build enters must be the project's own.
-    pub fn in_checkout(&self, checkout: &Path) -> Result<PathBuf, String> {
+    pub fn in_checkout(&self, checkout: &Path) -> Result<PathBuf, Said> {
         let mut at = checkout.to_path_buf();
         for part in self.path.split('/') {
             at.push(part);
             let wrong = match std::fs::symlink_metadata(&at) {
                 Ok(m) if m.is_dir() => continue,
-                Ok(m) if m.is_symlink() => "is a symbolic link",
-                Ok(_) => "is not a directory",
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => "is not in the repository",
-                Err(_) => "cannot be read",
+                Ok(m) if m.is_symlink() => said!("is a symbolic link"),
+                Ok(_) => said!("is not a directory"),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => said!("is not in the repository"),
+                Err(_) => said!("cannot be read"),
             };
-            return Err(format!("source_dir {:?}: {:?} {}", self.path, part, wrong));
+            return Err(said!("source_dir {path}: {part} {wrong}", path = format!("{:?}", self.path), part = format!("{:?}", part), wrong));
         }
         Ok(at)
     }
 }
 
 /// Checks the options of a request before the job is stored.
-pub fn validate(o: &BuildOptions, binary: Option<&str>) -> Result<(), String> {
+pub fn validate(o: &BuildOptions, binary: Option<&str>) -> Result<(), Said> {
     validate_configure_args(&o.configure_args)?;
     validate_make_args(&o.make_args)?;
     if let Some(dir) = &o.source_dir {
         validate_source_dir(dir)?;
     }
     if !o.binaries.is_empty() && binary.is_some() {
-        return Err("give binary or binaries, not both".to_string());
+        return Err(said!("give binary or binaries, not both"));
     }
     check_list("binaries", &o.binaries, |b| {
         if b.len() <= NAME_MAX_BYTES && word_ok(b) {
             Ok(b)
         } else {
-            Err("not a program name (at most 64 characters of A-Z a-z 0-9 _ . + -, not starting with . or -)".to_string())
+            Err(said!("not a program name (at most 64 characters of A-Z a-z 0-9 _ . + -, not starting with . or -)"))
         }
     })?;
     if let Some(recipe) = &o.recipe {
@@ -193,15 +194,15 @@ pub fn validate(o: &BuildOptions, binary: Option<&str>) -> Result<(), String> {
         match &s.enable {
             None | Some(SwarogEnable::Bool(true)) => {}
             Some(SwarogEnable::Mode(m)) if m == "auto" => {}
-            _ => return Err("swarog.enable of a request is true or \"auto\"; only koval.toml can turn the check off".to_string()),
+            _ => return Err(said!("swarog.enable of a request is true or \"auto\"; only koval.toml can turn the check off")),
         }
         let allow = s.allow.as_deref().unwrap_or_default();
         if let Some(a) = allow.iter().find(|a| !crate::swarog::OPT_INS.contains(&a.as_str())) {
             let shown: String = a.chars().take(40).collect();
-            return Err(format!("swarog.allow: unknown opt-in {:?} (known: {})", shown, crate::swarog::OPT_INS.join(", ")));
+            return Err(said!("swarog.allow: unknown opt-in {shown} (known: {opt_ins})", shown = format!("{:?}", shown), opt_ins = crate::swarog::OPT_INS.join(", ")));
         }
         if allow.len() > LIST_MAX {
-            return Err("swarog.allow: too many entries".to_string());
+            return Err(said!("swarog.allow: too many entries"));
         }
     }
     Ok(())
@@ -246,19 +247,14 @@ fn distance(a: &str, b: &str) -> usize {
 
 /// Parses `[c]`. An unknown key, a subtable included, is refused: one wrong
 /// letter would otherwise build another program.
-pub fn c_table(raw_toml: &str) -> Result<CTable, String> {
-    let file: CTomlFile = toml::from_str(raw_toml).map_err(|e| format!("Failed to parse koval.toml: {}", e.message()))?;
+pub fn c_table(raw_toml: &str) -> Result<CTable, Said> {
+    let file: CTomlFile = toml::from_str(raw_toml).map_err(|e| said!("Failed to parse koval.toml: {why}", why = e.message()))?;
     if let Some(key) = file.c.keys().find(|k| !C_KEYS.contains(&k.as_str())) {
         let shown: String = key.chars().take(40).collect();
         let nearest = C_KEYS.iter().min_by_key(|known| distance(&shown, known)).expect("C_KEYS is not empty");
-        return Err(format!(
-            "koval.toml [c]: unknown key {:?}; the nearest known key is {:?} (known keys: {})",
-            shown,
-            nearest,
-            C_KEYS.join(", ")
-        ));
+        return Err(said!("koval.toml [c]: unknown key {shown}; the nearest known key is {nearest} (known keys: {c_keys})", shown = format!("{:?}", shown), nearest = format!("{:?}", nearest), c_keys = C_KEYS.join(", ")));
     }
-    file.c.try_into().map_err(|e: toml::de::Error| format!("koval.toml [c]: {}", e.message()))
+    file.c.try_into().map_err(|e: toml::de::Error| said!("koval.toml [c]: {why}", why = e.message()))
 }
 
 /// The arguments one C/C++ job builds with, and where.
@@ -273,10 +269,10 @@ pub struct Arguments {
 }
 
 /// `[c]` of a file, checked as far as it goes without the project.
-pub fn arguments_of_file(raw_toml: &str) -> Result<CTable, String> {
+pub fn arguments_of_file(raw_toml: &str) -> Result<CTable, Said> {
     let c = c_table(raw_toml)?;
-    validate_configure_args(&c.configure_args).map_err(|e| format!("koval.toml [c]: {}", e))?;
-    validate_make_args(&c.make_args).map_err(|e| format!("koval.toml [c]: {}", e))?;
+    validate_configure_args(&c.configure_args).map_err(|e| said!("koval.toml [c]: {why}", why = e))?;
+    validate_make_args(&c.make_args).map_err(|e| said!("koval.toml [c]: {why}", why = e))?;
     source_dir(raw_toml, &BuildOptions::default())?;
     Ok(c)
 }
@@ -285,7 +281,7 @@ pub fn arguments_of_file(raw_toml: &str) -> Result<CTable, String> {
 /// each pair of lists is validated as one, so a request cannot give a name the
 /// file already gives. Refused for a build system that has no such step.
 /// `system`: `None` for a Rust project.
-pub fn arguments(system: Option<CBuildSystem>, raw_toml: &str, request: &BuildOptions) -> Result<Arguments, String> {
+pub fn arguments(system: Option<CBuildSystem>, raw_toml: &str, request: &BuildOptions) -> Result<Arguments, Said> {
     let c = arguments_of_file(raw_toml)?;
     let join = |a: &[String], b: &[String]| -> Vec<String> { a.iter().chain(b).cloned().collect() };
     let out = Arguments {
@@ -299,10 +295,10 @@ pub fn arguments(system: Option<CBuildSystem>, raw_toml: &str, request: &BuildOp
     validate_make_args(&out.make)?;
     let name = system.map_or("cargo", |s| s.guest_name());
     if !out.configure.is_empty() && system != Some(CBuildSystem::Autotools) {
-        return Err(format!("configure_args are only supported for projects built with ./configure, but this project builds with {}", name));
+        return Err(said!("configure_args are only supported for projects built with ./configure, but this project builds with {name}", name));
     }
     if !out.make.is_empty() && !matches!(system, Some(CBuildSystem::Autotools | CBuildSystem::Make)) {
-        return Err(format!("make_args are only supported for configure and Makefile projects, but this project builds with {}", name));
+        return Err(said!("make_args are only supported for configure and Makefile projects, but this project builds with {name}", name));
     }
     Ok(out)
 }
@@ -404,7 +400,7 @@ mod tests {
         assert_eq!(dir(raw, Some("c")).unwrap(), Some(SourceDir { path: "c".into(), from_toml: false }));
         for bad in ["..", "/a", "", "a/../b", "$(id)"] {
             let e = dir(&format!("[c]\nsource_dir = {bad:?}\n"), None).unwrap_err();
-            assert!(e.starts_with("koval.toml [c]: invalid source_dir"), "{e}");
+            assert!(e.starts_with("koval.toml [c]: invalid source_dir"), "{e:?}");
             assert!(dir("", Some(bad)).is_err(), "{bad}");
         }
     }
@@ -426,10 +422,10 @@ mod tests {
             let by_both = [arguments(Some(CBuildSystem::Make), raw, &none).map(drop), toml_cmake_args(raw).map(drop)];
             for result in by_both {
                 let e = result.expect_err(raw);
-                assert!(e.starts_with("koval.toml [c]: ") && e.contains(&format!("unknown key {key:?}")), "{e}");
-                assert!(e.contains("known keys: cmake_args, configure_args, make_args"), "{e}");
+                assert!(e.starts_with("koval.toml [c]: ") && e.contains(&format!("unknown key {key:?}")), "{e:?}");
+                assert!(e.contains("known keys: cmake_args, configure_args, make_args"), "{e:?}");
                 // For a key that is no slip, any of the three is as near.
-                assert!(e.contains(&format!("the nearest known key is \"{near}")), "{e}");
+                assert!(e.contains(&format!("the nearest known key is \"{near}")), "{e:?}");
             }
         }
         // An untrusted name is cut.
@@ -468,7 +464,7 @@ mod tests {
             // Cargo.toml examples of the reference pass too: they have no [c].
             assert!(toml_cmake_args(e).is_ok(), "{e}");
             if let Err(err) = arguments(Some(CBuildSystem::Autotools), e, &Default::default()) {
-                panic!("{err}: {e}");
+                panic!("{err:?}: {e:?}");
             }
         }
     }

@@ -8,6 +8,8 @@
 
 use serde::Serialize;
 
+use crate::said::{said, Said};
+
 use crate::swarog::ScanResult;
 
 /// A static library that is not in the result (job metadata and provenance).
@@ -18,21 +20,18 @@ pub struct LeftOut {
     /// scanned at all.
     pub instructions: u64,
     /// Why the first of them is not accepted, or why it cannot be scanned.
-    pub reason: String,
+    pub reason: Said,
 }
 
 impl LeftOut {
-    pub fn warning(&self) -> String {
+    pub fn warning(&self) -> Said {
         let what = if self.instructions == 0 {
-            "it cannot be scanned".to_string()
+            said!("it cannot be scanned")
         } else {
-            format!("{} instruction(s) the target cannot execute, with no provable guard", self.instructions)
+            said!("{instructions} instruction(s) the target cannot execute, with no provable guard", instructions = self.instructions)
         };
-        format!(
-            "{} is not in the result: {} (first: {}). Programs and shared libraries linked with it are checked on their own; \
-             pkg-config or CMake files of the project may still name it",
-            self.file, what, self.reason
-        )
+        said!("{file} is not in the result: {what} (first: {reason}). Programs and shared libraries linked with it are checked on their own; \
+             pkg-config or CMake files of the project may still name it", file = self.file, what, reason = self.reason)
     }
 }
 
@@ -48,10 +47,10 @@ pub enum Verdict {
 /// libraries that could not be scanned, with the reason. `files`: everything
 /// the build returned. `named`: whether the project or the request asks for
 /// this file.
-pub fn verdict(remaining: &[ScanResult], unreadable: &[(String, String)], files: &[String], named: &dyn Fn(&str) -> bool) -> Verdict {
+pub fn verdict(remaining: &[ScanResult], unreadable: &[(String, Said)], files: &[String], named: &dyn Fn(&str) -> bool) -> Verdict {
     let outside = remaining.iter().filter(|r| r.outside > 0).map(|r| {
-        let reason = r.violations.first().map_or_else(String::new, |v| {
-            format!("{} needs {}: {}", v.instruction, v.needs.join("+"), v.reason.as_deref().unwrap_or("no proof"))
+        let reason = r.violations.first().map_or_else(Said::default, |v| {
+            said!("{instruction} needs {needs}: {reason}", instruction = v.instruction, needs = v.needs.join("+"), reason = v.reason.as_deref().map_or_else(|| said!("no proof"), crate::tool_words::said))
         });
         LeftOut { file: r.file.clone(), instructions: r.outside, reason }
     });

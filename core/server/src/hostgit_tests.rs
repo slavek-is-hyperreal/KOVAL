@@ -108,7 +108,7 @@ fn one_step() {
     let source = |name: &str| fetch_source(&format!("file://{}", dir.join(name).display()), "main", &work);
     let answer = match step.as_str() {
         "source" => source("repo").and_then(|sha| Ok(format!("ok {sha} {}", commit_epoch(&work)?))),
-        "submodules" => source("parent").map_err(|e| format!("parent: {e}")).and_then(|_| {
+        "submodules" => source("parent").map_err(|e| format!("parent: {e:?}")).and_then(|_| {
             let opts = Opts { check_url: |_| Ok(()), allow_file: true };
             let subs = fetch_submodules(&work, &SourceCfg { submodules: true, depth: 1 }, fetch_timeout_secs(), &opts)?;
             Ok(format!("ok {}", subs.len()))
@@ -125,7 +125,7 @@ fn one_step() {
             crate::worker::test_remotes::serve(url, std::path::Path::new(&std::env::var("KOVAL_TEST_AT").unwrap()));
             let s = schema::plan::FetchedSource { name: "lib".into(), url: url.into(), digest: std::env::var("KOVAL_TEST_DIGEST").unwrap(), subdir: None };
             let start = std::time::Instant::now();
-            crate::fetched::fetch(&[s], &work, &dir.join("meta"), fetch_timeout_secs()).map(|_| "ok".to_string()).map_err(|e| format!("{e} after {} s", start.elapsed().as_secs()))
+            crate::fetched::fetch(&[s], &work, &dir.join("meta"), fetch_timeout_secs()).map(|_| "ok".to_string()).map_err(|e| format!("{e:?} after {:?} s", start.elapsed().as_secs()))
         }
         "vendor" => crate::fetch::vendor_dependencies(&dir.join("project"), &dir.join("out"), 20).map(|_| "ok".to_string()),
         other => panic!("{other}"),

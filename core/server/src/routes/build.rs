@@ -138,7 +138,7 @@ pub fn validate_request(payload: &JobRequest) -> Result<(&'static str, Option<Ve
     let bad = |m: String| Err(crate::apierr::err(StatusCode::BAD_REQUEST, m));
     // Before the address is stored anywhere.
     if let Err(e) = crate::source::check_request(&payload.project) {
-        return bad(e);
+        return bad(e.into());
     }
     if let Some(ref t) = payload.target {
         if !crate::targets::is_supported(t) {
@@ -161,11 +161,11 @@ pub fn validate_request(payload: &JobRequest) -> Result<(&'static str, Option<Ve
         None | Some([]) => None,
         Some(args) => match crate::backend::c::validate_cmake_args(args) {
             Ok(v) => Some(v),
-            Err(e) => return bad(format!("Invalid cmake_args: {}", e)),
+            Err(e) => return bad(format!("Invalid cmake_args: {}", &*e)),
         },
     };
     if let Err(e) = crate::options::validate(&payload.options, payload.binary.as_deref()) {
-        return bad(e);
+        return bad(e.into());
     }
     let job_type = match payload.pgo_phase.as_deref() {
         None => "standard",

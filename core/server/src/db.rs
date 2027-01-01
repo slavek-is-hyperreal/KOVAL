@@ -374,6 +374,13 @@ pub fn init_db<P: AsRef<Path>>(path: P) -> Result<Connection, rusqlite::Error> {
         conn.execute("ALTER TABLE jobs ADD COLUMN resolved_commit TEXT;", [])?;
     }
 
+    // The error of a failed job in both languages (`acts::act::Line`; NULL: the
+    // English of `error_msg` is all there is).
+    let has_text: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('jobs') WHERE name = 'error_text_json'", [], |r| r.get(0))?;
+    if has_text == 0 {
+        conn.execute("ALTER TABLE jobs ADD COLUMN error_text_json TEXT;", [])?;
+    }
+
     crate::guard::store::migrate(&conn)?;
 
     conn.execute(
@@ -1003,6 +1010,19 @@ pub fn finish_job(conn: &Connection, id: &str, status: &str, finished_at: &str, 
         params![id, status, finished_at, error_msg],
     )?;
     Ok(n == 1)
+}
+
+/// The error of a failed job in both languages, for a person; nothing when it
+/// has no Polish.
+pub fn set_job_error_text(conn: &Connection, id: &str, text: Option<&crate::acts::act::Line>) -> Result<(), rusqlite::Error> {
+    let json = text.map(|t| serde_json::json!(t).to_string());
+    conn.execute("UPDATE jobs SET error_text_json = ?2 WHERE id = ?1", params![id, json])?;
+    Ok(())
+}
+
+pub fn get_job_error_text(conn: &Connection, id: &str) -> Result<Option<crate::acts::act::Line>, rusqlite::Error> {
+    let json: Option<String> = conn.query_row("SELECT error_text_json FROM jobs WHERE id = ?1", params![id], |r| r.get(0)).optional()?.flatten();
+    Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
 }
 
 /// `queued` -> `cancelled`. Returns whether the job was cancelled here.

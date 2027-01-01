@@ -19,6 +19,7 @@
 //! fails at an instant) or `KV-B0008` (no verdict: invalid table, the command
 //! fails at the real time too, the clock could not be set, missing results).
 
+use crate::said::{said, Said};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -93,12 +94,12 @@ struct RawFile {
     time_travel: Option<RawTable>,
 }
 
-fn err(m: impl std::fmt::Display) -> String {
-    format!("{}: koval.toml [time_travel]: {}", CODE_FAILED, m)
+fn err(m: impl Into<Said>) -> Said {
+    said!("{code}: koval.toml [time_travel]: {what}", code = CODE_FAILED, what = m.into())
 }
 
 /// Parses one instant: a preset name or exactly `YYYY-MM-DDTHH:MM:SSZ`.
-pub fn parse_instant(s: &str) -> Result<Instant, String> {
+pub fn parse_instant(s: &str) -> Result<Instant, Said> {
     let (label, text) = match PRESETS.iter().find(|(n, _)| *n == s) {
         Some((n, t)) => (n.to_string(), *t),
         None => (s.to_string(), s),
@@ -114,18 +115,11 @@ pub fn parse_instant(s: &str) -> Result<Instant, String> {
         });
     if !shape_ok {
         let names: Vec<&str> = PRESETS.iter().map(|(n, _)| *n).collect();
-        return Err(err(format!(
-            "at: {:?} is neither a preset ({}) nor a UTC timestamp of the form 2038-01-19T03:14:00Z",
-            truncate(s),
-            names.join(", ")
-        )));
+        return Err(err(said!("at: {given} is neither a preset ({names}) nor a UTC timestamp of the form 2038-01-19T03:14:00Z", given = format!("{:?}", truncate(s)), names = names.join(", "))));
     }
-    let epoch = crate::clock::utc_seconds(&text[..19]).map_err(|e| err(format!("at: {:?}: {}", truncate(s), e)))?;
+    let epoch = crate::clock::utc_seconds(&text[..19]).map_err(|e| err(said!("at: {given}: {why}", given = format!("{:?}", truncate(s)), why = e)))?;
     if !(MIN_EPOCH..MAX_EPOCH_EXCLUSIVE).contains(&epoch) {
-        return Err(err(format!(
-            "at: {} is outside the supported range 2000-01-01T00:00:00Z .. 2199-12-31T23:59:59Z",
-            text
-        )));
+        return Err(err(said!("at: {text} is outside the supported range 2000-01-01T00:00:00Z .. 2199-12-31T23:59:59Z", text)));
     }
     Ok(Instant {
         label,
@@ -144,7 +138,7 @@ fn valid_arg(a: &str) -> bool {
 
 /// Parses `[time_travel]`; `Ok(None)` when the table is absent. A second
 /// parse of `koval.toml`, like `[swarog]` and `[source]`.
-pub fn parse_policy(raw_toml: &str) -> Result<Option<Policy>, String> {
+pub fn parse_policy(raw_toml: &str) -> Result<Option<Policy>, Said> {
     let f: RawFile = toml::from_str(raw_toml).map_err(|e| err(e.message()))?;
     let t = match f.time_travel {
         Some(t) => t,
@@ -155,31 +149,24 @@ pub fn parse_policy(raw_toml: &str) -> Result<Option<Policy>, String> {
         err("run is required: the returned program and its arguments, for example run = [\"mytool\", \"--self-test\"]")
     })?;
     if name.is_empty() || name.contains('/') || name.starts_with('.') || !valid_arg(name) {
-        return Err(err(format!(
-            "run: the first element must be the file name of a program the build returns (no '/', not starting with '.'), not {:?}",
-            truncate(name)
-        )));
+        return Err(err(said!("run: the first element must be the file name of a program the build returns (no '/', not starting with '.'), not {given}", given = format!("{:?}", truncate(name)))));
     }
     if run.len() > MAX_ARGS {
-        return Err(err(format!("run: at most {} elements", MAX_ARGS)));
+        return Err(err(said!("run: at most {max_args} elements", max_args = MAX_ARGS)));
     }
     if let Some(a) = run.iter().find(|a| !valid_arg(a)) {
-        return Err(err(format!(
-            "run: arguments are at most {} bytes without control characters: {:?}",
-            MAX_ARG_BYTES,
-            truncate(a)
-        )));
+        return Err(err(said!("run: arguments are at most {max_arg_bytes} bytes without control characters: {given}", max_arg_bytes = MAX_ARG_BYTES, given = format!("{:?}", truncate(a)))));
     }
     let raw_at =
         t.at.unwrap_or_else(|| vec!["y2038".to_string(), "y2038-after".to_string()]);
     if raw_at.is_empty() || raw_at.len() > MAX_INSTANTS {
-        return Err(err(format!("at: between 1 and {} instants", MAX_INSTANTS)));
+        return Err(err(said!("at: between 1 and {max_instants} instants", max_instants = MAX_INSTANTS)));
     }
     let mut at: Vec<Instant> = Vec::new();
     for s in &raw_at {
         let i = parse_instant(s)?;
         if at.iter().any(|x| x.epoch == i.epoch) {
-            return Err(err(format!("at: {} is listed twice", i.at)));
+            return Err(err(said!("at: {at} is listed twice", at = i.at)));
         }
         at.push(i);
     }
@@ -187,16 +174,13 @@ pub fn parse_policy(raw_toml: &str) -> Result<Option<Policy>, String> {
         None | Some("error") => OnFailure::Error,
         Some("warn") => OnFailure::Warn,
         Some(o) => {
-            return Err(err(format!(
-                "on_failure: expected \"error\" or \"warn\", not {:?}",
-                truncate(o)
-            )))
+            return Err(err(said!("on_failure: expected \"error\" or \"warn\", not {given}", given = format!("{:?}", truncate(o)))))
         }
     };
     let timeout_secs = match t.timeout_secs {
         None => DEFAULT_TIMEOUT,
         Some(n) if (1..=MAX_TIMEOUT as i64).contains(&n) => n as u32,
-        Some(_) => return Err(err(format!("timeout_secs: between 1 and {}", MAX_TIMEOUT))),
+        Some(_) => return Err(err(said!("timeout_secs: between 1 and {max_timeout}", max_timeout = MAX_TIMEOUT))),
     };
     Ok(Some(Policy {
         run,
@@ -207,16 +191,13 @@ pub fn parse_policy(raw_toml: &str) -> Result<Option<Policy>, String> {
 }
 
 /// Refuses targets the build VM cannot execute (time travel runs the program).
-pub fn check_runnable(target: Option<&str>) -> Result<(), String> {
+pub fn check_runnable(target: Option<&str>) -> Result<(), Said> {
     match target {
         None => Ok(()),
         Some(t) if t.starts_with(&format!("{}-", std::env::consts::ARCH)) && t.contains("-linux") => Ok(()),
         // The x86-64 VM runs 32-bit programs, and its C image has the libraries.
         Some(crate::ctarget::I686 | "i686-unknown-linux-musl") if std::env::consts::ARCH == "x86_64" => Ok(()),
-        Some(t) => Err(format!(
-            "{}: [time_travel] runs the built program in the build VM, which cannot execute target {}",
-            CODE_FAILED, t
-        )),
+        Some(t) => Err(said!("{code}: [time_travel] runs the built program in the build VM, which cannot execute target {target}", code = CODE_FAILED, target = t)),
     }
 }
 
@@ -258,26 +239,18 @@ pub enum Reported {
 }
 
 /// Parses `<index> <status>` lines; exactly one per run, in order.
-pub fn parse_results(text: &str, runs: usize) -> Result<Vec<Reported>, String> {
+pub fn parse_results(text: &str, runs: usize) -> Result<Vec<Reported>, Said> {
     let lines: Vec<&str> = text.lines().collect();
     if lines.len() != runs {
-        return Err(format!(
-            "expected {} result lines, got {}",
-            runs,
-            lines.len()
-        ));
+        return Err(said!("expected {runs} result lines, got {count}", runs, count = lines.len()));
     }
     let mut out = Vec::new();
     for (n, l) in lines.iter().enumerate() {
         let (idx, status) = l
             .split_once(' ')
-            .ok_or_else(|| format!("bad result line {}", n + 1))?;
+            .ok_or_else(|| said!("bad result line {count}", count = n + 1))?;
         if idx != n.to_string() {
-            return Err(format!(
-                "result line {} has index {:?}",
-                n + 1,
-                truncate(idx)
-            ));
+            return Err(said!("result line {count} has index {given}", count = n + 1, given = format!("{:?}", truncate(idx))));
         }
         let r = if status == "clock-error" && n > 0 {
             Reported::ClockError
@@ -287,17 +260,13 @@ pub fn parse_results(text: &str, runs: usize) -> Result<Vec<Reported>, String> {
         {
             let c: i32 = status
                 .parse()
-                .map_err(|_| format!("bad status on line {}", n + 1))?;
+                .map_err(|_| said!("bad status on line {count}", count = n + 1))?;
             if c > 255 {
-                return Err(format!("bad status on line {}", n + 1));
+                return Err(said!("bad status on line {count}", count = n + 1));
             }
             Reported::Exit(c)
         } else {
-            return Err(format!(
-                "bad status on line {}: {:?}",
-                n + 1,
-                truncate(status)
-            ));
+            return Err(said!("bad status on line {count}: {given}", count = n + 1, given = format!("{:?}", truncate(status))));
         };
         out.push(r);
     }
@@ -338,15 +307,15 @@ impl RunResult {
     pub fn passed(&self) -> bool {
         self.exit_status == 0
     }
-    fn describe(&self) -> String {
+    fn describe(&self) -> Said {
         let what = match (self.outcome, self.signal) {
-            ("timeout", _) => "timed out".to_string(),
-            ("signal", Some(s)) => format!("exit status {} (signal {})", self.exit_status, s),
-            _ => format!("exit status {}", self.exit_status),
+            ("timeout", _) => said!("timed out"),
+            ("signal", Some(s)) => said!("exit status {exit_status} (signal {text})", exit_status = self.exit_status, text = s),
+            _ => said!("exit status {exit_status}", exit_status = self.exit_status),
         };
         match &self.at {
-            Some(at) if at != &self.label => format!("{} ({}): {}", self.label, at, what),
-            _ => format!("{}: {}", self.label, what),
+            Some(at) if at != &self.label => said!("{label} ({at}): {what}", label = self.label, at, what),
+            _ => said!("{label}: {what}", label = self.label, what),
         }
     }
 }
@@ -362,7 +331,7 @@ pub struct Report {
     /// `pass`, `clock_dependent_failure`, `baseline_failed` or
     /// `not_runnable_here`.
     pub verdict: &'static str,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Said>,
 }
 
 /// SIGILL, as the shell reports it.
@@ -376,7 +345,7 @@ const STATUS_SIGILL: i32 = 132;
 /// illegal instruction already at the real time most likely means that the
 /// target is newer, which is no fault of the build: never an error, only a
 /// warning with its own verdict.
-pub fn evaluate(p: &Policy, reported: &[Reported]) -> (Option<Report>, Option<String>) {
+pub fn evaluate(p: &Policy, reported: &[Reported]) -> (Option<Report>, Option<Said>) {
     let cmd = p.run.join(" ");
     let status = |r: &Reported| match r {
         Reported::Exit(c) => Some(*c),
@@ -385,10 +354,7 @@ pub fn evaluate(p: &Policy, reported: &[Reported]) -> (Option<Report>, Option<St
     if reported.len() != p.at.len() + 1 {
         return (
             None,
-            Some(format!(
-                "{}: time-travel test of `{}`: incomplete results",
-                CODE_FAILED, cmd
-            )),
+            Some(said!("{code}: time-travel test of `{cmd}`: incomplete results", code = CODE_FAILED, cmd)),
         );
     }
     if let Some(i) = reported
@@ -398,10 +364,7 @@ pub fn evaluate(p: &Policy, reported: &[Reported]) -> (Option<Report>, Option<St
     {
         return (
             None,
-            Some(format!(
-                "{}: time-travel test of `{}`: the guest clock could not be set to {} ({}); no verdict",
-                CODE_FAILED, cmd, p.at[i].label, p.at[i].at
-            )),
+            Some(said!("{code}: time-travel test of `{cmd}`: the guest clock could not be set to {label} ({at}); no verdict", code = CODE_FAILED, cmd, label = p.at[i].label, at = p.at[i].at)),
         );
     }
     let baseline = RunResult::new(
@@ -421,39 +384,25 @@ pub fn evaluate(p: &Policy, reported: &[Reported]) -> (Option<Report>, Option<St
             })
             .collect();
     let failed: Vec<&RunResult> = instants.iter().filter(|r| !r.passed()).collect();
-    let all: Vec<String> = std::iter::once(&baseline)
+    let all: Vec<Said> = std::iter::once(&baseline)
         .chain(instants.iter())
         .map(|r| r.describe())
         .collect();
     let (verdict, message) = if baseline.exit_status == STATUS_SIGILL {
         (
             "not_runnable_here",
-            Some(format!(
-                "{}: time-travel test: `{}` stopped on an illegal instruction (SIGILL) at the real time; the build host's CPU probably lacks features of the target CPU. No verdict about the clock.",
-                CODE_FAILED, cmd
-            )),
+            Some(said!("{code}: time-travel test: `{cmd}` stopped on an illegal instruction (SIGILL) at the real time; the build host's CPU probably lacks features of the target CPU. No verdict about the clock.", code = CODE_FAILED, cmd)),
         )
     } else if !baseline.passed() {
         (
             "baseline_failed",
-            Some(format!(
-                "{}: time-travel test: `{}` already fails at the real time, so failures at other instants say nothing about the clock ({}). See the job log.",
-                CODE_FAILED,
-                cmd,
-                all.join("; ")
-            )),
+            Some(said!("{code}: time-travel test: `{cmd}` already fails at the real time, so failures at other instants say nothing about the clock ({all}). See the job log.", code = CODE_FAILED, cmd, all = Said::join(&all, "; "))),
         )
     } else if !failed.is_empty() {
-        let f: Vec<String> = failed.iter().map(|r| r.describe()).collect();
+        let f: Vec<Said> = failed.iter().map(|r| r.describe()).collect();
         (
             "clock_dependent_failure",
-            Some(format!(
-                "{}: clock-dependent failure: `{}` passes at the real time but fails with the clock set to {}. All runs: {}. See the job log.",
-                CODE_CLOCK,
-                cmd,
-                f.join("; "),
-                all.join("; ")
-            )),
+            Some(said!("{code}: clock-dependent failure: `{cmd}` passes at the real time but fails with the clock set to {times}. All runs: {all}. See the job log.", code = CODE_CLOCK, cmd, times = Said::join(&f, "; "), all = Said::join(&all, "; "))),
         )
     } else {
         ("pass", None)
@@ -484,37 +433,24 @@ pub fn evaluate(p: &Policy, reported: &[Reported]) -> (Option<Report>, Option<St
 
 /// Reads the guest's results from a returned output directory and evaluates
 /// them. `Err` is the job's error message.
-pub fn report_from_outputs(p: &Policy, out_dir: &Path) -> Result<Report, String> {
+pub fn report_from_outputs(p: &Policy, out_dir: &Path) -> Result<Report, Said> {
     let dir = out_dir.join(RESULTS_DIR);
     let f = dir.join("results");
     let meta = std::fs::symlink_metadata(&f).map_err(|_| {
-        format!(
-            "{}: time-travel test of `{}`: the guest reported no results (is `{}` among the returned programs?). See the job log.",
-            CODE_FAILED,
-            p.run.join(" "),
-            p.run[0]
-        )
+        said!("{code}: time-travel test of `{run}`: the guest reported no results (is `{program}` among the returned programs?). See the job log.", code = CODE_FAILED, run = p.run.join(" "), program = p.run[0])
     })?;
     if !meta.is_file() || meta.len() > MAX_RESULTS_BYTES {
-        return Err(format!(
-            "{}: time-travel results rejected (not a small regular file)",
-            CODE_FAILED
-        ));
+        return Err(said!("{code}: time-travel results rejected (not a small regular file)", code = CODE_FAILED));
     }
     let text = std::fs::read_to_string(&f)
-        .map_err(|e| format!("{}: time-travel results: {}", CODE_FAILED, e))?;
+        .map_err(|e| said!("{code}: time-travel results: {why}", code = CODE_FAILED, why = e))?;
     let reported = parse_results(&text, p.at.len() + 1).map_err(|e| {
-        format!(
-            "{}: time-travel test of `{}`: results rejected: {}. See the job log.",
-            CODE_FAILED,
-            p.run.join(" "),
-            e
-        )
+        said!("{code}: time-travel test of `{run}`: results rejected: {why}. See the job log.", code = CODE_FAILED, run = p.run.join(" "), why = e)
     })?;
     match evaluate(p, &reported) {
         (_, Some(e)) => Err(e),
         (Some(r), None) => Ok(r),
-        (None, None) => Err(format!("{}: time-travel test: no report", CODE_FAILED)),
+        (None, None) => Err(said!("{code}: time-travel test: no report", code = CODE_FAILED)),
     }
 }
 
@@ -651,8 +587,8 @@ mod tests {
         ];
         for (t, want) in bad {
             let e = parse_policy(t).unwrap_err();
-            assert!(e.starts_with("KV-B0008"), "{}: {}", t, e);
-            assert!(e.contains(want), "{}: expected {:?} in {}", t, want, e);
+            assert!(e.starts_with("KV-B0008"), "{:?}: {:?}", t, e);
+            assert!(e.contains(want), "{:?}: expected {:?} in {:?}", t, want, e);
         }
         let many: Vec<String> = (0..9)
             .map(|n| format!("\"20{:02}-01-01T00:00:00Z\"", 40 + n))
@@ -662,7 +598,7 @@ mod tests {
             many.join(",")
         ))
         .unwrap_err();
-        assert!(e.contains("between 1 and 8"), "{}", e);
+        assert!(e.contains("between 1 and 8"), "{:?}", e);
         let long = "a".repeat(257);
         assert!(parse_policy(&format!("[time_travel]\nrun = [\"x\", \"{}\"]\n", long)).is_err());
         let args: Vec<String> = (0..33).map(|n| format!("\"a{}\"", n)).collect();
@@ -745,10 +681,10 @@ mod tests {
         // Passes now and just before the overflow, fails after it.
         let (r, e) = evaluate(&p, &ex(&[0, 0, 1]));
         let e = e.unwrap();
-        assert!(e.starts_with("KV-B0007: clock-dependent failure"), "{}", e);
+        assert!(e.starts_with("KV-B0007: clock-dependent failure"), "{:?}", e);
         assert!(
             e.contains("y2038-after (2038-01-19T03:15:00Z): exit status 1"),
-            "{}",
+            "{:?}",
             e
         );
         assert_eq!(r.unwrap().verdict, "clock_dependent_failure");
@@ -812,7 +748,7 @@ mod tests {
         let e = report_from_outputs(&p, &dir).unwrap_err();
         assert!(
             e.starts_with("KV-B0008") && e.contains("no results"),
-            "{}",
+            "{:?}",
             e
         );
         std::fs::create_dir_all(dir.join(RESULTS_DIR)).unwrap();

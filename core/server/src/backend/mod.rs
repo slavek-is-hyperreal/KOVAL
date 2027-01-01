@@ -7,6 +7,7 @@
 //! of a plugin manifest's `language` part. The core asks that description, or
 //! a method of the trait where the format has no field for the answer.
 
+use crate::said::{said, Said};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -77,15 +78,15 @@ pub enum Hit<'a> {
     /// The first file of the list that is there.
     Build(&'a str),
     /// The same, when the list says why such a project is not built.
-    Refuse(String),
+    Refuse(Said),
 }
 
 /// The first entry of `detect` whose file is in the checkout.
-pub fn first_hit<'a>(src: &Path, language: &'a Language) -> Result<Hit<'a>, String> {
+pub fn first_hit<'a>(src: &Path, language: &'a Language) -> Result<Hit<'a>, Said> {
     for d in &language.detect {
         if crate::worker::read_project_file(&src.join(&d.file))?.is_some() {
             return Ok(match &d.refuse {
-                Some(why) => Hit::Refuse(why.clone()),
+                Some(why) => Hit::Refuse(Said::stored(why)),
                 None => Hit::Build(&d.file),
             });
         }
@@ -135,14 +136,14 @@ pub fn takes_build_options(src: &Path) -> bool {
 
 /// [`select_from`] the built-in languages.
 #[cfg(test)]
-pub fn select(src: &Path, binary: Option<&str>, package: Option<&str>) -> Result<(&'static dyn BuildBackend, Detection), String> {
+pub fn select(src: &Path, binary: Option<&str>, package: Option<&str>) -> Result<(&'static dyn BuildBackend, Detection), Said> {
     let found = select_from(&all().map(|b| (b.id(), b, b.language())), src, binary, package)?;
     Ok((all()[found.0], found.1()?))
 }
 
 /// What a language that was found makes of the project: asked apart, because
 /// whether this server builds the language at all is said before.
-type Detect<'a> = Box<dyn FnOnce() -> Result<Detection, String> + 'a>;
+type Detect<'a> = Box<dyn FnOnce() -> Result<Detection, Said> + 'a>;
 
 /// Picks the language for a checkout, by its place in `languages` (id, what the
 /// server does for it, description): the first
@@ -154,14 +155,14 @@ pub fn select_from<'a>(
     src: &'a Path,
     binary: Option<&'a str>,
     package: Option<&'a str>,
-) -> Result<(usize, Detect<'a>), String> {
+) -> Result<(usize, Detect<'a>), Said> {
     let mut refused = None;
     for (at, &(id, backend, language)) in languages.iter().enumerate() {
         match first_hit(src, language)? {
             // A hit is final, with its errors (bad `binary`, unparsable manifest).
             // The server's own habit; whoever names another plugin first means it.
             Hit::Build(file) if id != backend.id() || !backend.yields(src, file) => {
-                let detect = move || backend.detect(src, file, binary, package)?.ok_or_else(|| format!("{file} not found in project repository root"));
+                let detect = move || backend.detect(src, file, binary, package)?.ok_or_else(|| said!("{file} not found in project repository root", file));
                 return Ok((at, Box::new(detect)));
             }
             Hit::Refuse(why) => {
@@ -172,7 +173,7 @@ pub fn select_from<'a>(
     }
     Err(refused.unwrap_or_else(|| {
         let files: Vec<&str> = languages.iter().flat_map(|(_, _, l)| l.detect.iter().map(|d| d.file.as_str())).collect();
-        format!("No supported project found in project repository root (looked for {})", files.join(", "))
+        said!("No supported project found in project repository root (looked for {files})", files = files.join(", "))
     }))
 }
 
@@ -216,11 +217,11 @@ pub struct BuildOutput {
 #[derive(Debug)]
 pub enum BuildError {
     /// The job fails with this message (recorded in the database, webhook).
-    Failed(String),
+    Failed(Said),
     /// Server-side problem: `process_job` itself returns an error and the
     /// job is not marked failed (this is how the cargo code always behaved
     /// for non-UTF8 paths).
-    Internal(String),
+    Internal(Said),
 }
 
 pub trait BuildBackend: Send + Sync {
@@ -234,20 +235,20 @@ pub trait BuildBackend: Send + Sync {
     /// The target a job is built for, from the requested one and the profile.
     fn target(&self, requested: Option<&str>, hardware: &schema::HardwareProfile) -> Option<String>;
     /// Whether this server can build for `target` at all (`in_vm`: in the sandbox).
-    fn check_environment(&self, _target: Option<&str>, _in_vm: bool) -> Result<(), String> {
+    fn check_environment(&self, _target: Option<&str>, _in_vm: bool) -> Result<(), Said> {
         Ok(())
     }
     /// The language's own root file system; `None` is the sandbox's default.
-    fn root_image(&self, _cfg: &Config) -> Result<Option<PathBuf>, String> {
+    fn root_image(&self, _cfg: &Config) -> Result<Option<PathBuf>, Said> {
         Ok(None)
     }
     /// What the flags add to the cache key beyond themselves, under `cflags`.
     /// `own_script`: the server's guest script builds, not a plugin's program.
-    fn flags_key_suffix(&self, _target: Option<&str>, _hardware: &schema::HardwareProfile, _own_script: bool) -> Result<String, String> {
+    fn flags_key_suffix(&self, _target: Option<&str>, _hardware: &schema::HardwareProfile, _own_script: bool) -> Result<String, Said> {
         Ok(String::new())
     }
     /// Flags the language puts in front of all others in every compiler call.
-    fn wrapper_flags(&self, _target: Option<&str>, _hardware: &schema::HardwareProfile) -> Result<Vec<&'static str>, String> {
+    fn wrapper_flags(&self, _target: Option<&str>, _hardware: &schema::HardwareProfile) -> Result<Vec<&'static str>, Said> {
         Ok(Vec::new())
     }
     /// A target for which a CPU without extensions is nothing to warn about.
@@ -270,11 +271,11 @@ pub trait BuildBackend: Send + Sync {
     fn build_system(&self, detection: &Detection) -> String;
     /// Effective CMake arguments (`koval.toml`, then the request), or why they
     /// are refused.
-    fn cmake_args(&self, _detection: &Detection, raw_toml: &str, request: &[String]) -> Result<Vec<String>, String> {
+    fn cmake_args(&self, _detection: &Detection, raw_toml: &str, request: &[String]) -> Result<Vec<String>, Said> {
         if request.is_empty() && c::toml_cmake_args(raw_toml)?.is_empty() {
             return Ok(Vec::new());
         }
-        Err("cmake_args are only supported for C/C++ projects built with CMake, not for this project".to_string())
+        Err(said!("cmake_args are only supported for C/C++ projects built with CMake, not for this project"))
     }
     /// Whether a checkout with this file is left to the languages asked later.
     fn yields(&self, _src: &Path, _file: &str) -> bool {
@@ -289,7 +290,7 @@ pub trait BuildBackend: Send + Sync {
         file: &str,
         binary: Option<&str>,
         package: Option<&str>,
-    ) -> Result<Option<Detection>, String>;
+    ) -> Result<Option<Detection>, Said>;
     /// Toolchain identification for the cache key.
     fn tool_versions(&self, src: &Path) -> String;
     /// One build in a microVM, with or without SWARog. `vendor` holds

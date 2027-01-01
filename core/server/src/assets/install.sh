@@ -595,7 +595,9 @@ if [ "$STATUS" = "building" ] && [ -n "$JOB_ID" ]; then
             break
         elif [ "$JOB_STATUS" = "failed" ]; then
             warn "Error: Compilation job failed:"
-            field error_msg < "${TMP_DIR}/status" > "${TMP_DIR}/message"
+            : > "${TMP_DIR}/message"
+            if [ "$KOVAL_L" = "pl" ]; then field error_msg_pl < "${TMP_DIR}/status" > "${TMP_DIR}/message"; fi
+            if [ ! -s "${TMP_DIR}/message" ]; then field error_msg < "${TMP_DIR}/status" > "${TMP_DIR}/message"; fi
             show "${TMP_DIR}/message"
             exit 1
         elif [ "$JOB_STATUS" = "cancelled" ]; then

@@ -116,7 +116,7 @@ fn the_plugin_builds_the_same_programs_as_the_server_in_vm() {
                 rootfs: Path::new("/nonexistent").into(),
             };
             let cfg = Config { entry: entry.map(str::to_string), ..cfg.clone() };
-            let run = RustBackend.run_in_vm(&cfg, &v, Some(&root.join("vendor")), &job.id, false).unwrap_or_else(|e| panic!("{mode:?} {target:?} {entry:?}: {}", String::from(e)));
+            let run = RustBackend.run_in_vm(&cfg, &v, Some(&root.join("vendor")), &job.id, false).unwrap_or_else(|e| panic!("{mode:?} {target:?} {entry:?}: {}", String::from(crate::said::Said::from(e))));
             let files = std::fs::read_dir(&run.out_dir).unwrap().map(|e| e.unwrap());
             let found = files.map(|e| (e.file_name().into_string().unwrap(), format!("{:x}", Sha256::digest(std::fs::read(e.path()).unwrap())))).collect();
             if n < 2 {

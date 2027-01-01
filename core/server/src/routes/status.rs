@@ -58,6 +58,13 @@ pub async fn status_handler(
                     }
                 }
             }
+            // Fixed sentences (cancelled, a restart) need no second column.
+            if let Some(english) = &status.error_msg {
+                let stored = db::get_job_error_text(&state.conn.lock().unwrap(), &job_id).ok().flatten();
+                if let Some(both) = stored.or_else(|| crate::said::Said::stored(english).line()) {
+                    val["error_text"] = serde_json::json!(both);
+                }
+            }
             crate::guard::store::add_to_status(&state.conn.lock().unwrap(), &job_id, &mut val);
             // From the request of this job, not from the metadata, which a
             // cached result has from another job.
@@ -75,13 +82,16 @@ pub async fn status_handler(
     }
 }
 
-/// What the holder of an install pass is told: the four fields the installer
+/// What the holder of an install pass is told: the fields the installer
 /// uses, flat, so that a shell script finds one `status`. The message of a
-/// failed build is one printable line.
+/// failed build is one printable line, and a second one in Polish where there is one.
 fn for_the_installer(full: &serde_json::Value) -> serde_json::Value {
     let mut short = serde_json::json!({ "status": full["status"] });
     if let Some(text) = full["error_msg"].as_str() {
         short["error_msg"] = crate::passes::one_line(text).into();
+    }
+    if let Some(text) = full["error_text"]["pl"].as_str() {
+        short["error_msg_pl"] = crate::passes::one_line(text).into();
     }
     for (name, value) in [("artifact_sha256", &full["artifact_sha256"]), ("glibc_required", &full["build_metadata"]["c_target"]["glibc_required"])] {
         if value.is_string() {
@@ -103,6 +113,8 @@ mod tests {
         assert_eq!(for_the_installer(&done), json!({"status": "done", "artifact_sha256": "ab", "glibc_required": "2.36"}));
         let failed = json!({"status": "failed", "error_msg": "one\r\n\u{1b}[2Jtwo\u{202e}\u{9b}\u{2028}\tthree\n"});
         assert_eq!(for_the_installer(&failed), json!({"status": "failed", "error_msg": "one two three"}));
+        let both = json!({"status": "failed", "error_msg": "no\nKoval suggests", "error_text": {"en": "no", "pl": "nie\n\u{1b}[2Jtak"}});
+        assert_eq!(for_the_installer(&both), json!({"status": "failed", "error_msg": "no Koval suggests", "error_msg_pl": "nie tak"}));
         assert_eq!(for_the_installer(&json!({"status": "queued", "position": 3})), json!({"status": "queued"}));
     }
 }

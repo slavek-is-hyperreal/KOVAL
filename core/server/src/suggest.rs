@@ -15,6 +15,7 @@ use schema::BuildOptions;
 use serde::{Deserialize, Serialize};
 
 use crate::queue::Job;
+use crate::said::{said, Said};
 use crate::swarog::ScanResult;
 
 /// Start of the paragraph added to a failed job's `error_msg`; `koval` leaves
@@ -1219,23 +1220,25 @@ pub fn note_scan(meta_dir: &Path, remaining: &[ScanResult]) {
 
 /// The suggestions after the refused first build, as lines for the log of a
 /// job that goes on with a rebuild (which can take long and may still pass).
-pub fn before_rebuild(job: &Job, checkout: &Path, meta_dir: &Path) -> Vec<String> {
+pub fn before_rebuild(job: &Job, checkout: &Path, meta_dir: &Path) -> Vec<Said> {
     if !crate::backend::takes_build_options(checkout) {
         return Vec::new();
     }
     let facts = Facts { job, root: checkout, note: read_note(meta_dir), failed: Some(("", "")), builder: builder_features(), limits: &LIMITS };
     let Some(s) = work_out(&facts) else { return Vec::new() };
-    let mut lines = vec!["the plain build has instructions the target CPU cannot execute; Koval now builds again with SWARog. If that does not pass, these options may help (not proven until a build with them passes)".to_string()];
-    lines.extend(s.items.iter().map(|i| format!("  {} {}", i.field, i.value)));
+    let mut lines: Vec<Said> = vec!["the plain build has instructions the target CPU cannot execute; Koval now builds again with SWARog. If that does not pass, these options may help (not proven until a build with them passes)".into()];
+    lines.extend(s.items.iter().map(|i| format!("  {} {}", i.field, i.value).into()));
     lines
 }
 
 /// The metadata as it is signed: without the suggestions, which are unproven
-/// advice and not a fact about the build.
+/// advice and not a fact about the build, and without the translations, which
+/// say nothing that the English does not.
 pub fn for_signing(metadata: &str) -> Option<serde_json::Value> {
     let mut doc: serde_json::Value = serde_json::from_str(metadata).ok()?;
     if let Some(members) = doc.as_object_mut() {
         members.remove("suggestions");
+        members.remove("texts");
     }
     Some(doc)
 }
@@ -1352,28 +1355,29 @@ fn finished(metadata: Option<String>, job: &Job, checkout: &Path, note: Note, bu
         return metadata;
     }
     let mut doc: serde_json::Value = metadata.as_deref().and_then(|m| serde_json::from_str(m).ok()).unwrap_or_else(|| serde_json::json!({ "schema": 1 }));
-    let mut warnings: Vec<String> = missing
+    let mut warnings: Vec<Said> = missing
         .iter()
-        .map(|(file, library)| format!("{NOTE_PREFIX}{file} needs {library}, which is not in the result: it runs only where that library is installed"))
+        .map(|(file, library)| said!("Result note: {file} needs {library}, which is not in the result: it runs only where that library is installed", file, library))
         .collect();
     let mut notes: Vec<serde_json::Value> =
         missing.iter().map(|(file, library)| serde_json::json!({ "kind": "library_not_returned", "file": file, "library": library })).collect();
     for name in &bare {
         notes.push(serde_json::json!({ "kind": "submodules_not_fetched", "name": name }));
-        warnings.push(format!("{NOTE_PREFIX}the source {name} of [[fetch]] has git submodules, which are not fetched: their directories were empty"));
+        warnings.push(said!("Result note: the source {name} of [[fetch]] has git submodules, which are not fetched: their directories were empty", name));
     }
     if foreign_cpu {
         notes.push(serde_json::json!({ "kind": "cpu_of_build_machine" }));
-        warnings.push(format!("{NOTE_PREFIX}the project chooses its code by processor name, and the name was left to the build machine, whose CPU is of another kind than the target's, or does not fit the target"));
+        warnings.push(said!("Result note: the project chooses its code by processor name, and the name was left to the build machine, whose CPU is of another kind than the target's, or does not fit the target"));
     }
     if !notes.is_empty() {
         doc["notes"] = notes.into();
     }
     if let Some(list) = doc["swarog"]["warnings"].as_array_mut() {
-        list.extend(warnings.iter().map(|w| w.as_str().into()));
+        list.extend(warnings.iter().map(|w| serde_json::json!(w)));
     } else {
         doc["warnings"] = serde_json::json!(warnings);
     }
+    crate::said::add_texts(&mut doc, &warnings);
     if let Some(s) = found {
         doc["suggestions"] = serde_json::to_value(s).ok()?;
     }

@@ -4,6 +4,7 @@
 //! the answer as environment variables ([`CTarget::guest_env`]) and finds the
 //! 32-bit toolchain in its image under [`GUEST_I686_DIR`].
 
+use crate::said::{said, Said};
 use std::path::Path;
 
 use schema::HardwareProfile;
@@ -44,14 +45,10 @@ pub const C_TARGETS: [CTarget; 2] = [
 
 /// The description of the target of a job; `None` as a triple is the build
 /// host's own.
-pub fn get(target: Option<&str>) -> Result<&'static CTarget, String> {
+pub fn get(target: Option<&str>) -> Result<&'static CTarget, Said> {
     let triple = target.unwrap_or(X86_64);
     C_TARGETS.iter().find(|t| t.triple == triple).ok_or_else(|| {
-        format!(
-            "C/C++ backend builds for {} only, not {}",
-            C_TARGETS.map(|t| t.triple).join(" and "),
-            triple
-        )
+        said!("C/C++ backend builds for {c_targets} only, not {triple}", c_targets = C_TARGETS.map(|t| t.triple).join(" and "), triple)
     })
 }
 
@@ -126,11 +123,13 @@ impl CTarget {
 }
 
 /// Added to a job error about instructions outside the target of a 32-bit build.
-pub const NOTE_32_BIT: &str = "This is a 32-bit (i686) build: Koval proves CPUID guards in x86-64 code only, so \
+pub fn note_32_bit() -> Said {
+    said!("This is a 32-bit (i686) build: Koval proves CPUID guards in x86-64 code only, so \
     code chosen at run time for newer CPUs cannot be accepted. Either turn that dispatch off in the project (a \
     configure or CMake option, or a -D definition), or keep [swarog] enable = \"auto\" so that SWARog lowers the \
     intrinsics (hand-written vector assembly cannot be lowered). GCC's __builtin_cpu_supports and __builtin_cpu_init bring \
-    libgcc's detection code with an XGETBV, which is not proven either: test with <cpuid.h> instead.";
+    libgcc's detection code with an XGETBV, which is not proven either: test with <cpuid.h> instead.")
+}
 
 /// What the returned binaries of a 32-bit build need from the system they run
 /// on; part of the job's build metadata and read by the installer.

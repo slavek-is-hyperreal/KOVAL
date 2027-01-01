@@ -5,6 +5,7 @@
 //! goes to the caller unchecked, so it is listed; what can be run or unpacked
 //! is "notable" and is also said in a warning.
 
+use crate::said::{said, Said};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
@@ -55,7 +56,7 @@ pub struct UnreadFile {
     /// Path in the artifact, without control and invisible characters.
     pub file: String,
     pub kind: Kind,
-    pub reason: String,
+    pub reason: Said,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -70,30 +71,26 @@ pub struct Unread {
 
 impl Unread {
     /// The one warning about the notable files; `None` when there are none.
-    pub fn warning(&self) -> Option<String> {
+    pub fn warning(&self) -> Option<Said> {
         if self.notable == 0 {
             return None;
         }
-        let named: Vec<String> = self
+        let named: Vec<Said> = self
             .files
             .iter()
             .filter(|f| f.kind.notable())
             .take(WARNING_MAX)
-            .map(|f| format!("{} ({})", f.file, f.reason))
+            .map(|f| said!("{file} ({reason})", file = f.file, reason = f.reason))
             .collect();
         let more = self.notable - named.len() as u64;
-        let more = if more == 0 { String::new() } else { format!(", and {more} more") };
-        Some(format!(
-            "{} returned file(s) that can be run or unpacked {NOT_READ}, so they were not checked against the target CPU: {}{more} \
-             (see swarog.unread)",
-            self.notable,
-            named.join(", ")
-        ))
+        let more = if more == 0 { Said::default() } else { said!(", and {more} more", more) };
+        Some(said!("{count} returned file(s) that can be run or unpacked were not read by the ISA scan, so they were not checked against the target CPU: {named}{more} \
+             (see swarog.unread)", count = self.notable, named = Said::join(&named, ", "), more))
     }
 }
 
 /// Lists the files of `dir` (see `outputs::files`) that are not in `read`.
-pub fn list(dir: &Path, read: &BTreeSet<&str>) -> Result<Unread, String> {
+pub fn list(dir: &Path, read: &BTreeSet<&str>) -> Result<Unread, Said> {
     let mut all = Vec::new();
     for name in crate::outputs::files(dir)? {
         if read.contains(name.as_str()) {
@@ -124,32 +121,32 @@ fn clean(name: &str) -> String {
         .collect()
 }
 
-fn classify(path: &Path, name: &str) -> std::io::Result<(Kind, String)> {
+fn classify(path: &Path, name: &str) -> std::io::Result<(Kind, Said)> {
     let file = std::fs::File::open(path)?;
     let executable = file.metadata()?.permissions().mode() & 0o111 != 0;
     let mut head = Vec::new();
     // The magic of tar stands at offset 257.
     file.take(512).read_to_end(&mut head)?;
-    let said = |kind, reason: &str| Ok((kind, reason.to_string()));
+    let is = |kind, reason: Said| Ok((kind, reason));
     if head.starts_with(b"#!") {
-        return said(Kind::Script, "script");
+        return is(Kind::Script, said!("script"));
     }
     if head.starts_with(b"\x7fELF") {
         return match elf_machine(&head) {
-            Some(3 | 62) => said(Kind::UnscannedX86, "x86 program the scan could not read"),
-            Some(m) => Ok((Kind::OtherElf, format!("ELF for {}", machine_name(m)))),
-            None => said(Kind::OtherElf, "ELF with a cut header"),
+            Some(3 | 62) => is(Kind::UnscannedX86, said!("x86 program the scan could not read")),
+            Some(m) => Ok((Kind::OtherElf, said!("ELF for {machine_name}", machine_name = machine_name(m)))),
+            None => is(Kind::OtherElf, said!("ELF with a cut header")),
         };
     }
     let static_library = head.starts_with(b"!<arch>\n") || head.starts_with(b"!<thin>\n");
     if static_library && name.ends_with(".a") {
-        return if head.len() > 8 { said(Kind::UnscannedX86, "static library the scan could not read") } else { said(Kind::Other, "empty library") };
+        return if head.len() > 8 { is(Kind::UnscannedX86, said!("static library the scan could not read")) } else { is(Kind::Other, said!("empty library")) };
     }
     if [&b"MZ"[..], b"\0asm", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"]
         .iter()
         .any(|m| head.starts_with(m))
     {
-        return said(Kind::OtherProgram, "program for another system");
+        return is(Kind::OtherProgram, said!("program for another system"));
     }
     let compressed = [&b"\x1f\x8b"[..], b"\xfd7zXZ\0", b"\x28\xb5\x2f\xfd", b"BZh", b"\x04\x22\x4d\x18"].iter().any(|m| head.starts_with(m));
     // Manual pages are installed compressed.
@@ -157,16 +154,16 @@ fn classify(path: &Path, name: &str) -> std::io::Result<(Kind, String)> {
     let container = [&b"PK\x03\x04"[..], b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07"].iter().any(|m| head.starts_with(m))
         || head.get(257..262) == Some(b"ustar");
     if static_library || container || (compressed && !manual) {
-        return said(Kind::Archive, "archive");
+        return is(Kind::Archive, said!("archive"));
     }
     if executable && !name.contains('/') {
-        return said(Kind::Executable, "executable file");
+        return is(Kind::Executable, said!("executable file"));
     }
     let lower = name.to_ascii_lowercase();
     if [".h", ".hh", ".hpp", ".hxx"].iter().any(|e| lower.ends_with(e)) {
-        return said(Kind::Header, "header");
+        return is(Kind::Header, said!("header"));
     }
-    said(Kind::Other, "text or data")
+    is(Kind::Other, said!("text or data"))
 }
 
 fn elf_machine(head: &[u8]) -> Option<u16> {
@@ -174,7 +171,7 @@ fn elf_machine(head: &[u8]) -> Option<u16> {
     Some(if head[5] == 1 { u16::from_le_bytes(m) } else { u16::from_be_bytes(m) })
 }
 
-fn machine_name(m: u16) -> String {
+fn machine_name(m: u16) -> Said {
     match m {
         8 => "MIPS",
         20 => "PowerPC",
@@ -185,9 +182,9 @@ fn machine_name(m: u16) -> String {
         243 => "RISC-V",
         247 => "BPF",
         258 => "LoongArch",
-        _ => return format!("machine {m}"),
+        _ => return said!("machine {m}", m),
     }
-    .to_string()
+    .into()
 }
 
 #[cfg(test)]

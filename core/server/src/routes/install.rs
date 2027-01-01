@@ -193,7 +193,7 @@ pub async fn install_script_handler(
         Err(e) => return crate::apierr::err(StatusCode::BAD_REQUEST, e),
     };
     if let Err(e) = crate::source::check_request(&project) {
-        return crate::apierr::err(StatusCode::BAD_REQUEST, e);
+        return crate::apierr::err(StatusCode::BAD_REQUEST, &*e);
     }
     if params.token.is_some() {
         return crate::apierr::err(StatusCode::BAD_REQUEST, "?token= was removed: the installer asks for a one-time code (koval install-code), or takes KOVAL_TOKEN");
@@ -279,7 +279,7 @@ pub async fn forge_install_handler(
     }
 
     if let Err(e) = crate::source::check_request(&params.project) {
-        return crate::apierr::err(StatusCode::BAD_REQUEST, e);
+        return crate::apierr::err(StatusCode::BAD_REQUEST, &*e);
     }
 
     // 1.5. Validate binary and package names if provided
