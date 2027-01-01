@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Anybody with an account at the provider can hold such a session.
-const MAX_OUTSIDE: usize = 64;
+const MAX_OUTSIDE: usize = if cfg!(test) { 2 } else { 64 };
 
 #[derive(Default)]
 pub(super) struct State {
@@ -60,7 +60,7 @@ impl Panel {
         }
         let others = self.sessions.lock().unwrap().values().filter(|o| o.id != s.id).cloned().collect::<Vec<_>>();
         if others.iter().filter(|o| o.inner.lock().unwrap().outside).count() >= MAX_OUTSIDE {
-            return Err(KovalError::new(ErrorCode::RateLimited, "the panel is full"));
+            return Err(KovalError::new(ErrorCode::Infra, "the panel is full, try again later"));
         }
         {
             let mut i = s.inner.lock().unwrap();

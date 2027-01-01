@@ -192,6 +192,32 @@ async fn with_a_role_they_go_in_without_another_sign_in() {
     }
 }
 
+/// The list of builds does not come, but they are in and not between two screens.
+#[tokio::test]
+async fn whoever_is_let_in_is_in_also_when_the_list_is_late() {
+    let r = rig(true).await;
+    r.login(1, "nora").await;
+    *r.world.access.role.lock().unwrap() = true;
+    *r.world.late_builds_ms.lock().unwrap() = Some(0);
+    let s = r.go(1, "x_again").await;
+    assert!(s["screen"] == "builds" && s["error"].as_str().unwrap().contains("too late"), "{s:?}");
+    *r.world.late_builds_ms.lock().unwrap() = None;
+    assert_eq!(r.go(1, "refresh").await["builds"].as_array().unwrap().len(), 1);
+}
+
+/// Anybody with an account at the provider can come so far: they take only some of the places.
+#[tokio::test]
+async fn people_without_a_role_do_not_fill_the_panel() {
+    let r = rig(true).await;
+    r.login(1, "nora").await;
+    r.login(2, "nora").await;
+    *r.world.who.lock().unwrap() = "nora".into();
+    r.click(3, "login", json!({})).await;
+    let s = r.until(3, "the refusal", |s| s.get("error").is_some_and(|e| e != "")).await;
+    assert!(s["authed"] == false && s["error"].as_str().unwrap().contains("full"), "{s:?}");
+    assert_eq!(r.login(4, "alice").await["screen"], "builds");
+}
+
 /// KOVAL refuses for another reason: as before, and nothing more is said.
 #[tokio::test]
 async fn another_refusal_opens_no_screen() {

@@ -482,12 +482,13 @@ impl Panel {
             Err(e) if e.http_status == Some(403) => return self.outside(s, e).await,
             Err(e) => return Err(e),
         };
+        let was_outside;
         let audits = me.rights.get("audit.read").is_some_and(|scope| scope == "all");
         {
             let mut i = s.inner.lock().unwrap();
             let spoken = i.account.lang();
             i.account = account::State::new(me.is_admin).auditing(audits).speaking(spoken);
-            i.outside = false;
+            was_outside = std::mem::take(&mut i.outside);
             i.guard = guard::State::new(&me.rights);
             i.who = view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 40);
             // KOVAL names only what they have; `notice.lower` is about oneself.
@@ -500,7 +501,15 @@ impl Panel {
         // At once: what waits stands on the first look at the first screen.
         self.look_at_wishes(s).await;
         let mut p = logged_out("");
-        p.extend(self.show_list(s, true).await?);
+        match self.show_list(s, true).await {
+            Ok(list) => p.extend(list),
+            // They are in, and their screen of before is gone: the list comes later.
+            Err(e) if was_outside && e.http_status != Some(401) => {
+                p.extend(self.show_list(s, false).await?);
+                p.extend(error_patch(&e));
+            }
+            Err(e) => return Err(e),
+        }
         let link = self.links.lock().unwrap().remove(&s.id).filter(|(_, at)| at.elapsed() < LINK_FOR);
         if let Some((number, _)) = link {
             self.note_link(s, &number).await;
