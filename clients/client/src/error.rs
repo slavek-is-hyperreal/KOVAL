@@ -143,7 +143,7 @@ const CATALOG: &[(ErrorCode, CodeInfo)] = &[
     (ErrorCode::Unauthorized, CodeInfo { code: "KV-A0002", name: "unauthorized", exit: ExitCode::Auth,
         summary: "The server rejected the token (HTTP 401): missing, invalid, revoked or inactive.", hint: "Sign in again: koval login." }),
     (ErrorCode::Forbidden, CodeInfo { code: "KV-A0003", name: "forbidden", exit: ExitCode::Auth,
-        summary: "The token lacks permission for this operation (HTTP 403).", hint: "Ask an administrator for the role: koval-read, koval-build or koval-admin." }),
+        summary: "The token lacks permission for this operation (HTTP 403).", hint: "Ask an administrator for the role: koval-read, koval-build or koval-admin. Have you no role here at all? Then: koval access" }),
     (ErrorCode::TokenSourceUnavailable, CodeInfo { code: "KV-A0010", name: "token_source_unavailable", exit: ExitCode::Usage,
         summary: "This token source cannot be used here: the OIDC device flow needs a human (not available in agent mode) or the service account is only partly configured.", hint: "Set KOVAL_OIDC_CLIENT_ID and KOVAL_OIDC_CLIENT_SECRET_FILE, or use KOVAL_TOKEN." }),
     (ErrorCode::LoginRequired, CodeInfo { code: "KV-A0011", name: "login_required", exit: ExitCode::Auth,
