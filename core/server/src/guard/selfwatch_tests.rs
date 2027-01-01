@@ -121,7 +121,7 @@ fn the_real_images() {
     let conn = Arc::new(Mutex::new(crate::db::init_db(":memory:").unwrap()));
     let guard = test_guards::set(&conn, Settings { dir: copy.into(), ..Settings::without_data() });
     let images = ["image_c", "image_rust"].into_iter().zip(images.split(':').map(PathBuf::from)).collect();
-    let places = Places { images, kernel: var("KOVAL_GUARD_KERNEL").map(PathBuf::from), firecracker: var("KOVAL_GUARD_FC").map(PathBuf::from) };
+    let places = Places { images, kernel: var("KOVAL_GUARD_KERNEL").map(PathBuf::from), firecracker: var("KOVAL_GUARD_FC").map(PathBuf::from), ..Default::default() };
     let memory = || std::fs::read_to_string("/proc/self/status").unwrap().lines().filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS")).map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(", ");
     for turn in ["first", "again"] {
         let start = std::time::Instant::now();

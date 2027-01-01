@@ -58,6 +58,8 @@ give_blocks() {
         at=/run/blocks/$name
         mkdir -p "$at" && mount -t squashfs -o ro,nosuid,nodev "$dev" "$at" || return 1
         [ -d "$at/usr" ] && [ ! -L "$at/usr" ] || { echo "koval: the block $name has no folder usr"; return 1; }
+        # A file, not a pipe: an image without find would look like a block without files.
+        (cd "$at/usr" && find . -mindepth 1 -printf '%P\n') > /tmp/koval-block && [ -s /tmp/koval-block ] || return 1
         while IFS= read -r path; do
             for dir in "${others[@]}"; do
                 [ -e "$dir/$path" ] || [ -L "$dir/$path" ] || continue
@@ -66,9 +68,10 @@ give_blocks() {
                 echo "koval: the block $name has the file /usr/$path, which the image or another block has too"
                 return 1
             done
-        done < <(cd "$at/usr" && find . -mindepth 1 -printf '%P\n')
+        done < /tmp/koval-block
         others+=("$at/usr"); lower=$at/usr:$lower
     done < /run/ctl/blocks
+    rm -f /tmp/koval-block
     mount -t overlay -o "ro,lowerdir=$lower/usr" overlay /usr
 }
 # The files of a compiler pass, on a disk of their own. The compiler starts

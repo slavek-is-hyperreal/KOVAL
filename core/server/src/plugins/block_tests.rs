@@ -154,6 +154,22 @@ fn the_plugin_c_gets_the_block_too() {
     assert!(d.status == "failed" && d.error.contains("python3 3.13.5-1, and this one has 3.14.0-1"), "{}", d.error);
 }
 
+/// Every build of a job has the blocks, also the second one with SWARog, and
+/// the machine of a scanner has none.
+#[test]
+fn the_rebuild_has_the_blocks_and_the_scanner_has_none() {
+    let mut b = builds_of(&["__asm__ volatile(\"vpaddd %ymm1, %ymm2, %ymm3\");", "", ""]);
+    b.with_block("meson", "one");
+    b.of_files(&[MESON]);
+    crate::swarog::test_images::serve(&b.w.dir.join("rootfs-c"), crate::swarog::PluginIdentity { swarog_version: "t".into(), ..Default::default() });
+    b.w.enabled("doctor", "0.1.0");
+    b.says(2, &b.honest(0));
+    b.says(4, &b.honest(2));
+    b.builds();
+    let has = |n: usize| (control(&b, n, "blocks").is_some(), b.w.dir.join(format!("{n}.block1.squashfs")).exists());
+    assert_eq!([1, 2, 3, 4].map(has), [(true, true), (false, false), (true, true), (false, false)]);
+}
+
 /// The signed statement names the block by its digest, and the options of the
 /// project's own file.
 #[test]

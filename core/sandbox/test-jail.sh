@@ -217,7 +217,7 @@ spoiled() { # spoiled <name> <message> <what makes the second of two blocks, as 
 spoiled "a link" "" "as_svc ln -s block1.squashfs block2.squashfs"
 spoiled "a pipe" "not a regular file" 'as_svc mkfifo block2.squashfs'
 spoiled "of another owner" "alone" "$sector > block2.squashfs; chmod 644 block2.squashfs"
-spoiled "a second name of a file" "alone" "as_svc ln block1.squashfs block2.squashfs"
+spoiled "a second name of a file" "alone" "$sector | as_svc tee block2.squashfs > /dev/null; as_svc ln block2.squashfs other"
 spoiled "empty" "size" 'as_svc touch block2.squashfs'
 spoiled "not of whole sectors" "size" 'printf 1234567 | as_svc tee block2.squashfs > /dev/null'
 spoiled "too large" "too large" 'as_svc truncate -s 1025M block2.squashfs'

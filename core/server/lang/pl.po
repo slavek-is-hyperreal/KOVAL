@@ -120,6 +120,50 @@ msgstr "{path}: {why}. Wpisz polecenie z sudo albo podaj bazę w KOVAL_DB"
 msgid "{path} does not say where the database is (KOVAL_DB with a whole path). Name it in KOVAL_DB"
 msgstr "{path} nie mówi, gdzie jest baza (KOVAL_DB z pełną ścieżką). Podaj ją w KOVAL_DB"
 
+#: core/server/src/blocks.rs
+msgid "koval.toml [image]: {why}"
+msgstr "koval.toml [image]: {why}"
+
+#: core/server/src/blocks.rs
+msgid "too many blocks: {count} (at most {max})"
+msgstr "za dużo klocków: {count} (najwyżej {max})"
+
+#: core/server/src/blocks.rs
+msgid "{name} is not the name of a block (a-z, 0-9 and -, at most {max} characters)"
+msgstr "{name} nie jest nazwą klocka (a-z, 0-9 i -, najwyżej {max} znaków)"
+
+#: core/server/src/blocks.rs
+msgid "{source}: this server has no block {name}, and no other; its administrator can install blocks (docs/install.md)"
+msgstr "{source}: ten serwer nie ma klocka {name} ani żadnego innego; klocki może zainstalować jego administrator (docs/install.md)"
+
+#: core/server/src/blocks.rs
+msgid "{source}: this server has no block {name} (it has {installed})"
+msgstr "{source}: ten serwer nie ma klocka {name} (ma: {installed})"
+
+#: core/server/src/blocks.rs
+msgid "the block {name} cannot be read: {why}"
+msgstr "nie da się odczytać klocka {name}: {why}"
+
+#: core/server/src/blocks.rs
+msgid "the block {name}"
+msgstr "klocek {name}"
+
+#: core/server/src/blocks.rs
+msgid "the file of the block {name} is no block of that name (its {manifest})"
+msgstr "plik klocka {name} nie jest klockiem o tej nazwie (mówi o tym {manifest})"
+
+#: core/server/src/blocks.rs
+msgid "the build image does not say which packages it has, so the block {name} cannot be used with it"
+msgstr "obraz do budowania nie mówi, jakie ma pakiety, więc nie można z nim użyć klocka {name}"
+
+#: core/server/src/blocks.rs
+msgid "none"
+msgstr "brak"
+
+#: core/server/src/blocks.rs
+msgid "the block {name} was made for a build image with {package} {version}, and this one has {found}; the administrator of this server has to make the block again for it"
+msgstr "klocek {name} zrobiono dla obrazu, w którym {package} ma wersję {version}; w tym obrazie wersja to: {found}; administrator tego serwera musi zrobić klocek od nowa dla tego obrazu"
+
 #: core/server/src/ctarget.rs
 msgid "C/C++ backend builds for {c_targets} only, not {triple}"
 msgstr "C i C++ buduje się tu tylko dla {c_targets}, nie dla {triple}"
@@ -1065,6 +1109,26 @@ msgid "Koval sets this variable (use koval.toml cflags, cxxflags or ldflags for 
 msgstr "Tę zmienną ustawia Koval (na opcje kompilatora są cflags, cxxflags i ldflags w koval.toml)"
 
 #: core/server/src/options.rs
+msgid "expected -Dname=value or -Dsubproject:name=value"
+msgstr "oczekiwano -Dnazwa=wartość albo -Dpodprojekt:nazwa=wartość"
+
+#: core/server/src/options.rs
+msgid "not the name of a subproject"
+msgstr "to nie jest nazwa podprojektu"
+
+#: core/server/src/options.rs
+msgid "not the name of an option"
+msgstr "to nie jest nazwa opcji"
+
+#: core/server/src/options.rs
+msgid "flags come from cflags, cxxflags and ldflags of a rule in koval.toml"
+msgstr "flagi podaje się w cflags, cxxflags i ldflags reguły w koval.toml"
+
+#: core/server/src/options.rs
+msgid "Koval sets the directories, the build type and the search paths of Meson"
+msgstr "katalogi, rodzaj budowania i ścieżki wyszukiwania Mesona ustawia Koval"
+
+#: core/server/src/options.rs
 msgid "too many {what}: {count} (at most {list_max})"
 msgstr "za dużo wpisów {what}: {count} (najwyżej {list_max})"
 
@@ -1143,6 +1207,10 @@ msgstr "configure_args działa tylko w projektach budowanych przez ./configure, 
 #: core/server/src/options.rs
 msgid "make_args are only supported for configure and Makefile projects, but this project builds with {name}"
 msgstr "make_args działa tylko w projektach z configure i Makefile, a ten buduje {name}"
+
+#: core/server/src/options.rs
+msgid "meson_args are only supported for Meson projects, but this project builds with {name}"
+msgstr "meson_args działają tylko w projektach Mesona, a ten projekt buduje się przez {name}"
 
 #: core/server/src/outputs.rs
 msgid "the build installed directories nested too deeply"
@@ -1265,6 +1333,10 @@ msgstr "tylko dla budowań w piaskownicy Firecracker"
 #: core/server/src/planning.rs
 msgid "{code}: koval.toml [[fetch]]: {why}"
 msgstr "{code}: koval.toml [[fetch]]: {why}"
+
+#: core/server/src/planning.rs
+msgid "blocks are only for builds in the Firecracker sandbox"
+msgstr "klocki działają tylko przy budowaniu w maszynie Firecrackera"
 
 #: core/server/src/planning.rs
 msgid "{code}: [time_travel] runs only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev"
@@ -3659,8 +3731,8 @@ msgid "The SHA-256 of the archive installed here: %s"
 msgstr "SHA-256 zainstalowanego tu archiwum: %s"
 
 #: core/server/src/backend/c.rs
-msgid "meson.build found, but meson is not available in the C build image (unsupported); add a CMakeLists.txt or a Makefile"
-msgstr "znaleziono meson.build, ale w obrazie do budowania C nie ma mesona (nieobsługiwany); dodaj CMakeLists.txt albo Makefile"
+msgid "meson.build found, but this server has no block meson to build it with; its administrator can install one (docs/install.md), or the project can add a CMakeLists.txt"
+msgstr "znaleziono meson.build, ale ten serwer nie ma klocka meson, którym by go zbudował; może go zainstalować administrator (docs/install.md) albo projekt może dodać CMakeLists.txt"
 
 #: core/server/src/backend/c.rs
 msgid "C/C++ builds run only in the Firecracker sandbox, not with KOVAL_SANDBOX=host-unsafe-dev"
@@ -5313,3 +5385,11 @@ msgstr "Nic się nie stało: to ostatni administrator. Może go zablokować tylk
 #: core/server/src/routes/tokens.rs
 msgid "Nothing was done: only a person, or root on the server with break-glass, blocks an administrator."
 msgstr "Nic się nie stało: administratora blokuje tylko człowiek albo root na serwerze tokenem awaryjnym (break-glass)."
+
+#: core/server/src/sandbox/mod.rs
+msgid "{what} cannot be a disk: {bytes} bytes; it needs whole sectors of 512 bytes and at most {max} bytes"
+msgstr "{what} nie może być dyskiem: {bytes} B; potrzeba pełnych sektorów po 512 B i najwyżej {max} B"
+
+#: core/server/src/sandbox/mod.rs
+msgid "the files of the compiler pass"
+msgstr "pliki przebiegu kompilatora"

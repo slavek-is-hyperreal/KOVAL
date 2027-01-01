@@ -538,7 +538,8 @@ mod tests {
         for e in examples {
             // Cargo.toml examples of the reference pass too: they have no [c].
             assert!(toml_cmake_args(e).is_ok(), "{e}");
-            if let Err(err) = arguments(Some(CBuildSystem::Autotools), e, &Default::default()) {
+            let system = if e.contains("meson_args") { CBuildSystem::Meson } else { CBuildSystem::Autotools };
+            if let Err(err) = arguments(Some(system), e, &Default::default()) {
                 panic!("{err:?}: {e:?}");
             }
         }
