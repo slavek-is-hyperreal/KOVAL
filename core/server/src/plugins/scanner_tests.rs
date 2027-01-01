@@ -119,6 +119,44 @@ fn a_scanner_reads_the_result_in_a_machine_of_its_own() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+/// Its report is asked for later: out of the record, without the plugin, and
+/// nothing that it ever got holds the token of whoever asked for the build.
+#[test]
+fn a_report_is_given_without_asking_the_scanner() {
+    let mut b = builds_of(&[AVX2]);
+    b.koval_toml("[swarog]\nenable = \"scan\"\n");
+    let digest = b.w.waiting("doctor", "0.1.0");
+    b.w.act(PLUGIN, &digest, json!({"do": "plugin", "grants": {"doctor.report.read": ["koval-read"]}})).unwrap();
+    b.says(2, &b.honest(0));
+    let id = b.builds();
+    assert_eq!(b.booted().len(), 2);
+    let whole = std::fs::read(b.w.dir.join("ctl2")).unwrap();
+    assert!(whole.windows(7).any(|w| w == b"/run/in") && !whole.windows(5).any(|w| w == b"alice"), "the disk with its request");
+    let get = |what: &str| {
+        let (status, body) = b.ask("GET", &format!("/plugins/doctor/api/report/{id}{what}"));
+        assert_eq!(status, StatusCode::OK, "{body}");
+        serde_json::from_str::<Value>(&body).unwrap()
+    };
+    let (report, found, record) = (get(""), get("/findings"), b.record(&id));
+    assert_eq!((&report["items"][0]["file"], &report["items"][0]["verdict"], &report["complete"]), (&json!("prog"), &json!("needs_action"), &json!(true)), "{report}");
+    assert_eq!(report["items"][0]["outside"], record["swarog"]["scan"][0]["outside"]);
+    assert_eq!(found["items"][0]["needs"], json!(["avx2"]));
+    assert_eq!(found["total"], json!(record["swarog"]["scan"][0]["violations"].as_array().unwrap().len()));
+    // From the cache it is a result of the same plugin.
+    let hit = b.builds();
+    assert_eq!(b.ask("GET", &format!("/plugins/doctor/api/report/{hit}")).0, StatusCode::OK);
+    assert_eq!(b.booted().len(), 2, "nothing was started");
+    // A script beside it: nobody has read that.
+    let program = std::fs::read(b.program(0)).unwrap();
+    b.koval_toml("[swarog]\nenable = \"scan\"\n");
+    b.gives(3, &[(ANSWER_FILE, DONE.as_bytes()), ("prog", &program), ("run.sh", b"#!/bin/sh\n")], "0");
+    b.says(4, &b.honest(0));
+    let id = b.builds();
+    assert_eq!(b.record(&id)["isa_scan"]["status"], "incomplete");
+    let report: Value = serde_json::from_str(&b.ask("GET", &format!("/plugins/doctor/api/report/{id}")).1).unwrap();
+    assert_eq!((&report["complete"], &report["items"][1]), (&json!(false), &json!({"file": "run.sh", "verdict": "not_read"})), "{report}");
+}
+
 /// Whatever a scanner does instead of answering: the build fails, also where the
 /// project accepts every finding.
 #[test]

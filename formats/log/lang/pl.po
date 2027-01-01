@@ -97,6 +97,10 @@ msgid "reading about plugins"
 msgstr "odczyt informacji o wtyczkach"
 
 #: formats/log/src/tell.rs
+msgid "asking a plugin"
+msgstr "pytanie do wtyczki"
+
+#: formats/log/src/tell.rs
 msgid "importing a plugin"
 msgstr "wczytanie wtyczki"
 
@@ -295,6 +299,10 @@ msgstr "logowanie"
 #: formats/log/src/tell.rs
 msgid "sign-in refused: {why}"
 msgstr "odmowa logowania: {why}"
+
+#: formats/log/src/tell.rs
+msgid "the address {route} of the plugin {plugin}"
+msgstr "adres {route} wtyczki {plugin}"
 
 #: formats/log/src/tell.rs
 msgid "downloading a result that a blocked plugin took part in"

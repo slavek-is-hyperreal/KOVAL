@@ -124,8 +124,8 @@ words! {
         Source => "source", Artifact => "artifact", Findings => "findings", Profile => "profile",
         Request => "request", Answer => "answer", BuildLog => "log", Other => "other"
     }
-    // The actions of the permission table (WZORCE.md section 8). `Plugin`: a
-    // plugin's own action, named in `what`.
+    // The actions of the permission table (WZORCE.md section 8). `Plugin`: an
+    // address of a plugin was called; `what` is the id of its route.
     Action {
         SelfRead => "self.read", JobRead => "job.read", ArtifactRead => "artifact.read", JobPlan => "job.plan",
         JobCreate => "job.create", JobCancel => "job.cancel", GuardAllow => "guard.allow", PgoRead => "pgo.read", PgoWrite => "pgo.write",

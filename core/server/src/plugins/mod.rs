@@ -10,6 +10,7 @@
 //! | [`difference`] | what is new against the version in use |
 //! | [`run`] | the only way to the files of a plugin; which job used which plugin |
 //! | [`build`] | which plugins a build uses, and what it takes from them |
+//! | [`api`] | the interface of a plugin: its addresses, recorded results, pages of lists |
 //! | [`scan`] | a scanner reads the finished files in its machine; what it says is checked |
 //!
 //! **Nothing here gives a right by itself.** An import ends in `waiting`, and
@@ -24,6 +25,7 @@
 //! plugin off (`disabled`, why `modified`); only a new import mends that.
 
 pub mod acts;
+pub mod api;
 pub mod build;
 pub mod difference;
 pub mod look;

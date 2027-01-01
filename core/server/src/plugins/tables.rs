@@ -2,6 +2,7 @@
 //! that the event log gets for each change.
 
 use super::{By, Refused, State};
+use crate::rolemap::{Bundle, PluginActions};
 use koval_log::event::{Digest, Entry, Event, Foreign, ForeignKey, Ident, Plugin as LogPlugin, Subject};
 use koval_log::mask::Masker;
 use koval_plugin_check::report::Report;
@@ -11,7 +12,8 @@ use koval_provenance::keys::{KeyList, KeyState};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha384};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, LazyLock, Mutex};
 
 /// What this server knows of the database, kept in `PRAGMA user_version`. A
 /// server older than its database does not start: it would not know what a
@@ -187,6 +189,42 @@ pub fn find(conn: &Connection, digest: &str) -> Result<Option<Row>, rusqlite::Er
 /// The enabled version of `id`.
 pub fn in_use(conn: &Connection, id: &str) -> Result<Option<Row>, rusqlite::Error> {
     conn.query_row(&format!("SELECT {COLUMNS} FROM plugins WHERE id = ?1 AND state = 'enabled'"), [id], row).optional()
+}
+
+/// The actions that the enabled plugins declare, each with the built-in roles
+/// it was granted to. Looked up at every sign-in, so that a consent, a switch
+/// off and a block count from the next request.
+pub fn plugin_actions(conn: &Connection) -> Result<PluginActions, rusqlite::Error> {
+    let enabled: Vec<(String, String)> =
+        conn.prepare_cached("SELECT digest, grants FROM plugins WHERE state = 'enabled'")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    let mut out = PluginActions::new();
+    for (digest, grants) in enabled {
+        // As in `row`: a spoiled value gives no right.
+        let grants: Grants = serde_json::from_str(&grants).unwrap_or_default();
+        for action in declared(conn, &digest)?.iter() {
+            let roles = grants.get(action).into_iter().flatten().filter_map(|r| Bundle::from_role(r)).collect();
+            out.insert(action.clone(), roles);
+        }
+    }
+    Ok(out)
+}
+
+/// The names of the actions in the manifest with this digest. The digest says
+/// what the manifest is, so it is read once; one that the rules of today
+/// refuse declares nothing.
+fn declared(conn: &Connection, digest: &str) -> Result<Arc<Vec<String>>, rusqlite::Error> {
+    static READ: LazyLock<Mutex<HashMap<String, Arc<Vec<String>>>>> = LazyLock::new(Default::default);
+    if let Some(known) = super::locked(&READ).get(digest) {
+        return Ok(known.clone());
+    }
+    let (manifest, _) = papers(conn, digest)?;
+    let right = Manifest::digest(&manifest) == digest;
+    let actions = Manifest::parse(&manifest).ok().filter(|_| right).map(|m| m.api.actions.iter().map(|a| a.name.clone()).collect());
+    let actions: Arc<Vec<String>> = Arc::new(actions.unwrap_or_default());
+    if right {
+        super::locked(&READ).insert(digest.to_string(), actions.clone());
+    }
+    Ok(actions)
 }
 
 /// The manifest and the signature part, as they were signed.

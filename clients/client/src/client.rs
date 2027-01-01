@@ -376,6 +376,30 @@ pub fn check_job_id(id: &str) -> Result<(), KovalError> {
     }
 }
 
+/// What is asked of a list that a plugin gives.
+#[derive(Debug, Clone, Default)]
+pub struct PluginQuestion {
+    /// Field and value; an entry has to have all of them.
+    pub filter: Vec<(String, String)>,
+    pub search: Option<String>,
+    /// `-` in front: the other way round.
+    pub sort: Option<String>,
+    pub limit: Option<u32>,
+    /// The `next` of the answer before.
+    pub after: Option<u64>,
+}
+
+impl PluginQuestion {
+    fn pairs(&self) -> Vec<(&'static str, String)> {
+        let mut out: Vec<(&'static str, String)> = self.filter.iter().map(|(field, value)| ("filter", format!("{field}:{value}"))).collect();
+        out.extend(self.search.clone().map(|s| ("search", s)));
+        out.extend(self.sort.clone().map(|s| ("sort", s)));
+        out.extend(self.limit.map(|n| ("limit", n.to_string())));
+        out.extend(self.after.map(|n| ("after", n.to_string())));
+        out
+    }
+}
+
 /// `POST /build/{id}/cancel` answer: `cancelled` (queued job, or already
 /// cancelled) or `cancelling` (running job; it ends `cancelled`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -810,6 +834,24 @@ impl ApiClient {
 
     pub fn guard_disallow(&self, id: i64) -> Result<(), KovalError> {
         self.delete(&format!("{}/guard/exceptions/{id}", self.jobs))
+    }
+
+    /// `GET /plugins`: what is in use, and which of its addresses this person may call.
+    pub fn plugins(&self) -> Result<serde_json::Value, KovalError> {
+        self.get("/plugins", LIST)
+    }
+
+    /// An address that [`Self::plugins`] named, with the job in its place;
+    /// `everybody`: under `/admin`.
+    pub fn call_plugin(&self, everybody: bool, method: &str, path: &str, question: &PluginQuestion) -> Result<serde_json::Value, KovalError> {
+        // It is made of the server's words: it stays at the place of plugins.
+        let plain = |c: char| c.is_ascii_alphanumeric() || "/-_.".contains(c);
+        if !path.starts_with("/plugins/") || !path.chars().all(plain) || path.split('/').any(|p| p == "." || p == "..") {
+            return Err(KovalError::new(ErrorCode::BadResponse, text!("the server names an address of a plugin that cannot be one")));
+        }
+        let url = self.url(&format!("{}{path}", if everybody { "/admin" } else { "" }));
+        let request = if method == "POST" { self.client.post(url) } else { self.client.get(url) };
+        parse(check(self.send(request.query(&question.pairs()))?)?, LIST)
     }
 
     /// `GET /admin/plugins`: plugins, publishers and the policy.

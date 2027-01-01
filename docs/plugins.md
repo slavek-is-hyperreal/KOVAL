@@ -303,7 +303,48 @@ plugins/swarog/build.sh --c-image koval-c-swarog.squashfs --c-sha256 HEX --rust-
     --publisher publisher.json --koval "$(command -v koval)" --output out/
 ```
 
-What does not work yet: other compiler passes and notifiers can be authorized and
+## The interface of a plugin
+
+A plugin can answer questions under KOVAL's address: `/plugins/<id>/api/...`. All plugins have the same way, ours too. For
+programs: [api.md](api.md#the-interface-of-a-plugin). For people and agents:
+
+```sh
+koval plugin call                                  # what you may ask, of which plugin
+koval plugin call doctor report JOB                # what the doctor found in this build
+koval plugin call doctor findings JOB --filter needs=avx2 --json
+koval plugin call doctor report JOB --all          # a build of somebody else (administrators)
+koval plugin call swarog instructions --filter cpu=x86-64 --filter llvm=19 --search pshufb
+```
+
+**For the author.** The manifest declares actions and routes; `plugins/doctor/manifest.json` has both kinds:
+
+| `answer` | Gives | Needs |
+|---|---|---|
+| `file` | a data file of the package: JSON, at most 4 MiB. A list of objects can be filtered, searched, sorted and read in pages | an action with the scope `global` |
+| `result` | what the plugin returned for one build, or the part that `select` names | `job_access`, which names the job in the path and says which right to the build is needed: `job.read`, or `artifact.read` for a plugin that has this permission |
+| `run` | would run the plugin for one question | not in this version: the address answers `501` |
+
+- An action begins with the plugin's id. `suggest` only proposes roles: **nobody has it until an administrator gives it** with the
+  consent, `koval admin plugin authorize DIGEST --grant doctor.report.read=koval-read`.
+- What a list can be asked (`filter`, `required_filter`, `search`, `sort`) stands in the questions of `function` that name the route.
+- `limits.answer_kib` can only lower the limit of 1 MiB.
+- No code of the plugin runs for a request, and nothing about the person or their token is handed to it.
+
+**The result of a scanner** is made from the record that KOVAL checked, decided on and signed (`build_metadata.swarog`), so it has the
+same form for every scanner:
+
+| Part (`select`) | One entry |
+|---|---|
+| `/report` | a file: `file`, `verdict`, and for what was read `instructions`, `outside` (the target lacks them), `guarded` (behind a proven CPUID test), `unguarded`, `unknown`, `listed` |
+| `/findings` | an instruction that the target lacks: `id`, `file`, `address`, `instruction`, `needs`, `function` where it has a name. The first 20 of each file |
+
+`verdict` is `fits`, `needs_action` (something is not behind a proven test; whether the build was accepted all the same is the
+project's setting), `incomplete` (not read in full), `left_out` (a library that KOVAL took out of the result) or `not_read`. A
+report may hold anything that the scanner has read, such as names of functions. Of a language plugin nothing is recorded yet.
+
+## What does not work yet
+
+Other compiler passes and notifiers can be authorized and
 take part in no build; the consent says so.
 
 ## Plugin package

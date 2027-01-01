@@ -14,6 +14,7 @@ pub mod install;
 pub mod passes;
 pub mod pgo;
 pub mod plan;
+pub mod plugin_api;
 pub mod plugins;
 pub mod root_acts;
 pub mod notices;
@@ -85,6 +86,14 @@ pub(crate) struct Refusal(pub &'static str, pub crate::rolemap::Scope);
 /// Marks a refusal whose line the handler has written itself.
 #[derive(Clone, Copy)]
 pub(crate) struct Told;
+
+/// Marks an answer with contents of `job` that the address itself does not
+/// name; `what` tells it from the other contents of that job.
+#[derive(Clone)]
+pub(crate) struct Read {
+    pub job: String,
+    pub what: String,
+}
 
 pub(crate) fn refused_as(mut response: axum::response::Response, action: &'static str, scope: crate::rolemap::Scope) -> axum::response::Response {
     response.extensions_mut().insert(Refusal(action, scope));

@@ -3,7 +3,7 @@
 
 use super::actions::Bundle;
 use super::decide::{By, Kind, Limit, Right, Source};
-use super::file::{Algorithm, Client, PluginActions, RoleMap, Service};
+use super::file::{Algorithm, Allow, Client, PluginActions, RoleMap, Service};
 use super::json::shown;
 use koval_lang::{text, Lang, Text};
 use std::collections::{BTreeMap, BTreeSet};
@@ -158,8 +158,17 @@ fn highest(ceiling: &BTreeSet<Bundle>) -> Option<Bundle> {
     ceiling.last().copied()
 }
 
-/// What `new` changes compared with `old`.
+/// What `new` changes compared with `old`. Every action of a plugin that a
+/// role of either file names counts as one that gives something, whether the
+/// plugin is enabled today or not.
 pub fn compare(old: &RoleMap, new: &RoleMap, plugins: &PluginActions) -> Comparison {
+    let mut plugins = plugins.clone();
+    for allow in old.roles.values().chain(new.roles.values()).flatten() {
+        if let Allow::Plugin(name) = allow {
+            plugins.entry(name.clone()).or_default();
+        }
+    }
+    let plugins = &plugins;
     let mut changes = Vec::new();
     let (a, b) = (&old.provider, &new.provider);
     let mut field = |what: What, name: &str, from: String, to: String, red: bool| {

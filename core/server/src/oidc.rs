@@ -12,7 +12,7 @@
 
 use crate::jwt::{self, Jwk, Key};
 use crate::rolefile;
-use crate::rolemap::{Algorithm, Decision, RoleMap, Today};
+use crate::rolemap::{Algorithm, Decision, PluginActions, RoleMap, Today};
 use koval_lang::text;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -454,8 +454,14 @@ impl OidcVerifier {
     }
 
     /// Validates `token` against the cached keys and the mapping in force.
-    /// Pure and synchronous.
+    /// Pure and synchronous. Without any plugin.
+    #[cfg(test)]
     pub fn read(&self, token: &str) -> Result<Verified, OidcError> {
+        self.read_with(token, &PluginActions::new())
+    }
+
+    /// [`Self::read`] with the actions of the enabled plugins.
+    pub fn read_with(&self, token: &str, plugins: &PluginActions) -> Result<Verified, OidcError> {
         let active = self.active();
         let (map, source) = (&active.map, &active.source);
         let no = |why| Err(OidcError::Invalid(why));
@@ -479,7 +485,7 @@ impl OidcVerifier {
         }
         // Issuer, audience, program and person: the mapping.
         let claims = Value::Object(claims);
-        let decision = map.decide(&claims, header.typ.as_deref(), self.cfg.public_url.as_deref(), &Default::default()).map_err(|refused| {
+        let decision = map.decide(&claims, header.typ.as_deref(), self.cfg.public_url.as_deref(), plugins).map_err(|refused| {
             if self.refused.now(now) {
                 eprintln!("oidc: token refused: {refused} (told once a minute)");
             }

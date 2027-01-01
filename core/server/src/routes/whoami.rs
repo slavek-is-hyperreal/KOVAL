@@ -23,6 +23,7 @@ pub async fn whoami_handler(State(state): State<AppState>, Extension(caller): Ex
             "sub": db::principal_subject(&conn, caller.id).unwrap_or_default(),
             "kind": caller.kind.word(),
             "rights": caller.rights.words(),
+            "plugin_rights": caller.rights.plugin_actions(),
             "part": signed.map(|s| serde_json::json!({"level": crate::parts::level_word(s.level)})),
         })),
     )

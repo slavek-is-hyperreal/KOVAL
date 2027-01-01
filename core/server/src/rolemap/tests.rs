@@ -593,6 +593,22 @@ fn row_an_action_of_a_plugin_that_is_not_installed_gives_nothing() {
     assert_eq!(installed.warnings().len(), 1);
 }
 
+/// A file that gives somebody an action of a plugin gives more, whether the
+/// plugin is enabled at this moment or not.
+#[test]
+fn an_action_of_a_plugin_counts_when_two_files_are_compared() {
+    let with = |allow: Value| {
+        load(&changed(|v| {
+            v["roles"] = json!({"r": {"allow": allow}});
+            v["providers"][0]["map"].as_array_mut().unwrap().push(json!({"provider_role": "x", "koval_roles": ["r"]}));
+        }))
+        .unwrap()
+    };
+    let (less, more) = (with(json!(["plugin.read"])), with(json!(["plugin.read", "doctor.report.read"])));
+    assert!(compare(&less, &more, &no_plugins()).gives_more());
+    assert!(!compare(&more, &less, &no_plugins()).gives_more());
+}
+
 #[test]
 fn actions_of_plugins_follow_grants_and_ceilings() {
     let plugins = PluginActions::from([

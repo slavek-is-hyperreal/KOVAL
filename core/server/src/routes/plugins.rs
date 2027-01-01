@@ -13,11 +13,13 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use koval_log::event::Foreign;
+use koval_plugin_format::manifest::Manifest;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::plugins::{acts, difference, locked, run, store::Store, tables, By, Refused, State as PluginState};
+use crate::plugins::{acts, api, difference, locked, run, store::Store, tables, By, Refused, State as PluginState};
 use crate::rights::Caller;
+use crate::rolemap::Scope;
 use crate::routes::AppState;
 
 /// `reason` is for programs; `text` for people, in both languages.
@@ -38,8 +40,34 @@ fn answer(done: Result<Value, Refused>) -> Response {
     }
 }
 
-/// `GET /plugins`: what is enabled, for everybody.
-pub async fn enabled_handler(State(state): State<AppState>) -> Response {
+/// The addresses of a plugin that this caller may use, with what can be asked
+/// of their lists. Without those of `run`, which nobody answers yet.
+fn routes_for(caller: &Caller, m: &Manifest) -> Vec<Value> {
+    let mut out = Vec::new();
+    for r in m.api.routes.iter().filter(|r| api::answers(r) && r.needs.iter().all(|n| caller.rights.allows_plugin(n))) {
+        let may = |others: bool| {
+            let scope = if others { Scope::All } else { Scope::Own };
+            let builds = !others || caller.rights.allows("job.read", Scope::All);
+            api::stands(m, r, others) && builds && r.job_access.as_ref().is_none_or(|j| caller.rights.allows(&j.action, scope))
+        };
+        let (own, all) = (may(false), may(true));
+        if !own && !all {
+            continue;
+        }
+        let ask = api::askable(m, r);
+        let mut one = json!({"id": r.id, "method": r.method, "path": format!("/plugins/{}/api{}", m.id, r.path), "own": own, "all": all,
+            "filter": ask.filter, "required_filter": ask.required, "search": !ask.search.is_empty(), "sort": ask.sort});
+        if let Some(j) = &r.job_access {
+            one["job"] = json!(j.param);
+        }
+        out.push(one);
+    }
+    out
+}
+
+/// `GET /plugins`: what is enabled, for everybody, and what of it this caller
+/// may call.
+pub async fn enabled_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>) -> Response {
     let conn = locked(&state.conn);
     let list = || -> Result<Value, Refused> {
         let mut plugins = Vec::new();
@@ -48,6 +76,7 @@ pub async fn enabled_handler(State(state): State<AppState>) -> Response {
             match acts::readable(&conn, &r.digest)? {
                 Some(m) => {
                     (one["name"], one["summary"], one["license"]) = (json!(m.name), json!(m.summary), json!(m.license));
+                    one["routes"] = json!(routes_for(&caller, &m));
                 }
                 // It cannot start either ([`run::Ready`]).
                 None => one["unreadable"] = json!(true),
@@ -86,7 +115,7 @@ fn shown_findings(conn: &rusqlite::Connection, digest: &str) -> Result<Value, Re
     Ok(tables::findings(conn, digest)?.map_or(Value::Null, |(r, sha384)| json!({"result": r.result(), "sha384": sha384, "totals": r.totals, "hosts": r.hosts, "own": r.own, "list": r.findings})))
 }
 
-/// `GET /admin/plugins/:digest`: with its manifest, what is new in it and what
+/// `GET /admin/plugins/:plugin`, here its digest: with its manifest, what is new in it and what
 /// was found in its files.
 pub async fn show_handler(State(state): State<AppState>, Path(digest): Path<String>) -> Response {
     let conn = locked(&state.conn);
@@ -127,7 +156,7 @@ pub async fn import_handler(State(state): State<AppState>, Extension(caller): Ex
     }
 }
 
-/// `DELETE /admin/plugins/:digest`: throws away what was not authorized.
+/// `DELETE /admin/plugins/:plugin`: throws away what was not authorized.
 pub async fn throw_away_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Extension(store): Extension<Arc<Store>>, Path(digest): Path<String>) -> Response {
     let conn = state.conn.clone();
     let work = move || store.throw_away(&conn, &digest, By::Person(caller.id), crate::clock::unix_now());
@@ -138,7 +167,7 @@ pub async fn throw_away_handler(State(state): State<AppState>, Extension(caller)
     }
 }
 
-/// `POST /admin/plugins/:digest/disable`: goes on when the log cannot be
+/// `POST /admin/plugins/:plugin/disable`: goes on when the log cannot be
 /// written, and to its end when whoever asked hangs up.
 pub async fn disable_handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Path(digest): Path<String>) -> Response {
     let work = move || acts::disable_now(&state.conn, &state.auth.signin.log, &digest, By::Person(caller.id), Foreign::default(), &|_| Ok(()));

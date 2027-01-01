@@ -16,6 +16,8 @@ use std::sync::{Arc, OnceLock};
 
 #[path = "build_tests.rs"]
 mod build;
+#[path = "api_tests.rs"]
+mod api;
 
 const NOW: i64 = 1_800_000_000;
 const ADMIN: By = By::Person(1);
@@ -53,6 +55,11 @@ const PASSES: &str = r#"{
  "23": {"pass": {"swarog_version": "9.9", "commit": "of the plugin", "llvm_version": "23.1.8", "plugin_path": "/p", "plugin_sha256": ""}, "compiler": {"rustc": "rustc 1.101.0\nLLVM version: 23.1.8", "rustc_path": "/r"}}
 }"#;
 
+thread_local! {
+    /// What the data files of this thread's packages hold.
+    static DATA: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// One of the examples of the format as a real package.
 fn package_with(name: &str, version: &str, pair: &Pair, change: impl FnOnce(&mut Value)) -> (Vec<u8>, String) {
     package_of(name, version, pair, None, change)
@@ -73,6 +80,7 @@ fn package_of(name: &str, version: &str, pair: &Pair, image: Option<Vec<u8>>, ch
             "lang/pl.po" => "msgid \"\"\nmsgstr \"Language: pl\\n\"\n\nmsgid \"Name\"\nmsgstr \"Nazwa\"\n".into(),
             "rootfs.squashfs" | "pass.squashfs" if image.is_some() => image.take().unwrap_or_default(),
             "data/passes.json" => PASSES.into(),
+            p if p.starts_with("data/") => DATA.with(|d| d.borrow().clone()),
             p if p.ends_with(".md") => "# Plugin\n\nText.\n".into(),
             p => format!("content of {p}\n").into_bytes(),
         };
@@ -1520,7 +1528,7 @@ fn the_consent_leaves_no_part_of_the_manifest_out() {
         }
     };
     let keyid = pairs()[0].ml.keyid();
-    said("c", &["It is a language", "MiB of them are its image", "The list: koval admin plugin show sha384:", "4000 MiB of memory", "77 seconds", "i686-unknown-linux-gnu", "llvm-pass 19", "has the address GET /tools, for whoever has the rights: c.tool.read", keyid, "\"A publisher\"", "Nobody may use these actions of it: c.tool.read"], |m| {
+    said("c", &["It is a language", "MiB of them are its image", "The list: koval admin plugin show sha384:", "4000 MiB of memory", "77 seconds", "i686-unknown-linux-gnu", "llvm-pass 19", "has the address GET /tools, for whoever has the rights: c.tool.read", keyid, "\"A publisher\"", "No built-in role may use these actions of it; only a role that root has made in the role file can have them: c.tool.read"], |m| {
         m["resources"] = json!({"min_memory_mib": 4000, "default_timeout_secs": 77});
     });
     said("swarog", &["It is a compiler pass", "It is made for compilers with: llvm-pass 19, llvm-pass 23", "READS AND CHANGES YOUR SOURCE", "From then on builds with SWARog load it from this plugin"], |_| {});

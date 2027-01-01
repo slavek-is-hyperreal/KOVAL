@@ -139,6 +139,11 @@ const MATRIX: &[(&str, &str, &str, [u16; 11])] = &[
     ("DELETE", "/admin/plugins/{plugin}",              "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
     ("POST",   "/admin/plugins/{plugin}/disable",      "other",   [401, 401, 403, 403, 403, 204, 403, 403, 403, 204, 403]),
     ("POST",   "/admin/plugins/{plugin}/disable",      "missing", [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    // The interface of a plugin. Here nobody was granted anything.
+    ("GET",    "/plugins/doctor/api/report/{job}",     "",        [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
+    ("POST",   "/plugins/doctor/api/check/{job}",      "",        [401, 401, 403, 404, 404, 404, 404, 404, 404, 404, 403]),
+    ("GET",    "/admin/plugins/doctor/api/report/{job}", "",      [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
+    ("POST",   "/admin/plugins/doctor/api/check/{job}", "",       [401, 401, 403, 403, 403, 404, 403, 403, 403, 404, 403]),
     // The event log.
     ("GET",    "/events",                               "",        [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
     ("GET",    "/build/{job}/events",                   "own",     [401, 401, 403, 200, 200, 200, 200, 200, 200, 200, 403]),
@@ -501,9 +506,11 @@ fn the_matrix_holds_every_route_of_the_table() {
             "/factors/999999" => "/factors/*",
             "/guard/exceptions/999999" => "/guard/exceptions/*",
             "/admin/guard/exceptions/999999" => "/admin/guard/exceptions/*",
+            p if p.starts_with("/plugins/doctor/api/") => "/plugins/*/api/*",
+            p if p.starts_with("/admin/plugins/doctor/api/") => "/admin/plugins/*/api/*",
             p => p,
         };
-        path.split('/').map(|s| if s.starts_with(':') || s.starts_with('{') { "*" } else { s }).collect::<Vec<_>>().join("/")
+        path.split('/').map(|s| if s.starts_with([':', '*', '{']) { "*" } else { s }).collect::<Vec<_>>().join("/")
     };
     let table: std::collections::BTreeSet<_> = ROUTES.iter().map(|r| (word(r.method), shape(r.path))).collect();
     let matrix: std::collections::BTreeSet<_> = MATRIX.iter().map(|(m, p, _, _)| (*m, shape(p))).collect();

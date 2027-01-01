@@ -6,7 +6,7 @@
 //! [`crate::rolemap`]; there is no second list. Which route needs which action
 //! is the table of [`crate::routes::table`].
 
-use crate::rolemap::{action, Bundle, Decision, Scope, ACTIONS};
+use crate::rolemap::{action, Bundle, Decision, PluginActions, Scope, ACTIONS};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The one dangerous action that has a route today. Until KOVAL's own factor
@@ -23,6 +23,10 @@ pub struct Rights {
     /// Dangerous acts a person may ask for, through whatever program: asking
     /// gives nothing. Doing one needs the action itself.
     asks: BTreeMap<&'static str, Scope>,
+    /// Actions of enabled plugins that the request may use. Each holds one
+    /// scope, which the plugin's manifest names.
+    plugins: BTreeSet<String>,
+    plugins_outdated: BTreeSet<String>,
 }
 
 impl Rights {
@@ -30,6 +34,13 @@ impl Rights {
     pub fn of_bundle(bundle: Bundle) -> Rights {
         let held = ACTIONS.iter().filter(|a| !a.dangerous || a.name == AS_TODAY);
         Rights { held: held.filter_map(|a| a.in_bundle(bundle).map(|s| (a.name, s))).collect(), ..Default::default() }
+    }
+
+    /// The same with what was granted to the bundle, or to one it contains, when
+    /// a plugin was authorized.
+    pub fn of_bundle_with(bundle: Bundle, plugins: &PluginActions) -> Rights {
+        let granted = plugins.iter().filter(|(_, g)| g.iter().any(|g| *g <= bundle));
+        Rights { plugins: granted.map(|(name, _)| name.clone()).collect(), ..Rights::of_bundle(bundle) }
     }
 
     /// What the mapping decided for a person or a service. `needs_factor` is
@@ -45,6 +56,10 @@ impl Rights {
             if let Some(s) = scope {
                 out.held.insert(name, s);
             }
+        }
+        for r in decision.rights().iter().filter(|r| action(r.action()).is_none()) {
+            let current = newest.is_none_or(|n| decision.capped(r, n).is_some());
+            if current { &mut out.plugins } else { &mut out.plugins_outdated }.insert(r.action().to_string());
         }
         out
     }
@@ -63,6 +78,26 @@ impl Rights {
     /// True if the action is held in this scope or a wider one.
     pub fn allows(&self, action: &str, scope: Scope) -> bool {
         self.held.get(action).is_some_and(|held| *held >= scope)
+    }
+
+    /// True if the request may use this action of a plugin.
+    pub fn allows_plugin(&self, action: &str) -> bool {
+        self.plugins.contains(action)
+    }
+
+    /// Every action of a plugin that it may use, for `GET /whoami`.
+    pub fn plugin_actions(&self) -> &BTreeSet<String> {
+        &self.plugins
+    }
+
+    /// The 403 for an action of a plugin that is not held.
+    pub fn refused_plugin(&self, name: &str) -> axum::response::Response {
+        let why = if self.plugins_outdated.contains(name) {
+            format!("a newer sign-in of yours came without the right {name}, or it was given only now; sign in again")
+        } else {
+            format!("the right {name} is missing: an administrator gives it to a role when they consent to the plugin")
+        };
+        crate::auth::error_response(&crate::auth::AuthError::Refused(why))
     }
 
     /// True if the person's roles have this dangerous action in the scope.
@@ -134,10 +169,16 @@ impl Caller {
     /// A further action of a route that depends on what is asked for.
     #[allow(clippy::result_large_err)]
     pub fn require(&self, action: &str) -> Result<(), axum::response::Response> {
-        if self.rights.allows(action, Scope::Own) {
+        self.require_in(action, Scope::Own)
+    }
+
+    /// The same in this scope.
+    #[allow(clippy::result_large_err)]
+    pub fn require_in(&self, action: &str, scope: Scope) -> Result<(), axum::response::Response> {
+        if self.rights.allows(action, scope) {
             return Ok(());
         }
-        Err(self.rights.refused(action, Scope::Own))
+        Err(self.rights.refused(action, scope))
     }
 }
 

@@ -71,6 +71,14 @@
           "koval-read"
         ],
         "text": "See what is in the image of the doctor"
+      },
+      {
+        "name": "doctor.report.read",
+        "scope": "own",
+        "suggest": [
+          "koval-read"
+        ],
+        "text": "Read what the doctor found in a build"
       }
     ],
     "routes": [
@@ -83,6 +91,34 @@
         "needs": [
           "doctor.tool.read"
         ]
+      },
+      {
+        "id": "report",
+        "method": "GET",
+        "path": "/report/{job}",
+        "answer": "result",
+        "select": "/report",
+        "needs": [
+          "doctor.report.read"
+        ],
+        "job_access": {
+          "param": "job",
+          "action": "job.read"
+        }
+      },
+      {
+        "id": "findings",
+        "method": "GET",
+        "path": "/report/{job}/findings",
+        "answer": "result",
+        "select": "/findings",
+        "needs": [
+          "doctor.report.read"
+        ],
+        "job_access": {
+          "param": "job",
+          "action": "job.read"
+        }
       }
     ]
   },
@@ -115,6 +151,102 @@
             "version"
           ]
         }
+      },
+      "report": {
+        "name": "File",
+        "plural": "Files of the build",
+        "key": [
+          "file"
+        ],
+        "fields": {
+          "file": {
+            "type": "text",
+            "name": "File"
+          },
+          "verdict": {
+            "type": "state",
+            "name": "Result",
+            "states": {
+              "fits": "good",
+              "needs_action": "bad",
+              "incomplete": "attention",
+              "not_read": "attention",
+              "left_out": "attention"
+            }
+          },
+          "instructions": {
+            "type": "number",
+            "name": "Instructions read"
+          },
+          "outside": {
+            "type": "number",
+            "name": "Missing in the processor"
+          },
+          "guarded": {
+            "type": "number",
+            "name": "Of these behind a proven test"
+          },
+          "unguarded": {
+            "type": "number",
+            "name": "Of these without a test"
+          },
+          "unknown": {
+            "type": "number",
+            "name": "Of these not known"
+          },
+          "listed": {
+            "type": "number",
+            "name": "Of these listed"
+          }
+        },
+        "hints": {
+          "title": "file",
+          "important": [
+            "verdict",
+            "outside"
+          ]
+        }
+      },
+      "finding": {
+        "name": "Instruction",
+        "plural": "Instructions that the processor lacks",
+        "key": [
+          "id"
+        ],
+        "fields": {
+          "id": {
+            "type": "text",
+            "name": "Number"
+          },
+          "file": {
+            "type": "text",
+            "name": "File"
+          },
+          "function": {
+            "type": "text",
+            "name": "Function"
+          },
+          "address": {
+            "type": "text",
+            "name": "Address"
+          },
+          "instruction": {
+            "type": "text",
+            "name": "Instruction"
+          },
+          "needs": {
+            "type": "texts",
+            "name": "Needs"
+          }
+        },
+        "hints": {
+          "title": "instruction",
+          "important": [
+            "file",
+            "function",
+            "needs"
+          ]
+        }
       }
     },
     "questions": {
@@ -128,6 +260,57 @@
         ],
         "sort": [
           "name"
+        ]
+      },
+      "report": {
+        "name": "What was found in a build",
+        "route": "report",
+        "gives": "many",
+        "thing": "report",
+        "inputs": {
+          "job": {
+            "type": "ref",
+            "to": "koval:job",
+            "required": true
+          }
+        },
+        "filter": [
+          "verdict"
+        ],
+        "search": [
+          "file"
+        ],
+        "sort": [
+          "file",
+          "outside"
+        ],
+        "then": [
+          "findings"
+        ]
+      },
+      "findings": {
+        "name": "Instructions that the processor lacks",
+        "route": "findings",
+        "gives": "many",
+        "thing": "finding",
+        "inputs": {
+          "job": {
+            "type": "ref",
+            "to": "koval:job",
+            "required": true
+          }
+        },
+        "filter": [
+          "file",
+          "needs"
+        ],
+        "search": [
+          "function",
+          "instruction"
+        ],
+        "sort": [
+          "file",
+          "function"
         ]
       }
     },

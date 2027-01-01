@@ -62,6 +62,8 @@ fn out(o: &Output) -> String {
     String::from_utf8(o.stdout.clone()).unwrap()
 }
 
+const JOB: &str = "11111111-2222-4333-8444-555555555555";
+
 fn digest() -> String {
     format!("sha384:{}", "ab".repeat(48))
 }
@@ -273,4 +275,67 @@ fn an_answer_that_says_nothing_of_root_changes_nothing() {
     api.list_jobs().unwrap();
     let _ = api.job_status(job);
     assert_eq!(count.load(Ordering::Relaxed), 4);
+}
+
+fn in_use() -> Value {
+    json!({"schema": 1, "plugins": [
+        {"id": "doctor", "version": "0.1.0", "digest": digest(), "kind": "scanner", "publisher": "acme", "name": "D", "summary": "S", "license": "MIT", "routes": [
+            {"id": "report", "method": "GET", "path": "/plugins/doctor/api/report/{job}", "own": true, "all": true, "job": "job", "filter": [], "required_filter": [], "search": false, "sort": []},
+            {"id": "evil", "method": "GET", "path": "/plugins/../admin/tokens", "own": true, "all": false, "filter": [], "required_filter": [], "search": false, "sort": []}]},
+        {"id": "swarog", "version": "0.1.0", "digest": digest(), "kind": "compiler-pass", "publisher": "acme", "name": "S", "summary": "S", "license": "MIT", "routes": [
+            {"id": "instructions", "method": "GET", "path": "/plugins/swarog/api/instructions", "own": true, "all": false, "filter": ["cpu", "llvm"], "required_filter": ["cpu"], "search": true, "sort": ["id"]}]}]})
+}
+
+/// What may be called comes from the server; nothing here knows a plugin.
+#[test]
+fn a_plugin_is_asked_by_the_name_of_its_address() {
+    let answer = json!({"schema": 1, "type": "plugin_answer", "plugin": {"id": "doctor", "version": "0.1.0", "digest": digest()}, "route": "report", "job": JOB, "complete": true,
+        "items": [{"file": "prog\u{1b}[2J", "verdict": "fits"}], "total": 3, "next": 1});
+    let (s, asked) = server(vec![("GET /plugins/doctor", "200 OK", answer.clone()), ("GET /plugins/swarog", "200 OK", answer.clone()), ("GET /admin/plugins/doctor", "200 OK", answer), ("GET /plugins", "200 OK", in_use())]);
+    let list = out(&koval(&["plugin", "call"], &s, "en"));
+    assert!(list.contains("koval plugin call doctor report JOB") && list.contains("needs --filter for: cpu"), "{list}");
+    let said = out(&koval(&["plugin", "call", "doctor", "report", JOB], &s, "en"));
+    assert!(said.contains("The plugin doctor 0.1.0 says:") && said.contains("fits") && said.contains("--after 1") && !said.contains('\u{1b}'), "{said}");
+    assert!(out(&koval(&["plugin", "call", "doctor", "report", JOB], &s, "pl")).contains("doctor 0.1.0"));
+    let json: Value = serde_json::from_str(&out(&koval(&["--json", "plugin", "call", "doctor", "report", JOB, "--all"], &s, "pl"))).unwrap();
+    assert_eq!((&json["schema"], &json["type"], &json["items"][0]["verdict"], &json["next"]), (&json!(1), &json!("plugin_answer"), &json!("fits"), &json!(1)));
+    out(&koval(&["plugin", "call", "swarog", "instructions", "--filter", "cpu=x86-64", "--filter", "llvm=19", "--search", "a b", "--sort", "-id", "--limit", "5", "--after", "10"], &s, "en"));
+    let lines: Vec<String> = asked.lock().unwrap().iter().map(|a| a.0.clone()).filter(|l| !l.ends_with(" /plugins")).collect();
+    assert_eq!(lines, [
+        format!("GET /plugins/doctor/api/report/{JOB}"),
+        format!("GET /plugins/doctor/api/report/{JOB}"),
+        format!("GET /admin/plugins/doctor/api/report/{JOB}"),
+        "GET /plugins/swarog/api/instructions?filter=cpu%3Ax86-64&filter=llvm%3A19&search=a+b&sort=-id&limit=5&after=10".to_string(),
+    ]);
+}
+
+#[test]
+fn a_wrong_call_asks_the_server_for_nothing_else() {
+    let (s, asked) = server(vec![("GET /plugins", "200 OK", in_use())]);
+    for (args, code) in [
+        (&["doctor", "report"][..], 2),
+        (&["doctor", "report", "../../tokens"], 2),
+        (&["swarog", "instructions", JOB], 2),
+        (&["swarog", "instructions", "--filter", "cpu"], 2),
+        (&["doctor", "evil"], 10),
+        (&["doctor", "nothing"], 7),
+        (&["nobody"], 7),
+        (&["nobody", "report"], 7),
+        (&["--search", "x"], 2),
+    ] {
+        let o = koval(&[&["plugin", "call"], args].concat(), &s, "en");
+        assert_eq!(o.status.code(), Some(code), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    }
+    assert!(asked.lock().unwrap().iter().all(|a| a.0 == "GET /plugins"), "{asked:?}");
+}
+
+/// What the plugin is to blame for does not get better by asking again.
+#[test]
+fn an_error_of_the_plugin_is_no_fault_to_wait_for() {
+    for (status, code) in [("502 Bad Gateway", "KV-X0001"), ("501 Not Implemented", "KV-X0002")] {
+        let (s, _) = server(vec![("GET /plugins/swarog", status, json!({"schema": 1, "code": code, "message": "no", "plugin": "swarog"})), ("GET /plugins", "200 OK", in_use())]);
+        let o = koval(&["--json", "plugin", "call", "swarog", "instructions", "--filter", "cpu=x"], &s, "en");
+        let v: Value = serde_json::from_slice(&o.stdout).unwrap_or_else(|_| serde_json::from_slice(&o.stderr).unwrap());
+        assert_eq!((o.status.code(), &v["code"], &v["retryable"]), (Some(2), &json!(code), &json!(false)), "{v}");
+    }
 }

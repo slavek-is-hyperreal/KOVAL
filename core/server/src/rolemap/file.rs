@@ -14,8 +14,9 @@ const MAX_TEXT: usize = 2048;
 pub(super) const MAX_SUBJECT: usize = 255;
 const MAX_ROLE_NAME: usize = 64;
 
-/// The actions of the installed plugins, each with the bundles it was granted
-/// to when the plugin was authorized.
+/// The actions that enabled plugins declare, each with the bundles it was
+/// granted to when the plugin was authorized; none: only roles of the file's own
+/// can give it.
 pub type PluginActions = BTreeMap<String, Vec<Bundle>>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -390,7 +391,7 @@ fn allow(at: &At, plugins: &PluginActions, warnings: &mut Vec<Text>) -> Result<A
     }
     if !plugins.contains_key(name) {
         let (line, action) = (at.node.line, shown(name));
-        warnings.push(text!("line {line}: {action} is an action of no installed plugin; it gives nothing", line, action));
+        warnings.push(text!("line {line}: {action} is no action of KOVAL itself. It counts only while a plugin that has it is enabled", line, action));
     }
     Ok(Allow::Plugin(name.to_string()))
 }

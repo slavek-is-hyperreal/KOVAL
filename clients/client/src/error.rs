@@ -59,7 +59,8 @@ impl ExitCode {
 }
 
 /// Stable error codes. Families: U usage, A auth, P policy, G Guard, N not-found,
-/// B build, I infra, R rate-limit, V verification, C cancellation.
+/// B build, I infra, R rate-limit, V verification, C cancellation, X the
+/// interface of a plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
     UsageGeneric,
@@ -112,6 +113,8 @@ pub enum ErrorCode {
     LogProofInvalid,
     BundleMalformed,
     NoTrustedKeys,
+    PluginAnswer,
+    PluginNotYet,
 }
 
 /// Static catalogue entry, used by `koval explain` and `koval schema`.
@@ -250,6 +253,11 @@ const CATALOG: &[(ErrorCode, CodeInfo)] = &[
     (ErrorCode::NoTrustedKeys, CodeInfo { code: "KV-V0008", name: "no_trusted_keys", exit: ExitCode::Usage,
         summary: "No public keys to verify against: no --keys file was given and none could be fetched from the server.",
         hint: "Pass --keys <file> (a saved GET /keys document) or configure the server URL and use --fetch-keys." }),
+    (ErrorCode::PluginAnswer, CodeInfo { code: "KV-X0001", name: "plugin_answer", exit: ExitCode::Usage,
+        summary: "A plugin in use on the server has no answer at this address that KOVAL can give: its file is no JSON or too large, or the recorded result has no such part (HTTP 502).",
+        hint: "Asking again does not help. The server's own messages say more; the fault is the plugin's: tell its publisher." }),
+    (ErrorCode::PluginNotYet, CodeInfo { code: "KV-X0002", name: "plugin_not_yet", exit: ExitCode::Usage,
+        summary: "This address runs the plugin for one question, which this version of KOVAL does not do yet (HTTP 501).", hint: "See what can be asked: koval plugin call <plugin>." }),
 ];
 
 impl ErrorCode {

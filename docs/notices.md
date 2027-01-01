@@ -17,7 +17,7 @@ koval admin notices set waiting daily   # another way for one reason
 | `guard` | A known vulnerability, with a repair, in what the server itself runs | `now` |
 | `server` | The event log cannot be written, the disk is nearly full, there are no signing keys, no language can be built | `now` |
 | `factors` | Your phone code was switched off after ten wrong ones, a second factor of yours was added or removed; an administrator was blocked or lost one | `now` |
-| `reading` | An administrator has read more than 50 different programs and job logs of others within an hour | `now` |
+| `reading` | An administrator has read more than 50 different programs, job logs and results of plugins of others within an hour | `now` |
 | `access` | Somebody asks for access: at once for whoever made the invitation, in the summary for the others | `invited` |
 | `disowned` | Somebody said "I did not ask for this" of an act | `now` |
 | `refused` | 100 or more refused sign-ins within an hour | `daily` |
