@@ -4,6 +4,7 @@
 
 use crate::render::{table, Output, Painter};
 use clap::{Args, Subcommand};
+use koval_client::client::GuardParts;
 use koval_client::error::{ErrorCode, KovalError};
 use koval_client::lang::plain::shell_word;
 use koval_client::text::one_line;
@@ -30,6 +31,13 @@ pub enum GuardSubcommands {
         /// Also those that are over
         #[arg(long)]
         closed: bool,
+    },
+    /// Every part of a build that Guard found, with where it comes from; what is known about them stands in `koval job status`
+    Parts {
+        job_id: String,
+        /// Look among the jobs of every user, not only your own (administrators)
+        #[arg(long)]
+        all: bool,
     },
     /// Accept one advisory for one version of one package in one program, until a day at most 90 days ahead. Needs the right guard.allow
     Allow {
@@ -78,6 +86,7 @@ pub enum Said {
     Status(Box<GuardStatus>),
     Check { project: String, git_ref: String, commit: String, report: Box<GuardReport> },
     Alerts(Vec<GuardAlert>),
+    Parts(Box<GuardParts>),
     Allowed(GuardException),
     Exceptions(Vec<GuardException>),
     Ended(i64),
@@ -99,6 +108,7 @@ pub fn run(api: ApiClient, command: GuardSubcommands) -> Result<Said, KovalError
             Said::Check { project: plan.project, git_ref: plan.git_ref, commit: plan.commit, report: Box::new(report) }
         }
         GuardSubcommands::Alerts { all, closed } => Said::Alerts(api.of_everybody(all).guard_alerts(closed)?),
+        GuardSubcommands::Parts { job_id, all } => Said::Parts(Box::new(api.of_everybody(all).guard_parts(&job_id)?)),
         GuardSubcommands::Allow { project, advisory, part, until, reason, package, binary, all } => {
             let (component, version) = part.rsplit_once('@').filter(|(n, v)| !n.is_empty() && !v.is_empty()).ok_or_else(|| {
                 KovalError::new(ErrorCode::UsageGeneric, text!("--part needs a name and a version, such as fips204@0.5.1"))
@@ -120,6 +130,7 @@ impl Said {
             Said::Status(_) => "guard_status",
             Said::Check { .. } => "guard_check",
             Said::Alerts(_) => "guard_alerts",
+            Said::Parts(_) => "guard_parts",
             Said::Allowed(_) => "guard_exception",
             Said::Exceptions(_) => "guard_exceptions",
             Said::Ended(_) => "guard_exception_ended",
@@ -132,6 +143,7 @@ impl Said {
             Said::Status(s) => json!(s),
             Said::Check { project, git_ref, commit, report } => json!({ "project": project, "git_ref": git_ref, "commit": commit, "guard": report }),
             Said::Alerts(v) => json!({ "count": v.len(), "alerts": v }),
+            Said::Parts(x) => json!(x),
             Said::Allowed(e) => json!(e),
             Said::Exceptions(v) => json!({ "count": v.len(), "exceptions": v }),
             Said::Ended(id) => json!({ "id": id }),
@@ -154,6 +166,7 @@ impl Said {
             }
             Said::Alerts(v) if v.is_empty() => tr!("No alerts. Only published advisories for identified parts are found.\n"),
             Said::Alerts(v) => v.iter().map(|a| alert(a, p)).collect(),
+            Said::Parts(x) => parts(x, p),
             Said::Allowed(e) => tr!("Allowed until {until}: {advisory} for {part} in {program}. This repairs nothing.\nTo end it: koval guard disallow {id}\n", until = one_line(&e.until), advisory = one_line(&e.advisory), part = one_line(&format!("{} {}", e.component, e.version)), program = program(&e.program), id = e.id),
             Said::Exceptions(v) if v.is_empty() => tr!("Nothing is allowed.\n"),
             Said::Exceptions(v) => {
@@ -178,6 +191,15 @@ impl Said {
             Said::Ended(id) => tr!("Exception {id} is over: the next build is judged without it.\n", id),
         }
     }
+}
+
+/// All of them; nothing here says that one is good.
+fn parts(x: &GuardParts, p: Painter) -> String {
+    let mut out = report_human(&x.guard, p);
+    let Some(all) = &x.components else { return out + &tr!("The server kept no list of the parts of this build.\n") };
+    out += &tr!("Parts that Guard found: {count}\n", count = all.len());
+    let rows = all.iter().map(|c| vec![c.name.clone(), c.version.clone().unwrap_or_default(), c.origin().show(koval_client::lang::current()), if c.tests_only { word!("only for tests").to_string() } else { String::new() }]).collect();
+    out + &table(&[word!("PART"), word!("VERSION"), word!("FROM"), word!("NOTE")], rows, &[60, 40, 90, 0], p, |_, c| c.to_string())
 }
 
 fn program(g: &GuardProgram) -> String {

@@ -110,6 +110,9 @@ pub fn unseen_human(u: &UnseenNotices, p: Painter) -> String {
         if more > 0 && n.reason != "refused" {
             out += &format!("    {}\n", tr!("and {more} more", more));
         }
+        if n.reason == "access" {
+            out += &format!("    {}\n", tr!("Who it is, and the line for the role file: koval admin access requests"));
+        }
     }
     out
 }

@@ -4,6 +4,248 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#: clients/cli/src/access.rs
+msgid "cannot read the invitation password from {file}: {io}"
+msgstr "nie da się odczytać hasła zaproszenia z {file}: {io}"
+
+#: clients/cli/src/access.rs
+msgid "{file} does not hold an invitation password: one line of text"
+msgstr "{file} nie zawiera hasła zaproszenia: jednego wiersza tekstu"
+
+#: clients/cli/src/access.rs
+msgid "no invitation password was given; nothing was sent"
+msgstr "nie podano hasła zaproszenia; nic nie wysłano"
+
+#: clients/cli/src/access.rs
+msgid "It is not known whether the request was made. Look before you try again: koval access"
+msgstr "Nie wiadomo, czy prośba została przyjęta. Zanim spróbujesz ponownie, sprawdź: koval access"
+
+#: clients/cli/src/access.rs
+msgid "Your number, and whether a request of yours waits: koval access"
+msgstr "Twój numer i to, czy czeka twoja prośba: koval access"
+
+#: clients/cli/src/access.rs
+msgid "Your number here: {number}"
+msgstr "Twój numer tutaj: {number}"
+
+#: clients/cli/src/access.rs
+msgid "The password comes from an administrator of this server and works once. It gives no right: the administrators see your request and decide."
+msgstr "Hasło dostajesz od administratora tego serwera i działa raz. Nie daje żadnego prawa: administratorzy zobaczą twoją prośbę i zdecydują."
+
+#: clients/cli/src/access.rs
+msgid "Invitation password:"
+msgstr "Hasło zaproszenia:"
+
+#: clients/cli/src/access.rs
+msgid "there is no open request with the number {id}"
+msgstr "nie ma otwartej prośby o numerze {id}"
+
+#: clients/cli/src/access.rs
+msgid "The open ones: koval admin access requests"
+msgstr "Otwarte prośby: koval admin access requests"
+
+#: clients/cli/src/access.rs
+msgid "Perhaps it was made and nobody has seen its password. Look, and withdraw it: koval admin access invitations"
+msgstr "Może zaproszenie powstało, a nikt nie widział jego hasła. Sprawdź i wycofaj je: koval admin access invitations"
+
+#: clients/cli/src/access.rs
+msgid "there is no open invitation with the number {id}"
+msgstr "nie ma otwartego zaproszenia o numerze {id}"
+
+#: clients/cli/src/access.rs
+msgid "All of them: koval admin access invitations"
+msgstr "Wszystkie: koval admin access invitations"
+
+#: clients/cli/src/access.rs clients/cli/src/guard.rs
+msgid "open"
+msgstr "otwarty"
+
+#: clients/cli/src/access.rs
+msgid "used"
+msgstr "użyte"
+
+#: clients/cli/src/access.rs
+msgid "withdrawn"
+msgstr "wycofane"
+
+#: clients/cli/src/access.rs
+msgid "too old"
+msgstr "za stare"
+
+#: clients/cli/src/access.rs
+msgid ""
+"Your request waits for the administrators; the password is used up. KOVAL does not tell you how they decide.\n"
+"Later: koval login, then koval access\n"
+msgstr ""
+"Twoja prośba czeka na administratorów, a hasło jest zużyte. KOVAL nie powie ci, jak zdecydują.\n"
+"Później: koval login, a potem koval access\n"
+
+#: clients/cli/src/access.rs
+msgid "Request {id} is put away. It gave no role, and the person was not told. Whoever has none yet needs a new invitation to ask again.\n"
+msgstr "Prośba {id} jest odłożona. Nie dało to żadnej roli, a ta osoba nie dostała wiadomości. Kto nie ma jeszcze roli, potrzebuje nowego zaproszenia, żeby poprosić znowu.\n"
+
+#: clients/cli/src/access.rs
+msgid ""
+"Invitation {id}, for one person, until {until}:\n"
+"\n"
+"    {password}\n"
+"\n"
+"It is shown only now. Give it to that person and to nobody else. They sign in here, in the panel or with: koval access request\n"
+"It gives no right: it only lets them ask, and you see the request.\n"
+msgstr ""
+"Zaproszenie {id}, dla jednej osoby, do {until}:\n"
+"\n"
+"    {password}\n"
+"\n"
+"Widać je tylko teraz. Daj je tej osobie i nikomu innemu. Loguje się ona tutaj, w panelu albo poleceniem: koval access request\n"
+"Nie daje żadnego prawa: pozwala tylko poprosić, a ty zobaczysz prośbę.\n"
+
+#: clients/cli/src/access.rs
+msgid "There are no invitations. Make one: koval admin access invite --label NAME\n"
+msgstr "Nie ma zaproszeń. Nowe: koval admin access invite --label NAZWA\n"
+
+#: clients/cli/src/access.rs
+msgid "typed again after it was used: others may know it"
+msgstr "wpisane ponownie po użyciu: mogą je znać inni"
+
+#: clients/cli/src/access.rs
+msgid "used {when}"
+msgstr "użyte {when}"
+
+#: clients/cli/src/access.rs clients/cli/src/adminplugin.rs clients/cli/src/render.rs
+msgid "STATE"
+msgstr "STAN"
+
+#: clients/cli/src/access.rs
+msgid "FOR WHOM"
+msgstr "DLA KOGO"
+
+#: clients/cli/src/access.rs
+msgid "BY ACCOUNT"
+msgstr "KONTO"
+
+#: clients/cli/src/access.rs clients/cli/src/guard.rs
+msgid "UNTIL"
+msgstr "DO"
+
+#: clients/cli/src/access.rs clients/cli/src/guard.rs clients/cli/src/notices.rs clients/cli/src/render.rs
+msgid "NOTE"
+msgstr "UWAGA"
+
+#: clients/cli/src/access.rs
+msgid "Invitation {id} is withdrawn: its password works no more.\n"
+msgstr "Zaproszenie {id} jest wycofane: jego hasło już nie działa.\n"
+
+#: clients/cli/src/access.rs
+msgid ""
+"Your number: {number}\n"
+"Provider:    {issuer}\n"
+msgstr ""
+"Twój numer: {number}\n"
+"Dostawca:   {issuer}\n"
+
+#: clients/cli/src/access.rs
+msgid "You have a role here. What you may do: see your administrator, or just try.\n"
+msgstr "Masz tu rolę. Co wolno ci robić, powie administrator; możesz też po prostu spróbować.\n"
+
+#: clients/cli/src/access.rs
+msgid "You have no role here. Your request of {when} waits for the administrators.\n"
+msgstr "Nie masz tu roli. Twoja prośba z {when} czeka na administratorów.\n"
+
+#: clients/cli/src/access.rs
+msgid ""
+"You have no role here, and no request of yours waits.\n"
+"The number is what an administrator needs to give you one; it is no secret.\n"
+"Do you have an invitation password? Then: koval access request\n"
+msgstr ""
+"Nie masz tu roli i żadna twoja prośba nie czeka.\n"
+"Ten numer jest potrzebny administratorowi, żeby dać ci rolę; nie jest tajny.\n"
+"Masz hasło zaproszenia? Wtedy: koval access request\n"
+
+#: clients/cli/src/access.rs clients/cli/src/adminroot.rs clients/cli/src/notices.rs
+msgid "Note:"
+msgstr "Uwaga:"
+
+#: clients/cli/src/access.rs
+msgid "KOVAL gives no role by itself. Root writes the line with a role into the role file on the server and loads it (docs/roles.md). A server without a role file takes roles from the identity provider: give it there."
+msgstr "KOVAL sam nie daje żadnej roli. Root wpisuje ten wiersz z rolą do pliku ról na serwerze i wczytuje plik (docs/roles.md). Serwer bez pliku ról bierze role od dostawcy tożsamości: wtedy nadaj ją tam."
+
+#: clients/cli/src/access.rs
+msgid "Nobody asks for access.\n"
+msgstr "Nikt nie prosi o dostęp.\n"
+
+#: clients/cli/src/access.rs clients/cli/src/eventlog.rs
+msgid "Warning:"
+msgstr "Uwaga:"
+
+#: clients/cli/src/access.rs
+msgid "a letter about a request could not be sent: {why}"
+msgstr "nie udało się wysłać listu o prośbie: {why}"
+
+#: clients/cli/src/access.rs
+msgid "none"
+msgstr "brak"
+
+#: clients/cli/src/access.rs
+msgid "Request {id}, {when}"
+msgstr "Prośba {id}, {when}"
+
+#: clients/cli/src/access.rs
+msgid ""
+"  Number:     {number}\n"
+"  Provider:   {issuer}\n"
+msgstr ""
+"  Numer:       {number}\n"
+"  Dostawca:    {issuer}\n"
+
+#: clients/cli/src/access.rs
+msgid "the provider says that it checked the address"
+msgstr "dostawca mówi, że sprawdził adres"
+
+#: clients/cli/src/access.rs
+msgid "the address is NOT checked"
+msgstr "adres NIE jest sprawdzony"
+
+#: clients/cli/src/access.rs
+msgid "  Says to be: {name}, {email} ({vouched}). Anybody can type a name.\n"
+msgstr "  Podaje się za: {name}, {email} ({vouched}). Nazwę każdy może wpisać dowolną.\n"
+
+#: clients/cli/src/access.rs
+msgid "  Invitation: {invitation}{label}, made by account {by}\n"
+msgstr "  Zaproszenie: {invitation}{label}, zrobione przez konto {by}\n"
+
+#: clients/cli/src/access.rs
+msgid "  Mail:       sent\n"
+msgstr "  List:        wysłany\n"
+
+#: clients/cli/src/access.rs
+msgid "  Mail:       waits to be sent\n"
+msgstr "  List:        czeka na wysłanie\n"
+
+#: clients/cli/src/access.rs
+msgid "  Mail:       could NOT be sent\n"
+msgstr "  List:        NIE udało się wysłać\n"
+
+#: clients/cli/src/access.rs
+msgid "  Mail:       none, this server has no mail server\n"
+msgstr "  List:        brak, ten serwer nie ma serwera poczty\n"
+
+#: clients/cli/src/access.rs
+msgid "  Mail:       none yet\n"
+msgstr "  List:        jeszcze żadnego\n"
+
+#: clients/cli/src/access.rs
+msgid ""
+"  For \"people\" in the role file; write a role into the empty brackets:\n"
+"    {entry}\n"
+"  Dealt with: koval admin access close {id}\n"
+"\n"
+msgstr ""
+"  Do \"people\" w pliku ról; w puste nawiasy wpisz rolę:\n"
+"    {entry}\n"
+"  Gdy załatwione: koval admin access close {id}\n"
+"\n"
+
 #: clients/cli/src/adminplugin.rs
 msgid "a digest is sha384: and 96 hex digits, as koval admin plugin list shows it"
 msgstr "skrót to sha384: i 96 cyfr szesnastkowych, tak jak pokazuje go koval admin plugin list"
@@ -82,13 +324,9 @@ msgstr "Wyłączono: {digest}. Trwające budowania skończą się jeszcze z nią
 msgid "There are no plugins on the server."
 msgstr "Na serwerze nie ma wtyczek."
 
-#: clients/cli/src/adminplugin.rs
+#: clients/cli/src/adminplugin.rs clients/cli/src/guard.rs
 msgid "VERSION"
 msgstr "WERSJA"
-
-#: clients/cli/src/adminplugin.rs clients/cli/src/render.rs
-msgid "STATE"
-msgstr "STAN"
 
 #: clients/cli/src/adminplugin.rs clients/cli/src/render.rs
 msgid "KIND"
@@ -225,10 +463,6 @@ msgstr "  ... i jeszcze {count} rodzaju {kind}"
 #: clients/cli/src/adminplugin.rs
 msgid "Builds it took part in (at most 200): {count}"
 msgstr "Budowania, w których brała udział (najwyżej 200): {count}"
-
-#: clients/cli/src/adminroot.rs clients/cli/src/notices.rs
-msgid "Note:"
-msgstr "Uwaga:"
 
 #: clients/cli/src/adminroot.rs
 msgid "this is shown again until you read it with the administrator's part open: koval unlock, then koval admin root. So nobody who only has your sign-in can hide it from you."
@@ -735,10 +969,6 @@ msgid "the server gave the same page of the log again"
 msgstr "serwer podał drugi raz tę samą stronę dziennika"
 
 #: clients/cli/src/eventlog.rs
-msgid "Warning:"
-msgstr "Uwaga:"
-
-#: clients/cli/src/eventlog.rs
 msgid "this was done, but the server could not write it into its event log. Tell an administrator of the server (docs/log.md)."
 msgstr "wykonano, ale serwer nie mógł zapisać tego w dzienniku zdarzeń. Powiedz administratorowi serwera (docs/log.md)."
 
@@ -851,10 +1081,6 @@ msgid "PROGRAM"
 msgstr "PROGRAM"
 
 #: clients/cli/src/guard.rs
-msgid "UNTIL"
-msgstr "DO"
-
-#: clients/cli/src/guard.rs
 msgid "FOR"
 msgstr "DLA"
 
@@ -865,6 +1091,22 @@ msgstr "DLACZEGO"
 #: clients/cli/src/guard.rs
 msgid "Exception {id} is over: the next build is judged without it.\n"
 msgstr "Wyjątek {id} jest zakończony: następne budowanie będzie oceniane bez niego.\n"
+
+#: clients/cli/src/guard.rs
+msgid "The server kept no list of the parts of this build.\n"
+msgstr "Serwer nie ma listy części tego budowania.\n"
+
+#: clients/cli/src/guard.rs
+msgid "Parts that Guard found: {count}\n"
+msgstr "Części znalezione przez Guarda: {count}\n"
+
+#: clients/cli/src/guard.rs
+msgid "only for tests"
+msgstr "tylko do testów"
+
+#: clients/cli/src/guard.rs
+msgid "FROM"
+msgstr "SKĄD"
 
 #: clients/cli/src/guard.rs
 msgid "critical"
@@ -1085,10 +1327,6 @@ msgstr "To jest naprawione w {versions}. Nie jest znana wersja, która kończy w
 #: clients/cli/src/guard.rs
 msgid "No repaired version yet."
 msgstr "Nie ma jeszcze poprawionej wersji."
-
-#: clients/cli/src/guard.rs
-msgid "open"
-msgstr "otwarty"
 
 #: clients/cli/src/guard.rs
 msgid "over: a newer build no longer has it"
@@ -1757,6 +1995,10 @@ msgid "and {more} more"
 msgstr "i jeszcze {more}"
 
 #: clients/cli/src/notices.rs
+msgid "Who it is, and the line for the role file: koval admin access requests"
+msgstr "Kto to jest i wiersz do pliku ról: koval admin access requests"
+
+#: clients/cli/src/notices.rs
 msgid "at first: {way}"
 msgstr "na początku: {way}"
 
@@ -1771,10 +2013,6 @@ msgstr "SPOSÓB"
 #: clients/cli/src/notices.rs
 msgid "WHAT"
 msgstr "CO"
-
-#: clients/cli/src/notices.rs clients/cli/src/render.rs
-msgid "NOTE"
-msgstr "UWAGA"
 
 #: clients/cli/src/notices.rs
 msgid "The server sends no mail: all of it stands only here and in the panel.\n"
@@ -3511,6 +3749,18 @@ msgid "End a code or pass of yours, and the build it made"
 msgstr "Zakończ swój kod albo przepustkę i budowanie, które z niej powstało"
 
 #: koval --help
+msgid "You are signed in and have no role here: your number, and a request with the invitation password of an administrator"
+msgstr "Jesteś zalogowany i nie masz tu roli: twój numer i prośba z hasłem zaproszenia od administratora"
+
+#: koval --help
+msgid "Ask for a role with the invitation password that an administrator gave you. It is asked for at the terminal and works once"
+msgstr "Poproś o rolę hasłem zaproszenia, które dał ci administrator. Polecenie pyta o nie w terminalu; hasło działa raz"
+
+#: koval --help
+msgid "File that holds the password (one line); - reads it from standard input"
+msgstr "Plik z hasłem (jeden wiersz); - czyta je ze standardowego wejścia"
+
+#: koval --help
 msgid "This computer as your second factor"
 msgstr "Ten komputer jako Twój drugi składnik"
 
@@ -3863,6 +4113,10 @@ msgid "Also those that are over"
 msgstr "Także te zakończone"
 
 #: koval --help
+msgid "Every part of a build that Guard found, with where it comes from; what is known about them stands in `koval job status`"
+msgstr "Wszystkie części budowania znalezione przez Guarda i skąd pochodzą; co o nich wiadomo, pokazuje `koval job status`"
+
+#: koval --help
 msgid "Accept one advisory for one version of one package in one program, until a day at most 90 days ahead. Needs the right guard.allow"
 msgstr "Zgódź się na jedno ostrzeżenie dla jednej wersji jednego pakietu w jednym programie, najdłużej na 90 dni. Wymaga uprawnienia guard.allow"
 
@@ -4013,6 +4267,38 @@ msgstr "Podpisany plik"
 #: koval --help
 msgid "Ask to revoke a publisher for good: every plugin of theirs is blocked"
 msgstr "Poproś o unieważnienie wydawcy na stałe: każda jego wtyczka zostanie zablokowana"
+
+#: koval --help
+msgid "Who asks for a role here, and the invitation passwords with which people may ask"
+msgstr "Kto prosi tu o rolę i hasła zaproszeń, którymi można o nią poprosić"
+
+#: koval --help
+msgid "Who asks for a role, each with the line for the role file. KOVAL gives no role by itself"
+msgstr "Kto prosi o rolę, przy każdym wiersz do pliku ról. KOVAL sam nie daje żadnej roli"
+
+#: koval --help
+msgid "In --json also the name and the address, which a stranger typed"
+msgstr "W --json także nazwa i adres, które wpisał ktoś obcy"
+
+#: koval --help
+msgid "Put a request away. It gives nothing, and the person is not told"
+msgstr "Odłóż prośbę. Nic to nie daje, a ta osoba nie dostaje wiadomości"
+
+#: koval --help
+msgid "Make an invitation password for one person, good once within seven days. It is shown this one time"
+msgstr "Zrób hasło zaproszenia dla jednej osoby, ważne raz w ciągu siedmiu dni. Widać je tylko ten jeden raz"
+
+#: koval --help
+msgid "Whom it is for; the other administrators see it"
+msgstr "Dla kogo jest; widzą to inni administratorzy"
+
+#: koval --help
+msgid "The invitations of everybody, without their passwords"
+msgstr "Zaproszenia wszystkich administratorów, bez haseł"
+
+#: koval --help
+msgid "End an open invitation: its password works no more"
+msgstr "Zakończ otwarte zaproszenie: jego hasło przestaje działać"
 
 #: koval --help
 msgid "What root did on the server itself, past the administrators, and you have not seen yet"

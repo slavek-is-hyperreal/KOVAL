@@ -11,6 +11,7 @@ use koval_client::{text, tr, ApiClient, Config};
 use std::io::IsTerminal;
 use std::time::{Duration, Instant};
 
+mod access;
 mod approve;
 mod archive;
 mod computer;
@@ -78,6 +79,8 @@ enum Commands {
         #[arg(long, value_name = "ID", conflicts_with_all = ["project", "git_ref"])]
         withdraw: Option<i64>,
     },
+    /// You are signed in and have no role here: your number, and a request with the invitation password of an administrator
+    Access(access::AccessArgs),
     /// This computer as your second factor
     Computer(computer::ComputerArgs),
     /// Your phone's six digits as your second factor, for the panel
@@ -1160,26 +1163,30 @@ fn login(agent: bool, config: &mut Config, accept_new: bool) -> Result<Output, K
 /// The signing secret of a webhook: one line of a file or of standard input.
 /// What it holds is never repeated in a message.
 fn webhook_secret(file: Option<&str>, argument: Option<String>) -> Result<String, KovalError> {
-    use std::io::Read;
     const LONGEST: u64 = 4096;
     let Some(file) = file else {
         eprintln!("{}", tr!("Warning: a secret on the command line can be seen by other users of this computer and stays in the shell's history. Use --secret-file <FILE>, or --secret-file - for standard input."));
         return Ok(argument.unwrap_or_default());
     };
+    let secret = line_of(file, LONGEST).map_err(|io| KovalError::new(ErrorCode::LocalIo, text!("cannot read the webhook secret from {file}: {io}", file, io = lang::io(&io))))?;
+    secret.ok_or_else(|| {
+        KovalError::new(ErrorCode::LocalIo, text!("{file} does not hold a webhook secret: one line of text, at most {longest} bytes", file, longest = LONGEST)).with_hint(text!("Make one with: openssl rand -hex 32 > secret.txt"))
+    })
+}
+
+/// The one line of a file, or of standard input (`-`), without its end. `None`:
+/// it holds something else.
+fn line_of(file: &str, longest: u64) -> std::io::Result<Option<String>> {
+    use std::io::Read;
     let mut bytes = Vec::new();
-    let read = match file {
-        "-" => std::io::stdin().lock().take(LONGEST + 1).read_to_end(&mut bytes),
-        path => std::fs::File::open(path).and_then(|f| f.take(LONGEST + 1).read_to_end(&mut bytes)),
+    match file {
+        "-" => std::io::stdin().lock().take(longest + 1).read_to_end(&mut bytes)?,
+        path => std::fs::File::open(path).and_then(|f| f.take(longest + 1).read_to_end(&mut bytes))?,
     };
-    read.map_err(|e| KovalError::new(ErrorCode::LocalIo, text!("cannot read the webhook secret from {file}: {io}", file, io = lang::io(&e))))?;
-    let too_long = bytes.len() as u64 > LONGEST;
-    let secret = String::from_utf8(bytes).unwrap_or_default();
-    let secret = secret.strip_suffix('\n').map(|s| s.strip_suffix('\r').unwrap_or(s)).unwrap_or(&secret);
-    if too_long || secret.is_empty() || secret.contains(['\n', '\r']) {
-        return Err(KovalError::new(ErrorCode::LocalIo, text!("{file} does not hold a webhook secret: one line of text, at most {longest} bytes", file, longest = LONGEST))
-            .with_hint(text!("Make one with: openssl rand -hex 32 > secret.txt")));
-    }
-    Ok(secret.to_string())
+    let too_long = bytes.len() as u64 > longest;
+    let text = String::from_utf8(bytes).unwrap_or_default();
+    let line = text.strip_suffix('\n').map(|s| s.strip_suffix('\r').unwrap_or(s)).unwrap_or(&text);
+    Ok((!too_long && !line.is_empty() && !line.contains(['\n', '\r'])).then(|| line.to_string()))
 }
 
 /// Default pinned key file: `trusted-keys.json` next to the config file.
@@ -1368,6 +1375,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
         }
         Commands::Unlock { read_only } => helper::unlock(&config, &unsigned(&config, &tokens)?, &client(&config, &tokens)?, agent, read_only).map_err(tty::pass_on_interrupt)?,
         Commands::Approve(a) => approve::approve(&config, &client(&config, &tokens)?, unsigned(&config, &tokens)?, agent, a).map_err(tty::pass_on_interrupt)?,
+        Commands::Access(a) => access::run(&client(&config, &tokens)?, agent, a.command)?,
         Commands::Act(a) => approve::act(&client(&config, &tokens)?, &unsigned(&config, &tokens)?, a.command)?,
         Commands::Lock => helper::lock(&config, client(&config, &tokens).ok().as_ref())?,
         Commands::Computer(c) => computer::run(&config, &client(&config, &tokens)?, agent, c.command)?,
@@ -1463,6 +1471,7 @@ fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
         }
         Commands::Admin(a) => match a.command {
             adminplugin::AdminSubcommands::Plugin(p) => adminplugin::run(client(&config, &tokens)?, p.command)?,
+            adminplugin::AdminSubcommands::Access(a) => access::admin(&client(&config, &tokens)?, a.command)?,
             adminplugin::AdminSubcommands::Root { all } => return adminroot::run(&client(&config, &tokens)?, all, r),
             adminplugin::AdminSubcommands::Notices { command } => return notices::run(&client(&config, &tokens)?, &unsigned(&config, &tokens)?, command, r),
         },
