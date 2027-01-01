@@ -2511,6 +2511,54 @@ msgid "the address of {function} is taken: it may be called through a pointer"
 msgstr "pobrano adres {function}: można ją wywołać przez wskaźnik"
 
 #: core/server/src/tool_words.rs
+msgid "the address of {function} is taken at {place} without a test of {feature}"
+msgstr "adres {function} pobiera się w {place} bez sprawdzenia {feature}"
+
+#: core/server/src/tool_words.rs
+msgid "{function} is entered from {place} without a test of {feature}"
+msgstr "do {function} wchodzi się z {place} bez sprawdzenia {feature}"
+
+#: core/server/src/tool_words.rs
+msgid "the address of {function} is stored in data at {address}"
+msgstr "adres {function} leży w danych pod {address}"
+
+#: core/server/src/tool_words.rs
+msgid "other modules or the loader can enter {function}"
+msgstr "do {function} mogą wejść inne moduły albo program ładujący"
+
+#: core/server/src/tool_words.rs
+msgid "code outside every known function reaches {function} or takes its address at {address}"
+msgstr "kod poza wszystkimi znanymi funkcjami wchodzi do {function} albo pobiera jej adres pod {address}"
+
+#: core/server/src/tool_words.rs
+msgid "the bytes at {place} could make an address of {function} in a way that is not followed"
+msgstr "bajty w {place} mogłyby dać adres {function} w sposób, którego się nie śledzi"
+
+#: core/server/src/tool_words.rs
+msgid "{function} can be entered behind its start, through {place}"
+msgstr "do {function} można wejść za jej początkiem, przez {place}"
+
+#: core/server/src/tool_words.rs
+msgid "the program runs into bytes that do not decode, and they could take any address"
+msgstr "program dochodzi do bajtów, których nie da się odczytać jako rozkazów, a one mogłyby pobrać dowolny adres"
+
+#: core/server/src/tool_words.rs
+msgid "the loader writes addresses into this file in a way that is not read"
+msgstr "program ładujący wpisuje do tego pliku adresy w sposób, którego się nie odczytuje"
+
+#: core/server/src/tool_words.rs
+msgid "the tables for exceptions of this file cannot be read"
+msgstr "tablic wyjątków tego pliku nie da się odczytać"
+
+#: core/server/src/tool_words.rs
+msgid "the code at {address} computes with the address of a function"
+msgstr "kod pod {address} liczy na adresie funkcji"
+
+#: core/server/src/tool_words.rs
+msgid "this file is too large to look for every address in it"
+msgstr "ten plik jest za duży, żeby szukać w nim wszystkich adresów"
+
+#: core/server/src/tool_words.rs
 msgid "code outside every known function"
 msgstr "kod poza wszystkimi znanymi funkcjami"
 
