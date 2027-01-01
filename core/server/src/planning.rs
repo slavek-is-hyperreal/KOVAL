@@ -87,7 +87,7 @@ pub fn checkout(job: &Job, build_dir: &Path) -> Result<Checkout, PlanError> {
 
     // The commit's committer time, for reproducible timestamps in the build.
     // Deterministic per commit, so it is covered by the commit in the cache key.
-    let source_date_epoch = commit_epoch(build_dir).map_err(|e| Server(e.into()))?;
+    let source_date_epoch = commit_epoch(build_dir).map_err(Server)?;
 
     let config = files.rules_and_defaults().map_err(Project)?;
     let build_config = forge::effective_build_config(&job.hardware, &config, job.target.as_deref());

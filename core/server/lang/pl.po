@@ -2475,6 +2475,18 @@ msgid "no call to this function was found"
 msgstr "nie znaleziono wywołania tej funkcji"
 
 #: core/server/src/tool_words.rs
+msgid "runs {needs} instructions after a test of {tested}, which this target passes"
+msgstr "wykonuje instrukcje {needs} po sprawdzeniu {tested}, a ten procesor to sprawdzenie przechodzi"
+
+#: core/server/src/tool_words.rs
+msgid "runs {needs} instructions after a test of {tested}"
+msgstr "wykonuje instrukcje {needs} po sprawdzeniu {tested}"
+
+#: core/server/src/tool_words.rs
+msgid "the guard of {needs} code does not test that the operating system saves the registers (OSXSAVE and XGETBV)"
+msgstr "sprawdzenie przed kodem {needs} nie pyta, czy system operacyjny zachowuje rejestry (OSXSAVE i XGETBV)"
+
+#: core/server/src/tool_words.rs
 msgid "too complex to analyse"
 msgstr "zbyt złożone, by to przeanalizować"
 

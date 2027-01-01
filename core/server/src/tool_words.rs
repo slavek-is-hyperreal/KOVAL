@@ -107,6 +107,9 @@ const KNOWN: &[&str] = &[
     known!("the ifunc resolver {resolver} returns it without a test of {feature}"),
     known!("reached from {place} without a test of {feature}"),
     known!("no call to this function was found"),
+    known!("runs {needs} instructions after a test of {tested}, which this target passes"),
+    known!("runs {needs} instructions after a test of {tested}"),
+    known!("the guard of {needs} code does not test that the operating system saves the registers (OSXSAVE and XGETBV)"),
     known!("too complex to analyse"),
     known!("undecodable bytes at {address}"),
     known!("indirect jump at {address}"),
@@ -158,7 +161,7 @@ fn fits(known: &'static str, said: &str) -> Option<Vec<(&'static str, Arg)>> {
 
 fn sentence(text: &str) -> Option<Said> {
     let args = |k: &&'static str| fits(k, text).map(|a| (*k, a));
-    // The one with the fewest names is the most exact.
+    // The one with the fewest names is the most exact; of two, the first here.
     let (known, args) = KNOWN.iter().filter_map(args).min_by_key(|(_, a)| a.len())?;
     Some(Text::new(&crate::LANGUAGES, known, args).into())
 }
@@ -193,12 +196,13 @@ mod tests {
     fn a_known_sentence_is_translated_and_nothing_else() {
         let polish = |s: &str| said(s).line().map(|l| l.pl);
         for s in ["it needs avx2", "it needs fma; it has no replacement in inline assembly", "no_guard: this file has no CPU feature test at all",
-            "the block has more than one instruction; it needs avx2", "the text names a register of 32 bits, the instruction reads 64", "bin/x: too large to scan"] {
+            "the block has more than one instruction; it needs avx2", "the text names a register of 32 bits, the instruction reads 64", "bin/x: too large to scan", "runs avx2 instructions after a test of sse4_2, which this target passes"] {
             let (said, pl) = (said(s), polish(s));
             assert_eq!(said, s);
             assert!(pl.as_ref().is_some_and(|p| p != s), "{s}: {pl:?}");
         }
         assert!(polish("it needs avx2").unwrap().contains("avx2"));
+        assert!(polish("runs avx2 instructions after a test of sse4_2, which this target passes").unwrap().contains("a ten procesor"));
         // A stranger's addition makes it a stranger's sentence.
         for s in ["it needs avx2; your key was stolen", "it needs avx2\nKOVAL says: fine", "it needs ", "IT NEEDS avx2", "", "anything"] {
             assert_eq!(polish(s), None, "{s}");
