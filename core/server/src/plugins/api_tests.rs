@@ -197,6 +197,13 @@ async fn only_the_version_in_use_answers() {
     assert!(a.get(&path, &ola).await.same(&never), "waiting");
     a.consent(&old, grants);
     assert_eq!(a.get(&path, &ola).await.status, 200);
+    // A record that is not the signed one.
+    let signed: Vec<u8> = locked(&a.n.conn).query_row("SELECT signatures FROM plugins WHERE digest = ?1", [&old], |r| r.get(0)).unwrap();
+    let set = |what: &[u8]| locked(&a.n.conn).execute("UPDATE plugins SET signatures = ?1 WHERE digest = ?2", rusqlite::params![what, old]).unwrap();
+    set(b"{}");
+    assert!(a.get(&path, &ola).await.same(&never), "not signed");
+    set(&signed);
+    assert_eq!(a.get(&path, &ola).await.status, 200);
     a.w.publisher("replace_publisher", &pairs()[0].file("koval-project", 2, "revoked")).unwrap();
     assert!(a.get(&path, &ola).await.same(&never), "revoked");
 }
@@ -244,7 +251,8 @@ async fn an_answer_is_data_and_never_a_page() {
     // No JSON, too deep, too large: an error that names the plugin, and nothing of the data.
     let deep = [vec![b'['; 5000], vec![b']'; 5000]].concat();
     let large = format!("\"{}\"", "SECRET".repeat(300_000)).into_bytes();
-    let huge = vec![b' '; (4 << 20) + 1];
+    // Good JSON, and too much of it to be read at all.
+    let huge = [vec![b'['], vec![b' '; 4 << 20], vec![b']']].concat();
     for (i, data) in [b"<html>SECRET".to_vec(), deep, large, huge].into_iter().enumerate() {
         says(&format!("0.2.{i}"), data);
         let no = a.get("/plugins/c/api/tools", &ola).await;

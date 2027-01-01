@@ -43,12 +43,13 @@ fn broken(m: &Manifest, why: &str) -> Response {
     (StatusCode::BAD_GATEWAY, Json(body)).into_response()
 }
 
-/// The id and the rest of the address, as it came. Nothing is decoded: no name
-/// of a plugin, a route or a job needs it, so what is coded is no address.
+/// The id and the rest of the address, as it came. Nothing is decoded, here or
+/// later: no name of a plugin, a route or a job needs it, so what is coded fits
+/// none of them.
 fn address(path: &str, others: bool) -> Option<(&str, &str)> {
     let path = if others { path.strip_prefix("/admin")? } else { path };
     let (id, rest) = path.strip_prefix("/plugins/")?.split_once("/api")?;
-    (!path.contains('%') && !id.contains('/')).then_some((id, rest))
+    (!id.contains('/')).then_some((id, rest))
 }
 
 pub async fn handler(State(state): State<AppState>, Extension(caller): Extension<Caller>, Extension(store): Extension<Arc<Store>>, part: Option<Extension<PartKey>>, method: Method, uri: Uri) -> Response {
