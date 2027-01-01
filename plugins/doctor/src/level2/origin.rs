@@ -377,6 +377,13 @@ struct Refusal {
     inside: bool,
 }
 
+/// The first refusal stands, but one that lets in behind the start wins.
+fn keep(old: &mut Option<Refusal>, new: Refusal) {
+    if old.is_none_or(|o| new.inside && !o.inside) {
+        *old = Some(new);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum No {
     Data,
@@ -420,6 +427,9 @@ struct Computed {
     results: Vec<(u64, u64)>,
     /// Results that are addresses in data: named there, if not as an operand.
     named: BTreeSet<u64>,
+    /// Entries of the GOT for thread-local data. Their address is given to
+    /// the loader (`__tls_get_addr`), and no address of code is in them.
+    thread: HashSet<u64>,
     /// Addresses to which something unknown is added. With one of another
     /// function that could give any function, and the file is refused; with one
     /// of the same function it is a jump there, or an offset in the file.
@@ -610,7 +620,7 @@ impl Solver<'_> {
             let mut refuse = |why: No, to: u64, at: u64| {
                 // Where the flow analysis does not start either.
                 let inside = to != lo || !f.entered[m];
-                no.get_or_insert(Refusal { why, function: m, at, inside }).inside |= inside;
+                keep(&mut no, Refusal { why, function: m, at, inside });
             };
             for a in outside.range(lo..hi) {
                 refuse(No::Outside, *a, *a);
@@ -742,13 +752,13 @@ impl Solver<'_> {
         let (lo, hi) = (s.addr, s.addr + s.size as u64);
         let named = &self.seen.named;
         let reach = u64::from(u8::MAX);
-        let uses = range(named, lo.saturating_sub(reach), hi + 1);
+        let uses = range(named, lo.saturating_sub(reach), hi);
         // A slot that nothing is seen to use is used by something unseen.
         uses.iter().any(|r| r.kind == Use::Access && r.to == at) && uses.iter().all(|r| match r.kind {
             Use::Access => r.to == at && r.size == 8 || r.to >= at + 8 || r.to + u64::from(r.size) <= at,
-            _ => r.to < lo,
-        }) && !words.iter().any(|w| w.to >= lo && w.to <= hi)
-            && computed.named.range(lo..=hi).next().is_none()
+            _ => r.to < lo || computed.thread.contains(&r.to),
+        }) && words[words.partition_point(|w| w.to < lo)..].first().is_none_or(|w| w.to >= hi)
+            && computed.named.range(lo..hi).next().is_none()
     }
 
     /// The word belongs to a jump table of the unit: the next address below it
@@ -918,7 +928,8 @@ impl Solver<'_> {
     fn computed(&self, words: &[Word]) -> Result<Computed, Incomplete> {
         let f = &self.file;
         let places: HashSet<u64> = words.iter().map(|w| w.at).collect();
-        let mut c = Computed::default();
+        let thread = f.elf.relocs.iter().filter(|r| matches!(r.typ, 16 | 17 | 36)).map(|r| r.offset).collect();
+        let mut c = Computed { thread, ..Default::default() };
         let mut info = InstructionInfoFactory::new();
         let mut steps = 0u64;
         for r in self.code.iter().filter(|r| r.kind == Use::Take) {
@@ -1000,7 +1011,9 @@ impl Solver<'_> {
             if let Some(m) = f.func_at(to) {
                 let inside = to != f.fs[m].start || !f.entered[m];
                 let no = Refusal { why, function: m, at, inside };
-                g.refused.entry(f.unit_of[m]).or_insert(no).inside |= inside;
+                let mut old = g.refused.remove(&f.unit_of[m]);
+                keep(&mut old, no);
+                g.refused.extend(old.map(|r| (f.unit_of[m], r)));
             }
         };
         let is = |a: u64| a >= first && a <= last && known.contains(&a);
@@ -1143,7 +1156,8 @@ impl Solver<'_> {
                     }
                     pairs += 1;
                     let other = f.func_at(to).map(|m| f.unit_of[m]).filter(|u| Some(*u) != from && used.contains(u));
-                    if other.is_some() {
+                    // As in the first proof: an entry leads to an instruction.
+                    if other.is_some_and(|u| f.unit(u).index(to).is_some()) {
                         refuse(to, No::Inner, at);
                     }
                 }
