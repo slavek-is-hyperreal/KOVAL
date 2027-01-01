@@ -262,7 +262,7 @@ pub fn build_config(hardware: &HardwareProfile, config: &KovalToml) -> BuildConf
             if let Some(ref env) = rule.env {
                 for (k, v) in env {
                     if is_blocked_env(k) {
-                        eprintln!("Warning: environment variable '{}' from koval.toml is blocked.", k);
+                        tracing::warn!("environment variable '{k}' from koval.toml is blocked.");
                     } else {
                         collected_env.insert(k.clone(), v.clone());
                     }

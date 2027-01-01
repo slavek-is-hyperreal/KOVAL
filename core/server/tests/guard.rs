@@ -16,6 +16,7 @@ case "$*" in
   --version) echo "git version 2.43.0" ;;
   *" checkout "*)
     printf '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n' > Cargo.toml
+    printf '[[rules]]\nenv = { "KOVAL_FC_\\u001b[2J" = "x" }\n' > koval.toml
     printf 'version = 4\n\n[[package]]\nname = "app"\nversion = "0.1.0"\n\n[[package]]\nname = "fips204"\nversion = "0.5.1"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n' > Cargo.lock
     mkdir -p src; echo 'fn main() {}' > src/main.rs ;;
   *" rev-parse "*) echo 0123456789012345678901234567890123456789 ;;
@@ -136,6 +137,9 @@ fn a_new_advisory_reaches_the_running_server_and_what_was_built() {
     let (_, made) = s.request("POST", "/build", job("warn"));
     let id = made["id"].as_str().expect("a job").to_string();
     s.until("the end of the job", &format!("/build/{id}/status"), |v| v["status"] == "failed" || v["status"] == "done");
+    // What the worker says about it names the job, and a stranger's word in it is clean.
+    let said = std::fs::read_to_string(s.dir.join("server.err")).unwrap();
+    assert!(said.contains(&format!(" WARN job {id}: environment variable 'KOVAL_FC_\u{fffd}[2J' from koval.toml is blocked.\n")), "{said:?}");
     let db = rusqlite::Connection::open(s.dir.join("db/koval.db")).unwrap();
     db.busy_timeout(Duration::from_secs(10)).unwrap();
     db.execute("UPDATE jobs SET status = 'done', error_msg = NULL WHERE id = ?1", [&id]).unwrap();

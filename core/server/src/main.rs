@@ -18,7 +18,6 @@ pub mod backend;
 mod blocks;
 pub mod buildid;
 pub mod db;
-#[expect(clippy::print_stderr, reason = "one message, of a variable that koval.toml may not set")]
 pub mod forge;
 pub mod hwdefaults;
 pub mod queue;
