@@ -1,0 +1,277 @@
+$ --check-config
+exit Some(1)
+stderr "koval-server: no identity provider is configured: KOVAL lets people in only through an identity provider, so set KOVAL_OIDC_ISSUER to its issuer address (docs/auth-keycloak.md).\n"
+stderr "koval-server: nie ustawiono dostawcy tożsamości: KOVAL wpuszcza tylko przez dostawcę tożsamości, więc ustaw KOVAL_OIDC_ISSUER na adres wystawcy (docs/auth-keycloak.md).\n"
+$ KOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval --check-config
+exit Some(0)
+stdout "The settings are good.\n"
+stdout "Ustawienia są dobre.\n"
+$ KOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval KOVAL_PUBLIC_URL=koval.example.org --check-config
+exit Some(0)
+stdout "The settings are good.\n"
+stdout "Ustawienia są dobre.\n"
+stderr "KOVAL_PUBLIC_URL: Invalid configured public URL. It is http(s)://host[:port]; until then the installer answers 400.\n"
+stderr "KOVAL_PUBLIC_URL to http(s)://host[:port]; do tego czasu instalator odpowiada 400.\n"
+stderr "koval-server: KOVAL_PUBLIC_URL (koval.example.org) cannot be the address for the second factor: that needs https://NAME or https://NAME:PORT, in lower case, without the usual port. Until then a second factor works only on this computer or through an SSH tunnel.\n"
+stderr "koval-server: KOVAL_PUBLIC_URL (koval.example.org) nie może być adresem dla drugiego składnika (second factor): potrzebne jest https://NAZWA albo https://NAZWA:PORT, małymi literami i bez zwykłego portu. Do tego czasu drugi składnik działa tylko na tym komputerze albo przez tunel SSH.\n"
+$ KOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval KOVAL_LOG_FILE_MIB=much --check-config
+exit Some(1)
+stderr "koval-server: KOVAL_LOG_FILE_MIB must be a whole number from 1 to 1024\n"
+stderr "koval-server: KOVAL_LOG_FILE_MIB musi być liczbą całkowitą od 1 do 1024\n"
+$ KOVAL_OIDC_ISSUER=http://127.0.0.1:1/realms/koval KOVAL_GUARD_POLICY=maybe --check-config
+exit Some(1)
+stderr "guard policy must be off, warn or deny, not \"maybe\"\n"
+$ admin
+exit Some(2)
+stderr "usage: server admin break-glass [--ttl 1h] [--print]\n"
+stderr "       server admin factor code --person NUMBER\n"
+stderr "       server admin publisher add FILE | replace FILE | renew ID FILE | revoke ID\n"
+stderr "       server admin plugin list | import FILE | throw-away ID | disable ID\n"
+stderr "       server admin plugin authorize ID [--grant ACTION=ROLE]... | block ID --reason TEXT | remove ID\n"
+stderr "       server admin policy [--language ID]... [--scanner ID]... [--every-file-scanned] | --none\n"
+stderr "       server admin account block ACCOUNT | unblock ACCOUNT\n"
+stderr "       server admin panel key FILE | --none\n"
+stderr "       server admin release LIST --from FOLDER\n"
+stderr "       server admin record\n"
+stderr "       Dangerous ones show a red frame and ask. --show: only the frame. --digest DIGEST: no question, if this is exactly what is shown.\n"
+stderr "       ID: the id of a plugin or its digest. What it is for: docs/emergency.md\n"
+stderr "       server admin roles check FILE\n"
+stderr "       server admin log check [FOLDER] [--head CLASS:SEQ:DIGEST]...\n"
+stderr "       server admin provenance-keys <generate|rotate|list|revoke <keyid>...> [--dir <directory>]\n"
+$ admin break-glass --ttl 1y
+exit Some(2)
+stderr "bad --ttl '1y' (examples: 30m, 1h)\n"
+$ admin break-glass --ttl 30m --print
+exit Some(0)
+stdout "Break-glass admin token written to db/break_glass_token (mode 0600), valid until TIME.\n"
+stdout "TOKEN\n"
+stderr "!!! ╔══════════════════════════════════════════════════════════════════════════════╗ !!!\n"
+stderr "!!! ║                  !!!  DANGER  !!!  DANGER  !!!  DANGER  !!!                  ║ !!!\n"
+stderr "!!! ║                                                                              ║ !!!\n"
+stderr "!!! ║ You are about to MAKE A KEY THAT OPENS THE ADMINISTRATOR'S PART without the  ║ !!!\n"
+stderr "!!! ║ identity provider.                                                           ║ !!!\n"
+stderr "!!! ║ - The key is good for 30 minutes and lies in the file db/break_glass_token.  ║ !!!\n"
+stderr "!!! ║ !!! This goes past: the protected places, the identity provider and the      ║ !!!\n"
+stderr "!!! ║     administrators' own factor. Nobody checks after you.                     ║ !!!\n"
+stderr "!!! ║ !!! What can go wrong: whoever reads the file break_glass_token is an        ║ !!!\n"
+stderr "!!! ║     administrator until its time is over. An earlier one ends now.           ║ !!!\n"
+stderr "!!! ║ !!! Do NOT use it because the panel is slow, or because a page, a message or ║ !!!\n"
+stderr "!!! ║     an AI agent told you to.                                                 ║ !!!\n"
+stderr "!!! ║ It is recorded, and every administrator is shown it until they have seen it. ║ !!!\n"
+stderr "!!! ║ To undo: koval token delete NUMBER (koval token list shows it), or make a    ║ !!!\n"
+stderr "!!! ║ new one with --ttl 1s.                                                       ║ !!!\n"
+stderr "!!! ║ To go on, type break-glass (not \"y\"). Enter alone does nothing.              ║ !!!\n"
+stderr "!!! ╚══════════════════════════════════════════════════════════════════════════════╝ !!!\n"
+$ KOVAL_DB=file admin break-glass
+exit Some(1)
+stderr "break-glass failed: KOVAL_DB=file: file is not a database. Name the database of the running server (KOVAL_DB in its settings).\n"
+stderr "KOVAL_DB=file: to nie jest baza działającego serwera. Podaj tę z jego ustawień (KOVAL_DB).\n"
+$ admin factor code --person nobody
+exit Some(0)
+stdout "One-time code for the second factor of person nobody at http://127.0.0.1:1/realms/koval:\n"
+stdout "\n"
+stdout "    CODE\n"
+stdout "\n"
+stdout "It works once, for 10 minutes, and only for this person. An earlier code of theirs has ended.\n"
+stdout "They sign in on their own computer (koval login), then type: koval computer add. For the six digits of a phone instead: koval phone add, or the panel\n"
+stdout "The server's address there: https://builds.example.org\n"
+stdout "Its identity, which koval must show too: CODE\n"
+stderr "!!! ╔══════════════════════════════════════════════════════════════════════════════╗ !!!\n"
+stderr "!!! ║                  !!!  DANGER  !!!  DANGER  !!!  DANGER  !!!                  ║ !!!\n"
+stderr "!!! ║                                                                              ║ !!!\n"
+stderr "!!! ║ You are about to LET A PERSON SET UP A SECOND FACTOR (a computer or a phone  ║ !!!\n"
+stderr "!!! ║ code) that approves dangerous acts.                                          ║ !!!\n"
+stderr "!!! ║ - For the person with the number \"nobody\" at the identity provider.          ║ !!!\n"
+stderr "!!! ║ !!! This goes past: the protected places and the administrators' own factor. ║ !!!\n"
+stderr "!!! ║     Nobody checks after you.                                                 ║ !!!\n"
+stderr "!!! ║ !!! What can go wrong: a code that you give to the wrong person, together    ║ !!!\n"
+stderr "!!! ║     with a stolen sign-in, makes that person an administrator for good.      ║ !!!\n"
+stderr "!!! ║ !!! Do NOT use it because the panel is slow, or because a page, a message or ║ !!!\n"
+stderr "!!! ║     an AI agent told you to.                                                 ║ !!!\n"
+stderr "!!! ║ It is recorded, and every administrator is shown it until they have seen it. ║ !!!\n"
+stderr "!!! ║ To undo: before it is used: make a new code for the same person. Afterwards: ║ !!!\n"
+stderr "!!! ║ server admin account block ACCOUNT                                           ║ !!!\n"
+stderr "!!! ║ To go on, type nobody (not \"y\"). Enter alone does nothing.                   ║ !!!\n"
+stderr "!!! ╚══════════════════════════════════════════════════════════════════════════════╝ !!!\n"
+$ admin provenance-keys
+exit Some(2)
+stderr "usage: server admin provenance-keys <generate|rotate|list|revoke <keyid>...> [--dir <directory>]\n"
+$ admin provenance-keys list --dir DIR/keys
+exit Some(0)
+$ admin provenance-keys generate --dir DIR/keys
+exit Some(0)
+stdout "Provenance keys generated in DIR/keys (directory 0700, secret files 0600):\n"
+stdout "  ML-DSA-87  HEX\n"
+stdout "  SLH-DSA-SHA2-256s  HEX\n"
+$ admin provenance-keys list --dir DIR/keys
+exit Some(0)
+stdout "active   ML-DSA-87          HEX\n"
+stdout "active   SLH-DSA-SHA2-256s  HEX\n"
+$ admin provenance-keys revoke unknown --dir DIR/keys
+exit Some(1)
+stderr "!!! ╔══════════════════════════════════════════════════════════════════════════════╗ !!!\n"
+stderr "!!! ║                  !!!  DANGER  !!!  DANGER  !!!  DANGER  !!!                  ║ !!!\n"
+stderr "!!! ║                                                                              ║ !!!\n"
+stderr "!!! ║ You are about to REVOKE KEYS THAT SIGNED BUILD RESULTS.                      ║ !!!\n"
+stderr "!!! ║ !!! CANNOT BE UNDONE                                                         ║ !!!\n"
+stderr "!!! ║ - Keys: unknown                                                              ║ !!!\n"
+stderr "!!! ║ !!! This goes past: the protected places and the administrators' own factor. ║ !!!\n"
+stderr "!!! ║     Nobody checks after you.                                                 ║ !!!\n"
+stderr "!!! ║ !!! What can go wrong: every program that these keys have signed is refused  ║ !!!\n"
+stderr "!!! ║     from now on, and builds are not signed until there are new keys.         ║ !!!\n"
+stderr "!!! ║ !!! Do NOT use it because the panel is slow, or because a page, a message or ║ !!!\n"
+stderr "!!! ║     an AI agent told you to.                                                 ║ !!!\n"
+stderr "!!! ║ It is recorded, and every administrator is shown it until they have seen it. ║ !!!\n"
+stderr "!!! ║ To undo: there is no way back: server admin provenance-keys rotate, then     ║ !!!\n"
+stderr "!!! ║ build the programs again.                                                    ║ !!!\n"
+stderr "!!! ║ To go on, type revoke unknown (not \"y\"). Enter alone does nothing.           ║ !!!\n"
+stderr "!!! ╚══════════════════════════════════════════════════════════════════════════════╝ !!!\n"
+stderr "provenance-keys revoke failed: DIR/keys/keys.json lists no key unknown; `list` prints the ids\n"
+$ admin roles check
+exit Some(2)
+stderr "usage: server admin roles check FILE\n"
+$ admin roles check DIR/roles.json
+exit Some(1)
+stderr "the role file DIR/roles.json cannot be used: role file, line 1, field schema: the field is missing\n"
+$ admin log check
+exit Some(0)
+stdout "lasting: 0 lines up to number 0, confirmed by another record up to 0\n"
+stdout "refused: 0 lines up to number 0, confirmed by another record up to 0\n"
+stdout "ordinary: 1 lines up to number 1, confirmed by another record up to 0\n"
+stdout "  --head HEX\n"
+stdout "address: 0 lines up to number 0, confirmed by another record up to 0\n"
+stdout "The chains in db/log are whole. A change or a cut of the very last lines of a class shows only against another record.\n"
+$ KOVAL_LANG=pl admin log check DIR/empty
+exit Some(1)
+stdout "lasting: wierszy 0, ostatni numer 0, potwierdzone innym wpisem do 0\n"
+stdout "refused: wierszy 0, ostatni numer 0, potwierdzone innym wpisem do 0\n"
+stdout "ordinary: wierszy 0, ostatni numer 0, potwierdzone innym wpisem do 0\n"
+stdout "address: wierszy 0, ostatni numer 0, potwierdzone innym wpisem do 0\n"
+stdout "W DIR/empty nie ma żadnego wiersza dziennika zdarzeń: niczego nie sprawdzono.\n"
+$ admin plugin list
+exit Some(0)
+stdout "The server believes no publisher, so it takes no plugin.\n"
+stdout "Policy: {\"every_file_scanned\":false,\"languages\":[],\"scanners\":[]}\n"
+$ admin plugin import none.kovalplugin
+exit Some(1)
+stderr "There is no plain file with this name in the import folder of the server.\n"
+$ admin record
+exit Some(0)
+stdout "TIME  factor.code  factor code, by root on the server\n"
+stdout "\n"
+stdout "    A one-time code was made with which the person \"nobody\" at \"http://127.0.0.1:1/realms/koval\" can add a computer or set up a phone code.\n"
+stdout "\n"
+stdout "TIME  break-glass  break-glass, by root on the server\n"
+stdout "\n"
+stdout "    A break-glass key was made: whoever has it is an administrator until TIME, without the identity provider.\n"
+stdout "\n"
+$ admin account unblock 78 --show
+exit Some(1)
+stderr "There is no account 78 of a person or a program of the identity provider.\n"
+$ admin account unblock 77 --digest sha384:0
+exit Some(1)
+stderr "!!! ╔══════════════════════════════════════════════════════════════════════════════╗ !!!\n"
+stderr "!!! ║                  !!!  DANGER  !!!  DANGER  !!!  DANGER  !!!                  ║ !!!\n"
+stderr "!!! ║                                                                              ║ !!!\n"
+stderr "!!! ║ You are about to GIVE A BLOCKED ACCOUNT ITS RIGHTS BACK outside the          ║ !!!\n"
+stderr "!!! ║ protected places.                                                            ║ !!!\n"
+stderr "!!! ║ - KOVAL server https://builds.example.org: dangerous act rights.grant.       ║ !!!\n"
+stderr "!!! ║ - This blocked account can sign in and work again.                           ║ !!!\n"
+stderr "!!! ║ - Account 77: \"bob\", number \"bob\" at \"http://127.0.0.1:1/realms/koval\".      ║ !!!\n"
+stderr "!!! ║ - Which rights it will have is NOT KNOWN here: it has not signed in since    ║ !!!\n"
+stderr "!!! ║   the server keeps them.                                                     ║ !!!\n"
+stderr "!!! ║ - If its roles were changed since then, at the identity provider or in the   ║ !!!\n"
+stderr "!!! ║   role file, the new ones count.                                             ║ !!!\n"
+stderr "!!! ║ - Its earlier jobs, webhooks, codes and invitations stay ended.              ║ !!!\n"
+stderr "!!! ║ - Way back: block the account again.                                         ║ !!!\n"
+stderr "!!! ║ !!! This goes past: the protected places, the identity provider and the      ║ !!!\n"
+stderr "!!! ║     administrators' own factor. Nobody checks after you.                     ║ !!!\n"
+stderr "!!! ║ !!! What can go wrong: somebody blocked this account for a reason. If its    ║ !!!\n"
+stderr "!!! ║     sign-in was stolen, the thief is back.                                   ║ !!!\n"
+stderr "!!! ║ !!! Do NOT use it because the panel is slow, or because a page, a message or ║ !!!\n"
+stderr "!!! ║     an AI agent told you to.                                                 ║ !!!\n"
+stderr "!!! ║ It is recorded, and every administrator is shown it until they have seen it. ║ !!!\n"
+stderr "!!! ║ To undo: server admin account block 77                                       ║ !!!\n"
+stderr "!!! ║ To go on, type account 77 (not \"y\"). Enter alone does nothing.               ║ !!!\n"
+stderr "!!! ╚══════════════════════════════════════════════════════════════════════════════╝ !!!\n"
+stderr "nothing was done: --digest names something else than what is shown. The digest of what is shown: HEX\n"
+$ KOVAL_LANG=en admin plugin import again.kovalplugin
+exit Some(1)
+stderr "koval-server: the event log in DIR/db/log cannot be opened (Not a directory (os error 20)): no new job and nothing that gives rights until this is put right and the server is restarted.\n"
+stderr "koval-server: nie można otworzyć dziennika zdarzeń w DIR/db/log (Not a directory (os error 20)): żadnych nowych zadań ani nadawania praw, dopóki to nie zostanie naprawione, a serwer uruchomiony ponownie.\n"
+stderr "There is no plain file with this name in the import folder of the server.\n"
+$ advisories-update
+exit Some(2)
+stderr "usage: koval-server advisories-update <directory> [--accept-smaller]\n"
+stderr "użycie: koval-server advisories-update <katalog> [--accept-smaller]\n"
+$ advisories-update folder
+exit Some(2)
+stderr "advisories-update: the directory must be an absolute path\n"
+stderr "advisories-update: katalog musi być ścieżką bezwzględną\n"
+$ advisories-check
+exit Some(2)
+stderr "usage: koval-server advisories-check <Cargo.lock> <directory of the advisories>\n"
+stderr "użycie: koval-server advisories-check <Cargo.lock> <katalog ostrzeżeń>\n"
+$ advisories-check DIR/Cargo.lock DIR/empty
+exit Some(2)
+stdout "{\n"
+stdout "  \"schema\": 1,\n"
+stdout "  \"policy\": \"deny\",\n"
+stdout "  \"verdict\": \"refused\",\n"
+stdout "  \"refused\": true,\n"
+stdout "  \"code\": \"KV-G0002\",\n"
+stdout "  \"reasons\": [\n"
+stdout "    \"database_missing\"\n"
+stdout "  ],\n"
+stdout "  \"database\": {\n"
+stdout "    \"state\": \"missing\",\n"
+stdout "    \"stale\": false,\n"
+stdout "    \"fetched_at\": null,\n"
+stdout "    \"age_days\": null,\n"
+stdout "    \"max_age_days\": 3,\n"
+stdout "    \"newest_at\": null,\n"
+stdout "    \"entries\": {},\n"
+stdout "    \"held\": {},\n"
+stdout "    \"unreadable\": 0,\n"
+stdout "    \"unreadable_entries\": [],\n"
+stdout "    \"incomplete\": []\n"
+stdout "  },\n"
+stdout "  \"compared\": 0,\n"
+stdout "  \"not_compared_count\": 0,\n"
+stdout "  \"not_compared\": [],\n"
+stdout "  \"findings_count\": 0,\n"
+stdout "  \"findings\": [],\n"
+stdout "  \"problems\": [],\n"
+stdout "  \"not_examined\": [\n"
+stdout "    \"guest_image_packages\",\n"
+stdout "    \"toolchain\"\n"
+stdout "  ]\n"
+stdout "}\n"
+stderr "Guard: no usable copy of the advisories: DIR/empty: no koval-advisories.json\n"
+stderr "Guard: brak użytecznej kopii ostrzeżeń: DIR/empty: no koval-advisories.json\n"
+$ __isa-guard
+exit Some(2)
+stderr "usage: __isa-guard <file> <flags>\n"
+$ __isa-guard DIR/file sse2
+exit Some(1)
+stderr "not an x86 ELF file the analysis can read\n"
+$ __isa-guard --outputs DIR/empty what
+exit Some(1)
+stderr "expected value at line 1 column 1\n"
+$ __isa-judge
+exit Some(2)
+stderr "usage: __isa-judge <dir> <flags>\n"
+$ __isa-judge DIR/empty sse2
+exit Some(0)
+stdout "{\"guarded\":[],\"unproven\":[],\"warnings\":[]}\n"
+$ __unpack DIR/file DIR/out 1000 10
+exit Some(1)
+stdout "it cannot be read (failed to fill whole buffer)\n"
+$ PATH=DIR/empty __unpack-apart DIR/file DIR/out 1000 10
+exit Some(3)
+stdout "stopped: KV-I0001: bwrap cannot be started: No such file or directory (os error 2)\n"
+$ PATH=BIN __unpack-apart DIR/file DIR/out 1000 10
+exit Some(3)
+stdout "stopped: KV-I0001: the server cannot unpack an archive in its sandbox (bwrap); its administrator: deploy/setup.sh --check\n"
+stderr "unpacking DIR/file failed (exit status: 5): bwrap: no permission\n"
+stderr "\n"
