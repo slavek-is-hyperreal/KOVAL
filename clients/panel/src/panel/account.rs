@@ -38,6 +38,9 @@ pub(super) enum Screen {
     Plugins,
     Computers,
     Report,
+    Asking,
+    Access,
+    Allowed,
 }
 
 /// What the panel remembers of these screens for one session.
@@ -73,6 +76,12 @@ impl State {
 
     pub fn auditing(mut self, audits: bool) -> Self {
         self.audits = audits;
+        self
+    }
+
+    /// The language that was chosen before.
+    pub fn speaking(mut self, l: koval_client::lang::Lang) -> Self {
+        self.log.speak(l);
         self
     }
 

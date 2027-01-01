@@ -46,14 +46,18 @@ struct Provider {
     key: Arc<EcdsaKeyPair>,
     /// Who approves the next sign-in with a code (RFC 8628), at once.
     at_the_door: Arc<Mutex<String>>,
+    /// People whose name begins with `new-` have no role, until they stand here.
+    given: Arc<Mutex<Vec<String>>>,
 }
 
 /// An access token of this person, brought by the program `client`.
-fn signed_token(key: &EcdsaKeyPair, issuer: &str, person: &str, client: &str) -> String {
+fn signed_token(key: &EcdsaKeyPair, issuer: &str, person: &str, client: &str, given: &Mutex<Vec<String>>) -> String {
+    let known = !person.starts_with("new-") || given.lock().unwrap().iter().any(|p| p == person);
+    let roles: &[&str] = if known { &["koval-admin"] } else { &[] };
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let claims = json!({
         "iss": issuer, "aud": ["koval-api"], "sub": person, "azp": client, "typ": "Bearer", "iat": now, "exp": now + 300,
-        "preferred_username": person, "resource_access": {"koval-api": {"roles": ["koval-admin"]}},
+        "preferred_username": person, "resource_access": {"koval-api": {"roles": roles}},
     });
     let signed = format!("{}.{}", B64.encode(json!({"alg": "ES384", "kid": "k1"}).to_string()), B64.encode(claims.to_string()));
     let signature = key.sign(&ring::rand::SystemRandom::new(), signed.as_bytes()).unwrap();
@@ -62,11 +66,11 @@ fn signed_token(key: &EcdsaKeyPair, issuer: &str, person: &str, client: &str) ->
 
 /// `POST /token`: the panel's sign-in with a code, and its renewal. Each renewal
 /// is good once. `koval` gets none: its sign-in is not renewed here.
-fn token_answer(key: &EcdsaKeyPair, issuer: &str, body: &str) -> Option<Value> {
+fn token_answer(key: &EcdsaKeyPair, issuer: &str, body: &str, given: &Mutex<Vec<String>>) -> Option<Value> {
     let field = |name: &str| body.split('&').find_map(|kv| kv.strip_prefix(name)?.strip_prefix('=')).unwrap_or_default().to_string();
     let person = [field("device_code"), field("refresh_token")].iter().find_map(|t| t.strip_prefix("of-").map(str::to_string))?;
     // Short, so that a test of a minute sees a renewal.
-    Some(json!({"access_token": signed_token(key, issuer, &person, "koval-panel"), "refresh_token": format!("of-{person}"), "expires_in": 60, "token_type": "Bearer"}))
+    Some(json!({"access_token": signed_token(key, issuer, &person, "koval-panel", given), "refresh_token": format!("of-{person}"), "expires_in": 60, "token_type": "Bearer"}))
 }
 
 impl Provider {
@@ -81,13 +85,14 @@ impl Provider {
         let about = json!({"issuer": issuer, "jwks_uri": format!("{issuer}/jwks"), "token_endpoint": format!("{issuer}/token"),
             "device_authorization_endpoint": format!("{issuer}/device"), "revocation_endpoint": format!("{issuer}/revoke")});
         let at_the_door = Arc::<Mutex<String>>::default();
-        let (door, signs, named) = (at_the_door.clone(), key.clone(), issuer.clone());
+        let given = Arc::<Mutex<Vec<String>>>::default();
+        let (door, signs, named, has) = (at_the_door.clone(), key.clone(), issuer.clone(), given.clone());
         std::thread::spawn(move || {
             for mut c in l.incoming().flatten() {
                 let Some((what, body)) = request(&mut c) else { continue };
                 let (status, answer) = match what.as_str() {
                     "GET /jwks" => ("200 OK", keys.to_string()),
-                    "POST /token" => match token_answer(&signs, &named, &body) {
+                    "POST /token" => match token_answer(&signs, &named, &body, &has) {
                         Some(t) => ("200 OK", t.to_string()),
                         None => ("400 Bad Request", r#"{"error":"invalid_grant"}"#.to_string()),
                     },
@@ -97,12 +102,12 @@ impl Provider {
                 let _ = write!(c, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len());
             }
         });
-        Provider { issuer, key, at_the_door }
+        Provider { issuer, key, at_the_door, given }
     }
 
     /// What a sign-in with `koval login` brings.
     fn token(&self, person: &str) -> String {
-        signed_token(&self.key, &self.issuer, person, "koval-cli")
+        signed_token(&self.key, &self.issuer, person, "koval-cli", &self.given)
     }
 }
 

@@ -377,6 +377,53 @@ pub struct ActToAsk {
     pub values: serde_json::Value,
 }
 
+/// `GET /build/{id}/guard`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GuardParts {
+    pub job: String,
+    pub guard: schema::guard::GuardReport,
+    /// Where the verdict of today is another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard_now: Option<serde_json::Value>,
+    /// `None`: the server kept no list of this build.
+    pub components: Option<Vec<GuardComponent>>,
+}
+
+/// A part of a program. Its name was chosen by a stranger.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GuardComponent {
+    pub name: String,
+    #[serde(default)]
+    pub version: Option<String>,
+    /// The project's tests use it, and the program does not.
+    #[serde(default)]
+    pub tests_only: bool,
+    /// Where it comes from, as the server says it.
+    #[serde(flatten)]
+    pub source: serde_json::Map<String, serde_json::Value>,
+}
+
+impl GuardComponent {
+    /// Where the part comes from. Addresses are strangers' words.
+    pub fn origin(&self) -> Text {
+        let word = |k: &str| self.source.get(k).and_then(|v| v.as_str()).map(crate::text::one_line).unwrap_or_default();
+        match word("source").as_str() {
+            "crates_io" => text!("crates.io"),
+            "other_registry" => text!("another registry: {address}", address = word("registry")),
+            "git" => text!("git: {address}", address = word("repository")),
+            "path" => text!("a directory, origin unknown"),
+            "own" => text!("the project itself"),
+            "submodule" => text!("git submodule: {address}", address = word("repository")),
+            "project" => text!("the commit that is built"),
+            "debian" => text!("Debian {release}", release = word("release")),
+            "guest_binary" => text!("Debian, source package unknown"),
+            "shared_library" => text!("a shared library, version unknown"),
+            "copied_source" => text!("copied source code"),
+            other => Text::verbatim(other.to_string()),
+        }
+    }
+}
+
 /// What the server says to a new key.
 #[derive(Debug, Clone)]
 pub enum Added {
@@ -407,7 +454,7 @@ pub struct ApiClient {
     /// SHA-384 of the bearer token.
     token: [u8; 48],
     signer: Option<std::sync::Arc<dyn Signer>>,
-    client: Client,
+    pub(crate) client: Client,
     /// Same headers, no total timeout: for the log stream, which stays open
     /// for the whole build (silence is watched by [`LogStream`] instead).
     stream_client: Client,
@@ -629,7 +676,7 @@ fn check(resp: Response) -> Result<Response, KovalError> {
     Err(KovalError::from_http(status, &body, retry_after))
 }
 
-fn read_as<R: DeserializeOwned>(v: serde_json::Value) -> Result<R, KovalError> {
+pub(crate) fn read_as<R: DeserializeOwned>(v: serde_json::Value) -> Result<R, KovalError> {
     serde_json::from_value(v).map_err(|e| KovalError::new(ErrorCode::BadResponse, text!("failed to parse response JSON: {e}", e)))
 }
 
@@ -735,7 +782,7 @@ impl ApiClient {
         Ok(req)
     }
 
-    fn send(&self, req: reqwest::blocking::RequestBuilder) -> Result<Response, KovalError> {
+    pub(crate) fn send(&self, req: reqwest::blocking::RequestBuilder) -> Result<Response, KovalError> {
         let resp = self.client.execute(self.finished(req)?).map_err(net_err)?;
         // Status polls do not carry it: without it nothing new is known.
         if let Some(unseen) = resp.headers().get("koval-root-acts").and_then(|v| v.to_str().ok()?.parse().ok()) {
@@ -811,7 +858,7 @@ impl ApiClient {
         Ok(resp)
     }
 
-    fn url(&self, path: &str) -> String {
+    pub(crate) fn url(&self, path: &str) -> String {
         format!("{}{}", self.server_url, path)
     }
 
@@ -829,7 +876,7 @@ impl ApiClient {
         parse(check(self.send(self.client.get(self.url(path)))?)?, limit)
     }
 
-    fn delete(&self, path: &str) -> Result<(), KovalError> {
+    pub(crate) fn delete(&self, path: &str) -> Result<(), KovalError> {
         self.changed(self.send(self.client.delete(self.url(path)))?).map(|_| ())
     }
 
@@ -889,6 +936,21 @@ impl ApiClient {
 
     pub fn guard_disallow(&self, id: i64) -> Result<(), KovalError> {
         self.delete(&format!("{}/guard/exceptions/{id}", self.jobs))
+    }
+
+    /// [`Self::guard_exceptions`] of everybody or one's own, whatever this client is set to.
+    pub fn guard_exceptions_of(&self, everybody: bool) -> Result<Vec<schema::guard::GuardException>, KovalError> {
+        self.get(if everybody { "/admin/guard/exceptions" } else { "/guard/exceptions" }, LIST)
+    }
+
+    /// Ends one; with `everybody` also one of somebody else.
+    pub fn guard_disallow_of(&self, everybody: bool, id: i64) -> Result<(), KovalError> {
+        self.delete(&format!("{}/guard/exceptions/{id}", if everybody { "/admin" } else { "" }))
+    }
+
+    /// `GET /build/{id}/guard`: the verdict of a build with the list of all its parts.
+    pub fn guard_parts(&self, job_id: &str) -> Result<GuardParts, KovalError> {
+        self.get(&self.job_path(job_id, "guard")?, DOCUMENT)
     }
 
     /// `GET /plugins`: what is in use, and which of its addresses this person may call.
@@ -1021,7 +1083,7 @@ impl ApiClient {
 
     /// An answer about an act. A refusal is shown in the person's language
     /// where the server says it in both.
-    fn of_act(&self, resp: Response) -> Result<Result<serde_json::Value, (serde_json::Value, KovalError)>, KovalError> {
+    pub(crate) fn of_act(&self, resp: Response) -> Result<Result<serde_json::Value, (serde_json::Value, KovalError)>, KovalError> {
         let resp = redirect::refuse(resp, Setting::Server)?;
         if resp.status().is_success() {
             return parse(self.changed(resp)?, DOCUMENT).map(Ok);

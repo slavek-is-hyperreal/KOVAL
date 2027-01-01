@@ -4,9 +4,12 @@
 //! session id, and never enter a state patch. An unknown session is logged
 //! out; there is no fallback to another session.
 
+mod access;
 mod account;
 mod acts;
+mod allowed;
 pub mod approve;
+mod asking;
 mod computers;
 pub mod guard;
 pub mod page;
@@ -35,6 +38,8 @@ const LOG_PUSH_EVERY: Duration = Duration::from_millis(300);
 const LOG_POLL_EVERY: Duration = Duration::from_secs(6);
 /// A session without a key press or click is logged out after this time.
 const IDLE_LOGOUT: Duration = Duration::from_secs(8 * 3600);
+/// The same for somebody who has no role here: they can only ask for one.
+const OUTSIDE_LOGOUT: Duration = Duration::from_secs(30 * 60);
 const MAX_SESSIONS: usize = 256;
 /// Anybody can open the page with a number, so few are kept, and not for long:
 /// an act waits 20 minutes at most.
@@ -116,6 +121,12 @@ struct Inner {
     nav: u64,
     account: account::State,
     guard: guard::State,
+    /// Signed in at the provider, and KOVAL has not let them in: only
+    /// [`asking`] answers. It ends when `/whoami` has answered, never before.
+    outside: bool,
+    asking: asking::State,
+    access: access::State,
+    allowed: allowed::State,
     /// Who is signed in, for the screens that name them.
     who: String,
     /// The roles of this person have a dangerous act.
@@ -210,7 +221,7 @@ impl Panel {
         if all.len() >= MAX_SESSIONS && !all.contains_key(&id) {
             return None;
         }
-        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, facts: None, nav: 0, account: Default::default(), guard: Default::default(), who: String::new(), asks: false, screen: String::new(), acts: Default::default(), approve: Default::default(), root: Default::default(), notices: Default::default(), plugins: Default::default(), computers: Default::default(), report: Default::default(), task: Task::default() };
+        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, facts: None, nav: 0, account: Default::default(), guard: Default::default(), outside: false, asking: Default::default(), access: Default::default(), allowed: Default::default(), who: String::new(), asks: false, screen: String::new(), acts: Default::default(), approve: Default::default(), root: Default::default(), notices: Default::default(), plugins: Default::default(), computers: Default::default(), report: Default::default(), task: Task::default() };
         let s = Arc::new(Session { id, inner: Arc::new(Mutex::new(inner)), refresh: Default::default() });
         all.insert(id, s.clone());
         Some(s)
@@ -311,6 +322,9 @@ impl Panel {
             if i.account.screen != account::Screen::Computers || !ev.action.starts_with("x_") && ev.action != "lang" {
                 i.computers.leave();
             }
+            if i.account.screen != account::Screen::Access || !ev.action.starts_with("x_") && ev.action != "lang" {
+                i.access.leave();
+            }
             if !guard::is_action(&ev.action) {
                 i.guard.leave();
             }
@@ -323,6 +337,8 @@ impl Panel {
             }
             // from here on only with a login
             _ if matches!(s.inner.lock().unwrap().login, Login::Out) => Ok(logged_out("Please log in.")),
+            // No other door for whoever has no role.
+            a if s.inner.lock().unwrap().outside => return Some(self.asking(&s, a, &ev.state).await),
             "builds" => {
                 s.inner.lock().unwrap().open = None;
                 self.show_list(&s, true).await
@@ -354,6 +370,7 @@ impl Panel {
             i.notices.again(l);
             i.approve.again(l);
             i.report.again(l);
+            i.access.again(l);
         }
         self.plugins_pages(s);
         let mut p = self.draw(s);
@@ -447,6 +464,11 @@ impl Panel {
 
     /// A login is complete: check it with KOVAL and show the builds.
     async fn enter(self: &Arc<Self>, s: &Arc<Session>, login: Login) -> Res<Patch> {
+        s.inner.lock().unwrap().login = login;
+        self.come_in(s).await
+    }
+
+    async fn come_in(self: &Arc<Self>, s: &Arc<Session>) -> Res<Patch> {
         #[derive(Deserialize)]
         struct Whoami {
             name: String,
@@ -455,24 +477,39 @@ impl Panel {
             #[serde(default)]
             rights: HashMap<String, String>,
         }
-        s.inner.lock().unwrap().login = login;
-        let me: Whoami = self.koval.get("/whoami", Some(&self.token(s).await?)).await?;
+        let me: Whoami = match self.koval.get("/whoami", Some(&self.token(s).await?)).await {
+            Ok(me) => me,
+            Err(e) if e.http_status == Some(403) => return self.outside(s, e).await,
+            Err(e) => return Err(e),
+        };
+        let was_outside;
         let audits = me.rights.get("audit.read").is_some_and(|scope| scope == "all");
         {
             let mut i = s.inner.lock().unwrap();
-            i.account = account::State::new(me.is_admin).auditing(audits);
+            let spoken = i.account.lang();
+            i.account = account::State::new(me.is_admin).auditing(audits).speaking(spoken);
+            was_outside = std::mem::take(&mut i.outside);
             i.guard = guard::State::new(&me.rights);
             i.who = view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 40);
             // KOVAL names only what they have; `notice.lower` is about oneself.
             let has = |a: &str| me.rights.get(a).is_some_and(|scope| scope != "none");
             i.asks = acts::ACTS.iter().any(|a| has(a));
             i.notices.may = has("notice.write");
+            i.access.may = me.rights.get("invite.write").is_some_and(|scope| scope == "all");
         }
         self.take_place(s).await;
         // At once: what waits stands on the first look at the first screen.
         self.look_at_wishes(s).await;
         let mut p = logged_out("");
-        p.extend(self.show_list(s, true).await?);
+        match self.show_list(s, true).await {
+            Ok(list) => p.extend(list),
+            // They are in, and their screen of before is gone: the list comes later.
+            Err(e) if was_outside && e.http_status != Some(401) => {
+                p.extend(self.show_list(s, false).await?);
+                p.extend(error_patch(&e));
+            }
+            Err(e) => return Err(e),
+        }
         let link = self.links.lock().unwrap().remove(&s.id).filter(|(_, at)| at.elapsed() < LINK_FOR);
         if let Some((number, _)) = link {
             self.note_link(s, &number).await;
@@ -500,12 +537,21 @@ impl Panel {
     /// refresh runs to its end and is kept also when the caller goes away
     /// (the user leaves the screen): the old refresh token may be used up.
     async fn token(&self, s: &Session) -> Res<String> {
+        self.token_of(s, false).await
+    }
+
+    /// A new one, also when the old one is good for a while.
+    async fn renewed(&self, s: &Session) -> Res<String> {
+        self.token_of(s, true).await
+    }
+
+    async fn token_of(&self, s: &Session, new: bool) -> Res<String> {
         let one = s.refresh.clone().lock_owned().await;
         let (set, old) = match &s.inner.lock().unwrap().login {
             Login::Out => return Err(KovalError::new(ErrorCode::LoginRequired, "not logged in")),
             Login::Account(set, sess) => match oidc::fresh_access_token(sess) {
-                Some(t) => return Ok(t.to_string()),
-                None => (set.clone(), sess.clone()),
+                Some(t) if !new => return Ok(t.to_string()),
+                _ => (set.clone(), sess.clone()),
             },
         };
         let inner = s.inner.clone();
@@ -549,7 +595,12 @@ impl Panel {
 
     async fn show_list(self: &Arc<Self>, s: &Arc<Session>, load: bool) -> Res<Patch> {
         let nav = s.inner.lock().unwrap().nav;
-        let loaded = if load { self.load_jobs(s).await } else { Ok(()) };
+        let loaded = if load {
+            self.count_requests(s).await;
+            self.load_jobs(s).await
+        } else {
+            Ok(())
+        };
         // Neither the list nor its error belongs on another screen.
         if s.inner.lock().unwrap().nav != nav {
             return Ok(Patch::new());
@@ -578,7 +629,11 @@ impl Panel {
         if let Some(name) = p.get("screen").and_then(|v| v.as_str()) {
             s.inner.lock().unwrap().screen = name.to_string();
         }
-        if s.inner.lock().unwrap().last_event.elapsed() > IDLE_LOGOUT {
+        let over = {
+            let i = s.inner.lock().unwrap();
+            i.last_event.elapsed() > if i.outside { OUTSIDE_LOGOUT } else { IDLE_LOGOUT }
+        };
+        if over {
             self.oxiterm.push(s.id, &logged_out("Logged out after a long time without use.")).await;
             self.logout(s.id);
             return false;

@@ -155,4 +155,15 @@ issuer the file names (with another `subject_at` than `sub`: to none, and their 
 An administrator makes an invitation password and gives it to one person. That person signs in, types it, and the
 administrators see a request with the number, by mail if a mail server is set (`KOVAL_SMTP_HOST` in `server.env`). The
 request holds a line for `people` with an empty list of roles, which the server refuses until root writes a role into it.
-Asking gives no right. The routes are in [api.md](api.md#requests-for-access).
+Asking gives no right, and KOVAL gives no role by itself. The routes are in [api.md](api.md#requests-for-access).
+
+| Who | In the panel | With `koval` |
+|---|---|---|
+| The administrator invites | `More`, `Access`, `Invitations` | `koval admin access invite --label "for Eve"` |
+| The person asks | signs in; the panel has one screen for them | `koval login`, `koval access request` |
+| The administrator looks | a line above the builds, or `More`, `Access` | `koval admin access requests` |
+| Root gives the role | | writes the line with a role into the role file, [checks and loads it](#check-then-load) |
+| The person goes in | `Look again` | any command |
+
+A server without a role file takes roles from the tokens: then give the role at the provider. The request closes by itself when the
+person comes with a role.

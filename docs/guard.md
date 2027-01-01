@@ -49,7 +49,7 @@ a single advisory is still shown with that advisory, and it is said that it does
 ```bash
 koval guard allow https://github.com/you/project --advisory RUSTSEC-2026-0707 --part fips204@0.5.1 \
     --until 2027-01-21 --reason "x86_64 only; the advisory says not affected"
-koval guard allowed          # what is accepted now
+koval guard allowed          # what is accepted now; in the panel: Guard, Allowed
 koval guard disallow 7       # end it
 ```
 

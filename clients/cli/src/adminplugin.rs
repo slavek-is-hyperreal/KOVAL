@@ -27,6 +27,8 @@ pub struct AdminArgs {
 pub enum AdminSubcommands {
     /// The plugins on the server
     Plugin(AdminPluginArgs),
+    /// Who asks for a role here, and the invitation passwords with which people may ask
+    Access(crate::access::AdminAccessArgs),
     /// What root did on the server itself, past the administrators, and you have not seen yet
     Root {
         /// Everything, also what you have seen; the newest 100

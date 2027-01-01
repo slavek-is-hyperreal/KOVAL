@@ -4,6 +4,46 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#: clients/client/src/access.rs
+msgid "This invitation password is not valid: mistyped, used already, withdrawn, or older than seven days. Ask the administrator who gave it to you for a new one."
+msgstr "To hasło zaproszenia nie jest ważne: jest w nim pomyłka, ktoś go już użył, zostało wycofane albo ma ponad siedem dni. Poproś o nowe administratora, który ci je dał."
+
+#: clients/client/src/access.rs
+msgid "Too many wrong invitation passwords from your account. Now none is looked at, not even a good one. Try again tomorrow."
+msgstr "Za dużo złych haseł zaproszenia z twojego konta. Teraz żadne nie jest sprawdzane, nawet dobre. Spróbuj jutro."
+
+#: clients/client/src/access.rs
+msgid "Too many wrong invitation passwords from this address. Wait a minute; this one was not looked at."
+msgstr "Za dużo złych haseł zaproszenia z tego adresu. Poczekaj minutę; tego hasła nikt nie sprawdził."
+
+#: clients/client/src/access.rs
+msgid "Your request waits for the administrators already. The password was not used."
+msgstr "Twoja prośba już czeka na administratorów. Hasło nie zostało zużyte."
+
+#: clients/client/src/access.rs
+msgid "You have a role here already and need no request."
+msgstr "Masz tu już rolę i nie musisz o nią prosić."
+
+#: clients/client/src/access.rs
+msgid "Your number at the identity provider has an unusual form, so no request can be made. Tell an administrator."
+msgstr "Twój numer u dostawcy tożsamości ma nietypową postać, więc prośby nie da się wysłać. Powiedz o tym administratorowi."
+
+#: clients/client/src/access.rs
+msgid "Twenty invitations of yours are open. Withdraw one first."
+msgstr "Masz dwadzieścia otwartych zaproszeń. Najpierw wycofaj jedno."
+
+#: clients/client/src/access.rs
+msgid "A newer sign-in of yours came without the right to invite. Sign in again."
+msgstr "Twoje nowsze logowanie nie dało prawa do zapraszania. Zaloguj się jeszcze raz."
+
+#: clients/client/src/access.rs
+msgid "Your number, and whether a request of yours waits: koval access"
+msgstr "Twój numer i to, czy czeka twoja prośba: koval access"
+
+#: clients/client/src/access.rs
+msgid "The invitations that there are: koval admin access invitations"
+msgstr "Lista zaproszeń: koval admin access invitations"
+
 #: clients/client/src/answer.rs
 msgid "the server's answer is larger than {limit} MiB, more than a KOVAL server sends here; it was not read"
 msgstr "odpowiedź serwera jest większa niż {limit} MiB, a serwer KOVAL tyle tu nie wysyła; nie została wczytana"
@@ -23,6 +63,50 @@ msgstr "{meaning} Resztę serwer podaje tylko po angielsku: {text}"
 #: clients/client/src/client.rs
 msgid "(The server has this message in English only.) {text}"
 msgstr "(Ten komunikat serwer podaje tylko po angielsku.) {text}"
+
+#: clients/client/src/client.rs
+msgid "crates.io"
+msgstr "crates.io"
+
+#: clients/client/src/client.rs
+msgid "another registry: {address}"
+msgstr "inny rejestr: {address}"
+
+#: clients/client/src/client.rs
+msgid "git: {address}"
+msgstr "git: {address}"
+
+#: clients/client/src/client.rs
+msgid "a directory, origin unknown"
+msgstr "katalog, pochodzenie nieznane"
+
+#: clients/client/src/client.rs
+msgid "the project itself"
+msgstr "sam projekt"
+
+#: clients/client/src/client.rs
+msgid "git submodule: {address}"
+msgstr "podmoduł git: {address}"
+
+#: clients/client/src/client.rs
+msgid "the commit that is built"
+msgstr "budowany commit"
+
+#: clients/client/src/client.rs
+msgid "Debian {release}"
+msgstr "Debian {release}"
+
+#: clients/client/src/client.rs
+msgid "Debian, source package unknown"
+msgstr "Debian, pakiet źródłowy nieznany"
+
+#: clients/client/src/client.rs
+msgid "a shared library, version unknown"
+msgstr "biblioteka współdzielona, wersja nieznana"
+
+#: clients/client/src/client.rs
+msgid "copied source code"
+msgstr "skopiowany kod źródłowy"
 
 #: clients/client/src/client.rs
 msgid "'{id}' is not a job id"
@@ -209,8 +293,8 @@ msgid "The token lacks permission for this operation (HTTP 403)."
 msgstr "To konto nie ma prawa do tej operacji (HTTP 403)."
 
 #: clients/client/src/error.rs
-msgid "Ask an administrator for the role: koval-read, koval-build or koval-admin."
-msgstr "Poproś administratora o rolę: koval-read, koval-build albo koval-admin."
+msgid "Ask an administrator for the role: koval-read, koval-build or koval-admin. Have you no role here at all? Then: koval access"
+msgstr "Poproś administratora o rolę: koval-read, koval-build albo koval-admin. Nie masz tu żadnej roli? Wtedy: koval access"
 
 #: clients/client/src/error.rs
 msgid "This token source cannot be used here: the OIDC device flow needs a human (not available in agent mode) or the service account is only partly configured."

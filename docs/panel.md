@@ -8,20 +8,23 @@ own token** and answers with a state patch. The page decides nothing.
 | Screen | What it shows |
 |---|---|
 | Login | The device flow of the server's identity provider (address and code; in a browser a button opens the address). There is no other way in: without the provider nobody signs in to the panel (break-glass works with the `koval` command) |
+| No role yet | Whoever is signed in at the provider and has no role here: their number, the field for an invitation password, and whether a request of theirs waits (`GET`, `POST /access/request`). No other screen opens from it. `Look again` renews the sign-in and lets them in once they have a role |
 | Builds | The user's last 50 builds (`GET /jobs`) as an OxiTerm `<table>`, refreshed every 10 s |
 | One build | Status and timing every 3 s, the newest 200 lines of the log live (`GET /build/{id}/log/stream`, [api.md](api.md); a server without it: `GET /build/{id}/log` every 6 s), cancel with a second confirmation (`POST /build/{id}/cancel`) |
-| Guard | How old the advisories are, a failed update, and the open alerts, the worst first (`GET /guard/status`, `GET /guard/alerts`): what to do, in which program. A row opens the advisory, the builds that have it and the command that repairs it. The build list has the column GUARD (`*`: old data), one build shows what was found ([guard.md](guard.md)). An advisory is accepted with `koval guard allow`, not here |
+| Guard | How old the advisories are, a failed update, and the open alerts, the worst first (`GET /guard/status`, `GET /guard/alerts`): what to do, in which program. A row opens the advisory, the builds that have it and the command that repairs it. The build list has the column GUARD (`*`: old data), one build shows what was found ([guard.md](guard.md)). An open alert can be allowed for a time. `Allowed`: the exceptions that there are, one's own or everybody's, and ending one with a second confirmation (`GET`, `DELETE /guard/exceptions`, and under `/admin`) |
 | Webhooks | The user's webhooks (`GET /webhooks`): add an address and secret (`POST /webhooks`, needs the build role), delete with a second confirmation (`DELETE /webhooks/{id}`) |
 | Install on another computer | From a build (its project and ref) or with an address and ref: a one-time code, the time left, the line to type there, the server it must name and a warning (English and Polish). One's own codes and passes with their notes, withdraw with a second confirmation. [api.md](api.md#installing-on-another-computer) |
 | Events of a build | From the page of a build: what happened to it, in order (`GET /build/{id}/events`) |
+| My events | For everybody, under `More`: what this person did and what happened to what is theirs (`GET /events`), with the same search line without `person` |
 | Event log (administrators, and whoever has `audit.read`) | Everybody's lines, newest first, 50 on a page (`GET /admin/events`); a search line; one line with all its fields, and from there the lines of the same person, build or event |
 | More | The way to Computers and Approvals, for administrators and auditors also Accounts, Plugins, the event log and what root did |
 | Computers | What proves that it is this person ([second-factor.md](second-factor.md)): their computers and phone code, how to add a computer, how to take one away; with the panel's key also setting up a phone code, taking a computer away and closing the administrator's part |
 | Plugins (administrators) | The plugins with their state, which one builds which language, what reads the finished programs, where SWARog comes from, and what fails now. One plugin whole: what it may do, what KOVAL found, what is new, its files. Import, throw away and switch off happen at once; letting in, blocking, removing, revoking a publisher and the policy are only asked for. A publisher is added with `koval`, where its file is |
-| Report of a build | From the page of a build: whether the program fits the processor, what SWARog replaced and which places it could not, which files nobody read, which plugins took part (a blocked one first), and options that may help |
+| Report of a build | From the page of a build: whether the program fits the processor, what SWARog replaced and which places it could not, which files nobody read, which plugins took part (a blocked one first), and options that may help. `All its parts`: every part that Guard found, and where it comes from (`GET /build/{id}/guard`); the first 2000, the rest with `koval guard parts` |
 | Approvals | The dangerous acts that this person asked for in the panel ([frontends.md](frontends.md)): what each does, that nothing has happened yet, the command `koval approve NUMBER`, and how it ended, without a refresh. The panel holds no key of a person |
 | What root did | Each act of root past the administrators ([emergency.md](emergency.md)), whole, page by page; those of one release as one entry. It can be put away only after its last page was on the screen; whoever has a second factor opens the administrator's part first, on this screen with a phone code or with `koval unlock` and `koval admin root` |
 | Notices (administrators) | What this person has not looked at yet ([notices.md](notices.md)): dangerous acts of any administrator, and notices, in one text page by page. "I have read it" puts away only what stood there to its end, each notice with the number it counted; whoever has a second factor opens the administrator's part first, on the same screen. `How I am told`: every reason and its way, whether the server sends mail, and to which address. More counts at once; less of a reason that is told at once is only asked for, and changes nothing before it is approved |
+| Access (administrators) | Who asks for a role here, each with their number and the line for the role file, whole or not at all; put a request away. Invitations: make one (its password is shown once), list them, withdraw one. **KOVAL gives no role by itself:** root writes the role file, or the role is given at the identity provider ([roles.md](roles.md#somebody-asks-for-access)) |
 | Accounts (administrators) | The users and service accounts that have signed in, and a live break-glass token (`GET /admin/tokens`): block with a second confirmation, restore a blocked account |
 
 Webhooks and accounts are loaded when the screen is opened, after a change and on `Refresh`; they are not
@@ -32,12 +35,15 @@ Rules (from [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server)), and wh
 (`clients/panel/src/tests.rs`, against a fake KOVAL and a fake OxiTerm):
 
 - Tokens live only in `koval-panel`, in a map from OxiTerm session id to login. They never enter a
-  state patch (the tests check every byte sent to OxiTerm). A webhook secret is never sent back. One exception, by
-  design: an install code is shown to the person who made it, and leaves the page on every way off that screen.
+  state patch (the tests check every byte sent to OxiTerm). A webhook secret is never sent back. Two exceptions, by
+  design: an install code and an invitation password are shown to the person who made them, and leave the page on every way off that screen.
 - The panel's log lines carry no token and no secret.
 - An unknown session is logged out; there is no fallback to another session.
 - A `404` from OxiTerm on a push means the session is gone: its login is dropped; a signed-in
   session is also revoked at the identity provider.
+- Somebody without a role has one screen: the panel looks at that before every press, whatever the page sends, and until KOVAL
+  has answered `/whoami` nothing else is asked for them. An invitation password goes into one request and leaves the page after
+  every try. Such a session ends after 30 minutes without input, and at most 64 of them exist at a time.
 - A user can open only builds of their own list; KOVAL checks ownership again.
 - Project names, refs, errors and log lines come from users and builds: control, bidirectional and
   zero-width characters are removed and lengths are capped before they are shown.
@@ -47,8 +53,9 @@ Rules (from [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server)), and wh
 
 ## What waits for you
 
-Above the list of builds stand, one line each: acts of root that this person has not seen, how many dangerous acts of any administrator they have not looked at, acts that wait for their
-approval, and how others ended, until the person has opened them. A line opens its screen.
+Above the list of builds stand, one line each: acts of root that this person has not seen, how many dangerous acts of any administrator they have not looked at, how many people ask for a role here (asked when
+the list is opened or refreshed, at most once a minute, and not by itself while it stands there; without an answer the line says that
+it is not known), acts that wait for their approval, and how others ended, until the person has opened them. A line opens its screen.
 
 - **A link `?act=NUMBER`** (six digits, given on by OxiTerm) is looked up after the sign-in and starts nothing. For the number of
   another person, of another program or of an act that is over the panel says the same, because KOVAL does.
@@ -159,7 +166,7 @@ Needs an OxiTerm with the `<table>` element (OxiUI stage U.Table, December 2026)
 - A webhook or account list shows at most 200 rows (`koval webhook list`, `koval token list` show all).
 - The webhook and account screens are checked by tests against a fake KOVAL and fake OxiTerm, and the page by
   `oxiterm-cli check`; not yet by eye in a terminal or a browser.
-- The sign-in, the phone code, the administrator's part, acts, notices and a panel with a wrong key are tested with the real server
+- The sign-in, the way from an invitation to a role, the phone code, the administrator's part, acts, notices and a panel with a wrong key are tested with the real server
   (`clients/cli/tests/computer_server/panel.rs`): there only OxiTerm and the identity provider are stand-ins. No real phone was used.
 - The screens of the event log were checked by eye in a browser and in an 80x24 SSH terminal with the keyboard alone, against a real KOVAL
   server with a stand-in identity provider.

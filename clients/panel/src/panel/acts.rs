@@ -228,6 +228,10 @@ pub(super) fn attention(i: &Inner) -> Patch {
         let said = l.say(text!("! DANGEROUS ACTS were done that you have not looked at ({count}). Read them", count = i.notices.unseen));
         rows.push(json!({"id": "notices", "cells": [{"t": said, "c": "s-failed"}]}));
     }
+    if let Some((said, t)) = super::access::attention(i) {
+        brief("access", t, "s-queued");
+        rows.push(json!({"id": "access", "cells": [{"t": clean(&l.say(said), 76), "c": "s-queued"}]}));
+    }
     if let Some((good, said)) = &i.plugins.imported {
         brief("import", if *good { text!("A plugin is imported. Read it") } else { text!("! An import FAILED. Read it") }, if *good { "s-queued" } else { "s-failed" });
         rows.push(json!({"id": "import", "cells": [{"t": clean(&l.say(said.clone()), 76), "c": if *good { "s-queued" } else { "s-failed" }}]}));

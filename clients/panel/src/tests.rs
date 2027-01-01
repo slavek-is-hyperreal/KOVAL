@@ -21,6 +21,8 @@ mod report;
 mod plugins;
 #[path = "notices_tests.rs"]
 mod notices;
+#[path = "access_tests.rs"]
+mod access;
 #[path = "approve_tests.rs"]
 mod approve;
 
@@ -74,6 +76,7 @@ struct World {
     notices: notices::Notices,
     keyed: approve::Keyed,
     plugins: plugins::Plugins,
+    access: access::Access,
     /// More fields of the status of a build.
     status_more: Mutex<Value>,
 }
@@ -85,6 +88,7 @@ fn user(h: &HeaderMap) -> Result<&'static str, axum::response::Response> {
         Some("Bearer secret-alice") => Ok("alice"),
         Some("Bearer secret-bob") => Ok("bob"),
         Some("Bearer secret-audrey") => Ok("audrey"),
+        Some("Bearer secret-nora") => Ok("nora"),
         _ => Err((StatusCode::UNAUTHORIZED, Json(json!({"code": "KV-A0002", "message": "no"}))).into_response()),
     }
 }
@@ -255,8 +259,9 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
     tokio::spawn(async move { axum::serve(provider, routes).await.unwrap() });
     let koval = Router::new()
         .route("/auth/config", get(move || async move { Json(json!({"schema": 1, "mode": "oidc", "issuer": issuer, "audience": "a", "cli_client_id": "c"})) }))
-        .route("/whoami", get(|h: HeaderMap| async move {
-            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { if u == "alice" { json!({"audit.read": "all", "job.read": "all", "admin.lock": "all", "guard.allow": "all", "notice.write": "own", "notice.lower": "own"}) } else { json!({"audit.read": "all", "job.read": "all"}) } }})))
+        .route("/whoami", get(|State(w): W, h: HeaderMap| async move {
+            if let Some(no) = access::without_role(&w, &h) { return Err(no); }
+            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { if u == "alice" { json!({"audit.read": "all", "job.read": "all", "admin.lock": "all", "guard.allow": "all", "job.create": "own", "invite.write": "all", "notice.write": "own", "notice.lower": "own"}) } else { json!({"audit.read": "all", "job.read": "all"}) } }})))
         }))
         .route("/jobs", get(|State(w): W, h: HeaderMap| async move {
             late_error(&w).await?;
@@ -297,7 +302,7 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
                 "finding": {"component": "h2", "version": "0.4.1", "id": "RUSTSEC-2024-0003", "aliases": [], "kind": "vulnerability", "severity": "high", "summary": "x", "fixed": [],
                     "update_to": null, "possible": false, "refuses": false, "url": "u"}}])))
         }))
-        .route("/guard/exceptions", post(|State(w): W, h: HeaderMap, Json(b): Json<Value>| async move {
+        .route("/guard/exceptions", get(|State(w): W, h: HeaderMap| async move { user(&h).map(|_| access::exceptions(&w, false)) }).post(|State(w): W, h: HeaderMap, Json(b): Json<Value>| async move {
             let who = user(&h).unwrap();
             w.calls.lock().unwrap().push(format!("POST /guard/exceptions {b}"));
             let ms = *w.slow_ms.lock().unwrap();
@@ -309,7 +314,7 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
                     "until": b["until"], "made_at": "t", "by_admin": false, "active": true}))).into_response(),
             }
         }))
-        .route("/admin/guard/exceptions", post(|State(w): W, h: HeaderMap, Json(b): Json<Value>| async move {
+        .route("/admin/guard/exceptions", get(|State(w): W, h: HeaderMap| async move { user(&h).map(|_| access::exceptions(&w, true)) }).post(|State(w): W, h: HeaderMap, Json(b): Json<Value>| async move {
             admin(&w, &h).unwrap();
             w.calls.lock().unwrap().push(format!("POST /admin/guard/exceptions {b}"));
             (StatusCode::CREATED, Json(json!({"id": 2, "project": b["project"], "advisory": b["advisory"], "component": b["component"], "version": b["version"], "reason": b["reason"],
@@ -334,6 +339,7 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
         .merge(events::routes())
         .merge(acts::routes())
         .merge(notices::routes())
+        .merge(access::routes())
         .merge(plugins::routes())
         .merge(computers::routes())
         .layer(axum::middleware::from_fn_with_state(world.clone(), approve::note))

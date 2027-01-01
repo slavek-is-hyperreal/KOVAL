@@ -9,6 +9,98 @@ msgid "more"
 msgstr "więcej"
 
 #: clients/panel/src/pages.rs
+msgid "no role yet"
+msgstr "bez roli"
+
+#: clients/panel/src/pages.rs
+msgid "access"
+msgstr "dostęp"
+
+#: clients/panel/src/pages.rs
+msgid "allowed"
+msgstr "dozwolone"
+
+#: clients/panel/src/pages.rs
+msgid "Who asks"
+msgstr "Kto prosi"
+
+#: clients/panel/src/pages.rs
+msgid "Invitations"
+msgstr "Zaproszenia"
+
+#: clients/panel/src/pages.rs
+msgid "Invite somebody"
+msgstr "Zaproś kogoś"
+
+#: clients/panel/src/pages.rs
+msgid "Make the password"
+msgstr "Zrób hasło"
+
+#: clients/panel/src/pages.rs
+msgid "Put it away"
+msgstr "Odłóż"
+
+#: clients/panel/src/pages.rs
+msgid "Withdraw it"
+msgstr "Wycofaj"
+
+#: clients/panel/src/pages.rs
+msgid "Send it"
+msgstr "Wyślij"
+
+#: clients/panel/src/pages.rs
+msgid "Look again"
+msgstr "Sprawdź znowu"
+
+#: clients/panel/src/pages.rs
+msgid "Password"
+msgstr "Hasło"
+
+#: clients/panel/src/pages.rs
+msgid "For whom"
+msgstr "Dla kogo"
+
+#: clients/panel/src/pages.rs
+msgid "UNTIL"
+msgstr "DO"
+
+#: clients/panel/src/pages.rs
+msgid "FOR WHOM"
+msgstr "DLA KOGO"
+
+#: clients/panel/src/pages.rs
+msgid "THEIR NUMBER"
+msgstr "NUMER TEJ OSOBY"
+
+#: clients/panel/src/pages.rs
+msgid "ADVISORY"
+msgstr "OSTRZEŻENIE"
+
+#: clients/panel/src/pages.rs
+msgid "PART"
+msgstr "CZĘŚĆ"
+
+#: clients/panel/src/pages.rs
+msgid "< Guard"
+msgstr "< Guard"
+
+#: clients/panel/src/pages.rs
+msgid "End it"
+msgstr "Zakończ"
+
+#: clients/panel/src/pages.rs clients/panel/src/panel/guard.rs
+msgid "Everybody's"
+msgstr "Wszystkich"
+
+#: clients/panel/src/pages.rs clients/panel/src/panel/guard.rs
+msgid "Only mine"
+msgstr "Tylko moje"
+
+#: clients/panel/src/pages.rs
+msgid "All its parts"
+msgstr "Wszystkie części"
+
+#: clients/panel/src/pages.rs
 msgid "approvals"
 msgstr "zgody"
 
@@ -72,7 +164,7 @@ msgstr "Nie ma jeszcze żadnego budowania. Zacznij od: koval build"
 msgid "< Builds"
 msgstr "< Zlecenia"
 
-#: clients/panel/src/pages.rs
+#: clients/panel/src/pages.rs clients/panel/src/panel/account/events.rs
 msgid "< More"
 msgstr "< Więcej"
 
@@ -355,6 +447,242 @@ msgstr "1 budowanie"
 #: clients/panel/src/view.rs
 msgid "builds: {count}"
 msgstr "budowania: {count}"
+
+#: clients/panel/src/panel/access.rs
+msgid "none"
+msgstr "brak"
+
+#: clients/panel/src/panel/access.rs
+msgid "the provider says that it checked the address"
+msgstr "dostawca mówi, że sprawdził adres"
+
+#: clients/panel/src/panel/access.rs
+msgid "the address is NOT checked"
+msgstr "adres NIE jest sprawdzony"
+
+#: clients/panel/src/panel/access.rs
+msgid ""
+"Their number; the person you invited sees the same:\n"
+"{number}\n"
+msgstr ""
+"Numer tej osoby; zaproszona osoba widzi u siebie ten sam:\n"
+"{number}\n"
+
+#: clients/panel/src/panel/access.rs
+msgid ""
+"For \"people\" in the role file; write a role into the empty brackets:\n"
+"{entry}"
+msgstr ""
+"Do \"people\" w pliku ról; w puste nawiasy wpisz rolę:\n"
+"{entry}"
+
+#: clients/panel/src/panel/access.rs
+msgid "! The line for the role file does not fit this page and is not shown in part, because a cut number is another person's. Whole: koval admin access requests"
+msgstr "! Wiersz do pliku ról nie mieści się na tej stronie i nie pokazujemy go w części, bo ucięty numer to numer innej osoby. W całości: koval admin access requests"
+
+#: clients/panel/src/panel/access.rs
+msgid ""
+"\n"
+"KOVAL gives no role by itself. Root writes this into the role file on the server and loads it. A server without a role file takes roles from the identity provider: give it there."
+msgstr ""
+"\n"
+"KOVAL sam nie daje żadnej roli. Root wpisuje to do pliku ról na serwerze i wczytuje plik. Serwer bez pliku ról bierze role od dostawcy tożsamości: wtedy nadaj ją tam."
+
+#: clients/panel/src/panel/access.rs
+msgid ""
+"\n"
+"Says to be: {name}, {email} ({vouched}). Anybody can type a name; compare the number."
+msgstr ""
+"\n"
+"Podaje się za: {name}, {email} ({vouched}). Nazwę każdy może wpisać dowolną; porównaj numer."
+
+#: clients/panel/src/panel/access.rs
+msgid "Provider:   {issuer}"
+msgstr "Dostawca:    {issuer}"
+
+#: clients/panel/src/panel/access.rs
+msgid "Invitation: {invitation}{label}, made by account {by}"
+msgstr "Zaproszenie: {invitation}{label}, zrobione przez konto {by}"
+
+#: clients/panel/src/panel/access.rs
+msgid "Mail:       sent"
+msgstr "List:        wysłany"
+
+#: clients/panel/src/panel/access.rs
+msgid "Mail:       waits to be sent"
+msgstr "List:        czeka na wysłanie"
+
+#: clients/panel/src/panel/access.rs
+msgid "Mail:       could NOT be sent"
+msgstr "List:        NIE udało się wysłać"
+
+#: clients/panel/src/panel/access.rs
+msgid "Mail:       none, this server has no mail server"
+msgstr "List:        brak, ten serwer nie ma serwera poczty"
+
+#: clients/panel/src/panel/access.rs
+msgid "Mail:       none yet"
+msgstr "List:        jeszcze żadnego"
+
+#: clients/panel/src/panel/access.rs
+msgid "open"
+msgstr "otwarte"
+
+#: clients/panel/src/panel/access.rs
+msgid "used TWICE"
+msgstr "DWA RAZY"
+
+#: clients/panel/src/panel/access.rs
+msgid "used"
+msgstr "użyte"
+
+#: clients/panel/src/panel/access.rs
+msgid "withdrawn"
+msgstr "wycofane"
+
+#: clients/panel/src/panel/access.rs
+msgid "too old"
+msgstr "za stare"
+
+#: clients/panel/src/panel/access.rs
+msgid "People who ask for a role here: {count}. Look at it"
+msgstr "Osoby, które proszą tu o rolę: {count}. Zobacz"
+
+#: clients/panel/src/panel/access.rs
+msgid "People ask for a role: {count}"
+msgstr "Proszą o rolę: {count}"
+
+#: clients/panel/src/panel/access.rs
+msgid "? Does somebody ask for a role here? NOT known: KOVAL did not answer"
+msgstr "? Czy ktoś prosi tu o rolę? NIE wiadomo: KOVAL nie odpowiedział"
+
+#: clients/panel/src/panel/access.rs
+msgid "? Who asks for a role: not known"
+msgstr "? Kto prosi o rolę: nie wiadomo"
+
+#: clients/panel/src/panel/access.rs clients/panel/src/panel/allowed.rs clients/panel/src/panel/computers.rs clients/panel/src/panel/guard.rs clients/panel/src/panel/notices.rs clients/panel/src/panel/plugins.rs clients/panel/src/panel/report.rs clients/panel/src/panel/root.rs clients/panel/src/panel/account/events.rs
+msgid "Loading..."
+msgstr "Wczytuję..."
+
+#: clients/panel/src/panel/access.rs
+msgid "Invitation {id}, for one person, until {until}"
+msgstr "Zaproszenie {id}, dla jednej osoby, do {until}"
+
+#: clients/panel/src/panel/access.rs
+msgid "The password is shown only now. Give it to that one person and to nobody else."
+msgstr "Hasło widać tylko teraz. Daj je tej jednej osobie i nikomu innemu."
+
+#: clients/panel/src/panel/access.rs
+msgid "They sign in here in the panel, or with: koval access request. It works once and gives no right: it only lets them ask, and you see the request."
+msgstr "Ta osoba loguje się tutaj w panelu albo używa: koval access request. Hasło działa raz i nie daje żadnego prawa: pozwala tylko poprosić, a ty zobaczysz prośbę."
+
+#: clients/panel/src/panel/access.rs
+msgid "Nobody asks for a role here now"
+msgstr "Teraz nikt nie prosi tu o rolę"
+
+#: clients/panel/src/panel/access.rs
+msgid "They are signed in, have no role here, and ask for one"
+msgstr "Są zalogowani, nie mają tu roli i o nią proszą"
+
+#: clients/panel/src/panel/access.rs
+msgid "A letter about a request could not be sent: {why}"
+msgstr "Nie udało się wysłać listu o prośbie: {why}"
+
+#: clients/panel/src/panel/access.rs
+msgid "Whoever has an invitation password from an administrator can ask. KOVAL gives no role by itself: root writes the role file on the server, or the role is given at the identity provider."
+msgstr "Poprosić może ten, kto ma hasło zaproszenia od administratora. KOVAL sam nie daje żadnej roli: root wpisuje ją do pliku ról na serwerze albo nadaje się ją u dostawcy tożsamości."
+
+#: clients/panel/src/panel/access.rs
+msgid "Request {id} of {when}"
+msgstr "Prośba {id} z {when}"
+
+#: clients/panel/src/panel/access.rs
+msgid "Put it away? It gives no role, and the person is not told. To ask again they need a new invitation."
+msgstr "Odłożyć? Nie daje to żadnej roli, a ta osoba nie dostanie wiadomości. Żeby poprosić znowu, będzie potrzebować nowego zaproszenia."
+
+#: clients/panel/src/panel/access.rs
+msgid "There are no invitations"
+msgstr "Nie ma zaproszeń"
+
+#: clients/panel/src/panel/access.rs
+msgid "The invitations of all administrators"
+msgstr "Zaproszenia wszystkich administratorów"
+
+#: clients/panel/src/panel/access.rs
+msgid "An invitation password lets one person ask, once, within seven days. It gives no right. Press one to see it."
+msgstr "Hasło zaproszenia pozwala jednej osobie raz poprosić, w ciągu siedmiu dni. Nie daje żadnego prawa. Naciśnij zaproszenie, żeby je zobaczyć."
+
+#: clients/panel/src/panel/access.rs
+msgid "Invitation {id}: {state}"
+msgstr "Zaproszenie {id}: {state}"
+
+#: clients/panel/src/panel/access.rs
+msgid "Withdraw it? Its password works no more then. A request that was made with it stays."
+msgstr "Wycofać? Jego hasło przestanie działać. Prośba, którą ktoś nim złożył, zostaje."
+
+#: clients/panel/src/panel/access.rs
+msgid "For whom:  {label}"
+msgstr "Dla kogo:  {label}"
+
+#: clients/panel/src/panel/access.rs
+msgid "nobody wrote it down"
+msgstr "nikt tego nie zapisał"
+
+#: clients/panel/src/panel/access.rs
+msgid "Made:      {when} by account {by}"
+msgstr "Zrobione:  {when} przez konto {by}"
+
+#: clients/panel/src/panel/access.rs
+msgid "Good until {when}"
+msgstr "Ważne do {when}"
+
+#: clients/panel/src/panel/access.rs
+msgid "Used:      {when}"
+msgstr "Użyte:     {when}"
+
+#: clients/panel/src/panel/access.rs
+msgid ""
+"\n"
+"! Somebody typed its password again after it was used, so others may know it. It did nothing. Ask the person you invited whether the request is theirs."
+msgstr ""
+"\n"
+"! Ktoś wpisał to hasło jeszcze raz po użyciu, więc mogą je znać inni. Nic to nie dało. Zapytaj zaproszoną osobę, czy prośba jest od niej."
+
+#: clients/panel/src/panel/access.rs
+msgid "A new invitation password, for one person"
+msgstr "Nowe hasło zaproszenia, dla jednej osoby"
+
+#: clients/panel/src/panel/access.rs
+msgid "Write down for whom it is; the other administrators see it in the list."
+msgstr "Zapisz, dla kogo jest; inni administratorzy widzą to na liście."
+
+#: clients/panel/src/panel/access.rs
+msgid "It is put away. Nobody has a role by that."
+msgstr "Prośba odłożona. Nikt nie dostał przez to roli."
+
+#: clients/panel/src/panel/access.rs
+msgid "It is withdrawn: its password works no more."
+msgstr "Zaproszenie wycofane: jego hasło już nie działa."
+
+#: clients/panel/src/panel/access.rs
+msgid "It was not open any more, and nothing was done. This is the list now"
+msgstr "To nie było już otwarte i nic nie zrobiono. Tak wygląda lista teraz"
+
+#: clients/panel/src/panel/access.rs
+msgid "The request was NOT put away: {why}"
+msgstr "Prośba NIE została odłożona: {why}"
+
+#: clients/panel/src/panel/access.rs
+msgid "The invitation was NOT withdrawn: {why}"
+msgstr "Zaproszenie NIE zostało wycofane: {why}"
+
+#: clients/panel/src/panel/access.rs
+msgid "Invitation {id} was made and nobody has seen its password. Withdraw it: More, Access, Invitations"
+msgstr "Powstało zaproszenie {id}, a nikt nie widział jego hasła. Wycofaj je: Więcej, Dostęp, Zaproszenia"
+
+#: clients/panel/src/panel/access.rs
+msgid "The answer was lost. Perhaps there is an invitation now whose password nobody has seen: look at the list, and withdraw it."
+msgstr "Odpowiedź zaginęła. Może istnieje teraz zaproszenie, którego hasła nikt nie widział: zajrzyj na listę i je wycofaj."
 
 #: clients/panel/src/panel/acts.rs
 msgid "WAITS"
@@ -662,6 +990,110 @@ msgstr "! Czynność {number}: NIE UDAŁO SIĘ"
 msgid "It was approved, but KOVAL could not do it. Nothing was changed, and it is not tried again. If you still want it, ask for it again."
 msgstr "Była zgoda, ale KOVAL nie mógł tego zrobić. Nic się nie zmieniło i KOVAL nie spróbuje ponownie. Jeśli nadal tego chcesz, poproś jeszcze raz."
 
+#: clients/panel/src/panel/allowed.rs
+msgid "its last day is past"
+msgstr "minął jego ostatni dzień"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "whoever gave it lost the right"
+msgstr "kto je dał, stracił do tego prawo"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "the account of whoever gave it is blocked"
+msgstr "konto osoby, która je dała, jest zablokowane"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "the break-glass token is over"
+msgstr "token awaryjny już nie działa"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "whoever gave it can no longer sign in"
+msgstr "kto je dał, nie może się już zalogować"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "over"
+msgstr "koniec"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "Allowed for a time: {advisory} in {part}"
+msgstr "Dozwolone na czas: {advisory} w {part}"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "End it now, for EVERYBODY? The next build of this program is judged without it."
+msgstr "Zakończyć teraz, dla WSZYSTKICH? Następne budowanie tego programu będzie oceniane bez tego zezwolenia."
+
+#: clients/panel/src/panel/allowed.rs
+msgid "End it now? The next build of this program is judged without it."
+msgstr "Zakończyć teraz? Następne budowanie tego programu będzie oceniane bez tego zezwolenia."
+
+#: clients/panel/src/panel/allowed.rs
+msgid "Program:  {name}"
+msgstr "Program:  {name}"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "Until:    {day}"
+msgstr "Do:       {day}"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "Over:     {why}"
+msgstr "Koniec:   {why}"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "For:      everybody who builds this program"
+msgstr "Dla:      wszystkich, którzy budują ten program"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "For:      the builds of one person"
+msgstr "Dla:      budowań jednej osoby"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "Given by: account {by}"
+msgstr "Dało:     konto {by}"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "Given:    {when}"
+msgstr "Dane:     {when}"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "Why:      \"{reason}\""
+msgstr "Dlaczego: „{reason}”"
+
+#: clients/panel/src/panel/allowed.rs
+msgid ""
+"\n"
+"It repairs nothing: the vulnerability stays in the program."
+msgstr ""
+"\n"
+"To niczego nie naprawia: podatność zostaje w programie."
+
+#: clients/panel/src/panel/allowed.rs
+msgid "Nothing is allowed here"
+msgstr "Nic nie jest tu dozwolone"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "What is allowed for a time, of everybody"
+msgstr "Co jest dozwolone na czas, u wszystkich"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "What you have allowed for a time"
+msgstr "Na co czasowo pozwalasz"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "An exception lets a build pass although a part of it has a known vulnerability. It repairs nothing."
+msgstr "Wyjątek przepuszcza budowanie, choć jego część ma znaną podatność. Niczego nie naprawia."
+
+#: clients/panel/src/panel/allowed.rs
+msgid "{count} more are not shown: koval guard allowed"
+msgstr "Nie pokazano jeszcze {count}: koval guard allowed"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "It is over: the next build is judged without it"
+msgstr "Zakończone: następne budowanie będzie oceniane bez tego"
+
+#: clients/panel/src/panel/allowed.rs
+msgid "It was NOT ended: {why}"
+msgstr "NIE zakończono: {why}"
+
 #: clients/panel/src/panel/approve.rs
 msgid "! {count} wrong codes were typed before this one. Were they yours? If not, somebody else is signed in as you: sign out everywhere at your identity provider."
 msgstr "! Błędne kody wpisane przed tym: {count}. To Twoje pomyłki? Jeśli nie, ktoś inny jest zalogowany jako Ty: wyloguj się wszędzie u dostawcy tożsamości."
@@ -758,6 +1190,46 @@ msgstr "Czynność {number}: odpowiedź zginęła. NIE WIADOMO, czy została zro
 msgid "The administrator's part is open, until {until} at the latest. It ends after 15 minutes without use, and with your sign-in. It approves nothing."
 msgstr "Część administratora jest otwarta, najdłużej do {until}. Zamknie się po 15 minutach bez używania i razem z logowaniem. Niczego nie zatwierdza."
 
+#: clients/panel/src/panel/asking.rs
+msgid "You are signed in, but you have no role here"
+msgstr "Jesteś zalogowany, ale nie masz tu roli"
+
+#: clients/panel/src/panel/asking.rs
+msgid "it has an unusual form and cannot be shown; tell an administrator"
+msgstr "ma nietypową postać i nie da się go pokazać; powiedz o tym administratorowi"
+
+#: clients/panel/src/panel/asking.rs
+msgid ""
+"Your number: {number}\n"
+"Provider:    {issuer}\n"
+"\n"
+"The number is what an administrator needs to give you a role. It is no secret."
+msgstr ""
+"Twój numer: {number}\n"
+"Dostawca:   {issuer}\n"
+"\n"
+"Ten numer jest potrzebny administratorowi, żeby dać ci rolę. Nie jest tajny."
+
+#: clients/panel/src/panel/asking.rs
+msgid "Your request of {when} waits for the administrators. KOVAL does not tell you how they decide. Have you been given a role? Then press Look again."
+msgstr "Twoja prośba z {when} czeka na administratorów. KOVAL nie powie ci, jak zdecydują. Dostałeś już rolę? Naciśnij Sprawdź znowu."
+
+#: clients/panel/src/panel/asking.rs
+msgid "No request of yours waits. Have you an invitation password from an administrator? Type it below; it works once. It gives no right: the administrators then see your request, with your name and address as your provider gives them. Without a password, tell an administrator your number."
+msgstr "Żadna twoja prośba nie czeka. Masz hasło zaproszenia od administratora? Wpisz je niżej; działa raz. Nie daje żadnego prawa: administratorzy zobaczą twoją prośbę z nazwą i adresem, które podaje twój dostawca. Bez hasła podaj administratorowi swój numer."
+
+#: clients/panel/src/panel/asking.rs
+msgid "Type the invitation password. Nothing was sent."
+msgstr "Wpisz hasło zaproszenia. Nic nie wysłano."
+
+#: clients/panel/src/panel/asking.rs
+msgid "Your request is made, and the password is used up."
+msgstr "Prośba jest przyjęta, a hasło zużyte."
+
+#: clients/panel/src/panel/asking.rs
+msgid "The answer of KOVAL was lost. What stands below is what it says now; if no request waits, type the password again."
+msgstr "Odpowiedź KOVAL-a zaginęła. Niżej widać, co mówi teraz; jeśli żadna prośba nie czeka, wpisz hasło jeszcze raz."
+
 #: clients/panel/src/panel/computers.rs
 msgid "SWITCHED OFF"
 msgstr "WYŁĄCZONY"
@@ -781,10 +1253,6 @@ msgstr "komputer"
 #: clients/panel/src/panel/computers.rs clients/panel/src/panel/notices.rs
 msgid "never"
 msgstr "nigdy"
-
-#: clients/panel/src/panel/computers.rs clients/panel/src/panel/guard.rs clients/panel/src/panel/notices.rs clients/panel/src/panel/plugins.rs clients/panel/src/panel/report.rs clients/panel/src/panel/root.rs clients/panel/src/panel/account/events.rs
-msgid "Loading..."
-msgstr "Wczytuję..."
 
 #: clients/panel/src/panel/computers.rs
 msgid "Your phone: type this into its program for codes"
@@ -1040,7 +1508,7 @@ msgstr "Guard: nie rozpoznano żadnej części, więc nic nie porównano."
 msgid "Guard: not checked."
 msgstr "Guard: nie sprawdzono."
 
-#: clients/panel/src/panel/guard.rs
+#: clients/panel/src/panel/guard.rs clients/panel/src/panel/report.rs
 msgid "only for tests"
 msgstr "tylko do testów"
 
@@ -1061,12 +1529,8 @@ msgid "Guard: known vulnerabilities"
 msgstr "Guard: znane podatności"
 
 #: clients/panel/src/panel/guard.rs
-msgid "Everybody's"
-msgstr "Wszystkich"
-
-#: clients/panel/src/panel/guard.rs
-msgid "Only mine"
-msgstr "Tylko moje"
+msgid "Allowed"
+msgstr "Dozwolone"
 
 #: clients/panel/src/panel/guard.rs
 msgid "Check newest commit"
@@ -1931,6 +2395,18 @@ msgid "All of it, for programs: koval job status {job} --json"
 msgstr "Wszystko, dla programów: koval job status {job} --json"
 
 #: clients/panel/src/panel/report.rs
+msgid "KOVAL kept no list of the parts of this build."
+msgstr "KOVAL nie ma listy części tego budowania."
+
+#: clients/panel/src/panel/report.rs
+msgid "Parts that Guard found in this build: {count}. What is known about them stands on the page of the build."
+msgstr "Części znalezione przez Guarda w tym budowaniu: {count}. Co o nich wiadomo, widać na stronie budowania."
+
+#: clients/panel/src/panel/report.rs
+msgid "  and {count} more: koval guard parts {job}"
+msgstr "  i jeszcze {count}: koval guard parts {job}"
+
+#: clients/panel/src/panel/report.rs
 msgid "Read by the scanner {name} {version}."
 msgstr "Czytał skaner {name} {version}."
 
@@ -2119,6 +2595,14 @@ msgid "what builds and reads results; import, let in, policy"
 msgstr "co buduje i czyta wyniki; wgrać, dopuścić, zasady"
 
 #: clients/panel/src/panel/server.rs
+msgid "Access"
+msgstr "Dostęp"
+
+#: clients/panel/src/panel/server.rs
+msgid "who asks for a role here; invitation passwords"
+msgstr "kto prosi tu o rolę; hasła zaproszeń"
+
+#: clients/panel/src/panel/server.rs
 msgid "Approvals"
 msgstr "Zgody"
 
@@ -2133,6 +2617,14 @@ msgstr "Powiadomienia"
 #: clients/panel/src/panel/server.rs
 msgid "what you have not looked at yet, and how you are told"
 msgstr "co jest jeszcze nieprzeczytane i jak się dowiadujesz"
+
+#: clients/panel/src/panel/server.rs
+msgid "My events"
+msgstr "Moje zdarzenia"
+
+#: clients/panel/src/panel/server.rs
+msgid "what you did, and what happened to what is yours"
+msgstr "co zrobiłeś i co się stało z twoimi rzeczami"
 
 #: clients/panel/src/panel/server.rs
 msgid "Event log"
@@ -2185,6 +2677,10 @@ msgstr "W cudzysłowie stoi to, co napisali inni, nie KOVAL."
 #: clients/panel/src/panel/account/events.rs
 msgid "What happened to the build {id} of {project} (times: UTC)"
 msgstr "Co działo się ze zleceniem {id}, projekt {project} (czas: UTC)"
+
+#: clients/panel/src/panel/account/events.rs
+msgid "What you did and what is yours (UTC). Search, e.g.: result=refused since=2h"
+msgstr "Co zrobiłeś i co jest twoje (UTC). Szukaj np.: result=refused since=2h"
 
 #: clients/panel/src/panel/account/events.rs
 msgid "What everybody did (UTC). Search, e.g.: person=7 result=refused since=2h"

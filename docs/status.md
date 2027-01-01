@@ -183,7 +183,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works |
 | Default hardware rules for projects without `koval.toml` | Works |
 | Sign-in via identity provider (OIDC, ES384 default; Keycloak installed by wizard), `KOVAL_ROLE_MAP`, break-glass | Works for Keycloak and documented Google setup; Microsoft tested with synthetic tokens only. Production Keycloak setup is up to the operator |
-| Access requests (`GET /access/request`) | **In progress**: server part written; form in panel and CLI missing |
+| Access requests (`GET /access/request`) | Works: invite, ask, see who asks, in the panel and in `koval` (`koval access`, `koval admin access`). The role itself is written by root or given at the provider. Tested end to end with a stand-in provider, not with a real one |
 | Event log (`formats/log`, `koval log`, `server admin log check`, [log.md](log.md)) | Partial: server writes state changes, reads and checks chains; plugin runtime events, settings and fetch details not written yet |
 | CLI: human and agent modes, `build`, `login`/`logout`, `schema`, `explain`, jobs, `verify`, `log`, `install-code` | Works |
 | Dry run of a build (`POST /plan`, `koval plan`) | Works |
@@ -198,9 +198,9 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | KOVAL Guard (`koval guard`, [guard.md](guard.md)) | **In progress** (G1/G2 being connected; comparing what the server itself runs on is planned) |
 | Computer as second factor (`koval computer`, [second-factor.md](second-factor.md)) | **In progress**: add, list and remove a computer, open the administrator's part, approve dangerous acts; ordinary administrator's work does not ask for it yet |
 | Root on the server without an administrator (`server admin publisher`, `plugin`, `policy`, `account`, `release`, [emergency.md](emergency.md)) | Works: the running server does it over a local socket, a stopped one by the command itself; `koval` and the panel tell every administrator |
-| Dangerous acts (`POST /acts`, [frontends.md](frontends.md)) | **In progress**: programs ask, a person with an added computer approves (`koval approve`), or somebody with a phone code in a panel with a key of its own ([panel.md](panel.md)). The panel was tested against a stand-in for KOVAL, not yet against a real server |
+| Dangerous acts (`POST /acts`, [frontends.md](frontends.md)) | **In progress**: programs ask, a person with an added computer approves (`koval approve`), or somebody with a phone code in a panel with a key of its own ([panel.md](panel.md)). The panel was tested with the real server; only OxiTerm, the identity provider and the phone were stand-ins |
 | Plugin packages (`formats/plugin`, `koval plugin`) and server plugin store | **In progress**: the CLI packs, signs and checks files; an administrator with an added computer approves publishers and plugins; an enabled language plugin gives the image of its builds, a scanner reads the results, the pass `swarog` gives SWARog; a plugin answers questions at [addresses of its own](plugins.md#the-interface-of-a-plugin) (`koval plugin call`). Other passes and notifiers take part in no build yet |
-| Panel (`koval-panel`, [OxiUI](https://github.com/slavek-is-hyperreal/oxiterm)) | Partial: log in, list builds, follow and cancel one, webhooks, accounts (administrators), Guard screen, install codes, event log; no starting builds ([panel.md](panel.md)) |
+| Panel (`koval-panel`, [OxiUI](https://github.com/slavek-is-hyperreal/oxiterm)) | Partial: log in, list builds, follow and cancel one, webhooks, accounts (administrators), Guard screen with its exceptions, requests for access, install codes, event log; no starting builds ([panel.md](panel.md)) |
 | `swarog doctor` | Partial: binaries and their libraries; no core files, source or IR ([swarog-doctor.md](swarog-doctor.md)) |
 | GitHub Action [`action/doctor`](../action/doctor/README.md) | Partial: in the repository, not released |
 | Keycloak deployment files (compose, realm, key rotation, systemd) | Provided |

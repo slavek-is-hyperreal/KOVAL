@@ -20,11 +20,21 @@ const LINES: usize = 50;
 /// The server reads a part of a long log at a time: so many parts are asked for with one press.
 const PARTS: usize = 3;
 
+/// Whose lines.
+#[derive(Default)]
+enum Of {
+    /// Of whoever may read everybody's.
+    #[default]
+    Everybody,
+    /// What this person did and what is theirs.
+    Own,
+    Build(Box<JobSummary>),
+}
+
 /// What this screen shows for one session.
 pub(super) struct Shown {
     lang: Lang,
-    /// Its events, or everybody's.
-    build: Option<JobSummary>,
+    of: Of,
     query: EventQuery,
     /// The query as the reader typed it.
     typed: String,
@@ -45,12 +55,12 @@ fn first_language() -> Lang {
 
 impl Default for Shown {
     fn default() -> Self {
-        Shown { lang: first_language(), build: None, query: EventQuery::default(), typed: String::new(), lines: vec![], told: vec![], began: vec![], next: None, picked: None }
+        Shown { lang: first_language(), of: Of::default(), query: EventQuery::default(), typed: String::new(), lines: vec![], told: vec![], began: vec![], next: None, picked: None }
     }
 }
 
 pub(super) fn is_action(a: &str) -> bool {
-    matches!(a, "evlog" | "ev_here" | "ev_refresh" | "ev_next" | "ev_prev" | "ev_find" | "ev_all" | "ev_list" | "ev_leave" | "ev_lang" | "ev_person" | "ev_job" | "ev_kind")
+    matches!(a, "evlog" | "mylog" | "ev_here" | "ev_refresh" | "ev_next" | "ev_prev" | "ev_find" | "ev_all" | "ev_list" | "ev_leave" | "ev_lang" | "ev_person" | "ev_job" | "ev_kind")
         || a.starts_with("ev_pick:")
 }
 
@@ -63,13 +73,14 @@ pub(super) fn empty() -> Patch {
 }
 
 /// A question as a person types it: `person=7 result=refused since=2h`, or only the values.
-fn parse(typed: &str, now_ms: i64) -> Result<EventQuery, Text> {
-    let mut q = EventQuery { all: true, foreign: true, ..EventQuery::default() };
+/// `all`: of everybody's lines; in their own a person has no one to look for.
+fn parse(typed: &str, all: bool, now_ms: i64) -> Result<EventQuery, Text> {
+    let mut q = EventQuery { all, foreign: true, ..EventQuery::default() };
     for word in typed.split_whitespace() {
         let (name, value) = match word.split_once('=') {
             Some(pair) => pair,
             None if word.len() == 36 && word.split('-').count() == 5 => ("job", word),
-            None if word.bytes().all(|b| b.is_ascii_digit()) => ("person", word),
+            None if all && word.bytes().all(|b| b.is_ascii_digit()) => ("person", word),
             None if matches!(word, "ok" | "refused" | "failed") => ("result", word),
             None if word.contains('.') => ("event", word),
             None => return Err(text!("not understood: {word}. Write for example: person=7 result=refused since=2h event=sign.in job=<id>", word = clean(word, 40))),
@@ -81,7 +92,7 @@ fn parse(typed: &str, now_ms: i64) -> Result<EventQuery, Text> {
                 koval_client::client::check_job_id(value).map_err(|_| wrong())?;
                 q.job = Some(value.to_string());
             }
-            "person" => q.person = Some(value.parse().map_err(|_| wrong())?),
+            "person" if all => q.person = Some(value.parse().map_err(|_| wrong())?),
             "plugin" => q.plugin = Some(some(value)?),
             "event" => q.event = Some(some(value)?),
             "result" => q.result = Some(some(value)?),
@@ -103,6 +114,10 @@ impl Shown {
         self.lang
     }
 
+    pub(super) fn speak(&mut self, l: Lang) {
+        self.lang = l;
+    }
+
     pub(super) fn other_language(&mut self) {
         self.lang = if self.lang == Lang::ENGLISH { Lang::find("pl").unwrap_or(Lang::ENGLISH) } else { Lang::ENGLISH };
     }
@@ -113,9 +128,12 @@ impl Shown {
 
     /// The words on the buttons and beside them.
     fn labels(&self) -> Patch {
-        let of_a_build = self.build.is_some();
         patch! {
-            "ev_l_leave" => self.say(if of_a_build { text!("< Build") } else { text!("< Builds") }),
+            "ev_l_leave" => self.say(match &self.of {
+                Of::Build(_) => text!("< Build"),
+                Of::Own => text!("< More"),
+                Of::Everybody => text!("< Builds"),
+            }),
             "ev_l_refresh" => self.say(text!("Refresh")),
             "ev_l_next" => self.say(if self.in_order() { text!("Later") } else { text!("Older") }),
             "ev_l_prev" => self.say(if self.in_order() { text!("Earlier") } else { text!("Newer") }),
@@ -127,9 +145,10 @@ impl Shown {
             // The other language, in that language.
             "ev_l_lang" => if self.lang == Lang::ENGLISH { "Polski" } else { "English" },
             "ev_said" => self.say(text!("Written by others, not by KOVAL, stands in quotation marks.")),
-            "ev_head" => match &self.build {
-                Some(job) => self.say(text!("What happened to the build {id} of {project} (times: UTC)", id = clean(&job.id, 8).trim_end_matches('~'), project = quoted(&clean(&short_project(&job.project), 30)))),
-                None => self.say(text!("What everybody did (UTC). Search, e.g.: person=7 result=refused since=2h")),
+            "ev_head" => match &self.of {
+                Of::Build(job) => self.say(text!("What happened to the build {id} of {project} (times: UTC)", id = clean(&job.id, 8).trim_end_matches('~'), project = quoted(&clean(&short_project(&job.project), 30)))),
+                Of::Own => self.say(text!("What you did and what is yours (UTC). Search, e.g.: result=refused since=2h")),
+                Of::Everybody => self.say(text!("What everybody did (UTC). Search, e.g.: person=7 result=refused since=2h")),
             },
         }
     }
@@ -140,7 +159,7 @@ impl Shown {
     }
 
     fn view(&self) -> View {
-        if self.build.is_some() { View::Own } else { View::Everybody }
+        if matches!(self.of, Of::Everybody) { View::Everybody } else { View::Own }
     }
 
     fn rows(&self) -> Vec<Value> {
@@ -162,7 +181,11 @@ impl Shown {
     fn list(&self, note: String) -> Patch {
         let mut p = self.labels();
         p.extend(patch! {
-            "ev_view" => "list", "ev_mode" => if self.build.is_some() { "build" } else { "all" }, "ev_rows" => self.rows(), "ev_note" => note, "ev_filter" => self.typed,
+            "ev_view" => "list", "ev_mode" => match &self.of {
+                Of::Build(_) => "build",
+                Of::Own => "own",
+                Of::Everybody => "all",
+            }, "ev_rows" => self.rows(), "ev_note" => note, "ev_filter" => self.typed,
             "ev_next" => self.next.is_some(), "ev_prev" => self.began.len() > 1, "ev_filtered" => !self.typed.is_empty(),
         });
         p
@@ -194,10 +217,10 @@ impl Shown {
             facts.push(format!("line: {} {}", clean(&r.class, 10), r.seq));
         }
         facts.extend(t.foreign.iter().map(|(name, words)| format!("{name}: {words}")));
-        let all = self.build.is_none();
+        let (all, build) = (matches!(self.of, Of::Everybody), matches!(self.of, Of::Build(_)));
         Some(patch! {
             "ev_view" => "one", "ev_what" => format!("{}  {}: {}", t.time, self.say(t.who.clone()), self.say(t.what.clone())), "ev_facts" => facts.join("\n"),
-            "ev_has_person" => all && r.person.is_some(), "ev_has_job" => all && r.job.is_some(), "ev_has_kind" => all,
+            "ev_has_person" => all && r.person.is_some(), "ev_has_job" => !build && r.job.is_some(), "ev_has_kind" => !build,
             "ev_has_words" => !t.foreign.is_empty(), "ev_note" => "", "ev_warn" => "",
         })
     }
@@ -214,11 +237,15 @@ impl Panel {
                 self.with_log(s, |l| *l = Shown { lang: l.lang, query: EventQuery { all: true, foreign: true, ..Default::default() }, ..Shown::default() });
                 return Ok(self.first_page(s, audits).await);
             }
+            "mylog" => {
+                self.with_log(s, |l| *l = Shown { lang: l.lang, of: Of::Own, query: EventQuery { foreign: true, ..Default::default() }, ..Shown::default() });
+                return Ok(self.first_page(s, true).await);
+            }
             "ev_here" => {
                 let Some(job) = s.inner.lock().unwrap().open.clone() else { return Ok(Patch::new()) };
                 self.with_log(s, |l| {
                     let query = EventQuery { job: Some(job.id.clone()), foreign: true, ..Default::default() };
-                    *l = Shown { lang: l.lang, build: Some(job), query, ..Shown::default() };
+                    *l = Shown { lang: l.lang, of: Of::Build(Box::new(job)), query, ..Shown::default() };
                 });
                 return Ok(self.first_page(s, true).await);
             }
@@ -226,16 +253,16 @@ impl Panel {
             _ => {}
         }
         // From here on the log of everybody only for whoever may read it.
-        if !audits && self.with_log(s, |l| l.build.is_none()) {
+        if !audits && self.with_log(s, |l| matches!(l.of, Of::Everybody)) {
             return Ok(self.not_allowed(s));
         }
         let search = |typed: String| {
             let now_ms = crate::panel::now().saturating_mul(1000);
-            self.with_log(s, |l| match (l.build.is_some(), parse(&typed, now_ms)) {
+            self.with_log(s, |l| match (matches!(l.of, Of::Build(_)), parse(&typed, matches!(l.of, Of::Everybody), now_ms)) {
                 (true, _) => Err(Patch::new()),
                 (_, Err(why)) => Err(patch! { "error" => l.say(why) }),
                 (_, Ok(query)) => {
-                    *l = Shown { lang: l.lang, query, typed: typed.split_whitespace().collect::<Vec<_>>().join(" "), ..Shown::default() };
+                    *l = Shown { lang: l.lang, of: std::mem::take(&mut l.of), query, typed: typed.split_whitespace().collect::<Vec<_>>().join(" "), ..Shown::default() };
                     Ok(())
                 }
             })
@@ -243,10 +270,13 @@ impl Panel {
         let of_picked = |f: &dyn Fn(&Record) -> Option<String>| self.with_log(s, |l| l.picked.and_then(|n| l.told.get(n)).and_then(|t| l.lines.get(t.line)).and_then(f));
         let typed = match action {
             "ev_leave" => {
-                let build = self.with_log(s, |l| l.build.take());
-                return match build {
-                    Some(job) => self.open_build(s, &format!("open_build:{}", job.id)).await,
-                    None => {
+                return match self.with_log(s, |l| std::mem::take(&mut l.of)) {
+                    Of::Build(job) => self.open_build(s, &format!("open_build:{}", job.id)).await,
+                    Of::Own => {
+                        self.open(s, Screen::Server, "server").await;
+                        Ok(Patch::new())
+                    }
+                    Of::Everybody => {
                         s.inner.lock().unwrap().open = None;
                         self.show_list(s, true).await
                     }

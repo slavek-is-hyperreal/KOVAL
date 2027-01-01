@@ -24,9 +24,11 @@ const DAYS: i64 = 30;
 #[derive(Default)]
 pub(super) struct State {
     /// From the rights of the login: what the buttons offer. KOVAL checks again.
-    sees_all: bool,
+    pub(super) sees_all: bool,
     allows: bool,
-    allows_all: bool,
+    pub(super) allows_all: bool,
+    /// May build, and so end an exception of their own.
+    pub(super) builds: bool,
     /// Everybody's alerts, not one's own.
     everybody: bool,
     status: GuardStatus,
@@ -61,7 +63,7 @@ fn row_id(a: &GuardAlert) -> String {
 impl State {
     pub(super) fn new(rights: &HashMap<String, String>) -> State {
         let has = |name: &str, scope: &str| rights.get(name).is_some_and(|s| s == scope || s == "all");
-        State { sees_all: has("job.read", "all"), allows: has("guard.allow", "own"), allows_all: has("guard.allow", "all"), ..State::default() }
+        State { sees_all: has("job.read", "all"), allows: has("guard.allow", "own"), allows_all: has("guard.allow", "all"), builds: has("job.create", "own"), ..State::default() }
     }
 
     /// On the way to another screen: nothing here is picked or half done.
@@ -241,6 +243,7 @@ impl In {
             "gd_title" => self.say(text!("Guard: known vulnerabilities")),
             "gd_l_builds" => self.say(text!("< Builds")),
             "gd_l_refresh" => self.say(text!("Refresh")),
+            "gd_l_allowed" => self.say(text!("Allowed")),
             "gd_l_back" => self.say(text!("< Back")),
             "gd_l_everybody" => self.say(text!("Everybody's")),
             "gd_l_own" => self.say(text!("Only mine")),
