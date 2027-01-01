@@ -442,7 +442,7 @@ mod tests {
         let meta = crate::swarog::Metadata {
             policy: crate::swarog::parse_policy("[swarog]\nenable = \"scan\"\n").unwrap(),
             applied: false,
-            decision: String::new(),
+            decision: Default::default(),
             plugin: None,
             package: None,
             target_cpu: "x86-64".into(),
@@ -492,10 +492,10 @@ mod tests {
         let scan = |s: schema::scan::ScanResult| with("scan", vec![schema::scan::ScanResult { file: "x".into(), ..s }]);
         assert_eq!(change(&scan(schema::scan::ScanResult { undecodable_reached: 1, ..Default::default() })), "x=incomplete");
         assert_eq!(change(&scan(schema::scan::ScanResult { walk_cut: true, ..Default::default() })), "x=incomplete");
-        let left = |file: &str| with("left_out", vec![crate::leftout::LeftOut { file: file.into(), instructions: 0, reason: String::new() }]);
+        let left = |file: &str| with("left_out", vec![crate::leftout::LeftOut { file: file.into(), instructions: 0, reason: Default::default() }]);
         assert!(change(&left("lib/a.a")).ends_with("lib/a.a=left_out"));
         let unread = |kind: crate::unread::Kind, notable: u64| {
-            let file = crate::unread::UnreadFile { file: "other".into(), kind, reason: String::new() };
+            let file = crate::unread::UnreadFile { file: "other".into(), kind, reason: Default::default() };
             with("unread", crate::unread::Unread { total: 1, notable, by_kind: Default::default(), files: vec![file] })
         };
         assert!(change(&unread(crate::unread::Kind::Script, 1)).ends_with("other=not_read"));
