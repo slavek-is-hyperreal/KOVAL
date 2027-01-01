@@ -2,7 +2,11 @@
 """Test of setup.sh against made-up systems: every command that could touch a machine is a fake one in PATH
 (an unexpected use of sudo or docker fails), and the system files it looks at live under a fake root.
   deploy/test-setup.py            (no root, no network, no Docker)"""
-import base64, http.server, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, threading, time
+import atexit, base64, http.server, json, os, re, shutil, sqlite3, subprocess, sys, tempfile, threading, time
+
+# All that the tests make lies in here and goes with them. A short name: sockets lie below it.
+ALL = tempfile.mkdtemp(prefix="kst-")
+atexit.register(shutil.rmtree, ALL, ignore_errors=True)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -227,7 +231,7 @@ class System:
     """A made-up machine. By default: everything a new installation needs, nothing installed."""
 
     def __init__(self):
-        self.dir = tempfile.mkdtemp(prefix="koval-setup-test-")
+        self.dir = tempfile.mkdtemp(dir=ALL)
         self.fake, self.root, self.home = (os.path.join(self.dir, n) for n in ("fake", "root", "home"))
         bin_ = os.path.join(self.fake, "bin")
         os.makedirs(bin_)
@@ -854,7 +858,7 @@ check("provider check: no device flow is refused", "device" in helper("provider-
 
 def session(claims):
     enc = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
-    path = os.path.join(tempfile.mkdtemp(prefix="koval-setup-test-"), "s.json")
+    path = os.path.join(tempfile.mkdtemp(dir=ALL), "s.json")
     write(path, json.dumps({"access_token": enc({"alg": "ES384"}) + "." + enc(claims) + ".sig"}), 0o600)
     return path
 
