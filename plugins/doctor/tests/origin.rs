@@ -276,12 +276,15 @@ fn a_flag_that_something_unseen_can_set() {
     let hidden = "__asm__(\".text\\n.type before,@function\\nbefore: ret\\n.size before,.-before\\nret\\n.byte 0x48,0xb8\\nset: .byte 0xc7,0x05\\n.long have-.-8\\n.long 1\\nret\\n.byte 0,0,0,0,0,0\\n.fill 80,1,0xcc\\n\"); void set(void);";
     let setter = known("set", "push %rbx\\ncall has_avx2\\ntest %eax,%eax\\nje 1f\\nset_in: movl $1,have(%rip)\\n1: pop %rbx\\nret")
         + &known("other", "push %rbx\\ncall set_in\\nret");
+    let slot = known("set", "lea have@GOTPCREL(%rip),%rcx\\nmov (%rcx),%rcx\\nmovl $1,(%rcx)\\nret");
     for (name, decl, extra, way) in [
         ("flag-packed", "struct __attribute__((packed)) { char c[3]; int *volatile p; } keep = { {1}, &have };", "if (argc > 3) *keep.p = 1;", FIXED),
         ("flag-thread", "static __thread int *volatile keep = &have;", "if (argc > 3) *keep = 1;", FIXED),
         ("flag-half", "__asm__(\".data\\n.byte 1\\n.globl keep\\nkeep: .long have\\n.text\\n\"); extern unsigned keep;", "if (argc > 3) *(int *)(long)keep = 1;", FIXED),
         ("flag-hidden", hidden, "void (*volatile go)(void) = set; if (argc > 3) go();", PIE),
         ("flag-setter", &setter, "set(); if (argc > 3) other();", PIE),
+        // Through its slot in the GOT, by the slot's address.
+        ("flag-slot", &slot, "if (argc > 3) set();", PIE),
     ] {
         refused_in(name, &with(decl, extra), &["not_complete", "named_untested"], false, &[way]);
     }
@@ -440,6 +443,14 @@ fn assembly_that_names_it() {
         ("neighbour-index", known("fetch", "mov $(avx2-base),%ecx\\nlea base(%rip),%rax\\nmovslq %ecx,%rcx\\nadd %rcx,%rax\\nret"), &["not_complete"]),
         // A slot of the GOT, and a table, found from an address in code.
         ("got-from-code", known("fetch", "mov avx2@GOTPCREL(%rip),%rax\\nlea fetch(%rip),%rcx\\nlea _GLOBAL_OFFSET_TABLE_-fetch(%rcx),%rcx\\nmov (%rcx),%rax\\nret").replace("mov avx2@GOTPCREL(%rip),%rax", "test %rax,avx2@GOTPCREL(%rip)"), &["address_in_data"]),
+        // Arithmetic of any other kind, also on a part of the register.
+        ("invert", known("fetch", "lea base(%rip),%rax\\nnot %rax\\nret"), &["not_complete"]),
+        ("rol", known("fetch", "lea base(%rip),%rax\\nrol $8,%rax\\nret"), &["not_complete"]),
+        ("flip", known("fetch", "lea base(%rip),%rax\\nbtc $6,%rax\\nret"), &["not_complete"]),
+        ("low-byte", known("fetch", "lea base(%rip),%rax\\nmov $0x40,%al\\nret"), &["not_complete"]),
+        ("bytes", known("fetch", "lea base(%rip),%rax\\nmovzbl %al,%ecx\\nadd $(avx2-base),%ecx\\nmov %cl,%al\\nret"), &["not_complete"]),
+        ("in-memory", known("fetch", "lea base(%rip),%rax\\nmovq $(avx2-base),-8(%rsp)\\nadd %rax,-8(%rsp)\\nmov -8(%rsp),%rax\\nret"), &["not_complete"]),
+        ("moved", known("fetch", "lea base(%rip),%rcx\\nxor %eax,%eax\\ntest %rcx,%rcx\\ncmovne %rcx,%rax\\nadd $(avx2-base),%rax\\nret"), &["hidden_address"]),
         // Where am I, and the distance from there.
         ("where", known("fetch", "call 1f\\n1: pop %rax\\nadd $(avx2-1b),%rax\\nret"), &["not_complete"]),
         ("own-label", known("fetch", "lea keep(%rip),%rcx\\nmovslq (%rcx),%rax\\n1: lea 1b(%rip),%rcx\\nadd %rcx,%rax\\nret\\n.section .rodata\\n.balign 4\\n.fill 20000,1,1\\nkeep: .long avx2-1b\\n.text"), &["hidden_address"]),
@@ -487,6 +498,29 @@ fn an_address_as_a_number() {
     }
 }
 
+/// One bit away from a neighbour: numbers that are known are computed.
+#[test]
+fn a_neighbour_with_another_bit() {
+    let src = |fetch: &str| {
+        format!(
+            "{HAVE}__asm__(\".text\\n.balign 256\\n.type near,@function\\nnear: ret\\n.size near,.-near\\n.balign 128,0xcc\\n.type target,@function\\ntarget: vpaddd %ymm0,%ymm0,%ymm0\\nret\\n.size target,.-target\\n.type fetch,@function\\nfetch: lea near(%rip),%rax\\n{fetch}\\nret\\n.size fetch,.-fetch\\n\"); void *fetch(void); void target(void);\n"
+        ) + "NI static void init(struct ops *o) { o->f = base; have = has_avx2(); if (have) { BRANCH; o->g = (fn *)target; o->f = avx2; } }"
+            + &main_with("if (argc > 3) ((fn *)fetch())(a); if (have) o->g(a);")
+    };
+    for (name, fetch, guard) in [
+        ("bit-none", "test %rax,%rax", "guarded"),
+        ("bit-away", "and $-2,%rax", "guarded"),
+        ("bit-xor", "xor $128,%rax", "unknown"),
+        ("bit-or", "or $128,%rax", "unknown"),
+        ("bit-add", "sub $-128,%rax", "unknown"),
+    ] {
+        for (label, f) in build(name, &src(fetch), false, &[PIE], false) {
+            let t = f["functions"].as_array().unwrap().iter().find(|x| x["name"] == "target").unwrap();
+            assert_eq!(t["guard"], guard, "{label}: {t}");
+        }
+    }
+}
+
 /// The bytes are there, and the decoding runs past them.
 #[test]
 fn an_instruction_that_is_not_decoded() {
@@ -523,6 +557,12 @@ fn the_naming_function_is_entered_in_the_middle() {
         ("middle-taken", known("other", "lea fetch_in(%rip),%rax\\nret"), "if (argc > 3) ((fn *)((void *(*)(void))other())())(a);", PIE),
         ("middle-data", data(".quad fetch_in"), call, PIE),
         ("middle-half", data(".long fetch_in, 0"), call, FIXED),
+        (
+            "middle-text",
+            "__asm__(\".text\\n.fill 80,1,0xcc\\n.balign 8\\nother: .quad fetch_in\\n.fill 80,1,0xcc\\n\"); extern void *(*volatile other)(void);\n".to_string(),
+            call,
+            FIXED,
+        ),
         ("middle-offset", offset + &known("other", "lea keep(%rip),%rcx\\nmovslq (%rcx),%rax\\nadd %rcx,%rax\\njmp *%rax"), call, PIE),
     ] {
         let src = with_have(&(fetch.clone() + &other), &format!("fn *p = (fn *)fetch(); if (p) p(a); {call}"));
@@ -642,6 +682,23 @@ fn the_loader_comes_in() {
     for (name, how) in [("entry", "-Wl,-e,go"), ("init", "-Wl,-init,go"), ("fini", "-Wl,-fini,go")] {
         let ways: &[&[&str]] = &[&["-fPIE", "-pie", how]];
         refused_in(name, &(INIT.to_string() + global + &main_with("")), &["outside_entry"], false, ways);
+    }
+}
+
+/// The same for the flag: another module that finds its name can set it.
+#[test]
+fn a_library_shows_its_flag() {
+    let lib: &[&[&str]] = &[&["-fPIC", "-shared"]];
+    // `also` stands where `have` does. (An alias would get its type and size.)
+    let src = |also: &str| {
+        format!("__asm__(\".bss\\n.balign 4\\n{also}.type have,@object\\n.size have,4\\nhave: .zero 4\\n.text\\n\"); extern int have __attribute__((visibility(\"hidden\")));\nNI static void detect(void) {{ if (has_avx2()) have = 1; }}\n{}", INIT.replace("has_avx2()", "have"))
+            + "struct ops *make(void) { struct ops *o = malloc(sizeof *o); detect(); init(o); return o; }"
+    };
+    for (label, f) in build("lib-flag", &src(""), false, lib, false) {
+        assert_eq!(f["counts"]["unknown"], 0, "{label}: {f}");
+    }
+    for (name, extra) in [("lib-flag-notype", ".globl also\\nalso:\\n"), ("lib-flag-nosize", ".globl also\\n.type also,@object\\nalso:\\n")] {
+        refused_in(name, &src(extra), &["not_complete", "named_untested"], false, lib);
     }
 }
 

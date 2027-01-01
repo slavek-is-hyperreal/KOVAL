@@ -18,6 +18,7 @@
 use super::*;
 use crate::elf;
 use gimli::{BaseAddresses, CieOrFde, EhFrame, LittleEndian, Pointer, UnwindSection};
+use iced_x86::{ConditionCode, InstructionInfo};
 use std::collections::HashSet;
 
 /// How far from its base an entry of an offset table is looked for.
@@ -121,24 +122,202 @@ fn ends(x: &Instruction) -> bool {
     ) || matches!(x.mnemonic(), Mnemonic::Int3 | Mnemonic::Hlt)
 }
 
-/// Instructions whose result is another address than their input. Not the
-/// masks with which compilers write "this or 0" without a branch.
-fn computes(m: Mnemonic) -> bool {
-    matches!(
-        m,
-        Mnemonic::Add
-            | Mnemonic::Sub
-            | Mnemonic::Lea
-            | Mnemonic::Or
-            | Mnemonic::Adc
-            | Mnemonic::Sbb
-            | Mnemonic::Neg
-            | Mnemonic::Imul
-            | Mnemonic::Mul
-            | Mnemonic::Shl
-            | Mnemonic::Shr
-            | Mnemonic::Xadd
+/// Registers that hold an address in code, whole or with their low bits
+/// overwritten: (address, how many bits).
+type Held = BTreeMap<Register, (u64, u32)>;
+
+/// What an instruction does with the addresses in `Held`.
+#[derive(Default)]
+struct Step {
+    /// Other addresses that it makes.
+    named: Vec<u64>,
+    /// It makes something that is not followed, from this address.
+    unknown: bool,
+    from: Option<u64>,
+}
+
+fn reads(a: OpAccess) -> bool {
+    matches!(a, OpAccess::Read | OpAccess::CondRead | OpAccess::ReadWrite | OpAccess::ReadCondWrite)
+}
+
+fn writes(a: OpAccess) -> bool {
+    matches!(a, OpAccess::Write | OpAccess::CondWrite | OpAccess::ReadWrite | OpAccess::ReadCondWrite)
+}
+
+/// The register has another value behind this instruction than before.
+fn changes(r: Register) -> bool {
+    r.is_gpr() && r.full_register() != Register::RSP || r.is_vector_register() || r.is_k() || r.is_mm()
+}
+
+/// Copies to a vector register, from where the value is only stored again, as
+/// compilers do it (an assumption, see the documentation).
+fn to_vector(m: Mnemonic) -> bool {
+    use Mnemonic::*;
+    matches!(m, Movq | Movd | Vmovq | Vmovd | Pinsrq | Vpinsrq | Vpbroadcastq | Movhps | Vmovhps | Movddup | Vmovddup)
+}
+
+/// The instruction that takes the address `to`.
+fn taken(x: &Instruction, to: u64, held: &mut Held, info: &InstructionInfo) -> Step {
+    use Mnemonic::*;
+    let register = x.op0_kind() == OpKind::Register;
+    let plain = x.memory_index() == Register::None && matches!(x.memory_base(), Register::None | Register::RIP);
+    match x.mnemonic() {
+        Lea if plain => drop(held.insert(x.op0_register().full_register(), (to, 0))),
+        Mov if register => drop(held.insert(x.op0_register().full_register(), (to, 0))),
+        m if register && m != Lea && x.condition_code() != ConditionCode::None => {
+            held.insert(x.op0_register().full_register(), (to, 0));
+        }
+        m if to_vector(m) => {}
+        // A number that is not used as one: a place in memory.
+        m if m != Lea && !plain => {}
+        // Compared, pushed, stored, jumped to.
+        Mov => {}
+        _ if info.used_registers().iter().any(|u| writes(u.access()) && changes(u.register()))
+            || (0..x.op_count()).any(|i| x.op_kind(i) == OpKind::Memory && !plain && info.op_access(i) == OpAccess::ReadWrite) =>
+        {
+            return Step { unknown: true, from: Some(to), ..Step::default() };
+        }
+        _ => {}
+    }
+    Step::default()
+}
+
+/// One more instruction. Only what is listed here keeps an address as it is,
+/// or makes one that is known; every other use of it makes an unknown one.
+fn follow(x: &Instruction, held: &mut Held, info: &InstructionInfo) -> Step {
+    use Mnemonic::*;
+    let mut step = Step::default();
+    let m = x.mnemonic();
+    let (base, index) = (x.memory_base().full_register(), x.memory_index().full_register());
+    let explicit = |i: u32| x.op_kind(i) == OpKind::Register;
+    // `xor r, r` and its like read nothing that matters.
+    let same = x.op_count() == 2 && explicit(0) && explicit(1) && x.op0_register() == x.op1_register() && matches!(m, Xor | Sub | Sbb);
+    // Registers whose value it uses, not only the memory there.
+    let mut input: Vec<Register> = (0..x.op_count()).filter(|i| explicit(*i) && reads(info.op_access(*i))).map(|i| x.op_register(i)).collect();
+    let named: Vec<Register> = input.iter().map(|r| r.full_register()).chain([base, index]).collect();
+    input.extend(info.used_registers().iter().filter(|u| reads(u.access())).map(|u| u.register()).filter(|r| !named.contains(&r.full_register())));
+    if same {
+        input.clear();
+    }
+    let (mut whole, mut part) = (Vec::new(), None);
+    for r in input {
+        let Some((a, low)) = held.get(&r.full_register()).copied() else { continue };
+        let size = r.size() as u32 * 8;
+        let high = matches!(r, Register::AH | Register::BH | Register::CH | Register::DH);
+        match (size, low) {
+            (32.., 0) => whole.push((r.full_register(), a)),
+            // What was written there since.
+            (_, 1..) if size <= low && !(high && low < 16) => {}
+            _ => part = Some(a),
+        }
+    }
+    let d = x.op0_register().full_register();
+    let bits = if explicit(0) { x.op0_register().size() as u32 * 8 } else { 64 };
+    let cut = |a: u64| if bits == 32 { a & 0xffff_ffff } else { a };
+    let old = held.get(&d).copied();
+    let source = (x.op_count() > 1 && explicit(1)).then(|| held.get(&x.op1_register().full_register()).copied()).flatten();
+    let number = matches!(
+        x.op_kind(1),
+        OpKind::Immediate8to64 | OpKind::Immediate32to64 | OpKind::Immediate8to32 | OpKind::Immediate32
     )
+    .then(|| x.immediate(1));
+    // Addresses in memory operands, and `lea`.
+    let mut made: Option<u64> = None;
+    let mut unknown = part;
+    for (r, other) in [(base, index), (index, base)] {
+        let Some((a, low)) = held.get(&r).copied() else { continue };
+        let scale = if r == index { x.memory_index_scale() } else { 1 };
+        let at = a.wrapping_mul(u64::from(scale)).wrapping_add(x.memory_displacement64());
+        if low > 0 {
+            unknown = Some(a);
+        } else if m == Lea && other == Register::None {
+            made = Some(cut(at));
+        } else {
+            step.named.push(at);
+            if m == Lea {
+                unknown = Some(a);
+            }
+        }
+    }
+    let mut kept: Option<u64> = None;
+    if let Some((_, a)) = whole.first().copied() {
+        let value = old.filter(|_| whole.iter().any(|w| w.0 == d)).map(|o| o.0);
+        let one = whole.iter().all(|w| w.1 == a);
+        match m {
+            Cmp | Test | Push | Bt => {}
+            Mov if explicit(1) => kept = explicit(0).then(|| cut(a)),
+            // Nothing is lost when it is a small number.
+            Movsxd | Cdqe if a < 1 << 31 => kept = Some(a),
+            _ if x.condition_code() != ConditionCode::None && x.op_count() == 2 => {
+                match old.filter(|o| o.1 == 0 && source.is_some_and(|s| s.0 != o.0)) {
+                    Some(o) => unknown = Some(o.0),
+                    None => kept = Some(a),
+                }
+            }
+            Add | Sub | Xor | Or | And if value.is_some() && number.is_some() => {
+                let (a, k) = (value.unwrap_or(0), number.unwrap_or(0));
+                made = Some(cut(match m {
+                    Add => a.wrapping_add(k),
+                    Sub => a.wrapping_sub(k),
+                    Xor => a ^ k,
+                    Or => a | k,
+                    _ => a & k,
+                }));
+            }
+            Inc if value.is_some() => made = Some(cut(a.wrapping_add(1))),
+            Dec if value.is_some() => made = Some(cut(a.wrapping_sub(1))),
+            // "This or nothing", without a branch.
+            And if explicit(0) && explicit(1) && one => kept = Some(a),
+            Xchg => {
+                let (r0, r1) = (x.op0_register().full_register(), x.op1_register().full_register());
+                let (v0, v1) = (held.remove(&r0), held.remove(&r1));
+                held.extend(v1.filter(|_| explicit(0)).map(|v| (r0, v)));
+                held.extend(v0.filter(|_| explicit(0)).map(|v| (r1, v)));
+                return step;
+            }
+            Cmpxchg => {}
+            _ if to_vector(m) => {}
+            Stosq if whole.iter().all(|w| w.0 == Register::RAX) => {}
+            _ => {
+                let register = info.used_registers().iter().any(|u| writes(u.access()) && changes(u.register()));
+                let memory = (0..x.op_count()).any(|i| x.op_kind(i) == OpKind::Memory && info.op_access(i) != OpAccess::Read && m != Mov);
+                let jumps = x.flow_control() != FlowControl::Next;
+                if (register || memory) && !jumps {
+                    unknown = Some(a);
+                }
+            }
+        }
+    }
+    for u in info.used_registers() {
+        let (r, full) = (u.register(), u.register().full_register());
+        // Undefined for a zero input, so nothing that is kept.
+        let scan = u.access() == OpAccess::CondWrite && matches!(m, Bsf | Bsr);
+        if !scan && !matches!(u.access(), OpAccess::Write | OpAccess::ReadWrite) {
+            continue;
+        }
+        if r.size() >= 4 {
+            held.remove(&full);
+        } else if let Some(h) = held.get_mut(&full) {
+            h.1 = h.1.max(if r.size() == 1 && !matches!(r, Register::AH | Register::BH | Register::CH | Register::DH) { 8 } else { 16 });
+        }
+    }
+    // Partly overwritten, and handed on as it is.
+    use Register::{R8, R9, RAX, RCX, RDI, RDX, RSI};
+    let out: &[Register] = match x.flow_control() {
+        FlowControl::Return => &[RAX, RDX],
+        FlowControl::Call | FlowControl::IndirectCall => &[RDI, RSI, RDX, RCX, R8, R9],
+        _ => &[],
+    };
+    unknown = unknown.or(out.iter().filter_map(|r| held.get(r)).find(|h| h.1 > 0).map(|h| h.0));
+    if let Some(a) = made {
+        step.named.push(a);
+    }
+    if let Some(a) = made.or(kept) {
+        held.insert(if m == Cdqe { Register::RAX } else { d }, (a, 0));
+    }
+    step.unknown = unknown.is_some();
+    step.from = unknown;
+    step
 }
 
 /// The bytes before a ModRM byte leave open how long the immediate behind the
@@ -209,7 +388,7 @@ enum Incomplete {
     TooLarge,
 }
 
-/// Addresses in code that the file holds outside of instructions.
+/// Addresses that the file holds outside of instructions.
 #[derive(Clone, Copy)]
 struct Word {
     to: u64,
@@ -283,7 +462,7 @@ impl Solver<'_> {
             return Err(Incomplete::Computed(at));
         }
         let computed = self.computed(&words)?;
-        self.flags_are_private()?;
+        self.flags_are_private(&words, &computed)?;
         let outside = self.outside(&unwound.entered);
         let mut todo: Vec<usize> = wanted.iter().copied().collect();
         while let Some(u) = todo.pop() {
@@ -332,22 +511,39 @@ impl Solver<'_> {
     }
 
     /// The first proof follows a flag when nothing else can write it. Here the
-    /// bytes of the file are asked too: no word holds its address, wherever it
-    /// stands, and no hidden instruction has it as its operand.
-    fn flags_are_private(&self) -> Result<(), Incomplete> {
+    /// file is asked once more: no other module finds its name, no word holds
+    /// its address, wherever it stands (but a slot of the GOT that is only
+    /// loaded: the flow analysis follows what comes out), and no hidden
+    /// instruction has it as its operand.
+    fn flags_are_private(&self, words: &[Word], computed: &Computed) -> Result<(), Incomplete> {
         let f = &self.file;
         let e = f.elf;
         let mut flags: Vec<(u64, u64)> = self.cells.values().map(|(_, o)| (o.lo, o.hi)).collect();
         flags.sort_unstable();
         flags.dedup();
-        let (Some(first), Some(last)) = (flags.first().map(|x| x.0), flags.iter().map(|x| x.1).max()) else {
+        // Overlapping objects as one.
+        flags = flags.into_iter().fold(Vec::new(), |mut v: Vec<(u64, u64)>, (lo, hi)| {
+            match v.last_mut().filter(|l| lo < l.1) {
+                Some(l) => l.1 = l.1.max(hi),
+                None => v.push((lo, hi)),
+            }
+            v
+        });
+        let (Some(first), Some(last)) = (flags.first().map(|x| x.0), flags.last().map(|x| x.1)) else {
             return Ok(());
         };
-        let of = |a: u64| (a >= first && a < last).then(|| flags.iter().find(|(lo, hi)| (*lo..*hi).contains(&a))).flatten().copied();
-        for at in self.packed() {
-            let word = e.vaddr_to_off(at).and_then(|o| f.bytes.get(o..o + 8));
-            if word.is_some_and(|w| of(u64::from_le_bytes(w.try_into().expect("8 bytes"))).is_some()) {
-                return Err(Incomplete::Flag(at));
+        let of = |a: u64| (a >= first && a < last).then(|| flags[flags.partition_point(|x| x.0 <= a) - 1]).filter(|x| a < x.1);
+        for s in e.dynsym.iter().filter(|s| s.exported() && s.value != 0 && !s.name.starts_with("__cpu_")) {
+            if flags.iter().any(|(lo, hi)| s.value < *hi && s.value.saturating_add(s.size.max(1)) > *lo) {
+                return Err(Incomplete::Flag(s.value));
+            }
+        }
+        for (lo, hi) in &flags {
+            let a = words.partition_point(|w| w.to < *lo);
+            for w in words[a..].iter().take_while(|w| w.to < *hi) {
+                if !(self.in_got(w.at) && self.plain_slot(w.at, words, computed)) {
+                    return Err(Incomplete::Flag(w.at));
+                }
             }
         }
         for (s, d) in self.contents() {
@@ -564,10 +760,10 @@ impl Solver<'_> {
                 .all(|v| range(v, base, base + 1).iter().all(|r| self.unit_of_ref(r) == Some(u)))
     }
 
-    /// Every word that holds an address in code, by that address.
+    /// Every word that holds an address in the file, by that address.
     fn words(&self) -> Result<Vec<Word>, Incomplete> {
         let e = self.file.elf;
-        let code = |a: u64| self.file.image.region(a) == Region::Code;
+        let inside = |a: u64| self.file.image.region(a) != Region::No;
         let mut v = Vec::new();
         for r in &e.relocs {
             let to = if e.is_relative(r.typ) {
@@ -586,13 +782,13 @@ impl Solver<'_> {
                 }
                 continue;
             };
-            if code(to) {
+            if inside(to) {
                 v.push(Word { to, at: r.offset });
             }
         }
         for at in self.packed() {
             let word = e.vaddr_to_off(at).and_then(|o| self.file.bytes.get(o..o + 8));
-            if let Some(to) = word.map(|w| u64::from_le_bytes(w.try_into().expect("8 bytes"))).filter(|a| code(*a)) {
+            if let Some(to) = word.map(|w| u64::from_le_bytes(w.try_into().expect("8 bytes"))).filter(|a| inside(*a)) {
                 v.push(Word { to, at });
             }
         }
@@ -602,7 +798,7 @@ impl Solver<'_> {
                 let skew = (s.addr.wrapping_neg() & 7) as usize;
                 for (i, c) in d.get(skew..).unwrap_or(&[]).as_chunks::<8>().0.iter().enumerate() {
                     let to = u64::from_le_bytes(*c);
-                    if to != 0 && code(to) {
+                    if to != 0 && inside(to) {
                         v.push(Word { to, at: s.addr + (skew + i * 8) as u64 });
                     }
                 }
@@ -725,7 +921,7 @@ impl Solver<'_> {
             let Some(b) = f.bytes.get(o..f.bytes.len().min(o + (end - r.ip) as usize)) else { continue };
             // Another function, and not a place in this one or data in code.
             let foreign = f.func_at(r.to).is_some_and(|i| f.fs[i].start == r.to && self.unit_of_ref(r) != Some(f.unit_of[i]));
-            let mut held: BTreeMap<Register, u64> = BTreeMap::new();
+            let mut held = Held::new();
             for (i, x) in Decoder::with_ip(64, b, r.ip, DecoderOptions::NONE).iter().enumerate() {
                 if x.is_invalid() {
                     break;
@@ -734,95 +930,31 @@ impl Solver<'_> {
                 if steps > MAX_STEPS {
                     return Err(Incomplete::TooLarge);
                 }
-                let d = x.op0_register().full_register();
-                if i == 0 {
+                let result = if i == 0 {
                     // A number loaded from constant data that only looks like
                     // an address: no relocation makes it one.
                     let loaded = x.is_ip_rel_memory_operand() && x.mnemonic() != Mnemonic::Lea;
                     if loaded && !places.contains(&x.ip_rel_memory_address()) {
                         break;
                     }
-                    // The address is a number that is added to a register.
-                    let lea = x.memory_index() != Register::None || !matches!(x.memory_base(), Register::None | Register::RIP);
-                    if computes(x.mnemonic()) && (x.mnemonic() != Mnemonic::Lea || lea) {
-                        if foreign {
-                            return Err(Incomplete::Computed(x.ip()));
-                        }
-                        c.bases.insert(r.to);
-                        break;
-                    }
-                    if matches!(x.mnemonic(), Mnemonic::Lea | Mnemonic::Mov) && x.op0_kind() == OpKind::Register {
-                        held.insert(d, r.to);
-                    }
-                    continue;
-                }
-                let (mut reads, mut writes) = (Vec::new(), Vec::new());
-                for u in info.info(&x).used_registers() {
-                    let (r, a) = (u.register().full_register(), u.access());
-                    if matches!(a, OpAccess::Read | OpAccess::CondRead | OpAccess::ReadWrite | OpAccess::ReadCondWrite) {
-                        reads.push(r);
-                    }
-                    // Undefined for a zero input, so nothing that is kept.
-                    let scan = a == OpAccess::CondWrite && matches!(x.mnemonic(), Mnemonic::Bsf | Mnemonic::Bsr);
-                    if scan || matches!(a, OpAccess::Write | OpAccess::ReadWrite) {
-                        writes.push(r);
+                    taken(&x, r.to, &mut held, info.info(&x))
+                } else {
+                    follow(&x, &mut held, info.info(&x))
+                };
+                for a in result.named {
+                    match f.image.region(a) {
+                        Region::Code => c.results.push((a, x.ip())),
+                        _ => drop(c.named.insert(a)),
                     }
                 }
-                let (base, index) = (x.memory_base().full_register(), x.memory_index().full_register());
-                // `xor r, r` and its like read nothing that matters.
-                let same = x.op_count() == 2 && x.op1_kind() == OpKind::Register && x.op0_register() == x.op1_register();
-                let input = reads.iter().filter(|r| !same && **r != index).find_map(|r| held.get(r)).copied();
-                let input = input.or_else(|| held.get(&index).copied());
-                let number = matches!(x.op1_kind(), OpKind::Immediate8to64 | OpKind::Immediate32to64).then(|| x.immediate(1));
-                let whole = held.get(&d).copied();
-                // The result: none, something unknown, or this.
-                let mut result: Option<Option<u64>> = None;
-                if let Some(a) = held.get(&base) {
-                    let at = a.wrapping_add(x.memory_displacement64());
-                    let data = f.image.region(at) != Region::Code;
-                    if data {
-                        c.named.insert(at);
+                if result.unknown {
+                    if foreign {
+                        return Err(Incomplete::Computed(x.ip()));
                     }
-                    if x.mnemonic() == Mnemonic::Lea {
-                        result = match (index, data) {
-                            (Register::None, _) => Some(Some(at)),
-                            // From there on it is an offset from data.
-                            (_, true) => None,
-                            _ => Some(None),
-                        };
-                    }
-                } else if let Some(a) = input {
-                    result = match x.mnemonic() {
-                        Mnemonic::Add => Some(whole.zip(number).map(|(a, k)| a.wrapping_add(k))),
-                        Mnemonic::Sub => Some(whole.zip(number).map(|(a, k)| a.wrapping_sub(k))),
-                        Mnemonic::Inc => Some(Some(a + 1)),
-                        Mnemonic::Dec => Some(Some(a - 1)),
-                        m if computes(m) => Some(None),
-                        _ => None,
-                    };
+                    c.bases.extend(result.from.into_iter().chain([r.to]));
                 }
-                let copied = (x.mnemonic() == Mnemonic::Mov && x.op1_kind() == OpKind::Register)
-                    .then(|| held.get(&x.op1_register().full_register()).copied())
-                    .flatten();
-                for w in &writes {
-                    held.remove(w);
-                }
-                match result {
-                    Some(Some(a)) => {
-                        if f.image.region(a) == Region::Code {
-                            c.results.push((a, x.ip()));
-                            held.insert(d, a);
-                        } else {
-                            c.named.insert(a);
-                        }
-                    }
-                    Some(None) if foreign => return Err(Incomplete::Computed(x.ip())),
-                    Some(None) => c.bases.extend(input.into_iter().chain([r.to])),
-                    None => {}
-                }
-                if let (Some(a), OpKind::Register) = (copied, x.op0_kind()) {
-                    held.insert(d, a);
-                }
+                // From an address in data on it is an offset from there.
+                held.retain(|_, h| f.image.region(h.0) == Region::Code);
                 match x.flow_control() {
                     FlowControl::Return | FlowControl::UnconditionalBranch | FlowControl::IndirectBranch => break,
                     FlowControl::Call | FlowControl::IndirectCall => held.retain(|r, _| {
@@ -907,6 +1039,14 @@ impl Solver<'_> {
                 }
                 if fixed && is(v) && !(code && self.explained(v, at)) {
                     refuse(v, No::Hidden, at);
+                }
+                // A word of 8 bytes between the code: a way into the middle.
+                if fixed && code && d.get(i + 4..i + 8) == Some(&[0; 4]) && !self.explained(v, at) {
+                    if let Some(m) = f.func_at(v).filter(|m| f.fs[*m].start != v && used.contains(&f.unit_of[*m])) {
+                        if !self.own_table(at, f.unit_of[m], computed) {
+                            refuse(v, No::Inner, at);
+                        }
+                    }
                 }
                 // Wherever the decoding may have gone wrong: the operand of an
                 // instruction that takes an address or goes there.
