@@ -209,6 +209,9 @@ fn plan_human(plan: &schema::plan::BuildPlan, p: Painter) -> String {
         (Some(i), _) => line(word!("Image:"), format!("{} kernel sha256:{} rootfs sha256:{}", plan.sandbox, i.kernel, i.rootfs)),
         (None, t) => line(word!("Sandbox:"), format!("{} {}", plan.sandbox, t.as_deref().unwrap_or("").replace('\n', " "))),
     }
+    for b in &plan.blocks {
+        line(word!("Block:"), tr!("{name} sha256:{sha256} for: {source}", name = b.name, sha256 = b.sha256, source = b.source));
+    }
     for p in &plan.plugins {
         line(word!("Plugin:"), format!("{} {} {}", p.id, p.version, p.digest));
     }

@@ -5,8 +5,8 @@
 import json, os, shutil, subprocess, sys
 
 # Which build system a file of the manifest's `detect` means.
-SYSTEMS = {"CMakeLists.txt": "cmake", "configure": "autotools", "Makefile": "make", "makefile": "make", "GNUmakefile": "make"}
-OPTIONS = {"cmake_args", "configure_args", "make_args"}
+SYSTEMS = {"CMakeLists.txt": "cmake", "meson.build": "meson", "configure": "autotools", "Makefile": "make", "makefile": "make", "GNUmakefile": "make"}
+OPTIONS = {"cmake_args", "configure_args", "make_args", "meson_args"}
 MAKE_MARKER = "--koval-make--"
 
 
@@ -40,7 +40,7 @@ def files(request):
     if not options.keys() <= OPTIONS:
         raise Unknown("an option that the manifest does not name")
     args = [system]
-    for name in ("cmake_args", "configure_args"):
+    for name in ("cmake_args", "configure_args", "meson_args"):
         args += strings(options.get(name, []), name)
     if options.get("make_args"):
         args += [MAKE_MARKER, *strings(options["make_args"], "make_args")]

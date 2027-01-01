@@ -620,9 +620,13 @@ fn llvm_package(list: &str, llvm: &str) -> Option<String> {
 /// plugin is read in a sandbox, after it was compared with the plugin's
 /// manifest. Cached per (path, size, mtime), and that of a plugin per digest: the
 /// first look hashes the whole image.
-fn image_file(image: crate::sandbox::Image, name: &str) -> Result<Option<Vec<u8>>, Said> {
+pub(crate) fn image_file(image: crate::sandbox::Image, name: &str) -> Result<Option<Vec<u8>>, Said> {
     use std::sync::{Mutex, OnceLock};
     let crate::sandbox::Image { path: rootfs, of_plugin, .. } = image;
+    #[cfg(test)]
+    if let Some(text) = test_images::file(rootfs, name) {
+        return Ok(Some(text));
+    }
     type Key = (std::path::PathBuf, u64, std::time::SystemTime);
     type Entries = BTreeMap<(String, String), (Key, Option<Vec<u8>>)>;
     static CACHE: OnceLock<Mutex<Entries>> = OnceLock::new();
@@ -643,7 +647,7 @@ fn image_file(image: crate::sandbox::Image, name: &str) -> Result<Option<Vec<u8>
     let tool = ["/usr/bin/unsquashfs", "/usr/sbin/unsquashfs", "/bin/unsquashfs"]
         .into_iter()
         .find(|p| Path::new(p).is_file())
-        .ok_or("unsquashfs (squashfs-tools) is needed on the host to read the SWARog manifest of the build image")?;
+        .ok_or("unsquashfs (squashfs-tools) is needed on the host to read what a build image or a block says of itself")?;
     let found = if let Some(sha384) = of_plugin {
         crate::plugins::store::file_of_image(tool, rootfs, sha384, name, MAX_IMAGE_MANIFEST).map_err(|e| match e {
             crate::plugins::Refused::Modified => Said::from(crate::plugins::build::Stop::from(e)),
@@ -669,6 +673,18 @@ pub(crate) mod test_images {
 
     pub fn serve(rootfs: &Path, id: PluginIdentity) {
         IMAGES.lock().unwrap_or_else(|e| e.into_inner()).push((rootfs.to_path_buf(), Some(id)));
+    }
+
+    static FILES: Mutex<Vec<(PathBuf, String, Vec<u8>)>> = Mutex::new(Vec::new());
+
+    /// This file, which is no squashfs, answers so for the file `name` in it.
+    pub fn holds(image: &Path, name: &str, text: &str) {
+        FILES.lock().unwrap_or_else(|e| e.into_inner()).push((image.to_path_buf(), name.to_string(), text.into()));
+    }
+
+    pub(super) fn file(image: &Path, name: &str) -> Option<Vec<u8>> {
+        let files = FILES.lock().unwrap_or_else(|e| e.into_inner());
+        files.iter().rev().find(|(p, n, _)| p == image && n == name).map(|(_, _, text)| text.clone())
     }
 
     /// This one holds no SWARog.

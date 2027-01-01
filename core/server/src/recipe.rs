@@ -30,7 +30,9 @@ const RECIPE: &str = "recipe";
 
 /// Every table of `koval.toml`. A new one is refused in a recipe until it is
 /// added here, with the decision whether it may come from outside.
-const TABLES: [&str; 10] = ["rules", "defaults", "c", "source", "fetch", "cache", "swarog", "swarog_ext", "time_travel", "guard"];
+/// `image`: a block can only be one that the administrator of the server
+/// installed, so a recipe may name it.
+const TABLES: [&str; 11] = ["rules", "defaults", "c", "source", "fetch", "cache", "swarog", "swarog_ext", "time_travel", "guard", "image"];
 
 /// Laid over the project's table and never in its place: a recipe only adds
 /// checking (`[swarog]`: [`tighten`]; `[guard]`: `crate::guard`).
@@ -150,17 +152,18 @@ impl Files {
     pub fn settings(&self, job: &Job, without_table: Enable) -> Result<Vec<PlanSetting>, Said> {
         let o = &job.options;
         let asked = |table: &str| match table {
-            "c" => !o.configure_args.is_empty() || !o.make_args.is_empty() || o.source_dir.is_some() || job.cmake_args.as_ref().is_some_and(|a| !a.is_empty()),
+            "c" => !o.configure_args.is_empty() || !o.make_args.is_empty() || !o.meson_args.is_empty() || o.source_dir.is_some() || job.cmake_args.as_ref().is_some_and(|a| !a.is_empty()),
             "source" => o.submodules.is_some(),
             "swarog" => o.swarog.is_some(),
+            "image" => !o.blocks.is_empty(),
             "guard" => o.guard.as_ref().is_some_and(|g| g.policy.is_some()),
             _ => false,
         };
-        // The policy of Guard stands in the plan's own `guard`; here only who
-        // asked for one.
+        // The policy of Guard and the blocks stand in parts of their own in the
+        // plan; here only who asked for something.
         TABLES
             .iter()
-            .filter(|t| **t != "guard" || asked(t) || self.by_recipe(t) || self.project_has.iter().any(|p| p == *t))
+            .filter(|t| !["guard", "image"].contains(t) || asked(t) || self.by_recipe(t) || self.project_has.iter().any(|p| p == *t))
             .map(|&table| {
                 let mut sources = Vec::new();
                 if asked(table) {
@@ -216,6 +219,7 @@ fn check(text: &str) -> Result<(), Said> {
         crate::submodules::parse_source_cfg(text, crate::submodules::max_depth())?;
         crate::fetched::parse(text)?;
         crate::cachedefs::parse_enabled(text)?;
+        crate::blocks::of_file(text)?;
         crate::extlink::parse_policy(text, &crate::extlink::builtin())?;
         crate::timetravel::parse_policy(text)?;
         if crate::guard::file_policy(text)? == Some(crate::advisories::check::Policy::Off) {
@@ -275,7 +279,7 @@ pub fn used(options: &BuildOptions) -> Option<RecipeUsed> {
 
 /// The tables of a recipe that asks for what `files` and these options ask for
 /// together. `[c]` is whole, because a recipe takes the place of the project's;
-/// `[source]` and `[swarog]` are there when the options are about them. The
+/// `[source]`, `[image]` and `[swarog]` are there when the options are about them. The
 /// recipe the job had is not repeated but for these tables.
 pub fn tables_for(files: &Files, cmake_args: &[String], options: &BuildOptions) -> serde_json::Value {
     let mut all = serde_json::json!({});
@@ -290,12 +294,18 @@ pub fn tables_for(files: &Files, cmake_args: &[String], options: &BuildOptions) 
         ("cmake_args", &of_file.cmake_args[..], cmake_args),
         ("configure_args", &of_file.configure_args, &options.configure_args),
         ("make_args", &of_file.make_args, &options.make_args),
+        ("meson_args", &of_file.meson_args, &options.meson_args),
     ] {
         if !file.is_empty() || !request.is_empty() {
             c[key] = serde_json::json!([file, request].concat());
         }
     }
     all["c"] = c;
+    if !options.blocks.is_empty() {
+        let Ok(of_file) = crate::blocks::of_file(files.text("image")) else { return serde_json::Value::Null };
+        let names: std::collections::BTreeSet<&String> = of_file.iter().chain(&options.blocks).collect();
+        all["image"] = serde_json::json!({ "blocks": names });
+    }
     if let Some(on) = options.submodules {
         let depth = crate::submodules::parse_source_cfg(files.text("source"), crate::submodules::max_depth()).unwrap_or_default().depth;
         all["source"] = serde_json::json!({ "submodules": on });
@@ -329,6 +339,7 @@ pub fn options_for_statement(options: &BuildOptions, had: &crate::options::Argum
         recipe: None,
         configure_args: had.configure.clone(),
         make_args: had.make.clone(),
+        meson_args: had.meson.clone(),
         source_dir: had.source_dir.as_ref().map(|d| d.path.clone()),
         ..options.clone()
     };

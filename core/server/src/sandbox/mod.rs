@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::blocks::{Block, Installed};
+use crate::said::{said, Said};
 use crate::plugins::{build::{Image as PluginImage, Scanning}, store::Store};
 use koval_plugin_format::protocol::{self, Answer, Build};
 use crate::worker::{run_with_timeout, run_with_timeout_ex, StdoutSink, StopHook};
@@ -101,6 +103,10 @@ pub struct Config {
     pub pass: Option<Pass>,
     /// What reads the finished files ([`run_scan`] with a scanner).
     pub scanning: Scanning,
+    /// The blocks that this server has (`KOVAL_FC_BLOCKS`).
+    pub installed: Installed,
+    /// Those that the builds of this job get.
+    pub blocks: Vec<Block>,
 }
 
 /// The files of a compiler pass (`pass.squashfs` of its plugin): one more
@@ -208,6 +214,8 @@ impl Config {
             entry: None,
             pass: None,
             scanning: Scanning::default(),
+            installed: crate::blocks::parse_installed(&get("KOVAL_FC_BLOCKS").unwrap_or_default())?,
+            blocks: Vec::new(),
         };
         if cfg.mode != Mode::HostUnsafeDev {
             for (name, p) in [("KOVAL_FC_KERNEL", &cfg.kernel), ("KOVAL_FC_ROOTFS", &cfg.rootfs)] {
@@ -222,6 +230,9 @@ impl Config {
             if cfg.mode != Mode::HostUnsafeDev && !p.is_file() {
                 return Err("sandbox not configured: KOVAL_FC_ROOTFS_C must point to an existing file".to_string());
             }
+        }
+        if let Some((name, _)) = cfg.installed.iter().find(|(_, p)| cfg.mode != Mode::HostUnsafeDev && !p.is_file()) {
+            return Err(format!("sandbox not configured: KOVAL_FC_BLOCKS: {name} must point to an existing file"));
         }
         Ok(cfg)
     }
@@ -300,14 +311,16 @@ pub(crate) fn cached_sha256(p: &Path) -> Result<String, String> {
 
 /// Identifies the guest toolchain for the cache key: SHA-256 of the kernel
 /// and of the root filesystem (which contains the language toolchain). A
-/// plugin is named by its digest: what lies in the store is not asked.
+/// plugin is named by its digest: what lies in the store is not asked. The
+/// blocks follow, when the build has any.
 pub fn image_identity(cfg: &Config) -> Result<String, String> {
     let kernel = cached_sha256(&cfg.kernel)?;
     let root = match &cfg.plugin {
         Some(p) => format!("plugin:{}={}", p.id, p.digest),
         None => format!("rootfs={}", cached_sha256(&cfg.rootfs)?),
     };
-    Ok(format!("firecracker-vm kernel={kernel} {root}"))
+    let blocks: String = cfg.blocks.iter().map(Block::identity).collect();
+    Ok(format!("firecracker-vm kernel={kernel} {root}{blocks}"))
 }
 
 /// What to copy out of the guest after a successful build.
@@ -413,18 +426,36 @@ pub const GUEST_SRC: &str = "/run/in/src";
 pub const GUEST_OUT: &str = "/run/in/koval-out";
 pub const GUEST_META: &str = "/run/in/meta";
 pub const GUEST_VENDOR: &str = "/run/in/vendor";
-/// Exit status of `guest-init.sh` when the disk of the pass cannot be mounted:
-/// then nothing of the project ran.
-pub const PASS_EXIT: i32 = 96;
-/// The largest disk of a pass that `koval-jail` takes.
-const PASS_MAX_BYTES: u64 = 1 << 30;
+/// Exit status of `guest-init.sh` when the disk of a pass or of a block cannot
+/// be used: then nothing of the project ran.
+pub const DISK_EXIT: i32 = 96;
+/// The largest disk of a pass or a block that `koval-jail` takes.
+const DISK_MAX_BYTES: u64 = 1 << 30;
+/// The guest knows the disks by their order, `/dev/vda` to `/dev/vdd` are the
+/// usual ones: a pass is the next, then come the blocks.
+const PASS_DEVICE: u8 = b'e';
 
 /// What `koval-jail` refuses, said before a machine starts.
-pub(crate) fn check_pass(bytes: u64) -> Result<(), String> {
-    if bytes == 0 || !bytes.is_multiple_of(512) || bytes > PASS_MAX_BYTES {
-        return Err(format!("the files of the compiler pass cannot be a disk: {bytes} bytes; it needs whole sectors of 512 bytes and at most {PASS_MAX_BYTES} bytes"));
+pub(crate) fn check_disk(what: impl Into<Said>, bytes: u64) -> Result<(), Said> {
+    if bytes == 0 || !bytes.is_multiple_of(512) || bytes > DISK_MAX_BYTES {
+        return Err(said!("{what} cannot be a disk: {bytes} bytes; it needs whole sectors of 512 bytes and at most {max} bytes", what = what.into(), bytes, max = DISK_MAX_BYTES));
     }
     Ok(())
+}
+
+pub(crate) fn check_pass(bytes: u64) -> Result<(), Said> {
+    check_disk(said!("the files of the compiler pass"), bytes)
+}
+
+/// The file `blocks` of the control disk: device and name of each.
+fn blocks_for_guest(blocks: &[Block], with_pass: bool) -> String {
+    let first = PASS_DEVICE + u8::from(with_pass);
+    blocks.iter().zip(first..).map(|(b, letter)| format!("/dev/vd{} {}\n", char::from(letter), b.name)).collect()
+}
+
+/// The names of the files of the blocks in the folder of a job.
+fn block_files(count: usize) -> impl Iterator<Item = String> {
+    (1..=count).map(|n| format!("block{n}.squashfs"))
 }
 
 fn nul_join<I: IntoIterator<Item = S>, S: AsRef<str>>(items: I) -> Result<Vec<u8>, String> {
@@ -533,6 +564,9 @@ fn in_folders(cfg: &Config, id: &str, run: impl FnOnce(&Path, &Path) -> Result<V
     for f in ["vmlinux", "rootfs.squashfs", "pass.squashfs", "ctl.img", "in.img", "out.img", "vm.json", "cancel"] {
         std::fs::remove_file(job_dir.join(f)).ok();
     }
+    for f in block_files(crate::blocks::MAX) {
+        std::fs::remove_file(job_dir.join(f)).ok();
+    }
     std::fs::remove_dir(&job_dir).ok();
     result.map(|mut r| {
         r.out_dir = work.join("out");
@@ -557,7 +591,7 @@ pub const GUEST_FILES: &str = "/run/in/files";
 /// it goes to the live view, which shows the build.
 pub fn run_scan(cfg: &Config, scanner: &PluginImage, s: &VmScan) -> Result<VmResult, String> {
     let entry = scanner.entry.as_deref().ok_or("internal error: a scanner without a program")?;
-    let cfg = Config { rootfs: PathBuf::new(), plugin: Some(scanner.clone()), entry: Some(entry.to_string()), pass: None, scanning: Scanning::default(), ..cfg.clone() };
+    let cfg = Config { rootfs: PathBuf::new(), plugin: Some(scanner.clone()), entry: Some(entry.to_string()), pass: None, blocks: Vec::new(), scanning: Scanning::default(), ..cfg.clone() };
     in_folders(&cfg, s.id, |job_dir, work| {
         let (ctl, input) = (work.join("ctl"), work.join("in"));
         let files = input.join("files");
@@ -599,6 +633,9 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     if let Some(p) = pass {
         check_pass(p.bytes())?;
         write("pass", p.folder.as_bytes())?;
+    }
+    if !cfg.blocks.is_empty() {
+        write("blocks", blocks_for_guest(&cfg.blocks, pass.is_some()).as_bytes())?;
     }
     // The program of a plugin gets the request; the server's script the same as
     // separate files.
@@ -668,7 +705,7 @@ fn run_build_inner(cfg: &Config, b: &VmBuild, job_dir: &Path, work: &Path) -> Re
     let input = work.join("in");
     // The copy, the input disk with its headroom and the output disk: the
     // guest may fill both disks.
-    let needed = (dir_size(b.src) + b.vendor.map_or(0, dir_size) + b.fetched.map_or(0, dir_size)) * 3 + 7 * 1024 * 1024 * 1024 + cfg.plugin.as_ref().map_or(0, |p| p.bytes) + pass.map_or(0, Pass::bytes);
+    let needed = (dir_size(b.src) + b.vendor.map_or(0, dir_size) + b.fetched.map_or(0, dir_size)) * 3 + 7 * 1024 * 1024 * 1024 + cfg.plugin.as_ref().map_or(0, |p| p.bytes) + pass.map_or(0, Pass::bytes) + cfg.blocks.iter().map(|b| b.bytes).sum::<u64>();
     crate::room::Limits::from_env().room(&cfg.jobs_dir, needed).map_err(|e| format!("{}: {}", crate::room::CODE_SERVER, e))?;
     copy_tree(b.src, &input.join("src"), work)?;
     if let Some(v) = b.vendor {
@@ -729,6 +766,9 @@ fn boot(cfg: &Config, m: &Machine, ctl: &Path, input: &Path, input_size: u64) ->
     }
     if let Some(p) = m.pass {
         p.copy(&job_dir.join("pass.squashfs"))?;
+    }
+    for (b, name) in cfg.blocks.iter().zip(block_files(cfg.blocks.len())) {
+        b.copy(&job_dir.join(name))?;
     }
     for (src, name) in linked {
         let dst = job_dir.join(name);
@@ -806,6 +846,10 @@ fn launch_jail(cfg: &Config, machine: &Machine) -> Result<(), String> {
     if machine.pass.is_some() {
         args.push("pass");
     }
+    let blocks = format!("blocks={}", cfg.blocks.len());
+    if !cfg.blocks.is_empty() {
+        args.push(&blocks);
+    }
     // The helper passes the VM's console (serial port) through its stdout.
     let out = run_with_timeout_ex(&system_tool("sudo"), &args, &HashMap::new(), &cfg.jobs_dir, timeout + 120, Some(machine.console()), Some(on_stop));
     flush_console();
@@ -815,18 +859,21 @@ fn launch_jail(cfg: &Config, machine: &Machine) -> Result<(), String> {
         Some(11) => Err(format!("build timed out after {} s", timeout)),
         code => {
             let said = String::from_utf8_lossy(&out.stderr);
-            if machine.pass.is_some() && knows_no_pass(code, &said) {
+            if machine.pass.is_some() && knows_no(code, &said, "[pass]") {
                 return Err("the installed koval-jail is older than this server and cannot give a build the disk of the plugin swarog; its administrator: core/sandbox/setup-host.sh".to_string());
+            }
+            if !cfg.blocks.is_empty() && knows_no(code, &said, "[blocks=") {
+                return Err("the installed koval-jail is older than this server and cannot give a build blocks; its administrator: core/sandbox/setup-host.sh".to_string());
             }
             Err(format!("sandbox helper failed ({}): {}", out.status, said.trim()))
         }
     }
 }
 
-/// Whether the helper refused the word `pass` because it is older than it: its
-/// usage does not name it. The same exit status has other causes.
-fn knows_no_pass(code: Option<i32>, said: &str) -> bool {
-    code == Some(2) && said.contains("usage: koval-jail run") && !said.contains("[pass]")
+/// Whether the helper refused a word because it is older than it: its usage
+/// does not name it. The same exit status has other causes.
+fn knows_no(code: Option<i32>, said: &str, word: &str) -> bool {
+    code == Some(2) && said.contains("usage: koval-jail run") && !said.contains(word)
 }
 
 fn launch_direct(cfg: &Config, machine: &Machine) -> Result<(), String> {
@@ -843,8 +890,10 @@ fn launch_direct(cfg: &Config, machine: &Machine) -> Result<(), String> {
         ],
         "machine-config": {"vcpu_count": cfg.vcpus, "mem_size_mib": cfg.mem_mib, "smt": false}
     });
-    if let (Some(_), Some(drives)) = (machine.pass, vm["drives"].as_array_mut()) {
-        drives.push(serde_json::json!({"drive_id": "pass", "path_on_host": p("pass.squashfs"), "is_root_device": false, "is_read_only": true}));
+    // The same order as in `koval-jail`.
+    let more = machine.pass.map(|_| "pass.squashfs".to_string()).into_iter().chain(block_files(cfg.blocks.len()));
+    if let Some(drives) = vm["drives"].as_array_mut() {
+        drives.extend(more.map(|file| serde_json::json!({"drive_id": file.trim_end_matches(".squashfs"), "path_on_host": p(&file), "is_root_device": false, "is_read_only": true})));
     }
     let cfg_path = job_dir.join("vm.json");
     std::fs::write(&cfg_path, vm.to_string()).map_err(|e| e.to_string())?;
@@ -884,10 +933,12 @@ mod tests {
     fn an_old_helper_is_told_apart() {
         let source = include_str!("../../../sandbox/koval-jail");
         let today = source.lines().find_map(|l| l.strip_prefix("usage() { echo \"")?.split('"').next()).expect("its usage");
-        assert!(!knows_no_pass(Some(2), today), "{today}");
-        let old = today.replace(" [pass]", "");
-        assert!(old != today && knows_no_pass(Some(2), &old));
-        assert!(!knows_no_pass(Some(13), &old) && !knows_no_pass(Some(2), "sudo: a password is required"));
+        for (word, in_usage) in [("[pass]", " [pass]"), ("[blocks=", " [blocks=<1-8>]")] {
+            assert!(!knows_no(Some(2), today, word), "{today}");
+            let old = today.replace(in_usage, "");
+            assert!(old != today && knows_no(Some(2), &old, word));
+            assert!(!knows_no(Some(13), &old, word) && !knows_no(Some(2), "sudo: a password is required", word));
+        }
     }
 
     /// `guest-build-c.sh` on a plain Makefile without a VM, with this

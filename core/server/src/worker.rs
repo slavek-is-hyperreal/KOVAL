@@ -1349,10 +1349,10 @@ impl VmRun {
 }
 
 /// The arguments of the build tools for `guest-build-c.sh`: those of the
-/// configure step (`cmake` or `configure`, only one of the lists can be set),
+/// configure step (`cmake`, `configure` or `meson`, only one of the lists can be set),
 /// then those of `make` after a marker that validation keeps out of them.
 pub(crate) fn guest_arguments(cmake: &[String], a: &crate::options::Arguments) -> Vec<String> {
-    let mut out: Vec<String> = cmake.iter().chain(&a.configure).cloned().collect();
+    let mut out: Vec<String> = cmake.iter().chain(&a.configure).chain(&a.meson).cloned().collect();
     if !a.make.is_empty() {
         out.push(MAKE_MARKER.to_string());
         out.extend(a.make.iter().cloned());
@@ -1438,7 +1438,7 @@ pub(crate) fn finish_vm_run(
             String::new()
         };
         let message = said!("{code}{what}{how} failed in the sandbox (exit {status}):\n{log}", code, what, how = if with_swarog { said!(" with SWARog") } else { Said::default() }, status = format!("{:?}", res.guest_exit), log = truncate_stderr(&res.guest_log));
-        if cfg.pass.is_some() && res.guest_exit == Some(crate::sandbox::PASS_EXIT) {
+        if (cfg.pass.is_some() || !cfg.blocks.is_empty()) && res.guest_exit == Some(crate::sandbox::DISK_EXIT) {
             // Said by the guest's first program, before anything of the project;
             // another try would end the same.
             return Err(RunError::from(message));

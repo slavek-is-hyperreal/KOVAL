@@ -224,6 +224,10 @@ pub fn plan(
         true => crate::plugins::build::offers(ctx.conn, sandbox_cfg.plugins.as_ref(), sandbox_cfg.mem_mib).map_err(stop)?,
         false => crate::plugins::build::own_offers(),
     };
+    // Whether the built-in C can have Meson is a matter of this server's blocks.
+    if let Some(c) = offers.iter_mut().find(|o| o.id == "c") {
+        crate::backend::c::with_blocks(&mut c.language, &sandbox_cfg.installed);
+    }
     let of_dir = |e: Said| match &source_dir {
         Some(dir) => Project(said!("source_dir {path}: {why}", path = format!("{:?}", dir.path), why = of_that_directory(&e))),
         None => Project(e),
@@ -262,6 +266,15 @@ pub fn plan(
         Some(path) => crate::sandbox::Image { path, of_plugin: sha384.as_deref(), passes: vm_cfg.passes() },
         None => (&vm_cfg.rootfs).into(),
     };
+    // Tools that the image does not have. Meson comes by itself where the server's
+    // own C, or the plugin in its place, builds; another language has its own.
+    let meson = language_id == "c" && detection.system() == Some(crate::backend::c::CBuildSystem::Meson);
+    let of_file = files.read("image", crate::blocks::of_file).map_err(Project)?;
+    let wanted = crate::blocks::wanted(meson.then_some("meson.build"), (files.name("image"), &of_file), &job.options.blocks);
+    if !wanted.is_empty() && !in_vm {
+        return Err(Project(said!("blocks are only for builds in the Firecracker sandbox")));
+    }
+    vm_cfg.blocks = crate::blocks::choose(wanted, &sandbox_cfg.installed, image).map_err(Project)?;
     let cflags = Flags::of(&language) == Flags::CFlags;
     if cflags {
         build_config.env.retain(|k, _| !crate::backend::c::FLAG_VARIABLES.contains(&k.as_str()));
@@ -362,7 +375,10 @@ pub fn plan(
             let pgo = job.job_type.starts_with("pgo_");
             crate::cachedefs::apply_c(&job.hardware.cpu, &build_config.env, pgo, &mut c_flags.cflags);
         }
-        c_flags.finalize();
+        match detection.system() {
+            Some(crate::backend::c::CBuildSystem::Meson) => c_flags.fp_guard(),
+            _ => c_flags.finalize(),
+        }
         let suffix = backend.flags_key_suffix(job.target.as_deref(), &job.hardware, vm_cfg.entry.is_none()).map_err(Project)?;
         c_flags_rules = format!("{}{suffix}", c_flags.cache_string());
     }
@@ -375,13 +391,16 @@ pub fn plan(
     // `configure` and `make` arguments: koval.toml `[c]`, then the request's.
     let arguments = files.read("c", |raw| crate::options::arguments(detection.system(), raw, &job.options)).map_err(Project)?;
     if cflags {
-        takes(&language, &[("cmake_args", cmake_args.len()), ("configure_args", arguments.configure.len()), ("make_args", arguments.make.len())]).map_err(Project)?;
+        takes(&language, &[("cmake_args", cmake_args.len()), ("configure_args", arguments.configure.len()), ("make_args", arguments.make.len()), ("meson_args", arguments.meson.len())]).map_err(Project)?;
     }
     // Only what changes the build and is not in another field of the key.
-    let mut options_cache = if arguments.configure.is_empty() && arguments.make.is_empty() && job.options.binaries.is_empty() && source_dir.is_none() && fetch.is_empty() {
+    let mut options_cache = if arguments.configure.is_empty() && arguments.make.is_empty() && arguments.meson.is_empty() && job.options.binaries.is_empty() && source_dir.is_none() && fetch.is_empty() {
         String::new()
     } else {
         let mut changes = serde_json::json!({ "configure": arguments.configure, "make": arguments.make, "binaries": job.options.binaries });
+        if !arguments.meson.is_empty() {
+            changes["meson"] = serde_json::json!(arguments.meson);
+        }
         if let Some(dir) = &source_dir {
             changes["source_dir"] = serde_json::json!(dir.path);
         }

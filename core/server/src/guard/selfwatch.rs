@@ -38,6 +38,9 @@ const MAX_KERNEL: u64 = if cfg!(test) { 4 << 20 } else { 256 << 20 };
 pub struct Places {
     /// `image_c`, `image_rust`: the root images of the settings.
     pub images: Vec<(&'static str, PathBuf)>,
+    /// `block_<name>`: the blocks of the settings, which list their packages as
+    /// an image does.
+    pub blocks: Vec<(String, PathBuf)>,
     pub kernel: Option<PathBuf>,
     pub firecracker: Option<PathBuf>,
 }
@@ -48,12 +51,13 @@ impl Places {
             return Places::default();
         }
         let images = [("image_rust", Some(cfg.rootfs.clone()).filter(|p| !p.as_os_str().is_empty())), ("image_c", cfg.rootfs_c.clone())];
-        Places { images: images.into_iter().filter_map(|(w, p)| Some((w, p?))).collect(), kernel: Some(cfg.kernel.clone()), firecracker: Some(cfg.firecracker.clone()) }
+        let blocks = cfg.installed.iter().map(|(name, p)| (format!("block_{name}"), p.clone())).collect();
+        Places { blocks, images: images.into_iter().filter_map(|(w, p)| Some((w, p?))).collect(), kernel: Some(cfg.kernel.clone()), firecracker: Some(cfg.firecracker.clone()) }
     }
 
     /// Changes when one of the files is another one.
     fn mark(&self) -> String {
-        let files = self.images.iter().map(|i| &i.1).chain(&self.kernel).chain(&self.firecracker);
+        let files = self.images.iter().map(|i| &i.1).chain(self.blocks.iter().map(|b| &b.1)).chain(&self.kernel).chain(&self.firecracker);
         files.map(|p| format!("{}:{:?};", p.display(), which(p))).collect()
     }
 }
@@ -150,7 +154,8 @@ type Read<'a> = &'a dyn Fn(&Path, &str) -> Result<String, String>;
 fn look(places: &Places, read: Read) -> (Vec<GuardServerThing>, BTreeMap<Component, BTreeSet<String>>) {
     let mut things = Vec::new();
     let mut parts: BTreeMap<Component, BTreeSet<String>> = BTreeMap::new();
-    for (what, path) in &places.images {
+    let blocks = places.blocks.iter().map(|(what, path)| (what.as_str(), path));
+    for (what, path) in places.images.iter().map(|(what, path)| (*what, path)).chain(blocks) {
         let mut thing = GuardServerThing { what: what.to_string(), file: file_name(path), compared: true, ..Default::default() };
         // The files are read one by one: all have to come from the same image.
         let before = which(path);
@@ -162,8 +167,8 @@ fn look(places: &Places, read: Read) -> (Vec<GuardServerThing>, BTreeMap<Compone
                     parts.entry(c).or_default().insert(what.to_string());
                 }
                 // The image for Rust has to name its Cargo; the other has none.
-                let cargo = parts.iter().any(|(c, places)| c.source == Source::CratesIo && places.contains(*what));
-                if *what == "image_rust" && !cargo {
+                let cargo = parts.iter().any(|(c, places)| c.source == Source::CratesIo && places.contains(what));
+                if what == "image_rust" && !cargo {
                     thing.problem = Some("the image does not name the version of its Cargo".to_string());
                 }
                 things.push(thing);

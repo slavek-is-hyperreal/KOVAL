@@ -285,6 +285,13 @@ fn an_image_is_one_file_and_names_its_cargo() {
     let (things, parts) = look(&places("image_rust"), &without_cargo);
     assert!(things[0].problem.as_ref().is_some_and(|p| p.contains("Cargo")) && parts.len() == 1, "{things:?}");
     assert!(look(&places("image_c"), &without_cargo).0[0].problem.is_none());
+    // A block is looked at like an image, under its own name.
+    let with_block = Places { blocks: vec![("block_meson".to_string(), other.clone())], ..places("image_c") };
+    write(&other);
+    assert_ne!(with_block.mark(), places("image_c").mark());
+    let (things, parts) = look(&with_block, &without_cargo);
+    assert_eq!(things.iter().map(|t| t.what.as_str()).collect::<Vec<_>>(), ["image_c", "block_meson"]);
+    assert!(parts.values().all(|p| p.contains("block_meson")) && things[1].problem.is_none(), "{things:?}");
 }
 
 /// A program that looks into a file ends in time, and an answer that is cut off is none.

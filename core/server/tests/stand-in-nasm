@@ -1,0 +1,9 @@
+#!/bin/bash
+# A stand-in for nasm in the tests of KOVAL: NOT nasm. It turns the few words of fixtures/c/meson-nasm/seven.asm into
+# those of the GNU assembler.
+set -euo pipefail
+[ $# = 5 ] && [ "$1" = -f ] && [ "$3" = -o ] || { echo "stand-in nasm: $*" >&2; exit 2; }
+case "$2" in elf64) width=--64 ;; elf32) width=--32 ;; *) exit 2 ;; esac
+echo "stand-in nasm: $5"
+sed -e 's/;.*//' -e 's/^global /.globl /' -e 's/^section .text/.text/' -e 's/^section .note.GNU-stack.*/.section .note.GNU-stack,"",@progbits/' "$5" |
+    as "$width" -msyntax=intel -mnaked-reg -o "$4" -

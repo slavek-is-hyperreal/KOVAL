@@ -40,6 +40,13 @@ pub struct BuildOptions {
     /// Variables and goals of `make`, after `koval.toml` `[c] make_args`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub make_args: Vec<String>,
+    /// Options of Meson (`-Dname=value`), after `koval.toml` `[c] meson_args`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meson_args: Vec<String>,
+    /// Blocks: tools that the build image does not have, besides those of
+    /// `koval.toml` `[image] blocks`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<String>,
     /// The directory of a C/C++ project inside the repository, instead of
     /// `koval.toml` `[c] source_dir`; without either, the repository's root.
     #[serde(default, skip_serializing_if = "Option::is_none")]

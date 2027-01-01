@@ -350,8 +350,15 @@ mod tests {
             r
         };
         assert_eq!(tree(&["meson.build", "Cargo.toml"]), Ok("rust"));
-        assert!(tree(&["meson.build", "Makefile"]).unwrap_err().contains("meson is not available"));
-        assert!(tree(&["meson.build"]).unwrap_err().contains("meson is not available"));
+        assert_eq!(tree(&["meson.build"]), Ok("c"));
+        // Without the block it is refused as long as no language asked later takes it.
+        let mut c = c::CBackend.language().clone();
+        c::with_blocks(&mut c, &[("nasm".to_string(), "/b".into())].into());
+        let refuses = |l: &Language| l.detect.iter().filter(|d| d.refuse.is_some()).map(|d| d.file.clone()).collect::<Vec<_>>();
+        assert_eq!(refuses(&c), ["meson.build"]);
+        let mut c = c::CBackend.language().clone();
+        c::with_blocks(&mut c, &[(crate::blocks::MESON.to_string(), "/b".into())].into());
+        assert!(refuses(&c).is_empty());
     }
 
     /// The answer is about the checkout: where a link points makes no difference.

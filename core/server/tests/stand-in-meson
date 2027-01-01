@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""A stand-in for Meson in the tests of KOVAL: NOT Meson. It knows the three commands that guest-build-c.sh gives, with
+exactly those arguments, and the lines
+
+    executable('prog', 'main.c', 'other.asm', install : true)      in meson.build
+    option('name', type : 'string', value : '1')                   in meson_options.txt: the macro OPT_name
+
+Another command or argument ends with an error, so a change of the guest script is seen. It compiles with CC and CFLAGS, links with LDFLAGS,
+assembles .asm with nasm, and lets ninja do that when there is one."""
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+
+def die(why):
+    sys.exit(f"stand-in meson: {why}: {sys.argv[1:]}")
+
+
+def need(args, *wanted):
+    """Takes these words off the front; None stands for any."""
+    for w in wanted:
+        if not args or w is not None and args[0] != w:
+            die(f"expected {w}")
+        yield args.pop(0)
+
+
+def setup(args):
+    list(need(args, "--prefix=/usr", "--libdir=lib", "--buildtype=release", "--wrap-mode=nodownload"))
+    options = {}
+    while args and args[0].startswith("-D"):
+        name, value = args.pop(0)[2:].split("=", 1)
+        options[name] = value
+    build, src = need(args, None, None)
+    if args or not os.path.isdir(build) or os.listdir(build):
+        die("more arguments, or a build folder that is not new")
+    text = open(os.path.join(src, "meson.build"), encoding="utf-8").read()
+    asked = os.path.join(src, "meson_options.txt")
+    known = dict(re.findall(r"^option\('(\w+)', type : 'string', value : '(\w*)'\)", open(asked, encoding="utf-8").read(), re.M)) if os.path.exists(asked) else {}
+    if options.keys() - known.keys():
+        die("unknown options")
+    macros = [f"-DOPT_{k}={options.get(k, v)}" for k, v in sorted(known.items())]
+    env = {k: shlex.split(os.environ.get(k, "")) for k in ("CC", "CFLAGS", "LDFLAGS")}
+    print("stand-in meson: machine", os.uname().machine, "env", json.dumps(env))
+    rules, programs = [], []
+    for name, files in re.findall(r"executable\('(\w+)', (.*), install : true\)", text):
+        objects = []
+        for f in re.findall(r"'([\w./]+)'", files):
+            o = f.replace("/", "_") + ".o"
+            # As in Meson (to be proven with the real one): the level of the build type first, then CFLAGS.
+            tool = ["nasm", "-f", "elf64" if os.uname().machine == "x86_64" else "elf32"] if f.endswith(".asm") else [*env["CC"], "-O3", *macros, *env["CFLAGS"], "-c"]
+            rules.append((o, [os.path.join(src, f)], [*tool, "-o", o, os.path.join(src, f)]))
+            objects.append(o)
+        rules.append((name, objects, [*env["CC"], "-o", name, *objects, *env["LDFLAGS"]]))
+        programs.append(name)
+    if not programs:
+        die("no program in meson.build")
+    with open(os.path.join(build, "build.ninja"), "w", encoding="utf-8") as f:
+        for n, (out, inputs, command) in enumerate(rules):
+            f.write(f"rule r{n}\n command = {shlex.join(command).replace('$', '$$')}\nbuild {out}: r{n} {' '.join(inputs)}\n")
+    json.dump({"programs": programs, "commands": [c for _, _, c in rules]}, open(os.path.join(build, "stand-in.json"), "w", encoding="utf-8"))
+
+
+def main():
+    args = sys.argv[1:]
+    command = args.pop(0) if args else die("no command")
+    if command == "setup":
+        return setup(args)
+    _, build = need(args, "-C", None)
+    plan = json.load(open(os.path.join(build, "stand-in.json"), encoding="utf-8"))
+    if command == "compile":
+        _, jobs = need(args, "-j", None)
+        if args:
+            die("more arguments")
+        if shutil.which("ninja") and not os.environ.get("STAND_IN_WITHOUT_NINJA"):
+            return subprocess.run(["ninja", "-C", build, "-j", jobs, "-v"], check=True)
+        for c in plan["commands"]:
+            subprocess.run(c, cwd=build, check=True)
+    elif command == "install":
+        _, _, to = need(args, "--no-rebuild", "--destdir", None)
+        if args:
+            die("more arguments")
+        os.makedirs(to + "/usr/bin", exist_ok=True)
+        for p in plan["programs"]:
+            shutil.copy(os.path.join(build, p), to + "/usr/bin/")
+    else:
+        die("unknown command")
+
+
+main()
