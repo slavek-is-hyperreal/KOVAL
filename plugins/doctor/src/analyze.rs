@@ -50,8 +50,9 @@ pub fn demangle(n: &str) -> String {
 }
 
 /// Missing feature names, count and first addresses of one site group.
-type GroupAcc = (Vec<String>, u64, Vec<u64>, Option<Rc<Verdict>>);
-/// Mnemonic, missing feature set, state, reason code.
+type GroupAcc = (Vec<String>, u64, Vec<u64>, Option<Rc<Verdict>>, Option<Rc<Reason>>);
+/// Mnemonic, missing feature set, state, reason code (of a proof: whether it
+/// is the second one, so that the two are never counted together).
 type GroupKey = (String, String, GuardState, &'static str);
 /// Code, function, needed features, tested features.
 type FindingKey = (&'static str, Option<usize>, Vec<String>, Vec<String>);
@@ -84,6 +85,8 @@ pub struct GuardEvidence {
     /// `cpuid_branch`: every path to the instruction passes a
     /// successful test of the features it needs. `ifunc`: the same proof,
     /// through the implementation an ifunc resolver returns.
+    /// `address_origin`: the second proof, every place that an address of the
+    /// function can come from runs only after the test.
     pub kind: &'static str,
     /// `ifunc` only.
     pub resolver: Option<String>,
@@ -99,6 +102,9 @@ pub struct GuardEvidence {
     pub branches: Vec<String>,
     /// Calls the proof goes through, at most 4.
     pub callers: Vec<String>,
+    /// `address_origin`: where the address of the function, or of one it is
+    /// reached from, is taken, at most 4.
+    pub named_at: Vec<String>,
     /// Whether operating-system support for the AVX or AVX-512 registers is
     /// tested too; `null`: not needed.
     pub os_support_checked: Option<bool>,
@@ -143,6 +149,9 @@ pub struct SiteGroup {
     pub evidence: Option<GuardEvidence>,
     /// Why the group is not `guarded`.
     pub reason: Option<Reason>,
+    /// Why the second proof (`address_origin`) says nothing either; `null`
+    /// where it does not apply.
+    pub origin_reason: Option<Reason>,
     /// First addresses (file virtual addresses).
     pub addresses: Vec<String>,
     /// Distinct DWARF locations of the listed addresses.
@@ -555,10 +564,14 @@ pub fn analyze(
 
     let needs: Vec<Need> = sites.iter().map(|(_, s)| s.need).collect();
     let proof = match refs {
-        Some(r) => level2::solve(r, e, b, &fs, &needs, &resolvers.keys().copied().collect()),
+        Some(r) => {
+            let unread = level2::Unread { invalid: &invalid, reached: !unknown.is_empty() || a.walk_cut };
+            level2::solve(r, e, b, &fs, &needs, &resolvers.keys().copied().collect(), &unread)
+        }
         None => level2::Result2::default(),
     };
     let mut verdicts = proof.verdicts.into_iter();
+    let mut origins = proof.origins.into_iter();
     a.mechanisms.feature_flags = proof.flags;
     a.mechanisms.functions_analysed = proof.analysed;
     a.mechanisms.functions_not_analysable = proof.not_analysable;
@@ -628,8 +641,10 @@ pub fn analyze(
     };
     let fallback = unproven(unprovable.unwrap_or(("not_analysable", "no proof was made")));
     for (f, s) in sites {
+        let origin = origins.next().flatten();
         let verdict = Some(verdicts.next().flatten().unwrap_or_else(|| fallback.clone()));
         let (state, code) = match verdict.as_deref() {
+            Some(Verdict::Guarded { named: Some(_), .. }) => (GuardState::Guarded, "address_origin"),
             Some(Verdict::Guarded { .. }) => (GuardState::Guarded, ""),
             _ if no_mechanism => (GuardState::Unguarded, ""),
             Some(Verdict::Unproven { reason, .. }) => (GuardState::Unknown, reason.code),
@@ -656,7 +671,7 @@ pub fn analyze(
             .entry(f)
             .or_default()
             .entry((s.mnemonic, s.key, state, code))
-            .or_insert((s.names, 0, Vec::new(), verdict));
+            .or_insert((s.names, 0, Vec::new(), verdict, origin));
         ent.1 += 1;
         if ent.2.len() < LIST_MAX {
             ent.2.push(s.ip);
@@ -676,7 +691,7 @@ pub fn analyze(
             outside: 0,
             sites: Vec::new(),
         };
-        for ((mnemonic, key, state, _), (names, count, ips, verdict)) in groups {
+        for ((mnemonic, key, state, _), (names, count, ips, verdict, origin)) in groups {
             let class = classes.get(&key).map(|c| c.class).unwrap_or(Class::Unknown);
             let mut locations: Vec<Location> = Vec::new();
             if let Some(dw) = &dw {
@@ -712,9 +727,12 @@ pub fn analyze(
                     callers,
                     os_checked,
                     ifunc,
+                    named,
                 }) => (
                     Some(GuardEvidence {
-                        kind: if ifunc.is_some() {
+                        kind: if named.is_some() {
+                            "address_origin"
+                        } else if ifunc.is_some() {
                             "ifunc"
                         } else {
                             "cpuid_branch"
@@ -728,6 +746,7 @@ pub fn analyze(
                         tests,
                         branches,
                         callers,
+                        named_at: named.unwrap_or_default(),
                         os_support_checked: os_checked,
                     }),
                     None,
@@ -745,6 +764,7 @@ pub fn analyze(
                 guard: state,
                 evidence,
                 reason,
+                origin_reason: origin.filter(|_| state == GuardState::Unknown).map(|r| Reason::clone(&r)),
                 addresses: ips.iter().map(|x| format!("{:#x}", x)).collect(),
                 locations,
             });

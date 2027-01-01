@@ -12,6 +12,9 @@
 //! 2. Entry facts. What is proven at a function's entry is what every call
 //!    and jump to it proves; a function that can be reached in any other way
 //!    (exported, address taken, unknown code) starts with nothing.
+//!
+//! What stays unproven because of a pointer gets a second, separate proof
+//! (`origin`).
 
 use crate::analyze::{demangle, Func};
 use crate::cpu::{self, Facts, IMPOSSIBLE};
@@ -27,6 +30,9 @@ use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
+
+mod origin;
+pub use origin::Unread;
 
 /// More functions than this involved in feature tests: give up.
 const MAX_UNITS: usize = 20_000;
@@ -74,6 +80,7 @@ impl Ref {
 }
 
 const NO_FN: u32 = u32::MAX;
+const SHT_RELR: u32 = 19;
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Ends {
@@ -90,6 +97,8 @@ pub struct Collector<'a> {
     data: Vec<Ref>,
     /// Constant data addresses the code names.
     consts: Vec<u64>,
+    /// For the second proof.
+    seen: origin::Seen,
     ends: Vec<Ends>,
     info: InstructionInfoFactory,
     /// Where the previous instruction continues, and its function.
@@ -104,6 +113,7 @@ impl<'a> Collector<'a> {
             code: Vec::new(),
             data: Vec::new(),
             consts: Vec::new(),
+            seen: origin::Seen::default(),
             ends: vec![Ends::default(); functions],
             info: InstructionInfoFactory::new(),
             falls: None,
@@ -131,6 +141,7 @@ impl<'a> Collector<'a> {
     }
 
     pub fn visit(&mut self, x: &Instruction, f: Option<usize>, fs: &[Func], aligned: bool) {
+        self.seen.visit(self.image, self.fixed, x, f, fs, aligned);
         let ip = x.ip();
         let flow = x.flow_control();
         let falls = if aligned { self.falls.take() } else { None };
@@ -277,6 +288,9 @@ pub enum Verdict {
         /// The proof goes through the implementation an ifunc resolver
         /// returns: (resolver, implementation), function indices.
         ifunc: Option<(usize, usize)>,
+        /// The second proof: where the address of a function on the way is
+        /// taken, "0x… in function"; `None`: the first one.
+        named: Option<Vec<String>>,
     },
     Unproven {
         /// CPU features proven on every path, not enough for the site.
@@ -290,6 +304,9 @@ pub struct Result2 {
     /// One per need, shared between sites with the same proof; `None`: level 2
     /// does not apply to this file.
     pub verdicts: Vec<Option<Rc<Verdict>>>,
+    /// Why the second proof says nothing either, one per need; `None`: it
+    /// was not asked, or it proved the need.
+    pub origins: Vec<Option<Rc<Reason>>>,
     pub flags: Vec<FeatureFlag>,
     pub analysed: usize,
     pub not_analysable: usize,
@@ -622,6 +639,7 @@ struct Solver<'a> {
     file: File<'a>,
     code: Vec<Ref>,
     data: Vec<Ref>,
+    seen: origin::Seen,
     pointers: Vec<(u64, u64, bool)>,
     /// Objects with a size: (start, end, name), sorted.
     symbols: Vec<(u64, u64, String)>,
@@ -666,9 +684,11 @@ pub fn solve(
     fs: &[Func],
     needs: &[Need],
     resolvers: &BTreeSet<usize>,
+    unread: &Unread,
 ) -> Result2 {
     let mut none = Result2 {
         verdicts: needs.iter().map(|_| None).collect(),
+        origins: needs.iter().map(|_| None).collect(),
         ..Default::default()
     };
     if e.bitness != 64 || needs.is_empty() {
@@ -712,7 +732,9 @@ pub fn solve(
         );
         return none;
     }
-    s.verdicts(needs)
+    let mut r = s.verdicts(needs);
+    s.second(needs, unread, &mut r);
+    r
 }
 
 impl<'a> Solver<'a> {
@@ -723,8 +745,9 @@ impl<'a> Solver<'a> {
         fs: &'a [Func],
         resolvers: &BTreeSet<usize>,
     ) -> Solver<'a> {
-        let (mut code, mut data, mut consts, image, ends) =
-            (c.code, c.data, c.consts, c.image, c.ends);
+        let (mut code, mut data, mut consts, mut seen, image, ends) =
+            (c.code, c.data, c.consts, c.seen, c.image, c.ends);
+        seen.sort();
         consts.sort_unstable();
         consts.dedup();
         code.sort_by_key(|r| (r.to, r.ip));
@@ -855,6 +878,7 @@ impl<'a> Solver<'a> {
             },
             code,
             data,
+            seen,
             pointers,
             symbols,
             exported: sized(&e.dynsym, true),
@@ -1680,7 +1704,7 @@ impl<'a> Solver<'a> {
         // evidence is that of the first site).
         type Key = (Option<usize>, Option<Facts>, Option<Facts>, Facts);
         let mut known: HashMap<Key, Rc<Verdict>> = HashMap::new();
-        let verdicts = needs
+        let verdicts: Vec<Option<Rc<Verdict>>> = needs
             .iter()
             .map(|n| {
                 let at = n.function.and_then(|i| ctx.local(f.unit_of[i], n.ip));
@@ -1697,10 +1721,42 @@ impl<'a> Solver<'a> {
             })
             .collect();
         Result2 {
+            origins: vec![None; verdicts.len()],
             verdicts,
             flags: self.flags(),
             analysed: self.results.len(),
             not_analysable: self.results.values().filter(|o| o.fail.is_some()).count(),
+        }
+    }
+
+    /// The second proof, for what the first one left because of a pointer.
+    fn second(&self, needs: &[Need], unread: &Unread, r: &mut Result2) {
+        let asked = |v: &Option<Rc<Verdict>>| v.as_deref().is_some_and(origin::applies);
+        let wanted: BTreeSet<usize> = needs
+            .iter()
+            .zip(&r.verdicts)
+            .filter(|(_, v)| asked(v))
+            .filter_map(|(n, _)| n.function.map(|i| self.file.unit_of[i]))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let o = self.origins(&wanted, unread);
+        type Key = (Option<usize>, Facts, Option<Facts>, Facts);
+        type Said = Result<Rc<Verdict>, Option<Rc<Reason>>>;
+        let mut known: HashMap<Key, Said> = HashMap::new();
+        for (i, n) in needs.iter().enumerate() {
+            if !asked(&r.verdicts[i]) {
+                continue;
+            }
+            let local = n.function.map_or(0, |f| self.facts_at(self.file.unit_of[f], n.ip));
+            let said = known
+                .entry((n.function, local, n.facts, n.os))
+                .or_insert_with(|| o.verdict(self, n).map(Rc::new).map_err(|w| w.map(Rc::new)));
+            match said {
+                Ok(v) => r.verdicts[i] = Some(v.clone()),
+                Err(w) => r.origins[i] = w.clone(),
+            }
         }
     }
 
@@ -1844,6 +1900,7 @@ impl Context<'_, '_> {
                 callers: callers.iter().take(4).map(|a| f.place(*a)).collect(),
                 os_checked: (n.os != 0).then_some(p & n.os == n.os),
                 ifunc,
+                named: None,
             };
         }
         let missing = cpu::names(need & !all).join(", ");

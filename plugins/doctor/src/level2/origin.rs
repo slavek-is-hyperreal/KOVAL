@@ -1,0 +1,988 @@
+//! The second proof, for functions whose address is taken: not where the
+//! pointer goes, but where it can come from (`docs/swarog-doctor.md`, "Where
+//! an address comes from").
+//!
+//! Claim: if every direct way into a function happens after a test that proves
+//! F, and every place where an address in it can come into being runs only
+//! after such a test, then F holds whenever its code runs. Take the first
+//! moment an instruction of the function runs. Control came there directly, or
+//! through a value; that value was made at one of those places, earlier, and
+//! what a CPU can do does not change while a program runs. So it does not
+//! matter where the pointer was kept, who read it, or in which thread.
+//!
+//! The weight lies on "every place". A place that this module cannot see as
+//! an instruction of a known function is a refusal, never an assumption: words
+//! in data, symbols others can look up, offsets, bytes that are not decoded
+//! for certain. What remains assumed is in the documentation.
+
+use super::*;
+use crate::elf;
+use gimli::{BaseAddresses, CieOrFde, EhFrame, LittleEndian, Pointer, UnwindSection};
+use std::collections::HashSet;
+
+/// How far from its base an entry of an offset table is looked for.
+const TABLE: u64 = 1 << 14;
+/// Pairs of a word and a base that are looked at in one file.
+const MAX_PAIRS: u64 = 500_000_000;
+/// How far outside a function an address still counts as its own (`f - 8`).
+const NEAR: u64 = 64;
+
+/// What the sweep notes for this proof, beside what `Collector` keeps.
+#[derive(Default)]
+pub(super) struct Seen {
+    /// Addresses in constant data, or outside every section, that code names.
+    /// Here `Take` also stands for an access of unknown place.
+    named: Vec<Ref>,
+    /// The last instruction that can run on, over padding.
+    before: Option<(Instruction, u32)>,
+    /// Functions that the code before them runs into: (start, the last
+    /// instruction there, its function).
+    runs: Vec<(u64, Instruction, u32)>,
+    /// A call to the instruction behind it: code that asks where it is.
+    here: Option<u64>,
+}
+
+impl Seen {
+    pub(super) fn visit(&mut self, image: &Image, fixed: bool, x: &Instruction, f: Option<usize>, fs: &[Func], aligned: bool) {
+        let from = f.map_or(NO_FN, |f| f as u32);
+        if aligned {
+            self.run(x, f, from, fs);
+        } else if !ends(x) && fs.binary_search_by_key(&x.next_ip(), |f| f.start).is_ok() {
+            // Instructions inside others, and then the function.
+            self.runs.push((x.next_ip(), *x, NO_FN));
+        }
+        let to = x.near_branch_target();
+        if x.flow_control() == FlowControl::Call && to == x.next_ip() {
+            let i = fs.partition_point(|f| f.start < to);
+            if fs.get(i).is_none_or(|f| f.start != to) {
+                self.here.get_or_insert(x.ip());
+            }
+        }
+        let mut name = |to: u64, kind: Use, size: u32| {
+            if matches!(image.region(to), Region::Const | Region::No) {
+                self.named.push(Ref { to, ip: x.ip(), from, kind, size });
+            }
+        };
+        for i in 0..x.op_count() {
+            match x.op_kind(i) {
+                OpKind::Memory => {
+                    let plain = x.memory_base() == Register::None && x.memory_index() == Register::None;
+                    let to = match x.is_ip_rel_memory_operand() {
+                        true => x.ip_rel_memory_address(),
+                        false if fixed => x.memory_displacement64(),
+                        false => continue,
+                    };
+                    let direct = plain || x.is_ip_rel_memory_operand();
+                    let size = x.memory_size().size() as u32;
+                    if x.mnemonic() == Mnemonic::Lea || !direct || x.is_string_instruction() || size == 0 {
+                        name(to, Use::Take, 0);
+                    } else {
+                        name(to, Use::Access, size);
+                    }
+                }
+                OpKind::Immediate32 | OpKind::Immediate32to64 | OpKind::Immediate64 if fixed => {
+                    name(x.immediate(i), Use::Take, 0);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn run(&mut self, x: &Instruction, f: Option<usize>, from: u32, fs: &[Func]) {
+        let before = self.before.take();
+        let start = f.is_some_and(|f| fs[f].start == x.ip());
+        if let (Some((b, g)), true) = (before, start) {
+            self.runs.push((x.ip(), b, g));
+        }
+        self.before = match x.mnemonic() {
+            // Padding: what stands before it goes on.
+            Mnemonic::Nop if !start => before,
+            _ if ends(x) => None,
+            _ => Some((*x, from)),
+        };
+    }
+
+    pub(super) fn sort(&mut self) {
+        self.named.sort_by_key(|r| (r.to, r.ip));
+        self.runs.sort_by_key(|r| r.0);
+    }
+}
+
+/// Nothing runs on behind this instruction.
+fn ends(x: &Instruction) -> bool {
+    matches!(
+        x.flow_control(),
+        FlowControl::Return | FlowControl::UnconditionalBranch | FlowControl::IndirectBranch | FlowControl::Exception
+    ) || matches!(x.mnemonic(), Mnemonic::Int3 | Mnemonic::Hlt)
+}
+
+/// Instructions whose result is not their input any more.
+fn computes(m: Mnemonic) -> bool {
+    matches!(
+        m,
+        Mnemonic::Add
+            | Mnemonic::Sub
+            | Mnemonic::Lea
+            | Mnemonic::And
+            | Mnemonic::Or
+            | Mnemonic::Adc
+            | Mnemonic::Sbb
+            | Mnemonic::Neg
+            | Mnemonic::Imul
+            | Mnemonic::Mul
+            | Mnemonic::Shl
+            | Mnemonic::Shr
+            | Mnemonic::Xadd
+    )
+}
+
+/// What the caller knows about the bytes of the file that were not read.
+pub struct Unread<'a> {
+    /// Places that do not decode, in order.
+    pub invalid: &'a [u64],
+    /// Control flow reaches some of them, or not everything was followed.
+    pub reached: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Direct,
+    Named,
+}
+
+/// A way into a unit: what is proven there is what its source unit has at its
+/// entry, and what `facts` adds.
+#[derive(Debug, Clone, Copy)]
+struct Edge {
+    from: usize,
+    ip: u64,
+    facts: Facts,
+    way: Way,
+}
+
+/// Why nothing holds at the entry of a unit.
+#[derive(Debug, Clone, Copy)]
+struct Refusal {
+    why: No,
+    function: usize,
+    at: u64,
+    /// It may be entered behind its start too: a test of its own may be
+    /// skipped, so nothing that it proves itself counts either.
+    inside: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum No {
+    Data,
+    Outside,
+    UnknownCode,
+    Hidden,
+    Inner,
+}
+
+/// Why nothing can be said about the whole file.
+#[derive(Debug, Clone, Copy)]
+enum Incomplete {
+    Undecoded,
+    Relocation,
+    Unwind,
+    Computed(u64),
+    TooLarge,
+}
+
+/// Addresses in code that the file holds outside of instructions.
+#[derive(Clone, Copy)]
+struct Word {
+    to: u64,
+    at: u64,
+}
+
+/// What code computes from addresses in code.
+#[derive(Default)]
+struct Computed {
+    /// Results that are addresses in code: (address, where).
+    results: Vec<(u64, u64)>,
+    /// Results that are addresses in data: named there, if not as an operand.
+    named: BTreeSet<u64>,
+    /// Addresses to which something unknown is added. With one of another
+    /// function that could give any function, and the file is refused; with one
+    /// of the same function it is a jump there, or an offset in the file.
+    bases: BTreeSet<u64>,
+}
+
+struct Graph {
+    edges: HashMap<usize, Vec<Edge>>,
+    refused: HashMap<usize, Refusal>,
+    entry: HashMap<usize, Facts>,
+}
+
+pub(super) struct Origins {
+    graph: Graph,
+    incoming: Incoming,
+    named: BTreeSet<u64>,
+    incomplete: Option<Incomplete>,
+}
+
+impl Solver<'_> {
+    /// Runs the proof for the units of `wanted`.
+    pub(super) fn origins(&self, wanted: &BTreeSet<usize>, unread: &Unread) -> Origins {
+        let mut o = Origins {
+            graph: Graph { edges: HashMap::new(), refused: HashMap::new(), entry: HashMap::new() },
+            incoming: HashMap::new(),
+            named: BTreeSet::new(),
+            incomplete: None,
+        };
+        if let Err(why) = self.find(wanted, unread, &mut o.graph) {
+            o.graph.entry.clear();
+            o.incomplete = Some(why);
+            return o;
+        }
+        for (u, edges) in &o.graph.edges {
+            o.incoming.insert(*u, edges.iter().map(|e| (e.from, e.ip, Some(o.graph.at(e)))).collect());
+            o.named.extend(edges.iter().filter(|e| e.way == Way::Named).map(|e| e.ip));
+        }
+        o
+    }
+
+    fn find(&self, wanted: &BTreeSet<usize>, unread: &Unread, g: &mut Graph) -> Result<(), Incomplete> {
+        if unread.reached {
+            return Err(Incomplete::Undecoded);
+        }
+        let words = self.words()?;
+        let (pads, entered) = self.unwinding()?;
+        if let Some(at) = self.seen.here {
+            return Err(Incomplete::Computed(at));
+        }
+        let computed = self.computed()?;
+        let outside = self.outside(&entered);
+        let mut todo: Vec<usize> = wanted.iter().copied().collect();
+        while let Some(u) = todo.pop() {
+            if g.edges.contains_key(&u) {
+                continue;
+            }
+            let (edges, no) = self.ways(u, &words, &pads, &computed, &outside);
+            todo.extend(edges.iter().map(|e| e.from));
+            g.edges.insert(u, edges);
+            if let Some(no) = no {
+                g.refused.insert(u, no);
+            }
+        }
+        g.solve();
+        // The bytes of the whole file, only for what would count.
+        let used: BTreeSet<usize> = g.entry.iter().filter(|(_, p)| **p != 0).map(|(u, _)| *u).collect();
+        if !used.is_empty() {
+            self.hidden(&used, unread, &words, &computed, g)?;
+            g.solve();
+        }
+        Ok(())
+    }
+
+    /// The facts the flow analysis has at an instruction; nothing where it
+    /// did not get, or says that no CPU gets there.
+    pub(super) fn facts_at(&self, u: usize, ip: u64) -> Facts {
+        match self.results.get(&u) {
+            Some(o) if o.fail.is_none() => o.at(ip).filter(|p| !cpu::impossible(*p)).unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    /// Every way into a unit that is an instruction, and the first reason why
+    /// there may be others.
+    fn ways(
+        &self,
+        u: usize,
+        words: &[Word],
+        pads: &[(u64, u64)],
+        computed: &Computed,
+        outside: &BTreeSet<u64>,
+    ) -> (Vec<Edge>, Option<Refusal>) {
+        let f = &self.file;
+        let mut edges = Vec::new();
+        let mut no: Option<Refusal> = None;
+        for &m in &f.members[u] {
+            let (lo, hi) = (f.fs[m].start, f.fs[m].end);
+            // `to`: where it may be entered.
+            let mut refuse = |why: No, to: u64, at: u64| {
+                // Where the flow analysis does not start either.
+                let inside = to != lo || !f.entered[m];
+                no.get_or_insert(Refusal { why, function: m, at, inside }).inside |= inside;
+            };
+            for a in outside.range(lo..hi) {
+                refuse(No::Outside, *a, *a);
+            }
+            for r in range(&self.code, lo.saturating_sub(NEAR), hi.saturating_add(NEAR)) {
+                if !(lo..hi).contains(&r.to) {
+                    // Beside it: not another function, nor a place that one
+                    // takes in itself.
+                    let other = f.func_at(r.to).is_some_and(|i| f.fs[i].start == r.to || self.unit_of_ref(r) == Some(f.unit_of[i]));
+                    if r.kind == Use::Take && !other {
+                        refuse(No::Hidden, r.to, r.ip);
+                    }
+                    continue;
+                }
+                let Some(g) = self.unit_of_ref(r) else {
+                    refuse(No::UnknownCode, r.to, r.ip);
+                    continue;
+                };
+                let start = r.to == lo;
+                match r.kind {
+                    Use::Jump if g == u => {}
+                    Use::Take if g == u && start => {}
+                    Use::Take if g == u => {
+                        // Data between the code is no way in.
+                        let reached = self.results.get(&u).is_some_and(|o| o.fail.is_none() && o.at(r.to).is_some());
+                        if reached {
+                            refuse(No::Inner, r.to, r.ip);
+                        }
+                    }
+                    Use::Call if g == u && start => {}
+                    _ if !start => refuse(No::Inner, r.to, r.ip),
+                    Use::Take => edges.push(Edge { from: g, ip: r.ip, facts: self.facts_at(g, r.ip), way: Way::Named }),
+                    _ => {
+                        let taken = self.results.get(&g).filter(|o| o.fail.is_none());
+                        let facts = taken.and_then(|o| o.out.get(&(r.ip, r.to)).copied());
+                        let facts = facts.filter(|p| !cpu::impossible(*p)).unwrap_or(0);
+                        edges.push(Edge { from: g, ip: r.ip, facts, way: Way::Direct });
+                    }
+                }
+            }
+            let a = self.seen.runs.partition_point(|r| r.0 < lo);
+            for (_, from, g) in self.seen.runs[a..].iter().take_while(|r| r.0 == lo) {
+                if self.stops(from) {
+                    continue;
+                }
+                match *g {
+                    NO_FN => refuse(No::UnknownCode, lo, from.ip()),
+                    g => {
+                        let g = f.unit_of[g as usize];
+                        if !f.entered[m] {
+                            refuse(No::Inner, lo, from.ip());
+                        } else if g != u {
+                            edges.push(Edge { from: g, ip: from.ip(), facts: self.facts_at(g, from.ip()), way: Way::Direct });
+                        }
+                    }
+                }
+            }
+            // A handler runs after a throw from anywhere in its function.
+            let a = pads.partition_point(|p| p.0 < lo);
+            for (pad, owner) in pads[a..].iter().take_while(|p| p.0 < hi) {
+                match f.func_at(*owner).map(|o| f.unit_of[o]) {
+                    Some(g) if g == u => {}
+                    Some(g) => edges.push(Edge { from: g, ip: *pad, facts: 0, way: Way::Direct }),
+                    None => refuse(No::UnknownCode, *pad, *pad),
+                }
+            }
+            let a = words.partition_point(|w| w.to < lo);
+            for w in words[a..].iter().take_while(|w| w.to < hi) {
+                let fine = if self.in_got(w.at) { self.plain_slot(w.at, words, computed) } else { w.to != lo && self.own_table(w.at, u, computed) };
+                if !fine {
+                    refuse(No::Data, w.to, w.at);
+                }
+            }
+            let a = computed.results.partition_point(|c| c.0 < lo.saturating_sub(NEAR));
+            for (to, ip) in computed.results[a..].iter().take_while(|c| c.0 < hi) {
+                if *to >= lo || f.func_at(*to).is_none_or(|i| f.fs[i].start != *to) {
+                    refuse(No::Hidden, *to, *ip);
+                }
+            }
+        }
+        (edges, no)
+    }
+
+    /// The call never comes back, so nothing runs on behind it.
+    fn stops(&self, x: &Instruction) -> bool {
+        match x.flow_control() {
+            FlowControl::Call => self.file.noreturn(x.near_branch_target()),
+            FlowControl::IndirectCall => x.is_ip_rel_memory_operand() && self.file.noreturn(x.ip_rel_memory_address()),
+            _ => false,
+        }
+    }
+
+    fn in_got(&self, at: u64) -> bool {
+        self.file.elf.sections.iter().any(|s| s.addr <= at && at - s.addr < s.size as u64 && s.name.starts_with(".got"))
+    }
+
+    /// Every use of a slot of the GOT is a plain load of it, which the
+    /// collector notes as a use of the address it holds.
+    fn plain_slot(&self, at: u64, words: &[Word], computed: &Computed) -> bool {
+        let elf = &self.file.elf;
+        let Some(s) = elf.sections.iter().find(|s| s.addr <= at && at - s.addr < s.size as u64) else {
+            return false;
+        };
+        let (lo, hi) = (s.addr, s.addr + s.size as u64);
+        let named = &self.seen.named;
+        let reach = u64::from(u8::MAX);
+        range(named, lo.saturating_sub(reach), hi + 1).iter().all(|r| match r.kind {
+            Use::Access => r.to == at && r.size == 8 || r.to >= at + 8 || r.to + u64::from(r.size) <= at,
+            _ => r.to < lo,
+        }) && !words.iter().any(|w| w.to >= lo && w.to <= hi)
+            && computed.named.range(lo..=hi).next().is_none()
+    }
+
+    /// The word belongs to a jump table of the unit: the next address below it
+    /// that anything names is named by this unit alone.
+    fn own_table(&self, at: u64, u: usize, computed: &Computed) -> bool {
+        let below = |v: &[Ref]| {
+            let i = v.partition_point(|r| r.to <= at);
+            i.checked_sub(1).map(|i| v[i].to)
+        };
+        let Some(base) = below(&self.seen.named).max(below(&self.data)) else {
+            return false;
+        };
+        at - base <= TABLE
+            && computed.named.range(base..=at).next().is_none()
+            && [&self.seen.named[..], &self.data[..]]
+                .iter()
+                .all(|v| range(v, base, base + 1).iter().all(|r| self.unit_of_ref(r) == Some(u)))
+    }
+
+    /// Every word that holds an address in code, by that address.
+    fn words(&self) -> Result<Vec<Word>, Incomplete> {
+        let e = self.file.elf;
+        let code = |a: u64| self.file.image.region(a) == Region::Code;
+        let mut v = Vec::new();
+        for r in &e.relocs {
+            let to = if e.is_relative(r.typ) {
+                r.addend as u64
+            } else if e.is_symbol_address(r.typ) {
+                // Also where another module's definition can win.
+                match e.reloc_symbol(r) {
+                    Some(s) if s.defined => s.value.wrapping_add(r.addend as u64),
+                    _ => continue,
+                }
+            } else {
+                // None, COPY, the thread-local ones, IRELATIVE. Others that the
+                // loader applies can write an address in another form.
+                if r.sym_dynamic && !matches!(r.typ, 0 | 5 | 16..=18 | 36 | 37) {
+                    return Err(Incomplete::Relocation);
+                }
+                continue;
+            };
+            if code(to) {
+                v.push(Word { to, at: r.offset });
+            }
+        }
+        for at in self.packed() {
+            let word = e.vaddr_to_off(at).and_then(|o| self.file.bytes.get(o..o + 8));
+            if let Some(to) = word.map(|w| u64::from_le_bytes(w.try_into().expect("8 bytes"))).filter(|a| code(*a)) {
+                v.push(Word { to, at });
+            }
+        }
+        // Where nothing says so, an address is a plain word.
+        if e.etype == 2 {
+            for (s, d) in self.contents().filter(|(s, _)| s.flags & elf::SHF_EXECINSTR == 0) {
+                let skew = (s.addr.wrapping_neg() & 7) as usize;
+                for (i, c) in d.get(skew..).unwrap_or(&[]).as_chunks::<8>().0.iter().enumerate() {
+                    let to = u64::from_le_bytes(*c);
+                    if to != 0 && code(to) {
+                        v.push(Word { to, at: s.addr + (skew + i * 8) as u64 });
+                    }
+                }
+            }
+        }
+        v.sort_by_key(|w| (w.to, w.at));
+        Ok(v)
+    }
+
+    /// The places of packed relative relocations (`SHT_RELR`): an even entry
+    /// is a place, an odd one a bit map of the 63 words behind it.
+    fn packed(&self) -> Vec<u64> {
+        let f = &self.file;
+        let mut v = Vec::new();
+        for s in f.elf.sections.iter().filter(|s| s.typ == SHT_RELR) {
+            let mut next = 0u64;
+            for c in f.elf.data(f.bytes, s).as_chunks::<8>().0 {
+                let x = u64::from_le_bytes(*c);
+                if x & 1 == 0 {
+                    v.push(x);
+                    next = x.wrapping_add(8);
+                } else {
+                    v.extend((0..63).filter(|i| x >> (i + 1) & 1 == 1).map(|i| next.wrapping_add(i * 8)));
+                    next = next.wrapping_add(63 * 8);
+                }
+            }
+        }
+        v
+    }
+
+    /// Sections whose bytes can hold an address that the program uses; not
+    /// the tables of the loader and the unwinder.
+    fn contents(&self) -> impl Iterator<Item = (&elf::Section, &[u8])> {
+        let f = &self.file;
+        f.elf
+            .sections
+            .iter()
+            .filter(|s| {
+                s.flags & elf::SHF_ALLOC != 0
+                    && s.addr != 0
+                    && !matches!(s.typ, elf::SHT_NOBITS | elf::SHT_RELA | elf::SHT_REL | elf::SHT_DYNSYM | SHT_RELR | 3 | 5 | 6)
+                    && !(0x6fff_fff5..=0x6fff_ffff).contains(&s.typ)
+                    && !matches!(s.name.as_str(), ".eh_frame" | ".eh_frame_hdr" | ".gcc_except_table" | ".interp")
+            })
+            .map(|s| (s, f.elf.data(f.bytes, s)))
+    }
+
+    /// Where others come in: names that other modules can look up, whatever
+    /// their type, and what the loader and the unwinder call.
+    fn outside(&self, entered: &[u64]) -> BTreeSet<u64> {
+        let e = self.file.elf;
+        e.dynsym
+            .iter()
+            .filter(|s| s.exported())
+            .chain(e.symtab.iter().chain(&e.dynsym).filter(|s| s.defined && s.typ == elf::STT_GNU_IFUNC))
+            .map(|s| s.value)
+            .chain(e.init_fini.iter().copied())
+            .chain([e.entry])
+            .chain(e.relocs.iter().filter(|r| e.is_irelative(r.typ)).map(|r| r.addend as u64))
+            .chain(entered.iter().copied())
+            .collect()
+    }
+
+    /// Landing pads with the function whose calls lead there, and personality
+    /// routines. Unlike the first proof, this one must know them all.
+    #[allow(clippy::type_complexity)]
+    fn unwinding(&self) -> Result<(Vec<(u64, u64)>, Vec<u64>), Incomplete> {
+        let (e, b) = (self.file.elf, self.file.bytes);
+        let Some(s) = e.section(".eh_frame") else {
+            return Ok(Default::default());
+        };
+        let at = |n: &str| e.section(n).map_or(0, |s| s.addr);
+        let mut eh = EhFrame::new(e.data(b, s), LittleEndian);
+        eh.set_address_size(8);
+        let bases = BaseAddresses::default().set_eh_frame(s.addr).set_text(at(".text")).set_got(at(".got"));
+        let (mut pads, mut entered) = (Vec::new(), Vec::new());
+        let mut entries = eh.entries(&bases);
+        let bad = |_| Incomplete::Unwind;
+        while let Some(x) = entries.next().map_err(bad)? {
+            let p = match x {
+                CieOrFde::Cie(c) => {
+                    entered.extend(c.personality().and_then(|p| match p {
+                        Pointer::Direct(a) => Some(a),
+                        // A slot in data: found there.
+                        Pointer::Indirect(_) => None,
+                    }));
+                    continue;
+                }
+                CieOrFde::Fde(p) => p,
+            };
+            let f = p.parse(|sec, b, o| sec.cie_from_offset(b, o)).map_err(bad)?;
+            let table = match f.lsda() {
+                None | Some(Pointer::Direct(0)) => continue,
+                Some(Pointer::Direct(a)) => e.vaddr_to_off(a).and_then(|o| b.get(o..)),
+                Some(Pointer::Indirect(_)) => None,
+            };
+            let mut of = BTreeMap::new();
+            table.and_then(|t| lsda(t, f.initial_address(), &mut of)).ok_or(Incomplete::Unwind)?;
+            pads.extend(of.into_keys().map(|p| (p, f.initial_address())));
+        }
+        pads.sort_unstable();
+        Ok((pads, entered))
+    }
+
+    /// Code that computes with an address in code. Followed in a straight
+    /// line, from where the address is taken to where the register is lost.
+    fn computed(&self) -> Result<Computed, Incomplete> {
+        let f = &self.file;
+        let mut c = Computed::default();
+        let mut info = InstructionInfoFactory::new();
+        for r in self.code.iter().filter(|r| r.kind == Use::Take) {
+            let end = match r.from {
+                NO_FN => r.ip + 128,
+                i => f.fs[i as usize].end,
+            };
+            let Some(o) = f.elf.vaddr_to_off(r.ip) else { continue };
+            let Some(b) = f.bytes.get(o..f.bytes.len().min(o + (end - r.ip) as usize)) else { continue };
+            // Of another function, and not of this one or of data in code.
+            let foreign = f.func_at(r.to).is_some_and(|i| self.unit_of_ref(r) != Some(f.unit_of[i]));
+            let mut held: BTreeMap<Register, u64> = BTreeMap::new();
+            for (i, x) in Decoder::with_ip(64, b, r.ip, DecoderOptions::NONE).iter().enumerate() {
+                if x.is_invalid() {
+                    break;
+                }
+                let d = x.op0_register().full_register();
+                if i == 0 {
+                    // The address is a number that is added to a register.
+                    let lea = x.memory_index() != Register::None || !matches!(x.memory_base(), Register::None | Register::RIP);
+                    if computes(x.mnemonic()) && (x.mnemonic() != Mnemonic::Lea || lea) {
+                        if foreign {
+                            return Err(Incomplete::Computed(x.ip()));
+                        }
+                        c.bases.insert(r.to);
+                        break;
+                    }
+                    if matches!(x.mnemonic(), Mnemonic::Lea | Mnemonic::Mov) && x.op0_kind() == OpKind::Register {
+                        held.insert(d, r.to);
+                    }
+                    continue;
+                }
+                let (mut reads, mut writes) = (Vec::new(), Vec::new());
+                for u in info.info(&x).used_registers() {
+                    let (r, a) = (u.register().full_register(), u.access());
+                    if matches!(a, OpAccess::Read | OpAccess::CondRead | OpAccess::ReadWrite | OpAccess::ReadCondWrite) {
+                        reads.push(r);
+                    }
+                    if matches!(a, OpAccess::Write | OpAccess::ReadWrite) {
+                        writes.push(r);
+                    }
+                }
+                let (base, index) = (x.memory_base().full_register(), x.memory_index().full_register());
+                // `xor r, r` and its like read nothing that matters.
+                let same = x.op_count() == 2 && x.op1_kind() == OpKind::Register && x.op0_register() == x.op1_register();
+                let input = reads.iter().filter(|r| !same && **r != index).find_map(|r| held.get(r)).copied();
+                let input = input.or_else(|| held.get(&index).copied());
+                let number = matches!(x.op1_kind(), OpKind::Immediate8to64 | OpKind::Immediate32to64).then(|| x.immediate(1));
+                let whole = held.get(&d).copied();
+                // The result: none, something unknown, or this.
+                let mut result: Option<Option<u64>> = None;
+                if let Some(a) = held.get(&base) {
+                    let at = a.wrapping_add(x.memory_displacement64());
+                    let data = f.image.region(at) != Region::Code;
+                    if data {
+                        c.named.insert(at);
+                    }
+                    if x.mnemonic() == Mnemonic::Lea {
+                        result = match (index, data) {
+                            (Register::None, _) => Some(Some(at)),
+                            // From there on it is an offset from data.
+                            (_, true) => None,
+                            _ => Some(None),
+                        };
+                    }
+                } else if let Some(a) = input {
+                    result = match x.mnemonic() {
+                        Mnemonic::Add => Some(whole.zip(number).map(|(a, k)| a.wrapping_add(k))),
+                        Mnemonic::Sub => Some(whole.zip(number).map(|(a, k)| a.wrapping_sub(k))),
+                        Mnemonic::Inc => Some(Some(a + 1)),
+                        Mnemonic::Dec => Some(Some(a - 1)),
+                        m if computes(m) => Some(None),
+                        _ => None,
+                    };
+                }
+                let copied = (x.mnemonic() == Mnemonic::Mov && x.op1_kind() == OpKind::Register)
+                    .then(|| held.get(&x.op1_register().full_register()).copied())
+                    .flatten();
+                for w in &writes {
+                    held.remove(w);
+                }
+                match result {
+                    Some(Some(a)) => {
+                        if f.image.region(a) == Region::Code {
+                            c.results.push((a, x.ip()));
+                            held.insert(d, a);
+                        } else {
+                            c.named.insert(a);
+                        }
+                    }
+                    Some(None) if foreign => return Err(Incomplete::Computed(x.ip())),
+                    Some(None) => c.bases.extend(input.into_iter().chain([r.to])),
+                    None => {}
+                }
+                if let (Some(a), OpKind::Register) = (copied, x.op0_kind()) {
+                    held.insert(d, a);
+                }
+                match x.flow_control() {
+                    FlowControl::Return | FlowControl::UnconditionalBranch | FlowControl::IndirectBranch => break,
+                    FlowControl::Call | FlowControl::IndirectCall => held.retain(|r, _| {
+                        matches!(r, Register::RBX | Register::RBP | Register::R12 | Register::R13 | Register::R14 | Register::R15)
+                    }),
+                    _ => {}
+                }
+                if held.is_empty() {
+                    break;
+                }
+            }
+        }
+        c.results.sort_unstable();
+        Ok(c)
+    }
+
+    /// Looks through the bytes of the file for what could make an address in
+    /// one of the units `used` and is no instruction known to do so.
+    fn hidden(
+        &self,
+        used: &BTreeSet<usize>,
+        unread: &Unread,
+        words: &[Word],
+        computed: &Computed,
+        g: &mut Graph,
+    ) -> Result<(), Incomplete> {
+        let f = &self.file;
+        let e = f.elf;
+        let fixed = e.etype == 2;
+        let mut starts: Vec<(u64, usize)> = used.iter().flat_map(|u| &f.members[*u]).map(|m| (f.fs[*m].start, *m)).collect();
+        starts.sort_unstable();
+        let (first, last) = (starts[0].0, starts[starts.len() - 1].0);
+        let known: HashSet<u64> = starts.iter().map(|s| s.0).collect();
+        let mut refuse = |to: u64, why: No, at: u64| {
+            if let Some(m) = f.func_at(to) {
+                let inside = to != f.fs[m].start || !f.entered[m];
+                let no = Refusal { why, function: m, at, inside };
+                g.refused.entry(f.unit_of[m]).or_insert(no).inside |= inside;
+            }
+        };
+        let is = |a: u64| a >= first && a <= last && known.contains(&a);
+        // Bases that an offset can be added to.
+        let takes = |v: &[Ref]| v.iter().filter(|r| r.kind == Use::Take).map(|r| r.to).collect::<Vec<u64>>();
+        let mut bases: HashSet<u64> = takes(&self.seen.named).into_iter().chain(takes(&self.data)).collect();
+        bases.extend(&computed.named);
+        bases.extend(self.pointers.iter().map(|p| p.1).filter(|a| f.image.region(*a) != Region::Code));
+        bases.extend(takes(&self.code).iter().filter(|a| f.func_at(**a).is_none_or(|i| f.fs[i].start != **a)));
+        let code_bases: HashSet<u64> = takes(&self.code).into_iter().collect();
+        let image = e.segments.iter().filter(|s| s.typ == elf::PT_LOAD).map(|s| s.vaddr).min().unwrap_or(0);
+        let headers = e.headers.iter().map(|h| h.1).max().unwrap_or(0);
+        // Bases for offsets anywhere: the start of the file, the GOT, and what
+        // code adds something to.
+        let mut far = computed.bases.clone();
+        far.extend(bases.iter().copied().filter(|a| *a >= image && *a - image < headers));
+        far.extend(
+            e.sections
+                .iter()
+                .filter(|s| s.name.starts_with(".got") || s.name == ".text")
+                .map(|s| s.addr)
+                .filter(|a| bases.contains(a)),
+        );
+        // Functions whose bytes are not all instructions.
+        let unsure: BTreeSet<usize> = unread.invalid.iter().filter_map(|a| f.func_at(*a)).collect();
+        let mut pairs = 0u64;
+        for (s, d) in self.contents() {
+            let code = s.flags & elf::SHF_EXECINSTR != 0;
+            for (i, w) in d.windows(4).enumerate() {
+                let at = s.addr + i as u64;
+                let v = i32::from_le_bytes([w[0], w[1], w[2], w[3]]) as i64 as u64;
+                for base in &far {
+                    let to = base.wrapping_add(v);
+                    if is(to) {
+                        refuse(to, No::Hidden, at);
+                    }
+                }
+                if fixed && is(v) && !(code && self.explained(v, at)) {
+                    refuse(v, No::Hidden, at);
+                }
+                if code && f.func_at(at).is_none_or(|i| unsure.contains(&i)) {
+                    // Inside the long nops that stand between functions.
+                    let padding = matches!(v, 0 | 0x80 | 0x84 | 0x801f | 0x841f)
+                        && d[i.saturating_sub(5)..i + 1].windows(2).any(|n| n == [0x0f, 0x1f]);
+                    // The end of the instruction is up to 4 bytes behind it.
+                    for more in [0, 1, 2, 4] {
+                        let to = at.wrapping_add(4 + more).wrapping_add(v);
+                        if is(to) && !padding && !self.explained(to, at) {
+                            refuse(to, No::Hidden, at);
+                        }
+                    }
+                }
+                // Words of tables are aligned; 0 is the base itself.
+                if at & 3 != 0 || v == 0 {
+                    continue;
+                }
+                let high = at.wrapping_add(v);
+                if !code && is(high) {
+                    refuse(high, No::Hidden, at);
+                }
+                if high < first || high.saturating_sub(TABLE) > last {
+                    continue;
+                }
+                let k = starts.partition_point(|s| s.0 < high.saturating_sub(TABLE));
+                for (to, _) in starts[k..].iter().take_while(|s| s.0 <= high) {
+                    pairs += 1;
+                    if bases.contains(&to.wrapping_sub(v)) {
+                        refuse(*to, No::Hidden, at);
+                    }
+                }
+                if pairs > MAX_PAIRS {
+                    return Err(Incomplete::TooLarge);
+                }
+            }
+        }
+        // Words that hold an address inside a function, in 32 bits.
+        if fixed {
+            for (s, d) in self.contents().filter(|(s, _)| s.flags & elf::SHF_EXECINSTR == 0) {
+                let skew = (s.addr.wrapping_neg() & 3) as usize;
+                for (i, c) in d.get(skew..).unwrap_or(&[]).as_chunks::<4>().0.iter().enumerate() {
+                    let (to, at) = (u64::from(u32::from_le_bytes(*c)), s.addr + (skew + i * 4) as u64);
+                    let Some(m) = f.func_at(to).filter(|m| used.contains(&f.unit_of[*m])) else { continue };
+                    let noted = || words[words.partition_point(|w| (w.to, w.at) < (to, at))..].first().is_some_and(|w| (w.to, w.at) == (to, at));
+                    if !self.own_table(at, f.unit_of[m], computed) && !noted() {
+                        refuse(to, No::Inner, at);
+                    }
+                }
+            }
+        }
+        // Tables of offsets from their own start, as far as they are one.
+        for v in [&self.seen.named[..], &self.data[..], &self.code[..]] {
+            for r in v.iter().filter(|r| r.kind == Use::Take) {
+                let from = self.unit_of_ref(r);
+                if code_bases.contains(&r.to) && f.func_at(r.to).is_some_and(|i| f.fs[i].start == r.to) {
+                    continue;
+                }
+                for k in 0..TABLE / 4 {
+                    let at = r.to + k * 4;
+                    let Some(w) = e.vaddr_to_off(at).and_then(|o| f.bytes.get(o..o + 4)) else { break };
+                    let to = r.to.wrapping_add(i32::from_le_bytes([w[0], w[1], w[2], w[3]]) as i64 as u64);
+                    if f.image.region(to) != Region::Code {
+                        break;
+                    }
+                    pairs += 1;
+                    let other = f.func_at(to).map(|m| f.unit_of[m]).filter(|u| Some(*u) != from && used.contains(u));
+                    if other.is_some() {
+                        refuse(to, No::Inner, at);
+                    }
+                }
+                if pairs > MAX_PAIRS {
+                    return Err(Incomplete::TooLarge);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The bytes at `at` are the operand of an instruction that is already
+    /// counted as a use of `to`.
+    fn explained(&self, to: u64, at: u64) -> bool {
+        range(&self.code, to, to.saturating_add(1)).iter().any(|r| r.ip < at && at < r.ip + 15)
+    }
+}
+
+impl Graph {
+    /// Whether what the unit proves itself counts.
+    fn whole(&self, u: usize) -> bool {
+        self.refused.get(&u).is_none_or(|r| !r.inside)
+    }
+
+    /// What is proven on a way in.
+    fn at(&self, e: &Edge) -> Facts {
+        let own = if self.whole(e.from) { e.facts } else { 0 };
+        own | self.entry.get(&e.from).copied().unwrap_or(0)
+    }
+
+    /// What holds at the entry of every unit: start from "everything", and
+    /// weaken. A group that is only reached from itself never runs.
+    fn solve(&mut self) {
+        self.entry = self
+            .edges
+            .iter()
+            .map(|(u, e)| (*u, if e.is_empty() || self.refused.contains_key(u) { 0 } else { IMPOSSIBLE }))
+            .collect();
+        loop {
+            let mut changed = false;
+            for (u, edges) in &self.edges {
+                let old = self.entry[u];
+                if old == 0 {
+                    continue;
+                }
+                let new = edges.iter().fold(old, |a, e| a & self.at(e));
+                if new != old {
+                    self.entry.insert(*u, new);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for p in self.entry.values_mut().filter(|p| cpu::impossible(**p)) {
+            *p = 0;
+        }
+    }
+}
+
+/// Whether the first proof stopped at a pointer, or at a caller that may have
+/// stopped there.
+pub(super) fn applies(v: &Verdict) -> bool {
+    matches!(v, Verdict::Unproven { reason, .. }
+        if matches!(reason.code, "address_taken" | "ifunc_not_followed" | "unguarded_call" | "other_feature_tested"))
+}
+
+impl Origins {
+    /// The verdict of this proof, or why there is none.
+    pub(super) fn verdict(&self, s: &Solver, n: &Need) -> Result<Verdict, Option<Reason>> {
+        let (Some(i), Some(need)) = (n.function, n.facts) else {
+            return Err(None);
+        };
+        if let Some(why) = self.incomplete {
+            return Err(Some(why.reason()));
+        }
+        let f = &s.file;
+        let u = f.unit_of[i];
+        let entry = self.graph.entry.get(&u).copied().unwrap_or(0);
+        // What the function tests itself counts only when nothing enters it
+        // behind its test.
+        let local = if self.graph.whole(u) { s.facts_at(u, n.ip) } else { 0 };
+        let p = entry | local;
+        if entry == 0 || cpu::closure(p) & need != need {
+            return Err(self.why_not(s, u, i, need & !cpu::closure(local)));
+        }
+        let (selected, open) = (HashMap::new(), HashMap::new());
+        let ctx = Context { s, incoming: &self.incoming, selected: &selected, open: &open, entry: &self.graph.entry };
+        let mut t = Trace::default();
+        ctx.trace(u, Some(n.ip), need, &mut t, 0);
+        if t.callers.is_empty() {
+            // Only together with a test of its own: name the ways in too.
+            ctx.trace(u, None, cpu::closure(entry), &mut t, 0);
+        }
+        t.branches.sort_unstable();
+        t.branches.dedup();
+        let (named, callers): (Vec<u64>, Vec<u64>) = t.callers.iter().partition(|ip| self.named.contains(ip));
+        let places = |v: &[u64]| v.iter().take(4).map(|a| f.place(*a)).collect::<Vec<_>>();
+        Ok(Verdict::Guarded {
+            tests: cpu::names(p),
+            branches: places(&t.branches),
+            callers: places(&callers),
+            os_checked: (n.os != 0).then_some(p & n.os == n.os),
+            ifunc: None,
+            named: Some(places(&named)),
+        })
+    }
+
+    /// The first way in that lacks the feature, or why there may be others.
+    fn why_not(&self, s: &Solver, u: usize, function: usize, need: Facts) -> Option<Reason> {
+        let f = &s.file;
+        if let Some(r) = self.graph.refused.get(&u) {
+            return Some(r.why.reason(&f.name(r.function), r.at, f));
+        }
+        let lacks = |e: &&Edge| cpu::closure(self.graph.at(e)) & need != need;
+        let e = self.graph.edges.get(&u)?.iter().find(lacks)?;
+        let (name, place, missing) = (f.name(function), f.place(e.ip), cpu::names(need).join(", "));
+        Some(match e.way {
+            Way::Named => Reason {
+                code: "named_untested",
+                text: format!("the address of {name} is taken at {place} without a test of {missing}"),
+            },
+            Way::Direct => Reason {
+                code: "called_untested",
+                text: format!("{name} is entered from {place} without a test of {missing}"),
+            },
+        })
+    }
+}
+
+impl No {
+    fn reason(self, function: &str, at: u64, f: &File) -> Reason {
+        let (code, text) = match self {
+            No::Data => ("address_in_data", format!("the address of {function} is stored in data at {at:#x}")),
+            No::Outside => ("outside_entry", format!("other modules or the loader can enter {function}")),
+            No::UnknownCode => (
+                "unknown_code",
+                format!("code outside every known function reaches {function} or takes its address at {at:#x}"),
+            ),
+            No::Hidden => (
+                "hidden_address",
+                format!("the bytes at {} could make an address of {function} in a way that is not followed", f.place(at)),
+            ),
+            No::Inner => ("inner_address", format!("{function} can be entered behind its start, through {}", f.place(at))),
+        };
+        Reason { code, text }
+    }
+}
+
+impl Incomplete {
+    fn reason(self) -> Reason {
+        let text = match self {
+            Incomplete::Undecoded => "the program runs into bytes that do not decode, and they could take any address".into(),
+            Incomplete::Relocation => "the loader writes addresses into this file in a way that is not read".into(),
+            Incomplete::Unwind => "the tables for exceptions of this file cannot be read".into(),
+            Incomplete::Computed(at) => format!("the code at {at:#x} computes with the address of a function"),
+            Incomplete::TooLarge => "this file is too large to look for every address in it".into(),
+        };
+        Reason { code: "not_complete", text }
+    }
+}
