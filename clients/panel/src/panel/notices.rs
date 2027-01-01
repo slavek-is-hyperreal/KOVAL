@@ -206,6 +206,9 @@ fn unseen(s: &mut Sheet, i: &Inner, l: In) {
     if seen > 0 {
         s.can.push("seen");
     }
+    if i.access.may && read.notices.iter().any(|n| n.reason == "access") {
+        s.can.push("access");
+    }
     if !s.can.contains(&"prev") {
         s.can.push("ways");
     }

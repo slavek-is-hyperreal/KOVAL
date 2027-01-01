@@ -7,7 +7,7 @@ use super::account::Screen;
 use super::page::{lang, In, Pages, Sheet, LINES};
 use super::{Inner, Panel, Session};
 use crate::view::{clean, Patch};
-use koval_client::client::said;
+use koval_client::client::{said, GuardParts};
 use koval_client::{text, JobStatusView};
 use koval_plugin_check::say::quoted;
 use schema::JobSummary;
@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 /// Places named one by one; the rest is counted.
 const PLACES: usize = 200;
+/// Parts of a program that are shown; `koval` has all.
+const PARTS: usize = 2000;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -25,6 +27,8 @@ pub(super) struct State {
     /// The whole status.
     known: Value,
     pages: Pages,
+    /// The list of all its parts, as Guard has it.
+    parts: Option<GuardParts>,
 }
 
 fn items<'a>(v: &'a Value, field: &str) -> &'a [Value] {
@@ -103,6 +107,20 @@ impl In {
             out.push(self.say(text!("Warning: {text}", text = self.sentence(m, w.as_str().unwrap_or(""), 600))));
         }
         out.push(self.say(text!("All of it, for programs: koval job status {job} --json", job)));
+        out.join("\n")
+    }
+
+    /// Each part in one line. Nothing here says that one is good.
+    fn parts(self, p: &GuardParts, job: &str) -> String {
+        let Some(all) = &p.components else { return self.say(text!("KOVAL kept no list of the parts of this build.")) };
+        let mut out = vec![self.say(text!("Parts that Guard found in this build: {count}. What is known about them stands on the page of the build.", count = all.len()))];
+        out.extend(all.iter().take(PARTS).map(|c| {
+            let tests = if c.tests_only { format!(", {}", self.say(text!("only for tests"))) } else { String::new() };
+            format!("  {} {} ({}{tests})", clean(&c.name, 100), clean(c.version.as_deref().unwrap_or(""), 60), clean(&self.say(c.origin()), 200))
+        }));
+        if all.len() > PARTS {
+            out.push(self.say(text!("  and {count} more: koval guard parts {job}", count = all.len() - PARTS, job)));
+        }
         out.join("\n")
     }
 
@@ -213,6 +231,11 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
         s.bad = why.clone();
         s.can.push("refresh");
     } else {
+        if r.parts.is_some() {
+            s.can = vec!["back"];
+        } else if r.known["guard"].is_object() {
+            s.can.push("parts");
+        }
         s.text = r.pages.text();
         s.note = r.pages.note(l);
         r.pages.buttons(&mut s.can);
@@ -223,7 +246,8 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
 impl State {
     pub fn again(&mut self, l: In) {
         if let Some(job) = self.job.as_ref().filter(|_| !self.loading) {
-            self.pages = Pages::new(&l.report(&self.known, &clean(&job.id, 64)), LINES);
+            let id = clean(&job.id, 64);
+            self.pages = Pages::new(&self.parts.as_ref().map_or_else(|| l.report(&self.known, &id), |p| l.parts(p, &id)), LINES);
         }
     }
 }
@@ -274,6 +298,36 @@ impl Panel {
             "x_build" => {
                 let Some(job) = s.inner.lock().unwrap().report.job.clone() else { return Patch::new() };
                 self.open_build(s, &format!("open_build:{}", job.id)).await.unwrap_or_else(|e| self.failed(s, &e))
+            }
+            "x_parts" => {
+                let (nav, job) = (s.nav(), s.inner.lock().unwrap().report.job.clone());
+                let Some(job) = job else { return Patch::new() };
+                let got = self.ask(s, move |c| c.guard_parts(&job.id)).await;
+                if s.nav() != nav {
+                    return Patch::new();
+                }
+                {
+                    let mut i = s.inner.lock().unwrap();
+                    let l = lang(&i);
+                    match got {
+                        Ok(p) => i.report.parts = Some(p),
+                        Err(e) => {
+                            drop(i);
+                            return if e.code == koval_client::ErrorCode::Unauthorized { self.failed(s, &e) } else { crate::view::patch! { "error" => l.trouble(&e) } };
+                        }
+                    }
+                    i.report.again(l);
+                }
+                self.draw(s)
+            }
+            "x_back" => {
+                {
+                    let mut i = s.inner.lock().unwrap();
+                    let l = lang(&i);
+                    i.report.parts = None;
+                    i.report.again(l);
+                }
+                self.draw(s)
             }
             "x_next" | "x_prev" => {
                 s.inner.lock().unwrap().report.pages.turn(action == "x_next");

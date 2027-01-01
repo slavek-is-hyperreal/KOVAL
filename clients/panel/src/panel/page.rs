@@ -29,7 +29,7 @@ const SOFT: char = '\u{1}';
 /// screen is opened: a late look must not lie down on another screen.
 #[derive(Default)]
 pub struct Sheet {
-    /// Which table stands there: `menu`, `acts`, `plugins`, `publishers`, `computers`, `choices`, `ways`, or none.
+    /// Which table stands there: `menu`, `acts`, `plugins`, `publishers`, `computers`, `choices`, `ways`, `requests`, `invitations`, `allowed`, or none.
     pub table: &'static str,
     pub rows: Vec<Value>,
     pub head: String,
@@ -57,7 +57,7 @@ impl Sheet {
 
 /// What a person types on these screens.
 pub fn fields() -> Patch {
-    patch! { "x_word" => "", "x_code" => "", "x_once" => "", "x_file" => "", "x_reason" => "", "x_grants" => "", "x_langs" => "", "x_scan" => "" }
+    patch! { "x_word" => "", "x_code" => "", "x_once" => "", "x_file" => "", "x_reason" => "", "x_grants" => "", "x_langs" => "", "x_scan" => "", "x_invite" => "", "x_label" => "" }
 }
 
 /// Nothing of these screens.
@@ -262,12 +262,12 @@ pub fn moment(t: &str) -> String {
 }
 
 pub fn is_action(a: &str) -> bool {
-    matches!(a, "lang" | "server" | "acts" | "root" | "notices" | "plugins" | "computers" | "report") || a.starts_with("x_") || a.starts_with("att:")
+    matches!(a, "lang" | "server" | "access" | "allowed" | "acts" | "root" | "notices" | "plugins" | "computers" | "report") || a.starts_with("x_") || a.starts_with("att:")
 }
 
 /// Changes something in KOVAL: one at a time.
 pub fn changes(a: &str) -> bool {
-    matches!(a, "x_seen" | "x_yes" | "x_ask" | "x_read" | "x_open" | "x_approve" | "x_refuse" | "x_not_mine" | "x_revoke" | "x_phone_code" | "x_confirm" | "x_remove") || a.starts_with("x_set:")
+    matches!(a, "x_seen" | "x_yes" | "x_send" | "x_again" | "x_make" | "x_ask" | "x_read" | "x_open" | "x_approve" | "x_refuse" | "x_not_mine" | "x_revoke" | "x_phone_code" | "x_confirm" | "x_remove") || a.starts_with("x_set:")
 }
 
 impl Panel {
@@ -286,6 +286,9 @@ impl Panel {
             Screen::Computers => super::computers::sheet(&i).patch(),
             Screen::Report => super::report::sheet(&i).patch(),
             Screen::Plugins => super::plugins::sheet(&i).patch(),
+            Screen::Asking => super::asking::sheet(&i).patch(),
+            Screen::Access => super::access::sheet(&i).patch(),
+            Screen::Allowed => super::allowed::sheet(&i).patch(),
             _ => Patch::new(),
         }
     }
@@ -309,6 +312,8 @@ impl Panel {
                 self.open(s, Screen::Server, "server").await;
                 Ok(Patch::new())
             }
+            "access" => Ok(self.open_access(s).await),
+            "allowed" => Ok(self.open_allowed(s, false, None).await),
             "acts" => Ok(self.open_acts(s).await),
             "root" => Ok(self.open_root(s, false).await),
             "notices" => Ok(self.open_notices(s).await),
@@ -318,12 +323,15 @@ impl Panel {
             a if a.starts_with("att:") => match a.strip_prefix("att:").unwrap_or("") {
                 "root" => Ok(self.open_root(s, false).await),
                 "notices" => Ok(self.open_notices(s).await),
+                "access" => Ok(self.open_access(s).await),
                 "acts" => Ok(self.open_acts(s).await),
                 "import" => Ok(self.open_plugins(s, None).await),
                 id => Ok(self.open_wish(s, id).await),
             },
             _ => match screen {
                 Screen::Server => Ok(self.server(s, action).await),
+                Screen::Access => Ok(self.access(s, action, state).await),
+                Screen::Allowed => Ok(self.allowed(s, action, state).await),
                 Screen::Acts => Ok(self.acts(s, action, state).await),
                 Screen::Root => Ok(self.root(s, action, state).await),
                 Screen::Notices => Ok(self.notices(s, action, state).await),

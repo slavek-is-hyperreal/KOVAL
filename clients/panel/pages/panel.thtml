@@ -47,6 +47,9 @@ tr:hover  { background-color: #263445; }
       <text class="dim" bind-show="screen=install" style="margin-left: 2;">install on another computer</text>
       <text class="dim" bind-show="screen=events" style="margin-left: 2;">event log / dziennik zdarzeń</text>
       <box bind-show="screen=server"><text class="dim" style="margin-left: 2;">@t_server@</text></box>
+      <box bind-show="screen=asking"><text class="dim" style="margin-left: 2;">@t_asking@</text></box>
+      <box bind-show="screen=access"><text class="dim" style="margin-left: 2;">@t_access@</text></box>
+      <box bind-show="screen=allowed"><text class="dim" style="margin-left: 2;">@t_allowed@</text></box>
       <box bind-show="screen=acts"><text class="dim" style="margin-left: 2;">@t_acts@</text></box>
       <box bind-show="screen=plugins"><text class="dim" style="margin-left: 2;">@t_plugins@</text></box>
       <box bind-show="screen=computers"><text class="dim" style="margin-left: 2;">@t_computers@</text></box>
@@ -183,6 +186,7 @@ tr:hover  { background-color: #263445; }
     <box bind-show="gd_view=list" style="flex-direction: row;">
       <box class="btn" event-htmx="builds"><text class="txt" bind-state="gd_l_builds"> </text></box>
       <box class="btn" event-htmx="guard"><text class="txt" bind-state="gd_l_refresh"> </text></box>
+      <box class="btn" event-htmx="allowed"><text class="txt" bind-state="gd_l_allowed"> </text></box>
       <box class="btn" bind-show="gd_can_everybody" event-htmx="gd_all"><text class="txt" bind-state="gd_l_everybody"> </text></box>
       <box class="btn" bind-show="gd_can_own" event-htmx="gd_own"><text class="txt" bind-state="gd_l_own"> </text></box>
     </box>
@@ -335,6 +339,10 @@ tr:hover  { background-color: #263445; }
       <text class="txt" bind-state="ev_head"> </text>
       <box bind-show="ev_mode=all" style="flex-direction: column; height: 3;">
         <input type="text" name="Search the event log" bind-value="ev_filter" placeholder="person=7 result=refused since=2h event=sign.in, then Enter" event-htmx="ev_find"
+               style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
+      </box>
+      <box bind-show="ev_mode=own" style="flex-direction: column; height: 3;">
+        <input type="text" name="Search your events" bind-value="ev_filter" placeholder="result=refused since=2h event=sign.in, then Enter" event-htmx="ev_find"
                style="height: 3; width: 74; border-style: single; border-color: #3d5166; fg: #d7dde5;"/>
       </box>
       <text class="bad" bind-show="ev_warn" bind-state="ev_warn"> </text>
