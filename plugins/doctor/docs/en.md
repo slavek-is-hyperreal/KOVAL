@@ -14,3 +14,13 @@ the record of the job.
 The doctor reports. What follows from it, KOVAL decides by the settings of the
 project. When the doctor does not come to its end, or gives no right answer, the
 build fails.
+
+What it found can be read later, by whoever has the right `doctor.report.read`:
+
+    koval plugin call doctor report JOB
+    koval plugin call doctor findings JOB --filter needs=avx2
+
+`report` has one line for each file. Its result is `fits` (everything that the
+processor lacks is behind a proven test), `needs_action` (something is not),
+`incomplete` (not read in full), `not_read` or `left_out` (KOVAL took the library
+out of the result). `findings` lists the first 20 instructions of each file.

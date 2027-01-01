@@ -47,3 +47,54 @@ msgstr "pakuje to, co wraca"
 
 msgid "the findings of all files together are too long"
 msgstr "znaleziska ze wszystkich plików są razem za długie"
+
+msgid "Read what the doctor found in a build"
+msgstr "Czytaj, co doktor znalazł w budowaniu"
+
+msgid "File"
+msgstr "Plik"
+
+msgid "Files of the build"
+msgstr "Pliki z budowania"
+
+msgid "Result"
+msgstr "Wynik"
+
+msgid "Instructions read"
+msgstr "Przeczytane rozkazy"
+
+msgid "Missing in the processor"
+msgstr "Brak w procesorze"
+
+msgid "Of these behind a proven test"
+msgstr "Z tego za udowodnionym sprawdzeniem"
+
+msgid "Of these without a test"
+msgstr "Z tego bez sprawdzenia"
+
+msgid "Of these not known"
+msgstr "Z tego nierozstrzygnięte"
+
+msgid "Of these listed"
+msgstr "Z tego na liście"
+
+msgid "Instruction"
+msgstr "Rozkaz"
+
+msgid "Instructions that the processor lacks"
+msgstr "Rozkazy, których procesor nie ma"
+
+msgid "Number"
+msgstr "Numer"
+
+msgid "Function"
+msgstr "Funkcja"
+
+msgid "Address"
+msgstr "Adres"
+
+msgid "Needs"
+msgstr "Wymaga"
+
+msgid "What was found in a build"
+msgstr "Co znaleziono w budowaniu"
