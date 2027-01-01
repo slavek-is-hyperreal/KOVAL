@@ -46,6 +46,8 @@ class Program(unittest.TestCase):
         self.assertEqual(self.given("env"), ["CFLAGS=-O2 -mavx", "KOVAL_FETCHED_DIR=/run/in/fetched", "KOVAL_SOURCE_DIR=code", "X=a\nb"])
         self.assertEqual(self.run_with(detected="CMakeLists.txt", options={"cmake_args": ["-DA=1"]})[0], 0)
         self.assertEqual((self.given("args"), self.given("collect")), (["cmake", "-DA=1"], ["multi", "", ""]))
+        self.assertEqual(self.run_with(detected="meson.build", options={"meson_args": ["-Da=1"]})[0], 0)
+        self.assertEqual(self.given("args"), ["meson", "-Da=1"])
 
     def test_how_a_build_ended(self):
         for status, words in ((1, "status {status}"), (3, "no program"), (4, "lacks a tool")):

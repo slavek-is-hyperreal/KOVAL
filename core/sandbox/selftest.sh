@@ -196,6 +196,19 @@ for size in 0 1000 1025M; do
     [ "$(jail run $S 60 1 256 pass)" = 13 ] && ok "a pass disk of the size $size is refused" || bad "a pass disk of the size $size"
     as_svc rm -f "$J2/pass.squashfs"
 done
+# 6. Blocks: one more read-only disk each, whose usr/ the guest's init lays over its own. The root image once more would
+# have every file twice, so that it must be refused, and nothing of the build runs.
+as_svc rm -f "$W/ctl/pass"; give "$ROOTFS" "$J2/block1.squashfs"
+with_block() { # with_block <what the guest runs>
+    with_pass "$1"; as_svc rm -f "$W/ctl/pass"; echo "/dev/vde selftest" | as_svc tee "$W/ctl/blocks" > /dev/null
+    as_svc rm -f "$J2/ctl.img"; as_svc truncate -s 16M "$J2/ctl.img"; as_svc mkfs.ext4 -q -F -O ^has_journal -d "$W/ctl" "$J2/ctl.img"
+}
+with_block 'echo RAN > "$OUT/said.txt"'
+rc=$(jail run $S 60 1 256 blocks=1); out=$(said); log=$(as_svc cat "$W/meta/log" 2>/dev/null)
+[ "$rc" = 0 ] && [ -z "$out" ] && [[ "$log" == *"which the image or another block has too"* ]] && ok "a block with files of the image stops the build" || bad "a block with files of the image: exit code $rc, the guest says '$out', $log"
+as_svc ln "$J2/block1.squashfs" "$J2/second"
+[ "$(jail run $S 60 1 256 blocks=1)" = 13 ] && ok "a block with a second name is refused" || bad "a hard link as block"
+as_svc rm -f "$J2/second" "$J2/block1.squashfs" "$W/ctl/blocks"
 [ -z "$(left $S)" ] && ok "none of them leaves anything" || bad "left behind: $(left $S)"
 as_svc rm -f "$W/ctl/pass"
 rm -r --one-file-system -- "$J2" "$TMP"

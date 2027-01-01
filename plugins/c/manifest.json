@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "kind": "language",
   "name": "C and C++",
-  "summary": "Builds CMake, configure and make projects for 64-bit and 32-bit x86.",
+  "summary": "Builds CMake, Meson, configure and make projects for 64-bit and 32-bit x86.",
   "license": "MIT",
   "publisher": "koval-project",
   "created": "2026-12-30T00:00:00Z",
@@ -63,8 +63,7 @@
         "file": "CMakeLists.txt"
       },
       {
-        "file": "meson.build",
-        "refuse": "meson.build found, but meson is not available in the C build image (unsupported); add a CMakeLists.txt or a Makefile"
+        "file": "meson.build"
       },
       {
         "file": "configure"
@@ -104,6 +103,10 @@
         "max_items": 64
       },
       "make_args": {
+        "type": "strings",
+        "max_items": 64
+      },
+      "meson_args": {
         "type": "strings",
         "max_items": 64
       }

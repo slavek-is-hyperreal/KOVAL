@@ -48,6 +48,32 @@ if [ -c /dev/ttyS0 ] && stty -F /dev/ttyS0 raw -echo 2>/dev/null; then
 fi
 
 cd "$W"
+# Blocks: tools that the image does not have, each on a read-only disk of its own.
+# /run/ctl/blocks names them, `device name` in each line; their usr/ is laid over
+# /usr, without a layer to write to. What is in two places stops the build: which
+# of the two a tool would get must not depend on an order.
+give_blocks() {
+    local dev name at dir path others=(/usr) lower=
+    while read -r dev name; do
+        at=/run/blocks/$name
+        mkdir -p "$at" && mount -t squashfs -o ro,nosuid,nodev "$dev" "$at" || return 1
+        [ -d "$at/usr" ] && [ ! -L "$at/usr" ] || { echo "koval: the block $name has no folder usr"; return 1; }
+        # A file, not a pipe: an image without find would look like a block without files.
+        (cd "$at/usr" && find . -mindepth 1 -printf '%P\n') > /tmp/koval-block && [ -s /tmp/koval-block ] || return 1
+        while IFS= read -r path; do
+            for dir in "${others[@]}"; do
+                [ -e "$dir/$path" ] || [ -L "$dir/$path" ] || continue
+                # A folder may be in several, when none of them is a link.
+                [ -d "$dir/$path" ] && [ ! -L "$dir/$path" ] && [ -d "$at/usr/$path" ] && [ ! -L "$at/usr/$path" ] && continue
+                echo "koval: the block $name has the file /usr/$path, which the image or another block has too"
+                return 1
+            done
+        done < /tmp/koval-block
+        others+=("$at/usr"); lower=$at/usr:$lower
+    done < /run/ctl/blocks
+    rm -f /tmp/koval-block
+    mount -t overlay -o "ro,lowerdir=$lower/usr" overlay /usr
+}
 # The files of a compiler pass, on a disk of their own. The compiler starts
 # programs from there, so it is not noexec. $1 is the folder for the LLVM of
 # this image; its files take the place of those of the image, or of the empty
@@ -61,8 +87,11 @@ give_pass() {
     # none, or those of the image would load the pass of the plugin.
     [ ! -d $to/i686 ] || mount --bind "$from/i686" $to/i686/swarog
 }
-# A build that should have a pass never runs without it.
-if [ -e /run/ctl/pass ] && ! give_pass "$(cat /run/ctl/pass)" > "$L" 2>&1; then
+# A build that should have blocks or a pass never runs without them.
+if [ -e /run/ctl/blocks ] && ! give_blocks > "$L" 2>&1; then
+    echo "koval: the blocks of this build cannot be used" >> "$L"
+    code=96
+elif [ -e /run/ctl/pass ] && ! give_pass "$(cat /run/ctl/pass)" > "$L" 2>&1; then
     echo "koval: the disk of the compiler pass cannot be used" >> "$L"
     code=96
 else

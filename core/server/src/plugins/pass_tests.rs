@@ -10,7 +10,7 @@ const ON: &str = "[swarog]\nenable = true\n";
 impl Builds {
     /// The plugin with this disk, authorized. The C image of the server has the
     /// compiler that it was made for.
-    fn with_pass(&self, disk: Vec<u8>, version: &str, change: impl FnOnce(&mut Value)) -> String {
+    pub(super) fn with_pass(&self, disk: Vec<u8>, version: &str, change: impl FnOnce(&mut Value)) -> String {
         test_images::compiled_by(&self.w.dir.join("rootfs-c"), Compiler::Clang { llvm: "19.1.7".into() });
         let (data, digest) = package_of("swarog", version, &pairs()[0], Some(disk), |m| {
             m["files"].as_array_mut().unwrap().insert(1, json!({"path": "data/passes.json", "role": "data"}));
@@ -377,9 +377,22 @@ fn a_changed_file_of_the_pass_switches_it_off() {
     }
 }
 
-fn squashfs(tree: &Path, image: &Path) -> Vec<u8> {
+pub(super) fn squashfs(tree: &Path, image: &Path) -> Vec<u8> {
     assert!(Command::new("mksquashfs").args([tree, image]).args(["-all-root", "-noappend", "-no-progress", "-quiet"]).status().unwrap().success());
     std::fs::read(image).unwrap()
+}
+
+/// Not SWARog, but told apart from every one: its compiler says who it is.
+pub(super) fn a_pass_told_apart(tree: &Path) {
+    for (folder, driver) in [("swarog/bin", "clang-19"), ("i686", "clang-19 --target=i686-linux-gnu --sysroot=/usr/lib/koval/i686/sysroot")] {
+        let folder = tree.join("llvm-19").join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in ["cc", "c++"] {
+            std::fs::write(folder.join(name), format!("#!/bin/sh\necho \"THE PLUGIN'S $0\" >&2\nexec {driver} \"$@\"\n")).unwrap();
+        }
+    }
+    std::fs::write(tree.join("llvm-19/swarog/SWARogLower-llvm19.so"), "no pass").unwrap();
+    assert!(Command::new("chmod").args(["-R", "a+rx"]).arg(tree).status().unwrap().success());
 }
 
 /// In a real microVM the files of the plugin stand in the place of the image's,
@@ -396,16 +409,7 @@ fn a_real_vm_has_the_disk_of_the_pass() {
     b.config.firecracker = from_env("KOVAL_FC_BIN");
     b.config.rootfs_c = Some(from_env("KOVAL_FC_ROOTFS_C"));
     let tree = b.w.dir.join("tree");
-    // Not SWARog, but told apart from every one: its compiler says who it is.
-    for (folder, driver) in [("swarog/bin", "clang-19"), ("i686", "clang-19 --target=i686-linux-gnu --sysroot=/usr/lib/koval/i686/sysroot")] {
-        let folder = tree.join("llvm-19").join(folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        for name in ["cc", "c++"] {
-            std::fs::write(folder.join(name), format!("#!/bin/sh\necho \"THE PLUGIN'S $0\" >&2\nexec {driver} \"$@\"\n")).unwrap();
-        }
-    }
-    std::fs::write(tree.join("llvm-19/swarog/SWARogLower-llvm19.so"), "no pass").unwrap();
-    assert!(Command::new("chmod").args(["-R", "a+rx"]).arg(&tree).status().unwrap().success());
+    a_pass_told_apart(&tree);
     b.with_pass(squashfs(&tree, &b.w.dir.join("made.squashfs")), "0.1.0", |_| {});
     let at = "/usr/lib/koval/swarog";
     let makefile = format!("all: prog\n\t@echo PROJECT RUNS\nprog.c:\n\t! touch {at}/new\n\tmount -o remount,rw,bind {at} || true\n\t! touch {at}/new\n\t! rm {at}/bin/cc\n\t! sh -c 'echo x > /dev/vde' && sync\n\techo 'int main(void) {{ return 42; }}' > prog.c\n");

@@ -64,7 +64,7 @@ fn command_with(s: &Value, recipe: Option<&str>, opt_ins: &[String]) -> Option<S
     if let Some(on) = r["submodules"].as_bool() {
         flag("--submodules", if on { "true" } else { "false" })?;
     }
-    for (member, name) in [("cmake_args", "--cmake-arg"), ("configure_args", "--configure-arg"), ("make_args", "--make-arg"), ("binaries", "--bin")] {
+    for (member, name) in [("cmake_args", "--cmake-arg"), ("configure_args", "--configure-arg"), ("make_args", "--make-arg"), ("meson_args", "--meson-arg"), ("blocks", "--block"), ("binaries", "--bin")] {
         for v in strings(&r[member]) {
             flag(name, v)?;
         }
@@ -92,7 +92,7 @@ fn toml(s: &Value) -> Vec<String> {
     if let Some(dir) = r["source_dir"].as_str() {
         lines.push(format!("source_dir = {}", text(dir)));
     }
-    for member in ["cmake_args", "configure_args", "make_args"] {
+    for member in ["cmake_args", "configure_args", "make_args", "meson_args"] {
         let list: Vec<String> = strings(&r[member]).iter().map(|v| text(v)).collect();
         if !list.is_empty() {
             lines.push(format!("{member} = [{}]", list.join(", ")));
@@ -124,7 +124,8 @@ fn table_of(name: &str, table: &Value, request: &Value) -> Option<toml::Table> {
     for (key, v) in table.as_object()? {
         let value = match (name, key.as_str()) {
             ("c", "source_dir") => text(v)?,
-            ("c", "cmake_args" | "configure_args" | "make_args") => list(v, &|_| true)?,
+            ("c", "cmake_args" | "configure_args" | "make_args" | "meson_args") => list(v, &|_| true)?,
+            ("image", "blocks") if request["blocks"].is_array() => list(v, &opt_in)?,
             ("source", "submodules") => toml::Value::from(v.as_bool().filter(|_| *v == request["submodules"])?),
             ("source", "submodule_depth") => toml::Value::from(v.as_i64().filter(|d| (1..=64).contains(d))?),
             ("swarog", "enable") if request["swarog"].is_object() => match v {
@@ -185,7 +186,7 @@ pub fn recipe(s: &Value, earlier: Option<&str>, file: &str) -> Option<(String, S
     let mut all: toml::Table = toml::from_str(earlier.unwrap_or_default()).ok()?;
     let tables = s["tables"].as_object()?;
     let mut opt_ins = Vec::new();
-    for name in ["c", "source", "swarog"] {
+    for name in ["c", "image", "source", "swarog"] {
         let Some(t) = tables.get(name) else { continue };
         let mut table = table_of(name, t, &s["request"])?;
         // An opt-in can change what the program does. One that the person's

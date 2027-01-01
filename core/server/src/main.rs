@@ -15,6 +15,7 @@ koval_lang::languages!("pl");
 
 pub mod auth;
 pub mod backend;
+mod blocks;
 pub mod buildid;
 pub mod db;
 #[expect(clippy::print_stderr, reason = "one message, of a variable that koval.toml may not set")]

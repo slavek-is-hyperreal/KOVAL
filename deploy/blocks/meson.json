@@ -1,0 +1,4 @@
+{
+  "packages": ["meson", "ninja-build", "nasm"],
+  "why": "Projects with a meson.build; ninja for CMake too; nasm for assembly in Intel's syntax."
+}

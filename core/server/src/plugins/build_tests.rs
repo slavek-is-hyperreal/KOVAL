@@ -20,7 +20,8 @@ const IMAGE: &str = "content of rootfs.squashfs\n";
 /// `<n>.tar`, or `1.tar`. With the file `slow` it takes long, and as long as
 /// there is a file `hold` it waits.
 const VMM: &str = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho >> \"$d/launches\"\nn=$(($(wc -l < \"$d/launches\")))\ncp rootfs.squashfs \"$d/booted$n\"; cp ctl.img \"$d/ctl$n\"\n\
-[ ! -f pass.squashfs ] || { cp pass.squashfs \"$d/pass$n\"; grep -o '\"drive_id\":\"[a-z]*\"' vm.json > \"$d/drives$n\"; }\n\
+[ ! -f pass.squashfs ] || cp pass.squashfs \"$d/pass$n\"\nfor f in block*.squashfs; do [ ! -f $f ] || cp $f \"$d/$n.$f\"; done\n\
+[ ! -f pass.squashfs ] && [ ! -f block1.squashfs ] || grep -o '\"drive_id\":\"[a-z0-9]*\"' vm.json > \"$d/drives$n\"\n\
 [ ! -f \"$d/slow\" ] && [ ! -f \"$d/slow$n\" ] || exec sleep 100\nwhile [ -f \"$d/hold\" ]; do sleep 0.1; done\nt=\"$d/$n.tar\"; [ -f \"$t\" ] || t=\"$d/1.tar\"\ncat \"$t\" > out.img\n";
 
 #[path = "rust_build_tests.rs"]
@@ -31,6 +32,8 @@ mod any_language;
 mod scanner;
 #[path = "pass_tests.rs"]
 mod pass;
+#[path = "block_tests.rs"]
+mod block;
 
 struct Builds {
     w: World,

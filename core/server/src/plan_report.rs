@@ -8,7 +8,7 @@ use crate::queue::Job;
 use crate::swarog::{Enable, PassOrigin};
 use crate::{forge, planning};
 use std::path::Path;
-use schema::plan::{BuildPlan, PlanCache, PlanFlag, PlanImage, PlanPlugin, PlanSubmodule, PlanSwarog, PlanTimeTravel, PLAN_SCHEMA};
+use schema::plan::{BuildPlan, PlanCache, PlanBlock, PlanFlag, PlanImage, PlanPlugin, PlanSubmodule, PlanSwarog, PlanTimeTravel, PLAN_SCHEMA};
 
 /// What the build cache holds for the plan's key, as seen by the caller.
 pub fn cache_answer(job_type: &str, key: Option<&str>, stored: bool) -> PlanCache {
@@ -165,7 +165,7 @@ fn flags(job: &Job, plan: &planning::Plan) -> Result<Vec<PlanFlag>, String> {
 
     let a = &plan.arguments;
     let c = plan.files.name("c");
-    for (kind, list, from_toml) in [("configure_arg", &a.configure, a.configure_from_toml), ("make_arg", &a.make, a.make_from_toml)] {
+    for (kind, list, from_toml) in [("configure_arg", &a.configure, a.configure_from_toml), ("make_arg", &a.make, a.make_from_toml), ("meson_arg", &a.meson, a.meson_from_toml)] {
         for (n, v) in list.iter().enumerate() {
             let source = if n < from_toml { format!("{c} [c] {kind}s") } else { format!("build request ({kind}s)") };
             out.add(kind, v.clone(), source);
@@ -368,6 +368,7 @@ pub fn describe(
         target: job.target.clone(),
         sandbox: if plan.in_vm { "firecracker" } else { "host-unsafe-dev" }.to_string(),
         image,
+        blocks: plan.vm_cfg.blocks.iter().map(|b| PlanBlock { name: b.name.clone(), sha256: b.sha256.clone(), source: b.source.clone() }).collect(),
         plugins,
         toolchain: if plan.in_vm { None } else { plan.tool_versions.clone() },
         source_date_epoch: plan.source_date_epoch.clone(),

@@ -226,6 +226,12 @@ pub struct RequestArgs {
     /// Variable or goal of make, such as TARGET=SANDYBRIDGE (repeatable)
     #[arg(long = "make-arg", value_name = "VAR=VALUE")]
     make_args: Vec<String>,
+    /// Option of Meson, such as -Denable_tests=false (repeatable)
+    #[arg(long = "meson-arg", value_name = "-Dname=VALUE", allow_hyphen_values = true)]
+    meson_args: Vec<String>,
+    /// A block of the server: tools that the build image does not have, such as meson with ninja and nasm (repeatable). A Meson project gets it by itself
+    #[arg(long = "block", value_name = "NAME")]
+    blocks: Vec<String>,
     /// The directory of a C/C++ project inside the repository (default: what koval.toml says, else the root)
     #[arg(long, value_name = "DIR")]
     source_dir: Option<String>,
@@ -266,6 +272,8 @@ impl RequestArgs {
             options: schema::BuildOptions {
                 configure_args: self.configure_args,
                 make_args: self.make_args,
+                meson_args: self.meson_args,
+                blocks: self.blocks,
                 source_dir: self.source_dir,
                 submodules: self.submodules,
                 binaries: self.binaries,

@@ -32,6 +32,9 @@ pub struct BuildPlan {
     pub sandbox: String,
     /// Digests of the guest images (in the VM).
     pub image: Option<PlanImage>,
+    /// Tools that the image does not have, laid over it (absent without one).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<PlanBlock>,
     /// The plugins that take part (absent without one).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plugins: Vec<PlanPlugin>,
@@ -58,6 +61,16 @@ pub struct BuildPlan {
     /// The verdict of KOVAL Guard: with `refused` a build would end there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard: Option<crate::guard::GuardReport>,
+}
+
+/// A block: a file of the server with more tools for the build image.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlanBlock {
+    pub name: String,
+    pub sha256: String,
+    /// Who asked for it: a file of the project, `koval.toml`, the recipe or the
+    /// request.
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

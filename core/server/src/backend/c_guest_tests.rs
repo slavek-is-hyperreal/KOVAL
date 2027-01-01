@@ -478,3 +478,36 @@ fn every_build_system_finds_a_fetched_source_in_vm() {
         }
     }
 }
+
+/// What `guest-build-c.sh` asks of Meson, with the stand-in of
+/// `tests/stand-in-meson`, which takes nothing else: the decisions of KOVAL,
+/// the options as words of their own, compilers and flags by the environment.
+/// That Meson itself understands it is for a build with the real block.
+#[test]
+fn a_meson_project_is_configured_built_and_installed() {
+    if !have(&["gcc", "readelf", "python3"]) {
+        return;
+    }
+    let meson = "project('t', 'c')\nexecutable('prog', 'main.c', install : true)\n";
+    let main = "#include <stdio.h>\nint main(void) { printf(\"%d %d\\n\", OPT_answer, LEVEL); return 0; }\n";
+    let new = || Guest::new(&[("code/meson.build", meson), ("code/meson_options.txt", "option('answer', type : 'string', value : '1')\n"), ("code/main.c", main)]);
+    let g = new();
+    let (ok, log) = g.build(&["CC=gcc", "KOVAL_SOURCE_DIR=code"], &["meson"]);
+    assert!(!ok && log.contains("has no meson: a Meson project needs the block meson"), "{log}");
+
+    let g = new();
+    let tools = g.root.join("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stand-in-meson"), tools.join("meson")).unwrap();
+    std::os::unix::fs::symlink("/bin/false", tools.join("ninja")).unwrap();
+    let path = format!("PATH={}:{PATH}", tools.display());
+    let (ok, log) = g.build(
+        &[&path, "STAND_IN_WITHOUT_NINJA=1", "CC=gcc", "CFLAGS=-mavx -DLEVEL=3", "LDFLAGS=-Wl,--defsym=koval_marker=0x42", "KOVAL_SOURCE_DIR=code"],
+        &["meson", "-Danswer=42"],
+    );
+    assert!(ok, "{log}");
+    let file = g.out().join("prog");
+    assert_eq!(run_path(&file), "$ORIGIN/lib:$ORIGIN/../lib");
+    assert_eq!(text(&Command::new(&file).output().unwrap()), "42 3\n");
+    assert!(std::fs::read(&file).unwrap().windows(12).any(|w| w == b"koval_marker"));
+}

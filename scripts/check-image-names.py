@@ -11,6 +11,7 @@ ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__)
 TEMPLATE, WIZARD, GUIDE = "deploy/systemd/server.env.example", "deploy/setup.sh", "docs/install.md"
 BUILDERS = {"KOVAL_FC_ROOTFS": "plugins/rust/build-rust-image.sh", "KOVAL_FC_ROOTFS_C": "plugins/c/build-c-image.sh"}
 WIZARD_VAR = {"KOVAL_FC_KERNEL": "KERNEL", "KOVAL_FC_ROOTFS": "ROOTFS", "KOVAL_FC_ROOTFS_C": "ROOTFS_C"}
+BLOCKS = "deploy/blocks"   # build.sh there makes koval-block-<name>-... for every <name>.json
 COMMIT = "0123456789ab"   # stands for the 12 characters of a commit in a sample name
 problems = []
 
@@ -66,7 +67,13 @@ for key, sample in samples.items():
                 BUILDERS[key], sample, other, pattern, "does not match" if other == key else "matches"))
 # every image file the guide names must be one a builder makes (or the pattern for it)
 named = {n.replace("<commit12>", COMMIT) for n in re.findall(r"koval-(?:[\w.*-]|<commit12>)*\.squashfs", guide)}
-for name in sorted(named):
+blocks = {n for n in named if n.startswith("koval-block-")}
+if blocks:
+    find(BLOCKS + "/build.sh", read(BLOCKS + "/build.sh"), r'(f"koval-block-\{name\}-)', "name of a block")
+for name in sorted(blocks):
+    if not any(name.startswith("koval-block-%s-" % j.stem) for j in (ROOT / BLOCKS).glob("*.json")):
+        problems.append("%s: names %s, which no builder makes" % (GUIDE, name))
+for name in sorted(named - blocks):
     if name not in patterns.values() and not any(s and fnmatch.fnmatchcase(s, name) for s in samples.values()):
         problems.append("%s: names %s, which no builder makes" % (GUIDE, name.replace(COMMIT, "<commit12>")))
 for key, sample in samples.items():

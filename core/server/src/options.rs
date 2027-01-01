@@ -36,6 +36,17 @@ const MAKE_OWNED: &[&str] = &[
     "PKG_CONFIG_LIBDIR",
 ];
 
+/// Options of Meson that are Koval's to choose: the directories, the kind of the
+/// build, where it looks for tools, and whether it downloads
+/// (<https://mesonbuild.com/Builtin-options.html>). `*_args` are refused by
+/// their ending: flags come from the rules.
+const MESON_OWNED: &[&str] = &[
+    "prefix", "bindir", "datadir", "includedir", "infodir", "libdir", "licensedir", "libexecdir", "localedir",
+    "localstatedir", "mandir", "sbindir", "sharedstatedir", "sysconfdir", "buildtype", "debug", "optimization",
+    "backend", "genvslite", "vsenv", "layout", "install_umask", "pkg_config_path", "cmake_prefix_path", "wrap_mode",
+    "b_pgo", "python.install_env", "python.platlibdir", "python.purelibdir", "python.build_config",
+];
+
 fn value_ok(v: &str) -> Result<(), Said> {
     match v.chars().find(|c| !(c.is_ascii_alphanumeric() || ".+_,/:=@-".contains(*c))) {
         Some(bad) => Err(said!("character {bad} is not allowed (allowed: A-Z a-z 0-9 . _ + , / : = @ -)", bad = format!("{:?}", bad))),
@@ -92,6 +103,30 @@ fn make_name(a: &str) -> Result<&str, Said> {
     Ok(name)
 }
 
+/// The option a `meson` argument sets: `-Dname=value`, or `-Dsub:name=value` for
+/// one of a subproject. Meson reads `build.name` as the same option for the
+/// machine that builds, which is the same one here.
+fn meson_name(a: &str) -> Result<&str, Said> {
+    let (name, value) = a.strip_prefix("-D").and_then(|r| r.split_once('=')).ok_or_else(|| said!("expected -Dname=value or -Dsubproject:name=value"))?;
+    let option = match name.split_once(':') {
+        Some((of, option)) if word_ok(of) => option,
+        Some(_) => return Err(said!("not the name of a subproject")),
+        None => name,
+    };
+    if !word_ok(option) {
+        return Err(said!("not the name of an option"));
+    }
+    value_ok(value)?;
+    let bare = option.strip_prefix("build.").unwrap_or(option);
+    if bare.ends_with("_args") {
+        return Err(said!("flags come from cflags, cxxflags and ldflags of a rule in koval.toml"));
+    }
+    if MESON_OWNED.contains(&bare) {
+        return Err(said!("Koval sets the directories, the build type and the search paths of Meson"));
+    }
+    Ok(name)
+}
+
 fn check_list(what: &str, list: &[String], name: fn(&str) -> Result<&str, Said>) -> Result<(), Said> {
     if list.len() > LIST_MAX {
         return Err(said!("too many {what}: {count} (at most {list_max})", what, count = list.len(), list_max = LIST_MAX));
@@ -117,6 +152,10 @@ pub fn validate_configure_args(list: &[String]) -> Result<(), Said> {
 
 pub fn validate_make_args(list: &[String]) -> Result<(), Said> {
     check_list("make_args", list, make_name)
+}
+
+pub fn validate_meson_args(list: &[String]) -> Result<(), Said> {
+    check_list("meson_args", list, meson_name)
 }
 
 /// A `source_dir`: a plain relative path inside the checkout.
@@ -173,6 +212,8 @@ impl SourceDir {
 pub fn validate(o: &BuildOptions, binary: Option<&str>) -> Result<(), Said> {
     validate_configure_args(&o.configure_args)?;
     validate_make_args(&o.make_args)?;
+    validate_meson_args(&o.meson_args)?;
+    crate::blocks::validate(&o.blocks)?;
     if let Some(dir) = &o.source_dir {
         validate_source_dir(dir)?;
     }
@@ -219,10 +260,12 @@ pub struct CTable {
     pub configure_args: Vec<String>,
     #[serde(default)]
     pub make_args: Vec<String>,
+    #[serde(default)]
+    pub meson_args: Vec<String>,
     pub source_dir: Option<String>,
 }
 
-const C_KEYS: [&str; 4] = ["cmake_args", "configure_args", "make_args", "source_dir"];
+const C_KEYS: [&str; 5] = ["cmake_args", "configure_args", "make_args", "meson_args", "source_dir"];
 
 #[derive(Deserialize, Default)]
 struct CTomlFile {
@@ -262,9 +305,11 @@ pub fn c_table(raw_toml: &str) -> Result<CTable, Said> {
 pub struct Arguments {
     pub configure: Vec<String>,
     pub make: Vec<String>,
+    pub meson: Vec<String>,
     /// How many of the first entries of each list come from `koval.toml`.
     pub configure_from_toml: usize,
     pub make_from_toml: usize,
+    pub meson_from_toml: usize,
     pub source_dir: Option<SourceDir>,
 }
 
@@ -273,11 +318,12 @@ pub fn arguments_of_file(raw_toml: &str) -> Result<CTable, Said> {
     let c = c_table(raw_toml)?;
     validate_configure_args(&c.configure_args).map_err(|e| said!("koval.toml [c]: {why}", why = e))?;
     validate_make_args(&c.make_args).map_err(|e| said!("koval.toml [c]: {why}", why = e))?;
+    validate_meson_args(&c.meson_args).map_err(|e| said!("koval.toml [c]: {why}", why = e))?;
     source_dir(raw_toml, &BuildOptions::default())?;
     Ok(c)
 }
 
-/// `[c] configure_args` and `make_args` of `koval.toml`, then the request's;
+/// `[c] configure_args`, `make_args` and `meson_args` of `koval.toml`, then the request's;
 /// each pair of lists is validated as one, so a request cannot give a name the
 /// file already gives. Refused for a build system that has no such step.
 /// `system`: `None` for a Rust project.
@@ -287,18 +333,24 @@ pub fn arguments(system: Option<CBuildSystem>, raw_toml: &str, request: &BuildOp
     let out = Arguments {
         configure_from_toml: c.configure_args.len(),
         make_from_toml: c.make_args.len(),
+        meson_from_toml: c.meson_args.len(),
         configure: join(&c.configure_args, &request.configure_args),
         make: join(&c.make_args, &request.make_args),
+        meson: join(&c.meson_args, &request.meson_args),
         source_dir: source_dir(raw_toml, request)?,
     };
     validate_configure_args(&out.configure)?;
     validate_make_args(&out.make)?;
+    validate_meson_args(&out.meson)?;
     let name = system.map_or("cargo", |s| s.guest_name());
     if !out.configure.is_empty() && system != Some(CBuildSystem::Autotools) {
         return Err(said!("configure_args are only supported for projects built with ./configure, but this project builds with {name}", name));
     }
     if !out.make.is_empty() && !matches!(system, Some(CBuildSystem::Autotools | CBuildSystem::Make)) {
         return Err(said!("make_args are only supported for configure and Makefile projects, but this project builds with {name}", name));
+    }
+    if !out.meson.is_empty() && system != Some(CBuildSystem::Meson) {
+        return Err(said!("meson_args are only supported for Meson projects, but this project builds with {name}", name));
     }
     Ok(out)
 }
@@ -323,6 +375,29 @@ mod tests {
         ] {
             assert!(validate_configure_args(&sv(&[bad])).is_err(), "{:?}", bad);
         }
+    }
+
+    #[test]
+    fn meson_arguments() {
+        for good in ["-Denable_asm=false", "-Dsub:tests=disabled", "-Db_lto=true", "-Dauto_features=disabled", "-Dc_std=gnu17", "-Dlog-level=2", "-Dx=", "-Dfmt=a,b", "-Dbuild.cpp_std=c++20", "-Ddefault_library=static"] {
+            assert!(validate_meson_args(&sv(&[good])).is_ok(), "{}", good);
+        }
+        for bad in [
+            "-Dprefix=/x", "-Dlibdir=/x", "-Dbuildtype=debug", "-Doptimization=0", "-Ddebug=true", "-Dbackend=vs", "-Dwrap_mode=default",
+            "-Dc_args=-O0", "-Dcpp_link_args=-s", "-Dbuild.c_args=-O0", "-Dsub:c_args=-O0", "-Dsub:prefix=/x", "-Dsub:build.cpp_args=x",
+            "-Db_pgo=use", "-Dpkg_config_path=/x", "-Dbuild.pkg_config_path=/x", "-Dpython.install_env=venv",
+            "--prefix=/x", "--wrap-mode=default", "--cross-file=x", "-D", "-Dx", "-D=1", "x=1", "setup", "--", "--koval-make--", "", "-Da:b:c=1", "-D:x=1", "-Da:=1",
+            "-Dx=a b", "-Dx=$(id)", "-Dx=`id`", "-Dx=a;b", "-Dx='a'", "-Dx=a\nb", "-Dx=a\0b", "-D--x=1", "-D../x=1",
+        ] {
+            assert!(validate_meson_args(&sv(&[bad])).is_err(), "{:?}", bad);
+        }
+        assert!(validate_meson_args(&sv(&["-Da=1", "-Da=2"])).unwrap_err().contains("more than once"));
+        assert!(validate_meson_args(&sv(&["-Da=1", "-Ds:a=2"])).is_ok());
+        let o = BuildOptions { meson_args: sv(&["-Dprefix=/x"]), ..Default::default() };
+        assert!(validate(&o, None).is_err());
+        let o = BuildOptions { blocks: sv(&["../x"]), ..Default::default() };
+        assert!(validate(&o, None).is_err());
+        assert!(arguments_of_file("[c]\nmeson_args = [\"-Dc_args=-O0\"]\n").unwrap_err().contains("koval.toml [c]"));
     }
 
     #[test]
@@ -463,7 +538,8 @@ mod tests {
         for e in examples {
             // Cargo.toml examples of the reference pass too: they have no [c].
             assert!(toml_cmake_args(e).is_ok(), "{e}");
-            if let Err(err) = arguments(Some(CBuildSystem::Autotools), e, &Default::default()) {
+            let system = if e.contains("meson_args") { CBuildSystem::Meson } else { CBuildSystem::Autotools };
+            if let Err(err) = arguments(Some(system), e, &Default::default()) {
                 panic!("{err:?}: {e:?}");
             }
         }

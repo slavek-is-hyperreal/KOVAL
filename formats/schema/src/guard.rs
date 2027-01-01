@@ -256,7 +256,7 @@ impl GuardServer {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GuardServerThing {
-    /// `image_c`, `image_rust`, `rust`, `kernel` or `firecracker`.
+    /// `image_c`, `image_rust`, `block_<name>`, `rust`, `kernel` or `firecracker`.
     pub what: String,
     pub file: String,
     pub version: Option<String>,

@@ -382,7 +382,9 @@ fn own_things(s: &GuardServer, p: Painter, line: &mut dyn FnMut(&str, String)) {
         line("", age(&s.database, p));
     }
     for t in &s.things {
+        let block = t.what.strip_prefix("block_").map(|name| tr!("block {name}", name));
         let what = match t.what.as_str() {
+            _ if block.is_some() => block.as_deref().unwrap_or_default(),
             "image_c" => word!("image for C and C++"),
             "image_rust" => word!("image for Rust"),
             "kernel" => word!("kernel of the VMs"),

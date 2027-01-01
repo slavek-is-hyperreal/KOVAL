@@ -9,7 +9,8 @@ REPO = pathlib.Path(__file__).resolve().parents[1]
 CHECKER = REPO / "scripts/check-image-names.py"
 TEMPLATE, WIZARD, GUIDE = "deploy/systemd/server.env.example", "deploy/setup.sh", "docs/install.md"
 RUST, C = "plugins/rust/build-rust-image.sh", "plugins/c/build-c-image.sh"
-FILES = (TEMPLATE, WIZARD, GUIDE, RUST, C)
+BLOCK = "deploy/blocks/build.sh"
+FILES = (TEMPLATE, WIZARD, GUIDE, RUST, C, BLOCK, "deploy/blocks/meson.json")
 
 # title, file, old, new (None: remove the file), text the output must hold
 CASES = [
@@ -24,6 +25,9 @@ CASES = [
     ("guide: a name no builder makes", GUIDE, "## By hand", "## By hand\n\nkoval-c-trixie.squashfs",
      "names koval-c-trixie.squashfs, which no builder makes"),
     ("guide: the table has another pattern", GUIDE, "| `vmlinux*` |", "| `vmlinux` |", "no table row for `vmlinux*`"),
+    ("guide: a block no builder makes", GUIDE, "## By hand", "## By hand\n\nkoval-block-perl-1-trixie.squashfs",
+     "names koval-block-perl-1-trixie.squashfs, which no builder makes"),
+    ("block builder: another name", BLOCK, 'f"koval-block-{name}-', 'f"block-{name}-', "no name of a block found"),
     ("guide: missing", GUIDE, None, None, "docs/install.md: cannot read"),
 ]
 failed = 0

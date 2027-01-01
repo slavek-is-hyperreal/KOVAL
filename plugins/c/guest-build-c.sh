@@ -5,9 +5,10 @@
 # guest-build-rust.sh: every input is a NUL-separated file, no value is
 # ever parsed by a shell (no eval, no word splitting of inputs):
 #   /run/ctl/env      KEY=VALUE\0...   environment (CC, CXX, CFLAGS, CXXFLAGS, LDFLAGS, ...)
-#   /run/ctl/args     system\0arg\0... system is one of: cmake, autotools, make;
-#                     the args are those of the configure step (-D definitions
-#                     for cmake, options for ./configure), then optionally
+#   /run/ctl/args     system\0arg\0... system is one of: cmake, autotools, make,
+#                     meson; the args are those of the configure step (-D
+#                     definitions for cmake and meson, options for
+#                     ./configure), then optionally
 #                     --koval-make-- and the variables and goals of make (the
 #                     host validates all of them)
 #   /run/ctl/collect  mode\0name\0...  mode "single" (installed bin/<name>, or
@@ -151,6 +152,20 @@ autotools)
     "${ARCH_RUN[@]}" "$SRC/configure" --prefix="$PREFIX" "${CONFIG[@]}"
     "${ARCH_RUN[@]}" make -j "$JOBS" "${VARS[@]}" "${GOALS[@]}"
     "${ARCH_RUN[@]}" make install DESTDIR="$STAGE" "${VARS[@]}"
+    ;;
+meson)
+    for t in meson ninja; do
+        command -v "$t" >/dev/null || { echo "koval: this build image has no $t: a Meson project needs the block meson" >&2; exit 4; }
+    done
+    # The same decisions as for CMake: a release build, libraries in <prefix>/lib,
+    # programs that look for their own libraries next to themselves. Meson takes
+    # the compilers and flags from the environment at its first run, which is the
+    # only one here. What a wrap file would download is not there: that is said at
+    # once, and not after a wait for a network.
+    export LDFLAGS="-Wl,-rpath,\$ORIGIN/lib:\$ORIGIN/../lib${LDFLAGS:+ $LDFLAGS}"
+    "${ARCH_RUN[@]}" meson setup --prefix="$PREFIX" --libdir=lib --buildtype=release --wrap-mode=nodownload "${CONFIG[@]}" "$BUILD" "$SRC"
+    "${ARCH_RUN[@]}" meson compile -C "$BUILD" -j "$JOBS"
+    "${ARCH_RUN[@]}" meson install -C "$BUILD" --no-rebuild --destdir "$STAGE"
     ;;
 make)
     # Plain Makefiles build in the (disposable) source copy. In SWARog mode the

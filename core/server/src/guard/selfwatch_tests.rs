@@ -121,7 +121,7 @@ fn the_real_images() {
     let conn = Arc::new(Mutex::new(crate::db::init_db(":memory:").unwrap()));
     let guard = test_guards::set(&conn, Settings { dir: copy.into(), ..Settings::without_data() });
     let images = ["image_c", "image_rust"].into_iter().zip(images.split(':').map(PathBuf::from)).collect();
-    let places = Places { images, kernel: var("KOVAL_GUARD_KERNEL").map(PathBuf::from), firecracker: var("KOVAL_GUARD_FC").map(PathBuf::from) };
+    let places = Places { images, kernel: var("KOVAL_GUARD_KERNEL").map(PathBuf::from), firecracker: var("KOVAL_GUARD_FC").map(PathBuf::from), ..Default::default() };
     let memory = || std::fs::read_to_string("/proc/self/status").unwrap().lines().filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS")).map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(", ");
     for turn in ["first", "again"] {
         let start = std::time::Instant::now();
@@ -223,6 +223,23 @@ fn an_image_that_could_not_be_read_is_looked_at_again() {
     assert_ne!(guard.server.found().unwrap().checked_at, first.checked_at);
 }
 
+/// A server whose languages are all plugins has no image of its own, and may
+/// have blocks.
+#[test]
+fn a_block_is_looked_at_without_an_image_of_the_server() {
+    let d = dir();
+    let copy = d.0.join("copy");
+    data(&copy, "2.41-12+deb13u1");
+    let (conn, guard) = a_guard(&copy);
+    let file = d.0.join("block");
+    std::fs::write(&file, "x").unwrap();
+    let places = Places { blocks: vec![("block_meson".to_string(), file)], ..Default::default() };
+    tick_by(&guard, &places, &conn, &|_, name| image(name)).unwrap();
+    let found = guard.server.found().expect("a look");
+    assert_eq!((found.things[0].what.as_str(), found.things[0].problem.as_deref()), ("block_meson", None));
+    assert!(found.things[0].parts > 0);
+}
+
 /// The data go away after a good look: what was found stays, and nobody is told
 /// any more that nothing else is known.
 #[test]
@@ -285,6 +302,13 @@ fn an_image_is_one_file_and_names_its_cargo() {
     let (things, parts) = look(&places("image_rust"), &without_cargo);
     assert!(things[0].problem.as_ref().is_some_and(|p| p.contains("Cargo")) && parts.len() == 1, "{things:?}");
     assert!(look(&places("image_c"), &without_cargo).0[0].problem.is_none());
+    // A block is looked at like an image, under its own name.
+    let with_block = Places { blocks: vec![("block_meson".to_string(), other.clone())], ..places("image_c") };
+    write(&other);
+    assert_ne!(with_block.mark(), places("image_c").mark());
+    let (things, parts) = look(&with_block, &without_cargo);
+    assert_eq!(things.iter().map(|t| t.what.as_str()).collect::<Vec<_>>(), ["image_c", "block_meson"]);
+    assert!(parts.values().all(|p| p.contains("block_meson")) && things[1].problem.is_none(), "{things:?}");
 }
 
 /// A program that looks into a file ends in time, and an answer that is cut off is none.

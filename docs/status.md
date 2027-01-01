@@ -178,7 +178,7 @@ koval build https://github.com/you/my-project --profile machine.json --output ou
 | One-command installer (`/install/{project}`, `/forge/install`, `koval install-code`) | Partial: works for projects the server can build; prebuilt probes are unsigned; one-time codes work on this branch. Three measuring levels, up to 5 minutes |
 | HTTP API, bounded queue, SQLite, rate limiting, webhooks (HMAC-signed, private target addresses refused), build cache | Works. Every user has an own cache; admins see others only under `/admin` and `--all` |
 | Rust backend: vendored dependencies, cross targets, PGO, workspaces | Works for programs from crates.io dependencies |
-| C/C++ backend (CMake, autotools, make, `[c] source_dir`) | Partial: x86_64 and i686; [limits below](#what-builds-today) |
+| C/C++ backend (CMake, autotools, make, `[c] source_dir`; Meson with a block, not yet proven with the real Meson) | Partial: x86_64 and i686; [limits below](#what-builds-today) |
 | Sources fetched before build (`[[fetch]]`), recipes (`--recipe`), suggested options | Works in this branch (CLI prints suggestions and `--write-recipe --pin`; the panel shows them in the report of a build) |
 | Firecracker microVM sandbox with jailer, own Debian trixie and Linux 6.18 images | Works |
 | Default hardware rules for projects without `koval.toml` | Works |
@@ -216,7 +216,7 @@ Limits a new user meets first:
 
 - **What is returned.** Cargo binaries; or what a C/C++ project installs: programs, shared and static libraries, headers and pkg-config files (a Makefile without `install`: top-level executables only). Layout in [api.md](api.md). Static libraries with instructions the target lacks are left out of the result, with a warning (no guard can be proven in them).
 - **No network while building.** Rust dependencies come from crates.io only and need a `Cargo.lock`. Sources that a C/C++ build would download are named, with a digest or full commit, in `[[fetch]]` of `koval.toml` or a recipe, and fetched before the build ([koval-toml.md](koval-toml.md)); git submodules are fetched only when `koval.toml` or the request asks for them.
-- **C/C++ build systems:** CMake, autotools (`configure --prefix=/usr`) and plain Makefiles; their options come from `koval.toml`, a recipe or the request (`cmake_args`, `configure_args`, `make_args`, `source_dir`). No Meson. x86_64 and i686 (Debian 12 and newer; see [koval-toml.md](koval-toml.md#32-bit-x86-i686-unknown-linux-gnu)).
+- **C/C++ build systems:** CMake, autotools (`configure --prefix=/usr`), plain Makefiles, and Meson on a server with the [block](koval-toml.md#tools-that-the-build-image-does-not-have-image-blocks) `meson` (not yet proven with the real Meson); their options come from `koval.toml`, a recipe or the request (`cmake_args`, `configure_args`, `make_args`, `meson_args`, `source_dir`). x86_64 and i686 (Debian 12 and newer; see [koval-toml.md](koval-toml.md#32-bit-x86-i686-unknown-linux-gnu)).
 - **Compiler flags in Makefile and autotools projects:** the `CFLAGS` KOVAL sets replace a `CFLAGS ?= -O3` or `configure`'s default; `-O2` is added when no level is chosen in `koval.toml`. CMake builds are `Release`.
 - **Run-time CPU dispatch** can fail the ISA scan (`KV-B0002`) when the scan cannot prove the CPUID guard.
 - A build log over 4 MiB is cut in the middle: its beginning and its end are kept.

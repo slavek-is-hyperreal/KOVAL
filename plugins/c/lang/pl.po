@@ -6,8 +6,8 @@ msgstr ""
 msgid "C and C++"
 msgstr "C i C++"
 
-msgid "Builds CMake, configure and make projects for 64-bit and 32-bit x86."
-msgstr "Buduje projekty CMake, configure i make dla x86 64- i 32-bitowego."
+msgid "Builds CMake, Meson, configure and make projects for 64-bit and 32-bit x86."
+msgstr "Buduje projekty CMake, Meson, configure i make dla x86 64- i 32-bitowego."
 
 msgid "The compiler reads the project."
 msgstr "Kompilator czyta projekt."
@@ -17,9 +17,6 @@ msgstr "Flagi zależą od docelowego procesora."
 
 msgid "Returns the finished programs."
 msgstr "Oddaje gotowe programy."
-
-msgid "meson.build found, but meson is not available in the C build image (unsupported); add a CMakeLists.txt or a Makefile"
-msgstr "Znaleziono meson.build, ale w obrazie do budowania C nie ma mesona (nieobsługiwany); dodaj CMakeLists.txt albo Makefile"
 
 msgid "See the tools of the C plugin"
 msgstr "Zobacz narzędzia wtyczki C"

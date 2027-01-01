@@ -1,8 +1,8 @@
 //! The C/C++ backend (x86_64 and i686, see `ctarget`; builds in the microVM only).
 //!
-//! Supported build systems: CMake, GNU make (a plain `Makefile`) and an
-//! autotools-style `./configure`. Meson is recognised but unsupported, because
-//! the guest image has no meson. The guest has no network: what a build would
+//! Supported build systems: CMake, GNU make (a plain `Makefile`), an
+//! autotools-style `./configure`, and Meson, which comes with a block because
+//! the guest image has none ([`crate::blocks`]). The guest has no network: what a build would
 //! download is in the repository, or `[[fetch]]` names it ([`crate::fetched`]).
 
 use crate::said::{said, Said};
@@ -26,6 +26,7 @@ pub enum CBuildSystem {
     /// `./configure` run out of tree, then make.
     Autotools,
     Make,
+    Meson,
     /// One that only the plugin knows, by a file of its `detect` list.
     Other,
 }
@@ -37,6 +38,7 @@ impl CBuildSystem {
             CBuildSystem::CMake => "cmake",
             CBuildSystem::Autotools => "autotools",
             CBuildSystem::Make => "make",
+            CBuildSystem::Meson => "meson",
             CBuildSystem::Other => "other",
         }
     }
@@ -54,7 +56,19 @@ pub struct CDetection {
 
 pub struct CBackend;
 
-const MESON: &str = koval_lang::known!("meson.build found, but meson is not available in the C build image (unsupported); add a CMakeLists.txt or a Makefile");
+/// The file of a Meson project, and why a server without the block refuses it.
+const MESON_FILE: &str = "meson.build";
+const NO_MESON: &str = koval_lang::known!("meson.build found, but this server has no block meson to build it with; its administrator can install one (docs/install.md), or the project can add a CMakeLists.txt");
+
+/// C and C++ on a server with these blocks: without Meson a project that needs
+/// it is refused, so that a language asked later may still take it.
+pub fn with_blocks(language: &mut Language, installed: &crate::blocks::Installed) {
+    if !installed.contains_key(crate::blocks::MESON) {
+        for d in language.detect.iter_mut().filter(|d| d.file == MESON_FILE && d.refuse.is_none()) {
+            d.refuse = Some(NO_MESON.to_string());
+        }
+    }
+}
 
 /// C and C++ as their plugin's manifest will describe them.
 static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
@@ -63,7 +77,7 @@ static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
     Language {
         detect: vec![
             file("CMakeLists.txt"),
-            Detect { file: "meson.build".to_string(), refuse: Some(MESON.to_string()) },
+            file(MESON_FILE),
             file("configure"),
             file("Makefile"),
             file("makefile"),
@@ -76,7 +90,7 @@ static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
         cache_values: Some("defines".to_string()),
         pgo: Some("clang".to_string()),
         hooks: Some(vec![Hook { interface: "llvm-pass".to_string(), llvm: "19".to_string() }]),
-        options: Some(["cmake_args", "configure_args", "make_args"].into_iter().map(strings).collect()),
+        options: Some(["cmake_args", "configure_args", "make_args", "meson_args"].into_iter().map(strings).collect()),
     }
 });
 
@@ -85,6 +99,7 @@ static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
 fn system_of(file: &str) -> CBuildSystem {
     match file {
         "CMakeLists.txt" => CBuildSystem::CMake,
+        MESON_FILE => CBuildSystem::Meson,
         "configure" => CBuildSystem::Autotools,
         "Makefile" | "makefile" | "GNUmakefile" => CBuildSystem::Make,
         _ => CBuildSystem::Other,
@@ -215,6 +230,13 @@ impl CFlags {
         if !self.cflags.is_empty() && !self.cflags.iter().any(|f| f.starts_with("-O")) {
             self.cflags.push(DEFAULT_OPT.to_string());
         }
+        self.fp_guard();
+    }
+
+    /// Of [`CFlags::finalize`] only the determinism guard: for a build system
+    /// whose own level (Meson's `buildtype`) one in `CFLAGS` would take the
+    /// place of.
+    pub fn fp_guard(&mut self) {
         for v in [&mut self.cflags, &mut self.cxxflags] {
             if needs_fp_contract_off(v) {
                 v.push("-ffp-contract=off".to_string());
@@ -532,7 +554,7 @@ fn request(v: &VmJob, c: &CDetection, fetched: bool, env: &HashMap<String, Strin
     let said = ["KOVAL_SOURCE_DIR", crate::fetched::GUEST_ENV];
     let mut cmake = if c.system == CBuildSystem::CMake { crate::fetched::cmake_args(v.fetch) } else { Vec::new() };
     cmake.extend(v.cmake_args.iter().cloned());
-    let options = [("cmake_args", cmake), ("configure_args", v.arguments.configure.clone()), ("make_args", v.arguments.make.clone())];
+    let options = [("cmake_args", cmake), ("configure_args", v.arguments.configure.clone()), ("make_args", v.arguments.make.clone()), ("meson_args", v.arguments.meson.clone())];
     Build {
         protocol: koval_plugin_format::manifest::PROTOCOL,
         command: "build".to_string(),
@@ -704,8 +726,8 @@ mod tests {
     }
 
     #[test]
-    fn test_detection_meson_unsupported_and_empty() {
-        assert!(sel(&["meson.build"]).unwrap_err().contains("meson"));
+    fn test_detection_meson_and_empty() {
+        assert_eq!(sel(&["meson.build"]).unwrap(), "c");
         // CMake wins over meson.
         assert_eq!(sel(&["meson.build", "CMakeLists.txt"]).unwrap(), "c");
         assert!(sel(&["README"]).unwrap_err().contains("No supported project"));

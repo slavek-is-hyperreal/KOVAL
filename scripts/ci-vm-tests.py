@@ -28,6 +28,7 @@ GROUPS = {
     "c-more": ["test_time_travel_c_in_vm", "a_project_in_a_directory_with_its_own_run_path_in_vm", "test_ext_link_c_in_vm", "test_build_c_swarog_in_vm", "test_build_fp16_and_amx_in_vm",
                "every_build_system_finds_a_fetched_source_in_vm"],
     "swarog-plugin": ["a_real_vm_gives_the_same_with_the_plugin_as_with_the_image"],
+    "blocks": ["a_real_vm_builds_with_a_block", "a_real_vm_builds_rust_with_a_block", "a_real_vm_keeps_a_block_as_it_is"],
     "scanner": ["a_real_scanner_finds_the_same_as_the_server", "a_real_vm_has_the_disk_of_the_pass"],
 }
 # Not in the matrix: it needs images of its own.
