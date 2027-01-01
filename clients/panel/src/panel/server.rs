@@ -22,7 +22,7 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
         row("access", text!("Access"), text!("who asks for a role here; invitation passwords"));
     }
     if i.others.may {
-        row("others", text!("Builds of all"), text!("what others build here; each reading of a log is written down"));
+        row("others", text!("Others' builds"), text!("what others build here; each reading of a log is written down"));
     }
     row("acts", text!("Approvals"), text!("dangerous acts that wait for your yes or no"));
     if i.notices.may {

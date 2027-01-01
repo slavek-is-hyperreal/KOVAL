@@ -18,7 +18,7 @@ fn label(name: &str) -> Option<Text> {
         "t_asking" => text!("no role yet"),
         "t_access" => text!("access"),
         "t_allowed" => text!("allowed"),
-        "t_others" => text!("builds of everybody"),
+        "t_others" => text!("others' builds"),
         "t_said" => text!("what plugins say"),
         "st_done" => text!("done"),
         "st_building" => text!("building"),
@@ -185,6 +185,7 @@ pub fn phone() -> String {
     let Some((top, rest)) = page.split_once("<!-- ==== not logged in") else { return page };
     let mut rest = rest
         .replace("flex-direction: row; height: 3;", "flex-direction: column;")
+        .replace("flex-direction: row; height: 1;", "flex-direction: column;")
         .replace("flex-direction: row;", "flex-direction: column;")
         .replace("rows=\"att\"", "rows=\"att_s\"")
         .replace("height: 20; ", "")
@@ -212,7 +213,7 @@ pub fn write_to(dir: &Path) -> std::io::Result<()> {
 #[test]
 fn the_page_for_a_phone_has_no_wide_thing() {
     let page = phone();
-    for wide in ["width: 80", "width: 78", "width: 74", "width: 62", "height: 20;", "flex-direction: row; height: 3", "bind-state=\"x_text\"", "<th width"] {
+    for wide in ["width: 80", "width: 78", "width: 74", "width: 62", "height: 20;", "flex-direction: row; height: 3", "flex-direction: column; height: 1;", "bind-state=\"x_text\"", "<th width"] {
         assert!(!page.contains(wide), "{wide}");
     }
     assert!(page.contains("bind-state=\"x_soft\" style=\"wrap: word;"));

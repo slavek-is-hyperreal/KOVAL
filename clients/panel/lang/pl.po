@@ -21,8 +21,8 @@ msgid "allowed"
 msgstr "dozwolone"
 
 #: clients/panel/src/pages.rs
-msgid "builds of everybody"
-msgstr "budowania wszystkich"
+msgid "others' builds"
+msgstr "cudze budowania"
 
 #: clients/panel/src/pages.rs
 msgid "what plugins say"
@@ -2787,7 +2787,7 @@ msgid "who asks for a role here; invitation passwords"
 msgstr "kto prosi tu o rolę; hasła zaproszeń"
 
 #: clients/panel/src/panel/server.rs
-msgid "Builds of all"
+msgid "Others' builds"
 msgstr "Cudze budowania"
 
 #: clients/panel/src/panel/server.rs
