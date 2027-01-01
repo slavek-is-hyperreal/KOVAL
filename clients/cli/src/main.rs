@@ -185,7 +185,7 @@ enum Commands {
     },
     /// Revoke the stored login and delete it
     Logout,
-    /// Make, sign and examine plugin packages (local files only)
+    /// Make, sign and examine plugin packages (local files only), and ask a plugin that is in use on the server
     Plugin(plugin::PluginArgs),
     /// Read the server's event log: what you did and what happened to your builds, or everybody's (administrators)
     Log(eventlog::LogArgs),
@@ -1253,10 +1253,18 @@ fn verify(config: &Config, tokens: &dyn TokenSource, artifact: &str, bundle: Opt
 
 fn run(cli: Cli, r: &Renderer) -> Result<Option<Output>, KovalError> {
     let agent = cli.no_input || r.mode.json;
-    // Local files only: no configuration, no token, no server.
-    let command = match cli.command {
-        Commands::Plugin(p) => return Ok(Some(Output::Plugin(Box::new(plugin::run(p)?)))),
-        other => other,
+    let (command, call) = match cli.command {
+        Commands::Plugin(p) => match p.on_the_server() {
+            Ok(call) => (None, Some(call)),
+            // Local files only: no configuration, no token, no server.
+            Err(p) => return Ok(Some(Output::Plugin(Box::new(plugin::run(*p)?)))),
+        },
+        other => (Some(other), None),
+    };
+    let Some(command) = command else {
+        let mut config = Config::load()?;
+        let tokens = token_chain(&mut config);
+        return call.map(|a| plugin::call::call(&client(&config, &tokens)?, a)).transpose();
     };
     if let Commands::Log(a) = &command {
         if let Some(done) = a.local() {

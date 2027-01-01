@@ -1,6 +1,7 @@
 //! `koval plugin keygen|pack|sign|check`: what the author of a plugin does, and
-//! what an administrator does before trusting one. Everything works on local
-//! files; none of it reads the configuration or talks to a server.
+//! what an administrator does before trusting one. These work on local files;
+//! none of them reads the configuration or talks to a server. Only `call`
+//! ([`call`]) asks a plugin that is in use on the server.
 
 use clap::{Args, Subcommand};
 use koval_client::error::{ErrorCode, KovalError};
@@ -10,6 +11,7 @@ use koval_plugin_format::publisher::Publishers;
 use std::path::{Path, PathBuf};
 
 mod author;
+pub mod call;
 mod screen;
 
 pub use screen::Done;
@@ -70,6 +72,18 @@ enum PluginSubcommands {
         #[arg(long)]
         all: bool,
     },
+    /// Ask a plugin that is in use on the server; without arguments: what you may ask
+    Call(call::CallArgs),
+}
+
+impl PluginArgs {
+    /// The call of a plugin on the server; any other command works on local files.
+    pub fn on_the_server(self) -> Result<call::CallArgs, Box<PluginArgs>> {
+        match self.command {
+            PluginSubcommands::Call(a) => Ok(a),
+            command => Err(Box::new(PluginArgs { command })),
+        }
+    }
 }
 
 pub fn run(args: PluginArgs) -> Result<Done, KovalError> {
@@ -78,6 +92,8 @@ pub fn run(args: PluginArgs) -> Result<Done, KovalError> {
         PluginSubcommands::Pack { dir, publisher, output } => author::pack(&dir, &publisher, &output),
         PluginSubcommands::Sign { file, keys, output } => author::sign(&file, &keys, &output),
         PluginSubcommands::Check { file, publisher, against, all } => check(&file, publisher.as_deref(), against.as_deref(), all),
+        // `main` takes it out first.
+        PluginSubcommands::Call(_) => Err(KovalError::new(ErrorCode::UsageGeneric, text!("this command needs a server"))),
     }
 }
 

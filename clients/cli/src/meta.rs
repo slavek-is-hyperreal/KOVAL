@@ -53,6 +53,8 @@ pub const OUTPUT_TYPES: &[(&str, &str, &[&str])] = &[
     ("plugin_packed", "plugin pack", &["file", "bytes", "id", "version", "digest"]),
     ("plugin_signed", "plugin sign", &["file", "bytes", "id", "version", "digest", "publisher"]),
     ("plugin_check", "plugin check (exit 0 nothing found, 5 warnings, 20 errors, 21 not all judged)", &["result", "plugin", "signature", "against", "totals", "truncated", "findings"]),
+    ("plugins", "plugin call (without an address)", &["plugins"]),
+    ("plugin_answer", "plugin call", &["plugin", "route", "job", "complete", "items", "total", "next", "value"]),
     ("events", "log", &["count", "events", "more", "damaged", "log_writable"]),
     ("events_check", "log check (exit 0 whole, 20 broken or nothing to check)", &["folder", "result", "classes", "broken", "unfinished"]),
     ("hardware_profile", "probe", &["profile"]),

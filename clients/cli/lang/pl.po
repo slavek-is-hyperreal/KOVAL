@@ -234,7 +234,7 @@ msgstr "Uwaga:"
 msgid "this is shown again until you read it with the administrator's part open: koval unlock, then koval admin root. So nobody who only has your sign-in can hide it from you."
 msgstr "to będzie widać dalej, dopóki nie przeczytasz tego z otwartą częścią administratora: koval unlock, potem koval admin root. Dzięki temu nikt, kto ma tylko Twoje logowanie, nie ukryje tego przed Tobą."
 
-#: clients/cli/src/adminroot.rs
+#: clients/cli/src/adminroot.rs clients/cli/src/plugin/call.rs
 msgid "ATTENTION:"
 msgstr "UWAGA:"
 
@@ -3212,6 +3212,90 @@ msgstr "'{path}' już istnieje: usuń go albo wybierz inne --output"
 msgid "this file is signed already: sign what `koval plugin pack` wrote"
 msgstr "ten plik jest już podpisany: podpisz to, co zapisał `koval plugin pack`"
 
+#: clients/cli/src/plugin/call.rs
+msgid "no plugin {id} is in use on this server"
+msgstr "na tym serwerze nie jest używana żadna wtyczka {id}"
+
+#: clients/cli/src/plugin/call.rs
+msgid "See what there is: koval plugin call"
+msgstr "Zobacz, co jest: koval plugin call"
+
+#: clients/cli/src/plugin/call.rs
+msgid "the plugin {id} has no address {address} that you may call"
+msgstr "wtyczka {id} nie ma adresu {address}, z którego wolno Ci korzystać"
+
+#: clients/cli/src/plugin/call.rs
+msgid "See what you may call: koval plugin call {id}"
+msgstr "Zobacz, z czego wolno Ci korzystać: koval plugin call {id}"
+
+#: clients/cli/src/plugin/call.rs
+msgid "this address is about a build: name the job after it"
+msgstr "ten adres dotyczy budowania: podaj po nim zadanie"
+
+#: clients/cli/src/plugin/call.rs
+msgid "this address is not about a build: leave the job out"
+msgstr "ten adres nie dotyczy budowania: opuść zadanie"
+
+#: clients/cli/src/plugin/call.rs
+msgid "--filter needs a field and a value, such as cpu=core2"
+msgstr "--filter wymaga pola i wartości, na przykład cpu=core2"
+
+#: clients/cli/src/plugin/call.rs
+msgid "No plugin is in use on this server.\n"
+msgstr "Na tym serwerze nie jest używana żadna wtyczka.\n"
+
+#: clients/cli/src/plugin/call.rs
+msgid "  nothing that you may call\n"
+msgstr "  nic, z czego wolno Ci korzystać\n"
+
+#: clients/cli/src/plugin/call.rs
+msgid "      needs --filter for: {fields}\n"
+msgstr "      wymaga --filter dla: {fields}\n"
+
+#: clients/cli/src/plugin/call.rs
+msgid "      --filter takes: {fields}\n"
+msgstr "      --filter przyjmuje: {fields}\n"
+
+#: clients/cli/src/plugin/call.rs
+msgid "      --sort takes: {fields}\n"
+msgstr "      --sort przyjmuje: {fields}\n"
+
+#: clients/cli/src/plugin/call.rs
+msgid "      --all: also for builds of others\n"
+msgstr "      --all: także dla budowań innych osób\n"
+
+#: clients/cli/src/plugin/call.rs
+msgid "      only with --all\n"
+msgstr "      tylko z --all\n"
+
+#: clients/cli/src/plugin/call.rs
+msgid "The plugin {id} {version} says:\n"
+msgstr "Wtyczka {id} {version} mówi:\n"
+
+#: clients/cli/src/plugin/call.rs
+msgid "  nothing\n"
+msgstr "  nic\n"
+
+#: clients/cli/src/plugin/call.rs
+msgid "{count} more columns: --json shows them.\n"
+msgstr "Pozostałe kolumny ({count}) pokaże --json.\n"
+
+#: clients/cli/src/plugin/call.rs
+msgid "Shown: {shown} of {total}.\n"
+msgstr "Pokazano: {shown} z {total}.\n"
+
+#: clients/cli/src/plugin/call.rs
+msgid "There is more: the same command with --after {next}\n"
+msgstr "Jest więcej: to samo polecenie z --after {next}\n"
+
+#: clients/cli/src/plugin/call.rs
+msgid "this is not all: a file was not read in full, or only the first findings of a file are listed."
+msgstr "to nie wszystko: któregoś pliku nie przeczytano w całości albo podano tylko pierwsze znaleziska z pliku."
+
+#: clients/cli/src/plugin/mod.rs
+msgid "this command needs a server"
+msgstr "to polecenie wymaga serwera"
+
 #: clients/cli/src/plugin/mod.rs
 msgid "the file given with --against is not a package that can be read"
 msgstr "pliku podanego w --against nie da się odczytać jako paczki"
@@ -4043,8 +4127,8 @@ msgid "Revoke the stored login and delete it"
 msgstr "Unieważnij zapisane logowanie i usuń je"
 
 #: koval --help
-msgid "Make, sign and examine plugin packages (local files only)"
-msgstr "Twórz, podpisuj i badaj paczki wtyczek (tylko pliki lokalne)"
+msgid "Make, sign and examine plugin packages (local files only), and ask a plugin that is in use on the server"
+msgstr "Zrób, podpisz i sprawdź paczki wtyczek (tylko lokalne pliki) albo zapytaj wtyczkę używaną na serwerze"
 
 #: koval --help
 msgid "Make the two signing keys of a publisher and the publisher file"
@@ -4113,6 +4197,46 @@ msgstr "Starsza wersja tej samej wtyczki, żeby pokazać, co nowe"
 #: koval --help
 msgid "List every finding, not only the first screen"
 msgstr "Wypisz wszystkie znaleziska, nie tylko pierwszy ekran"
+
+#: koval --help
+msgid "Ask a plugin that is in use on the server; without arguments: what you may ask"
+msgstr "Zapytaj wtyczkę używaną na serwerze; bez argumentów: o co wolno Ci pytać"
+
+#: koval --help
+msgid "The plugin's id; without it: every address that you may call"
+msgstr "Identyfikator wtyczki; bez niego: wszystkie adresy, z których wolno Ci korzystać"
+
+#: koval --help
+msgid "The address, by the name that the plugin gives it"
+msgstr "Adres, pod nazwą, którą nadała mu wtyczka"
+
+#: koval --help
+msgid "The build it is about"
+msgstr "Budowanie, którego dotyczy"
+
+#: koval --help
+msgid "Only entries with this value (repeatable)"
+msgstr "Tylko pozycje z tą wartością (można powtarzać)"
+
+#: koval --help
+msgid "Only entries that hold these words"
+msgstr "Tylko pozycje, które zawierają te słowa"
+
+#: koval --help
+msgid "In the order of this field; -FIELD: the other way round"
+msgstr "W kolejności tego pola; -POLE: odwrotnie"
+
+#: koval --help
+msgid "At most so many entries, up to 1000"
+msgstr "Najwyżej tyle pozycji, do 1000"
+
+#: koval --help
+msgid "Go on after so many entries, as the answer before says"
+msgstr "Dalej po tylu pozycjach, jak podała poprzednia odpowiedź"
+
+#: koval --help
+msgid "A build of somebody else (administrators)"
+msgstr "Budowanie kogoś innego (administratorzy)"
 
 #: koval --help
 msgid "Read the server's event log: what you did and what happened to your builds, or everybody's (administrators)"

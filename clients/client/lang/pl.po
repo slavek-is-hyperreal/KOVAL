@@ -73,6 +73,10 @@ msgid "the key of the open part gave no proof"
 msgstr "klucz otwartej części nie dał podpisu"
 
 #: clients/client/src/client.rs
+msgid "the server names an address of a plugin that cannot be one"
+msgstr "serwer podaje adres wtyczki, który nie może nim być"
+
+#: clients/client/src/client.rs
 msgid "the server did not answer within {minutes} minutes; the import may still go on there"
 msgstr "serwer nie odpowiedział w ciągu {minutes} minut; import może tam nadal trwać"
 
@@ -535,6 +539,22 @@ msgstr "Brak kluczy publicznych do sprawdzenia podpisu: nie podano --keys i nie 
 #: clients/client/src/error.rs
 msgid "Pass --keys <file> (a saved GET /keys document) or configure the server URL and use --fetch-keys."
 msgstr "Podaj --keys <plik> (zapisany dokument GET /keys) albo ustaw adres serwera i użyj --fetch-keys."
+
+#: clients/client/src/error.rs
+msgid "A plugin in use on the server has no answer at this address that KOVAL can give: its file is no JSON or too large, or the recorded result has no such part (HTTP 502)."
+msgstr "Wtyczka używana na serwerze nie ma pod tym adresem odpowiedzi, którą KOVAL mógłby podać: jej plik nie jest JSON-em albo jest za duży, albo zapisany wynik nie ma takiej części (HTTP 502)."
+
+#: clients/client/src/error.rs
+msgid "Asking again does not help. The server's own messages say more; the fault is the plugin's: tell its publisher."
+msgstr "Ponowne pytanie nie pomoże. Więcej jest w komunikatach serwera; błąd leży po stronie wtyczki: powiedz o nim jej wydawcy."
+
+#: clients/client/src/error.rs
+msgid "This address runs the plugin for one question, which this version of KOVAL does not do yet (HTTP 501)."
+msgstr "Ten adres uruchamia wtyczkę dla jednego pytania, czego ta wersja KOVAL-a jeszcze nie robi (HTTP 501)."
+
+#: clients/client/src/error.rs
+msgid "See what can be asked: koval plugin call <plugin>."
+msgstr "Zobacz, o co można pytać: koval plugin call <wtyczka>."
 
 #: clients/client/src/error.rs
 msgid "The server accepts nothing KOVAL offers. Usually it knows none of the key exchanges SecP384r1MLKEM1024, X25519MLKEM768 and P-384, or has only TLS 1.2 with a P-256 certificate. What whoever runs it can change: docs/install.md."

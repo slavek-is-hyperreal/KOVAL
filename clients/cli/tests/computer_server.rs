@@ -933,6 +933,12 @@ struct Stage {
 }
 
 fn stage(h: &Host, for_root: bool) -> Stage {
+    stage_with(h, for_root, false)
+}
+
+/// `own_image`: the server builds C in the image itself, and there is no
+/// package of it.
+fn stage_with(h: &Host, for_root: bool, own_image: bool) -> Stage {
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let real = env("KOVAL_TEST_FC").is_some_and(|v| v.as_os_str() == "1");
     let sandbox = works_here("bwrap", &["--unshare-all", "--ro-bind", "/", "/", "true"]) && works_here("mksquashfs", &["-version"]);
@@ -974,7 +980,7 @@ fn stage(h: &Host, for_root: bool) -> Stage {
     } else {
         at("no-image")
     };
-    let (package, publisher) = package(&author.0, &image);
+    let (package, publisher) = if own_image { Default::default() } else { package(&author.0, &image) };
     let publisher = publisher.to_str().unwrap().to_string();
     let profile = author.0.join("profile.json");
     std::fs::write(&profile, serde_json::to_string(&schema::HardwareProfile::default()).unwrap()).unwrap();
@@ -982,6 +988,7 @@ fn stage(h: &Host, for_root: bool) -> Stage {
 
     let text = |p: &Path| p.to_str().unwrap().to_string();
     let (path, none) = (format!("{}:/usr/bin:/bin", text(&at("bin"))), text(&at("no-image")));
+    let for_c = if own_image { text(&image) } else { none.clone() };
     let (kernel, machine) = (text(&kernel), text(&machine));
     let settings: [(&str, &str); 8] = [
         ("PATH", &path),
@@ -989,7 +996,7 @@ fn stage(h: &Host, for_root: bool) -> Stage {
         ("KOVAL_FC_KERNEL", &kernel),
         ("KOVAL_FC_BIN", &machine),
         ("KOVAL_FC_ROOTFS", &none),
-        ("KOVAL_FC_ROOTFS_C", &none),
+        ("KOVAL_FC_ROOTFS_C", &for_c),
         ("KOVAL_DISK_RESERVE_MIB", "0"),
         ("KOVAL_RATE_LIMIT", "1000"),
     ];
@@ -1090,6 +1097,73 @@ fn a_plugin_from_its_publisher_to_a_build_and_its_block() {
     assert!(h.log_has("\"act.done\""));
     let done = h.all_it_keeps().windows(10).filter(|w| *w == b"\"act.done\"").count();
     assert!(done >= 4, "{done}");
+}
+
+/// The real doctor in the real server: it is let in with a grant, reads a build
+/// in a machine of its own, and its report is asked for with `koval`.
+///
+/// KOVAL_TEST_FC=1 KOVAL_FC_KERNEL=... KOVAL_FC_BIN=... KOVAL_FC_ROOTFS_C=<C image>
+/// KOVAL_TEST_DOCTOR_PACKAGE and KOVAL_TEST_DOCTOR_PUBLISHER (`plugins/doctor/build.sh`).
+#[test]
+fn the_report_of_the_doctor_is_asked_for() {
+    let given = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let (Some("1"), Some(package), Some(publisher)) = (given("KOVAL_TEST_FC").as_deref(), given("KOVAL_TEST_DOCTOR_PACKAGE"), given("KOVAL_TEST_DOCTOR_PUBLISHER")) else {
+        return eprintln!("skipped: set KOVAL_TEST_FC=1 and KOVAL_TEST_DOCTOR_PACKAGE to run");
+    };
+    let (h, laptop) = (Host::new(), Dir::new());
+    let Stage { server, author, profile, .. } = stage_with(&h, false, true);
+    let port = server.port;
+    let repo = author.0.join("repo");
+    std::fs::write(repo.join("hello.c"), "#include <immintrin.h>\n#include <stdio.h>\n__attribute__((target(\"avx2\"), noinline)) void wide(int *a) { _mm256_storeu_si256((void *)a, _mm256_abs_epi32(_mm256_loadu_si256((void *)a))); }\n\
+        int main(void) { int a[8] = {-1}; __builtin_cpu_init(); if (__builtin_cpu_supports(\"avx2\")) wide(a); printf(\"%d\\n\", a[0]); return 0; }\n").unwrap();
+    run_in(&repo, "git", &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-a", "-m", "two"]);
+    added(&h, &laptop, port, "ada");
+    h.approve(&laptop, port, "ada", &h.wish(port, "ada", &["publisher", "add", &publisher]));
+    std::fs::copy(&package, h.dir.0.join("db/plugin-store/import/doctor-0.1.0.kovalplugin")).unwrap();
+    let (exit, v) = said(h.koval(&Dir::new(), port, "bob", &["admin", "plugin", "import", "doctor-0.1.0.kovalplugin", "--json"]));
+    assert_eq!(exit, Some(0), "{v}");
+    let digest = h.plugin(port).1;
+    let call = |person: &str, args: &[&str]| said(h.koval(&Dir::new(), port, person, &[&["plugin", "call"], args, &["--json"]].concat()));
+
+    // Let in without a grant: it reads the build, and nobody is told what it found.
+    h.approve(&laptop, port, "ada", &h.wish(port, "ada", &["authorize", &digest]));
+    let (job, exit, v) = h.build(port, &profile);
+    assert_eq!(exit, Some(0), "{v}");
+    let (exit, v) = call("ada", &["doctor", "report", &job, "--all"]);
+    assert_eq!(exit, Some(7), "not offered to anybody: {v}");
+    let text = h.approve(&laptop, port, "ada", &h.wish(port, "ada", &["authorize", &digest, "--grant", "doctor.report.read=koval-read", "--grant", "doctor.tool.read=koval-build"]));
+    assert!(text.contains("koval-read") && text.contains("doctor.report.read"), "{text}");
+
+    // Eva built it.
+    let (exit, v) = call("eva", &["doctor", "report", &job]);
+    eprintln!("REPORT {v}");
+    assert_eq!((exit, &v["type"], &v["plugin"]["digest"], &v["complete"]), (Some(0), &json!("plugin_answer"), &json!(digest), &json!(true)), "{v}");
+    let file = &v["items"][0];
+    assert_eq!((&file["file"], &file["verdict"]), (&json!("hello"), &json!("fits")), "{v}");
+    assert!(file["outside"].as_u64().unwrap() > 0 && file["guarded"] == file["outside"], "{v}");
+    let (exit, v) = call("eva", &["doctor", "findings", &job, "--filter", "needs=avx2"]);
+    eprintln!("FINDINGS {v}");
+    assert!(exit == Some(0) && v["items"][0]["function"] == "wide" && v["total"].as_u64().unwrap() > 0, "{v}");
+    let (exit, v) = call("eva", &["doctor", "tools"]);
+    assert!(exit == Some(0) && v["items"].to_string().contains("bash"), "{v}");
+    for lang in ["en", "pl"] {
+        for args in [&["plugin", "call"][..], &["plugin", "call", "doctor", "report", &job], &["plugin", "call", "doctor", "findings", &job, "--limit", "2"]] {
+            let out = h.koval(&Dir::new(), port, "eva", args).env("KOVAL_LANG", lang).output().unwrap();
+            assert!(out.status.success());
+            eprintln!("SCREEN {lang} koval {}\n{}", args.join(" "), String::from_utf8_lossy(&out.stdout));
+        }
+    }
+    // For Bob it is not there, unless he asks as an administrator.
+    assert_eq!(call("bob", &["doctor", "report", &job]).0, Some(7));
+    assert_eq!(call("bob", &["doctor", "report", &job, "--all"]).1["items"][0]["verdict"], "fits");
+    assert!(h.log_has("\"action\":\"plugin.action\""));
+    let kept = h.all_it_keeps();
+    let token = h.provider.token("eva");
+    assert!(!kept.windows(40).any(|w| w == &token.as_bytes()[..40]) || token.len() < 40, "a token is kept");
+
+    // Switched off, it answers nothing.
+    assert_eq!(said(h.koval(&Dir::new(), port, "bob", &["admin", "plugin", "disable", &digest, "--json"])).0, Some(0));
+    assert_eq!(call("eva", &["doctor", "report", &job]).0, Some(7));
 }
 
 /// A command of root, without a terminal. Its exit code and all it said.
