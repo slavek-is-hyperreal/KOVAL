@@ -472,7 +472,9 @@ fn assembly_that_names_it() {
         // `lea x@GOTPCREL` keeps the linker from removing the slot.
         // What is added to it later is out of sight.
         let add = if name == "biased" { "if (argc > 3) ((fn *)((char *)fetch() + 8))(a);" } else { call };
-        refused_in(name, &with_have(&asm, add), codes, false, &[PIE]);
+        // With lazy binding the GOT has two parts.
+        let lazy: &[&str] = &["-fPIE", "-pie", "-Wl,-z,lazy"];
+        refused_in(name, &with_have(&asm, add), codes, false, &[PIE, lazy]);
     }
 }
 

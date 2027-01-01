@@ -745,11 +745,12 @@ impl Solver<'_> {
     /// Every use of a slot of the GOT is a plain load of it, which the
     /// collector notes as a use of the address it holds.
     fn plain_slot(&self, at: u64, words: &[Word], computed: &Computed) -> bool {
-        let elf = &self.file.elf;
-        let Some(s) = elf.sections.iter().find(|s| s.addr <= at && at - s.addr < s.size as u64) else {
+        // All its parts as one: the address by which code finds the GOT stands
+        // between two of them, and leads to slots on both sides.
+        let parts = || self.file.elf.sections.iter().filter(|s| s.name.starts_with(".got") && s.size > 0);
+        let (Some(lo), Some(hi)) = (parts().map(|s| s.addr).min(), parts().map(|s| s.addr + s.size as u64).max()) else {
             return false;
         };
-        let (lo, hi) = (s.addr, s.addr + s.size as u64);
         let named = &self.seen.named;
         let reach = u64::from(u8::MAX);
         let uses = range(named, lo.saturating_sub(reach), hi);
