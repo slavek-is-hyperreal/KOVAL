@@ -208,6 +208,30 @@ impl AtPanel {
         s
     }
 
+    /// Somebody who has no role here signs in, and has one screen.
+    fn knock(&self, h: &Host, session: u64, person: &str) -> Page {
+        *h.provider.at_the_door.lock().unwrap() = person.into();
+        self.event(session, "login", &json!({}));
+        let s = self.until(session, "the screen for asking", |s| s.get("authed") == Some(&json!(true)));
+        assert_eq!((&s["screen"], &s["who"], &s["x_view"]), (&json!("asking"), &json!(""), &json!("on")), "{}", filled(&s));
+        says(&s, "x_text", &format!("Your number: {person}"));
+        s
+    }
+
+    /// An administrator makes an invitation. Gives its password.
+    fn invite(&self, session: u64, label: &str) -> String {
+        self.press(session, "server", &[]);
+        self.press(session, "x_pick:access", &[]);
+        self.press(session, "x_invitations", &[]);
+        self.press(session, "x_invite_new", &[]);
+        let s = self.press(session, "x_make", &[("x_label", label)]);
+        let password = s["x_big"].as_str().unwrap().to_string();
+        assert_eq!(password.len(), 23, "{}", filled(&s));
+        let s = self.press(session, "x_back", &[]);
+        assert!(s["x_rows"].to_string().contains(label) && !filled(&s).contains(&password), "{}", filled(&s));
+        password
+    }
+
     /// Reads to the last page. Gives that one, with the text of all.
     fn read_on(&self, session: u64) -> Page {
         let mut s = self.now(session);
@@ -505,4 +529,110 @@ fn a_restart_closes_the_part_and_a_wrong_key_opens_nothing() {
     let s = other.press(1, "x_seen", &[]);
     says(&s, "x_note", "On your computer: koval unlock, then koval admin notices");
     assert!(!can(&s, "open"), "{s:?}");
+}
+
+/// From an invitation to somebody who works here: the panel, `koval`, and the
+/// two ways in which a role is given, neither of them by KOVAL.
+#[test]
+fn somebody_without_a_role_asks_and_gets_in() {
+    let (h, home) = (Host::new(), Dir::new());
+    let server = h.start(&[]);
+    let port = server.port;
+    let p = h.panel(port, None);
+    let s = p.sign_in(&h, 1, "ada");
+    assert_eq!(s["att"], json!([]), "nobody asks");
+    let password = p.invite(1, "for Eve");
+
+    // One screen, and no other door: these are on no page of hers, and are sent all the same.
+    p.knock(&h, 2, "new-eve");
+    for action in ["builds", "webhooks", "computers", "guard", "mylog", "access", "att:acts"] {
+        let s = p.event(2, action, &json!({}));
+        assert_eq!((&s["screen"], &s["error"]), (&json!("asking"), &json!("")), "{action}");
+    }
+    let s = p.press(2, "x_send", &[("x_invite", "WRONG-WRONG-WRONG-WRONG")]);
+    says(&s, "x_bad", "not valid");
+    assert_eq!(s["x_invite"], "");
+    // As people type it.
+    let s = p.press(2, "x_send", &[("x_invite", &password.to_lowercase().replace('-', " "))]);
+    says(&s, "x_note", "request is made");
+    says(&s, "x_text", "waits for the administrators");
+    assert!(!can(&s, "f_invite"));
+    // Used up, also for somebody else.
+    p.knock(&h, 3, "new-ivan");
+    says(&p.press(3, "x_send", &[("x_invite", &password)]), "x_bad", "not valid");
+
+    // The same in `koval`: the number, a role that is missing, and a request.
+    let run = |person: &str, args: &[&str]| said(h.koval(&home, port, person, args));
+    let (exit, v) = run("new-ivan", &["access", "--json"]);
+    assert!(exit == Some(0) && v["number"] == "new-ivan" && v["has_role"] == false && v["waiting_since"].is_null(), "{v}");
+    let (exit, v) = run("new-ivan", &["job", "list"]);
+    assert!(exit == Some(6) && v.as_str().unwrap().contains("koval access"), "{v}");
+    let (exit, v) = run("ada", &["admin", "access", "invite", "--label", "for Ivan", "--json"]);
+    assert_eq!(exit, Some(0), "{v}");
+    let second = v["password"].as_str().unwrap().to_string();
+    let (exit, seen) = on_a_terminal(h.koval(&home, port, "new-ivan", &["access", "request"]), &[("Invitation password:", &second)]);
+    assert!(exit == Some(0) && seen.contains("Your number here: new-ivan") && seen.contains("waits for the administrators"), "{seen}");
+    // Before a password is typed.
+    let (exit, seen) = on_a_terminal(h.koval(&home, port, "new-ivan", &["access", "request"]), &[]);
+    assert!(exit != Some(0) && seen.contains("waits for the administrators already") && !seen.contains("Invitation password:"), "{seen}");
+
+    // Ada sees both, and the line for the role file as it has to stand there.
+    p.press(1, "server", &[]);
+    let s = p.press(1, "x_pick:access", &[]);
+    assert_eq!(s["x_rows"].as_array().unwrap().len(), 2, "{}", filled(&s));
+    let row = s["x_rows"].as_array().unwrap().iter().find(|r| r.to_string().contains("new-eve")).unwrap();
+    let s = p.press(1, &format!("x_pick:{}", row["id"].as_str().unwrap()), &[]);
+    let text = s["x_text"].as_str().unwrap();
+    says(&s, "x_text", "KOVAL gives no role by itself");
+    let mut entry: Value = serde_json::from_str(&text[text.find('{').unwrap()..=text.find('}').unwrap()]).unwrap();
+    assert_eq!((&entry["subject"], &entry["koval_roles"]), (&json!("new-eve"), &json!([])));
+    // `koval` has the same line; the first screen says that somebody asks.
+    let (_, v) = run("ada", &["admin", "access", "requests", "--json"]);
+    let line = v["requests"].as_array().unwrap().iter().find(|r| r["subject"] == "new-eve").unwrap();
+    assert_eq!(serde_json::from_str::<Value>(line["role_entry"].as_str().unwrap()).unwrap(), entry);
+    assert!(line.get("name").is_none(), "{v}");
+    let ivans = v["requests"].as_array().unwrap().iter().find(|r| r["subject"] == "new-ivan").unwrap()["id"].to_string();
+    p.press(1, "x_back", &[]);
+    p.press(1, "server", &[]);
+    let s = p.press(1, "builds", &[]);
+    assert!(s["att"].to_string().contains("ask for a role here: 2"), "{}", s["att"]);
+
+    // The provider gives Ivan a role. It stands in his next token, and the panel fetches that.
+    says(&p.press(3, "x_again", &[]), "x_text", "waits for the administrators");
+    h.provider.given.lock().unwrap().push("new-ivan".into());
+    let s = p.press(3, "x_again", &[]);
+    assert_eq!((&s["screen"], &s["who"], &s["x_view"]), (&json!("builds"), &json!("new-ivan"), &json!("")), "{}", filled(&s));
+    // His request has closed by itself.
+    let (exit, v) = run("ada", &["admin", "access", "close", &ivans, "--json"]);
+    assert_eq!(exit, Some(7), "{v}");
+
+    // No password was sent to a page but the one time to her who made it, and none is kept.
+    assert_eq!(p.sent.lock().unwrap().matches(&password).count(), 1);
+    let kept = h.all_it_keeps();
+    for secret in [&password, &password.replace('-', ""), &second] {
+        assert!(!kept.windows(secret.len()).any(|w| w == secret.as_bytes()));
+    }
+
+    if !may_be_root() {
+        return eprintln!("skipped from the role file on: no user namespaces, and the file must be root's");
+    }
+    // Root writes a role into that very line, and loads the file.
+    entry["koval_roles"] = json!(["koval-build"]);
+    let place = json!({"ceiling": ["koval-admin"], "protected_place": true});
+    let roles = json!({"schema": 1, "providers": [{"issuer": h.provider.issuer, "audience": "koval-api", "map": [{"provider_role": "koval-admin", "koval_roles": ["koval-admin"]}], "people": [entry], "clients": {"koval-cli": place, "koval-panel": place}}]});
+    let file = h.dir.0.join("roles.json");
+    std::fs::write(&file, roles.to_string()).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+    drop(server);
+    let _server = h.start_for_root(&[("KOVAL_PORT", &port.to_string()), ("KOVAL_ROLE_MAP", file.to_str().unwrap())]);
+    let s = p.press(2, "x_again", &[]);
+    assert_eq!((&s["screen"], &s["who"], &s["is_admin"]), (&json!("builds"), &json!("new-eve"), &json!(false)), "{}", filled(&s));
+    p.press(2, "server", &[]);
+    let s = p.press(2, "x_pick:mylog", &[]);
+    assert_eq!((&s["screen"], &s["ev_mode"], &s["error"]), (&json!("events"), &json!("own"), &json!("")), "{}", filled(&s));
+    p.press(2, "ev_leave", &[]);
+    assert!(!p.now(2)["x_rows"].to_string().contains("\"access\""));
+    p.press(1, "server", &[]);
+    says(&p.press(1, "x_pick:access", &[]), "x_head", "Nobody asks for a role here now");
+    assert_eq!(run("new-eve", &["job", "list", "--json"]).0, Some(0));
 }
