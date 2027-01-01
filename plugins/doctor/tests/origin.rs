@@ -447,8 +447,9 @@ fn assembly_that_names_it() {
         ("invert", known("fetch", "lea base(%rip),%rax\\nnot %rax\\nret"), &["not_complete"]),
         ("rol", known("fetch", "lea base(%rip),%rax\\nrol $8,%rax\\nret"), &["not_complete"]),
         ("flip", known("fetch", "lea base(%rip),%rax\\nbtc $6,%rax\\nret"), &["not_complete"]),
-        ("low-byte", known("fetch", "lea base(%rip),%rax\\nmov $0x40,%al\\nret"), &["not_complete"]),
-        ("bytes", known("fetch", "lea base(%rip),%rax\\nmovzbl %al,%ecx\\nadd $(avx2-base),%ecx\\nmov %cl,%al\\nret"), &["not_complete"]),
+        ("low-byte", known("fetch", "lea base(%rip),%rax\\nmov $0x40,%al\\nmov %rax,%rdx\\nmov %rdx,%rax\\nret"), &["not_complete"]),
+        ("xor-register", known("fetch", "mov $(avx2-base),%ecx\\nlea base(%rip),%rax\\nxor %rcx,%rax\\nret"), &["not_complete"]),
+        ("xor-used", known("fetch", "mov $(avx2-base),%ecx\\nlea base(%rip),%rax\\nxor %rcx,%rax\\nadd %rcx,%rax\\nret"), &["not_complete"]),
         ("in-memory", known("fetch", "lea base(%rip),%rax\\nmovq $(avx2-base),-8(%rsp)\\nadd %rax,-8(%rsp)\\nmov -8(%rsp),%rax\\nret"), &["not_complete"]),
         ("moved", known("fetch", "lea base(%rip),%rcx\\nxor %eax,%eax\\ntest %rcx,%rcx\\ncmovne %rcx,%rax\\nadd $(avx2-base),%rax\\nret"), &["hidden_address"]),
         // Where am I, and the distance from there.
@@ -495,6 +496,22 @@ fn an_address_as_a_number() {
         ("number-indexed", "mov $2,%eax\\nlea base(,%rax,8),%rax\\nret", "not_complete"),
     ] {
         refused_in(name, &with_have(&known("fetch", body), call), &[code], false, &[FIXED]);
+    }
+}
+
+/// What compilers do with the address of a function that is no arithmetic.
+#[test]
+fn harmless_uses_of_a_neighbour() {
+    for (name, body) in [
+        // `a == f && b == g` without a branch.
+        ("use-xor", "lea base(%rip),%rcx\\nxor %rdi,%rcx\\nlea base(%rip),%rdx\\nxor %rsi,%rdx\\nor %rcx,%rdx\\nsete %al\\nmovzbl %al,%eax\\nret"),
+        // The register is dead, and its low byte is a `bool`.
+        ("use-bool", "lea base(%rip),%rax\\nmov %rax,-8(%rsp)\\nmov $1,%al\\nret"),
+        ("use-spill", "lea base(%rip),%rax\\nmov %rax,-8(%rsp)\\nmov $1,%al\\nmov %eax,-16(%rsp)\\nret"),
+        // Two pointers stored at once.
+        ("use-vector", "movsd base@GOTPCREL(%rip),%xmm0\\nmovhpd base@GOTPCREL(%rip),%xmm0\\nmovupd %xmm0,-16(%rsp)\\nret"),
+    ] {
+        proven_in(name, &with_have(&known("fetch", body), "if (argc > 3) puts(fetch() ? \"a\" : \"b\");"), &[PIE]);
     }
 }
 

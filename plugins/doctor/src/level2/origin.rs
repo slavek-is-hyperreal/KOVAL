@@ -123,8 +123,10 @@ fn ends(x: &Instruction) -> bool {
 }
 
 /// Registers that hold an address in code, whole or with their low bits
-/// overwritten: (address, how many bits).
+/// overwritten: (address, how many bits; `MIXED`: compared by `xor`).
 type Held = BTreeMap<Register, (u64, u32)>;
+/// `a ^ address`, which compilers only ask whether it is 0.
+const MIXED: u32 = 99;
 
 /// What an instruction does with the addresses in `Held`.
 #[derive(Default)]
@@ -153,7 +155,11 @@ fn changes(r: Register) -> bool {
 /// compilers do it (an assumption, see the documentation).
 fn to_vector(m: Mnemonic) -> bool {
     use Mnemonic::*;
-    matches!(m, Movq | Movd | Vmovq | Vmovd | Pinsrq | Vpinsrq | Vpbroadcastq | Movhps | Vmovhps | Movddup | Vmovddup)
+    matches!(
+        m,
+        Movq | Movd | Movsd | Movlps | Movlpd | Movhps | Movhpd | Movddup | Pinsrq | Vmovq | Vmovd | Vmovsd | Vmovlps | Vmovlpd
+            | Vmovhps | Vmovhpd | Vmovddup | Vpinsrq | Vpbroadcastq
+    )
 }
 
 /// The instruction that takes the address `to`.
@@ -199,16 +205,18 @@ fn follow(x: &Instruction, held: &mut Held, info: &InstructionInfo) -> Step {
     if same {
         input.clear();
     }
-    let (mut whole, mut part) = (Vec::new(), None);
+    let (mut whole, mut part, mut mixed) = (Vec::new(), None, None);
     for r in input {
         let Some((a, low)) = held.get(&r.full_register()).copied() else { continue };
         let size = r.size() as u32 * 8;
-        let high = matches!(r, Register::AH | Register::BH | Register::CH | Register::DH);
         match (size, low) {
-            (32.., 0) => whole.push((r.full_register(), a)),
-            // What was written there since.
-            (_, 1..) if size <= low && !(high && low < 16) => {}
-            _ => part = Some(a),
+            (64, 0) => whole.push((r.full_register(), a)),
+            // In a file with fixed addresses the low half is all of it.
+            (32, 0) if a >> 32 == 0 => whole.push((r.full_register(), a)),
+            (64, MIXED) if matches!(m, Or | Test | Cmp) => mixed = Some(a),
+            (64, 1..) => part = Some(a),
+            // A piece of an address is no address.
+            _ => {}
         }
     }
     let d = x.op0_register().full_register();
@@ -266,6 +274,7 @@ fn follow(x: &Instruction, held: &mut Held, info: &InstructionInfo) -> Step {
             }
             Inc if value.is_some() => made = Some(cut(a.wrapping_add(1))),
             Dec if value.is_some() => made = Some(cut(a.wrapping_sub(1))),
+            Xor if explicit(0) && explicit(1) => mixed = Some(a),
             // "This or nothing", without a branch.
             And if explicit(0) && explicit(1) && one => kept = Some(a),
             Xchg => {
@@ -298,17 +307,17 @@ fn follow(x: &Instruction, held: &mut Held, info: &InstructionInfo) -> Step {
         if r.size() >= 4 {
             held.remove(&full);
         } else if let Some(h) = held.get_mut(&full) {
-            h.1 = h.1.max(if r.size() == 1 && !matches!(r, Register::AH | Register::BH | Register::CH | Register::DH) { 8 } else { 16 });
+            h.1 = r.size() as u32 * 8;
         }
     }
-    // Partly overwritten, and handed on as it is.
-    use Register::{R8, R9, RAX, RCX, RDI, RDX, RSI};
-    let out: &[Register] = match x.flow_control() {
-        FlowControl::Return => &[RAX, RDX],
-        FlowControl::Call | FlowControl::IndirectCall => &[RDI, RSI, RDX, RCX, R8, R9],
-        _ => &[],
-    };
-    unknown = unknown.or(out.iter().filter_map(|r| held.get(r)).find(|h| h.1 > 0).map(|h| h.0));
+    if let (Some(a), true) = (mixed, explicit(0) && matches!(m, Xor | Or)) {
+        held.insert(d, (a, MIXED));
+    }
+    // Handed on as it is. One that is partly overwritten is most often dead:
+    // its low byte is a `bool` that is returned.
+    if x.flow_control() == FlowControl::Return {
+        unknown = unknown.or(held.get(&Register::RAX).filter(|h| h.1 == MIXED).map(|h| h.0));
+    }
     if let Some(a) = made {
         step.named.push(a);
     }
@@ -1076,9 +1085,13 @@ impl Solver<'_> {
                     continue;
                 }
                 let k = starts.partition_point(|s| s.0 < high.saturating_sub(TABLE));
-                for (to, _) in starts[k..].iter().take_while(|s| s.0 <= high) {
+                for (to, m) in starts[k..].iter().take_while(|s| s.0 <= high) {
                     pairs += 1;
-                    if bases.contains(&to.wrapping_sub(v)) {
+                    let base = to.wrapping_sub(v);
+                    // A part of a function that only jumps lead to: in a jump
+                    // table, if at all, and that has the nearest base.
+                    let far = |m: &usize| !f.entered[*m] && f.consts.partition_point(|c| *c <= base) < f.consts.partition_point(|c| *c <= at);
+                    if bases.contains(&base) && !far(m) {
                         refuse(*to, No::Hidden, at);
                     }
                 }

@@ -345,7 +345,7 @@ proof:
 | code of no known function that reaches or names it | `unknown_code` |
 | a 32-bit offset in the file that gives the address from the offset's own place, from an address that code takes at most 16 KiB before it, or from the start of the file, the GOT or a label that code adds something to; bytes that would be the operand of a `lea` or a branch with this address, where the decoding has another instruction; an address just beside the function; the address of a neighbour and a distance | `hidden_address` |
 | a way in behind the function's start. What the function tests itself does not count then either | `inner_address` |
-| the whole file: the program runs into bytes that do not decode, relocations of an unusual kind, exception tables that cannot be read, code that adds something unknown to the address of a function or asks where it is (`call` to the next instruction), a followed flag whose address stands in data or in bytes that are not decoded, or that is set by code that can be entered behind its test | `not_complete` |
+| the whole file: the program runs into bytes that do not decode, relocations of an unusual kind, exception tables that cannot be read, code that computes with the address of a function in a way whose result is not known, also with a part of the register, or that asks where it is (`call` to the next instruction); a followed flag that another module can find by name, whose address stands in data or in bytes that are not decoded, or that is set by code that can be entered behind its test | `not_complete` |
 
 Numbers in data can look like an offset by chance. Then a proof is lost, and
 nothing else.
@@ -358,9 +358,13 @@ are themselves in a heap object.
 What it assumes, beside the assumptions of the first proof: a program does not
 get addresses of its own code from outside (by reading its file, its memory map
 or an input); it does not compute the address of one function from the address
-of another through memory or across a jump (such arithmetic is followed in a
-straight line only), or from a base that lies further away than the table says,
-nor the address of a flag from an offset; bytes that are not decoded do not hold
+of another through memory, in vector registers or across a jump (such
+arithmetic is followed in a straight line only), or from a base that lies
+further away than the table says, nor the address of a flag from an offset; `and`
+of two registers means "this address or 0" and `xor` with `or` and a test a
+comparison, as compilers write them without a branch; an address is not taken
+apart and put together again, and one whose low byte was overwritten before a
+`ret` or a call is not meant; a table of offsets ends where code names the next address; bytes that are not decoded do not hold
 a short jump (one byte of distance) into a function, or a way into its middle; it is not moved to a lesser processor while it runs, and all cores can do
 the same.
 
