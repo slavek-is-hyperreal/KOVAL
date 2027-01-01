@@ -367,7 +367,10 @@ What it assumes, beside the assumptions of the first proof:
   low byte was overwritten before a `ret` or a call is dead. An address is not
   taken apart and put together again.
 - Offsets lie at most 16 KiB behind their base, a table of them ends where code
-  names the next address, and none leads to a flag.
+  names the next address, and none leads to a flag or into the middle of an
+  instruction.
+- From the GOT's entries for thread-local data, whose address is given to the
+  loader, code does not go on to another entry.
 - Bytes that are not decoded do not hold a short jump (one byte of distance)
   into a function, or a way into its middle.
 - The program is not moved to a lesser processor while it runs, and all cores

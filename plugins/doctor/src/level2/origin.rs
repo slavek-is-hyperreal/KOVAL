@@ -167,7 +167,10 @@ fn taken(x: &Instruction, to: u64, held: &mut Held, info: &InstructionInfo) -> S
     use Mnemonic::*;
     let register = x.op0_kind() == OpKind::Register;
     let plain = x.memory_index() == Register::None && matches!(x.memory_base(), Register::None | Register::RIP);
+    // Added to what is in memory.
+    let memory = (0..x.op_count()).any(|i| x.op_kind(i) == OpKind::Memory && info.op_access(i) == OpAccess::ReadWrite);
     match x.mnemonic() {
+        _ if memory => return Step { unknown: true, from: Some(to), ..Step::default() },
         Lea if plain => drop(held.insert(x.op0_register().full_register(), (to, 0))),
         Mov if register => drop(held.insert(x.op0_register().full_register(), (to, 0))),
         m if register && m != Lea && x.condition_code() != ConditionCode::None => {
@@ -178,9 +181,7 @@ fn taken(x: &Instruction, to: u64, held: &mut Held, info: &InstructionInfo) -> S
         m if m != Lea && !plain => {}
         // Compared, pushed, stored, jumped to.
         Mov => {}
-        _ if info.used_registers().iter().any(|u| writes(u.access()) && changes(u.register()))
-            || (0..x.op_count()).any(|i| x.op_kind(i) == OpKind::Memory && !plain && info.op_access(i) == OpAccess::ReadWrite) =>
-        {
+        _ if info.used_registers().iter().any(|u| writes(u.access()) && changes(u.register())) => {
             return Step { unknown: true, from: Some(to), ..Step::default() };
         }
         _ => {}
@@ -190,7 +191,7 @@ fn taken(x: &Instruction, to: u64, held: &mut Held, info: &InstructionInfo) -> S
 
 /// One more instruction. Only what is listed here keeps an address as it is,
 /// or makes one that is known; every other use of it makes an unknown one.
-fn follow(x: &Instruction, held: &mut Held, info: &InstructionInfo) -> Step {
+fn follow(x: &Instruction, held: &mut Held, info: &InstructionInfo, fixed: bool) -> Step {
     use Mnemonic::*;
     let mut step = Step::default();
     let m = x.mnemonic();
@@ -209,12 +210,12 @@ fn follow(x: &Instruction, held: &mut Held, info: &InstructionInfo) -> Step {
     for r in input {
         let Some((a, low)) = held.get(&r.full_register()).copied() else { continue };
         let size = r.size() as u32 * 8;
-        match (size, low) {
-            (64, 0) => whole.push((r.full_register(), a)),
-            // In a file with fixed addresses the low half is all of it.
-            (32, 0) if a >> 32 == 0 => whole.push((r.full_register(), a)),
-            (64, MIXED) if matches!(m, Or | Test | Cmp) => mixed = Some(a),
-            (64, 1..) => part = Some(a),
+        // In a file with fixed addresses the low half is all of it.
+        let all = size == 64 || size == 32 && fixed;
+        match low {
+            0 if all => whole.push((r.full_register(), a)),
+            MIXED if all && matches!(m, Or | Test | Cmp) => mixed = Some(a),
+            1.. if all => part = Some(a),
             // A piece of an address is no address.
             _ => {}
         }
@@ -315,9 +316,13 @@ fn follow(x: &Instruction, held: &mut Held, info: &InstructionInfo) -> Step {
     }
     // Handed on as it is. One that is partly overwritten is most often dead:
     // its low byte is a `bool` that is returned.
-    if x.flow_control() == FlowControl::Return {
-        unknown = unknown.or(held.get(&Register::RAX).filter(|h| h.1 == MIXED).map(|h| h.0));
-    }
+    use Register::{R8, R9, RAX, RCX, RDI, RDX, RSI};
+    let out: &[Register] = match x.flow_control() {
+        FlowControl::Return => &[RAX],
+        FlowControl::Call | FlowControl::IndirectCall => &[RDI, RSI, RDX, RCX, R8, R9],
+        _ => &[],
+    };
+    unknown = unknown.or(out.iter().filter_map(|r| held.get(r)).find(|h| h.1 == MIXED).map(|h| h.0));
     if let Some(a) = made {
         step.named.push(a);
     }
@@ -960,7 +965,7 @@ impl Solver<'_> {
                     }
                     taken(&x, r.to, &mut held, info.info(&x))
                 } else {
-                    follow(&x, &mut held, info.info(&x))
+                    follow(&x, &mut held, info.info(&x), f.elf.etype == 2)
                 };
                 for a in result.named {
                     match f.image.region(a) {
@@ -1157,7 +1162,7 @@ impl Solver<'_> {
                     }
                     pairs += 1;
                     let other = f.func_at(to).map(|m| f.unit_of[m]).filter(|u| Some(*u) != from && used.contains(u));
-                    // As in the first proof: an entry leads to an instruction.
+                    // An entry leads to an instruction, or is none.
                     if other.is_some_and(|u| f.unit(u).index(to).is_some()) {
                         refuse(to, No::Inner, at);
                     }

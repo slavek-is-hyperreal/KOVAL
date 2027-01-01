@@ -449,6 +449,7 @@ fn assembly_that_names_it() {
         ("flip", known("fetch", "lea base(%rip),%rax\\nbtc $6,%rax\\nret"), &["not_complete"]),
         ("low-byte", known("fetch", "lea base(%rip),%rax\\nmov $0x40,%al\\nmov %rax,%rdx\\nmov %rdx,%rax\\nret"), &["not_complete"]),
         ("xor-register", known("fetch", "mov $(avx2-base),%ecx\\nlea base(%rip),%rax\\nxor %rcx,%rax\\nret"), &["not_complete"]),
+        ("xor-passed", known("fetch", "push %rbx\\nmov $(avx2-base),%ecx\\nlea base(%rip),%rdi\\nxor %rcx,%rdi\\ncall pass\\npop %rbx\\nret") + "__attribute__((used, noinline)) static void *pass(long x) { return (void *)x; }\n", &["not_complete"]),
         ("xor-used", known("fetch", "mov $(avx2-base),%ecx\\nlea base(%rip),%rax\\nxor %rcx,%rax\\nadd %rcx,%rax\\nret"), &["not_complete"]),
         ("in-memory", known("fetch", "lea base(%rip),%rax\\nmovq $(avx2-base),-8(%rsp)\\nadd %rax,-8(%rsp)\\nmov -8(%rsp),%rax\\nret"), &["not_complete"]),
         ("moved", known("fetch", "lea base(%rip),%rcx\\nxor %eax,%eax\\ntest %rcx,%rcx\\ncmovne %rcx,%rax\\nadd $(avx2-base),%rax\\nret"), &["hidden_address"]),
@@ -495,6 +496,10 @@ fn an_address_as_a_number() {
         ("number-pushed", "pushq $avx2\\npop %rax\\nret", "named_untested"),
         ("number-stored", "movq $avx2,-8(%rsp)\\nmov -8(%rsp),%rax\\nret", "named_untested"),
         ("number-added", "mov $16,%eax\\nadd $base,%rax\\nret", "not_complete"),
+        // 32 bits are a whole address here.
+        ("number-byte", "mov $base,%eax\\nmov $0x40,%al\\nmov %eax,%edx\\nmov %edx,%eax\\nret", "not_complete"),
+        ("number-xor", "mov $(avx2-base),%ecx\\nmov $base,%eax\\nxor %ecx,%eax\\nadd %ecx,%eax\\nret", "not_complete"),
+        ("number-in-memory", "movq $(avx2-base),-8(%rsp)\\naddq $base,-8(%rsp)\\nmov -8(%rsp),%rax\\nret", "not_complete"),
         ("number-indexed", "mov $2,%eax\\nlea base(,%rax,8),%rax\\nret", "not_complete"),
     ] {
         refused_in(name, &with_have(&known("fetch", body), call), &[code], false, &[FIXED]);
