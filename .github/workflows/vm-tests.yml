@@ -222,6 +222,10 @@ jobs:
             echo "KOVAL_FC_ROOTFS=$r"
             echo "KOVAL_FC_ROOTFS_C=$c"
           } >> "$GITHUB_ENV"
+      # For the block of the tests; without it CMake is not tried with a block.
+      - name: A real ninja
+        if: matrix.group == 'blocks'
+        run: sudo apt-get install -y -q --no-install-recommends ninja-build
       - name: Run the group
         run: |
           scripts/ci-vm-images.sh host

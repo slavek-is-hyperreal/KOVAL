@@ -256,10 +256,16 @@ impl Builds {
         let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
         let (meson, nasm) = (format!("file:{}", tests.join("stand-in-meson").display()), format!("file:{}", tests.join("stand-in-nasm").display()));
         // A real ninja where this computer has one, which then also serves CMake.
-        let ninja = if Path::new("/usr/bin/ninja").is_file() { "file:/usr/bin/ninja" } else { "#!/bin/sh\necho 'stand-in ninja' >&2\nexit 1\n" };
+        let ninja = if real_ninja() { "file:/usr/bin/ninja" } else { "#!/bin/sh\necho 'stand-in ninja' >&2\nexit 1\n" };
         let file = self.made_block("meson", &[("usr/bin/meson", &meson), ("usr/bin/nasm", &nasm), ("usr/bin/ninja", ninja)]);
         (file, false)
     }
+}
+
+/// Whether this computer has a ninja for the block. KOVAL_TEST_STAND_IN_NINJA:
+/// as if it had none.
+fn real_ninja() -> bool {
+    std::env::var_os("KOVAL_TEST_STAND_IN_NINJA").is_none() && Path::new("/usr/bin/ninja").is_file()
 }
 
 fn sha256(file: &Path) -> String {
@@ -314,7 +320,7 @@ fn a_real_vm_builds_with_a_block() {
         eprintln!("[{name}] {}", want.trim());
     }
     // CMake with the same block: its generator is then ninja.
-    let ninja = real || Path::new("/usr/bin/ninja").is_file();
+    let ninja = real || real_ninja();
     if ninja {
         let mut cmake = fixture("cmake-simd");
         cmake.push(("koval.toml".into(), "[image]\nblocks = [\"meson\"]\n".into()));

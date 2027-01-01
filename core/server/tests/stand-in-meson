@@ -75,7 +75,8 @@ def main():
         _, jobs = need(args, "-j", None)
         if args:
             die("more arguments")
-        if shutil.which("ninja") and not os.environ.get("STAND_IN_WITHOUT_NINJA"):
+        # A ninja that is a stand-in itself does not even say its version.
+        if shutil.which("ninja") and not os.environ.get("STAND_IN_WITHOUT_NINJA") and subprocess.run(["ninja", "--version"], capture_output=True).returncode == 0:
             return subprocess.run(["ninja", "-C", build, "-j", jobs, "-v"], check=True)
         for c in plan["commands"]:
             subprocess.run(c, cwd=build, check=True)
