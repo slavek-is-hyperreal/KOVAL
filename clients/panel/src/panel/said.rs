@@ -38,6 +38,8 @@ pub(super) struct State {
     asking: usize,
     picked: Option<Address>,
     answer: Option<Value>,
+    /// Entries of the list that stood on the pages before.
+    before: u64,
     pages: Pages,
 }
 
@@ -81,11 +83,18 @@ fn unfold(name: &str, v: &Value, deep: usize, out: &mut Vec<String>) {
     }
 }
 
-fn words(answer: &Value, l: In) -> String {
+/// `before`: so many entries stood on the pages before.
+fn words(answer: &Value, before: u64, l: In) -> String {
     let mut out = Vec::new();
     match answer["items"].as_array() {
         Some(list) if list.is_empty() => out.push(l.say(text!("(an empty list)"))),
-        Some(list) => list.iter().for_each(|v| unfold("", v, 0, &mut out)),
+        Some(list) => list.iter().zip(before + 1..).for_each(|(v, n)| match v {
+            Value::Object(o) => {
+                out.push(format!("{n}."));
+                o.iter().for_each(|(k, v)| unfold(k, v, 1, &mut out));
+            }
+            v => unfold(&format!("{n}"), v, 0, &mut out),
+        }),
         None => unfold("", &answer["value"], 0, &mut out),
     }
     out.join("\n")
@@ -157,7 +166,7 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
 impl State {
     pub fn again(&mut self, l: In) {
         if let Some(v) = &self.answer {
-            self.pages = Pages::new(&words(v, l), LINES);
+            self.pages = Pages::new(&words(v, self.before, l), LINES);
         }
     }
 }
@@ -218,7 +227,7 @@ impl Panel {
         let q = PluginQuestion { after, ..PluginQuestion::default() };
         let got = self.ask(s, move |c| c.call_plugin(others, &p.method, &p.path, &q)).await;
         self.answered(s, nav, got, |a, v, l| {
-            a.answer = Some(v);
+            (a.answer, a.before) = (Some(v), after.unwrap_or(0));
             a.again(l);
         })
     }

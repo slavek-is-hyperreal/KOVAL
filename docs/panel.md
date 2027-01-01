@@ -40,6 +40,7 @@ Rules (from [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server)), and wh
   design: an install code and an invitation password are shown to the person who made them, and leave the page on every way off that screen.
 - The panel's log lines carry no token and no secret.
 - An unknown session is logged out; there is no fallback to another session.
+- Pushes to one session go one after the other, each to its end, and an answer waits for the one before: no line of a log lands on the screen after it.
 - A `404` from OxiTerm on a push means the session is gone: its login is dropped; a signed-in
   session is also revoked at the identity provider.
 - Somebody without a role has one screen: the panel looks at that before every press, whatever the page sends, and until KOVAL

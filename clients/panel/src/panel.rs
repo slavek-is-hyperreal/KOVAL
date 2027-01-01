@@ -72,7 +72,7 @@ impl Config {
 pub struct Panel {
     pub cfg: Config,
     pub koval: Koval,
-    pub oxiterm: Oxiterm,
+    pub oxiterm: Arc<Oxiterm>,
     /// What proves to KOVAL that a request comes from this panel.
     key: Option<Arc<dyn approve::PanelKey>>,
     sessions: Mutex<HashMap<u64, Arc<Session>>>,
@@ -166,6 +166,8 @@ struct Session {
     /// Serialises token refreshes: a provider may take each refresh token
     /// only once, so two refreshes with the same one would end the login.
     refresh: Arc<tokio::sync::Mutex<()>>,
+    /// Held while a push is on its way.
+    pushing: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Deserialize)]
@@ -220,7 +222,7 @@ pub(crate) fn logged_out(error: &str) -> Patch {
 
 impl Panel {
     pub fn with_key(cfg: Config, koval: Koval, oxiterm: Oxiterm, key: Option<Arc<dyn approve::PanelKey>>) -> Arc<Self> {
-        Arc::new(Panel { cfg, koval, oxiterm, key, sessions: Mutex::default(), links: Mutex::default() })
+        Arc::new(Panel { cfg, koval, oxiterm: Arc::new(oxiterm), key, sessions: Mutex::default(), links: Mutex::default() })
     }
 
     fn get(&self, id: u64) -> Option<Arc<Session>> {
@@ -238,7 +240,7 @@ impl Panel {
             return None;
         }
         let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, facts: None, nav: 0, account: Default::default(), guard: Default::default(), outside: false, asking: Default::default(), access: Default::default(), allowed: Default::default(), others: Default::default(), said: Default::default(), who: String::new(), asks: false, screen: String::new(), acts: Default::default(), approve: Default::default(), root: Default::default(), notices: Default::default(), plugins: Default::default(), computers: Default::default(), report: Default::default(), task: Task::default() };
-        let s = Arc::new(Session { id, inner: Arc::new(Mutex::new(inner)), refresh: Default::default() });
+        let s = Arc::new(Session { id, inner: Arc::new(Mutex::new(inner)), refresh: Default::default(), pushing: Default::default() });
         all.insert(id, s.clone());
         Some(s)
     }
@@ -278,7 +280,12 @@ impl Panel {
     /// Answers one click. `None`: nothing to change on the screen.
     pub async fn event(self: &Arc<Self>, ev: Event) -> Option<Patch> {
         let session = ev.session_id;
+        let before = self.get(session);
         let p = self.answer(ev).await?;
+        // What was on its way to the screen of before comes first.
+        if let Some(s) = before {
+            drop(s.pushing.lock().await);
+        }
         if let (Some(s), Some(name)) = (self.get(session), p.get("screen").and_then(|v| v.as_str())) {
             s.inner.lock().unwrap().screen = name.to_string();
         }
@@ -661,11 +668,24 @@ impl Panel {
             self.logout(s.id);
             return false;
         }
-        if !self.oxiterm.push(s.id, p).await {
+        if !self.send(s, p).await {
             self.logout(s.id);
             return false;
         }
         true
+    }
+
+    /// One push after the other, and each to its end, also when its task is
+    /// stopped: else a line of a log could land on the screen that came after it.
+    async fn send(&self, s: &Session, p: &Patch) -> bool {
+        let turn = s.pushing.clone().lock_owned().await;
+        let (oxiterm, id, p) = (self.oxiterm.clone(), s.id, p.clone());
+        let sent = tokio::spawn(async move {
+            let alive = oxiterm.push(id, &p).await;
+            drop(turn);
+            alive
+        });
+        sent.await.unwrap_or(true)
     }
 
     async fn follow_list(self: Arc<Self>, s: Arc<Session>) {

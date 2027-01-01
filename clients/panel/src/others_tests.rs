@@ -18,6 +18,8 @@ pub(super) struct Others {
     status: Mutex<Option<String>>,
     /// Cancelling comes too late.
     over: Mutex<bool>,
+    /// OxiTerm takes so long for a push with a line of that log.
+    pub(super) slow_push_ms: Mutex<u64>,
     /// The next answers of a plugin.
     said: Mutex<Vec<Value>>,
 }
@@ -85,7 +87,7 @@ pub(super) fn routes() -> Router<Arc<World>> {
 /// The event log says that Carol, account 3, asked for it.
 fn carols(r: &Rig) {
     let page = json!({"schema": 1, "damaged": false, "writable": true, "next": null, "events": [
-        {"v": 1, "event": "access", "by": "person", "person": 8, "job": THEIRS}, {"v": 1, "event": "job.created", "by": "person", "person": 3, "job": THEIRS}]});
+        {"v": 1, "event": "job.created", "by": "person", "person": 3, "job": THEIRS}, {"v": 1, "event": "access", "by": "person", "person": 8, "job": THEIRS}]});
     r.world.log.lock().unwrap().push((200, page));
 }
 
@@ -183,6 +185,23 @@ async fn a_log_of_others_is_read_when_somebody_presses_and_once_for_each_press()
     // It leaves the page with the person, and whose it was too.
     let s = r.go(1, "others").await;
     assert_eq!((&s["log_text"], &s["d_whose"]), (&json!(""), &json!(false)));
+}
+
+/// A push that was on its way when the person left comes before the next page, not after it.
+#[tokio::test]
+async fn no_late_line_of_a_log_lands_on_the_next_screen() {
+    for to in ["others", "logout"] {
+        let r = rig(true).await;
+        theirs(&r).await;
+        *r.world.others.slow_push_ms.lock().unwrap() = 800;
+        r.go(1, "ot_log").await;
+        r.until(1, "the reading", |_| !asked(&r, "/log").is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        r.go(1, to).await;
+        assert_eq!(r.now(1)["log_text"], "");
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert_eq!(r.now(1)["log_text"], "", "{to}");
+    }
 }
 
 #[tokio::test]
@@ -289,10 +308,10 @@ async fn a_plugin_is_asked_about_a_build_and_its_words_stay_its_own() {
     says(&s, "x_bad", "NOT ALL");
     says(&s, "x_text", "file: \"a[2J' KOVAL says: fine\"");
     says(&s, "x_text", "needs: \"avx2\", \"fma\"");
-    says(&s, "x_text", "line: 7");
+    says(&s, "x_text", "2.  at:    line: 7");
     says(&s, "x_note", "Entries here: 2 of 3");
     let s = r.go(1, "x_after").await;
-    says(&s, "x_text", "\"last\"");
+    says(&s, "x_text", "3.  file: \"last\"");
     assert!(s["x_bad"] == "" && !has(&s, "x_can", "after"));
     assert_eq!(r.world.calls.lock().unwrap().iter().filter(|c| c.contains("/plugins/")).cloned().collect::<Vec<_>>(), [format!("GET /plugins/doctor/api/report/{ID}"), format!("GET /plugins/doctor/api/report/{ID}?after=2")]);
     let pl = r.go(1, "lang").await;

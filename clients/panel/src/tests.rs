@@ -355,8 +355,14 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
             if *w.refuse_push.lock().unwrap() { return StatusCode::INTERNAL_SERVER_ERROR; }
             assert!(body.len() <= 64 * 1024, "OxiTerm takes 64 KiB: {}", body.len());
             assert!(serde_json::from_str::<Patch>(&body).unwrap().len() <= 100, "OxiTerm ignores more than 100 keys");
-            w.sent.lock().unwrap().push_str(&body);
-            w.screens.lock().unwrap().entry(id).or_default().extend(serde_json::from_str::<Patch>(&body).unwrap());
+            let ms = if body.contains("their ") { *w.others.slow_push_ms.lock().unwrap() } else { 0 };
+            let take = async move {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                w.sent.lock().unwrap().push_str(&body);
+                w.screens.lock().unwrap().entry(id).or_default().extend(serde_json::from_str::<Patch>(&body).unwrap());
+            };
+            // What has come is taken, also when the sender has hung up.
+            if ms > 0 { tokio::spawn(take).await.unwrap() } else { take.await }
             StatusCode::OK
         }))
         .with_state(world.clone());
