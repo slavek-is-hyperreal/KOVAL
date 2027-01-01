@@ -126,10 +126,10 @@ impl Guard {
         let new = Database::refreshed(before.as_ref().as_ref().ok(), dir, &Limits::compared());
         match (&*before, &new) {
             (Ok(old), Ok(db)) if old.revision == db.revision => {}
-            (_, Ok(db)) => eprintln!("Guard: advisories of {} loaded: {:?}", db.fetched_at, db.ecosystems),
+            (_, Ok(db)) => tracing::info!("Guard: advisories of {} loaded: {:?}", db.fetched_at, db.ecosystems),
             // The words go to the server's own log: they name folders.
             (Err(old), Err(e)) if old == e => {}
-            (_, Err(e)) => eprintln!("Guard: no usable copy of the advisories: {}\nGuard: brak użytecznej kopii ostrzeżeń: {}", e.text(), e.text()),
+            (_, Err(e)) => tracing::warn!(pl = format!("Guard: brak użytecznej kopii ostrzeżeń: {}", e.text()), "Guard: no usable copy of the advisories: {}", e.text()),
         }
         *self.loaded.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(new);
         *seen = now;
@@ -431,6 +431,7 @@ fn said(r: &Report, allowed: &[Exception], db: Option<&Database>) -> GuardReport
 /// `koval-server advisories-check <Cargo.lock> <directory>`: a lock file
 /// against a copy, without a server. For KOVAL's own CI. Prints the report as
 /// JSON; 0: nothing refuses, 5: `deny` would refuse, 2: it could not be done.
+#[expect(clippy::print_stdout, clippy::print_stderr, reason = "the answer of a command")]
 pub fn check_lock_command(args: &[String]) -> i32 {
     let [lock, dir] = args else {
         eprintln!("usage: koval-server {CHECK_LOCK} <Cargo.lock> <directory of the advisories>\nużycie: koval-server {CHECK_LOCK} <Cargo.lock> <katalog ostrzeżeń>");

@@ -249,7 +249,7 @@ impl Service {
         }
         let (issuer, subject) = crate::factors::person(tx, person)?;
         let Some(secret) = key.unlock(&phone.secret, &issuer, &subject) else {
-            eprintln!("factor {}: the secret of this phone cannot be read with the key of the server", phone.factor);
+            tracing::error!("factor {}: the secret of this phone cannot be read with the key of the server", phone.factor);
             return Ok(Err(NoProof::Unavailable));
         };
         let now = (self.phones.wall)();

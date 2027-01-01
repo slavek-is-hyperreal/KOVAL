@@ -423,6 +423,24 @@ After an update look at these (`deploy/setup.sh --check` prints them too):
 - `MAX_RUNS` and `MAX_TOTAL_MEM_MIB` of `/etc/koval/jail.conf` limit all VMs together
   ([deployment-firecracker.md](deployment-firecracker.md)); they come with the jail helper (`setup-host.sh`).
 
+## What the server says
+
+`sudo journalctl -u koval` shows the server's messages, `-p warning` only what may need you. `ERROR`: something does not
+work until somebody puts it right, or is lost; `WARN`: look at it when you have time; `INFO`: the rest. A message that exists in Polish has
+it on the line below. `job …:` names the build, with the same number as in the [event log](log.md), which is the record of who did what.
+
+- `KOVAL_MESSAGES_LEVEL` in `/etc/koval/server.env`: `error`, `warn` or `info` (default). There is no `debug`: the server has
+  nothing to say there, and its libraries would write the headers of requests.
+- `KOVAL_MESSAGES_FORMAT`: `text` (default) or `json`, one object on a line with `time`, `level`, `message` and, where there are, `pl` and `job`.
+  The reasons why the server does not start and the report on the role file have their Polish in objects of their own.
+  Another value of either stops the start.
+
+Everything goes to stderr. In the journal a line has no time of its own, elsewhere (a container, a file) it begins with the time in UTC. There are never colours.
+Words of strangers (addresses, names, what `git` or `cargo` said) are in these lines. Each message is one line of at most 4,000 characters, without control
+signs and without a stranger's direction signs (a line with letters written from the right stands between two of ours), and what looks like a secret, or is the password of the mail server, is `[masked:token]`.
+That makes them safe to show, not true: a stranger's word in a line can still claim anything.
+When the program runs out of memory or its stack overflows, the last words come from the system and not from KOVAL.
+
 ## Known vulnerabilities
 
 The installation also starts `koval-advisories.timer`. Every hour it fetches the public lists of known vulnerabilities, as a user

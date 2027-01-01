@@ -302,6 +302,7 @@ fn confirmed(dir: &Path, ids: &[String]) -> Result<(), String> {
 
 /// Tells every administrator, where this is the key folder of the server whose
 /// database is found. A revocation never waits for it, or fails because of it.
+#[expect(clippy::print_stderr, reason = "the answer of a command")]
 fn noted(dir: &Path, ids: &[String]) {
     use koval_lang::text;
     let tell = || -> Result<bool, Box<dyn std::error::Error>> {
@@ -324,6 +325,7 @@ fn noted(dir: &Path, ids: &[String]) {
 
 /// Admin command `server admin provenance-keys <generate|rotate|list|revoke>`.
 /// Prints key ids and the directory, never secret material.
+#[expect(clippy::print_stdout, clippy::print_stderr, reason = "the answer of a command")]
 pub fn admin(args: &[String]) -> i32 {
     let mut dir = keys_dir();
     let mut it = args.iter().skip(1);

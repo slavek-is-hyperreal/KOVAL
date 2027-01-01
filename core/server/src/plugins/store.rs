@@ -223,7 +223,7 @@ impl Store {
             // deleted takes room and nothing else: it stops no import.
             let gone = if entry.file_type()?.is_dir() { remove_tree(&entry.path()) } else { std::fs::remove_file(entry.path()) };
             if let Err(e) = gone {
-                eprintln!("plugin store: {} cannot be deleted, an administrator has to do it: {e}", entry.path().display());
+                tracing::warn!("plugin store: {} cannot be deleted, an administrator has to do it: {e}", entry.path().display());
             }
         }
         Ok(())
@@ -269,7 +269,7 @@ impl Store {
         // Nothing of a refused package stays, and nothing of the files that
         // were replaced. What cannot be deleted now goes with the next import.
         if let Err(e) = self.clean_locked(conn, &lock) {
-            eprintln!("plugin store: {}", e.said().en);
+            tracing::warn!("plugin store: {}", e.said().en);
         }
         done
     }
@@ -417,7 +417,7 @@ impl Drop for Placed<'_> {
         }
         if let Some(old) = &self.old {
             if let Err(e) = std::fs::rename(old, &self.folder).map_err(Refused::from).and_then(|()| self.store.sync()) {
-                eprintln!("plugin store: the files of a plugin could not be put back: {e:?}");
+                tracing::error!("plugin store: the files of a plugin could not be put back: {e:?}");
             }
         }
     }
@@ -541,6 +541,7 @@ fn read_package(file: &File, ask: &Ask) -> Result<Found, Refused> {
 
 /// The child: descriptor number `args[0]` is the package, one [`Ask`] comes on
 /// its input, one answer goes to its output.
+#[expect(clippy::disallowed_methods, reason = "the answer of a helper process")]
 pub fn child_main(args: &[String]) -> i32 {
     use std::os::fd::FromRawFd;
     let Some(fd) = args.first().and_then(|n| n.parse::<i32>().ok()).filter(|n| *n > 2) else { return 2 };
@@ -654,7 +655,7 @@ pub(super) fn in_sandbox(sandbox: &Path, folders: &[(&Path, &str)], files: &[&Fi
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied) => {
-            eprintln!("plugin store: {}: {e}", sandbox.display());
+            tracing::error!("plugin store: {}: {e}", sandbox.display());
             return Err(Refused::NoSandbox);
         }
         Err(e) => return Err(e.into()),
@@ -694,7 +695,7 @@ pub(super) fn in_sandbox(sandbox: &Path, folders: &[(&Path, &str)], files: &[&Fi
     let good = status.is_some_and(|s| s.success()) && answer.len() as u64 <= most;
     if !good {
         let words = koval_plugin_format::text::clean_line(&String::from_utf8_lossy(&said), 300);
-        eprintln!("plugin store: the process in the sandbox ended with {status:?}: {words}");
+        tracing::warn!("plugin store: the process in the sandbox ended with {status:?}: {words}");
         if !can_be_made(sandbox) {
             return Err(Refused::NoSandbox);
         }

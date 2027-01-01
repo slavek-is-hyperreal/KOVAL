@@ -1295,7 +1295,7 @@ pub fn note_outputs(meta_dir: &Path, out_dir: &Path) {
             note.missing = missing_libraries(&dynamic);
             write_note(meta_dir, &note);
         }
-        Err(e) => eprintln!("libraries of the returned files not looked at: {e}"),
+        Err(e) => tracing::warn!("libraries of the returned files not looked at: {e}"),
     }
 }
 

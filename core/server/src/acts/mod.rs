@@ -578,7 +578,7 @@ impl Engine {
                 Ok(()) => {
                     locked(conn).execute("DELETE FROM act_work WHERE id = ?1", [id])?;
                 }
-                Err(e) => eprintln!("{action}: approved and done, but its last step is not finished and is repeated at the next start: {e}\n{action}: zatwierdzone i wykonane, ale ostatni krok nie jest skończony i będzie powtórzony przy następnym starcie: {e}"),
+                Err(e) => tracing::error!(pl = format!("{action}: zatwierdzone i wykonane, ale ostatni krok nie jest skończony i będzie powtórzony przy następnym starcie: {e}"), "{action}: approved and done, but its last step is not finished and is repeated at the next start: {e}"),
             }
         }
         Ok(())
@@ -902,7 +902,7 @@ impl Engine {
         // Forcing this line to disk holds up nobody who needs the database.
         if let Some((begun, done)) = ending {
             if !log.finish(&by(who.id), Some(begun), done) {
-                eprintln!("wish {number}: the event log has no ending for this act; the next start writes it\nżyczenie {number}: dziennik zdarzeń nie ma zakończenia tej czynności; zapisze je następny start");
+                tracing::error!(pl = format!("życzenie {number}: dziennik zdarzeń nie ma zakończenia tej czynności; zapisze je następny start"), "wish {number}: the event log has no ending for this act; the next start writes it");
             }
         }
         #[cfg(test)]
@@ -910,7 +910,7 @@ impl Engine {
         if done? {
             // It is done; what is left is repeated at the next start.
             if let Err(e) = self.finish_work(conn) {
-                eprintln!("acts: {e}");
+                tracing::error!("acts: {e}");
             }
         }
         Ok(())
@@ -1048,7 +1048,7 @@ impl Engine {
                 }
             }
             // An error of COMMIT does not always mean that nothing was kept.
-            eprintln!("{action} ({which}): done, though the database reported: {why}\n{action} ({which}): wykonane, choć baza danych zgłosiła: {why}");
+            tracing::warn!(pl = format!("{action} ({which}): wykonane, choć baza danych zgłosiła: {why}"), "{action} ({which}): done, though the database reported: {why}");
         }
         #[cfg(test)]
         self.cut_at(Cut::AfterCommit)?;
@@ -1083,7 +1083,7 @@ impl Engine {
     /// transaction that should have said so is gone.
     #[allow(clippy::too_many_arguments)]
     fn undone(&self, conn: &Connection, action: &str, record: &Record, begun: Option<Begun>, why: &str, marked: bool, ending: &mut Option<(Begun, bool)>) -> No {
-        eprintln!("{action} ({record}): not done: {why}\n{action} ({record}): nie wykonano: {why}");
+        tracing::error!(pl = format!("{action} ({record}): nie wykonano: {why}"), "{action} ({record}): not done: {why}");
         if !marked && record.failed(conn).is_err() {
             self.give_up(record);
         }
@@ -1208,7 +1208,7 @@ fn stopped(s: Stop) -> No {
 /// The change is committed: whatever happens here, it stays done.
 fn run(at_once: AtOnce, conn: &Connection, act: &str) {
     if catch_unwind(AssertUnwindSafe(|| at_once(conn))).is_err() {
-        eprintln!("{act}: done, but what should follow at once panicked\n{act}: wykonane, ale to, co miało nastąpić od razu, zakończyło się paniką");
+        tracing::error!(pl = format!("{act}: wykonane, ale to, co miało nastąpić od razu, zakończyło się paniką"), "{act}: done, but what should follow at once panicked");
     }
 }
 

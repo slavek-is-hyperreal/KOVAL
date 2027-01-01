@@ -3,12 +3,11 @@
 //! `git` is a stand-in that checks out one project with a vulnerable crate.
 
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const PROJECT: &str = "https://93.184.216.34/app";
@@ -67,20 +66,20 @@ impl Server {
             .env("KOVAL_BIND", "127.0.0.1")
             .env("KOVAL_PORT", "0")
             .env("KOVAL_OIDC_ISSUER", "http://127.0.0.1:1/realms/koval")
-            .stdout(Stdio::piped())
+            .stdout(Stdio::null())
             .stderr(std::fs::File::create(dir.join("server.err")).unwrap())
             .spawn()
             .unwrap();
-        let out = BufReader::new(child.stdout.take().unwrap());
-        let (sender, port) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in out.lines().map_while(Result::ok) {
-                if let Some((_, rest)) = line.split_once("listening on http://127.0.0.1:") {
-                    sender.send(rest.trim_end_matches('.').parse::<u16>().unwrap()).ok();
-                }
+        let end = Instant::now() + Duration::from_secs(60);
+        let port = loop {
+            let said = std::fs::read_to_string(dir.join("server.err")).unwrap();
+            let line = said.split_inclusive('\n').filter(|l| l.ends_with('\n')).find_map(|l| l.trim_end().split_once("listening on http://127.0.0.1:"));
+            if let Some((_, rest)) = line {
+                break rest.trim_end_matches('.').parse::<u16>().unwrap();
             }
-        });
-        let port = port.recv_timeout(Duration::from_secs(60)).expect("the server did not start");
+            assert!(Instant::now() < end && child.try_wait().unwrap().is_none(), "the server did not start: {said}");
+            std::thread::sleep(Duration::from_millis(50));
+        };
         let glass = Command::new(env!("CARGO_BIN_EXE_server")).env_clear().env("KOVAL_DB", dir.join("db/koval.db")).args(["admin", "break-glass", "--print"]).output().unwrap();
         let admin = String::from_utf8_lossy(&glass.stdout).lines().last().expect("a token").to_string();
         Server { child, dir, port, admin }

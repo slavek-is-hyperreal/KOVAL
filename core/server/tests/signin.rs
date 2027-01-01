@@ -94,7 +94,7 @@ struct Server {
 
 impl Server {
     fn start(dir: &Dir) -> Server {
-        let mut child = dir.command(0).env("KOVAL_OIDC_ISSUER", ISSUER).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let mut child = dir.command(0).env("KOVAL_OIDC_ISSUER", ISSUER).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
         let port = port_of(&mut child);
         Server { child, port }
     }
@@ -103,7 +103,7 @@ impl Server {
 /// The port the server got (it was started with port 0), from its own words:
 /// a port chosen here could be taken by another program before the server binds it.
 fn port_of(child: &mut Child) -> u16 {
-    let out = BufReader::new(child.stdout.take().unwrap());
+    let out = BufReader::new(child.stderr.take().unwrap());
     let (sender, port) = mpsc::channel();
     std::thread::spawn(move || {
         for line in out.lines().map_while(Result::ok) {
@@ -257,7 +257,10 @@ fn the_settings_can_be_checked_without_a_start() {
             assert_eq!(out.status.code(), Some(1), "{env:?}: {err}");
             assert!(!err.contains("panicked"), "{env:?}: {err}");
         }
-        assert_eq!(checked.stderr, started.stderr, "{env:?}");
+        // The same words; in the server's messages each line has a time and a level.
+        let [words, messages] = [&checked, &started].map(|o| String::from_utf8_lossy(&o.stderr).into_owned());
+        let said: Vec<&str> = messages.lines().map(|l| l.split_once(" ERROR ").unwrap_or_else(|| panic!("{l}")).1).collect();
+        assert_eq!(words.lines().collect::<Vec<_>>(), said, "{env:?}");
     }
     assert!(!d.0.join("db/koval.db").exists());
     let out = check(&[good[0], ("KOVAL_PUBLIC_URL", "koval.example.org")]);

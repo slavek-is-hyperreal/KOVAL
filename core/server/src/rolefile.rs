@@ -128,18 +128,18 @@ pub fn reload_logged(path: &Path, owner: u32, env_issuer: Option<&str>, oidc: &O
     oidc.set_map(new);
     if moved || renumbered {
         if let Err(e) = crate::auth::end_grants_of_others(&conn, (!renumbered).then_some(issuer.as_str())) {
-            eprintln!("role file: open codes and invitations of the people of before could not be ended: {e}");
+            tracing::error!("role file: open codes and invitations of the people of before could not be ended: {e}");
         }
     }
     let in_force = oidc.map();
     if let Err(e) = crate::factors::follow_provider(&conn, &issuer, &in_force.subject_at().join("\n")) {
-        eprintln!("role file: root's command `factor code` goes by the provider of before until the next start: {e}");
+        tracing::error!("role file: root's command `factor code` goes by the provider of before until the next start: {e}");
     }
     if let Err(e) = crate::acts::follow_file(&conn, &issuer, Some(&in_force), renumbered) {
-        eprintln!("role file: who counts as an administrator could not be looked at again: {e}");
+        tracing::error!("role file: who counts as an administrator could not be looked at again: {e}");
     }
     if let Err(e) = crate::guard::exceptions::follow_file(&conn, &in_force) {
-        eprintln!("role file: exceptions of KOVAL Guard could not be compared with it: {e}");
+        tracing::error!("role file: exceptions of KOVAL Guard could not be compared with it: {e}");
     }
     let polish = Lang::find("pl").unwrap_or(Lang::ENGLISH);
     let unwritten = |lang| if written { String::new() } else { "\n".to_string() + &text!("The event log could not be written: this change stands in no line of it.").show(lang) };
@@ -168,6 +168,7 @@ fn mapping_of_before(file: &Path, bytes: &[u8], get: &dyn Fn(&str) -> Option<Str
 /// `server admin roles check FILE`: 0 for a good file. A draft need not be
 /// root's yet, which is said; the file the server is set to read must be.
 /// Touches nothing.
+#[expect(clippy::print_stderr, reason = "the answer of a command")]
 pub fn check_command(args: &[String], get: &dyn Fn(&str) -> Option<String>, out: &mut dyn std::io::Write, red: bool) -> i32 {
     let lang = koval_lang::current();
     let [word, file] = args else {

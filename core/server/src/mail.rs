@@ -299,7 +299,7 @@ impl Mailer {
                 Ok(Step::Tried) => continue,
                 Ok(Step::Wait(seconds)) => seconds.clamp(1, HOUR_S) as u64,
                 Err(e) => {
-                    eprintln!("mail: the queue cannot be read: {e}");
+                    tracing::error!("mail: the queue cannot be read: {e}");
                     60
                 }
             };
@@ -316,8 +316,8 @@ impl Mailer {
         };
         let result = send(&self.settings, &due).await;
         match &result {
-            Ok(()) => eprintln!("mail {}: sent", due.id),
-            Err(f) => eprintln!("mail {}: not sent at try {}: {}", due.id, due.tries, f.code()),
+            Ok(()) => tracing::info!("mail {}: sent", due.id),
+            Err(f) => tracing::warn!("mail {}: not sent at try {}: {}", due.id, due.tries, f.code()),
         }
         finish(&conn.lock().unwrap_or_else(|e| e.into_inner()), &due, result)?;
         Ok(Step::Tried)
@@ -343,7 +343,7 @@ pub fn enqueue(conn: &Connection, to: &[String], about: &str, letter: &Letter, u
         static SAID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
         if (now - SAID.load(std::sync::atomic::Ordering::Relaxed)).abs() >= HOUR_S {
             SAID.store(now, std::sync::atomic::Ordering::Relaxed);
-            eprintln!("mail: {waiting} letters are waiting, new ones are not taken");
+            tracing::warn!("mail: {waiting} letters are waiting, new ones are not taken");
         }
         return Ok(false);
     }

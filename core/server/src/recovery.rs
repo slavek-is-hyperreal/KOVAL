@@ -216,7 +216,7 @@ fn sweep_one(conn: &Connection, dir: &Path, job_of: impl Fn(&str) -> Option<Stri
         }
         match std::fs::remove_dir_all(entry.path()) {
             Ok(()) => removed += 1,
-            Err(e) => eprintln!("Cannot remove the old work directory {}: {e}", entry.path().display()),
+            Err(e) => tracing::warn!("Cannot remove the old work directory {}: {e}", entry.path().display()),
         }
     }
     removed

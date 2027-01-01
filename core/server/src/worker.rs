@@ -94,9 +94,10 @@ impl BuildWorker {
                 // Process each job in a separate blocking task to ensure it doesn't block tokio executor threads
                 tokio::task::spawn_blocking(move || {
                     let _permit = permit;
+                    let _named = crate::messages::of_job(&job.id).entered();
                     let sandbox = || Ok(crate::sandbox::Config { plugins, ..crate::sandbox::Config::from_env()? });
                     if let Err(e) = process_job_with(&conn_clone, job, &artifacts_dir_clone, sandbox) {
-                        eprintln!("Error processing build job: {:?}", e);
+                        tracing::error!("Error processing build job: {:?}", e);
                     }
                 });
             }
@@ -224,7 +225,7 @@ fn run_job(
                     crate::webhook::deliver(payload, webhooks).await;
                 });
             } else {
-                eprintln!("Failed to get Tokio handle for webhook delivery");
+                tracing::error!("Failed to get Tokio handle for webhook delivery");
             }
         }
 
@@ -350,12 +351,12 @@ fn run_job(
             Ok(Some(_)) => Ok(()),
             Ok(None) if crate::provenance::required() => Err(said!("KOVAL_PROVENANCE_REQUIRED is set but the server has no provenance signing keys")),
             Ok(None) => {
-                eprintln!("Job {}: no provenance keys (server admin provenance-keys generate); artifact is unsigned", job.id);
+                tracing::warn!("no provenance keys (server admin provenance-keys generate); artifact is unsigned");
                 Ok(())
             }
             Err(e) if crate::provenance::required() => Err(said!("provenance signing failed: {e}", e)),
             Err(e) => {
-                eprintln!("Job {}: provenance signing failed, artifact is unsigned: {}", job.id, e);
+                tracing::error!("provenance signing failed, artifact is unsigned: {e}");
                 Ok(())
             }
         }
@@ -668,7 +669,7 @@ pub(crate) fn swarog_plan<'a>(
             // Not "it has none": this image is not the authorized one.
             Err(e) if e.starts_with(crate::plugins::build::CODE) => return Err(e),
             Err(e) => {
-                eprintln!("SWARog unavailable for job {}: {}", job.id, &*e);
+                tracing::warn!("SWARog unavailable: {}", &*e);
                 None
             }
         }
@@ -1045,7 +1046,7 @@ fn build_checked_by(v: &VmJob, run: &dyn Fn(&str, bool) -> Result<VmRun, RunErro
         meta.warnings.push(said!("the artifact contains instructions the target CPU cannot execute, and no CPUID guard could be proven for them. \
              This is fine if they run only after a CPUID check{advice}:\n{text}", advice, text = remaining_text(&judged1)));
         if hinted {
-            let image = plan.has_swarog(v.rootfs).map_err(|e| eprintln!("SWARog hint of job {}: {}", v.job.id, &*e));
+            let image = plan.has_swarog(v.rootfs).map_err(|e| tracing::warn!("SWARog hint: {}", &*e));
             meta.hint = crate::swarog_hint::hint(&swarog::uncovered(&judged1.remaining, excs), image, v.job.job_type != "standard", !unread1.is_empty()).map(|h| h.because(plan.origin.stopped()));
             meta.warnings.extend(meta.hint.as_ref().map(|h| h.text()));
         }
@@ -1497,7 +1498,7 @@ fn archive_matches(path: &Path, expected: &str) -> bool {
     match sha256_file(path) {
         Ok(got) if got.eq_ignore_ascii_case(expected) => true,
         Ok(_) => {
-            eprintln!("cached archive differs from its recorded digest; rebuilding");
+            tracing::warn!("cached archive differs from its recorded digest; rebuilding");
             false
         }
         Err(_) => false,
@@ -1564,7 +1565,7 @@ fn finish_job_done(
                 crate::webhook::deliver(payload, webhooks).await;
             });
         } else {
-            eprintln!("Failed to get Tokio handle for webhook delivery");
+            tracing::error!("Failed to get Tokio handle for webhook delivery");
         }
     }
     Ok(())
@@ -1777,7 +1778,7 @@ fn start_command(
                     let pid = child.id();
                     #[cfg(unix)]
                     if let Some(pid) = pid {
-                        let _ = std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+                        let _ = std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).stderr(std::process::Stdio::null()).status();
                     }
                     let grace = tokio::time::Instant::now() + std::time::Duration::from_secs(CANCEL_GRACE_SECS);
                     match tokio::time::timeout_at(grace.min(deadline), child.wait()).await {
@@ -2126,7 +2127,7 @@ fn write_job_log(artifacts_dir: &Path, job_id: &str, log: &str) {
     let path = job_log_path(artifacts_dir, job_id);
     let tmp = artifacts_dir.join(format!("{}.log.tmp", job_id));
     if let Err(e) = std::fs::write(&tmp, log).and_then(|_| std::fs::rename(&tmp, &path)) {
-        eprintln!("Job {}: cannot store the build log: {}", job_id, e);
+        tracing::error!(job = %job_id, "cannot store the build log: {e}");
     }
 }
 

@@ -85,7 +85,7 @@ pub(super) fn look(sandbox: &Path, m: &Manifest, manifest: &[u8], files: &Path, 
     // An image may be made so that it cannot be deleted; the findings count
     // all the same, and the clean-up tries again.
     if let Err(e) = remove_tree(work) {
-        eprintln!("plugin store: {} cannot be deleted now: {e}", work.display());
+        tracing::warn!("plugin store: {} cannot be deleted now: {e}", work.display());
     }
     let report = match read {
         Ok(Some(Told { report, ended: true })) => report,
@@ -110,6 +110,7 @@ fn read_in_child(sandbox: &Path, manifest: &[u8], files: &Path, work: &Path, tre
 
 /// The child: one [`Ask`] comes on its input, one [`Told`] goes to its
 /// output. It has one thread, as [`check::read()`] needs.
+#[expect(clippy::disallowed_methods, reason = "the answer of a helper process")]
 pub fn child_main() -> i32 {
     let mut asked = Vec::new();
     if std::io::stdin().take(MAX_ASK).read_to_end(&mut asked).is_err() {

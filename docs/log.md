@@ -1,7 +1,7 @@
 # The event log
 
 What the server does, and everything a plugin does, is written down: who did what, what a plugin got and gave.
-This is the evidence. Messages for whoever runs the server ("cannot reach the webhook") are a different thing and are not here.
+This is the evidence. Messages for whoever runs the server ("cannot reach the webhook") are a different thing and are not here: [install.md](install.md#what-the-server-says).
 
 The server writes one JSON object per line ([JSON Lines](https://jsonlines.org)), in files apart from the database.
 The code of the form, the masking, the check and the reading is `formats/log/`; the writing is the server's `event_log.rs`.

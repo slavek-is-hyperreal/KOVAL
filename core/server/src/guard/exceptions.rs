@@ -190,7 +190,7 @@ pub(super) fn note(conn: &Connection, kind: &str, who: Option<i64>, job: Option<
     if let Err(e) = done.as_ref().map_err(|e| e.to_string()) {
         // The tests of other things have no such table.
         if !e.contains("no such table") {
-            eprintln!("event log: a line could not be noted: {e}\ndziennik zdarzeń: nie udało się zanotować wiersza: {e}");
+            tracing::error!(pl = format!("dziennik zdarzeń: nie udało się zanotować wiersza: {e}"), "event log: a line could not be noted: {e}");
         }
     }
 }

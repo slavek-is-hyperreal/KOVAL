@@ -744,11 +744,13 @@ pub fn last_outcome(dir: &Path) -> Option<Outcome> {
     Some(o)
 }
 
+#[expect(clippy::print_stdout, reason = "the answer of a command")]
 fn both(english: &str, polish: &str) {
     println!("{english}\n{polish}");
 }
 
 /// The command. Exit code 0: the data are current.
+#[expect(clippy::print_stderr, reason = "the answer of a command")]
 pub fn command(args: &[String]) -> i32 {
     let accept_smaller = args.iter().any(|a| a == "--accept-smaller");
     let dirs: Vec<&String> = args.iter().filter(|a| *a != "--accept-smaller").collect();

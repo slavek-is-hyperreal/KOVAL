@@ -831,7 +831,7 @@ fn knows_no_pass(code: Option<i32>, said: &str) -> bool {
 
 fn launch_direct(cfg: &Config, machine: &Machine) -> Result<(), String> {
     let (job_dir, timeout) = (machine.job_dir, machine.timeout);
-    eprintln!("WARNING: KOVAL_SANDBOX=direct-dev runs Firecracker without the jailer; development use only");
+    tracing::warn!("KOVAL_SANDBOX=direct-dev runs Firecracker without the jailer; development use only");
     let p = |n: &str| job_dir.join(n).to_string_lossy().to_string();
     let mut vm = serde_json::json!({
         "boot-source": {"kernel_image_path": p("vmlinux"), "boot_args": BOOT_ARGS},

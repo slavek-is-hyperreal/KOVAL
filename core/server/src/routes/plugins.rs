@@ -92,7 +92,7 @@ pub async fn enabled_handler(State(state): State<AppState>, Extension(caller): E
 fn shown<T>(read: Result<T, Refused>) -> Option<T> {
     read.map_err(|e| {
         let why = if let Refused::Failed(why) = &e { why.clone() } else { e.said().en };
-        eprintln!("plugins: {why}");
+        tracing::warn!("plugins: {why}");
     })
     .ok()
 }

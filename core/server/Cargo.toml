@@ -38,6 +38,10 @@ subtle = "2.6"
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info", "fast_fmt"] }
 swarog-doctor = { path = "../../plugins/doctor" }
 base64 = "0.22"
+# The server's messages (src/messages.rs); `registry` holds which job a thread works on. Its own
+# writers, filters and colours stay out.
+tracing = { version = "0.1.45", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["registry"] }
 # SMTP. Never with `tracing` (it would log the login) nor `builder` (more crates, one under 0BSD).
 lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls", "rustls-no-provider", "webpki-roots"] }
 

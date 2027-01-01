@@ -179,7 +179,7 @@ pub struct Note {
 
 impl Note {
     pub fn write(self, conn: &Connection) -> Result<(), rusqlite::Error> {
-        eprintln!("install code {}: {}", self.id, self.text);
+        tracing::info!("install code {}: {}", self.id, self.text);
         conn.execute("UPDATE install_grants SET note = ?2 WHERE id = ?1", params![self.id, self.text]).map(drop)
     }
 }
@@ -486,7 +486,7 @@ impl Throttle {
             Some((since, n)) if now.saturating_duration_since(*since) < MINUTE => *n += 1,
             other => {
                 let before = other.map(|(_, n)| n).unwrap_or(0);
-                eprintln!("{}: wrong tries (in the minute before: {before})", self.what);
+                tracing::warn!("{}: wrong tries (in the minute before: {before})", self.what);
                 *other = Some((now, 1));
             }
         }
