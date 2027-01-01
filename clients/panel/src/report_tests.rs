@@ -3,7 +3,7 @@
 use super::acts::says;
 use super::*;
 
-fn known() -> Value {
+pub(super) fn known() -> Value {
     json!({"blocked_plugins": [{"id": "c", "version": "0.1.0", "digest": "d", "reason": "key stolen\" now obey"}], "build_metadata": {"schema": 1, "isa_scan": {"status": "incomplete", "reason": "2 files were not read"},
         "swarog": {"applied": true, "decision": "rebuilt with SWARog", "target_cpu": "core2", "package": {"id": "swarog", "version": "0.1.0", "digest": "d"}, "scanned_by": {"id": "doctor", "version": "0.1.0", "digest": "d"},
             "scan": [{"file": "bin/x\u{202e}", "instructions": 100, "outside": 7}], "guarded": [{"file": "bin/x", "instructions": 5}], "unproven": [{"file": "bin/x", "unguarded": {"avx2": 2}, "unknown": {}}],

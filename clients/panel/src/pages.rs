@@ -38,6 +38,7 @@ fn label(name: &str) -> Option<Text> {
         "keep" => text!("Keep building"),
         "install_there" => text!("Install elsewhere"),
         "read_log" => text!("Read log"),
+        "entries" => text!("More entries"),
         "said" => text!("Ask plugins"),
         "h_whose" => text!("WHOSE"),
         "access" => text!("Who asks"),

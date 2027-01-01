@@ -101,6 +101,10 @@ msgid "Read log"
 msgstr "Czytaj log"
 
 #: clients/panel/src/pages.rs
+msgid "More entries"
+msgstr "Dalsze wpisy"
+
+#: clients/panel/src/pages.rs
 msgid "Ask plugins"
 msgstr "Zapytaj wtyczki"
 
@@ -1945,12 +1949,12 @@ msgid "{what}: your notices were NOT changed: {why}"
 msgstr "{what}: powiadomień NIE zmieniono: {why}"
 
 #: clients/panel/src/panel/others.rs
-msgid "! NOT YOURS: a build of {whose}. Whoever reads its log or program is written down and counted."
-msgstr "! NIE TWOJE: to budowanie robi {whose}. Każde czytanie jego logu lub programu jest zapisywane i liczone."
+msgid "! NOT YOURS: a build of {whose}. Reading its log, its program or what plugins say is written down and counted."
+msgstr "! NIE TWOJE: to budowanie robi {whose}. Czytanie jego logu, programu lub słów wtyczek jest zapisywane i liczone."
 
 #: clients/panel/src/panel/others.rs
-msgid "\"{name}\" (account {n})"
-msgstr "\"{name}\" (konto {n})"
+msgid "{name} (account {n})"
+msgstr "{name} (konto {n})"
 
 #: clients/panel/src/panel/others.rs
 msgid "account {n}"
@@ -2739,18 +2743,6 @@ msgid "(an empty list)"
 msgstr "(pusta lista)"
 
 #: clients/panel/src/panel/said.rs
-msgid "The plugin {name} {version} says this ({address}), not KOVAL:"
-msgstr "Mówi to wtyczka {name} {version} ({address}), a nie KOVAL:"
-
-#: clients/panel/src/panel/said.rs
-msgid "What plugins say about the build {id} of {project}"
-msgstr "Co wtyczki mówią o budowaniu {id} projektu {project}"
-
-#: clients/panel/src/panel/said.rs
-msgid "! This is NOT ALL: a file was not read in full, or only the first findings of a file are listed."
-msgstr "! To NIE WSZYSTKO: jakiegoś pliku nie przeczytano w całości albo wymieniono tylko pierwsze znaleziska."
-
-#: clients/panel/src/panel/said.rs
 msgid "Entries here: {shown} of {total}."
 msgstr "Wpisy tutaj: {shown} z {total}."
 
@@ -2765,6 +2757,18 @@ msgstr "Wybierz, o co zapytać. Program wtyczki się przy tym nie uruchamia: KOV
 #: clients/panel/src/panel/said.rs
 msgid "{count} more need a question of their own: koval plugin call"
 msgstr "Kolejne, które wymagają własnego pytania: {count}. Użyj: koval plugin call"
+
+#: clients/panel/src/panel/said.rs
+msgid "The plugin {name} {version} says this ({address}), not KOVAL:"
+msgstr "Mówi to wtyczka {name} {version} ({address}), a nie KOVAL:"
+
+#: clients/panel/src/panel/said.rs
+msgid "What plugins say about the build {id} of {project}"
+msgstr "Co wtyczki mówią o budowaniu {id} projektu {project}"
+
+#: clients/panel/src/panel/said.rs
+msgid "! This is NOT ALL: a file was not read in full, or only the first findings of a file are listed."
+msgstr "! To NIE WSZYSTKO: jakiegoś pliku nie przeczytano w całości albo wymieniono tylko pierwsze znaleziska."
 
 #: clients/panel/src/panel/server.rs
 msgid "what proves that it is you; how to add one"

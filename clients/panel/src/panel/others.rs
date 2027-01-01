@@ -10,12 +10,14 @@
 //!   again and again, the state every few seconds, never is. Where KOVAL does
 //!   not take that question it is not repeated, and the person presses Refresh.
 
-use super::account::Screen;
+use super::account::{Busy, Screen};
 use super::page::{lang, In, Sheet};
 use super::{By, Inner, Panel, Session};
 use crate::api::job_path;
 use crate::view::{ago_in, clean, patch, short_project, status_cell, Patch};
 use koval_client::events::{record, EventQuery};
+use koval_client::lang::plain::contained;
+use koval_client::lang::Text;
 use koval_client::{text, ErrorCode, KovalError};
 use schema::JobSummary;
 use serde::de::DeserializeOwned;
@@ -51,7 +53,7 @@ impl Opened {
 
     /// What stands on every page about somebody else's build; empty for one's own.
     pub fn warning(&self, l: In) -> String {
-        self.of.as_ref().map(|w| l.say(text!("! NOT YOURS: a build of {whose}. Whoever reads its log or program is written down and counted.", whose = w.say(l)))).unwrap_or_default()
+        self.of.as_ref().map(|w| l.say(text!("! NOT YOURS: a build of {whose}. Reading its log, its program or what plugins say is written down and counted.", whose = w.say(l)))).unwrap_or_default()
     }
 }
 
@@ -67,7 +69,7 @@ impl Whose {
     /// that it cannot close. The number is KOVAL's.
     pub fn say(&self, l: In) -> String {
         match (self.account, &self.name) {
-            (Some(n), Some(name)) => l.say(text!("\"{name}\" (account {n})", name = clean(&name.replace('"', "'"), 40), n)),
+            (Some(n), Some(name)) => l.say(text!("{name} (account {n})", name = quoted(name, 40), n)),
             (Some(n), None) => l.say(text!("account {n}", n)),
             (None, _) => l.say(text!("an account that is not known here")),
         }
@@ -75,11 +77,15 @@ impl Whose {
 
     fn cell(&self, l: In) -> String {
         match (self.account, &self.name) {
-            (_, Some(name)) => clean(name, 18),
+            (_, Some(name)) => quoted(name, 16),
             (Some(n), None) => l.say(text!("account {n}", n)),
             (None, None) => l.say(text!("not known")),
         }
     }
+}
+
+fn quoted(name: &str, max: usize) -> String {
+    format!("\"{}\"", contained(&clean(&name.replace('"', "'"), max)))
 }
 
 #[derive(Default)]
@@ -97,6 +103,9 @@ pub(super) struct State {
     sure: Option<String>,
     /// The log of the build on the page is being read.
     pub reading: bool,
+    /// Why something was not done. It stays until the next press: the state of
+    /// the build, which comes every few seconds, sends an empty message with it.
+    pub trouble: Option<Text>,
     /// KOVAL does not tell the panel any more how that build stands: its word for why.
     pub stale: Option<&'static str>,
 }
@@ -170,9 +179,8 @@ pub(super) fn beside(i: &Inner) -> Patch {
     let question = text!("! Cancel the build of {whose}? It is NOT yours. What is built so far is lost, and its owner sees that an administrator did it.", whose = b.of.as_ref().map(|w| w.say(l)).unwrap_or_default());
     // The button for one's own stays away.
     let mut p = patch! { "d_whose" => b.warning(l), "d_can" => can, "d_sure" => if sure { l.say(question) } else { String::new() }, "cancel" => "" };
-    if let Some(code) = i.others.stale {
-        p.insert("error".into(), l.say(text!("This page does not renew itself any more, and shows what was there before. Press Refresh. ({code})", code)).into());
-    }
+    let stale = || i.others.stale.map(|code| text!("This page does not renew itself any more, and shows what was there before. Press Refresh. ({code})", code));
+    p.insert("error".into(), i.others.trouble.clone().or_else(stale).map(|t| l.say(t)).unwrap_or_default().into());
     p
 }
 
@@ -290,10 +298,14 @@ impl Panel {
     /// The buttons on the page of somebody else's build.
     pub(super) async fn of_others(self: &Arc<Self>, s: &Arc<Session>, action: &str) -> Patch {
         let Some(b) = s.inner.lock().unwrap().open.clone().filter(Opened::others) else { return Patch::new() };
-        let sure = s.inner.lock().unwrap().others.sure.take().is_some_and(|id| id == b.job.id);
+        let sure = {
+            let o = &mut s.inner.lock().unwrap().others;
+            o.trouble = None;
+            o.sure.take().is_some_and(|id| id == b.job.id)
+        };
         match action {
             "ot_log" => {
-                let mut p = patch! { "log_text" => "", "log_note" => "loading", "error" => "" };
+                let mut p = patch! { "log_text" => "", "log_note" => "loading" };
                 {
                     let mut i = s.inner.lock().unwrap();
                     i.others.reading = true;
@@ -320,26 +332,31 @@ impl Panel {
 
     async fn cancel_of_others(self: &Arc<Self>, s: &Arc<Session>, b: &Opened) -> Patch {
         let nav = s.nav();
-        let got = match job_path(true, &b.job.id, "cancel") {
-            Ok(path) => self.act(s, By::Administrator, reqwest::Method::POST, &path, None).await,
-            Err(e) => Err(e.into()),
+        let got = {
+            let _busy = Busy::new(s);
+            match job_path(true, &b.job.id, "cancel") {
+                Ok(path) => self.act(s, By::Administrator, reqwest::Method::POST, &path, None).await,
+                Err(e) => Err(e.into()),
+            }
         };
         let l = lang(&s.inner.lock().unwrap());
-        let mut p = Patch::new();
         if let Err(no) = got {
             if no.e.code == ErrorCode::Unauthorized {
                 return self.failed(s, &no.e);
             }
-            // Also after the person has left: silence would read as "cancelled".
-            p = patch! { "error" => l.say(text!("It was NOT cancelled: {why}", why = l.why(&no))) };
+            let why = text!("It was NOT cancelled: {why}", why = l.why(&no));
+            if s.nav() != nav {
+                // Also after the person has left: silence would read as "cancelled".
+                return patch! { "error" => l.say(why) };
+            }
+            s.inner.lock().unwrap().others.trouble = Some(why);
         }
         if s.nav() != nav {
-            return p;
+            return Patch::new();
         }
         // How it stands now, also when it was over already.
         let mut all = self.status_patch(s, b, true).await.map(|(p, _)| p).unwrap_or_default();
         all.extend(beside(&s.inner.lock().unwrap()));
-        all.extend(p);
         all
     }
 

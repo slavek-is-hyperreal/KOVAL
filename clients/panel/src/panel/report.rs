@@ -4,7 +4,7 @@
 //! Names of files, functions and options come from the project: strangers' words.
 
 use super::account::Screen;
-use super::page::{lang, In, Pages, Sheet, LINES};
+use super::page::{lang, room, In, Pages, Sheet};
 use super::others::Opened;
 use super::{Inner, Panel, Session};
 use crate::view::{clean, Patch};
@@ -220,13 +220,15 @@ impl In {
     }
 }
 
+fn head(b: &Opened, l: In) -> String {
+    l.say(text!("What KOVAL knows about the build {id} of {project}", id = clean(&b.job.id, 8).trim_end_matches('~'), project = quoted(&crate::view::short_project(&b.job.project))))
+}
+
 pub(super) fn sheet(i: &Inner) -> Sheet {
     let (l, r) = (lang(i), &i.report);
     let mut s = Sheet { can: vec!["build"], ..Sheet::default() };
     let Some(b) = &r.job else { return s };
-    let job = &b.job;
-    s.bad = b.warning(l);
-    s.head = l.say(text!("What KOVAL knows about the build {id} of {project}", id = clean(&job.id, 8).trim_end_matches('~'), project = quoted(&crate::view::short_project(&job.project))));
+    (s.head, s.bad) = (head(b, l), b.warning(l));
     if r.loading {
         s.note = l.say(text!("Loading..."));
     } else if let Some(why) = &r.problem {
@@ -252,7 +254,7 @@ impl State {
     pub fn again(&mut self, l: In) {
         if let Some(b) = self.job.as_ref().filter(|_| !self.loading) {
             let id = b.typed();
-            self.pages = Pages::new(&self.parts.as_ref().map_or_else(|| l.report(&self.known, &id), |p| l.parts(p, &id)), LINES);
+            self.pages = Pages::new(&self.parts.as_ref().map_or_else(|| l.report(&self.known, &id), |p| l.parts(p, &id)), room(&head(b, l), &b.warning(l)));
         }
     }
 }

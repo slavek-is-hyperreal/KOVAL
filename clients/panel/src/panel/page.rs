@@ -105,6 +105,13 @@ pub fn fold(text: &str, width: usize) -> Vec<String> {
     out
 }
 
+/// Lines that a text has under this head and this warning: a sheet has 20, and
+/// each line that the two take beyond the first three is one less for the text.
+pub fn room(head: &str, bad: &str) -> usize {
+    let above = fold(head, WIDTH).len() + if bad.is_empty() { 0 } else { fold(bad, WIDTH).len() };
+    (LINES + 3).saturating_sub(above).clamp(4, LINES)
+}
+
 /// Words longer than `width` in pieces. OxiTerm does the rest at blanks.
 fn cut(text: &str, width: usize) -> String {
     let line = |line: &str| line.split_inclusive(' ').map(|word| if word.trim_end().chars().map(wide).sum::<usize>() > width { fold(word, width).join("\n") } else { word.to_string() }).collect::<String>();

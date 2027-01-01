@@ -724,8 +724,7 @@ impl Panel {
         {
             let mut i = s.inner.lock().unwrap();
             i.account.leave();
-            (i.others.reading, i.others.stale) = (false, None);
-            p.insert("error".into(), "".into());
+            (i.others.reading, i.others.stale, i.others.trouble) = (false, None, None);
             i.open = Some(b.clone());
             p.extend(others::beside(&i));
         }
@@ -870,6 +869,8 @@ impl Panel {
         let mut p = {
             let mut i = s.inner.lock().unwrap();
             i.others.reading = false;
+            let l = page::lang(&i);
+            i.others.trouble = why.as_ref().map(|e| koval_client::lang::Text::verbatim(l.trouble(e)));
             others::beside(&i)
         };
         p.extend(match (read, why) {
@@ -878,10 +879,7 @@ impl Panel {
                 tail.patch()
             }
             (None, Some(e)) if matches!(e.code, ErrorCode::Unauthorized | ErrorCode::LoginRequired) => self.failed(s, &e),
-            (None, Some(e)) => {
-                let l = page::lang(&s.inner.lock().unwrap());
-                patch! { "log_note" => "unread", "error" => l.trouble(&e) }
-            }
+            (None, Some(_)) => patch! { "log_note" => "unread" },
             // What was read stays there.
             _ => patch! { "log_note" => "stopped" },
         });

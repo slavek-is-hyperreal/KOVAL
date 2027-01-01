@@ -101,9 +101,9 @@ machines are added at the identity provider, not here.
 `koval job ... --all`.
 
 - **Opening the page reads no log.** Each press on `Read log` is one reading: a line in KOVAL's event log, which the owner sees as that of an
-  administrator, and one of the contents that the notice [`reading`](notices.md) counts (more than 50 within an hour are told). So the panel never reads such a log again by
+  administrator, and one of the contents that the notice [`reading`](notices.md) counts, as answers of plugins are too (more than 50 within an hour are told). So the panel never reads such a log again by
   itself. KOVAL closes a live one when the token that opened it ends; then the page says that the build may still go on, and somebody presses again.
-- **Whose a build is** stands in no list of KOVAL's. The panel takes it from the event log (`GET /admin/events`, one line there for each opened list) and the accounts
+- **Whose a build is** stands in no list of KOVAL's. The panel takes it from the event log (`GET /admin/events`; each look into it is a line there: up to three for a list, none when all are known already) and the accounts
   (`GET /admin/tokens`). Without these rights, or when the line is gone, it says "not known" or the number of the account.
 - **What a person presses is signed with the open part of the administrator; what the panel repeats is not:** the state of the build, every 3 seconds, goes unsigned,
   or a page left open would hold the part open. The live log is one request of a press and goes on after the part has closed.

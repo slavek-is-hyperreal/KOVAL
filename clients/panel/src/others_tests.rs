@@ -16,8 +16,12 @@ pub(super) struct Others {
     cut: Mutex<bool>,
     /// The state of that build.
     status: Mutex<Option<String>>,
-    /// Cancelling comes too late.
-    over: Mutex<bool>,
+    /// Cancelling is answered so: `over` for too late, or `broken`.
+    fails: Mutex<&'static str>,
+    /// The name of account 3.
+    pub(super) long_name: Mutex<bool>,
+    /// The log is refused.
+    no_log: Mutex<bool>,
     /// OxiTerm takes so long for a push with a line of that log.
     pub(super) slow_push_ms: Mutex<u64>,
     /// The next answers of a plugin.
@@ -48,11 +52,13 @@ pub(super) fn routes() -> Router<Arc<World>> {
                 Json(v).into_response()
             }
             "guard" => Json(json!({"schema": 1, "job": THEIRS, "guard": schema::guard::GuardReport::default(), "components": [{"name": "theirs", "version": "1.0.0", "source": "crates_io"}]})).into_response(),
+            "stream" if *w.others.no_log.lock().unwrap() => refuse(429, "KV-R0001", "Too many open log streams"),
             "stream" => {
                 let end = if *w.others.cut.lock().unwrap() { "" } else { "event: end\ndata: {\"status\":\"done\"}\n\n" };
                 ([("content-type", "text/event-stream")], format!("event: log\ndata: {{\"seq\":1,\"lines\":[\"their \\u001b[31mline\"]}}\n\n{end}")).into_response()
             }
-            "cancel" if *w.others.over.lock().unwrap() => {
+            "cancel" if *w.others.fails.lock().unwrap() == "broken" => refuse(500, "KV-I0001", "internal error"),
+            "cancel" if *w.others.fails.lock().unwrap() == "over" => {
                 *w.others.status.lock().unwrap() = Some("done".into());
                 refuse(409, "KV-C0002", "job already finished (done); it cannot be cancelled")
             }
@@ -114,7 +120,7 @@ async fn builds_of_others_stand_apart_and_say_whose_they_are() {
     look("others", &s);
     says(&s, "x_bad", "things of OTHERS");
     assert_eq!((&s["screen"], &s["x_table"], s["x_rows"].as_array().unwrap().len()), (&json!("others"), &json!("others"), 2));
-    assert_eq!((&s["x_rows"][0]["cells"][1], &s["x_rows"][0]["cells"][2]), (&json!("carol"), &json!("c/secret")));
+    assert_eq!((&s["x_rows"][0]["cells"][1], &s["x_rows"][0]["cells"][2]), (&json!("\"carol\""), &json!("c/secret")));
     assert_eq!(s["x_rows"][1]["cells"][1]["t"], "yours");
     assert!(!s["builds"].to_string().contains(THEIRS), "one's own list stays one's own");
     // Not by the door of one's own builds either.
@@ -228,11 +234,67 @@ async fn somebody_elses_build_is_cancelled_after_a_second_question_with_the_name
     // Too late: said so, with how it ended.
     let r = rig(true).await;
     theirs(&r).await;
-    *r.world.others.over.lock().unwrap() = true;
+    *r.world.others.fails.lock().unwrap() = "over";
     r.go(1, "ot_cancel").await;
     let s = r.go(1, "ot_yes").await;
     says(&s, "error", "NOT cancelled");
     assert_eq!(s["d_st"], "done");
+}
+
+/// The state of the build comes every three seconds, and takes no message away.
+#[tokio::test]
+async fn why_something_was_not_done_stays_until_the_next_press() {
+    let r = rig(true).await;
+    theirs(&r).await;
+    let looks_again = || async {
+        let before = asked(&r, "/status").len();
+        r.until(1, "another look", |_| asked(&r, "/status").len() > before).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        r.now(1)
+    };
+    *r.world.others.fails.lock().unwrap() = "broken";
+    r.go(1, "ot_cancel").await;
+    says(&r.go(1, "ot_yes").await, "error", "NOT cancelled");
+    says(&looks_again().await, "error", "NOT cancelled");
+    assert_eq!(r.go(1, "ot_cancel").await["error"], "");
+    *r.world.others.no_log.lock().unwrap() = true;
+    r.go(1, "ot_log").await;
+    r.until(1, "the refusal", |s| s["error"].as_str().unwrap().contains("Too many requests")).await;
+    let s = looks_again().await;
+    says(&s, "error", "Too many requests");
+    assert_eq!((&s["log_note"], has(&s, "d_can", "log")), (&json!("unread"), true));
+}
+
+/// 20 lines are there for a sheet: whose the build is takes some of them.
+#[tokio::test]
+async fn a_full_page_about_others_fits_the_screen() {
+    let lines = |s: &Patch, field: &str| match s[field].as_str().unwrap() {
+        "" => 0,
+        t => crate::panel::page::fold(t, 76).len(),
+    };
+    // The blank lines: above the head, the text and the note.
+    let all = |s: &Patch| 3 + ["x_head", "x_bad", "x_text", "x_note"].iter().map(|f| lines(s, f)).sum::<usize>();
+    let r = rig(true).await;
+    *r.world.others.long_name.lock().unwrap() = true;
+    *r.world.status_more.lock().unwrap() = super::report::known();
+    theirs(&r).await;
+    r.go(1, "report").await;
+    for l in ["", "pl-"] {
+        let s = r.now(1);
+        look(&format!("{l}fit-others-report"), &s);
+        assert!(has(&s, "x_can", "next") && all(&s) <= 20, "{} lines: {s:?}", all(&s));
+        r.go(1, "lang").await;
+    }
+    r.go(1, "x_said").await;
+    let items: Vec<Value> = (0..20).map(|n| json!({"file": format!("bin/{n}"), "verdict": "fits"})).collect();
+    r.world.others.said.lock().unwrap().push(answer(json!({"complete": false, "total": 90, "next": 20, "items": items})));
+    r.go(1, "x_pick:0").await;
+    for l in ["", "pl-"] {
+        let s = r.now(1);
+        look(&format!("{l}fit-others-said"), &s);
+        assert!(has(&s, "x_can", "next") && all(&s) <= 20, "{} lines: {s:?}", all(&s));
+        r.go(1, "lang").await;
+    }
 }
 
 /// As it may be one day: KOVAL tells nothing of others to an unsigned question.
@@ -310,9 +372,9 @@ async fn a_plugin_is_asked_about_a_build_and_its_words_stay_its_own() {
     says(&s, "x_text", "needs: \"avx2\", \"fma\"");
     says(&s, "x_text", "2.  at:    line: 7");
     says(&s, "x_note", "Entries here: 2 of 3");
-    let s = r.go(1, "x_after").await;
+    let s = r.go(1, "x_entries").await;
     says(&s, "x_text", "3.  file: \"last\"");
-    assert!(s["x_bad"] == "" && !has(&s, "x_can", "after"));
+    assert!(s["x_bad"] == "" && !has(&s, "x_can", "entries"));
     assert_eq!(r.world.calls.lock().unwrap().iter().filter(|c| c.contains("/plugins/")).cloned().collect::<Vec<_>>(), [format!("GET /plugins/doctor/api/report/{ID}"), format!("GET /plugins/doctor/api/report/{ID}?after=2")]);
     let pl = r.go(1, "lang").await;
     look("pl-said", &pl);

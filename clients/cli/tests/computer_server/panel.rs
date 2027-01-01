@@ -662,19 +662,22 @@ fn a_build_of_somebody_else_is_read_and_cancelled_on_purpose() {
     drop(h.start(&[]));
     h.enter(&key.0, &key.1);
     let server = h.start(&[("KOVAL_SOURCE_ALLOW_HOSTS", "127.0.0.1")]);
+    let p = h.panel(server.port, Some(&key.0));
+    p.sign_in(&h, 1, "ada");
+    let ada = p.phone(&h, 1, "ada");
+    p.open_part(1, &ada);
+    // Not earlier: git does not wait for ever for a host that says nothing.
     let wish = json!({"project": format!("https://127.0.0.1:{}/team/widget", silent_host()), "git_ref": "main", "hardware": schema::HardwareProfile::default()});
     let (status, body) = http(server.port, "/build", &h.provider.token("bob"), &wish);
     assert!(status == 200 || status == 202, "{status} {body}");
     let job = serde_json::from_str::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
 
-    let p = h.panel(server.port, Some(&key.0));
-    assert_eq!(p.sign_in(&h, 1, "ada")["no_jobs"], true, "her own list stays her own");
-    let ada = p.phone(&h, 1, "ada");
-    p.open_part(1, &ada);
+    p.press(1, "server", &[]);
+    assert_eq!(p.press(1, "builds", &[])["builds"], json!([]), "her own list stays her own");
     p.press(1, "server", &[]);
     let s = p.press(1, "x_pick:others", &[]);
     says(&s, "x_bad", "things of OTHERS");
-    assert_eq!((&s["x_rows"][0]["id"], &s["x_rows"][0]["cells"][1]), (&json!(job), &json!("bob")), "{}", filled(&s));
+    assert_eq!((&s["x_rows"][0]["id"], &s["x_rows"][0]["cells"][1]), (&json!(job), &json!("\"bob\"")), "{}", filled(&s));
     let s = p.press(1, &format!("x_pick:{job}"), &[]);
     says(&s, "d_whose", "NOT YOURS: a build of \"bob\" (account ");
     assert_eq!((&s["d_st"], &s["log_note"]), (&json!("building"), &json!("unread")), "{}", filled(&s));

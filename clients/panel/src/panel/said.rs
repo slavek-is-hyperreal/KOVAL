@@ -6,7 +6,7 @@
 
 use super::account::Screen;
 use super::others::Opened;
-use super::page::{lang, In, Pages, Sheet, LINES};
+use super::page::{lang, room, In, Pages, Sheet};
 use super::{Inner, Panel, Session};
 use crate::view::{clean, short_project, Patch};
 use koval_client::client::{plugin_path, PluginQuestion};
@@ -120,25 +120,17 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
     let (l, a) = (lang(i), &i.said);
     let mut s = Sheet { can: vec!["back"], ..Sheet::default() };
     let Some(of) = &a.of else { return s };
-    s.bad = of.warning(l);
-    let also = |s: &mut Sheet, t: String| s.bad = [std::mem::take(&mut s.bad), t].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
-    s.head = match &a.picked {
-        Some(p) => l.say(text!("The plugin {name} {version} says this ({address}), not KOVAL:", name = clean(&p.plugin, 40), version = clean(&p.version, 20), address = clean(&p.name, 40))),
-        None => l.say(text!("What plugins say about the build {id} of {project}", id = clean(&of.job.id, 8).trim_end_matches('~'), project = quoted(&short_project(&of.job.project)))),
-    };
+    (s.head, s.bad) = (a.head(of, l), a.bad(of, l));
     if a.loading {
         s.note = l.say(text!("Loading..."));
         return s;
     }
     if let Some(why) = &a.problem {
-        also(&mut s, why.clone());
+        s.bad = under(s.bad, why.clone());
         s.can.push("refresh");
         return s;
     }
     if let Some(v) = &a.answer {
-        if v["complete"] == false {
-            also(&mut s, l.say(text!("! This is NOT ALL: a file was not read in full, or only the first findings of a file are listed.")));
-        }
         s.text = a.pages.text();
         a.pages.buttons(&mut s.can);
         let mut note = vec![a.pages.note(l)];
@@ -147,7 +139,7 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
             note.push(l.say(text!("Entries here: {shown} of {total}.", shown, total)));
         }
         if v["next"].is_u64() {
-            s.can.push("after");
+            s.can.push("entries");
         }
         s.note = note.join(" ").trim().to_string();
         return s;
@@ -163,11 +155,32 @@ pub(super) fn sheet(i: &Inner) -> Sheet {
     s
 }
 
+/// Two warnings, each on lines of its own.
+fn under(first: String, second: String) -> String {
+    [first, second].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
 impl State {
     pub fn again(&mut self, l: In) {
-        if let Some(v) = &self.answer {
-            self.pages = Pages::new(&words(v, self.before, l), LINES);
+        if let Some((v, of)) = self.answer.as_ref().zip(self.of.as_ref()) {
+            self.pages = Pages::new(&words(v, self.before, l), room(&self.head(of, l), &self.bad(of, l)));
         }
+    }
+
+    fn head(&self, of: &Opened, l: In) -> String {
+        match &self.picked {
+            Some(p) => {
+                // The version that has answered; it may be newer than the list.
+                let version = self.answer.as_ref().and_then(|v| v["plugin"]["version"].as_str()).unwrap_or(&p.version);
+                l.say(text!("The plugin {name} {version} says this ({address}), not KOVAL:", name = clean(&p.plugin, 40), version = clean(version, 20), address = clean(&p.name, 40)))
+            }
+            None => l.say(text!("What plugins say about the build {id} of {project}", id = clean(&of.job.id, 8).trim_end_matches('~'), project = quoted(&short_project(&of.job.project)))),
+        }
+    }
+
+    fn bad(&self, of: &Opened, l: In) -> String {
+        let partly = self.answer.as_ref().is_some_and(|v| v["complete"] == false);
+        under(of.warning(l), if partly { l.say(text!("! This is NOT ALL: a file was not read in full, or only the first findings of a file are listed.")) } else { String::new() })
     }
 }
 
@@ -245,7 +258,7 @@ impl Panel {
             }
             ("x_refresh", None) => return self.open_said(s).await,
             ("x_refresh", Some(p)) => return self.ask_plugin(s, p, None).await,
-            ("x_after", Some(p)) if after.is_some() => return self.ask_plugin(s, p, after).await,
+            ("x_entries", Some(p)) if after.is_some() => return self.ask_plugin(s, p, after).await,
             ("x_next" | "x_prev", _) => s.inner.lock().unwrap().said.pages.turn(action == "x_next"),
             (a, None) => {
                 let n = a.strip_prefix("x_pick:").and_then(|n| n.parse::<usize>().ok());

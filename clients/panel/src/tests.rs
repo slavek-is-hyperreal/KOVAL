@@ -164,10 +164,11 @@ fn account_routes() -> Router<Arc<World>> {
         .route("/admin/tokens", get(|State(w): W, h: HeaderMap| async move {
             w.calls.lock().unwrap().push("GET /admin/tokens".into());
             if let Err(e) = admin(&w, &h) { return e; }
+            let carol = if *w.others.long_name.lock().unwrap() { "oidc:carol-with-a-name-of-forty-characters-xy" } else { "oidc:carol" };
             Json(json!([
                 {"id": 1, "name": "break-glass", "created_at": "2026-12-01T10:00:00Z"},
                 {"id": 2, "name": "oidc:ci-server", "created_at": "2026-12-02T10:00:00Z", "oidc": true},
-                {"id": 3, "name": "oidc:carol", "created_at": "2026-12-03T10:00:00Z", "oidc": true, "active": false},
+                {"id": 3, "name": carol, "created_at": "2026-12-03T10:00:00Z", "oidc": true, "active": false},
             ])).into_response()
         }))
         .route("/admin/tokens/:id", axum::routing::delete(|State(w): W, Path(id): Path<i64>, h: HeaderMap| async move {

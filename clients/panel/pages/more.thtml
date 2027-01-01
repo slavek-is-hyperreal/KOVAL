@@ -100,6 +100,7 @@
     <box class="btn" bind-show="x_can=next" event-htmx="x_next"><text class="txt">@next@</text></box>
     <box class="btn" bind-show="x_can=before" event-htmx="x_before"><text class="txt">@before@</text></box>
     <box class="btn" bind-show="x_can=after" event-htmx="x_after"><text class="txt">@after@</text></box>
+    <box class="btn" bind-show="x_can=entries" event-htmx="x_entries"><text class="txt">@entries@</text></box>
     <box class="btn" bind-show="x_can=parts" event-htmx="x_parts"><text class="txt">@parts@</text></box>
     <box class="btn" bind-show="x_can=said" event-htmx="x_said"><text class="txt">@said@</text></box>
     <box class="btn" bind-show="x_can=refresh" event-htmx="x_refresh"><text class="txt">@refresh@</text></box>
