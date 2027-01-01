@@ -182,7 +182,7 @@ warning, and it is not cached.
   and need no more memory than `KOVAL_FC_MEM_MIB`.
 - What the server still knows of C by itself: how flags are computed, the checks
   of 32-bit results, SWARog, and to which build system `cmake_args`,
-  `configure_args` and `make_args` belong (a file it does not know takes none).
+  `configure_args`, `make_args` and `meson_args` belong (a file it does not know takes none).
 - What it still knows of Rust: how flags and features are computed, SWARog,
   `Cargo.toml` as far as it says what to build and which program goes back, and
   `Cargo.lock`: KOVAL itself fetches the crates, from crates.io only, with the
@@ -511,8 +511,11 @@ and `core/server/src/sandbox/mod.rs`.
 
 **Detection** (in the repository root; the first match wins): `Cargo.toml`
 (Rust backend, even if a `Makefile` also exists) > `CMakeLists.txt` >
-`meson.build` (recognised, **unsupported**: the image has no meson, the job
-fails with a clear message) > `configure` (autotools) > `Makefile`.
+`meson.build` > `configure` (autotools) > `Makefile`. Meson is not in the image; it
+comes from the [block](koval-toml.md#tools-that-the-build-image-does-not-have-image-blocks)
+`meson`, also when the plugin `c` builds. On a server without that block a
+project with a `meson.build` is refused with a clear message, unless another
+language takes it.
 
 **Image.** The guest root filesystem is the Debian trixie C/C++ image
 (gcc 14, clang 19, cmake 3.31, make, llvm-profdata 19), built by
@@ -521,8 +524,8 @@ it against Debian's LLVM 19 (`/usr/lib/koval/swarog/`, manifest
 `/etc/koval/swarog.json`). Set it with
 `KOVAL_FC_ROOTFS_C`; `KOVAL_FC_ROOTFS` stays the Rust image. The cache key
 uses the SHA-256 of the image that was actually booted. The image has no
-ninja, so CMake uses the "Unix Makefiles" generator (Ninja is used if a
-future image has it).
+ninja, so CMake uses the "Unix Makefiles" generator; with the block `meson`, which
+has it, CMake uses Ninja.
 
 **No network.** Unlike Rust there is no list of dependencies that KOVAL could
 read. They are in the repository, or they are fetched before the build because
@@ -548,7 +551,9 @@ the control disk, nothing goes through `eval` or shell parsing):
    the disposable source copy, `make install DESTDIR=stage prefix=/usr`;
    without an `install` target, the executables the build created in the
    top-level directory are taken.
-   Arguments of `configure` and `make` (`koval.toml` `[c]` and the request,
+   `meson`: `meson setup --prefix=/usr --libdir=lib --buildtype=release
+   --wrap-mode=nodownload`, `meson compile`, `meson install --destdir stage`.
+   Arguments of `configure`, `make` and `meson` (`koval.toml` `[c]` and the request,
    validated on the host) are passed as words of their own.
 3. Collect: every regular executable in `stage/usr/bin`, and the libraries
    (`*.so*`, `*.a`), headers, pkg-config and CMake package files of
@@ -556,6 +561,12 @@ the control disk, nothing goes through `eval` or shell parsing):
    host. With the job's `binary` set, only that program and the shared
    libraries it loads. Only these files leave the VM, through the strict
    extractor. The archive layout is in `api.md`, section 3.
+
+**Blocks.** With blocks the control disk has the file `blocks`, `device name` in
+each line. `guest-init.sh` mounts each one read-only at `/run/blocks/<name>` and
+lays its `usr` over `/usr` before the files of a compiler pass and before anything
+of the project. Code: `core/server/src/blocks.rs`; the file is made by
+`deploy/blocks/build.sh`.
 
 **Flags.** `CFLAGS`, `CXXFLAGS` (C flags first) and `LDFLAGS` come from the
 matching `koval.toml` rules (`cflags`, `cxxflags`, `ldflags`, see

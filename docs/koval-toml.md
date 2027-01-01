@@ -269,7 +269,8 @@ before you use it: they decide what program you get.
 |---|---|---|
 | `[[rules]]` | yes | Flags, features and environment of the build. The [blocked variables](#environment-variable-security--blocklist) stay blocked. |
 | `[defaults]` | yes | Turns off flags for your CPU, never the check of the result. |
-| `[c]` | yes | The same as the request's `cmake_args`, `configure_args`, `make_args` and `source_dir`, with the same limits; `source_dir` is a directory of the project. |
+| `[c]` | yes | The same as the request's `cmake_args`, `configure_args`, `make_args`, `meson_args` and `source_dir`, with the same limits; `source_dir` is a directory of the project. |
+| `[image]` | yes | Names of blocks that the administrator of the server installed, never a file or an address. |
 | `[source]` | yes | The request can ask for submodules too. The project says which; `submodule_depth` stays within the server's limit. |
 | `[[fetch]]` | yes | Sources that the server fetches for the build, each with a digest or a full commit, under the same rules of addresses as the project. The recipe decides what code goes into the program: compare the addresses and digests with those of the makers. |
 | `[cache]` | yes | Constants with the cache sizes of your profile. |
@@ -325,8 +326,8 @@ does, so it stands in the printed command as `--swarog-allow`.
 
 ## C and C++ projects
 
-For a project with a `CMakeLists.txt`, `configure` or `Makefile` (and no
-`Cargo.toml`), the same `[[rules]]` conditions apply, and these output
+For a project with a `CMakeLists.txt`, `meson.build`, `configure` or `Makefile`
+(the first of these that is there decides; and no `Cargo.toml`), the same `[[rules]]` conditions apply, and these output
 fields are used instead of `rustflags`:
 
 | Field Name | Type | Description |
@@ -343,7 +344,8 @@ automatically when `-mfma`, `-march=` or `-mcpu=` is present, unless you set
 `CFLAGS +=` for them to take effect. Koval's `CFLAGS` replace a
 `CFLAGS ?= -O3` in a Makefile and the `-g -O2` default of `configure`, so
 `-O2` is added when `cflags` have no `-O` level; put another level into
-`cflags` to change it. CMake builds are `Release` builds: their level wins. There is no network in the build:
+`cflags` to change it. CMake builds are `Release` builds: their level wins. Meson builds are
+`--buildtype=release`, and no `-O2` is added for them. There is no network in the build:
 keep dependencies in the repository, or name them in [`[[fetch]]`](#sources-the-build-would-download-fetch). See `docs/plugins.md` for the whole flow.
 
 **Link flags in a plain Makefile.** When Koval has link flags (`ldflags` of a
@@ -509,6 +511,68 @@ them it passes:
 `DYNAMIC_BMI2=0` also leaves out the assembly unless the compiler itself targets
 BMI2; a target with BMI2 still gets it, through `-mbmi2`.
 
+### Meson options: `[c] meson_args`
+
+```toml
+[c]
+meson_args = ["-Denable_tests=false", "-Ddefault_library=static"]
+```
+
+A project with a `meson.build`, and no `CMakeLists.txt` beside it, is built with
+Meson. Meson is not in the build image: the server needs the
+[block](#tools-that-the-build-image-does-not-have-image-blocks) `meson`, which the
+project then gets by itself; without it the job fails before the VM starts and
+says so.
+
+- Koval runs `meson setup --prefix=/usr --libdir=lib --buildtype=release
+  --wrap-mode=nodownload`, then `meson compile` and `meson install`. Flags of the
+  rules reach it as `CFLAGS`, `CXXFLAGS` and `LDFLAGS`, the compilers as `CC` and
+  `CXX`.
+- Each entry is `-Dname=value`, or `-Dsubproject:name=value`. At most 64 entries
+  of at most 256 bytes; a value has only `A-Z a-z 0-9 . _ + , / : = @ -`; a name is
+  given once.
+- Refused, also for a subproject: the directories (`prefix`, `libdir`, ...),
+  `buildtype`, `optimization`, `debug`, `backend`, `wrap_mode`, `b_pgo`, the
+  search paths, and every `*_args`: flags come from `cflags`, `cxxflags` and
+  `ldflags` of a rule.
+- **Subprojects are not downloaded** (wrap files): they have to be in the
+  repository or come as git submodules. `[[fetch]]` does not put sources into
+  `subprojects/`.
+- **Assembly for nasm** (`.asm`) is not changed by SWARog, and no CPUID test is
+  seen around it when it is called through a table of functions. A project that
+  brings AVX2 or AVX-512 code this way fails with `KV-B0002` for a CPU without
+  them: use its own switch, such as `-Denable_asm=false` of dav1d.
+
+### Tools that the build image does not have: `[image] blocks`
+
+```toml
+[image]
+blocks = ["meson"]
+```
+
+A **block** is a file of the server with more tools, which its administrator has
+installed ([install.md](install.md#blocks-more-tools-for-the-build-images)). A build
+that asks for it gets the tools in `/usr`, beside those of the image; no image is
+built for that. A request names blocks with `blocks` (`koval build --block meson`).
+
+| Block | Tools | Comes by itself |
+|---|---|---|
+| `meson` | Meson, ninja, nasm | for a project that is built with Meson |
+
+- The lists of the file and of the request are joined; at most 8 blocks.
+- A block says which tools are there, not how the project is built: a CMake
+  project with the block `meson` stays one. CMake then uses ninja, and finds nasm.
+- A name that the server does not have fails the job before the VM starts, and the
+  message names those that it has. So does a block that was made for a build image
+  with other versions of the packages that it needs.
+- No file of a block takes the place of one of the image or of another block: then
+  the job fails before anything of the project runs.
+- The tools cannot be changed by the build (the disk is read-only).
+- The SHA-256 of each block is part of the cache key and stands in the signed
+  statement (`image:block:meson`); `koval plan` names the block, its digest and who
+  asked for it.
+- Every language may ask for blocks, in the Firecracker sandbox only.
+
 ### A project in a directory: `[c] source_dir`
 
 The build system is looked for in the root of the repository. When a C/C++
@@ -543,6 +607,8 @@ when it has that table, else `koval.toml`:
 | `cmake_args` | `[c] cmake_args` | joined, the file's first; a variable given twice is refused |
 | `configure_args` | `[c] configure_args` | joined, the file's first; a name given twice is refused |
 | `make_args` | `[c] make_args` | joined, the file's first; a name given twice is refused |
+| `meson_args` | `[c] meson_args` | joined, the file's first; a name given twice is refused |
+| `blocks` | `[image] blocks` | joined |
 | `source_dir` | `[c] source_dir` | the request wins |
 | `submodules` | `[source] submodules` | the request wins (`true` or `false`); the depth stays the file's |
 | `swarog.enable` | `[swarog] enable` | the request wins, but it can only ask for more checking: `true` or `"auto"` (`"auto"` does not weaken the file's `true`) |

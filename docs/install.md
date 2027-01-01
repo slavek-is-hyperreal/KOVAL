@@ -164,6 +164,29 @@ and `uidmap` for the images).
 Put the files in one directory outside your home and give it to the wizard. If the wizard already installed
 without them, run `deploy/setup.sh` again and name the directory.
 
+### Blocks: more tools for the build images
+
+A block is a file with tools that the build images do not have; a build that needs them gets them beside those of the image
+([what that means](koval-toml.md#tools-that-the-build-image-does-not-have-image-blocks)). There is one, `meson`, with Meson,
+ninja and nasm: without it projects with only a `meson.build` are not built. It is made from Debian packages for one
+finished image, and serves every image with the same versions of the packages that it needs (libc and Python):
+
+```bash
+# 1. the jail helper of this version: an older one cannot give a build blocks
+sudo core/sandbox/setup-host.sh /path/to/release-v1.19.0-x86_64
+# 2. the block: downloads about 2.5 MB of packages that the image lacks; no root. SNAPSHOT: the one the image was made with, if any
+deploy/blocks/build.sh meson --base koval-c-*.squashfs --base-sha256 "$(cut -d' ' -f1 koval-c-*.sha256)" --keyring KEYRING --output .
+# 3. beside the images, and its name in the settings
+BLOCK=$(ls -t koval-block-meson-*.squashfs | head -n 1)
+sudo deploy/setup-lib/root.sh copy-images /usr/local/lib/koval/images "$BLOCK"
+sudo deploy/setup-lib/root.sh env-set --replace "KOVAL_FC_BLOCKS=meson=/usr/local/lib/koval/images/$BLOCK"
+sudo systemctl restart koval.service
+```
+
+**With new build images make the block again**: a block for other versions is refused, and the message names both. The way
+back is an empty `KOVAL_FC_BLOCKS`. Builds without a block keep their cache. Instead of `--keyring`, `--debs FOLDER` takes
+packages that are already there. KOVAL Guard looks at the packages of a block as at those of the images.
+
 ### C, C++ and Rust as plugins
 
 A language can also come as a signed [plugin](plugins.md#a-plugin-in-a-build) that an administrator authorizes: `c` instead of

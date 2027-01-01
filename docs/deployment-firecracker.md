@@ -23,7 +23,8 @@ user may run that helper, and only that helper, through sudo.
 
 The helper never trusts the caller:
 
-- It accepts only a job UUID, bounded numbers and the word `pass`.
+- It accepts only a job UUID, bounded numbers and the words `pass` and
+  `blocks=N`.
 - It writes the Firecracker configuration itself.
 - It opens the files of the job directory only as the service user and never
   through a link, and copies them into files of its own. The service user
@@ -31,6 +32,17 @@ The helper never trusts the caller:
 - The jail and the cgroup of a run carry the number of its slot, and only the
   holder of the slot's lock touches them. Two runs of one job id are two
   slots. What a killed helper left is swept by the next run.
+
+### Change of 2027-01-01: blocks (reinstall the helper)
+
+`koval-jail run` takes `blocks=N` (1 to 8) as its last word: then
+`block1.squashfs` to `blockN.squashfs` of the job directory become further
+read-only disks, in this order, after that of a pass. The same rules hold for them
+as for `pass.squashfs`. The guest's first program lays their `usr` over `/usr` with
+overlayfs, without a layer to write to, and stops the build when a file is in two
+places. Only builds with a [block](koval-toml.md#tools-that-the-build-image-does-not-have-image-blocks)
+ask for it. An older server works with the new helper; an older helper refuses the
+word, and the build says that the helper is too old.
 
 ### Change of 2026-12-31: the disk of a compiler pass (reinstall the helper)
 
@@ -150,7 +162,10 @@ changes a line that is there: after adding or replacing images set
 C/C++ image `KOVAL_FC_ROOTFS_C` stays empty. Builds need the kernel; those of a
 language also its image, or a [plugin](plugins.md#a-plugin-in-a-build) that builds
 it. While a name points to no file, every job fails with "sandbox not
-configured": the installer warns about such a line.
+configured": the installer warns about such a line. `KOVAL_FC_BLOCKS` names the
+[blocks](install.md#blocks-more-tools-for-the-build-images) of the server, `name=/path`
+with commas between them; the installer does not set it, and does not look for its
+files.
 
 - The service runs as `koval`. Its data lives in
   `<data dir>/{db,artifacts,tmp,jobs}`, and its settings in

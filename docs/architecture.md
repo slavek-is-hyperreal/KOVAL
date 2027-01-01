@@ -150,7 +150,7 @@ Also in the repository: `core/sandbox/` (Firecracker helper and guest start scri
                                   4. worker pops the job (up to KOVAL_MAX_CONCURRENT_BUILDS)
                                   5. fetch: clone the requested ref (git, isolated, time-limited); with [source] submodules = true also the submodules, at the pinned commits (the request's `submodules` wins over the file)
                                   6. evaluate koval.toml rules, or the default hardware rules
-                                  7. choose a backend (Cargo.toml -> Rust, CMake/configure/Makefile -> C/C++)
+                                  7. choose a backend (Cargo.toml -> Rust, CMake/Meson/configure/Makefile -> C/C++)
                                   8. compute the cache key; on a hit in the own cache copy that artifact, done
                                   9. fetch the sources of [[fetch]] (C/C++), or vendor dependencies (Rust: bwrap on the host; crates.io only: downloaded from Cargo.lock alone, then vendored without network; interim, to move into a VM)
                                  10. build ------------------------------>  Firecracker microVM, no network,
@@ -171,7 +171,7 @@ The server never runs build scripts of a project on the host in the default mode
 The worker calls a `BuildBackend` trait (`core/server/src/backend/mod.rs`): `detect`, then `build`. The core keeps clone and checkout, configuration evaluation, PGO bookkeeping, packaging, hashing, the cache, artifacts and webhooks; a backend maps the computed flags onto its toolchain. Two backends exist:
 
 - **Rust** (`backend/rust.rs`): vendored dependencies, `cargo build --release --offline --locked` inside the VM, workspaces and binary selection, cross targets, PGO.
-- **C/C++** (`backend/c.rs`): CMake, autotools and plain Makefile projects, x86_64 and 32-bit x86 (i686), no network at all. See `plugins.md`.
+- **C/C++** (`backend/c.rs`): CMake, Meson, autotools and plain Makefile projects, x86_64 and 32-bit x86 (i686), no network at all. See `plugins.md`.
 
 The core computes flags and checks results for both. **What builds in the VM** is the server's own script, or an enabled plugin ([plugins.md](plugins.md#a-plugin-in-a-build)): a plugin `c` or `rust` gives the image, the program that builds (it gets one JSON request, `formats/plugin/PROTOCOL.md`) and the description of the language (which files, targets, options). KOVAL itself fetches the crates of a Rust project before. A plugin with another id brings a new language, such as `plugins/example`.
 
@@ -181,7 +181,7 @@ The core computes flags and checks results for both. **What builds in the VM** i
 
 Every job gets its own Firecracker microVM, started by the Firecracker **jailer** through one small root helper (`core/sandbox/koval-jail`) that the dedicated `koval` service user may call through sudo. Isolation per job: KVM, Firecracker's default seccomp filters, a jailer chroot with only the job's images (root image read-only), a private uid from a reserved range, new PID and empty network namespaces, no NIC in the guest, cgroup v2 limits (`cpu.max`, `memory.max`, `pids.max`), rlimits and a wall-clock timeout. The only data leaving the VM is one raw output disk, extracted on the host with a strict extractor (regular files and directories, size caps, no links or absolute paths). Details and the one-time setup: `deployment-firecracker.md`.
 
-The guest images are our own: a Linux 6.18 kernel from kernel.org sources (signature verified, no modules, no network drivers) and Debian 13 (trixie) root filesystems built with `mmdebstrap` from the signed archive: a Rust image (pinned Rust toolchain, verified against the signed release manifest) and a C/C++ build image with the SWARog plugin (`plugins/rust/build-rust-image.sh` and `plugins/c/build-c-image.sh`; the kernel is described in `deployment-firecracker.md`, its build script is not in the repository yet). The image actually booted is part of the cache key. Signing the images with the post-quantum keys is **(planned)**, see `provenance.md`.
+The guest images are our own: a Linux 6.18 kernel from kernel.org sources (signature verified, no modules, no network drivers) and Debian 13 (trixie) root filesystems built with `mmdebstrap` from the signed archive: a Rust image (pinned Rust toolchain, verified against the signed release manifest) and a C/C++ build image with the SWARog plugin (`plugins/rust/build-rust-image.sh` and `plugins/c/build-c-image.sh`; the kernel is described in `deployment-firecracker.md`, its build script is not in the repository yet). The image actually booted is part of the cache key. Tools that an image does not have come as **blocks**: read-only squashfs files of the server, each one more disk of the VM, whose `usr` the guest lays over `/usr` (`deploy/blocks/build.sh` makes them out of Debian packages that fit the image). Signing the images with the post-quantum keys is **(planned)**, see `provenance.md`.
 
 ---
 
@@ -260,9 +260,10 @@ The cache key is the SHA-256 of canonical JSON over every input of a build. It i
 | the source: project URL, resolved commit (never a branch name), submodules (path, URL, commit) | its own fields; dependencies of a Rust project are fixed by the committed `Cargo.lock` |
 | what was asked: job type, target, `binary`, `package`, the normalised profile | its own fields |
 | `koval.toml` rules and default hardware rules: flags, features, environment | the effective values |
-| CMake, `configure` and `make` arguments, `binaries`, `[time_travel]`, SWARog Ext rules, the SWARog plan (policy, opt-ins, target features, plugin identity) | their own fields |
+| CMake, `configure`, `make` and Meson arguments, `binaries`, `[time_travel]`, SWARog Ext rules, the SWARog plan (policy, opt-ins, target features, plugin identity) | their own fields |
 | PGO profile | the hash of the merged profile |
 | guest kernel and root filesystem (compilers, SWARog plugin), or in its place the digest of the language plugin whose image is used; without a VM the versions of `rustc` and `cargo` | the toolchain field |
+| blocks: tools laid over the root filesystem (`[image] blocks`, `core/server/src/blocks.rs`) | the SHA-256 of each one's file, in the toolchain field |
 | everything compiled into the server: guest init and build scripts, time-travel and link scripts and rules, the output extractor, the scan and its verdict, packing, the flags the server adds (PGO, `-ffp-contract=off`, ...) | the SHA-256 of the running executable (`core/server/src/buildid.rs`) |
 | the jail helper `koval-jail` and `/etc/koval/jail.conf` (jailed VM mode, the default) | their SHA-256 |
 | the `cargo` that vendors dependencies (`KOVAL_FETCH_SYSROOT`; Rust in a VM) | its SHA-256 |
