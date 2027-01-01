@@ -2,10 +2,12 @@
 """Makes the list of a release out of finished, signed plugin packages (docs/branches-and-releases.md, "Plugins of a
 release"; its form: docs/plugins.md, "The list of a release"). The list goes into the repository; the packages do not.
 
-  scripts/release-list.py --release 0.1.0 --publisher publisher.json --koval PATH --output deploy/release FILE.kovalplugin...
+  scripts/release-list.py --release 0.1.0 --publisher publisher.json --koval PATH --output deploy/release \
+      --grant doctor.report.read=koval-read FILE.kovalplugin...
 
 Every package is checked by `koval plugin check` against the publisher's file first: a package that this publisher did not
-sign, with errors, or that could not be read, makes no list. No secret key is needed, asked for or read. The same files
+sign, with errors, or that could not be read, makes no list. --grant ACTION=ROLE gives a built-in role an action of one of
+the packages on every server that takes the list; only actions about one's own things or the server. No secret key is needed, asked for or read. The same files
 give the same list. It prints the key ids and the digests: compare them with those on the computer that signed.
 """
 import argparse, base64, hashlib, json, os, re, runpy, subprocess, sys
@@ -36,10 +38,17 @@ def main():
     p.add_argument("--publisher", required=True)
     p.add_argument("--koval", required=True, help="the koval program that checks the packages")
     p.add_argument("--output", required=True, help="folder for release.json and publisher.json")
+    p.add_argument("--grant", action="append", default=[], metavar="ACTION=ROLE")
     p.add_argument("packages", nargs="+")
     a = p.parse_args()
     if not re.fullmatch(r"[0-9A-Za-z.+-]{1,64}", a.release):
         sys.exit("--release: letters, digits, . + - only")
+    grants = {}
+    for one in a.grant:
+        action, _, role = one.partition("=")
+        if role not in ("koval-read", "koval-build", "koval-admin") or role in grants.get(action, []):
+            sys.exit("--grant %s: ACTION=ROLE with koval-read, koval-build or koval-admin, each once" % one)
+        grants.setdefault(action, []).append(role)
     who, keys = publisher(a.publisher)
     mine = {k for k, _, status in keys if status == "active"}
     plugins = {}
@@ -62,7 +71,17 @@ def main():
         if r.returncode not in (0, 5):
             sys.exit("%s: koval plugin check ended with %d:\n%s%s" % (path, r.returncode, r.stdout, r.stderr))
         plugins[m["id"]] = {"id": m["id"], "version": m["version"], "file": name, "digest": digest, "grants": {}}
+        for action in m.get("api", {}).get("actions", []):
+            if action["name"] in grants:
+                if action["scope"] not in ("own", "global"):
+                    sys.exit("--grant %s: it is about things of everybody; an administrator gives that on their server" % action["name"])
+                plugins[m["id"]]["grants"][action["name"]] = sorted(grants.pop(action["name"]))
         print("%-10s %-10s %-14s %s%s" % (m["id"], m["version"], m["kind"], digest, "   (with warnings)" if r.returncode else ""))
+    if grants:
+        sys.exit("--grant %s: no package has this action" % ", ".join(sorted(grants)))
+    for x in plugins.values():
+        for action, roles in sorted(x["grants"].items()):
+            print("%-10s %s may %s" % (x["id"], ", ".join(roles), action))
     # languages first: a server is of use as soon as one is in
     order = sorted(plugins.values(), key=lambda x: ({"c": 0, "rust": 1}.get(x["id"], 2), x["id"]))
     text = json.dumps({"schema": 1, "release": a.release,

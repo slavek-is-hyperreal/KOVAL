@@ -324,7 +324,7 @@ koval plugin call swarog instructions --filter cpu=x86-64 --filter llvm=19 --sea
 | `result` | what the plugin returned for one build, or the part that `select` names | `job_access`, which names the job in the path and says which right to the build is needed: `job.read`, or `artifact.read` for a plugin that has this permission |
 | `run` | would run the plugin for one question | not in this version: the address answers `501` |
 
-- An action begins with the plugin's id. `suggest` only proposes roles: **nobody has it until an administrator gives it** with the
+- An action begins with the plugin's id. `suggest` only proposes roles: **nobody has it until an administrator gives it**, or root with the list of a release, with the
   consent, `koval admin plugin authorize DIGEST --grant doctor.report.read=koval-read`.
 - What a list can be asked (`filter`, `required_filter`, `search`, `sort`) stands in the questions of `function` that name the route.
 - `limits.answer_kib` can only lower the limit of 1 MiB.

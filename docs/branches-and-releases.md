@@ -68,8 +68,10 @@ finished changes:
 
    ```bash
    scripts/release-list.py --release 0.1.0 --publisher ~/koval-publisher/publisher.json --koval target/release/koval \
-       --output deploy/release packages/*.kovalplugin
+       --output deploy/release --grant doctor.report.read=koval-read packages/*.kovalplugin
    ```
+
+   `--grant`: whoever may read builds also reads what the doctor found in their own (owner, 2027-01-01).
 
    It checks each package against the publisher and writes `release.json` and `publisher.json` into `deploy/release/`. Both are
    public and go into the commit of the release.
