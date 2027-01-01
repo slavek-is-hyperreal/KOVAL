@@ -88,7 +88,7 @@ deploy/setup.sh            # shows its plan before changing anything
 - **No prebuilt guest kernel or images are published.** Build them yourself with `core/sandbox/kernel/build.sh`, `plugins/rust/build-rust-image.sh` and `plugins/c/build-c-image.sh` ([docs/install.md](docs/install.md#guest-kernel-and-images)). Without them the server starts, but no build runs.
 - An OpenID Connect identity provider is required; there are no legacy API tokens.
 - Rust needs `Cargo.lock` and crates.io only. C/C++ builds fetch declared `[[fetch]]` sources and opted-in git submodules before the VM starts; no Meson.
-- Several new parts are **in progress** (not connected end to end): KOVAL Guard, the computer second factor, dangerous-act approvals, server plugin loading, and access-request forms ([docs/status.md](docs/status.md#status)).
+- Several new parts work in this branch and are **not finished**: KOVAL Guard, the second factor, dangerous-act approvals and server plugins ([docs/status.md](docs/status.md#status)).
 
 <details>
 <summary>Quick commands after setting up a server (CLI and manual build)</summary>
@@ -140,7 +140,7 @@ Full table, limits, workspace map and related projects: [docs/status.md](docs/st
 
 ## Where it stands
 
-The core loop works end to end, and this branch adds `swarog-as`, FP16 and AMX in SWARog, `[[fetch]]`, recipes, suggested options, the event log, `KOVAL_ROLE_MAP` and install codes. KOVAL Guard, the computer second factor, dangerous-act approvals, server plugin loading, access-request forms, and inline assembly are **in progress**. No release yet and no public server. See [docs/status.md](docs/status.md#status) and [docs/roadmap.md](docs/roadmap.md).
+The core loop works end to end, and this branch adds `swarog-as`, FP16 and AMX in SWARog, `[[fetch]]`, recipes, suggested options, the event log, `KOVAL_ROLE_MAP`, install codes, access requests and notices. KOVAL Guard, the second factor, dangerous-act approvals, server plugins and inline assembly are **in progress**. No release yet and no public server. See [docs/status.md](docs/status.md#status) and [docs/roadmap.md](docs/roadmap.md).
 
 ## Documents
 

@@ -60,11 +60,11 @@
 <p>Działa w gałęzi roboczej i jest tam sprawdzone.</p>
 <ul class="steps">
   <li><b>Własny dostawca tożsamości</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Każdy zgodny z OpenID Connect, także Google i Microsoft. Plik na serwerze mówi, komu co wolno, także z własnymi rolami.</span></li>
-  <li><b>Prośby o dostęp, po stronie serwera</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Ktoś bez roli podaje hasło zaproszenia, a administratorzy dostają wiadomość. Pola na to w panelu i w <code>koval</code> jeszcze nie ma.</span></li>
+  <li><b>Prośby o dostęp</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Administrator zaprasza, a ktoś bez roli prosi, podając hasło, w panelu albo w <code>koval</code>. Samą rolę wpisuje administrator maszyny.</span></li>
   <li><b>Instalator z jednorazowym kodem</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Nowy komputer prosi o kod, który tworzysz na innym urządzeniu. Potem buduje i instaluje.</span></li>
   <li><b>Więcej projektów buduje się bez niczego</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Projekty w podfolderze i programy, które po instalacji znajdują własne biblioteki.</span></li>
-  <li><b>Administratorzy osobno</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Widzisz tylko własne buildy, także jako administrator. Do cudzych sięga się tylko świadomie, przez <code>koval --all</code>. Panel nie ma jeszcze na to ekranu.</span></li>
-  <li><b>Podpowiadanie opcji budowania</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Gdy projekt w C lub C++ się nie buduje, KOVAL wyczytuje z jego własnych plików, które opcje mogą pomóc, a <code>koval</code> podaje gotowe polecenie. Panel jeszcze tego nie pokazuje.</span></li>
+  <li><b>Administratorzy osobno</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Widzisz tylko własne buildy, także jako administrator. Do cudzych sięga się tylko świadomie, przez <code>koval --all</code>. Panel nie ma jeszcze ich listy.</span></li>
+  <li><b>Podpowiadanie opcji budowania</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Gdy projekt w C lub C++ się nie buduje, KOVAL wyczytuje z jego własnych plików, które opcje mogą pomóc, a <code>koval</code> podaje gotowe polecenie. Panel pokazuje je w raporcie z budowania.</span></li>
   <li><b>SWARog w plikach asemblera</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>W plikach <code>.S</code> projektów w C i C++ zamieniane są instrukcje, których procesor nie ma. Potrzebny jest nowo zbudowany obraz. Obejmuje to małe instrukcje do bitów i liczb oraz SSE3 do SSE4.2. AVX, Rust i wstawki w innym kodzie przyjdą później.</span></li>
   <li><b>Liczby 16-bitowe (FP16) i AMX</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>SWARog zamienia jedno i drugie, AMX w programach 64-bitowych. W czterech podstawowych działaniach sprawdzono każdą parę liczb 16-bitowych, w dwóch pełnych przebiegach, a <a href="/pl/compat/">pojedyncze funkcje</a> porównano z prawdziwą instrukcją albo z emulatorem Intela. Potrzebne są nowo zbudowane obrazy.</span></li>
   <li><b>Plik z przepisem</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>To, czego potrzebuje projekt, w formacie <code>koval.toml</code>, ale podane z zewnątrz: <code>koval build --recipe</code>. KOVAL umie zapisać w nim swoje podpowiedzi: <code>--write-recipe</code>.</span></li>
@@ -77,7 +77,7 @@
 <h2>Teraz w toku</h2>
 <ul class="steps">
   <li><b>Magazyn wtyczek</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Administrator przyjmuje wtyczkę, czyta, co jej wolno, pozwala na nią, wyłącza ją albo usuwa.</span></li>
-  <li><b>Potwierdzanie groźnych czynności</b> <span class="pill pill-now">w toku</span><br><span>Poprosić może każdy program, ale potwierdza tylko człowiek, w panelu KOVAL‑a albo w <code>koval</code>, gdy przeczyta, co dokładnie się stanie.</span></li>
+  <li><b>Potwierdzanie groźnych czynności</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Poprosić może każdy program, ale potwierdza tylko człowiek, w panelu KOVAL‑a albo w <code>koval</code>, gdy przeczyta, co dokładnie się stanie.</span></li>
   <li><b>KOVAL Guard</b> <span class="pill pill-now">w toku</span><br><span>Porównuje wersje w programie z publicznymi listami znanych podatności, które sam pobiera: przed budowaniem i ponownie, gdy pojawi się nowa. Lista tego, z czego składa się Twój program, zostaje na serwerze. Wykrywa opublikowane problemy i nie jest obietnicą, że program jest bezpieczny.</span></li>
 </ul>
 </section>
@@ -87,10 +87,10 @@
 <p>Terminu nie ma. Warunek: instalator działa, a co najmniej 15 z 20 popularnych projektów buduje się i przechodzi sprawdzenie, w tym zstd, llama.cpp, whisper.cpp i OpenBLAS. Projekt, który potrzebuje opcji, liczy się tylko wtedy, gdy KOVAL sam je podpowie.</p>
 <ul class="steps">
   <li><b>1. Polecenie awaryjne na serwerze</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Dla administratora maszyny, z czerwoną ramką i własną stroną.</span></li>
-  <li><b>2. Własny drugi składnik KOVAL‑a</b> <span class="pill pill-now">w toku</span><br><span>Klucz na komputerze albo kod z telefonu, tak samo przy każdym dostawcy tożsamości. Klucz działa w gałęzi roboczej, kod z telefonu powstaje.</span></li>
-  <li><b>3. Panel razem z instalacją</b> <span class="pill pill-now">w toku</span><br><span>Dziś stawia się go ręcznie.</span></li>
-  <li><b>4. Nowe rzeczy w panelu i w <code>koval</code></b> <span class="pill pill-now">w toku</span><br><span>Wtyczki, potwierdzanie, prośby o dostęp, cudze buildy dla administratorów, dla ludzi i z <code>--json</code> dla skryptów. Potem powiadomienia, które wybiera każdy administrator. Zasada: nowa funkcja jest gotowa dopiero, gdy ma ją panel, wiersz poleceń dla ludzi oraz ten dla agentów i skryptów.</span></li>
-  <li><b>5. Języki, doctor i SWARog stają się prawdziwymi wtyczkami</b> <span class="pill pill-now">w toku</span><br><span>C i C++, Rust, mały język na przykład, doctor i SWARog działają jako wtyczki w gałęzi roboczej. Brakuje jeszcze API wtyczek.</span></li>
+  <li><b>2. Własny drugi składnik KOVAL‑a</b> <span class="pill pill-now">w toku</span><br><span>Klucz na komputerze albo kod z telefonu, tak samo przy każdym dostawcy tożsamości. Oba działają w gałęzi roboczej. Brakuje ostatniego kroku: żeby pytała o nie także zwykła praca administratora.</span></li>
+  <li><b>3. Panel razem z instalacją</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>Instalator stawia także jego, jeśli tego chcesz.</span></li>
+  <li><b>4. Nowe rzeczy w panelu i w <code>koval</code></b> <span class="pill pill-now">w toku</span><br><span>Wtyczki, potwierdzanie, prośby o dostęp i powiadomienia, które wybiera każdy administrator, działają w gałęzi roboczej, dla ludzi i z <code>--json</code> dla skryptów. W panelu brakuje jeszcze cudzych buildów dla administratorów. Zasada: nowa funkcja jest gotowa dopiero, gdy ma ją panel, wiersz poleceń dla ludzi oraz ten dla agentów i skryptów.</span></li>
+  <li><b>5. Języki, doctor i SWARog stają się prawdziwymi wtyczkami</b> <span class="pill pill-branch">w gałęzi roboczej</span><br><span>C i C++, Rust, mały język na przykład, doctor i SWARog działają jako wtyczki w gałęzi roboczej, a wtyczkę można zapytać o jej dane.</span></li>
   <li><b>6. Ostatni pełny test, dokumentacja i obrazki</b> <span class="pill pill-next">zaplanowane</span><br><span>Ktoś z zewnątrz musi umieć zrobić wtyczkę z samego przewodnika.</span></li>
 </ul>
 </section>

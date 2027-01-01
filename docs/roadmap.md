@@ -208,14 +208,17 @@ Works and is tested there; comes with `v0.1.0`.
 
 - **Folders that show the design:** `core/`, `plugins/`, `clients/`, `formats/`, with a check of what may use what (`architecture.md`).
 - **Any OpenID Connect provider, and roles in a file:** own roles beside the three built-in ones, people listed by number for a provider without roles (`roles.md`).
-- **Requests for access,** the server's part: a signed-in person without a role enters an invitation password, and the administrators are told. The field for it in the panel and in `koval` is missing.
+- **Requests for access:** an administrator invites, somebody without a role asks with the invitation password, in the panel and in `koval`; root writes the role (`roles.md`).
+- **Notices:** each administrator chooses for each reason how they are told: at once, in a daily summary, only in the panel and `koval`, or never (`notices.md`).
+- **The interface of plugins:** a plugin in use answers under KOVAL's address, for people `koval plugin call`; nobody has the right before an administrator gives it (`plugins.md`).
+- **The report of a build** in the panel and `koval`, in English and Polish.
 - **Installer with a one-time code:** the new computer asks for a code that a signed-in person makes on another device (`install.md`).
 - **More C and C++ projects build as they are:** a project in a subfolder (`[c] source_dir`), programs of CMake projects find their own libraries, git works inside the build.
-- **Administrators apart:** things of others only under `/admin` and with `--all` in `koval`; the ordinary routes show only one's own (`api.md`). The panel has no screen for it yet.
-- **Suggested build options:** when a C or C++ build fails, KOVAL works out from the project's own files which options may help, and `koval` prints the command. The panel does not show it yet.
+- **Administrators apart:** things of others only under `/admin` and with `--all` in `koval`; the ordinary routes show only one's own (`api.md`). The panel shows builds of others only through Guard and the event log yet.
+- **Suggested build options:** when a C or C++ build fails, KOVAL works out from the project's own files which options may help, and `koval` prints the command. The panel shows them in the report of a build.
 - **Event log, writing:** the server writes down who did what, with a check of the files (`server admin log check`, `log.md`). While it cannot be written, no new job starts.
 - **Event log, reading:** `koval log` and the panel show everybody their own lines and the story of their builds; administrators see everybody's (`koval log --all`, `log.md`).
-- **Sources fetched before the build:** `[[fetch]]` in `koval.toml` or a recipe names what a C or C++ build would download, with a digest or a full commit; after a failed CMake build KOVAL names them itself and `koval job status --write-recipe --pin` writes the table (`koval-toml.md`). The panel does not show them yet.
+- **Sources fetched before the build:** `[[fetch]]` in `koval.toml` or a recipe names what a C or C++ build would download, with a digest or a full commit; after a failed CMake build KOVAL names them itself and `koval job status --write-recipe --pin` writes the table (`koval-toml.md`). The panel names them in the report of a build.
 - **A recipe file:** `koval build --recipe FILE`, the format of `koval.toml` given from outside; `koval job status --write-recipe` writes one from the suggested options (`koval-toml.md`).
 - **Languages describe themselves:** the core no longer asks "is it C?"; Rust and C go through one interface.
 - **Package format for plugins,** with `koval plugin keygen`, `pack`, `sign` and `check` for authors. The server does not take such packages yet.
@@ -231,8 +234,8 @@ Works and is tested there; comes with `v0.1.0`.
 
 | What | State |
 |---|---|
-| Store for plugins in the server: take, authorize, switch off, remove | **in the development branch**: with `koval` and with root's command; builds use plugins. The panel's screens are missing |
-| Dangerous acts: asked for anywhere, confirmed by a person in KOVAL's own panel or `koval` | in progress |
+| Store for plugins in the server: take, authorize, switch off, remove | **in the development branch**: with `koval`, in the panel and with root's command; builds use plugins |
+| Dangerous acts: asked for anywhere, confirmed by a person in KOVAL's own panel or `koval` | **in the development branch**; ordinary work of an administrator does not ask for the second factor yet |
 | Guard G1 and G2 | **being connected**; it fetches the public lists by itself. What the server itself runs on is not compared yet |
 | Assembly A1 and A2 | `.S` files of C and C++ with ordinary instructions and SSE3 to SSE4.2 work in the development branch (needs a new image); inline blocks and the assembly of Rust crates: **in progress** |
 | 16-bit floats (FP16) and AMX in SWARog (before `v0.1.0`; owner, 2026-12-25) | **in the development branch**; AMX in 64-bit Linux programs only; needs new images |
@@ -240,13 +243,13 @@ Works and is tested there; comes with `v0.1.0`.
 **Then, before `v0.1.0`, in this order**
 
 1. The emergency command on the server itself, clearly marked, with its page: **in the development branch**.
-2. KOVAL's own second factor (the parts for a computer's key and a phone code are written, **being connected**).
-3. The panel as part of the installation.
-4. In the panel and in `koval`: plugins, confirming, access requests; in the panel also other people's builds for administrators and the suggested options.
+2. KOVAL's own second factor: a computer's key and a phone code work **in the development branch**; that an administrator's ordinary work needs it is the last step.
+3. The panel as part of the installation: **in the development branch**.
+4. In the panel and in `koval`: plugins, confirming, access requests, suggested options: **in the development branch**. Other people's builds in the panel are missing.
 5. C and C++ as a package of their own: **in the development branch**.
-6. Notices that each administrator chooses, Rust as a package, a toy language made from the guide alone, the server's messages in one form.
+6. Notices that each administrator chooses, Rust as a package, a toy language made from the guide alone, the server's messages in one form: **in the development branch**, the toy language too.
 7. The doctor in a machine of its own, then SWARog as a file of its own: **in the development branch**.
-8. The API of plugins.
+8. The API of plugins: **in the development branch**.
 9. Beside these: [Guard](#koval-guard-known-vulnerabilities) G1 and G2, the first [block](#build-images-from-blocks) (Meson), and the
    [general causes](#popular-projects-build-as-they-are) why projects fail, measured by the suite of 20.
 10. Documents and pictures after the code, and a last complete test. Then the release. There is no date.
@@ -407,8 +410,8 @@ provenance records.
 
 A per-user OxiUI panel as a separate App Server process, with a sign-in through the identity provider and live logs. Rules for the App Server are in `auth-keycloak.md`.
 
-Works today: login, the build list, one build with its live log, cancel, webhooks (`docs/panel.md`). Next, before `v0.1.0`: plugins and
-confirming, access requests, the event log. After it: start a build, choose blocks, personas, the log through OxiUI's list operations (U.PatchOps).
+Works today: login, the build list, one build with its live log, cancel, webhooks (`docs/panel.md`). In the development branch also: plugins and
+confirming, access requests, notices, the event log, the report of a build. After `v0.1.0`: start a build, choose blocks, personas, the log through OxiUI's list operations (U.PatchOps).
 
 **One panel only** (owner, 2026-12-22): there is no second web page beside it.
 
