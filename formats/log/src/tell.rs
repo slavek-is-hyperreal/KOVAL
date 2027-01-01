@@ -196,8 +196,9 @@ fn what(r: &Record) -> Text {
         // answer may still have been "not found".
         "access" => {
             let what = match (&r.what, r.action.as_deref().unwrap_or("?")) {
+                // First: an author chooses the name of a route.
+                (Some(what), "plugin.action") => text!("the address {route} of the plugin {plugin}", route = clean(what, 80), plugin = plugin(r)),
                 (Some(what), _) if what == "accept-blocked" => text!("downloading a result that a blocked plugin took part in"),
-                (Some(what), "plugin.action") => Text::from(clean(what, 80)),
                 (_, word) => action(word),
             };
             match r.allowed {

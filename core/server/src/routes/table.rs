@@ -79,6 +79,11 @@ pub struct Route {
     /// else, who took their sign-in, sends all it holds. The handler has a limit
     /// of its own and its own lines in the log, or it costs no more than a refusal.
     pub uncounted: bool,
+    /// The interface of a plugin. What an address gives and needs beyond the row
+    /// stands in the plugin's manifest: [`plugin_api`] looks at it, refuses the
+    /// read-only level what is about a build, writes the line of the log and
+    /// says whose contents it gave ([`Read`]). Has room of its own in the rate limit.
+    pub plugin: bool,
     /// Largest body, in bytes.
     pub body: usize,
     pub(crate) handler: fn(MethodFilter) -> MethodRouter<AppState>,
@@ -95,7 +100,7 @@ const fn route(
     foreign: Foreign,
     handler: fn(MethodFilter) -> MethodRouter<AppState>,
 ) -> Route {
-    Route { method, path, access, foreign, again: Again::Nothing, contents: false, pass: false, people_only: false, poll: false, uncounted: false, body: MAX_BODY, handler }
+    Route { method, path, access, foreign, again: Again::Nothing, contents: false, pass: false, people_only: false, poll: false, uncounted: false, plugin: false, body: MAX_BODY, handler }
 }
 
 impl Route {
@@ -117,6 +122,10 @@ impl Route {
     }
     const fn uncounted(mut self) -> Route {
         self.uncounted = true;
+        self
+    }
+    const fn of_a_plugin(mut self) -> Route {
+        self.plugin = true;
         self
     }
     const fn body(mut self, most: usize) -> Route {
@@ -247,9 +256,15 @@ pub static ROUTES: &[Route] = &[
     route(GET, "/plugins", Needs(&[("plugin.read", Scope::Global)]), NoObject, h!(plugins::enabled_handler)),
     route(GET, "/admin/plugins", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::list_handler)),
     route(POST, "/admin/plugins/import", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::import_handler)).body(4096),
-    route(GET, "/admin/plugins/:digest", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::show_handler)),
-    route(DELETE, "/admin/plugins/:digest", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::throw_away_handler)),
-    route(POST, "/admin/plugins/:digest/disable", Needs(&[("plugin.stop", ALL)]), NeedsScopeAll, h!(plugins::disable_handler)),
+    route(GET, "/admin/plugins/:plugin", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::show_handler)),
+    route(DELETE, "/admin/plugins/:plugin", Needs(&[("plugin.import", ALL)]), NeedsScopeAll, h!(plugins::throw_away_handler)),
+    route(POST, "/admin/plugins/:plugin/disable", Needs(&[("plugin.stop", ALL)]), NeedsScopeAll, h!(plugins::disable_handler)),
+    // The interface of an enabled plugin, here named by its id. Under /admin only
+    // what is about a build: whoever may see no builds of others gets nothing.
+    route(GET, "/plugins/:plugin/api/*path", Needs(&[("plugin.read", Scope::Global)]), NotFound, h!(plugin_api::handler)).of_a_plugin(),
+    route(POST, "/plugins/:plugin/api/*path", Needs(&[("plugin.read", Scope::Global)]), NotFound, h!(plugin_api::handler)).of_a_plugin().body(1024 * 1024),
+    route(GET, "/admin/plugins/:plugin/api/*path", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(plugin_api::handler)).of_a_plugin(),
+    route(POST, "/admin/plugins/:plugin/api/*path", Needs(&[("job.read", ALL)]), NeedsScopeAll, h!(plugin_api::handler)).of_a_plugin().body(1024 * 1024),
     // The event log.
     route(GET, "/events", Needs(&[("self.read", OWN)]), NoObject, h!(events::own_handler)).contents(),
     route(GET, "/build/:id/events", Needs(&[("job.read", OWN)]), NotFound, h!(events::build_handler)).contents(),
@@ -346,6 +361,7 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     let proven = proven || matches!(signed, Some(Ok(_)));
     let room = match (proven, row.uncounted && signed.is_none()) {
         (_, true) => auth::Room::Free,
+        _ if row.plugin => auth::Room::Plugin { proven },
         // Also where the route itself is not counted: each proof is remembered.
         (true, _) => auth::Room::Proven,
         _ => auth::Room::Client,
@@ -376,7 +392,7 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
             request.extensions_mut().insert(crate::acts::factor::Standing { place: true, part_open: false });
         }
         Some(Ok(Signed::Part(signed))) => {
-            if signed.level == Level::ReadOnly && !reads(row) {
+            if signed.level == Level::ReadOnly && !reads(row) && !row.plugin {
                 if let Needs(&[(name, scope), ..]) = row.access {
                     log.access(caller.id, name, if scope == ALL { LogScope::All } else { LogScope::Own }, false, None);
                 }
@@ -395,7 +411,7 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
     }
     // Reading lists and states is not written: the panel does it all day.
     let changes = row.method != GET;
-    if changes && !row.uncounted || row.contents {
+    if changes && !row.uncounted && !row.plugin || row.contents {
         if let Needs(needs) = row.access {
             for &(name, scope) in needs {
                 let scope = if scope == ALL { LogScope::All } else { LogScope::Own };
@@ -440,11 +456,14 @@ async fn gate(State((state, row)): State<(AppState, &'static Route)>, mut reques
             }
         }
     }
-    if row.foreign == NeedsScopeAll && READING.iter().any(|r| row.path.ends_with(r)) && response.status().is_success() {
+    if row.foreign == NeedsScopeAll && response.status().is_success() {
         // The program and the log of one job are two contents; the live log is the log.
-        let what = format!("{} {}", job.as_deref().unwrap_or(""), row.path.ends_with("/binary"));
-        if is_of_another(&state, job.as_deref(), by) && state.auth.signin.notices.has_read(by, &what, std::time::Instant::now()) {
-            tell(&state, "reading", by);
+        let of_job = || Read { job: job.clone().unwrap_or_default(), what: row.path.ends_with("/binary").to_string() };
+        let read = response.extensions().get::<Read>().cloned().or_else(|| READING.iter().any(|r| row.path.ends_with(r)).then(of_job));
+        if let Some(Read { job, what }) = read {
+            if is_of_another(&state, Some(&job), by) && state.auth.signin.notices.has_read(by, &format!("{job} {what}"), std::time::Instant::now()) {
+                tell(&state, "reading", by);
+            }
         }
     }
     if row.path.ends_with("/binary") && response.status().is_success() {

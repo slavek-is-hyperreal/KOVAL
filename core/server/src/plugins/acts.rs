@@ -495,12 +495,12 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
         });
     }
     if grants.is_none_or(|g| g.is_empty()) {
-        out.push(text!("No role may use its interface."));
+        out.push(text!("No built-in role may use its interface."));
     }
     let given = |action: &str| grants.is_some_and(|g| g.contains_key(action));
     let nobody: Vec<&str> = items(state, "actions").iter().map(|a| word(a, "name")).filter(|a| !given(a)).collect();
     if !nobody.is_empty() {
-        out.push(text!("Nobody may use these actions of it: {actions}", actions = nobody.join(", ")));
+        out.push(text!("No built-in role may use these actions of it; only a role that root has made in the role file can have them: {actions}", actions = nobody.join(", ")));
     }
     // Rights of the version in use that this consent does not give again.
     let mut ending = Vec::new();
@@ -514,7 +514,9 @@ fn authorize_text(state: &Value, out: &mut Vec<Text>) {
         out.push(text!("These rights of the version in use end: {rights}", rights = ending.join(", ")));
     }
     if state["grants_before"] != state["grants"] && state["consented_before"] == true {
-        out.push(text!("Until now these rights were given: {before}", before = state["grants_before"].to_string()));
+        let roles = |r: &Value| r.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+        let before: Vec<String> = state["grants_before"].as_object().into_iter().flatten().map(|(action, r)| format!("{action} ({})", roles(r))).collect();
+        out.push(if before.is_empty() { text!("Until now no built-in role had a right to it.") } else { text!("Until now these rights were given: {before}", before = before.join(", ")) });
     }
     if state["key_retired"] == true {
         out.push(text!("Its publisher has retired the key that signed it."));
@@ -609,6 +611,7 @@ fn manifest_text(state: &Value, out: &mut Vec<Text>) {
         });
         out.push(match word(r, "answer") {
             "file" => text!("{address} gives a file of the package: {file}", address, file = word(r, "file")),
+            "result" if word(state, "kind") != "scanner" => text!("{address} gives what it returned for a build. This version of KOVAL records that only of a scanner: the address finds nothing", address),
             "result" if r["select"].is_null() => text!("{address} gives the recorded result of a build", address),
             "result" => text!("{address} gives this part of the recorded result of a build: {part}", address, part = quoted(word(r, "select"))),
             _ => text!("{address} RUNS THE PLUGIN with what is asked. This version of KOVAL does not do that yet.", address),

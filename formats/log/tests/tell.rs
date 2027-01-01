@@ -20,7 +20,7 @@ fn every_event_is_a_sentence_in_both_languages() {
     let mut log = Log::default();
     let mut own_words = Vec::new();
     for event in samples() {
-        let r: Record = serde_json::from_str(&log.add(&Entry { plugin: entry().plugin.filter(|_| event.name().starts_with("plugin.")), ..entry() }, &event)).unwrap();
+        let r: Record = serde_json::from_str(&log.add(&Entry { plugin: entry().plugin.filter(|_| event.name().starts_with("plugin.") || event.name() == "access"), ..entry() }, &event)).unwrap();
         for view in [View::Own, View::Everybody] {
             let t = tell(&r, view);
             let (en, polish) = (counted(&t).show(Lang::ENGLISH), counted(&t).show(pl));

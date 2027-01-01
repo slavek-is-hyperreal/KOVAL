@@ -297,6 +297,10 @@ msgid "sign-in refused: {why}"
 msgstr "odmowa logowania: {why}"
 
 #: formats/log/src/tell.rs
+msgid "the address {route} of the plugin {plugin}"
+msgstr "adres {route} wtyczki {plugin}"
+
+#: formats/log/src/tell.rs
 msgid "downloading a result that a blocked plugin took part in"
 msgstr "pobranie wyniku, w którym brała udział zablokowana wtyczka"
 

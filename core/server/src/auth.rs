@@ -5,7 +5,8 @@ use crate::guard::exceptions;
 use crate::db;
 use crate::oidc::{self, OidcError, OidcVerifier, Verified};
 use crate::rights::{Kind, Rights};
-use crate::rolemap::{self, Bundle, Scope};
+use crate::plugins::tables::plugin_actions;
+use crate::rolemap::{self, Bundle, PluginActions, Scope};
 use crate::signin::SignIn;
 use std::sync::Arc;
 
@@ -129,9 +130,9 @@ fn authenticate_break_glass(conn: &Connection, raw_token: &str, now: Timestamp) 
         .find(|t| verify_fast(raw_token, &t.token_hash))
         .ok_or(AuthError::InvalidToken)?;
     let rights = match db::token_kind(conn, token.id)?.as_deref() {
-        Some(db::KIND_BREAK_GLASS) => Rights::of_bundle(Bundle::Admin),
+        Some(db::KIND_BREAK_GLASS) => Rights::of_bundle_with(Bundle::Admin, &plugin_actions(conn)?),
         #[cfg(test)]
-        Some(db::KIND_TEST) => Rights::of_bundle(Bundle::Build),
+        Some(db::KIND_TEST) => Rights::of_bundle_with(Bundle::Build, &plugin_actions(conn)?),
         _ => return Err(AuthError::InvalidToken),
     };
     match db::token_expiry(conn, token.id)? {
@@ -254,6 +255,9 @@ pub enum Room {
     /// The request was sent with the key of an added computer or of the panel.
     /// Whoever only uses the name of that program has other room.
     Proven,
+    /// Addresses of plugins have room of their own, so that they do not use up
+    /// what builds need; so has a request there that was sent with a key.
+    Plugin { proven: bool },
     /// Not counted here: the route has a limit of its own, or costs no more
     /// than a refusal.
     Free,
@@ -263,6 +267,8 @@ fn room(client: &str, room: Room) -> String {
     match room {
         Room::Client => format!("~client:{client}"),
         Room::Proven => format!("~proven:{client}"),
+        Room::Plugin { proven: false } => format!("~plugin:{client}"),
+        Room::Plugin { proven: true } => format!("~plugin-proven:{client}"),
         Room::Free => String::new(),
     }
 }
@@ -274,10 +280,10 @@ pub fn authenticate_from(settings: &AuthSettings, conn: &Connection, raw_token: 
     }
     if !oidc::looks_like_jwt(raw_token) {
         let (token, rights) = authenticate_break_glass(conn, raw_token, now)?;
-        rate_limit_check(conn, token.id, now, limit, "", poll)?;
+        rate_limit_check(conn, token.id, now, limit, if matches!(of, Room::Plugin { .. }) { "~plugin" } else { "" }, poll)?;
         return Ok(SignedIn { token, kind: Kind::BreakGlass, client: String::new(), rights, until: None });
     }
-    let known = verified(settings, raw_token)?;
+    let known = verified(settings, raw_token, &plugin_actions(conn)?)?;
     let decision = &known.decision;
     if !decision.has_any() {
         // Nobody gets a row for this. A person KOVAL knows may have lost every role.
@@ -317,13 +323,14 @@ pub fn sender(settings: &AuthSettings, conn: &Connection, raw_token: &str) -> Op
     if !oidc::looks_like_jwt(raw_token) {
         return None;
     }
-    let known = verified(settings, raw_token).ok()?;
+    let known = verified(settings, raw_token, &PluginActions::new()).ok()?;
     let (row, _) = db::principal_row(conn, known.decision.issuer(), known.decision.subject()).ok()??;
     Some((row, known.decision.client().to_string()))
 }
 
-fn verified(settings: &AuthSettings, raw_token: &str) -> Result<Verified, AuthError> {
-    settings.oidc.read(raw_token).map_err(|OidcError::Invalid(why)| AuthError::Oidc(why))
+/// `plugins`: what was granted when plugins were authorized, as it is now.
+fn verified(settings: &AuthSettings, raw_token: &str, plugins: &PluginActions) -> Result<Verified, AuthError> {
+    settings.oidc.read_with(raw_token, plugins).map_err(|OidcError::Invalid(why)| AuthError::Oidc(why))
 }
 
 /// What a person loses with a role ends at once. Looked at before the ceiling
@@ -402,7 +409,8 @@ pub fn vouched_person(settings: &AuthSettings, conn: &Connection, raw_token: &st
         authenticate_break_glass(conn, raw_token, now)?;
         return Err(PEOPLE);
     }
-    let known = verified(settings, raw_token)?;
+    // With the actions of plugins, because what the token brings is written down.
+    let known = verified(settings, raw_token, &plugin_actions(conn)?)?;
     if known.decision.kind() != rolemap::Kind::Person {
         return Err(PEOPLE);
     }

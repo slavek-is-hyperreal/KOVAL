@@ -457,7 +457,8 @@ async fn a_part_for_reading_changes_nothing_anywhere() {
         let method = [(MethodFilter::GET, "GET"), (MethodFilter::POST, "POST"), (MethodFilter::DELETE, "DELETE")].into_iter().find(|m| m.0 == row.method).unwrap().1;
         let path = row.path.split('/').map(|p| if p.starts_with(':') { "1" } else { p }).collect::<Vec<_>>().join("/");
         let (_, answer) = signed(&n, &part, method, &path, &anna, "").await;
-        let may = method == "GET" && !row.contents;
+        // Addresses of plugins: looked at one by one in `plugins/api_tests.rs`.
+        let may = method == "GET" && !row.contents || row.plugin;
         assert_eq!(answer["reason"] != "read_only", may, "{method} {path}: {answer}");
         *(if may { &mut read } else { &mut refused }) += 1;
     }

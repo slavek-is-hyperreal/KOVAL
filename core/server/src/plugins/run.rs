@@ -91,10 +91,20 @@ pub(super) fn read(conn: &Connection, store: &Store, digest: &str, entry: &FileE
     Err(Refused::Modified)
 }
 
+/// [`read`] for an answer: the database is not held while the file is read.
+pub fn data(conn: &Mutex<Connection>, store: &Store, digest: &str, entry: &FileEntry, index: usize) -> Result<Vec<u8>, Refused> {
+    let mut text = Vec::new();
+    if copy_checked(&store.file(digest, index), &mut text, entry.bytes, &entry.sha384)? {
+        return Ok(text);
+    }
+    modified(&locked(conn), digest, crate::clock::unix_now())?;
+    Err(Refused::Modified)
+}
+
 /// The manifest of a plugin that may run now: enabled, its signatures right, its
 /// keys not revoked, nothing to send. It may be another moment before it does,
 /// so [`Ready::start`] asks again.
-pub(super) fn allowed(conn: &Connection, digest: &str) -> Result<Manifest, Refused> {
+pub fn allowed(conn: &Connection, digest: &str) -> Result<Manifest, Refused> {
     let row = tables::find(conn, digest)?.ok_or(Refused::NotFound)?;
     if row.state != State::Enabled {
         return Err(Refused::State(row.state));

@@ -1841,16 +1841,20 @@ msgid "The roles {roles} may use {name}. The plugin says: {says}"
 msgstr "Role {roles} mogą używać {name}. Wtyczka mówi: {says}"
 
 #: core/server/src/plugins/acts.rs
-msgid "No role may use its interface."
-msgstr "Żadna rola nie może używać jej interfejsu."
+msgid "No built-in role may use its interface."
+msgstr "Żadna wbudowana rola nie może korzystać z jej interfejsu."
 
 #: core/server/src/plugins/acts.rs
-msgid "Nobody may use these actions of it: {actions}"
-msgstr "Tych jej czynności nikt nie może używać: {actions}"
+msgid "No built-in role may use these actions of it; only a role that root has made in the role file can have them: {actions}"
+msgstr "Żadna wbudowana rola nie może używać tych jej czynności; może je mieć tylko rola, którą root zrobił w pliku ról: {actions}"
 
 #: core/server/src/plugins/acts.rs
 msgid "These rights of the version in use end: {rights}"
 msgstr "Te prawa używanej dotąd wersji się kończą: {rights}"
+
+#: core/server/src/plugins/acts.rs
+msgid "Until now no built-in role had a right to it."
+msgstr "Dotąd żadna wbudowana rola nie miała do niej praw."
 
 #: core/server/src/plugins/acts.rs
 msgid "Until now these rights were given: {before}"
@@ -1963,6 +1967,10 @@ msgstr "Jej interfejs ma adres {address}, dla tych, którzy mają prawa: {needs}
 #: core/server/src/plugins/acts.rs
 msgid "{address} gives a file of the package: {file}"
 msgstr "{address} daje plik z paczki: {file}"
+
+#: core/server/src/plugins/acts.rs
+msgid "{address} gives what it returned for a build. This version of KOVAL records that only of a scanner: the address finds nothing"
+msgstr "{address} podaje to, co wtyczka zwróciła dla budowania. Ta wersja KOVAL-a zapisuje to tylko dla skanera: ten adres nic nie znajdzie"
 
 #: core/server/src/plugins/acts.rs
 msgid "{address} gives the recorded result of a build"
@@ -2429,8 +2437,8 @@ msgid "unknown action {action}"
 msgstr "nieznana czynność: {action}"
 
 #: core/server/src/rolemap/file.rs
-msgid "line {line}: {action} is an action of no installed plugin; it gives nothing"
-msgstr "wiersz {line}: {action} nie jest czynnością żadnej zainstalowanej wtyczki; niczego nie daje"
+msgid "line {line}: {action} is no action of KOVAL itself. It counts only while a plugin that has it is enabled"
+msgstr "wiersz {line}: {action} nie jest czynnością samego KOVAL-a. Liczy się tylko wtedy, gdy włączona jest wtyczka, która ją ma"
 
 #: core/server/src/rolemap/file.rs
 msgid "a built-in role cannot be defined again"
