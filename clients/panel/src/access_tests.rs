@@ -5,6 +5,8 @@
 use super::acts::{calls, refusal, says};
 use super::*;
 
+/// As Keycloak numbers people.
+const NUMBER: &str = "3f1c9a52-7be0-4d16-9c38-a1b2c3d4e5f6";
 const PASSWORD: &str = "ABCDE-FGHJK-LMNPQ-RSTUV";
 
 #[derive(Default)]
@@ -231,7 +233,7 @@ async fn another_refusal_opens_no_screen() {
 #[tokio::test]
 async fn an_administrator_sees_who_asks_and_puts_it_away() {
     let r = rig(true).await;
-    *r.world.access.requests.lock().unwrap() = vec![request(4, "nora-7"), request(5, &"n".repeat(120))];
+    *r.world.access.requests.lock().unwrap() = vec![request(4, NUMBER), request(5, &"n".repeat(120))];
     let s = r.login(1, "alice").await;
     look("builds-access", &s);
     let line = s["att"].as_array().unwrap().iter().find(|a| a["id"] == "access").unwrap();
@@ -244,13 +246,17 @@ async fn an_administrator_sees_who_asks_and_puts_it_away() {
     assert_eq!(*r.world.access.looked.lock().unwrap(), 1);
     let s = r.go(1, "att:access").await;
     look("access", &s);
-    assert_eq!((&s["screen"], &s["x_table"], &s["x_rows"][0]["cells"][1]), (&json!("access"), &json!("requests"), &json!("nora-7")));
+    assert_eq!((&s["screen"], &s["x_table"], &s["x_rows"][0]["cells"][1]), (&json!("access"), &json!("requests"), &json!(NUMBER)));
     says(&s, "x_note", "KOVAL gives no role by itself: root writes the role file");
     assert!(!s["x_rows"].to_string().contains("koval-admin"), "no words of a stranger in the list");
     let s = r.go(1, "x_pick:4").await;
     look("access-one", &s);
     let text = s["x_text"].as_str().unwrap();
-    assert!(text.contains("  \"subject\": \"nora-7\",\n  \"koval_roles\": [],"), "{text}");
+    assert!(text.contains(&format!("  \"subject\": \"{NUMBER}\",\n  \"koval_roles\": [],")), "{text}");
+    // Unbroken in a line of its own, on the page for a phone too.
+    for page in ["x_text", "x_soft"] {
+        assert!(s[page].as_str().unwrap().lines().any(|l| l == NUMBER), "{page}: {}", s[page]);
+    }
     while can(&r.now(1), "next") { r.go(1, "x_next").await; }
     let end = r.now(1);
     let all = format!("{text}{}", end["x_text"].as_str().unwrap()).replace('\n', "");
@@ -276,6 +282,27 @@ async fn an_administrator_sees_who_asks_and_puts_it_away() {
     // The first screen knows it without asking.
     r.go(1, "server").await;
     assert!(r.go(1, "builds").await["att"][0]["cells"][0]["t"].as_str().unwrap().contains("here: 1"));
+}
+
+/// The notice that somebody asks leads to who it is, for whoever may look.
+#[tokio::test]
+async fn the_notice_leads_to_who_asks() {
+    let r = rig(true).await;
+    let line = json!({"en": "Request for access no. 4", "pl": "Prośba o dostęp nr 4"});
+    *r.world.notices.notices.lock().unwrap() = vec![json!({"id": 8, "reason": "access", "text": {"en": "Somebody asks for access", "pl": "Ktoś prosi o dostęp"}, "count": 1, "lines": [line],
+        "first_at": "2027-01-01T09:00:00+00:00", "last_at": "2027-01-01T09:30:00+00:00", "mailed_at": null})];
+    *r.world.access.requests.lock().unwrap() = vec![request(4, NUMBER)];
+    r.login(1, "alice").await;
+    let s = r.go(1, "notices").await;
+    look("notices-access", &s);
+    says(&s, "x_text", "Request for access no. 4");
+    assert!(can(&s, "access") && can(&s, "seen"), "{}", s["x_can"]);
+    let s = r.go(1, "access").await;
+    assert_eq!((&s["screen"], &s["x_rows"][0]["id"]), (&json!("access"), &json!("4")));
+    // Another notice has no such way.
+    r.world.notices.notices.lock().unwrap()[0]["reason"] = "waiting".into();
+    let s = r.go(1, "notices").await;
+    assert!(!can(&s, "access") && can(&s, "ways"), "{}", s["x_can"]);
 }
 
 /// No answer is not "nobody asks".
@@ -448,7 +475,8 @@ fn the_buttons_fit() {
         &["guard", "refresh", "everybody"],
         &["build", "prev", "next", "parts"],
         &["server", "prev", "next", "seen", "access"],
-        &["server", "seen", "access", "ways"],
+        &["server", "next", "seen", "access"],
+        &["server", "next", "seen", "ways"],
     ] {
         for polish in [false, true] {
             let set: Vec<String> = shown.iter().map(|s| format!("x_can={s}")).collect();

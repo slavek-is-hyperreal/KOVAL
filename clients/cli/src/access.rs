@@ -6,7 +6,7 @@
 use crate::render::{table, Output, Painter};
 use crate::tty::{self, Terminal};
 use clap::{Args, Subcommand};
-use koval_client::access::{AccessRequest, AccessRequests, Invitation, MyAccess, NewInvitation};
+use koval_client::access::{AskedAccess, AccessRequest, AccessRequests, Invitation, MyAccess, NewInvitation};
 use koval_client::error::{ErrorCode, KovalError};
 use koval_client::text::one_line;
 use koval_client::{lang, text, tr, word, ApiClient};
@@ -63,7 +63,7 @@ pub enum AdminAccessCommand {
 #[derive(Debug, Clone)]
 pub enum Said {
     Mine(MyAccess),
-    Asked { id: i64, number: String },
+    Asked(AskedAccess),
     Requests(AccessRequests, bool),
     Closed(i64),
     Invited(NewInvitation),
@@ -90,11 +90,11 @@ pub fn run(api: &ApiClient, agent: bool, command: Option<AccessCommand>) -> Resu
     if password.trim().is_empty() {
         return Err(KovalError::new(ErrorCode::UsageGeneric, text!("no invitation password was given; nothing was sent")));
     }
-    let id = api.ask_for_access(password.trim()).map_err(|e| {
+    let made = api.ask_for_access(password.trim()).map_err(|e| {
         // An answer that was lost says nothing about what the server did.
         if matches!(e.code, ErrorCode::Network | ErrorCode::Timeout | ErrorCode::BadResponse) { e.with_hint(text!("It is not known whether the request was made. Look before you try again: koval access")) } else { e }
     })?;
-    Ok(Said::Asked { id, number: api.my_access().map(|m| m.number).unwrap_or_default() }.into())
+    Ok(Said::Asked(made).into())
 }
 
 fn at_the_terminal(api: &ApiClient, agent: bool) -> Result<Zeroizing<String>, KovalError> {
@@ -154,7 +154,7 @@ impl Said {
     pub fn kind(&self) -> &'static str {
         match self {
             Said::Mine(_) => "access",
-            Said::Asked { .. } => "access_requested",
+            Said::Asked(_) => "access_requested",
             Said::Requests(..) => "access_requests",
             Said::Closed(_) => "access_request_closed",
             Said::Invited(_) => "invitation",
@@ -166,7 +166,7 @@ impl Said {
     pub fn to_json(&self) -> Value {
         match self {
             Said::Mine(m) => json!(m),
-            Said::Asked { id, number } => json!({ "id": id, "number": number }),
+            Said::Asked(made) => json!(made),
             Said::Requests(r, foreign) => {
                 let mut all = json!(r.requests);
                 // Words of a stranger only for whoever asks for them.
@@ -185,7 +185,7 @@ impl Said {
     pub fn to_human(&self, p: Painter) -> String {
         match self {
             Said::Mine(m) => mine(m),
-            Said::Asked { .. } => tr!("Your request waits for the administrators; the password is used up. KOVAL does not tell you how they decide.\nLater: koval login, then koval access\n"),
+            Said::Asked(_) => tr!("Your request waits for the administrators; the password is used up. KOVAL does not tell you how they decide.\nLater: koval login, then koval access\n"),
             Said::Requests(r, _) => requests(r, p),
             Said::Closed(id) => tr!("Request {id} is put away. It gave no role, and the person was not told. Whoever has none yet needs a new invitation to ask again.\n", id),
             Said::Invited(i) => tr!("Invitation {id}, for one person, until {until}:\n\n    {password}\n\nIt is shown only now. Give it to that person and to nobody else. They sign in here, in the panel or with: koval access request\nIt gives no right: it only lets them ask, and you see the request.\n", id = i.id, until = when(i.expires_at), password = p.bold(&one_line(&i.password))),

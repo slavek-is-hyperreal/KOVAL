@@ -53,8 +53,9 @@ Rules (from [auth-keycloak.md](auth-keycloak.md#panel-oxiui-app-server)), and wh
 
 ## What waits for you
 
-Above the list of builds stand, one line each: acts of root that this person has not seen, how many dangerous acts of any administrator they have not looked at, how many people ask for a role here (asked at
-most once a minute; without an answer the line says that it is not known), acts that wait for their approval, and how others ended, until the person has opened them. A line opens its screen.
+Above the list of builds stand, one line each: acts of root that this person has not seen, how many dangerous acts of any administrator they have not looked at, how many people ask for a role here (asked when
+the list is opened or refreshed, at most once a minute, and not by itself while it stands there; without an answer the line says that
+it is not known), acts that wait for their approval, and how others ended, until the person has opened them. A line opens its screen.
 
 - **A link `?act=NUMBER`** (six digits, given on by OxiTerm) is looked up after the sign-in and starts nothing. For the number of
   another person, of another program or of an act that is over the panel says the same, because KOVAL does.

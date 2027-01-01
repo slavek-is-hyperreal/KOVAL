@@ -462,6 +462,14 @@ msgstr "adres NIE jest sprawdzony"
 
 #: clients/panel/src/panel/access.rs
 msgid ""
+"Their number; the person you invited sees the same:\n"
+"{number}\n"
+msgstr ""
+"Numer tej osoby; zaproszona osoba widzi u siebie ten sam:\n"
+"{number}\n"
+
+#: clients/panel/src/panel/access.rs
+msgid ""
 "For \"people\" in the role file; write a role into the empty brackets:\n"
 "{entry}"
 msgstr ""
@@ -483,10 +491,10 @@ msgstr ""
 #: clients/panel/src/panel/access.rs
 msgid ""
 "\n"
-"Says to be: {name}, {email} ({vouched}). Anybody can type a name; ask the person you invited for their number."
+"Says to be: {name}, {email} ({vouched}). Anybody can type a name; compare the number."
 msgstr ""
 "\n"
-"Podaje się za: {name}, {email} ({vouched}). Nazwę każdy może wpisać dowolną; zapytaj zaproszoną osobę o jej numer."
+"Podaje się za: {name}, {email} ({vouched}). Nazwę każdy może wpisać dowolną; porównaj numer."
 
 #: clients/panel/src/panel/access.rs
 msgid "Provider:   {issuer}"

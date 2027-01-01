@@ -21,6 +21,13 @@ pub struct MyAccess {
     pub waiting_since: Option<i64>,
 }
 
+/// The request that was made, and the person's number at the provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskedAccess {
+    pub id: i64,
+    pub number: String,
+}
+
 /// A new invitation. The server says the password this one time. No `Debug`.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct NewInvitation {
@@ -100,11 +107,11 @@ impl ApiClient {
         self.get("/access/request", LIST)
     }
 
-    /// Uses an invitation password up. The number of the request. Whatever the
+    /// Uses an invitation password up. Whatever the
     /// server answers, an error does not repeat the password.
-    pub fn ask_for_access(&self, password: &str) -> Result<i64, KovalError> {
+    pub fn ask_for_access(&self, password: &str) -> Result<AskedAccess, KovalError> {
         let v = self.of_access(self.client.post(self.url("/access/request")).json(&json!({ "password": password })), text!("Your number, and whether a request of yours waits: koval access")).map_err(|e| e.without_secret(password))?;
-        Ok(v["id"].as_i64().unwrap_or_default())
+        crate::client::read_as(v)
     }
 
     pub fn invite(&self, label: &str) -> Result<NewInvitation, KovalError> {

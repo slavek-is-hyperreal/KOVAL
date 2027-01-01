@@ -107,12 +107,18 @@ fn told(r: &AccessRequest, mail_server: bool, l: In) -> String {
     let quoted = |s: &Option<String>| s.as_deref().map_or_else(|| l.say(text!("none")), |s| format!("\"{}\"", clean(&s.replace('"', "'"), 80)));
     let vouched = if r.email_verified { text!("the provider says that it checked the address") } else { text!("the address is NOT checked") };
     let label = r.invitation_label.as_deref().filter(|x| !x.is_empty()).map(|x| format!(" \"{}\"", clean(&x.replace('"', "'"), 80))).unwrap_or_default();
-    let mut out = vec![match entry(r) {
+    // Alone in its line: the page for a phone breaks a longer word, and a number
+    // of a provider such as Keycloak is as long as that line.
+    let mut out = match entry(r) {
+        Some(_) => vec![l.say(text!("Their number; the person you invited sees the same:\n{number}\n", number = &r.subject))],
+        None => vec![],
+    };
+    out.push(match entry(r) {
         Some(e) => l.say(text!("For \"people\" in the role file; write a role into the empty brackets:\n{entry}", entry = e)),
         None => l.say(text!("! The line for the role file does not fit this page and is not shown in part, because a cut number is another person's. Whole: koval admin access requests")),
-    }];
+    });
     out.push(l.say(text!("\nKOVAL gives no role by itself. Root writes this into the role file on the server and loads it. A server without a role file takes roles from the identity provider: give it there.")));
-    out.push(l.say(text!("\nSays to be: {name}, {email} ({vouched}). Anybody can type a name; ask the person you invited for their number.", name = quoted(&r.name), email = quoted(&r.email), vouched)));
+    out.push(l.say(text!("\nSays to be: {name}, {email} ({vouched}). Anybody can type a name; compare the number.", name = quoted(&r.name), email = quoted(&r.email), vouched)));
     out.push(l.say(text!("Provider:   {issuer}", issuer = clean(&r.issuer, 200))));
     out.push(l.say(text!("Invitation: {invitation}{label}, made by account {by}", invitation = r.invitation, label, by = r.invited_by)));
     out.push(l.say(match (r.mail.as_deref(), mail_server) {

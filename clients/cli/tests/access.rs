@@ -78,6 +78,8 @@ fn a_person_without_a_role_sees_their_number_and_asks() {
     let o = koval(&["access", "request", "--password-file", "-", "--json"], &s, "en", &format!("{PASSWORD}\n"));
     assert_eq!(document(&o), json!({"schema": 1, "type": "access_requested", "id": 4, "number": "0a1b-7"}));
     assert!(asked.lock().unwrap().contains(&("POST /access/request".into(), json!({"password": PASSWORD}))));
+    // The answer to the request has the number: it is not asked for once more.
+    assert!(asked.lock().unwrap().last().unwrap().0.starts_with("POST "));
     // A program is not asked at a terminal, and nothing empty is sent: wrong ones are counted.
     let before = asked.lock().unwrap().len();
     assert_eq!(koval(&["access", "request", "--json"], &s, "en", "").status.code(), Some(2));

@@ -206,10 +206,12 @@ fn unseen(s: &mut Sheet, i: &Inner, l: In) {
     if seen > 0 {
         s.can.push("seen");
     }
-    if i.access.may && read.notices.iter().any(|n| n.reason == "access") {
+    let asked = i.access.may && read.notices.iter().any(|n| n.reason == "access");
+    if asked {
         s.can.push("access");
     }
-    if !s.can.contains(&"prev") {
+    // There is room for one of them beside the others.
+    if !asked && !s.can.contains(&"prev") {
         s.can.push("ways");
     }
     let mut note = vec![n.pages.note(l), l.say(text!("Read to the end so far: {count} of {all}. Only that is put away.", count = seen, all = n.shows.len()))];
