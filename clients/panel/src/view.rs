@@ -407,7 +407,7 @@ mod tests {
             v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             serde_json::from_value::<JobStatusView>(v).unwrap()
         };
-        assert_eq!(build(&job(1, "queued"), &status(json!({})), 0)["d_recipe"], "");
+        assert_eq!(build(&job(1, "queued"), &status(json!({})), 0, Lang::ENGLISH)["d_recipe"], "");
         let p = build(&job(1, "queued"), &status(json!({"recipe": {"sha384": "ab".repeat(48)}})), 0, Lang::ENGLISH);
         assert_eq!(p["d_recipe"], "built with a recipe, sha384 abababababababab~");
     }

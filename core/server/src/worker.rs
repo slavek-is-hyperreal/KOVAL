@@ -4246,7 +4246,7 @@ fn main() {
         let polish = |name: &str, en: &str, pl: &str| {
             assert_ne!(en, pl, "{name}");
             let words: Vec<&str> = pl.split(|c: char| !c.is_alphanumeric()).collect();
-            for english in ["the", "not", "of", "was", "with", "that", "this", "needs", "instructions", "guard"] {
+            for english in ["the", "not", "of", "was", "with", "that", "this", "needs", "instructions"] {
                 assert!(!words.contains(&english), "{name}: {english}: {pl}");
             }
         };

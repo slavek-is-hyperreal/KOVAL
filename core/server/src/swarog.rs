@@ -596,7 +596,7 @@ pub fn image_compiler(image: crate::sandbox::Image, llvm: &str) -> Result<Option
     }
     #[cfg(test)]
     if let Some(c) = test_images::compiler(image.path) {
-        return c.map(Some);
+        return c.map(Some).map_err(Said::from);
     }
     if let Some(text) = image_file(image, "etc/koval/plugin.json")? {
         if let Ok(t) = serde_json::from_slice::<Toolchain>(&text) {
@@ -2208,7 +2208,7 @@ mod tests {
                 ..Default::default()
             }]
         };
-        let stale = |e: &[Exception], s: &[ScanResult]| -> Vec<String> {
+        let stale = |e: &[Exception], s: &[ScanResult]| -> Vec<Said> {
             exception_warnings(e, s).into_iter().filter(|w| w.contains("not needed")).collect()
         };
         let two = [entry(&["lzcnt"]), entry(&["avx2"])];
@@ -2267,10 +2267,10 @@ mod tests {
         let w = a.warnings();
         assert!(w.len() == 2 && w[0].contains("a.S:9") && w[1].contains("b.S"), "{w:?}");
         let t = a.left_text();
-        assert!(t.contains("a.S:9 tzcnt: it writes the stack pointer") && t.contains("b.S was not looked at"), "{t}");
+        assert!(t.contains("a.S:9 tzcnt: it writes the stack pointer") && t.contains("b.S was not looked at"), "{t:?}");
         // More places than are kept: said, and the numbers stay whole.
         let many: Vec<String> = (0..3000).map(|i| shlx.replace("7", &i.to_string())).collect();
-        std::fs::write(r.join("asm-4-0.json"), file("d.S", &format!(r#"{{"status":"rewritten","sites_total":3000,"sites":[{:?}]}}"#, many.join(",")))).unwrap();
+        std::fs::write(r.join("asm-4-0.json"), file("d.S", &format!(r#"{{"status":"rewritten","sites_total":3000,"sites":[{}]}}"#, many.join(",")))).unwrap();
         let s = read_reports(&d);
         std::fs::remove_dir_all(&d).ok();
         let a = s.assembly.unwrap();

@@ -258,7 +258,7 @@ mod tests {
         apply_request(&mut p, &request).unwrap();
         assert_eq!((p.enable, p.on_violation), (Enable::Auto, OnViolation::Error));
         let t = h.text();
-        assert!(t.starts_with(PREFIX) && t.contains("\n[swarog]\nenable = \"auto\"\n") && t.contains("--swarog auto"), "{t}");
+        assert!(t.starts_with(PREFIX) && t.contains("\n[swarog]\nenable = \"auto\"\n") && t.contains("--swarog auto"), "{t:?}");
     }
 
     /// A plugin that is off is the reason then, and not the image.
@@ -266,12 +266,13 @@ mod tests {
     fn a_plugin_that_is_not_used_is_named() {
         let h = |image| hint(&found(&[(Some(RUST), "avx2")]), image, false, false).unwrap();
         let why = "the plugin swarog 0.1.0 is blocked on this server";
-        let stopped = h(Ok(false)).because(Some(why));
+        let said = Said::from(why);
+        let stopped = h(Ok(false)).because(Some(&said));
         assert_eq!((stopped.verdict, stopped.reasons.as_slice(), stopped.plugin_stopped.as_deref()), ("cannot_help", ["swarog_plugin_stopped"].as_slice(), Some(why)));
         assert!(stopped.text().contains(why) && !stopped.text().contains("build image has no SWARog"), "{:?}", stopped.text());
         let lacking = h(Ok(false)).because(None);
         assert_eq!((lacking.reasons.as_slice(), serde_json::to_value(&lacking).unwrap().get("plugin_stopped")), (["no_swarog_in_image"].as_slice(), None));
-        assert_eq!(h(Ok(true)).because(Some(why)).plugin_stopped, None);
+        assert_eq!(h(Ok(true)).because(Some(&said)).plugin_stopped, None);
     }
 
     #[test]

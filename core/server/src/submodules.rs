@@ -449,7 +449,7 @@ mod tests {
         format!("file://{}", d.to_string_lossy())
     }
 
-    fn allow_local(u: &str) -> Result<(), String> {
+    fn allow_local(u: &str) -> Result<(), Said> {
         if u.starts_with("file://") {
             Ok(())
         } else {
@@ -649,7 +649,7 @@ mod tests {
         // nothing was created outside the checkout or under suspicious names
         assert!(!root.join("evil").exists());
         std::fs::remove_dir_all(&root).ok();
-        e
+        e.into()
     }
 
     #[test]

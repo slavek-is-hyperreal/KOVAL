@@ -183,12 +183,12 @@ mod tests {
 
     #[test]
     fn the_english_is_what_programs_get_and_the_polish_survives_nesting() {
-        let inner = said!("the scan gave no findings");
+        let inner = said!("the result holds no x86 program or library");
         let s = said!("ISA scan failed: {why}", why = inner);
-        assert!(s == "ISA scan failed: the scan gave no findings" && s.starts_with("ISA scan"));
-        assert_eq!(serde_json::json!([s]), serde_json::json!(["ISA scan failed: the scan gave no findings"]));
+        assert!(s == "ISA scan failed: the result holds no x86 program or library" && s.starts_with("ISA scan"));
+        assert_eq!(serde_json::json!([s]), serde_json::json!(["ISA scan failed: the result holds no x86 program or library"]));
         let line = s.line().unwrap();
-        assert!(!line.pl.contains("failed") && !line.pl.contains("findings"), "{}", line.pl);
+        assert!(!line.pl.contains("failed") && !line.pl.contains("result"), "{}", line.pl);
         assert!(Said::from("words of LLVM").line().is_none());
         assert_eq!(Said::join([&s, &"x".into()], "\n").line().unwrap().pl, format!("{}\nx", line.pl));
     }
@@ -198,7 +198,7 @@ mod tests {
         let mut doc = serde_json::json!({ "schema": 1 });
         add_texts(&mut doc, [&Said::from("only English")]);
         assert_eq!(doc, serde_json::json!({ "schema": 1 }));
-        let (s, long) = (said!("the scan gave no findings"), Said { en: "e".repeat(TEXTS_MAX), pl: "p".into() });
+        let (s, long) = (said!("the result holds no x86 program or library"), Said { en: "e".repeat(TEXTS_MAX), pl: "p".into() });
         add_texts(&mut doc, [&s, &long, &s]);
         add_texts(&mut doc, [&s]);
         assert_eq!(doc["texts"], serde_json::json!([s.line().unwrap()]));

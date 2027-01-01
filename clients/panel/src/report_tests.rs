@@ -120,6 +120,8 @@ async fn the_reason_of_a_failed_build_is_in_the_language_of_the_reader() {
     let (r, english, polish) = report_of(failed(json!({"error_text": {"en": "KV-B0002: it does not fit\nprog: 7 of 9", "pl": "KV-B0002: nie pasuje\nprog: 7 z 9"}}))).await;
     assert!(english.contains("KV-B0002: it does not fit") && !english.contains("Koval suggests"), "{english}");
     assert!(polish.contains("KV-B0002: nie pasuje") && polish.contains("prog: 7 z 9") && !polish.contains("does not fit"), "{polish}");
+    r.go(1, "x_build").await;
+    r.until(1, "the build again", |s| s["screen"] == "build" && s["d_error"] != "").await;
     says(&r.now(1), "d_error", "KV-B0002: nie pasuje");
     r.go(1, "lang").await;
     says(&r.now(1), "d_error", "KV-B0002: it does not fit");

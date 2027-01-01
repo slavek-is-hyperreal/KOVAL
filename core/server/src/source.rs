@@ -259,7 +259,7 @@ mod tests {
 
     fn refused(r: Result<Vec<String>, Denied>) -> String {
         match r {
-            Err(Denied::Refused(m)) => m,
+            Err(Denied::Refused(m)) => m.into(),
             Err(Denied::Unresolved) => "unresolved".to_string(),
             Ok(o) => panic!("accepted: {o:?}"),
         }

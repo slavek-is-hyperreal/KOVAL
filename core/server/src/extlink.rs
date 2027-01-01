@@ -1228,7 +1228,7 @@ mod tests {
             if st == Some(ORACLE_EXIT) {
                 let e = stopped_before_build(&pl, &out).expect("a failing oracle");
                 std::fs::remove_dir_all(&root).ok();
-                return Err(e);
+                return Err(e.into());
             }
             assert_eq!(st, Some(0), "{}", name);
             if let Some(s) = swap {
@@ -1251,7 +1251,7 @@ mod tests {
             assert_eq!(phase("libs"), Some(0));
             let r = report_from_outputs(&pl, &out);
             std::fs::remove_dir_all(&root).ok();
-            r
+            r.map_err(String::from)
         };
         let toml = std::fs::read_to_string(fixture.join("koval.toml")).unwrap();
         let r = run("good", &rules(), &toml, true, None).unwrap();
@@ -1356,7 +1356,7 @@ mod tests {
     fn record(d: &Path, on_unredirected: &str) -> Result<serde_json::Value, String> {
         let toml = format!("[swarog_ext]\nlink = [\"ct-memcmp\"]\non_unredirected = \"{on_unredirected}\"\n");
         let pl = plan(parse_policy(&toml, &rules()).unwrap().unwrap(), &rules(), C, None, true).unwrap();
-        report_from_outputs(&pl, d).map(|r| serde_json::to_value(r).unwrap())
+        report_from_outputs(&pl, d).map(|r| serde_json::to_value(r).unwrap()).map_err(String::from)
     }
 
     fn memcmp_of<'a>(r: &'a serde_json::Value, file: &str) -> &'a serde_json::Value {

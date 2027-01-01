@@ -355,7 +355,7 @@ mod tests {
 
     #[test]
     fn request_options() {
-        let o = |json: &str| -> Result<(), String> { validate(&serde_json::from_str(json).map_err(|e| e.to_string())?, None) };
+        let o = |json: &str| -> Result<(), String> { validate(&serde_json::from_str(json).map_err(|e| e.to_string())?, None).map_err(String::from) };
         assert!(o("{}").is_ok());
         assert!(o(r#"{"binaries":["a","llama-bench"],"submodules":false,"swarog":{"enable":true}}"#).is_ok());
         assert!(o(r#"{"swarog":{"enable":"auto","allow":["fma-unfused"]}}"#).is_ok());

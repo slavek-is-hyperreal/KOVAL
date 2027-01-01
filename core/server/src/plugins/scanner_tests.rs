@@ -365,7 +365,7 @@ fn a_real_scanner_finds_the_same_as_the_server() {
             // The server names the file by its path on the host.
             Err(ours) => {
                 let theirs = theirs.unwrap_err();
-                assert_eq!((theirs.broken, theirs.message), (false, ours.message.replace(&format!("{}/", dir.display()), "")));
+                assert_eq!((theirs.broken, String::from(theirs.message)), (false, ours.message.replace(&format!("{}/", dir.display()), "")));
                 return;
             }
         };

@@ -13,7 +13,7 @@ impl Dir {
         Dir(d)
     }
     fn get(&self, sources: &[FetchedSource]) -> Result<PathBuf, String> {
-        fetch(sources, &self.0.join("checkout"), &self.0.join("meta"), 60).map(|(dir, _)| dir)
+        fetch(sources, &self.0.join("checkout"), &self.0.join("meta"), 60).map(|(dir, _)| dir).map_err(String::from)
     }
 }
 impl Drop for Dir {

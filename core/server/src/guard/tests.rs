@@ -1221,7 +1221,7 @@ fn the_repair_named_is_not_vulnerable_itself() {
     let half = of("half", "1.0.0");
     assert!(half.findings.iter().all(|f| f.update_to.is_none()), "{:?}", half.findings);
     let said = refusal(&half).unwrap();
-    assert!(!said.contains("update it") && said.contains("no version is known that repairs all of it; repaired alone: T-1 in 1.0.1"), "{said}");
+    assert!(!said.contains("update it") && said.contains("no version is known that repairs all of it; repaired alone: T-1 in 1.0.1"), "{said:?}");
     assert!(refusal(&of("branches", "0.3.0")).unwrap().contains("update it to 0.4.2 or newer"));
     assert!(refusal(&of("later", "1.0.0")).unwrap().contains("update it to 1.2.0 or newer"));
 }

@@ -21,8 +21,6 @@ use crate::swarog::ScanResult;
 /// Start of the paragraph added to a failed job's `error_msg`; `koval` leaves
 /// it out and says it itself (`clients/cli/src/render.rs`).
 pub const PREFIX: &str = "Koval suggests";
-/// Start of the English warnings that `build_metadata.notes` holds as data.
-const NOTE_PREFIX: &str = "Result note: ";
 /// What the server writes about the build for this module, beside the other
 /// files of a job (never in the checkout).
 const NOTE: &str = "suggest.json";
