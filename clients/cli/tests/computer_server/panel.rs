@@ -636,3 +636,84 @@ fn somebody_without_a_role_asks_and_gets_in() {
     says(&p.press(1, "x_pick:access", &[]), "x_head", "Nobody asks for a role here now");
     assert_eq!(run("new-eve", &["job", "list", "--json"]).0, Some(0));
 }
+
+/// A host that takes every connection and never says a word: what is fetched
+/// from there is "building" until somebody cancels it.
+fn silent_host() -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || l.incoming().flatten().collect::<Vec<_>>());
+    port
+}
+
+/// The requests of `person`'s account, as the event log has them.
+fn accesses(h: &Host, action: &str, job: &str) -> Vec<Value> {
+    let all = h.all_it_keeps();
+    let lines = all.split(|b| *b == b'\n').filter_map(|l| serde_json::from_slice::<Value>(l).ok());
+    lines.filter(|l| l["event"] == "access" && l["action"] == action && l["job"] == job && l["scope"] == "all").collect()
+}
+
+/// Builds of somebody else: whose they are comes from the real event log, a log
+/// is read only when somebody presses, and cancelling asks twice.
+#[test]
+fn a_build_of_somebody_else_is_read_and_cancelled_on_purpose() {
+    let h = Host::new();
+    let key = h.panel_key("panel-key");
+    drop(h.start(&[]));
+    h.enter(&key.0, &key.1);
+    let server = h.start(&[("KOVAL_SOURCE_ALLOW_HOSTS", "127.0.0.1")]);
+    let wish = json!({"project": format!("https://127.0.0.1:{}/team/widget", silent_host()), "git_ref": "main", "hardware": schema::HardwareProfile::default()});
+    let (status, body) = http(server.port, "/build", &h.provider.token("bob"), &wish);
+    assert!(status == 200 || status == 202, "{status} {body}");
+    let job = serde_json::from_str::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
+
+    let p = h.panel(server.port, Some(&key.0));
+    assert_eq!(p.sign_in(&h, 1, "ada")["no_jobs"], true, "her own list stays her own");
+    let ada = p.phone(&h, 1, "ada");
+    p.open_part(1, &ada);
+    p.press(1, "server", &[]);
+    let s = p.press(1, "x_pick:others", &[]);
+    says(&s, "x_bad", "things of OTHERS");
+    assert_eq!((&s["x_rows"][0]["id"], &s["x_rows"][0]["cells"][1]), (&json!(job), &json!("bob")), "{}", filled(&s));
+    let s = p.press(1, &format!("x_pick:{job}"), &[]);
+    says(&s, "d_whose", "NOT YOURS: a build of \"bob\" (account ");
+    assert_eq!((&s["d_st"], &s["log_note"]), (&json!("building"), &json!("unread")), "{}", filled(&s));
+    // The page asks for the state again and again, and that is no reading.
+    std::thread::sleep(Duration::from_secs(7));
+    assert_eq!(p.now(1)["error"], "", "{}", filled(&p.now(1)));
+    assert_eq!(accesses(&h, "job.read", &job).len(), 0);
+    p.press(1, "ot_log", &[]);
+    std::thread::sleep(Duration::from_secs(7));
+    assert_eq!(accesses(&h, "job.read", &job).len(), 1, "one press, one line");
+
+    says(&p.press(1, "ot_cancel", &[]), "d_sure", "Cancel the build of \"bob\" (account ");
+    assert_eq!(accesses(&h, "job.cancel", &job).len(), 0);
+    p.press(1, "ot_yes", &[]);
+    let s = p.until(1, "the end", |s| s["d_st"] == "cancelled" && s["log_note"] != "loading");
+    assert!(!p.is_there(&s, "ot_cancel") && accesses(&h, "job.cancel", &job).len() == 1, "{}", filled(&s));
+    // No virtual machine ran here: the test lays down what one would have said.
+    std::fs::write(h.dir.0.join(format!("artifacts/{job}.log")), "compiling \u{1b}[31mwidget\n").unwrap();
+    p.press(1, "ot_log", &[]);
+    p.until(1, "the stored log", |s| s["log_text"].as_str().is_some_and(|t| t.contains("compiling") && !t.contains('\u{1b}')));
+
+    let s = p.press(1, "report", &[]);
+    says(&s, "x_bad", "NOT YOURS");
+    says(&s, "x_text", "cancelled");
+    says(&p.press(1, "x_said", &[]), "x_note", "No plugin in use has anything about this build");
+    p.press(1, "x_back", &[]);
+    p.press(1, "x_build", &[]);
+    let s = p.press(1, "ev_here", &[]);
+    says(&s, "ev_whose", "NOT YOURS");
+    assert!(s["ev_rows"].to_string().contains("cancel"), "{}", filled(&s));
+    let s = p.press(1, "ev_leave", &[]);
+    assert_eq!((&s["log_note"], &s["log_text"]), (&json!("unread"), &json!("")), "going back reads nothing");
+    let s = p.press(1, "others", &[]);
+    assert_eq!((&s["d_whose"], &s["error"]), (&json!(false), &json!("")), "{}", filled(&s));
+
+    // Bob sees that an administrator was there, and not who.
+    let s = p.sign_in(&h, 2, "bob");
+    assert_eq!(s["builds"].as_array().unwrap().len(), 1);
+    p.press(2, &format!("open_build:{job}"), &[]);
+    let s = p.press(2, "ev_here", &[]);
+    assert!(s["ev_rows"].to_string().contains("administrator") && !filled(&s).contains("ada"), "{}", filled(&s));
+}

@@ -14,16 +14,19 @@ mod computers;
 pub mod guard;
 pub mod page;
 mod notices;
+mod others;
 mod plugins;
 mod report;
 mod root;
+mod said;
 mod server;
 
 use crate::api::{Koval, Oxiterm};
 use crate::view::{self, patch, LogTail, Patch};
 use koval_client::oidc::{self, DeviceAuthorization, DevicePoll, OidcSettings, StoredSession};
 use koval_client::client::Signer;
-use koval_client::{ErrorCode, JobStatusView, KovalError};
+use koval_client::{text, ErrorCode, JobStatusView, KovalError};
+use others::Opened;
 use schema::{AuthConfigResponse, JobSummary};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -114,7 +117,7 @@ struct Inner {
     login_url: String,
     jobs: Vec<JobSummary>,
     /// The build on screen; `None` is the list.
-    open: Option<JobSummary>,
+    open: Option<Opened>,
     /// Its last status, for its words in the other language.
     facts: Option<(String, JobStatusView)>,
     /// Counts the user's actions: a late answer must not change a screen they have left.
@@ -127,6 +130,8 @@ struct Inner {
     asking: asking::State,
     access: access::State,
     allowed: allowed::State,
+    others: others::State,
+    said: said::State,
     /// Who is signed in, for the screens that name them.
     who: String,
     /// The roles of this person have a dangerous act.
@@ -142,6 +147,17 @@ struct Inner {
     report: report::State,
     /// Follows the login, then the screen. Only one of them exists at a time.
     task: Task,
+}
+
+/// How a live log came to its end.
+enum Streamed {
+    /// KOVAL said that the log is whole.
+    Ended(LogTail),
+    /// KOVAL closed it and said nothing.
+    Closed(LogTail),
+    Broken,
+    /// The session is over.
+    Gone,
 }
 
 struct Session {
@@ -221,7 +237,7 @@ impl Panel {
         if all.len() >= MAX_SESSIONS && !all.contains_key(&id) {
             return None;
         }
-        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, facts: None, nav: 0, account: Default::default(), guard: Default::default(), outside: false, asking: Default::default(), access: Default::default(), allowed: Default::default(), who: String::new(), asks: false, screen: String::new(), acts: Default::default(), approve: Default::default(), root: Default::default(), notices: Default::default(), plugins: Default::default(), computers: Default::default(), report: Default::default(), task: Task::default() };
+        let inner = Inner { last_event: Instant::now(), login: Login::Out, login_url: String::new(), jobs: vec![], open: None, facts: None, nav: 0, account: Default::default(), guard: Default::default(), outside: false, asking: Default::default(), access: Default::default(), allowed: Default::default(), others: Default::default(), said: Default::default(), who: String::new(), asks: false, screen: String::new(), acts: Default::default(), approve: Default::default(), root: Default::default(), notices: Default::default(), plugins: Default::default(), computers: Default::default(), report: Default::default(), task: Task::default() };
         let s = Arc::new(Session { id, inner: Arc::new(Mutex::new(inner)), refresh: Default::default() });
         all.insert(id, s.clone());
         Some(s)
@@ -371,6 +387,7 @@ impl Panel {
             i.approve.again(l);
             i.report.again(l);
             i.access.again(l);
+            i.said.again(l);
         }
         self.plugins_pages(s);
         let mut p = self.draw(s);
@@ -378,9 +395,14 @@ impl Panel {
         let i = s.inner.lock().unwrap();
         p.extend(view::builds(&i.jobs, now(), i.account.lang()));
         p.extend(acts::attention(&i));
-        if let Some((_, st)) = i.facts.as_ref().filter(|(job, _)| i.open.as_ref().is_some_and(|o| o.id == *job)) {
-            p.extend(patch! { "d_error" => view::error(st, i.account.lang()) });
+        if let Some((b, (_, st))) = i.open.as_ref().zip(i.facts.as_ref()).filter(|(b, (job, _))| b.job.id == *job) {
+            p.extend(view::build(&b.job, st, now(), i.account.lang()));
             p.extend(guard::facts(st, i.account.lang()));
+            p.extend(others::beside(&i));
+            // The page for somebody else's build sends no word for these.
+            if !b.others() {
+                p.remove("cancel");
+            }
         }
         p
     }
@@ -490,6 +512,7 @@ impl Panel {
             i.account = account::State::new(me.is_admin).auditing(audits).speaking(spoken);
             was_outside = std::mem::take(&mut i.outside);
             i.guard = guard::State::new(&me.rights);
+            i.others = others::State::new(&me.rights);
             i.who = view::clean(me.name.strip_prefix("oidc:").unwrap_or(&me.name), 40);
             // KOVAL names only what they have; `notice.lower` is about oneself.
             let has = |a: &str| me.rights.get(a).is_some_and(|scope| scope != "none");
@@ -664,36 +687,59 @@ impl Panel {
         let id = action.strip_prefix("open_build:").unwrap_or("");
         let job = s.inner.lock().unwrap().jobs.iter().find(|j| !id.is_empty() && j.id == id).cloned();
         let Some(job) = job else { return Ok(Patch::new()) };
+        self.open_one(s, Opened::own(job)).await
+    }
+
+    /// The page of a build. Of somebody else's it does not begin to read the log.
+    async fn open_one(self: &Arc<Self>, s: &Arc<Session>, b: Opened) -> Res<Patch> {
         let nav = s.inner.lock().unwrap().nav;
-        s.inner.lock().unwrap().account.leave();
         let mut p = view::cleared();
         p.extend(LogTail::default().patch());
-        p.extend(patch! { "screen" => "build", "log_note" => "Loading..." });
-        let status = self.status_patch(s, &job).await;
+        p.extend(patch! { "screen" => "build", "log_note" => if b.others() { "unread" } else { "loading" } });
+        let status = self.status_patch(s, &b, true).await;
         if s.inner.lock().unwrap().nav != nav {
             return Ok(Patch::new());
         }
         p.extend(status?.0);
-        s.inner.lock().unwrap().open = Some(job.clone());
+        {
+            let mut i = s.inner.lock().unwrap();
+            i.account.leave();
+            (i.others.reading, i.others.stale) = (false, None);
+            p.insert("error".into(), "".into());
+            i.open = Some(b.clone());
+            p.extend(others::beside(&i));
+        }
         // pushed and not returned: the log pushes of the new task must come after it
         if self.push(s, &p).await {
-            self.follow(s, self.clone().follow_build(s.clone(), job));
+            let log = !b.others();
+            self.follow(s, self.clone().follow_build(s.clone(), b, log));
         }
         Ok(Patch::new())
     }
 
-    async fn status_patch(&self, s: &Session, job: &JobSummary) -> Res<(Patch, bool)> {
-        let st = self.koval.status(&job.id, &self.token(s).await?).await?;
+    /// `pressed`: a person asks, and not the panel again by itself.
+    async fn status_patch(&self, s: &Session, b: &Opened, pressed: bool) -> Res<(Patch, bool)> {
+        let job = &b.job;
+        let st: JobStatusView = if b.others() && pressed {
+            serde_json::from_value(self.look_at(s, b).await?).map_err(|_| KovalError::new(ErrorCode::BadResponse, "unexpected answer from KOVAL"))?
+        } else {
+            self.koval.status(b.others(), &job.id, &self.token(s).await?).await?
+        };
         let l = s.inner.lock().unwrap().account.lang();
         let mut p = view::build(job, &st, now(), l);
         p.extend(guard::facts(&st, l));
         let done = view::is_final(&st.status.status);
         s.inner.lock().unwrap().facts = Some((job.id.clone(), st));
-        if done {
+        if b.others() {
+            let i = s.inner.lock().unwrap();
+            if i.open.as_ref().is_some_and(|o| o.job.id == job.id) {
+                p.extend(others::beside(&i));
+            }
+        } else if done {
             p.extend(patch! { "cancel" => "" });
         } else {
             // "sure" stays until the user answers; a new build starts with "ask"
-            let fresh = s.inner.lock().unwrap().open.as_ref().map(|o| &o.id) != Some(&job.id);
+            let fresh = s.inner.lock().unwrap().open.as_ref().map(|o| &o.job.id) != Some(&job.id);
             if fresh {
                 p.extend(patch! { "cancel" => "ask" });
             }
@@ -702,13 +748,33 @@ impl Panel {
     }
 
     /// Keeps one build on screen current: facts every few seconds, the log as
-    /// it arrives.
-    async fn follow_build(self: Arc<Self>, s: Arc<Session>, job: JobSummary) {
-        let log = self.follow_log(&s, &job);
+    /// it arrives. `log`: somebody may have to ask for it first.
+    async fn follow_build(self: Arc<Self>, s: Arc<Session>, b: Opened, log: bool) {
+        let log = async {
+            match log {
+                true if b.others() => self.read_log(&s, &b).await,
+                true => self.follow_log(&s, &b).await,
+                false => {}
+            }
+        };
+        let stale = b.others() && s.inner.lock().unwrap().others.stale.is_some();
         let facts = async {
             loop {
-                let (p, done) = match self.status_patch(&s, &job).await {
+                if stale {
+                    return true;
+                }
+                let (p, done) = match self.status_patch(&s, &b, false).await {
                     Ok(x) => x,
+                    // Each refusal is a line in KOVAL's event log, so it is asked
+                    // once. A log that somebody opened goes on.
+                    Err(e) if b.others() && matches!(e.http_status, Some(403 | 404)) => {
+                        let p = {
+                            let mut i = s.inner.lock().unwrap();
+                            i.others.stale = Some(e.code.code());
+                            others::beside(&i)
+                        };
+                        return self.push(&s, &p).await;
+                    }
                     Err(e) => (self.failed(&s, &e), false),
                 };
                 if !self.push(&s, &p).await || self.get(s.id).is_none() {
@@ -740,17 +806,75 @@ impl Panel {
         }
     }
 
-    async fn follow_log(&self, s: &Session, job: &JobSummary) {
+    async fn follow_log(&self, s: &Session, b: &Opened) {
+        let stream = match self.token(s).await {
+            Ok(t) => self.koval.log_stream(None, false, &b.job.id, &t).await,
+            Err(e) => Err(e),
+        };
+        let Ok(stream) = stream else { return self.poll_log(s, b).await };
+        match self.show_log(s, b, stream).await {
+            Streamed::Gone => {}
+            Streamed::Broken => self.poll_log(s, b).await,
+            Streamed::Closed(mut tail) | Streamed::Ended(mut tail) => {
+                tail.ended = true;
+                self.push(s, &tail.patch()).await;
+            }
+        }
+    }
+
+    /// The log of somebody else's build, once for each press: KOVAL writes every
+    /// reading down. It closes a live one when the token that opened it ends, so
+    /// that is a new one, and the end of the stream is not the end of the log.
+    async fn read_log(&self, s: &Session, b: &Opened) {
+        let stream = match self.sure_of_part(s).await {
+            Ok(()) => {
+                let token = match self.renewed(s).await {
+                    // Without a new one the old one is good for a while.
+                    Err(_) => self.token(s).await,
+                    new => new,
+                };
+                match token {
+                    Ok(t) => self.koval.log_stream(self.signer(s, By::Administrator).as_deref(), true, &b.job.id, &t).await,
+                    Err(e) => Err(e),
+                }
+            }
+            Err(e) => Err(e),
+        };
+        let (read, why) = match stream {
+            Ok(stream) => (Some(self.show_log(s, b, stream).await), None),
+            Err(e) => (None, Some(e)),
+        };
+        if matches!(read, Some(Streamed::Gone)) {
+            return;
+        }
+        let mut p = {
+            let mut i = s.inner.lock().unwrap();
+            i.others.reading = false;
+            others::beside(&i)
+        };
+        p.extend(match (read, why) {
+            (Some(Streamed::Ended(mut tail)), _) => {
+                tail.ended = true;
+                tail.patch()
+            }
+            (None, Some(e)) if matches!(e.code, ErrorCode::Unauthorized | ErrorCode::LoginRequired) => self.failed(s, &e),
+            (None, Some(e)) => {
+                let l = page::lang(&s.inner.lock().unwrap());
+                patch! { "log_note" => "unread", "error" => l.trouble(&e) }
+            }
+            // What was read stays there.
+            _ => patch! { "log_note" => "stopped" },
+        });
+        self.push(s, &p).await;
+    }
+
+    /// Shows a live log until it ends one way or another.
+    async fn show_log(&self, s: &Session, b: &Opened, mut stream: crate::api::EventStream) -> Streamed {
         #[derive(Deserialize)]
         struct Lines {
             lines: Vec<String>,
         }
-        let mut tail = LogTail::default();
-        let stream = match self.token(s).await {
-            Ok(t) => self.koval.log_stream(&job.id, &t).await,
-            Err(e) => Err(e),
-        };
-        let Ok(mut stream) = stream else { return self.poll_log(s, job).await };
+        let mut tail = LogTail::of(b.others());
         let mut dirty = false;
         let mut tick = tokio::time::interval(LOG_PUSH_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -764,37 +888,40 @@ impl Panel {
                     },
                     // a second build starts, or the stored log replaces an incomplete live view
                     Ok(Some(e)) if e.name == "reset" => {
-                        tail = LogTail::default();
+                        tail = LogTail::of(b.others());
                         dirty = true;
                     }
                     Ok(Some(e)) if e.name == "gap" => {
-                        tail.push("[some lines were skipped here; koval job log has all of them]");
+                        let l = page::lang(&s.inner.lock().unwrap());
+                        tail.push(&l.say(text!("[some lines were skipped here; all of them: koval job log {job}]", job = b.typed())));
                         dirty = true;
                     }
-                    Ok(Some(e)) if e.name == "end" => break,
+                    Ok(Some(e)) if e.name == "end" => return Streamed::Ended(tail),
                     Ok(Some(_)) => {}
-                    Ok(None) => break,
-                    Err(_) => return self.poll_log(s, job).await,
+                    Ok(None) => {
+                        self.push(s, &tail.patch()).await;
+                        return Streamed::Closed(tail);
+                    }
+                    Err(_) => return Streamed::Broken,
                 },
                 _ = tick.tick(), if dirty => {
                     dirty = false;
                     if !self.push(s, &tail.patch()).await {
-                        return;
+                        return Streamed::Gone;
                     }
                 }
             }
         }
-        tail.ended = true;
-        self.push(s, &tail.patch()).await;
     }
 
-    async fn poll_log(&self, s: &Session, job: &JobSummary) {
+    /// Only of one's own build.
+    async fn poll_log(&self, s: &Session, b: &Opened) {
         let mut seen = None;
         loop {
             // status first: a log read after the end is complete
-            let done = matches!(self.status_patch(s, job).await, Ok((_, true)));
+            let done = matches!(self.status_patch(s, b, false).await, Ok((_, true)));
             let log = match self.token(s).await {
-                Ok(t) => self.koval.log(&job.id, &t).await,
+                Ok(t) => self.koval.log(&b.job.id, &t).await,
                 Err(e) => Err(e),
             };
             if let Ok(text) = log {
@@ -816,11 +943,11 @@ impl Panel {
     }
 
     async fn cancel(self: &Arc<Self>, s: &Arc<Session>) -> Res<Patch> {
-        let Some(job) = s.inner.lock().unwrap().open.clone() else { return Ok(Patch::new()) };
-        if !self.koval.cancel(&job.id, &self.token(s).await?).await? {
+        let Some(b) = s.inner.lock().unwrap().open.clone().filter(|b| !b.others()) else { return Ok(Patch::new()) };
+        if !self.koval.cancel(&b.job.id, &self.token(s).await?).await? {
             s.inner.lock().unwrap().account.unwritten = true;
         }
-        let (mut p, _) = self.status_patch(s, &job).await?;
+        let (mut p, _) = self.status_patch(s, &b, true).await?;
         p.insert("cancel".into(), "".into());
         Ok(p)
     }

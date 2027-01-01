@@ -49,6 +49,8 @@ tr:hover  { background-color: #263445; }
       <box bind-show="screen=server"><text class="dim" style="margin-left: 2;">@t_server@</text></box>
       <box bind-show="screen=asking"><text class="dim" style="margin-left: 2;">@t_asking@</text></box>
       <box bind-show="screen=access"><text class="dim" style="margin-left: 2;">@t_access@</text></box>
+      <box bind-show="screen=others"><text class="dim" style="margin-left: 2;">@t_others@</text></box>
+      <box bind-show="screen=said"><text class="dim" style="margin-left: 2;">@t_said@</text></box>
       <box bind-show="screen=allowed"><text class="dim" style="margin-left: 2;">@t_allowed@</text></box>
       <box bind-show="screen=acts"><text class="dim" style="margin-left: 2;">@t_acts@</text></box>
       <box bind-show="screen=plugins"><text class="dim" style="margin-left: 2;">@t_plugins@</text></box>
@@ -110,14 +112,15 @@ tr:hover  { background-color: #263445; }
   <!-- ==== one build ==== -->
   <box bind-show="screen=build" style="flex-direction: column; height: 20; padding-left: 1; padding-right: 1; padding-top: 1;">
     <box style="flex-direction: row; height: 1;">
-      <text class="ok" bind-show="d_st=done" style="margin-right: 2;">done</text>
-      <text class="run" bind-show="d_st=building" style="margin-right: 2;">building</text>
-      <text class="wait" bind-show="d_st=queued" style="margin-right: 2;">queued</text>
-      <text class="bad" bind-show="d_st=failed" style="margin-right: 2;">failed</text>
-      <text class="dim" bind-show="d_st=cancelled" style="margin-right: 2;">cancelled</text>
+      <box bind-show="d_st=done"><text class="ok" style="margin-right: 2;">@st_done@</text></box>
+      <box bind-show="d_st=building"><text class="run" style="margin-right: 2;">@st_building@</text></box>
+      <box bind-show="d_st=queued"><text class="wait" style="margin-right: 2;">@st_queued@</text></box>
+      <box bind-show="d_st=failed"><text class="bad" style="margin-right: 2;">@st_failed@</text></box>
+      <box bind-show="d_st=cancelled"><text class="dim" style="margin-right: 2;">@st_cancelled@</text></box>
       <text class="txt" bind-state="d_proj" style="margin-right: 2;"> </text>
       <text class="dim" bind-state="d_ref"> </text>
     </box>
+    <text class="err" bind-show="d_whose" bind-state="d_whose"> </text>
     <text class="dim" bind-state="d_info"> </text>
     <text class="dim" bind-show="d_recipe" bind-state="d_recipe"> </text>
     <text class="wait" bind-show="log_warn" bind-state="log_warn" style="wrap: word;"> </text>
@@ -125,20 +128,39 @@ tr:hover  { background-color: #263445; }
     <text class="err" bind-show="d_error" bind-state="d_error"> </text>
     <text class="err" bind-show="d_guard_bad" bind-state="d_guard_bad"> </text>
     <text class="txt" bind-show="d_guard" bind-state="d_guard" style="wrap: word;"> </text>
+    <text class="err" bind-show="d_sure" bind-state="d_sure"> </text>
     <box style="flex: 1; flex-direction: column; overflow-y: scroll; scroll-anchor: end; border-style: single; border-color: #3d5166; padding-left: 1;">
-      <text class="dim" bind-show="log_note" bind-state="log_note"> </text>
+      <box bind-show="log_note=loading"><text class="dim2" style="wrap: word;">@log_loading@</text></box>
+      <box bind-show="log_note=empty"><text class="dim2" style="wrap: word;">@log_empty@</text></box>
+      <box bind-show="log_note=none"><text class="dim2" style="wrap: word;">@log_none@</text></box>
+      <box bind-show="log_note=cut"><text class="dim2" style="wrap: word;">@log_cut@</text></box>
+      <box bind-show="log_note=cut_others"><text class="dim2" style="wrap: word;">@log_cut_others@</text></box>
+      <box bind-show="log_note=unread"><text class="dim2" style="wrap: word;">@log_unread@</text></box>
+      <box bind-show="log_note=stopped"><text class="dim2" style="wrap: word;">@log_stopped@</text></box>
       <text class="logt mono" bind-state="log_text" style="wrap: word;"> </text>
     </box>
   </box>
   <box bind-show="screen=build" style="flex-direction: row; height: 3; padding-left: 1;">
-    <box class="btn" event-htmx="builds"><text class="txt">&lt; Builds</text></box>
-    <box class="btn" event-htmx="ev_here"><text class="txt">Events</text></box>
-    <box class="btn" event-htmx="report"><text class="txt">@report@</text></box>
-    <box class="btn-bad" bind-show="cancel=ask" event-htmx="cancel"><text class="txt">Cancel build</text></box>
-    <box class="btn" bind-show="cancel=ask" event-htmx="ic_here"><text class="txt">Install on another computer</text></box>
-    <box class="btn" bind-show="d_st=done" event-htmx="ic_here"><text class="txt">Install on another computer</text></box>
-    <box class="btn" bind-show="cancel=sure" event-htmx="cancel_no"><text class="txt">Keep building</text></box>
-    <box class="btn-bad" bind-show="cancel=sure" event-htmx="cancel_yes"><text class="txt">Yes, cancel it</text></box>
+    <box bind-show="d_whose=false" style="flex-direction: row;">
+      <box class="btn" event-htmx="builds"><text class="txt">@builds@</text></box>
+      <box class="btn" event-htmx="ev_here"><text class="txt">@events@</text></box>
+      <box class="btn" event-htmx="report"><text class="txt">@report@</text></box>
+      <box class="btn-bad" bind-show="cancel=ask" event-htmx="cancel"><text class="txt">@cancel@</text></box>
+      <box class="btn" bind-show="cancel=ask" event-htmx="ic_here"><text class="txt">@install_there@</text></box>
+      <box class="btn" bind-show="d_st=done" event-htmx="ic_here"><text class="txt">@install_there@</text></box>
+      <box class="btn" bind-show="cancel=sure" event-htmx="cancel_no"><text class="txt">@keep@</text></box>
+      <box class="btn-bad" bind-show="cancel=sure" event-htmx="cancel_yes"><text class="txt">@cancel_yes@</text></box>
+    </box>
+    <box bind-show="d_whose" style="flex-direction: row;">
+      <box class="btn" bind-show="d_can=others" event-htmx="others"><text class="txt">@back@</text></box>
+      <box class="btn" bind-show="d_can=events" event-htmx="ev_here"><text class="txt">@events@</text></box>
+      <box class="btn" bind-show="d_can=report" event-htmx="report"><text class="txt">@report@</text></box>
+      <box class="btn" bind-show="d_can=log" event-htmx="ot_log"><text class="txt">@read_log@</text></box>
+      <box class="btn" bind-show="d_can=again" event-htmx="ot_again"><text class="txt">@refresh@</text></box>
+      <box class="btn-bad" bind-show="d_can=cancel" event-htmx="ot_cancel"><text class="txt">@cancel@</text></box>
+      <box class="btn" bind-show="d_can=keep" event-htmx="ot_no"><text class="txt">@keep@</text></box>
+      <box class="btn-bad" bind-show="d_can=yes" event-htmx="ot_yes"><text class="txt">@cancel_yes@</text></box>
+    </box>
   </box>
 
   <!-- ==== Guard ==== -->
@@ -336,6 +358,7 @@ tr:hover  { background-color: #263445; }
   <!-- ==== the event log: everybody's (ev_mode=all) or of one build (ev_mode=build) ==== -->
   <box bind-show="screen=events" style="flex-direction: column; height: 20; padding-left: 1; padding-right: 1;">
     <box bind-show="ev_view=list" style="flex-direction: column;">
+      <text class="err" bind-show="ev_whose" bind-state="ev_whose"> </text>
       <text class="txt" bind-state="ev_head"> </text>
       <box bind-show="ev_mode=all" style="flex-direction: column; height: 3;">
         <input type="text" name="Search the event log" bind-value="ev_filter" placeholder="person=7 result=refused since=2h event=sign.in, then Enter" event-htmx="ev_find"

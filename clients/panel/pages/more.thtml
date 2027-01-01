@@ -35,6 +35,9 @@
     <table rows="x_rows" row-action="x_pick" bind-show="x_table=allowed" max-col="28" style="width: 78; height: 11; overflow-y: auto; margin-top: 1;">
       <tr><th width="21">@h_advisory@</th><th width="25">@h_part@</th><th width="17">@h_project@</th><th>@h_until@</th></tr>
     </table>
+    <table rows="x_rows" row-action="x_pick" bind-show="x_table=others" max-col="28" style="width: 78; height: 11; overflow-y: auto; margin-top: 1;">
+      <tr><th width="11">@h_status@</th><th width="19">@h_whose@</th><th width="29">@h_project@</th><th>@h_when@</th></tr>
+    </table>
     <text class="logt" bind-show="x_text" bind-state="x_text" style="margin-top: 1;"> </text>
     <text class="big" bind-show="x_big" bind-state="x_big" style="wrap: word; margin-top: 1; margin-left: 3;"> </text>
     <box style="flex-direction: row;">
@@ -98,6 +101,7 @@
     <box class="btn" bind-show="x_can=before" event-htmx="x_before"><text class="txt">@before@</text></box>
     <box class="btn" bind-show="x_can=after" event-htmx="x_after"><text class="txt">@after@</text></box>
     <box class="btn" bind-show="x_can=parts" event-htmx="x_parts"><text class="txt">@parts@</text></box>
+    <box class="btn" bind-show="x_can=said" event-htmx="x_said"><text class="txt">@said@</text></box>
     <box class="btn" bind-show="x_can=refresh" event-htmx="x_refresh"><text class="txt">@refresh@</text></box>
     <box class="btn" bind-show="x_can=history" event-htmx="x_history"><text class="txt">@history@</text></box>
     <box class="btn-main" bind-show="x_can=open" event-htmx="x_open"><text class="txt">@open@</text></box>

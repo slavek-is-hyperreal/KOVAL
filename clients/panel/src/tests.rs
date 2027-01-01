@@ -23,6 +23,8 @@ mod plugins;
 mod notices;
 #[path = "access_tests.rs"]
 mod access;
+#[path = "others_tests.rs"]
+mod others;
 #[path = "approve_tests.rs"]
 mod approve;
 
@@ -77,6 +79,7 @@ struct World {
     keyed: approve::Keyed,
     plugins: plugins::Plugins,
     access: access::Access,
+    others: others::Others,
     /// More fields of the status of a build.
     status_more: Mutex<Value>,
 }
@@ -261,7 +264,7 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
         .route("/auth/config", get(move || async move { Json(json!({"schema": 1, "mode": "oidc", "issuer": issuer, "audience": "a", "cli_client_id": "c"})) }))
         .route("/whoami", get(|State(w): W, h: HeaderMap| async move {
             if let Some(no) = access::without_role(&w, &h) { return Err(no); }
-            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { if u == "alice" { json!({"audit.read": "all", "job.read": "all", "admin.lock": "all", "guard.allow": "all", "job.create": "own", "invite.write": "all", "notice.write": "own", "notice.lower": "own"}) } else { json!({"audit.read": "all", "job.read": "all"}) } }})))
+            user(&h).map(|u| Json(json!({"name": u, "is_admin": u == "alice", "sub": u, "rights": if u == "bob" { json!({"job.read": "own"}) } else { if u == "alice" { json!({"audit.read": "all", "job.read": "all", "admin.lock": "all", "job.cancel": "all", "guard.allow": "all", "job.create": "own", "invite.write": "all", "notice.write": "own", "notice.lower": "own"}) } else { json!({"audit.read": "all", "job.read": "all"}) } }})))
         }))
         .route("/jobs", get(|State(w): W, h: HeaderMap| async move {
             late_error(&w).await?;
@@ -340,6 +343,7 @@ async fn rig_of(has_stream: bool, config: impl FnOnce(&str) -> Config, key: Opti
         .merge(acts::routes())
         .merge(notices::routes())
         .merge(access::routes())
+        .merge(others::routes())
         .merge(plugins::routes())
         .merge(computers::routes())
         .layer(axum::middleware::from_fn_with_state(world.clone(), approve::note))
@@ -638,7 +642,7 @@ async fn a_job_id_is_checked_before_it_is_part_of_an_address() {
     });
     let koval = api::Koval::new(&listen(any).await).unwrap();
     for bad in ["../admin/tokens/1/restore#", "..", "a/b", "a%2fb", "a?b", "a#b", "a\\b", ""] {
-        let ends = [koval.cancel(bad, "t").await.err(), koval.log(bad, "t").await.err(), koval.log_stream(bad, "t").await.err()];
+        let ends = [koval.cancel(bad, "t").await.err(), koval.log(bad, "t").await.err(), koval.log_stream(None, true, bad, "t").await.err()];
         assert_eq!(*seen.lock().unwrap(), Vec::<String>::new(), "{bad}");
         assert!(ends.iter().all(|e| e.as_ref().is_some_and(|e| e.code == koval_client::ErrorCode::BadResponse)), "{bad}: {ends:?}");
     }

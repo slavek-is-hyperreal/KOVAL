@@ -29,7 +29,7 @@ const SOFT: char = '\u{1}';
 /// screen is opened: a late look must not lie down on another screen.
 #[derive(Default)]
 pub struct Sheet {
-    /// Which table stands there: `menu`, `acts`, `plugins`, `publishers`, `computers`, `choices`, `ways`, `requests`, `invitations`, `allowed`, or none.
+    /// Which table stands there: `menu`, `acts`, `plugins`, `publishers`, `computers`, `choices`, `ways`, `requests`, `invitations`, `allowed`, `others`, or none.
     pub table: &'static str,
     pub rows: Vec<Value>,
     pub head: String,
@@ -262,12 +262,12 @@ pub fn moment(t: &str) -> String {
 }
 
 pub fn is_action(a: &str) -> bool {
-    matches!(a, "lang" | "server" | "access" | "allowed" | "acts" | "root" | "notices" | "plugins" | "computers" | "report") || a.starts_with("x_") || a.starts_with("att:")
+    matches!(a, "lang" | "server" | "others" | "access" | "allowed" | "acts" | "root" | "notices" | "plugins" | "computers" | "report") || a.starts_with("x_") || a.starts_with("ot_") || a.starts_with("att:")
 }
 
 /// Changes something in KOVAL: one at a time.
 pub fn changes(a: &str) -> bool {
-    matches!(a, "x_seen" | "x_yes" | "x_send" | "x_again" | "x_make" | "x_ask" | "x_read" | "x_open" | "x_approve" | "x_refuse" | "x_not_mine" | "x_revoke" | "x_phone_code" | "x_confirm" | "x_remove") || a.starts_with("x_set:")
+    matches!(a, "ot_yes" | "x_seen" | "x_yes" | "x_send" | "x_again" | "x_make" | "x_ask" | "x_read" | "x_open" | "x_approve" | "x_refuse" | "x_not_mine" | "x_revoke" | "x_phone_code" | "x_confirm" | "x_remove") || a.starts_with("x_set:")
 }
 
 impl Panel {
@@ -289,6 +289,8 @@ impl Panel {
             Screen::Asking => super::asking::sheet(&i).patch(),
             Screen::Access => super::access::sheet(&i).patch(),
             Screen::Allowed => super::allowed::sheet(&i).patch(),
+            Screen::Others => super::others::sheet(&i).patch(),
+            Screen::Said => super::said::sheet(&i).patch(),
             _ => Patch::new(),
         }
     }
@@ -312,6 +314,8 @@ impl Panel {
                 self.open(s, Screen::Server, "server").await;
                 Ok(Patch::new())
             }
+            "others" => Ok(self.open_others(s).await),
+            a if a.starts_with("ot_") => Ok(self.of_others(s, a).await),
             "access" => Ok(self.open_access(s).await),
             "allowed" => Ok(self.open_allowed(s, false, None).await),
             "acts" => Ok(self.open_acts(s).await),
@@ -331,6 +335,8 @@ impl Panel {
             _ => match screen {
                 Screen::Server => Ok(self.server(s, action).await),
                 Screen::Access => Ok(self.access(s, action, state).await),
+                Screen::Others => Ok(self.others(s, action).await),
+                Screen::Said => Ok(self.said(s, action).await),
                 Screen::Allowed => Ok(self.allowed(s, action, state).await),
                 Screen::Acts => Ok(self.acts(s, action, state).await),
                 Screen::Root => Ok(self.root(s, action, state).await),

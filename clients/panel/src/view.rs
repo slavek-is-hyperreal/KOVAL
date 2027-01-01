@@ -125,11 +125,7 @@ pub fn span(secs: i64) -> String {
     }
 }
 
-fn ago(t: &str, now: i64) -> String {
-    ago_in(t, now, Lang::ENGLISH)
-}
-
-fn ago_in(t: &str, now: i64, lang: Lang) -> String {
+pub fn ago_in(t: &str, now: i64, lang: Lang) -> String {
     let said = match unix(t).map(|u| (now - u).max(0)) {
         None => return String::new(),
         Some(0..=59) => text!("just now"),
@@ -142,6 +138,11 @@ fn ago_in(t: &str, now: i64, lang: Lang) -> String {
 }
 
 /// The class of the cell keeps the server's word.
+pub fn status_cell(status: &str, lang: Lang) -> Value {
+    let class: String = clean(status, 10).chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    json!({"t": status_in(status, lang), "c": format!("s-{class}")})
+}
+
 fn status_in(status: &str, lang: Lang) -> String {
     let said = match status {
         "done" => text!("done"),
@@ -163,11 +164,10 @@ pub fn builds(jobs: &[JobSummary], now: i64, lang: Lang) -> Patch {
     let rows: Vec<Value> = jobs
         .iter()
         .map(|j| {
-            let st = clean(&j.status, 10);
             json!({
                 "id": clean(&j.id, 36),
                 "cells": [
-                    {"t": status_in(&j.status, lang), "c": format!("s-{}", st.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>())},
+                    status_cell(&j.status, lang),
                     crate::panel::guard::cell_in(j.guard.as_ref(), lang),
                     clean(&short_project(&j.project), 28),
                     {"t": clean(short_ref(&j.git_ref), 14), "c": "c-dim"},
@@ -184,7 +184,7 @@ pub fn builds(jobs: &[JobSummary], now: i64, lang: Lang) -> Patch {
 }
 
 /// What was typed or shown on the webhook and token screens, and their messages: emptied on every way off
-/// them, so that no secret and no token stays in the page.
+/// them, so that no secret and no token stays in the page. Nor does the log of a build, or whose it was.
 pub fn cleared() -> Patch {
     let mut p = crate::panel::guard::cleared();
     p.extend(crate::panel::page::empty());
@@ -193,6 +193,7 @@ pub fn cleared() -> Patch {
         "ic_project" => "", "ic_ref" => "", "ic_what" => "", "ic_code" => "", "ic_left" => "", "ic_command" => "", "ic_server" => "",
         "ic_warn" => "", "ic_warn_pl" => "", "ic_sel" => "", "ic_can" => "", "ic_info" => "",
         "tk_sel" => "", "tk_warn" => "", "tk_can" => "", "tk_info" => "",
+        "log_text" => "", "log_note" => "", "d_whose" => false, "d_can" => Vec::<&str>::new(), "d_sure" => "",
         "error" => "",
     });
     p
@@ -276,28 +277,28 @@ pub fn build(job: &JobSummary, s: &JobStatusView, now: i64, l: Lang) -> Patch {
     let took = |end: i64| st.started_at.as_deref().and_then(unix).map(|b| span(end - b));
     let info = match st.status.as_str() {
         "queued" => match st.position {
-            Some(n) => format!("number {n} in the queue, {}", ago(&st.queued_at, now)),
-            None => "waiting in the queue".into(),
+            Some(n) => text!("number {n} in the queue, {when}", n, when = ago_in(&st.queued_at, now, l)),
+            None => text!("waiting in the queue"),
         },
-        "building" => format!("running for {}", took(now).unwrap_or_default()),
+        "building" => text!("running for {time}", time = took(now).unwrap_or_default()),
         _ => {
             let end = st.finished_at.as_deref().and_then(unix);
-            let when = st.finished_at.as_deref().map(|t| ago(t, now)).unwrap_or_default();
+            let when = st.finished_at.as_deref().map(|t| ago_in(t, now, l)).unwrap_or_default();
             let sha = s.artifact_sha256.as_deref().map(|h| format!(", sha256 {}", clean(h, 17))).unwrap_or_default();
             match end.and_then(took) {
-                Some(t) => format!("took {t}, finished {when}{sha}"),
-                None => format!("finished {when}{sha}"),
+                Some(time) => text!("took {time}, finished {when}{sha}", time, when, sha),
+                None => text!("finished {when}{sha}", when, sha),
             }
         }
     };
     patch! {
-        "d_title" => format!("build {}", clean(&job.id, 8).trim_end_matches('~')),
+        "d_title" => text!("build {id}", id = clean(&job.id, 8).trim_end_matches('~')).show(l),
         "d_st" => clean(&st.status, 10),
         "d_proj" => clean(&short_project(&job.project), 34),
         "d_ref" => clean(short_ref(&job.git_ref), 24),
-        "d_info" => info,
+        "d_info" => info.show(l),
         "d_error" => error(s, l),
-        "d_recipe" => s.recipe.as_ref().map(|r| format!("built with a recipe, sha384 {}", clean(&r.sha384, 17))).unwrap_or_default(),
+        "d_recipe" => s.recipe.as_ref().map(|r| text!("built with a recipe, sha384 {digest}", digest = clean(&r.sha384, 17)).show(l)).unwrap_or_default(),
         "error" => "",
     }
 }
@@ -312,12 +313,18 @@ pub struct LogTail {
     cut: bool,
     /// Nothing will follow.
     pub ended: bool,
+    /// Of somebody else's build.
+    others: bool,
 }
 
 impl LogTail {
     const MAX_LINES: usize = 200;
     const MAX_BYTES: usize = 32 * 1024;
     const MAX_LINE: usize = 400;
+
+    pub fn of(others: bool) -> LogTail {
+        LogTail { others, ..LogTail::default() }
+    }
 
     pub fn push(&mut self, line: &str) {
         // an empty text node has no height
@@ -333,11 +340,13 @@ impl LogTail {
         }
     }
 
+    /// `log_note` is a word; the page has the sentence for it, in both languages.
     pub fn patch(&self) -> Patch {
         let note = match (self.lines.is_empty(), self.cut) {
-            (true, _) if self.ended => "This build left no log.",
-            (true, _) => "No output yet.",
-            (_, true) => "... older lines: koval job log",
+            (true, _) if self.ended => "none",
+            (true, _) => "empty",
+            (_, true) if self.others => "cut_others",
+            (_, true) => "cut",
             _ => "",
         };
         let text: Vec<&str> = self.lines.iter().map(String::as_str).collect();
@@ -415,9 +424,9 @@ mod tests {
     #[test]
     fn log_tail_fits_into_a_patch() {
         let mut t = LogTail::default();
-        assert_eq!(t.patch()["log_note"], "No output yet.");
+        assert_eq!(t.patch()["log_note"], "empty");
         t.ended = true;
-        assert_eq!(t.patch()["log_note"], "This build left no log.");
+        assert_eq!(t.patch()["log_note"], "none");
         for i in 0..5000 {
             t.push(&format!("{i} {}", "\u{1f980}".repeat(500)));
         }

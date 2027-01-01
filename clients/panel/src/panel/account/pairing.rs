@@ -43,7 +43,7 @@ impl Panel {
         match action {
             "install" => Ok(self.open_codes(s, "").await),
             "ic_here" => {
-                let job = s.inner.lock().unwrap().open.clone();
+                let job = s.inner.lock().unwrap().open.clone().filter(|b| !b.others()).map(|b| b.job);
                 let Some(job) = job else { return Ok(Patch::new()) };
                 Ok(self.make_code(s, &job.project, &job.git_ref).await)
             }
