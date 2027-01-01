@@ -9,7 +9,7 @@
                                           then add the code to languages!(...) in the root of that crate
 
 A part is a directory with src/ and formats/lang/*.po: lang, core, cli, and every later part and plugin; none has to
-be listed here. A text is the literal in text!(...), tr!(...), word!(...) or known!(...), after say, warn or translate in
+be listed here. A text is the literal in text!(...), tr!(...), word!(...), known!(...) or said!(...), after say, warn or translate in
 a shell script, and a summary or hint of the
 error catalogue. The help texts of the command line come from the program itself: PATH is a built `koval`
 (default: the debug build). How it works: formats/lang/src/lib.rs.
@@ -18,7 +18,7 @@ import json, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LITERAL = r'"((?:[^"\\]|\\.)*)"'
-CALL = re.compile(r"\b(?:text!|tr!|word!|known!)\(\s*" + LITERAL, re.S)
+CALL = re.compile(r"\b(?:text!|tr!|word!|known!|said!)\(\s*" + LITERAL, re.S)
 SHELL = re.compile(r"\b(?:say|warn|translate) " + LITERAL)
 CATALOGUE = re.compile(r"\b(?:summary|hint): " + LITERAL, re.S)
 
